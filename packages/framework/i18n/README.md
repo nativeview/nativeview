@@ -20,7 +20,7 @@ let _tr = Translator::with_backend(catalog, en, BuiltinI18nBackend);
 ## Dependency Invariants
 
 - **Depends on**: `wasm32`-gated `wasm-bindgen` only (zero Cargo dependencies on native targets; links system `CoreFoundation.framework` on Apple macOS/iOS).
-- **Must NOT depend on**: `dioxus*`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
+- **Must NOT depend on**: `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
 
 ## Verification
 

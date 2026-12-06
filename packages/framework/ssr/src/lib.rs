@@ -1,19 +1,18 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 //! Streaming Server-Side Rendering (SSR) orchestrator for `native-view-engine`.
 //!
-//! Executes `!Send` [`nativeview_dioxus::DioxusSurface`] trees on a dedicated pool of single-threaded
+//! Executes `!Send` [`nativeview_view::ReactiveSurface`] trees on a dedicated pool of single-threaded
 //! Tokio `LocalSet` workers ([`SsrLocalPool`]), uniting:
 //! - Adaptive Light-DOM fast path (`HttpBody::Full`) when zero `<QuerySuspense>` boundaries suspend,
 //! - Out-of-order Declarative Shadow DOM `<slot>` streaming (`HttpBody::Stream`) with stateful
 //!   Option 5 Hybrid CSS deduplication (`SsrStyleTracker`),
 //! - Atomic per-slot `NV0Q` v2 query dehydration (`DehydrateCursor`) strictly preceding each slot
 //!   DOM delta,
-//! - Immediate `VirtualDom` and in-flight RPC cancellation on client disconnect,
+//! - Immediate `ReactiveSurface` and in-flight RPC cancellation on client disconnect,
 //! - Strict zero-inline-JS CSP defaults plus per-request CSPRNG nonces ([`generate_csp_nonce`]).
 
 mod options;
 mod pool;
-#[cfg(feature = "view")]
 pub mod reactive;
 mod render;
 
@@ -30,14 +29,13 @@ pub use options::{
     FAST_PATH_HTTP_HEADERS,
 };
 pub use pool::SsrLocalPool;
-#[cfg(feature = "view")]
 pub use reactive::{
-    extract_state_snapshot, push_state_snapshot_tag, render_reactive_stream,
-    render_reactive_to_string, ReactiveSsr, ReactiveSsrOutput, StreamingSuspense,
-    STATE_SNAPSHOT_SCRIPT_TYPE,
+    extract_state_snapshot, push_state_snapshot_tag, render_reactive_query_stream,
+    render_reactive_stream, render_reactive_to_string, ReactiveSsr, ReactiveSsrOutput,
+    StreamingSuspense, STATE_SNAPSHOT_SCRIPT_TYPE,
 };
 
-/// Errors produced by [`SsrLocalPool`], [`SsrLocalPool::render_streaming`], and
+/// Errors produced by [`SsrLocalPool`], [`SsrLocalPool::render_reactive_streaming`], and
 /// [`generate_csp_nonce`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SsrError {
@@ -49,7 +47,7 @@ pub enum SsrError {
     PoolOverloaded,
     /// The SSR worker pool has shut down or dropped the request before headers were emitted.
     PoolClosed,
-    /// Failed to flush Dioxus mutations into `WebBackend` during pre-headers rendering.
+    /// Failed to commit the reactive surface into `WebBackend` during pre-headers rendering.
     Render(String),
     /// Declarative Shadow DOM placement hygiene or streaming session error (raised before headers).
     Streaming(StreamingError),

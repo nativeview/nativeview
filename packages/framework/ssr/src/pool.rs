@@ -1,5 +1,5 @@
 //! Dedicated OS worker pool running single-threaded Tokio `LocalSet` runtimes for `!Send`
-//! Dioxus streaming SSR requests with round-robin dispatch and non-panicking backpressure.
+//! `nativeview-view` streaming SSR requests with round-robin dispatch and non-panicking backpressure.
 
 use core::future::Future;
 use core::pin::Pin;
@@ -7,17 +7,15 @@ use core::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use http::Response;
-use nativeview_dioxus::DioxusSurface;
 use nativeview_http_hyper::HttpBody;
-use nativeview_query_dioxus::ErasedQueryClient;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 
 use crate::options::{SsrLocalPoolConfig, SsrPageOptions, StreamPlan};
-use crate::render::execute_render_streaming;
 use crate::SsrError;
 
 type LocalBoxFuture = Pin<Box<dyn Future<Output = ()> + 'static>>;
+pub(crate) type HeadersTx = oneshot::Sender<Result<Response<HttpBody>, SsrError>>;
 type SsrJob = Box<dyn FnOnce(OwnedSemaphorePermit) -> LocalBoxFuture + Send + 'static>;
 
 /// One dedicated `LocalSet` worker: its job channel plus a render-slot semaphore bounding
@@ -160,45 +158,33 @@ impl SsrLocalPool {
         }
     }
 
-    /// Renders a Dioxus application on a dedicated `LocalSet` worker, executing Frame 1 and
-    /// Declarative Shadow DOM placement hygiene BEFORE emitting HTTP headers.
-    ///
-    /// - **Adaptive fast path**: When zero `<QuerySuspense>` boundaries suspend, resolves to a
-    ///   buffered `Response<HttpBody::Full>` Light-DOM HTML5 document with zero shadow root.
-    /// - **Streaming path**: When one or more slots suspend, resolves immediately to
-    ///   `Response<HttpBody::Stream>` carrying the DSD shell + `seq=0` query payload + optional
-    ///   async boot script while the `LocalSet` worker streams out-of-order `[NV0Q + ack + slot]`
-    ///   deltas until completion, `plan.total_deadline`, or client disconnect.
-    pub async fn render_streaming<F>(
+    /// Renders a `nativeview-view` [`nativeview_view::ReactiveSurface`] bound to a
+    /// [`nativeview_query_view::ErasedQueryClient`] on a dedicated `LocalSet` worker, uniting
+    /// adaptive Light-DOM fast path, out-of-order Declarative Shadow DOM `<QuerySuspense>` slot
+    /// streaming, atomic per-slot `NV0Q` v2 query dehydration, and `StateSlab` hydration snapshots.
+    pub async fn render_reactive_query_streaming<F>(
         &self,
         page: SsrPageOptions,
         plan: StreamPlan,
-        client: ErasedQueryClient,
+        client: nativeview_query_view::ErasedQueryClient,
         build_surface: F,
     ) -> Result<Response<HttpBody>, SsrError>
     where
-        F: FnOnce(ErasedQueryClient) -> DioxusSurface + Send + 'static,
+        F: FnOnce(nativeview_query_view::ErasedQueryClient) -> nativeview_view::ReactiveSurface
+            + Send
+            + 'static,
     {
-        let (headers_tx, headers_rx) = oneshot::channel::<Result<Response<HttpBody>, SsrError>>();
-
-        let job: SsrJob = Box::new(move |permit| {
-            Box::pin(async move {
-                execute_render_streaming(page, plan, client, build_surface, headers_tx, permit)
-                    .await;
-            })
-        });
-
-        let worker = self.dispatch(job)?;
-
-        // A dropped sender with the worker's channel still open means the render task panicked
-        // (Tokio contains task panics), not that the pool shut down.
-        headers_rx.await.map_err(|_| {
-            if worker.jobs.is_closed() {
-                SsrError::PoolClosed
-            } else {
-                SsrError::Render("SSR render task panicked".into())
-            }
-        })?
+        self.run_render(move |headers_tx, permit| {
+            crate::reactive::execute_reactive_query_render_streaming(
+                page,
+                plan,
+                client,
+                build_surface,
+                headers_tx,
+                permit,
+            )
+        })
+        .await
     }
 
     /// Renders a `nativeview-view` [`nativeview_view::ReactiveSurface`] on a dedicated `LocalSet`
@@ -211,7 +197,6 @@ impl SsrLocalPool {
     ///   `Response<HttpBody::Stream>` carrying the DSD shell while the `LocalSet` worker streams
     ///   out-of-order `<div slot>` deltas until completion, `plan.total_deadline`, or client
     ///   disconnect (which drops the `ReactiveSurface` and cancels all `!Send` tasks immediately).
-    #[cfg(feature = "view")]
     pub async fn render_reactive_streaming<F>(
         &self,
         page: SsrPageOptions,
@@ -221,28 +206,36 @@ impl SsrLocalPool {
     where
         F: FnOnce() -> nativeview_view::ReactiveSurface + Send + 'static,
     {
-        let (headers_tx, headers_rx) = oneshot::channel::<Result<Response<HttpBody>, SsrError>>();
+        self.run_render(move |headers_tx, permit| {
+            crate::reactive::execute_reactive_render_streaming(
+                page,
+                plan,
+                build_surface,
+                headers_tx,
+                permit,
+            )
+        })
+        .await
+    }
 
-        let job: SsrJob = Box::new(move |permit| {
-            Box::pin(async move {
-                crate::reactive::execute_reactive_render_streaming(
-                    page,
-                    plan,
-                    build_surface,
-                    headers_tx,
-                    permit,
-                )
-                .await;
-            })
-        });
-
+    /// Dispatches one render job and awaits its pre-headers response.
+    async fn run_render<Fut>(
+        &self,
+        render: impl FnOnce(HeadersTx, OwnedSemaphorePermit) -> Fut + Send + 'static,
+    ) -> Result<Response<HttpBody>, SsrError>
+    where
+        Fut: Future<Output = ()> + 'static,
+    {
+        let (headers_tx, headers_rx) = oneshot::channel();
+        let job: SsrJob = Box::new(move |permit| Box::pin(render(headers_tx, permit)));
         let worker = self.dispatch(job)?;
-
+        // A dropped sender with the worker's channel still open means the render task panicked
+        // (Tokio contains task panics), not that the pool shut down.
         headers_rx.await.map_err(|_| {
             if worker.jobs.is_closed() {
                 SsrError::PoolClosed
             } else {
-                SsrError::Render("SSR reactive render task panicked".into())
+                SsrError::Render("SSR render task panicked".into())
             }
         })?
     }

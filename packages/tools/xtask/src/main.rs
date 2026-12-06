@@ -2,7 +2,7 @@
 //!
 //! Subcommands:
 //! - `cargo xtask codegen`   — host ABI / module table / policy / Direct-FFI codegen (`abi`, `hybrid`, `import-rn`, `export`).
-//! - `cargo xtask inspect`   — headless Dioxus `rsx!` surface probe dumping ShadowTrees + layout rects.
+//! - `cargo xtask inspect`   — headless `nativeview-view` surface probe dumping layout rects.
 //! - `cargo xtask bench`     — 1,000-node multi-backend profiler & v2 benchmark regression suite.
 //! - `cargo xtask progress`  — inspect, update, snapshot, and validate `docs/progress.json`.
 //! - `cargo xtask new`       — scaffold workspace modules (`module`) and scene facts (`scene-fact`).
@@ -42,7 +42,7 @@ pub(crate) enum XtaskCommands {
         #[command(subcommand)]
         action: CodegenAction,
     },
-    /// Render a Dioxus rsx! surface headlessly, simulate native taps, and print the layout tree.
+    /// Render a `nativeview-view` surface headlessly, simulate native taps, and print the layout tree.
     Inspect,
     /// Benchmark profiler (`bench` / `profile`) and v2 benchmark regression suite (`capture`, `compare`, `record`, `check`).
     Bench {

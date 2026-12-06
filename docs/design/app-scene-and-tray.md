@@ -1,5 +1,7 @@
 # Cross-Platform Multi-Surface App Scenes, Menu Bar, System Tray & Anchored Flyouts
 
+> **Historical design record:** the Dioxus frontend (`nativeview-dioxus`, `DioxusSurface`, `rsx!`, `nativeview-*-dioxus`) referenced below was removed in M5 ([INV:zero-dioxus]); its current equivalents are `nativeview-view` (`ReactiveSurface`, `view!`), `nativeview-reactive` (`SharedAtom`), `nativeview-app` (`ReactiveMultiSurfaceApp`), and the `nativeview-*-view` crates.
+
 > **Status:** Implemented (Slices 0–5 landed on `main`; promoted to ADR-015 in `docs/architecture.md`) — Target platforms: **macOS** (`macos-shell`, `apple-common`, `swiftui-kit`, `skia-shell`), **Windows** (`windows-shell`, `skia-shell`), **Linux** (`gtk-shell`, `qt-shell`, `skia-shell`), **Web** (`web-shell`: Browser Extension popup, Document PiP, PWA/Tab), **iOS / iPadOS / visionOS** (`ios-shell`, `swiftui-kit`), and **Android / Foldables / DeX / ChromeOS** (`android-shell`, `compose-kit`, `flutter-plugin`).
 >
 > **Landed commits on `main`:**

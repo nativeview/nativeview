@@ -1,32 +1,34 @@
 //! Allocation guards for Slice 1C primitives ([INV:bench-and-alloc-guards]):
 //! - fixed `ColorRgba` in `TypedSurfaceStyle`/`TypedTextStyle` allocates zero heap memory,
 //! - `AdaptiveColor` merge & fixed-override transitions behave cleanly,
-//! - `TableAttr::chain_all` allocates 0 times for 0/1 items and 1 time (`Rc<[TableLeaf]>`) for 3+ items.
+//! - `ModifierList` (`SmallVec<[AnyModifier; 2]>`) allocates 0 times when empty and avoids heap
+//!   backing spills for up to 2 inline modifiers.
 
 use std::hint::black_box;
 
 use nativeview_abi::ColorRgba;
-use nativeview_dioxus::prelude::*;
-use nativeview_store::{NodeId, Transaction};
 use nativeview_linking::Link;
-use nativeview_tables::tables::Visual;
+use nativeview_store::{NodeId, Transaction};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{TextAlign, Visual};
 use nativeview_test_support::count_allocs;
 use nativeview_ui::{
     AdaptiveColor, AdaptiveStyleExt, SurfaceStyleExt, SystemColor, TypedSurfaceStyle,
     TypedTextStyle,
 };
+use nativeview_view::{table_fn, Modifier, ModifierList};
 
 nativeview_test_support::install_counting_allocator!();
 
-fn link_leaf(href: &'static str) -> TableAttr {
-    table_attr::<Link, _>(href, |tx: &mut Transaction<'_>, node: NodeId, h: &&'static str| {
-        tx.edit::<Link>(node).href(h);
+fn link_mod(href: &'static str) -> impl Modifier + 'static {
+    table_fn(move |tx: &mut Transaction<'_>, node: NodeId| {
+        tx.edit::<Link>(node).href(href);
     })
 }
 
-fn z_leaf(z: i32) -> TableAttr {
-    table_attr::<Visual, _>(z, |tx: &mut Transaction<'_>, node: NodeId, z: &i32| {
-        tx.edit::<Visual>(node).z_index(Some(*z));
+fn z_mod(z: i32) -> impl Modifier + 'static {
+    table_fn(move |tx: &mut Transaction<'_>, node: NodeId| {
+        tx.edit::<Visual>(node).z_index(Some(z));
     })
 }
 
@@ -72,7 +74,10 @@ fn fixed_surface_and_text_style_allocate_zero() {
         adaptive_hits
     });
     assert_eq!(count, 0);
-    assert_eq!(allocs, 0, "fixed ColorRgba TypedSurfaceStyle/TypedTextStyle must not allocate");
+    assert_eq!(
+        allocs, 0,
+        "fixed ColorRgba TypedSurfaceStyle/TypedTextStyle must not allocate"
+    );
 }
 
 #[test]
@@ -108,29 +113,30 @@ fn adaptive_color_merge_and_fixed_override_transitions() {
     adaptive.merge(&fixed_override);
     let cleared = adaptive.adaptive_paint();
     assert!(
-        cleared.is_none() || cleared.is_some_and(|a| a.bg_system == SystemColor::None && a.fg_system == SystemColor::None),
+        cleared.is_none()
+            || cleared.is_some_and(|a| a.bg_system == SystemColor::None
+                && a.fg_system == SystemColor::None),
         "fixed override must clear adaptive system channels"
     );
 }
 
 #[test]
-fn table_attr_chain_all_allocates_zero_for_single_and_once_for_three() {
-    let (none_res, none_allocs) = count_allocs(|| TableAttr::chain_all([None, None, None]));
-    assert!(none_res.is_none());
-    assert_eq!(none_allocs, 0, "chain_all with all None must not allocate");
+fn modifier_list_allocates_zero_when_empty_and_stays_inline_up_to_two() {
+    let (empty, empty_allocs) = count_allocs(|| black_box(ModifierList::new()));
+    assert!(empty.is_empty());
+    assert_eq!(empty_allocs, 0, "empty ModifierList must not allocate");
 
-    let one = link_leaf("nv://only");
-    let (one_res, one_allocs) = count_allocs(|| TableAttr::chain_all([None, Some(one), None]));
-    assert!(one_res.is_some());
-    assert_eq!(one_allocs, 0, "chain_all with one Some must not allocate");
-
-    let a = link_leaf("nv://a");
-    let b = z_leaf(1);
-    let c = z_leaf(2);
-    let (many_res, many_allocs) = count_allocs(|| TableAttr::chain_all([Some(a), Some(b), Some(c)]));
-    assert!(many_res.is_some());
+    let (two, two_allocs) = count_allocs(|| {
+        black_box(
+            ModifierList::new()
+                .with(link_mod("nv://a"))
+                .with(z_mod(1)),
+        )
+    });
+    assert_eq!(two.len(), 2);
     assert_eq!(
-        many_allocs, 1,
-        "chain_all with 3 leaves must allocate a single Rc<[TableLeaf]> (no intermediate Vec)"
+        two_allocs, 2,
+        "2 modifiers fit inline in SmallVec<[AnyModifier; 2]> (1 box per AnyModifier, 0 vec spill)"
     );
+    drop(two);
 }

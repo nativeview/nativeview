@@ -50,8 +50,8 @@ A single annotated tag push matching GitHub Actions glob `'v[0-9]*.[0-9]*.[0-9]*
 
 ```mermaid
 flowchart TD
-    TAG["Tag push 'v[0-9]*.[0-9]*.[0-9]*'"] --> GATE["Stage 1: Preflight Gate\nStrict semver regex + arch-invariants + codegen abi --check\nupstream dioxus-core check + Layer-0 cargo package"]
-    GATE --> MAT["Stage 2: Codegen Materialization & Native Matrix\n(macOS arm64/x64, Linux x64/arm64, Windows x64, Android NDK, Apple XCFramework)"]
+    TAG["Tag push 'v[0-9]*.[0-9]*.[0-9]*'"] --> GATE["Stage 1: Preflight Gate\nStrict semver regex + arch-invariants + codegen abi --check\ngenerated-abi.tar.gz + Layer-0 cargo package"]
+    GATE --> MAT["Stage 2: Consolidated Native Matrix (5 build runners)\nbuild-apple (1 macOS runner: XCFramework + CLI + runtimes)\nbuild-runtimes (Linux x64/arm64, Windows x64, Android 4-ABI)\n+ build-sdk & build-npm-stage (Rust-free, consume generated-abi)"]
     MAT --> GH["Stage 3: GitHub Release + SLSA Provenance\nCLI binaries, SDK .tar.{gz,zst}, NvRuntime.xcframework.zip,\nlibnv_runtime, nv-skia-shell, nv_accessibility_windows, installers, SHA256SUMS.txt"]
     GH --> CRATES["Stage 4a: crates.io\n66 crates across 14 layers\n(OIDC Trusted Publishing)"]
     GH --> MAVEN["Stage 4b: Maven Central\n33 io.github.nativeview:* artifacts\n+ repo1.maven.org 200 OK poll"]
@@ -91,50 +91,19 @@ flowchart TD
 4. **Maven Central propagation wait:** Stage 4b polls all 6 critical coordinates (`nativeview-host-java`, `nativeview-android-runtime`, `nativeview-backend-android`, `nativeview-backend-compose`, `nativeview-widgets-android`, `nativeview-standard-android`) on `repo1.maven.org` (exponential backoff up to 35 minutes) until HTTP `200` before Stage 4f (`@nativeview/rn`, `@nativeview/nitro-ui`) and Stage 5 execute. Stage 3 (`github-release`) and Stage 4 jobs are all gated on `environment: release`, and `workflow_dispatch` with `dry_run: false` is rejected unless `github.ref_type == 'tag'`.
 5. **Pre-release semantics (`v0.1.0-rc.1`):** GitHub Release is marked `prerelease: true`, npm publishes under `--tag next` (never `latest`), Homebrew tap update is skipped, and crates.io/Maven/SwiftPM/pub.dev publish `0.1.0-rc.1` for full cross-registry dry-run verification.
 
+### 2.2 Stage 1/2 Runner Consolidation, ABI Reuse & Cache Strategy
+
+1. **Single-source `generated-abi` artifact from Stage 1:** Immediately after `cargo xtask codegen abi --check` passes in `verify-and-codegen`, Stage 1 runs `cargo xtask codegen abi --out dist/generated-abi-stage`, archives every emitted file deterministically into `dist/generated-abi/generated-abi.tar.gz` (verifying `nv_abi.generated.h`, `nv_runtime_abi.generated.h`, `NvRuntimeAbi.java`, and `nv_wire_c11.generated.h`), and uploads it as artifact `generated-abi` (`overwrite: true`, intentionally outside the `release-*` glob). Every Stage 2–4 consumer (`build-apple`, `build-runtimes`, `build-sdk`, `build-npm-stage`, `publish-maven`, `publish-swift-mirror`, `publish-pub`, `publish-npm`) unpacks `generated-abi.tar.gz` instead of compiling `nativeview-xtask`, completely removing Rust toolchain and Cargo cache setup from the 6 non-Cargo packaging/publishing jobs (`build-sdk --skip-codegen`, `build-npm-stage`, `publish-maven`, `publish-swift-mirror`, `publish-pub --skip-codegen`, `publish-npm`).
+2. **Stage 2 drops from 12 native build runners to 5:**
+   - **`build-apple` (1 `macos-15` runner, replacing 5 separate macOS jobs):** Installs all 5 Apple Rust targets under one shared `Swatinem/rust-cache@v2` (`key: apple-all`), runs `scripts/build-xcframework.sh --out dist/xcframework` once, reuses `target/{aarch64,x86_64}-apple-darwin/release/libnv_runtime.a` without recompiling the staticlib, builds `nativeview-cli`, `nativeview-runtime`, and `nativeview-skia-shell --features skia-metal` for both macOS architectures, and uploads the exact per-target `release-xcframework`, `release-cli-*`, `cli-bin-*`, and `release-runtimes-*` artifacts.
+   - **`build-runtimes` (4 runners: `ubuntu-22.04`, `ubuntu-22.04-arm`, `windows-latest`, and `ubuntu-22.04` for `android-all`):** Merges Linux and Windows CLI builds into the desktop runtime jobs (sharing one warm Cargo cache per target and uploading both `release-runtimes-*` and `cli-bin-*`), removing the separate `build-cli` job while keeping native `windows-latest` (`$PSNativeCommandUseErrorActionPreference = $true`) and the 4-ABI Android (`libnv_runtime.a`, `libnativeview_image.so`, `libnv_android_shell.so`) build intact.
+3. **Cache & action hygiene:** Every remaining `Swatinem/rust-cache@v2` step (`verify-and-codegen`, `build-apple`, `build-runtimes`, `publish-crates`) sets `cache-on-failure: true` and restricts `save-if` to `refs/heads/main`, `refs/tags/v*`, and `refs/heads/ci/*`. All JDK setup steps use `actions/setup-java@v5`.
+
 ---
 
-## 3. Dioxus Upstream Compatibility & Opt-In Fork Policy
+## 3. Upstream Frontend Compatibility
 
-### 3.1 Root Cause of Current crates.io Resolution Failure
-
-Today, root `Cargo.toml` patches `dioxus-core = "0.7.10"` (and 7 sibling crates) to `https://github.com/nativeview/dioxus` (`rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"`). Upstream `dioxus-core 0.7.10` on crates.io does **not** expose a `subsecond` Cargo feature, yet two workspace crates forward `dioxus-core/subsecond` in their `default` features:
-
-1. `packages/core/dioxus/Cargo.toml`:
-   - Current: `default = ["subsecond"]`, `subsecond = ["dioxus-core/subsecond"]`
-   - **W1 change:** remove `subsecond` from `default` and drop the `dioxus-core/subsecond` feature forward so `packages/core/dioxus/Cargo.toml` resolves cleanly against upstream `dioxus-core = "0.7.10"`.
-2. `packages/framework/ui/Cargo.toml`:
-   - Current: `default = ["virtual-list", "overlays", "motion", "web-html", "subsecond"]`, `subsecond = ["nativeview-dioxus/subsecond", "dioxus-core/subsecond"]`
-   - **W1 change:** remove `subsecond` from `default` and drop the `subsecond` feature forward to `dioxus-core/subsecond`.
-
-Because Cargo ignores `[patch.crates-io]` in published crates, dropping those 2 feature forwards guarantees that every crates.io consumer compiles cleanly against upstream `dioxus-core 0.7.10` with zero forks or git dependencies.
-
-### 3.2 Mechanical CI Proof (`ci-upstream-dioxus`)
-
-Add a blocking CI job in `.github/workflows/ci.yml` (and Stage 1 of `.github/workflows/release.yml`) that strips `[patch.crates-io]` from a temporary copy of `Cargo.toml`, regenerates a throwaway lockfile, and verifies:
-
-```bash
-cargo check -p nativeview --all-features
-cargo check -p nativeview-cli
-cargo check -p nativeview-dioxus -p nativeview-ui
-```
-
-### 3.3 Opt-In Fork Documentation for Size-Sensitive Apps
-
-Apps targeting strict WASM Brotli budgets (`no_std` `anyhow` avoiding `rustc-demangle`, `FxHashSet` subscriber sets, opt-in `subsecond` `wasm-patching`) or iOS WidgetKit `.appex` memory ceilings may opt into the `nativeview/dioxus` fork in their own workspace `Cargo.toml` while the 5 upstream PRs merge:
-
-```toml
-# Optional: enables WASM (~19–220 KB raw) and iOS `.appex` binary-size reductions
-# while the 5 small upstream PRs to DioxusLabs/dioxus merge.
-[patch.crates-io]
-dioxus-core = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-core-macro = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-core-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-rsx = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-signals = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-generational-box = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-subsecond = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-subsecond-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-```
+None needed: Dioxus (and its `[patch.crates-io]` fork) was removed from the repository in M5, and `[INV:zero-dioxus]` keeps every manifest, lockfile, and source free of it. Published crates resolve entirely from crates.io with no patch section, so Stage 1 has no upstream-compatibility job.
 
 ---
 
@@ -242,7 +211,7 @@ A mechanical audit of all **146 Cargo workspace members** (including post-M5/M6 
    - Note on L1-tagged crates in this minimal closure: `nativeview-interop` (CRDT/WM/Orchestrator are L2 and required by 18 crates; only `<Island>` compositor handoff is deferred), `nativeview-web-html` (`keep`, 0 gaps, default feature of `ui`), `nativeview-motion` (default feature of `ui`, verified Skia + Web), and `nativeview-clipboard` (verified across 7 platforms, required by `docs`).
 2. **`cargo package` blockers caught by the audit (all fixed in W1):**
    - **Dev-dependency version trap:** Root `[workspace.dependencies]` sets `version = "0.1.0"` on `publish = false` dev-only crates (`nativeview-test-support`, `nativeview-golden`, `nativeview-bench-schema`, `nativeview-progress-schema`, `nativeview-scaffold`). Because `version` is set, `cargo package` retains them as crates.io dev-deps instead of stripping path-only dev-deps. **Fix:** remove `version` from those 5 entries in root `[workspace.dependencies]`.
-   - **`[[bench]]` packaging conflict with `nativeview-test-support` (8 relocated bench targets):** Move `CountingAlloc`-backed Criterion benchmark targets from Wave 1 crates (`cli`, `dioxus`, `http-wasip2`, `layout`, `runtime`) into `packages/tools/bench` (`publish = false`, updating `packages/tools/arch-invariants/src/hygiene/bench.rs` to recognize workspace-centralized benchmarks) so `nativeview-test-support` remains strictly `publish = false` and every Wave 1 crate passes `cargo package --locked` **without `--no-verify`**.
+   - **`[[bench]]` packaging conflict with `nativeview-test-support` (8 relocated bench targets):** Move `CountingAlloc`-backed Criterion benchmark targets from Wave 1 crates (`cli`, `http-wasip2`, `layout`, `runtime`) into `packages/tools/bench` (`publish = false`, updating `packages/tools/arch-invariants/src/hygiene/bench.rs` to recognize workspace-centralized benchmarks) so `nativeview-test-support` remains strictly `publish = false` and every Wave 1 crate passes `cargo package --locked` **without `--no-verify`**.
    - **Path dependency missing `version`:** `packages/framework/sync/Cargo.toml` (`nativeview-interop`) and `packages/modules/storage/Cargo.toml` (`nativeview-abi`) omit `version = "0.1.0"`. **Fix:** add `version = "0.1.0"`.
    - **Missing `description` & bloated module tarballs:** Populate `description`, `readme = "README.md"`, `homepage.workspace = true`, `repository.workspace = true`, `keywords`, and `categories` on all 66 Wave 1 crates; add tight `include = [...]` arrays on `clipboard`, `linking`, and `system-env` (whose `build.rs` scripts already have zero `..` parent-dir reads) so `android/`, `apple/` SwiftPM wrappers, `dart/`, and `example/` subtrees are excluded from Rust tarballs.
    - **Out-of-crate `include_str!` test fixtures:** Self-contain external fixture files inside `packages/core/hybrid-spec`, `packages/core/hybrid-macros`, and `packages/core/codegen`.
@@ -250,12 +219,12 @@ A mechanical audit of all **146 Cargo workspace members** (including post-M5/M6 
 
 ### 5.2 `nativeview-cli` vs `nativeview-xtask` Split & Standalone Coupling Points
 
-W1 splits `packages/tools/cli` into a slim, pure-Rust, zero-`skia-safe`, zero-`dioxus-core` user CLI (`nativeview-cli`) and a monorepo-only contributor tool (`nativeview-xtask`, `publish = false`):
+W1 splits `packages/tools/cli` into a slim, pure-Rust, zero-`skia-safe` user CLI (`nativeview-cli`) and a monorepo-only contributor tool (`nativeview-xtask`, `publish = false`):
 
 | Crate | Path | Binary | `publish` | Workspace Dependencies | Commands Owned |
 |---|---|---|---|---|---|
 | **`nativeview-cli`** | `packages/tools/cli` | `nv` | **Wave 1** (Layer 6) | `nativeview-abi`, `nativeview-store`, `nativeview-tables`, `nativeview-engine`, `nativeview-codegen`, `nativeview-wire-core`, `nativeview-wire`, `nativeview-mdx` (8 pure-Rust crates; **zero `skia-safe`**, **zero `dioxus-core`**, **zero `build.rs` scanning `../../modules/*`**) | `nv init` / `nv new` (external app templates), `nv dev` (desktop hot-reload via prebuilt `nv-skia-shell` + `--web` standalone `[features] web` PWA mode), `nv build` (`desktop`, `ios-sim`, `android`, `web`, `web-pkg`, `rn-pkg`, `nitro-ui-pkg`, `--kit rn\|nitro-ui`), `nv run`, `nv pair`, `nv xcframework`, `nv sdk` (`install`, `path`, `verify`), `nv docs` (`validate`, `build`, `serve` taking `--site-package <crate>` or `[docs]` in `nativeview.toml`), `nv doctor` |
-| **`nativeview-xtask`** | `packages/tools/xtask` | `xtask` (`cargo xtask ...`) | `false` | Full workspace (`codegen`, all modules via `build.rs`, `bench-schema`, `progress-schema`, `scaffold`, `backend-headless`, `backend-skia`, `backend-web`, `dioxus`, `runtime`) | `cargo xtask codegen abi [--check]`, `cargo xtask inspect` *(moved here to keep `nv` zero-`dioxus-core`)*, `cargo xtask progress ...`, `cargo xtask bench ...`, `cargo xtask new module\|scene-fact`, `cargo xtask prerender` (workspace examples), `cargo xtask docs-site` (repo `nativeview-docs-site` build & `--with-examples` brotli/wasm-opt bundle automation), `cargo xtask release-stage` |
+| **`nativeview-xtask`** | `packages/tools/xtask` | `xtask` (`cargo xtask ...`) | `false` | Full workspace (`codegen`, all modules via `build.rs`, `bench-schema`, `progress-schema`, `scaffold`, `backend-headless`, `backend-skia`, `backend-web`, `runtime`) | `cargo xtask codegen abi [--check]`, `cargo xtask inspect` *(moved here to keep `nv` zero-`dioxus-core`)*, `cargo xtask progress ...`, `cargo xtask bench ...`, `cargo xtask new module\|scene-fact`, `cargo xtask prerender` (workspace examples), `cargo xtask docs-site` (repo `nativeview-docs-site` build & `--with-examples` brotli/wasm-opt bundle automation), `cargo xtask release-stage` |
 
 **6 live CLI monorepo-coupling points decoupled in W1/W2 (so `nv` works standalone against read-only `NV_SDK_ROOT`):**
 1. `packages/tools/cli/src/build/host_cache.rs` (`prebuild_runtime_spec`, `prebuild_win_a11y_spec`, `build_skia_shell`): resolve prebuilt `libnv_runtime`, `nv_accessibility_windows.{dll,dll.lib}` (optional on Windows if absent), and `nv-skia-shell` from `sdk-manifest.json` cache; fall back to `cargo build --manifest-path <sdk_root>/Cargo.toml` **only** when running inside a monorepo checkout.
@@ -271,7 +240,7 @@ Verified mechanically via `cargo metadata`: **0 normal, build, or optional depen
 
 | Layer | Count | Crates (`nativeview-*`) |
 |---|---|---|
-| **Layer 0** | 7 | `nativeview-abi-macros`, `nativeview-dioxus-macros`, `nativeview-hash`, `nativeview-i18n`, `nativeview-module-build`, `nativeview-physics`, `nativeview-timer` |
+| **Layer 0** | 7 | `nativeview-abi-macros`, `nativeview-hash`, `nativeview-i18n`, `nativeview-module-build`, `nativeview-physics`, `nativeview-timer` |
 | **Layer 1** | 2 | `nativeview-codec`, `nativeview-hybrid-spec` |
 | **Layer 2** | 3 | `nativeview-abi`, `nativeview-hybrid-macros`, `nativeview-rpc` |
 | **Layer 3** | 5 | `nativeview-codegen`, `nativeview-query`, `nativeview-server`, `nativeview-store`, `nativeview-wire-core` |
@@ -279,10 +248,10 @@ Verified mechanically via `cargo metadata`: **0 normal, build, or optional depen
 | **Layer 5** | 4 | `nativeview-engine`, `nativeview-image`, `nativeview-mdx`, `nativeview-rpc-wire` |
 | **Layer 6** | 4 | `nativeview-accessibility`, `nativeview-interop`, `nativeview-layout`, `nativeview-motion` |
 | **Layer 7** | 3 | `nativeview-backend-headless`, `nativeview-host-services`, `nativeview-sync` |
-| **Layer 8** | 7 | `nativeview-backend-skia`, `nativeview-backend-web`, `nativeview-clipboard`, `nativeview-dioxus`, `nativeview-linking`, `nativeview-runtime`, `nativeview-system-env` |
+| **Layer 8** | 7 | `nativeview-backend-skia`, `nativeview-backend-web`, `nativeview-clipboard`, `nativeview-linking`, `nativeview-runtime`, `nativeview-system-env` |
 | **Layer 9** | 6 | `nativeview-adaptive-paint`, `nativeview-backend-skia-desktop`, `nativeview-backend-web-runtime`, `nativeview-cli`, `nativeview-router`, `nativeview-web-html` |
-| **Layer 10** | 3 | `nativeview-sync-dioxus`, `nativeview-ui`, `nativeview-web-html-web` |
-| **Layer 11** | 4 | `nativeview-docs`, `nativeview-query-dioxus`, `nativeview-sync-server`, `nativeview-sync-web` |
+| **Layer 10** | 3 | `nativeview-sync-view`, `nativeview-ui`, `nativeview-web-html-web` |
+| **Layer 11** | 4 | `nativeview-docs`, `nativeview-query-view`, `nativeview-sync-server`, `nativeview-sync-web` |
 | **Layer 12** | 1 | `nativeview-ssr` |
 | **Layer 13** | 1 | `nativeview` *(new umbrella facade crate at `packages/nativeview/`)* |
 | **Total** | **66** | **21 core + 5 backends + 19 framework + 19 required modules + 1 CLI + 1 umbrella** |
@@ -293,19 +262,19 @@ Every feature in `packages/nativeview/Cargo.toml` activates **only** crates insi
 
 | Feature | Default | Enables | Target Use Case |
 |---|---|---|---|
-| `core` | Yes | `nativeview-abi`, `nativeview-codec`, `nativeview-hash`, `nativeview-store`, `nativeview-tables`, `nativeview-engine`, `nativeview-dioxus`, `nativeview-host-services`, `nativeview-interop` | Minimal Dioxus + NodeStore app (`export_nv_app!`) |
+| `core` | Yes | `nativeview-abi`, `nativeview-codec`, `nativeview-hash`, `nativeview-store`, `nativeview-tables`, `nativeview-engine`, `nativeview-host-services`, `nativeview-interop` | Minimal Dioxus + NodeStore app (`export_nv_app!`) |
 | `ui` | Yes | `core`, `nativeview-ui`, `nativeview-charts`, `nativeview-date-text`, `nativeview-gauge`, `nativeview-motion`, `nativeview-progress`, `nativeview-toggle`, `nativeview-web-html`, `nativeview-i18n`, `nativeview-timer` | Full OKLCH themed accessible UI kit + animations |
 | `router` | Yes | `core`, `nativeview-router` | Typed stack/tab routing + deep links + Web History API |
 | `headless` | No | `core`, `nativeview-layout`, `nativeview-backend-headless` | Headless semantic/layout testing & Frame-0 prerender |
 | `desktop` | No | `core`, `nativeview-layout`, `nativeview-resources`, `nativeview-runtime`, `nativeview-backend-skia`, `nativeview-backend-skia-desktop` | Embedded winit + Skia desktop runner |
 | `web` | No | `core`, `nativeview-layout`, `nativeview-backend-web`, `nativeview-backend-web-runtime`, `nativeview-island`, `nativeview-web-html` | Browser WASM DOM + hydration runtime |
-| `ssr` | No | `web`, `nativeview-ssr`, `nativeview-http-hyper`, `nativeview-server`, `nativeview-query`, `nativeview-query-dioxus` | Streaming Declarative Shadow DOM SSR over Hyper |
+| `ssr` | No | `web`, `nativeview-ssr`, `nativeview-http-hyper`, `nativeview-server`, `nativeview-query`, `nativeview-query-view` | Streaming Declarative Shadow DOM SSR over Hyper |
 | `rpc` | No | `nativeview-rpc`, `nativeview-server`, `nativeview-http-hyper` | Typed integer-keyed CBOR RPC + Tag64 invalidation |
 | `rpc-web` | No | `nativeview-rpc`, `nativeview-query`, `nativeview-http-web` | Browser `fetch` RPC + query client |
 | `rpc-wasip2` | No | `nativeview-rpc`, `nativeview-server`, `nativeview-http-wasip2` | WASI Preview 2 (`wasi:http`) edge handler |
 | `rpc-wire` | No | `rpc`, `nativeview-wire-core`, `nativeview-wire`, `nativeview-rpc-wire` | QUIC / WebTransport / WSS multiplexed RPC + push |
-| `query` | No | `core`, `nativeview-query`, `nativeview-query-dioxus`, `nativeview-timer` | Reactive flat-SoA query cache & optimistic mutations |
-| `sync` | No | `core`, `nativeview-sync`, `nativeview-sync-dioxus`, `nativeview-wire-core` | Multiplayer CRDT + presence client primitives |
+| `query` | No | `core`, `nativeview-query`, `nativeview-query-view`, `nativeview-timer` | Reactive flat-SoA query cache & optimistic mutations |
+| `sync` | No | `core`, `nativeview-sync`, `nativeview-sync-view`, `nativeview-wire-core` | Multiplayer CRDT + presence client primitives |
 | `sync-web` | No | `sync`, `nativeview-sync-web` | Browser WebTransport / WSS binary sync driver |
 | `sync-server` | No | `sync`, `nativeview-sync-server`, `nativeview-wire`, `nativeview-http-hyper`, `nativeview-server` | Unified SDUI + multiplayer sync server |
 | `fullstack` | No | `ui`, `router`, `rpc`, `query`, `ssr`, `sync` | Complete fullstack Rust app preset |
@@ -608,7 +577,7 @@ All artifacts publish under `groupId = "io.github.nativeview"`, `version = "0.1.
 ### 9.3 pub.dev Tag-Triggered OIDC Constraints
 
 - pub.dev OIDC automated publishing **strictly requires** a Git tag ref (`refType: tag`) and job-scoped `permissions: { contents: read, id-token: write }`.
-- CI installs the Flutter SDK (`subosito/flutter-action@v2`, stable channel, providing both `flutter` and `dart`), runs `flutter pub get` at workspace root, and publishes Layer 0 → Layer 4 sequentially via `scripts/publish-pub.sh` (invoking `flutter pub publish` for `sdk: flutter` packages and `dart pub publish` for pure-Dart packages, checking `https://pub.dev/api/packages/<pkg>` before uploading) after `cargo xtask codegen abi` materializes all generated Dart files.
+- CI installs the Flutter SDK (`subosito/flutter-action@v2`, stable channel, providing both `flutter` and `dart`), unpacks the Stage 1 `generated-abi` archive (no Rust toolchain needed), runs `flutter pub get` at workspace root, and publishes Layer 0 → Layer 4 sequentially via `scripts/publish-pub.sh --skip-codegen` (invoking `flutter pub publish` for `sdk: flutter` packages and `dart pub publish` for pure-Dart packages, checking `https://pub.dev/api/packages/<pkg>` before uploading).
 
 ---
 
@@ -668,6 +637,8 @@ flowchart LR
     W5 --> W6
 ```
 
+> **Historical (W1–W6 plan):** Dioxus steps below (fork cleanup, `check-upstream-dioxus.sh`, `ci-upstream-dioxus`) are obsolete since Dioxus was removed in M5 ([INV:zero-dioxus]).
+
 ### Workstream W1 — Cargo Wave 1 (66 Crates), `nativeview` Umbrella, `nativeview-cli` / `nativeview-xtask` Split & Dioxus Fork Cleanup
 
 - **Scope & Files:**
@@ -676,7 +647,7 @@ flowchart LR
   - `packages/framework/sync/Cargo.toml` & `packages/modules/storage/Cargo.toml`: add missing `version = "0.1.0"` on path deps.
   - All 66 Wave 1 `Cargo.toml` files: populate `description`, `readme`, `homepage.workspace`, `repository.workspace`, `keywords`, `categories`, and tight `include = [...]` arrays on `clipboard`, `linking`, and `system-env`.
   - All 80 non-Wave-1 `Cargo.toml` files: set `publish = false`.
-  - Move the 8 `nativeview-test-support`-dependent `[[bench]]` targets (`cli`, `dioxus`, `http-wasip2`, `layout`, `runtime`) into `packages/tools/bench` (`publish = false`) and update `packages/tools/arch-invariants/src/hygiene/bench.rs`.
+  - Move the 8 `nativeview-test-support`-dependent `[[bench]]` targets (`cli`, `http-wasip2`, `layout`, `runtime`) into `packages/tools/bench` (`publish = false`) and update `packages/tools/arch-invariants/src/hygiene/bench.rs`.
   - `packages/core/{hybrid-spec,hybrid-macros,codegen}`: self-contain out-of-crate `include_str!` test fixtures.
   - `packages/nativeview/{Cargo.toml,src/lib.rs,README.md}`: create umbrella facade crate implementing the §5.4 feature table.
   - `packages/tools/cli/` & `packages/tools/xtask/`: split repo-internal subcommands (`codegen`, `inspect`, `progress`, `bench`, `new module`, `new scene-fact`, `prerender`, `docs-site`) and `build.rs` module scanner into `nativeview-xtask`; slim `nativeview-cli` (`nv`) to pure-Rust workspace deps; add `nv sdk install|path|verify`, `nv docs --site-package`, standalone `nv dev --web`, and decouple the 6 CLI coupling points (`host_cache.rs`, `ios_bundle.rs`, `android/bundle.rs`, `native_libs.rs`, `dev/`, `xcframework.rs`) with strict read-only `NV_SDK_ROOT` enforcement; remove L1 `canvas/cxx/include` from `kit_runtime.rs`.
@@ -690,7 +661,7 @@ flowchart LR
   # Prove upstream dioxus-core 0.7.10 compiles without [patch.crates-io]:
   scripts/check-upstream-dioxus.sh
   # Full tarball verification (NO --no-verify) on all 7 Layer-0 crates:
-  for c in nativeview-abi-macros nativeview-dioxus-macros nativeview-hash nativeview-i18n nativeview-module-build nativeview-physics nativeview-timer; do
+  for c in nativeview-abi-macros nativeview-hash nativeview-i18n nativeview-module-build nativeview-physics nativeview-timer; do
     cargo package --locked -p "$c"
   done
   cargo package --locked -p nativeview-cli --no-verify

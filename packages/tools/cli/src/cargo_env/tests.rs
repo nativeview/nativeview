@@ -11,7 +11,7 @@ const SAMPLE_META: &[u8] = br#"{
             "id": "path+file:///ext#my-ext-app@0.1.0",
             "name": "my-ext-app",
             "manifest_path": "/ext/Cargo.toml",
-            "features": { "default": ["cdylib-export"], "cdylib-export": [] },
+            "features": { "default": ["web"], "web": [] },
             "targets": [
                 { "name": "custom_lib", "kind": ["rlib", "cdylib"] }
             ]
@@ -37,8 +37,8 @@ fn parses_metadata_targets_features_and_selects_cdylib_packages() {
     assert_eq!(meta.packages.len(), 2);
     assert_eq!(meta.packages[0].id, "path+file:///ext#my-ext-app@0.1.0");
     assert_eq!(meta.packages[0].cdylib_name.as_deref(), Some("custom_lib"));
-    assert!(meta.packages[0].has_feature("cdylib-export"));
-    assert!(!meta.packages[1].has_feature("cdylib-export"));
+    assert!(meta.packages[0].has_feature("web"));
+    assert!(!meta.packages[1].has_feature("web"));
     assert_eq!(meta.packages[1].cdylib_name, None);
     assert_eq!(meta.packages[1].bin_names, vec!["my-tool"]);
 

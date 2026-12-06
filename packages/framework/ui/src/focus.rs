@@ -1,11 +1,9 @@
 //! Deterministic focus management and keyboard navigation engine (`FocusScope`, `FocusTrap`,
 //! and `RovingFocus`) for accessible dialogs, popovers, tabs, menus, and toolbars.
 
-use dioxus_core::{provide_context, try_consume_context, use_hook, Element};
-use dioxus_core_macro::{component, Props};
-use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nativeview_dioxus::rsx;
+use nativeview_reactive::{provide_context, try_use_context, LocalSignal};
 use nativeview_tables::{FocusModality, LayoutDirection};
+use nativeview_view::{component, AnyView, View};
 
 /// Axis orientation for roving keyboard navigation and layout primitives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -542,26 +540,27 @@ impl RovingFocus {
 
 /// Provides a shared [`FocusScope`] signal to descendant components for cross-widget focus tracking.
 #[component]
-pub fn FocusScopeProvider(children: Element) -> Element {
-    let _scope = use_hook(|| provide_context(Signal::new(FocusScope::new())));
-    rsx! { {children} }
+pub fn FocusScopeProvider(children: AnyView) -> impl View {
+    provide_context(LocalSignal::new(FocusScope::new()));
+    children
 }
 
 /// Returns the shared [`FocusScope`] signal from the nearest [`FocusScopeProvider`], if mounted.
-pub fn use_focus_scope() -> Option<Signal<FocusScope>> {
-    try_consume_context::<Signal<FocusScope>>()
+pub fn use_focus_scope() -> Option<LocalSignal<FocusScope>> {
+    try_use_context::<LocalSignal<FocusScope>>()
 }
 
 /// Helper to read the currently focused ID from the nearest [`FocusScopeProvider`].
 pub fn current_focused_id() -> Option<String> {
-    use_focus_scope().and_then(|sig| sig.read().active().map(str::to_owned))
+    use_focus_scope().and_then(|sig| sig.with(|s| s.active().map(str::to_owned)))
 }
 
 /// Helper to update active focus inside the nearest [`FocusScopeProvider`], if present.
 pub fn notify_focus_scope(id: &str) {
-    if let Some(mut sig) = use_focus_scope() {
-        let mut scope = sig.write();
-        scope.register(id);
-        scope.focus(id);
+    if let Some(sig) = use_focus_scope() {
+        sig.with_mut(|scope| {
+            scope.register(id);
+            scope.focus(id);
+        });
     }
 }

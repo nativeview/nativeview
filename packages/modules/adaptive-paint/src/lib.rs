@@ -7,15 +7,11 @@
 //! 2. `dark_*` is `Some` -> custom Light/Dark pair (Light from `Visual`/`Typography`, Dark here).
 //! 3. Otherwise -> fixed `Visual`/`Typography` RGBA.
 
-#[cfg(feature = "dioxus")]
-pub mod style_ext;
 #[cfg(feature = "style")]
 pub mod typed_style_ext;
 #[cfg(feature = "view")]
 pub mod view_ext;
 
-#[cfg(feature = "dioxus")]
-pub use style_ext::AdaptiveStyleExt;
 #[cfg(feature = "style")]
 pub use typed_style_ext::TypedStyleAdaptiveExt;
 #[cfg(feature = "view")]

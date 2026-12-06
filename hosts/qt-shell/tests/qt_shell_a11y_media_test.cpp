@@ -9,10 +9,14 @@
 #include <nv/host/core_resources.hpp>
 #include <nv/host/testing/scratch_dir.hpp>
 #include <nv/image/image_source.hpp>
+#if NV_MOD_IMAGE
+#include <nv/assets/nv_asset_file.hpp>
+#endif
 
 #include <QAccessible>
 #include <QGraphicsOpacityEffect>
 
+#include <filesystem>
 #include <fstream>
 #include <vector>
 
@@ -300,6 +304,20 @@ void test_url_policy() {
                           "https://example.com/a.png", "file:///tmp/%00a.png"}) {
     NV_CHECK(!decodes(url));
   }
+  // `asset://` resolves `<exe dir>/assets` under the shared nativeview-assets path policy.
+  const std::filesystem::path icons = nv::assets::default_root() / "icons";
+  std::filesystem::create_directories(icons);
+  std::filesystem::copy_file(tmp, icons / "nv qt asset.png", std::filesystem::copy_options::overwrite_existing);
+  NV_CHECK(decodes("asset://icons/nv%20qt%20asset.png") && decodes(" ASSET://icons/nv%20qt%20asset.png"));
+  for (const char* url : {"asset://../nv%20qt%20asset.png", "asset://%2e%2e/icons/nv%20qt%20asset.png",
+                          "asset:///etc/passwd", "asset://icons", "asset://icons/missing.png",
+                          "asset://icons%00/nv%20qt%20asset.png", "asset://icons\\nv%20qt%20asset.png"}) {
+    NV_CHECK(!decodes(url));
+  }
+  std::error_code ec;
+  std::filesystem::remove(icons / "nv qt asset.png", ec);
+  std::filesystem::remove(icons, ec);
+  std::filesystem::remove(icons.parent_path(), ec);
 #endif
   NvQtWidget widget(QtHostConfig{.width = 100.0f, .height = 100.0f});
   NV_CHECK(!widget.host().activate(1u, false, 0.0f, 0.0f));

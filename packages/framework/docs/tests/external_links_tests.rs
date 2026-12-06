@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use nativeview_abi::{EventBatchBuf, FrameId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_dioxus::dioxus_elements::backend::{StoreBackend, Viewport};
+use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_docs::{
     create_docs_surface_with_viewport, default_component_registry, DocsHostServices,
     DocsSiteConfig, DocsViewport, PlaygroundRegistry,

@@ -21,7 +21,6 @@ PACKAGE_SDK_SCRIPT = SCRIPTS_DIR / "package-sdk.sh"
 BUILD_XCF_SCRIPT = SCRIPTS_DIR / "build-xcframework.sh"
 INSTALLER_SH_SCRIPT = SCRIPTS_DIR / "installers/nativeview-installer.sh"
 INSTALLER_PS1_SCRIPT = SCRIPTS_DIR / "installers/nativeview-installer.ps1"
-UPSTREAM_DIOXUS_SCRIPT = SCRIPTS_DIR / "check-upstream-dioxus.sh"
 
 BUNDLE1_FILES: tuple[Path, ...] = (
     PACKAGE_SDK_SCRIPT,
@@ -30,7 +29,6 @@ BUNDLE1_FILES: tuple[Path, ...] = (
     INSTALLER_SH_SCRIPT,
     INSTALLER_PS1_SCRIPT,
     HOMEBREW_SCRIPT,
-    UPSTREAM_DIOXUS_SCRIPT,
     Path(__file__).resolve(),
 )
 
@@ -659,7 +657,7 @@ class PackageSdkAndInstallerTest(unittest.TestCase):
         self.assertNotIn("trap cleanup EXIT INT TERM", sh_text)
 
     def test_help_flags_succeed_on_all_cli_scripts(self) -> None:
-        for script in (PACKAGE_SDK_SCRIPT, BUILD_XCF_SCRIPT, INSTALLER_SH_SCRIPT, UPSTREAM_DIOXUS_SCRIPT):
+        for script in (PACKAGE_SDK_SCRIPT, BUILD_XCF_SCRIPT, INSTALLER_SH_SCRIPT):
             res = subprocess.run([str(script), "--help"], capture_output=True, text=True, check=False)
             self.assertEqual(res.returncode, 0, msg=f"{script.name} --help failed: {res.stderr}")
             self.assertIn("Usage:", res.stdout)

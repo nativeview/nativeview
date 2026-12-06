@@ -89,13 +89,20 @@ GRADLE_PROPERTY_FILES: tuple[str, ...] = (
 
 GRADLE_PUBLISH_FILES: tuple[str, ...] = (
     "gradle/publish-settings.gradle.kts",
+    "gradle/publish-build.gradle.kts",
 )
 
 GRADLE_PROP_VERSION_RE = re.compile(
     r"^\s*(?:version|VERSION_NAME|nativeviewVersion)\s*=\s*([^\s#]+)\s*$"
 )
+GRADLE_KTS_GET_OR_ELSE_RE = re.compile(
+    r'providers\.gradleProperty\("nativeviewVersion"\)\.getOrElse\("([^"]+)"\)'
+)
 GRADLE_KTS_VERSION_RE = re.compile(
     r'^\s*(?:val\s+releaseVersion\s*=|version\s*=)\s*"([^"]+)"'
+)
+GRADLE_SETTINGS_ARTIFACT_RE = re.compile(
+    r'"(nativeview-[A-Za-z0-9-]+)"\s+to\s+"([^"]+)"'
 )
 PUBSPEC_VERSION_RE = re.compile(r"^version:\s*([^\s#]+)\s*$")
 PODSPEC_VERSION_RE = re.compile(r"""^\s*s\.version\s*=\s*['"]([^'"]+)['"]""")
@@ -157,10 +164,20 @@ def parse_gradle_kts_version(kts_path: Path) -> str | None:
         line = raw.strip()
         if not line or line.startswith("//"):
             continue
+        m_prop = GRADLE_KTS_GET_OR_ELSE_RE.search(line)
+        if m_prop:
+            return m_prop.group(1).strip()
         m = GRADLE_KTS_VERSION_RE.match(line)
         if m:
             return m.group(1).strip()
     return None
+
+
+def discover_gradle_wave1_projects(settings_path: Path) -> list[str]:
+    if not settings_path.is_file():
+        return []
+    text = settings_path.read_text(encoding="utf-8")
+    return [m.group(2) for m in GRADLE_SETTINGS_ARTIFACT_RE.finditer(text)]
 
 
 def parse_pubspec_version(pubspec_path: Path) -> str | None:
@@ -228,6 +245,23 @@ def check_versions(repo_root: Path, expected: str, strict: bool = False) -> list
             gradle_found = True
             status = "OK" if actual == expected else "MISMATCH"
             results.append(CheckResult("gradle", rel, expected, actual, status))
+
+    publish_settings = repo_root / "gradle/publish-settings.gradle.kts"
+    if publish_settings.is_file():
+        for proj_dir in discover_gradle_wave1_projects(publish_settings):
+            rel = f"{proj_dir}/build.gradle.kts"
+            path = repo_root / rel
+            if not path.is_file():
+                if strict:
+                    results.append(CheckResult("gradle", rel, expected, None, "MISSING"))
+                continue
+            actual = parse_gradle_kts_version(path)
+            if actual is not None:
+                gradle_found = True
+                status = "OK" if actual == expected else "MISMATCH"
+                results.append(CheckResult("gradle", rel, expected, actual, status))
+            elif strict:
+                results.append(CheckResult("gradle", rel, expected, None, "MISMATCH"))
 
     if strict and not gradle_found:
         results.append(

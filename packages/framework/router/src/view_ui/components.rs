@@ -1,5 +1,4 @@
-//! Declarative `nativeview-view` router provider components: [`RouterProvider`] and [`Tabs`]
-//! (alias [`TabRouterProvider`]).
+//! Declarative `nativeview-view` router provider components: [`RouterProvider`] and [`Tabs`].
 
 use std::cell::{Cell, RefCell};
 use std::fmt::Debug;
@@ -162,9 +161,10 @@ impl<R: Routable> RouterProvider<R> {
         let shared_adapter: Rc<RefCell<Option<WebHistoryAdapter<R, crate::BrowserHistoryBackend>>>> =
             Rc::new(RefCell::new(Some(adapter)));
         let for_factory = Rc::clone(&shared_adapter);
-        let shared_driver_slot: Rc<
-            RefCell<Option<Rc<RefCell<WebHistoryNavDriver<R, crate::BrowserHistoryBackend>>>>>,
-        > = Rc::new(RefCell::new(None));
+        type SharedBrowserDriver<R> =
+            Rc<RefCell<WebHistoryNavDriver<R, crate::BrowserHistoryBackend>>>;
+        let shared_driver_slot: Rc<RefCell<Option<SharedBrowserDriver<R>>>> =
+            Rc::new(RefCell::new(None));
         let slot_for_factory = Rc::clone(&shared_driver_slot);
 
         self.history_builder = Some(Box::new(move |mut router, hydrated_uri| {
@@ -325,9 +325,6 @@ pub struct Tabs<T: Copy + Eq + Ord + Debug + 'static, R: Routable> {
     render_modal: Option<RouteRenderer<R>>,
     child: Option<AnyView>,
 }
-
-/// Alias for [`Tabs`] matching [`crate::dioxus_ui::TabRouterProvider`].
-pub type TabRouterProvider<T, R> = Tabs<T, R>;
 
 impl<T: Copy + Eq + Ord + Debug + 'static, R: Routable> Tabs<T, R> {
     /// Creates a multi-tab router provider from `tabs` and `initial_tab`.

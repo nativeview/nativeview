@@ -15,16 +15,16 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use common::UiHarness;
 use nativeview_abi::{FrameId, SurfaceId};
 use nativeview_backend_web::{MemorySnapshotStorage, SnapshotStorage, WebBackend};
-use nativeview_dioxus::elements::backend::StoreBackend;
-use nativeview_dioxus::prelude::*;
+use nativeview_engine::StoreBackend;
 use nativeview_motion::MotionPreference;
-use nativeview_dioxus::DioxusSurface;
+use nativeview_reactive::LocalSignal;
 use nativeview_ui::prelude::*;
-use nativeview_web_html_web::register_web_html_systems;
 use nativeview_ui::{
     decode_form_draft, encode_form_draft, FormDraftError, FormDraftStore,
     NativeFileFormDraftStorage, StringKeyValueDraftBackend, StringKeyValueFormDraftStorage,
 };
+use nativeview_view::{view, ReactiveSurface, Text, View};
+use nativeview_web_html_web::register_web_html_systems;
 
 struct SnapshotStorageBridge(MemorySnapshotStorage);
 
@@ -44,8 +44,7 @@ impl StringKeyValueDraftBackend for SnapshotStorageBridge {
     }
 }
 
-#[component]
-fn NativeWebPrimitivesShowcase() -> Element {
+fn native_web_primitives_showcase() -> impl View {
     let items = vec![
         MenuItem::new("copy", "Copy"),
         MenuItem::new("delete", "Delete").destructive(true),
@@ -55,12 +54,10 @@ fn NativeWebPrimitivesShowcase() -> Element {
         AccordionItem::new("q2", "How are overlays styled?", "Via NV base reset & top layer."),
     ];
 
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
-            Col {
-                padding: 16.0, gap: 12.0,
-                Dialog {
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
+            Col(padding: 16.0, gap: 12.0) {
+                Dialog(
                     id: "confirm-modal",
                     test_id: "confirm-modal",
                     open: false,
@@ -68,18 +65,20 @@ fn NativeWebPrimitivesShowcase() -> Element {
                     close_label: "Dismiss",
                     title: "Confirm Deploy",
                     description: "Ship Wave S1 to production?",
-                    text { "Zero-JS native dialog body." }
+                ) {
+                    Text("Zero-JS native dialog body.")
                 }
-                Popover {
+                Popover(
                     test_id: "info-popover",
                     open: false,
                     keep_mounted: true,
                     trigger_label: "More Info",
                     anchor_rect: Rect::new(40.0, 80.0, 120.0, 36.0),
                     viewport: Viewport::new(800.0, 600.0),
-                    text { "Native Popover API content" }
+                ) {
+                    Text("Native Popover API content")
                 }
-                DropdownMenu {
+                DropdownMenu(
                     test_id: "row-menu",
                     open: false,
                     keep_mounted: true,
@@ -87,38 +86,41 @@ fn NativeWebPrimitivesShowcase() -> Element {
                     items: items,
                     anchor_rect: Rect::new(40.0, 140.0, 120.0, 36.0),
                     viewport: Viewport::new(800.0, 600.0),
-                }
-                Disclosure {
+                )
+                Disclosure(
                     id: "adv-opts",
                     test_id: "adv-opts",
                     summary: "Advanced Options",
                     default_open: true,
-                    text { "Zero-JS disclosure panel" }
+                ) {
+                    Text("Zero-JS disclosure panel")
                 }
-                Accordion {
+                Accordion(
                     test_id: "faq-acc",
                     exclusive: true,
-                    default_open_id: Some("q1".into()),
+                    default_open_id: "q1",
                     items: faq,
-                }
-                Form {
+                )
+                Form(
                     id: "signup-form",
                     test_id: "signup-form",
                     method: FormSubmitMethod::Post,
                     action: "/api/signup",
                     novalidate: true,
-                    FormField {
+                ) {
+                    FormField(
                         name: "email",
                         label: "Email",
                         input_type: "email",
                         required: true,
                         placeholder: "ada@nv.dev",
-                    }
-                    FormSubmitButton {
+                    )
+                    FormSubmitButton(
                         test_id: "signup-submit",
                         name: "intent",
                         value: "create",
-                        "Create Account"
+                    ) {
+                        Text("Create Account")
                     }
                 }
             }
@@ -128,11 +130,12 @@ fn NativeWebPrimitivesShowcase() -> Element {
 
 #[test]
 fn native_overlays_disclosure_accordion_and_form_emit_exact_html5_and_hydrate_zero_mismatches() {
-    let mut surface = DioxusSurface::new(SurfaceId::ROOT, NativeWebPrimitivesShowcase);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, native_web_primitives_showcase);
 
     let mut web = WebBackend::new();
     register_web_html_systems(web.table_registry_mut());
-    web.table_registry_mut().register(nativeview_text_input_web::TextInputWebSystem::new());
+    web.table_registry_mut()
+        .register(nativeview_text_input_web::TextInputWebSystem::new());
     surface.commit_to(FrameId(1), &mut web).unwrap();
 
     let ssr = web.render_ssr(surface.store());
@@ -149,7 +152,10 @@ fn native_overlays_disclosure_accordion_and_form_emit_exact_html5_and_hydrate_ze
 
         // Native Popover API + DropdownMenu preserving positioning.rs geometry.
         assert!(html.contains("popover=\"auto\""), "{html}");
-        assert!(html.contains("popovertarget=\"info-popover-content\""), "{html}");
+        assert!(
+            html.contains("popovertarget=\"info-popover-content\""),
+            "{html}"
+        );
         assert!(html.contains("popovertargetaction=\"toggle\""), "{html}");
         assert!(html.contains("command=\"toggle-popover\""), "{html}");
         assert!(html.contains("popovertarget=\"row-menu-menu\""), "{html}");
@@ -179,7 +185,9 @@ fn native_overlays_disclosure_accordion_and_form_emit_exact_html5_and_hydrate_ze
     {
         let mut hydrated = WebBackend::hydrate_from_ssr(&ssr);
         register_web_html_systems(hydrated.table_registry_mut());
-        hydrated.table_registry_mut().register(nativeview_text_input_web::TextInputWebSystem::new());
+        hydrated
+            .table_registry_mut()
+            .register(nativeview_text_input_web::TextInputWebSystem::new());
         hydrated
             .commit(surface.store(), surface.last_changes())
             .unwrap();
@@ -200,22 +208,25 @@ fn disclosure_spring_animates_smoothly_and_respects_reduced_motion() {
     assert_eq!(spring.progress(), 0.0);
     spring.set_open(true);
     let mid = spring.step(1.0 / 60.0);
-    assert!(mid > 0.0 && mid < 1.0, "expected animated progress, got {mid}");
+    assert!(
+        mid > 0.0 && mid < 1.0,
+        "expected animated progress, got {mid}"
+    );
     for _ in 0..120 {
         spring.step(1.0 / 60.0);
     }
     assert!((spring.progress() - 1.0).abs() < 0.02);
 
-    let mut reduced = DisclosureSpring::new(false).with_motion_preference(MotionPreference::Reduce);
+    let mut reduced =
+        DisclosureSpring::new(false).with_motion_preference(MotionPreference::Reduce);
     reduced.set_open(true);
     assert_eq!(reduced.progress(), 1.0);
     assert!(reduced.is_settled());
 }
 
-#[component]
-fn InteractiveDisclosureAndFormApp() -> Element {
-    let mut submitted_log = use_signal(|| String::from("none"));
-    let ctrl = use_signal(|| {
+fn interactive_disclosure_and_form_app() -> impl View {
+    let submitted_log = LocalSignal::new(String::from("none"));
+    let ctrl = LocalSignal::new({
         let mut c = FormController::with_persistence("profile-form", MemoryFormDraftStorage::new());
         c.register_text_field("email", "");
         c.register_text_field("bio", "");
@@ -234,43 +245,43 @@ fn InteractiveDisclosureAndFormApp() -> Element {
         AccordionItem::new("b", "Section B", "Body B"),
     ];
 
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
-            Col {
-                padding: 12.0, gap: 10.0,
-                Accordion {
+    let log_text = Text(move || submitted_log.get()).test_id("submitted-log");
+
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
+            Col(padding: 12.0, gap: 10.0) {
+                Accordion(
                     test_id: "faq",
                     exclusive: true,
-                    default_open_id: Some("a".into()),
+                    default_open_id: "a",
                     items: faq,
-                }
-                Form {
+                )
+                Form(
                     test_id: "profile-form",
                     method: FormSubmitMethod::Post,
                     action: "/profile",
-                    controller: Some(ctrl),
+                    controller: ctrl,
                     on_submit: move |payload: FormSubmitPayload| {
                         let email = payload.values.get("email").cloned().unwrap_or_default();
                         let bio = payload.values.get("bio").cloned().unwrap_or_default();
                         submitted_log.set(format!("{email}|{bio}"));
                     },
-                    FormField {
+                ) {
+                    FormField(
                         name: "email",
                         test_id: "email-field",
                         label: "Email",
-                    }
-                    FormField {
+                    )
+                    FormField(
                         name: "bio",
                         test_id: "bio-field",
                         label: "Bio",
-                    }
-                    FormSubmitButton {
-                        test_id: "save-btn",
-                        "Save"
+                    )
+                    FormSubmitButton(test_id: "save-btn") {
+                        Text("Save")
                     }
                 }
-                text { test_id: "submitted-log", "{submitted_log}" }
+                {log_text}
             }
         }
     }
@@ -278,7 +289,7 @@ fn InteractiveDisclosureAndFormApp() -> Element {
 
 #[test]
 fn interactive_accordion_and_form_validation_dirty_tracking_and_submit() {
-    let mut h = UiHarness::new(InteractiveDisclosureAndFormApp);
+    let mut h = UiHarness::new(interactive_disclosure_and_form_app);
 
     // Exclusive accordion: A starts open, pressing B closes A and opens B.
     assert_eq!(h.raw_bool(h.find("faq-item-a"), "open"), Some(true));
@@ -288,11 +299,17 @@ fn interactive_accordion_and_form_validation_dirty_tracking_and_submit() {
     assert_eq!(h.raw_bool(h.find("faq-item-b"), "open"), Some(true));
 
     // Form starts clean (`data-nv-dirty="false"`).
-    assert_eq!(h.raw_str(h.find("profile-form"), "data-nv-dirty"), Some("false"));
+    assert_eq!(
+        h.raw_str(h.find("profile-form"), "data-nv-dirty"),
+        Some("false")
+    );
 
     // Typing invalid email marks form dirty, blur reveals validation error, submit blocks.
     h.text_change("email-field", "invalid-email");
-    assert_eq!(h.raw_str(h.find("profile-form"), "data-nv-dirty"), Some("true"));
+    assert_eq!(
+        h.raw_str(h.find("profile-form"), "data-nv-dirty"),
+        Some("true")
+    );
     h.blur("email-field");
     assert_eq!(h.raw_str(h.find("email-field"), "ariaInvalid"), Some("true"));
     h.press("save-btn");
@@ -303,7 +320,10 @@ fn interactive_accordion_and_form_validation_dirty_tracking_and_submit() {
     h.text_change("bio-field", "Systems engineer");
     h.press("save-btn");
     assert_eq!(h.text_of("submitted-log"), "ada@nv.dev|Systems engineer");
-    assert_eq!(h.raw_str(h.find("profile-form"), "data-nv-dirty"), Some("false"));
+    assert_eq!(
+        h.raw_str(h.find("profile-form"), "data-nv-dirty"),
+        Some("false")
+    );
 }
 
 #[test]
@@ -321,7 +341,11 @@ fn form_draft_store_persists_across_state_file_crash_reopen_and_clears_on_submit
         ctrl.register_text_field("email", "");
         ctrl.register_text_field("city", "");
         ctrl.add_text_validator("email", |v| {
-            if v.contains('@') { Ok(()) } else { Err("Invalid".into()) }
+            if v.contains('@') {
+                Ok(())
+            } else {
+                Err("Invalid".into())
+            }
         });
 
         ctrl.set_text("email", "grace@nv.dev");
@@ -383,7 +407,8 @@ fn form_draft_store_works_with_memory_snapshot_storage_and_rejects_corruption_pl
     assert_eq!(decode_form_draft(&blob), None);
 
     // 2. Persist through MemorySnapshotStorage via StringKeyValueFormDraftStorage.
-    let adapter = StringKeyValueFormDraftStorage::new(SnapshotStorageBridge(MemorySnapshotStorage::new()));
+    let adapter =
+        StringKeyValueFormDraftStorage::new(SnapshotStorageBridge(MemorySnapshotStorage::new()));
     let mut store = FormDraftStore::new(adapter);
     let written = store.save_fields("article-new", &fields).unwrap();
     assert!(written > 0);
@@ -412,6 +437,7 @@ fn form_draft_store_works_with_memory_snapshot_storage_and_rejects_corruption_pl
 #[test]
 fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_submit_replay() {
     use std::sync::Mutex;
+
     use nativeview_backend_web::CapturedPreHydrationEvent;
     use nativeview_store::NvTable;
     use nativeview_tables::TestIdExt;
@@ -421,17 +447,15 @@ fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_su
     static SUBMITTED: Mutex<Vec<BTreeMap<String, String>>> = Mutex::new(Vec::new());
     SUBMITTED.lock().unwrap().clear();
 
-    #[component]
-    fn ReplayFormApp() -> Element {
-        let ctrl = use_signal(|| {
+    fn replay_form_app() -> impl View {
+        let ctrl = LocalSignal::new({
             let mut c = FormController::new();
             c.register_text_field("email", "ada@nv.dev");
             c
         });
-        rsx! {
-            ThemeProvider {
-                theme: Theme::LIGHT,
-                Form {
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                Form(
                     id: "replay-form",
                     test_id: "replay-form",
                     method: FormSubmitMethod::Post,
@@ -440,21 +464,21 @@ fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_su
                     on_submit: move |payload: FormSubmitPayload| {
                         SUBMITTED.lock().unwrap().push(payload.values);
                     },
-                    FormField {
+                ) {
+                    FormField(
                         name: "email",
                         label: "Email",
                         test_id: "replay-email",
-                    }
-                    FormSubmitButton {
-                        test_id: "replay-submit",
-                        "Sign In"
+                    )
+                    FormSubmitButton(test_id: "replay-submit") {
+                        Text("Sign In")
                     }
                 }
             }
         }
     }
 
-    let mut surface = DioxusSurface::new(SurfaceId::ROOT, ReplayFormApp);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, replay_form_app);
     let mut server = WebBackend::new();
     register_web_html_systems(server.table_registry_mut());
     server.register_table_system(nativeview_text_input_web::TextInputWebSystem::new());
@@ -483,7 +507,9 @@ fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_su
         "<Form> must not suppress child DOM reconciliation or hydration"
     );
     assert!(
-        !server.table_registry().has_value_control_on(surface.store(), form_id),
+        !server
+            .table_registry()
+            .has_value_control_on(surface.store(), form_id),
         "<Form> must not register as a VALUE_CONTROL"
     );
     assert!(surface.store().has::<HtmlForm>(form_id));
@@ -508,7 +534,9 @@ fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_su
         value: String::new(),
         age_ms: 12,
     }]);
-    client.commit(surface.store(), surface.last_changes()).unwrap();
+    client
+        .commit(surface.store(), surface.last_changes())
+        .unwrap();
 
     let report = client.hydration_report();
     assert!(
@@ -526,6 +554,10 @@ fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_su
     client.drain_events(&mut batch);
     surface.dispatch_events(batch.as_validated());
     let seen = SUBMITTED.lock().unwrap().clone();
-    assert_eq!(seen.len(), 1, "replayed HtmlFormEvent::Submit must trigger Form on_submit once");
+    assert_eq!(
+        seen.len(),
+        1,
+        "replayed HtmlFormEvent::Submit must trigger Form on_submit once"
+    );
     assert_eq!(seen[0].get("email").map(String::as_str), Some("ada@nv.dev"));
 }

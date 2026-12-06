@@ -11,6 +11,15 @@ use nativeview_arch_invariants::{
 // Repo hygiene & benchmark / CountingAlloc coverage
 // ============================================================================
 
+/// Enforces [INV:generated-table-values].
+#[test]
+fn no_hand_written_nv_table_value_mirrors() {
+    assert_no_violations(
+        "No hand-written struct mirroring an NvTable's fields (use the generated `<Table>Value`)",
+        &hygiene::table_values::check_no_hand_written_table_values(repo_index()),
+    );
+}
+
 /// Enforces [INV:backlog-open-only], [INV:generated-files-hygiene], and [INV:max-650-lines].
 #[test]
 fn repo_hygiene_backlog_artifacts_buzzwords_personal_paths_readmes_and_650_line_ratchet() {
@@ -39,7 +48,7 @@ fn repo_hygiene_backlog_artifacts_buzzwords_personal_paths_readmes_and_650_line_
     assert_no_violations("Tone::solid is only a fill (WCAG 1.4.11)", &theme_hygiene::check_solid_only_as_fill(idx));
     assert_no_violations("No theme mode scraped from the rendered tree", &theme_hygiene::check_no_theme_tree_scraping(idx));
     assert_no_violations(
-        "Zero author-facing RSX `style:` attributes and zero `style: Option<String>` component props (zero runtime CSS parser)",
+        "Zero author-facing view! `style:` attributes and zero `style: Option<String>` component props (zero runtime CSS parser)",
         &inline_style_keys::check_no_inline_css_style_attrs(idx),
     );
 
@@ -93,7 +102,7 @@ fn no_retired_reloc_mmap_snapshot_paths_symbols_or_memmap2_deps() {
         &hygiene::check_banned_legacy_persistence_symbols(idx),
     );
     assert_no_violations(
-        "Zero direct memmap2 dependencies workspace-wide and zero transitive memmap2 in core (non-dioxus) / headless / web",
+        "Zero direct memmap2 dependencies workspace-wide and zero transitive memmap2 in core / headless / web",
         &dag::check_no_memmap2_dep(&idx.graph),
     );
 }
@@ -136,7 +145,7 @@ fn table_hygiene_platform_purity_and_codegen_53bit() {
     }
 
     assert_no_violations(
-        "NvTable field hygiene (#[bits], sentinels, split bools), Unset variants, SET_* masks, Tier-1 encode/decode_bytes, dioxus numeric->String",
+        "NvTable field hygiene (#[bits], sentinels, split bools), Unset variants, SET_* masks, Tier-1 encode/decode_bytes",
         &v_table,
     );
     assert_no_violations(

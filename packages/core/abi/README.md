@@ -24,7 +24,7 @@ assert_eq!(empty.node_capacity, 0);
 ## Dependency Invariants
 
 - **Depends on**: `nativeview-abi-macros`, `nativeview-hash`, `serde`, `rustc-hash`.
-- **Must NOT depend on**: `dioxus*`, `serde_json`, `web-sys`, `js-sys`, `wasm-bindgen`, `skia-safe`, `packages/modules/*`, or `hosts/*`.
+- **Must NOT depend on**: `serde_json`, `web-sys`, `js-sys`, `wasm-bindgen`, `skia-safe`, `packages/modules/*`, or `hosts/*`.
 
 ## Verification
 

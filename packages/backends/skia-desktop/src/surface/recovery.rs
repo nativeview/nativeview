@@ -7,6 +7,7 @@ use nativeview_backend_skia::gpu::{
     GpuBackendKind, GpuContextLossReason, GpuFramePresenter, MemoryPressureLevel,
 };
 use nativeview_engine::VsyncPacer;
+use nativeview_resources::MemoryPressureHub;
 
 use crate::multi_window::{
     attach_hardware_presenter, create_cpu_presenter, create_presenter, SurfaceWindow,
@@ -339,6 +340,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     /// in-flight `Vacant` recovery backoff timers) while keeping `DesktopSession` UI state,
     /// `CompositorScene`, and CPU caches intact.
     pub(crate) fn handle_suspended(&mut self) {
+        let _ = MemoryPressureHub::global().notify(MemoryPressureLevel::Background);
         if let Some(primary) = self.primary_session.as_mut() {
             primary.trim_memory(MemoryPressureLevel::Background);
         }
@@ -391,8 +393,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
     }
 
-    /// Trims per-window GPU/renderer caches and registered plugin caches on OS memory pressure.
+    /// Broadcasts OS memory pressure once to [`MemoryPressureHub::global`], then trims per-window
+    /// `!Send` GPU/renderer presenters and private session caches in strict drop order.
     pub(crate) fn handle_memory_pressure(&mut self, level: MemoryPressureLevel) {
+        let _ = MemoryPressureHub::global().notify(level);
         if let Some(primary) = self.primary_session.as_mut() {
             primary.trim_memory(level);
         }

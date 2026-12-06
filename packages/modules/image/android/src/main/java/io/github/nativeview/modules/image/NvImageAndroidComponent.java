@@ -20,7 +20,6 @@ import io.github.nativeview.modules.image.generated.NvImageTables;
 public final class NvImageAndroidComponent implements NvAndroidNativeViewComponent {
     private final NvBitmapCache cache;
     private NvResourceViews resources;
-    private Runnable unregisterCallbacks;
 
     public NvImageAndroidComponent() {
         this(NvBitmapCache.shared());
@@ -88,19 +87,16 @@ public final class NvImageAndroidComponent implements NvAndroidNativeViewCompone
             resources.clear();
             resources = null;
         }
-        if (unregisterCallbacks != null) {
-            final Runnable r = unregisterCallbacks;
-            unregisterCallbacks = null;
-            r.run();
-        }
+    }
+
+    @Override
+    public void onMemoryPressure(int level) {
+        cache.trimMemory(level);
     }
 
     private NvResourceViews ensureResources(Context context) {
         if (resources == null) {
             resources = new NvResourceViews(context, cache);
-            if (context != null) {
-                unregisterCallbacks = cache.registerComponentCallbacks(context);
-            }
         }
         return resources;
     }

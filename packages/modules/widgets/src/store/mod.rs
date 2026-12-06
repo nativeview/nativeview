@@ -330,18 +330,15 @@ pub fn decode_op_envelope(bytes: &[u8]) -> Result<&[u8], OutboxError> {
             max: MAX_OP_BYTES,
         });
     }
-    if bytes[0..8] != OUTBOX_OP_MAGIC {
-        return Err(OutboxError::Corrupt("invalid NV_OP001 magic"));
-    }
-    let len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
-    let reserved = u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]);
-    if reserved != 0 {
-        return Err(OutboxError::Corrupt("non-zero reserved envelope header"));
-    }
-    let expected_hash = u64::from_le_bytes([
-        bytes[16], bytes[17], bytes[18], bytes[19], bytes[20], bytes[21], bytes[22], bytes[23],
-    ]);
-    let payload = &bytes[OUTBOX_OP_HEADER_SIZE..];
+    let mut r = ByteReader::new(bytes);
+    r.expect_magic(&OUTBOX_OP_MAGIC)
+        .map_err(|_| OutboxError::Corrupt("invalid NV_OP001 magic"))?;
+    let truncated = |_| OutboxError::Corrupt("op envelope truncated");
+    let len = r.read_u32().map_err(truncated)? as usize;
+    r.expect_zero(4)
+        .map_err(|_| OutboxError::Corrupt("non-zero reserved envelope header"))?;
+    let expected_hash = r.read_u64().map_err(truncated)?;
+    let payload = r.remaining_slice();
     if payload.len() != len || len > MAX_OP_BYTES {
         return Err(OutboxError::Corrupt("op envelope length mismatch"));
     }

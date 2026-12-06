@@ -1,5 +1,6 @@
 #import "nv_apple_image_core.h"
 
+#include <nv/assets/nv_asset_apple.h>
 #include <nv/image/nv_image_cache_policy.generated.h>
 
 #import <Foundation/Foundation.h>
@@ -225,6 +226,11 @@ bool nv_apple_image_decode_source(const char *src, size_t len, CGSize target, Nv
       CGImageSourceRef cgSrc = (url && url.isFileURL) ? CGImageSourceCreateWithURL((__bridge CFURLRef)url, (__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImageSourceShouldCache : @NO}) : NULL;
       if (!cgSrc) return false;
       const bool ok = nv_decode_cg(cgSrc, target, fit, expB, out); CFRelease(cgSrc); return ok;
+    }
+    if (nv_ci_prefix(src, len, "asset://")) {
+      // Bundled resources (`nativeview-assets` policy): NSBundle root, traversal/symlink containment, byte cap.
+      NSData *bytes = nv_asset_apple_read_in_root(nv_asset_apple_root(), src, len, NV_ASSET_DEFAULT_MAX_BYTES, NULL, NULL);
+      return bytes.length && nv_apple_image_decode_data((const uint8_t *)bytes.bytes, bytes.length, target, fit, expB, out);
     }
   }
   return false;

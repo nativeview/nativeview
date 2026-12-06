@@ -480,7 +480,7 @@ void test_live_kitchen_sink_if_configured() {
   NV_CHECK(host.load_dylib(path, &err, &msg) && err == nv::host::ModuleError::None);
   NV_CHECK(host.is_loaded() && widget.viewCount() > 10u);
 
-  // Text views: leaves painting text (a Dioxus `text { "Count: " {n} }` wrapper is a View whose
+  // Text views: leaves painting text (a `Text` with interpolated children wrapper is a View whose
   // runs are child leaves, so no frame both paints text and holds node children).
   const auto labels = [&] {
     std::vector<NvQtNodeWidget*> out;

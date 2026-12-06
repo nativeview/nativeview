@@ -7,24 +7,29 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use dioxus_core::{provide_context, try_consume_context, use_hook, EventHandler};
-use dioxus_core_macro::Props;
-use nativeview_abi::{FlexAlign, FlexDirection, FlexJustify};
-use nativeview_dioxus::prelude::*;
+use nativeview_abi::{FlexAlign, FlexDirection, FlexJustify, InteractionEvent};
+use nativeview_reactive::{
+    create_effect, on_cleanup, provide_context, try_use_context, untrack, Callback,
+};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaRole, AriaTriState, FlexWrap, TextAlign};
+use nativeview_view::{
+    component, use_controlled_signal, AnyView, AriaProps, ChildrenFn, ControlledSignal,
+    ModifierList, Node, OptProp, OptTextProp, Prop, Show, View,
+};
 
+use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
+use crate::components::roles::{tab_colors, ControlColors};
 use crate::focus::{FocusableEntry, Orientation, RovingFocus};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::components::interactive::{use_instance_id, with_pressable_states};
-use crate::components::roles::{tab_colors, ControlColors};
 use crate::theme::use_theme;
 
 #[derive(Clone)]
 struct TabsContext {
-    active: Signal<String>,
+    active: ControlledSignal<String>,
     roster: Rc<RefCell<Vec<FocusableEntry>>>,
     orientation: Orientation,
     id_prefix: String,
-    on_change: Option<EventHandler<String>>,
 }
 
 impl TabsContext {
@@ -37,24 +42,28 @@ impl TabsContext {
         }
     }
 
-    fn select(&mut self, next: String) {
-        if *self.active.peek() != next {
-            self.active.set(next.clone());
-            if let Some(handler) = self.on_change {
-                handler.call(next);
-            }
+    fn unregister_tab(&self, value: &str) {
+        self.roster.borrow_mut().retain(|e| e.id != value);
+    }
+
+    fn select(&self, next: String) {
+        if untrack(|| self.active.get()) != next {
+            self.active.set(next);
         }
     }
 
-    fn navigate_key(&mut self, key: &str) {
+    fn navigate_key(&self, key: &str) -> bool {
         let items = self.roster.borrow().clone();
         let mut roving = RovingFocus::with_items(self.orientation, items);
-        let cur = self.active.peek().clone();
+        let cur = untrack(|| self.active.get());
         let _ = roving.set_active_id(&cur);
         if let Some(next_idx) = roving.handle_key(key)
             && let Some(entry) = roving.items().get(next_idx)
         {
             self.select(entry.id.clone());
+            true
+        } else {
+            false
         }
     }
 
@@ -70,124 +79,142 @@ impl TabsContext {
 /// Root provider for a tabbed interface.
 #[component]
 pub fn TabsRoot(
-    #[props(default)] value: Option<String>,
-    #[props(default)] default_value: String,
-    #[props(default)] orientation: Orientation,
-    #[props(default)] id_prefix: Option<String>,
-    #[props(default)] on_change: Option<EventHandler<String>>,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-    children: Element,
-) -> Element {
-    let initial = value.clone().unwrap_or_else(|| default_value.clone());
+    #[prop(default)] value: OptTextProp,
+    #[prop(default, into)] default_value: String,
+    #[prop(default)] orientation: Orientation,
+    #[prop(optional, strip_option, into)] id_prefix: Option<String>,
+    #[prop(optional, strip_option, into)] on_change: Option<Callback<String>>,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    children: AnyView,
+) -> impl View {
+    let controlled_opt = match value {
+        OptTextProp::Static(None) => OptProp::Static(None),
+        OptTextProp::Static(Some(s)) => OptProp::Static(Some(s.into_owned())),
+        reactive => {
+            let copy = reactive.into_copy();
+            OptProp::Derived(Box::new(move || {
+                copy.get().map(std::borrow::Cow::into_owned)
+            }))
+        }
+    };
+    let active = use_controlled_signal(controlled_opt, default_value, on_change);
+    let tid_str = untrack(|| test_id.get()).map(std::borrow::Cow::into_owned);
     let prefix = use_instance_id(
         "tabs",
         id_prefix
             .as_deref()
             .filter(|s| !s.is_empty())
-            .or(test_id.as_deref()),
+            .or(tid_str.as_deref()),
     );
 
-    let mut ctx = use_hook(|| {
-        let active = Signal::new(initial.clone());
-        provide_context(TabsContext {
-            active,
-            roster: Rc::new(RefCell::new(Vec::new())),
-            orientation,
-            id_prefix: prefix.clone(),
-            on_change,
+    let ctx = TabsContext {
+        active,
+        roster: Rc::new(RefCell::new(Vec::new())),
+        orientation,
+        id_prefix: prefix,
+    };
+    provide_context(ctx);
+
+    let nv_style = nv_style.into_copy();
+
+    Node::new()
+        .test_id(test_id)
+        .with(with)
+        .style(move || {
+            TypedStyle::new()
+                .flex_direction(match orientation {
+                    Orientation::Horizontal => FlexDirection::Column,
+                    Orientation::Vertical => FlexDirection::Row,
+                })
+                .gap(8.0)
+                .width_pct(100.0)
+                .merge_opt(nv_style.get().as_ref())
         })
-    });
-
-    if let Some(ref controlled) = value
-        && *ctx.active.peek() != *controlled
-    {
-        ctx.active.set(controlled.clone());
-    }
-
-    let root_style = TypedStyle::new()
-        .flex_direction(match orientation {
-            Orientation::Horizontal => FlexDirection::Column,
-            Orientation::Vertical => FlexDirection::Row,
-        })
-        .gap(8.0)
-        .width_pct(100.0)
-        .merge_opt(nv_style.as_ref());
-
-    rsx! {
-        view {
-            test_id: test_id,
-            nv_style: root_style,
-            {children}
-        }
-    }
+        .child(children)
 }
 
 /// Container for [`TabTrigger`] items (`accessibilityRole="tablist"`).
 #[component]
 pub fn TabList(
-    #[props(default)] accessibility_label: Option<String>,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-    children: Element,
-) -> Element {
-    let theme = use_theme();
-    let orientation = try_consume_context::<TabsContext>()
+    #[prop(default)] accessibility_label: OptTextProp,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    children: AnyView,
+) -> impl View {
+    let orientation = try_use_context::<TabsContext>()
         .map(|c| c.orientation)
         .unwrap_or(Orientation::Horizontal);
+    let nv_style = nv_style.into_copy();
 
-    let mut list_style = TypedStyle::new()
-        .flex_direction(match orientation {
-            Orientation::Horizontal => FlexDirection::Row,
-            Orientation::Vertical => FlexDirection::Column,
+    Node::new()
+        .test_id(test_id)
+        .with(with)
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::TabList)
+                .label(accessibility_label),
+        )
+        .with(InteractionProps::new().roving_focus_group(true))
+        .style(move || {
+            let theme = use_theme();
+            let mut list_style = TypedStyle::new()
+                .flex_direction(match orientation {
+                    Orientation::Horizontal => FlexDirection::Row,
+                    Orientation::Vertical => FlexDirection::Column,
+                })
+                .min_width_px(0.0)
+                .gap(theme.spacing.xs)
+                .padding(theme.spacing.xs)
+                .surface(TypedSurfaceStyle {
+                    background: theme.surface.subtle,
+                    border_width: 1.0,
+                    border_color: theme.border.default,
+                    border_radius: theme.radius.md,
+                    opacity: 1.0,
+                    box_shadow: None,
+                });
+            if orientation == Orientation::Horizontal {
+                list_style = list_style.flex_wrap(FlexWrap::Wrap).width_pct(100.0);
+            }
+            list_style.merge_opt(nv_style.get().as_ref())
         })
-        .min_width_px(0.0)
-        .gap(theme.spacing.xs)
-        .padding(theme.spacing.xs)
-        .surface(TypedSurfaceStyle {
-            background: theme.surface.subtle,
-            border_width: 1.0,
-            border_color: theme.border.default,
-            border_radius: theme.radius.md,
-            opacity: 1.0,
-            box_shadow: None,
-        });
-    if orientation == Orientation::Horizontal {
-        list_style = list_style.flex_wrap(FlexWrap::Wrap).width_pct(100.0);
-    }
-    let list_style = list_style.merge_opt(nv_style.as_ref());
-
-    rsx! {
-        view {
-            test_id: test_id,
-            accessibility_role: "tablist",
-            accessibility_label: accessibility_label,
-            nv_style: list_style,
-            {children}
-        }
-    }
+        .child(children)
 }
 
 /// Individual tab button (`accessibilityRole="tab"`, `aria-selected`, `aria-controls`,
 /// roving `tabIndex`, and arrow/`Home`/`End` keyboard navigation).
 #[component]
 pub fn TabTrigger(
-    value: String,
-    #[props(default)] disabled: bool,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-    children: Element,
-) -> Element {
-    let theme = use_theme();
-    let ctx = try_consume_context::<TabsContext>();
+    #[prop(into)] value: String,
+    #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    children: AnyView,
+) -> impl View {
+    let ctx = try_use_context::<TabsContext>();
+    let disabled = disabled.into_copy();
+    let nv_style = nv_style.into_copy();
 
     if let Some(ref c) = ctx {
-        c.register_tab(&value, disabled);
+        c.register_tab(&value, untrack(|| disabled.get()));
+        if disabled.is_reactive() {
+            let c_eff = c.clone();
+            let v_eff = value.clone();
+            create_effect(move || {
+                c_eff.register_tab(&v_eff, disabled.get());
+            });
+        }
+        let c_drop = c.clone();
+        let v_drop = value.clone();
+        on_cleanup(move || {
+            c_drop.unregister_tab(&v_drop);
+        });
     }
 
-    let is_selected = ctx
-        .as_ref()
-        .is_some_and(|c| *c.active.read() == value);
     let controls_id = ctx
         .as_ref()
         .map(|c| c.panel_id(&value))
@@ -196,103 +223,146 @@ pub fn TabTrigger(
         .as_ref()
         .map(|c| c.tab_id(&value))
         .unwrap_or_else(|| format!("tabs-tab-{value}"));
-    let resolved_test_id = test_id.unwrap_or_else(|| tab_id_default.clone());
+    let resolved_test_id = untrack(|| test_id.get())
+        .map(std::borrow::Cow::into_owned)
+        .unwrap_or_else(|| tab_id_default.clone());
 
-    let ControlColors { bg, fg, border_width: bw, border: bc } =
-        tab_colors(&theme, is_selected, false);
+    let ctx_sel = ctx.clone();
+    let val_sel = value.clone();
+    let is_selected = move || {
+        ctx_sel
+            .as_ref()
+            .is_some_and(|c| c.active.get() == val_sel)
+    };
 
-    let trigger_style = with_pressable_states(
-        TypedStyle::new()
-            .min_width_px(0.0)
-            .min_height_px(theme.scaled_control_px(34.0))
-            .padding_xy(theme.spacing.md, theme.spacing.sm)
-            .justify_content(FlexJustify::Center)
-            .align_items(FlexAlign::Center)
-            .surface(TypedSurfaceStyle {
-                background: bg,
-                border_width: bw,
-                border_color: bc,
-                border_radius: theme.radius.sm,
-                opacity: if disabled { 0.45 } else { 1.0 },
-                box_shadow: None,
-            }),
-        &theme,
-        bg,
-        disabled,
-    )
-    .merge_opt(nv_style.as_ref());
-
-    let text_style = TypedStyle::new()
-        .flex_shrink(1.0)
-        .min_width_px(0.0)
-        .line_height_ratio(theme.typography.ui.line_height)
-        .text_style(TypedTextStyle {
-            color: fg,
-            font_size: theme.typography.ui.size,
-            font_weight: if is_selected { 600 } else { 500 },
-            text_align: TextAlign::Center,
-            opacity: 1.0,
-        });
-
-    let aria_selected = if is_selected { "true" } else { "false" };
-    let tab_index = if is_selected && !disabled { 0 } else { -1 };
+    let is_sel_aria = is_selected.clone();
+    let is_sel_tab = is_selected.clone();
+    let is_sel_style = is_selected.clone();
+    let is_sel_text = is_selected;
 
     let ctx_press = ctx.clone();
     let val_press = value.clone();
     let ctx_key = ctx;
     let val_key = value;
 
-    rsx! {
-        pressable {
-            id: "{tab_id_default}",
-            test_id: "{resolved_test_id}",
-            accessibility_role: "tab",
-            aria_selected: "{aria_selected}",
-            aria_controls: "{controls_id}",
-            disabled: disabled,
-            tab_index: tab_index,
-            nv_style: trigger_style,
-            onpress: move |_| {
-                if !disabled && let Some(mut c) = ctx_press.clone() {
-                    c.select(val_press.clone());
-                }
-            },
-            onkeydown: move |ev: KeyEvent| {
-                let data = ev.data();
-                let key = data.key.as_str();
-                if let Some(mut c) = ctx_key.clone() {
-                    match key {
-                        "Enter" | " " | "Space" if !disabled => c.select(val_key.clone()),
-                        _ => c.navigate_key(key),
+    Node::new()
+        .debug_id(tab_id_default)
+        .test_id(resolved_test_id)
+        .with(with)
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Tab)
+                .selected(move || {
+                    Some(if is_sel_aria() {
+                        AriaTriState::True
+                    } else {
+                        AriaTriState::False
+                    })
+                })
+                .controls(controls_id),
+        )
+        .with(
+            InteractionProps::new()
+                .disabled(disabled)
+                .focusable(true)
+                .tab_index(move || {
+                    Some(if is_sel_tab() && !disabled.get() {
+                        0i16
+                    } else {
+                        -1i16
+                    })
+                }),
+        )
+        .style(move || {
+            let theme = use_theme();
+            let sel = is_sel_style();
+            let dis = disabled.get();
+            let ControlColors {
+                bg,
+                border_width: bw,
+                border: bc,
+                ..
+            } = tab_colors(&theme, sel, false);
+
+            with_pressable_states(
+                TypedStyle::new()
+                    .min_width_px(0.0)
+                    .min_height_px(theme.scaled_control_px(34.0))
+                    .padding_xy(theme.spacing.md, theme.spacing.sm)
+                    .justify_content(FlexJustify::Center)
+                    .align_items(FlexAlign::Center)
+                    .surface(TypedSurfaceStyle {
+                        background: bg,
+                        border_width: bw,
+                        border_color: bc,
+                        border_radius: theme.radius.sm,
+                        opacity: if dis { 0.45 } else { 1.0 },
+                        box_shadow: None,
+                    }),
+                &theme,
+                bg,
+                dis,
+            )
+            .merge_opt(nv_style.get().as_ref())
+        })
+        .on_press(move |_| {
+            if !untrack(|| disabled.get())
+                && let Some(ref c) = ctx_press
+            {
+                c.select(val_press.clone());
+            }
+        })
+        .on_key(InteractionEvent::KeyDown, move |cx| {
+            let ev = cx.event();
+            if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
+                return;
+            }
+            let key = ev.key().to_owned();
+            if let Some(ref c) = ctx_key {
+                match key.as_str() {
+                    "Enter" | " " | "Space" if !untrack(|| disabled.get()) => {
+                        cx.stop_propagation();
+                        c.select(val_key.clone());
+                    }
+                    _ => {
+                        if c.navigate_key(&key) {
+                            cx.stop_propagation();
+                        }
                     }
                 }
-            },
-            text {
-                nv_style: text_style,
-                {children}
             }
-        }
-    }
+        })
+        .child(
+            Node::new()
+                .style(move || {
+                    let theme = use_theme();
+                    let sel = is_sel_text();
+                    let ControlColors { fg, .. } = tab_colors(&theme, sel, false);
+                    TypedStyle::new()
+                        .flex_shrink(1.0)
+                        .min_width_px(0.0)
+                        .line_height_ratio(theme.typography.ui.line_height)
+                        .text_style(TypedTextStyle {
+                            color: fg,
+                            font_size: theme.typography.ui.size,
+                            font_weight: if sel { 600 } else { 500 },
+                            text_align: TextAlign::Center,
+                            opacity: 1.0,
+                        })
+                })
+                .child(children),
+        )
 }
 
 /// Content panel paired with a [`TabTrigger`] (`accessibilityRole="tabpanel"`, `aria-labelledby`).
 #[component]
 pub fn TabPanel(
-    value: String,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-    children: Element,
-) -> Element {
-    let theme = use_theme();
-    let ctx = try_consume_context::<TabsContext>();
-    let is_active = ctx
-        .as_ref()
-        .is_some_and(|c| *c.active.read() == value);
-
-    if !is_active {
-        return rsx! {};
-    }
-
+    #[prop(into)] value: String,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    children: ChildrenFn,
+) -> impl View {
+    let ctx = try_use_context::<TabsContext>();
     let labelled_by = ctx
         .as_ref()
         .map(|c| c.tab_id(&value))
@@ -301,33 +371,44 @@ pub fn TabPanel(
         .as_ref()
         .map(|c| c.panel_id(&value))
         .unwrap_or_else(|| format!("tabs-panel-{value}"));
-    let panel_id = test_id.unwrap_or_else(|| canonical_panel_id.clone());
+    let panel_id = untrack(|| test_id.get())
+        .map(std::borrow::Cow::into_owned)
+        .unwrap_or_else(|| canonical_panel_id.clone());
+    let nv_style = nv_style.into_copy();
 
-    let panel_style = TypedStyle::new()
-        .flex_col()
-        .width_pct(100.0)
-        .min_width_px(0.0)
-        .padding(theme.spacing.md)
-        .gap(theme.spacing.sm)
-        .surface(TypedSurfaceStyle {
-            background: theme.surface.base,
-            border_width: 1.0,
-            border_color: theme.border.default,
-            border_radius: theme.radius.md,
-            opacity: 1.0,
-            box_shadow: None,
-        })
-        .merge_opt(nv_style.as_ref());
+    let is_active = Prop::Derived(Box::new(move || {
+        ctx.as_ref().is_some_and(|c| c.active.get() == value)
+    }));
 
-    rsx! {
-        view {
-            id: "{canonical_panel_id}",
-            test_id: "{panel_id}",
-            accessibility_role: "tabpanel",
-            aria_labelledby: "{labelled_by}",
-            tab_index: 0,
-            nv_style: panel_style,
-            {children}
-        }
-    }
+    Show::new(is_active, move || {
+        let children = children.clone();
+        Node::new()
+            .debug_id(canonical_panel_id.clone())
+            .test_id(panel_id.clone())
+            .aria(
+                AriaProps::new()
+                    .role(AriaRole::TabPanel)
+                    .labelled_by(labelled_by.clone()),
+            )
+            .with(InteractionProps::new().focusable(true).tab_index(0i16))
+            .style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .flex_col()
+                    .width_pct(100.0)
+                    .min_width_px(0.0)
+                    .padding(theme.spacing.md)
+                    .gap(theme.spacing.sm)
+                    .surface(TypedSurfaceStyle {
+                        background: theme.surface.base,
+                        border_width: 1.0,
+                        border_color: theme.border.default,
+                        border_radius: theme.radius.md,
+                        opacity: 1.0,
+                        box_shadow: None,
+                    })
+                    .merge_opt(nv_style.get().as_ref())
+            })
+            .child(children.call())
+    })
 }

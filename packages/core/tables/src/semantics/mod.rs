@@ -2,7 +2,7 @@
 //! AccName 1.2 accessible-name computation directly over `&NodeStore`.
 //!
 //! Single source of truth consumed by `nativeview-accessibility`, `nativeview-engine`, `nativeview-backend-headless`,
-//! `nativeview-backend-web`, and `nativeview-dioxus` with zero `accesskit` or backend dependencies.
+//! `nativeview-backend-web`, and `nativeview-view` with zero `accesskit` or backend dependencies.
 
 use nativeview_abi::NodeId;
 use nativeview_store::{MAX_TREE_DEPTH, NodeStore, NvTable, TableStorage};
@@ -223,7 +223,7 @@ pub fn topmost_open_modal<O: SemanticStyleOracle + ?Sized>(
 
 /// Style/visibility oracle letting backends with live `InteractionTracker` + `StateRules`
 /// (`HeadlessBackend`) supply dynamic `Display` / `Visibility` / `disabled` overrides, while
-/// pure-store callers (`DioxusSurface`, focus management) use zero-cost static table reads via
+/// pure-store callers (`ReactiveSurface`, focus management) use zero-cost static table reads via
 /// [`StaticSemanticOracle`].
 pub trait SemanticStyleOracle {
     #[inline]

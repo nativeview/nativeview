@@ -10,7 +10,7 @@ This document specifies the deterministic repository-wide migration from the ret
 
 | Surface | Canonical Form | Examples |
 | :--- | :--- | :--- |
-| Rust Cargo package names (`Cargo.toml`) | `nativeview-*` | `nativeview-abi`, `nativeview-store`, `nativeview-engine`, `nativeview-dioxus`, `nativeview-ui`, `nativeview-cli`, `nativeview-camera`, `nativeview-backend-skia`, `nativeview-docs-site` |
+| Rust Cargo package names (`Cargo.toml`) | `nativeview-*` | `nativeview-abi`, `nativeview-store`, `nativeview-engine`, `nativeview-ui`, `nativeview-cli`, `nativeview-camera`, `nativeview-backend-skia`, `nativeview-docs-site` |
 | Rust crate imports (`use ...`) | `nativeview_*` | `nativeview_abi::...`, `nativeview_store::...`, `nativeview_test_support::...` (exception: `packages/core/runtime` sets `[lib] name = "nv_runtime"` to emit `libnv_runtime.{dylib,so}`) |
 | Cargo metadata tables | `[package.metadata.nativeview]` | `[package.metadata.nativeview.direct_host]`, `[package.metadata.nativeview.component]` |
 | Workspace config file | `nativeview.toml` | `examples/embed-card/nativeview.toml` |

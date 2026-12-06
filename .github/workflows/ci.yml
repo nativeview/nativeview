@@ -112,7 +112,7 @@ jobs:
           cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --features multi-window --lib -- -D warnings
           cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --all-features --lib -- -D warnings
           cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-issues-client --features browser --lib -- -D warnings
-          cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink --features tv-web --lib -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink-app --features tv-web --lib -- -D warnings
           # [INV:module-scaffold-roundtrip] end to end: build, lint and test the `nv new module`
           # output and run `nv codegen abi` on it (reuses the warm workspace build, ~1.5 min).
           cargo test --locked -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --ignored

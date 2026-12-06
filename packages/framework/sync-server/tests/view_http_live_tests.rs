@@ -1,5 +1,4 @@
-#![cfg(feature = "view")]
-//! End-to-end tests for `SyncLiveHttpService::new_view`:
+//! End-to-end tests for `SyncLiveHttpService::new`:
 //! - HTTP/2 live DSD stream with `Set-Cookie` live session token
 //! - `POST` `FormRoute` returning `204 No Content` and pushing a targeted DSD `<template>` delta
 //! - Unauthenticated/non-live `POST` `FormRoute` returning `303 See Other` PRG fallback
@@ -21,10 +20,9 @@ use nativeview_rpc::{
 };
 use nativeview_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
 use nativeview_sync::{AllowAllPolicy, RoomConfig, RoomId, SyncKey};
-use nativeview_sync_server::view::UiHostAppFactory;
 use nativeview_sync_server::{
-    HtmlDsdConfig, RoomRegistry, SyncLiveHttpConfig, SyncLiveHttpService, UiHostPool,
-    UiHostPoolConfig,
+    HtmlDsdConfig, RoomRegistry, SyncLiveHttpConfig, SyncLiveHttpService, UiHostAppFactory,
+    UiHostPool, UiHostPoolConfig,
 };
 use nativeview_sync_view::{use_synced_state, LiveSlot, RoomHandle, RoomProvider};
 use nativeview_view::{Node, ReactiveSurface, Text};
@@ -87,7 +85,7 @@ fn make_live_app_factory() -> UiHostAppFactory {
 }
 
 #[tokio::test]
-async fn sync_live_http_service_new_view_streams_dsd_handles_204_and_303_and_reclaims_permits() {
+async fn sync_live_http_service_streams_dsd_handles_204_and_303_and_reclaims_permits() {
     let room_id = RoomId::of("test.view.http_live_service");
     let room_registry = RoomRegistry::new();
     room_registry.create_room(RoomConfig::new(room_id), AllowAllPolicy);
@@ -129,7 +127,7 @@ async fn sync_live_http_service_new_view_streams_dsd_handles_204_and_303_and_rec
 
     let mut cfg = SyncLiveHttpConfig::new("/live", room_id);
     cfg.dsd_config = HtmlDsdConfig::default().with_keepalive_interval(Duration::ZERO);
-    let svc = SyncLiveHttpService::new_view(
+    let svc = SyncLiveHttpService::new(
         server,
         room_registry,
         pool.clone(),

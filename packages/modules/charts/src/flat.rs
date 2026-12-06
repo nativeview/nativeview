@@ -3,7 +3,7 @@
 
 use nativeview_abi::{Key64, Xxh64Hasher};
 use nativeview_codec::{
-    FloatConstraint, read_flat_op_str_words, validate_flat_op_str_words, write_flat_op_str_words,
+    for_each_padded_le_word, FloatConstraint, read_flat_op_str_words, validate_flat_op_str_words, write_flat_op_str_words,
 };
 use nativeview_store::{FlatResource, ValidatedWords};
 
@@ -317,17 +317,8 @@ impl PayloadSink for HashSink {
     }
     #[inline]
     fn push_str(&mut self, text: &str, _max_bytes: u32) -> bool {
-        let bytes = text.as_bytes();
-        self.0.update_u32(bytes.len() as u32);
-        let (chunks, rem) = bytes.as_chunks::<4>();
-        for &c in chunks {
-            self.0.update_u32(u32::from_le_bytes(c));
-        }
-        if !rem.is_empty() {
-            let mut tail = [0u8; 4];
-            tail[..rem.len()].copy_from_slice(rem);
-            self.0.update_u32(u32::from_le_bytes(tail));
-        }
+        self.0.update_u32(text.len() as u32);
+        for_each_padded_le_word(text.as_bytes(), |w| self.0.update_u32(w));
         true
     }
 }

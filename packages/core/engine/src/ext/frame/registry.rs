@@ -13,11 +13,67 @@ struct HookSlot {
     hook: Box<dyn FrameTickHook>,
 }
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct SlotBitMask(u64);
+
+impl SlotBitMask {
+    const EMPTY: Self = Self(0);
+
+    #[inline]
+    const fn raw(self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    #[inline]
+    const fn contains(self, slot: usize) -> bool {
+        (self.0 & (1u64 << slot)) != 0
+    }
+
+    #[inline]
+    fn set(&mut self, slot: usize) {
+        self.0 |= 1u64 << slot;
+    }
+
+    #[inline]
+    fn clear(&mut self, slot: usize) {
+        self.0 &= !(1u64 << slot);
+    }
+
+    #[inline]
+    fn union_raw(&mut self, bits: u64) {
+        self.0 |= bits;
+    }
+
+    #[inline]
+    fn clear_raw(&mut self, bits: u64) {
+        self.0 &= !bits;
+    }
+}
+
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct MonotonicMs(u64);
+
+impl MonotonicMs {
+    const NEVER: Self = Self(u64::MAX);
+
+    #[inline]
+    const fn raw(self) -> u64 {
+        self.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct OverflowState {
     active: bool,
     timed: bool,
-    deadline_ms: u64,
+    deadline_ms: MonotonicMs,
 }
 
 /// Stable-slot, priority-ordered registry of [`FrameTickHook`] participants with O(1) idle and
@@ -30,17 +86,17 @@ pub struct FrameTickRegistry {
     slots: Vec<Option<HookSlot>>,
     /// Live slot indices sorted by `(priority ASC, id ASC)`.
     order: Vec<usize>,
-    next_id: u64,
+    next_id: TickHookId,
     /// Bit `i` (`i < 64`) is set iff `slots[i]` holds a live hook.
-    live_mask: u64,
+    live_mask: SlotBitMask,
     /// Bit `i` (`i < 64`) is set while slot `i` demands [`TickDemand::NextFrame`].
-    active_mask: u64,
+    active_mask: SlotBitMask,
     /// Bit `i` (`i < 64`) is set while slot `i` is waiting on `deadlines_ms[i]`.
-    timed_mask: u64,
+    timed_mask: SlotBitMask,
     /// Monotonic deadlines (`now_ms.saturating_add(delay_ms)`) for timed slots `< 64`.
-    deadlines_ms: [u64; 64],
+    deadlines_ms: [MonotonicMs; 64],
     /// Minimum deadline across all timed slots (`< 64` and overflow); `None` when no timed slot is armed.
-    earliest_deadline_ms: Option<u64>,
+    earliest_deadline_ms: Option<MonotonicMs>,
     /// Per-slot scheduling state for slots `>= 64` (`slots[64 + i]`); empty unless `slots.len() > 64`.
     overflow: Vec<OverflowState>,
     /// Number of live overflow slots (`>= 64`) currently demanding `NextFrame`.
@@ -48,7 +104,7 @@ pub struct FrameTickRegistry {
     /// Number of live overflow slots (`>= 64`).
     overflow_live_count: usize,
     /// Last monotonic timestamp observed by `refresh_active`, `has_due`, `next_demand`, or `tick_active`.
-    last_now_ms: Option<u64>,
+    last_now_ms: Option<MonotonicMs>,
     /// External wakeups for slots `0..64` from [`FrameWaker`].
     woken_mask: Arc<AtomicU64>,
     /// External wakeups for overflow slots `>= 64` from [`FrameWaker`].
@@ -81,11 +137,11 @@ impl FrameTickRegistry {
         Self {
             slots: Vec::new(),
             order: Vec::new(),
-            next_id: 1,
-            live_mask: 0,
-            active_mask: 0,
-            timed_mask: 0,
-            deadlines_ms: [u64::MAX; 64],
+            next_id: TickHookId::new(1),
+            live_mask: SlotBitMask::EMPTY,
+            active_mask: SlotBitMask::EMPTY,
+            timed_mask: SlotBitMask::EMPTY,
+            deadlines_ms: [MonotonicMs::NEVER; 64],
             earliest_deadline_ms: None,
             overflow: Vec::new(),
             overflow_active_count: 0,
@@ -153,7 +209,7 @@ impl FrameTickRegistry {
     /// Returns the last monotonic timestamp observed by this registry, if any.
     #[inline]
     pub fn last_now_ms(&self) -> Option<u64> {
-        self.last_now_ms
+        self.last_now_ms.map(MonotonicMs::raw)
     }
 
     /// Registers a hook at [`TickPriority::NORMAL`], returning `(id, stable_slot, initial_demand)`.
@@ -168,20 +224,15 @@ impl FrameTickRegistry {
         priority: TickPriority,
         hook: Box<dyn FrameTickHook>,
     ) -> (TickHookId, usize, TickDemand) {
-        let base_ms = self.last_now_ms.unwrap_or(0);
+        let base_ms = self.last_now_ms.map_or(0, MonotonicMs::raw);
         self.push_with_priority_impl(priority, hook, base_ms)
     }
 
     /// Registers a hook at `priority` anchoring any initial [`TickDemand::AfterMs`] deadline to
     /// monotonic `now_ms` (and advancing `last_now_ms` monotonically).
-    pub fn push_with_priority_at(
-        &mut self,
-        priority: TickPriority,
-        hook: Box<dyn FrameTickHook>,
-        now_ms: u64,
-    ) -> (TickHookId, usize, TickDemand) {
-        let base_ms = self.last_now_ms.map_or(now_ms, |prev| prev.max(now_ms));
-        self.last_now_ms = Some(base_ms);
+    pub fn push_with_priority_at(&mut self, priority: TickPriority, hook: Box<dyn FrameTickHook>, now_ms: u64) -> (TickHookId, usize, TickDemand) {
+        let base_ms = self.last_now_ms.map_or(now_ms, |prev| prev.raw().max(now_ms));
+        self.last_now_ms = Some(MonotonicMs(base_ms));
         self.push_with_priority_impl(priority, hook, base_ms)
     }
 
@@ -192,8 +243,8 @@ impl FrameTickRegistry {
         base_ms: u64,
     ) -> (TickHookId, usize, TickDemand) {
         let slot = self.slots.len();
-        let id = TickHookId::new(self.next_id);
-        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let id = self.next_id;
+        self.next_id = TickHookId::new(self.next_id.raw().wrapping_add(1).max(1));
         let demand = hook.demand().normalize();
         self.slots.push(Some(HookSlot { id, priority, hook }));
 
@@ -208,13 +259,13 @@ impl FrameTickRegistry {
         self.order.insert(pos, slot);
 
         if slot < 64 {
-            self.live_mask |= 1u64 << slot;
-            self.deadlines_ms[slot] = u64::MAX;
+            self.live_mask.set(slot);
+            self.deadlines_ms[slot] = MonotonicMs::NEVER;
         } else {
             self.overflow.push(OverflowState {
                 active: false,
                 timed: false,
-                deadline_ms: u64::MAX,
+                deadline_ms: MonotonicMs::NEVER,
             });
             self.overflow_live_count += 1;
         }
@@ -239,10 +290,10 @@ impl FrameTickRegistry {
         self.slots[slot] = None;
         if slot < 64 {
             let bit = 1u64 << slot;
-            self.live_mask &= !bit;
-            self.active_mask &= !bit;
-            self.timed_mask &= !bit;
-            self.deadlines_ms[slot] = u64::MAX;
+            self.live_mask.clear(slot);
+            self.active_mask.clear(slot);
+            self.timed_mask.clear(slot);
+            self.deadlines_ms[slot] = MonotonicMs::NEVER;
             self.woken_mask.fetch_and(!bit, Ordering::AcqRel);
         } else {
             let ov = &mut self.overflow[slot - 64];
@@ -252,7 +303,7 @@ impl FrameTickRegistry {
             *ov = OverflowState {
                 active: false,
                 timed: false,
-                deadline_ms: u64::MAX,
+                deadline_ms: MonotonicMs::NEVER,
             };
             self.overflow_live_count -= 1;
             if self.overflow_live_count == 0 {
@@ -266,22 +317,21 @@ impl FrameTickRegistry {
     #[inline]
     fn set_slot_demand(&mut self, slot: usize, demand: TickDemand, now_ms: u64) {
         if slot < 64 {
-            let bit = 1u64 << slot;
             match demand {
                 TickDemand::Idle => {
-                    self.active_mask &= !bit;
-                    self.timed_mask &= !bit;
-                    self.deadlines_ms[slot] = u64::MAX;
+                    self.active_mask.clear(slot);
+                    self.timed_mask.clear(slot);
+                    self.deadlines_ms[slot] = MonotonicMs::NEVER;
                 }
                 TickDemand::NextFrame => {
-                    self.active_mask |= bit;
-                    self.timed_mask &= !bit;
-                    self.deadlines_ms[slot] = u64::MAX;
+                    self.active_mask.set(slot);
+                    self.timed_mask.clear(slot);
+                    self.deadlines_ms[slot] = MonotonicMs::NEVER;
                 }
                 TickDemand::AfterMs(ms) => {
-                    let deadline = now_ms.saturating_add(u64::from(ms));
-                    self.active_mask &= !bit;
-                    self.timed_mask |= bit;
+                    let deadline = MonotonicMs(now_ms.saturating_add(u64::from(ms)));
+                    self.active_mask.clear(slot);
+                    self.timed_mask.set(slot);
                     self.deadlines_ms[slot] = deadline;
                 }
             }
@@ -292,17 +342,17 @@ impl FrameTickRegistry {
                 TickDemand::Idle => {
                     ov.active = false;
                     ov.timed = false;
-                    ov.deadline_ms = u64::MAX;
+                    ov.deadline_ms = MonotonicMs::NEVER;
                 }
                 TickDemand::NextFrame => {
                     ov.active = true;
                     ov.timed = false;
-                    ov.deadline_ms = u64::MAX;
+                    ov.deadline_ms = MonotonicMs::NEVER;
                 }
                 TickDemand::AfterMs(ms) => {
                     ov.active = false;
                     ov.timed = true;
-                    ov.deadline_ms = now_ms.saturating_add(u64::from(ms));
+                    ov.deadline_ms = MonotonicMs(now_ms.saturating_add(u64::from(ms)));
                 }
             }
             match (was_active, ov.active) {
@@ -322,11 +372,10 @@ impl FrameTickRegistry {
             TickDemand::Idle => false,
             TickDemand::NextFrame => {
                 if slot < 64 {
-                    let bit = 1u64 << slot;
-                    let was_timed = (self.timed_mask & bit) != 0;
-                    self.active_mask |= bit;
-                    self.timed_mask &= !bit;
-                    self.deadlines_ms[slot] = u64::MAX;
+                    let was_timed = self.timed_mask.contains(slot);
+                    self.active_mask.set(slot);
+                    self.timed_mask.clear(slot);
+                    self.deadlines_ms[slot] = MonotonicMs::NEVER;
                     was_timed
                 } else {
                     let ov = &mut self.overflow[slot - 64];
@@ -336,25 +385,24 @@ impl FrameTickRegistry {
                         self.overflow_active_count += 1;
                     }
                     ov.timed = false;
-                    ov.deadline_ms = u64::MAX;
+                    ov.deadline_ms = MonotonicMs::NEVER;
                     was_timed
                 }
             }
             TickDemand::AfterMs(ms) => {
-                let cand = now_ms.saturating_add(u64::from(ms));
+                let cand = MonotonicMs(now_ms.saturating_add(u64::from(ms)));
                 if slot < 64 {
-                    let bit = 1u64 << slot;
-                    if (self.active_mask & bit) != 0 {
+                    if self.active_mask.contains(slot) {
                         return false;
                     }
-                    if (self.timed_mask & bit) != 0 {
+                    if self.timed_mask.contains(slot) {
                         if cand < self.deadlines_ms[slot] {
                             self.deadlines_ms[slot] = cand;
                             return true;
                         }
                         return false;
                     }
-                    self.timed_mask |= bit;
+                    self.timed_mask.set(slot);
                     self.deadlines_ms[slot] = cand;
                     true
                 } else {
@@ -379,8 +427,8 @@ impl FrameTickRegistry {
 
     #[inline]
     fn recompute_earliest_deadline(&mut self) {
-        let mut earliest: Option<u64> = None;
-        let mut tm = self.timed_mask;
+        let mut earliest: Option<MonotonicMs> = None;
+        let mut tm = self.timed_mask.raw();
         while tm != 0 {
             let slot = tm.trailing_zeros() as usize;
             tm &= tm - 1;
@@ -401,17 +449,17 @@ impl FrameTickRegistry {
     fn drain_woken(&mut self) {
         let mut timed_changed = false;
         let woken = self.woken_mask.swap(0, Ordering::AcqRel);
-        let live_woken = woken & self.live_mask;
+        let live_woken = woken & self.live_mask.raw();
         if live_woken != 0 {
-            self.active_mask |= live_woken;
-            let cleared_timed = self.timed_mask & live_woken;
+            self.active_mask.union_raw(live_woken);
+            let cleared_timed = self.timed_mask.raw() & live_woken;
             if cleared_timed != 0 {
-                self.timed_mask &= !live_woken;
+                self.timed_mask.clear_raw(live_woken);
                 let mut m = cleared_timed;
                 while m != 0 {
                     let slot = m.trailing_zeros() as usize;
                     m &= m - 1;
-                    self.deadlines_ms[slot] = u64::MAX;
+                    self.deadlines_ms[slot] = MonotonicMs::NEVER;
                 }
                 timed_changed = true;
             }
@@ -425,7 +473,7 @@ impl FrameTickRegistry {
                     }
                     if ov.timed {
                         ov.timed = false;
-                        ov.deadline_ms = u64::MAX;
+                        ov.deadline_ms = MonotonicMs::NEVER;
                         timed_changed = true;
                     }
                 }
@@ -448,7 +496,7 @@ impl FrameTickRegistry {
     /// Returns `true` if a [`FrameWaker`] woke a live slot since the last drain.
     #[inline]
     pub fn has_pending_wakes(&self) -> bool {
-        (self.woken_mask.load(Ordering::Acquire) & self.live_mask) != 0
+        (self.woken_mask.load(Ordering::Acquire) & self.live_mask.raw()) != 0
             || (self.overflow_live_count > 0 && self.woken_overflow.load(Ordering::Acquire))
     }
 
@@ -457,7 +505,7 @@ impl FrameTickRegistry {
     /// existing deadlines forward).
     #[inline]
     pub fn refresh_active(&mut self, now_ms: u64) {
-        self.last_now_ms = Some(now_ms);
+        self.last_now_ms = Some(MonotonicMs(now_ms));
         if self.order.is_empty() {
             return;
         }
@@ -484,7 +532,7 @@ impl FrameTickRegistry {
         changes: &ChangeSet,
         now_ms: u64,
     ) {
-        self.last_now_ms = Some(now_ms);
+        self.last_now_ms = Some(MonotonicMs(now_ms));
         if self.order.is_empty() {
             return;
         }
@@ -506,32 +554,34 @@ impl FrameTickRegistry {
     /// on a future deadline).
     #[inline]
     pub fn has_due(&mut self, now_ms: u64) -> bool {
-        self.last_now_ms = Some(now_ms);
+        let now = MonotonicMs(now_ms);
+        self.last_now_ms = Some(now);
         if self.order.is_empty() {
             return false;
         }
         self.drain_woken_if_pending();
-        self.active_mask != 0
+        !self.active_mask.is_empty()
             || self.overflow_active_count > 0
-            || self.earliest_deadline_ms.is_some_and(|d| d <= now_ms)
+            || self.earliest_deadline_ms.is_some_and(|d| d <= now)
     }
 
     /// Returns the aggregate [`TickDemand`] across all live hooks at `now_ms` in O(1) time with
     /// zero allocations.
     #[inline]
     pub fn next_demand(&mut self, now_ms: u64) -> TickDemand {
-        self.last_now_ms = Some(now_ms);
+        let now = MonotonicMs(now_ms);
+        self.last_now_ms = Some(now);
         if self.order.is_empty() {
             return TickDemand::Idle;
         }
         self.drain_woken_if_pending();
-        if self.active_mask != 0 || self.overflow_active_count > 0 {
+        if !self.active_mask.is_empty() || self.overflow_active_count > 0 {
             return TickDemand::NextFrame;
         }
         match self.earliest_deadline_ms {
             None => TickDemand::Idle,
-            Some(d) if d <= now_ms => TickDemand::NextFrame,
-            Some(d) => TickDemand::AfterMs((d - now_ms).min(u64::from(u32::MAX)) as u32),
+            Some(d) if d <= now => TickDemand::NextFrame,
+            Some(d) => TickDemand::AfterMs((d.raw() - now_ms).min(u64::from(u32::MAX)) as u32),
         }
     }
 
@@ -543,19 +593,20 @@ impl FrameTickRegistry {
         dt_s: f32,
         now_ms: u64,
     ) -> TickDemand {
-        self.last_now_ms = Some(now_ms);
+        let now = MonotonicMs(now_ms);
+        self.last_now_ms = Some(now);
         if self.order.is_empty() {
             return TickDemand::Idle;
         }
         self.drain_woken_if_pending();
 
-        let mut due_low = self.active_mask;
-        if self.timed_mask != 0 && self.earliest_deadline_ms.is_some_and(|d| d <= now_ms) {
-            let mut tm = self.timed_mask;
+        let mut due_low = self.active_mask.raw();
+        if !self.timed_mask.is_empty() && self.earliest_deadline_ms.is_some_and(|d| d <= now) {
+            let mut tm = self.timed_mask.raw();
             while tm != 0 {
                 let slot = tm.trailing_zeros() as usize;
                 tm &= tm - 1;
-                if self.deadlines_ms[slot] <= now_ms {
+                if self.deadlines_ms[slot] <= now {
                     due_low |= 1u64 << slot;
                 }
             }
@@ -563,7 +614,7 @@ impl FrameTickRegistry {
 
         if due_low == 0
             && self.overflow_active_count == 0
-            && self.earliest_deadline_ms.is_none_or(|d| d > now_ms)
+            && self.earliest_deadline_ms.is_none_or(|d| d > now)
         {
             return self.next_demand(now_ms);
         }
@@ -574,7 +625,7 @@ impl FrameTickRegistry {
                 (due_low & (1u64 << slot)) != 0
             } else {
                 let ov = &self.overflow[slot - 64];
-                ov.active || (ov.timed && ov.deadline_ms <= now_ms)
+                ov.active || (ov.timed && ov.deadline_ms <= now)
             };
             if !is_due {
                 continue;

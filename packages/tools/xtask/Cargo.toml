@@ -24,8 +24,9 @@ nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-runtime = { workspace = true }
-nativeview-dioxus = { workspace = true }
-dioxus-core = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-view = { workspace = true }
 nativeview-codegen = { workspace = true }
 nativeview-cli = { path = "../cli" }
 # Capability modules (sorted; scanned by `build.rs` via `[package.metadata.nativeview]`)

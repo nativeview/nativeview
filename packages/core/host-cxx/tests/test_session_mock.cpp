@@ -232,6 +232,19 @@ void test_scene_reader_and_session_mock() {
     }
     return NV_RUNTIME_OK;
   };
+  mock_api.notify_memory_pressure = [](NvRuntimeHandle, uint8_t level,
+                                       NvMemoryTrimReport* out) -> int32_t {
+    if (level < NV_MEMORY_PRESSURE_MODERATE || level > NV_MEMORY_PRESSURE_CRITICAL) {
+      return NV_RUNTIME_INVALID_ARG;
+    }
+    if (out != nullptr) {
+      out->participants_notified = 2u;
+      out->_pad = 0u;
+      out->bytes_freed = static_cast<uint64_t>(level) * 1024u;
+      out->entries_evicted = 3u;
+    }
+    return NV_RUNTIME_OK;
+  };
 
   {
     auto sess = nv::host::RuntimeSession::create(&mock_api);
@@ -332,6 +345,11 @@ void test_scene_reader_and_session_mock() {
     CHECK(tick_out.changed == 1u && tick_out.demand == NV_TICK_DEMAND_AFTER_MS &&
           tick_out.next_tick_ms == 250u && tick_out.flags == 0u);
     CHECK(sess->tick_ex(0.016f, 1016u, nullptr) == NV_RUNTIME_OK);
+    NvMemoryTrimReport trim_report{};
+    CHECK(sess->notify_memory_pressure(NV_MEMORY_PRESSURE_BACKGROUND, &trim_report) == NV_RUNTIME_OK);
+    CHECK(trim_report.participants_notified == 2u && trim_report.bytes_freed == 2048u &&
+          trim_report.entries_evicted == 3u);
+    CHECK(sess->notify_memory_pressure(NV_MEMORY_PRESSURE_CRITICAL, nullptr) == NV_RUNTIME_OK);
     CHECK(state.measures == 1 && state.frame0_saves == 1 && state.frame0_file_boots == 1 &&
           state.frame0_bytes_boots == 1 && state.host_cb_sets == 2 && state.host_completes == 1 &&
           state.host_pushes == 1 && state.host_channels == 1);

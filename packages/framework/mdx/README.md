@@ -18,7 +18,7 @@ assert!(!page.blocks.is_empty());
 ## Dependency Invariants
 
 - **Depends on**: `std` only (zero third-party crate dependencies).
-- **Must NOT depend on**: `dioxus*`, `web-sys`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
+- **Must NOT depend on**: `web-sys`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
 
 ## Verification
 

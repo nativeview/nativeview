@@ -6,8 +6,8 @@ use nativeview_abi::Key64;
 use nativeview_media_fit::{ImageFit, ImageSampling};
 use nativeview_store::{
     read_bytes_words, read_str_words_unchecked, validate_bytes_words, validate_str_words,
-    write_bytes_words, write_str_words, FlatResource, NodeId, NodeStore, NvTable, Res, ResourceId,
-    Rgba, Str, Transaction, ValidatedWords,
+    write_bytes_words, write_str_words, FlatResource, NodeStore, NvTable, Res, ResourceId,
+    Rgba, Str, ValidatedWords,
 };
 
 use crate::policy::MAX_IMAGE_URL_BYTES;
@@ -129,46 +129,6 @@ pub struct Image {
 
 const _: () = assert!(Image::DESC.words() == 7);
 
-/// Value-keyed snapshot of an [`Image`] row for declarative UI builders (`nativeview_dioxus::table_attr`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ImageRow {
-    pub src: Option<ImageSrc>,
-    pub alt: String,
-    pub fit: ImageFit,
-    pub sampling: ImageSampling,
-    pub tint: Option<Rgba>,
-    pub intrinsic_width: Option<u16>,
-    pub intrinsic_height: Option<u16>,
-}
-
-impl Default for ImageRow {
-    fn default() -> Self {
-        Self {
-            src: None,
-            alt: String::new(),
-            fit: ImageFit::Cover,
-            sampling: ImageSampling::Auto,
-            tint: None,
-            intrinsic_width: None,
-            intrinsic_height: None,
-        }
-    }
-}
-
-impl ImageRow {
-    /// Writes all fields of `self` onto `node`'s [`Image`] row inside `tx`.
-    pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
-        tx.edit::<Image>(node)
-            .src(row.src.as_ref())
-            .alt(&row.alt)
-            .fit(row.fit)
-            .sampling(row.sampling)
-            .tint(row.tint)
-            .intrinsic_width(row.intrinsic_width)
-            .intrinsic_height(row.intrinsic_height);
-    }
-}
-
 /// Reads an `nv.res.image_src` flat resource from `store` (`0`-alloc).
 #[inline]
 pub fn read_image_src(store: &NodeStore, id: ResourceId) -> Option<ImageSrcView<'_>> {
@@ -267,7 +227,7 @@ mod tests {
             let n_empty = tx.create();
             tx.set_children(NodeId::ROOT, &[n_encoded, n_empty]);
 
-            let encoded_row = ImageRow {
+            let encoded_row = ImageValue {
                 src: Some(ImageSrc::EncodedBytes(Arc::from(&b"\x89PNG\r\n\x1a\n"[..]))),
                 alt: "badge".into(),
                 fit: ImageFit::ScaleDown,
@@ -276,9 +236,9 @@ mod tests {
                 intrinsic_width: Some(48),
                 intrinsic_height: Some(32),
             };
-            ImageRow::write(&mut tx, n_encoded, &encoded_row);
+            encoded_row.write(&mut tx, n_encoded);
 
-            let empty_row = ImageRow {
+            let empty_row = ImageValue {
                 src: Some(ImageSrc::Url(String::new())),
                 alt: String::new(),
                 fit: ImageFit::None,
@@ -287,7 +247,7 @@ mod tests {
                 intrinsic_width: None,
                 intrinsic_height: None,
             };
-            ImageRow::write(&mut tx, n_empty, &empty_row);
+            empty_row.write(&mut tx, n_empty);
 
             tx.commit_into(&mut changes);
             (n_encoded, n_empty)
@@ -316,7 +276,7 @@ mod tests {
 
         // Clearing `src` to `None` clears the resource slot cleanly.
         let mut tx = store.tx();
-        ImageRow::write(&mut tx, n_empty, &ImageRow::default());
+        ImageValue::default().write(&mut tx, n_empty);
         tx.commit_into(&mut changes);
         let cleared = store.try_row::<Image>(n_empty).expect("cleared row");
         assert_eq!(read_image_src(&store, cleared.src()), None);

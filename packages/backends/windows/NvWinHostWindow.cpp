@@ -387,11 +387,17 @@ void NvWinHostWindow::close() {
   if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::DestroyWindow(hwnd_);
 }
 
+void NvWinHostWindow::notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
+  if (host_ != nullptr) host_->notify_memory_pressure(level);
+  if (level >= NV_MEMORY_PRESSURE_BACKGROUND) cache_.release();
+}
+
 void NvWinHostWindow::hibernate() noexcept {
   if (live_paint_timer_active_ && hwnd_ != nullptr && ::IsWindow(hwnd_)) ::KillTimer(hwnd_, kLivePaintTimerId);
   live_paint_timer_active_ = false;
   kill_tick_timer();
   if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::ShowWindow(hwnd_, SW_HIDE);
+  notify_memory_pressure(NV_MEMORY_PRESSURE_BACKGROUND);
   discard_render_target();
 }
 

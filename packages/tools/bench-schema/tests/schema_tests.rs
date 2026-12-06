@@ -372,7 +372,7 @@ fn validator_rejects_retired_command_buffer_and_unknown_rust_prefixes() {
     let live = vec!["abi/nv02_wire_encode".to_owned()];
     assert!(validate_snapshot(&clean, "benchmarks/baseline.json", Some(&live)).is_empty());
 
-    let mismatched_live = vec!["dioxus".to_owned()];
+    let mismatched_live = vec!["orphan_suite".to_owned()];
     let orphan_issues =
         validate_snapshot(&clean, "benchmarks/baseline.json", Some(&mismatched_live));
     assert_eq!(orphan_issues.len(), 1);

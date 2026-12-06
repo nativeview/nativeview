@@ -255,7 +255,7 @@ fn collect_direct_or_paragraph_text<O: SemanticStyleOracle>(
 /// Borrowed semantic query facade over `&NodeStore` parameterized by [`SemanticStyleOracle`].
 ///
 /// The single query API: `HeadlessBackend::semantic_tree` (live `StateRules` oracle) and
-/// `DioxusSurface::semantic_tree` (static table reads) both hand out this type.
+/// `ReactiveSurface` semantic queries (static table reads) both hand out this type.
 #[derive(Clone, Copy)]
 pub struct SemanticTree<'a, O: SemanticStyleOracle = StaticSemanticOracle> {
     store: &'a NodeStore,

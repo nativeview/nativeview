@@ -14,6 +14,10 @@ categories = ["gui"]
 nativeview-abi = { workspace = true }
 nativeview-store = { workspace = true }
 
+# `O_NONBLOCK | O_NOFOLLOW` asset opens (a FIFO swapped in after a check must not block).
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
 
@@ -22,6 +26,14 @@ criterion = { workspace = true }
 
 [[bench]]
 name = "external_frame_decode_bench"
+harness = false
+
+[[bench]]
+name = "memory_pressure_bench"
+harness = false
+
+[[bench]]
+name = "resource_pipeline_bench"
 harness = false
 
 [lints]

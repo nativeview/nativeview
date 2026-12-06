@@ -1,5 +1,5 @@
 //! Regression tests covering all 13 adversarial review findings for `view_diff` and
-//! `rsx_diff` workspace / style-chain integration.
+//! `hot_diff` workspace / style-chain integration.
 
 use nativeview_engine::HotPatchMsg;
 use nativeview_hot_reload::{AnchorKey as HotAnchorKey, HotPatchIndex};
@@ -9,10 +9,10 @@ use nativeview_tables::tables::{
 };
 use nativeview_view_syntax::compute_anchor_key;
 
-use crate::rsx_diff::RsxWatchCache;
-use crate::rsx_diff::cache::workspace_relative_path;
+use crate::hot_diff::WatchCache;
+use crate::hot_diff::cache::workspace_relative_path;
 
-use super::super::{ViewDiffOutcome, classify_for_watch, diff_view_source, has_view_macro};
+use super::super::{ViewDiffOutcome, diff_view_source, has_view_macro};
 use super::{expect_tier1, expect_tier2};
 
 #[test]
@@ -311,15 +311,15 @@ fn finding5_workspace_relative_path_parses_toml_tables_and_respects_exclude_and_
     assert_eq!(workspace_relative_path(&excluded_file), "src/main.rs");
     assert_eq!(workspace_relative_path(&comment_file), "src/main.rs");
 
-    // Explicit `workspace_root` passed to `RsxWatchCache::with_workspace_root` takes precedence.
+    // Explicit `workspace_root` passed to `WatchCache::with_workspace_root` takes precedence.
     let v0 = "fn ui() -> impl View { view! { Text(\"A\") } }\n";
     let v1 = "fn ui() -> impl View { view! { Text(\"B\") } }\n";
     std::fs::write(&excluded_file, v0).unwrap();
-    let mut cache = RsxWatchCache::with_workspace_root(&base_dir);
+    let mut cache = WatchCache::with_workspace_root(&base_dir);
     cache.seed_dir(&excluded_src);
     std::fs::write(&excluded_file, v1).unwrap();
     let batch = cache
-        .classify_batch_with(std::slice::from_ref(&excluded_file), 1, classify_for_watch)
+        .classify_batch(std::slice::from_ref(&excluded_file), 1)
         .expect("tier1 patch");
     let HotPatchMsg::TemplatePatch { template_key, .. } = &batch[0].messages[0] else {
         unreachable!();
@@ -498,7 +498,7 @@ fn finding11_test_id_with_braces_unescapes_for_logs_without_setting_target_test_
 }
 
 #[test]
-fn finding12_deduplicates_batch_paths_and_preserves_hybrid_view_tier2_reason() {
+fn finding12_deduplicates_batch_paths_and_preserves_view_tier2_reason() {
     let dir = std::env::temp_dir().join(format!("nv-dedup-hybrid-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let src_dir = dir.join("src");
@@ -518,13 +518,13 @@ fn v() -> impl View {
         }
     }
 }
-fn r() -> Element {
-    rsx! { view { padding: 4.0 } }
+fn helper() -> u32 {
+    4
 }
 "#;
     std::fs::write(&hybrid, base).unwrap();
 
-    let mut cache = RsxWatchCache::new();
+    let mut cache = WatchCache::new();
     cache.seed_dir(&src_dir);
 
     // 1. Duplicate normalized paths in one batch produce a single ClassifiedFilePatch.
@@ -532,23 +532,24 @@ fn r() -> Element {
     std::fs::write(&hybrid, &v1).unwrap();
     let dup_path = dir.join("src").join(".").join("hybrid.rs");
     let batch = cache
-        .classify_batch_with(&[hybrid.clone(), dup_path], 1, classify_for_watch)
+        .classify_batch(&[hybrid.clone(), dup_path], 1)
         .expect("deduplicated Tier-1 batch");
     assert_eq!(batch.len(), 1, "duplicate paths must be deduplicated");
 
-    // 2. Hybrid file edit strictly inside `rsx!` still Tier-1 patches via `rsx_diff`.
-    let v2 = v1.replace("padding: 4.0", "padding: 12.0");
+    // 2. Rust logic edits outside `view!` require Tier-2 and keep the old baseline.
+    let v2 = v1.replace("    4\n", "    12\n");
     std::fs::write(&hybrid, &v2).unwrap();
-    let batch_rsx = cache
-        .classify_batch_with(std::slice::from_ref(&hybrid), 2, classify_for_watch)
-        .expect("hybrid rsx! edit should still Tier-1 patch");
-    assert_eq!(batch_rsx.len(), 1);
+    cache
+        .classify_batch(std::slice::from_ref(&hybrid), 2)
+        .expect_err("Rust logic edit outside view! must require Tier-2");
+    std::fs::write(&hybrid, &v1).unwrap();
+    let v2 = v1.clone();
 
     // 3. Hybrid file edit on composite `Button` inside `view!` preserves `view_diff`'s specific reason.
     let v3 = v2.replace("\"Save\"", "\"Submit\"");
     std::fs::write(&hybrid, &v3).unwrap();
     let err = cache
-        .classify_batch_with(std::slice::from_ref(&hybrid), 3, classify_for_watch)
+        .classify_batch(std::slice::from_ref(&hybrid), 3)
         .expect_err("composite Button edit must require Tier-2");
     assert!(
         err.contains("Button"),

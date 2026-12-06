@@ -53,6 +53,7 @@ class NvQtImageCache {
   [[nodiscard]] QImage get(const nv::image::ImageSource& src, std::string_view cache_key);
 
   void clear();
+  void trim_memory(NvMemoryPressureLevel level) noexcept;
   [[nodiscard]] size_t size() const noexcept;
   [[nodiscard]] uint64_t hits() const noexcept { return hits_; }
   [[nodiscard]] uint64_t misses() const noexcept { return misses_; }
@@ -85,6 +86,7 @@ class QtImagePaintComponent final : public nv::qt::QtPaintComponent {
   void attach_host(nv::qt::QtHost* host) noexcept override { host_ = host; }
   void clear() noexcept override;
   void prune_resources() noexcept override;
+  void on_memory_pressure(NvMemoryPressureLevel level) noexcept override;
 
   [[nodiscard]] const NvQtImageCache& cache() const noexcept { return cache_; }
   [[nodiscard]] const nv::image::ImagePaintState::Entry* entry_for(uint32_t node_id) const noexcept {

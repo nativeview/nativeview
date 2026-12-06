@@ -3,7 +3,7 @@
 Platform-agnostic AccessKit accessibility tree builder, incremental `ChangeSet` diff engine, and
 assistive-technology action translator over [`nativeview_store::NodeStore`].
 
-Zero dependency on `winit`, `skia-safe`, or `dioxus-core`: desktop hosts (`hosts/skia-shell` via
+Zero dependency on `winit`, `skia-safe`: desktop hosts (`hosts/skia-shell` via
 `accesskit_winit`, `hosts/windows-shell` via `accesskit_windows`, and headless test harnesses)
 share the same tree projection and epoch-guarded action routing.
 

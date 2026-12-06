@@ -478,6 +478,7 @@ static void dbusmenu_on_method_call(
     GDBusMethodInvocation* invocation,
     gpointer user_data) {
   (void)sender;
+  (void)object_path;
   (void)interface_name;
   SniObjCtx* octx = (SniObjCtx*)user_data;
   if (octx == NULL || octx->sni == NULL) {

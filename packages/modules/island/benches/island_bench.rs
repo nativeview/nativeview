@@ -2,7 +2,7 @@ use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_island::{
-    island_storage_key, IslandCommand, IslandConfig, IslandProps, IslandState, IslandTrigger,
+    island_storage_key, IslandCommand, IslandConfig, IslandValue, IslandState, IslandTrigger,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
@@ -38,7 +38,7 @@ fn bench_island_core(c: &mut Criterion) {
         tx.commit_into(&mut ChangeSet::default());
         n
     };
-    let props = IslandProps {
+    let props = IslandValue {
         app: "studio".into(),
         src: "/examples/_islands/studio/0123456789abcdef/nativeview_web_shell.js".into(),
         instance: "island-studio".into(),
@@ -51,7 +51,7 @@ fn bench_island_core(c: &mut Criterion) {
     c.bench_function("island/props_write_commit", |b| {
         b.iter(|| {
             let mut tx = store.tx();
-            black_box(&props).write_to(&mut tx, node);
+            black_box(&props).write(&mut tx, node);
             tx.commit_into(&mut changes);
         });
     });

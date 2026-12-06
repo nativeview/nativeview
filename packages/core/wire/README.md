@@ -22,7 +22,7 @@ assert!(verify_bearer_token(&token, &token));
 ## Dependency Invariants
 
 - **Key dependencies**: `nativeview-wire-core`, `quinn`, `web-transport-quinn`, `rustls`, `tokio`, `tokio-rustls`, `tokio-tungstenite`, `futures-util`, `subtle`, `bytes`, `crossbeam-channel`, plus optional `url` (`client`) and `rcgen`/`base64`/`getrandom` (`server`).
-- **Must NOT depend on**: `dioxus*`, `web-sys`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
+- **Must NOT depend on**: `web-sys`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
 
 ## Verification
 

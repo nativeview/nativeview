@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "io.github.nativeview"
-version = "0.1.0"
+version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")
 
 android {
     namespace = "io.github.nativeview.modules.adaptivepaint"

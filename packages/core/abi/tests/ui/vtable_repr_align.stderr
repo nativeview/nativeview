@@ -2,7 +2,7 @@ error: #[derive(NvAbi)] vtable `AlignedVtable` requires plain `#[repr(C)]` (no `
  --> tests/ui/vtable_repr_align.rs:4:10
   |
 4 | #[derive(NvAbi)]
-  |          ^^^^^^
+  |          ^^^^^
   |
   = note: this error originates in the derive macro `NvAbi` (in Nightly builds, run with -Z macro-backtrace for more info)
 
@@ -10,6 +10,6 @@ error: #[derive(NvAbi)] enum `AlignedEnum` requires plain `#[repr(u8|u16|u32|i32
   --> tests/ui/vtable_repr_align.rs:11:10
    |
 11 | #[derive(NvAbi)]
-   |          ^^^^^^
+   |          ^^^^^
    |
    = note: this error originates in the derive macro `NvAbi` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -130,7 +130,5 @@ pub fn create_embed_card_app(surface_id: SurfaceId) -> EmbedCardNvApp {
     EmbedCardNvApp::create(surface_id)
 }
 
-#[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
-mod cdylib_export {
-    nativeview_engine::export_nv_app!(super::EmbedCardNvApp);
-}
+#[cfg(not(target_arch = "wasm32"))]
+nativeview_engine::export_nv_app!(EmbedCardNvApp);

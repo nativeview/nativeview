@@ -220,7 +220,7 @@ fn handles_tier1_template_patch_tier2_dylib_reload_and_dev_status() {
     let updated = session
         .handle_hot_patch(HotPatchMsg::TemplatePatch {
             generation: 2,
-            template_key: nativeview_engine::hot_patch_template_key("counter.rs", 0),
+            template_key: nativeview_abi::xxh64(b"counter.rs#0", 0),
             node_path: vec![0],
             target_test_id: None,
             row_patch_words: vec![0],

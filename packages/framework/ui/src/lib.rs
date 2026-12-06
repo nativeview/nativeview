@@ -1,5 +1,6 @@
-//! Accessible, themeable, zero-external-CSS Dioxus UI component library (`nativeview-ui`) built directly
-//! on `nativeview-dioxus` primitives and `nativeview-interop` theme contexts.
+//! Accessible, themeable, zero-external-CSS UI component library (`nativeview-ui`) built directly
+//! on `nativeview-view`, `nativeview-reactive`, `nativeview-style`, and `nativeview-interop` theme
+//! contexts.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
@@ -19,8 +20,8 @@ pub mod spatial_focus {
     //! Re-exports the canonical 2D geometric spatial focus engine from `nativeview-tv`.
     pub use nativeview_tv::{
         FocusDirection, FocusOutcome, RemoteAction, RemoteInput, RemoteTimestampUs,
-        ScrollAdjustment, ScrollRegion,
-        SpatialFocusEngine, SpatialFocusGroupId, SpatialFocusNode, SpatialRect,
+        ScrollAdjustment, ScrollRegion, SpatialFocusEngine, SpatialFocusGroupId, SpatialFocusNode,
+        SpatialRect,
     };
 }
 pub mod surface;
@@ -49,27 +50,27 @@ pub use components::{
     DEFAULT_OPEN_DELAY_MS, HOVER_GRACE_MS, SELECT_PAGE_STEP, WARM_GROUP_WINDOW_MS,
 };
 pub use components::{
-    active_bg, effective_bottom_inset, first_enabled_index, hover_bg, last_enabled_index,
-    parse_slider_key, pick_range_thumb, radio_nav_index, radio_tab_stop, step_enabled_index,
-    throw_error, throw_ui_error, ui_error, use_effective_bottom_inset, use_form_context,
-    use_keyboard_insets, use_tooltip_trigger, with_input_states, with_pressable_states,
-    with_subtle_nav_states, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, CapturedError,
-    Card, CardVariant, ChartSelection, ChartView, Checkbox, CheckboxState, Col, DateText, DateTextMode, Draggable,
-    DropZone,
-    ErrorBoundary, ErrorBoundaryReset, ErrorContext, ErrorFallback, Form, FormField,
-    FormHiddenField, FormSubmitButton, FormSubmitMethod, FormSubmitPayload, Gauge, GaugeStyle,
-    external_link_listeners, link_href_attr, link_table_attr, open_external_url,
-    provide_linking_backend, IconButton, Image, ImageFit, ImageSampling, ImageSrc, Input,
-    KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, Link, LinkRel, LinkRow, LinkTarget,
-    LinkingBackend,
-    ListOption,
+    active_bg, effective_bottom_inset, external_link_modifier, first_enabled_index, hover_bg,
+    last_enabled_index, link_href_modifier, link_modifier, open_external_url, parse_slider_key,
+    pick_range_thumb, provide_linking_backend, radio_nav_index, radio_tab_stop,
+    step_enabled_index, throw_error, throw_ui_error, ui_error, use_effective_bottom_inset,
+    use_form_context, use_keyboard_insets, use_tooltip_trigger, with_input_states,
+    with_pressable_states, with_subtle_nav_states, Badge, BadgeVariant, Button, ButtonSize,
+    ButtonVariant, CapturedError, Card, CardVariant, ChartSelection, ChartView, Checkbox,
+    CheckboxState, Col, ControlAction, DateText, DateTextMode, Draggable, DropZone, ErrorBoundary,
+    ErrorBoundaryReset, ErrorContext, ErrorFallback, Form, FormField, FormHiddenField,
+    FormSubmitButton, FormSubmitMethod, FormSubmitPayload, Gauge, GaugeStyle, IconButton, Image,
+    ImageFit, ImageSampling, ImageSrc, Input, KeyboardAvoidingView, KeyboardInsetFlags,
+    KeyboardInsets, Link, LinkRel, LinkValue, LinkTarget, LinkingBackend, ListOption, PressAction,
     Progress, RadioGroup, RangeSlider, Row, ScaledRow, Separator, Slider, SliderKeyStep,
     SliderRange, Spacer, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel,
     TabTrigger, Table, TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell,
-    TableHeaderScope, TableRow, TabsRoot, TextInput, TextInputEvent, TextInputRow, TextInputTable,
-    TooltipTrigger, TooltipTriggerContext, UiError, UiErrorReport, ZStack,
+    TableHeaderScope, TableRow, TabsRoot, TextInput, TextInputEvent, TextInputValue, TextInputTable,
+    ToggleAction, TooltipTrigger, TooltipTriggerContext, UiError, UiErrorReport, ZStack,
 };
 pub use nativeview_accessibility::{AriaSortDirection, TableSemantics, TableSortDirection};
+pub use nativeview_style::TypedStyle;
+pub use nativeview_view::{AnyModifier, AnyView, ChildrenFn, Modifier, ModifierList};
 pub use typeahead::{
     is_typeahead_key, starts_with_unicode_ci, TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS,
 };
@@ -95,17 +96,16 @@ pub use positioning::{
 };
 pub use shortcuts::{
     detect_platform_key_style, use_is_apple_platform, use_platform_key_style, use_shortcut,
-    KeyMatchKind, KeyTrigger, ModFlags, NamedShortcutKey, PackedShortcutRule,
-    PhysicalKeyCode, PlatformKeyStyle, ShortcutHint, ShortcutId, ShortcutInput,
-    ShortcutInputPolicy, ShortcutProvider, ShortcutRegistry, ShortcutScope, ShortcutScopeId,
-    ShortcutSpec,
+    KeyMatchKind, KeyTrigger, ModFlags, NamedShortcutKey, PackedShortcutRule, PhysicalKeyCode,
+    PlatformKeyStyle, ShortcutHint, ShortcutId, ShortcutInput, ShortcutInputPolicy,
+    ShortcutProvider, ShortcutRegistry, ShortcutScope, ShortcutScopeId, ShortcutSpec,
 };
 #[cfg(feature = "spatial-focus")]
 pub use spatial_focus::*;
-pub use nativeview_dioxus::TypedStyle;
 pub use surface::{
-    AdaptiveColor, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt, SemanticTone,
-    SurfaceStyleExt, SystemColor, TypedSurfaceStyle, TypedTextStyle,
+    AdaptiveColor, AdaptiveNodeExt, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt,
+    SemanticTone, SurfaceStyleExt, SystemColor, TypedStyleAdaptiveExt, TypedSurfaceStyle,
+    TypedTextStyle,
 };
 #[cfg(feature = "overlays")]
 pub use components::roles::toast_tone;
@@ -124,8 +124,8 @@ pub use theme::{
 };
 
 pub mod prelude {
-    pub use dioxus_core_macro::Props;
-    pub use nativeview_dioxus::TypedStyle;
+    pub use nativeview_style::TypedStyle;
+    pub use nativeview_view::{AnyModifier, AnyView, ChildrenFn, Modifier, ModifierList};
     #[cfg(feature = "virtual-list")]
     pub use crate::components::{
         FenwickHeightTree, HeightsRevision, RowHeights, ScrollAlign, VirtualList, VirtualListState,
@@ -148,23 +148,22 @@ pub mod prelude {
         TooltipDelayState, TooltipTriggerState,
     };
     pub use crate::components::{
-        active_bg, effective_bottom_inset, hover_bg, throw_error, throw_ui_error, ui_error,
-        use_effective_bottom_inset, use_form_context, use_keyboard_insets, use_tooltip_trigger,
-        with_input_states, with_pressable_states, with_subtle_nav_states, Badge, BadgeVariant,
-        Button, ButtonSize, ButtonVariant, CapturedError, Card, CardVariant, ChartSelection, ChartView, Checkbox,
-        CheckboxState, Col, DateText, DateTextMode, Draggable, DropZone,
-        ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset, ErrorContext, ErrorFallback, Form,
-        FormField, FormHiddenField, FormSubmitButton, FormSubmitMethod, FormSubmitPayload, Gauge,
-        external_link_listeners, link_href_attr, link_table_attr, open_external_url,
-        provide_linking_backend, GaugeStyle, IconButton, Image, ImageFit, ImageSampling,
-        ImageSrc, Input, KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, Link, LinkRel,
-        LinkRow, LinkTarget, ListOption, Progress, RadioGroup, RangeSlider, Row, ScaledRow,
-        Separator, Slider,
-        SliderRange, Spacer, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList,
-        TabPanel, TabTrigger, Table, TableAlign, TableBody, TableCell, TableFoot, TableHead,
-        TableHeaderCell, TableHeaderScope, TableRow, TabsRoot, TextInput, TextInputEvent,
-        TextInputRow, TextInputTable, TooltipTrigger, TooltipTriggerContext, UiError,
-        UiErrorReport, ZStack,
+        active_bg, effective_bottom_inset, external_link_modifier, hover_bg, link_href_modifier,
+        link_modifier, open_external_url, provide_linking_backend, throw_error, throw_ui_error,
+        ui_error, use_effective_bottom_inset, use_form_context, use_keyboard_insets,
+        use_tooltip_trigger, with_input_states, with_pressable_states, with_subtle_nav_states,
+        Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, CapturedError, Card, CardVariant,
+        ChartSelection, ChartView, Checkbox, CheckboxState, Col, ControlAction, DateText,
+        DateTextMode, Draggable, DropZone, ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset,
+        ErrorContext, ErrorFallback, Form, FormField, FormHiddenField, FormSubmitButton,
+        FormSubmitMethod, FormSubmitPayload, Gauge, GaugeStyle, IconButton, Image, ImageFit,
+        ImageSampling, ImageSrc, Input, KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets,
+        Link, LinkRel, LinkValue, LinkTarget, ListOption, PressAction, Progress, RadioGroup,
+        RangeSlider, Row, ScaledRow, Separator, Slider, SliderRange, Spacer, SplitBound, SplitPane,
+        SplitPaneState, Stack, Switch, TabList, TabPanel, TabTrigger, Table, TableAlign, TableBody,
+        TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope, TableRow, TabsRoot,
+        TextInput, TextInputEvent, TextInputValue, TextInputTable, ToggleAction, TooltipTrigger,
+        TooltipTriggerContext, UiError, UiErrorReport, ZStack,
     };
     pub use nativeview_accessibility::{AriaSortDirection, TableSemantics, TableSortDirection};
     pub use crate::typeahead::{TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS};
@@ -189,14 +188,15 @@ pub mod prelude {
     };
     pub use crate::shortcuts::{
         use_is_apple_platform, use_platform_key_style, use_shortcut, KeyTrigger, ModFlags,
-        NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ShortcutHint,
-        ShortcutInputPolicy, ShortcutProvider, ShortcutScope, ShortcutSpec,
+        NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ShortcutHint, ShortcutInputPolicy,
+        ShortcutProvider, ShortcutScope, ShortcutSpec,
     };
     #[cfg(feature = "spatial-focus")]
     pub use crate::spatial_focus::*;
     pub use crate::surface::{
-        AdaptiveColor, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt, SemanticTone,
-        SurfaceStyleExt, SystemColor, TypedSurfaceStyle, TypedTextStyle,
+        AdaptiveColor, AdaptiveNodeExt, AdaptivePaint, AdaptivePaintSpec, AdaptiveStyleExt,
+        SemanticTone, SurfaceStyleExt, SystemColor, TypedStyleAdaptiveExt, TypedSurfaceStyle,
+        TypedTextStyle,
     };
     pub use crate::theme::{
         use_theme, use_theme_signal, Accent, AppBrand, Appearance, ChartPalette, ColorHex, Theme,

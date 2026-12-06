@@ -3,14 +3,14 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-use dioxus_signals::{ReadableExt, WritableExt};
+use nativeview_app::DirectHostHandle;
 use nativeview_camera::{
-    negotiate_format, CameraCapabilities, CameraDeviceInfo, CameraDimensions, CameraFormatInfo,
+    CameraCapabilities, CameraDeviceInfo, CameraDimensions, CameraFormatInfo,
     CameraPhotoQualityPrioritization, CapturedPhoto, DirectCameraClient, PhotoCaptureFormat,
+    negotiate_format,
 };
-use nativeview_dioxus::DirectHostHandle;
 
-use crate::state::{build_session_config, CameraDemoSignals, CameraLifetime};
+use crate::state::{CameraDemoSignals, CameraDemoWriters, CameraLifetime, build_session_config};
 
 pub const PHOTO_QUALITY_RING: [u8; 5] = [0, 70, 85, 92, 100];
 
@@ -53,32 +53,22 @@ pub struct SessionSelectionSnapshot {
 }
 
 impl SessionSelectionSnapshot {
-    pub fn capture(signals: CameraDemoSignals) -> Self {
+    pub fn capture(signals: &CameraDemoSignals) -> Self {
         Self {
-            format_id: *signals.selected_format_id.read(),
-            max_photo_dims: *signals.selected_max_photo_dims.read(),
-            prioritization: *signals.photo_quality_prioritization.read(),
-            recording_hdr: *signals.recording_hdr.read(),
+            format_id: signals.selected_format_id.peek(),
+            max_photo_dims: signals.selected_max_photo_dims.peek(),
+            prioritization: signals.photo_quality_prioritization.peek(),
+            recording_hdr: signals.recording_hdr.peek(),
         }
     }
 
-    pub fn restore(self, mut signals: CameraDemoSignals) {
-        let _ = signals
-            .selected_format_id
-            .try_write()
-            .map(|mut w| *w = self.format_id);
-        let _ = signals
-            .selected_max_photo_dims
-            .try_write()
-            .map(|mut w| *w = self.max_photo_dims);
-        let _ = signals
+    pub fn restore(self, writers: &CameraDemoWriters) {
+        let _ = writers.selected_format_id.set(self.format_id);
+        let _ = writers.selected_max_photo_dims.set(self.max_photo_dims);
+        let _ = writers
             .photo_quality_prioritization
-            .try_write()
-            .map(|mut w| *w = self.prioritization);
-        let _ = signals
-            .recording_hdr
-            .try_write()
-            .map(|mut w| *w = self.recording_hdr);
+            .set(self.prioritization);
+        let _ = writers.recording_hdr.set(self.recording_hdr);
     }
 }
 
@@ -168,7 +158,10 @@ pub fn format_option_label(formats: &[CameraFormatInfo], selected_id: Option<u32
         return format!("{}x{} @ {:.0}fps", f.video_width, f.video_height, f.max_fps);
     }
     if let Some(f) = active_format(formats, None) {
-        format!("Auto ({}x{} @ {:.0}fps)", f.video_width, f.video_height, f.max_fps)
+        format!(
+            "Auto ({}x{} @ {:.0}fps)",
+            f.video_width, f.video_height, f.max_fps
+        )
     } else {
         "Auto".to_owned()
     }
@@ -286,83 +279,72 @@ pub fn hdr_availability(
 
 /// Queries `list_formats` for the active device and reconciles selected format, max photo dims,
 /// still photo format, and HDR flags against the device's advertised capabilities.
-pub fn hydrate_formats_for_active_device(
-    client: &DirectCameraClient,
-    mut signals: CameraDemoSignals,
-) {
-    let active_dev = signals.active_device();
+pub fn hydrate_formats_for_active_device(client: &DirectCameraClient, writers: &CameraDemoWriters) {
+    let active_dev = writers.active_device();
     let formats = match active_dev.as_ref() {
         Some(dev) => client.list_formats(&dev.id).unwrap_or_default(),
         None => Vec::new(),
     };
 
     let selected_fmt_id = {
-        let cur = *signals.selected_format_id.read();
+        let cur = writers.selected_format_id.get();
         let valid = cur.filter(|id| formats.iter().any(|f| f.format_id == *id));
         if valid != cur {
-            let _ = signals
-                .selected_format_id
-                .try_write()
-                .map(|mut w| *w = valid);
+            let _ = writers.selected_format_id.set(valid);
         }
         valid
     };
 
     let active_fmt = active_format(&formats, selected_fmt_id);
-    let cur_max_dims = *signals.selected_max_photo_dims.read();
+    let cur_max_dims = writers.selected_max_photo_dims.get();
     if let Some(dim) = cur_max_dims {
-        let still_valid =
-            active_fmt.is_some_and(|f| f.supported_photo_dimensions.contains(&dim));
+        let still_valid = active_fmt.is_some_and(|f| f.supported_photo_dimensions.contains(&dim));
         if !still_valid {
-            let _ = signals
-                .selected_max_photo_dims
-                .try_write()
-                .map(|mut w| *w = None);
+            let _ = writers.selected_max_photo_dims.set(None);
         }
     }
 
-    let caps = *signals.capabilities.read();
+    let caps = writers.capabilities.get();
     let allowed_photo_fmts = available_photo_formats(caps.as_ref(), active_dev.as_ref());
-    let cur_photo_fmt = *signals.photo_format.read();
+    let cur_photo_fmt = writers.photo_format.get();
     if !allowed_photo_fmts.is_empty() && !allowed_photo_fmts.contains(&cur_photo_fmt) {
-        let _ = signals
-            .photo_format
-            .try_write()
-            .map(|mut w| *w = allowed_photo_fmts[0]);
+        let _ = writers.photo_format.set(allowed_photo_fmts[0]);
     }
 
-    if hdr_availability(caps.as_ref(), &formats, false).is_err() && *signals.recording_hdr.read() {
-        let _ = signals.recording_hdr.try_write().map(|mut w| *w = false);
+    if hdr_availability(caps.as_ref(), &formats, false).is_err() && writers.recording_hdr.get() {
+        let _ = writers.recording_hdr.set(false);
     }
 
-    let _ = signals.formats.try_write().map(|mut w| *w = formats);
+    let _ = writers.formats.set(formats);
 }
 
 /// Applies the updated session configuration to the live camera session via `configure_session`,
 /// rolling back UI selection signals to `prev` if reconfiguration fails.
 pub fn reconfigure_active_session(
     host: &DirectHostHandle,
-    mut signals: CameraDemoSignals,
+    signals: &CameraDemoSignals,
     life: &CameraLifetime,
     prev: SessionSelectionSnapshot,
     reason: String,
 ) {
-    let target_sid = *signals.session_id.read();
+    let writers = signals.writers();
+    let target_sid = writers.session_id.get();
     if target_sid == 0 {
         signals.set_status(format!("{reason} (applies when camera starts)"));
         return;
     }
-    if *signals.is_recording.read() {
-        prev.restore(signals);
+    if writers.is_recording.get() {
+        prev.restore(&writers);
         signals.set_status(format!("{reason}: stop recording before reconfiguring"));
         return;
     }
     let req_epoch = life.epoch.load(Ordering::Acquire);
-    let cfg = build_session_config(signals.active_device().as_ref(), signals);
+    let cfg = build_session_config(writers.active_device().as_ref(), &writers);
     let life_cb = life.clone();
     let req_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
     let req_slot_cb = Arc::clone(&req_slot);
     let reason_cb = reason.clone();
+    let writers_cb = writers.clone();
     let started = host.peek_env().and_then(|env| {
         let local_async = Arc::clone(host.local_async());
         // SAFETY: `env` stays valid while bound by the active host runtime.
@@ -378,10 +360,10 @@ pub fn reconfigure_active_session(
                     return;
                 }
                 match res {
-                    Ok(()) => signals.set_status(format!("Reconfigured: {reason_cb}")),
+                    Ok(()) => writers_cb.set_status(format!("Reconfigured: {reason_cb}")),
                     Err(err) => {
-                        prev.restore(signals);
-                        signals.set_status(format!("Reconfigure ({reason_cb}) failed: {err:?}"));
+                        prev.restore(&writers_cb);
+                        writers_cb.set_status(format!("Reconfigure ({reason_cb}) failed: {err:?}"));
                     }
                 }
             }),
@@ -391,7 +373,7 @@ pub fn reconfigure_active_session(
         *req_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
         life.track_request(Some(id));
     } else if started.is_none() {
-        prev.restore(signals);
+        prev.restore(&writers);
         signals.set_status("Direct camera host unavailable");
     }
 }

@@ -10,10 +10,11 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 use nativeview_abi::ColorRgba;
-use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_backend_skia::{
     MemoryPressureLevel, PluginCanvas, SkiaTableSystem, retained_picture_bytes,
 };
+use nativeview_resources::{MemoryPressureHub, MemoryTrimOutcome, MemoryTrimParticipant};
+use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_svg::{FillRule, Svg, SvgPicture, SvgPictureView, VectorPathCmd};
 use skia_safe::{
@@ -83,9 +84,20 @@ impl SvgCache {
         }
     }
 
+    /// Returns the process-wide shared [`SvgCache`], automatically registered as a weak
+    /// participant on [`MemoryPressureHub::global`].
     pub fn global() -> &'static Self {
-        static GLOBAL: OnceLock<SvgCache> = OnceLock::new();
-        GLOBAL.get_or_init(|| Self::new(DEFAULT_SVG_CACHE_MAX_ENTRIES, DEFAULT_SVG_CACHE_MAX_BYTES))
+        static GLOBAL: OnceLock<Arc<SvgCache>> = OnceLock::new();
+        GLOBAL.get_or_init(|| {
+            let cache = Arc::new(Self::new(
+                DEFAULT_SVG_CACHE_MAX_ENTRIES,
+                DEFAULT_SVG_CACHE_MAX_BYTES,
+            ));
+            MemoryPressureHub::global().register_weak(
+                Arc::downgrade(&cache) as std::sync::Weak<dyn MemoryTrimParticipant>,
+            );
+            cache
+        })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, SvgCacheInner> {
@@ -111,9 +123,11 @@ impl SvgCache {
     }
 
     /// Trims cached pictures on OS memory pressure (`Moderate` → 50% byte cap; `Background` /
-    /// `Critical` → full purge).
-    pub fn trim_memory(&self, level: MemoryPressureLevel) {
+    /// `Critical` → full purge) and returns exact reclaimed bytes and evicted entries.
+    pub fn trim_memory(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
         let mut inner = self.lock();
+        let bytes_before = inner.lru.live_bytes();
+        let entries_before = inner.lru.len();
         match level {
             MemoryPressureLevel::Moderate => {
                 inner.lru.trim_to_bytes(self.max_bytes / 2);
@@ -121,6 +135,10 @@ impl SvgCache {
             MemoryPressureLevel::Background | MemoryPressureLevel::Critical => {
                 inner.lru.clear();
             }
+        }
+        MemoryTrimOutcome {
+            bytes_freed: bytes_before.saturating_sub(inner.lru.live_bytes()),
+            entries_evicted: entries_before.saturating_sub(inner.lru.len()),
         }
     }
 
@@ -261,6 +279,16 @@ pub fn record_svg_picture(
     })
 }
 
+impl MemoryTrimParticipant for SvgCache {
+    fn name(&self) -> &'static str {
+        "svg-cache"
+    }
+
+    fn trim_memory(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
+        SvgCache::trim_memory(self, level)
+    }
+}
+
 /// `SkiaTableSystem` plugin drawing [`Svg`] (`nv.svg`) nodes as cached vector pictures.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SvgSkiaSystem;
@@ -270,8 +298,10 @@ impl SkiaTableSystem for SvgSkiaSystem {
         Svg::slot()
     }
 
-    fn trim_memory(&self, level: MemoryPressureLevel) {
-        SvgCache::global().trim_memory(level);
+    fn trim_memory(&self, _level: MemoryPressureLevel) {
+        // `SvgCache::global()` is auto-registered on `MemoryPressureHub::global()`, so per-window
+        // `SkiaTableRegistry::trim_memory` does not double-trim it; private `SvgCache::new(...)`
+        // instances still trim via `SvgCache::trim_memory` / `MemoryTrimParticipant`.
     }
 
     /// SVG shapes fill and stroke with `SrcOver` only.

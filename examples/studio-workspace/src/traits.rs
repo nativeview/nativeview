@@ -1,27 +1,31 @@
 //! Unified Environment [`TraitKey`] definitions and breakpoint-only responsive layout resolution
-//! (`packages/core/interop::traits` + `packages/core/dioxus::traits`) for **Aether Studio Workspace**.
+//! (`packages/core/interop::traits` + `packages/core/view::traits`) for **Aether Studio Workspace**.
 //!
 //! Replaces ad-hoc manual pixel width checks with [`SizeClass`], [`ColorScheme`], [`UiDensity`],
 //! [`Locale`], and Studio custom [`TraitKey`]s ([`StudioAccentTrait`], [`StudioCompactModeTrait`]).
 
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::traits::{ReactiveTraitStore, use_environment, use_trait};
+use std::borrow::Cow;
+
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_interop::traits::{
-    ColorScheme, HighContrast, Locale, ReducedMotion, ScaleFactor, SizeClass, TextScale,
-    TraitEnvironment, TraitKey, TraitOverrides, TraitStore, UiDensity, ViewportChangeMask,
+    ColorScheme, HighContrast, Locale, ReactiveTraitStore, ReducedMotion, ScaleFactor, SizeClass,
+    TextScale, TraitEnvironment, TraitKey, TraitOverrides, TraitStore, UiDensity,
+    ViewportChangeMask, use_environment, use_trait,
 };
+use nativeview_style::TypedStyle;
 use nativeview_system_env::{ContrastLevel, LocaleSnapshot, ThemeSnapshot};
+use nativeview_tables::tables::WhiteSpace;
+use nativeview_ui::use_theme;
+use nativeview_view::{Node, OptTextProp, Text, View, component};
 
 use crate::sdk::StudioSystemEnv;
 use crate::state::{AccentTheme, DensityMode, WorkspaceSnapshot};
-use nativeview_ui::use_theme;
-
 use crate::theme::LayoutMetrics;
-use crate::ui::style::data_attrs;
+use crate::ui::style::data_attrs_effect;
 
 /// Custom user [`TraitKey`] carrying the active Studio [`AccentTheme`].
 ///
-/// Can be overridden cleanly for any subtree with `<TraitScope overrides: studio_accent_override(...)>`.
+/// Can be overridden cleanly for any subtree with `TraitScope::new(studio_accent_override(...), ...)`.
 pub struct StudioAccentTrait;
 
 impl TraitKey for StudioAccentTrait {
@@ -66,12 +70,12 @@ pub fn sdk_locale_to_trait(locale: &LocaleSnapshot) -> Locale {
     Locale::new(&locale.tag)
 }
 
-/// Builds a [`TraitOverrides`] layer overriding [`StudioAccentTrait`] for `<TraitScope>`.
+/// Builds a [`TraitOverrides`] layer overriding [`StudioAccentTrait`] for `TraitScope`.
 pub fn studio_accent_override(accent: AccentTheme) -> TraitOverrides {
     TraitOverrides::single::<StudioAccentTrait>(accent)
 }
 
-/// Builds a [`TraitOverrides`] layer overriding [`StudioCompactModeTrait`] for `<TraitScope>`.
+/// Builds a [`TraitOverrides`] layer overriding [`StudioCompactModeTrait`] for `TraitScope`.
 pub fn studio_compact_override(compact: bool) -> TraitOverrides {
     TraitOverrides::single::<StudioCompactModeTrait>(compact)
 }
@@ -150,7 +154,7 @@ pub fn build_studio_trait_store(
     store
 }
 
-/// Synchronizes a Dioxus [`ReactiveTraitStore`] without writing signals for unchanged breakpoints.
+/// Synchronizes a [`ReactiveTraitStore`] without firing triggers for unchanged breakpoints.
 pub fn sync_reactive_trait_store(
     reactive: &ReactiveTraitStore,
     snapshot: &WorkspaceSnapshot,
@@ -206,47 +210,49 @@ pub const fn color_scheme_label(cs: ColorScheme) -> &'static str {
     }
 }
 
-/// Live trait-aware chip consuming built-in (`SizeClass`, `ColorScheme`, `Locale`) and custom
-/// (`StudioAccentTrait`, `StudioCompactModeTrait`) keys via `use_trait` / `use_environment`.
-///
-/// Works both inside the docked Studio panel and inside `<TraitScope>` override subtrees.
-#[component]
-pub fn StudioTraitPreviewChip(#[props(default)] test_id: Option<String>) -> Element {
-    nativeview_dioxus::render_probe::record_render("StudioTraitPreviewChip");
-    let size_class = use_trait::<SizeClass>();
-    let color_scheme = use_trait::<ColorScheme>();
-    let locale = use_trait::<Locale>();
-    let accent = use_trait::<StudioAccentTrait>();
-    let forced_compact = use_trait::<StudioCompactModeTrait>();
-    let env = use_environment();
-
-    let mode_tag = env
-        .resolve::<&'static str>()
+fn resolve_mode_tag(env: &TraitEnvironment) -> &'static str {
+    env.resolve::<&'static str>()
         .when::<StudioCompactModeTrait>(|&c| c, "CompactScope")
         .when_size(SizeClass::Compact, "Compact")
         .when_size(SizeClass::Medium, "Medium")
-        .default("Expanded");
+        .default("Expanded")
+}
 
-    // The chip may sit in a `<TraitScope>` overriding the accent: re-derive it locally.
-    let theme = use_theme().with_accent(accent.accent());
-    let accent_lbl = accent.label();
-    let scheme_lbl = color_scheme_label(color_scheme);
-    let sc_lbl = size_class_label(size_class);
-    let loc_str = locale.as_str().to_owned();
-    let summary = format!("{sc_lbl} | {scheme_lbl} | {loc_str} | {accent_lbl}");
-    let tid = test_id.unwrap_or_else(|| "studio-trait-chip".into());
-    let compact_attr = if forced_compact { "true" } else { "false" };
+/// Live trait-aware chip consuming built-in (`SizeClass`, `ColorScheme`, `Locale`) and custom
+/// (`StudioAccentTrait`, `StudioCompactModeTrait`) keys via `use_trait` / `use_environment`.
+///
+/// Works both inside the docked Studio panel and inside `TraitScope` override subtrees.
+#[component]
+pub fn StudioTraitPreviewChip(#[prop(default)] test_id: OptTextProp) -> impl View {
+    let tid_copy = test_id.into_copy();
+    let tid_prop = OptTextProp::Derived(Box::new(move || {
+        Some(
+            tid_copy
+                .get()
+                .unwrap_or(Cow::Borrowed("studio-trait-chip")),
+        )
+    }));
 
-    rsx! {
-        view {
-            test_id: "{tid}",
-            nv_table: data_attrs([
-                ("trait-size-class", sc_lbl.to_owned()),
+    Node::new()
+        .test_id(tid_prop)
+        .with(data_attrs_effect(|| {
+            let size_class = use_trait::<SizeClass>();
+            let accent = use_trait::<StudioAccentTrait>();
+            let forced_compact = use_trait::<StudioCompactModeTrait>();
+            let env = use_environment();
+            let mode_tag = resolve_mode_tag(&env);
+            let compact_attr = if forced_compact { "true" } else { "false" };
+            [
+                ("trait-size-class", size_class_label(size_class).to_owned()),
                 ("trait-mode", mode_tag.to_owned()),
-                ("trait-accent", accent_lbl.to_owned()),
+                ("trait-accent", accent.label().to_owned()),
                 ("trait-compact-scope", compact_attr.to_owned()),
-            ]),
-            nv_style: TypedStyle::new()
+            ]
+        }))
+        .style(|| {
+            let accent = use_trait::<StudioAccentTrait>();
+            let theme = use_theme().with_accent(accent.accent());
+            TypedStyle::new()
                 .width_pct(100.0)
                 .flex_shrink(0.0)
                 .flex_row()
@@ -256,23 +262,45 @@ pub fn StudioTraitPreviewChip(#[props(default)] test_id: Option<String>) -> Elem
                 .padding_xy(5.0, 3.0)
                 .bg(theme.surface.subtle)
                 .radius(theme.radius.sm)
-                .border(1.0, theme.border.default),
-            text {
-                nv_style: TypedStyle::new()
+                .border(1.0, theme.border.default)
+        })
+        .child(
+            Text(|| {
+                let size_class = use_trait::<SizeClass>();
+                let color_scheme = use_trait::<ColorScheme>();
+                let locale = use_trait::<Locale>();
+                let accent = use_trait::<StudioAccentTrait>();
+                format!(
+                    "{} | {} | {} | {}",
+                    size_class_label(size_class),
+                    color_scheme_label(color_scheme),
+                    locale.as_str(),
+                    accent.label()
+                )
+            })
+            .style(|| {
+                let accent = use_trait::<StudioAccentTrait>();
+                let theme = use_theme().with_accent(accent.accent());
+                TypedStyle::new()
                     .flex_shrink(1.0)
                     .min_width_px(0.0)
                     .color(theme.text.link)
-                    .font_size(9.0),
-                "{summary}"
-            }
-            text {
-                nv_style: TypedStyle::new()
+                    .font_size(9.0)
+            }),
+        )
+        .child(
+            Text(|| {
+                let env = use_environment();
+                resolve_mode_tag(&env)
+            })
+            .style(|| {
+                let accent = use_trait::<StudioAccentTrait>();
+                let theme = use_theme().with_accent(accent.accent());
+                TypedStyle::new()
                     .flex_shrink(0.0)
                     .white_space(WhiteSpace::NoWrap)
                     .color(theme.text.tertiary)
-                    .font_size(8.0),
-                "{mode_tag}"
-            }
-        }
-    }
+                    .font_size(8.0)
+            }),
+        )
 }

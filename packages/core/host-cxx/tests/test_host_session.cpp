@@ -510,6 +510,11 @@ void test_frame_clock_and_tick_ex_outcome() {
       CHECK(paced->last_tick_outcome().demand == NV_TICK_DEMAND_AFTER_MS);
       CHECK(paced->last_tick_outcome().next_tick_ms == 250u);
       CHECK(!paced->frame_clock().active());
+
+      // Memory pressure forwards cleanly through HostSession -> RuntimeSession -> C ABI.
+      NvMemoryTrimReport trim{};
+      CHECK(paced->notify_memory_pressure(NV_MEMORY_PRESSURE_MODERATE, &trim) == NV_RUNTIME_OK);
+      CHECK(paced->notify_memory_pressure(NV_MEMORY_PRESSURE_CRITICAL) == NV_RUNTIME_OK);
     }
   }
   g_pacing = nullptr;

@@ -117,7 +117,7 @@ impl<F: 'static> FieldSignal<F> {
                 });
                 FieldId::new(idx, 1)
             };
-            core.scopes.nodes[scope.index as usize]
+            core.scopes.records[scope.index as usize]
                 .owned_fields
                 .push(id);
             Self::from_raw(id)

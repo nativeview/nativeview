@@ -1,4 +1,3 @@
-#![cfg(feature = "dioxus")]
 //! End-to-end 3-tier heterogeneous multiplayer + SDUI test suite (`nativeview-sync-server`).
 //!
 //! Covers:
@@ -22,7 +21,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use dioxus_core::Element;
 use futures_util::{SinkExt as _, StreamExt as _};
 use http::header::{CONTENT_TYPE, LOCATION, ORIGIN};
 use http::{HeaderMap, Method, Request, StatusCode};
@@ -31,7 +29,6 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_web::{FormActionResponse, StreamingMode, WebBackend, NV_STREAM_END_TRAILER};
-use nativeview_dioxus::prelude::*;
 use nativeview_engine::StoreWireReplica;
 use nativeview_rpc::{
     procedures, CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, RpcStatus,
@@ -45,7 +42,7 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore, RealizationOrder};
 use nativeview_sync::{
     PeerId, RoomConfig, RoomId, RoomStatus, SyncCounterKey, SyncKey, SyncListKey,
 };
-use nativeview_sync_dioxus::{
+use nativeview_sync_view::{
     use_presence_reader, use_synced_counter, use_synced_list, use_synced_state, LiveInputSlot,
     LiveSlot, RoomHandle, RoomProvider,
 };
@@ -55,6 +52,7 @@ use nativeview_sync_server::{
     UiHostAppFactory, UiHostPool, UiHostPoolConfig, UiProjection, WireSyncTransport,
 };
 use nativeview_tables::tables::{Accessibility, AriaRole, TextContent};
+use nativeview_view::{AriaProps, Node, ReactiveSurface, Text};
 use nativeview_web_html::{StreamBoundary, StreamSlotRole};
 use nativeview_wire::{
     NvWireChannel, NvWireClient, NvWireClientConfig, NvWireFrame, NvWireKind, NvWireServer,
@@ -99,72 +97,36 @@ fn find_pressable_node(store: &NodeStore) -> Option<NodeId> {
     })
 }
 
-#[derive(Clone)]
-struct BoardAppProps {
-    room: RoomHandle,
-}
-
-impl PartialEq for BoardAppProps {
-    fn eq(&self, other: &Self) -> bool {
-        self.room == other.room
-    }
-}
-
-fn board_root(props: BoardAppProps) -> Element {
-    rsx! {
-        RoomProvider {
-            room: props.room,
-            BoardView {}
-        }
-    }
-}
-
-#[component]
-fn BoardView() -> Element {
-    let title = use_synced_state(TITLE_KEY, || "Initial Title".to_owned());
-    let blocks = use_synced_list::<String>(BLOCKS_KEY);
-    let clicks = use_synced_counter(CLICKS_KEY);
-    let presence = use_presence_reader::<String>();
-
-    let title_str = title.get();
-    let items = blocks.items();
-    let click_val = clicks.value();
-    let online = presence.online_count();
-    let block_summary = items
-        .iter()
-        .map(|item| item.value.as_str())
-        .collect::<Vec<_>>()
-        .join(",");
-
-    let clicks_press = clicks;
-    let blocks_press = blocks;
-
-    rsx! {
-        view {
-            LiveSlot {
-                id: "board-output".to_owned(),
-                text { "title={title_str}" }
-                text { "blocks={block_summary}" }
-                text { "clicks={click_val}" }
-                text { "online={online}" }
-                button {
-                    onpress: move |_| {
-                        clicks_press.increment(1);
-                        let _ = blocks_press.push("Clicked by Peer B".to_owned());
-                    },
-                    text { "Bump" }
-                }
-            }
-            LiveInputSlot {
-                id: "title-input".to_owned(),
-                text { "Editor Form Input" }
-            }
-        }
-    }
-}
-
-fn make_board_surface(room: RoomHandle) -> DioxusSurface {
-    DioxusSurface::new_with_props(test_surface_id(), board_root, BoardAppProps { room })
+fn make_board_surface(room: RoomHandle) -> ReactiveSurface {
+    ReactiveSurface::new(test_surface_id(), move || {
+        RoomProvider::new(room, || {
+            let title = use_synced_state(TITLE_KEY, || "Initial Title".to_owned());
+            let blocks = use_synced_list::<String>(BLOCKS_KEY);
+            let clicks = use_synced_counter(CLICKS_KEY);
+            let presence = use_presence_reader::<String>();
+            Node::new().children((
+                LiveSlot::new("board-output").children((
+                    Text(move || format!("title={}", *title.get())),
+                    Text(move || {
+                        let items = blocks.items();
+                        let summary =
+                            items.iter().map(|item| item.value.as_str()).collect::<Vec<_>>();
+                        format!("blocks={}", summary.join(","))
+                    }),
+                    Text(move || format!("clicks={}", clicks.value())),
+                    Text(move || format!("online={}", presence.online_count())),
+                    Node::new()
+                        .aria(AriaProps::new().role(AriaRole::Button))
+                        .on_press(move |_| {
+                            clicks.increment(1);
+                            let _ = blocks.push("Clicked by Peer B".to_owned());
+                        })
+                        .child(Text("Bump")),
+                )),
+                LiveInputSlot::new("title-input").child(Text("Editor Form Input")),
+            ))
+        })
+    })
 }
 
 // ============================================================================

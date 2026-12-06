@@ -19,7 +19,7 @@ pub struct Point { pub x: f32, pub y: f32 }
 ## Dependency Invariants
 
 - **Depends on**: `proc_macro` only (zero third-party crate dependencies for minimal compile time).
-- **Must NOT depend on**: `syn`, `quote`, `dioxus*`, `serde_json`, `web-sys`, `skia-safe`, or any `packages/modules/*` crate.
+- **Must NOT depend on**: `syn`, `quote`, `serde_json`, `web-sys`, `skia-safe`, or any `packages/modules/*` crate.
 
 ## Verification
 

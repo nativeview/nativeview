@@ -1,0 +1,64 @@
+//! `file://` path rules on both platforms (UNC never reachable on Windows) and non-blocking,
+//! no-follow regular-file opens.
+
+use nativeview_resources::{read_bounded_file, read_contained_file, AssetError, FileAssetSource};
+
+fn windows(uri: &str) -> Result<String, AssetError> {
+    FileAssetSource::resolve_path_for(uri, true).expect("file:// uri")
+}
+
+fn posix(uri: &str) -> Result<String, AssetError> {
+    FileAssetSource::resolve_path_for(uri, false).expect("file:// uri")
+}
+
+#[test]
+fn windows_accepts_only_drive_absolute_paths() {
+    assert_eq!(windows("file:///C:/img/a.png"), Ok("C:/img/a.png".into()));
+    assert_eq!(windows("FILE://localhost/d:/x%20y.png"), Ok("d:/x y.png".into()));
+    assert_eq!(windows("file:///C:%5Cdir%5Ca.png"), Ok("C:\\dir\\a.png".into()));
+    for unc in [
+        "file:////server/share/a.png",
+        "file://///server/share/a.png",
+        "file:///%5C%5Cserver%5Cshare%5Ca.png",
+        "file:///%2F%2Fserver/share/a.png",
+        "file:///%5C%5C%3F%5CC:%5Ca.png",
+        "file://localhost//server/share",
+        "file:///relative/a.png",
+        "file:///C:",
+        "file:///C:a.png",
+        "file:///1:/a.png",
+    ] {
+        assert_eq!(windows(unc), Err(AssetError::PathTraversal), "{unc}");
+    }
+    assert!(matches!(windows("file://server/share/a.png"), Err(AssetError::InvalidUri(_))));
+}
+
+#[test]
+fn posix_rejects_double_slash_and_keeps_absolute_paths() {
+    assert_eq!(posix("file:///tmp/a%20b.png"), Ok("/tmp/a b.png".into()));
+    assert_eq!(posix(" file://localhost/tmp/a.png\n"), Ok("/tmp/a.png".into()));
+    for bad in ["file:////server/share", "file:///%2Fserver", "file:///%5Cserver"] {
+        assert_eq!(posix(bad), Err(AssetError::PathTraversal), "{bad}");
+    }
+    assert!(FileAssetSource::resolve_path_for("https://x/a.png", false).is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn fifos_and_final_symlinks_never_block_or_escape() {
+    let dir = std::env::temp_dir().join(format!("nv_file_source_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("dir");
+    let fifo = dir.join("pipe");
+    assert!(std::process::Command::new("mkfifo").arg(&fifo).status().expect("mkfifo").success());
+    // A FIFO opened directly (no pre-check) is refused, not waited on.
+    assert_eq!(read_bounded_file(&fifo, 64), Err(AssetError::NotRegularFile));
+    assert_eq!(read_contained_file(&dir, "pipe", 64), Err(AssetError::NotRegularFile));
+    std::fs::write(dir.join("a.bin"), b"abc").expect("write");
+    std::os::unix::fs::symlink(dir.join("a.bin"), dir.join("link.bin")).expect("symlink");
+    // `file://` follows a final symlink; contained reads resolve it first, then refuse to follow.
+    assert_eq!(&*read_bounded_file(&dir.join("link.bin"), 64).expect("follow").bytes, b"abc");
+    assert_eq!(&*read_contained_file(&dir, "link.bin", 64).expect("resolved").bytes, b"abc");
+    assert_eq!(read_bounded_file(&dir.join("a.bin"), 2), Err(AssetError::TooLarge { size: 3, limit: 2 }));
+    let _ = std::fs::remove_dir_all(&dir);
+}

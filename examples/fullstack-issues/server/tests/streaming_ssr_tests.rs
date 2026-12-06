@@ -22,7 +22,7 @@ use nativeview_example_issues_server::store::IssueStore;
 use nativeview_example_issues_server::{build_issues_server, IssuesHttpService};
 use nativeview_http_hyper::serve_service_with_shutdown;
 use nativeview_query::QueryOptions;
-use nativeview_query_dioxus::erased_query_client;
+use nativeview_query_view::erased_query_client;
 use nativeview_rpc::{RpcError, RpcStatus};
 use nativeview_server::DirectTransport;
 use tokio::net::TcpListener;
@@ -162,6 +162,7 @@ fn assert_strict_csp(resp: &Response<()>, html: &str) -> String {
         let tag = &html[pos..pos + html[pos..].find('>').expect("script tag is closed")];
         assert!(
             tag.contains("type=\"application/x-nv-query\"")
+                || tag.contains("type=\"application/x-nv-state\"")
                 || (tag.contains(" src=\"") && tag.contains("type=\"module\"")),
             "inline executable script found: {tag}"
         );

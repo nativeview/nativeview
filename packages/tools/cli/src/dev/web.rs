@@ -25,6 +25,8 @@ pub(crate) enum DevWebTopology {
         web_shell_dir: PathBuf,
         web_out_dir: PathBuf,
         extra_features: Vec<String>,
+        /// The app crate's `assets/`, served at `/assets/` so `asset://<rel>` (`assets/<rel>`) loads.
+        app_assets_dir: PathBuf,
     },
     /// Standalone `[features] web` app built via `build::web_bundle` and served from `<out_dir>/pwa/`.
     StandaloneApp {
@@ -68,7 +70,7 @@ pub(crate) fn web_shell_extra_features_for_package(
     }
 }
 
-/// Returns `true` when Tier-1 RSX edits should be promoted directly to Tier-2 so a pure standalone
+/// Returns `true` when Tier-1 `view!` edits should be promoted directly to Tier-2 so a pure standalone
 /// Web PWA dev session (no `--skia` / `--pair` native preview) rebuilds `<out_dir>/pwa/`
 /// atomically and reports accurate `web_bundle_hash` / build errors to `nv dev wait`.
 pub(crate) fn should_force_tier2_for_web(
@@ -101,6 +103,7 @@ pub(crate) fn resolve_dev_web_topology(
                     web_out_dir: web_shell_dir.join("pkg").join("dev"),
                     web_shell_dir,
                     extra_features: extra.iter().map(|s| (*s).to_owned()).collect(),
+                    app_assets_dir: app.manifest_dir.join(nativeview_resources::APP_ASSET_DIR),
                 });
             }
             if web {
@@ -159,11 +162,16 @@ pub(crate) fn web_asset_watch_paths(
     if !topology.is_standalone() {
         return Vec::new();
     }
+    // The app's `asset://` files are staged into `<pwa>/assets/`: edits there rebuild too.
+    let assets_dir = app.manifest_dir.join(nativeview_resources::APP_ASSET_DIR);
+    let mut files: Vec<PathBuf> = assets_dir.is_dir().then_some(assets_dir).into_iter().collect();
     if manifest.web.root != "." {
         let web_dir = app.manifest_dir.join(&manifest.web.root);
-        return if web_dir.is_dir() { vec![web_dir] } else { Vec::new() };
+        if web_dir.is_dir() {
+            files.push(web_dir);
+        }
+        return files;
     }
-    let mut files = Vec::new();
     let mut push_unique = |rel: &str| {
         let path = app.manifest_dir.join(rel);
         if path.is_file() && !files.contains(&path) {
@@ -212,7 +220,7 @@ pub(crate) fn start_dev_web_server(
 ) -> Result<Option<StartedDevWebServer>, String> {
     match topology {
         DevWebTopology::Disabled => Ok(None),
-        DevWebTopology::WorkspaceWebShell { web_shell_dir, .. } => {
+        DevWebTopology::WorkspaceWebShell { web_shell_dir, app_assets_dir, .. } => {
             let web_bind = ws_bind_addr(host, web_port_req);
             let listener = TcpListener::bind(&web_bind)
                 .map_err(|e| format!("failed to bind web-shell HTTP {web_bind}: {e}"))?;
@@ -220,8 +228,9 @@ pub(crate) fn start_dev_web_server(
             let redirect: static_http::Redirect =
                 Arc::new(move |target, req_host| web_dev_redirect(target, req_host, ws_port));
             let serve_root = web_shell_dir.clone();
+            let mounts = vec![(format!("/{}/", nativeview_resources::APP_ASSET_DIR), app_assets_dir.clone())];
             std::thread::spawn(move || {
-                static_http::serve(listener, serve_root, web_lock, Some(redirect));
+                static_http::serve_mounted(listener, serve_root, mounts, web_lock, Some(redirect));
             });
             Ok(Some(StartedDevWebServer {
                 port: actual_port,

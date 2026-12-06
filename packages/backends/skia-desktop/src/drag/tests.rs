@@ -6,13 +6,15 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{ColorRgba, DragDropEvent, DragSourceKind, SurfaceId};
 use nativeview_backend_skia::CursorKind;
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::{DioxusRuntimeApp, DioxusSurface};
 use nativeview_engine::Viewport;
-use nativeview_tables::tables::{DebugId, DragAcceptMask, DragDrop, DropEffect};
+use nativeview_reactive::{LocalSignal, Signal};
+use nativeview_style::TypedStyle;
+use nativeview_tables::StylePatchExt;
+use nativeview_tables::tables::{DebugId, DragAcceptMask, DragDrop, DropEffect, Interaction};
+use nativeview_view::{table_effect, DragProps, Node, Show, Text};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use crate::{DesktopSession, RuntimeAppDesktopBridge};
+use crate::{DesktopSession, ReactiveSkiaApp};
 
 #[derive(Clone, Default)]
 struct DragLog {
@@ -41,7 +43,7 @@ fn find_debug_id(store: &nativeview_store::NodeStore, target: &str) -> nativevie
 }
 
 fn center_of(
-    session: &DesktopSession<RuntimeAppDesktopBridge<DioxusRuntimeApp>>,
+    session: &DesktopSession<ReactiveSkiaApp>,
     id: &str,
 ) -> (f32, f32) {
     let nid = find_debug_id(session.store(), id);
@@ -49,16 +51,15 @@ fn center_of(
     (r.x + r.width * 0.5, r.y + r.height * 0.5)
 }
 
-#[component]
-fn DragTestApp() -> Element {
-    let log = dioxus_core::consume_context::<DragLog>();
-    let mut dropped_label = use_signal(|| "waiting".to_owned());
-    let l_press = log.clone();
-    let l_start = log.clone();
-    let l_end = log.clone();
-    let l_enter = log.clone();
-    let l_leave = log.clone();
-    let l_drop = log.clone();
+fn drag_end_entry(ecx: &nativeview_view::EventCx<'_, nativeview_abi::ValidatedEvent<'_>>) -> String {
+    let ev = ecx.event();
+    format!("end:dropped={}:cancelled={}", ev.drag_dropped(), ev.drag_cancelled())
+}
+
+fn drag_test_app(log: DragLog) -> Node {
+    let dropped_label = LocalSignal::new("waiting".to_owned());
+    let (l_press, l_start, l_end) = (log.clone(), log.clone(), log.clone());
+    let (l_enter, l_leave, l_drop) = (log.clone(), log.clone(), log);
 
     let card_style = TypedStyle::new()
         .width_px(160.0)
@@ -70,69 +71,86 @@ fn DragTestApp() -> Element {
         .height_px(90.0)
         .background(ColorRgba::rgb(30, 41, 59))
         .border_radius(8.0)
-        .on_drag_over(RowPatch::new().background(ColorRgba::rgb(16, 185, 129)));
+        .on_drag_over_with(|p| p.bg(ColorRgba::rgb(16, 185, 129)));
 
-    rsx! {
-        view {
-            nv_style: TypedStyle::new()
+    Node::new()
+        .style(
+            TypedStyle::new()
                 .width_px(360.0)
                 .height_px(260.0)
                 .flex_col()
                 .gap(20.0)
                 .padding(16.0)
                 .background(ColorRgba::rgb(15, 23, 42)),
-            view {
-                id: "drag-card",
-                nv_style: card_style,
-                draggable: true,
-                drag_mime: "application/x-nv-card",
-                drag_data: "card-alpha",
-                drop_effect: DropEffectAttr(DropEffect::Move),
-                onpress: move |_| { l_press.push("press"); },
-                ondragstart: move |ev: DragEvent| {
-                    l_start.push(format!("start:{}:{}", ev.payload.mime, String::from_utf8_lossy(&ev.payload.custom)));
-                },
-                ondragend: move |ev: DragEvent| {
-                    l_end.push(format!("end:dropped={}:cancelled={}", ev.dropped, ev.cancelled));
-                },
-                text { "Alpha" }
-            }
-            view {
-                id: "drop-zone",
-                nv_style: zone_style,
-                drop_accept: DropAccept(DragAcceptMask::INTERNAL | DragAcceptMask::FILES),
-                drop_effect: DropEffectAttr(DropEffect::Copy),
-                ondragenter: move |ev: DragEvent| {
-                    l_enter.push(format!("enter:{:?}:{}", ev.source_kind, ev.item_count));
-                },
-                ondragleave: move |_| { l_leave.push("leave"); },
-                ondrop: move |ev: DragEvent| {
-                    if ev.source_kind == DragSourceKind::ExternalOs {
-                        let names: Vec<String> = ev
-                            .payload
-                            .files
+        )
+        .child(
+            Node::new()
+                .debug_id("drag-card")
+                .style(card_style)
+                .with(
+                    DragProps::new()
+                        .draggable(true)
+                        .drag_mime("application/x-nv-card")
+                        .drag_data("card-alpha")
+                        .drop_effect(DropEffect::Move),
+                )
+                .on_press(move |_| l_press.push("press"))
+                .on_drag(DragDropEvent::DragStart, move |ecx| {
+                    if let Some(p) = ecx.decode_drag_payload() {
+                        l_start.push(format!(
+                            "start:{}:{}",
+                            p.mime(),
+                            String::from_utf8_lossy(p.custom())
+                        ));
+                    }
+                })
+                .on_drag(DragDropEvent::DragEnd, move |ecx| l_end.push(drag_end_entry(ecx)))
+                .child(Text("Alpha")),
+        )
+        .child(
+            Node::new()
+                .debug_id("drop-zone")
+                .style(zone_style)
+                .with(
+                    DragProps::new()
+                        .accept(DragAcceptMask::INTERNAL | DragAcceptMask::FILES)
+                        .drop_effect(DropEffect::Copy),
+                )
+                .on_drag(DragDropEvent::DragEnter, move |ecx| {
+                    let ev = ecx.event();
+                    l_enter.push(format!(
+                        "enter:{:?}:{}",
+                        ev.drag_source_kind(),
+                        ev.drag_item_count()
+                    ));
+                })
+                .on_drag(DragDropEvent::DragLeave, move |_| l_leave.push("leave"))
+                .on_drag(DragDropEvent::Drop, move |ecx| {
+                    let external = ecx.event().drag_source_kind() == DragSourceKind::ExternalOs;
+                    let Some(p) = ecx.decode_drag_payload() else { return };
+                    if external {
+                        let names: Vec<String> = p
+                            .files()
                             .iter()
                             .map(|f| format!("{}({}:{})", f.name, f.size_bytes, f.mime))
                             .collect();
                         let joined = names.join(",");
-                        dropped_label.set(joined.clone());
-                        l_drop.push(format!("drop-files:{}:{}", ev.payload.files.len(), joined));
+                        l_drop.push(format!("drop-files:{}:{}", p.files().len(), joined));
+                        dropped_label.set(joined);
                     } else {
-                        let val = String::from_utf8_lossy(&ev.payload.custom).into_owned();
-                        dropped_label.set(val.clone());
-                        l_drop.push(format!("drop-internal:{}:{}", ev.payload.mime, val));
+                        let val = String::from_utf8_lossy(p.custom()).into_owned();
+                        l_drop.push(format!("drop-internal:{}:{}", p.mime(), val));
+                        dropped_label.set(val);
                     }
-                },
-                text { "{dropped_label}" }
-            }
-        }
-    }
+                })
+                .child(Text(move || dropped_label.get())),
+        )
 }
 
-fn build_session() -> (DesktopSession<RuntimeAppDesktopBridge<DioxusRuntimeApp>>, DragLog) {
+fn build_session() -> (DesktopSession<ReactiveSkiaApp>, DragLog) {
     let log = DragLog::default();
-    let surface = DioxusSurface::new(SurfaceId::ROOT, DragTestApp).with_context(log.clone());
-    let app = RuntimeAppDesktopBridge::new(DioxusRuntimeApp::new(surface));
+    let app_log = log.clone();
+    let app = ReactiveSkiaApp::from_reactive_view(SurfaceId::ROOT, move || drag_test_app(app_log));
     let mut session = DesktopSession::new(
         app,
         SurfaceId::ROOT,
@@ -321,68 +339,63 @@ fn accept_empty_rejects_drops_and_mid_drag_source_unmount_or_disabled_target_can
         disable_zone: Arc<Mutex<bool>>,
     }
 
-    #[component]
-    fn DynDragApp() -> Element {
-        let log = dioxus_core::consume_context::<DragLog>();
-        let flags = dioxus_core::consume_context::<DynFlags>();
-        let mut tick = use_signal(|| 0u32);
-        let hide_src = *flags.unmount_source.lock().unwrap();
-        let dis_zone = *flags.disable_zone.lock().unwrap();
-        let l_enter = log.clone();
-        let l_leave = log.clone();
-        let l_drop = log.clone();
-        let l_end = log.clone();
-        let l_empty = log.clone();
+    fn dyn_drag_app(log: DragLog, flags: DynFlags) -> Node {
+        let tick = Signal::new(0u32);
+        let hide_src = Signal::new(false);
+        let dis_zone = Signal::new(false);
+        let (l_enter, l_leave, l_drop) = (log.clone(), log.clone(), log.clone());
+        let (l_end, l_empty) = (log.clone(), log);
 
-        rsx! {
-            view {
-                nv_style: TypedStyle::new().width_px(360.0).height_px(280.0).flex_col().gap(8.0).padding(10.0),
-                view {
-                    id: "bump-btn",
-                    nv_style: TypedStyle::new().width_px(40.0).height_px(20.0),
-                    onpress: move |_| { tick.set(tick() + 1); },
-                    text { "{tick}" }
-                }
-                if !hide_src {
-                    view {
-                        id: "dyn-src",
-                        nv_style: TypedStyle::new().width_px(120.0).height_px(40.0),
-                        draggable: true,
-                        drag_mime: "text/plain",
-                        drag_data: "payload",
-                        ondragend: move |ev: DragEvent| {
-                            l_end.push(format!("end:dropped={}:cancelled={}", ev.dropped, ev.cancelled));
-                        },
-                        text { "Src" }
-                    }
-                }
-                view {
-                    id: "dyn-zone",
-                    disabled: dis_zone,
-                    nv_style: TypedStyle::new().width_px(160.0).height_px(60.0),
-                    drop_accept: DropAccept(DragAcceptMask::INTERNAL),
-                    ondragenter: move |_| { l_enter.push("enter"); },
-                    ondragleave: move |_| { l_leave.push("leave"); },
-                    ondrop: move |_| { l_drop.push("drop"); },
-                    text { "Zone" }
-                }
-                view {
-                    id: "empty-zone",
-                    nv_style: TypedStyle::new().width_px(160.0).height_px(60.0),
-                    drop_accept: DropAccept(DragAcceptMask::EMPTY),
-                    ondrop: move |_| { l_empty.push("empty-drop"); },
-                    text { "Empty" }
-                }
-            }
-        }
+        Node::new()
+            .style(TypedStyle::new().width_px(360.0).height_px(280.0).flex_col().gap(8.0).padding(10.0))
+            .child(
+                Node::new()
+                    .debug_id("bump-btn")
+                    .style(TypedStyle::new().width_px(40.0).height_px(20.0))
+                    .on_press(move |_| {
+                        hide_src.set(*flags.unmount_source.lock().unwrap());
+                        dis_zone.set(*flags.disable_zone.lock().unwrap());
+                        tick.set(tick.get() + 1);
+                    })
+                    .child(Text(move || tick.get().to_string())),
+            )
+            .child(Show::new(move || !hide_src.get(), move || {
+                let l_end = l_end.clone();
+                Node::new()
+                    .debug_id("dyn-src")
+                    .style(TypedStyle::new().width_px(120.0).height_px(40.0))
+                    .with(DragProps::new().draggable(true).drag_mime("text/plain").drag_data("payload"))
+                    .on_drag(DragDropEvent::DragEnd, move |ecx| l_end.push(drag_end_entry(ecx)))
+                    .child(Text("Src"))
+            }))
+            .child(
+                Node::new()
+                    .debug_id("dyn-zone")
+                    .with(table_effect(move || dis_zone.get(), |tx, n, &disabled| {
+                        tx.edit::<Interaction>(n).disabled(disabled);
+                    }))
+                    .style(TypedStyle::new().width_px(160.0).height_px(60.0))
+                    .with(DragProps::new().accept(DragAcceptMask::INTERNAL))
+                    .on_drag(DragDropEvent::DragEnter, move |_| l_enter.push("enter"))
+                    .on_drag(DragDropEvent::DragLeave, move |_| l_leave.push("leave"))
+                    .on_drag(DragDropEvent::Drop, move |_| l_drop.push("drop"))
+                    .child(Text("Zone")),
+            )
+            .child(
+                Node::new()
+                    .debug_id("empty-zone")
+                    .style(TypedStyle::new().width_px(160.0).height_px(60.0))
+                    .with(DragProps::new().accept(DragAcceptMask::EMPTY))
+                    .on_drag(DragDropEvent::Drop, move |_| l_empty.push("empty-drop"))
+                    .child(Text("Empty")),
+            )
     }
 
     let log = DragLog::default();
     let flags = DynFlags::default();
-    let surface = DioxusSurface::new(SurfaceId::ROOT, DynDragApp)
-        .with_context(log.clone())
-        .with_context(flags.clone());
-    let app = RuntimeAppDesktopBridge::new(DioxusRuntimeApp::new(surface));
+    let (app_log, app_flags) = (log.clone(), flags.clone());
+    let app =
+        ReactiveSkiaApp::from_reactive_view(SurfaceId::ROOT, move || dyn_drag_app(app_log, app_flags));
     let mut session = DesktopSession::new(
         app,
         SurfaceId::ROOT,

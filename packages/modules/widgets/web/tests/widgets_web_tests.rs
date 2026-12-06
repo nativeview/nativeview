@@ -10,7 +10,7 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{register_core_tables, TextContent};
 use nativeview_widgets::{
     register_widget_tables, ImageAccentMode, WidgetAction, WidgetActionCodec, WidgetActionRow,
-    WidgetFamily, WidgetStyle, WidgetStyleRow, WIDGET_ACTION_OPENS_APP,
+    WidgetFamily, WidgetStyle, WidgetStyleValue, WIDGET_ACTION_OPENS_APP,
     WIDGET_ACTION_TAKES_TOGGLE_BOOL,
 };
 use nativeview_widgets_web::{
@@ -46,15 +46,12 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
     tx.edit::<TextContent>(styled).text("Sensitive balance");
     tx.edit::<TextContent>(action_node).text("Toggle");
 
-    WidgetStyleRow::write(
-        &mut tx,
-        styled,
-        &WidgetStyleRow::new()
-            .accentable(true)
-            .privacy_sensitive(true)
-            .container_relative_shape(true)
-            .image_accent_mode(ImageAccentMode::AccentedDesaturated),
-    );
+    WidgetStyleValue::default()
+        .accentable(true)
+        .privacy_sensitive(true)
+        .container_relative_shape(true)
+        .image_accent_mode(ImageAccentMode::AccentedDesaturated)
+        .write(&mut tx, styled);
     assert!(WidgetActionRow::write(
         &mut tx,
         action_node,
@@ -114,15 +111,12 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
 
     // 3. Clearing individual flags / reverting ImageAccentMode::Auto removes stale attrs.
     let mut tx2 = store.tx();
-    WidgetStyleRow::write(
-        &mut tx2,
-        styled,
-        &WidgetStyleRow::new()
-            .accentable(true)
-            .privacy_sensitive(false)
-            .container_relative_shape(false)
-            .image_accent_mode(ImageAccentMode::Auto),
-    );
+    WidgetStyleValue::default()
+        .accentable(true)
+        .privacy_sensitive(false)
+        .container_relative_shape(false)
+        .image_accent_mode(ImageAccentMode::Auto)
+        .write(&mut tx2, styled);
     assert!(WidgetActionRow::write(
         &mut tx2,
         action_node,
@@ -182,14 +176,11 @@ fn preview_surface_renders_multi_family_light_dark_tinted_and_privacy_matrix() {
     let label = tx.create();
     tx.set_children(NodeId::ROOT, &[label]);
     tx.edit::<TextContent>(label).text("$12,345.67");
-    WidgetStyleRow::write(
-        &mut tx,
-        label,
-        &WidgetStyleRow::new()
-            .accentable(true)
-            .privacy_sensitive(true)
-            .image_accent_mode(ImageAccentMode::Desaturated),
-    );
+    WidgetStyleValue::default()
+        .accentable(true)
+        .privacy_sensitive(true)
+        .image_accent_mode(ImageAccentMode::Desaturated)
+        .write(&mut tx, label);
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
 
@@ -289,7 +280,7 @@ fn widget_web_system_steady_state_commit_is_zero_alloc() {
     let mut tx = store.tx();
     let node = tx.create();
     tx.set_children(NodeId::ROOT, &[node]);
-    WidgetStyleRow::write(&mut tx, node, &WidgetStyleRow::new().accentable(true));
+    WidgetStyleValue::default().accentable(true).write(&mut tx, node);
     assert!(WidgetActionRow::write(
         &mut tx,
         node,
@@ -311,7 +302,7 @@ fn widget_web_system_steady_state_commit_is_zero_alloc() {
 
     // Re-committing an unchanged style/action update must keep DOM plugin_attrs intact cleanly.
     let mut tx2 = store.tx();
-    WidgetStyleRow::write(&mut tx2, node, &WidgetStyleRow::new().accentable(true));
+    WidgetStyleValue::default().accentable(true).write(&mut tx2, node);
     let mut changes2 = ChangeSet::default();
     tx2.commit_into(&mut changes2);
     web.commit(&store, &changes2).expect("warm commit");

@@ -42,9 +42,8 @@ All numbers below are real measured medians from `benchmarks/baseline.json` reco
 
 | Benchmark / Metric | Measured Value | Context |
 | :--- | ---: | :--- |
-| `dioxus/initial_frame_render` | **6.83 µs** | Full `VirtualDom` mount → `NodeStore` / `NV02` |
-| `dioxus/incremental_state_update_diff` | **931 ns** | Fine-grained signal mutation → `NodeStore` / `NV02` |
-| `dioxus/tier1_hot_patch_apply` | **1.33 µs** | In-place `NV_HOT_PATCH` template patch |
+| `reactive_view/*` (`initial_frame_render`, `incremental_state_update_diff`, `tier1_hot_patch_apply`) | pending re-record | `ReactiveSurface` mount / signal update / `NV_HOT_PATCH` apply → `NodeStore` / `NV02` (`cargo bench -p nativeview-bench --bench reactive_view`) |
+| `view_diff` 5,000-line `view!` file | **~4.7 ms** | Tier-1 `nv dev` classify + `RowPatch` lowering (`--bench view_diff_bench`) |
 | `backend_skia/display_list_card` / `rasterize_card_393x852` | **6.42 µs** / **136.6 µs** | Software `PixelBuffer` + `CosmicText` |
 | `backend_skia/display_list_1000_nodes` / `rasterize_1000_nodes_393x852` | **961.7 µs** / **982.0 µs** | Full 1,000-node frame |
 | `backend_web/incremental_dom_patch_10_nodes` | **1.22 µs** | Keyed DOM mutation batch |

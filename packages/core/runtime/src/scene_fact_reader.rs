@@ -6,6 +6,7 @@
 //! `node_capacity` or — when `rows` is non-null — not `LIVE` with matching generation). Reads are
 //! O(1) after. Zero allocations.
 
+use nativeview_abi::codec::ByteReader;
 use nativeview_abi::{
     NodeId, NvSceneView, SceneFact, SceneFactElem, SceneFactShape, NV_NODE_ROW_FLAG_LIVE,
     NV_SCENE_FACT_MAX,
@@ -86,7 +87,7 @@ impl ResolvedFacts {
             let in_range = match fact.elem() {
                 SceneFactElem::U8 { max } => bytes.iter().all(|&b| b <= max),
                 SceneFactElem::NodeId => {
-                    let raw = u32::from_le_bytes(bytes.try_into().map_err(|_| SceneFactError::Shape)?);
+                    let raw = scalar_u32(bytes).ok_or(SceneFactError::Shape)?;
                     if raw == 0 {
                         true
                     } else if let Some(id) = NodeId::from_raw(raw) {
@@ -104,11 +105,7 @@ impl ResolvedFacts {
                         false
                     }
                 }
-                SceneFactElem::F32x4 => bytes
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .all(|&chunk| f32::from_le_bytes(chunk).is_finite()),
+                SceneFactElem::F32x4 => all_finite_f32(bytes),
                 SceneFactElem::U32 => true,
             };
             if !in_range {
@@ -144,9 +141,30 @@ impl<'g> SceneFacts<'g> {
     /// A scalar node-id fact (`None`: `0`, no node).
     #[inline]
     pub fn node(&self, fact: SceneFact) -> Option<NodeId> {
-        let bytes: [u8; 4] = self.bytes(fact).try_into().ok()?;
-        NodeId::from_raw(u32::from_le_bytes(bytes))
+        NodeId::from_raw(scalar_u32(self.bytes(fact))?)
     }
+}
+
+/// The `u32` of a scalar fact's exactly-4-byte element (`None`: any other length).
+#[inline]
+fn scalar_u32(bytes: &[u8]) -> Option<u32> {
+    let mut r = ByteReader::new(bytes);
+    let raw = r.read_u32().ok()?;
+    r.finish().ok()?;
+    Some(raw)
+}
+
+/// Whether `bytes` is a whole number of finite raw `f32`s.
+#[inline]
+fn all_finite_f32(bytes: &[u8]) -> bool {
+    let mut r = ByteReader::new(bytes);
+    while r.remaining() != 0 {
+        match r.read_f32_raw() {
+            Ok(v) if v.is_finite() => {}
+            _ => return false,
+        }
+    }
+    true
 }
 
 impl SceneReadGuard<'_> {

@@ -9,12 +9,12 @@ use nativeview_abi::{ColorRgba, FrameId, SurfaceId};
 use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};
 use nativeview_tables::tables::{Accessibility, AriaTriState, TextContent, Visual};
 use nativeview_host_services::ServiceSlots;
-use nativeview_studio_workspace::theme::{author_tone, studio_theme, task_status_tone};
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::theme::{author_tone, studio_theme, task_status_tone};
+use nativeview_studio_workspace_app::{
     AccentTheme, ActiveView, StudioHostServices, StudioSystemEnv, WorkspaceState,
     create_surface_with_services,
 };
-use nativeview_studio_workspace::{StudioConfig, TaskStatus};
+use nativeview_studio_workspace_app::{StudioConfig, TaskStatus};
 use nativeview_system_env::{
     ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot,
 };
@@ -128,7 +128,7 @@ fn audit(sc: Scenario, totals: &mut AuditTotals) {
     } else {
         (4.5, 3.0)
     };
-    let store = surface.store();
+    let store = surface.surface().store();
     totals.runs += store
         .live_nodes()
         .filter(|&id| store.try_row::<TextContent>(id).is_some())
@@ -318,7 +318,7 @@ fn mounted_surface_paints_the_os_polarity_from_its_first_frame() {
             services(scheme, contrast),
         );
         surface.reconcile(FrameId(1));
-        let store = surface.store();
+        let store = surface.surface().store();
         let canvases: Vec<ColorRgba> = store
             .live_nodes()
             .filter_map(|id| {

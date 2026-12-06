@@ -19,6 +19,7 @@ use nativeview_layout::{
     DynLayoutEngine, FocusTraversalPolicy, LaidOutScene, ScrollPhysicsEngine, TaffyStoreLayout,
     TextMeasurer,
 };
+use nativeview_resources::MemoryPressureHub;
 use nativeview_store::wire::WireDecoder;
 use nativeview_store::{ChangeSet, NodeStore, RealizationOrder};
 
@@ -133,6 +134,7 @@ pub struct RuntimeBuilder {
     scroll_physics: Option<Box<dyn ScrollPhysicsEngine>>,
     input_interceptors: RuntimeInterceptorChain,
     default_actions: RuntimeDefaultActionChain,
+    memory_pressure_hub: Option<Arc<MemoryPressureHub>>,
 }
 
 impl Default for RuntimeBuilder {
@@ -156,6 +158,7 @@ impl RuntimeBuilder {
             scroll_physics: None,
             input_interceptors: RuntimeInterceptorChain::new(),
             default_actions: RuntimeDefaultActionChain::new(),
+            memory_pressure_hub: None,
         }
     }
 
@@ -261,6 +264,13 @@ impl RuntimeBuilder {
         self
     }
 
+    /// Overrides the [`MemoryPressureHub`] bound to this surface (defaults to
+    /// [`MemoryPressureHub::global`]). Useful for isolated multi-tenant hosts and tests.
+    pub fn memory_pressure_hub(mut self, hub: Arc<MemoryPressureHub>) -> Self {
+        self.memory_pressure_hub = Some(hub);
+        self
+    }
+
     pub fn build(self) -> SurfaceRuntime {
         register_core_tables();
         let scene = if self.headless {
@@ -342,6 +352,9 @@ impl RuntimeBuilder {
                 frame_waker,
                 intrinsic_size: IntrinsicSizeNotifier::new(),
                 host_router,
+                memory_pressure: self
+                    .memory_pressure_hub
+                    .unwrap_or_else(|| Arc::clone(MemoryPressureHub::global())),
                 pair_connected: Arc::new(AtomicBool::new(false)),
                 #[cfg(not(target_arch = "wasm32"))]
                 owner_thread: std::thread::current().id(),

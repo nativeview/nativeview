@@ -1,9 +1,13 @@
 //! Interactive `"router-sandbox"` demo powered by real `nativeview-router` stack, tabs, modal,
 //! and guard transitions with live route path and history depth display.
 
-use nativeview_dioxus::prelude::*;
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_reactive::{LocalSignal, Signal};
 use nativeview_router::{GuardDecision, QueryParams, Routable, RouterState, guard_fn};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Switch, use_theme};
+use nativeview_view::{component, AnyView, Match, Node, Text, View};
 
 pub const ROUTER_SANDBOX_SOURCE: &str = r#"use nativeview_router::{GuardDecision, Routable, RouterState, guard_fn};
 
@@ -91,219 +95,272 @@ fn build_router_with_guard(guard_enabled: bool) -> RouterState<SandboxRoute> {
 }
 
 #[component]
-pub fn RouterSandboxDemo() -> Element {
-    let theme = use_theme();
-    let mut guard_enabled = use_signal(|| true);
-    let mut router = use_signal(|| build_router_with_guard(true));
-    let mut next_item_id = use_signal(|| 42u32);
-    let mut last_event = use_signal(|| "Initialized stack at /".to_string());
+pub fn RouterSandboxDemo() -> impl View {
+    let guard_enabled = Signal::new(true);
+    let router = LocalSignal::new(build_router_with_guard(true));
+    let next_item_id = Signal::new(42u32);
+    let last_event = Signal::new("Initialized stack at /".to_string());
 
-    let snap = router.read();
-    let current_path = snap.current_route().to_path();
-    let current_title = snap.current_route().title().unwrap_or("Route");
-    let depth = snap.depth();
-    let can_back = snap.can_go_back();
-    let active_modal = snap.active_modal().map(|m| m.route.to_path());
-    let has_modal = active_modal.is_some();
-    let stack_trail: Vec<String> = snap.entries().iter().map(|e| e.route.to_path()).collect();
-    drop(snap);
+    let modal_badge = Match::new(
+        move || router.with(|r| r.active_modal().map(|m| m.route.to_path())),
+        move |opt_path: &Option<String>| {
+            opt_path.as_ref().map(|modal_path| {
+                Badge::new(format!("Modal: {modal_path}"))
+                    .test_id("pg-router-modal-badge")
+                    .variant(BadgeVariant::Warning)
+            })
+        },
+    );
 
-    rsx! {
-        view {
-            test_id: "pg-router-root",
-            nv_style: TypedStyle::col().width_pct(100.0).gap(12.0),
+    let stack_badges = Match::new(
+        move || {
+            router.with(|r| {
+                r.entries()
+                    .iter()
+                    .map(|e| e.route.to_path())
+                    .collect::<Vec<_>>()
+            })
+        },
+        move |trail: &Vec<String>| {
+            trail
+                .iter()
+                .map(|seg| AnyView::new(Badge::new(seg.clone()).variant(BadgeVariant::Neutral)))
+                .collect::<Vec<_>>()
+        },
+    );
 
-            // Live URL bar + stack depth telemetry
-            view {
-                nv_style: TypedStyle::row()
-                    .width_pct(100.0)
-                    .justify(FlexJustify::SpaceBetween)
-                    .align(FlexAlign::Center)
-                    .flex_wrap(FlexWrap::Wrap)
-                    .gap(8.0)
-                    .padding(10.0)
-                    .radius(8.0)
-                    .bg(theme.surface.raised)
-                    .border(1.0, theme.border.default),
-                view {
-                    nv_style: TypedStyle::row().align(FlexAlign::Center).gap(8.0),
-                    Badge {
-                        label: "ROUTE".to_string(),
-                        variant: BadgeVariant::Accent,
-                    }
-                    text {
-                        test_id: "pg-router-path",
-                        nv_style: TypedStyle::new()
-                            .font_size(14.0)
-                            .font_weight(700)
-                            .color(theme.text.primary),
-                        "{current_path}"
-                    }
-                    text {
-                        nv_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
-                        "({current_title})"
-                    }
-                }
-                view {
-                    nv_style: TypedStyle::row().align(FlexAlign::Center).gap(6.0),
-                    Badge {
-                        test_id: Some("pg-router-depth".to_string()),
-                        label: format!("Depth: {depth}"),
-                        variant: BadgeVariant::Neutral,
-                    }
-                    if let Some(ref modal_path) = active_modal {
-                        Badge {
-                            test_id: Some("pg-router-modal-badge".to_string()),
-                            label: format!("Modal: {modal_path}"),
-                            variant: BadgeVariant::Warning,
-                        }
-                    }
-                }
-            }
-
-            // Tab switches + Stack actions + Guard toggle
-            view {
-                nv_style: TypedStyle::row()
-                    .width_pct(100.0)
-                    .flex_wrap(FlexWrap::Wrap)
-                    .gap(8.0)
-                    .align(FlexAlign::Center),
-                Button {
-                    test_id: Some("pg-router-tab-home".to_string()),
-                    variant: if current_path == "/" { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |_| {
-                        let _ = router.write().replace(SandboxRoute::Home);
-                        last_event.set("Tab switched -> /".to_string());
-                    },
-                    "Tab: Home"
-                }
-                Button {
-                    test_id: Some("pg-router-tab-feed".to_string()),
-                    variant: if current_path == "/feed" { ButtonVariant::Primary } else { ButtonVariant::Secondary },
-                    size: ButtonSize::Sm,
-                    on_press: move |_| {
-                        let _ = router.write().push(SandboxRoute::Feed);
-                        last_event.set("Pushed /feed".to_string());
-                    },
-                    "Tab: Feed"
-                }
-                Button {
-                    test_id: Some("pg-router-push-item".to_string()),
-                    variant: ButtonVariant::Outline,
-                    size: ButtonSize::Sm,
-                    on_press: move |_| {
-                        let id = next_item_id();
-                        next_item_id.set(id + 1);
-                        let _ = router.write().push(SandboxRoute::Item(id));
-                        last_event.set(format!("Pushed /items/{id}"));
-                    },
-                    "Push /items/{next_item_id}"
-                }
-                Button {
-                    test_id: Some("pg-router-push-admin".to_string()),
-                    variant: ButtonVariant::Outline,
-                    size: ButtonSize::Sm,
-                    on_press: move |_| {
-                        match router.write().push(SandboxRoute::Admin) {
-                            Ok(tr) if tr.route == SandboxRoute::Login => {
-                                last_event.set("Guard redirected /admin -> /login".to_string());
+    Node::new()
+        .test_id("pg-router-root")
+        .style(TypedStyle::col().width_pct(100.0).gap(12.0))
+        .child(
+            Node::new()
+                .style(move || {
+                    let theme = use_theme();
+                    TypedStyle::row()
+                        .width_pct(100.0)
+                        .justify(FlexJustify::SpaceBetween)
+                        .align(FlexAlign::Center)
+                        .flex_wrap(FlexWrap::Wrap)
+                        .gap(8.0)
+                        .padding(10.0)
+                        .radius(8.0)
+                        .bg(theme.surface.raised)
+                        .border(1.0, theme.border.default)
+                })
+                .child(
+                    Node::new()
+                        .style(TypedStyle::row().align(FlexAlign::Center).gap(8.0))
+                        .child(Badge::new("ROUTE").variant(BadgeVariant::Accent))
+                        .child(
+                            Text(move || router.with(|r| r.current_route().to_path()))
+                                .test_id("pg-router-path")
+                                .style(move || {
+                                    TypedStyle::new()
+                                        .font_size(14.0)
+                                        .font_weight(700)
+                                        .color(use_theme().text.primary)
+                                }),
+                        )
+                        .child(
+                            Text(move || {
+                                router.with(|r| {
+                                    format!("({})", r.current_route().title().unwrap_or("Route"))
+                                })
+                            })
+                            .style(move || {
+                                TypedStyle::new()
+                                    .font_size(12.0)
+                                    .color(use_theme().text.secondary)
+                            }),
+                        ),
+                )
+                .child(
+                    Node::new()
+                        .style(TypedStyle::row().align(FlexAlign::Center).gap(6.0))
+                        .child(
+                            Badge::new(move || format!("Depth: {}", router.with(RouterState::depth)))
+                                .test_id("pg-router-depth")
+                                .variant(BadgeVariant::Neutral),
+                        )
+                        .child(modal_badge),
+                ),
+        )
+        .child(
+            Node::new()
+                .style(
+                    TypedStyle::row()
+                        .width_pct(100.0)
+                        .flex_wrap(FlexWrap::Wrap)
+                        .gap(8.0)
+                        .align(FlexAlign::Center),
+                )
+                .child(
+                    Button::new()
+                        .test_id("pg-router-tab-home")
+                        .variant(move || {
+                            if router.with(|r| *r.current_route() == SandboxRoute::Home) {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Secondary
                             }
-                            Ok(tr) => {
-                                last_event.set(format!("Allowed -> {}", tr.route.to_path()));
+                        })
+                        .size(ButtonSize::Sm)
+                        .on_press(move |_| {
+                            router.with_mut(|r| {
+                                let _ = r.replace(SandboxRoute::Home);
+                            });
+                            let _ = last_event.set_str("Tab switched -> /");
+                        })
+                        .children(Text("Tab: Home")),
+                )
+                .child(
+                    Button::new()
+                        .test_id("pg-router-tab-feed")
+                        .variant(move || {
+                            if router.with(|r| *r.current_route() == SandboxRoute::Feed) {
+                                ButtonVariant::Primary
+                            } else {
+                                ButtonVariant::Secondary
                             }
-                            Err(err) => {
-                                last_event.set(format!("Blocked: {err:?}"));
+                        })
+                        .size(ButtonSize::Sm)
+                        .on_press(move |_| {
+                            router.with_mut(|r| {
+                                let _ = r.push(SandboxRoute::Feed);
+                            });
+                            let _ = last_event.set_str("Pushed /feed");
+                        })
+                        .children(Text("Tab: Feed")),
+                )
+                .child(
+                    Button::new()
+                        .test_id("pg-router-push-item")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .on_press(move |_| {
+                            let id = next_item_id.get();
+                            next_item_id.set(id + 1);
+                            router.with_mut(|r| {
+                                let _ = r.push(SandboxRoute::Item(id));
+                            });
+                            let _ = last_event.set_str(&format!("Pushed /items/{id}"));
+                        })
+                        .children(Text(move || format!("Push /items/{}", next_item_id.get()))),
+                )
+                .child(
+                    Button::new()
+                        .test_id("pg-router-push-admin")
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .on_press(move |_| {
+                            let msg = router.with_mut(|r| match r.push(SandboxRoute::Admin) {
+                                Ok(tr) if tr.route == SandboxRoute::Login => {
+                                    "Guard redirected /admin -> /login".to_string()
+                                }
+                                Ok(tr) => format!("Allowed -> {}", tr.route.to_path()),
+                                Err(err) => format!("Blocked: {err:?}"),
+                            });
+                            let _ = last_event.set_str(&msg);
+                        })
+                        .children(Text("Push /admin")),
+                )
+                .child(
+                    Button::new()
+                        .test_id("pg-router-pop")
+                        .variant(ButtonVariant::Secondary)
+                        .size(ButtonSize::Sm)
+                        .disabled(move || !router.with(RouterState::can_go_back))
+                        .on_press(move |_| {
+                            let popped = router.with_mut(|r| r.pop().ok().map(|t| t.route.to_path()));
+                            if let Some(p) = popped {
+                                let _ = last_event.set_str(&format!("Popped -> {p}"));
                             }
-                        }
-                    },
-                    "Push /admin"
-                }
-                Button {
-                    test_id: Some("pg-router-pop".to_string()),
-                    variant: ButtonVariant::Secondary,
-                    size: ButtonSize::Sm,
-                    disabled: !can_back,
-                    on_press: move |_| {
-                        if let Ok(tr) = router.write().pop() {
-                            last_event.set(format!("Popped -> {}", tr.route.to_path()));
-                        }
-                    },
-                    "Pop"
-                }
-                Button {
-                    test_id: Some("pg-router-modal".to_string()),
-                    variant: ButtonVariant::Ghost,
-                    size: ButtonSize::Sm,
-                    on_press: move |_| {
-                        if has_modal {
-                            let _ = router.write().dismiss_modal();
-                            last_event.set("Dismissed modal overlay".to_string());
-                        } else {
-                            let _ = router.write().open_modal(SandboxRoute::ComposeModal);
-                            last_event.set("Opened modal /compose".to_string());
-                        }
-                    },
-                    if has_modal { "Dismiss Modal" } else { "Open Modal" }
-                }
-            }
-
-            // Auth guard toggle + stack history readout
-            view {
-                nv_style: TypedStyle::row()
-                    .width_pct(100.0)
-                    .justify(FlexJustify::SpaceBetween)
-                    .align(FlexAlign::Center)
-                    .flex_wrap(FlexWrap::Wrap)
-                    .gap(10.0),
-                Switch {
-                    test_id: Some("pg-router-guard-toggle".to_string()),
-                    checked: guard_enabled(),
-                    label: Some("Auth Guard (redirect /admin -> /login)".to_string()),
-                    on_change: move |enabled| {
-                        guard_enabled.set(enabled);
-                        let cur = router.read().current_route().clone();
-                        let mut rebuilt = build_router_with_guard(enabled);
-                        if cur != SandboxRoute::Home {
-                            let _ = rebuilt.replace(cur);
-                        }
-                        router.set(rebuilt);
-                        last_event.set(if enabled {
-                            "Auth guard enabled".to_string()
-                        } else {
-                            "Auth guard disabled — /admin unlocked".to_string()
-                        });
-                    },
-                }
-                text {
-                    test_id: "pg-router-status",
-                    nv_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
-                    "{last_event}"
-                }
-            }
-
-            // History stack visualization
-            view {
-                nv_style: TypedStyle::row()
-                    .width_pct(100.0)
-                    .flex_wrap(FlexWrap::Wrap)
-                    .gap(6.0)
-                    .align(FlexAlign::Center),
-                text {
-                    nv_style: TypedStyle::new()
+                        })
+                        .children(Text("Pop")),
+                )
+                .child(
+                    Button::new()
+                        .test_id("pg-router-modal")
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Sm)
+                        .on_press(move |_| {
+                            let had_modal = router.with(|r| r.active_modal().is_some());
+                            if had_modal {
+                                router.with_mut(|r| {
+                                    let _ = r.dismiss_modal();
+                                });
+                                let _ = last_event.set_str("Dismissed modal overlay");
+                            } else {
+                                router.with_mut(|r| {
+                                    let _ = r.open_modal(SandboxRoute::ComposeModal);
+                                });
+                                let _ = last_event.set_str("Opened modal /compose");
+                            }
+                        })
+                        .children(Text(move || {
+                            if router.with(|r| r.active_modal().is_some()) {
+                                "Dismiss Modal"
+                            } else {
+                                "Open Modal"
+                            }
+                        })),
+                ),
+        )
+        .child(
+            Node::new()
+                .style(
+                    TypedStyle::row()
+                        .width_pct(100.0)
+                        .justify(FlexJustify::SpaceBetween)
+                        .align(FlexAlign::Center)
+                        .flex_wrap(FlexWrap::Wrap)
+                        .gap(10.0),
+                )
+                .child(
+                    Switch::new()
+                        .test_id("pg-router-guard-toggle")
+                        .checked(move || guard_enabled.get())
+                        .label("Auth Guard (redirect /admin -> /login)")
+                        .on_change(move |enabled: bool| {
+                            guard_enabled.set(enabled);
+                            let cur = router.with(|r| r.current_route().clone());
+                            let mut rebuilt = build_router_with_guard(enabled);
+                            if cur != SandboxRoute::Home {
+                                let _ = rebuilt.replace(cur);
+                            }
+                            router.set(rebuilt);
+                            let _ = last_event.set_str(if enabled {
+                                "Auth guard enabled"
+                            } else {
+                                "Auth guard disabled — /admin unlocked"
+                            });
+                        }),
+                )
+                .child(
+                    Text(move || last_event.get())
+                        .test_id("pg-router-status")
+                        .style(move || {
+                            TypedStyle::new()
+                                .font_size(12.0)
+                                .color(use_theme().text.secondary)
+                        }),
+                ),
+        )
+        .child(
+            Node::new()
+                .style(
+                    TypedStyle::row()
+                        .width_pct(100.0)
+                        .flex_wrap(FlexWrap::Wrap)
+                        .gap(6.0)
+                        .align(FlexAlign::Center),
+                )
+                .child(Text("Stack:").style(move || {
+                    TypedStyle::new()
                         .font_size(11.0)
                         .font_weight(600)
-                        .color(theme.text.tertiary),
-                    "Stack:"
-                }
-                for (i, seg) in stack_trail.into_iter().enumerate() {
-                    Badge {
-                        key: "stk-{i}",
-                        label: seg,
-                        variant: BadgeVariant::Neutral,
-                    }
-                }
-            }
-        }
-    }
+                        .color(use_theme().text.tertiary)
+                }))
+                .child(stack_badges),
+        )
 }

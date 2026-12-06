@@ -14,16 +14,14 @@ nativeview-hash = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true }
-nativeview-dioxus = { workspace = true }
 nativeview-motion = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros", "hot-reload"] }
-dioxus-core = { workspace = true }
-dioxus-signals = { workspace = true }
 
 [dev-dependencies]
+nativeview-cli = { path = "../cli" }
 nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 nativeview-backend-headless = { workspace = true }
@@ -56,10 +54,6 @@ name = "abi"
 harness = false
 
 [[bench]]
-name = "dioxus"
-harness = false
-
-[[bench]]
 name = "reactive_view"
 harness = false
 
@@ -88,10 +82,6 @@ name = "skia_plugins"
 harness = false
 
 [[bench]]
-name = "rsx_diff_bench"
-harness = false
-
-[[bench]]
 name = "writer_bench"
 harness = false
 
@@ -117,6 +107,10 @@ harness = false
 
 [[bench]]
 name = "input_dispatch_bench"
+harness = false
+
+[[bench]]
+name = "view_diff_bench"
 harness = false
 
 [lints]

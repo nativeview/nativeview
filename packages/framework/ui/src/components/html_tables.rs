@@ -1,11 +1,7 @@
-//! Reusable `nativeview-web-html` [`TableAttr`] builders for HTML5 semantic components
-//! (`<dialog>`, `<details>`, `<summary>`, `<form>`, `[popover]`, invoker commands, `data-*`).
+//! Reusable `nativeview-web-html` and `nv.overlay` [`Modifier`] builders for HTML5 semantic
+//! components (`<dialog>`, `<details>`, `<summary>`, `<form>`, `[popover]`, invoker commands,
+//! `data-*`).
 
-#[cfg(feature = "web-html")]
-use nativeview_dioxus::table_attr;
-#[cfg(any(feature = "overlays", feature = "web-html"))]
-use nativeview_dioxus::table_attr_fn;
-use nativeview_dioxus::TableAttr;
 #[cfg(feature = "overlays")]
 use nativeview_abi::ColorRgba;
 #[cfg(feature = "overlays")]
@@ -14,6 +10,11 @@ use nativeview_store::Rgba;
 use nativeview_tables::tables::{
     Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, DEFAULT_OVERLAY_BACKDROP,
 };
+#[cfg(any(feature = "overlays", feature = "web-html"))]
+use nativeview_view::{table_effect, ModifierList, Prop};
+#[cfg(not(any(feature = "overlays", feature = "web-html")))]
+use nativeview_view::ModifierList;
+use nativeview_view::OptTextProp;
 #[cfg(feature = "web-html")]
 use nativeview_web_html::{
     ButtonType, DataAttrList, FormMethod, HtmlDataAttrs, HtmlForm, HtmlFormControl, HtmlInvoker,
@@ -28,7 +29,7 @@ use crate::positioning::PositionOptions;
 /// Typed `nv.overlay` configuration paired with native HTML5 `<dialog>` / `[popover]` tables so
 /// both Web CSS Anchor Positioning / Top-Layer and Skia `LaidOutScene::overlays` stay in sync.
 #[cfg(feature = "overlays")]
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct OverlaySpec {
     pub layer: OverlayLayer,
     pub anchor_id: String,
@@ -123,12 +124,7 @@ impl OverlaySpec {
     }
 
     /// The HTML `popover` mode these flags mean, so the browser's native top layer can never
-    /// disagree with the runtime ([INV:close-request-single-path]): an overlay that closes on a
-    /// close request is a close watcher (`hint` for tooltips, `auto` for light-dismiss popovers
-    /// and menus); every other one is `manual` (no close watcher, so the browser's `Escape` passes
-    /// it to the overlay beneath, exactly as `LaidOutScene::close_request_target` skips it). A
-    /// `manual` overlay that still light-dismisses (a non-escapable popover) gets its outside
-    /// press from the Web overlay runtime (`data-nv-light-dismiss`).
+    /// disagree with the runtime ([INV:close-request-single-path]).
     #[cfg(feature = "web-html")]
     pub(crate) fn html_popover_mode(&self) -> PopoverMode {
         let light_dismiss = self.options.light_dismiss_on(self.layer);
@@ -140,14 +136,13 @@ impl OverlaySpec {
     }
 
     /// The HTML `<dialog closedby>` these flags mean (the only producer, so the browser's native
-    /// dialog can never disagree with the runtime): `any` when it light-dismisses and closes on a
-    /// close request, `closerequest` when it only closes on a close request, `none` when a close
-    /// request never closes it (it still owns the request, so nothing beneath closes). `none` +
-    /// light dismiss (backdrop but not Escape) gets its backdrop press from the Web overlay
-    /// runtime's emulation (`data-nv-light-dismiss`), as a non-escapable popover does.
+    /// dialog can never disagree with the runtime).
     #[cfg(feature = "web-html")]
     pub(crate) fn html_closed_by(&self) -> ClosedBy {
-        match (self.options.closes_on_escape(), self.options.light_dismiss_on(self.layer)) {
+        match (
+            self.options.closes_on_escape(),
+            self.options.light_dismiss_on(self.layer),
+        ) {
             (true, true) => ClosedBy::Any,
             (true, false) => ClosedBy::CloseRequest,
             (false, _) => ClosedBy::None,
@@ -167,138 +162,165 @@ impl OverlaySpec {
 }
 
 #[cfg(feature = "web-html")]
-#[derive(PartialEq, Eq)]
-struct HtmlInvokerValue {
-    command: String,
-    command_for: String,
-    popover_target: String,
-}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn html_invoker_mod(
+    button_type: OptTextProp,
+    name: OptTextProp,
+    value: OptTextProp,
+    command: OptTextProp,
+    commandfor: OptTextProp,
+    popovertarget: OptTextProp,
+    popovertargetaction: OptTextProp,
+) -> ModifierList {
+    let mut mods = ModifierList::new();
 
-#[cfg(feature = "web-html")]
-fn write_html_invoker(
-    tx: &mut nativeview_store::Transaction<'_>,
-    node: nativeview_store::NodeId,
-    val: &HtmlInvokerValue,
-) {
-    tx.edit::<HtmlInvoker>(node)
-        .command(&val.command)
-        .command_for(&val.command_for)
-        .popover_target(&val.popover_target);
-}
-
-#[cfg(feature = "web-html")]
-fn write_popover_action(
-    tx: &mut nativeview_store::Transaction<'_>,
-    node: nativeview_store::NodeId,
-    action: &PopoverAction,
-) {
-    tx.edit::<HtmlSemantics>(node).popover_action(Some(*action));
-}
-
-#[cfg(feature = "web-html")]
-#[derive(PartialEq, Eq)]
-struct HtmlFormControlValue {
-    button_type: Option<ButtonType>,
-    name: String,
-    value: String,
-}
-
-#[cfg(feature = "web-html")]
-fn write_html_form_control(
-    tx: &mut nativeview_store::Transaction<'_>,
-    node: nativeview_store::NodeId,
-    val: &HtmlFormControlValue,
-) {
-    tx.edit::<HtmlFormControl>(node)
-        .button_type(val.button_type)
-        .name(&val.name)
-        .value(&val.value);
-}
-
-#[cfg(feature = "web-html")]
-pub(crate) fn html_invoker_table(
-    button_type: Option<String>,
-    name: Option<String>,
-    value: Option<String>,
-    command: Option<String>,
-    commandfor: Option<String>,
-    popovertarget: Option<String>,
-    popovertargetaction: Option<String>,
-) -> Option<TableAttr> {
-    let invoker = (command.is_some() || commandfor.is_some() || popovertarget.is_some()).then(
-        || {
-            table_attr::<HtmlInvoker, _>(
-                HtmlInvokerValue {
-                    command: command.unwrap_or_default(),
-                    command_for: commandfor.unwrap_or_default(),
-                    popover_target: popovertarget.unwrap_or_default(),
-                },
-                write_html_invoker,
-            )
-        },
-    );
-    let popover_action = popovertargetaction.map(|action| {
-        let pa = match action.trim() {
-            "show" => PopoverAction::Show,
-            "hide" => PopoverAction::Hide,
-            _ => PopoverAction::Toggle,
+    if command.is_reactive()
+        || commandfor.is_reactive()
+        || popovertarget.is_reactive()
+        || command.get().is_some()
+        || commandfor.get().is_some()
+        || popovertarget.get().is_some()
+    {
+        let cmd = command.into_copy();
+        let cmd_for = commandfor.into_copy();
+        let pop_t = popovertarget.into_copy();
+        let prop = if !cmd.is_reactive() && !cmd_for.is_reactive() && !pop_t.is_reactive() {
+            Prop::Static((cmd.get(), cmd_for.get(), pop_t.get()))
+        } else {
+            Prop::Derived(Box::new(move || (cmd.get(), cmd_for.get(), pop_t.get())))
         };
-        table_attr::<HtmlSemantics, _>(pa, write_popover_action)
-    });
-    let form_control = (button_type.is_some() || name.is_some() || value.is_some()).then(|| {
-        let parsed = button_type.as_deref().and_then(|bt| match bt.trim() {
-            "button" => Some(ButtonType::Button),
-            "submit" => Some(ButtonType::Submit),
-            "reset" => Some(ButtonType::Reset),
-            _ => None,
-        });
-        table_attr::<HtmlFormControl, _>(
-            HtmlFormControlValue {
-                button_type: parsed,
-                name: name.unwrap_or_default(),
-                value: value.unwrap_or_default(),
-            },
-            write_html_form_control,
-        )
-    });
-    TableAttr::chain_all([invoker, popover_action, form_control])
+        mods.push(table_effect(prop, |tx, node, (c, cf, pt)| {
+            if c.is_none() && cf.is_none() && pt.is_none() {
+                if tx.store().has::<HtmlInvoker>(node) {
+                    tx.detach::<HtmlInvoker>(node);
+                }
+            } else {
+                tx.edit::<HtmlInvoker>(node)
+                    .command(c.as_deref().unwrap_or(""))
+                    .command_for(cf.as_deref().unwrap_or(""))
+                    .popover_target(pt.as_deref().unwrap_or(""));
+            }
+        }));
+    }
+
+    if popovertargetaction.is_reactive() || popovertargetaction.get().is_some() {
+        let pta = popovertargetaction.into_copy();
+        let prop = if !pta.is_reactive() {
+            Prop::Static(pta.get())
+        } else {
+            Prop::Derived(Box::new(move || pta.get()))
+        };
+        mods.push(table_effect(prop, |tx, node, action: &Option<std::borrow::Cow<'static, str>>| {
+            if let Some(action) = action.as_deref() {
+                let pa = match action.trim() {
+                    "show" => PopoverAction::Show,
+                    "hide" => PopoverAction::Hide,
+                    _ => PopoverAction::Toggle,
+                };
+                tx.edit::<HtmlSemantics>(node).popover_action(Some(pa));
+            } else if let Some(row) = tx.store().try_row::<HtmlSemantics>(node) {
+                let only_popover_action = row.element().is_none()
+                    && !row.open()
+                    && row.closed_by().is_none()
+                    && row.popover().is_none()
+                    && !row.data_nv_open();
+                if only_popover_action {
+                    tx.detach::<HtmlSemantics>(node);
+                } else {
+                    tx.edit::<HtmlSemantics>(node).popover_action(None);
+                }
+            }
+        }));
+    }
+
+    if button_type.is_reactive()
+        || name.is_reactive()
+        || value.is_reactive()
+        || button_type.get().is_some()
+        || name.get().is_some()
+        || value.get().is_some()
+    {
+        let bt = button_type.into_copy();
+        let nm = name.into_copy();
+        let vl = value.into_copy();
+        let prop = if !bt.is_reactive() && !nm.is_reactive() && !vl.is_reactive() {
+            Prop::Static((bt.get(), nm.get(), vl.get()))
+        } else {
+            Prop::Derived(Box::new(move || (bt.get(), nm.get(), vl.get())))
+        };
+        mods.push(table_effect(prop, |tx, node, (bt, nm, vl)| {
+            if bt.is_none() && nm.is_none() && vl.is_none() {
+                if tx.store().has::<HtmlFormControl>(node) {
+                    tx.detach::<HtmlFormControl>(node);
+                }
+            } else {
+                let parsed = bt.as_deref().and_then(|s| match s.trim() {
+                    "button" => Some(ButtonType::Button),
+                    "submit" => Some(ButtonType::Submit),
+                    "reset" => Some(ButtonType::Reset),
+                    _ => None,
+                });
+                tx.edit::<HtmlFormControl>(node)
+                    .button_type(parsed)
+                    .name(nm.as_deref().unwrap_or(""))
+                    .value(vl.as_deref().unwrap_or(""));
+            }
+        }));
+    }
+
+    mods
 }
 
 #[cfg(not(feature = "web-html"))]
 #[inline]
-pub(crate) fn html_invoker_table(
-    _button_type: Option<String>,
-    _name: Option<String>,
-    _value: Option<String>,
-    _command: Option<String>,
-    _commandfor: Option<String>,
-    _popovertarget: Option<String>,
-    _popovertargetaction: Option<String>,
-) -> Option<TableAttr> {
-    None
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn html_invoker_mod(
+    _button_type: OptTextProp,
+    _name: OptTextProp,
+    _value: OptTextProp,
+    _command: OptTextProp,
+    _commandfor: OptTextProp,
+    _popovertarget: OptTextProp,
+    _popovertargetaction: OptTextProp,
+) -> ModifierList {
+    ModifierList::new()
 }
 
 #[cfg(all(feature = "motion", feature = "web-html"))]
-pub(crate) fn html_details_table(open: bool, group_name: Option<String>) -> Option<TableAttr> {
-    Some(table_attr_fn(move |tx, node| {
+pub(crate) fn html_details_mod(open: Prop<bool>, group_name: OptTextProp) -> ModifierList {
+    let mut mods = ModifierList::new();
+    let open = open.into_copy();
+    let group_name = group_name.into_copy();
+    let prop = if !open.is_reactive() && !group_name.is_reactive() {
+        Prop::Static((open.get(), group_name.get()))
+    } else {
+        Prop::Derived(Box::new(move || (open.get(), group_name.get())))
+    };
+    mods.push(table_effect(prop, |tx, node, (open, group_name)| {
         tx.edit::<HtmlSemantics>(node)
             .element(Some(SemanticElement::Details))
-            .open(open);
-        if let Some(ref name) = group_name {
+            .open(*open);
+        if let Some(name) = group_name.as_deref() {
             tx.edit::<HtmlFormControl>(node).name(name);
+        } else if tx.store().has::<HtmlFormControl>(node) {
+            tx.detach::<HtmlFormControl>(node);
         }
-    }))
+    }));
+    mods
 }
 
 #[cfg(all(feature = "motion", not(feature = "web-html")))]
 #[inline]
-pub(crate) fn html_details_table(_open: bool, _group_name: Option<String>) -> Option<TableAttr> {
-    None
+pub(crate) fn html_details_mod(
+    _open: nativeview_view::Prop<bool>,
+    _group_name: OptTextProp,
+) -> ModifierList {
+    ModifierList::new()
 }
 
 #[cfg(all(feature = "motion", feature = "web-html"))]
-pub(crate) fn html_summary_table() -> Option<TableAttr> {
-    Some(table_attr_fn(move |tx, node| {
+pub(crate) fn html_summary_mod() -> ModifierList {
+    ModifierList::new().with(nativeview_view::table_fn(|tx, node| {
         tx.edit::<HtmlSemantics>(node)
             .element(Some(SemanticElement::Summary));
     }))
@@ -306,174 +328,166 @@ pub(crate) fn html_summary_table() -> Option<TableAttr> {
 
 #[cfg(all(feature = "motion", not(feature = "web-html")))]
 #[inline]
-pub(crate) fn html_summary_table() -> Option<TableAttr> {
-    None
+pub(crate) fn html_summary_mod() -> ModifierList {
+    ModifierList::new()
 }
 
 #[cfg(feature = "overlays")]
-pub(crate) fn html_dialog_table(
-    open: bool,
-    overlay: OverlaySpec,
-    data_pairs: Vec<(String, String)>,
-) -> TableAttr {
-    #[cfg(not(feature = "web-html"))]
-    let _ = (open, data_pairs);
-    table_attr_fn(move |tx, node| {
-        #[cfg(feature = "web-html")]
-        {
-            tx.edit::<HtmlSemantics>(node)
-                .element(Some(SemanticElement::Dialog))
-                .open(open)
-                .closed_by(Some(overlay.html_closed_by()));
-        }
-        overlay.apply(tx, node);
-        #[cfg(feature = "web-html")]
-        {
-            if !data_pairs.is_empty() {
-                tx.edit::<HtmlDataAttrs>(node)
-                    .entries(Some(&DataAttrList::from_pairs(data_pairs.clone())));
-            } else {
-                tx.detach::<HtmlDataAttrs>(node);
+pub(crate) fn html_dialog_mod(
+    spec: impl Fn() -> (bool, OverlaySpec, Vec<(String, String)>) + 'static,
+) -> ModifierList {
+    ModifierList::new().with(table_effect(
+        Prop::Derived(Box::new(spec)),
+        |tx, node, (open, overlay, data_pairs)| {
+            #[cfg(feature = "web-html")]
+            {
+                tx.edit::<HtmlSemantics>(node)
+                    .element(Some(SemanticElement::Dialog))
+                    .open(*open)
+                    .closed_by(Some(overlay.html_closed_by()));
             }
-        }
-    })
+            #[cfg(not(feature = "web-html"))]
+            let _ = (open, data_pairs);
+            overlay.apply(tx, node);
+            #[cfg(feature = "web-html")]
+            {
+                if !data_pairs.is_empty() {
+                    tx.edit::<HtmlDataAttrs>(node)
+                        .entries(Some(&DataAttrList::from_pairs(data_pairs.clone())));
+                } else if tx.store().has::<HtmlDataAttrs>(node) {
+                    tx.detach::<HtmlDataAttrs>(node);
+                }
+            }
+        },
+    ))
 }
 
 #[cfg(feature = "web-html")]
-pub(crate) fn html_form_table(
-    method: String,
-    action: Option<String>,
-    target: Option<String>,
-    novalidate: bool,
-    dirty: bool,
-    restored: bool,
-) -> Option<TableAttr> {
-    Some(table_attr_fn(move |tx, node| {
-        tx.edit::<HtmlSemantics>(node)
-            .element(Some(SemanticElement::Form));
-        let m = match method.trim() {
-            "get" | "GET" => Some(FormMethod::Get),
-            "post" | "POST" => Some(FormMethod::Post),
-            "dialog" | "DIALOG" => Some(FormMethod::Dialog),
-            _ => None,
-        };
-        let mut f = tx.edit::<HtmlForm>(node).method(m).novalidate(novalidate);
-        if let Some(ref act) = action {
-            f = f.action(act);
+pub(crate) fn html_form_mod(
+    spec: impl Fn() -> (String, Option<String>, Option<String>, bool, bool, bool) + 'static,
+) -> ModifierList {
+    ModifierList::new().with(table_effect(
+        Prop::Derived(Box::new(spec)),
+        |tx, node, (method, action, target, novalidate, dirty, restored)| {
+            tx.edit::<HtmlSemantics>(node)
+                .element(Some(SemanticElement::Form));
+            let m = match method.trim() {
+                "get" | "GET" => Some(FormMethod::Get),
+                "post" | "POST" => Some(FormMethod::Post),
+                "dialog" | "DIALOG" => Some(FormMethod::Dialog),
+                _ => None,
+            };
+            tx.edit::<HtmlForm>(node)
+                .method(m)
+                .novalidate(*novalidate)
+                .action(action.as_deref().unwrap_or(""))
+                .target(target.as_deref().unwrap_or(""));
+            let attrs = DataAttrList::from_pairs(vec![
+                (
+                    "nv-dirty".to_owned(),
+                    if *dirty { "true" } else { "false" }.to_owned(),
+                ),
+                (
+                    "nv-draft-restored".to_owned(),
+                    if *restored { "true" } else { "false" }.to_owned(),
+                ),
+            ]);
+            tx.edit::<HtmlDataAttrs>(node).entries(Some(&attrs));
+        },
+    ))
+}
+
+#[cfg(not(feature = "web-html"))]
+#[inline]
+pub(crate) fn html_form_mod(
+    _spec: impl Fn() -> (String, Option<String>, Option<String>, bool, bool, bool) + 'static,
+) -> ModifierList {
+    ModifierList::new()
+}
+
+#[cfg(feature = "web-html")]
+pub(crate) fn html_form_control_name_mod(name: OptTextProp) -> ModifierList {
+    if !name.is_reactive() && name.get().is_none() {
+        return ModifierList::new();
+    }
+    let name = name.into_copy();
+    let prop = if !name.is_reactive() {
+        Prop::Static(name.get())
+    } else {
+        Prop::Derived(Box::new(move || name.get()))
+    };
+    ModifierList::new().with(table_effect(prop, |tx, node, name: &Option<std::borrow::Cow<'static, str>>| {
+        if let Some(name) = name.as_deref() {
+            tx.edit::<HtmlFormControl>(node).name(name);
+        } else if tx.store().has::<HtmlFormControl>(node) {
+            tx.detach::<HtmlFormControl>(node);
         }
-        if let Some(ref tgt) = target {
-            f = f.target(tgt);
-        }
-        let _ = f;
-        let attrs = DataAttrList::from_pairs(vec![
-            (
-                "nv-dirty".to_owned(),
-                if dirty { "true" } else { "false" }.to_owned(),
-            ),
-            (
-                "nv-draft-restored".to_owned(),
-                if restored { "true" } else { "false" }.to_owned(),
-            ),
-        ]);
-        tx.edit::<HtmlDataAttrs>(node).entries(Some(&attrs));
     }))
 }
 
 #[cfg(not(feature = "web-html"))]
 #[inline]
-pub(crate) fn html_form_table(
-    _method: String,
-    _action: Option<String>,
-    _target: Option<String>,
-    _novalidate: bool,
-    _dirty: bool,
-    _restored: bool,
-) -> Option<TableAttr> {
-    None
+pub(crate) fn html_form_control_name_mod(_name: OptTextProp) -> ModifierList {
+    ModifierList::new()
 }
 
 #[cfg(feature = "web-html")]
-#[derive(PartialEq, Eq)]
-struct HtmlFormControlName(String);
-
-#[cfg(feature = "web-html")]
-fn write_form_control_name(
-    tx: &mut nativeview_store::Transaction<'_>,
-    node: nativeview_store::NodeId,
-    name: &HtmlFormControlName,
-) {
-    tx.edit::<HtmlFormControl>(node).name(&name.0);
-}
-
-#[cfg(feature = "web-html")]
-pub(crate) fn html_form_control_name(name: Option<String>) -> Option<TableAttr> {
-    let name = name?;
-    Some(table_attr::<HtmlFormControl, _>(
-        HtmlFormControlName(name),
-        write_form_control_name,
+pub(crate) fn html_data_attrs_mod(
+    pairs: impl Fn() -> Vec<(String, String)> + 'static,
+) -> ModifierList {
+    ModifierList::new().with(table_effect(
+        Prop::Derived(Box::new(pairs)),
+        |tx, node, pairs: &Vec<(String, String)>| {
+            if pairs.is_empty() {
+                if tx.store().has::<HtmlDataAttrs>(node) {
+                    tx.detach::<HtmlDataAttrs>(node);
+                }
+            } else {
+                let list = DataAttrList::from_pairs(pairs.clone());
+                tx.edit::<HtmlDataAttrs>(node).entries(Some(&list));
+            }
+        },
     ))
 }
 
 #[cfg(not(feature = "web-html"))]
 #[inline]
-pub(crate) fn html_form_control_name(_name: Option<String>) -> Option<TableAttr> {
-    None
+pub(crate) fn html_data_attrs_mod(
+    _pairs: impl Fn() -> Vec<(String, String)> + 'static,
+) -> ModifierList {
+    ModifierList::new()
 }
 
-#[cfg(feature = "web-html")]
-fn write_html_data_attrs(
-    tx: &mut nativeview_store::Transaction<'_>,
-    node: nativeview_store::NodeId,
-    list: &DataAttrList,
-) {
-    tx.edit::<HtmlDataAttrs>(node).entries(Some(list));
-}
-
-#[cfg(feature = "web-html")]
-pub(crate) fn html_data_attrs(pairs: Vec<(String, String)>) -> Option<TableAttr> {
-    if pairs.is_empty() {
-        return None;
-    }
-    Some(table_attr::<HtmlDataAttrs, _>(
-        DataAttrList::from_pairs(pairs),
-        write_html_data_attrs,
-    ))
-}
-
-#[cfg(not(feature = "web-html"))]
-#[inline]
-pub(crate) fn html_data_attrs(_pairs: Vec<(String, String)>) -> Option<TableAttr> {
-    None
-}
-
-/// `[popover]` overlay table: the popover mode derives from `overlay`'s flags
+/// `[popover]` overlay modifier: the popover mode derives from `overlay`'s flags
 /// ([`OverlaySpec::html_popover_mode`]), never from a separate prop.
 #[cfg(feature = "overlays")]
-pub(crate) fn html_popover_table(
-    open: bool,
-    overlay: OverlaySpec,
-    data_pairs: Vec<(String, String)>,
-) -> TableAttr {
-    #[cfg(feature = "web-html")]
-    let mode = overlay.html_popover_mode();
-    #[cfg(not(feature = "web-html"))]
-    let _ = (open, data_pairs);
-    table_attr_fn(move |tx, node| {
-        #[cfg(feature = "web-html")]
-        {
-            tx.edit::<HtmlSemantics>(node)
-                .popover(Some(mode))
-                .data_nv_open(open);
-        }
-        overlay.apply(tx, node);
-        #[cfg(feature = "web-html")]
-        {
-            if !data_pairs.is_empty() {
-                tx.edit::<HtmlDataAttrs>(node)
-                    .entries(Some(&DataAttrList::from_pairs(data_pairs.clone())));
+pub(crate) fn html_popover_mod(
+    spec: impl Fn() -> (bool, OverlaySpec, Vec<(String, String)>) + 'static,
+) -> ModifierList {
+    ModifierList::new().with(table_effect(
+        Prop::Derived(Box::new(spec)),
+        |tx, node, (open, overlay, data_pairs)| {
+            #[cfg(feature = "web-html")]
+            {
+                let mode = overlay.html_popover_mode();
+                tx.edit::<HtmlSemantics>(node)
+                    .popover(Some(mode))
+                    .data_nv_open(*open);
             }
-        }
-    })
+            #[cfg(not(feature = "web-html"))]
+            let _ = (open, data_pairs);
+            overlay.apply(tx, node);
+            #[cfg(feature = "web-html")]
+            {
+                if !data_pairs.is_empty() {
+                    tx.edit::<HtmlDataAttrs>(node)
+                        .entries(Some(&DataAttrList::from_pairs(data_pairs.clone())));
+                } else if tx.store().has::<HtmlDataAttrs>(node) {
+                    tx.detach::<HtmlDataAttrs>(node);
+                }
+            }
+        },
+    ))
 }
 
 #[cfg(all(test, feature = "overlays", feature = "web-html"))]
@@ -485,30 +499,42 @@ mod tests {
     use crate::positioning::{Placement, PositionOptions};
 
     fn anchored(layer: OverlayLayer) -> OverlaySpec {
-        OverlaySpec::anchored(layer, "t".to_owned(), true, PositionOptions::new(Placement::Bottom))
+        OverlaySpec::anchored(
+            layer,
+            "t".to_owned(),
+            true,
+            PositionOptions::new(Placement::Bottom),
+        )
     }
 
-    /// The HTML popover mode is a pure function of the overlay flags, so the browser's close
-    /// watcher stack mirrors `LaidOutScene::close_request_target` on every overlay kind.
     #[test]
     fn popover_mode_derives_from_overlay_flags() {
-        assert_eq!(anchored(OverlayLayer::Popover).html_popover_mode(), PopoverMode::Auto);
-        assert_eq!(anchored(OverlayLayer::Menu).html_popover_mode(), PopoverMode::Auto);
-        assert_eq!(anchored(OverlayLayer::Tooltip).html_popover_mode(), PopoverMode::Hint);
-        // A non-escapable popover is no close watcher: `Escape` passes it (light dismiss is
-        // driven by the Web overlay runtime instead).
+        assert_eq!(
+            anchored(OverlayLayer::Popover).html_popover_mode(),
+            PopoverMode::Auto
+        );
+        assert_eq!(
+            anchored(OverlayLayer::Menu).html_popover_mode(),
+            PopoverMode::Auto
+        );
+        assert_eq!(
+            anchored(OverlayLayer::Tooltip).html_popover_mode(),
+            PopoverMode::Hint
+        );
         let sticky = anchored(OverlayLayer::Popover).with_close_on_escape(false);
         assert_eq!(sticky.html_popover_mode(), PopoverMode::Manual);
         assert!(sticky.options.light_dismiss_on(sticky.layer));
-        assert_eq!(anchored(OverlayLayer::Tooltip).with_close_on_escape(false).html_popover_mode(), PopoverMode::Manual);
+        assert_eq!(
+            anchored(OverlayLayer::Tooltip)
+                .with_close_on_escape(false)
+                .html_popover_mode(),
+            PopoverMode::Manual
+        );
         let toast = OverlaySpec::manual_popover(true);
         assert_eq!(toast.html_popover_mode(), PopoverMode::Manual);
         assert!(!toast.options.light_dismiss_on(toast.layer));
     }
 
-    /// `<dialog closedby>` is a pure function of the modal's flags (no per-component match): the
-    /// browser closes exactly what the runtime would, and a backdrop-only dialog is `none` and
-    /// relies on the light-dismiss emulation.
     #[test]
     fn dialog_closed_by_derives_from_overlay_flags() {
         let cases = [
@@ -519,7 +545,11 @@ mod tests {
         ];
         for ((backdrop, escape), want) in cases {
             let spec = OverlaySpec::modal(true, backdrop, escape, Default::default());
-            assert_eq!(spec.html_closed_by(), want, "backdrop={backdrop} escape={escape}");
+            assert_eq!(
+                spec.html_closed_by(),
+                want,
+                "backdrop={backdrop} escape={escape}"
+            );
             assert_eq!(spec.options.light_dismiss_on(spec.layer), backdrop);
         }
     }

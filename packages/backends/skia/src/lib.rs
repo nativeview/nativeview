@@ -186,6 +186,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline] pub fn set_plugin_wake_sink(&mut self, sink: Option<Arc<dyn Fn() + Send + Sync>>) { self.table_registry.set_wake_sink(sink); }
     #[inline] pub fn clear_plugin_wake_pending(&self) { self.table_registry.clear_wake_pending(); }
     #[inline] pub fn on_gpu_context_lost(&self) { self.table_registry.on_gpu_context_lost(); }
+    /// Trims registered plugin caches and any private (non-hub-registered) [`CosmicTextEngine`] caches.
+    pub fn trim_memory(&self, level: MemoryPressureLevel) {
+        self.table_registry.trim_memory(level);
+        if !self.text_engine.is_hub_registered() {
+            let _ = self.text_engine.trim_memory(level);
+        }
+    }
     #[inline] pub fn external_frames(&self) -> &Arc<nativeview_resources::external_frame::ExternalFrameRegistry> { self.table_registry.external_frames() }
     #[inline] pub fn register_external_frame_source(&self, source: Arc<dyn nativeview_resources::external_frame::ExternalFrameSource>) -> nativeview_resources::external_frame::ExternalSourceHandle { self.table_registry.register_external_frame_source(source) }
     #[inline] pub fn table_events(&self) -> &EventBatchBuf { &self.table_events }

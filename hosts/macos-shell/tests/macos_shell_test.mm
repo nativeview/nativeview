@@ -779,7 +779,7 @@ int main() {
       [real registerTablePlugin:nv::svg::apple::make_svg_paint_component()];
       [real registerTablePlugin:nv::image::apple::make_image_view_component()];
       CHECK([real loadNvDylibAtPath:@(dylib) surfaceId:11u error:&err]);
-      // Async apps (Dioxus tasks) render after a runtime wake, delivered through the main queue.
+      // Async apps (reactive tasks) render after a runtime wake, delivered through the main queue.
       for (int i = 0; i < 200 && real.nvNodeCount <= 10u; ++i) {
         [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
       }

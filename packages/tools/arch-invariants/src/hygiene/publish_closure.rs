@@ -10,8 +10,7 @@
 //! 4. Zero crates with `publish != false` have `build.rs`, `[[bench]]`, `#[path = "..."]`, or
 //!    `include_str!`/`include_bytes!` references escaping their own crate directory, or `[[bench]]`
 //!    targets importing a `publish = false` workspace crate (such as `nativeview_test_support`).
-//! 5. `nativeview-cli` has zero direct or transitive non-dev dependency on `skia-safe` or
-//!    `dioxus-core` / `dioxus`.
+//! 5. `nativeview-cli` has zero direct or transitive non-dev dependency on `skia-safe`.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path};
@@ -23,7 +22,7 @@ use crate::ast_layout::file_contains_ident;
 use crate::dag::{self, TARGET_TRIPLES_ALL};
 use crate::{RepoIndex, Violation};
 
-const CLI_BANNED_CRATES: &[&str] = &["skia-safe", "dioxus-core", "dioxus"];
+const CLI_BANNED_CRATES: &[&str] = &["skia-safe"];
 
 /// Enforces `[INV:publish-closure-clean]` across the entire Cargo workspace.
 pub fn check_publish_closure_clean(idx: &RepoIndex) -> Vec<Violation> {
@@ -70,7 +69,7 @@ pub fn check_publish_closure_clean(idx: &RepoIndex) -> Vec<Violation> {
         );
 
         if pkg.name() == "nativeview-cli" {
-            check_cli_zero_skia_and_dioxus(graph, pkg, &manifest_rel, &mut violations);
+            check_cli_zero_skia(graph, pkg, &manifest_rel, &mut violations);
         }
     }
 
@@ -334,7 +333,7 @@ fn check_crate_source_escapes_and_benches(
     }
 }
 
-fn check_cli_zero_skia_and_dioxus(
+fn check_cli_zero_skia(
     graph: &PackageGraph,
     cli_pkg: &PackageMetadata<'_>,
     manifest_rel: &str,

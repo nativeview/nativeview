@@ -1,7 +1,7 @@
 //! End-to-end contract & race-matrix tests for the agentic `nv dev` loop:
 //! - structured Cargo JSON compiler diagnostics + stderr fallback
 //! - transitive workspace path-dep watch roots
-//! - `RsxWatchCache::disk_changed_paths`
+//! - `WatchCache::disk_changed_paths`
 //! - worktree-scoped `session.json` / `events.jsonl` + concurrent `:0` isolation
 //! - `DevWsHub` + `DevCoordinator` + `DevControlServer` + `nv dev wait` race matrix
 
@@ -23,7 +23,7 @@ use super::session::{discover_live_session, now_unix_ms, DevSessionFiles, DevSes
 use super::wait::{run_dev_status, run_dev_wait, send_control_request, DevControlServer};
 use super::ws::{DevWsHub, WsHubEvent};
 use crate::pair::PairDaemonEvent;
-use crate::rsx_diff::RsxWatchCache;
+use crate::hot_diff::WatchCache;
 
 fn make_temp_dir(label: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -106,7 +106,7 @@ fn workspace_dep_watch_roots_walks_transitive_path_dependencies() {
 }
 
 #[test]
-fn rsx_watch_cache_disk_changed_paths_detects_edits_and_new_files() {
+fn watch_cache_disk_changed_paths_detects_edits_and_new_files() {
     let tmp = make_temp_dir("disk-scan");
     let src = tmp.join("src");
     fs::create_dir_all(&src).unwrap();
@@ -115,7 +115,7 @@ fn rsx_watch_cache_disk_changed_paths_detects_edits_and_new_files() {
     fs::write(&f1, "fn a() {}\n").unwrap();
     fs::write(&f2, "fn b() {}\n").unwrap();
 
-    let mut cache = RsxWatchCache::new();
+    let mut cache = WatchCache::new();
     cache.seed_dir(&src);
     assert!(cache.disk_changed_paths(std::slice::from_ref(&src), &[]).is_empty());
 
@@ -608,11 +608,11 @@ fn pre_build_snapshot_preserves_mid_build_edits_and_failed_build_dedups_disk_sca
     fs::write(&b, "fn b() {}\n").unwrap();
 
     // Pre-build snapshot taken BEFORE cargo build.
-    let snap = RsxWatchCache::snapshot_roots(std::slice::from_ref(&src));
+    let snap = WatchCache::snapshot_roots(std::slice::from_ref(&src));
     // Mid-build edit to `b.rs` while Cargo is linking old `b.rs`.
     fs::write(&b, "fn b() { let _ = 42; }\n").unwrap();
 
-    let mut cache = RsxWatchCache::new();
+    let mut cache = WatchCache::new();
     cache.adopt_snapshot(snap);
     // `b.rs` MUST still be reported as changed so it isn't swallowed as NoOp!
     let changed = cache.disk_changed_paths(std::slice::from_ref(&src), &[]);
@@ -621,7 +621,7 @@ fn pre_build_snapshot_preserves_mid_build_edits_and_failed_build_dedups_disk_sca
 
     // Failed Tier-2 attempt records attempted hashes without clobbering good baseline:
     // repeated ForceScan on unchanged broken `b.rs` returns empty (zero redundant rebuilds).
-    let failed_snap = RsxWatchCache::snapshot_roots(std::slice::from_ref(&src));
+    let failed_snap = WatchCache::snapshot_roots(std::slice::from_ref(&src));
     cache.record_attempted_snapshot(&failed_snap, &[]);
     assert!(cache.disk_changed_paths(std::slice::from_ref(&src), &[]).is_empty());
 

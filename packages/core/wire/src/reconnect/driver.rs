@@ -500,8 +500,8 @@ impl ReconnectingWireClient {
     }
 
     #[inline]
-    pub fn has_pending_item(&self) -> bool {
-        !self.inbound_rx.is_empty()
+    pub fn pending_items(&self) -> usize {
+        self.inbound_rx.len()
     }
 
     #[inline]

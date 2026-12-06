@@ -4,6 +4,66 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Green `ast-grep scan`: Hand-Rolled Byte Decoding → `nativeview-codec`
+
+- All 40 `ast-grep scan` errors fixed at the root (no rule, glob or ignore changed). 36 `rust-no-private-slice-byte-readers`: every hand-rolled `from_le_bytes` decode outside the Tier-1 allowlist now goes through `ByteReader` or a codec helper — `StateSlab` snapshot header/slot headers/words (`SlotHeader::decode_le(&mut ByteReader)`, `From<CodecError> for SnapshotError`), scene-fact node-id / `F32x4` validation, P010 CPU decode (one `Y` and one `CbCr` reader per row; chroma read once per pixel pair), `FrameAck` payload, `custom_event_f64`, camera-web RGBA frame header (now overflow-checked), `nv.res.image_src` guard in the widgets publisher, `NV_OP001` outbox envelope, widget action payload words, SVG flat header/words, chart hash sink, and the CLI APK ZIP EOCD (now overflow-checked).
+- `nativeview-codec` extensions (tests + `CountingAlloc` guard): `ByteReader::skip`, `ByteReader::read_u32_words_into` (one bounds check before any reservation), `for_each_padded_le_word` (shared by `write_flat_op_bytes_words` and the chart hasher), `read_flat_op_padded_bytes` (byte form of a `StrSlice` block; `read_flat_op_str_bytes` builds on it). `WidgetActionPayload` encode/decode and `nativeview-store`'s resource define path reuse them instead of private loops.
+- Other 4: `OptInRubberBandBoundary` → `ExplicitRubberBandBoundary`, `OptSuspenseModifier` → `SuspenseIdModifier` (neither wraps an `Option`); reactive `ScopeNode` → `ScopeRecord` (a per-scope ownership record, not a scene node); the CMake parser lowercases command names with an audited `str::to_ascii_lowercase`.
+
+---
+
+## `nv_get_interface` Exported Only From Leaf Packages
+
+- `cargo test --workspace` linked again: `nativeview-docs-site` (bin + tests) pulled in the kitchen-sink, studio-workspace, and its own `export_nv_app!` exports, so `ld64.lld` reported duplicate `nv_get_interface`. Feature unification enabled each app's default `cdylib-export` feature in every rlib consumer, and the private `mod cdylib_export` CGU trick only hid this from MSVC.
+- Apps that other crates link now split into a library (`nativeview-example-kitchen-sink-app`, `nativeview-studio-workspace-app`, `nativeview-docs-site`) and a thin `crate-type = ["cdylib"]` package in its `cdylib/` directory that alone invokes `export_nv_app!`. The canonical package and artifact names (`nativeview-example-kitchen-sink` → `libnativeview_example_kitchen_sink.*`, `nativeview-studio-workspace`) now belong to the cdylibs, so hosts, `nv dev`, CI, and benches load the same files. Leaf apps (`embed-card`, camera and app-scene examples) export directly.
+- Removed the `cdylib-export` feature everywhere (examples, `nv new` scaffold, docs), the docs-site `--no-default-features` gate in `nv docs` / `xtask docs-site`, and the `no_default_features` parameter of `build_workspace_bin_in`.
+- New mechanical invariant `[INV:app-export-leaf-only]` (`dag::app_export::check_app_export_leaf_only`): a production `export_nv_app!(App)` (default `nv_get_interface` symbol) may appear only in a workspace package with no `[[bin]]` targets and no workspace dependents.
+
+---
+
+## Diff-Selected Quick Gate & Green Lint/Deny Baseline
+
+- `./scripts/check-all.sh --quick` is now a pre-landing gate of ~10 min warm under a load average of 85 (599 s: arch invariants 157 s, Clippy 142 s, codegen 100 s, host-cxx 100 s, workspace 96 s; was ~28 min): a core tier (arch invariants, codegen parity, ABI checks, host-cxx/ts, Clippy, workspace tests) plus only the platform suites whose owned path globs (`scripts/check-select.sh` `suite_paths`) the diff vs the `origin/main` merge-base, uncommitted and untracked files touch; `--with <ids>` forces suites, `--base` changes the base. ast-grep, cargo-deny, host-ts and the Python tests run in a background lane concurrent with the sequential cargo lane. Every suite reports its wall time; the totals line prints the gate's.
+- Moved out of quick (still in the full gate and CI): Gradle/Compose, SwiftUI/Xcode, Flutter, MinGW/Windows, Qt/GTK, native/OS module CTests, macOS/iOS hosts, WASM clippy + bundle + CDP E2E, RPC/Hyper matrix, Skia shell, Criterion runs, host Swift/Java/Dart and the `module_scaffold_roundtrip` binary (~100 s of the 120 s arch-invariants stage; its own `scaffold` suite, selected by scaffold/xtask/codegen/arch-invariants changes, also runs the ignored compile roundtrip).
+- `ast-grep test` green again: the rename (`9b8aa12dc`) rewrote rule test sources without their snapshot byte offsets; offsets regenerated (only `start`/`end` lines changed). The ast-grep suite now runs `scan` even when `test` fails.
+- `cargo deny check` green: `fnv` ban scoped to `wrappers = ["h2"]` (hyperium/h2#1022), `allow-wildcard-paths = true` for unpublished/dev path deps, curve25519-dalek 5.1.0 (RUSTSEC-2026-0620).
+- host-ts `draw_list.test.ts` imports `../src` instead of the unbuilt package `dist/`.
+
+---
+
+## Generated `<Table>Value` Types (`#[derive(NvTable)]`)
+
+- `#[derive(NvTable)]` now emits one owned, value-compared `<Table>Value` per table, beside `<Table>Ref` / `<Table>Mut`: `Str` → `String`, `Res<R>` → `Option<R>`, scalars as declared, and every field of an `#[nv_table(inherited)]` table wrapped in `Option` (`None` → `clear_*`, inherit). `Default` decodes each scalar from `DESC.defaults` (the words `default_words` / `clear_*` read, so it can never drift from `#[default(..)]`); `PartialEq` compares `f32` / `f64` bitwise (also inside `Option`); `Clone` / `Debug` / `PartialEq` / `Eq` hold behind higher-ranked bounds on each field's inner type (no opt-out attribute); `Copy` when the table has no `Str` / `Res` field; `write(&self, tx, node)` goes through the edit builder. New `nativeview_store::TableValue` trait and `nativeview_view::table_value(prop)` modifier.
+- Deleted the 10 hand-written mirrors (`TextInputRow`, `ImageRow`, `ToggleRow`, `ProgressRow`, `GaugeRow`, `DateTextRow`, `LinkRow`, `SvgRow`, `ChartRow`, `WidgetStyleRow`) and their hand-copied `Default` / bitwise `PartialEq` / field-by-field `write`; domain helpers moved to inherent impls on the generated values (`ProgressValue::fraction_at`, `GaugeValue::normalized_fraction`, `DateTextValue::format_at`, `LinkValue::new`, `ChartValue::{with_selection, selection}`, `WidgetStyleValue` flag builders). `ChartValue` now carries the table's `selected_group` / `selected_item`; `SvgValue::picture` / `ChartValue::{spec, palette}` are `Option`.
+- New mechanical invariant `[INV:generated-table-values]` (`hygiene::table_values::check_no_hand_written_table_values`): no derived value struct in a crate may carry exactly a production `NvTable`'s field names. It also caught `IslandProps` (now the generated `IslandValue`; dead `clear_from` removed); `Transform2D` and `AdaptivePaintSpec` sit on its shrink-only `PENDING_TABLE_MIRRORS` ratchet for follow-up migration.
+
+---
+
+## Single Zero-VDOM Frontend: `nativeview-view` Migration (M4) & Dioxus Removal (M5)
+
+- **M4 — every first-party UI on `nativeview-view`**:
+  - Ported `nativeview-ui` (M4-A), `nativeview-docs` + docs-site (M4-B1), `studio-workspace` + its sync server (M4-B2), `kitchen-sink`, `fullstack-issues`, the `nativeview` umbrella, and `nv new` templates (M4-B3), the camera / app-scene / widgets module examples (M4-C), and the `web-shell` / `skia-shell` hosts + `web-runtime` (M4-D) from `rsx!` to `view!` / typed modifiers on `ReactiveSurface`.
+- **M5 — Dioxus deleted from the repository**:
+  - Removed `nativeview-dioxus`, `nativeview-dioxus-macros`, `nativeview-query-dioxus`, `nativeview-sync-dioxus`, `nativeview-widgets-dioxus`, the `dioxus-runtime-spawn-scope` upstream repro, `scripts/check-upstream-dioxus.sh`, the `dioxus-*` / `generational-box` / `subsecond` dependencies, and the root `[patch.crates-io]` fork.
+  - `nativeview-router`, `nativeview-ssr`, `nativeview-sync-server`, and `nativeview-sync-web` lost their `dioxus` / `view` feature split: the view path is the only path. Dioxus-compat aliases are gone (`use_navigator`, `TabRouterProvider`, `View*` sync-server types, `sync_server::view` / `sync_web::view` re-export modules, `NvStreamSlot`); `SyncLiveHttpService::new`, `open_html_dsd_stream`, `UiHostPool::spawn_session`, and `ThinClientSelector` take `UiHostAppFactory` directly, and the `HostSurface` / `HostRoomSub` / `BrowserRoomHandle` single-implementation traits collapsed into concrete code.
+  - `nv dev`: `rsx_diff` became the shared `hot_diff` infrastructure (lexer, const evaluator, attribute registry, `RowPatch` lowering, `WatchCache`) under `view_diff`; the `rsx!` parser/matcher and `hot_patch_template_key` are gone (`view!` patches address nodes by `AnchorKey`). New `view_diff_bench` (5,000-line file: ~4.7 ms).
+  - Ported the Dioxus-only tests that guarded generic machinery to `view!`: SSR pool backpressure / panic containment / non-blocking drop, sync-server review regressions and three-tier E2E, skia-desktop drag-and-drop, `xtask inspect`.
+  - New mechanical invariant `[INV:zero-dioxus]` (`dag::check_zero_dioxus`): zero `dioxus*` / `generational-box` / `subsecond*` in any tracked `Cargo.toml` or `Cargo.lock` and zero `use dioxus`, `dioxus_*::` paths, or `rsx!` in Rust code; it replaces `[INV:core-zero-dioxus]`.
+
+---
+
+## Pluggable & Composable Engine Seams (Rank 4 — Unified `MemoryPressureHub`, `AssetSource`, `ResourceDecoder`, & Async Resource Pipeline)
+
+- **Unified `MemoryPressureHub` & `notify_memory_pressure` C ABI (Slice P4a — `a8d914035`, `194b05043`)**:
+  - Landed `wasm32`-clean `MemoryPressureHub`, `MemoryTrimParticipant`, `MemoryTrimRegistration`, and single-source `NvMemoryTrimReport` / `NvRuntimeApi::notify_memory_pressure` across C/C++/Swift/Java/Dart/TS and all native hosts.
+- **`AssetSource`, `ResourceDecoder<T, P>`, & Generalized `AsyncResourceState` / `ResourceWorkerPool` (Slice P4b)**:
+  - Added `AssetSource` (`FileAssetSource`, process-wide `AssetSourceChain::global()`, strict percent-decoding, `read_bounded_file` / `read_contained_file`), `ResourceDecoder<T, P>` (`DecodedResource<T>`, per-type `DecoderChain::global()`), copy-on-write 0-alloc chain dispatch shared with `MemoryPressureHub`, `ResourceClock`, `CoalescedWake`, `AsyncResourceState`, and panic-safe bounded LIFO `ResourceWorkerPool` in `packages/core/resources` with `CountingAlloc == 0` tests and Criterion benchmarks.
+  - Deleted legacy bare-`fn` `ImageDecodeHook` and the image-side generation / failure table / clock wrappers; `nativeview-image` runs on `AsyncResourceState` + `ResourceWorkerPool` with typed `ImageDecodeError::{Asset, Decode}`; consumers: `nativeview-image` (`image_decoders()`, `DataUriAssetSource`, `RegisteredBytesAssetSource`), `nativeview-image-skia` (`SkiaImageResourceDecoder`), `nativeview-svg` (`svg_decoders()`, `SvgPicture::decode`, `svg_picture!` bake), `nativeview-filesystem` (`StandardPathAssetSource`, registered by `hosts/skia-shell`), and the new `nativeview-assets` module.
+  - `nativeview-assets`: `asset://<rel>` resolution moved out of skia-desktop into `BundleAssetSource` (Apple NSBundle core on macOS/iOS, `<exe dir>/assets` on Linux/Windows), registered from skia-shell. The Apple image leaf resolves `asset://` with the same rules, the web image leaf maps it to `assets/<rel>` (such sources were dropped before), and the Android leaf gained path validation and a 32 MiB cap; one fixture keeps the Rust, C/Swift and Java rules identical.
+  - Follow-up: `asset://` in the GTK, Qt and Windows image leaves (one header-only `nv_asset_file.hpp`: `<exe dir>/assets`, canonical containment, regular files, 32 MiB cap) and Flutter (`rootBundle` key `assets/<rel>`); `nv build --target web` / `nv dev` ship and serve the app's `assets/` (static server now percent-decodes safely); iOS `asset://` root is `<bundle>/assets`; one ASCII URI trim (`trim_uri_ascii` / `strip_uri_scheme`) and Windows-safe path rules (`:` and device names rejected) shared by Rust, C/C++, Swift, Java and Dart via two fixtures; `nv-path://` categories rooted at the app's own directory; `file://` never reaches UNC paths on Windows; `O_NONBLOCK`/`O_NOFOLLOW` opens; `ResourceDecoder<T, P, E>` keeps image errors typed (`ImageDecoder`, `DecoderPanicked` + backoff); the `nv_image_cache_*` C ABI runs on `AsyncResourceState`; `MemoryAssetSource` removed.
+
+---
+
 ## Pluggable & Composable Engine Seams (Rank 3 — Unified Frame Pacing & Pluggable `VsyncPacer`)
 
 - **Core `TickDemand`, `FrameTickRegistry`, Wired `FrameWaker` & `tick_ex` C ABI (Slice P3a — `278b5a81f`)**:

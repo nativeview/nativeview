@@ -25,7 +25,7 @@ pub use spec::{
     NV_MOD_LINKING_SCHEMA_HASH, NV_MOD_LINKING_SERVICE_ID,
 };
 pub use table::{
-    register_link_drag_contributor, Link, LinkDragContributor, LinkMut, LinkRef, LinkRel, LinkRow,
+    register_link_drag_contributor, Link, LinkDragContributor, LinkMut, LinkRef, LinkRel, LinkValue,
     LinkTarget,
 };
 use nativeview_abi::{NvModStatus, OwnedHostOps};

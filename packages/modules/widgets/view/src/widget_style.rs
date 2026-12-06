@@ -2,34 +2,27 @@
 //!
 //! Attaches `nv.widget.style` directly onto any `nativeview-view` [`nativeview_view::Node`] or
 //! [`nativeview_view::LeafNode`] via `.with(widget_style().accentable().container_relative_shape())`
-//! with zero wrapper views and zero `TableAttr` overhead.
+//! with zero wrapper views. The builder only wraps the generated [`WidgetStyleValue`] (whose flag
+//! builders live in `nativeview-widgets`) so it can implement [`Modifier`].
 
 use nativeview_store::{NodeId, Transaction};
-use nativeview_view::{table_effect, IntoProp, Modifier, MountCx};
-use nativeview_widgets::{ImageAccentMode, WidgetStyleRow};
+use nativeview_view::{table_value, IntoProp, Modifier, MountCx};
+use nativeview_widgets::{ImageAccentMode, WidgetStyleValue};
 
 /// Fluent builder for `nv.widget.style` implementing [`Modifier`] directly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WidgetStyleBuilder {
-    row: WidgetStyleRow,
+    value: WidgetStyleValue,
 }
 
 /// Starts a fluent [`WidgetStyleBuilder`] for attaching `nv.widget.style` onto any
 /// `nativeview-view` node via `.with(widget_style()...)` without wrapper views.
 #[inline]
-pub const fn widget_style() -> WidgetStyleBuilder {
-    WidgetStyleBuilder {
-        row: WidgetStyleRow::new(),
-    }
+pub fn widget_style() -> WidgetStyleBuilder {
+    WidgetStyleBuilder::default()
 }
 
 impl WidgetStyleBuilder {
-    /// Creates a builder seeded from an existing [`WidgetStyleRow`].
-    #[inline]
-    pub const fn from_row(row: WidgetStyleRow) -> Self {
-        Self { row }
-    }
-
     /// Marks this node accentable in iOS 18+ tinted/accented widget modes.
     #[inline]
     pub const fn accentable(self) -> Self {
@@ -39,7 +32,7 @@ impl WidgetStyleBuilder {
     /// Conditionally sets the `WIDGET_STYLE_ACCENTABLE` bit.
     #[inline]
     pub const fn accentable_if(mut self, enabled: bool) -> Self {
-        self.row = self.row.accentable(enabled);
+        self.value = self.value.accentable(enabled);
         self
     }
 
@@ -52,7 +45,7 @@ impl WidgetStyleBuilder {
     /// Conditionally sets the `WIDGET_STYLE_PRIVACY_SENSITIVE` bit.
     #[inline]
     pub const fn privacy_sensitive_if(mut self, enabled: bool) -> Self {
-        self.row = self.row.privacy_sensitive(enabled);
+        self.value = self.value.privacy_sensitive(enabled);
         self
     }
 
@@ -65,41 +58,41 @@ impl WidgetStyleBuilder {
     /// Conditionally sets the `WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE` bit.
     #[inline]
     pub const fn container_relative_shape_if(mut self, enabled: bool) -> Self {
-        self.row = self.row.container_relative_shape(enabled);
+        self.value = self.value.container_relative_shape(enabled);
         self
     }
 
     /// Sets the tinted/accented image rendering mode.
     #[inline]
     pub const fn image_accent_mode(mut self, mode: ImageAccentMode) -> Self {
-        self.row = self.row.image_accent_mode(mode);
+        self.value = self.value.image_accent_mode(mode);
         self
     }
 
-    /// Extracts the built [`WidgetStyleRow`].
+    /// Extracts the built [`WidgetStyleValue`].
     #[inline]
-    pub const fn into_row(self) -> WidgetStyleRow {
-        self.row
+    pub const fn into_value(self) -> WidgetStyleValue {
+        self.value
     }
 
     /// Writes `nv.widget.style` directly onto `node` inside an open `NodeStore` [`Transaction`].
     #[inline]
     pub fn write_to(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        WidgetStyleRow::write(tx, node, &self.row);
+        self.value.write(tx, node);
     }
 }
 
-impl From<WidgetStyleRow> for WidgetStyleBuilder {
+impl From<WidgetStyleValue> for WidgetStyleBuilder {
     #[inline]
-    fn from(row: WidgetStyleRow) -> Self {
-        Self { row }
+    fn from(value: WidgetStyleValue) -> Self {
+        Self { value }
     }
 }
 
-impl From<WidgetStyleBuilder> for WidgetStyleRow {
+impl From<WidgetStyleBuilder> for WidgetStyleValue {
     #[inline]
     fn from(builder: WidgetStyleBuilder) -> Self {
-        builder.row
+        builder.value
     }
 }
 
@@ -110,10 +103,8 @@ impl Modifier for WidgetStyleBuilder {
     }
 }
 
-/// Reactive or static [`Modifier`] writing `nv.widget.style` from any `IntoProp<WidgetStyleRow>`.
+/// Reactive or static [`Modifier`] writing `nv.widget.style` from any `IntoProp<WidgetStyleValue>`.
 #[inline]
-pub fn widget_style_modifier<M>(row: impl IntoProp<WidgetStyleRow, M>) -> impl Modifier {
-    table_effect(row, |tx, node, r| {
-        WidgetStyleRow::write(tx, node, r);
-    })
+pub fn widget_style_modifier<M>(value: impl IntoProp<WidgetStyleValue, M>) -> impl Modifier {
+    table_value(value)
 }

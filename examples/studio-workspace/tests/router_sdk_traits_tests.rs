@@ -17,26 +17,29 @@ use nativeview_abi::{
     EventBatchBuf, FrameId, NodeId, NvMapEntry, NvPropsRef, NvValue, SurfaceId, TimestampUs,
     ROOT_NODE_ID,
 };
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};
-use nativeview_tables::tables::DebugId;
-use nativeview_dioxus::DioxusSurface;
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::traits::{ReactiveTraitStore, TraitProvider, TraitScope};
 use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_host_services::ServiceSlots;
-use nativeview_interop::traits::{ColorScheme, Locale, SizeClass, TraitStore, UiDensity};
+use nativeview_interop::traits::{
+    ColorScheme, Locale, ReactiveTraitStore, SizeClass, TraitStore, UiDensity,
+};
 use nativeview_router::Routable;
-use nativeview_studio_workspace::theme::LayoutMetrics;
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::theme::LayoutMetrics;
+use nativeview_studio_workspace_app::{
     AccentTheme, ActiveView, DensityMode, StudioAccentTrait, StudioCompactModeTrait,
     StudioHostServices, StudioRoute, StudioTraitPreviewChip, StudioWorkspaceModule, WorkspaceState,
     create_surface_with_services, resolve_studio_layout, studio_accent_override,
 };
+use nativeview_style::TypedStyle;
 use nativeview_system_env::{LocaleSnapshot, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
+use nativeview_tables::tables::DebugId;
+use nativeview_view::{TraitProvider, TraitScope, View, component, view};
+use nv_runtime::RuntimeApp;
 
 struct StudioHarness {
-    surface: DioxusSurface,
+    surface: ReactiveRuntimeApp,
     headless: HeadlessBackend,
     store: Arc<Mutex<WorkspaceState>>,
     clipboard: Arc<MemoryClipboard>,
@@ -93,12 +96,12 @@ impl StudioHarness {
     }
 
     fn find_by_test_id(&self, test_id: &str) -> Option<NodeId> {
-        self.surface.store().find_by_test_id(test_id)
+        self.surface.surface().store().find_by_test_id(test_id)
     }
 
     fn prop_str(&self, test_id: &str, prop: &str) -> Option<String> {
         let id = self.find_by_test_id(test_id)?;
-        data_attr_in_store(self.surface.store(), id, prop)
+        data_attr_in_store(self.surface.surface().store(), id, prop)
     }
 
     fn press(&mut self, test_id: &str) {
@@ -118,7 +121,7 @@ impl StudioHarness {
         );
         let cx = rect.x + rect.width * 0.5;
         let cy = rect.y + rect.height * 0.5;
-        let hit = self.headless.hit_test(self.surface.store(), cx, cy);
+        let hit = self.headless.hit_test(self.surface.surface().store(), cx, cy);
         assert!(hit.is_some(), "hit_test missed '{test_id}' at ({cx}, {cy})");
         let hit = hit.expect("checked above");
         assert_eq!(hit, node_id, "hit_test mismatch for '{test_id}'");
@@ -131,17 +134,17 @@ impl StudioHarness {
             cx,
             cy,
         );
-        let handled = self.surface.dispatch_events(batch.as_validated());
+        let handled = RuntimeApp::dispatch_events(&mut self.surface, batch.as_validated());
         assert!(handled, "press on '{test_id}' was not handled");
         self.render_next();
     }
 
     fn ascii(&self) -> String {
-        self.headless.render_ascii_tree(self.surface.store())
+        self.headless.render_ascii_tree(self.surface.surface().store())
     }
 
     fn assert_no_horizontal_overflow(&self, label: &str) {
-        let store = self.surface.store();
+        let store = self.surface.surface().store();
         for sid in live_node_ids(store) {
             let nid = sid;
             if let Some(rect) = self.headless.layout_of(nid) {
@@ -422,51 +425,45 @@ fn breakpoint_only_size_class_collapse_and_zero_churn_on_1px_desktop_drags() {
 
 #[test]
 fn custom_trait_key_and_trait_scope_override_isolation() {
-    // 1. Dedicated `<TraitProvider>` + nested `<TraitScope>` custom `TraitKey` override isolation test.
+    // 1. Dedicated `TraitProvider` + nested `TraitScope` custom `TraitKey` override isolation test.
     #[component]
-    fn TraitScopeProbeApp() -> Element {
-        let store = dioxus_core::use_hook(|| {
-            let mut ts = TraitStore::new();
-            ts.update_viewport(1280.0, 800.0);
-            ts.set::<ColorScheme>(ColorScheme::Dark);
-            ts.set::<UiDensity>(UiDensity::Comfortable);
-            ts.set::<Locale>(Locale::new("en-US"));
-            ts.set::<StudioAccentTrait>(AccentTheme::Cyan);
-            ts.set::<StudioCompactModeTrait>(false);
-            ReactiveTraitStore::new(ts)
-        });
+    fn TraitScopeProbeApp() -> impl View {
+        let mut ts = TraitStore::new();
+        ts.update_viewport(1280.0, 800.0);
+        ts.set::<ColorScheme>(ColorScheme::Dark);
+        ts.set::<UiDensity>(UiDensity::Comfortable);
+        ts.set::<Locale>(Locale::new("en-US"));
+        ts.set::<StudioAccentTrait>(AccentTheme::Cyan);
+        ts.set::<StudioCompactModeTrait>(false);
+        let store = ReactiveTraitStore::new(ts);
 
         let scoped_overrides = studio_accent_override(AccentTheme::Amber)
             .with::<StudioCompactModeTrait>(true)
             .with::<ColorScheme>(ColorScheme::Light);
 
-        rsx! {
-            TraitProvider {
-                store,
-                view {
-                    nv_style: TypedStyle::col()
+        TraitProvider::new(
+            store,
+            view! {
+                Node(
+                    style: TypedStyle::col()
                         .width_pct(100.0)
                         .height_pct(100.0)
                         .gap(6.0)
                         .padding(8.0),
-                    StudioTraitPreviewChip {
-                        test_id: Some("probe-root".into()),
-                    }
-                    TraitScope {
-                        overrides: scoped_overrides,
-                        StudioTraitPreviewChip {
-                            test_id: Some("probe-scoped".into()),
-                        }
-                    }
-                    StudioTraitPreviewChip {
-                        test_id: Some("probe-sibling".into()),
-                    }
+                ) {
+                    StudioTraitPreviewChip(test_id: "probe-root");
+                    {TraitScope::new(
+                        scoped_overrides,
+                        view! { StudioTraitPreviewChip(test_id: "probe-scoped") },
+                    )}
+                    StudioTraitPreviewChip(test_id: "probe-sibling")
                 }
-            }
-        }
+            },
+        )
     }
 
-    let mut surface = DioxusSurface::new(SurfaceId::ROOT, TraitScopeProbeApp);
+    let mut surface =
+        ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || TraitScopeProbeApp::builder().build());
     let mut headless = HeadlessBackend::new();
     headless.set_viewport(
         SurfaceId::ROOT,
@@ -479,9 +476,12 @@ fn custom_trait_key_and_trait_scope_override_isolation() {
     surface.commit_to(FrameId(1), &mut headless).unwrap();
 
     let read_prop = |tid: &str, key: &str| -> String {
-        let id =
-            surface.store().find_by_test_id(tid).unwrap_or_else(|| panic!("missing testID='{tid}'"));
-        data_attr_in_store(surface.store(), id, key)
+        let id = surface
+            .surface()
+            .store()
+            .find_by_test_id(tid)
+            .unwrap_or_else(|| panic!("missing testID='{tid}'"));
+        data_attr_in_store(surface.surface().store(), id, key)
             .unwrap_or_else(|| panic!("missing prop '{key}' on '{tid}'"))
     };
 
@@ -490,13 +490,13 @@ fn custom_trait_key_and_trait_scope_override_isolation() {
     assert_eq!(read_prop("probe-root", "trait-mode"), "Expanded");
     assert_eq!(read_prop("probe-root", "trait-compact-scope"), "false");
 
-    // Nested `<TraitScope>` overrides StudioAccentTrait, StudioCompactModeTrait, and ColorScheme.
+    // Nested `TraitScope` overrides StudioAccentTrait, StudioCompactModeTrait, and ColorScheme.
     assert_eq!(read_prop("probe-scoped", "trait-accent"), "Amber");
     assert_eq!(read_prop("probe-scoped", "trait-mode"), "CompactScope");
     assert_eq!(read_prop("probe-scoped", "trait-compact-scope"), "true");
     assert!(
         headless
-            .render_ascii_tree(surface.store())
+            .render_ascii_tree(surface.surface().store())
             .contains("Expanded | Light | en-US | Amber")
     );
 

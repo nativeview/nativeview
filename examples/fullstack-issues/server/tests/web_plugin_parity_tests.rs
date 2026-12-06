@@ -2,20 +2,20 @@
 //! (`nativeview_example_issues_client::register_web_systems`), so Frame-0 tags never diverge.
 
 use nativeview_abi::{NodeId, SurfaceId};
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::{WebBackend, WebTableRegistry};
 use nativeview_canvas::Canvas;
-use nativeview_dioxus::DioxusSurface;
-use nativeview_dioxus::prelude::*;
 use nativeview_engine::Viewport;
 use nativeview_example_issues_server::ssr::issues_web_backend;
 use nativeview_store::{ChangeSet, NodeStore, NvTable, TableSlot};
+use nativeview_view::Node;
 use nativeview_web_html::{
     DataAttrList, HtmlDataAttrs, HtmlForm, HtmlSemantics, SemanticElement, WebHtml,
 };
 use nativeview_web_shell::WebAppSession;
 
-fn empty() -> Element {
-    rsx! {}
+fn empty() -> Node {
+    Node::new()
 }
 
 fn slots(registry: &WebTableRegistry) -> Vec<TableSlot> {
@@ -72,9 +72,9 @@ fn probe_store() -> (NodeStore, Vec<NodeId>) {
 #[test]
 fn issues_server_and_browser_session_register_identical_plugins_and_resolve_identical_tags() {
     let server = issues_web_backend();
-    let session = WebAppSession::new(
+    let session = WebAppSession::new_reactive(
         SurfaceId::ROOT,
-        DioxusSurface::new(SurfaceId::ROOT, empty),
+        ReactiveRuntimeApp::from_view(SurfaceId::ROOT, empty),
         nativeview_web_shell::register_issues_web_systems,
         WebBackend::new(),
         Viewport::default(),

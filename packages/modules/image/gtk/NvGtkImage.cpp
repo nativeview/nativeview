@@ -3,6 +3,7 @@
 
 #include <NvGtkHost.hpp>
 
+#include <nv/assets/nv_asset_file.hpp>
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/ascii.hpp>
 #include <nv/host/clock.hpp>
@@ -34,7 +35,13 @@ GdkTexture* decode_url(std::string_view uri) {
   GError* err = nullptr;
   GdkTexture* tex = nullptr;
 
-  if (const auto b64 = nv::image::extract_base64_data_uri(uri)) {
+  // `asset://<rel>`: `<exe dir>/assets` under the shared nativeview-assets policy.
+  if (const auto asset = nv::assets::read(uri); asset.status != NV_ASSET_NOT_HANDLED) {
+    if (!asset.ok() || asset.bytes.empty()) return nullptr;
+    GBytes* bytes = g_bytes_new(asset.bytes.data(), asset.bytes.size());
+    tex = gdk_texture_new_from_bytes(bytes, &err);
+    g_bytes_unref(bytes);
+  } else if (const auto b64 = nv::image::extract_base64_data_uri(uri)) {
     const std::string b64_str(*b64);
     gsize decoded_len = 0;
     guchar* decoded = g_base64_decode(b64_str.c_str(), &decoded_len);
@@ -301,7 +308,17 @@ void GtkImageComponent::clear() noexcept {
   cache_.clear();
 }
 
+void GtkTextureLruCache::trim_memory(NvMemoryPressureLevel level) noexcept {
+  if (cache_ != nullptr) {
+    (void)nv_image_cache_trim(static_cast<NvImageCache*>(cache_), static_cast<uint8_t>(level));
+  }
+}
+
 void GtkImageComponent::prune_resources() noexcept { cache_.clear(); }
+
+void GtkImageComponent::on_memory_pressure(NvMemoryPressureLevel level) noexcept {
+  cache_.trim_memory(level);
+}
 
 std::unique_ptr<nv::gtk::GtkNativeViewComponent> make_image_component() {
   return std::make_unique<GtkImageComponent>();

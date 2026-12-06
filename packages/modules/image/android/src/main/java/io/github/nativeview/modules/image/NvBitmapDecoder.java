@@ -1,6 +1,7 @@
 package io.github.nativeview.modules.image;
 
 import android.content.Context;
+import android.content.res.AssetFileDescriptor;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -11,6 +12,7 @@ import io.github.nativeview.modules.image.generated.NvImageCachePolicy;
 import io.github.nativeview.mediafit.generated.NvMediaFitValues;
 
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -100,8 +102,12 @@ final class NvBitmapDecoder {
                 return decodeByteArrayScaled(inlineBytes, reqW, reqH, fit);
             }
             if (url == null || url.isEmpty()) return null;
-            if (url.startsWith("asset://") && appContext != null) {
-                return decodeAssetScaled(appContext.getAssets(), url.substring("asset://".length()), reqW, reqH, fit);
+            final String assetRel = NvAssetPath.stripScheme(url);
+            if (assetRel != null) {
+                // Same path policy as every platform (`nativeview-assets`): strict decoding, no traversal.
+                final NvAssetPath.Decoded asset = NvAssetPath.decodeRelative(assetRel);
+                if (appContext == null || asset.status != NvAssetPath.Status.OK) return null;
+                return decodeAssetScaled(appContext.getAssets(), asset.path, reqW, reqH, fit);
             }
             if (url.startsWith("file://")) {
                 return decodeFileScaled(url.substring("file://".length()), reqW, reqH, fit);
@@ -134,8 +140,20 @@ final class NvBitmapDecoder {
         return decoded(BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts), bounds.outWidth, bounds.outHeight);
     }
 
+    /** The asset's byte length: its descriptor length when stored uncompressed, else the stream's remaining length. */
+    private static long assetLength(AssetManager assets, String assetPath) throws IOException {
+        try (AssetFileDescriptor fd = assets.openFd(assetPath)) {
+            return fd.getLength();
+        } catch (FileNotFoundException compressed) {
+            try (InputStream in = assets.open(assetPath)) {
+                return in.available();
+            }
+        }
+    }
+
     private static Decoded decodeAssetScaled(AssetManager assets, String assetPath, int reqW, int reqH, int fit)
             throws IOException {
+        if (assetLength(assets, assetPath) > NvAssetPath.MAX_BYTES) return null;
         if (Build.VERSION.SDK_INT >= 28) {
             try {
                 final ImageDecoder.Source source = ImageDecoder.createSource(assets, assetPath);

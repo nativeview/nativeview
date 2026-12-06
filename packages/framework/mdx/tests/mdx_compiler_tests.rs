@@ -35,7 +35,7 @@ fn frontmatter_parses_yaml_and_toml_subsets_with_exact_body_line() {
 }
 
 #[test]
-fn full_markdown_gfm_directives_mdx_and_rsx_live() {
+fn full_markdown_gfm_directives_mdx_and_rust_live() {
     let doc = r#"---
 title: CommandBuffer Guide
 description: Batched binary IR
@@ -77,9 +77,9 @@ fn submit_frame(buf: &[u8]) -> u32 {
 }
 ```
 
-~~~rsx live title="Interactive Counter"
-rsx! {
-    Button { label: "Increment" }
+~~~rust live title="Interactive Counter"
+view! {
+    Button(label: "Increment")
 }
 ~~~
 
@@ -139,9 +139,9 @@ Inside **paired** tag!
     assert!(page.plain_text.contains("CommandBuffer Guide"));
     assert!(page.plain_text.contains("Runtime Team"));
 
-    // Check live rsx block extraction.
+    // Check live block extraction.
     assert_eq!(page.live_blocks.len(), 1);
-    assert_eq!(page.live_blocks[0].lang, "rsx");
+    assert_eq!(page.live_blocks[0].lang, "rust");
     assert_eq!(
         page.live_blocks[0].title.as_deref(),
         Some("Interactive Counter")
@@ -541,7 +541,7 @@ fn rust_codegen_is_deterministic_and_embeds_live_blocks_and_search() {
     let mut src = SiteSource::new();
     src.insert(
         "index.mdx",
-        "---\ntitle: Home\n---\n# Welcome\n\n```rsx live\nrsx! { div { \"hi\" } }\n```\n",
+        "---\ntitle: Home\n---\n# Welcome\n\n```rust live\nview! { Text(\"hi\") }\n```\n",
     );
     let site = compile_site(&src, &CompileOptions::default());
     let a = generate_rust_module(&site, &SiteCodegenOptions::default()).unwrap();

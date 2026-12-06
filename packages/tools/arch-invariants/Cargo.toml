@@ -26,12 +26,12 @@ nativeview-test-support = { workspace = true }
 nativeview-golden = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-backend-web = { workspace = true }
-nativeview-dioxus = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-layout = { workspace = true }
 nativeview-layout-yoga = { workspace = true }
 nativeview-shortcuts = { workspace = true }
 nativeview-ui = { workspace = true }
+nativeview-view = { workspace = true }
 nativeview-scaffold = { workspace = true }
 
 [lints]

@@ -1,0 +1,33 @@
+[package]
+name = "nativeview-assets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone NV `asset://<rel>` bundled-resource capability module (app bundle / exe-relative AssetSource, web URL mapping)"
+publish = false
+
+[features]
+default = []
+# Opt-in Apple NSBundle core (`apple/Sources/NativeViewAssetsAppleCore`). Enable only in the host
+# process; without it Apple targets resolve `<exe dir>/assets` like Linux/Windows.
+native = []
+
+[dependencies]
+nativeview-resources = { workspace = true }
+nativeview-store = { workspace = true }
+
+[build-dependencies]
+nativeview-module-build = { workspace = true }
+
+[dev-dependencies]
+nativeview-assets = { workspace = true, features = ["native"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "assets_bench"
+harness = false
+
+[lints]
+workspace = true

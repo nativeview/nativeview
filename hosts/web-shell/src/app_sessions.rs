@@ -24,11 +24,11 @@ use nativeview_engine::{BackendError, FrameTiming};
 #[cfg(all(feature = "web-host-services", any(feature = "app-studio", feature = "app-kitchen-sink")))]
 use nativeview_engine::FrameTiming;
 #[cfg(feature = "app-kitchen-sink")]
-use nativeview_example_kitchen_sink::{KitchenSinkModule, KITCHEN_SINK_STATE_VERSION};
+use nativeview_example_kitchen_sink_app::{KitchenSinkModule, KITCHEN_SINK_STATE_VERSION};
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
 use nativeview_store::NodeStore;
 #[cfg(feature = "app-studio")]
-use nativeview_studio_workspace::{StudioWorkspaceModule, STUDIO_SNAPSHOT_SCHEMA_VERSION};
+use nativeview_studio_workspace_app::{StudioWorkspaceModule, STUDIO_SNAPSHOT_SCHEMA_VERSION};
 use nativeview_view::View;
 
 #[cfg(feature = "web-host-services")]
@@ -87,11 +87,11 @@ struct StudioWebApp(StudioWorkspaceModule);
 
 #[cfg(feature = "app-studio")]
 impl_module_web_app!(
-    StudioWebApp, "studio", STUDIO_SNAPSHOT_SCHEMA_VERSION, nativeview_studio_workspace::register_web_systems,
+    StudioWebApp, "studio", STUDIO_SNAPSHOT_SCHEMA_VERSION, nativeview_studio_workspace_app::register_web_systems,
     bind_host = |this, cbs| this.0.bind_host_sync(cbs),
     viewport = |this, sid, vp| dispatch_studio_viewport_layout(sid, &mut this.0, vp),
     canonical = |sid, vp, bytes| {
-        let mut m = StudioWorkspaceModule::with_services(sid, Arc::new(nativeview_studio_workspace::StudioHostServices::new()));
+        let mut m = StudioWorkspaceModule::with_services(sid, Arc::new(nativeview_studio_workspace_app::StudioHostServices::new()));
         if !m.try_restore_state(bytes) { return None; }
         dispatch_studio_viewport_layout(sid, &mut m, vp);
         Some(Box::new(StudioWebApp(m)))
@@ -103,7 +103,7 @@ pub(crate) struct KitchenSinkWebApp(pub(crate) KitchenSinkModule);
 
 #[cfg(feature = "app-kitchen-sink")]
 impl_module_web_app!(
-    KitchenSinkWebApp, "kitchen-sink", KITCHEN_SINK_STATE_VERSION, nativeview_example_kitchen_sink::register_web_systems,
+    KitchenSinkWebApp, "kitchen-sink", KITCHEN_SINK_STATE_VERSION, nativeview_example_kitchen_sink_app::register_web_systems,
     bind_host = |this, cbs| { this.0.bind_host(cbs); false },
     viewport = |_this, _sid, _vp| {},
     canonical = |sid, _vp, bytes| {
@@ -140,7 +140,7 @@ pub trait WebAppSessionExt {
     #[cfg(feature = "web-host-services")]
     fn drain_direct_host_events(&mut self, services: &WebHostServices) -> Result<Option<FrameTiming>, BackendError>;
     #[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]
-    fn update_kitchen_sink_state(&mut self, f: impl FnOnce(&mut nativeview_example_kitchen_sink::KitchenSinkState) -> bool) -> Result<bool, BackendError>;
+    fn update_kitchen_sink_state(&mut self, f: impl FnOnce(&mut nativeview_example_kitchen_sink_app::KitchenSinkState) -> bool) -> Result<bool, BackendError>;
     #[cfg(all(test, feature = "app-kitchen-sink"))]
     fn kitchen_sink_host_services(&self) -> Option<&nativeview_host_services::FfiHostServices>;
 }
@@ -160,7 +160,7 @@ impl WebAppSessionExt for WebAppSession {
     }
     #[cfg(feature = "app-studio")]
     fn new_studio_workspace_with_state(surface_id: SurfaceId, backend: WebBackend, viewport: Viewport, state_bytes: Option<&[u8]>) -> (Self, bool) {
-        let mut module = StudioWorkspaceModule::with_services(surface_id, Arc::new(nativeview_studio_workspace::StudioHostServices::new()));
+        let mut module = StudioWorkspaceModule::with_services(surface_id, Arc::new(nativeview_studio_workspace_app::StudioHostServices::new()));
         let restored = state_bytes.is_some_and(|bytes| module.try_restore_state(bytes));
         dispatch_studio_viewport_layout(surface_id, &mut module, viewport);
         (Self::with_app(surface_id, Box::new(StudioWebApp(module)), backend, viewport), restored)
@@ -188,7 +188,7 @@ impl WebAppSessionExt for WebAppSession {
         self.dispatch_direct_items(&completions, &events)
     }
     #[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]
-    fn update_kitchen_sink_state(&mut self, f: impl FnOnce(&mut nativeview_example_kitchen_sink::KitchenSinkState) -> bool) -> Result<bool, BackendError> {
+    fn update_kitchen_sink_state(&mut self, f: impl FnOnce(&mut nativeview_example_kitchen_sink_app::KitchenSinkState) -> bool) -> Result<bool, BackendError> {
         let Some(ks) = self.app_mut().as_any_mut().downcast_mut::<KitchenSinkWebApp>() else { return Ok(false); };
         if !ks.0.update_state(f) { return Ok(false); }
         self.render_and_submit()?;

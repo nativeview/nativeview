@@ -185,7 +185,7 @@ fn dart_runtime_bindings_check_every_slot() {
         .nth(1)
         .expect("slots helper");
     let rt = runtime_abi_descriptor();
-    assert_eq!(rt.vtables[0].methods.len(), 53);
+    assert_eq!(rt.vtables[0].methods.len(), 54);
     for s in rt.vtables[0].methods {
         let field = nativeview_codegen::abi::spell::camel(s.name);
         assert!(check.contains(&format!("a.{field} != ffi.nullptr")), "{field}");

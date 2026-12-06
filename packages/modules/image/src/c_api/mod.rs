@@ -7,13 +7,13 @@ mod ffi;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::{Mutex, PoisonError};
 
 use nativeview_abi::schema::{AbiFileDescriptor, AbiRecordDescriptor, NvEnumSchema, NvStructSchema};
-use nativeview_abi::{MemoryPressureLevel, NvAbi};
-use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
+use nativeview_abi::{DurationMs, MemoryPressureLevel, NvAbi};
+use nativeview_resources::AsyncResourceState;
+use nativeview_store::lru::IdentityU64BuildHasher;
 
 use crate::policy::{quantize_decode_bucket, FAILED_DECODE_RETRY_MS, IMAGE_DECODE_BUCKETS};
 
@@ -26,7 +26,7 @@ pub use ffi::{
 
 /// Maximum time an in-flight decode entry stays coalesced before a subsequent `lookup()` may
 /// retry it (30 s), preventing permanent wedging if a worker is dropped without calling `cancel`.
-pub const IN_FLIGHT_TTL_MS: u64 = 30_000;
+pub const IN_FLIGHT_TTL_MS: u32 = 30_000;
 
 /// Lookup status returned by [`nv_image_cache_lookup`].
 #[repr(u8)]
@@ -101,17 +101,21 @@ struct CachedHostImage {
     user_handle: usize,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct InFlightEntry {
-    generation: u32,
-    started_ms: u64,
+/// Resident host images keyed by `(url, bucket)`, the purge generation, the per-URL failure
+/// backoff, and the in-flight ledger of host-run decodes: the shared resource state machine,
+/// driven by the host's `now_ms`.
+type NvImageCacheInner = AsyncResourceState<u64, CachedHostImage, IdentityU64BuildHasher>;
+
+/// The ABI's 32-bit view of a [`nativeview_resources::ResourceGeneration`] (wraps after 4 billion purges, which also
+/// fences: a stale value never equals the current one within any realistic decode).
+#[inline]
+fn abi_generation(inner: &NvImageCacheInner) -> u32 {
+    inner.generation().0 as u32
 }
 
-struct NvImageCacheInner {
-    lru: SlabLru<u64, CachedHostImage, IdentityU64BuildHasher>,
-    failed_until_ms: SlabLru<u64, u64, IdentityU64BuildHasher>,
-    in_flight: HashMap<u64, InFlightEntry, IdentityU64BuildHasher>,
-    generation: u32,
+#[inline]
+fn is_current(inner: &NvImageCacheInner, generation: u32) -> bool {
+    abi_generation(inner) == generation
 }
 
 /// Thread-safe opaque handle to a host-facing image cache policy instance.
@@ -141,22 +145,13 @@ impl NvImageCache {
         let cap = max_entries.max(1);
         let bytes = max_bytes.max(1024);
         Self {
-            inner: Mutex::new(NvImageCacheInner {
-                lru: SlabLru::with_initial_capacity_and_hasher(
-                    cap,
-                    bytes,
-                    cap.min(1024),
-                    IdentityU64BuildHasher,
-                ),
-                failed_until_ms: SlabLru::with_initial_capacity_and_hasher(
-                    cap.min(512),
-                    cap.min(512) * 16,
-                    cap.min(512),
-                    IdentityU64BuildHasher,
-                ),
-                in_flight: HashMap::with_hasher(IdentityU64BuildHasher),
-                generation: 1,
-            }),
+            inner: Mutex::new(AsyncResourceState::with_hasher(
+                cap,
+                bytes,
+                cap.min(1024),
+                DurationMs(FAILED_DECODE_RETRY_MS),
+                IdentityU64BuildHasher,
+            )),
             evict_cb,
             evict_ctx: evict_ctx as usize,
         }
@@ -218,22 +213,21 @@ impl NvImageCache {
         let mut evicted = Vec::new();
         let inserted = {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            if generation != inner.generation {
+            if !is_current(&inner, generation) {
                 false
             } else {
-                inner.in_flight.remove(&k);
+                inner.end_load(&k);
                 let cost = byte_cost.max(1);
-                if cost > inner.lru.max_bytes() {
-                    let until = now_ms.saturating_add(u64::from(FAILED_DECODE_RETRY_MS));
-                    let _ = inner.failed_until_ms.insert(fail_k, until, 16);
+                if cost > inner.lru().max_bytes() {
+                    inner.record_failure(fail_k, now_ms);
                     false
                 } else {
-                    if let Some(prev) = inner.lru.remove(&k)
+                    if let Some(prev) = inner.lru_mut().remove(&k)
                         && prev.user_handle != user_handle
                     {
                         evicted.push(prev.user_handle);
                     }
-                    let (slot, _) = inner.lru.insert_with_slot_and_second_chance_kv(
+                    let (slot, _) = inner.lru_mut().insert_with_slot_and_second_chance_kv(
                         k,
                         CachedHostImage {
                             url: url.into(),
@@ -246,7 +240,7 @@ impl NvImageCache {
                         |_, _, old| evicted.push(old.user_handle),
                     );
                     if slot.is_some() {
-                        let _ = inner.failed_until_ms.remove(&fail_k);
+                        inner.clear_failure(&fail_k);
                         true
                     } else {
                         false
@@ -265,12 +259,11 @@ impl NvImageCache {
         let k = Self::key(url, bucket);
         let fail_k = nativeview_abi::xxh64(url, 0);
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        if generation != inner.generation {
+        if !is_current(&inner, generation) {
             return;
         }
-        inner.in_flight.remove(&k);
-        let until = now_ms.saturating_add(u64::from(FAILED_DECODE_RETRY_MS));
-        let _ = inner.failed_until_ms.insert(fail_k, until, 16);
+        inner.end_load(&k);
+        inner.record_failure(fail_k, now_ms);
     }
 
     /// Cancels an in-flight decode for `(url, bucket)` without recording failure backoff.
@@ -280,15 +273,15 @@ impl NvImageCache {
         }
         let k = Self::key(url, bucket);
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        if generation != inner.generation {
+        if !is_current(&inner, generation) {
             return;
         }
-        inner.in_flight.remove(&k);
+        inner.end_load(&k);
     }
 
     pub fn stats(&self) -> (usize, usize) {
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        (inner.lru.len(), inner.lru.live_bytes())
+        (inner.lru().len(), inner.lru().live_bytes())
     }
 
     /// Looks up `(url, target_w, target_h)` and invokes `retain_cb` under the cache mutex on `HIT`.
@@ -320,8 +313,8 @@ impl NvImageCache {
         let k = Self::key(url, bucket);
         let fail_k = nativeview_abi::xxh64(url, 0);
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let generation = inner.generation;
-        if let Some(entry) = inner.lru.get_mut(&k)
+        let generation = abi_generation(&inner);
+        if let Some(entry) = inner.lru_mut().get_mut(&k)
             && entry.url.as_ref() == url
         {
             if entry.user_handle != 0
@@ -340,9 +333,7 @@ impl NvImageCache {
                 user_handle: entry.user_handle,
             };
         }
-        if let Some(until) = inner.failed_until_ms.get_mut(&fail_k)
-            && now_ms < *until
-        {
+        if inner.retry_at_ms(&fail_k, now_ms).is_some() {
             return NvImageLookupResult {
                 status: NV_IMAGE_LOOKUP_FAILED_BACKOFF,
                 _pad0: 0,
@@ -353,10 +344,7 @@ impl NvImageCache {
                 user_handle: 0,
             };
         }
-        if let Some(&entry) = inner.in_flight.get(&k)
-            && entry.generation == generation
-            && now_ms.saturating_sub(entry.started_ms) < IN_FLIGHT_TTL_MS
-        {
+        if !inner.begin_load(k, now_ms, DurationMs(IN_FLIGHT_TTL_MS)) {
             return NvImageLookupResult {
                 status: NV_IMAGE_LOOKUP_IN_FLIGHT,
                 _pad0: 0,
@@ -367,7 +355,6 @@ impl NvImageCache {
                 user_handle: 0,
             };
         }
-        inner.in_flight.insert(k, InFlightEntry { generation, started_ms: now_ms });
         NvImageLookupResult {
             status: NV_IMAGE_LOOKUP_MISS,
             _pad0: 0,
@@ -406,8 +393,8 @@ impl NvImageCache {
         };
         let k = Self::key(url, bucket);
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let generation = inner.generation;
-        if let Some(entry) = inner.lru.peek(&k)
+        let generation = abi_generation(&inner);
+        if let Some(entry) = inner.lru().peek(&k)
             && entry.url.as_ref() == url
         {
             if entry.user_handle != 0
@@ -441,15 +428,12 @@ impl NvImageCache {
         let mut evicted = Vec::new();
         {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            let target = level.trim_target_bytes(inner.lru.max_bytes());
-            inner.lru.trim_to_bytes_with_evict(target, |_, _, old| {
-                evicted.push(old.user_handle);
-            });
+            let mut on_evict = |_, _, old: CachedHostImage| evicted.push(old.user_handle);
             if level == MemoryPressureLevel::Critical {
-                inner.lru.clear();
-                inner.failed_until_ms.clear();
-                inner.in_flight.clear();
-                inner.generation = inner.generation.wrapping_add(1).max(1);
+                let _ = inner.purge(on_evict);
+            } else {
+                let target = level.trim_target_bytes(inner.lru().max_bytes());
+                inner.lru_mut().trim_to_bytes_with_evict(target, &mut on_evict);
             }
         }
         self.notify_evicted(&evicted);
@@ -460,10 +444,7 @@ impl Drop for NvImageCache {
     fn drop(&mut self) {
         let mut evicted = Vec::new();
         let inner = self.inner.get_mut().unwrap_or_else(PoisonError::into_inner);
-        inner.lru.trim_to_bytes_with_evict(0, |_, _, old| {
-            evicted.push(old.user_handle);
-        });
-        inner.lru.clear();
+        let _ = inner.purge(|_, _, old| evicted.push(old.user_handle));
         self.notify_evicted(&evicted);
     }
 }

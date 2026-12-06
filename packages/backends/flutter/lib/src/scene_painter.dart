@@ -61,6 +61,8 @@ abstract class NvTablePainter {
   /// Whether nodes carrying [tableKey] expose the Flutter `isTextField` semantics flag by default.
   bool isSemanticTextField(SceneReader scene, TableReader table, int row, int index) => false;
   void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius);
+  /// Trims non-essential cached resources in response to OS memory pressure.
+  void onMemoryPressure(NvMemoryPressureLevel level) {}
   void dispose() {}
 }
 
@@ -449,6 +451,23 @@ final class NvScenePainter {
       maxLines: maxLines == null || maxLines == 0 ? null : maxLines,
       ellipsis: maxLines == null || maxLines == 0 ? null : '…',
     )..layout(maxWidth: math.max(0.0, width + 0.5));
+  }
+
+  /// Forwards OS memory pressure to registered table painters and clears text caches on
+  /// [NvMemoryPressureLevel.background] / [NvMemoryPressureLevel.critical].
+  void trimMemory(NvMemoryPressureLevel level) {
+    if (_disposed) return;
+    for (final p in _tablePainters) {
+      p.onMemoryPressure(level);
+    }
+    if (level.code >= NvMemoryPressureLevel.background.code) {
+      for (final p in _text.values) { p.dispose(); }
+      _text.clear();
+      _usedText.clear();
+      for (final p in _paragraphs.values) { p.dispose(); }
+      _paragraphs.clear();
+      _usedParagraphs.clear();
+    }
   }
 
   /// Releases cached text layouts and (when owned) disposes registered table painters.

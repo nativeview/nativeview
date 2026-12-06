@@ -51,7 +51,7 @@ struct BorrowedResource {
 using ResourceLookupFn = std::function<std::optional<BorrowedResource>(uint32_t resource_id)>;
 
 /// Inherited typography and foreground adaptive paint cascaded down from ancestor containers
-/// (e.g. Dioxus `rsx! { text { style: ..., "Hello" } }` where text content lives on a child node).
+/// (e.g. a styled text wrapper where text content lives on a child node).
 struct InheritedTextStyle {
   std::optional<bool> wrap{};
   std::optional<float> font_size{};

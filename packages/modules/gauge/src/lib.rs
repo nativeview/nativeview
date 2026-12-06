@@ -1,12 +1,12 @@
 //! Standalone bounded gauge capability (`packages/modules/gauge`).
 //!
-//! Pure-spec root crate with zero backend, Dioxus, or `nativeview-ui` dependencies: defines [`GaugeStyle`]
-//! (`#[derive(WordEnum)]`), [`Gauge`] (`#[derive(NvTable)]`, `nv.gauge`), [`GaugeRow`], and the
+//! Pure-spec root crate with zero backend or `nativeview-ui` dependencies: defines [`GaugeStyle`]
+//! (`#[derive(WordEnum)]`), [`Gauge`] (`#[derive(NvTable)]`, `nv.gauge`), [`GaugeValue`], and the
 //! branch-safe fraction normalizer shared across all platform leaves.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nativeview_store::{NodeId, NvTable, Rgba, Str, Transaction, WordEnum};
+use nativeview_store::{NvTable, Rgba, Str, WordEnum};
 
 /// Visual presentation style of a [`Gauge`].
 ///
@@ -96,12 +96,6 @@ impl Gauge {
         let clamped = ratio.clamp(0.0, 1.0) as f32;
         if clamped == 0.0 { 0.0 } else { clamped }
     }
-
-    /// Returns the normalized fraction in `[0.0, 1.0]` for this struct's scalar fields.
-    #[inline]
-    pub fn normalized_fraction(&self) -> f32 {
-        Self::normalize(self.value, self.min, self.max)
-    }
 }
 
 impl GaugeRef<'_> {
@@ -112,72 +106,18 @@ impl GaugeRef<'_> {
     }
 }
 
-/// Authored values of one [`Gauge`] row, compared by value (with bitwise `f32` equality so `NaN`
-/// values still short-circuit `TableAttr` diffing) for zero-churn table writes.
-#[derive(Debug, Clone)]
-pub struct GaugeRow {
-    pub value: f32,
-    pub min: f32,
-    pub max: f32,
-    pub style: GaugeStyle,
-    pub label: String,
-    pub value_text: String,
-    pub tint: Option<Rgba>,
-}
-
-impl PartialEq for GaugeRow {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.value.to_bits() == other.value.to_bits()
-            && self.min.to_bits() == other.min.to_bits()
-            && self.max.to_bits() == other.max.to_bits()
-            && self.style == other.style
-            && self.label == other.label
-            && self.value_text == other.value_text
-            && self.tint == other.tint
-    }
-}
-
-impl Eq for GaugeRow {}
-
-impl Default for GaugeRow {
-    fn default() -> Self {
-        Self {
-            value: 0.0,
-            min: 0.0,
-            max: 1.0,
-            style: GaugeStyle::Circular,
-            label: String::new(),
-            value_text: String::new(),
-            tint: None,
-        }
-    }
-}
-
-impl GaugeRow {
+impl GaugeValue {
     /// Returns the normalized fraction in `[0.0, 1.0]`.
     #[inline]
     pub fn normalized_fraction(&self) -> f32 {
         Gauge::normalize(self.value, self.min, self.max)
-    }
-
-    /// Writes `row` into the [`Gauge`] table of `node`.
-    pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
-        tx.edit::<Gauge>(node)
-            .value(row.value)
-            .min(row.min)
-            .max(row.max)
-            .style(row.style)
-            .label(&row.label)
-            .value_text(&row.value_text)
-            .tint(row.tint);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nativeview_store::{ChangeSet, NodeStore};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     #[test]
     fn gauge_style_discriminants_and_predicates() {
@@ -230,7 +170,7 @@ mod tests {
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[def_n, n]);
         let _ = tx.edit::<Gauge>(def_n);
-        let authored = GaugeRow {
+        let authored = GaugeValue {
             value: 72.0,
             min: 0.0,
             max: 100.0,
@@ -239,7 +179,7 @@ mod tests {
             value_text: "72%".to_owned(),
             tint: Some(Rgba::rgb(52, 199, 89)),
         };
-        GaugeRow::write(&mut tx, n, &authored);
+        authored.write(&mut tx, n);
         let mut changes = ChangeSet::default();
         tx.commit_into(&mut changes);
 
@@ -267,15 +207,15 @@ mod tests {
 
     #[test]
     fn gauge_row_partial_eq_compares_floats_bitwise_including_nan() {
-        let nan_a = GaugeRow {
+        let nan_a = GaugeValue {
             value: f32::NAN,
             min: f32::NAN,
             max: f32::NAN,
-            ..GaugeRow::default()
+            ..GaugeValue::default()
         };
         let nan_b = nan_a.clone();
-        assert_eq!(nan_a, nan_b, "identical NaN GaugeRows must compare equal for TableAttr caching");
-        let finite = GaugeRow { value: 0.5, ..GaugeRow::default() };
+        assert_eq!(nan_a, nan_b, "identical NaN GaugeRows must compare equal for reactive prop caching");
+        let finite = GaugeValue { value: 0.5, ..GaugeValue::default() };
         assert_ne!(nan_a, finite);
     }
 }

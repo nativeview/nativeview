@@ -1,5 +1,5 @@
 //! Lifecycle tick scheduling, `visibilitychange` / `pagehide` teardown, unexpected drop recovery,
-//! and [`RoomDriverAdapter`] binding [`WebSyncDriver`] into `nativeview-sync-dioxus`'s [`RoomHandle`].
+//! and [`RoomDriverAdapter`] binding [`WebSyncDriver`] into a `nativeview-sync` `RoomHandle`.
 
 use nativeview_sync::SyncClient;
 
@@ -239,105 +239,15 @@ impl WebSyncDriver {
     }
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
-trait DriverRoomHandle {
-    fn with_sync_client_mut<R>(&self, f: impl FnOnce(&mut SyncClient) -> R) -> Option<R>;
-    fn clear_cursor(&self);
-}
-
-#[cfg(feature = "dioxus")]
-impl DriverRoomHandle for nativeview_sync_dioxus::RoomHandle {
-    #[inline]
-    fn with_sync_client_mut<R>(&self, f: impl FnOnce(&mut SyncClient) -> R) -> Option<R> {
-        self.with_client_mut(f)
-    }
-
-    #[inline]
-    fn clear_cursor(&self) {
-        self.clear_local_cursor();
-    }
-}
-
-#[cfg(feature = "view")]
-impl DriverRoomHandle for nativeview_sync_view::RoomHandle {
-    #[inline]
-    fn with_sync_client_mut<R>(&self, f: impl FnOnce(&mut SyncClient) -> R) -> Option<R> {
-        self.with_client_mut(f)
-    }
-
-    #[inline]
-    fn clear_cursor(&self) {
-        self.clear_local_cursor();
-    }
-}
-
-#[cfg(any(feature = "dioxus", feature = "view"))]
-fn adapter_on_reliable<R: DriverRoomHandle>(
-    driver: &mut WebSyncDriver,
-    room: &R,
-    bytes: &[u8],
-    now_ms: u64,
-) -> Result<DriverIngestResult, WebSyncError> {
-    room.with_sync_client_mut(|c| driver.on_reliable_bytes(bytes, c, now_ms))
-        .ok_or(WebSyncError::InvalidConfig(
-            "RoomHandle must wrap a SyncClient for WebSyncDriver",
-        ))?
-}
-
-#[cfg(any(feature = "dioxus", feature = "view"))]
-fn adapter_on_datagram<R: DriverRoomHandle>(
-    driver: &mut WebSyncDriver,
-    room: &R,
-    bytes: &[u8],
-    now_ms: u64,
-) -> Result<DriverIngestResult, WebSyncError> {
-    room.with_sync_client_mut(|c| driver.on_datagram_bytes(bytes, c, now_ms))
-        .ok_or(WebSyncError::InvalidConfig(
-            "RoomHandle must wrap a SyncClient for WebSyncDriver",
-        ))?
-}
-
-#[cfg(any(feature = "dioxus", feature = "view"))]
-fn adapter_tick<R: DriverRoomHandle>(
-    driver: &mut WebSyncDriver,
-    room: &R,
-    now_ms: u64,
-    emit: impl FnMut(DriverAction<'_>),
-) -> Result<(), WebSyncError> {
-    room.with_sync_client_mut(|c| driver.tick(c, now_ms, emit))
-        .ok_or(WebSyncError::InvalidConfig(
-            "RoomHandle must wrap a SyncClient for WebSyncDriver",
-        ))?
-}
-
-#[cfg(any(feature = "dioxus", feature = "view"))]
-fn adapter_on_visibility<R: DriverRoomHandle>(
-    driver: &mut WebSyncDriver,
-    room: &R,
-    hidden: bool,
-    now_ms: u64,
-    emit: impl FnMut(DriverAction<'_>),
-) -> Result<(), WebSyncError> {
-    if hidden {
-        room.clear_cursor();
-    }
-    room.with_sync_client_mut(|c| driver.on_visibility_change(hidden, c, now_ms, emit))
-        .ok_or(WebSyncError::InvalidConfig(
-            "RoomHandle must wrap a SyncClient for WebSyncDriver",
-        ))?
-}
-
-/// Target-independent adapter binding a [`WebSyncDriver`] to an `nativeview-sync-dioxus` `RoomHandle`,
+/// Target-independent adapter binding a [`WebSyncDriver`] to a [`nativeview_sync::RoomHandle`],
 /// shared by native integration tests and `wasm32` [`crate::BrowserSyncClient`].
-#[cfg(feature = "dioxus")]
 pub struct RoomDriverAdapter {
     pub driver: WebSyncDriver,
-    pub room: nativeview_sync_dioxus::RoomHandle,
+    pub room: nativeview_sync::RoomHandle,
 }
 
-#[cfg(feature = "dioxus")]
 impl RoomDriverAdapter {
-    pub fn new(driver: WebSyncDriver, room: nativeview_sync_dioxus::RoomHandle) -> Self {
+    pub fn new(driver: WebSyncDriver, room: nativeview_sync::RoomHandle) -> Self {
         Self { driver, room }
     }
 
@@ -346,7 +256,11 @@ impl RoomDriverAdapter {
         bytes: &[u8],
         now_ms: u64,
     ) -> Result<DriverIngestResult, WebSyncError> {
-        adapter_on_reliable(&mut self.driver, &self.room, bytes, now_ms)
+        self.room
+            .with_client_mut(|c| self.driver.on_reliable_bytes(bytes, c, now_ms))
+            .ok_or(WebSyncError::InvalidConfig(
+                "RoomHandle must wrap a SyncClient for WebSyncDriver",
+            ))?
     }
 
     pub fn on_datagram_bytes(
@@ -354,7 +268,11 @@ impl RoomDriverAdapter {
         bytes: &[u8],
         now_ms: u64,
     ) -> Result<DriverIngestResult, WebSyncError> {
-        adapter_on_datagram(&mut self.driver, &self.room, bytes, now_ms)
+        self.room
+            .with_client_mut(|c| self.driver.on_datagram_bytes(bytes, c, now_ms))
+            .ok_or(WebSyncError::InvalidConfig(
+                "RoomHandle must wrap a SyncClient for WebSyncDriver",
+            ))?
     }
 
     pub fn tick(
@@ -362,7 +280,11 @@ impl RoomDriverAdapter {
         now_ms: u64,
         emit: impl FnMut(DriverAction<'_>),
     ) -> Result<(), WebSyncError> {
-        adapter_tick(&mut self.driver, &self.room, now_ms, emit)
+        self.room
+            .with_client_mut(|c| self.driver.tick(c, now_ms, emit))
+            .ok_or(WebSyncError::InvalidConfig(
+                "RoomHandle must wrap a SyncClient for WebSyncDriver",
+            ))?
     }
 
     /// Synchronizes `LocalPresenceState` cursor clearing with `WebSyncDriver::on_visibility_change`.
@@ -372,55 +294,13 @@ impl RoomDriverAdapter {
         now_ms: u64,
         emit: impl FnMut(DriverAction<'_>),
     ) -> Result<(), WebSyncError> {
-        adapter_on_visibility(&mut self.driver, &self.room, hidden, now_ms, emit)
-    }
-}
-
-/// Target-independent adapter binding a [`WebSyncDriver`] to an `nativeview-sync-view` `RoomHandle`,
-/// shared by native integration tests and `wasm32` [`crate::ViewBrowserSyncClient`].
-#[cfg(feature = "view")]
-pub struct ViewRoomDriverAdapter {
-    pub driver: WebSyncDriver,
-    pub room: nativeview_sync_view::RoomHandle,
-}
-
-#[cfg(feature = "view")]
-impl ViewRoomDriverAdapter {
-    pub fn new(driver: WebSyncDriver, room: nativeview_sync_view::RoomHandle) -> Self {
-        Self { driver, room }
-    }
-
-    pub fn on_reliable_bytes(
-        &mut self,
-        bytes: &[u8],
-        now_ms: u64,
-    ) -> Result<DriverIngestResult, WebSyncError> {
-        adapter_on_reliable(&mut self.driver, &self.room, bytes, now_ms)
-    }
-
-    pub fn on_datagram_bytes(
-        &mut self,
-        bytes: &[u8],
-        now_ms: u64,
-    ) -> Result<DriverIngestResult, WebSyncError> {
-        adapter_on_datagram(&mut self.driver, &self.room, bytes, now_ms)
-    }
-
-    pub fn tick(
-        &mut self,
-        now_ms: u64,
-        emit: impl FnMut(DriverAction<'_>),
-    ) -> Result<(), WebSyncError> {
-        adapter_tick(&mut self.driver, &self.room, now_ms, emit)
-    }
-
-    /// Synchronizes `LocalPresenceState` cursor clearing with `WebSyncDriver::on_visibility_change`.
-    pub fn on_visibility_change(
-        &mut self,
-        hidden: bool,
-        now_ms: u64,
-        emit: impl FnMut(DriverAction<'_>),
-    ) -> Result<(), WebSyncError> {
-        adapter_on_visibility(&mut self.driver, &self.room, hidden, now_ms, emit)
+        if hidden {
+            self.room.clear_local_cursor();
+        }
+        self.room
+            .with_client_mut(|c| self.driver.on_visibility_change(hidden, c, now_ms, emit))
+            .ok_or(WebSyncError::InvalidConfig(
+                "RoomHandle must wrap a SyncClient for WebSyncDriver",
+            ))?
     }
 }

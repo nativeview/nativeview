@@ -3,6 +3,7 @@
 //! [`PresenceThrottler`].
 
 mod meta_codec;
+pub mod state;
 mod throttler;
 mod tick;
 

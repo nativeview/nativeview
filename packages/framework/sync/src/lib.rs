@@ -10,16 +10,23 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod client;
+pub mod clock;
 pub mod doc;
 pub mod error;
 pub mod handles;
 pub mod hub;
 pub mod presence;
 pub mod room;
+pub mod runtime;
 pub mod value;
 pub mod wire;
 
+pub use presence::state as presence_state;
+
 pub use client::{RejectedOp, RoomStatus, SyncClient};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+pub use clock::SystemSyncClock;
+pub use clock::{default_sync_clock, ManualSyncClock, SyncClock};
 pub use doc::{
     record_op_id, SyncDoc, SyncSlotData, SyncSlotKind, SyncSlotMeta, SyncSlotPayload,
     DEFAULT_MAX_OUT_OF_ORDER_GAPS_PER_PEER, DEFAULT_MAX_SYNC_SLOTS, HARD_MAX_SYNC_SLOTS,
@@ -41,11 +48,16 @@ pub use presence::{
     DEFAULT_MAX_PRESENCE_PEERS, DEFAULT_PRESENCE_HEARTBEAT_MS, DEFAULT_PRESENCE_INTERVAL_MS,
     DEFAULT_PRESENCE_TTL_MS, HARD_MAX_PRESENCE_PEERS,
 };
+pub use presence_state::{PeerCursor, PeerMeta, PeerPresence};
 pub use room::{
     is_reserved_server_peer, AllowAllPolicy, OutboundChannel, OutboundPacket, PeerPrincipal, Room,
     RoomConfig, RoomPolicy, DEFAULT_MAX_CLOCK_DRIFT_MS, DEFAULT_PER_PEER_OUTBOX_CAP,
     MAX_PER_PEER_CONTROL_QUEUE, MAX_PER_PEER_PRESENCE_QUEUE, MAX_UNJOINED_OUTBOX,
     RESERVED_SERVER_PEER_MIN,
+};
+pub use runtime::{
+    DirtyUiSnapshot, OutboundWakeCb, OutboundWakeKind, RoomHandle, SyncListItem, SyncRoomRuntime,
+    SyncRuntime, UiWakeCb,
 };
 pub use value::{
     decode_cbor_bounded, decode_cbor_crdt_value, encode_cbor_crdt_value, validate_cbor_slice,

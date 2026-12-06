@@ -23,7 +23,7 @@ use nativeview_widgets::{
     WidgetActionRequest, WidgetActionResult, WidgetActionRow, WidgetActionRouter,
     WidgetBatchSession, WidgetConfigOption, WidgetDomain, WidgetEntryInput, WidgetError,
     WidgetFamily, WidgetOutboxStore, WidgetProducer, WidgetReloadPolicy, WidgetRuntime,
-    WidgetStyleRow, WidgetTimelineEntry, WidgetTimelineMeta,
+    WidgetStyleValue, WidgetTimelineEntry, WidgetTimelineMeta,
 };
 
 use super::init_tables;
@@ -135,11 +135,7 @@ impl WidgetBatchSession for DemoSession {
         } else {
             ImageAccentMode::FullColor
         };
-        WidgetStyleRow::write(
-            &mut tx,
-            self.text_node,
-            &WidgetStyleRow::new().image_accent_mode(mode),
-        );
+        WidgetStyleValue::default().image_accent_mode(mode).write(&mut tx, self.text_node);
         tx.commit_into(&mut self.changes);
         self.rendered = true;
         Ok(&self.store)

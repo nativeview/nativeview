@@ -5,33 +5,34 @@
 //! app's answer, never proof of delivery.
 
 use nativeview_abi::{EventFlags, SurfaceId, TimestampUs};
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::WebBackend;
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::DioxusSurface;
 use nativeview_engine::Viewport;
+use nativeview_reactive::LocalSignal;
 use nativeview_tables::TestIdExt;
+use nativeview_view::{Node, Text};
 
 use crate::session::WebAppSession;
 
-#[component]
-fn NestedCloseApp() -> Element {
-    let mut outer = use_signal(|| 0u32);
-    let mut inner = use_signal(|| 0u32);
-    rsx! {
-        view {
-            test_id: "outer",
-            onclose: move |_| outer += 1,
-            view { test_id: "bare", text { "bare" } }
-            view { test_id: "listening", onclose: move |_| inner += 1, text { "listening" } }
-            text { test_id: "closes", "{outer}|{inner}" }
-        }
-    }
-}
-
 fn session() -> WebAppSession {
-    let mut session = WebAppSession::new(
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
+        let outer = LocalSignal::new(0u32);
+        let inner = LocalSignal::new(0u32);
+        Node::new()
+            .test_id("outer")
+            .on_custom("close", move |_| outer.with_mut(|v| *v += 1))
+            .child(Node::new().test_id("bare").child(Text("bare")))
+            .child(
+                Node::new()
+                    .test_id("listening")
+                    .on_custom("close", move |_| inner.with_mut(|v| *v += 1))
+                    .child(Text("listening")),
+            )
+            .child(Text(move || format!("{}|{}", outer.get(), inner.get())).test_id("closes"))
+    });
+    let mut session = WebAppSession::new_reactive(
         SurfaceId::ROOT,
-        DioxusSurface::new(SurfaceId::ROOT, NestedCloseApp),
+        app,
         nativeview_web_html_web::register_web_html_systems,
         WebBackend::new(),
         Viewport::default(),

@@ -27,6 +27,7 @@ nativeview-engine = { workspace = true }
 nativeview-host-services = { workspace = true }
 nativeview-interop = { workspace = true }
 nativeview-layout = { workspace = true }
+nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

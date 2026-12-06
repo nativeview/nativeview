@@ -1,4 +1,4 @@
-//! Shared headless integration test harness driving real `DioxusSurface` + `HeadlessBackend`
+//! Shared headless integration test harness driving real `ReactiveSurface` + `HeadlessBackend`
 //! directly over `NodeStore` word tables.
 
 use nativeview_tables::TestIdExt;
@@ -9,6 +9,9 @@ use nativeview_abi::{
     SurfaceId, TimestampUs, NV_POINTER_TYPE_MOUSE,
 };
 use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_interop::traits::reactive::ReactiveTraitStore;
+use nativeview_interop::traits::{TextScale, TraitStore};
 use nativeview_tables::interaction::{CursorKind, InteractionState};
 use nativeview_tables::tables::{
     Accessibility, AriaAutoComplete, AriaLive, AriaOrientation, AriaRelations, AriaTriState,
@@ -16,15 +19,14 @@ use nativeview_tables::tables::{
     PointerCaptureMode, Scroll, StateRules, TextContent, Visual,
 };
 use nativeview_text_input::TextInput;
-use nativeview_dioxus::elements::backend::{StoreBackend, Viewport};
-use nativeview_dioxus::prelude::Element;
-use nativeview_dioxus::DioxusSurface;
+use nativeview_view::{ReactiveSurface, TraitProvider, View};
 #[cfg(feature = "web-html")]
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs, HtmlSemantics};
 
 pub struct UiHarness {
-    pub surface: DioxusSurface,
+    pub surface: ReactiveSurface,
     pub backend: HeadlessBackend,
+    pub traits: ReactiveTraitStore,
     num_attrs: HashMap<(NodeId, &'static str), String>,
     frame_id: FrameId,
     timestamp_us: u64,
@@ -35,7 +37,7 @@ pub struct UiHarness {
 
 #[allow(dead_code)]
 impl UiHarness {
-    pub fn new(root: fn() -> Element) -> Self {
+    pub fn new<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> Self {
         let mut backend = HeadlessBackend::new();
         backend.set_viewport(
             SurfaceId::ROOT,
@@ -45,9 +47,14 @@ impl UiHarness {
                 scale_factor: 1.0,
             },
         );
+        let traits = ReactiveTraitStore::new_root(TraitStore::new());
+        let traits_for_root = traits.clone();
         let mut h = Self {
-            surface: DioxusSurface::new(SurfaceId::ROOT, root),
+            surface: ReactiveSurface::new(SurfaceId::ROOT, move || {
+                TraitProvider::new(traits_for_root, root())
+            }),
             backend,
+            traits,
             num_attrs: HashMap::new(),
             frame_id: FrameId::ZERO,
             timestamp_us: 0,
@@ -56,6 +63,11 @@ impl UiHarness {
         };
         h.render();
         h
+    }
+
+    pub fn set_text_scale(&mut self, scale: f32) -> bool {
+        let traits = self.traits.clone();
+        self.surface.in_root_scope(|| traits.set::<TextScale>(scale))
     }
 
     /// Runs spawned tasks (e.g. `nativeview_timer` delays) against the real clock for `ms`, committing
@@ -395,7 +407,7 @@ impl UiHarness {
         );
     }
 
-    /// The production dispatch step every host runs: `DioxusSurface::dispatch_events`, then the
+    /// The production dispatch step every host runs: `ReactiveSurface::dispatch_events`, then the
     /// surface's close request routed through `LaidOutScene::dispatch_routing_close_request`
     /// ([INV:close-request-single-path]). Returns whether either dispatch was handled.
     pub fn dispatch_events(&mut self, events: nativeview_abi::ValidatedEvents<'_>) -> bool {

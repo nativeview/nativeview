@@ -20,7 +20,7 @@ Binary, compile-time-verified multi-target code generator for `native-view-engin
 | `targets/` | One cohesive directory per output language, plus unified multi-target dispatchers in `targets/mod.rs` (`generate_all_abi_files`, `generate_hybrid_target`/`generate_hybrid_all`, `generate_import_rn`, `generate_export_rn`, `generate_export_nitro_ui`): |
 | `targets/c_cpp/` | C11 / C++20 / ObjC++ emitters: `import_rn` TurboModule host interface (`import_rn.rs`, std-only C++), RN iOS `.mm` / Windows RNW `.hpp` exports (`export_rn_ios.rs`, `export_rn_windows.rs`), and Hybrid FFI (`hybrid/`). |
 | `targets/nitro_ui/` | `margelo/nitro-ui` 0.3.0 bare view module exporter (`Native<Name>.nitro.ts`, `<Name>.ts`, `HybridNative<Name>.swift`, `HybridNative<Name>.kt`, `nitro.json`). |
-| `targets/rust/` | Rust emitters: RN import `nativeview-dioxus` bindings (`import_rn/`), and Hybrid FFI types/vtables/codecs (`hybrid/`). |
+| `targets/rust/` | Rust emitters: RN import `nativeview-abi` props/event bindings (`import_rn/`), and Hybrid FFI types/vtables/codecs (`hybrid/`). |
 | `targets/swift/` | Swift emitters: SwiftUI `View` export (`swiftui.rs`), and Hybrid FFI C-interop (`hybrid/`). |
 | `targets/kotlin_java/` | Kotlin & Java emitters: Jetpack Compose export (`compose.rs`), pure-`NvAndroidViewSurface` Android RN Fabric `ViewManager` + `ReactPackage` export (`export_rn_android.rs`), and Kotlin/JNI Hybrid FFI (`kotlin_hybrid/`). |
 | `targets/dart/` | Dart / Flutter emitters: Flutter `StatefulWidget` export (`flutter.rs`), and Hybrid FFI (`hybrid/`). |

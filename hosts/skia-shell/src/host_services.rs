@@ -28,7 +28,9 @@ use nativeview_clipboard::{
     NativeDisplayHandle,
 };
 use nativeview_desktop_menu::{box_desktop_menu_backend_host_ops, DesktopMenuBackend, NativeDesktopMenu};
-use nativeview_filesystem::{box_filesystem_backend_host_ops, FilesystemBackend, NativeFilesystem};
+use nativeview_filesystem::{
+    box_filesystem_backend_host_ops, register_standard_path_assets, FilesystemBackend, NativeFilesystem,
+};
 use nativeview_gauge_skia::GaugeSkiaSystem;
 use nativeview_haptics::{box_haptics_host_ops, HapticsBackend, NativeHaptics};
 use nativeview_image_skia::ImageSkiaSystem;
@@ -202,9 +204,21 @@ impl SkiaHostServices {
                 display_id: nativeview_app_scene::coordinator::DisplayId(anchor.display_id),
             })
         })));
+        let native_fs = Arc::new(NativeFilesystem::new());
+        // `nv-path://data|cache|temp/...` (under this app's own directory, named after the
+        // executable) and bundled `asset://...` for every resource consumer (images, ...).
+        let app_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.file_stem().and_then(|s| s.to_str()).map(str::to_owned));
+        if let Some(app_dir) = app_dir
+            && let Err(err) = register_standard_path_assets(Arc::clone(&native_fs), &app_dir)
+        {
+            eprintln!("nv-path:// disabled: app directory '{app_dir}': {err}");
+        }
+        let _ = nativeview_assets::register_bundle_assets();
         let slots = ServiceSlots::builder()
             .set::<dyn ClipboardBackend>(Arc::clone(&native_clipboard) as _)
-            .set::<dyn FilesystemBackend>(Arc::new(NativeFilesystem::new()))
+            .set::<dyn FilesystemBackend>(native_fs)
             .set::<dyn SecureStoreBackend>(Arc::new(NativeSecureStore::new()))
             .set::<dyn LinkingBackend>(Arc::clone(&native_linking) as _)
             .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)

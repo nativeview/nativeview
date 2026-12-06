@@ -1,17 +1,21 @@
 //! Deep end-to-end integration tests rendering all 15 `nativeview-ui` components through real
-//! `DioxusSurface` + `HeadlessBackend`, verifying layout bounds, theme switching, explicit
+//! `ReactiveSurface` + `HeadlessBackend`, verifying layout bounds, theme switching, explicit
 //! style resets, interactive events, ARIA attributes, focus trapping, roving focus, toasts,
 //! and 100,000-row virtualized list slicing.
 
 mod common;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use common::UiHarness;
-use nativeview_dioxus::prelude::*;
+use nativeview_abi::FlexAlign;
+use nativeview_tables::tables::FlexWrap;
 use nativeview_interop::{ColorScheme, ContrastLevel, ThemeContext};
+use nativeview_reactive::{Callback, LocalSignal, ReadSignal, Signal};
 use nativeview_ui::prelude::*;
 use nativeview_ui::{Orientation, UiDensity};
+use nativeview_view::{component, view, AnyView, ChildrenFn, Node, Text, View};
 
 fn island_theme() -> Theme {
     Theme::from_theme_context(
@@ -26,14 +30,13 @@ fn island_theme() -> Theme {
     )
 }
 
-#[component]
-fn LayoutActionsThemeApp() -> Element {
-    let mut mode = use_signal(|| 0u8);
-    let mut btn_disabled = use_signal(|| true);
-    let mut btn_loading = use_signal(|| false);
-    let mut presses = use_signal(|| 0u32);
+fn layout_actions_theme_app() -> impl View {
+    let mode = Signal::new(0u8);
+    let btn_disabled = Signal::new(true);
+    let btn_loading = Signal::new(false);
+    let presses = Signal::new(0u32);
 
-    let theme = match mode() {
+    let theme = move || match mode.get() {
         0 => Theme::LIGHT,
         1 => Theme::DARK,
         2 => Theme::HIGH_CONTRAST_LIGHT,
@@ -41,52 +44,68 @@ fn LayoutActionsThemeApp() -> Element {
         _ => island_theme(),
     };
 
-    rsx! {
-        ThemeProvider {
-            theme: theme,
-            Col {
-                test_id: "root-col", padding: 16.0, gap: 10.0,
-                Row {
-                    test_id: "controls-row", gap: 8.0,
-                    Button {
-                        test_id: "cycle-theme", variant: ButtonVariant::Secondary, size: ButtonSize::Sm,
-                        on_press: move |_| mode.set((mode() + 1) % 5), "Theme"
+    let press_count = Text(move || presses.get().to_string()).test_id("press-count");
+
+    view! {
+        ThemeProvider(theme: theme) {
+            Col(test_id: "root-col", padding: 16.0, gap: 10.0) {
+                Row(test_id: "controls-row", gap: 8.0) {
+                    Button(
+                        test_id: "cycle-theme",
+                        variant: ButtonVariant::Secondary,
+                        size: ButtonSize::Sm,
+                        on_press: move |()| mode.set((mode.get() + 1) % 5),
+                    ) {
+                        Text("Theme")
                     }
-                    Button {
-                        test_id: "toggle-disabled", variant: ButtonVariant::Outline, size: ButtonSize::Sm,
-                        on_press: move |_| btn_disabled.toggle(), "ToggleDisabled"
+                    Button(
+                        test_id: "toggle-disabled",
+                        variant: ButtonVariant::Outline,
+                        size: ButtonSize::Sm,
+                        on_press: move |()| btn_disabled.update(|b| *b = !*b),
+                    ) {
+                        Text("ToggleDisabled")
                     }
-                    Button {
-                        test_id: "toggle-loading", variant: ButtonVariant::Ghost, size: ButtonSize::Sm,
-                        on_press: move |_| btn_loading.toggle(), "ToggleLoading"
-                    }
-                }
-                Separator { test_id: "sep-h" }
-                Stack {
-                    test_id: "cards-stack", direction: Orientation::Horizontal,
-                    Card {
-                        test_id: "card-elevated", variant: CardVariant::Elevated,
-                        Button {
-                            test_id: "primary-btn", variant: ButtonVariant::Primary, size: ButtonSize::Lg,
-                            disabled: btn_disabled(), loading: btn_loading(),
-                            on_press: move |_| presses += 1, "Save"
-                        }
-                        IconButton {
-                            test_id: "icon-btn", accessibility_label: "Close panel", icon: "x",
-                            variant: ButtonVariant::Destructive, size: ButtonSize::Md,
-                            on_press: move |_| presses += 10,
-                        }
-                    }
-                    Card {
-                        test_id: "card-outlined", variant: CardVariant::Outlined,
-                        Badge { test_id: "badge-neutral", variant: BadgeVariant::Neutral, label: "Idle" }
-                        Badge { test_id: "badge-accent", variant: BadgeVariant::Accent, label: "Beta" }
-                        Badge { test_id: "badge-success", variant: BadgeVariant::Success, label: "OK" }
-                        Badge { test_id: "badge-warning", variant: BadgeVariant::Warning, label: "Warn" }
-                        Badge { test_id: "badge-danger", variant: BadgeVariant::Danger, label: "Err" }
+                    Button(
+                        test_id: "toggle-loading",
+                        variant: ButtonVariant::Ghost,
+                        size: ButtonSize::Sm,
+                        on_press: move |()| btn_loading.update(|b| *b = !*b),
+                    ) {
+                        Text("ToggleLoading")
                     }
                 }
-                text { test_id: "press-count", "{presses}" }
+                Separator(test_id: "sep-h")
+                Stack(test_id: "cards-stack", direction: Orientation::Horizontal) {
+                    Card(test_id: "card-elevated", variant: CardVariant::Elevated) {
+                        Button(
+                            test_id: "primary-btn",
+                            variant: ButtonVariant::Primary,
+                            size: ButtonSize::Lg,
+                            disabled: btn_disabled,
+                            loading: btn_loading,
+                            on_press: move |()| presses.update(|n| *n += 1),
+                        ) {
+                            Text("Save")
+                        }
+                        IconButton(
+                            test_id: "icon-btn",
+                            accessibility_label: "Close panel",
+                            icon: "x",
+                            variant: ButtonVariant::Destructive,
+                            size: ButtonSize::Md,
+                            on_press: move |()| presses.update(|n| *n += 10),
+                        )
+                    }
+                    Card(test_id: "card-outlined", variant: CardVariant::Outlined) {
+                        Badge(test_id: "badge-neutral", variant: BadgeVariant::Neutral, label: "Idle")
+                        Badge(test_id: "badge-accent", variant: BadgeVariant::Accent, label: "Beta")
+                        Badge(test_id: "badge-success", variant: BadgeVariant::Success, label: "OK")
+                        Badge(test_id: "badge-warning", variant: BadgeVariant::Warning, label: "Warn")
+                        Badge(test_id: "badge-danger", variant: BadgeVariant::Danger, label: "Err")
+                    }
+                }
+                {press_count}
             }
         }
     }
@@ -94,7 +113,7 @@ fn LayoutActionsThemeApp() -> Element {
 
 #[test]
 fn layout_actions_theme_switching_and_explicit_style_resets() {
-    let mut h = UiHarness::new(LayoutActionsThemeApp);
+    let mut h = UiHarness::new(layout_actions_theme_app);
 
     let sep = h.find("sep-h");
     assert_eq!(h.raw_str(sep, "accessibilityRole"), Some("separator"));
@@ -138,11 +157,20 @@ fn layout_actions_theme_switching_and_explicit_style_resets() {
     assert!((h.opacity(btn) - 1.0).abs() < 1e-3);
 
     // Declarative pseudo-states & cursor replace legacy focus-signal hacks.
-    assert_eq!(h.cursor(btn), Some(nativeview_tables::interaction::CursorKind::Pointer));
+    assert_eq!(
+        h.cursor(btn),
+        Some(nativeview_tables::interaction::CursorKind::Pointer)
+    );
     assert!(h.has_state_rule(btn, nativeview_tables::interaction::InteractionState::HOVER));
     assert!(h.has_state_rule(btn, nativeview_tables::interaction::InteractionState::ACTIVE));
-    assert!(h.has_state_rule(btn, nativeview_tables::interaction::InteractionState::FOCUS_VISIBLE));
-    assert!(h.has_state_rule(btn, nativeview_tables::interaction::InteractionState::DISABLED));
+    assert!(h.has_state_rule(
+        btn,
+        nativeview_tables::interaction::InteractionState::FOCUS_VISIBLE
+    ));
+    assert!(h.has_state_rule(
+        btn,
+        nativeview_tables::interaction::InteractionState::DISABLED
+    ));
     assert_eq!(h.border_width(btn), 1.0);
 
     // Press, Enter, Space, and IconButton Enter activation.
@@ -175,49 +203,70 @@ fn layout_actions_theme_switching_and_explicit_style_resets() {
     // ThemeContext with `color_scheme: None` follows the OS (dark) and applies the island accent.
     assert_eq!(h.bg(card_el), Theme::DARK.surface.raised);
     assert_eq!(h.bg(btn), island_theme().status.accent.solid);
-    assert_ne!(island_theme().status.accent.solid, Theme::DARK.status.accent.solid);
+    assert_ne!(
+        island_theme().status.accent.solid,
+        Theme::DARK.status.accent.solid
+    );
 }
 
-#[component]
-fn FormsApp() -> Element {
-    let mut name = use_signal(|| String::from("Ada"));
-    let mut show_error = use_signal(|| false);
-    let mut read_only = use_signal(|| false);
-    let mut agreed = use_signal(|| false);
-    let mut mixed = use_signal(|| true);
-    let mut enabled = use_signal(|| false);
-    let mut sw_disabled = use_signal(|| false);
+fn forms_app() -> impl View {
+    let name = LocalSignal::new(String::from("Ada"));
+    let show_error = Signal::new(false);
+    let read_only = Signal::new(false);
+    let agreed = Signal::new(false);
+    let mixed = Signal::new(true);
+    let enabled = Signal::new(false);
+    let sw_disabled = Signal::new(false);
 
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
-            Col {
-                padding: 12.0,
-                Input {
-                    id: "email", test_id: "email-input", label: "Email",
+    let form_state =
+        Text(move || format!("{}|{}|{}", name.get(), agreed.get(), enabled.get()))
+            .test_id("form-state");
+
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
+            Col(padding: 12.0) {
+                Input(
+                    id: "email",
+                    test_id: "email-input",
+                    label: "Email",
                     helper_text: "Work address",
-                    error: if show_error() { Some("Invalid email".into()) } else { None },
-                    value: name(), read_only: read_only(), secure: true, multiline: false,
-                    on_change: move |v| name.set(v),
-                }
-                Checkbox {
-                    test_id: "terms-cb", label: "Accept terms",
-                    checked: if mixed() {
+                    error: move || if show_error.get() { Some(Cow::Borrowed("Invalid email")) } else { None },
+                    value: move || Cow::Owned(name.get()),
+                    read_only: read_only,
+                    secure: true,
+                    multiline: false,
+                    on_change: move |v: String| name.set(v),
+                )
+                Checkbox(
+                    test_id: "terms-cb",
+                    label: "Accept terms",
+                    checked: move || if mixed.get() {
                         CheckboxState::Indeterminate
                     } else {
-                        CheckboxState::from(agreed())
+                        CheckboxState::from(agreed.get())
                     },
-                    on_change: move |next| { mixed.set(false); agreed.set(next); },
+                    on_change: move |next: bool| {
+                        mixed.set(false);
+                        agreed.set(next);
+                    },
+                )
+                Switch(
+                    test_id: "alerts-sw",
+                    label: "Alerts",
+                    checked: enabled,
+                    disabled: sw_disabled,
+                    on_change: move |next: bool| enabled.set(next),
+                )
+                Button(test_id: "toggle-err", on_press: move |()| show_error.update(|b| *b = !*b)) {
+                    Text("Err")
                 }
-                Switch {
-                    test_id: "alerts-sw", label: "Alerts",
-                    checked: enabled(), disabled: sw_disabled(),
-                    on_change: move |next| enabled.set(next),
+                Button(test_id: "toggle-ro", on_press: move |()| read_only.update(|b| *b = !*b)) {
+                    Text("RO")
                 }
-                Button { test_id: "toggle-err", on_press: move |_| show_error.toggle(), "Err" }
-                Button { test_id: "toggle-ro", on_press: move |_| read_only.toggle(), "RO" }
-                Button { test_id: "toggle-sw-dis", on_press: move |_| sw_disabled.toggle(), "Dis" }
-                text { test_id: "form-state", "{name}|{agreed}|{enabled}" }
+                Button(test_id: "toggle-sw-dis", on_press: move |()| sw_disabled.update(|b| *b = !*b)) {
+                    Text("Dis")
+                }
+                {form_state}
             }
         }
     }
@@ -225,7 +274,7 @@ fn FormsApp() -> Element {
 
 #[test]
 fn form_controls_aria_events_and_style_resets() {
-    let mut h = UiHarness::new(FormsApp);
+    let mut h = UiHarness::new(forms_app);
 
     let inp = h.find("email-input");
     assert_eq!(h.raw_str(inp, "accessibilityRole"), Some("textbox"));
@@ -234,17 +283,33 @@ fn form_controls_aria_events_and_style_resets() {
     assert_eq!(h.raw_bool(inp, "secureTextEntry"), Some(true));
 
     assert_eq!(h.raw_str(h.find("email-label"), "id"), Some("email-label"));
-    assert_eq!(h.raw_str(h.find("email-helper"), "id"), Some("email-helper"));
-    assert_eq!(h.cursor(inp), Some(nativeview_tables::interaction::CursorKind::Text));
+    assert_eq!(
+        h.raw_str(h.find("email-helper"), "id"),
+        Some("email-helper")
+    );
+    assert_eq!(
+        h.cursor(inp),
+        Some(nativeview_tables::interaction::CursorKind::Text)
+    );
     assert!(h.has_state_rule(inp, nativeview_tables::interaction::InteractionState::HOVER));
     assert!(h.has_state_rule(inp, nativeview_tables::interaction::InteractionState::FOCUS));
-    assert!(h.has_state_rule(inp, nativeview_tables::interaction::InteractionState::FOCUS_VISIBLE));
-    assert!(h.has_state_rule(inp, nativeview_tables::interaction::InteractionState::DISABLED));
+    assert!(h.has_state_rule(
+        inp,
+        nativeview_tables::interaction::InteractionState::FOCUS_VISIBLE
+    ));
+    assert!(h.has_state_rule(
+        inp,
+        nativeview_tables::interaction::InteractionState::DISABLED
+    ));
     assert_eq!(h.border_width(inp), 1.0);
 
     h.press("toggle-err");
     assert_eq!(h.raw_str(inp, "ariaDescribedBy"), Some("email-error"));
-    assert_eq!(h.border_width(inp), 1.0, "error changes the border color, never its width");
+    assert_eq!(
+        h.border_width(inp),
+        1.0,
+        "error changes the border color, never its width"
+    );
     h.press("toggle-err");
     assert_eq!(h.raw_str(inp, "ariaDescribedBy"), Some("email-helper"));
     assert_eq!(h.border_width(inp), 1.0);
@@ -282,86 +347,13 @@ fn form_controls_aria_events_and_style_resets() {
 }
 
 #[component]
-fn NavigationAndOverlaysApp() -> Element {
-    let mut dialog_open = use_signal(|| false);
-    let mut popover_open = use_signal(|| false);
-    let mut menu_open = use_signal(|| false);
-    let mut last_focus = use_signal(|| String::from("none"));
-    let mut last_menu_item = use_signal(|| String::from("none"));
-
-    let menu_items = vec![
-        MenuItem::new("edit", "Edit"),
-        MenuItem::new("archive", "Archive").disabled(true),
-        MenuItem::new("delete", "Delete").destructive(true),
-    ];
-
-    rsx! {
-        ThemeProvider {
-            theme: Theme::DARK,
-            ToastProvider {
-                test_id: "toasts",
-                Col {
-                    padding: 12.0, gap: 12.0,
-                    TabsRoot {
-                        default_value: "one", id_prefix: "demo",
-                        TabList {
-                            test_id: "demo-tablist",
-                            TabTrigger { value: "one", "One" }
-                            TabTrigger { value: "two", disabled: true, "Two" }
-                            TabTrigger { value: "three", "Three" }
-                            TabTrigger { value: "four", "Four" }
-                        }
-                        TabPanel { value: "one", text { "Panel One" } }
-                        TabPanel { value: "three", text { "Panel Three" } }
-                        TabPanel { value: "four", text { "Panel Four" } }
-                    }
-                    Row {
-                        Button { test_id: "open-dialog", on_press: move |_| dialog_open.set(true), "Open" }
-                        Popover {
-                            test_id: "info-pop", open: popover_open(), trigger_label: "Info",
-                            on_open_change: move |v| popover_open.set(v),
-                            text { test_id: "pop-body", "Popover content" }
-                        }
-                        Tooltip {
-                            test_id: "help-tip",
-                            content: "Helpful hint",
-                            trigger: nativeview_ui::TooltipTrigger::Wrapper,
-                            text { "Hover me" }
-                        }
-                        DropdownMenu {
-                            test_id: "actions-dd", open: menu_open(), trigger_label: "Actions",
-                            items: menu_items,
-                            on_open_change: move |v| menu_open.set(v),
-                            on_select: move |id| last_menu_item.set(id),
-                        }
-                    }
-                    ToastControls {}
-                    Modal {
-                        test_id: "confirm-dlg", open: dialog_open(),
-                        title: "Confirm Action", description: "Are you sure?",
-                        focusable_ids: vec!["dlg-cancel".into(), "dlg-ok".into()],
-                        previous_focus: "open-dialog",
-                        on_focus_change: move |f: Option<String>| {
-                            last_focus.set(f.unwrap_or_else(|| "none".into()));
-                        },
-                        on_close: move |_| dialog_open.set(false),
-                        text { "Dialog Body" }
-                    }
-                    text { test_id: "overlay-log", "{last_focus}|{last_menu_item}" }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn ToastControls() -> Element {
-    let mut toast = use_toast();
-    rsx! {
+fn ToastControls() -> impl View {
+    let toast = use_toast();
+    view! {
         Row {
-            Button {
+            Button(
                 test_id: "push-info-toast",
-                on_press: move |_| {
+                on_press: move |()| {
                     toast.push(
                         ToastOptions::new("Saved")
                             .with_description("Draft synced")
@@ -369,27 +361,125 @@ fn ToastControls() -> Element {
                             .with_duration_ms(Some(1000)),
                     );
                 },
-                "InfoToast"
+            ) {
+                Text("InfoToast")
             }
-            Button {
+            Button(
                 test_id: "push-danger-toast",
-                on_press: move |_| {
+                on_press: move |()| {
                     toast.push(
                         ToastOptions::new("Failed")
                             .with_variant(ToastVariant::Danger)
                             .with_duration_ms(None),
                     );
                 },
-                "DangerToast"
+            ) {
+                Text("DangerToast")
             }
-            Button { test_id: "tick-toasts", on_press: move |_| { toast.tick(1200); }, "Tick" }
+            Button(
+                test_id: "tick-toasts",
+                on_press: move |()| {
+                    toast.tick(1200);
+                },
+            ) {
+                Text("Tick")
+            }
+        }
+    }
+}
+
+fn navigation_and_overlays_app() -> impl View {
+    let dialog_open = Signal::new(false);
+    let popover_open = Signal::new(false);
+    let menu_open = Signal::new(false);
+    let last_focus = LocalSignal::new(String::from("none"));
+    let last_menu_item = LocalSignal::new(String::from("none"));
+
+    let menu_items = vec![
+        MenuItem::new("edit", "Edit"),
+        MenuItem::new("archive", "Archive").disabled(true),
+        MenuItem::new("delete", "Delete").destructive(true),
+    ];
+
+    let overlay_log =
+        Text(move || format!("{}|{}", last_focus.get(), last_menu_item.get()))
+            .test_id("overlay-log");
+
+    let pop = Popover::builder()
+        .test_id("info-pop")
+        .open(popover_open)
+        .trigger_label("Info")
+        .on_open_change(move |v: bool| popover_open.set(v))
+        .children(ChildrenFn::new(|| {
+            AnyView::new(Text("Popover content").test_id("pop-body"))
+        }))
+        .build();
+
+    let modal = Modal::builder()
+        .test_id("confirm-dlg")
+        .open(dialog_open)
+        .title("Confirm Action")
+        .description("Are you sure?")
+        .focusable_ids(vec!["dlg-cancel".into(), "dlg-ok".into()])
+        .previous_focus("open-dialog")
+        .on_focus_change(move |f: Option<String>| {
+            last_focus.set(f.unwrap_or_else(|| "none".into()));
+        })
+        .on_close(move |()| dialog_open.set(false))
+        .children(ChildrenFn::new(|| AnyView::new(Text("Dialog Body"))))
+        .build();
+
+    view! {
+        ThemeProvider(theme: Theme::DARK) {
+            ToastProvider(test_id: "toasts") {
+                Col(padding: 12.0, gap: 12.0) {
+                    TabsRoot(default_value: "one", id_prefix: "demo") {
+                        TabList(test_id: "demo-tablist") {
+                            TabTrigger(value: "one") { Text("One") }
+                            TabTrigger(value: "two", disabled: true) { Text("Two") }
+                            TabTrigger(value: "three") { Text("Three") }
+                            TabTrigger(value: "four") { Text("Four") }
+                        }
+                        TabPanel(value: "one") { Text("Panel One") }
+                        TabPanel(value: "three") { Text("Panel Three") }
+                        TabPanel(value: "four") { Text("Panel Four") }
+                    }
+                    Row {
+                        Button(
+                            test_id: "open-dialog",
+                            on_press: move |()| dialog_open.set(true),
+                        ) {
+                            Text("Open")
+                        }
+                        {pop}
+                        Tooltip(
+                            test_id: "help-tip",
+                            content: "Helpful hint",
+                            trigger: nativeview_ui::TooltipTrigger::Wrapper,
+                        ) {
+                            Text("Hover me")
+                        }
+                        DropdownMenu(
+                            test_id: "actions-dd",
+                            open: menu_open,
+                            trigger_label: "Actions",
+                            items: menu_items,
+                            on_open_change: move |v: bool| menu_open.set(v),
+                            on_select: move |id: String| last_menu_item.set(id),
+                        )
+                    }
+                    {modal}
+                    {overlay_log}
+                    ToastControls()
+                }
+            }
         }
     }
 }
 
 #[test]
 fn tabs_overlays_dropdown_and_toasts_end_to_end() {
-    let mut h = UiHarness::new(NavigationAndOverlaysApp);
+    let mut h = UiHarness::new(navigation_and_overlays_app);
 
     // 1. Tabs: ARIA roles, roving tabindex, skipping disabled tab "two".
     let t1 = h.find("demo-tab-one");
@@ -401,7 +491,10 @@ fn tabs_overlays_dropdown_and_toasts_end_to_end() {
     assert!(h.maybe_find("demo-panel-three").is_none());
 
     h.keydown("demo-tab-one", "ArrowRight", false);
-    assert_eq!(h.raw_str(h.find("demo-tab-three"), "ariaSelected"), Some("true"));
+    assert_eq!(
+        h.raw_str(h.find("demo-tab-three"), "ariaSelected"),
+        Some("true")
+    );
     assert_eq!(h.raw_str(h.find("demo-tab-three"), "tabIndex"), Some("0"));
     assert_eq!(h.raw_str(h.find("demo-tab-one"), "tabIndex"), Some("-1"));
     assert_eq!(
@@ -409,9 +502,15 @@ fn tabs_overlays_dropdown_and_toasts_end_to_end() {
         Some("demo-tab-three")
     );
     h.keydown("demo-tab-three", "End", false);
-    assert_eq!(h.raw_str(h.find("demo-tab-four"), "ariaSelected"), Some("true"));
+    assert_eq!(
+        h.raw_str(h.find("demo-tab-four"), "ariaSelected"),
+        Some("true")
+    );
     h.keydown("demo-tab-four", "ArrowRight", false);
-    assert_eq!(h.raw_str(h.find("demo-tab-one"), "ariaSelected"), Some("true"));
+    assert_eq!(
+        h.raw_str(h.find("demo-tab-one"), "ariaSelected"),
+        Some("true")
+    );
 
     // 2. Dialog/Modal: FocusTrap wrap-around, Escape restore, backdrop dismiss.
     assert!(h.maybe_find("confirm-dlg").is_none());
@@ -420,7 +519,10 @@ fn tabs_overlays_dropdown_and_toasts_end_to_end() {
     assert_eq!(h.raw_str(dlg, "accessibilityRole"), Some("dialog"));
     assert_eq!(h.raw_str(dlg, "ariaModal"), Some("true"));
     assert_eq!(h.raw_str(dlg, "ariaLabelledBy"), Some("confirm-dlg-title"));
-    assert_eq!(h.raw_str(dlg, "ariaDescribedBy"), Some("confirm-dlg-description"));
+    assert_eq!(
+        h.raw_str(dlg, "ariaDescribedBy"),
+        Some("confirm-dlg-description")
+    );
     assert_eq!(h.raw_str(dlg, "ariaControls"), Some("dlg-cancel"));
     h.render();
     assert_eq!(h.text_of("overlay-log"), "dlg-cancel|none");
@@ -452,23 +554,41 @@ fn tabs_overlays_dropdown_and_toasts_end_to_end() {
                 | nativeview_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
         ))
     );
-    assert_eq!(h.raw_str(h.find("confirm-dlg-title"), "id"), Some("confirm-dlg-title"));
-    assert_eq!(h.raw_str(h.find("confirm-dlg-description"), "id"), Some("confirm-dlg-description"));
+    assert_eq!(
+        h.raw_str(h.find("confirm-dlg-title"), "id"),
+        Some("confirm-dlg-title")
+    );
+    assert_eq!(
+        h.raw_str(h.find("confirm-dlg-description"), "id"),
+        Some("confirm-dlg-description")
+    );
     h.press("confirm-dlg");
-    assert!(h.maybe_find("confirm-dlg").is_some(), "panel press dismissed the dialog");
+    assert!(
+        h.maybe_find("confirm-dlg").is_some(),
+        "panel press dismissed the dialog"
+    );
     h.custom("confirm-dlg", "close", false);
     assert!(h.maybe_find("confirm-dlg").is_none());
 
     // 3. Popover & Tooltip: ariaExpanded + Escape dismiss.
-    assert_eq!(h.raw_str(h.find("info-pop-trigger"), "ariaExpanded"), Some("false"));
+    assert_eq!(
+        h.raw_str(h.find("info-pop-trigger"), "ariaExpanded"),
+        Some("false")
+    );
     h.press("info-pop-trigger");
-    assert_eq!(h.raw_str(h.find("info-pop-trigger"), "ariaExpanded"), Some("true"));
+    assert_eq!(
+        h.raw_str(h.find("info-pop-trigger"), "ariaExpanded"),
+        Some("true")
+    );
     assert!(h.maybe_find("info-pop-content").is_some());
     h.keydown("info-pop-content", "Escape", false);
     assert!(h.maybe_find("info-pop-content").is_none());
 
     h.focus("help-tip-trigger");
-    assert_eq!(h.raw_str(h.find("help-tip-bubble"), "accessibilityRole"), Some("tooltip"));
+    assert_eq!(
+        h.raw_str(h.find("help-tip-bubble"), "accessibilityRole"),
+        Some("tooltip")
+    );
     // Tooltips are not expandable widgets: no aria-expanded on the trigger wrapper.
     assert_eq!(h.raw_str(h.find("help-tip-trigger"), "ariaExpanded"), None);
     h.keydown("help-tip-trigger", "Escape", false);
@@ -476,14 +596,23 @@ fn tabs_overlays_dropdown_and_toasts_end_to_end() {
 
     // 4. DropdownMenu: ArrowDown skips disabled item -> Enter selects & closes.
     h.press("actions-dd-trigger");
-    assert_eq!(h.raw_str(h.find("actions-dd-menu"), "accessibilityRole"), Some("menu"));
+    assert_eq!(
+        h.raw_str(h.find("actions-dd-menu"), "accessibilityRole"),
+        Some("menu")
+    );
     assert_eq!(
         h.raw_str(h.find("actions-dd-item-edit"), "accessibilityRole"),
         Some("menuitem")
     );
-    assert_eq!(h.raw_str(h.find("actions-dd-item-edit"), "tabIndex"), Some("0"));
+    assert_eq!(
+        h.raw_str(h.find("actions-dd-item-edit"), "tabIndex"),
+        Some("0")
+    );
     h.keydown("actions-dd-menu", "ArrowDown", false);
-    assert_eq!(h.raw_str(h.find("actions-dd-item-delete"), "tabIndex"), Some("0"));
+    assert_eq!(
+        h.raw_str(h.find("actions-dd-item-delete"), "tabIndex"),
+        Some("0")
+    );
     h.keydown("actions-dd-menu", "Enter", false);
     assert!(h.maybe_find("actions-dd-menu").is_none());
     assert_eq!(h.text_of("overlay-log"), "open-dialog|delete");
@@ -491,9 +620,18 @@ fn tabs_overlays_dropdown_and_toasts_end_to_end() {
     // 5. Toasts: polite + assertive ariaLive, tick auto-expire, manual dismiss.
     h.press("push-info-toast");
     h.press("push-danger-toast");
-    assert_eq!(h.raw_str(h.find("toasts-item-1"), "accessibilityRole"), Some("status"));
-    assert_eq!(h.raw_str(h.find("toasts-item-1"), "ariaLive"), Some("polite"));
-    assert_eq!(h.raw_str(h.find("toasts-item-2"), "ariaLive"), Some("assertive"));
+    assert_eq!(
+        h.raw_str(h.find("toasts-item-1"), "accessibilityRole"),
+        Some("status")
+    );
+    assert_eq!(
+        h.raw_str(h.find("toasts-item-1"), "ariaLive"),
+        Some("polite")
+    );
+    assert_eq!(
+        h.raw_str(h.find("toasts-item-2"), "ariaLive"),
+        Some("assertive")
+    );
 
     h.press("tick-toasts");
     assert!(h.maybe_find("toasts-item-1").is_none());
@@ -503,33 +641,37 @@ fn tabs_overlays_dropdown_and_toasts_end_to_end() {
 }
 
 #[cfg(feature = "virtual-list")]
-#[component]
-fn VirtualList100kApp() -> Element {
-    let mut selected = use_signal(|| 0usize);
-    let heights = use_signal(|| {
-        RowHeights::variable_from_fn(100_000, |i| 32 + ((i % 4) as u32) * 8)
-    });
+fn virtual_list_100k_app() -> impl View {
+    let selected = LocalSignal::new(0usize);
+    let heights = LocalSignal::new(RowHeights::variable_from_fn(100_000, |i| {
+        32 + ((i % 4) as u32) * 8
+    }));
 
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
-            Col {
-                VirtualList {
-                    test_id: "vlist", heights: heights, viewport_height: 300.0,
-                    overscan: 2, initial_selected: Some(0),
-                    on_select: move |idx| selected.set(idx),
-                    render_row: move |(idx, _sel)| rsx! { text { "Row #{idx}" } },
-                }
-                text { test_id: "vlist-selected", "{selected}" }
-            }
-        }
-    }
+    let vl = VirtualList::builder()
+        .test_id("vlist")
+        .heights(heights)
+        .viewport_height(300.0)
+        .overscan(2)
+        .initial_selected(0)
+        .on_select(move |idx: usize| selected.set(idx))
+        .render_row(Callback::new(|(idx, _sel): (usize, ReadSignal<bool>)| {
+            AnyView::new(Text(format!("Row #{idx}")))
+        }))
+        .build();
+    let sel_text = Text(move || selected.get().to_string()).test_id("vlist-selected");
+
+    ThemeProvider::builder()
+        .theme(Theme::LIGHT)
+        .children(AnyView::new(
+            Col::builder().children(AnyView::new((vl, sel_text))).build(),
+        ))
+        .build()
 }
 
 #[cfg(feature = "virtual-list")]
 #[test]
 fn virtual_list_100k_rows_renders_o_viewport_with_scroll_and_keyboard() {
-    let mut h = UiHarness::new(VirtualList100kApp);
+    let mut h = UiHarness::new(virtual_list_100k_app);
 
     assert!(
         h.live_node_count() < 80,
@@ -545,7 +687,11 @@ fn virtual_list_100k_rows_renders_o_viewport_with_scroll_and_keyboard() {
     assert!(h.live_node_count() < 80);
 
     let top_h = h.backend.layout_of(h.find("vlist-top-spacer")).unwrap().height;
-    let bot_h = h.backend.layout_of(h.find("vlist-bottom-spacer")).unwrap().height;
+    let bot_h = h
+        .backend
+        .layout_of(h.find("vlist-bottom-spacer"))
+        .unwrap()
+        .height;
     assert!(top_h > 2_000_000.0);
     assert!(bot_h > 2_000_000.0);
 
@@ -555,37 +701,59 @@ fn virtual_list_100k_rows_renders_o_viewport_with_scroll_and_keyboard() {
     let after_pgdn: usize = h.text_of("vlist-selected").parse().unwrap();
     assert!(after_pgdn > 1);
     h.keydown("vlist", "ArrowUp", false);
-    assert_eq!(h.text_of("vlist-selected").parse::<usize>().unwrap(), after_pgdn - 1);
+    assert_eq!(
+        h.text_of("vlist-selected").parse::<usize>().unwrap(),
+        after_pgdn - 1
+    );
     h.keydown("vlist", "End", false);
     assert_eq!(h.text_of("vlist-selected"), "99999");
-    assert_eq!(h.raw_str(h.find("vlist-row-99999"), "ariaSelected"), Some("true"));
+    assert_eq!(
+        h.raw_str(h.find("vlist-row-99999"), "ariaSelected"),
+        Some("true")
+    );
     h.keydown("vlist", "Home", false);
     assert_eq!(h.text_of("vlist-selected"), "0");
 }
 
-#[component]
-fn WrappedVerticalSeparatorApp() -> Element {
-    rsx! {
-        view {
-            test_id: "wrap-row",
-            nv_style: TypedStyle::row()
+fn wrapped_vertical_separator_app() -> impl View {
+    Node::new()
+        .test_id("wrap-row")
+        .style(
+            TypedStyle::row()
                 .width_px(100.0)
                 .flex_wrap(FlexWrap::Wrap)
                 .align(FlexAlign::Center),
-            view { nv_style: TypedStyle::new().width_px(80.0).height_px(40.0) }
-            Separator { test_id: "sep-v", orientation: Orientation::Vertical }
-            view { nv_style: TypedStyle::new().width_px(80.0).height_px(20.0) }
-        }
-    }
+        )
+        .child(Node::new().style(TypedStyle::new().width_px(80.0).height_px(40.0)))
+        .child(
+            Separator::builder()
+                .test_id("sep-v")
+                .orientation(Orientation::Vertical)
+                .build(),
+        )
+        .child(Node::new().style(TypedStyle::new().width_px(80.0).height_px(20.0)))
 }
 
 /// A vertical rule spans its own flex line (`align-self: stretch`), never a percentage of the
 /// whole wrapping row: that feedback loop inflated the line and overflowed the row.
 #[test]
 fn vertical_separator_spans_its_flex_line_in_a_wrapping_centered_row() {
-    let h = UiHarness::new(WrappedVerticalSeparatorApp);
-    let sep = h.backend.layout_of(h.find("sep-v")).expect("separator layout");
-    let row = h.backend.layout_of(h.find("wrap-row")).expect("row layout");
-    assert_eq!((sep.width, sep.height), (1.0, 40.0), "separator spans line 1 only: {sep:?}");
-    assert_eq!(row.height, 60.0, "two lines (40 + 20) with no inflated line: {row:?}");
+    let h = UiHarness::new(wrapped_vertical_separator_app);
+    let sep = h
+        .backend
+        .layout_of(h.find("sep-v"))
+        .expect("separator layout");
+    let row = h
+        .backend
+        .layout_of(h.find("wrap-row"))
+        .expect("row layout");
+    assert_eq!(
+        (sep.width, sep.height),
+        (1.0, 40.0),
+        "separator spans line 1 only: {sep:?}"
+    );
+    assert_eq!(
+        row.height, 60.0,
+        "two lines (40 + 20) with no inflated line: {row:?}"
+    );
 }

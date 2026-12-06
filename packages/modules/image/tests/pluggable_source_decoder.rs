@@ -1,0 +1,261 @@
+//! End-to-end integration test proving custom [`AssetSource`] + custom [`ResourceDecoder`]
+//! plug cleanly into [`ImageCache`] (sync & async), preserve zero-alloc warm handle validation,
+//! and trim cleanly through [`MemoryPressureHub`].
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use nativeview_image::{
+    image_decoders, DataUriAssetSource, DecodeMode, DecodedImage, ImageCache, ImageDecodeError,
+    ImageDecodeParams, ImageDecoder, ImageFit, ImageLookup, PngResourceDecoder,
+};
+use nativeview_resources::{
+    AssetError, AssetPayload, AssetSource, AssetSourceChain, DecodedResource, DecoderChain,
+    MemoryPressureHub, MemoryPressureLevel, MemoryTrimParticipant,
+    ResourceDecoder,
+};
+use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
+
+nativeview_test_support::install_counting_allocator!();
+
+/// Custom raw-pixel format `"NVRAW"` + `[w, h, r, g, b, a]` decoded via [`ResourceDecoder`].
+struct CustomRawImageDecoder {
+    decode_calls: AtomicUsize,
+}
+
+impl ResourceDecoder<DecodedImage, ImageDecodeParams, ImageDecodeError> for CustomRawImageDecoder {
+    fn name(&self) -> &'static str {
+        "custom-nvraw"
+    }
+
+    fn can_decode(&self, bytes: &[u8]) -> bool {
+        bytes.len() == 11 && &bytes[..5] == b"NVRAW"
+    }
+
+    fn decode(
+        &self,
+        bytes: &[u8],
+        _params: &ImageDecodeParams,
+    ) -> Option<Result<DecodedResource<DecodedImage>, ImageDecodeError>> {
+        if !self.can_decode(bytes) {
+            return None;
+        }
+        self.decode_calls.fetch_add(1, Ordering::Relaxed);
+        let w = u32::from(bytes[5]);
+        let h = u32::from(bytes[6]);
+        let px = [bytes[7], bytes[8], bytes[9], bytes[10]];
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for _ in 0..(w * h) {
+            rgba.extend_from_slice(&px);
+        }
+        let img = DecodedImage::from_rgba(w, h, rgba);
+        Some(img.map(|i| {
+            let cost = i.byte_len();
+            DecodedResource::new(i, cost)
+        }))
+    }
+}
+
+/// Custom virtual scheme `custom://solid/<r>/<g>/<b>` returning `"NVRAW"` payloads.
+struct CustomSchemeAssetSource {
+    load_calls: AtomicUsize,
+}
+
+impl AssetSource for CustomSchemeAssetSource {
+    fn name(&self) -> &'static str {
+        "custom-scheme"
+    }
+
+    fn can_load(&self, uri: &str) -> bool {
+        uri.starts_with("custom://")
+    }
+
+    fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>> {
+        let rest = uri.strip_prefix("custom://")?;
+        self.load_calls.fetch_add(1, Ordering::Relaxed);
+        match rest {
+            "red" => Some(Ok(AssetPayload::new(vec![b'N', b'V', b'R', b'A', b'W', 4, 4, 255, 0, 0, 255]))),
+            "green" => Some(Ok(AssetPayload::new(vec![b'N', b'V', b'R', b'A', b'W', 8, 8, 0, 255, 0, 255]))),
+            _ => Some(Err(AssetError::NotFound)),
+        }
+    }
+}
+
+#[test]
+fn custom_asset_source_and_decoder_end_to_end_with_hub_trim() {
+    assert_counts_only_this_thread();
+
+    let source = Arc::new(CustomSchemeAssetSource {
+        load_calls: AtomicUsize::new(0),
+    });
+    let decoder = Arc::new(CustomRawImageDecoder {
+        decode_calls: AtomicUsize::new(0),
+    });
+
+    let cache = Arc::new(ImageCache::new(16, 4096));
+    cache.register_asset_source(Arc::clone(&source) as Arc<dyn AssetSource>);
+    cache.register_decoder(
+        Arc::clone(&decoder) as Arc<ImageDecoder>,
+    );
+
+    // 1. Synchronous load + decode through custom AssetSource + custom ResourceDecoder.
+    let (handle_opt, red) = cache.get_or_decode_with_handle("custom://red").unwrap();
+    let handle = handle_opt.expect("resident handle");
+    assert_eq!((red.width(), red.height()), (4, 4));
+    assert_eq!(&red.rgba()[..4], &[255, 0, 0, 255]);
+    assert_eq!(source.load_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(decoder.decode_calls.load(Ordering::Relaxed), 1);
+
+    // Warm lock-free handle validation allocates 0 bytes.
+    let (live, allocs) = count_allocs(|| cache.is_handle_live(handle));
+    assert!(live);
+    assert_eq!(allocs, 0, "warm ImageCache::is_handle_live must allocate 0 bytes");
+
+    // 2. Async worker pool load + decode through custom AssetSource + custom ResourceDecoder.
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_clone = Arc::clone(&wakes);
+    cache.set_wake_sink(Some(Arc::new(move || {
+        wakes_clone.fetch_add(1, Ordering::Relaxed);
+    })));
+    cache.set_decode_mode(DecodeMode::Async);
+
+    let pending = cache.lookup_or_enqueue_for_draw("custom://green", 64.0, 64.0, ImageFit::Contain, || None);
+    assert!(matches!(pending, ImageLookup::Pending { .. }));
+    cache.drain_workers();
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+    let hit = cache.lookup_or_enqueue_for_draw("custom://green", 64.0, 64.0, ImageFit::Contain, || None);
+    let ImageLookup::Hit { image: green, .. } = hit else {
+        panic!("expected cached Hit after worker drain");
+    };
+    assert_eq!((green.width(), green.height()), (8, 8));
+    assert_eq!(&green.rgba()[..4], &[0, 255, 0, 255]);
+    assert_eq!(cache.len(), 2);
+
+    // 3. MemoryPressureHub Critical trim evicts cached entries and invalidates lock-free handle.
+    let hub = MemoryPressureHub::new();
+    let _reg = hub.register_scoped(Arc::clone(&cache) as Arc<dyn MemoryTrimParticipant>);
+    let report = hub.notify(MemoryPressureLevel::Critical);
+    assert_eq!(report.participants_notified, 1);
+    assert_eq!(report.entries_evicted, 2);
+    assert!(report.bytes_freed >= 4 * 4 * 4 + 8 * 8 * 4);
+    assert!(cache.is_empty());
+    assert!(!cache.is_handle_live(handle));
+}
+
+#[test]
+fn data_uri_source_and_png_decoder_and_isolated_chains() {
+    let png = nativeview_image::encode_rgba_png(2, 2, &[10, 20, 30, 255].repeat(4)).unwrap();
+    let png_dec = PngResourceDecoder;
+    assert!(png_dec.can_decode(&png));
+    let decoded = png_dec
+        .decode(&png, &ImageDecodeParams::default())
+        .unwrap()
+        .unwrap();
+    assert_eq!((decoded.value.width(), decoded.value.height()), (2, 2));
+    assert_eq!(decoded.cost_bytes, 16);
+
+    // An isolated ImageCache only sees its explicit chains.
+    let sources = AssetSourceChain::with_sources([Arc::new(DataUriAssetSource::default()) as Arc<dyn AssetSource>]);
+    let decoders = DecoderChain::with_decoders([
+        Arc::new(PngResourceDecoder) as Arc<ImageDecoder>,
+    ]);
+    let cache = ImageCache::isolated(8, 1024, sources, decoders);
+    let uri = "data:image/rgba;width=1;height=1;base64,AP8A/w==";
+    let img = cache.get_or_decode(uri).unwrap();
+    assert_eq!((img.width(), img.height()), (1, 1));
+    assert!(matches!(cache.get_or_decode("custom://red"), Err(ImageDecodeError::UnsupportedFormat(_))));
+}
+
+#[test]
+fn process_wide_chains_serve_default_caches_but_not_isolated_ones() {
+    struct GlobalScheme;
+    impl AssetSource for GlobalScheme {
+        fn name(&self) -> &'static str {
+            "test-global-scheme"
+        }
+        fn can_load(&self, uri: &str) -> bool {
+            uri.starts_with("pluggable-global://")
+        }
+        fn load(&self, uri: &str) -> Option<Result<AssetPayload, AssetError>> {
+            self.can_load(uri).then(|| Ok(AssetPayload::new(vec![b'N', b'V', b'R', b'A', b'W', 2, 2, 1, 2, 3, 255])))
+        }
+    }
+    AssetSourceChain::global().register(Arc::new(GlobalScheme));
+    image_decoders().register(Arc::new(CustomRawImageDecoder { decode_calls: AtomicUsize::new(0) }));
+
+    let img = ImageCache::new(4, 4096).get_or_decode("pluggable-global://x").unwrap();
+    assert_eq!((img.width(), img.height(), &img.rgba()[..4]), (2, 2, &[1, 2, 3, 255][..]));
+    // PNG stays decodable through the seeded built-in behind the registered decoder.
+    let png = nativeview_image::encode_rgba_png(1, 1, &[9, 9, 9, 255]).unwrap();
+    assert_eq!(nativeview_image::decode_encoded_bytes_scaled(&png, None).unwrap().rgba(), &[9, 9, 9, 255]);
+
+    let isolated = ImageCache::isolated(4, 4096, AssetSourceChain::new(), DecoderChain::new());
+    assert!(isolated.get_or_decode("pluggable-global://x").is_err());
+    AssetSourceChain::global().unregister("test-global-scheme");
+    assert!(ImageCache::new(4, 4096).get_or_decode("pluggable-global://x").is_err());
+}
+
+#[test]
+fn source_errors_stay_typed_and_data_uris_are_capped() {
+    let cache = ImageCache::new(4, 4096);
+    cache.register_asset_source(Arc::new(CustomSchemeAssetSource { load_calls: AtomicUsize::new(0) }));
+    assert_eq!(cache.get_or_decode("custom://missing").unwrap_err(), ImageDecodeError::Asset(AssetError::NotFound));
+    assert_eq!(
+        cache.get_or_decode("data:image/png;base64,@@@@").unwrap_err(),
+        ImageDecodeError::Asset(AssetError::InvalidEncoding)
+    );
+    assert!(matches!(
+        cache.get_or_decode("data:image/rgba;base64,AP8A/w==").unwrap_err(),
+        ImageDecodeError::Asset(AssetError::InvalidUri(_))
+    ));
+    assert_eq!(
+        cache.get_or_decode("data:text/plain;base64,AAAA").unwrap_err(),
+        ImageDecodeError::Asset(AssetError::Unsupported)
+    );
+
+    let capped = DataUriAssetSource::with_max_bytes(8);
+    assert!(matches!(capped.load("data:image/png;base64,AAAAAAAAAAAA"), Some(Err(AssetError::TooLarge { limit: 8, .. }))));
+    let fits = capped.load("data:image/png;base64,AAAAAAAA").unwrap().unwrap();
+    assert_eq!((fits.bytes.len(), fits.media_type.as_deref()), (6, Some("image/png;base64")));
+}
+
+/// Panics on `"PANIC"` payloads.
+struct PanickingDecoder;
+
+impl ResourceDecoder<DecodedImage, ImageDecodeParams, ImageDecodeError> for PanickingDecoder {
+    fn name(&self) -> &'static str {
+        "test-panicking"
+    }
+    fn can_decode(&self, bytes: &[u8]) -> bool {
+        bytes == b"PANIC"
+    }
+    fn decode(&self, bytes: &[u8], _: &ImageDecodeParams) -> Option<Result<DecodedResource<DecodedImage>, ImageDecodeError>> {
+        assert!(!self.can_decode(bytes), "decoder bug");
+        None
+    }
+}
+
+#[test]
+fn a_panicking_decoder_fails_typed_and_enters_the_backoff() {
+    let cache = ImageCache::new(4, 4096);
+    cache.register_decoder(Arc::new(PanickingDecoder));
+    // `UEFOSUM=` is base64 for "PANIC".
+    let uri = "data:image/x-test;base64,UEFOSUM=";
+    assert_eq!(cache.get_or_decode(uri).unwrap_err(), ImageDecodeError::DecoderPanicked);
+    cache.set_decode_mode(DecodeMode::Sync);
+    assert!(matches!(cache.lookup_or_enqueue_for_draw(uri, 8.0, 8.0, ImageFit::Contain, || None), ImageLookup::Failed));
+    // Inside the backoff the decoder is not called again (no repeated panic per frame).
+    assert!(matches!(cache.lookup_or_enqueue_for_draw(uri, 8.0, 8.0, ImageFit::Contain, || None), ImageLookup::Failed));
+    assert_eq!(cache.decode_count(), 0);
+}
+
+#[test]
+fn decoder_errors_reach_cache_callers_typed() {
+    let cache = ImageCache::new(4, 4096);
+    // A PNG signature followed by garbage: the built-in PNG decoder's own error, not a string.
+    let uri = "data:image/png;base64,iVBORw0KGgoAAAAA";
+    assert!(matches!(cache.get_or_decode(uri).unwrap_err(), ImageDecodeError::InvalidPng(_)));
+    let bare = cache.get_or_decode("data:image/rgba;base64,AP8A/w==");
+    assert!(matches!(bare, Err(ImageDecodeError::Asset(AssetError::InvalidUri(_)))));
+}

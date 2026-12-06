@@ -103,12 +103,30 @@ NvGtkHost::NvGtkHost(GtkHostConfig config)
 
   (void)session_->runtime().set_paragraph_measurer(&NvGtkHost::measure_trampoline, &NvGtkHost::hit_test_trampoline, this);
   install_wake_poster();
+#if GLIB_CHECK_VERSION(2, 64, 0)
+  memory_monitor_ = g_memory_monitor_dup_default();
+  if (memory_monitor_ != nullptr) {
+    memory_monitor_handler_ = g_signal_connect(
+        memory_monitor_, "low-memory-warning",
+        host::to_gcallback(&NvGtkHost::on_low_memory_warning), this);
+  }
+#endif
 }
 
 NvGtkHost::~NvGtkHost() {
   alive_->store(false, std::memory_order_release);
   session_->set_wake_poster({});
   session_->set_event_sink({});
+#if GLIB_CHECK_VERSION(2, 64, 0)
+  if (memory_monitor_ != nullptr) {
+    if (memory_monitor_handler_ != 0u) {
+      g_signal_handler_disconnect(memory_monitor_, memory_monitor_handler_);
+      memory_monitor_handler_ = 0u;
+    }
+    g_object_unref(memory_monitor_);
+    memory_monitor_ = nullptr;
+  }
+#endif
   detach_window_resize();
   detach_surface_scale();
   if (viewport_widget_ != nullptr) {
@@ -199,10 +217,31 @@ bool NvGtkHost::attach_shared_module(NvModuleHandle module, std::string_view sur
                                           out_error, out_message);
 }
 
+void NvGtkHost::notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
+  if (session_) (void)session_->notify_memory_pressure(level);
+  components_.notify_memory_pressure(level);
+}
+
+#if GLIB_CHECK_VERSION(2, 64, 0)
+void NvGtkHost::on_low_memory_warning(GMemoryMonitor*, GMemoryMonitorWarningLevel level,
+                                      gpointer user_data) {
+  auto* host = static_cast<NvGtkHost*>(user_data);
+  if (host == nullptr || !host->alive_->load(std::memory_order_acquire)) return;
+  const NvMemoryPressureLevel mapped =
+      level >= G_MEMORY_MONITOR_WARNING_LEVEL_CRITICAL
+          ? NV_MEMORY_PRESSURE_CRITICAL
+          : level >= G_MEMORY_MONITOR_WARNING_LEVEL_MEDIUM
+                ? NV_MEMORY_PRESSURE_BACKGROUND
+                : NV_MEMORY_PRESSURE_MODERATE;
+  host->notify_memory_pressure(mapped);
+}
+#endif
+
 void NvGtkHost::hibernate() noexcept {
   hibernated_ = true;
   cancel_tick_pacing();
   update_live_paint_timer();
+  notify_memory_pressure(NV_MEMORY_PRESSURE_BACKGROUND);
   components_.prune_resources();
 }
 

@@ -14,7 +14,7 @@ use std::task::{Wake, Waker};
 /// `clear_sink`, `SurfaceRuntime::destroy`, or mutating runtime methods on the same thread.
 pub type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 
-/// Coalesced cross-thread wake notifier shared by in-process async frontends (`DioxusRuntimeApp`),
+/// Coalesced cross-thread wake notifier shared by in-process async frontends (`ReactiveRuntimeApp`),
 /// background workers, and the C ABI `set_wake_callback` hook.
 ///
 /// Multiple `trigger()` / `Waker::wake()` calls before [`Self::take_pending`] coalesce into a
@@ -210,7 +210,7 @@ impl WakeBridge {
 
 /// An app's async-task waker: a [`WakeBridge::detachable_waker`] plus its bridge, re-targetable
 /// to the runtime's single bridge via [`Self::install`]. Every in-process app frontend
-/// (`DioxusRuntimeApp`, `NvAppAdapter`) polls its tasks with [`Self::waker`], so a task woken
+/// (`ReactiveRuntimeApp`, `NvAppAdapter`) polls its tasks with [`Self::waker`], so a task woken
 /// off-dispatch (a timer, a fetch) triggers the host's frame request.
 pub struct AppWake {
     // Declared FIRST so dropping an `AppWake` silences zombie wakers before anything else drops.

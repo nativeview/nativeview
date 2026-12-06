@@ -36,7 +36,7 @@ r.finish().unwrap();
 ## Dependency Invariants
 
 - **Depends ONLY on**: `nativeview-abi-macros` (zero-dependency proc-macro crate), keeping the core DAG strictly acyclic below `nativeview-abi`.
-- **Must NOT depend on**: `nativeview-abi`, `dioxus*`, `serde*`, platform crates, or `packages/modules/*`.
+- **Must NOT depend on**: `nativeview-abi`, `serde*`, platform crates, or `packages/modules/*`.
 
 ## Verification
 

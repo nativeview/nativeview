@@ -1,7 +1,7 @@
 //! Widget-specific `NvTable` definitions (`WidgetStyle`, `WidgetAction`) and canonical
 //! `WidgetActionPayload` `FlatResource`.
 
-use nativeview_codec::NvCodec;
+use nativeview_codec::{read_flat_op_padded_bytes, write_flat_op_bytes_words, NvCodec};
 use nativeview_hash::Key64;
 use nativeview_store::{FlatResource, NodeId, NvTable, Res, Str, Transaction, ValidatedWords, WordEnum};
 
@@ -80,42 +80,15 @@ impl WidgetActionPayload {
     /// Validates a little-endian raw byte buffer (such as one returned by
     /// `nv_widget_batch_resource_payload`) and returns the exact unpadded canonical payload slice.
     pub fn decode_canonical_bytes(raw_le_bytes: &[u8]) -> Option<&[u8]> {
-        if raw_le_bytes.len() < 4 || !raw_le_bytes.len().is_multiple_of(4) {
-            return None;
-        }
-        let len_bytes: [u8; 4] = raw_le_bytes[0..4].try_into().ok()?;
-        let byte_len = u32::from_le_bytes(len_bytes) as usize;
-        if byte_len > MAX_ACTION_PAYLOAD_BYTES {
-            return None;
-        }
-        let expected_total = 4 + byte_len.div_ceil(4) * 4;
-        if raw_le_bytes.len() != expected_total {
-            return None;
-        }
-        let pad_slice = &raw_le_bytes[4 + byte_len..];
-        if pad_slice.iter().any(|&b| b != 0) {
-            return None;
-        }
-        Some(&raw_le_bytes[4..4 + byte_len])
+        let mut pos = 0;
+        let payload =
+            read_flat_op_padded_bytes(raw_le_bytes, &mut pos, MAX_ACTION_PAYLOAD_BYTES as u32).ok()?;
+        (pos == raw_le_bytes.len()).then_some(payload)
     }
     /// Encodes a borrowed payload slice directly into `u32` words without allocating a `Vec<u8>`.
     #[inline]
     pub fn write_slice_words(bytes: &[u8], out: &mut Vec<u32>) -> bool {
-        if bytes.len() > MAX_ACTION_PAYLOAD_BYTES {
-            return false;
-        }
-        let Ok(byte_len) = u32::try_from(bytes.len()) else {
-            return false;
-        };
-        let word_count = bytes.len().div_ceil(4);
-        out.reserve(1 + word_count);
-        out.push(byte_len);
-        for chunk in bytes.chunks(4) {
-            let mut word = [0u8; 4];
-            word[..chunk.len()].copy_from_slice(chunk);
-            out.push(u32::from_le_bytes(word));
-        }
-        true
+        write_flat_op_bytes_words(out, bytes, MAX_ACTION_PAYLOAD_BYTES)
     }
 }
 
@@ -193,64 +166,41 @@ pub struct WidgetAction {
     pub payload: Res<WidgetActionPayload>,
 }
 
-/// Ergonomic value builder for writing [`WidgetStyle`] rows into a `NodeStore` transaction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct WidgetStyleRow {
-    pub flags: u8,
-    pub image_accent_mode: ImageAccentMode,
-}
-
-impl WidgetStyleRow {
+/// Fluent `WIDGET_STYLE_*` flag builders over the generated [`WidgetStyleValue`].
+impl WidgetStyleValue {
     #[inline]
-    pub const fn new() -> Self {
-        Self {
-            flags: 0,
-            image_accent_mode: ImageAccentMode::Auto,
-        }
-    }
-
-    #[inline]
-    pub const fn accentable(mut self, enabled: bool) -> Self {
+    const fn with_style_flag(mut self, flag: u8, enabled: bool) -> Self {
         if enabled {
-            self.flags |= WIDGET_STYLE_ACCENTABLE;
+            self.style_flags |= flag;
         } else {
-            self.flags &= !WIDGET_STYLE_ACCENTABLE;
+            self.style_flags &= !flag;
         }
         self
     }
 
+    /// Sets or clears [`WIDGET_STYLE_ACCENTABLE`].
     #[inline]
-    pub const fn privacy_sensitive(mut self, enabled: bool) -> Self {
-        if enabled {
-            self.flags |= WIDGET_STYLE_PRIVACY_SENSITIVE;
-        } else {
-            self.flags &= !WIDGET_STYLE_PRIVACY_SENSITIVE;
-        }
-        self
+    pub const fn accentable(self, enabled: bool) -> Self {
+        self.with_style_flag(WIDGET_STYLE_ACCENTABLE, enabled)
     }
 
+    /// Sets or clears [`WIDGET_STYLE_PRIVACY_SENSITIVE`].
     #[inline]
-    pub const fn container_relative_shape(mut self, enabled: bool) -> Self {
-        if enabled {
-            self.flags |= WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE;
-        } else {
-            self.flags &= !WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE;
-        }
-        self
+    pub const fn privacy_sensitive(self, enabled: bool) -> Self {
+        self.with_style_flag(WIDGET_STYLE_PRIVACY_SENSITIVE, enabled)
     }
 
+    /// Sets or clears [`WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE`].
+    #[inline]
+    pub const fn container_relative_shape(self, enabled: bool) -> Self {
+        self.with_style_flag(WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, enabled)
+    }
+
+    /// Sets the tinted/accented image rendering mode.
     #[inline]
     pub const fn image_accent_mode(mut self, mode: ImageAccentMode) -> Self {
         self.image_accent_mode = mode;
         self
-    }
-
-    /// Writes this row onto `node` inside `tx`.
-    #[inline]
-    pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
-        tx.edit::<WidgetStyle>(node)
-            .style_flags(row.flags)
-            .image_accent_mode(row.image_accent_mode);
     }
 }
 

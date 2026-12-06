@@ -5,8 +5,8 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use nativeview_studio_workspace::theme::{LayoutMetrics, XRayPalette, author_tone, studio_theme};
-use nativeview_studio_workspace::{AccentTheme, StudioConfig};
+use nativeview_studio_workspace_app::theme::{LayoutMetrics, XRayPalette, author_tone, studio_theme};
+use nativeview_studio_workspace_app::{AccentTheme, StudioConfig};
 use nativeview_system_env::{ColorScheme, ContrastLevel};
 use nativeview_ui::Appearance;
 

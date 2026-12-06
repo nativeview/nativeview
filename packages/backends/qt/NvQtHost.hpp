@@ -99,6 +99,11 @@ class QtHost {
   [[nodiscard]] const QtPaintRegistry& paint_components() const noexcept { return paint_components_; }
   [[nodiscard]] QtPaintRegistry& paint_components() noexcept { return paint_components_; }
   void prune_paint_resources() noexcept { paint_components_.prune_resources(); }
+  /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to the runtime hub and component caches.
+  void notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
+    if (session_) (void)session_->notify_memory_pressure(level);
+    paint_components_.notify_memory_pressure(level);
+  }
   /// Invalidates every live time-varying `QtPaintComponent` node; returns `true` if any remain live.
   bool tick_live_paint() noexcept;
   [[nodiscard]] bool has_live_paint_timer() const noexcept;

@@ -10,23 +10,25 @@
 mod cells;
 mod styles;
 
-use dioxus_core::{provide_context, try_consume_context, use_hook, EventHandler};
-use dioxus_core_macro::Props;
-use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nativeview_abi::ColorRgba;
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::TableAttr;
-use nativeview_tables::tables::TextAlign;
+use nativeview_abi::{ColorRgba, InteractionEvent};
+use nativeview_reactive::{
+    create_effect, provide_context, try_use_context, untrack, Callback, LocalSignal,
+};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaRole, AriaTriState, TextAlign};
+use nativeview_tables::{CursorKind, StylePatchExt};
+use nativeview_view::{
+    component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
+};
 
-use crate::components::interactive::{active_bg, hover_bg};
+use crate::components::interactive::{active_bg, hover_bg, InteractionProps};
 use crate::theme::{composite, use_theme};
 
 pub use cells::{TableCell, TableHeaderCell};
 pub use styles::{TableAlign, TableHeaderScope};
 
 use styles::{
-    table_semantics_attr, table_wrapper_style, tag_attr, TableSemanticsSpec,
-    TableTag,
+    push_table_semantics_mod, push_tag_mod, table_wrapper_style, TableSemanticsSpec, TableTag,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -45,247 +47,295 @@ enum TableSectionKind {
 }
 
 pub(super) fn use_table_context() -> TableContext {
-    try_consume_context::<Signal<TableContext>>().map_or_default(|sig| *sig.read())
+    try_use_context::<LocalSignal<TableContext>>().map_or_default(LocalSignal::get)
 }
 
 /// Root semantic table container (`<table>` on Web, AccessKit `Role::Table` on native) wrapped in
 /// a rounded border container (horizontally scrollable unless `sticky_header` is enabled).
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn Table(
-    #[props(default)] caption: Option<String>,
-    #[props(default)] dense: bool,
-    #[props(default)] striped: bool,
-    #[props(default)] sticky_header: bool,
-    #[props(default)] row_count: Option<u32>,
-    #[props(default)] col_count: Option<u32>,
-    #[props(default)] aria_label: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-    #[props(default)] nv_table: Option<TableAttr>,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] wrapper_test_id: Option<String>,
-    children: Element,
-) -> Element {
-    let theme = use_theme();
-    let next_ctx = TableContext {
-        dense,
-        striped,
-        sticky_header,
-    };
-    let mut ctx = use_hook(|| provide_context(Signal::new(next_ctx)));
-    if *ctx.peek() != next_ctx {
-        ctx.set(next_ctx);
-    }
+    #[prop(default)] caption: OptTextProp,
+    #[prop(default)] dense: Prop<bool>,
+    #[prop(default)] striped: Prop<bool>,
+    #[prop(default)] sticky_header: Prop<bool>,
+    #[prop(default)] row_count: OptProp<u32>,
+    #[prop(default)] col_count: OptProp<u32>,
+    #[prop(default)] aria_label: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] wrapper_test_id: OptTextProp,
+    children: AnyView,
+) -> impl nativeview_view::View {
+    let caption = caption.into_copy();
+    let dense = dense.into_copy();
+    let striped = striped.into_copy();
+    let sticky_header = sticky_header.into_copy();
+    let row_count = row_count.into_copy();
+    let col_count = col_count.into_copy();
+    let nv_style = nv_style.into_copy();
 
-    let table_meta = table_semantics_attr(TableSemanticsSpec {
-        row_count: row_count.unwrap_or(0),
-        col_count: col_count.unwrap_or(0),
-        ..Default::default()
+    let ctx_sig = LocalSignal::new(untrack(|| TableContext {
+        dense: dense.get(),
+        striped: striped.get(),
+        sticky_header: sticky_header.get(),
+    }));
+    provide_context(ctx_sig);
+
+    create_effect(move || {
+        let next = TableContext {
+            dense: dense.get(),
+            striped: striped.get(),
+            sticky_header: sticky_header.get(),
+        };
+        if untrack(|| ctx_sig.get()) != next {
+            ctx_sig.set(next);
+        }
     });
-    let combined_table = TableAttr::chain_all([tag_attr(TableTag::Table), table_meta, nv_table]);
+
+    let mut table_mods = ModifierList::new();
+    push_tag_mod(&mut table_mods, TableTag::Table);
+    push_table_semantics_mod(
+        &mut table_mods,
+        Prop::Derived(Box::new(move || TableSemanticsSpec {
+            row_count: row_count.get().unwrap_or(0),
+            col_count: col_count.get().unwrap_or(0),
+            ..Default::default()
+        })),
+    );
+    table_mods.extend_list(with);
 
     // On Web with `web-html`, native `<caption>` names the `<table>` directly; avoid duplicating it
     // into `aria-label`. Without `web-html`, fall back to `caption` as `accessibility_label`.
     #[cfg(feature = "web-html")]
     let effective_label = aria_label;
     #[cfg(not(feature = "web-html"))]
-    let effective_label = aria_label.or_else(|| caption.clone());
-
-    let wrap_style = table_wrapper_style(&theme, sticky_header);
-    let table_style = TypedStyle::new()
-        .width_pct(100.0)
-        .merge_opt(nv_style.as_ref());
-    let cap_pad_y = if dense { theme.spacing.xs } else { theme.spacing.sm };
-    let table_children = if let Some(cap_text) = caption {
-        rsx! {
-            view {
-                nv_table: tag_attr(TableTag::Caption),
-                nv_style: TypedStyle::new()
-                    .padding_xy(theme.spacing.md, cap_pad_y)
-                    .bg(theme.surface.subtle)
-                    .color(theme.text.secondary)
-                    .font_size(theme.typography.label.size)
-                    .font_weight(theme.typography.label.weight)
-                    .line_height_ratio(theme.typography.label.line_height)
-                    .text_align(TextAlign::Left),
-                text { "{cap_text}" }
-            }
-            {children}
-        }
-    } else {
-        children
+    let effective_label = {
+        let aria_label = aria_label.into_copy();
+        OptTextProp::Derived(Box::new(move || aria_label.get().or_else(|| caption.get())))
     };
 
-    rsx! {
-        view {
-            test_id: wrapper_test_id,
-            nv_style: wrap_style,
-            view {
-                test_id: test_id,
-                accessibility_role: "table",
-                accessibility_label: effective_label,
-                nv_table: combined_table,
-                nv_style: table_style,
-                {table_children}
-            }
-        }
-    }
+    let caption_view = Show::new(
+        move || caption.with(Option::is_some),
+        move || {
+            let mut cap_mods = ModifierList::new();
+            push_tag_mod(&mut cap_mods, TableTag::Caption);
+            Node::new()
+                .with(cap_mods)
+                .style(move || {
+                    let theme = use_theme();
+                    let cap_pad_y = if dense.get() {
+                        theme.spacing.xs
+                    } else {
+                        theme.spacing.sm
+                    };
+                    TypedStyle::new()
+                        .padding_xy(theme.spacing.md, cap_pad_y)
+                        .bg(theme.surface.subtle)
+                        .color(theme.text.secondary)
+                        .font_size(theme.typography.label.size)
+                        .font_weight(theme.typography.label.weight)
+                        .line_height_ratio(theme.typography.label.line_height)
+                        .text_align(TextAlign::Left)
+                })
+                .child(Text(move || caption.get().unwrap_or_default()))
+        },
+    );
+
+    Node::new()
+        .test_id(wrapper_test_id)
+        .style(move || {
+            let theme = use_theme();
+            table_wrapper_style(&theme, sticky_header.get())
+        })
+        .child(
+            Node::new()
+                .test_id(test_id)
+                .with(AriaProps::new().role(AriaRole::Table).label(effective_label))
+                .with(table_mods)
+                .style(move || {
+                    let base = TypedStyle::new().width_pct(100.0);
+                    nv_style.with(|extra| base.merge_opt(extra.as_ref()))
+                })
+                .child((caption_view, children)),
+        )
 }
 
 /// Semantic table header section (`<thead>` on Web).
 #[component]
 pub fn TableHead(
-    #[props(default)] nv_style: Option<TypedStyle>,
-    #[props(default)] nv_table: Option<TableAttr>,
-    #[props(default)] test_id: Option<String>,
-    children: Element,
-) -> Element {
-    let theme = use_theme();
-    let ctx = use_table_context();
-    use_hook(|| provide_context(TableSectionKind::Head));
-    let mut style = TypedStyle::new().bg(theme.surface.subtle);
-    if ctx.sticky_header {
-        style = style.position_sticky().inset_top_px(0.0).z_index(1);
-    }
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    #[prop(default)] test_id: OptTextProp,
+    children: AnyView,
+) -> impl nativeview_view::View {
+    provide_context(TableSectionKind::Head);
+    let nv_style = nv_style.into_copy();
+    let mut mods = ModifierList::new();
+    push_tag_mod(&mut mods, TableTag::Thead);
+    mods.extend_list(with);
 
-    rsx! {
-        view {
-            test_id: test_id,
-            nv_table: TableAttr::chain_opt(tag_attr(TableTag::Thead), nv_table),
-            nv_style: style.merge_opt(nv_style.as_ref()),
-            {children}
-        }
-    }
+    Node::new()
+        .test_id(test_id)
+        .with(mods)
+        .style(move || {
+            let theme = use_theme();
+            let ctx = use_table_context();
+            let mut style = TypedStyle::new().bg(theme.surface.subtle);
+            if ctx.sticky_header {
+                style = style.position_sticky().inset_top_px(0.0).z_index(1);
+            }
+            nv_style.with(|extra| style.merge_opt(extra.as_ref()))
+        })
+        .child(children)
 }
 
 /// Semantic table body section (`<tbody>` on Web).
 #[component]
 pub fn TableBody(
-    #[props(default)] nv_style: Option<TypedStyle>,
-    #[props(default)] nv_table: Option<TableAttr>,
-    #[props(default)] test_id: Option<String>,
-    children: Element,
-) -> Element {
-    use_hook(|| provide_context(TableSectionKind::Body));
-    rsx! {
-        view {
-            test_id: test_id,
-            nv_table: TableAttr::chain_opt(tag_attr(TableTag::Tbody), nv_table),
-            nv_style: TypedStyle::new().merge_opt(nv_style.as_ref()),
-            {children}
-        }
-    }
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    #[prop(default)] test_id: OptTextProp,
+    children: AnyView,
+) -> impl nativeview_view::View {
+    provide_context(TableSectionKind::Body);
+    let nv_style = nv_style.into_copy();
+    let mut mods = ModifierList::new();
+    push_tag_mod(&mut mods, TableTag::Tbody);
+    mods.extend_list(with);
+
+    Node::new()
+        .test_id(test_id)
+        .with(mods)
+        .style(move || nv_style.with(|extra| TypedStyle::new().merge_opt(extra.as_ref())))
+        .child(children)
 }
 
 /// Semantic table footer section (`<tfoot>` on Web).
 #[component]
 pub fn TableFoot(
-    #[props(default)] nv_style: Option<TypedStyle>,
-    #[props(default)] nv_table: Option<TableAttr>,
-    #[props(default)] test_id: Option<String>,
-    children: Element,
-) -> Element {
-    let theme = use_theme();
-    use_hook(|| provide_context(TableSectionKind::Foot));
-    let style = TypedStyle::new()
-        .bg(theme.surface.subtle)
-        .font_weight(600)
-        .merge_opt(nv_style.as_ref());
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    #[prop(default)] test_id: OptTextProp,
+    children: AnyView,
+) -> impl nativeview_view::View {
+    provide_context(TableSectionKind::Foot);
+    let nv_style = nv_style.into_copy();
+    let mut mods = ModifierList::new();
+    push_tag_mod(&mut mods, TableTag::Tfoot);
+    mods.extend_list(with);
 
-    rsx! {
-        view {
-            test_id: test_id,
-            nv_table: TableAttr::chain_opt(tag_attr(TableTag::Tfoot), nv_table),
-            nv_style: style,
-            {children}
-        }
-    }
+    Node::new()
+        .test_id(test_id)
+        .with(mods)
+        .style(move || {
+            let theme = use_theme();
+            let base = TypedStyle::new()
+                .bg(theme.surface.subtle)
+                .font_weight(600);
+            nv_style.with(|extra| base.merge_opt(extra.as_ref()))
+        })
+        .child(children)
 }
 
 /// Semantic table row (`<tr>` on Web, AccessKit `Role::Row` on native).
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn TableRow(
-    #[props(default)] row_index: Option<u32>,
-    #[props(default)] even: Option<bool>,
-    #[props(default)] selected: bool,
-    #[props(default)] on_press: Option<EventHandler<()>>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-    #[props(default)] nv_table: Option<TableAttr>,
-    #[props(default)] test_id: Option<String>,
-    children: Element,
-) -> Element {
-    let theme = use_theme();
-    let ctx = use_table_context();
-    let section = try_consume_context::<TableSectionKind>().unwrap_or_default();
+    #[prop(default)] row_index: OptProp<u32>,
+    #[prop(default)] even: OptProp<bool>,
+    #[prop(default)] selected: Prop<bool>,
+    #[prop(optional, strip_option, into)] on_press: Option<Callback<()>>,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    #[prop(default)] test_id: OptTextProp,
+    children: AnyView,
+) -> impl nativeview_view::View {
+    let section = try_use_context::<TableSectionKind>().unwrap_or_default();
+    let row_index = row_index.into_copy();
+    let even = even.into_copy();
+    let selected = selected.into_copy();
+    let nv_style = nv_style.into_copy();
 
-    let row_meta = table_semantics_attr(TableSemanticsSpec {
-        row_index: row_index.unwrap_or(0),
-        ..Default::default()
-    });
-    let combined_table = TableAttr::chain_all([tag_attr(TableTag::Tr), row_meta, nv_table]);
+    let mut mods = ModifierList::new();
+    push_tag_mod(&mut mods, TableTag::Tr);
+    push_table_semantics_mod(
+        &mut mods,
+        Prop::Derived(Box::new(move || TableSemanticsSpec {
+            row_index: row_index.get().unwrap_or(0),
+            ..Default::default()
+        })),
+    );
+    mods.extend_list(with);
 
-    // Only `TableBody` rows are striped (never `TableHead` or `TableFoot`). Callers may pass
-    // `even` explicitly (e.g. headerless tables); otherwise 1-based `row_index` stripes alternating
-    // body rows (header = 1, body = 2, 3, ... -> odd > 1).
-    let is_striped_row = ctx.striped
-        && section == TableSectionKind::Body
-        && even.unwrap_or_else(|| row_index.is_some_and(|i| i > 1 && i % 2 == 1));
-    let base_bg = if selected {
-        composite(theme.state.selected, theme.surface.base)
-    } else if is_striped_row {
-        theme.surface.canvas
-    } else {
-        ColorRgba::TRANSPARENT
+    let has_press = on_press.is_some();
+    let row_style = move || {
+        let theme = use_theme();
+        let ctx = use_table_context();
+        let cur_selected = selected.get();
+        let cur_row_index = row_index.get();
+        let cur_even = even.get();
+
+        // Only `TableBody` rows are striped (never `TableHead` or `TableFoot`). Callers may pass
+        // `even` explicitly (e.g. headerless tables); otherwise 1-based `row_index` stripes
+        // alternating body rows (header = 1, body = 2, 3, ... -> odd > 1).
+        let is_striped_row = ctx.striped
+            && section == TableSectionKind::Body
+            && cur_even.unwrap_or_else(|| cur_row_index.is_some_and(|i| i > 1 && i % 2 == 1));
+        let base_bg = if cur_selected {
+            composite(theme.state.selected, theme.surface.base)
+        } else if is_striped_row {
+            theme.surface.canvas
+        } else {
+            ColorRgba::TRANSPARENT
+        };
+
+        // Reserve a 1px transparent border on every row (matching interactive focus-visible ring
+        // geometry without drawing double borders around cells on Skia/Taffy).
+        let mut style = TypedStyle::new()
+            .flex_row()
+            .border(1.0, ColorRgba::TRANSPARENT)
+            .margin_top(-1.0);
+        if base_bg.a > 0 {
+            style = style.bg(base_bg);
+        }
+        if has_press {
+            let hover = hover_bg(&theme, base_bg);
+            let active = active_bg(&theme, base_bg);
+            let focus_border = theme.border.focus;
+            style = style
+                .cursor(CursorKind::Pointer)
+                .on_hover_with(|p| p.bg(hover))
+                .on_active_with(|p| p.bg(active))
+                .on_focus_visible_with(|p| p.border_color(focus_border));
+        }
+        nv_style.with(|extra| style.merge_opt(extra.as_ref()))
     };
 
-    // Reserve a 1px transparent border on every row (matching interactive focus-visible ring
-    // geometry without drawing double borders around cells on Skia/Taffy).
-    let mut style = TypedStyle::new()
-        .flex_row()
-        .border(1.0, ColorRgba::TRANSPARENT)
-        .margin_top(-1.0);
-    if base_bg.a > 0 {
-        style = style.bg(base_bg);
-    }
-
-    let aria_selected = selected.then_some("true");
+    let mut node = Node::new()
+        .test_id(test_id)
+        .with(
+            AriaProps::new()
+                .role(AriaRole::Row)
+                .selected(move || selected.get().then_some(AriaTriState::True)),
+        )
+        .with(mods)
+        .style(row_style);
 
     if let Some(handler) = on_press {
-        let hover = hover_bg(&theme, base_bg);
-        let active = active_bg(&theme, base_bg);
-        let focus_border = theme.border.focus;
-        style = style
-            .cursor(CursorKind::Pointer)
-            .on_hover_with(|p| p.bg(hover))
-            .on_active_with(|p| p.bg(active))
-            .on_focus_visible_with(|p| p.border_color(focus_border));
-        rsx! {
-            view {
-                test_id: test_id,
-                accessibility_role: "row",
-                "aria-selected": aria_selected,
-                tab_index: 0,
-                onpress: move |_| handler.call(()),
-                onkeydown: move |ev: KeyEvent| {
-                    if crate::components::inputs::actions::is_activation_key(&ev) {
-                        ev.stop_propagation();
-                        handler.call(());
-                    }
-                },
-                nv_table: combined_table,
-                nv_style: style.merge_opt(nv_style.as_ref()),
-                {children}
-            }
-        }
-    } else {
-        rsx! {
-            view {
-                test_id: test_id,
-                accessibility_role: "row",
-                "aria-selected": aria_selected,
-                nv_table: combined_table,
-                nv_style: style.merge_opt(nv_style.as_ref()),
-                {children}
-            }
-        }
+        node = node
+            .with(InteractionProps::new().tab_index(Some(0i16)))
+            .on_press(move |_| {
+                let _ = handler.try_call(());
+            })
+            .on_key(InteractionEvent::KeyDown, move |cx| {
+                if crate::components::inputs::actions::is_activation_key(cx.event()) {
+                    cx.stop_propagation();
+                    let _ = handler.try_call(());
+                }
+            });
     }
+
+    node.child(children)
 }

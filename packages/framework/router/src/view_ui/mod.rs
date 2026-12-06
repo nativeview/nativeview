@@ -1,13 +1,13 @@
-//! `nativeview-reactive` + `nativeview-view` router integration (`feature = "view"`).
+//! `nativeview-reactive` + `nativeview-view` router integration.
 //!
 //! Provides zero-VDOM reactive routing primitives:
 //! - [`NavDriver`], [`WebHistoryNavDriver`], [`Navigator`], and [`TabNavigator`] backed by
 //!   `StateSlab` (`Signal<FlatStr>` / `Signal<u32>` / `Signal<u64>`) and `use_local_from`
 //!   rehydration with `on_cleanup` history teardown.
-//! - Reactive hooks: [`use_router`] / [`use_navigator`], [`try_use_router`] / [`try_use_navigator`],
+//! - Reactive hooks: [`use_router`], [`try_use_router`],
 //!   [`use_route`], [`use_params`], [`use_query`], [`use_active_modal`], [`use_tab_navigator`],
 //!   [`try_use_tab_navigator`], and [`use_active_tab`].
-//! - Declarative `View` components: [`RouterProvider`], [`Tabs`] (alias [`TabRouterProvider`]),
+//! - Declarative `View` components: [`RouterProvider`], [`Tabs`],
 //!   [`Outlet`], [`ModalHost`], and [`Link`].
 
 mod components;
@@ -26,7 +26,7 @@ use crate::route::Routable;
 use crate::stack::{NavigationError, NavigationTransition};
 use crate::tabs::TabRouterState;
 
-pub use components::{RouterProvider, TabRouterProvider, Tabs};
+pub use components::{RouterProvider, Tabs};
 pub(crate) use driver::{SharedDriver, SharedTabDriver};
 pub use driver::{NavDriver, WebHistoryNavDriver};
 pub use elements::{Link, ModalHost, Outlet};
@@ -233,7 +233,7 @@ impl<R: Routable> Navigator<R> {
     }
 }
 
-/// Tab-aware reactive navigation handle provided by [`Tabs`] / [`TabRouterProvider`].
+/// Tab-aware reactive navigation handle provided by [`Tabs`].
 pub struct TabNavigator<T: Copy + Eq + Ord + 'static, R: Routable> {
     pub(crate) state: LocalSignal<Rc<RefCell<TabRouterState<T, R>>>>,
     pub(crate) rev: Signal<u64>,
@@ -318,18 +318,6 @@ pub fn try_use_router<R: Routable>() -> Option<Navigator<R>> {
     try_use_context::<Navigator<R>>()
 }
 
-/// Alias for [`use_router`] matching the Dioxus router API.
-#[inline]
-pub fn use_navigator<R: Routable>() -> Navigator<R> {
-    use_router::<R>()
-}
-
-/// Fallible alias for [`try_use_router`].
-#[inline]
-pub fn try_use_navigator<R: Routable>() -> Option<Navigator<R>> {
-    try_use_router::<R>()
-}
-
 /// Returns a reactive [`Memo<R>`] tracking the active route of the enclosing router.
 pub fn use_route<R: Routable>() -> Memo<R> {
     let nav = use_router::<R>();
@@ -368,10 +356,10 @@ pub fn use_active_modal<R: Routable>() -> Memo<Option<R>> {
     })
 }
 
-/// Returns the [`TabNavigator<T, R>`] from the nearest enclosing [`Tabs`] / [`TabRouterProvider`].
+/// Returns the [`TabNavigator<T, R>`] from the nearest enclosing [`Tabs`].
 pub fn use_tab_navigator<T: Copy + Eq + Ord + 'static, R: Routable>() -> TabNavigator<T, R> {
     try_use_tab_navigator::<T, R>()
-        .expect("use_tab_navigator called outside a Tabs / TabRouterProvider scope")
+        .expect("use_tab_navigator called outside a Tabs scope")
 }
 
 /// Fallible variant of [`use_tab_navigator`].
@@ -391,10 +379,10 @@ pub fn use_active_tab<T: Copy + Eq + Ord + 'static, R: Routable>() -> Memo<T> {
 /// Convenient prelude for `nativeview-view` routing apps.
 pub mod prelude {
     pub use super::{
-        try_use_navigator, try_use_router, try_use_tab_navigator, use_active_modal, use_active_tab,
-        use_navigator, use_params, use_query, use_route, use_router, use_tab_navigator, Link,
+        try_use_router, try_use_tab_navigator, use_active_modal, use_active_tab,
+        use_params, use_query, use_route, use_router, use_tab_navigator, Link,
         ModalHost, NavDriver, Navigator, Outlet, RouteRenderer, RouterProvider, TabNavigator,
-        TabRouterProvider, Tabs, WebHistoryNavDriver,
+        Tabs, WebHistoryNavDriver,
     };
     pub use crate::deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};
     pub use crate::define_routes;

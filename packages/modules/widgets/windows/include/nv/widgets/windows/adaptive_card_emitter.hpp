@@ -224,7 +224,7 @@ class AdaptiveCardEmitter {
     }
 
     /// Returns `true` iff `idx` and its visible descendants form a pure inline text subtree (e.g.
-    /// Dioxus `rsx! { text { "Hello ", "{name}" } }`), appending all text segments into `out`.
+    /// `view! { Text("Hello ", name) }`), appending all text segments into `out`.
     [[nodiscard]] bool collect_pure_inline_text(uint32_t idx, std::string& out, uint32_t guard = 0u) const {
       if (guard >= 12u || !is_visible(idx)) return false;
       if (find_adapter(idx) != nullptr || image_.has(idx) || link_.has(idx) || widget_action_.has(idx) ||
@@ -520,7 +520,7 @@ class AdaptiveCardEmitter {
         return emit_action_button_node(writer, idx, depth, spacing, eff_style);
       }
 
-      // Collapse pure multi-child inline text containers (e.g. Dioxus `rsx! { text { "A", "B" } }`)
+      // Collapse pure multi-child inline text containers (e.g. a text node with literal children "A", "B")
       // when they have no box chrome and no explicit Row/Col layout direction.
       if (!has_visual_card_box(idx) && !layout_.has(idx)) {
         std::string inline_text;

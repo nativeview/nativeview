@@ -1,23 +1,17 @@
-//! Native `ReconnectingWireClient` transport adapters ([`WireSyncTransport`] under `feature = "dioxus"`
-//! and [`ViewWireSyncTransport`] under `feature = "view"`) binding a `RoomHandle` to a live
+//! Native `ReconnectingWireClient` transport adapter ([`WireSyncTransport`]) binding a `RoomHandle`
+//! to a live
 //! QUIC / WebTransport / WSS [`crate::SyncWireServer`].
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use std::sync::atomic::{AtomicU32, Ordering};
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_interop::crdt::MAX_WIRE_BYTES;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_sync::{PresenceOp, SyncError, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN};
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_wire::{
     NvWireClientConfig, NvWireTransportKind, ReconnectConfig, ReconnectingWireClient,
     WireInboundItem, WireWakeCallback,
 };
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_wire_core::{NvWireChannel, NvWireFrame, NvWireKind, NvWireUri};
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use crate::SyncServerError;
 
 /// Counters returned by one transport `pump` call.
@@ -31,7 +25,6 @@ pub struct TransportPumpStats {
     pub reconnected: bool,
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 trait TransportRoomHandle {
     fn connect(&self);
     fn on_reconnect(&self);
@@ -46,8 +39,7 @@ trait TransportRoomHandle {
     fn clear_outbound_callback(&self, token: u64);
 }
 
-#[cfg(feature = "dioxus")]
-impl TransportRoomHandle for nativeview_sync_dioxus::RoomHandle {
+impl TransportRoomHandle for nativeview_sync::RoomHandle {
     fn connect(&self) {
         let _ = self.with_client_mut(|c| c.connect());
     }
@@ -61,80 +53,35 @@ impl TransportRoomHandle for nativeview_sync_dioxus::RoomHandle {
         let _ = self.with_client_mut(|c| c.disconnect());
     }
     fn ingest_sync_frame(&self, frame: SyncFrame, now_ms: u64) -> Result<(), SyncError> {
-        nativeview_sync_dioxus::RoomHandle::ingest_sync_frame(self, frame, now_ms)
+        nativeview_sync::RoomHandle::ingest_sync_frame(self, frame, now_ms)
     }
     fn ingest_presence_bytes(&self, bytes: &[u8], now_ms: u64) -> Result<usize, SyncError> {
-        nativeview_sync_dioxus::RoomHandle::ingest_presence_bytes(self, bytes, now_ms)
+        nativeview_sync::RoomHandle::ingest_presence_bytes(self, bytes, now_ms)
     }
     fn pop_sync_outbound(&self) -> Option<SyncFrame> {
-        nativeview_sync_dioxus::RoomHandle::pop_sync_outbound(self)
+        nativeview_sync::RoomHandle::pop_sync_outbound(self)
     }
     fn requeue_sync_outbound_front(&self, frame: SyncFrame) {
-        nativeview_sync_dioxus::RoomHandle::requeue_sync_outbound_front(self, frame);
+        nativeview_sync::RoomHandle::requeue_sync_outbound_front(self, frame);
     }
     fn poll_presence_into(&self, now_ms: u64, dst: &mut [u8]) -> Result<Option<usize>, SyncError> {
-        nativeview_sync_dioxus::RoomHandle::poll_presence_into(self, now_ms, dst)
+        nativeview_sync::RoomHandle::poll_presence_into(self, now_ms, dst)
     }
     fn install_outbound_wake(&self, wake: Option<WireWakeCallback>) -> u64 {
         let Some(cb) = wake else {
             return 0;
         };
         self.set_outbound_callback(std::sync::Arc::new(
-            move |_kind: nativeview_sync_dioxus::OutboundWakeKind| {
+            move |_kind: nativeview_sync::OutboundWakeKind| {
                 cb();
             },
         ))
     }
     fn clear_outbound_callback(&self, token: u64) {
-        nativeview_sync_dioxus::RoomHandle::clear_outbound_callback(self, token);
+        nativeview_sync::RoomHandle::clear_outbound_callback(self, token);
     }
 }
 
-#[cfg(feature = "view")]
-impl TransportRoomHandle for nativeview_sync_view::RoomHandle {
-    fn connect(&self) {
-        let _ = self.with_client_mut(|c| c.connect());
-    }
-    fn on_reconnect(&self) {
-        let _ = self.with_client_mut(|c| c.on_reconnect());
-    }
-    fn enqueue_digest(&self) {
-        let _ = self.with_client_mut(|c| c.enqueue_digest());
-    }
-    fn disconnect(&self) {
-        let _ = self.with_client_mut(|c| c.disconnect());
-    }
-    fn ingest_sync_frame(&self, frame: SyncFrame, now_ms: u64) -> Result<(), SyncError> {
-        nativeview_sync_view::RoomHandle::ingest_sync_frame(self, frame, now_ms)
-    }
-    fn ingest_presence_bytes(&self, bytes: &[u8], now_ms: u64) -> Result<usize, SyncError> {
-        nativeview_sync_view::RoomHandle::ingest_presence_bytes(self, bytes, now_ms)
-    }
-    fn pop_sync_outbound(&self) -> Option<SyncFrame> {
-        nativeview_sync_view::RoomHandle::pop_sync_outbound(self)
-    }
-    fn requeue_sync_outbound_front(&self, frame: SyncFrame) {
-        nativeview_sync_view::RoomHandle::requeue_sync_outbound_front(self, frame);
-    }
-    fn poll_presence_into(&self, now_ms: u64, dst: &mut [u8]) -> Result<Option<usize>, SyncError> {
-        nativeview_sync_view::RoomHandle::poll_presence_into(self, now_ms, dst)
-    }
-    fn install_outbound_wake(&self, wake: Option<WireWakeCallback>) -> u64 {
-        let Some(cb) = wake else {
-            return 0;
-        };
-        self.set_outbound_callback(std::sync::Arc::new(
-            move |_kind: nativeview_sync_view::OutboundWakeKind| {
-                cb();
-            },
-        ))
-    }
-    fn clear_outbound_callback(&self, token: u64) {
-        nativeview_sync_view::RoomHandle::clear_outbound_callback(self, token);
-    }
-}
-
-#[cfg(any(feature = "dioxus", feature = "view"))]
 struct WireSyncTransportInner<R: TransportRoomHandle> {
     client: Option<ReconnectingWireClient>,
     room: R,
@@ -146,7 +93,6 @@ struct WireSyncTransportInner<R: TransportRoomHandle> {
     sync_buf: Vec<u8>,
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 impl<R: TransportRoomHandle> WireSyncTransportInner<R> {
     fn connect_sync(
         room: R,
@@ -327,7 +273,6 @@ impl<R: TransportRoomHandle> WireSyncTransportInner<R> {
     }
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 impl<R: TransportRoomHandle> Drop for WireSyncTransportInner<R> {
     fn drop(&mut self) {
         self.room.clear_outbound_callback(self.outbound_cb_token);
@@ -337,7 +282,6 @@ impl<R: TransportRoomHandle> Drop for WireSyncTransportInner<R> {
     }
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 macro_rules! impl_wire_transport_wrapper {
     ($(#[$meta:meta])* $name:ident, $room:ty) => {
         $(#[$meta])*
@@ -455,18 +399,9 @@ macro_rules! impl_wire_transport_wrapper {
     };
 }
 
-#[cfg(feature = "dioxus")]
 impl_wire_transport_wrapper!(
-    /// Native CRDT multiplayer transport adapter connecting a `nativeview-sync-dioxus`
-    /// [`nativeview_sync_dioxus::RoomHandle`] over [`ReconnectingWireClient`].
+    /// Native CRDT multiplayer transport adapter connecting a [`nativeview_sync::RoomHandle`]
+    /// over [`ReconnectingWireClient`].
     WireSyncTransport,
-    nativeview_sync_dioxus::RoomHandle
-);
-
-#[cfg(feature = "view")]
-impl_wire_transport_wrapper!(
-    /// Native CRDT multiplayer transport adapter connecting a zero-Dioxus `nativeview-sync-view`
-    /// [`nativeview_sync_view::RoomHandle`] over [`ReconnectingWireClient`].
-    ViewWireSyncTransport,
-    nativeview_sync_view::RoomHandle
+    nativeview_sync::RoomHandle
 );

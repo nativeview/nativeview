@@ -1,4 +1,4 @@
-//! Unified [`UiProjection`] trait and its two server-side projections over one `DioxusSurface`:
+//! Unified [`UiProjection`] trait and its two server-side projections over one `ReactiveSurface`:
 //! - [`NvWireProjection`]: direct `NV02` `SceneKeyframe` / `CommandDelta` via `WireEncoder` (zero `mirror_store`).
 //! - [`HtmlDsdProjection`]: zero-JS HTTP/2+ Declarative Shadow DOM `<slot>` streaming walking ONLY
 //!   dirty `StreamBoundary { slot_role: Some(Output) }` slots with zero allocations on clean frames.

@@ -6,7 +6,9 @@
 use core::marker::PhantomData;
 
 use bytes::Bytes;
-use nativeview_query::{QueryHandle, QueryMode, QueryOptions, QuerySnapshot, Shared};
+use nativeview_query::{
+    BoundaryHookRecord, QueryHandle, QueryMode, QueryOptions, QuerySnapshot, Shared,
+};
 use nativeview_reactive::{
     create_effect, current_scope_id, on_cleanup, on_cleanup_in_scope, throw_error, try_use_context,
     untrack, ScopeId, StoredValue, SuspendGuard, SuspenseContext, Trigger, UiError,
@@ -23,7 +25,7 @@ pub type QueryOutcome<T, E> = Result<Shared<T>, Shared<RpcError<E>>>;
 /// Returns the ambient [`ErasedQueryClient`] from the nearest [`crate::QueryClientProvider`].
 #[inline]
 pub fn use_query_client() -> ErasedQueryClient {
-    consume_bridge().client().clone()
+    QueryBridge::current().client().clone()
 }
 
 /// Per-reader-scope suspense & boundary tracking entry so a hoisted `UseQuery` handle can be read
@@ -32,14 +34,12 @@ pub fn use_query_client() -> ErasedQueryClient {
 struct ReaderSuspenseEntry {
     scope: ScopeId,
     suspend_guard: Option<SuspendGuard>,
-    boundary_record: Option<(BoundaryQuerySet, QueryHandle)>,
+    boundary_record: BoundaryHookRecord,
 }
 
 impl ReaderSuspenseEntry {
     fn release(&mut self) -> Option<SuspendGuard> {
-        if let Some((set, handle)) = self.boundary_record.take() {
-            set.forget(handle);
-        }
+        self.boundary_record.release();
         self.suspend_guard.take()
     }
 }
@@ -66,7 +66,7 @@ impl<T> QueryHookState<T> {
             self.readers.push(ReaderSuspenseEntry {
                 scope,
                 suspend_guard: None,
-                boundary_record: None,
+                boundary_record: BoundaryHookRecord::new(),
             });
             (self.readers.last_mut().expect("just pushed"), true)
         }
@@ -79,18 +79,7 @@ impl<T> QueryHookState<T> {
         handle: QueryHandle,
     ) -> bool {
         let (entry, is_new) = self.ensure_reader(scope);
-        if entry
-            .boundary_record
-            .as_ref()
-            .is_some_and(|(s, h)| *h == handle && s.ptr_eq(&set))
-        {
-            return is_new;
-        }
-        if let Some((old_set, old_handle)) = entry.boundary_record.take() {
-            old_set.forget(old_handle);
-        }
-        set.record(handle);
-        entry.boundary_record = Some((set, handle));
+        entry.boundary_record.record(set, handle);
         is_new
     }
 
@@ -227,7 +216,7 @@ where
             return;
         }
         let inv_ver = bridge.client().read::<P>(handle).invalidation_version;
-        spawn_query_fetch::<P>(bridge, handle, inv_ver);
+        bridge.spawn_query_fetch::<P>(handle, inv_ver);
     }
 
     /// Rebinds this hook in-place to new `(args, options)`, cleanly releasing the prior query
@@ -297,20 +286,16 @@ where
         match self.suspend_result()? {
             Ok(data) => {
                 self.state.with(|st| {
-                    if let Some(entry) = st.readers.iter().find(|r| r.scope == reader_scope)
-                        && let Some((ref set, handle)) = entry.boundary_record
-                    {
-                        set.clear_errored_handle(handle);
+                    if let Some(entry) = st.readers.iter().find(|r| r.scope == reader_scope) {
+                        entry.boundary_record.clear_errored();
                     }
                 });
                 Some(data)
             }
             Err(err) => {
                 self.state.with(|st| {
-                    if let Some(entry) = st.readers.iter().find(|r| r.scope == reader_scope)
-                        && let Some((ref set, handle)) = entry.boundary_record
-                    {
-                        set.retain_errored(handle);
+                    if let Some(entry) = st.readers.iter().find(|r| r.scope == reader_scope) {
+                        entry.boundary_record.retain_errored();
                     }
                 });
                 throw_error(UiError::new(err.to_string()));
@@ -391,7 +376,7 @@ where
                     && !snap.is_stream_pending
                     && !bridge.has_active_slot_task_for(handle, inv_ver)
                 {
-                    spawn_query_fetch::<P>(bridge.clone(), handle, inv_ver);
+                    bridge.spawn_query_fetch::<P>(handle, inv_ver);
                 }
             }
             QueryMode::Ssr => {
@@ -486,20 +471,6 @@ where
     }
 }
 
-fn spawn_query_fetch<P>(bridge: QueryBridge, handle: QueryHandle, inv_ver: u64)
-where
-    P: Procedure<Effect = Query> + 'static,
-    CborCodec: RpcCodec<P::Output> + RpcCodec<P::Error>,
-{
-    let client = bridge.client().clone();
-    let bridge_for_task = bridge.clone();
-    bridge.spawn_slot_fetch(handle, inv_ver, async move {
-        let _ = client
-            .fetch_handle_with_retry::<P, _, _>(handle, |ms| bridge_for_task.sleep_ms(ms))
-            .await;
-    });
-}
-
 fn spawn_ssr_fetch<P>(bridge: QueryBridge, handle: QueryHandle, inv_ver: u64)
 where
     P: Procedure<Effect = Query> + 'static,
@@ -517,7 +488,7 @@ where
     P: Procedure<Effect = Query> + 'static,
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
-    let opts = consume_bridge().client().config().default_options;
+    let opts = QueryBridge::current().client().config().default_options;
     use_query_with::<P>(args, opts)
 }
 
@@ -613,7 +584,7 @@ where
                         st.external_wait_seq = None;
                     });
                     if !active_for_ver {
-                        spawn_query_fetch::<P>(bridge, handle, snap.invalidation_version);
+                        bridge.spawn_query_fetch::<P>(handle, snap.invalidation_version);
                     }
                 } else if !fetched_for_key {
                     let _ = state.try_write(|st| {

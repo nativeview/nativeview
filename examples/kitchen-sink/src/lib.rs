@@ -1,4 +1,5 @@
-//! Flagship NV Kitchen Sink Component Gallery authored in Dioxus `rsx!` + `nativeview-ui`.
+//! Flagship NV Kitchen Sink Component Gallery authored in `nativeview-view` (`view!`) +
+//! `nativeview-ui`.
 //!
 //! Showcases every `nativeview-ui` component and NV engine primitive interactively with live Dark/Light
 //! theming, `Compact`/`Comfortable`/`Spacious` `UiDensity`, live `nativeview-i18n` locale & RTL
@@ -11,6 +12,7 @@ mod sections;
 mod shell;
 mod sidebar;
 pub mod state;
+mod toolbar;
 #[cfg(all(target_arch = "wasm32", feature = "tv-web"))]
 pub mod tv_web;
 
@@ -34,21 +36,23 @@ use nativeview_abi::{
     ColorScheme, FrameId, HostServiceId, NvDirectHostEnv, NvGestureDisposition, NvHostCallbacks,
     NvIntrinsicSize, NvPropsRef, NvSizeConstraints, SurfaceId, ValidatedEvents,
 };
+use nativeview_app::{DirectEventBus, ReactiveRuntimeApp};
 use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nativeview_desktop_menu::{
     DesktopMenuCapabilities, DesktopMenuEvent, DirectDesktopMenuClient,
     NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
-use nativeview_dioxus::prelude::{Signal, WritableExt};
-use nativeview_dioxus::DioxusSurface;
-use nativeview_engine::{HotPatchMsg, NvApp};
+use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp};
 use nativeview_host_services::{FfiHostServices, HostChannelEvent, HostPushEvent};
+use nativeview_interop::traits::{KeyboardInsets, SafeAreaInsets, TextScale};
+use nativeview_reactive::{try_use_context, LocalSignal};
 use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
     decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot, EVENT_THEME_CHANGED,
     NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 use nativeview_ui::Appearance;
+use nativeview_view::ReactiveSurface;
 
 pub use sections::desktop_menu_card::{KS_MENU_INCREMENT, KS_MENU_RESET};
 pub use shell::KitchenSinkApp;
@@ -58,27 +62,30 @@ pub use state::{
     ThemeMode, KITCHEN_SINK_STATE_MAGIC, KITCHEN_SINK_STATE_VERSION,
 };
 
-/// Creates a standalone `DioxusSurface` rendering `KitchenSinkApp` with default state.
-pub fn create_surface(surface_id: SurfaceId) -> DioxusSurface {
-    DioxusSurface::new(surface_id, KitchenSinkApp)
+/// Creates a standalone [`ReactiveRuntimeApp`] rendering [`KitchenSinkApp`] with default state.
+pub fn create_surface(surface_id: SurfaceId) -> ReactiveRuntimeApp {
+    ReactiveRuntimeApp::from_view(surface_id, KitchenSinkApp::new)
 }
 
-/// Creates a `DioxusSurface` bound to an explicit shared `KitchenSinkState` store.
+/// Creates a [`ReactiveRuntimeApp`] bound to an explicit shared [`KitchenSinkState`] store.
 pub fn create_surface_with_store(
     surface_id: SurfaceId,
     store: SharedKitchenSinkStore,
-) -> DioxusSurface {
-    state::set_pending_store(Some(store));
-    let surface = DioxusSurface::new(surface_id, KitchenSinkApp);
-    state::set_pending_store(None);
-    surface
+) -> ReactiveRuntimeApp {
+    ReactiveRuntimeApp::from_view(surface_id, move || {
+        state::set_pending_store(Some(store));
+        let view = KitchenSinkApp::new();
+        // `KitchenSinkApp` runs its body inside `mount_body`, so `pending_store` is consumed
+        // when Frame 1 mounts.
+        view
+    })
 }
 
 /// Host-agnostic `NvApp` implementation for `nativeview-example-kitchen-sink`.
 pub struct KitchenSinkModule {
     surface_id: SurfaceId,
     store: SharedKitchenSinkStore,
-    surface: DioxusSurface,
+    app: ReactiveRuntimeApp,
     mounted: bool,
     last_state_buf: Vec<u8>,
     host_services: Arc<FfiHostServices>,
@@ -93,13 +100,28 @@ impl KitchenSinkModule {
             .unwrap_or_default()
     }
 
-    /// Direct zero-serialization access to the underlying [`DioxusSurface`].
-    pub fn surface(&self) -> &DioxusSurface {
-        &self.surface
+    /// Direct zero-serialization access to the underlying [`ReactiveRuntimeApp`].
+    pub fn runtime_app(&self) -> &ReactiveRuntimeApp {
+        &self.app
     }
 
-    pub fn surface_mut(&mut self) -> &mut DioxusSurface {
-        &mut self.surface
+    pub fn runtime_app_mut(&mut self) -> &mut ReactiveRuntimeApp {
+        &mut self.app
+    }
+
+    /// Direct zero-serialization access to the underlying [`ReactiveSurface`].
+    pub fn surface(&self) -> &ReactiveSurface {
+        self.app.surface()
+    }
+
+    pub fn surface_mut(&mut self) -> &mut ReactiveSurface {
+        self.app.surface_mut()
+    }
+
+    /// Direct-FFI event bus bound to this module's [`ReactiveRuntimeApp`].
+    #[inline]
+    pub fn direct_events(&self) -> &DirectEventBus {
+        self.app.direct_events()
     }
 
     /// Reconciles and commits directly into `backend` via [`nativeview_engine::StoreBackend`]
@@ -123,12 +145,12 @@ impl KitchenSinkModule {
             state::set_pending_store(Some(Arc::clone(&self.store)));
             state::set_pending_host_services(Some(Arc::clone(&self.host_services)));
             self.mounted = true;
-            let res = self.surface.commit_to_timed(frame_id, backend);
+            let res = self.app.commit_to_timed(frame_id, backend);
             state::set_pending_store(None);
             state::set_pending_host_services(None);
             res
         } else {
-            self.surface.commit_to_timed(frame_id, backend)
+            self.app.commit_to_timed(frame_id, backend)
         }
     }
 
@@ -142,6 +164,30 @@ impl KitchenSinkModule {
     #[inline]
     pub fn count(&self) -> i32 {
         self.store.lock().map(|g| g.counter).unwrap_or(0)
+    }
+
+    fn rebuild_app_preserving_host_state(&mut self) {
+        let prev_env = self.app.direct_host().peek_env();
+        let (safe_area, kb_insets, text_scale) = self.app.surface().run_in_runtime(|| {
+            let t = self.app.traits();
+            (
+                t.peek::<SafeAreaInsets>(),
+                t.peek::<KeyboardInsets>(),
+                t.peek::<TextScale>(),
+            )
+        });
+        let mut next = create_surface(self.surface_id);
+        next.surface().run_in_runtime(|| {
+            let t = next.traits();
+            let _ = t.set::<SafeAreaInsets>(safe_area);
+            let _ = t.set::<KeyboardInsets>(kb_insets);
+            let _ = t.set::<TextScale>(text_scale);
+        });
+        if prev_env.is_some() {
+            let _ = next.bind_direct_host_sync(prev_env);
+        }
+        self.app = next;
+        self.mounted = false;
     }
 
     /// Attempts to restore Kitchen Sink state from binary bytes; returns `false` on corrupt data.
@@ -162,15 +208,12 @@ impl KitchenSinkModule {
                 ..restored
             };
         }
-        let next = create_surface(self.surface_id);
-        next.inherit_host_state_from(&self.surface);
-        self.surface = next;
-        self.mounted = false;
+        self.rebuild_app_preserving_host_state();
         true
     }
 
     /// Mutates [`KitchenSinkState`] in place on both the shared persistence store and the live
-    /// mounted Dioxus root signal without rebuilding the surface. Returns `true` when state changed.
+    /// mounted reactive root signal without rebuilding the surface. Returns `true` when state changed.
     pub fn update_state(&mut self, f: impl FnOnce(&mut KitchenSinkState) -> bool) -> bool {
         let Ok(mut guard) = self.store.lock() else {
             return false;
@@ -180,11 +223,12 @@ impl KitchenSinkModule {
         }
         let next = guard.clone();
         drop(guard);
-        if self.mounted
-            && let Some(mut live) =
-                self.surface.in_root_scope(dioxus_core::try_consume_context::<Signal<KitchenSinkState>>)
-        {
-            *live.write() = next;
+        if self.mounted {
+            self.app.surface().in_root_scope(|| {
+                if let Some(live) = try_use_context::<LocalSignal<KitchenSinkState>>() {
+                    live.set(next);
+                }
+            });
         }
         true
     }
@@ -208,15 +252,15 @@ impl KitchenSinkModule {
             scheme: theme.color_scheme.unwrap_or(ColorScheme::Dark),
             contrast: theme.contrast,
         });
-        let scale_changed = self.surface.set_text_scale(theme.font_scale());
+        let scale_changed = self.app.set_text_scale(theme.font_scale());
         appearance_changed || scale_changed
     }
 
     /// Binds or unbinds `NV_IFACE_DIRECT_HOST = 6` and syncs the initial OS theme, Dynamic Type
     /// scale, and desktop-menu capabilities, returning `true` when visible Kitchen Sink state changed.
     pub fn bind_direct_host_sync(&mut self, env: Option<NvDirectHostEnv>) -> bool {
-        self.surface.bind_direct_host(env);
-        let local_async = Arc::clone(self.surface.direct_host().local_async());
+        let _ = self.app.bind_direct_host_sync(env);
+        let local_async = Arc::clone(self.app.direct_host().local_async());
         let mut changed = false;
         let next_caps = if let Some(env) = env {
             // SAFETY: `env` was supplied by the live host and remains valid for this sync query.
@@ -252,7 +296,7 @@ impl NvApp for KitchenSinkModule {
         Self {
             surface_id,
             store: Arc::new(Mutex::new(initial)),
-            surface: create_surface(surface_id),
+            app: create_surface(surface_id),
             mounted: false,
             last_state_buf,
             host_services: Arc::new(FfiHostServices::new()),
@@ -264,40 +308,38 @@ impl NvApp for KitchenSinkModule {
             state::set_pending_store(Some(Arc::clone(&self.store)));
             state::set_pending_host_services(Some(Arc::clone(&self.host_services)));
             self.mounted = true;
-            let slice = self.surface.render_nv02_slice(frame_id);
+            let slice = self.app.surface_mut().render_nv02_slice(frame_id);
             state::set_pending_store(None);
             state::set_pending_host_services(None);
             slice
         } else {
-            self.surface.render_nv02_slice(frame_id)
+            self.app.surface_mut().render_nv02_slice(frame_id)
         }
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        self.surface.dispatch_events(events)
+        self.app.dispatch_events(events)
     }
 
     fn take_close_request(&mut self) -> bool {
-        self.surface.take_close_request()
+        self.app.surface_mut().take_close_request()
     }
 
     fn take_unconsumed_key(&mut self) -> bool {
-        self.surface.take_unconsumed_key()
+        self.app.surface_mut().take_unconsumed_key()
     }
 
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
-        self.surface.poll_work(waker)
+        self.app.poll_work(waker)
     }
 
     fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
         self.host_services.bind(callbacks);
+        self.app.bind_host(callbacks);
     }
 
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
-        let (insets_changed, has_other) = self.surface.dispatch_window_inset_events(batch);
-        if !has_other {
-            return insets_changed;
-        }
+        let insets_changed = self.app.dispatch_host_events(batch);
         let Ok(stats) = self.host_services.ingest_batch(batch) else {
             return insets_changed;
         };
@@ -324,7 +366,7 @@ impl NvApp for KitchenSinkModule {
         status: i32,
         payload: &[u8],
     ) -> bool {
-        self.surface
+        self.app
             .dispatch_direct_completion(local_req_id, status, payload)
     }
 
@@ -336,7 +378,7 @@ impl NvApp for KitchenSinkModule {
         payload: &[u8],
     ) -> bool {
         let surface_handled =
-            self.surface
+            self.app
                 .dispatch_direct_event(service_id, event_id, flags, payload);
         if service_id == NV_MOD_SYSTEM_ENV_SERVICE_ID
             && event_id == EVENT_THEME_CHANGED
@@ -411,17 +453,14 @@ impl NvApp for KitchenSinkModule {
             if let Ok(mut guard) = self.store.lock() {
                 guard.counter = c as i32;
             }
-            let next = create_surface(self.surface_id);
-            next.inherit_host_state_from(&self.surface);
-            self.surface = next;
-            self.mounted = false;
+            self.rebuild_app_preserving_host_state();
             return true;
         }
         section_changed
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> bool {
-        self.surface.apply_hot_patch(patch)
+        self.app.apply_hot_patch(patch).unwrap_or(false)
     }
 
     fn snapshot_state(&mut self) -> &[u8] {
@@ -433,13 +472,4 @@ impl NvApp for KitchenSinkModule {
     fn restore_state(&mut self, bytes: &[u8]) {
         let _ = self.try_restore_state(bytes);
     }
-}
-
-// Keep the C ABI export in its own private module so `rustc` places `nv_get_interface` in a
-// dedicated CGU. That prevents MSVC `link.exe` LNK2005 duplicate-symbol clashes when workspace
-// crates (such as `nativeview-web-shell` tests under `cargo test --workspace`) link multiple example
-// `rlib`s simultaneously while `cdylib` builds still export `nv_get_interface`.
-#[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
-mod cdylib_export {
-    nativeview_engine::export_nv_app!(super::KitchenSinkModule);
 }

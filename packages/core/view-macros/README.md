@@ -1,6 +1,6 @@
 # `nativeview-view-macros`
 
-Thin proc-macro crate providing `view!`, `#[component]`, `#[derive(FlatState)]`, and `#[derive(ReactiveStore)]` on top of `nativeview-view-syntax`, `nativeview-reactive`, and `nativeview-view` (zero `dioxus-*` dependencies).
+Thin proc-macro crate providing `view!`, `#[component]`, `#[derive(FlatState)]`, and `#[derive(ReactiveStore)]` on top of `nativeview-view-syntax`, `nativeview-reactive`, and `nativeview-view`.
 
 ## Macros
 

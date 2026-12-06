@@ -19,43 +19,6 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **Observed**: `rind-rustls 0.23.4` changed `rind_rustls::default_provider()` from returning `Option<CryptoProvider>` to returning `CryptoProvider` directly, breaking `web-transport-quinn 0.14.0` (`src/crypto.rs:61`, `.map(Arc::new)`) on fresh lockfile resolves.
 - **Mitigation**: `packages/core/wire/Cargo.toml` constrains `rind-rustls = ">=0.23.0, <0.23.4"` so crates.io consumers resolve `0.23.3` until `web-transport-quinn` ships a compatible release.
 
-### Dioxus (`dioxus-core 0.7.10`)
-
-- **Nested `Text` wrapper/leaf split for inline literals**
-  - **Observed**: `text { style: "...", "literal" }` emits a styled parent `Text` element wrapping an unstyled child `Text` leaf node, so host shells that don't inherit text styles render invisible or unstyled leaves.
-  - **Mitigation**: `packages/core/dioxus/src/lib.rs` propagates `text_color` and `font_size` from styled parent `Text` nodes down to unstyled child `Text` leaves, and `nv::host::inherit_text_style` (`packages/core/host-cxx`) plus the other `host-*` readers resolve inherited typography; native hosts mount wrapper `Text` nodes with children as containers and leaf `Text` nodes as native text labels.
-- **2 unavoidable heap allocations per bubbling event**
-  - **Observed**: `Event::new` boxes `Rc<RefCell<EventMetadata>>` (the field is `pub(crate)`, so it cannot be reused) and `Runtime::handle_bubbling_event` collects listeners into a fresh `vec![]` per event.
-  - **Mitigation**: `packages/core/dioxus/src/events.rs` reuses all NV-side payload `Rc<T>` slots and string capacity; `packages/core/dioxus/tests/zero_alloc.rs` pins exactly 2 allocs per bubbling event so any NV-side regression fails. A fork patch (metadata/listener scratch reuse in `nativeview/dioxus`) would reach 0.
-- **Event attribute `"on"` prefix mismatch**
-  - **Observed**: `WriteMutations` delivers event attributes prefixed with `"on"` (e.g., `"onclick"`), while `VirtualDom::runtime().handle_event` expects the unprefixed name (`"click"`).
-  - **Mitigation**: `packages/core/dioxus/src/lib.rs` strips the leading `"on"` via `attr.name.get(2..)`.
-- **`anyhow` `std` feature drags backtrace printing + `rustc-demangle` into wasm**
-  - **Observed**: dioxus-core depends on `anyhow` (1.0.105) with default features; `std` makes every error capture a `std::backtrace::Backtrace` whose `Debug`/`Display` printer links `rustc-demangle` (~19 KB raw, −12 KB brotli on the counter wasm), reachable through a vtable so it survives fat LTO and `-Cpanic=immediate-abort`, although wasm32-unknown-unknown never captures frames.
-  - **Mitigation**: fork `nativeview/dioxus@nativeview/v0.7.10-wasm-size` (commit `6f7e0d1`, pinned by rev `e617997` in the root `[patch.crates-io]`): the dioxus workspace dep is `anyhow = { default-features = false }` and every member that needs `std` opts back in (Cargo ignores a member's `default-features = false` when the workspace dep enables defaults). no_std anyhow uses `core::error::Error`, so no backtrace or demangler is linked and `build.sh` no longer snips anything. Drop the patch once upstream takes it.
-- **`HashSet<ReactiveContext>` uses std `RandomState`** (dioxus-core + dioxus-signals): links SipHash-1-3 and random-key init into wasm although `rustc-hash` is already a dependency. Mitigation: `FxHashSet` in the same fork (`91dd6d5`, −0.6 KB br), with a hasher-generic `SubscriberList` impl so external std `HashSet` subscriber lists keep compiling.
-- **`subsecond 0.7.10` has an unconditional wasm32 dependency on wasm-bindgen/js-sys/web-sys/wasm-bindgen-futures** (its browser patch loader). A wasm linked *without* the wasm-bindgen CLI keeps every js-sys `__wbindgen_describe_*` export: counter 299 KB → 521 KB raw (+38 % brotli). Mitigation: the fork (`e617997`) puts the loader behind an opt-in `wasm-patching` feature (enabled by dioxus-devtools); without it `apply_patch` returns an explicit `PatchError`.
-- **Opt-in `[patch.crates-io]` fork for size-sensitive consumer apps**: Published `nativeview*` crates compile cleanly against upstream crates.io `dioxus-core 0.7.10` with zero git dependencies (neither `nativeview-dioxus` nor `nativeview-ui` forwards `dioxus-core/subsecond`). Consumer workspaces targeting strict WASM Brotli budgets or iOS WidgetKit `.appex` memory ceilings may opt into the `nativeview/dioxus` fork in their own root `Cargo.toml` while the upstream PRs merge:
-
-  ```toml
-  [patch.crates-io]
-  dioxus-core = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-  dioxus-core-macro = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-  dioxus-core-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-  dioxus-rsx = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-  dioxus-signals = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-  generational-box = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-  subsecond = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-  subsecond-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-  ```
-- **Symbol names can blame a crate that is not linked**: after fat LTO, identical monomorphisations are merged and keep the first instantiating crate's mangled name. The std built by `-Zbuild-std` makes `<[u8]>::starts_with` show up as `…14rustc_demangle` in the name section although its callers are nativeview-dioxus/nativeview-abi and no demangler code ships. Check callers before chasing such a symbol.
-- **`subsecond` / `tracing` look heavy in twiggy but cost 0 bytes in release**: `HotFn::try_call` short-circuits on `!cfg!(debug_assertions)` and twiggy names component bodies `<C as subsecond::HotFunction>::call_it`; tracing callsites fold away without a subscriber. No action needed.
-- **wasm-split (`0.7.x` / `0.8.0-alpha.1`, fork `e617997`) crashes under fat LTO + `codegen-units = 1`** (walrus GC assertion `!self.dead.contains(&id)`; tracked in DioxusLabs/dioxus PRs `#5668`, `#5795`, `#5991`, `#6042`), and split routes render twice under SSR hydration (discussion `#5287`). Mitigation: not adopted; lazy islands (`packages/modules/island`) load independently built ES/WASM bundles via `document.__nvHost` until upstream `wasm-split` stabilizes.
-- **CSS `anchor-scope` browser support**: Safari/WebKit and older Chromium versions lack full `anchor-scope` support for isolating CSS anchor names across multiple surfaces in one document. Mitigation: `packages/backends/web/src/document_host/scope.rs` (`write_scoped_anchor_ident`) and `packages/backends/web/src/overlay_anchor.rs` namespace anchor names per surface `data-nv-scope` + node so multiple surfaces on one page never collide even without `anchor-scope`.
-- **`Runtime::spawn(scope, fut)` skips `scope.spawned_tasks` registration**
-  - **Observed**: Calling `Runtime::current().spawn(scope, fut)` directly inserts a `LocalTask` into `Runtime.tasks` and enqueues it onto `dirty_tasks`, but does NOT register the task ID in `scope.spawned_tasks`. If `scope` unmounts before the task is polled, `remove_scope` fails to cancel the task and `VirtualDom::pop_task()` panics on `debug_assert!(self.scopes.contains(tasks.order.id.0))` (`scheduler.rs:155`); in release the future is polled after unmount and leaks until the `VirtualDom` drops. Still on main (`dioxus-vdom`). Reported: DioxusLabs/dioxus#6156, fix PR DioxusLabs/dioxus#6157 (repro: `docs/research/upstream-repros/dioxus-runtime-spawn-scope`).
-  - **Mitigation**: Always spawn onto an ancestor scope via `Runtime::current().in_scope(scope, || dioxus_core::spawn(fut))` (used in `packages/framework/query-dioxus/src/bridge.rs`), which registers the task in `scope.spawned_tasks` so unmount cancels and drops it cleanly before `pop_work` runs.
-
 ### rust-analyzer (`0.4.3133`): string-parsed proc-macro output gets out-of-file spans
 
 - **Observed**: `codeLens/resolve` (impls lens) panics `line-index … invalid offset` on every `#[derive(NvAbi)]` type whose expansion is long. rust-analyzer's proc-macro server `TokenStream::from_str` (`crates/proc-macro-api/src/token_stream.rs`, `SpanLike::derive_ranged`) keeps the call-site anchor but sets each token's range to its byte offset inside the parsed string, so ranges point past the derive and often past EOF. rustc gives such tokens `Span::call_site()`.
@@ -83,8 +46,8 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 ### Rust `std` on `wasm32-unknown-unknown`
 
 - **`std::time::Instant::now()` panics at runtime**
-  - **Observed**: Calling `std::time::Instant::now()` inside `DioxusSurface::render_frame` causes an immediate runtime panic when booted in browser WASM (`hosts/web-shell`).
-  - **Mitigation**: Target-gated `FrameTimer` in `packages/core/dioxus/src/lib.rs` (real `Instant` on native, no-op on `wasm32`).
+  - **Observed**: Calling `std::time::Instant::now()` during a frame commit causes an immediate runtime panic when booted in browser WASM (`hosts/web-shell`).
+  - **Mitigation**: Commit timing is target-gated (`#[cfg(not(target_arch = "wasm32"))]` in `packages/backends/web-runtime/src/session/app.rs`); browser frame time comes from the host `rAF` timestamp.
 
 ### Xcode 27 / CoreSimulator / Swift 6.4 (`swiftlang-6.4.0.34.1`)
 
@@ -215,9 +178,6 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **Cargo `1.100.0` per-unit `build-dir` layout + Windows 32 KiB `CreateProcessW` limit (`OS error 206`)**
   - **Observed**: Cargo `1.100.0` places `.rlib`s under `target/<profile>/build/<pkg>/<hash>/out/` instead of flat `target/<profile>/deps/`. Passing every `-L dependency=...` directory on the `rustc` command line exceeds Windows' 32,767-char `CreateProcessW` limit (`ERROR_FILENAME_EXCED_RANGE`).
   - **Mitigation**: `packages/core/codegen/tests/hybrid_codegen_tests.rs` scans both layouts and passes dependency flags via a `rustc @response_file`.
-- **MSVC `link.exe` `LNK2005` duplicate `nv_get_interface` under workspace feature unification**
-  - **Observed**: In `cargo test --workspace`, Cargo unifies `default = ["cdylib-export"]` across `examples/counter` and `examples/studio-workspace`. When `nativeview-web-shell` links both `rlib`s, MSVC `link.exe` rejects duplicate `nv_get_interface` definitions if the export shares the root-module CGU with normal library functions.
-  - **Mitigation**: Wrap `export_nv_app!` inside a private `mod cdylib_export` so `rustc` places `nv_get_interface` in its own CGU (`cdylib` DLLs still export it cleanly while multi-app `rlib` test binaries avoid pulling duplicate symbols).
 - **MSVC `mspdbsrv.exe` `C1090` RPC failure on concurrent Ninja `/Zi /FS` builds**
   - **Observed**: Running two independent Ninja MSVC builds concurrently in the same session can fail with `C1090` (`0x0000071A` / `0x000006BA`) when one build exits while another writes PDBs.
   - **Mitigation**: Serialize MSVC Ninja builds or use `/Z7` / `Release` without shared PDBs.
@@ -246,12 +206,15 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **`core::fmt` float printing and `str::parse::<f32>` cost ~30 KB of wasm** (Grisu + Dragon4, Eisel-Lemire + 10 KB pow5 table), pulled in by the style string → f32 → CSS string round trip. Mitigation: never `{}`/`{:.N}` floats or `.parse::<f32>()` in wasm-linked code; a fixed-point codec (prototype `nativeview_abi::num`, −12.7 KB br) or moving CSS formatting to JS removes both.
 - **wasm-bindgen 0.2.130 leaves closure descriptor `Debug` strings in `.rodata`** of the final module (~2 KB, e.g. `Closure(Closure { owned: true, function: Function { arguments: [NamedExternref("MouseEvent")] … })`). Disappears with a raw-export boundary.
 - **twiggy 0.7 `dominators`/`paths` stop at `table[0]`** for every vtable / fn-pointer reached function, hiding why fmt impls and closures are retained. Mitigation: `docs/research/wasm-size/runtime/why.py` follows `i32.const <slot>` and rodata vtable edges.
+- **Symbol names can blame a crate that is not linked**: after fat LTO, identical monomorphisations are merged and keep the first instantiating crate's mangled name. The std built by `-Zbuild-std` makes `<[u8]>::starts_with` show up as `…14rustc_demangle` in the name section although its callers are nativeview-dioxus/nativeview-abi and no demangler code ships. Check callers before chasing such a symbol.
+- **wasm-split (`0.7.x` / `0.8.0-alpha.1`) crashes under fat LTO + `codegen-units = 1`** (walrus GC assertion `!self.dead.contains(&id)`; tracked in DioxusLabs/dioxus PRs `#5668`, `#5795`, `#5991`, `#6042`), and split routes render twice under SSR hydration (discussion `#5287`). Mitigation: not adopted; lazy islands (`packages/modules/island`) load independently built ES/WASM bundles via `document.__nvHost` until upstream `wasm-split` stabilizes.
 
 ### Browsers (Chrome 13x): synchronous events inside DOM mutations
 
 - **Removing a focused `<input>` fires `blur` synchronously, mid-mutation** (spec violation since whatwg/html#8392; Gecko/WebKit comply; tracked as crbug 41484175, fix behind the not-yet-default `OmitBlurEventOnElementRemoval` flag)
   - **Observed**: a host that dispatches DOM events into Rust immediately gets re-entered while a frame is still being applied; with `RefCell` this is a `BorrowMutError` panic (`unreachable` under immediate-abort).
   - **Mitigation**: `hosts/web-shell` uses `try_borrow_mut` so the event waits for the next pump; a JS-side CommandBuffer interpreter must queue events raised during `apply` and flush them afterwards (prototype `nv_dom.js`, branch `t3/reduce-wasm-js-boundary`).
+- **CSS `anchor-scope` browser support**: Safari/WebKit and older Chromium versions lack full `anchor-scope` support for isolating CSS anchor names across multiple surfaces in one document. Mitigation: `packages/backends/web/src/document_host/scope.rs` (`write_scoped_anchor_ident`) and `packages/backends/web/src/overlay_anchor.rs` namespace anchor names per surface `data-nv-scope` + node so multiple surfaces on one page never collide even without `anchor-scope`.
 
 ### Browsers without `moveBefore()`: moving an open top-layer element
 
@@ -285,7 +248,8 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 
 - **Unconditional `fnv 1.0.7` dependency with no feature flag to disable it**
   - **Observed**: Enabling `hyper/http2` + `hyper-util/server-auto` in `packages/framework/http-hyper` (required for production HTTP/2 live Declarative Shadow DOM streaming in `nativeview-sync-server` without HTTP/1.1 6-connection browser deadlocks) pulls `h2 0.4.21`, which unconditionally depends on `fnv 1.0.7` for internal HTTP/2 stream-ID `HashMap`s with no Cargo feature to swap hashers.
-  - **Mitigation**: `packages/tools/arch-invariants/src/rpc_dag.rs` (`check_zero_fnv_crate_dep`) narrows the exemption strictly to the upstream `h2 -> fnv` edge on optional HTTP/2 server transport crates (`packages/framework/http-hyper`, `packages/framework/sync-server`, `packages/framework/ssr`, and `examples/*/server`) ONLY when every active non-dev incoming edge into `fnv` comes exclusively from `h2`. Direct `fnv` dependencies, all other transitive `fnv` edges, all core/backend/module/client/sans-I/O crates, and source-level non-`xxh64` hash implementations remain strictly forbidden.
+  - **Mitigation**: `packages/tools/arch-invariants/src/rpc_dag.rs` (`check_zero_fnv_crate_dep`) narrows the exemption strictly to the upstream `h2 -> fnv` edge on optional HTTP/2 server transport crates (`packages/framework/http-hyper`, `packages/framework/sync-server`, `packages/framework/ssr`, and `examples/*/server`) ONLY when every active non-dev incoming edge into `fnv` comes exclusively from `h2`. Direct `fnv` dependencies, all other transitive `fnv` edges, all core/backend/module/client/sans-I/O crates, and source-level non-`xxh64` hash implementations remain strictly forbidden. `deny.toml` mirrors it with `{ crate = "fnv", wrappers = ["h2"] }`: `cargo deny check bans` fails on any `fnv` dependent other than `h2`.
+  - **Upstream**: hyperium/h2#1022 (open) proposes replacing the HPACK FNV hasher; drop both exemptions once a release ships without `fnv`.
 
 ### macOS Continuity Camera (`AVCapturePhotoOutput`, macOS 27 + iOS 27.2.1 iPhone 15 Pro Max)
 

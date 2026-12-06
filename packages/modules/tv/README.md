@@ -35,7 +35,7 @@ assert_eq!(map_web_tv_key(platform, &back), Some(nativeview_tv::RemoteAction::Ba
 ## Dependency Invariants
 
 - **Depends on**: `nativeview-store` (for `NodeId`) only.
-- **Must NOT depend on**: `nv-backend-*`, `web-sys`, `skia-safe`, `dioxus*`, `serde_json`, or `hosts/*`. Browser glue lives in `packages/modules/tv/web` (`nativeview-tv-web`).
+- **Must NOT depend on**: `nv-backend-*`, `web-sys`, `skia-safe`, `serde_json`, or `hosts/*`. Browser glue lives in `packages/modules/tv/web` (`nativeview-tv-web`).
 
 ## Verification
 

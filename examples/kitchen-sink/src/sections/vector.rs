@@ -7,12 +7,17 @@
 use std::sync::LazyLock;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::table_attr;
-use nativeview_svg::{parse_svg_path_data, FillRule, Paint, Svg, SvgPicture, SvgRow, VectorShape};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_svg::{parse_svg_path_data, FillRule, Paint, SvgPicture, SvgValue, VectorShape};
 use nativeview_svg_macros::svg_picture;
+use nativeview_tables::tables::AriaRole;
+use nativeview_tables::FlexWrap;
 use nativeview_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Theme,
+};
+use nativeview_view::{
+    component, table_value, view, AriaProps, OptProp, OptTextProp, TextProp, View,
 };
 
 use crate::i18n_copy::copy;
@@ -47,7 +52,10 @@ struct Pictures {
 /// content-hashed pictures (clones share their shapes, so prop and writer comparisons are O(1)).
 static PICTURES: LazyLock<Pictures> = LazyLock::new(|| {
     // Lucide icons (ISC, `assets/icons/LICENSE`), baked verbatim from their upstream files.
-    let (settings, heart) = (svg_picture!("assets/icons/settings.svg"), svg_picture!("assets/icons/heart.svg"));
+    let (settings, heart) = (
+        svg_picture!("assets/icons/settings.svg"),
+        svg_picture!("assets/icons/heart.svg"),
+    );
     let icons = [
         ("house", svg_picture!("assets/icons/house.svg")),
         ("search", svg_picture!("assets/icons/search.svg")),
@@ -65,9 +73,15 @@ static PICTURES: LazyLock<Pictures> = LazyLock::new(|| {
         heart,
         settings,
         notification: svg_picture!("assets/illustrations/notification.svg"),
-        fill_rules: [("nonzero", FillRule::NonZero), ("evenodd", FillRule::EvenOdd)].map(|(id, rule)| {
-            (id, fill_rule_picture(PENTAGRAM, rule), fill_rule_picture(RINGS, rule))
-        }),
+        fill_rules: [("nonzero", FillRule::NonZero), ("evenodd", FillRule::EvenOdd)].map(
+            |(id, rule)| {
+                (
+                    id,
+                    fill_rule_picture(PENTAGRAM, rule),
+                    fill_rule_picture(RINGS, rule),
+                )
+            },
+        ),
         // Own-color illustrations: their palettes are content (like images), not themed UI styling.
         strokes: [
             ("round-caps", "Round caps & joins", svg_picture!("assets/illustrations/round-caps.svg")),
@@ -135,338 +149,400 @@ impl ThemeTone {
 #[component]
 fn SvgTile(
     picture: SvgPicture,
-    tint: Option<ColorRgba>,
+    #[prop(default)] tint: OptProp<ColorRgba>,
     width: f32,
     height: f32,
-    label: String,
-    test_id: String,
-    #[props(default)] caption: Option<String>,
-    #[props(default)] framed: bool,
-) -> Element {
-    let theme = use_theme();
-    // Value-keyed: an unchanged picture + tint is never re-encoded or re-interned on re-render.
-    let svg = table_attr::<Svg, _>(
-        SvgRow { picture, tint: tint.map(Into::into), mirror_directional: false },
-        SvgRow::write,
-    );
-    let frame = if framed {
-        TypedStyle::new()
-            .border(1.0, theme.border.default)
-            .bg(theme.surface.subtle)
-            .radius(6.0)
-    } else {
-        TypedStyle::new()
-    };
-    rsx! {
-        view {
-            nv_style: TypedStyle::new().flex_col().align_items(FlexAlign::Center).gap(6.0).min_width_px(0.0),
-            view {
-                nv_style: frame.flex_shrink(0.0),
-                view {
-                    test_id: "{test_id}",
-                    accessibility_label: "{label}",
-                    accessibility_role: "image",
-                    nv_table: svg,
-                    nv_style: TypedStyle::new().width_px(width).height_px(height),
-                }
+    #[prop(into)] label: String,
+    #[prop(into)] test_id: String,
+    #[prop(default)] caption: OptTextProp,
+    #[prop(default = false)] framed: bool,
+) -> impl View {
+    let tint = tint.into_copy();
+    let caption = caption.into_copy();
+
+    view! {
+        Node(
+            style: TypedStyle::new()
+                .flex_col()
+                .align_items(FlexAlign::Center)
+                .gap(6.0)
+                .min_width_px(0.0),
+        ) {
+            Node(style: move || {
+                let theme = use_theme();
+                let frame = if framed {
+                    TypedStyle::new()
+                        .border(1.0, theme.border.default)
+                        .bg(theme.surface.subtle)
+                        .radius(6.0)
+                } else {
+                    TypedStyle::new()
+                };
+                frame.flex_shrink(0.0)
+            }) {
+                Node(
+                    test_id: test_id,
+                    aria: AriaProps::new().role(AriaRole::Image).label(label),
+                    with: table_value::<SvgValue, _>(move || SvgValue {
+                        picture: Some(picture.clone()),
+                        tint: tint.get().map(Into::into),
+                        mirror_directional: false,
+                    }),
+                    style: TypedStyle::new().width_px(width).height_px(height),
+                )
             }
-            if let Some(caption) = caption {
-                text {
-                    nv_style: TypedStyle::new()
-                        .font_size(theme.typography.caption.size)
-                        .line_height_ratio(theme.typography.caption.line_height)
-                        .color(theme.text.tertiary),
-                    "{caption}"
-                }
+            if let Some(cap) = caption.get() {
+                Text(
+                    cap.into_owned(),
+                    style: move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(theme.typography.caption.size)
+                            .line_height_ratio(theme.typography.caption.line_height)
+                            .color(theme.text.tertiary)
+                    },
+                )
             }
         }
     }
 }
 
 #[component]
-fn Blurb(text: String) -> Element {
-    let theme = use_theme();
-    rsx! {
-        text {
-            nv_style: TypedStyle::new()
-                .font_size(theme.typography.ui.size)
-                .line_height_ratio(theme.typography.ui.line_height)
-                .color(theme.text.secondary),
-            "{text}"
-        }
+fn Blurb(text: TextProp) -> impl View {
+    view! {
+        Text(
+            text,
+            style: move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .font_size(theme.typography.ui.size)
+                    .line_height_ratio(theme.typography.ui.line_height)
+                    .color(theme.text.secondary)
+            },
+        )
     }
 }
 
 #[component]
-fn CardTitle(title: String, badge: String) -> Element {
-    let theme = use_theme();
-    rsx! {
-        view {
-            nv_style: TypedStyle::new()
+fn CardTitle(title: TextProp, badge: TextProp) -> impl View {
+    view! {
+        Node(
+            style: TypedStyle::new()
                 .flex_row()
                 .flex_wrap(FlexWrap::Wrap)
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::SpaceBetween)
                 .gap(6.0),
-            text {
-                nv_style: TypedStyle::new()
-                    .font_size(theme.typography.title.size)
-                    .line_height_ratio(theme.typography.title.line_height)
-                    .font_weight(700)
-                    .color(theme.text.primary),
-                "{title}"
-            }
-            Badge { label: badge, variant: BadgeVariant::Neutral }
+        ) {
+            Text(
+                title,
+                style: move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .font_size(theme.typography.title.size)
+                        .line_height_ratio(theme.typography.title.line_height)
+                        .font_weight(700)
+                        .color(theme.text.primary)
+                },
+            )
+            Badge(label: badge, variant: BadgeVariant::Neutral)
         }
     }
 }
 
+fn row_style() -> TypedStyle {
+    TypedStyle::new()
+        .flex_row()
+        .flex_wrap(FlexWrap::Wrap)
+        .gap(12.0)
+}
+
 #[component]
-pub fn VectorSection(handle: AppHandle) -> Element {
-    let theme = use_theme();
-    let snap = handle.read_state();
-    let pseudo = snap.pseudo_locale;
-    let scale = theme.text_scale;
-    let mut tone = use_signal(|| ThemeTone::Text);
+pub fn VectorSection(handle: AppHandle) -> impl View {
+    let tone = LocalSignal::new(ThemeTone::Text);
     let pictures = &*PICTURES;
 
-    let icon_tint = tone().color(&theme);
-    let row = TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(12.0);
-    let rule_label = TypedStyle::new()
-        .width_px(72.0)
-        .font_size(theme.typography.ui.size)
-        .line_height_ratio(theme.typography.ui.line_height)
-        .font_weight(600)
-        .color(theme.text.primary);
-    let icon_cell = TypedStyle::new()
-        .width_px(38.0)
-        .height_px(38.0)
-        .radius(8.0)
-        .bg(theme.surface.subtle)
-        .align_items(FlexAlign::Center)
-        .justify_content(FlexJustify::Center);
+    let pseudo = move || handle.read_state().pseudo_locale;
 
-    rsx! {
-        view {
+    let icons_list: Vec<(&'static str, SvgPicture)> = pictures.icons.to_vec();
+    let fill_rules_list: Vec<(&'static str, SvgPicture, SvgPicture)> = pictures.fill_rules.to_vec();
+    let strokes_list: Vec<(&'static str, &'static str, SvgPicture)> = pictures.strokes.to_vec();
+
+    view! {
+        Node(
             test_id: "section-vector",
-            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
-
-            SectionHeader {
-                title: copy("Vector Graphics (SVG)", pseudo),
-                subtitle: copy("nv.svg pictures painted with each platform's native path API: real icon files baked from SVG markup at compile time, theme-driven currentColor tints, fill rules, strokes, curves, and viewBox meet scaling.", pseudo),
+            style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
+        ) {
+            SectionHeader(
+                title: move || copy("Vector Graphics (SVG)", pseudo()),
+                subtitle: move || copy(
+                    "nv.svg pictures painted with each platform's native path API: real icon files baked from SVG markup at compile time, theme-driven currentColor tints, fill rules, strokes, curves, and viewBox meet scaling.",
+                    pseudo(),
+                ),
                 tag: format!("{} Vector Demos", GallerySection::Vector.badge_count()),
-            }
+            )
 
-            view {
-                nv_style: responsive_two_col(scale),
-                view {
-                    nv_style: responsive_two_col_cell(scale),
-                    Card {
-                        test_id: Some("ks-svg-icons-card".to_owned()),
+            Node(style: move || responsive_two_col(use_theme().text_scale)) {
+                Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
+                    Card(
+                        test_id: "ks-svg-icons-card",
                         variant: CardVariant::Outlined,
-                        padding: Some(16.0),
-                        gap: Some(12.0),
-                        CardTitle { title: copy("Icon Set from SVG Files", pseudo), badge: "Lucide".to_owned() }
-                        Blurb { text: copy("Upstream icon files (stroke=currentColor) baked at compile time with svg_picture!; the tint follows the selected theme tone and flips with Dark/Light.", pseudo) }
-                        view {
-                            nv_style: row.clone().gap(6.0),
-                            for (name, pic) in pictures.icons.iter().cloned() {
-                                view {
-                                    key: "{name}",
-                                    nv_style: icon_cell.clone(),
-                                    SvgTile {
-                                        picture: pic,
-                                        tint: Some(icon_tint),
+                        padding: 16.0,
+                        gap: 12.0,
+                    ) {
+                        CardTitle(
+                            title: move || copy("Icon Set from SVG Files", pseudo()),
+                            badge: "Lucide",
+                        )
+                        Blurb(
+                            text: move || copy(
+                                "Upstream icon files (stroke=currentColor) baked at compile time with svg_picture!; the tint follows the selected theme tone and flips with Dark/Light.",
+                                pseudo(),
+                            ),
+                        )
+                        Node(style: row_style().gap(6.0)) {
+                            for icon in icons_list key |(name, _)| *name {
+                                Node(style: move || {
+                                    TypedStyle::new()
+                                        .width_px(38.0)
+                                        .height_px(38.0)
+                                        .radius(8.0)
+                                        .bg(use_theme().surface.subtle)
+                                        .align_items(FlexAlign::Center)
+                                        .justify_content(FlexJustify::Center)
+                                }) {
+                                    SvgTile(
+                                        picture: icon.peek().1,
+                                        tint: move || Some(tone.get().color(&use_theme())),
                                         width: 24.0,
                                         height: 24.0,
-                                        label: name.to_owned(),
-                                        test_id: format!("ks-svg-icon-{name}"),
-                                    }
+                                        label: icon.peek().0,
+                                        test_id: format!("ks-svg-icon-{}", icon.peek().0),
+                                    )
                                 }
                             }
                         }
-                        view {
-                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
-                            for t in ThemeTone::PICKER {
-                                Button {
-                                    key: "{t.id()}",
-                                    test_id: Some(format!("ks-svg-tone-{}", t.id())),
-                                    variant: if tone() == t { ButtonVariant::Primary } else { ButtonVariant::Outline },
+                        Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0)) {
+                            for t_sig in ThemeTone::PICKER key |t| t.id() {
+                                Button(
+                                    test_id: format!("ks-svg-tone-{}", t_sig.peek().id()),
+                                    variant: move || {
+                                        if tone.get() == t_sig.peek() {
+                                            ButtonVariant::Primary
+                                        } else {
+                                            ButtonVariant::Outline
+                                        }
+                                    },
                                     size: ButtonSize::Sm,
-                                    on_press: move |_| tone.set(t),
-                                    text { "{copy(t.label(), pseudo)}" }
+                                    on_press: move |()| tone.set(t_sig.peek()),
+                                ) {
+                                    Text(move || copy(t_sig.peek().label(), pseudo()))
                                 }
                             }
                         }
                     }
                 }
-                view {
-                    nv_style: responsive_two_col_cell(scale),
-                    Card {
-                        test_id: Some("ks-svg-tint-card".to_owned()),
+
+                Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
+                    Card(
+                        test_id: "ks-svg-tint-card",
                         variant: CardVariant::Outlined,
-                        padding: Some(16.0),
-                        gap: Some(12.0),
-                        CardTitle { title: copy("currentColor vs Fixed Colors", pseudo), badge: "tint".to_owned() }
-                        Blurb { text: copy("A tint is the CSS color of the picture: only paints authored as currentColor take it, keeping their opacity. Fixed colors stay, like the red badge, and a picture without currentColor ignores the tint entirely.", pseudo) }
-                        view {
-                            nv_style: row.clone().align_items(FlexAlign::FlexEnd).gap(16.0),
-                            for t in ThemeTone::MIXED {
-                                SvgTile {
-                                    key: "{t.id()}",
+                        padding: 16.0,
+                        gap: 12.0,
+                    ) {
+                        CardTitle(
+                            title: move || copy("currentColor vs Fixed Colors", pseudo()),
+                            badge: "tint",
+                        )
+                        Blurb(
+                            text: move || copy(
+                                "A tint is the CSS color of the picture: only paints authored as currentColor take it, keeping their opacity. Fixed colors stay, like the red badge, and a picture without currentColor ignores the tint entirely.",
+                                pseudo(),
+                            ),
+                        )
+                        Node(style: row_style().align_items(FlexAlign::FlexEnd).gap(16.0)) {
+                            for t_sig in ThemeTone::MIXED key |t| t.id() {
+                                SvgTile(
                                     picture: pictures.notification.clone(),
-                                    tint: Some(t.color(&theme)),
+                                    tint: move || Some(t_sig.peek().color(&use_theme())),
                                     width: 40.0,
                                     height: 40.0,
-                                    label: format!("Notification icon tinted {}", t.id()),
-                                    test_id: format!("ks-svg-mixed-{}", t.id()),
-                                    caption: Some(t.id().to_owned()),
-                                }
+                                    label: format!("Notification icon tinted {}", t_sig.peek().id()),
+                                    test_id: format!("ks-svg-mixed-{}", t_sig.peek().id()),
+                                    caption: t_sig.peek().id(),
+                                )
                             }
                         }
-                        view {
-                            nv_style: row.clone().gap(16.0),
-                            SvgTile {
+                        Node(style: row_style().gap(16.0)) {
+                            SvgTile(
                                 picture: pictures.landscape.clone(),
-                                tint: None,
                                 width: 120.0,
                                 height: 80.0,
-                                label: "Landscape in its own colors".to_owned(),
-                                test_id: "ks-svg-tint-own".to_owned(),
-                                caption: Some(copy("Own colors", pseudo)),
-                            }
-                            SvgTile {
+                                label: "Landscape in its own colors",
+                                test_id: "ks-svg-tint-own",
+                                caption: move || Some(copy("Own colors", pseudo())),
+                            )
+                            SvgTile(
                                 picture: pictures.landscape.clone(),
-                                tint: Some(theme.status.accent.text),
+                                tint: move || Some(use_theme().status.accent.text),
                                 width: 120.0,
                                 height: 80.0,
-                                label: "Landscape tinted with the accent tone".to_owned(),
-                                test_id: "ks-svg-tint-accent".to_owned(),
-                                caption: Some(copy("tint: accent (unchanged)", pseudo)),
-                            }
+                                label: "Landscape tinted with the accent tone",
+                                test_id: "ks-svg-tint-accent",
+                                caption: move || Some(copy("tint: accent (unchanged)", pseudo())),
+                            )
                         }
-                        view {
-                            nv_style: row.clone(),
-                            for t in ThemeTone::STATUS {
-                                SvgTile {
-                                    key: "{t.id()}",
+                        Node(style: row_style()) {
+                            for t_sig in ThemeTone::STATUS key |t| t.id() {
+                                SvgTile(
                                     picture: pictures.heart.clone(),
-                                    tint: Some(t.color(&theme)),
+                                    tint: move || Some(t_sig.peek().color(&use_theme())),
                                     width: 28.0,
                                     height: 28.0,
-                                    label: format!("Heart tinted {}", t.id()),
-                                    test_id: format!("ks-svg-tone-heart-{}", t.id()),
-                                    caption: Some(t.id().to_owned()),
-                                }
+                                    label: format!("Heart tinted {}", t_sig.peek().id()),
+                                    test_id: format!("ks-svg-tone-heart-{}", t_sig.peek().id()),
+                                    caption: t_sig.peek().id(),
+                                )
                             }
                         }
                     }
                 }
             }
 
-            view {
-                nv_style: responsive_two_col(scale),
-                view {
-                    nv_style: responsive_two_col_cell(scale),
-                    Card {
-                        test_id: Some("ks-svg-fill-rule-card".to_owned()),
+            Node(style: move || responsive_two_col(use_theme().text_scale)) {
+                Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
+                    Card(
+                        test_id: "ks-svg-fill-rule-card",
                         variant: CardVariant::Outlined,
-                        padding: Some(16.0),
-                        gap: Some(12.0),
-                        CardTitle { title: copy("Fill Rules", pseudo), badge: "nonzero · evenodd".to_owned() }
-                        Blurb { text: copy("The same self-intersecting star and two same-direction circles: nonzero fills every enclosed region, evenodd leaves regions enclosed an even number of times empty.", pseudo) }
-                        for (rule, star, rings) in pictures.fill_rules.iter().cloned() {
-                            view {
-                                key: "{rule}",
-                                nv_style: row.clone().align_items(FlexAlign::Center).gap(16.0),
-                                text {
-                                    nv_style: rule_label.clone(),
-                                    "{rule}"
-                                }
-                                SvgTile {
-                                    picture: star,
-                                    tint: Some(theme.status.accent.text),
+                        padding: 16.0,
+                        gap: 12.0,
+                    ) {
+                        CardTitle(
+                            title: move || copy("Fill Rules", pseudo()),
+                            badge: "nonzero · evenodd",
+                        )
+                        Blurb(
+                            text: move || copy(
+                                "The same self-intersecting star and two same-direction circles: nonzero fills every enclosed region, evenodd leaves regions enclosed an even number of times empty.",
+                                pseudo(),
+                            ),
+                        )
+                        for entry in fill_rules_list key |(rule, _, _)| *rule {
+                            Node(style: row_style().align_items(FlexAlign::Center).gap(16.0)) {
+                                Text(
+                                    entry.peek().0,
+                                    style: move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .width_px(72.0)
+                                            .font_size(theme.typography.ui.size)
+                                            .line_height_ratio(theme.typography.ui.line_height)
+                                            .font_weight(600)
+                                            .color(theme.text.primary)
+                                    },
+                                )
+                                SvgTile(
+                                    picture: entry.peek().1,
+                                    tint: move || Some(use_theme().status.accent.text),
                                     width: 72.0,
                                     height: 72.0,
-                                    label: format!("Pentagram with fill-rule {rule}"),
-                                    test_id: format!("ks-svg-star-{rule}"),
-                                }
-                                SvgTile {
-                                    picture: rings,
-                                    tint: Some(theme.status.info.text),
+                                    label: format!("Pentagram with fill-rule {}", entry.peek().0),
+                                    test_id: format!("ks-svg-star-{}", entry.peek().0),
+                                )
+                                SvgTile(
+                                    picture: entry.peek().2,
+                                    tint: move || Some(use_theme().status.info.text),
                                     width: 72.0,
                                     height: 72.0,
-                                    label: format!("Concentric circles with fill-rule {rule}"),
-                                    test_id: format!("ks-svg-rings-{rule}"),
-                                }
+                                    label: format!("Concentric circles with fill-rule {}", entry.peek().0),
+                                    test_id: format!("ks-svg-rings-{}", entry.peek().0),
+                                )
                             }
                         }
                     }
                 }
-                view {
-                    nv_style: responsive_two_col_cell(scale),
-                    Card {
-                        test_id: Some("ks-svg-curves-card".to_owned()),
+
+                Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
+                    Card(
+                        test_id: "ks-svg-curves-card",
                         variant: CardVariant::Outlined,
-                        padding: Some(16.0),
-                        gap: Some(12.0),
-                        CardTitle { title: copy("Strokes & Curves", pseudo), badge: "Q · C".to_owned() }
-                        Blurb { text: copy("Open paths stay open and strokes scale with the picture. Grey lines are the Bézier control polygons: Q has one control point, C has two, and the true curves never touch them.", pseudo) }
-                        view {
-                            nv_style: row.clone().gap(16.0),
-                            for (id, caption, pic) in pictures.strokes.iter().cloned() {
-                                SvgTile {
-                                    key: "{id}",
-                                    picture: pic,
-                                    tint: None,
+                        padding: 16.0,
+                        gap: 12.0,
+                    ) {
+                        CardTitle(
+                            title: move || copy("Strokes & Curves", pseudo()),
+                            badge: "Q · C",
+                        )
+                        Blurb(
+                            text: move || copy(
+                                "Open paths stay open and strokes scale with the picture. Grey lines are the Bézier control polygons: Q has one control point, C has two, and the true curves never touch them.",
+                                pseudo(),
+                            ),
+                        )
+                        Node(style: row_style().gap(16.0)) {
+                            for stroke in strokes_list key |(id, _, _)| *id {
+                                SvgTile(
+                                    picture: stroke.peek().2,
                                     width: 128.0,
                                     height: 92.0,
-                                    label: caption.to_owned(),
-                                    test_id: format!("ks-svg-{id}"),
-                                    caption: Some(copy(caption, pseudo)),
-                                }
+                                    label: stroke.peek().1,
+                                    test_id: format!("ks-svg-{}", stroke.peek().0),
+                                    caption: move || Some(copy(stroke.peek().1, pseudo())),
+                                )
                             }
                         }
                     }
                 }
             }
 
-            Card {
-                test_id: Some("ks-svg-sizes-card".to_owned()),
+            Card(
+                test_id: "ks-svg-sizes-card",
                 variant: CardVariant::Outlined,
-                padding: Some(16.0),
-                gap: Some(12.0),
-                CardTitle { title: copy("Sizes & viewBox meet", pseudo), badge: "xMidYMid meet".to_owned() }
-                Blurb { text: copy("One picture at any size stays crisp; in a box of another aspect ratio it scales uniformly to fit and centers (framed boxes show the letterboxing).", pseudo) }
-                view {
-                    nv_style: row.clone().align_items(FlexAlign::FlexEnd).gap(16.0),
-                    for size in [16.0f32, 20.0, 24.0, 32.0, 48.0, 64.0] {
-                        SvgTile {
-                            key: "{size}",
+                padding: 16.0,
+                gap: 12.0,
+            ) {
+                CardTitle(
+                    title: move || copy("Sizes & viewBox meet", pseudo()),
+                    badge: "xMidYMid meet",
+                )
+                Blurb(
+                    text: move || copy(
+                        "One picture at any size stays crisp; in a box of another aspect ratio it scales uniformly to fit and centers (framed boxes show the letterboxing).",
+                        pseudo(),
+                    ),
+                )
+                Node(style: row_style().align_items(FlexAlign::FlexEnd).gap(16.0)) {
+                    for size_sig in [16.0f32, 20.0, 24.0, 32.0, 48.0, 64.0] key |&s| s.to_bits() {
+                        SvgTile(
                             picture: pictures.settings.clone(),
-                            tint: Some(theme.text.primary),
-                            width: size,
-                            height: size,
-                            label: format!("Settings icon at {size} points"),
-                            test_id: format!("ks-svg-size-{size}"),
-                            caption: Some(format!("{size}")),
-                        }
+                            tint: move || Some(use_theme().text.primary),
+                            width: size_sig.peek(),
+                            height: size_sig.peek(),
+                            label: format!("Settings icon at {} points", size_sig.peek()),
+                            test_id: format!("ks-svg-size-{}", size_sig.peek()),
+                            caption: format!("{}", size_sig.peek()),
+                        )
                     }
                 }
-                view {
-                    nv_style: row.clone().align_items(FlexAlign::FlexEnd).gap(16.0),
-                    for (id, w, h) in [("wide", 168.0f32, 56.0f32), ("tall", 56.0, 112.0), ("square", 96.0, 96.0)] {
-                        SvgTile {
-                            key: "{id}",
+                Node(style: row_style().align_items(FlexAlign::FlexEnd).gap(16.0)) {
+                    for box_sig in [
+                        ("wide", 168.0f32, 56.0f32),
+                        ("tall", 56.0, 112.0),
+                        ("square", 96.0, 96.0),
+                    ] key |&(id, _, _)| id {
+                        SvgTile(
                             picture: pictures.landscape.clone(),
-                            tint: None,
-                            width: w,
-                            height: h,
-                            label: format!("3:2 picture in a {w} by {h} box"),
-                            test_id: format!("ks-svg-meet-{id}"),
-                            caption: Some(format!("{w}×{h}")),
+                            width: box_sig.peek().1,
+                            height: box_sig.peek().2,
+                            label: format!(
+                                "3:2 picture in a {} by {} box",
+                                box_sig.peek().1,
+                                box_sig.peek().2
+                            ),
+                            test_id: format!("ks-svg-meet-{}", box_sig.peek().0),
+                            caption: format!("{}×{}", box_sig.peek().1, box_sig.peek().2),
                             framed: true,
-                        }
+                        )
                     }
                 }
             }

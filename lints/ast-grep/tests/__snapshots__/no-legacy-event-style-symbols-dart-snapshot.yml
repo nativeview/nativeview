@@ -11,7 +11,7 @@ snapshots:
     - source: NvEventPayloadTag
       style: primary
       start: 12
-      end: 30
+      end: 29
   "void handle(EventPayload payload) {}\n":
     labels:
     - source: EventPayload

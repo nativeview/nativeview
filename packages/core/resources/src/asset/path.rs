@@ -1,0 +1,109 @@
+//! URI trimming, scheme stripping, path decoding, and the single hardened relative-path validator
+//! shared by every directory-rooted [`super::AssetSource`] (`file://`, `asset://`, `nv-path://`).
+//! Native ports (`nv_asset_path.h`, `NvAssetPath.java`, Dart `NvAssetPath`) mirror these rules
+//! exactly; `packages/modules/assets/tests/fixtures/*.tsv` holds the shared parity vectors.
+
+use nativeview_store::strip_prefix_ascii_ci;
+
+use super::AssetError;
+
+/// The directory every platform resolves `asset://<rel>` under: `<exe dir>/assets` on desktop,
+/// the app crate's `assets/` shipped next to the web document (`nv build --target web`, `nv dev`),
+/// Flutter's `assets/<rel>` bundle keys, and Android's `AssetManager` root.
+pub const APP_ASSET_DIR: &str = "assets";
+
+/// The whitespace every URI consumer trims: ASCII space, `\t`, `\n`, `\v` (0x0B), `\f`, `\r`.
+/// Deliberately not [`str::trim`] (which also strips Unicode spaces such as NBSP or U+2003), so
+/// every platform port agrees byte for byte.
+#[inline]
+pub const fn is_uri_ascii_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | 0x0B | 0x0C | b'\r')
+}
+
+/// `uri` without leading/trailing [`is_uri_ascii_space`] bytes.
+#[inline]
+pub fn trim_uri_ascii(uri: &str) -> &str {
+    uri.trim_matches(|c: char| c.is_ascii() && is_uri_ascii_space(c as u8))
+}
+
+/// The payload after `scheme` (e.g. `"asset://"`, matched ASCII case-insensitively) of the
+/// [`trim_uri_ascii`]-trimmed `uri`, or `None` for any other URI.
+#[inline]
+pub fn strip_uri_scheme<'a>(uri: &'a str, scheme: &str) -> Option<&'a str> {
+    strip_prefix_ascii_ci(trim_uri_ascii(uri), scheme)
+}
+
+/// `true` for a Windows reserved device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`-`COM9`,
+/// `LPT0`-`LPT9`, `COM¹²³`, `LPT¹²³`; ASCII case-insensitive), judged on the segment's stem before
+/// its first `.` with trailing spaces ignored, as Windows does (`nul.txt`, `con .log`).
+pub fn is_windows_device_name(segment: &str) -> bool {
+    let stem = segment.split('.').next().unwrap_or_default().trim_end_matches(' ');
+    let (Some(head), Some(tail)) = (stem.get(..3), stem.get(3..)) else {
+        return false;
+    };
+    let named = ["con", "prn", "aux", "nul"].iter().any(|n| head.eq_ignore_ascii_case(n));
+    if tail.is_empty() {
+        return named;
+    }
+    (head.eq_ignore_ascii_case("com") || head.eq_ignore_ascii_case("lpt"))
+        && (matches!(tail.as_bytes(), [b'0'..=b'9']) || matches!(tail, "¹" | "²" | "³"))
+}
+
+/// Validates a relative asset path (e.g. `"icons/logo.png"`). In this order: empty →
+/// [`AssetError::InvalidUri`]; a NUL byte, a leading `/`, any `\`, or any `:` (drive prefixes,
+/// NTFS alternate data streams) → [`AssetError::PathTraversal`]; then per segment: empty →
+/// [`AssetError::InvalidUri`]; `.`, `..`, or a [Windows device name](is_windows_device_name) →
+/// [`AssetError::PathTraversal`].
+pub fn validate_relative_asset_path(rel: &str) -> Result<&str, AssetError> {
+    if rel.is_empty() {
+        return Err(AssetError::InvalidUri("empty relative asset path".into()));
+    }
+    let bytes = rel.as_bytes();
+    if bytes[0] == b'/' || bytes.iter().any(|b| matches!(b, 0 | b'\\' | b':')) {
+        return Err(AssetError::PathTraversal);
+    }
+    for segment in rel.split('/') {
+        if segment.is_empty() {
+            return Err(AssetError::InvalidUri(format!("empty path segment in '{rel}'")));
+        }
+        if segment == ".." || segment == "." || is_windows_device_name(segment) {
+            return Err(AssetError::PathTraversal);
+        }
+    }
+    Ok(rel)
+}
+
+/// Percent-decodes a URI path (`%XX`), rejecting malformed escapes ([`AssetError::InvalidUri`]),
+/// NUL bytes ([`AssetError::PathTraversal`]), and non-UTF-8 results
+/// ([`AssetError::InvalidEncoding`]) instead of substituting replacement characters.
+pub fn percent_decode_path(input: &str) -> Result<String, AssetError> {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = if bytes[i] == b'%' {
+            let hex = input
+                .get(i + 1..i + 3)
+                .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or_else(|| AssetError::InvalidUri(format!("malformed percent escape in '{input}'")))?;
+            i += 3;
+            u8::from_str_radix(hex, 16).map_err(|_| AssetError::InvalidEncoding)?
+        } else {
+            i += 1;
+            bytes[i - 1]
+        };
+        if byte == 0 {
+            return Err(AssetError::PathTraversal);
+        }
+        out.push(byte);
+    }
+    String::from_utf8(out).map_err(|_| AssetError::InvalidEncoding)
+}
+
+/// Percent-decodes then validates a relative asset path (`asset://` / `nv-path://` payloads), so
+/// `%2e%2e` and `%2f` escapes cannot bypass [`validate_relative_asset_path`].
+pub fn decode_relative_asset_path(rel: &str) -> Result<String, AssetError> {
+    let decoded = percent_decode_path(rel)?;
+    validate_relative_asset_path(&decoded)?;
+    Ok(decoded)
+}

@@ -19,7 +19,7 @@ use nativeview_clipboard::{
 };
 use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_interop::traits::{ColorScheme, HighContrast, ReducedMotion};
-use nativeview_studio_workspace::StudioWorkspaceModule;
+use nativeview_studio_workspace_app::StudioWorkspaceModule;
 use nativeview_system_env::{
     box_system_env_backend_host_ops, encode_locale_changed_event, ContrastLevel, LocaleSnapshot,
     MemorySystemEnv, NvModSystemEnvHostOps, SystemEnvEvent, TextDirection, ThemeSnapshot,
@@ -112,7 +112,7 @@ fn nv_iface_direct_host_6_clipboard_and_system_env_sync() {
     register_studio_tables();
     let mut module = common::headless_module(SurfaceId::ROOT);
     let first_frame = module.render(FrameId(1)).to_vec();
-    assert!(!module.surface().direct_host().is_bound());
+    assert!(!module.direct_host().is_bound());
 
     // Prepare a simulated native host behind `NvDirectHostEnv` (`NV_IFACE_DIRECT_HOST = 6`).
     let host_clip = Arc::new(MemoryClipboard::new());
@@ -142,7 +142,7 @@ fn nv_iface_direct_host_6_clipboard_and_system_env_sync() {
 
     // Bind Direct-FFI host env across `NV_IFACE_DIRECT_HOST = 6`.
     module.bind_direct_host(Some(make_direct_env(&direct_ctx)));
-    assert!(module.surface().direct_host().is_bound());
+    assert!(module.direct_host().is_bound());
 
     // Binding automatically synced host theme & locale via `DirectSystemEnvClient` into `TraitStore`!
     let snap = module.state_snapshot();
@@ -265,7 +265,6 @@ fn nv_iface_direct_host_6_clipboard_and_system_env_sync() {
     let completed = Arc::new(Mutex::new(None::<(i32, Vec<u8>)>));
     let completed_c = Arc::clone(&completed);
     let req_ok = module
-        .surface()
         .direct_host()
         .local_async()
         .insert(Box::new(move |st, data| {
@@ -278,16 +277,15 @@ fn nv_iface_direct_host_6_clipboard_and_system_env_sync() {
     );
 
     let _req_pending = module
-        .surface()
         .direct_host()
         .local_async()
         .insert(Box::new(|_, _| {}));
-    assert_eq!(module.surface().direct_host().local_async().len(), 1);
+    assert_eq!(module.direct_host().local_async().len(), 1);
 
     // Unbinding clears pending local async entries and restores fallback to `ServiceSlots`.
     module.bind_direct_host(None);
-    assert!(!module.surface().direct_host().is_bound());
-    assert!(module.surface().direct_host().local_async().is_empty());
+    assert!(!module.direct_host().is_bound());
+    assert!(module.direct_host().local_async().is_empty());
     module
         .copy_text("fallback-memory-ok")
         .expect("fallback clipboard write");
@@ -303,27 +301,27 @@ fn service_window_insets_reach_mounted_studio_store_and_survive_try_restore_stat
         NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
     };
     use nativeview_interop::traits::{KeyboardInsets, SafeAreaInsets};
-    use nativeview_studio_workspace::ui::store::StudioStore;
+    use nativeview_studio_workspace_app::ui::store::StudioStore;
 
     register_studio_tables();
     let mut module = common::headless_module(SurfaceId::ROOT);
     let _ = module.render(FrameId(1));
 
-    // Mounted Studio components must share `DioxusSurface::traits()` directly (no shadowing
-    // `<TraitProvider>` creating a disconnected `ReactiveTraitStore`).
-    let surface_traits = module.surface().traits().clone();
-    let (store_traits, owns_traits, root_ctx_traits) = module.surface_mut().in_root_scope(|| {
+    // Mounted Studio components must share `ReactiveRuntimeApp::traits()` directly (no shadowing
+    // `TraitProvider` creating a disconnected `ReactiveTraitStore`).
+    let surface_traits = module.traits().clone();
+    let (store_traits, owns_traits, root_ctx_traits) = module.runtime_app().in_root_scope(|| {
         let studio = StudioStore::from_root().expect("StudioStore mounted in root scope");
         (
             studio.traits(),
             studio.owns_traits(),
-            nativeview_dioxus::traits::use_trait_store().expect("root ReactiveTraitStore available"),
+            nativeview_interop::traits::use_trait_store().expect("root ReactiveTraitStore available"),
         )
     });
-    assert!(!owns_traits, "StudioStore mounted inside DioxusSurface must reuse root trait store");
+    assert!(!owns_traits, "StudioStore mounted inside ReactiveRuntimeApp must reuse root trait store");
     assert!(
         store_traits == surface_traits && root_ctx_traits == surface_traits,
-        "StudioStore and mounted subtree must observe DioxusSurface::traits() directly"
+        "StudioStore and mounted subtree must observe ReactiveRuntimeApp::traits() directly"
     );
 
     let mut sa_payload = [0u8; 16];
@@ -380,9 +378,9 @@ fn service_window_insets_reach_mounted_studio_store_and_survive_try_restore_stat
     assert!(module.try_restore_state(&snap));
     let _ = module.render(FrameId(2));
 
-    let restored_surface_traits = module.surface().traits().clone();
+    let restored_surface_traits = module.traits().clone();
     let restored_store_traits = module
-        .surface_mut()
+        .runtime_app()
         .in_root_scope(|| StudioStore::from_root().expect("remounted StudioStore").traits());
     assert!(restored_store_traits == restored_surface_traits);
     assert_eq!(restored_store_traits.peek::<KeyboardInsets>().height, 312.0);
@@ -405,7 +403,7 @@ fn direct_event_subscriber_on_theme_changed_does_not_short_circuit_studio_env_ap
     // returns `true` — StudioWorkspaceModule MUST still run `apply_env_report` (no `||` short-circuit)!
     let hits = Arc::new(AtomicUsize::new(0));
     let hits_cb = Arc::clone(&hits);
-    let _sub = module.surface().direct_events().subscribe(
+    let _sub = module.direct_events().subscribe(
         NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
         move |_| {
@@ -431,7 +429,7 @@ fn direct_event_subscriber_on_theme_changed_does_not_short_circuit_studio_env_ap
     ));
     assert_eq!(hits.load(Ordering::Acquire), 1);
 
-    let traits = module.surface().traits();
+    let traits = module.traits();
     assert_eq!(
         traits.peek::<ColorScheme>(),
         ColorScheme::Light,

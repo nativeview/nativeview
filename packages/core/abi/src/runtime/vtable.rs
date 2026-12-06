@@ -15,6 +15,7 @@ use crate::event::NvEventBatch;
 use crate::ffi::{NvBufferSlice, NvGetInterfaceFn, NvSizeConstraints};
 use crate::host::{HostRequestId, HostServiceId, NvHostCallbacks};
 use crate::id::{InterfaceId, NodeId};
+use crate::memory_pressure::NvMemoryTrimReport;
 use crate::sink::SurfaceToken as NvSurfaceToken;
 use crate::value::{NvMapEntry, NvStrSlice};
 
@@ -335,6 +336,15 @@ pub struct NvRuntimeApi {
         dt_s: f32,
         now_ms: u64,
         out_outcome: *mut NvTickOutcome,
+    ) -> i32,
+    /// Any thread (caller must not race `destroy` of the same handle); broadcasts OS memory
+    /// pressure (`NV_MEMORY_PRESSURE_*`: 1=Moderate, 2=Background, 3=Critical) to this surface's
+    /// `MemoryPressureHub` and optionally writes aggregate trim telemetry into `out_report`
+    /// (nullable; must be properly aligned when non-null).
+    pub notify_memory_pressure: unsafe extern "C" fn(
+        handle: NvRuntimeHandle,
+        level: u8,
+        out_report: *mut NvMemoryTrimReport,
     ) -> i32,
 }
 

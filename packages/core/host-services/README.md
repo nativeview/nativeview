@@ -22,7 +22,7 @@ r.finish().unwrap();
 ## Dependency Invariants
 
 - **Depends on**: `nativeview-abi`, `nativeview-codec`, `nativeview-interop`.
-- **Must NOT depend on**: `dioxus*`, `web-sys`, `skia-safe`, `serde_json`, any concrete `packages/modules/*` capability crate, or `hosts/*`.
+- **Must NOT depend on**: `web-sys`, `skia-safe`, `serde_json`, any concrete `packages/modules/*` capability crate, or `hosts/*`.
 
 ## Verification
 

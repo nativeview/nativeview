@@ -1,268 +1,263 @@
 //! Cross-platform text input primitive ([`TextInput`]) writing the standalone `nv.text_input`
-//! capability table (`nativeview-text-input`) via [`table_attr`] and routing typed [`TextInputEvent`]s
-//! through `ontableevent`.
+//! capability table (`nativeview-text-input`) directly into `NodeStore` and routing typed
+//! [`TextInputEvent`]s through `LeafNode::on_event::<TextInputTable>`.
 
-use std::any::Any;
+use std::borrow::Cow;
 
-use dioxus_core::{Attribute, EventHandler};
-use dioxus_core_macro::Props;
-use nativeview_abi::{EventSet, NodeId};
-use nativeview_dioxus::dioxus_elements::events as nv_events;
-use nativeview_dioxus::prelude::*;
-use nativeview_store::Transaction;
-use nativeview_tables::tables::{CursorKind, Display, Interaction};
+use nativeview_abi::InteractionEvent;
+use nativeview_reactive::{Callback, CopyProp};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{
+    AriaAutoComplete, AriaHasPopup, AriaRole, AriaTriState, CursorKind, Display, Interaction,
+};
 pub use nativeview_text_input::{
-    AutofillHint, InputKind, InputMode, TextInput as TextInputTable, TextInputEvent, TextInputRow,
+    AutofillHint, InputKind, InputMode, TextInput as TextInputTable, TextInputEvent, TextInputValue,
+};
+use nativeview_view::{
+    component, table_value, AriaProps, EventListener, LeafNode, ModifierList, OptProp,
+    OptTextProp, Prop, TextProp, TypedEventModifier, View,
 };
 
-#[derive(PartialEq, Eq)]
-struct TextInputInteraction {
-    focusable: bool,
-    captures_text_keys: bool,
-}
+use crate::components::interactive::InteractionProps;
 
-impl TableWriter for TextInputInteraction {
-    fn write_to(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        tx.edit::<Interaction>(node)
-            .focusable(self.focusable)
-            .captures_text_keys(self.captures_text_keys);
-    }
-
-    fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        if tx.store().has::<Interaction>(node) {
-            tx.edit::<Interaction>(node)
-                .focusable(false)
-                .captures_text_keys(false);
-        }
-    }
-
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "type-erased Dioxus attribute diff: one downcast per changed `nv_table` attribute, after TypeIds matched"
-    )]
-    fn writes_same(&self, other: &dyn TableWriter) -> bool {
-        (other as &dyn Any)
-            .downcast_ref::<Self>()
-            .is_some_and(|o| o == self)
-    }
-}
-
-/// Low-level cross-platform editable text input emitting `nv.text_input` (`nativeview-text-input`) with
-/// zero extra wrapper nodes.
+/// Low-level cross-platform editable text input emitting `nv.text_input` (`nativeview-text-input`)
+/// with zero extra wrapper nodes.
 ///
 /// Use [`crate::Input`] for a themed form field with label/helper/error chrome, or [`TextInput`]
 /// directly for custom-styled search boxes, combobox inputs, command palettes, and hidden form
 /// fields (`input_kind: InputKind::Hidden`).
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn TextInput(
-    #[props(default)] value: String,
-    #[props(default)] value_gen: u32,
-    #[props(default)] placeholder: Option<String>,
-    #[props(default)] pattern: Option<String>,
-    #[props(default)] multiline: bool,
-    #[props(default)] secure: bool,
-    #[props(default)] read_only: bool,
-    #[props(default)] required: bool,
-    #[props(default)] disabled: bool,
-    #[props(default)] input_kind: Option<InputKind>,
-    #[props(default)] input_type: Option<String>,
-    #[props(default)] input_mode: Option<InputMode>,
-    #[props(default)] autocomplete: Option<AutofillHint>,
-    #[props(default)] min_length: Option<u16>,
-    #[props(default)] max_length: Option<u16>,
-    #[props(default)] autofocus: bool,
-    #[props(default)] tab_index: Option<i16>,
-    #[props(default)] id: Option<String>,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] accessibility_role: Option<String>,
-    #[props(default)] accessibility_label: Option<String>,
-    #[props(default)] aria_labelledby: Option<String>,
-    #[props(default)] aria_describedby: Option<String>,
-    #[props(default)] aria_invalid: Option<String>,
-    #[props(default)] aria_haspopup: Option<String>,
-    #[props(default)] aria_expanded: Option<String>,
-    #[props(default)] aria_controls: Option<String>,
-    #[props(default)] aria_autocomplete: Option<String>,
-    #[props(default)] aria_activedescendant: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-    #[props(default)] nv_table: Option<TableAttr>,
-    #[props(default)] on_change: Option<EventHandler<String>>,
-    #[props(default)] on_submit: Option<EventHandler<String>>,
-    #[props(default)] on_composition_start: Option<EventHandler<String>>,
-    #[props(default)] on_composition_update: Option<EventHandler<String>>,
-    #[props(default)] on_composition_end: Option<EventHandler<String>>,
-    #[props(default)] on_focus: Option<EventHandler<FocusEvent>>,
-    #[props(default)] on_blur: Option<EventHandler<FocusEvent>>,
-    #[props(default)] on_key_down: Option<EventHandler<KeyEvent>>,
-    #[props(default)] on_pointer_down: Option<EventHandler<PointerEvent>>,
-    #[props(default)] on_pointer_up: Option<EventHandler<PointerEvent>>,
-    #[props(default)] on_pointer_cancel: Option<EventHandler<PointerEvent>>,
-    #[props(default)] on_press: Option<EventHandler<PressEvent>>,
-) -> Element {
-    let resolved_kind = input_kind
-        .or_else(|| input_type.as_deref().and_then(InputKind::parse))
-        .unwrap_or(InputKind::Text);
-    let is_hidden = resolved_kind == InputKind::Hidden;
-    let effective_secure = secure || resolved_kind == InputKind::Password;
+    #[prop(default)] value: TextProp,
+    #[prop(default = 0)] value_gen: Prop<u32>,
+    #[prop(default)] placeholder: OptTextProp,
+    #[prop(default)] pattern: OptTextProp,
+    #[prop(default = false)] multiline: Prop<bool>,
+    #[prop(default = false)] secure: Prop<bool>,
+    #[prop(default = false)] read_only: Prop<bool>,
+    #[prop(default = false)] required: Prop<bool>,
+    #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(default)] input_kind: OptProp<InputKind>,
+    #[prop(default)] input_type: OptTextProp,
+    #[prop(default)] input_mode: OptProp<InputMode>,
+    #[prop(default)] autocomplete: OptProp<AutofillHint>,
+    #[prop(default)] min_length: OptProp<u16>,
+    #[prop(default)] max_length: OptProp<u16>,
+    #[prop(default = false)] autofocus: Prop<bool>,
+    #[prop(default)] tab_index: OptProp<i16>,
+    #[prop(default)] id: OptTextProp,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] accessibility_role: OptProp<AriaRole>,
+    #[prop(default)] accessibility_label: OptTextProp,
+    #[prop(default)] aria_labelledby: OptTextProp,
+    #[prop(default)] aria_describedby: OptTextProp,
+    #[prop(default = false)] aria_invalid: Prop<bool>,
+    #[prop(default)] aria_haspopup: OptProp<AriaHasPopup>,
+    #[prop(default)] aria_expanded: OptProp<AriaTriState>,
+    #[prop(default)] aria_controls: OptTextProp,
+    #[prop(default)] aria_autocomplete: OptProp<AriaAutoComplete>,
+    #[prop(default)] aria_activedescendant: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+    #[prop(optional, strip_option, into)] on_change: Option<Callback<String>>,
+    #[prop(optional, strip_option, into)] on_submit: Option<Callback<String>>,
+    #[prop(optional, strip_option, into)] on_composition_start: Option<Callback<String>>,
+    #[prop(optional, strip_option, into)] on_composition_update: Option<Callback<String>>,
+    #[prop(optional, strip_option, into)] on_composition_end: Option<Callback<String>>,
+    #[prop(optional, strip_option, into)] on_focus: Option<Callback<()>>,
+    #[prop(optional, strip_option, into)] on_blur: Option<Callback<()>>,
+    #[prop(optional, strip_option)] on_key_down: Option<EventListener>,
+    #[prop(optional, strip_option)] on_pointer_down: Option<EventListener>,
+    #[prop(optional, strip_option)] on_pointer_up: Option<EventListener>,
+    #[prop(optional, strip_option)] on_pointer_cancel: Option<EventListener>,
+    #[prop(optional, strip_option, into)] on_press: Option<Callback<()>>,
+) -> impl View {
+    let value_copy = value.into_copy();
+    let value_gen_copy = value_gen.into_copy();
+    let placeholder_copy = placeholder.into_copy();
+    let pattern_copy = pattern.into_copy();
+    let multiline_copy = multiline.into_copy();
+    let secure_copy = secure.into_copy();
+    let read_only_copy = read_only.into_copy();
+    let required_copy = required.into_copy();
+    let disabled_copy = disabled.into_copy();
+    let input_kind_copy = input_kind.into_copy();
+    let input_type_copy = input_type.into_copy();
+    let input_mode_copy = input_mode.into_copy();
+    let autocomplete_copy = autocomplete.into_copy();
+    let min_length_copy = min_length.into_copy();
+    let max_length_copy = max_length.into_copy();
+    let autofocus_copy = autofocus.into_copy();
+    let tab_index_copy = tab_index.into_copy();
+    let a11y_role_copy = accessibility_role.into_copy();
+    let nv_style_copy = nv_style.into_copy();
 
-    let row = TextInputRow {
-        value,
-        placeholder: placeholder.unwrap_or_default(),
-        pattern: pattern.unwrap_or_default(),
-        multiline,
-        secure: effective_secure,
-        read_only,
-        required,
-        input_kind: resolved_kind,
-        input_mode: input_mode.unwrap_or_default(),
-        autofill: autocomplete,
-        min_length,
-        max_length,
-        value_gen,
-    };
-    let text_input_table = table_attr::<TextInputTable, _>(row, TextInputRow::write);
-
-    let mut ev_bits: u32 = 0;
-    if on_change.is_some() {
-        ev_bits |= TextInputEvent::Change.bit();
-    }
-    if on_submit.is_some() {
-        ev_bits |= TextInputEvent::Submit.bit();
-    }
-    if on_composition_start.is_some() {
-        ev_bits |= TextInputEvent::CompositionStart.bit();
-    }
-    if on_composition_update.is_some() {
-        ev_bits |= TextInputEvent::CompositionUpdate.bit();
-    }
-    if on_composition_end.is_some() {
-        ev_bits |= TextInputEvent::CompositionEnd.bit();
-    }
-    let listener_table = (ev_bits != 0)
-        .then(|| table_listener_attr::<TextInputTable>(EventSet::from_raw(ev_bits)));
-
-    let interaction_table = (!is_hidden).then(|| {
-        TableAttr::new(TextInputInteraction {
-            focusable: !disabled,
-            captures_text_keys: true,
-        })
+    let resolved_kind = CopyProp::from_derived(move || {
+        input_kind_copy
+            .get()
+            .or_else(|| {
+                input_type_copy
+                    .get()
+                    .and_then(|s| InputKind::parse(s.as_ref()))
+            })
+            .unwrap_or(InputKind::Text)
     });
-    let merged_table = TableAttr::chain_all([
-        Some(text_input_table),
-        listener_table,
-        interaction_table,
-        nv_table,
-    ]);
 
-    let resolved_style = if is_hidden {
-        TypedStyle::new()
-            .merge_opt(nv_style.as_ref())
-            .display(Display::None)
-    } else {
-        TypedStyle::new()
-            .cursor(CursorKind::Text)
-            .merge_opt(nv_style.as_ref())
-    };
-
-    let resolved_role = if is_hidden {
-        None
-    } else {
-        Some(accessibility_role.unwrap_or_else(|| {
-            if resolved_kind == InputKind::Search {
-                "searchbox".to_owned()
-            } else {
-                "textbox".to_owned()
-            }
-        }))
-    };
-    let resolved_tab_index = if is_hidden {
-        None
-    } else {
-        Some(i64::from(tab_index.unwrap_or(if disabled { -1 } else { 0 })))
-    };
-
-    let mut listeners: Vec<Attribute> = Vec::new();
-    if ev_bits != 0 {
-        listeners.push(nv_events::ontableevent(move |ev: TableEvent| {
-            let data = ev.data();
-            if data.table_key != TextInputTable::KEY {
-                return;
-            }
-            let Some(kind) = TextInputEvent::from_event_id(data.event_id) else {
-                return;
-            };
-            let text = data.text().unwrap_or("").to_owned();
-            match kind {
-                TextInputEvent::Change => {
-                    if let Some(h) = on_change {
-                        h.call(text);
-                    }
-                }
-                TextInputEvent::Submit => {
-                    if let Some(h) = on_submit {
-                        h.call(text);
-                    }
-                }
-                TextInputEvent::CompositionStart => {
-                    if let Some(h) = on_composition_start {
-                        h.call(text);
-                    }
-                }
-                TextInputEvent::CompositionUpdate => {
-                    if let Some(h) = on_composition_update {
-                        h.call(text);
-                    }
-                }
-                TextInputEvent::CompositionEnd => {
-                    if let Some(h) = on_composition_end {
-                        h.call(text);
-                    }
-                }
-            }
-        }));
-    }
-    if let Some(h) = on_focus {
-        listeners.push(nv_events::onfocus(move |ev: FocusEvent| h.call(ev)));
-    }
-    if let Some(h) = on_blur {
-        listeners.push(nv_events::onblur(move |ev: FocusEvent| h.call(ev)));
-    }
-    if let Some(h) = on_key_down {
-        listeners.push(nv_events::onkeydown(move |ev: KeyEvent| h.call(ev)));
-    }
-    if let Some(h) = on_pointer_down {
-        listeners.push(nv_events::onpointerdown(move |ev: PointerEvent| h.call(ev)));
-    }
-    if let Some(h) = on_pointer_up {
-        listeners.push(nv_events::onpointerup(move |ev: PointerEvent| h.call(ev)));
-    }
-    if let Some(h) = on_pointer_cancel {
-        listeners.push(nv_events::onpointercancel(move |ev: PointerEvent| h.call(ev)));
-    }
-    if let Some(h) = on_press {
-        listeners.push(nv_events::onpress(move |ev: PressEvent| h.call(ev)));
-    }
-
-    rsx! {
-        view {
-            id: id,
-            test_id: test_id,
-            nv_table: merged_table,
-            disabled: disabled,
-            autofocus: !is_hidden && autofocus,
-            tab_index: resolved_tab_index,
-            accessibility_role: resolved_role,
-            accessibility_label: accessibility_label,
-            aria_labelledby: aria_labelledby,
-            aria_describedby: aria_describedby,
-            aria_invalid: aria_invalid,
-            aria_haspopup: aria_haspopup,
-            aria_expanded: aria_expanded,
-            aria_controls: aria_controls,
-            aria_autocomplete: aria_autocomplete,
-            aria_activedescendant: aria_activedescendant,
-            nv_style: resolved_style,
-            ..listeners,
+    let row_prop = Prop::Derived(Box::new(move || {
+        let kind = resolved_kind.get();
+        TextInputValue {
+            value: value_copy.get().into_owned(),
+            placeholder: placeholder_copy
+                .get()
+                .map(Cow::into_owned)
+                .unwrap_or_default(),
+            pattern: pattern_copy
+                .get()
+                .map(Cow::into_owned)
+                .unwrap_or_default(),
+            multiline: multiline_copy.get(),
+            secure: secure_copy.get() || kind == InputKind::Password,
+            read_only: read_only_copy.get(),
+            required: required_copy.get(),
+            input_kind: kind,
+            input_mode: input_mode_copy.get().unwrap_or_default(),
+            autofill: autocomplete_copy.get(),
+            min_length: min_length_copy.get(),
+            max_length: max_length_copy.get(),
+            value_gen: value_gen_copy.get(),
         }
+    }));
+
+    let role_prop = OptProp::Derived(Box::new(move || {
+        let kind = resolved_kind.get();
+        if kind == InputKind::Hidden {
+            None
+        } else {
+            Some(a11y_role_copy.get().unwrap_or(if kind == InputKind::Search {
+                AriaRole::SearchBox
+            } else {
+                AriaRole::TextBox
+            }))
+        }
+    }));
+
+    let mut node = LeafNode::new()
+        .debug_id(id)
+        .test_id(test_id)
+        .aria(
+            AriaProps::new()
+                .role(role_prop)
+                .label(accessibility_label)
+                .labelled_by(aria_labelledby)
+                .described_by(aria_describedby)
+                .invalid(aria_invalid)
+                .has_popup(aria_haspopup)
+                .expanded(aria_expanded)
+                .controls(aria_controls)
+                .autocomplete(aria_autocomplete)
+                .active_descendant(aria_activedescendant),
+        )
+        .with(
+            InteractionProps::new()
+                .disabled(disabled_copy)
+                .focusable(move || {
+                    resolved_kind.get() != InputKind::Hidden && !disabled_copy.get()
+                })
+                .captures_text_keys(move || resolved_kind.get() != InputKind::Hidden)
+                .autofocus(move || {
+                    resolved_kind.get() != InputKind::Hidden && autofocus_copy.get()
+                })
+                .tab_index(move || {
+                    if resolved_kind.get() == InputKind::Hidden {
+                        None
+                    } else {
+                        Some(tab_index_copy.get().unwrap_or(if disabled_copy.get() {
+                            -1i16
+                        } else {
+                            0i16
+                        }))
+                    }
+                }),
+        )
+        .with(table_value::<TextInputValue, _>(row_prop))
+        .style(move || {
+            if resolved_kind.get() == InputKind::Hidden {
+                TypedStyle::new()
+                    .merge_opt(nv_style_copy.get().as_ref())
+                    .display(Display::None)
+            } else {
+                TypedStyle::new()
+                    .cursor(CursorKind::Text)
+                    .merge_opt(nv_style_copy.get().as_ref())
+            }
+        })
+        .with(with);
+
+    if let Some(cb) = on_change {
+        node = node.on_event::<TextInputTable>(TextInputEvent::Change, move |cx| {
+            let _ = cb.try_call(cx.event().text().to_owned());
+        });
     }
+    if let Some(cb) = on_submit {
+        node = node.on_event::<TextInputTable>(TextInputEvent::Submit, move |cx| {
+            let _ = cb.try_call(cx.event().text().to_owned());
+        });
+    }
+    if let Some(cb) = on_composition_start {
+        node = node.on_event::<TextInputTable>(TextInputEvent::CompositionStart, move |cx| {
+            let _ = cb.try_call(cx.event().text().to_owned());
+        });
+    }
+    if let Some(cb) = on_composition_update {
+        node = node.on_event::<TextInputTable>(TextInputEvent::CompositionUpdate, move |cx| {
+            let _ = cb.try_call(cx.event().text().to_owned());
+        });
+    }
+    if let Some(cb) = on_composition_end {
+        node = node.on_event::<TextInputTable>(TextInputEvent::CompositionEnd, move |cx| {
+            let _ = cb.try_call(cx.event().text().to_owned());
+        });
+    }
+    if let Some(cb) = on_focus {
+        node = node.on_focus(move |_| {
+            let _ = cb.try_call(());
+        });
+    }
+    if let Some(cb) = on_blur {
+        node = node.on_blur(move |_| {
+            let _ = cb.try_call(());
+        });
+    }
+    if let Some(listener) = on_key_down {
+        node = node.with(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::KeyDown,
+            listener,
+        });
+    }
+    if let Some(listener) = on_pointer_down {
+        node = node.with(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::PointerDown,
+            listener,
+        });
+    }
+    if let Some(listener) = on_pointer_up {
+        node = node.with(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::PointerUp,
+            listener,
+        });
+    }
+    if let Some(listener) = on_pointer_cancel {
+        node = node.with(TypedEventModifier::<Interaction> {
+            event: InteractionEvent::PointerCancel,
+            listener,
+        });
+    }
+    if let Some(cb) = on_press {
+        node = node.on_press(move |_| {
+            let _ = cb.try_call(());
+        });
+    }
+
+    node
 }

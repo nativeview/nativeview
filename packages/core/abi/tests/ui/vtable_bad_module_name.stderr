@@ -2,6 +2,6 @@ error: #[derive(NvAbi)] on `Foo` cannot infer `module_name` from `Foo` (expected
  --> tests/ui/vtable_bad_module_name.rs:4:10
   |
 4 | #[derive(NvAbi)]
-  |          ^^^^^^
+  |          ^^^^^
   |
   = note: this error originates in the derive macro `NvAbi` (in Nightly builds, run with -Z macro-backtrace for more info)

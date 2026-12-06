@@ -394,3 +394,81 @@ fn derive_nv_table_priority_attribute_validates_bounds_syntax_and_duplicates() {
         );
     }
 }
+
+/// Emitted code with all whitespace removed, for layout-independent `contains` checks.
+fn compact_emit(src: &str) -> String {
+    derive_tokens(&lex(src)).expect("valid table").chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+fn has(out: &str, snippet: &str) -> bool {
+    out.contains(&snippet.chars().filter(|c| !c.is_whitespace()).collect::<String>())
+}
+
+#[test]
+fn derive_nv_table_emits_value_type_with_mapped_fields_defaults_and_writer() {
+    let out = compact_emit(
+        r#"#[nv_table(name = "t.v", storage = "sparse", events = Ev)]
+        pub struct T {
+            #[effect(paint)] #[default(1.0)] pub total: f32,
+            #[effect(paint)] pub tint: Option<Rgba>,
+            #[effect(paint)] pub wide: Option<f64>,
+            #[effect(semantics)] pub label: Str,
+            #[effect(paint)] pub pic: Res<Pic>,
+        }"#,
+    );
+    for snippet in [
+        "pub struct TValue { pub total: f32, pub tint: Option<Rgba>, pub wide: Option<f64>, pub label: ::std::string::String, pub pic: ::core::option::Option<Pic>, }",
+        // Defaults: scalars decode the table's default words; Str / Res start empty.
+        "<f32 as ::nativeview_store::ScalarField>::read_row(<T as ::nativeview_store::NvTable>::DESC.defaults",
+        "label: ::std::string::String::new(),",
+        "pic: ::core::option::Option::None,",
+        // Floats compare bitwise (also inside `Option`), everything else by `==`.
+        "f32::to_bits(self.total) == f32::to_bits(other.total)",
+        "self.wide.map(f64::to_bits) == other.wide.map(f64::to_bits)",
+        "self.label == other.label",
+        // `Eq` / `Clone` hold only when every bounded inner type provides them.
+        "impl ::core::cmp::Eq for TValue where for<'__nv> Rgba: ::core::cmp::Eq, for<'__nv> Pic: ::core::cmp::Eq, {}",
+        "impl ::core::clone::Clone for TValue where",
+        "for<'__nv> Pic: ::core::clone::Clone,",
+        // Writer goes through the edit builder, borrowing strings and resources.
+        "let __e = tx.edit::<T>(node);",
+        "__e.total(*__v)",
+        "__e.label(__v)",
+        "__e.pic(__v.as_ref())",
+        "impl ::nativeview_store::TableValue for TValue { type Table = T;",
+    ] {
+        assert!(has(&out, snippet), "missing `{snippet}` in:\n{out}");
+    }
+    // Event listener bitsets are row-internal, never value fields; a Str field rules out `Copy`.
+    assert!(!out.contains("pub listeners:"), "{out}");
+    assert!(!has(&out, "#[derive(Clone, Copy)] pub struct TValue"), "{out}");
+    // `f32` / `f64` never get an `Eq` bound (bitwise comparison makes them `Eq`).
+    assert!(!has(&out, "for<'__nv> f32: ::core::cmp::Eq"), "{out}");
+}
+
+#[test]
+fn derive_nv_table_value_is_copy_for_scalar_tables_and_optional_for_inherited_tables() {
+    let scalar = compact_emit(
+        r#"#[nv_table(name = "t.s")] struct S { #[effect(paint)] a: u8, #[effect(paint)] b: Option<f32> }"#,
+    );
+    assert!(has(&scalar, "#[derive(Clone, Copy)] struct SValue"), "{scalar}");
+    assert!(!scalar.contains("impl::core::clone::CloneforSValue"), "{scalar}");
+
+    let inherited = compact_emit(
+        r#"#[nv_table(name = "t.i", inherited)] struct I {
+            #[effect(paint)] size: f32,
+            #[effect(paint)] tint: Option<f32>,
+            #[effect(paint)] family: Str,
+        }"#,
+    );
+    for snippet in [
+        "struct IValue { pub size: ::core::option::Option<f32>, pub tint: ::core::option::Option<Option<f32>>, pub family: ::core::option::Option<::std::string::String>, }",
+        "size: ::core::option::Option::None,",
+        "self.size.map(f32::to_bits) == other.size.map(f32::to_bits)",
+        "self.tint.map(|__v: ::core::option::Option<f32>| __v.map(f32::to_bits))",
+        "::core::option::Option::None => __e.clear_size()",
+        "::core::option::Option::Some(__v) => __e.family(__v)",
+    ] {
+        assert!(has(&inherited, snippet), "missing `{snippet}` in:\n{inherited}");
+    }
+}

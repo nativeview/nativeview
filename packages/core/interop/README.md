@@ -19,7 +19,7 @@ let _ = &mut bus;
 ## Dependency Invariants
 
 - **Depends on**: `nativeview-abi`, `nativeview-tables`, `nativeview-engine`, `serde`.
-- **Must NOT depend on**: `dioxus*`, `web-sys`, `js-sys`, `wasm-bindgen`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
+- **Must NOT depend on**: `web-sys`, `js-sys`, `wasm-bindgen`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
 
 ## Verification
 

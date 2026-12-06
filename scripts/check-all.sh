@@ -10,8 +10,14 @@ usage() {
 Usage: scripts/check-all.sh [OPTIONS]
 
 Options:
-  --quick            Skip Criterion runtime benchmarks (still runs cargo bench --no-run)
-                     and skip building the Web WASM bundle when pkg/ is absent
+  --quick            Pre-landing gate (a few minutes warm): arch invariants, ast-grep, codegen
+                     parity, ABI checks, host-cxx/ts runtimes, cargo-deny, Clippy, workspace
+                     tests, Python tests; plus every platform suite whose owned paths the diff
+                     vs --base touches (scripts/check-select.sh `suite_paths`). The full gate
+                     (no --quick) and CI run everything.
+  --with IDS         With --quick: also run these platform suites (comma-separated ids from
+                     `suite_paths`, e.g. android,swiftui; `all` = everything)
+  --base REF         Diff base for --quick suite selection (default: origin/main)
   -h, --help         Show this help message
 
 Environment:
@@ -20,12 +26,22 @@ EOF
 }
 
 QUICK_MODE=0
+WITH_SUITES=""
+DIFF_BASE="origin/main"
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --quick)
       QUICK_MODE=1
       shift
+      ;;
+    --with|--base)
+      if [ $# -lt 2 ]; then
+        echo "error: $1 needs a value" >&2
+        exit 2
+      fi
+      if [ "$1" = "--with" ]; then WITH_SUITES="$2"; else DIFF_BASE="$2"; fi
+      shift 2
       ;;
     -h|--help)
       usage
@@ -69,6 +85,8 @@ cleanup_flutter_build_dirs() {
 }
 
 cleanup() {
+  # Background-lane suites (scripts/check-select.sh) must not outlive their BUILD_ROOT.
+  [ -z "${BG_PIDS+x}" ] || [ "${#BG_PIDS[@]}" -eq 0 ] || kill "${BG_PIDS[@]}" 2>/dev/null || true
   rm -rf "$BUILD_ROOT"
   cleanup_flutter_build_dirs
 }
@@ -159,31 +177,25 @@ skip_suite() {
 
 # shellcheck source=scripts/check-suites.sh
 source "$REPO_ROOT/scripts/check-suites.sh"
+# shellcheck source=scripts/check-select.sh
+source "$REPO_ROOT/scripts/check-select.sh"
 
 # --- Execution --------------------------------------------------------------
 
+GATE_START_S="$SECONDS"
 printf 'NV Unified Verification Runner\n'
 printf '  Repo root  : %s\n' "$REPO_ROOT"
 printf '  Build root : %s\n' "$BUILD_ROOT"
 printf '  OS         : %s\n' "$OS_NAME"
-printf '  Quick mode : %s\n' "$([ "$QUICK_MODE" -eq 1 ] && printf 'yes (--quick)' || printf 'no (full benches)')"
-
-# 0. Mechanical architectural invariants (runs in both --quick and full modes)
-if command -v cargo >/dev/null 2>&1; then
-  run_suite "Arch invariants" suite_arch_invariants "cargo test --locked -p nativeview-arch-invariants"
-else
-  skip_suite "Arch invariants" "cargo not found"
+printf '  Quick mode : %s\n' "$([ "$QUICK_MODE" -eq 1 ] && printf 'yes (--quick, diff vs %s%s)' "$DIFF_BASE" "${WITH_SUITES:+, --with $WITH_SUITES}" || printf 'no (full gate)')"
+validate_with_suites "$WITH_SUITES"
+if [ "$QUICK_MODE" -eq 1 ]; then
+  changed_files >/dev/null  # load once in this shell; suite selection reads the cache
 fi
 
-# 0b. Polyglot AST lints (ast-grep)
-if command -v ast-grep >/dev/null 2>&1; then
-  run_suite "ast-grep lints" suite_ast_grep "ast-grep test && ast-grep scan"
-else
-  skip_suite "ast-grep lints" "ast-grep not found"
-fi
-
-# 0b1. ABI codegen generate + parity check: the host runtimes and every native host build against
-# the generated (gitignored) host ABI / table / XXH64 vector files.
+# 0. ABI codegen generate + parity check first: the background lane (ast-grep scans the tree), the
+# host runtimes and every native host build read the generated (gitignored) host ABI / table /
+# XXH64 vector files.
 if command -v cargo >/dev/null 2>&1; then
   run_suite "ABI codegen parity" suite_abi_codegen_parity "codegen abi + --check (29 host files)"
   run_suite "ABI release clamp" suite_rust_abi_release "nativeview-abi --release id::tests"
@@ -201,14 +213,53 @@ else
   skip_suite "ABI 32-bit targets" "cargo not found"
 fi
 
-# 0b2. Static host runtimes (packages/core/host-*): --quick runs C/C++ and TS; full runs all five.
+# Background lane: suites that never run cargo builds, concurrent with the cargo lane below.
+if command -v ast-grep >/dev/null 2>&1; then
+  run_suite_bg "ast-grep lints" suite_ast_grep "ast-grep test; ast-grep scan"
+else
+  skip_suite "ast-grep lints" "ast-grep not found"
+fi
+if command -v cargo-deny >/dev/null 2>&1; then
+  run_suite_bg "cargo-deny audit" suite_cargo_deny "cargo deny check"
+else
+  skip_suite "cargo-deny audit" "cargo-deny not found"
+fi
+if command -v python3 >/dev/null 2>&1 && [ -d "$REPO_ROOT/scripts/tests" ]; then
+  run_suite_bg "Python script tests" suite_python_tests "unittest scripts/tests"
+elif ! command -v python3 >/dev/null 2>&1; then
+  skip_suite "Python script tests" "python3 not found"
+else
+  skip_suite "Python script tests" "scripts/tests directory not found"
+fi
+
+# 0a. Mechanical architectural invariants
+if command -v cargo >/dev/null 2>&1; then
+  run_suite "Arch invariants" suite_arch_invariants "cargo test --locked -p nativeview-arch-invariants"
+else
+  skip_suite "Arch invariants" "cargo not found"
+fi
+if quick_skip scaffold "Module scaffold roundtrip"; then :
+elif command -v cargo >/dev/null 2>&1; then
+  run_suite "Module scaffold roundtrip" suite_module_scaffold_roundtrip "[INV:module-scaffold-roundtrip] ignored build/lint/test"
+else
+  skip_suite "Module scaffold roundtrip" "cargo not found"
+fi
+
+# 0b2. Static host runtimes (packages/core/host-*), after codegen (they test the generated files):
+# --quick runs C/C++ and TS (TS in the background lane) plus diff-selected Swift / Java / Dart.
 # shellcheck source=scripts/host-runtimes.sh
 source "$REPO_ROOT/scripts/host-runtimes.sh"
-host_runtime_suites=(cxx ts)
-[ "$QUICK_MODE" -eq 0 ] && host_runtime_suites=(cxx swift java dart ts)
-for host_rt in "${host_runtime_suites[@]}"; do
+for host_rt in ts cxx swift java dart; do
+  case "$host_rt" in
+    cxx|ts) ;;
+    *) if quick_skip "host-$host_rt" "Host runtime $host_rt"; then continue; fi ;;
+  esac
   if host_runtime_has_tools "$host_rt"; then
-    run_suite "Host runtime $host_rt" "suite_host_$host_rt" "packages/core/host-$host_rt"
+    if [ "$host_rt" = ts ]; then
+      run_suite_bg "Host runtime ts" suite_host_ts "packages/core/host-ts"
+    else
+      run_suite "Host runtime $host_rt" "suite_host_$host_rt" "packages/core/host-$host_rt"
+    fi
   else
     host_rt_missing="$(host_runtime_missing_tool "$host_rt")"
     if [ "${NV_HOST_RUNTIMES_OPTIONAL:-0}" = "1" ]; then
@@ -221,34 +272,30 @@ for host_rt in "${host_runtime_suites[@]}"; do
   fi
 done
 
-# 0c. Dependency & license audit (cargo-deny)
-if command -v cargo-deny >/dev/null 2>&1; then
-  run_suite "cargo-deny audit" suite_cargo_deny "cargo deny check"
-else
-  skip_suite "cargo-deny audit" "cargo-deny not found"
-fi
-
-# 0d. Rust Clippy workspace lints
+# 0d. Rust Clippy workspace lints (native; the wasm32 lints run in "Rust WASM check")
 if command -v cargo >/dev/null 2>&1; then
-  run_suite "Rust Clippy" suite_rust_clippy "--all-targets + wasm32"
+  run_suite "Rust Clippy" suite_rust_clippy "--workspace --all-targets (+ spatial-focus)"
 else
   skip_suite "Rust Clippy" "cargo not found"
 fi
 
 # 1. Rust workspace
 if command -v cargo >/dev/null 2>&1; then
-  rust_note="counter+studio cdylibs + test + bench --no-run"
-  if [ "$QUICK_MODE" -eq 0 ]; then
-    rust_note="counter+studio cdylibs + test + bench"
-  fi
-  run_suite "Rust workspace" suite_rust_workspace "$rust_note"
+  run_suite "Rust workspace" suite_rust_workspace "test --workspace + feature variants"
 else
   skip_suite "Rust workspace" "cargo not found"
 fi
+if quick_skip bench "Rust benchmarks"; then :
+elif command -v cargo >/dev/null 2>&1; then
+  run_suite "Rust benchmarks" suite_rust_benches "cargo bench --workspace (Criterion)"
+else
+  skip_suite "Rust benchmarks" "cargo not found"
+fi
 
 # 1a. Skia desktop shell
-if command -v cargo >/dev/null 2>&1; then
-  run_suite "Skia desktop shell" suite_skia_desktop_shell "nativeview-backend-skia + nativeview-skia-shell + --help"
+if quick_skip skia "Skia desktop shell"; then :
+elif command -v cargo >/dev/null 2>&1; then
+  run_suite "Skia desktop shell" suite_skia_desktop_shell "nativeview-skia-shell --help"
 else
   skip_suite "Skia desktop shell" "cargo not found"
 fi
@@ -260,7 +307,8 @@ case "$OS_NAME" in
   Linux) SKIA_GPU_FEATURE="skia-vulkan" ;;
   MINGW*|MSYS*|CYGWIN*) SKIA_GPU_FEATURE="skia-d3d" ;;
 esac
-if [ -n "$SKIA_GPU_FEATURE" ] && command -v cargo >/dev/null 2>&1; then
+if quick_skip skia "Skia GPU feature check"; then :
+elif [ -n "$SKIA_GPU_FEATURE" ] && command -v cargo >/dev/null 2>&1; then
   run_suite "Skia GPU feature check" suite_skia_gpu_check "clippy skia + $SKIA_GPU_FEATURE"
 elif [ -z "$SKIA_GPU_FEATURE" ]; then
   skip_suite "Skia GPU feature check" "no platform GPU feature mapped for $OS_NAME"
@@ -269,21 +317,24 @@ else
 fi
 
 # 1b2. Rust RPC/Hyper feature matrix & rustdoc check (native, independent of WASM target)
-if command -v cargo >/dev/null 2>&1; then
+if quick_skip rpc "Rust RPC/Hyper feature matrix & docs"; then :
+elif command -v cargo >/dev/null 2>&1; then
   run_suite "Rust RPC/Hyper feature matrix & docs" suite_rust_rpc_hyper_matrix "nativeview-http-hyper + nativeview-backend-web feature matrices + rustdoc -D warnings"
 else
   skip_suite "Rust RPC/Hyper feature matrix & docs" "cargo not found"
 fi
 
 # 1c. Rust WASM check
-if command -v cargo >/dev/null 2>&1 && has_wasm_target; then
-  run_suite "Rust WASM check" suite_rust_wasm "wasm32-unknown-unknown (web-shell + docs-site + hash/rpc/server/issues-api)"
+if quick_skip wasm "Rust WASM check"; then :
+elif command -v cargo >/dev/null 2>&1 && has_wasm_target; then
+  run_suite "Rust WASM check" suite_rust_wasm "wasm32-unknown-unknown clippy + check (web-shell + docs-site + hash/rpc/server/issues-api)"
 else
   skip_suite "Rust WASM check" "wasm32-unknown-unknown target not installed"
 fi
 
 # 1c2. Rust WASI P2 check
-if command -v cargo >/dev/null 2>&1 && rustup target list --installed 2>/dev/null | grep -q '^wasm32-wasip2$'; then
+if quick_skip wasip2 "Rust WASI P2 check"; then :
+elif command -v cargo >/dev/null 2>&1 && rustup target list --installed 2>/dev/null | grep -q '^wasm32-wasip2$'; then
   run_suite "Rust WASI P2 check" suite_rust_wasip2 "wasm32-wasip2 (nativeview-http-wasip2 + component fixture + wasm-tools)"
 else
   skip_suite "Rust WASI P2 check" "wasm32-wasip2 target not installed"
@@ -294,36 +345,27 @@ DETECTED_CHROME_BIN=""
 WEB_E2E_BUILD_BUNDLE=0
 # The E2E loads every build.sh bundle (pkg/studio, pkg/counter, pkg/dev); dev is built last.
 WEB_PKG_MANIFEST="$REPO_ROOT/hosts/web-shell/pkg/dev/manifest.json"
-if ! command -v node >/dev/null 2>&1; then
+if quick_skip web-e2e "Web WASM E2E (CDP)"; then :
+elif ! command -v node >/dev/null 2>&1; then
   skip_suite "Web WASM E2E (CDP)" "node not found"
 elif ! has_node_websocket; then
   skip_suite "Web WASM E2E (CDP)" "Node 22+ (global WebSocket) required"
 elif ! DETECTED_CHROME_BIN="$(detect_chrome_bin)"; then
   skip_suite "Web WASM E2E (CDP)" "Chrome/Chromium binary not found"
-elif [ "$QUICK_MODE" -eq 0 ] && command -v cargo >/dev/null 2>&1 && has_wasm_target && has_wasm_bindgen; then
+elif command -v cargo >/dev/null 2>&1 && has_wasm_target && has_wasm_bindgen; then
   WEB_E2E_BUILD_BUNDLE=1
   run_suite "Web WASM E2E (CDP)" suite_web_wasm_e2e "build.sh --dev + headless Chrome CDP"
 elif [ -f "$WEB_PKG_MANIFEST" ]; then
   run_suite "Web WASM E2E (CDP)" suite_web_wasm_e2e "existing pkg/ + headless Chrome CDP"
-elif [ "$QUICK_MODE" -eq 1 ]; then
-  skip_suite "Web WASM E2E (CDP)" "hosts/web-shell/pkg/dev/manifest.json missing (run ./hosts/web-shell/build.sh --dev or omit --quick)"
 else
   skip_suite "Web WASM E2E (CDP)" "wasm-bindgen or wasm32-unknown-unknown target not installed"
-fi
-
-# 1e. Python script tests
-if command -v python3 >/dev/null 2>&1 && [ -d "$REPO_ROOT/scripts/tests" ]; then
-  run_suite "Python script tests" suite_python_tests "unittest scripts/tests"
-elif ! command -v python3 >/dev/null 2>&1; then
-  skip_suite "Python script tests" "python3 not found"
-else
-  skip_suite "Python script tests" "scripts/tests directory not found"
 fi
 
 # Native hosts: every one is on `host-cxx` / `packages/core/host-*` + `libnv_runtime`.
 # Windows: the retained model / controller / window-manager suite runs everywhere; on Windows
 # (MINGW / MSYS / Git Bash) it adds the Direct2D, DirectWrite, WIC and live-window suite.
-if has_cmake; then
+if quick_skip windows "Windows host"; then :
+elif has_cmake; then
   run_suite "Windows host" suite_windows_host "CTest (+ Direct2D / window suite on Windows) + kitchen sink"
 else
   skip_suite "Windows host" "cmake not found"
@@ -331,21 +373,24 @@ fi
 case "$OS_NAME" in
   MINGW*|MSYS*|CYGWIN*) ;;  # the native Windows host suite above builds it
   *)
-    if has_cmake && command -v ninja >/dev/null 2>&1 && has_mingw_cross; then
+    if quick_skip windows "Windows host (MinGW cross)"; then :
+    elif has_cmake && command -v ninja >/dev/null 2>&1 && has_mingw_cross; then
       run_suite "Windows host (MinGW cross)" suite_windows_mingw_cross "GCC -Werror cross-build of every target"
     else
       skip_suite "Windows host (MinGW cross)" "needs cmake, ninja, x86_64-w64-mingw32-g++ and rustup target x86_64-pc-windows-gnu"
     fi
     ;;
 esac
-if has_cmake && has_qt6; then
+if quick_skip qt "Qt 6 host"; then :
+elif has_cmake && has_qt6; then
   run_suite "Qt 6 host" suite_qt6_host "offscreen CTest (Widgets + Quick) + kitchen sink"
 elif ! has_cmake; then
   skip_suite "Qt 6 host" "cmake not found"
 else
   skip_suite "Qt 6 host" "Qt6 / qmake6 not found"
 fi
-if has_cmake && command -v pkg-config >/dev/null 2>&1 && pkg-config --exists gtk4; then
+if quick_skip gtk "GTK4 host"; then :
+elif has_cmake && command -v pkg-config >/dev/null 2>&1 && pkg-config --exists gtk4; then
   run_suite "GTK4 host" suite_gtk4_host "CTest + kitchen sink"
 elif ! has_cmake; then
   skip_suite "GTK4 host" "cmake not found"
@@ -353,16 +398,22 @@ else
   skip_suite "GTK4 host" "gtk4 not found via pkg-config"
 fi
 
-if has_cmake; then
-  run_suite "Native modules C++" suite_native_modules "camera CTest (ASan + UBSan)"
-  run_suite "OS modules C API" suite_os_modules "libnv_os_modules + C API CTest"
+if quick_skip native-modules "Native modules C++"; then :
+elif has_cmake; then
+  run_suite "Native modules C++" suite_native_modules "assets/camera/charts/image/media-fit CTest (ASan + UBSan)"
 else
   skip_suite "Native modules C++" "cmake not found"
+fi
+if quick_skip os-modules "OS modules C API"; then :
+elif has_cmake; then
+  run_suite "OS modules C API" suite_os_modules "libnv_os_modules + C API CTest"
+else
   skip_suite "OS modules C API" "cmake not found"
 fi
 
 # 3a. macOS AppKit host
-if [ "$OS_NAME" = "Darwin" ] && has_cmake; then
+if quick_skip macos "macOS AppKit host"; then :
+elif [ "$OS_NAME" = "Darwin" ] && has_cmake; then
   run_suite "macOS AppKit host" suite_macos_appkit "CTest + counter & studio dylibs"
 elif [ "$OS_NAME" != "Darwin" ]; then
   skip_suite "macOS AppKit host" "requires macOS (Darwin)"
@@ -371,7 +422,8 @@ else
 fi
 
 # 3b. iOS Simulator SDK ObjC++ build & verification
-if [ "$OS_NAME" = "Darwin" ] && has_cmake && command -v xcrun >/dev/null 2>&1 \
+if quick_skip ios "iOS Simulator SDK"; then :
+elif [ "$OS_NAME" = "Darwin" ] && has_cmake && command -v xcrun >/dev/null 2>&1 \
   && xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
   run_suite "iOS Simulator SDK" suite_ios_simulator_sdk "ObjC++ -Wall -Wextra -Werror"
 elif [ "$OS_NAME" != "Darwin" ]; then
@@ -384,7 +436,8 @@ fi
 
 # 6. Android JNI host
 DETECTED_JAVA_HOME=""
-if has_cmake && DETECTED_JAVA_HOME="$(detect_java_home)"; then
+if quick_skip android-jni "Android JNI host"; then :
+elif has_cmake && DETECTED_JAVA_HOME="$(detect_java_home)"; then
   run_suite "Android JNI host" suite_android_jni_host "android_{scene,events,pair}_jni_test (desktop JVM + libnv_runtime)"
 elif ! has_cmake; then
   skip_suite "Android JNI host" "cmake not found"
@@ -395,7 +448,8 @@ fi
 # 6b. Android & Compose backends + standard-android pack (Gradle unit tests)
 DETECTED_ANDROID_SDK=""
 DETECTED_HOTSPOT_JAVA_HOME=""
-if [ ! -x "$REPO_ROOT/packages/backends/compose/run-tests.sh" ]; then
+if quick_skip android "Android Compose kit"; then :
+elif [ ! -x "$REPO_ROOT/packages/backends/compose/run-tests.sh" ]; then
   skip_suite "Android Compose kit" "packages/backends/compose/run-tests.sh not found"
 elif ! DETECTED_ANDROID_SDK="$(detect_android_sdk)"; then
   skip_suite "Android Compose kit" "Android SDK not found"
@@ -406,18 +460,22 @@ else
 fi
 
 # 7. SwiftUI host kit
-if command -v swift >/dev/null 2>&1; then
+if quick_skip swiftui "SwiftUI host kit"; then :
+elif command -v swift >/dev/null 2>&1; then
   run_suite "SwiftUI host kit" suite_swiftui_kit "swift test"
 else
   skip_suite "SwiftUI host kit" "swift not found"
 fi
 
 # 8. Flutter host plugin
-if command -v flutter >/dev/null 2>&1; then
+if quick_skip flutter "Flutter host plugin"; then :
+elif command -v flutter >/dev/null 2>&1; then
   run_suite "Flutter host plugin" suite_flutter_plugin "flutter analyze + test"
 else
   skip_suite "Flutter host plugin" "flutter not found"
 fi
+
+join_bg_suites
 
 # --- Summary table ----------------------------------------------------------
 
@@ -439,7 +497,7 @@ while [ "$idx" -lt "$total" ]; do
 done
 
 printf '%s\n' '------------------------------------------------------------------------'
-printf 'Totals: %d PASS, %d SKIP, %d FAIL\n' "$PASS_COUNT" "$SKIP_COUNT" "$FAIL_COUNT"
+printf 'Totals: %d PASS, %d SKIP, %d FAIL in %ds wall\n' "$PASS_COUNT" "$SKIP_COUNT" "$FAIL_COUNT" "$((SECONDS - GATE_START_S))"
 printf '%s\n' '========================================================================'
 
 if [ "$FAIL_COUNT" -gt 0 ]; then

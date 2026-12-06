@@ -449,6 +449,19 @@ class NvCanvasController extends ChangeNotifier {
     SchedulerBinding.instance.scheduleFrame();
   }
 
+  /// Broadcasts OS memory pressure to the runtime's `MemoryPressureHub` (`null` when disposed).
+  MemoryTrimReport? notifyMemoryPressure(NvMemoryPressureLevel level) {
+    if (isDisposed) {
+      return null;
+    }
+    try {
+      return session.notifyMemoryPressure(level);
+    } on RuntimeException catch (e, st) {
+      _report(e, st);
+      return null;
+    }
+  }
+
   /// Ticks the runtime now via `tickEx`; `true` when a new frame was published.
   bool tick([double dtSeconds = 0]) {
     if (isDisposed) {

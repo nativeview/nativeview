@@ -137,7 +137,7 @@ impl<T: FlatState> Signal<T> {
                 .alloc_slot(scope, key, flags, &initial, None);
             let mut core = rt.core.borrow_mut();
             core.register_flat_dep(id);
-            core.scopes.nodes[scope.index as usize].owned_flat.push(id);
+            core.scopes.records[scope.index as usize].owned_flat.push(id);
             Self {
                 index: id.index,
                 generation: id.generation,
@@ -176,7 +176,7 @@ impl<T: FlatState> Signal<T> {
             );
             let mut core = rt.core.borrow_mut();
             core.register_flat_dep(id);
-            core.scopes.nodes[scope.index as usize].owned_flat.push(id);
+            core.scopes.records[scope.index as usize].owned_flat.push(id);
             Self {
                 index: id.index,
                 generation: id.generation,

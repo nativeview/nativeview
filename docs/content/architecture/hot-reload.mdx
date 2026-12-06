@@ -1,6 +1,6 @@
 ---
 title: "2-Tier Hot Reload"
-description: "Sub-50ms Tier-1 NV_HOT_PATCH binary RSX diff patching and 150-400ms Tier-2 state-preserving cdylib hot-swapping across desktop, mobile, and Web."
+description: "Sub-50ms Tier-1 NV_HOT_PATCH binary `view!` diff patching and 150-400ms Tier-2 state-preserving cdylib hot-swapping across desktop, mobile, and Web."
 order: 5
 ---
 
@@ -13,7 +13,7 @@ Iteration speed is an architectural invariant in `native-view-engine`. Native ho
 | Tier | Trigger | Budget | Mechanism |
 | :--- | :--- | :--- | :--- |
 | **Tier 0: Headless** | `cargo test` / `cargo nv inspect` | **< 300 ms** | Pure-Rust `nativeview-backend-headless` (`taffy`) + the C++20 `host-cxx` suites via Ninja + `kache`/`ccache`. |
-| **Tier 1: RSX / Style Patch** | Edit static text, `nv_style: TypedStyle::...` literal chains, or standalone numeric layout props | **< 50 ms** | `nativeview-cli` computes an AST diff of the edited `.rs` file and broadcasts a binary `NV_HOT_PATCH` v2 `HotPatchMsg::TemplatePatch` carrying flat `RowPatch` words over WebSocket. Zero recompile and zero runtime CSS parser; works on **physical iOS/Android devices and browsers**. |
+| **Tier 1: `view!` / Style Patch** | Edit static text, `style: TypedStyle::...` literal chains, or standalone numeric layout props | **< 50 ms** | `nativeview-cli` computes an AST diff of the edited `.rs` file and broadcasts a binary `NV_HOT_PATCH` v2 `HotPatchMsg::TemplatePatch` carrying flat `RowPatch` words over WebSocket. Zero recompile and zero runtime CSS parser; works on **physical iOS/Android devices and browsers**. |
 | **Tier 2: Rust Logic Swap** | Edit Rust logic, signals, event handlers, or types | **150–400 ms** | `nv dev` rebuilds only the app `cdylib` (`kache` + `-C split-debuginfo=unpacked`), stamps a versioned library filename, and broadcasts `HotPatchMsg::DylibReload`. Hosts snapshot state, `dlopen` the new generation, and restore state atomically. |
 | **Tier 3: C++ Hosts** | Edit `packages/core/host-cxx` or `hosts/*` | **1–3 s** | `libnv_runtime` is built once; `host-cxx` is header-only, so Ninja + `ccache` recompiles only the touched host sources. |
 
@@ -63,14 +63,14 @@ pub enum HotPatchMsg {
 
 Paired native hosts (`iOS`, `macOS`, `SwiftUI`, `Android`, `Windows`, `GTK`, `Qt`, `Flutter`, and paired Web) acknowledge remote frames over `NvWireFrame` v2 via `NvWireKind::FrameAck` emitted from `nativeview-runtime`'s `scene_release` (after native view reconciliation completes), while `nv dev` logs every cycle to `<target_dir>/nv-dev/<worktree_hash>-<package>/events.jsonl` and serves a race-free `cargo nv dev wait [PATH]... --json` barrier.
 
-## How Tier-1 RSX Diffing Works
+## How Tier-1 `view!` Diffing Works
 
 When you save a Rust file while `cargo nv dev` is running:
 
-1. `packages/tools/cli/src/rsx_diff/` parses the previous and new `rsx! { ... }` blocks and classifies the edit.
-2. If only static text literals, `nv_style: TypedStyle::...` literal builder arguments, or standalone numeric layout props changed (measured at `< 2.5 ms` for the AST diff), `nv dev` skips `cargo build` completely and broadcasts `HotPatchMsg::TemplatePatch` with exact `template_key`, structural `node_path`, optional `target_test_id`, binary `row_patch_words`, and `text_replacements`.
-3. `DioxusSurface::apply_hot_patch` (via `NvDevApi::apply_hot_patch`) validates `RowPatchView::from_words` and applies packed word updates directly onto the live `NodeStore` in **< 2 µs** with **zero** steady-state heap allocations and emits a minimal incremental `NV02` delta frame.
-4. All Dioxus signals, scroll positions, focused `TextInput`s, and navigation stacks remain untouched.
+1. `packages/tools/cli/src/view_diff/` (on the shared `hot_diff` lexer/evaluator) scans the previous and new `view! { ... }` blocks and classifies the edit.
+2. If only static text literals, `style: TypedStyle::...` literal builder arguments, or standalone numeric layout props changed (measured at `~4.7 ms` for a 5,000-line file), `nv dev` skips `cargo build` completely and broadcasts `HotPatchMsg::TemplatePatch` with exact `template_key`, structural `node_path`, optional `target_test_id`, binary `row_patch_words`, and `text_replacements`.
+3. `ReactiveSurface::apply_hot_patch_now` (via `NvDevApi::apply_hot_patch`) validates `RowPatchView::from_words` and applies packed word updates directly onto the live `NodeStore` in **< 2 µs** with **zero** steady-state heap allocations and emits a minimal incremental `NV02` delta frame.
+4. All signals, scroll positions, focused `TextInput`s, and navigation stacks remain untouched.
 
 ## How Tier-2 `cdylib` Hot-Swap Preserves State
 

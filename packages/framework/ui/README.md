@@ -1,6 +1,6 @@
 # `nativeview-ui`
 
-Accessible, themeable Dioxus UI component library (`packages/framework/ui`, **Framework layer**) built directly on `nativeview-dioxus` primitives, `nativeview-i18n`, and `nativeview-interop` theme/focus contexts with zero external CSS.
+Accessible, themeable UI component library (`packages/framework/ui`, **Framework layer**) built directly on `nativeview-view`, `nativeview-reactive`, `nativeview-style`, `nativeview-i18n`, and `nativeview-interop` theme/focus contexts with zero external CSS.
 
 ## Key Public API
 
@@ -19,13 +19,13 @@ assert_eq!(heights.len(), tree.len());
 
 ## Dependency Invariants
 
-- **Depends on**: `nativeview-abi`, `nativeview-dioxus`, `nativeview-engine`, `nativeview-i18n`, `nativeview-interop`, `nativeview-web-html`, `base64`, `dioxus-*`, `wasm32`-gated `web-sys`, and optional `nativeview-tv` behind the opt-in `spatial-focus` feature (`criterion` is a native-only dev-dependency).
+- **Depends on**: `nativeview-abi`, `nativeview-app`, `nativeview-engine`, `nativeview-i18n`, `nativeview-interop`, `nativeview-reactive`, `nativeview-style`, `nativeview-view`, `nativeview-web-html`, `base64`, `wasm32`-gated `web-sys`, and optional `nativeview-tv` behind the opt-in `spatial-focus` feature (`criterion` is a native-only dev-dependency).
 - **Must NOT depend on**: `skia-safe`, `serde_json`, or `hosts/*`.
 
 ## Verification
 
 ```bash
-cargo test -p nativeview-ui
+cargo test -p nativeview-ui --all-features
 cargo test -p nativeview-ui --features spatial-focus --test spatial_focus_tests
 cargo test -p nativeview-ui --test virtual_list_perf_tests
 cargo bench -p nativeview-ui --bench virtual_list_bench

@@ -14,13 +14,17 @@ use nv_runtime::{RuntimeError, RuntimeInputCtx, SurfaceRuntime};
 
 use crate::{ActiveShortcuts, PlatformKeyStyle, ShortcutInput};
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct StoreInstanceId(u64);
+
 /// Pass-through [`InputInterceptor`] marking [`RuntimeInputCtx::prevent_default`] when the
 /// highest-priority active shortcut rule matching a `KeyDown` requests `preventDefault()`.
 #[derive(Debug, Clone)]
 pub struct ShortcutsRuntimeInterceptor {
     active: ActiveShortcuts,
     platform: PlatformKeyStyle,
-    synced_store_id: u64,
+    synced_store_id: StoreInstanceId,
     synced_epoch: u64,
 }
 
@@ -41,7 +45,7 @@ impl ShortcutsRuntimeInterceptor {
         Self {
             active: ActiveShortcuts::new(),
             platform,
-            synced_store_id: 0,
+            synced_store_id: StoreInstanceId(0),
             synced_epoch: u64::MAX,
         }
     }
@@ -58,7 +62,7 @@ impl ShortcutsRuntimeInterceptor {
 
     #[inline]
     fn sync_if_needed(&mut self, store: &NodeStore) {
-        let store_id = store.instance_id();
+        let store_id = StoreInstanceId(store.instance_id());
         let epoch = store.commit_epoch();
         if store_id != self.synced_store_id || epoch != self.synced_epoch {
             self.active.refresh_from_store(store);

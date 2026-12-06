@@ -131,8 +131,12 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         .iter()
         .any(|cb| cb.name == "NvDirectSurfaceTeardownFn"));
     assert_eq!(core.enums.len(), 14);
-    assert_eq!(core.records.len(), 21);
+    assert_eq!(core.records.len(), 22);
     assert_eq!(core.vtables.len(), 6);
+    assert!(core.records.iter().any(|r| matches!(
+        r,
+        AbiRecordDescriptor::Struct(s) if s.name == "NvMemoryTrimReport" && s.size == 24
+    )));
 
     assert!(core
         .enums
@@ -210,7 +214,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(rt.vtables[0].name, "NvRuntimeApi");
     assert_eq!(rt.vtables[0].slots_offset, 16);
     assert_eq!(rt.vtables[0].header_fields.len(), 3);
-    assert_eq!(rt.vtables[0].methods.len(), 53);
+    assert_eq!(rt.vtables[0].methods.len(), 54);
 
     assert_eq!(
         <NodeId as NvSchema>::ITEM,

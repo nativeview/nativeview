@@ -162,11 +162,19 @@ pub(crate) fn partition_fn_attrs(attrs: &[Attribute]) -> PartitionedFnAttrs {
     }
 }
 
+/// Partitioned parameter-level attributes (after `#[prop(...)]` has been stripped).
+pub(crate) struct ExtractedParamAttrs {
+    pub(crate) lint_attrs: Vec<Attribute>,
+    pub(crate) doc_attrs: Vec<Attribute>,
+}
+
 /// Validates and extracts parameter attributes (after `#[prop(...)]` has been stripped):
-/// forwards lint attributes (`#[allow/expect/warn/deny/forbid(...)]`) onto `__nv_render` params
-/// and rejects unsupported `#[cfg(...)]` / `#[cfg_attr(...)]` with a clear compile error.
-pub(crate) fn extract_param_attrs(attrs: &[Attribute]) -> syn::Result<Vec<Attribute>> {
-    let mut forwarded = Vec::new();
+/// forwards lint attributes (`#[allow/expect/warn/deny/forbid(...)]`) onto `__nv_render` params,
+/// preserves `#[doc]` attributes for generated struct fields and builder setters, and rejects
+/// unsupported `#[cfg(...)]` / `#[cfg_attr(...)]` with a clear compile error.
+pub(crate) fn extract_param_attrs(attrs: &[Attribute]) -> syn::Result<ExtractedParamAttrs> {
+    let mut lint_attrs = Vec::new();
+    let mut doc_attrs = Vec::new();
     for attr in attrs {
         if attr.path().is_ident("cfg") || attr.path().is_ident("cfg_attr") {
             return Err(syn::Error::new_spanned(
@@ -174,16 +182,21 @@ pub(crate) fn extract_param_attrs(attrs: &[Attribute]) -> syn::Result<Vec<Attrib
                 "`#[cfg]` / `#[cfg_attr]` on `#[component]` parameters is not supported",
             ));
         }
-        if is_lint_attr(attr) {
-            forwarded.push(attr.clone());
+        if attr.path().is_ident("doc") {
+            doc_attrs.push(attr.clone());
+        } else if is_lint_attr(attr) {
+            lint_attrs.push(attr.clone());
         } else {
             return Err(syn::Error::new_spanned(
                 attr,
-                "unsupported attribute on `#[component]` parameter; expected `#[prop(...)]` or a lint attribute (`#[allow(...)]`)",
+                "unsupported attribute on `#[component]` parameter; expected `#[prop(...)]`, doc comment, or a lint attribute (`#[allow(...)]`)",
             ));
         }
     }
-    Ok(forwarded)
+    Ok(ExtractedParamAttrs {
+        lint_attrs,
+        doc_attrs,
+    })
 }
 
 fn is_lint_attr(attr: &Attribute) -> bool {

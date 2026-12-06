@@ -7,9 +7,9 @@ use nativeview_engine::HotPatchMsg;
 use nativeview_store::{FlatResource, RowPatch};
 use nativeview_view_syntax::AnchorKey;
 
-use crate::rsx_diff::attrs::AttrSpec;
-use crate::rsx_diff::eval::TypedAttrValue;
-use crate::rsx_diff::patch::encode_attr_into_row_patch;
+use crate::hot_diff::attrs::AttrSpec;
+use crate::hot_diff::eval::TypedAttrValue;
+use crate::hot_diff::patch::encode_attr_into_row_patch;
 
 /// Deterministic `AnchorKey` target for one direct-root patchable `view!` node.
 #[derive(Debug, Clone, PartialEq, Eq)]

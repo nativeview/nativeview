@@ -9,10 +9,14 @@ pub mod paragraph;
 #[cfg(test)]
 mod tests;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use cosmic_text::{Attrs, Family, FontSystem, Weight};
 use nativeview_layout::{TextMeasurer, TextStyle};
+use nativeview_resources::{
+    MemoryPressureHub, MemoryPressureLevel, MemoryTrimOutcome, MemoryTrimParticipant,
+};
 
 use crate::font::BitmapFontTextMeasurer;
 use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
@@ -42,6 +46,7 @@ pub struct CosmicTextEngine {
         Mutex<SlabLru<u64, crate::text_paragraph::CachedParagraphHitLayout, IdentityU64BuildHasher>>,
     has_system_fonts: bool,
     loaded_font_count: usize,
+    hub_registered: AtomicBool,
     #[cfg(test)]
     pub(crate) fail_face_load: std::sync::atomic::AtomicBool,
     #[cfg(test)]
@@ -67,10 +72,24 @@ impl Default for CosmicTextEngine {
 
 impl CosmicTextEngine {
     /// Returns a process-wide shared `CosmicTextEngine` with warm font discovery,
-    /// layout measurement and paragraph hit-test caches.
+    /// layout measurement and paragraph hit-test caches, auto-registered on
+    /// [`MemoryPressureHub::global`].
     pub fn shared() -> Arc<Self> {
         static SHARED: OnceLock<Arc<CosmicTextEngine>> = OnceLock::new();
-        Arc::clone(SHARED.get_or_init(|| Arc::new(Self::new())))
+        Arc::clone(SHARED.get_or_init(|| {
+            let engine = Arc::new(Self::new());
+            engine.hub_registered.store(true, Ordering::Release);
+            MemoryPressureHub::global().register_weak(
+                Arc::downgrade(&engine) as std::sync::Weak<dyn MemoryTrimParticipant>,
+            );
+            engine
+        }))
+    }
+
+    /// Returns `true` if this text engine is auto-registered on [`MemoryPressureHub::global`].
+    #[inline]
+    pub fn is_hub_registered(&self) -> bool {
+        self.hub_registered.load(Ordering::Acquire)
     }
 
     /// Creates a new `CosmicTextEngine` loading all system fonts discovered by `fontdb`.
@@ -98,6 +117,7 @@ impl CosmicTextEngine {
             )),
             has_system_fonts,
             loaded_font_count,
+            hub_registered: AtomicBool::new(false),
             #[cfg(test)]
             fail_face_load: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
@@ -136,6 +156,54 @@ impl CosmicTextEngine {
         }
         if let Ok(mut guard) = self.para_hit_cache.lock() {
             guard.clear();
+        }
+    }
+
+    /// Trims `measure_cache` and `para_hit_cache` according to `level` and returns exact
+    /// reclaimed bytes and evicted entries.
+    pub fn trim_memory(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
+        let mut bytes_freed = 0usize;
+        let mut entries_evicted = 0usize;
+
+        {
+            let mut guard = self
+                .measure_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let bytes_before = guard.live_bytes();
+            let entries_before = guard.len();
+            let target = level.trim_target_bytes(MAX_MEASURE_CACHE_BYTES);
+            if target == 0 {
+                guard.clear();
+            } else {
+                guard.trim_to_bytes(target);
+            }
+            bytes_freed = bytes_freed.saturating_add(bytes_before.saturating_sub(guard.live_bytes()));
+            entries_evicted =
+                entries_evicted.saturating_add(entries_before.saturating_sub(guard.len()));
+        }
+
+        {
+            let mut guard = self
+                .para_hit_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let bytes_before = guard.live_bytes();
+            let entries_before = guard.len();
+            let target = level.trim_target_bytes(MAX_PARA_HIT_CACHE_BYTES);
+            if target == 0 {
+                guard.clear();
+            } else {
+                guard.trim_to_bytes(target);
+            }
+            bytes_freed = bytes_freed.saturating_add(bytes_before.saturating_sub(guard.live_bytes()));
+            entries_evicted =
+                entries_evicted.saturating_add(entries_before.saturating_sub(guard.len()));
+        }
+
+        MemoryTrimOutcome {
+            bytes_freed,
+            entries_evicted,
         }
     }
 
@@ -249,6 +317,16 @@ impl CosmicTextEngine {
         }
 
         size
+    }
+}
+
+impl MemoryTrimParticipant for CosmicTextEngine {
+    fn name(&self) -> &'static str {
+        "cosmic-text-engine"
+    }
+
+    fn trim_memory(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
+        CosmicTextEngine::trim_memory(self, level)
     }
 }
 

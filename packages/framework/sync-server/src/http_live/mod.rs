@@ -10,33 +10,22 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use http::header::CACHE_CONTROL;
 use http::{Response, StatusCode, Version};
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_backend_web::{
     streaming_http_headers, StreamingMode, WebBackend, NV_STREAM_KEEPALIVE_COMMENT,
 };
 use nativeview_http_hyper::HttpBody;
 use nativeview_rpc::RpcStatus;
 use nativeview_server::{form_outcome_to_response, protocol_error_response, FormOutcome};
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_sync::{RoomId, RoomPolicy};
 use nativeview_wire::generate_bearer_token;
 use tokio::sync::{mpsc, watch};
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
-use crate::host_session::{wait_session_shutdown, HostAppFactoryKind, UiHostPool};
-#[cfg(feature = "dioxus")]
-use crate::host_session::UiHostAppFactory;
-#[cfg(feature = "view")]
-use crate::host_session::ViewUiHostAppFactory;
-#[cfg(any(feature = "dioxus", feature = "view"))]
+use crate::host_session::{wait_session_shutdown, UiHostAppFactory, UiHostPool};
 use crate::projection::{HtmlDsdConfig, HtmlDsdProjection, ProjectionOutput};
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use crate::registry::{current_epoch_ms, PresenceSubscription, RoomRegistry};
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use crate::SyncServerError;
 
 pub use service::SyncLiveHttpConfig;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 pub use service::SyncLiveHttpService;
 
 /// Default `Set-Cookie` / `Cookie` name binding a 0-JS HTTP/2+ live stream to its paired `FormRoute`.
@@ -211,10 +200,9 @@ pub fn live_form_outcome_to_response(outcome: FormOutcome, live_active: bool) ->
 }
 
 /// Opens a zero-JS HTML Declarative Shadow DOM response (`HttpBody::Stream` on HTTP/2+ live, or
-/// closed `HttpBody::Full` PRG fallback on HTTP/1.1) backed by a Dioxus `UiHostAppFactory`,
-/// subscribed ONLY to `SyncDoc` mutations and coarse presence metadata
+/// closed `HttpBody::Full` PRG fallback on HTTP/1.1) backed by a `nativeview-view`
+/// [`UiHostAppFactory`], subscribed ONLY to `SyncDoc` mutations and coarse presence metadata
 /// (**`PresenceSubscription::MetaOnly` — NEVER 30 Hz cursor ticks!**).
-#[cfg(feature = "dioxus")]
 #[allow(clippy::too_many_arguments)]
 pub async fn open_html_dsd_stream<P, MakeWeb>(
     http_version: Version,
@@ -231,13 +219,13 @@ where
     P: RoomPolicy + Send + 'static,
     MakeWeb: FnOnce() -> WebBackend + Send + 'static,
 {
-    open_html_dsd_stream_with_kind(
+    open_html_dsd_stream_inner(
         http_version,
         requested_live,
         room_id,
         registry,
         ui_pool,
-        HostAppFactoryKind::Dioxus(factory),
+        factory,
         make_web_backend,
         config,
         channel_cap,
@@ -246,51 +234,14 @@ where
     .await
 }
 
-/// Opens a zero-JS HTML Declarative Shadow DOM response (`HttpBody::Stream` on HTTP/2+ live, or
-/// closed `HttpBody::Full` PRG fallback on HTTP/1.1) backed by a `nativeview-view`
-/// [`ViewUiHostAppFactory`], subscribed ONLY to `SyncDoc` mutations and coarse presence metadata
-/// (**`PresenceSubscription::MetaOnly` — NEVER 30 Hz cursor ticks!**).
-#[cfg(feature = "view")]
 #[allow(clippy::too_many_arguments)]
-pub async fn open_html_dsd_stream_view<P, MakeWeb>(
+pub(crate) async fn open_html_dsd_stream_inner<P, MakeWeb>(
     http_version: Version,
     requested_live: bool,
     room_id: RoomId,
     registry: &RoomRegistry<P>,
     ui_pool: &UiHostPool,
-    factory: ViewUiHostAppFactory,
-    make_web_backend: MakeWeb,
-    config: HtmlDsdConfig,
-    channel_cap: usize,
-) -> Result<(Response<HttpBody>, LiveStreamHandle), SyncServerError>
-where
-    P: RoomPolicy + Send + 'static,
-    MakeWeb: FnOnce() -> WebBackend + Send + 'static,
-{
-    open_html_dsd_stream_with_kind(
-        http_version,
-        requested_live,
-        room_id,
-        registry,
-        ui_pool,
-        HostAppFactoryKind::View(factory),
-        make_web_backend,
-        config,
-        channel_cap,
-        None,
-    )
-    .await
-}
-
-#[cfg(any(feature = "dioxus", feature = "view"))]
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn open_html_dsd_stream_with_kind<P, MakeWeb>(
-    http_version: Version,
-    requested_live: bool,
-    room_id: RoomId,
-    registry: &RoomRegistry<P>,
-    ui_pool: &UiHostPool,
-    factory: HostAppFactoryKind,
+    factory: UiHostAppFactory,
     make_web_backend: MakeWeb,
     mut config: HtmlDsdConfig,
     channel_cap: usize,
@@ -315,44 +266,11 @@ where
         move || HtmlDsdProjection::with_live_flag(make_web_backend(), config, proj_flag);
 
     // Critical 0-JS Guard: never wake HTML DSD sessions on 20–30 Hz cursor-only ticks.
-    let (initial, mut session) = match factory {
-        #[cfg(feature = "dioxus")]
-        HostAppFactoryKind::Dioxus(dioxus_factory) => {
-            let sub = registry.open_ui_subscription(
-                room_id,
-                PresenceSubscription::MetaOnly,
-                current_epoch_ms(),
-            )?;
-            ui_pool
-                .spawn_session(
-                    sub,
-                    dioxus_factory,
-                    make_proj,
-                    channel_cap.max(2),
-                    keepalive,
-                    |_| {},
-                )
-                .await?
-        }
-        #[cfg(feature = "view")]
-        HostAppFactoryKind::View(view_factory) => {
-            let sub = registry.open_view_ui_subscription(
-                room_id,
-                PresenceSubscription::MetaOnly,
-                current_epoch_ms(),
-            )?;
-            ui_pool
-                .spawn_view_session(
-                    sub,
-                    view_factory,
-                    make_proj,
-                    channel_cap.max(2),
-                    keepalive,
-                    |_| {},
-                )
-                .await?
-        }
-    };
+    let sub =
+        registry.open_ui_subscription(room_id, PresenceSubscription::MetaOnly, current_epoch_ms())?;
+    let (initial, mut session) = ui_pool
+        .spawn_session(sub, factory, make_proj, channel_cap.max(2), keepalive, |_| {})
+        .await?;
 
     let shutdown_tx = session.shutdown_tx.clone();
     let mut session_token = None;

@@ -30,7 +30,7 @@ use crate::id::{
     ArenaOffset, ByteLen, DurationUs, EventFlags, EventId, FrameId, InterfaceId, NodeId, SurfaceId,
     TimestampUs, ID_ABI_CONSTS,
 };
-use crate::memory_pressure::MemoryPressureLevel;
+use crate::memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport};
 use crate::sink::{
     DirectOpsHeader, NvDirectEventSink, NvDirectHostApi, NvDirectHostEnv, NvModStatus,
     SurfaceToken, BATCH_ABI_CONSTS, SINK_ABI_CALLBACKS, SINK_ABI_CONSTS,
@@ -380,6 +380,7 @@ const CORE_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvFramePlane as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvMappedPlane as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvVideoFrame as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvMemoryTrimReport as NvStructSchema>::SCHEMA),
 ];
 
 const CORE_VTABLES: &[AbiVtableDescriptor] = &[

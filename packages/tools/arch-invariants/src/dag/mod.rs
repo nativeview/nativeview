@@ -11,16 +11,19 @@ use guppy::PackageId;
 
 use crate::Violation;
 
+pub mod app_export;
 pub mod examples;
 mod os_native;
 pub mod rpc;
 mod web_backend;
+mod zero_dioxus;
 
 pub use os_native::{
     check_os_native_build_script, check_os_native_example_manifest,
     check_os_native_features_opt_in, is_os_native_module_build_script,
 };
 pub use web_backend::{scan_web_backend_ast, check_web_backend_new_auto_reg};
+pub use zero_dioxus::{check_zero_dioxus, BANNED_DIOXUS_PACKAGE_PREFIXES};
 
 pub const BANNED_PLATFORM_CRATES: &[&str] = &["web-sys", "js-sys", "wasm-bindgen", "skia-safe"];
 
@@ -257,8 +260,8 @@ pub fn check_packages_to_hosts_deps(graph: &PackageGraph) -> Vec<Violation> {
 }
 
 /// Enforces zero direct `memmap2` dependencies across the entire workspace and zero transitive
-/// non-dev `memmap2` dependencies in framework-agnostic `packages/core/*` (excluding `dioxus`,
-/// which transitively reaches `subsecond -> memmap2`) and `packages/backends/{headless,web}`.
+/// non-dev `memmap2` dependencies in framework-agnostic `packages/core/*` and
+/// `packages/backends/{headless,web}`.
 pub fn check_no_memmap2_dep(graph: &PackageGraph) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut scanned = 0usize;
@@ -277,7 +280,7 @@ pub fn check_no_memmap2_dep(graph: &PackageGraph) -> Vec<Violation> {
                 ));
             }
         }
-        let ban_transitive = (dir.starts_with("packages/core/") && dir != "packages/core/dioxus")
+        let ban_transitive = dir.starts_with("packages/core/")
             || dir == "packages/backends/headless"
             || dir == "packages/backends/web";
         if ban_transitive {
@@ -289,7 +292,7 @@ pub fn check_no_memmap2_dep(graph: &PackageGraph) -> Vec<Violation> {
                         rel_manifest(&pkg),
                         1,
                         chain.join(" -> "),
-                        "Core (non-dioxus), headless, and web crates must have zero transitive `memmap2` dependency ([INV:no-reloc-mmap-snapshot])",
+                        "Core, headless, and web crates must have zero transitive `memmap2` dependency ([INV:no-reloc-mmap-snapshot])",
                     ));
                 }
             }
@@ -350,34 +353,6 @@ pub fn check_desktop_zero_gtk3_muda_tray_icon(graph: &PackageGraph) -> Vec<Viola
         scanned > 0,
         "expected workspace crates for [INV:desktop-zero-gtk3-muda-tray-icon] check"
     );
-    violations
-}
-
-pub fn check_core_zero_dioxus(graph: &PackageGraph) -> Vec<Violation> {
-    let mut violations = Vec::new();
-    let mut scanned = 0usize;
-    for pkg in graph.workspace().iter() {
-        let Some(dir) = workspace_rel_dir(&pkg) else {
-            continue;
-        };
-        if !dir.starts_with("packages/core/") || dir == "packages/core/dioxus" {
-            continue;
-        }
-        scanned += 1;
-        for (dep_id, chain) in transitive_chains(graph, pkg.id(), false, TARGET_TRIPLES_ALL) {
-            if let Ok(dep) = graph.metadata(dep_id)
-                && dep.name().starts_with("dioxus")
-            {
-                violations.push(Violation::new(
-                    rel_manifest(&pkg),
-                    1,
-                    chain.join(" -> "),
-                    "Core crates outside `packages/core/dioxus` must be framework-agnostic with zero direct or transitive `dioxus*` dependency",
-                ));
-            }
-        }
-    }
-    assert!(scanned > 0, "expected core crates under packages/core/");
     violations
 }
 

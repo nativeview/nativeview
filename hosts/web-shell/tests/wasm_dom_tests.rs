@@ -229,8 +229,8 @@ fn hot_patch_empty_and_out_of_bounds_edge_cases() {
     let oob_patch = HotPatchMsg::TemplatePatch {
         generation: 2,
         template_key: 0,
-        node_path: vec![0],
-        target_test_id: None,
+        node_path: vec![],
+        target_test_id: Some("ks-counter-inc".into()),
         row_patch_words: words,
         text_updates: vec![(9999, "ignored-oob".into())],
         text_replacements: vec![],

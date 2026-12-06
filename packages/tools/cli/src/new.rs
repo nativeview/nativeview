@@ -104,8 +104,6 @@ name = "{lib_name}"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["cdylib-export"]
-cdylib-export = []
 web = ["nativeview/web", "dep:wasm-bindgen"]
 
 [dependencies]
@@ -130,45 +128,47 @@ index = "index.html"
     let lib_rs = r#"use nativeview::prelude::*;
 
 #[component]
-pub fn App() -> Element {
-    let mut count = use_signal(|| 0i32);
-    rsx! {
-        view {
-            nv_style: TypedStyle::new()
+pub fn App() -> impl View {
+    let count = Signal::new(0i32);
+    view! {
+        Node(
+            style: TypedStyle::new()
                 .width_pct(100.0)
                 .height_pct(100.0)
                 .padding(24.0)
                 .gap(16.0),
-            text {
-                nv_style: TypedStyle::new().font_size(24.0),
-                "Hello from NativeView ({count})"
-            }
-            Button {
-                on_press: move |_| count += 1,
-                "Increment"
+        ) {
+            Text(
+                "Hello from NativeView ({count})",
+                style: TypedStyle::new().font_size(24.0),
+            )
+            Button(on_press: move |()| count.update(|n| *n += 1)) {
+                Text("Increment")
             }
         }
     }
 }
 
-#[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
-mod cdylib_export {
+// The app's `nv_get_interface` export. Only a leaf package (no dependents, no `[[bin]]`) may
+// export it; split the export into a cdylib-only crate before another crate depends on this one.
+#[cfg(not(target_arch = "wasm32"))]
+mod native_export {
     struct AppSpec;
 
-    impl nativeview::dioxus::nv_app::DioxusAppSpec for AppSpec {
-        fn create_surface(surface_id: nativeview::abi::SurfaceId) -> super::DioxusSurface {
-            super::DioxusSurface::new(surface_id, super::App)
+    impl nativeview::app::ReactiveAppSpec for AppSpec {
+        fn create_surface(surface_id: nativeview::abi::SurfaceId) -> super::ReactiveSurface {
+            super::ReactiveSurface::new(surface_id, super::App::new)
         }
     }
 
-    type NativeApp = nativeview::dioxus::nv_app::DioxusSurfaceApp<AppSpec>;
+    type NativeApp = nativeview::app::ReactiveSurfaceApp<AppSpec>;
     nativeview::engine::export_nv_app!(NativeApp);
 }
 
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn web_main() {
-    nativeview::backends::web_runtime::mount_app(App);
+    nativeview::backends::web_runtime::mount_reactive_app(App::new);
 }
 "#;
 
@@ -238,7 +238,11 @@ mod tests {
         let manifest = nativeview_cli::manifest::NvManifest::load_for_dir(&tmp)
             .expect("scaffolded nativeview.toml must parse cleanly");
         assert_eq!(manifest.app.id.as_deref(), Some("com.example.demo-app"));
-        assert!(tmp.join("src/lib.rs").is_file());
+        let lib_rs = fs::read_to_string(tmp.join("src/lib.rs")).unwrap();
+        assert!(lib_rs.contains("ReactiveAppSpec"));
+        assert!(lib_rs.contains("ReactiveSurfaceApp"));
+        assert!(lib_rs.contains("mount_reactive_app"));
+        assert!(lib_rs.contains("view!"));
         assert!(tmp.join("web/index.html").is_file());
         let _ = fs::remove_dir_all(&tmp);
     }

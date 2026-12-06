@@ -17,7 +17,7 @@ use nativeview_widgets::{
     WidgetActionRouter, WidgetConfigOption, WidgetError, WidgetFamily, WidgetReloadPolicy,
     WidgetRuntime, WidgetTimelineEntry, WidgetTimelineMeta,
 };
-use nativeview_widgets_dioxus::DioxusWidgetProducer;
+use nativeview_widgets_view::ViewWidgetProducer;
 
 pub use nativeview_widgets::ffi::{
     nv_widget_batch_begin, nv_widget_batch_end, nv_widget_batch_render,
@@ -27,8 +27,8 @@ pub use nativeview_widgets::ffi::{
 };
 
 use crate::model::{
-    current_epoch_s, extend_focus, load_current_domain, refresh_metrics, reset_todos, toggle_todo,
-    DemoDomain, KIND_FOCUS, KIND_STATUS, KIND_TODOS,
+    DemoDomain, KIND_FOCUS, KIND_STATUS, KIND_TODOS, current_epoch_s, extend_focus,
+    load_current_domain, refresh_metrics, reset_todos, toggle_todo,
 };
 use crate::widgets::{FocusWidget, StatusWidget, TodosWidget};
 
@@ -97,15 +97,15 @@ fn config_options_for_todos(query: &str) -> Result<Vec<WidgetConfigOption>, Widg
 
 /// Builds the complete demo [`WidgetRuntime`] (producer + action router).
 pub fn build_demo_runtime() -> WidgetRuntime {
-    let producer = DioxusWidgetProducer::builder()
-        .widget(KIND_TODOS, TodosWidget, |family, cfg| {
+    let producer = ViewWidgetProducer::builder()
+        .widget(KIND_TODOS, TodosWidget::new, |family, cfg| {
             build_timeline(KIND_TODOS, family, cfg)
         })
         .with_config_options(KIND_TODOS, config_options_for_todos)
-        .widget(KIND_FOCUS, FocusWidget, |family, cfg| {
+        .widget(KIND_FOCUS, FocusWidget::new, |family, cfg| {
             build_timeline(KIND_FOCUS, family, cfg)
         })
-        .widget(KIND_STATUS, StatusWidget, |family, cfg| {
+        .widget(KIND_STATUS, StatusWidget::new, |family, cfg| {
             build_timeline(KIND_STATUS, family, cfg)
         })
         .build();

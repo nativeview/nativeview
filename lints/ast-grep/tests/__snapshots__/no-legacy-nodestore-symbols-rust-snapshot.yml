@@ -23,7 +23,7 @@ snapshots:
     - source: NV_HOST_CLASS_VIEW
       style: primary
       start: 22
-      end: 41
+      end: 40
   "pub fn classify(kind: ComponentKind) {}\n":
     labels:
     - source: ComponentKind

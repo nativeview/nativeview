@@ -3,22 +3,15 @@ name = "nativeview-sync-web"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Sans-I/O browser WebSocket/WebTransport framing driver and minimal-WASM browser bindings connecting nativeview-sync + nativeview-wire-core to nativeview-sync-view and nativeview-sync-dioxus RoomHandle."
+description = "Sans-I/O browser WebSocket/WebTransport framing driver and minimal-WASM browser bindings connecting nativeview-sync + nativeview-wire-core to a nativeview-sync RoomHandle."
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "sync", "crdt", "quic", "gui"]
 categories = ["web-programming", "gui"]
 
-[features]
-default = ["dioxus"]
-dioxus = ["dep:nativeview-sync-dioxus"]
-view = ["dep:nativeview-sync-view"]
-
 [dependencies]
 nativeview-sync = { workspace = true }
-nativeview-sync-dioxus = { workspace = true, optional = true }
-nativeview-sync-view = { workspace = true, optional = true }
 nativeview-wire-core = { workspace = true }
 bytes = { workspace = true }
 
@@ -35,6 +28,7 @@ name = "sync_web_bench"
 harness = false
 
 [dev-dependencies]
+nativeview-sync-view = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [lints]

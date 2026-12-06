@@ -5,7 +5,7 @@ snapshots:
     - source: NV_HOST_CLASS_VIEW
       style: primary
       start: 23
-      end: 42
+      end: 41
   "interface RenderSink {}\n":
     labels:
     - source: RenderSink

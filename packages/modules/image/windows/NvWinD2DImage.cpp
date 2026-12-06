@@ -3,6 +3,7 @@
 #include <nv/image/windows/image_paint_component.hpp>
 
 #if defined(_WIN32)
+#include <nv/assets/nv_asset_file.hpp>
 #include <nv/host/ascii.hpp>
 #include <nv/host/clock.hpp>
 #include <nv/host/urls.hpp>
@@ -199,7 +200,12 @@ ID2D1Bitmap* D2DImageCache::decode(ID2D1RenderTarget* rt, const nv::image::Image
   std::span<const uint8_t> memory = src.encoded;
   std::wstring path;
   if (src.is_url()) {
-    if (const auto b64 = nv::image::extract_base64_data_uri(src.url)) {
+    // `asset://<rel>`: `<exe dir>/assets` under the shared nativeview-assets policy.
+    if (auto asset = nv::assets::read(src.url); asset.status != NV_ASSET_NOT_HANDLED) {
+      if (!asset.ok()) return nullptr;
+      url_bytes = std::move(asset.bytes);
+      memory = url_bytes;
+    } else if (const auto b64 = nv::image::extract_base64_data_uri(src.url)) {
       url_bytes = decode_base64_bytes(*b64);
       memory = url_bytes;
     } else {
@@ -355,9 +361,25 @@ void WinImagePaintComponent::clear() noexcept {
   state_.clear();
 }
 
+#if defined(_WIN32)
+void D2DImageCache::trim_memory(NvMemoryPressureLevel level) noexcept {
+  if (bitmap_cache_ != nullptr) {
+    (void)nv_image_cache_trim(static_cast<NvImageCache*>(bitmap_cache_), static_cast<uint8_t>(level));
+  }
+}
+#endif
+
 void WinImagePaintComponent::prune_resources() noexcept {
 #if defined(_WIN32)
   cache_.clear_bitmaps();
+#endif
+}
+
+void WinImagePaintComponent::on_memory_pressure(NvMemoryPressureLevel level) noexcept {
+#if defined(_WIN32)
+  cache_.trim_memory(level);
+#else
+  (void)level;
 #endif
 }
 

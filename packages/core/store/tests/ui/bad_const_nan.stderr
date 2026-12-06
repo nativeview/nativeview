@@ -2,4 +2,4 @@ error[E0080]: evaluation panicked: default for `x` must be finite (NaN/Inf senti
  --> tests/ui/bad_const_nan.rs:5:10
   |
 5 | #[derive(NvTable)]
-  |          ^^^^^^^^ evaluation of `_::__NV_LAYOUT::_` failed here
+  |          ^^^^^^^ evaluation of `_::__NV_LAYOUT::_` failed here

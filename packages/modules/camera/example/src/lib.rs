@@ -11,6 +11,8 @@ pub mod app;
 pub mod capture_options;
 pub mod controls;
 pub mod devices;
+pub mod events;
+pub mod format;
 pub mod optics_controls;
 pub mod state;
 pub mod video_effects;
@@ -18,26 +20,27 @@ pub mod video_effects;
 pub mod web_mount;
 
 use nativeview_abi::SurfaceId;
-use nativeview_dioxus::{DioxusAppSpec, DioxusSurface, DioxusSurfaceApp};
+use nativeview_app::{ReactiveAppSpec, ReactiveSurfaceApp};
 use nativeview_engine::NvApp;
+use nativeview_view::ReactiveSurface;
 
 pub use app::CameraDemoApp;
 
-/// `DioxusAppSpec` wiring `CameraDemoApp` into [`DioxusSurfaceApp`] and `nv_get_interface`.
+/// `ReactiveAppSpec` wiring `CameraDemoApp` into [`ReactiveSurfaceApp`] and `nv_get_interface`.
 pub struct CameraDemoSpec;
 
-impl DioxusAppSpec for CameraDemoSpec {
-    fn create_surface(surface_id: SurfaceId) -> DioxusSurface {
-        DioxusSurface::new(surface_id, CameraDemoApp)
+impl ReactiveAppSpec for CameraDemoSpec {
+    fn create_surface(surface_id: SurfaceId) -> ReactiveSurface {
+        ReactiveSurface::new(surface_id, CameraDemoApp::new)
     }
 }
 
 /// Host-agnostic `NvApp` implementation exported by `libnativeview_camera_demo.{dylib,so,dll,a}`.
-pub type CameraDemoNvApp = DioxusSurfaceApp<CameraDemoSpec>;
+pub type CameraDemoNvApp = ReactiveSurfaceApp<CameraDemoSpec>;
 
-/// Constructs a standalone [`DioxusSurface`] rendering [`CameraDemoApp`].
+/// Constructs a standalone [`ReactiveSurface`] rendering [`CameraDemoApp`].
 #[must_use]
-pub fn create_camera_demo_surface(surface_id: SurfaceId) -> DioxusSurface {
+pub fn create_camera_demo_surface(surface_id: SurfaceId) -> ReactiveSurface {
     CameraDemoSpec::create_surface(surface_id)
 }
 
@@ -47,7 +50,5 @@ pub fn create_camera_demo_app(surface_id: SurfaceId) -> CameraDemoNvApp {
     CameraDemoNvApp::create(surface_id)
 }
 
-#[cfg(all(feature = "cdylib-export", not(target_arch = "wasm32")))]
-mod cdylib_export {
-    nativeview_engine::export_nv_app!(super::CameraDemoNvApp);
-}
+#[cfg(not(target_arch = "wasm32"))]
+nativeview_engine::export_nv_app!(CameraDemoNvApp);

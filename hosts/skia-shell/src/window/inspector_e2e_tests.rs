@@ -14,13 +14,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, SurfaceId, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
-use nativeview_inspector_skia::{InspectorFlags, DEFAULT_FLASH_TTL};
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::{DioxusRuntimeApp, DioxusSurface};
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::Viewport;
 use nativeview_host_services::{HostServiceProvider, ServiceError};
+use nativeview_inspector_skia::{InspectorFlags, DEFAULT_FLASH_TTL};
+use nativeview_reactive::LocalSignal;
 use nativeview_store::Length;
+use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Layout;
+use nativeview_view::{table_fn, Node, Text};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::host_services::SkiaHostServices;
@@ -38,58 +40,59 @@ fn desktop_session_inspector_box_model_pixels_flashes_and_picker_isolation() {
     let presses = Arc::new(AtomicU32::new(0));
     let presses_for_app = Arc::clone(&presses);
 
-    let app_surface = DioxusSurface::new_with_props(
-        SurfaceId::ROOT,
-        |p: Arc<AtomicU32>| {
-            let mut count = use_signal(|| 0u32);
-            let p_clone = Arc::clone(&p);
-            let card_bg = if count() % 2 == 0 {
-                ColorRgba::rgb(30, 41, 59)
-            } else {
-                ColorRgba::rgb(51, 65, 85)
-            };
-            rsx! {
-                view {
-                    nv_style: TypedStyle::new()
-                        .width_px(400.0)
-                        .height_px(300.0)
-                        .flex_col()
-                        .bg(ColorRgba::rgb(15, 23, 42)),
-                    view {
-                        test_id: "insp-card",
-                        nv_style: TypedStyle::new()
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+        let count = LocalSignal::new(0u32);
+        let p_clone = Arc::clone(&presses_for_app);
+        Node::new()
+            .style(
+                TypedStyle::new()
+                    .width_px(400.0)
+                    .height_px(300.0)
+                    .flex_col()
+                    .bg(ColorRgba::rgb(15, 23, 42)),
+            )
+            .child(
+                Node::new()
+                    .test_id("insp-card")
+                    .style(move || {
+                        let card_bg = if count.get().is_multiple_of(2) {
+                            ColorRgba::rgb(30, 41, 59)
+                        } else {
+                            ColorRgba::rgb(51, 65, 85)
+                        };
+                        TypedStyle::new()
                             .width_px(200.0)
                             .height_px(120.0)
                             .margin_top(30.0)
                             .padding(16.0)
                             .border(6.0, ColorRgba::rgb(71, 85, 105))
-                            .bg(card_bg),
-                        nv_table: nativeview_dioxus::table_attr::<Layout, _>((), |tx, node, _| {
-                            tx.edit::<Layout>(node)
-                                .margin_left(Length::AUTO)
-                                .margin_right(Length::AUTO);
-                        }),
-                        view {
-                            test_id: "insp-btn",
-                            nv_style: TypedStyle::new()
-                                .width_px(120.0)
-                                .height_px(40.0)
-                                .bg(ColorRgba::rgb(37, 99, 235)),
-                            onpress: move |_| {
-                                count.set(count() + 1);
+                            .bg(card_bg)
+                    })
+                    .with(table_fn(|tx, node| {
+                        tx.edit::<Layout>(node)
+                            .margin_left(Length::AUTO)
+                            .margin_right(Length::AUTO);
+                    }))
+                    .child(
+                        Node::new()
+                            .test_id("insp-btn")
+                            .style(
+                                TypedStyle::new()
+                                    .width_px(120.0)
+                                    .height_px(40.0)
+                                    .bg(ColorRgba::rgb(37, 99, 235)),
+                            )
+                            .on_press(move |_| {
+                                count.set(count.get() + 1);
                                 p_clone.fetch_add(1, Ordering::SeqCst);
-                            },
-                            text { "Clicks: {count()}" }
-                        }
-                    }
-                }
-            }
-        },
-        presses_for_app,
-    );
+                            })
+                            .child(Text(move || format!("Clicks: {}", count.get()))),
+                    ),
+            )
+    });
 
     let mut session = DesktopSession::new(
-        RuntimeAppDesktopBridge::new(DioxusRuntimeApp::new(app_surface)),
+        RuntimeAppDesktopBridge::new(app),
         SurfaceId::ROOT,
         Viewport {
             width: 400.0,
@@ -227,17 +230,18 @@ fn desktop_session_inspector_box_model_pixels_flashes_and_picker_isolation() {
 
 #[test]
 fn desktop_session_inspector_hidpi_scale2_box_model_and_non_interactive_pick() {
-    let app_surface = DioxusSurface::new(SurfaceId::ROOT, || {
-        rsx! {
-            view {
-                nv_style: TypedStyle::new()
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || {
+        Node::new()
+            .style(
+                TypedStyle::new()
                     .width_px(300.0)
                     .height_px(200.0)
                     .flex_col()
                     .bg(ColorRgba::rgb(15, 23, 42)),
-                view {
-                    test_id: "hidpi-card",
-                    nv_style: TypedStyle::new()
+            )
+            .child(
+                Node::new().test_id("hidpi-card").style(
+                    TypedStyle::new()
                         .width_px(160.0)
                         .height_px(100.0)
                         .margin_top(20.0)
@@ -245,12 +249,11 @@ fn desktop_session_inspector_hidpi_scale2_box_model_and_non_interactive_pick() {
                         .padding(12.0)
                         .border(4.0, ColorRgba::rgb(71, 85, 105))
                         .bg(ColorRgba::rgb(30, 41, 59)),
-                }
-            }
-        }
+                ),
+            )
     });
     let mut session = DesktopSession::new(
-        RuntimeAppDesktopBridge::new(DioxusRuntimeApp::new(app_surface)),
+        RuntimeAppDesktopBridge::new(app),
         SurfaceId::ROOT,
         Viewport {
             width: 300.0,

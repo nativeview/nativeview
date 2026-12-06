@@ -2,7 +2,7 @@
 //! `nativeview_view::{Node, LeafNode, TextView}` (`feature = "view"`).
 //!
 //! Writes `Visual` / `Typography` and sparse `AdaptivePaint` directly to `Transaction` with zero
-//! `TableAttr` and marks `STYLE_COLOR_*` override bits on `MountCx` so reactive `.style(...)`
+//! table effects and marks `STYLE_COLOR_*` override bits on `MountCx` so reactive `.style(...)`
 //! updates and clears never clobber standalone adaptive color modifiers.
 
 use nativeview_abi::ColorRgba;

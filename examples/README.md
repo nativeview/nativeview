@@ -9,12 +9,12 @@
 ```bash
 # Kitchen Sink component gallery example
 cargo build -p nativeview-example-kitchen-sink
-cargo test -p nativeview-example-kitchen-sink
+cargo test -p nativeview-example-kitchen-sink-app
 cargo nv dev --package nativeview-example-kitchen-sink --watch examples/kitchen-sink/src
 
 # Studio Workspace flagship example (single cdylib across every native host)
 cargo build -p nativeview-studio-workspace
-cargo test -p nativeview-studio-workspace
+cargo test -p nativeview-studio-workspace-app
 
 # Launch on native macOS AppKit host
 ./hosts/macos-shell/build/nv_macos_shell --dylib target/debug/libnativeview_studio_workspace.dylib

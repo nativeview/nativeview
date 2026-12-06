@@ -8,12 +8,15 @@ use nativeview_abi::{
     NvHostCallbacks, NvIntrinsicSize, NvPropsRef, NvSizeConstraints, ScrollEvent, SurfaceId,
     TimestampUs, ValidatedEvents, ROOT_NODE_ID,
 };
+use nativeview_app::{DirectEventBus, DirectHostHandle, ReactiveRuntimeApp};
 use nativeview_desktop_menu::{ContextMenuRequest, DesktopMenuCapabilities};
-use nativeview_dioxus::DioxusSurface;
-use nativeview_engine::{HotPatchMsg, NvApp};
+use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp};
 use nativeview_host_services::ServiceError;
-use nativeview_interop::traits::{ColorScheme, HighContrast, Locale, ReducedMotion, TextScale};
+use nativeview_interop::traits::{
+    ColorScheme, HighContrast, Locale, ReactiveTraitStore, ReducedMotion, TextScale,
+};
 use nativeview_system_env::SystemEnvEvent;
+use nativeview_view::ReactiveSurface;
 
 use crate::direct_host;
 use crate::menu::{
@@ -32,7 +35,7 @@ pub struct StudioWorkspaceModule {
     surface_id: SurfaceId,
     store: Arc<Mutex<WorkspaceState>>,
     host_services: Arc<StudioHostServices>,
-    surface: DioxusSurface,
+    app: ReactiveRuntimeApp,
     mounted: bool,
     last_reported_layout_engine: LayoutEngineMode,
     last_state_buf: Vec<u8>,
@@ -130,14 +133,14 @@ impl StudioWorkspaceModule {
         let last_reported_layout_engine = initial.current.studio.layout_engine;
         let last_persisted_frame_count = initial.frame_count;
         let store = Arc::new(Mutex::new(initial));
-        let surface = build_surface(surface_id, Arc::clone(&store), Arc::clone(&host_services));
+        let app = build_surface(surface_id, Arc::clone(&store), Arc::clone(&host_services));
         Self {
             surface_id,
             last_reported_layout_engine,
             last_persisted_frame_count,
             store,
             host_services,
-            surface,
+            app,
             mounted: false,
             last_state_buf: Vec::new(),
             last_emitted_events: EventBatchBuf::new(),
@@ -205,22 +208,46 @@ impl StudioWorkspaceModule {
     fn update_state<R>(&mut self, f: impl FnOnce(&mut WorkspaceState) -> R) -> R {
         if self.mounted
             && let Some(store) = self
-                .surface
+                .app
                 .in_root_scope(ui::store::StudioStore::from_root)
         {
-            return self.surface.in_root_scope(|| store.update(f));
+            return self.app.in_root_scope(|| store.update(f));
         }
         let mut guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut guard)
     }
 
-    /// Direct zero-serialization access to the underlying [`DioxusSurface`].
-    pub fn surface(&self) -> &DioxusSurface {
-        &self.surface
+    /// Direct zero-serialization access to the underlying [`ReactiveSurface`].
+    pub fn surface(&self) -> &ReactiveSurface {
+        self.app.surface()
     }
 
-    pub fn surface_mut(&mut self) -> &mut DioxusSurface {
-        &mut self.surface
+    pub fn surface_mut(&mut self) -> &mut ReactiveSurface {
+        self.app.surface_mut()
+    }
+
+    /// Direct access to the owning [`ReactiveRuntimeApp`].
+    pub fn runtime_app(&self) -> &ReactiveRuntimeApp {
+        &self.app
+    }
+
+    pub fn runtime_app_mut(&mut self) -> &mut ReactiveRuntimeApp {
+        &mut self.app
+    }
+
+    /// Root `NV_IFACE_DIRECT_HOST = 6` binding handle.
+    pub fn direct_host(&self) -> &DirectHostHandle {
+        self.app.direct_host()
+    }
+
+    /// Root Direct-FFI push-event bus.
+    pub fn direct_events(&self) -> &DirectEventBus {
+        self.app.direct_events()
+    }
+
+    /// Root [`ReactiveTraitStore`] shared with mounted Studio components.
+    pub fn traits(&self) -> &ReactiveTraitStore {
+        self.app.traits()
     }
 
     /// Reconciles and commits the workspace directly into `backend` via [`nativeview_engine::StoreBackend`].
@@ -240,7 +267,7 @@ impl StudioWorkspaceModule {
         backend: &mut B,
     ) -> Result<(u64, nativeview_engine::BackendApplyStats), nativeview_engine::BackendError> {
         self.mounted = true;
-        self.surface.commit_to_timed(frame_id, backend)
+        self.app.commit_to_timed(frame_id, backend)
     }
 
     pub fn state_snapshot(&self) -> WorkspaceState {
@@ -259,7 +286,7 @@ impl StudioWorkspaceModule {
     fn apply_env_report(&mut self, report: HostEventSyncReport) -> bool {
         let scale_changed = report
             .updated_theme
-            .is_some_and(|t| self.surface.set_text_scale(t.font_scale()));
+            .is_some_and(|t| self.app.set_text_scale(t.font_scale()));
         let changed = report.env_changed()
             && self.update_state(|state| {
                 let mut next = state.system_env.clone();
@@ -282,35 +309,35 @@ impl StudioWorkspaceModule {
 
     /// Returns the detected native desktop-menu capabilities for the active host.
     pub fn desktop_menu_capabilities(&self) -> DesktopMenuCapabilities {
-        direct_host::desktop_menu_capabilities(Some(self.surface.direct_host()), Some(self.host_services.slots()))
+        direct_host::desktop_menu_capabilities(Some(self.app.direct_host()), Some(self.host_services.slots()))
     }
 
     /// Opens a native OS context menu via the unified Direct-FFI bridge or `ServiceSlots`.
     pub fn show_desktop_context_menu(&self, req: ContextMenuRequest) -> bool {
-        direct_host::show_desktop_context_menu(Some(self.surface.direct_host()), Some(self.host_services.slots()), req)
+        direct_host::show_desktop_context_menu(Some(self.app.direct_host()), Some(self.host_services.slots()), req)
     }
 
     /// Writes `text` to the host clipboard via the unified Direct-FFI bridge or `ServiceSlots`.
     pub fn copy_text(&self, text: &str) -> Result<(), ServiceError> {
-        direct_host::copy_text(Some(self.surface.direct_host()), Some(self.host_services.slots()), text)
+        direct_host::copy_text(Some(self.app.direct_host()), Some(self.host_services.slots()), text)
     }
 
     /// Reads text from the host clipboard via the unified Direct-FFI bridge or `ServiceSlots`.
     pub fn read_clipboard_text(&self) -> Result<Option<String>, ServiceError> {
-        direct_host::read_clipboard_text(Some(self.surface.direct_host()), Some(self.host_services.slots()))
+        direct_host::read_clipboard_text(Some(self.app.direct_host()), Some(self.host_services.slots()))
     }
 
     /// Binds or unbinds `NV_IFACE_DIRECT_HOST = 6` (`NvDirectHostEnv`) on the single root
-    /// [`DioxusSurface::direct_host`] and returns `true` only when visible Studio state changed
+    /// [`ReactiveRuntimeApp::direct_host`] and returns `true` only when visible Studio state changed
     /// or a mounted surface transitioned host bindings.
     pub fn bind_direct_host_sync(&mut self, env: Option<NvDirectHostEnv>) -> bool {
-        if self.surface.direct_host().matches_env(env) {
+        if self.app.direct_host().matches_env(env) {
             return false;
         }
-        let _ = self.surface.bind_direct_host(env);
-        let rev = env.map(|_| self.surface.direct_host().binding_revision());
+        let _ = self.app.bind_direct_host_sync(env);
+        let rev = env.map(|_| self.app.direct_host().binding_revision());
         let mounted = self.mounted;
-        self.surface.in_root_scope(|| {
+        self.app.in_root_scope(|| {
             if mounted {
                 direct_host::release_host_bound_state();
             }
@@ -320,14 +347,14 @@ impl StudioWorkspaceModule {
             self.last_synced_menu_state = None;
             return self.mounted;
         }
-        let direct = self.surface.direct_host().clone();
+        let direct = self.app.direct_host().clone();
         let services = Arc::clone(&self.host_services);
         let slots = Some(services.slots());
         let fetched_env = direct_host::fetch_system_env(Some(&direct), slots).ok();
         let pending_urls = direct_host::drain_pending_urls(Some(&direct), slots);
         let scale_changed = fetched_env
             .as_ref()
-            .is_some_and(|e| self.surface.set_text_scale(e.theme.font_scale()));
+            .is_some_and(|e| self.app.set_text_scale(e.theme.font_scale()));
         let (state_changed, active_view, panel_open) = self.update_state(|state| {
             let mut changed = fetched_env.is_some_and(|e| state.apply_system_env(e));
             for url in &pending_urls {
@@ -348,7 +375,7 @@ impl StudioWorkspaceModule {
 
     /// Two-way incremental sync: pushes O(1) checkbox & radio patches when view or panel changes.
     fn sync_native_menu_state(&mut self) {
-        let direct = self.surface.direct_host();
+        let direct = self.app.direct_host();
         let slots = Some(self.host_services.slots());
         let caps = direct_host::desktop_menu_capabilities(Some(direct), slots);
         if !(caps.has_app_menu_bar || caps.has_window_menu_bar) {
@@ -379,11 +406,11 @@ impl StudioWorkspaceModule {
         let Some(restored) = WorkspaceState::from_bytes(state) else { return false };
         *self.store.lock().unwrap_or_else(|e| e.into_inner()) = restored;
         let mut next = build_surface(self.surface_id, Arc::clone(&self.store), Arc::clone(&self.host_services));
-        next.inherit_host_state_from(&self.surface);
+        next.inherit_host_state_from(&self.app);
         // The inherited binding's launch URL was already applied; restored state must win.
         let rev = next.direct_host().peek_env().map(|_| next.direct_host().binding_revision());
         next.in_root_scope(|| direct_host::LaunchUrlSync::from_root().record(rev));
-        self.surface = next;
+        self.app = next;
         self.mounted = false;
         self.last_synced_menu_state = None;
         true
@@ -399,11 +426,11 @@ impl NvApp for StudioWorkspaceModule {
 
     fn render(&mut self, frame_id: FrameId) -> &[u8] {
         self.mounted = true;
-        self.surface.render_nv02_slice(frame_id)
+        self.app.render_nv02_slice(frame_id)
     }
 
     fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
-        self.surface.poll_work(waker)
+        self.app.poll_work(waker)
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
@@ -435,7 +462,7 @@ impl NvApp for StudioWorkspaceModule {
                 });
             }
         }
-        let handled_ui = self.surface.dispatch_events(events);
+        let handled_ui = RuntimeApp::dispatch_events(&mut self.app, events);
         if handled_host_event || handled_ui {
             self.sync_native_menu_state();
             self.persist_if_dirty();
@@ -444,11 +471,11 @@ impl NvApp for StudioWorkspaceModule {
     }
 
     fn take_close_request(&mut self) -> bool {
-        self.surface.take_close_request()
+        RuntimeApp::take_close_request(&mut self.app)
     }
 
     fn take_unconsumed_key(&mut self) -> bool {
-        self.surface.take_unconsumed_key()
+        RuntimeApp::take_unconsumed_key(&mut self.app)
     }
 
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
@@ -517,7 +544,7 @@ impl NvApp for StudioWorkspaceModule {
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> bool {
-        self.surface.apply_hot_patch(patch)
+        RuntimeApp::apply_hot_patch(&mut self.app, patch).unwrap_or(false)
     }
 
     fn snapshot_state(&mut self) -> &[u8] {
@@ -535,7 +562,7 @@ impl NvApp for StudioWorkspaceModule {
 
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
         if !batch.is_empty() {
-            let (insets_changed, has_other) = self.surface.dispatch_window_inset_events(batch);
+            let (insets_changed, has_other) = self.app.dispatch_window_inset_events(batch);
             if !has_other {
                 return insets_changed;
             }
@@ -560,9 +587,12 @@ impl NvApp for StudioWorkspaceModule {
         payload: &[u8],
     ) -> bool {
         let before = self.state_stamp();
-        let completed = self
-            .surface
-            .dispatch_direct_completion(local_req_id, status, payload);
+        let completed = RuntimeApp::dispatch_direct_completion(
+            &mut self.app,
+            local_req_id,
+            status,
+            payload,
+        );
         let mutated = self.state_stamp() != before;
         if mutated {
             self.sync_native_menu_state();
@@ -579,16 +609,20 @@ impl NvApp for StudioWorkspaceModule {
         payload: &[u8],
     ) -> bool {
         let before = self.state_stamp();
-        let surface_handled =
-            self.surface
-                .dispatch_direct_event(service_id, event_id, flags, payload);
+        let surface_handled = RuntimeApp::dispatch_direct_event(
+            &mut self.app,
+            service_id,
+            event_id,
+            flags,
+            payload,
+        );
         let mut scale_changed = false;
         if !self.mounted {
             let outcome = {
                 let mut guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
                 direct_host::apply_direct_event_to_state(
                     &mut guard,
-                    Some(self.surface.direct_host()),
+                    Some(self.app.direct_host()),
                     Some(self.host_services.slots()),
                     service_id,
                     event_id,
@@ -596,7 +630,7 @@ impl NvApp for StudioWorkspaceModule {
                 )
             };
             if let Some(theme) = outcome.updated_theme {
-                scale_changed = self.surface.set_text_scale(theme.font_scale());
+                scale_changed = self.app.set_text_scale(theme.font_scale());
             }
         }
         let mutated = self.state_stamp() != before || scale_changed;

@@ -1,11 +1,11 @@
-//! Repo-wide zero-tolerance ban on author-facing inline CSS `style:` attributes in `rsx!` /
-//! `view!` macros and string-typed `style` component props (zero runtime CSS string parser).
+//! Repo-wide zero-tolerance ban on author-facing inline CSS `style:` attributes in `view!` macros
+//! and string-typed `style` component props (zero runtime CSS string parser).
 //!
-//! All styling in NV flows through typed [`TypedStyle`] (`style: TypedStyle::new()...` in `view!`,
-//! `nv_style: TypedStyle::new()...` in `rsx!`), numeric standalone attributes (`width`, `padding`,
-//! `opacity`, `z_index`, ...), or typed `TableAttr` / `Modifier` writers.
+//! All styling in NV flows through typed [`TypedStyle`] (`style: TypedStyle::new()...` in `view!`),
+//! numeric standalone props (`width`, `padding`, `opacity`, `z_index`, ...), or typed `Modifier`
+//! writers.
 
-mod rsx_walk;
+mod tokens;
 mod view_walk;
 
 use proc_macro2::TokenTree;
@@ -13,15 +13,15 @@ use syn::visit::{self, Visit};
 use syn::{FnArg, ItemFn, ItemStruct, LitStr, Macro, Pat, Type, TypeParamBound};
 
 use crate::{is_self_invariant_file, line_at, RepoIndex, Violation};
-use rsx_walk::{scan_macro_for_nested_rsx, scan_rsx_children};
+use tokens::scan_macro_for_nested_views;
 use view_walk::scan_view_children;
 
-/// Roots holding RSX / `view!` UI code (production, tests, examples, and hosts).
+/// Roots holding `view!` UI code (production, tests, examples, and hosts).
 const UI_SOURCE_ROOTS: &[&str] = &["packages", "examples", "hosts"];
 
-/// Scans one parsed Rust file for banned inline CSS `style:` attributes in `rsx!` and `view!`
-/// (including `"style":`, `r#style:`, and macros nested inside outer macros like `vec!` /
-/// `macro_rules!`), embedded `rsx!`/`view!` doc snippets using inline CSS `style:`, and
+/// Scans one parsed Rust file for banned inline CSS `style:` attributes in `view!` (including
+/// `"style":`, `r#style:`, and macros nested inside outer macros like `vec!` / `macro_rules!`),
+/// embedded `view!` doc snippets using inline CSS `style:`, and
 /// string-typed `style` props on `#[component]` / `#[derive(Props)]`.
 pub fn scan_banned_inline_style(rel: &str, raw: &str, ast: &syn::File, out: &mut Vec<Violation>) {
     let mut visitor = InlineStyleBanVisitor { rel, raw, out };
@@ -59,9 +59,8 @@ impl<'ast> Visit<'ast> for InlineStyleBanVisitor<'_> {
             .map(|seg| seg.ident.to_string())
             .as_deref()
         {
-            Some("rsx") => scan_rsx_children(self.rel, self.raw, &tokens, self.out),
             Some("view") => scan_view_children(self.rel, self.raw, &tokens, self.out),
-            _ => scan_macro_for_nested_rsx(self.rel, self.raw, &tokens, self.out),
+            _ => scan_macro_for_nested_views(self.rel, self.raw, &tokens, self.out),
         }
         visit::visit_macro(self, mac);
     }
@@ -116,7 +115,7 @@ impl<'ast> Visit<'ast> for InlineStyleBanVisitor<'_> {
 
     fn visit_lit_str(&mut self, lit: &'ast LitStr) {
         let val = lit.value();
-        if (val.contains("rsx!") || val.contains("view!"))
+        if val.contains("view!")
             && contains_banned_style_attr_snippet(&val)
         {
             let line = lit.span().start().line;
@@ -124,7 +123,7 @@ impl<'ast> Visit<'ast> for InlineStyleBanVisitor<'_> {
                 self.rel,
                 line,
                 line_at(self.raw, line),
-                "embedded RSX/view! snippet uses banned inline CSS `style:` attribute; migrate example to `TypedStyle::new()...`",
+                "embedded view! snippet uses banned inline CSS `style:` attribute; migrate example to `TypedStyle::new()...`",
             ));
         }
     }
@@ -235,7 +234,7 @@ fn type_is_string_like(ty: &Type) -> bool {
 }
 
 /// Detects `style:` / `"style":` / `r#style:` followed by a string literal, `format!`, `concat!`,
-/// or `String::from` (optionally behind `&` or a `move ||` closure) inside embedded `rsx!` /
+/// or `String::from` (optionally behind `&` or a `move ||` closure) inside embedded
 /// `view!` code snippets, ignoring `nv_style:` and typed props like `style: TypedStyle::new()` or
 /// `style: ImpactStyle::Medium`.
 fn contains_banned_style_attr_snippet(val: &str) -> bool {
@@ -313,31 +312,16 @@ mod tests {
     }
 
     #[test]
-    fn flags_rsx_style_attrs_bypasses_string_props_and_embedded_rsx_snippets() {
+    fn flags_string_typed_style_component_props_and_props_fields() {
         let bad = r###"
 #[component]
-pub fn Card(
-    #[props(default)] style: Option<String>,
-) -> Element {
-    let list = vec![rsx! {
-        view {
-            "style": "width: 100%;",
-            div { r#style: "color: red;" }
-            text { style: format!("padding: 4px;") }
-        }
-    }];
-    let _ = list;
-    rsx! {
-        view {
-            style: "width: 100%; background-color: #000;",
-        }
-    }
+pub fn Card(#[props(default)] style: Option<String>) -> impl View {
+    view! { Node() }
 }
 
-macro_rules! sneaky {
-    () => {
-        rsx! { view { style: "margin: 0;" } }
-    };
+#[component]
+pub fn RawProp(r#style: String) -> impl View {
+    view! { Node() }
 }
 
 #[derive(Props, Clone, PartialEq)]
@@ -355,62 +339,36 @@ struct BoxProps {
     style: Box<str>,
 }
 
-const DOC_A: &str = r#"rsx! { view { style:"padding: 8px;" } }"#;
-const DOC_B: &str = r##"rsx! { view { style: r#"padding: 8px;"# } }"##;
-const DOC_C: &str = r#"rsx! { view { style: format!("padding: {}px;", 8) } }"#;
-"###;
-        let v = violations_for(bad);
-        assert_eq!(v.len(), 12, "expected 12 violations, got: {v:#?}");
-    }
-
-    #[test]
-    fn flags_punct_spacing_alternate_delimiters_shorthand_and_raw_prop_bypasses() {
-        let bad = r###"
-#[component]
-pub fn RawProp(r#style: String) -> Element {
-    let style = "width: 100%;";
-    let list = vec![
-        rsx!(view { style:&"width: 100%;" }),
-        rsx![div { style: ::std::format!("padding: {}px;", 4) }],
-        rsx! {
-            rsx!(span { style, })
-            view { r#style, }
-        },
-    ];
-    let _ = (list, style, r#style);
-    rsx! { view {} }
-}
-
 #[derive(Props, Clone, PartialEq)]
 struct RawStructProps {
     r#style: Option<String>,
 }
 "###;
         let v = violations_for(bad);
-        assert_eq!(v.len(), 6, "expected 6 bypass violations, got: {v:#?}");
+        assert_eq!(v.len(), 6, "expected 6 prop violations, got: {v:#?}");
     }
 
     #[test]
-    fn permits_typed_nv_style_component_enum_props_and_struct_literals_in_closures() {
+    fn permits_typed_component_enum_props_and_struct_literals_in_closures() {
         let ok = r##"
 #[component]
-pub fn Card(#[props(default)] nv_style: Option<TypedStyle>, style: ImpactStyle) -> Element {
+pub fn Card(#[prop(optional)] nv_style: OptProp<TypedStyle>, style: ImpactStyle) -> impl View {
     let js = r#"new Intl.NumberFormat(locale, { style: "currency", currency })"#;
-    let doc_ok = r#"rsx! { Card { style: ImpactStyle::Medium, nv_style: TypedStyle::new().padding(8.0) } }"#;
+    let doc_ok = r#"view! { Card(style: ImpactStyle::Medium) }"#;
     let _ = (js, doc_ok);
-    rsx! {
-        Card {
-            style,
-            view {
-                nv_style: TypedStyle::new().width_pct(100.0).merge_opt(nv_style.as_ref()),
-                onclick: move |_| {
+    view! {
+        Card(style: style) {
+            Node(
+                style: TypedStyle::new().width_pct(100.0),
+                on_press: move |_| {
                     let opts = Opts { style: ImpactStyle::Heavy };
                     let _ = opts;
                 },
-                text { "clean" }
+            ) {
+                Text("clean")
             }
         }
-        Card { style: ImpactStyle::Medium }
+        Card(style: ImpactStyle::Medium)
     }
 }
 "##;

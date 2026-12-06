@@ -45,7 +45,7 @@ let _tag = Tag64::keyed("ping", 1u64);
 
 ## Invariants
 
-- Zero `tokio`, `hyper`, `axum`, `dioxus`, `web-sys`, or `serde_json` runtime dependencies; compiles cleanly for native, `wasm32-unknown-unknown`, and `wasm32-wasip2`.
+- Zero `tokio`, `hyper`, `axum`, `web-sys`, or `serde_json` runtime dependencies; compiles cleanly for native, `wasm32-unknown-unknown`, and `wasm32-wasip2`.
 - Pre-decode CBOR validation runs iteratively on a fixed stack array (zero heap allocations, zero recursion stack overflow) and rejects trailing bytes, over-deep nesting, and oversized collection counts before `minicbor::decode`.
 
 ## Verification

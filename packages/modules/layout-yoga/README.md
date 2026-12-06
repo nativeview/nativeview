@@ -17,7 +17,7 @@ assert!(engine.is_ok() || engine.is_err());
 ## Dependency Invariants
 
 - **Depends on**: `nativeview-abi`, `nativeview-tables`, `nativeview-engine`, `nativeview-layout`, `nativeview-store` (plus C++ Yoga via `build.rs` when `RN_REACT_COMMON_DIR` is set).
-- **Must NOT depend on**: backends (outside dev-dependencies), `dioxus*`, `web-sys`, `skia-safe`, `serde_json`, other `packages/modules/*`, or `hosts/*`.
+- **Must NOT depend on**: backends (outside dev-dependencies), `web-sys`, `skia-safe`, `serde_json`, other `packages/modules/*`, or `hosts/*`.
 
 ## Verification
 

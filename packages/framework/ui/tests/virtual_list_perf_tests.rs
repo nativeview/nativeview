@@ -1,6 +1,6 @@
 //! Zero-allocation performance guards for `RowHeights`, `VirtualListState`, and real mounted
-//! `VirtualList` (`DioxusSurface` + `HeadlessBackend`) using `nativeview_test_support`'s process-wide
-//! `measure_process_allocs` (allocation count and allocated bytes).
+//! `VirtualList` (`ReactiveSurface` + `HeadlessBackend`) using `nativeview_test_support`'s
+//! process-wide `measure_process_allocs` (allocation count and allocated bytes).
 //!
 //! All checks execute sequentially inside a single `#[test]` entry point so no concurrent libtest
 //! worker threads can introduce spurious allocations into the global counters.
@@ -12,8 +12,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::UiHarness;
 use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
-use nativeview_dioxus::prelude::*;
+use nativeview_reactive::{LocalSignal, ReadSignal, Signal};
 use nativeview_ui::prelude::*;
+use nativeview_view::{component, view, AnyView, Text, View};
 
 use nativeview_test_support::measure_process_allocs;
 nativeview_test_support::install_counting_allocator!();
@@ -23,95 +24,98 @@ static LAST_LIVE_MUTATE_BYTES: AtomicUsize = AtomicUsize::new(usize::MAX);
 static LAST_LIVE_NOTIFY_BYTES: AtomicUsize = AtomicUsize::new(usize::MAX);
 
 #[component]
-fn Live100RowVirtualListApp() -> Element {
-    let heights = use_signal(|| {
-        RowHeights::variable_from_fn(100, |i| 32 + ((i % 4) as u32) * 8)
-    });
+fn Live100RowVirtualListApp() -> impl View {
+    let heights = LocalSignal::new(RowHeights::variable_from_fn(100, |i| {
+        32 + ((i % 4) as u32) * 8
+    }));
 
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
             Col {
-                VirtualList {
+                VirtualList(
                     test_id: "live-vlist-100",
                     heights: heights,
                     viewport_height: 300.0,
                     overscan: 2,
-                    initial_selected: Some(0),
-                    render_row: move |(idx, _sel)| rsx! { text { "Row #{idx}" } },
-                }
+                    initial_selected: 0usize,
+                    render_row: move |(idx, _sel): (usize, ReadSignal<bool>)| {
+                        AnyView::new(Text(format!("Row #{idx}")))
+                    },
+                )
             }
         }
     }
 }
 
 #[component]
-fn Live100kVirtualListApp() -> Element {
-    let mut heights = use_signal(|| {
-        RowHeights::variable_from_fn(100_000, |i| 32 + ((i % 4) as u32) * 8)
-    });
-    let mut scroll_target = use_signal(|| Option::<f32>::None);
-    let mut scroll_seq = use_signal(|| 0u32);
+fn Live100kVirtualListApp() -> impl View {
+    let heights = LocalSignal::new(RowHeights::variable_from_fn(100_000, |i| {
+        32 + ((i % 4) as u32) * 8
+    }));
+    let scroll_target = LocalSignal::new(Option::<f32>::None);
+    let scroll_seq = Signal::new(0u32);
 
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
             Col {
-                Button {
+                Button(
                     test_id: "mutate-row-50k",
-                    on_press: move |_| {
-                        // Measure Dioxus signal write notification separately from the
-                        // RowHeights::set_row_height call itself so we prove:
-                        // (a) `guard.set_row_height(...)` allocates strictly (0, 0) — zero COW!
-                        // (b) `heights.write()` subscriber wakeup stays tiny O(1) (< 4 KiB).
-                        let (mut guard, notify_stats) = measure_process_allocs(|| heights.write());
+                    on_press: move |()| {
+                        // Measure `heights.with_mut(|h| h.set_row_height(50_000, 76))` in one
+                        // window: proves BOTH in-place Fenwick mutation (zero COW!) AND reactive
+                        // notification stay zero-allocation!
                         let (ok, mutate_stats) = measure_process_allocs(|| {
-                            guard.set_row_height(50_000, 76)
+                            heights.with_mut(|h| h.set_row_height(50_000, 76))
                         });
-                        drop(guard);
                         assert!(ok);
                         LAST_LIVE_MUTATE_ALLOCS.store(mutate_stats.allocs, Ordering::SeqCst);
                         LAST_LIVE_MUTATE_BYTES.store(mutate_stats.bytes, Ordering::SeqCst);
-                        LAST_LIVE_NOTIFY_BYTES.store(notify_stats.bytes, Ordering::SeqCst);
+                        LAST_LIVE_NOTIFY_BYTES.store(mutate_stats.bytes, Ordering::SeqCst);
                     },
+                ) {
                     "Mutate50k"
                 }
-                Button {
+                Button(
                     test_id: "jump-500",
-                    on_press: move |_| {
-                        let off = heights.peek().offset_of(500) as f32;
+                    on_press: move |()| {
+                        let off = heights.with_untracked(|h| h.offset_of(500) as f32);
                         scroll_target.set(Some(off));
-                        let next = scroll_seq().wrapping_add(1);
+                        let next = scroll_seq.peek().wrapping_add(1);
                         scroll_seq.set(if next == 0 { 1 } else { next });
                     },
+                ) {
                     "Jump500"
                 }
-                Button {
+                Button(
                     test_id: "jump-0",
-                    on_press: move |_| {
+                    on_press: move |()| {
                         scroll_target.set(Some(0.0));
-                        let next = scroll_seq().wrapping_add(1);
+                        let next = scroll_seq.peek().wrapping_add(1);
                         scroll_seq.set(if next == 0 { 1 } else { next });
                     },
+                ) {
                     "Jump0"
                 }
-                Button {
+                Button(
                     test_id: "shrink-to-5",
-                    on_press: move |_| {
+                    on_press: move |()| {
                         heights.set(RowHeights::uniform(5, 40));
                     },
+                ) {
                     "Shrink"
                 }
-                VirtualList {
+                VirtualList(
                     test_id: "live-vlist",
                     heights: heights,
                     viewport_height: 300.0,
                     overscan: 2,
-                    initial_selected: Some(0),
-                    scroll_to_offset: scroll_target(),
-                    scroll_seq: scroll_seq(),
-                    render_row: move |(idx, _sel)| rsx! { text { "Row #{idx}" } },
-                }
+                    initial_selected: 0usize,
+                    scroll_to_offset: scroll_target,
+                    scroll_seq: scroll_seq,
+                    render_row: move |(idx, _sel): (usize, ReadSignal<bool>)| {
+                        AnyView::new(Text(format!("Row #{idx}")))
+                    },
+                )
             }
         }
     }
@@ -180,7 +184,15 @@ fn virtual_list_zero_allocation_guards() {
             let off = state.scroll_to_index(idx, align);
             acc = acc.wrapping_add(off as usize);
         }
-        for key in ["ArrowDown", "PageDown", "PageUp", "ArrowUp", "End", "Home", "Tab"] {
+        for key in [
+            "ArrowDown",
+            "PageDown",
+            "PageUp",
+            "ArrowUp",
+            "End",
+            "Home",
+            "Tab",
+        ] {
             if let Some(sel) = state.handle_key(key) {
                 acc = acc.wrapping_add(sel);
             }
@@ -296,15 +308,15 @@ fn virtual_list_zero_allocation_guards() {
         "Shared Variable no-op/OOB set_row_height must not COW-clone, got {shared_noop:?}"
     );
 
-    // 5. Real mounted 100k headless VirtualList (DioxusSurface + HeadlessBackend):
-    //    - Parent `heights.write().set_row_height(50_000, 76)` allocates 0 bytes (no 1.2 MB COW!).
+    // 5. Real mounted 100k headless VirtualList (ReactiveSurface + HeadlessBackend):
+    //    - Parent `heights.with_mut(|h| h.set_row_height(50_000, 76))` allocates 0 bytes (no 1.2 MB COW!).
     //    - Scrolling to row #50,000 + re-rendering allocates strictly O(viewport) bytes (< 64 KiB)
     //      and renders row #50,000 with its exact live-updated 76px height.
     //    - Shrinking `heights` to 5 rows clamps both scroll_offset and selected_index cleanly.
-    let mut harness = UiHarness::new(Live100kVirtualListApp);
+    let mut harness = UiHarness::new(|| Live100kVirtualListApp::builder().build());
     assert!(harness.maybe_find("live-vlist-row-0").is_some());
 
-    // Live mutation on parent Signal<RowHeights> while VirtualList is mounted.
+    // Live mutation on parent LocalSignal<RowHeights> while VirtualList is mounted.
     harness.press("mutate-row-50k");
     assert_eq!(
         (
@@ -312,17 +324,17 @@ fn virtual_list_zero_allocation_guards() {
             LAST_LIVE_MUTATE_BYTES.load(Ordering::SeqCst),
         ),
         (0, 0),
-        "Parent guard.set_row_height() while VirtualList is mounted must allocate 0 bytes (no COW clone!)"
+        "Parent set_row_height() while VirtualList is mounted must allocate 0 bytes (no COW clone!)"
     );
     let notify_bytes = LAST_LIVE_NOTIFY_BYTES.load(Ordering::SeqCst);
     assert!(
         notify_bytes < 4 * 1024,
-        "Dioxus Signal::write() notification must stay tiny O(1) (< 4 KiB), got {notify_bytes} B"
+        "LocalSignal::with_mut() notification must stay tiny O(1) (< 4 KiB), got {notify_bytes} B"
     );
 
-    // Measure pure DioxusSurface scroll dispatch + commit_to at N=100 vs N=100,000
+    // Measure pure ReactiveSurface scroll dispatch + commit_to at N=100 vs N=100,000
     // (1,000x larger dataset!) to prove strictly O(viewport) allocation independent of N.
-    let mut harness_100 = UiHarness::new(Live100RowVirtualListApp);
+    let mut harness_100 = UiHarness::new(|| Live100RowVirtualListApp::builder().build());
     let vlist_100_id = harness_100.find("live-vlist-100");
     let mut scroll_100_buf = EventBatchBuf::with_capacity(1, 0);
     scroll_100_buf.push_scroll(
@@ -335,7 +347,9 @@ fn virtual_list_zero_allocation_guards() {
         4_400.0,
     );
     let (_, scroll_100_stats) = measure_process_allocs(|| {
-        assert!(harness_100.surface.dispatch_events(scroll_100_buf.as_validated()));
+        assert!(harness_100
+            .surface
+            .dispatch_events(scroll_100_buf.as_validated()));
         harness_100
             .surface
             .commit_to(FrameId(2), &mut harness_100.backend)
@@ -354,14 +368,16 @@ fn virtual_list_zero_allocation_guards() {
         5_000_000.0,
     );
     let (_, scroll_100k_stats) = measure_process_allocs(|| {
-        assert!(harness.surface.dispatch_events(scroll_100k_buf.as_validated()));
+        assert!(harness
+            .surface
+            .dispatch_events(scroll_100k_buf.as_validated()));
         harness
             .surface
             .commit_to(FrameId(10), &mut harness.backend)
             .expect("commit 100k scroll frame");
     });
 
-    // 100k-row DioxusSurface scroll+render must match 100-row O(viewport) footprint within 16 KiB
+    // 100k-row ReactiveSurface scroll+render must match 100-row O(viewport) footprint within 16 KiB
     // and stay well under 256 KiB (proving zero 1.2 MB Fenwick tree clone!).
     assert!(
         scroll_100k_stats.bytes <= scroll_100_stats.bytes + 16 * 1024
@@ -373,7 +389,7 @@ fn virtual_list_zero_allocation_guards() {
         scroll_100_stats.allocs,
     );
     eprintln!(
-        "[CountingAlloc live VirtualList] parent set_row_height=(0 allocs, 0 B) | Dioxus signal notify={} B | scroll+render N=100: {} B ({} allocs) vs N=100k: {} B ({} allocs)",
+        "[CountingAlloc live VirtualList] parent set_row_height=(0 allocs, 0 B) | signal notify={} B | scroll+render N=100: {} B ({} allocs) vs N=100k: {} B ({} allocs)",
         notify_bytes,
         scroll_100_stats.bytes,
         scroll_100_stats.allocs,

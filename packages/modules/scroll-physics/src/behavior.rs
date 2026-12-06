@@ -1,7 +1,7 @@
 //! Composable Flutter-style [`ScrollBehavior`] decorators backed by `nativeview-physics`:
 //!
 //! - **Boundary ([`BoundaryPhysics`])**: [`ClampBoundary`], [`RubberBandBoundary`],
-//!   [`OptInRubberBandBoundary`]
+//!   [`ExplicitRubberBandBoundary`]
 //! - **Fling ([`FlingPhysics`])**: [`ExponentialDecayFling`], [`NoFling`]
 //! - **Snap & Return ([`SnapPhysics`] + [`SpringReturn`])**: [`FreeScroll`], [`PageSnap`],
 //!   [`FixedExtentSnap`], [`DetentSnap`]
@@ -66,19 +66,19 @@ impl BoundaryPhysics for RubberBandBoundary {
     }
 }
 
-/// Opt-in rubber-band boundary (Windows/Linux desktop default): hard-clamps plain containers
+/// Explicit-request (opt-in) rubber-band boundary (Windows/Linux desktop default): hard-clamps plain containers
 /// while honoring `Scroll::bounce(true)` and `ScrollBoundaryMode::Bounce`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct OptInRubberBandBoundary(pub RubberBandSpec);
+pub struct ExplicitRubberBandBoundary(pub RubberBandSpec);
 
-impl Default for OptInRubberBandBoundary {
+impl Default for ExplicitRubberBandBoundary {
     #[inline]
     fn default() -> Self {
         Self(RubberBandSpec::APPLE)
     }
 }
 
-impl BoundaryPhysics for OptInRubberBandBoundary {
+impl BoundaryPhysics for ExplicitRubberBandBoundary {
     #[inline]
     fn bounce_by_default(&self) -> bool {
         false

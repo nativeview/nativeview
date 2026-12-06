@@ -71,19 +71,26 @@ pub fn write_flat_op_bytes_words(out: &mut Vec<u32>, bytes: &[u8], max_bytes: us
     if len > max_bytes || len > u32::MAX as usize {
         return false;
     }
-    let word_count = flat_op_str_word_len(len);
-    out.reserve(1 + word_count);
+    out.reserve(1 + flat_op_str_word_len(len));
     out.push(len as u32);
+    for_each_padded_le_word(bytes, |w| out.push(w));
+    true
+}
+
+/// Visits `bytes` as little-endian `u32` words, zero-padding the final partial word
+/// (`flat_op_str_word_len(bytes.len())` calls; the payload half of a `StrSlice` block, e.g. for
+/// hashing it without materializing the words). Zero-allocation.
+#[inline]
+pub fn for_each_padded_le_word(bytes: &[u8], mut f: impl FnMut(u32)) {
     let (chunks, rem) = bytes.as_chunks::<4>();
     for &chunk in chunks {
-        out.push(u32::from_le_bytes(chunk));
+        f(u32::from_le_bytes(chunk));
     }
     if !rem.is_empty() {
         let mut tail = [0u8; 4];
         tail[..rem.len()].copy_from_slice(rem);
-        out.push(u32::from_le_bytes(tail));
+        f(u32::from_le_bytes(tail));
     }
-    true
 }
 
 /// Appends `[byte_len: u32, zero_padded_utf8_le_words...]` to `out`.
@@ -183,6 +190,23 @@ pub fn read_flat_op_str_bytes<'a>(
     pos: &mut usize,
     max_bytes: u32,
 ) -> Result<&'a str, FlatOpStrError> {
+    let mut end = *pos;
+    let payload = read_flat_op_padded_bytes(bytes, &mut end, max_bytes)?;
+    let text = core::str::from_utf8(payload).map_err(|_| FlatOpStrError::InvalidUtf8)?;
+    *pos = end;
+    Ok(text)
+}
+
+/// Validates and borrows the raw payload of a `[byte_len: u32 LE, bytes..., zero_pad...]` block
+/// (the byte form of [`write_flat_op_bytes_words`]) at `bytes[*pos]`, advancing `*pos` past the
+/// 4-byte-padded block on success.
+///
+/// Leaves `*pos` unchanged on error. Zero-unsafe and zero-allocation.
+pub fn read_flat_op_padded_bytes<'a>(
+    bytes: &'a [u8],
+    pos: &mut usize,
+    max_bytes: u32,
+) -> Result<&'a [u8], FlatOpStrError> {
     let len_end = pos.checked_add(4).ok_or(FlatOpStrError::Truncated)?;
     let len_slice = bytes.get(*pos..len_end).ok_or(FlatOpStrError::Truncated)?;
     let len_u32 = u32::from_le_bytes([len_slice[0], len_slice[1], len_slice[2], len_slice[3]]);
@@ -199,9 +223,8 @@ pub fn read_flat_op_str_bytes<'a>(
     if payload[len..].iter().any(|&b| b != 0) {
         return Err(FlatOpStrError::NonZeroPadding);
     }
-    let text = core::str::from_utf8(&payload[..len]).map_err(|_| FlatOpStrError::InvalidUtf8)?;
     *pos = end;
-    Ok(text)
+    Ok(&payload[..len])
 }
 
 /// Validates a word-padded UTF-8 string block in a little-endian byte buffer at `bytes[*pos]`,

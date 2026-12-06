@@ -3,7 +3,10 @@
 //! `<slot>` streaming ([`StreamingSuspense`]), and immediate `< 250ms` client-disconnect
 //! cancellation on [`SsrLocalPool`].
 
+mod query_stream;
 mod snapshot;
+
+pub(crate) use query_stream::execute_reactive_query_render_streaming;
 
 use core::cell::RefCell;
 use core::marker::PhantomData;
@@ -217,6 +220,24 @@ impl ReactiveSsr {
     {
         pool.render_reactive_streaming(page, plan, build_surface).await
     }
+
+    /// Renders a [`ReactiveSurface`] bound to a [`nativeview_query_view::ErasedQueryClient`] on
+    /// `pool`'s dedicated `LocalSet` workers with adaptive Light-DOM fast path, out-of-order
+    /// Declarative Shadow DOM `<QuerySuspense>` streaming, atomic per-slot `NV0Q` v2 query
+    /// dehydration, and `StateSlab` hydration snapshot embedding.
+    pub async fn render_query_stream<F>(
+        pool: &SsrLocalPool,
+        page: SsrPageOptions,
+        plan: StreamPlan,
+        client: nativeview_query_view::ErasedQueryClient,
+        build_surface: F,
+    ) -> Result<Response<HttpBody>, SsrError>
+    where
+        F: FnOnce(nativeview_query_view::ErasedQueryClient) -> ReactiveSurface + Send + 'static,
+    {
+        pool.render_reactive_query_streaming(page, plan, client, build_surface)
+            .await
+    }
 }
 
 /// Synchronously renders a `nativeview-view` root into a complete HTML5 document (embedding any
@@ -243,7 +264,22 @@ where
     ReactiveSsr::render_stream(pool, page, plan, build_surface).await
 }
 
-fn flush_reactive_until_quiescent(
+/// Renders a [`ReactiveSurface`] + [`nativeview_query_view::ErasedQueryClient`] on `pool`'s
+/// dedicated `LocalSet` workers with streaming `<QuerySuspense>` slots and `NV0Q` v2 chunks.
+pub async fn render_reactive_query_stream<F>(
+    pool: &SsrLocalPool,
+    page: SsrPageOptions,
+    plan: StreamPlan,
+    client: nativeview_query_view::ErasedQueryClient,
+    build_surface: F,
+) -> Result<Response<HttpBody>, SsrError>
+where
+    F: FnOnce(nativeview_query_view::ErasedQueryClient) -> ReactiveSurface + Send + 'static,
+{
+    ReactiveSsr::render_query_stream(pool, page, plan, client, build_surface).await
+}
+
+pub(crate) fn flush_reactive_until_quiescent(
     surface: &mut ReactiveSurface,
     backend: &mut WebBackend,
     frame_id: &mut u64,

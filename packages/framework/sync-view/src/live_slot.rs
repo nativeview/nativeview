@@ -6,7 +6,7 @@ use nativeview_style::TypedStyle;
 use nativeview_view::{
     ChildTarget, IntoOptTextProp, IntoProp, IntoTextProp, Modifier, MountCx, View,
 };
-pub use nativeview_web_html::view::{NvStreamSlot, StreamBoundaryView, StreamSlot};
+pub use nativeview_web_html::view::{StreamBoundaryView, StreamSlot};
 pub use nativeview_web_html::{
     StreamBoundary, StreamSlotRole, NV_STREAM_SLOT_ATTR, NV_STREAM_SLOT_ROLE_ATTR,
 };

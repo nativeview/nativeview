@@ -1,5 +1,5 @@
-//! Cross-platform fullstack issue-tracker UI (`IssuesApp`) built purely on `nativeview-query-dioxus`
-//! and `nativeview-ui` with zero platform-specific code.
+//! Cross-platform fullstack issue-tracker UI (`IssuesApp`) built purely on `nativeview-query-view`,
+//! `nativeview-view`, and `nativeview-ui` with zero platform-specific code.
 //!
 //! Runs identically over `nativeview-http-web::FetchTransport` (Web WASM cookie auth),
 //! `nativeview-http-hyper::HyperTransport::with_background_runtime()` (Native Skia Bearer auth),
@@ -16,6 +16,7 @@ pub fn register_web_systems(registry: &mut nativeview_backend_web::WebTableRegis
     registry.register(nativeview_text_input_web::TextInputWebSystem::new());
 }
 
+mod action_form_ui;
 mod detail;
 mod panels;
 pub mod query_stream_state;
@@ -24,18 +25,22 @@ pub mod wasm_query_stream;
 #[cfg(all(target_arch = "wasm32", feature = "browser"))]
 pub mod browser;
 
-use dioxus_core::EventHandler;
-use nativeview_dioxus::prelude::*;
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_example_issues_api::{
     CloseIssue, CloseIssueInput, CreateIssue, Issue, IssueFilter, IssueId, IssueState, ListIssues,
 };
 use nativeview_query::QueryOptions;
-use nativeview_query_dioxus::prelude::*;
+use nativeview_query_view::prelude::*;
+use nativeview_reactive::{create_effect, Callback, LocalSignal, Memo};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{FlexWrap, Overflow};
 use nativeview_ui::prelude::*;
-use nativeview_ui::with_alpha;
+pub(crate) use nativeview_ui::with_alpha;
+use nativeview_view::{component, view, ScrollProps, View};
 
+use crate::action_form_ui::UiActionForm;
 use crate::detail::IssueDetailPanel;
-use crate::panels::{FeaturedCommentsSection, WorkspaceStatsSection};
+use crate::panels::{FeaturedCommentsSection, IssueRowItem, WorkspaceStatsSection};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FilterTab {
@@ -86,170 +91,230 @@ pub(crate) fn state_badge(state: IssueState) -> (&'static str, BadgeVariant) {
 }
 
 /// Top-level portable issue-tracker application wrapping [`IssuesWorkspace`] in
-/// [`ThemeProvider()`] and [`QueryClientProvider()`].
+/// [`ThemeProvider`] and [`QueryClientProvider`].
 #[component]
 pub fn IssuesApp(
     client: ErasedQueryClient,
-    #[props(default)] sleep: Option<SleepHandle>,
-    #[props(default = IssueId(1))] featured_issue_id: IssueId,
-) -> Element {
-    rsx! {
-        ThemeProvider {
-            theme: Theme::DARK,
-            QueryClientProvider {
-                client: client,
-                sleep: sleep,
-                IssuesWorkspace {
-                    featured_issue_id: featured_issue_id,
-                }
-            }
+    #[prop(optional, strip_option)] sleep: Option<SleepHandle>,
+    #[prop(default = IssueId(1))] featured_issue_id: IssueId,
+) -> impl View {
+    let mut provider = QueryClientProvider::new(client, move || {
+        view! {
+            IssuesWorkspace(featured_issue_id: featured_issue_id)
+        }
+    });
+    if let Some(s) = sleep {
+        provider = provider.sleep(s);
+    }
+    view! {
+        ThemeProvider(theme: Theme::DARK) {
+            {provider}
         }
     }
 }
 
-/// Interactive issue-tracker workspace (must be mounted inside [`QueryClientProvider()`] and
-/// [`ThemeProvider()`]).
+/// Interactive issue-tracker workspace (must be mounted inside [`QueryClientProvider`] and
+/// [`ThemeProvider`]).
 #[component]
-pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId) -> Element {
-    let theme = use_theme();
-    let mut active_tab = use_signal(|| FilterTab::All);
-    let mut selected_id = use_signal(|| Option::<IssueId>::None);
-    let mut status_banner = use_signal(|| Option::<String>::None);
+pub fn IssuesWorkspace(#[prop(default = IssueId(1))] featured_issue_id: IssueId) -> impl View {
+    let active_tab = LocalSignal::new(FilterTab::All);
+    let selected_id = LocalSignal::new(Option::<IssueId>::None);
+    let status_banner = LocalSignal::new(Option::<String>::None);
 
-    let filter = IssueFilter {
-        state: active_tab().to_state(),
-        query: None,
-    };
+    let filter_opts = QueryOptions::default()
+        .stale_time_ms(30_000)
+        .keep_previous_data(true);
     let issues_query = use_query_with::<ListIssues>(
-        filter,
-        QueryOptions::default()
-            .stale_time_ms(30_000)
-            .keep_previous_data(true),
+        IssueFilter {
+            state: active_tab.peek().to_state(),
+            query: None,
+        },
+        filter_opts,
     );
+    create_effect(move || {
+        let tab = active_tab.get();
+        issues_query.rebind(
+            IssueFilter {
+                state: tab.to_state(),
+                query: None,
+            },
+            filter_opts,
+        );
+    });
     let close_action = use_action::<CloseIssue>();
 
-    let issues_data = issues_query.data();
-    let issues_list: Vec<Issue> = issues_data
-        .as_ref()
-        .map(|arc| (**arc).clone())
-        .unwrap_or_default();
-    let selected_issue = selected_id()
-        .and_then(|id| issues_list.iter().find(|it| it.id == id).cloned());
+    let issues_list = Memo::new(move || {
+        issues_query
+            .data()
+            .map(|arc| (*arc).clone())
+            .unwrap_or_default()
+    });
+    let issues_indexed = Memo::new(move || {
+        issues_list.with(|list| {
+            list.iter()
+                .enumerate()
+                .map(|(idx, issue)| (idx, issue.clone()))
+                .collect::<Vec<_>>()
+        })
+    });
+    let selected_issue = Memo::new(move || {
+        let sel = selected_id.get()?;
+        issues_list.with(|list| list.iter().find(|it| it.id == sel).cloned())
+    });
 
-    let bg = theme.surface.subtle;
-    let surface = theme.surface.base;
-    let border = theme.border.default;
-    let fg = theme.text.primary;
-    let muted = theme.text.secondary;
-    let danger = theme.status.danger.text;
+    let on_select_cb = Callback::new(move |id: IssueId| {
+        selected_id.set(Some(id));
+    });
+    let on_close_cb = Callback::new(move |id: IssueId| {
+        status_banner.set(Some(format!("Closing issue #{}...", id.0)));
+        close_action.run_optimistic(CloseIssueInput { id }, move |tx| {
+            tx.update_each::<ListIssues>(move |list| {
+                list.iter()
+                    .map(|item| {
+                        if item.id == id {
+                            let mut next = item.clone();
+                            next.state = IssueState::Closed;
+                            next
+                        } else {
+                            item.clone()
+                        }
+                    })
+                    .collect()
+            });
+        });
+    });
 
-    let count_label = if issues_list.len() == 1 {
-        "1 issue".to_owned()
-    } else {
-        format!("{} issues", issues_list.len())
-    };
-    let fetch_status = if issues_query.is_fetching() {
-        "Syncing..."
-    } else {
-        "Synced"
-    };
-    let query_err_text = issues_query.error().map(|e| e.to_string());
-    let close_err_text = close_action.error().map(|e| e.to_string());
-
-    rsx! {
-        scrollview {
+    view! {
+        Node(
             test_id: "issues-root",
-            nv_style: TypedStyle::new()
-                .flex_1()
-                .width_pct(100.0)
-                .height_pct(100.0)
-                .overflow_y(Overflow::Auto)
-                .bg(bg)
-                .padding(16.0)
-                .align_items(FlexAlign::Center),
-            view {
-                nv_style: TypedStyle::new()
+            with: ScrollProps::new(),
+            style: move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .flex_1()
+                    .width_pct(100.0)
+                    .height_pct(100.0)
+                    .overflow_y(Overflow::Auto)
+                    .bg(theme.surface.subtle)
+                    .padding(16.0)
+                    .align_items(FlexAlign::Center)
+            },
+        ) {
+            Node(
+                style: TypedStyle::new()
                     .width_pct(100.0)
                     .max_width_px(880.0)
                     .flex_col()
                     .align_items(FlexAlign::Stretch)
                     .gap(16.0),
-
+            ) {
                 // Header row
-                Row {
-                    justify: Some("space-between".to_owned()),
-                    nv_style: Some(TypedStyle::new().flex_wrap(FlexWrap::Wrap).gap(12.0)),
-                    Row {
-                        gap: Some(10.0),
-                        text {
+                Row(
+                    justify: "space-between",
+                    nv_style: TypedStyle::new().flex_wrap(FlexWrap::Wrap).gap(12.0),
+                ) {
+                    Row(gap: 10.0) {
+                        Text(
+                            "Issue Tracker",
                             test_id: "issues-heading",
-                            nv_style: TypedStyle::new().font_size(22.0).font_weight(700).color(fg),
-                            "Issue Tracker"
-                        }
-                        Badge {
-                            test_id: "issues-count-badge",
-                            label: count_label,
-                            variant: BadgeVariant::Neutral,
-                        }
-                        Badge {
-                            test_id: "issues-sync-badge",
-                            label: fetch_status.to_owned(),
-                            variant: if issues_query.is_fetching() {
-                                BadgeVariant::Warning
-                            } else {
-                                BadgeVariant::Success
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(22.0)
+                                    .font_weight(700)
+                                    .color(theme.text.primary)
                             },
-                        }
+                        )
+                        Badge(
+                            test_id: "issues-count-badge",
+                            label: move || {
+                                let len = issues_list.with(Vec::len);
+                                if len == 1 {
+                                    "1 issue".to_owned()
+                                } else {
+                                    format!("{len} issues")
+                                }
+                            },
+                            variant: BadgeVariant::Neutral,
+                        )
+                        Badge(
+                            test_id: "issues-sync-badge",
+                            label: move || {
+                                if issues_query.is_fetching() {
+                                    "Syncing..."
+                                } else {
+                                    "Synced"
+                                }
+                            },
+                            variant: move || {
+                                if issues_query.is_fetching() {
+                                    BadgeVariant::Warning
+                                } else {
+                                    BadgeVariant::Success
+                                }
+                            },
+                        )
                     }
-                    Button {
+                    Button(
                         test_id: "issues-refresh-btn",
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
-                        on_press: move |_| {
+                        on_press: move |()| {
                             issues_query.refetch();
                         },
-                        "Refresh"
+                    ) {
+                        Text("Refresh")
                     }
                 }
 
                 // Streaming workspace summary counters (`<QuerySuspense id="stats">`)
-                WorkspaceStatsSection {}
+                WorkspaceStatsSection()
 
                 // Filter tabs
-                Row {
-                    gap: Some(8.0),
-                    nv_style: Some(TypedStyle::new().flex_wrap(FlexWrap::Wrap)),
+                Row(
+                    gap: 8.0,
+                    nv_style: TypedStyle::new().flex_wrap(FlexWrap::Wrap),
+                ) {
                     for tab in FilterTab::ALL {
-                        Button {
-                            key: "{tab.test_id()}",
-                            test_id: tab.test_id().to_owned(),
-                            variant: if active_tab() == tab {
-                                ButtonVariant::Primary
-                            } else {
-                                ButtonVariant::Ghost
+                        Button(
+                            test_id: tab.test_id(),
+                            variant: move || {
+                                if active_tab.get() == tab {
+                                    ButtonVariant::Primary
+                                } else {
+                                    ButtonVariant::Ghost
+                                }
                             },
                             size: ButtonSize::Sm,
-                            on_press: move |_| {
+                            on_press: move |()| {
                                 active_tab.set(tab);
                             },
-                            "{tab.label()}"
+                        ) {
+                            Text(tab.label())
                         }
                     }
                 }
 
                 // Create Issue progressive ActionForm
-                Card {
+                Card(
                     variant: CardVariant::Outlined,
-                    padding: Some(16.0),
-                    gap: Some(10.0),
-                    text {
-                        nv_style: TypedStyle::new().font_size(13.0).font_weight(600).color(muted),
-                        "Create Issue"
-                    }
-                    ActionForm::<CreateIssue> {
-                        test_id: "create-issue-form".to_owned(),
-                        action: "/issues/create".to_owned(),
-                        persist_key: Some("nv-issues-create-draft".to_owned()),
+                    padding: 16.0,
+                    gap: 10.0,
+                ) {
+                    Text(
+                        "Create Issue",
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(13.0)
+                                .font_weight(600)
+                                .color(theme.text.secondary)
+                        },
+                    )
+                    UiActionForm::<CreateIssue>(
+                        test_id: "create-issue-form",
+                        action: "/issues/create",
+                        persist_key: "nv-issues-create-draft",
                         reset_on_success: true,
                         on_success: move |created: Issue| {
                             status_banner.set(Some(format!(
@@ -258,289 +323,203 @@ pub fn IssuesWorkspace(#[props(default = IssueId(1))] featured_issue_id: IssueId
                             )));
                             selected_id.set(Some(created.id));
                         },
-                        Row {
-                            gap: Some(10.0),
-                            align: Some("flex-start".to_owned()),
-                            nv_style: Some(
-                                TypedStyle::new()
-                                    .flex_wrap(FlexWrap::Wrap)
-                                    .width_pct(100.0),
-                            ),
-                            view {
-                                nv_style: TypedStyle::new()
+                    ) {
+                        Row(
+                            gap: 10.0,
+                            align: "flex-start",
+                            nv_style: TypedStyle::new()
+                                .flex_wrap(FlexWrap::Wrap)
+                                .width_pct(100.0),
+                        ) {
+                            Node(
+                                style: TypedStyle::new()
                                     .flex_grow(1.0)
                                     .flex_shrink(1.0)
                                     .flex_basis_px(280.0)
                                     .min_width_px(200.0),
-                                FormField {
-                                    name: "title".to_owned(),
-                                    test_id: "create-title-input".to_owned(),
-                                    placeholder: "New issue title...".to_owned(),
+                            ) {
+                                FormField(
+                                    name: "title",
+                                    test_id: "create-title-input",
+                                    placeholder: "New issue title...",
                                     required: true,
-                                    nv_style: Some(TypedStyle::new().width_pct(100.0)),
-                                }
+                                    nv_style: TypedStyle::new().width_pct(100.0),
+                                )
                             }
-                            FormSubmitButton {
-                                test_id: "create-submit-btn".to_owned(),
+                            FormSubmitButton(
+                                test_id: "create-submit-btn",
                                 variant: ButtonVariant::Primary,
                                 size: ButtonSize::Md,
-                                "Create Issue"
+                            ) {
+                                Text("Create Issue")
                             }
                         }
                     }
                 }
 
-                if let Some(ref banner) = status_banner() {
-                    view {
+                if let Some(banner) = status_banner.get() {
+                    Node(
                         test_id: "issues-status-banner",
-                        nv_style: TypedStyle::new()
-                            .padding(12.0)
-                            .radius(8.0)
-                            .border(1.0, border)
-                            .bg(surface),
-                        text {
-                            nv_style: TypedStyle::new().font_size(13.0).color(fg),
-                            "{banner}"
-                        }
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .padding(12.0)
+                                .radius(8.0)
+                                .border(1.0, theme.border.default)
+                                .bg(theme.surface.base)
+                        },
+                    ) {
+                        Text(
+                            banner,
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(13.0)
+                                    .color(theme.text.primary)
+                            },
+                        )
                     }
                 }
 
-                if let Some(ref err_msg) = query_err_text {
-                    view {
+                if let Some(err_msg) = issues_query.error().map(|e| e.to_string()) {
+                    Node(
                         test_id: "issues-query-error",
-                        nv_style: TypedStyle::new()
-                            .padding(12.0)
-                            .radius(8.0)
-                            .border(1.0, danger)
-                            .bg(surface)
-                            .flex_row()
-                            .justify_content(FlexJustify::SpaceBetween)
-                            .align_items(FlexAlign::Center)
-                            .gap(12.0),
-                        text {
-                            nv_style: TypedStyle::new().font_size(13.0).color(danger),
-                            "Failed to load issues: {err_msg}"
-                        }
-                        Button {
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .padding(12.0)
+                                .radius(8.0)
+                                .border(1.0, theme.status.danger.text)
+                                .bg(theme.surface.base)
+                                .flex_row()
+                                .justify_content(FlexJustify::SpaceBetween)
+                                .align_items(FlexAlign::Center)
+                                .gap(12.0)
+                        },
+                    ) {
+                        Text(
+                            format!("Failed to load issues: {err_msg}"),
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(13.0)
+                                    .color(theme.status.danger.text)
+                            },
+                        )
+                        Button(
                             test_id: "issues-retry-btn",
                             variant: ButtonVariant::Secondary,
                             size: ButtonSize::Sm,
-                            on_press: move |_| issues_query.refetch(),
-                            "Retry"
+                            on_press: move |()| issues_query.refetch(),
+                        ) {
+                            Text("Retry")
                         }
                     }
                 }
 
-                if let Some(ref err_msg) = close_err_text {
-                    view {
+                if let Some(err_msg) = close_action.error().map(|e| e.to_string()) {
+                    Node(
                         test_id: "issues-close-error",
-                        nv_style: TypedStyle::new()
-                            .padding(12.0)
-                            .radius(8.0)
-                            .border(1.0, danger)
-                            .bg(surface),
-                        text {
-                            nv_style: TypedStyle::new().font_size(13.0).color(danger),
-                            "Close failed (rolled back): {err_msg}"
-                        }
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .padding(12.0)
+                                .radius(8.0)
+                                .border(1.0, theme.status.danger.text)
+                                .bg(theme.surface.base)
+                        },
+                    ) {
+                        Text(
+                            format!("Close failed (rolled back): {err_msg}"),
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(13.0)
+                                    .color(theme.status.danger.text)
+                            },
+                        )
                     }
                 }
 
                 // Issue list surface
-                view {
+                Node(
                     test_id: "issues-list",
-                    nv_style: TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_col()
-                        .align_items(FlexAlign::Stretch)
-                        .border(1.0, border)
-                        .radius(10.0)
-                        .bg(surface)
-                        .overflow_mode(Overflow::Hidden),
+                    style: move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .width_pct(100.0)
+                            .flex_col()
+                            .align_items(FlexAlign::Stretch)
+                            .border(1.0, theme.border.default)
+                            .radius(10.0)
+                            .bg(theme.surface.base)
+                            .overflow_mode(Overflow::Hidden)
+                    },
+                ) {
                     if issues_query.is_loading() {
-                        view {
+                        Node(
                             test_id: "issues-loading",
-                            nv_style: TypedStyle::new().padding(24.0),
-                            text {
-                                nv_style: TypedStyle::new().font_size(14.0).color(muted),
-                                "Loading issues..."
-                            }
+                            style: TypedStyle::new().padding(24.0),
+                        ) {
+                            Text(
+                                "Loading issues...",
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(14.0)
+                                        .color(theme.text.secondary)
+                                },
+                            )
                         }
-                    } else if issues_list.is_empty() {
-                        view {
+                    } else if issues_list.with(Vec::is_empty) {
+                        Node(
                             test_id: "issues-empty",
-                            nv_style: TypedStyle::new().padding(24.0),
-                            text {
-                                nv_style: TypedStyle::new().font_size(14.0).color(muted),
-                                "No issues match this filter."
-                            }
+                            style: TypedStyle::new().padding(24.0),
+                        ) {
+                            Text(
+                                "No issues match this filter.",
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(14.0)
+                                        .color(theme.text.secondary)
+                                },
+                            )
                         }
                     } else {
-                        for (idx, issue) in issues_list.iter().enumerate() {
-                            IssueRowItem {
-                                key: "{issue.id.0}",
-                                issue: issue.clone(),
-                                is_selected: selected_id() == Some(issue.id),
-                                show_divider: idx > 0,
-                                on_select: move |id| {
-                                    selected_id.set(Some(id));
-                                },
-                                on_close: move |id: IssueId| {
-                                    status_banner.set(Some(format!("Closing issue #{}...", id.0)));
-                                    close_action.run_optimistic(
-                                        CloseIssueInput { id },
-                                        move |tx| {
-                                            tx.update_each::<ListIssues>(move |list| {
-                                                list.iter()
-                                                    .map(|item| {
-                                                        if item.id == id {
-                                                            let mut next = item.clone();
-                                                            next.state = IssueState::Closed;
-                                                            next
-                                                        } else {
-                                                            item.clone()
-                                                        }
-                                                    })
-                                                    .collect()
-                                            });
-                                        },
-                                    );
-                                },
+                        for row in issues_indexed key |(_, issue): &(usize, Issue)| issue.id.0 {
+                            {
+                                let issue_id = row.peek().1.id;
+                                view! {
+                                    IssueRowItem(
+                                        issue_id: issue_id,
+                                        row: row,
+                                        selected_id: selected_id,
+                                        on_select: on_select_cb,
+                                        on_close: on_close_cb,
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
                 // Streaming featured discussion (`<QuerySuspense id="comments">`)
-                FeaturedCommentsSection {
-                    issue_id: featured_issue_id,
-                }
+                FeaturedCommentsSection(issue_id: featured_issue_id)
 
                 // Selected issue inline editor + comments
-                if let Some(issue) = selected_issue {
-                    IssueDetailPanel {
-                        key: "{issue.id.0}",
+                if let Some(issue) = selected_issue.get() {
+                    IssueDetailPanel(
                         issue: issue,
-                        on_dismiss: move |_| selected_id.set(None),
+                        on_dismiss: move |()| selected_id.set(None),
                         on_renamed: move |updated: Issue| {
                             status_banner.set(Some(format!(
                                 "Renamed #{} to {}",
                                 updated.id.0, updated.title
                             )));
                         },
-                    }
+                    )
                 }
-            }
-        }
-    }
-}
-
-#[component]
-fn IssueRowItem(
-    issue: Issue,
-    is_selected: bool,
-    show_divider: bool,
-    on_select: EventHandler<IssueId>,
-    on_close: EventHandler<IssueId>,
-) -> Element {
-    let theme = use_theme();
-    let fg = theme.text.primary;
-    let muted = theme.text.secondary;
-    let selected_bg = if is_selected {
-        theme.state.selected
-    } else {
-        with_alpha(theme.state.selected, 0)
-    };
-    let (badge_text, badge_variant) = state_badge(issue.state);
-    let id = issue.id;
-    let id_num = id.0;
-    let is_closed = issue.state == IssueState::Closed;
-    let comments_label = if issue.comment_count == 1 {
-        "1 comment".to_owned()
-    } else {
-        format!("{} comments", issue.comment_count)
-    };
-
-    rsx! {
-        view {
-            nv_style: TypedStyle::new()
-                .width_pct(100.0)
-                .flex_col()
-                .align_items(FlexAlign::Stretch),
-            if show_divider {
-                Separator {}
-            }
-            view {
-                test_id: "issue-row-{id_num}",
-                nv_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_row()
-                    .flex_wrap(FlexWrap::Wrap)
-                    .align_items(FlexAlign::Center)
-                    .justify_content(FlexJustify::SpaceBetween)
-                    .gap(12.0)
-                    .padding(14.0)
-                    .bg(selected_bg),
-            Col {
-                gap: Some(6.0),
-                align: Some("flex-start".to_owned()),
-                nv_style: Some(
-                    TypedStyle::new()
-                        .flex_grow(1.0)
-                        .flex_shrink(1.0)
-                        .flex_basis(Dimension::Points(260.0))
-                        .min_width_px(0.0),
-                ),
-                Row {
-                    gap: Some(8.0),
-                    nv_style: Some(TypedStyle::new().flex_wrap(FlexWrap::Wrap)),
-                    text {
-                        nv_style: TypedStyle::new().font_size(12.0).font_weight(600).color(muted),
-                        "#{id_num}"
-                    }
-                    text {
-                        test_id: "issue-title-{id_num}",
-                        nv_style: TypedStyle::new().font_size(15.0).font_weight(600).color(fg),
-                        "{issue.title}"
-                    }
-                }
-                Row {
-                    gap: Some(8.0),
-                    Badge {
-                        test_id: "issue-state-{id_num}",
-                        label: badge_text.to_owned(),
-                        variant: badge_variant,
-                    }
-                    text {
-                        test_id: "issue-comments-count-{id_num}",
-                        nv_style: TypedStyle::new().font_size(12.0).color(muted),
-                        "{comments_label}"
-                    }
-                }
-            }
-            Row {
-                gap: Some(8.0),
-                Button {
-                    test_id: "issue-select-{id_num}",
-                    variant: if is_selected {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Secondary
-                    },
-                    size: ButtonSize::Sm,
-                    on_press: move |_| on_select.call(id),
-                    if is_selected { "Editing" } else { "Edit" }
-                }
-                if !is_closed {
-                    Button {
-                        test_id: "issue-close-{id_num}",
-                        variant: ButtonVariant::Ghost,
-                        size: ButtonSize::Sm,
-                        on_press: move |_| on_close.call(id),
-                        "Close"
-                    }
-                }
-            }
             }
         }
     }

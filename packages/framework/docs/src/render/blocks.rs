@@ -1,42 +1,42 @@
-//! Block-level `nativeview-mdx` AST renderer (headings, paragraphs, lists/checklists, GFM tables, blockquotes, rules).
+//! Block-level `nativeview-mdx` AST renderer (headings, paragraphs, lists/checklists, GFM tables,
+//! blockquotes, rules).
 
-use dioxus_core_macro::Props;
-use nativeview_dioxus::prelude::*;
+use nativeview_abi::FlexAlign;
 use nativeview_mdx::{Block, ListItem, MdxTableAlign};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaRole, AriaTriState};
+use nativeview_ui::{
+    link_href_modifier, use_theme, with_subtle_nav_states, Separator, Table,
+    TableAlign as UiTableAlign, TableBody, TableCell, TableHead, TableHeaderCell, TableHeaderScope,
+    TableRow,
+};
+use nativeview_view::{component, AnyView, AriaProps, Node, Text, View};
 
 use crate::render::code_block::CodeBlockView;
 use crate::render::components::ComponentBlockView;
 use crate::render::directives::DirectiveBlockView;
-use nativeview_ui::{
-    with_subtle_nav_states, Separator, Table, TableAlign as UiTableAlign, TableBody, TableCell,
-    TableHead, TableHeaderCell, TableHeaderScope, TableRow,
-};
-
-use crate::render::html_data_attrs;
 use crate::render::inlines::InlinesView;
+use crate::render::{focusable_mod, html_data_attrs};
 use crate::state::{navigate_to_target, use_docs_state};
 
 /// Renders an ordered list of [`Block`] AST nodes with stable scope keys.
 #[component]
-pub fn BlocksView(blocks: Vec<Block>, scope_prefix: String) -> Element {
-    rsx! {
-        view {
-            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(14.0),
-            for (idx, block) in blocks.into_iter().enumerate() {
-                BlockView {
-                    key: "{scope_prefix}-blk-{idx}",
-                    block: block,
-                    scope_key: format!("{scope_prefix}-{idx}"),
-                }
-            }
-        }
-    }
+pub fn BlocksView(blocks: Vec<Block>, scope_prefix: String) -> impl View {
+    let children: Vec<AnyView> = blocks
+        .into_iter()
+        .enumerate()
+        .map(|(idx, block)| {
+            AnyView::new(BlockView::new(block, format!("{scope_prefix}-{idx}")))
+        })
+        .collect();
+    Node::new()
+        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(14.0))
+        .children(children)
 }
 
 #[component]
-fn BlockView(block: Block, scope_key: String) -> Element {
+fn BlockView(block: Block, scope_key: String) -> impl View {
     let state = use_docs_state();
-    let theme = nativeview_ui::use_theme();
 
     match block {
         Block::Heading {
@@ -47,228 +47,243 @@ fn BlockView(block: Block, scope_key: String) -> Element {
             ..
         } => {
             let clamped = level.clamp(1, 6);
-            let font_size: u32 = match clamped {
-                1 => theme.typography.display_sm.size.round() as u32,
-                2 => theme.typography.heading.size.round() as u32,
-                3 => theme.typography.title.size.round() as u32,
-                4 => theme.typography.docs_body.size.round() as u32,
-                5 => theme.typography.body.size.round() as u32,
-                _ => theme.typography.ui.size.round() as u32,
-            };
-            let level_str = clamped.to_string();
             let tid = format!("docs-heading-{id}");
             let top_pad = if clamped <= 2 { 10.0 } else { 4.0 };
             let is_toc_heading = clamped == 2 || clamped == 3;
             let anchor_href = format!("#{id}");
             let anchor_id = id.clone();
             let anchor_tid = format!("docs-heading-anchor-{id}");
-            let heading_attrs = if is_toc_heading {
-                Some(html_data_attrs(vec![(
-                    "docs-heading-id".to_owned(),
-                    id.clone(),
-                )]))
-            } else {
-                None
-            };
-            let anchor_style = with_subtle_nav_states(
-                TypedStyle::new()
-                    .padding_xy(5.0, 2.0)
-                    .radius(4.0)
-                    .flex_shrink(0.0),
-                &theme,
-                false,
-            );
+            let heading_attrs = is_toc_heading.then(|| {
+                html_data_attrs(vec![("docs-heading-id".to_owned(), id.clone())])
+            });
+            let anchor_view = is_toc_heading.then(|| {
+                Node::new()
+                    .test_id(anchor_tid)
+                    .aria(
+                        AriaProps::new()
+                            .role(AriaRole::Link)
+                            .label(format!("Link to {heading_text}")),
+                    )
+                    .with(focusable_mod())
+                    .with(link_href_modifier(anchor_href))
+                    .style(move || {
+                        let theme = use_theme();
+                        with_subtle_nav_states(
+                            TypedStyle::new()
+                                .padding_xy(5.0, 2.0)
+                                .radius(4.0)
+                                .flex_shrink(0.0),
+                            &theme,
+                            false,
+                        )
+                    })
+                    .on_press(move |_| {
+                        navigate_to_target(state, None, Some(anchor_id.clone()));
+                    })
+                    .child(Text("#").style(move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(theme.typography.body.size)
+                            .font_weight(600)
+                            .color(theme.text.secondary)
+                    }))
+            });
+            let sep_view = (clamped == 2).then(Separator::new);
 
-            rsx! {
-                view {
-                    test_id: "{tid}",
-                    accessibility_role: "heading",
-                    accessibility_label: "{heading_text}",
-                    "aria-level": "{level_str}",
-                    "id": "{id}",
-                    nv_table: heading_attrs,
-                    nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(6.0).padding_y(top_pad),
-                    view {
-                        nv_style: TypedStyle::new()
-                            .width_pct(100.0)
-                            .flex_row()
-                            .align_items(FlexAlign::Center)
-                            .gap(6.0),
-                        view {
-                            nv_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0),
-                            InlinesView {
-                                inlines: content,
-                                font_size: font_size,
-                                bold: true,
-                            }
-                        }
-                        if is_toc_heading {
-                            pressable {
-                                test_id: "{anchor_tid}",
-                                accessibility_role: "link",
-                                accessibility_label: "Link to {heading_text}",
-                                nv_table: nativeview_ui::link_href_attr(anchor_href),
-                                nv_style: anchor_style,
-                                onpress: move |_| {
-                                    navigate_to_target(state, None, Some(anchor_id.clone()));
-                                },
-                                text {
-                                    nv_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(600).color(theme.text.secondary),
-                                    "#"
-                                }
-                            }
-                        }
-                    }
-                    if clamped == 2 {
-                        Separator {}
-                    }
-                }
+            let mut container = Node::new()
+                .test_id(tid)
+                .debug_id(id)
+                .aria(
+                    AriaProps::new()
+                        .role(AriaRole::Heading)
+                        .label(heading_text)
+                        .level(clamped),
+                )
+                .style(
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .flex_col()
+                        .gap(6.0)
+                        .padding_y(top_pad),
+                );
+            if let Some(attrs) = heading_attrs {
+                container = container.with(attrs);
             }
+            AnyView::new(
+                container
+                    .child(
+                        Node::new()
+                            .style(
+                                TypedStyle::new()
+                                    .width_pct(100.0)
+                                    .flex_row()
+                                    .align_items(FlexAlign::Center)
+                                    .gap(6.0),
+                            )
+                            .child(
+                                Node::new()
+                                    .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0))
+                                    .child(
+                                        InlinesView::new(content)
+                                            .font_size(move || {
+                                                let theme = use_theme();
+                                                let sz = match clamped {
+                                                    1 => theme.typography.display_sm.size,
+                                                    2 => theme.typography.heading.size,
+                                                    3 => theme.typography.title.size,
+                                                    4 => theme.typography.docs_body.size,
+                                                    5 => theme.typography.body.size,
+                                                    _ => theme.typography.ui.size,
+                                                };
+                                                sz.round() as u32
+                                            })
+                                            .bold(true),
+                                    ),
+                            )
+                            .child(anchor_view),
+                    )
+                    .child(sep_view),
+            )
         }
-        Block::Paragraph { content, .. } => rsx! {
-            view {
-                nv_style: TypedStyle::new().width_pct(100.0).min_width_px(0.0),
-                InlinesView {
-                    inlines: content,
-                    font_size: theme.typography.docs_body.size as u32,
-                    line_height: Some(theme.typography.docs_body.line_height),
-                }
-            }
-        },
-        Block::CodeBlock(cb) => rsx! {
-            CodeBlockView {
-                block: cb,
-                block_key: scope_key,
-            }
-        },
+        Block::Paragraph { content, .. } => AnyView::new(
+            Node::new()
+                .style(TypedStyle::new().width_pct(100.0).min_width_px(0.0))
+                .child(
+                    InlinesView::new(content)
+                        .font_size(move || use_theme().typography.docs_body.size as u32)
+                        .line_height(move || Some(use_theme().typography.docs_body.line_height)),
+                ),
+        ),
+        Block::CodeBlock(cb) => AnyView::new(CodeBlockView::new(cb, scope_key)),
         Block::List {
             ordered,
             start,
             items,
             ..
-        } => rsx! {
-            ListView {
-                ordered: ordered,
-                start: start,
-                items: items,
-                scope_prefix: scope_key,
-            }
-        },
+        } => AnyView::new(ListView::new(ordered, start, items, scope_key)),
         Block::Table {
             alignments,
             headers,
             rows,
             ..
-        } => rsx! {
-            TableView {
-                alignments: alignments,
-                headers: headers,
-                rows: rows,
-                scope_key: scope_key,
-            }
-        },
-        Block::Blockquote { blocks, .. } => rsx! {
-            view {
-                accessibility_role: "blockquote",
-                nv_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .min_width_px(0.0)
-                    .flex_row()
-                    .gap(12.0)
-                    .padding_xy(14.0, 10.0)
-                    .radius(6.0)
-                    .bg(theme.surface.base)
-                    .border(1.0, theme.border.default),
-                view {
-                    nv_style: TypedStyle::new()
+        } => AnyView::new(TableView::new(alignments, headers, rows, scope_key)),
+        Block::Blockquote { blocks, .. } => AnyView::new(
+            Node::new()
+                .aria(AriaProps::new().role(AriaRole::Region))
+                .style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .min_width_px(0.0)
+                        .flex_row()
+                        .gap(12.0)
+                        .padding_xy(14.0, 10.0)
+                        .radius(6.0)
+                        .bg(theme.surface.base)
+                        .border(1.0, theme.border.default)
+                })
+                .child(Node::new().style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
                         .width_px(3.0)
                         .flex_shrink(0.0)
                         .radius(2.0)
-                        .bg(theme.status.info.text),
-                }
-                view {
-                    nv_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(8.0),
-                    BlocksView {
-                        blocks: blocks,
-                        scope_prefix: format!("{scope_key}-bq"),
-                    }
-                }
-            }
-        },
-        Block::ThematicBreak { .. } => rsx! {
-            Separator { margin: Some(6.0) }
-        },
-        Block::Directive(dir) => rsx! {
-            DirectiveBlockView {
-                directive: dir,
-                scope_key: scope_key,
-            }
-        },
-        Block::Component(comp) => rsx! {
-            ComponentBlockView {
-                comp: comp,
-                scope_key: scope_key,
-            }
-        },
+                        .bg(theme.status.info.text)
+                }))
+                .child(
+                    Node::new()
+                        .style(
+                            TypedStyle::new()
+                                .flex_grow(1.0)
+                                .min_width_px(0.0)
+                                .flex_col()
+                                .gap(8.0),
+                        )
+                        .child(BlocksView::new(blocks, format!("{scope_key}-bq"))),
+                ),
+        ),
+        Block::ThematicBreak { .. } => AnyView::new(Separator::new().margin(6.0)),
+        Block::Directive(dir) => AnyView::new(DirectiveBlockView::new(dir, scope_key)),
+        Block::Component(comp) => AnyView::new(ComponentBlockView::new(comp, scope_key)),
     }
 }
 
 #[component]
-fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: String) -> Element {
-    let _state = use_docs_state();
-    let theme = nativeview_ui::use_theme();
-
-    rsx! {
-        view {
-            accessibility_role: "list",
-            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(8.0).padding_x(4.0),
-            for (idx, item) in items.into_iter().enumerate() {
-                {
-                    let marker = match item.checked {
-                        Some(true) => "☑".to_string(),
-                        Some(false) => "☐".to_string(),
-                        None if ordered => format!("{}.", start + idx),
-                        None => "•".to_string(),
-                    };
-                    let marker_color = match item.checked {
-                        Some(true) => theme.status.success.text,
-                        Some(false) => theme.text.secondary,
-                        None => theme.status.accent.text,
-                    };
-                    let checked_attr = item.checked.map(|c| if c { "true" } else { "false" }.to_string());
-
-                    rsx! {
-                        view {
-                            key: "{scope_prefix}-li-{idx}",
-                            accessibility_role: "listitem",
-                            aria_checked: checked_attr,
-                            nv_style: TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_row()
-                                .align_items(FlexAlign::FlexStart)
-                                .gap(10.0),
-                            text {
-                                nv_style: TypedStyle::new()
-                                    .font_size(theme.typography.body.size)
-                                    .font_weight(600)
-                                    .line_height_ratio(theme.typography.docs_body.line_height)
-                                    .color(marker_color)
-                                    .min_width_px(theme.scaled_control_px(18.0)),
-                                "{marker}"
-                            }
-                            view {
-                                nv_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(6.0),
-                                BlocksView {
-                                    blocks: item.blocks,
-                                    scope_prefix: format!("{scope_prefix}-li-{idx}"),
-                                }
-                            }
-                        }
-                    }
+fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: String) -> impl View {
+    let item_views: Vec<AnyView> = items
+        .into_iter()
+        .enumerate()
+        .map(|(idx, item)| {
+            let marker = match item.checked {
+                Some(true) => "☑".to_string(),
+                Some(false) => "☐".to_string(),
+                None if ordered => format!("{}.", start + idx),
+                None => "•".to_string(),
+            };
+            let checked = item.checked;
+            let checked_aria = checked.map(|c| {
+                if c {
+                    AriaTriState::True
+                } else {
+                    AriaTriState::False
                 }
-            }
-        }
-    }
+            });
+            AnyView::new(
+                Node::new()
+                    .aria(
+                        AriaProps::new()
+                            .role(AriaRole::ListItem)
+                            .checked(checked_aria),
+                    )
+                    .style(
+                        TypedStyle::new()
+                            .width_pct(100.0)
+                            .flex_row()
+                            .align_items(FlexAlign::FlexStart)
+                            .gap(10.0),
+                    )
+                    .child(Text(marker).style(move || {
+                        let theme = use_theme();
+                        let marker_color = match checked {
+                            Some(true) => theme.status.success.text,
+                            Some(false) => theme.text.secondary,
+                            None => theme.status.accent.text,
+                        };
+                        TypedStyle::new()
+                            .font_size(theme.typography.body.size)
+                            .font_weight(600)
+                            .line_height_ratio(theme.typography.docs_body.line_height)
+                            .color(marker_color)
+                            .min_width_px(theme.scaled_control_px(18.0))
+                    }))
+                    .child(
+                        Node::new()
+                            .style(
+                                TypedStyle::new()
+                                    .flex_grow(1.0)
+                                    .min_width_px(0.0)
+                                    .flex_col()
+                                    .gap(6.0),
+                            )
+                            .child(BlocksView::new(
+                                item.blocks,
+                                format!("{scope_prefix}-li-{idx}"),
+                            )),
+                    ),
+            )
+        })
+        .collect();
+
+    Node::new()
+        .aria(AriaProps::new().role(AriaRole::List))
+        .style(
+            TypedStyle::new()
+                .width_pct(100.0)
+                .flex_col()
+                .gap(8.0)
+                .padding_x(4.0),
+        )
+        .children(item_views)
 }
 
 #[component]
@@ -277,10 +292,7 @@ fn TableView(
     headers: Vec<Vec<nativeview_mdx::Inline>>,
     rows: Vec<Vec<Vec<nativeview_mdx::Inline>>>,
     scope_key: String,
-) -> Element {
-    let _state = use_docs_state();
-    let theme = nativeview_ui::use_theme();
-
+) -> impl View {
     let cell_align = |col: usize| -> UiTableAlign {
         match alignments.get(col).copied().unwrap_or(MdxTableAlign::None) {
             MdxTableAlign::Center => UiTableAlign::Center,
@@ -300,90 +312,88 @@ fn TableView(
         0
     };
     let table_style = (min_table_w > 0).then(|| TypedStyle::new().min_width_px(min_table_w as f32));
-    let font_size = theme.typography.ui.size.round() as u32;
 
     let head_el = (!headers.is_empty()).then(|| {
-        rsx! {
-            TableHead {
-                TableRow {
-                    row_index: Some(1),
-                    for (col_idx, cell) in headers.into_iter().enumerate() {
-                        TableHeaderCell {
-                            key: "{scope_key}-th-{col_idx}",
-                            scope: TableHeaderScope::Col,
-                            align: cell_align(col_idx),
-                            col_index: Some((col_idx + 1) as u32),
-                            InlinesView {
-                                inlines: cell,
-                                font_size: font_size,
-                                bold: true,
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        let th_cells: Vec<AnyView> = headers
+            .into_iter()
+            .enumerate()
+            .map(|(col_idx, cell)| {
+                AnyView::new(
+                    TableHeaderCell::new()
+                        .scope(TableHeaderScope::Col)
+                        .align(cell_align(col_idx))
+                        .col_index((col_idx + 1) as u32)
+                        .children(
+                            InlinesView::new(cell)
+                                .font_size(move || use_theme().typography.ui.size.round() as u32)
+                                .bold(true),
+                        ),
+                )
+            })
+            .collect();
+        AnyView::new(
+            TableHead::new().children(TableRow::new().row_index(1u32).children(th_cells)),
+        )
     });
-    let body_el = (!rows.is_empty()).then(|| {
-        rsx! {
-            TableBody {
-                for (row_idx, row) in rows.into_iter().enumerate() {
-                    TableRow {
-                        key: "{scope_key}-tr-{row_idx}",
-                        row_index: Some((row_idx + body_row_base) as u32),
-                        even: Some(row_idx % 2 == 1),
-                        for (col_idx, cell) in row.into_iter().enumerate() {
-                            TableCell {
-                                key: "{scope_key}-td-{row_idx}-{col_idx}",
-                                align: Some(cell_align(col_idx)),
-                                col_index: Some((col_idx + 1) as u32),
-                                InlinesView {
-                                    inlines: cell,
-                                    font_size: font_size,
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    });
-    let sections = match (head_el, body_el) {
-        (Some(h), Some(b)) => rsx! { {h} {b} },
-        (Some(h), None) => h,
-        (None, Some(b)) => b,
-        (None, None) => rsx! {},
-    };
 
-    rsx! {
-        Table {
-            wrapper_test_id: Some(format!("docs-table-wrap-{scope_key}")),
-            test_id: Some(format!("docs-table-{scope_key}")),
-            striped: true,
-            row_count: (total_rows > 0).then_some(total_rows as u32),
-            col_count: (col_count > 0).then_some(col_count as u32),
-            nv_style: table_style,
-            {sections}
-        }
-    }
+    let body_el = (!rows.is_empty()).then(|| {
+        let tr_views: Vec<AnyView> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(row_idx, row)| {
+                let td_cells: Vec<AnyView> = row
+                    .into_iter()
+                    .enumerate()
+                    .map(|(col_idx, cell)| {
+                        AnyView::new(
+                            TableCell::new()
+                                .align(cell_align(col_idx))
+                                .col_index((col_idx + 1) as u32)
+                                .children(InlinesView::new(cell).font_size(move || {
+                                    use_theme().typography.ui.size.round() as u32
+                                })),
+                        )
+                    })
+                    .collect();
+                AnyView::new(
+                    TableRow::new()
+                        .row_index((row_idx + body_row_base) as u32)
+                        .even(row_idx % 2 == 1)
+                        .children(td_cells),
+                )
+            })
+            .collect();
+        AnyView::new(TableBody::new().children(tr_views))
+    });
+
+    let sections: Vec<AnyView> = [head_el, body_el].into_iter().flatten().collect();
+
+    Table::new()
+        .wrapper_test_id(format!("docs-table-wrap-{scope_key}"))
+        .test_id(format!("docs-table-{scope_key}"))
+        .striped(true)
+        .row_count((total_rows > 0).then_some(total_rows as u32))
+        .col_count((col_count > 0).then_some(col_count as u32))
+        .nv_style(table_style)
+        .children(sections)
 }
 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
+    use nativeview_abi::{FrameId, SurfaceId};
     use nativeview_backend_headless::HeadlessBackend;
     use nativeview_backend_web::WebBackend;
-    use nativeview_tables::tables::{DebugId, Layout};
-    use nativeview_dioxus::dioxus_elements::backend::{StoreBackend, Viewport};
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_mdx::{compile_site_with_validation, CompileOptions, SiteSource};
     use nativeview_store::{Length, NodeId};
-    use nativeview_abi::{FrameId, SurfaceId};
+    use nativeview_tables::tables::{DebugId, Layout};
     use nativeview_web_html_web::register_web_html_systems;
-    use nativeview_mdx::{CompileOptions, SiteSource, compile_site_with_validation};
 
     use crate::{
-        DocsHostServices, DocsSiteConfig, DocsViewport, PlaygroundRegistry,
-        create_docs_surface_with_viewport, default_component_registry,
+        create_docs_surface_with_viewport, default_component_registry, DocsHostServices,
+        DocsSiteConfig, DocsViewport, PlaygroundRegistry,
     };
 
     #[test]
@@ -517,9 +527,18 @@ description: "Table column alignment verification."
             assert!(ssr.html.contains("<tr "), "expected semantic <tr>");
             assert!(ssr.html.contains("<th "), "expected semantic <th>");
             assert!(ssr.html.contains("<td "), "expected semantic <td>");
-            assert!(ssr.html.contains("scope=\"col\""), "expected scope=\"col\" on <th>");
-            assert!(ssr.html.contains("aria-rowcount=\"3\""), "expected aria-rowcount");
-            assert!(ssr.html.contains("aria-colcount=\"4\""), "expected aria-colcount");
+            assert!(
+                ssr.html.contains("scope=\"col\""),
+                "expected scope=\"col\" on <th>"
+            );
+            assert!(
+                ssr.html.contains("aria-rowcount=\"3\""),
+                "expected aria-rowcount"
+            );
+            assert!(
+                ssr.html.contains("aria-colcount=\"4\""),
+                "expected aria-colcount"
+            );
             let html = web.render_html(surface.store());
             assert!(html.contains("role=\"columnheader\""));
             assert!(html.contains("role=\"cell\""));
@@ -528,8 +547,8 @@ description: "Table column alignment verification."
 
     #[test]
     fn table_view_handles_headerless_and_jagged_rows_without_placeholders() {
-        use nativeview_mdx::{Block, Inline};
         use nativeview_accessibility::TableSemantics;
+        use nativeview_mdx::{Block, Inline};
 
         let mut src = SiteSource::new();
         src.insert("_meta.toml", "index = \"Headerless\"\n");
@@ -564,7 +583,11 @@ description: "Table column alignment verification."
         let mut headless = HeadlessBackend::new();
         headless.set_viewport(
             SurfaceId::ROOT,
-            Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 },
+            Viewport {
+                width: 800.0,
+                height: 600.0,
+                scale_factor: 1.0,
+            },
         );
         surface.commit_to(FrameId(1), &mut headless).unwrap();
         let store = surface.store();
@@ -584,15 +607,29 @@ description: "Table column alignment verification."
         assert_eq!(
             store.children(table_id).len(),
             1,
-            "headerless table must contain only tbody with zero Dioxus placeholders"
+            "headerless table must contain only tbody with zero placeholder nodes"
         );
-        let ts = store.try_row::<TableSemantics>(table_id).expect("table semantics");
+        let ts = store
+            .try_row::<TableSemantics>(table_id)
+            .expect("table semantics");
         assert_eq!(ts.row_count(), 2);
         assert_eq!(ts.col_count(), 3, "col_count must scan max across all rows");
         let tbody = store.children(table_id)[0];
         let body_rows = store.children(tbody);
         assert_eq!(body_rows.len(), 2);
-        assert_eq!(store.try_row::<TableSemantics>(body_rows[0]).unwrap().row_index(), 1);
-        assert_eq!(store.try_row::<TableSemantics>(body_rows[1]).unwrap().row_index(), 2);
+        assert_eq!(
+            store
+                .try_row::<TableSemantics>(body_rows[0])
+                .unwrap()
+                .row_index(),
+            1
+        );
+        assert_eq!(
+            store
+                .try_row::<TableSemantics>(body_rows[1])
+                .unwrap()
+                .row_index(),
+            2
+        );
     }
 }

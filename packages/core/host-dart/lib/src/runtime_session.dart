@@ -70,6 +70,17 @@ final class TickOutcome {
   final int demand, nextTickMs, flags;
 }
 
+/// Snapshot of `NvMemoryTrimReport` returned by `RuntimeSession.notifyMemoryPressure`.
+final class MemoryTrimReport {
+  const MemoryTrimReport({
+    required this.participantsNotified,
+    required this.bytesFreed,
+    required this.entriesEvicted,
+  });
+
+  final int participantsNotified, bytesFreed, entriesEvicted;
+}
+
 
 final class RuntimeSession {
   /// Creates a surface; throws [RuntimeException] when `create` returns NULL.
@@ -119,7 +130,8 @@ final class RuntimeSession {
   static final int _atMeasure = _atConstraints + _align8(ffi.sizeOf<NvSizeConstraints>());
   static final int _atTickOutcome = _atMeasure + _align8(ffi.sizeOf<NvSurfaceMeasure>());
   static final int _atSurfaceToken = _atTickOutcome + _align8(ffi.sizeOf<NvTickOutcome>());
-  static final int _atU64 = _atSurfaceToken + _align8(ffi.sizeOf<NvSurfaceToken>());
+  static final int _atMemoryTrimReport = _atSurfaceToken + _align8(ffi.sizeOf<NvSurfaceToken>());
+  static final int _atU64 = _atMemoryTrimReport + _align8(ffi.sizeOf<NvMemoryTrimReport>());
   static final int _atF32 = _atU64 + 8;
   static final int _atU32 = _atF32 + 8;
   static final int _scratchBytes = _atU32 + 8;
@@ -134,6 +146,7 @@ final class RuntimeSession {
   late final ffi.Pointer<NvSurfaceMeasure> _measure = (_scratch + _atMeasure).cast();
   late final ffi.Pointer<NvTickOutcome> _tickOutcome = (_scratch + _atTickOutcome).cast();
   late final ffi.Pointer<NvSurfaceToken> _surfaceToken = (_scratch + _atSurfaceToken).cast();
+  late final ffi.Pointer<NvMemoryTrimReport> _memoryTrimReport = (_scratch + _atMemoryTrimReport).cast();
   late final ffi.Pointer<ffi.Uint64> _outU64 = (_scratch + _atU64).cast();
   late final ffi.Pointer<ffi.Float> _outF32 = (_scratch + _atF32).cast();
   late final ffi.Pointer<ffi.Uint32> _outU32 = (_scratch + _atU32).cast();
@@ -499,6 +512,22 @@ final class RuntimeSession {
       liveNodes: m.liveNodes,
       dirtyNodes: m.dirtyNodes,
       pairConnected: m.pairConnected != 0,
+    );
+  }
+
+  /// Broadcasts OS memory pressure ([NvMemoryPressureLevel]) to this surface's `MemoryPressureHub`.
+  MemoryTrimReport notifyMemoryPressure(NvMemoryPressureLevel level) =>
+      notifyMemoryPressureCode(level.code);
+
+  /// Broadcasts a raw `NV_MEMORY_PRESSURE_*` level code (`1=Moderate`, `2=Background`, `3=Critical`).
+  MemoryTrimReport notifyMemoryPressureCode(int levelCode) {
+    final safeCode = (levelCode < 0 || levelCode > 255) ? 0 : levelCode;
+    api.check(api.notifyMemoryPressure(_live, safeCode, _memoryTrimReport), 'notify_memory_pressure');
+    final r = _memoryTrimReport.ref;
+    return MemoryTrimReport(
+      participantsNotified: r.participantsNotified,
+      bytesFreed: r.bytesFreed,
+      entriesEvicted: r.entriesEvicted,
     );
   }
 

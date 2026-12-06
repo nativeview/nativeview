@@ -2,7 +2,7 @@ use super::*;
 use nativeview_backend_web::ssr_variants::ssr_style_overrides;
 use nativeview_backend_web::{WebBackend, WebTableRegistry};
 use nativeview_charts::{
-    AxisFormat, ChartColorSlot, ChartHeatmapCell, ChartReferenceLine, ChartRow, ChartSeries,
+    AxisFormat, ChartColorSlot, ChartHeatmapCell, ChartReferenceLine, ChartValue, ChartSeries,
     ChartTreemapGroup, ChartTreemapItem,
 };
 use nativeview_engine::StoreBackend;
@@ -32,49 +32,38 @@ fn chart_web_owns_children_emits_csp_safe_svg_and_live_commits() {
     let heat_n = tx.create();
     tx.set_children(NodeId::ROOT, &[line_n, tree_n, heat_n]);
 
-    ChartRow::write(
-        &mut tx,
-        line_n,
-        &ChartRow {
-            spec: sample_line_spec(),
-            palette: ChartPalette::DEFAULT_DARK,
-            title: "Maturity <Trend>".to_owned(),
-            aria_label: "Maturity trend chart".to_owned(),
-            selected: None,
-        },
-    );
-    ChartRow::write(
-        &mut tx,
-        tree_n,
-        &ChartRow {
-            spec: ChartSpec::treemap().treemap_group(
-                ChartTreemapGroup::new("Core", ChartColorSlot::Series0).items(vec![
-                    ChartTreemapItem::new("store", 100.0, ChartColorSlot::Series1).detail("L2"),
-                    ChartTreemapItem::new("proto", 30.0, ChartColorSlot::Series2).hatched(true),
-                ]),
-            ),
-            palette: ChartPalette::DEFAULT_DARK,
-            title: "Surface Map".to_owned(),
-            aria_label: "Treemap".to_owned(),
-            selected: Some(ChartSelection::new(0, 0)),
-        },
-    );
+    ChartValue {
+        spec: Some(sample_line_spec()),
+        palette: Some(ChartPalette::DEFAULT_DARK),
+        title: "Maturity <Trend>".to_owned(),
+        aria_label: "Maturity trend chart".to_owned(),
+        ..Default::default()
+    }.write(&mut tx, line_n);
+    ChartValue {
+        spec: Some(ChartSpec::treemap().treemap_group(
+            ChartTreemapGroup::new("Core", ChartColorSlot::Series0).items(vec![
+                ChartTreemapItem::new("store", 100.0, ChartColorSlot::Series1).detail("L2"),
+                ChartTreemapItem::new("proto", 30.0, ChartColorSlot::Series2).hatched(true),
+            ]),
+        )),
+        palette: Some(ChartPalette::DEFAULT_DARK),
+        title: "Surface Map".to_owned(),
+        aria_label: "Treemap".to_owned(),
+        selected_group: Some(0),
+        selected_item: Some(0),
+    }.write(&mut tx, tree_n);
     tx.edit::<Chart>(tree_n).listen(ChartEvent::Select);
-    ChartRow::write(
-        &mut tx,
-        heat_n,
-        &ChartRow {
-            spec: ChartSpec::heatmap()
-                .x_labels(["Web", "Skia"])
-                .y_labels(["Charts"])
-                .heatmap_cell(ChartHeatmapCell::new(0, 0, 2.0, ChartColorSlot::Series1).label("L2"))
-                .heatmap_cell(ChartHeatmapCell::new(0, 1, 2.0, ChartColorSlot::Series1).label("L2")),
-            palette: ChartPalette::DEFAULT_DARK,
-            title: "Matrix".to_owned(),
-            aria_label: "Coverage matrix".to_owned(),
-            selected: None,
-        },
-    );
+    ChartValue {
+        spec: Some(ChartSpec::heatmap()
+            .x_labels(["Web", "Skia"])
+            .y_labels(["Charts"])
+            .heatmap_cell(ChartHeatmapCell::new(0, 0, 2.0, ChartColorSlot::Series1).label("L2"))
+            .heatmap_cell(ChartHeatmapCell::new(0, 1, 2.0, ChartColorSlot::Series1).label("L2"))),
+        palette: Some(ChartPalette::DEFAULT_DARK),
+        title: "Matrix".to_owned(),
+        aria_label: "Coverage matrix".to_owned(),
+        ..Default::default()
+    }.write(&mut tx, heat_n);
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
 
@@ -119,17 +108,13 @@ fn chart_web_diffs_cleanly_across_all_four_polarities() {
         let mut tx = s.tx();
         let n = tx.create();
         tx.set_children(NodeId::ROOT, &[n]);
-        ChartRow::write(
-            &mut tx,
-            n,
-            &ChartRow {
-                spec: sample_line_spec(),
-                palette,
-                title: "Trend".to_owned(),
-                aria_label: "Trend".to_owned(),
-                selected: None,
-            },
-        );
+        ChartValue {
+            spec: Some(sample_line_spec()),
+            palette: Some(palette),
+            title: "Trend".to_owned(),
+            aria_label: "Trend".to_owned(),
+            ..Default::default()
+        }.write(&mut tx, n);
         tx.commit_into(&mut ChangeSet::default());
         s
     };
@@ -173,17 +158,13 @@ fn chart_web_commit_skips_svg_rebuild_on_palette_or_a11y_edit_and_clears_kind_at
     let mut tx = store.tx();
     let n = tx.create();
     tx.set_children(NodeId::ROOT, &[n]);
-    ChartRow::write(
-        &mut tx,
-        n,
-        &ChartRow {
-            spec: sample_line_spec(),
-            palette: ChartPalette::DEFAULT_DARK,
-            title: "Latency".to_owned(),
-            aria_label: "Latency".to_owned(),
-            selected: None,
-        },
-    );
+    ChartValue {
+        spec: Some(sample_line_spec()),
+        palette: Some(ChartPalette::DEFAULT_DARK),
+        title: "Latency".to_owned(),
+        aria_label: "Latency".to_owned(),
+        ..Default::default()
+    }.write(&mut tx, n);
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
 
@@ -226,21 +207,18 @@ fn chart_web_selection_only_dirty_words_and_heatmap_row_col_aria_label() {
     let mut tx = store.tx();
     let hm = tx.create();
     tx.set_children(NodeId::ROOT, &[hm]);
-    ChartRow::write(
-        &mut tx,
-        hm,
-        &ChartRow {
-            spec: ChartSpec::heatmap()
-                .x_labels(["Web", "Skia"])
-                .y_labels(["Charts"])
-                .heatmap_cell(ChartHeatmapCell::new(0, 0, 2.0, ChartColorSlot::Series1).label("L2"))
-                .heatmap_cell(ChartHeatmapCell::new(0, 1, 2.0, ChartColorSlot::Series1).label("L2")),
-            palette: ChartPalette::DEFAULT_DARK,
-            title: "Matrix".to_owned(),
-            aria_label: "Matrix".to_owned(),
-            selected: Some(ChartSelection::new(0, 0)),
-        },
-    );
+    ChartValue {
+        spec: Some(ChartSpec::heatmap()
+            .x_labels(["Web", "Skia"])
+            .y_labels(["Charts"])
+            .heatmap_cell(ChartHeatmapCell::new(0, 0, 2.0, ChartColorSlot::Series1).label("L2"))
+            .heatmap_cell(ChartHeatmapCell::new(0, 1, 2.0, ChartColorSlot::Series1).label("L2"))),
+        palette: Some(ChartPalette::DEFAULT_DARK),
+        title: "Matrix".to_owned(),
+        aria_label: "Matrix".to_owned(),
+        selected_group: Some(0),
+        selected_item: Some(0),
+    }.write(&mut tx, hm);
     tx.edit::<Chart>(hm).listen(ChartEvent::Select);
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);

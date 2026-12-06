@@ -215,18 +215,18 @@ void test_text_typography_wrap_and_color_precedence() {
   set_field(b.edit_sparse(NV_TABLE_WIDGET_STYLE_DESC, t4), NV_TABLE_WIDGET_STYLE_STYLE_FLAGS,
             static_cast<uint32_t>(WIDGET_STYLE_ACCENTABLE | WIDGET_STYLE_PRIVACY_SENSITIVE));
 
-  // 5) Real Dioxus `<text>` wrapper with `nv.typography` + dark-neutral `#0F172A` color ->
+  // 5) Text wrapper with `nv.typography` + dark-neutral `#0F172A` color ->
   //    cascades typography down to child text node(s) and maps `#0F172A` to adaptive `"default"`.
-  const uint32_t dioxus_text_el = b.add_node(1u);
+  const uint32_t text_wrapper_el = b.add_node(1u);
   {
-    uint32_t* tr = b.edit_sparse(NV_TABLE_TYPOGRAPHY_DESC, dioxus_text_el);
+    uint32_t* tr = b.edit_sparse(NV_TABLE_TYPOGRAPHY_DESC, text_wrapper_el);
     set_field(tr, NV_TABLE_TYPOGRAPHY_FONT_SIZE, std::bit_cast<uint32_t>(22.0f));
     set_field(tr, NV_TABLE_TYPOGRAPHY_FONT_WEIGHT, 700u);
     set_field(tr, NV_TABLE_TYPOGRAPHY_COLOR, 0xFF2A170Fu);  // r=0x0F, g=0x17, b=0x2A, a=0xFF (#0F172A)
-    const uint32_t seg1 = b.add_node(dioxus_text_el);
+    const uint32_t seg1 = b.add_node(text_wrapper_el);
     b.set_str_field(b.edit_sparse(NV_TABLE_TEXT_DESC, seg1), NV_TABLE_TEXT_TEXT, "Hello ");
-    const uint32_t seg2 = b.add_node(dioxus_text_el);
-    b.set_str_field(b.edit_sparse(NV_TABLE_TEXT_DESC, seg2), NV_TABLE_TEXT_TEXT, "Dioxus");
+    const uint32_t seg2 = b.add_node(text_wrapper_el);
+    b.set_str_field(b.edit_sparse(NV_TABLE_TEXT_DESC, seg2), NV_TABLE_TEXT_TEXT, "World");
   }
 
   const auto scene = nv::host::SceneReader::open(b.build_view());
@@ -242,7 +242,7 @@ void test_text_typography_wrap_and_color_precedence() {
   CHECK(res.json.find("\"text\":\"Fixed Green\",\"wrap\":true,\"size\":\"extraLarge\",\"color\":\"good\"") !=
         std::string::npos);
   CHECK(res.json.find("\"text\":\"Accented Secret\",\"wrap\":true,\"color\":\"accent\"") != std::string::npos);
-  CHECK(res.json.find("\"text\":\"Hello Dioxus\",\"wrap\":true,\"size\":\"large\",\"weight\":\"bolder\",\"color\":\"default\"") !=
+  CHECK(res.json.find("\"text\":\"Hello World\",\"wrap\":true,\"size\":\"large\",\"weight\":\"bolder\",\"color\":\"default\"") !=
         std::string::npos);
   CHECK(res.json.find("\"color\":\"dark\"") == std::string::npos);
 }

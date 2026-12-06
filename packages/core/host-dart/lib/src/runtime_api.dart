@@ -75,7 +75,8 @@ final class RuntimeApi {
         getHostOps = vtable.ref.getHostOps.asFunction(),
         directAsyncDone = vtable.ref.directAsyncDone.asFunction(),
         directEventEmit = vtable.ref.directEventEmit.asFunction(),
-        directSurfaceToken = vtable.ref.directSurfaceToken.asFunction();
+        directSurfaceToken = vtable.ref.directSurfaceToken.asFunction(),
+        notifyMemoryPressure = vtable.ref.notifyMemoryPressure.asFunction();
 
   /// Resolves `nv_runtime_get_interface` from [library] and validates the returned vtable.
   ///
@@ -172,6 +173,7 @@ final class RuntimeApi {
   final NvRuntimeDirectAsyncDoneDart directAsyncDone;
   final NvRuntimeDirectEventEmitDart directEventEmit;
   final NvRuntimeDirectSurfaceTokenDart directSurfaceToken;
+  final NvRuntimeNotifyMemoryPressureDart notifyMemoryPressure;
 
   /// Non-reloaded `DirectEventHub` push-event sink backed by `vtable.ref.directEventEmit`.
   NvDirectEventSink get directEventSink => ffi.Struct.create<NvDirectEventSink>()

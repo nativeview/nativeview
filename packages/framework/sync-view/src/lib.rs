@@ -1,18 +1,16 @@
-//! Zero-Dioxus reactive multiplayer & live SDUI bridge (`nativeview-sync-view`) built on
+//! Reactive multiplayer & live SDUI bridge (`nativeview-sync-view`) built on
 //! `nativeview-sync`, `nativeview-reactive`, and `nativeview-view`.
 //!
-//! Portable across native desktop/mobile/server and `wasm32-unknown-unknown` with zero `dioxus-*`,
+//! Portable across native desktop/mobile/server and `wasm32-unknown-unknown` with zero
 //! `tokio`, `hyper`, `axum`, `web-sys`, `wasm-bindgen`, or `serde_json` dependencies.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod bridge;
-pub mod clock;
 pub mod hooks;
 pub mod live_slot;
 pub mod presence_hooks;
-pub mod presence_state;
-pub mod runtime;
+pub use nativeview_sync::{clock, presence_state, runtime};
 
 pub use bridge::{
     use_room, use_room_status, use_sync_room, ReactiveRoomProvider, RoomProvider, SyncBridge,
@@ -26,7 +24,7 @@ pub use hooks::{
     UseSyncedList, UseSyncedState,
 };
 pub use live_slot::{
-    LiveInputSlot, LiveSlot, NvStreamSlot, StreamBoundary, StreamBoundaryView, StreamSlot,
+    LiveInputSlot, LiveSlot, StreamBoundary, StreamBoundaryView, StreamSlot,
     StreamSlotRole, NV_STREAM_SLOT_ATTR, NV_STREAM_SLOT_ROLE_ATTR,
 };
 pub use nativeview_sync::{

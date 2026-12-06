@@ -22,7 +22,10 @@ use crate::wasm_snapshot::{
     clear_persisted_snapshot, load_persisted_state, query_has_reset, query_has_ssr_demo,
     query_has_sync, SnapshotPersistenceGuard, SnapshotTrigger,
 };
-use crate::wasm_wake::{browser_viewport, install_resize_listener, PumpNext, WebAsyncWakeGuard, WindowResizeListener};
+use crate::wasm_wake::{
+    browser_viewport, install_resize_listener, PumpNext, VisibilityMemoryPressureGuard,
+    WebAsyncWakeGuard, WindowResizeListener,
+};
 
 #[cfg(any(feature = "dev", feature = "multi-window"))]
 #[wasm_bindgen(inline_js = "export function nv_extract_binary_message(data) {
@@ -44,6 +47,7 @@ pub(crate) struct ActiveShell {
     #[cfg(feature = "dev")]
     _hot_reload: Option<HotReloadSocket>,
     _resize_listener: Option<WindowResizeListener>,
+    _visibility_pressure: Option<VisibilityMemoryPressureGuard>,
     _snapshot_guard: Option<SnapshotPersistenceGuard>,
     _async_wake: WebAsyncWakeGuard,
     _guards: Vec<Box<dyn Any>>,
@@ -486,6 +490,7 @@ where
             web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] {err}")));
         }
     });
+    let visibility_pressure = VisibilityMemoryPressureGuard::install(&window, &session);
 
     #[cfg(feature = "dev")]
     let hot_reload = match ws_url.filter(|u| !u.trim().is_empty()) {
@@ -526,6 +531,7 @@ where
                 #[cfg(feature = "dev")]
                 _hot_reload: hot_reload,
                 _resize_listener: resize_listener,
+                _visibility_pressure: visibility_pressure,
                 _snapshot_guard: snapshot_guard,
                 _async_wake: async_wake,
                 _guards: guards,
@@ -548,39 +554,6 @@ where
         session,
         snapshot_trigger,
     })
-}
-
-/// Mounts a standalone Dioxus root component into `#nv-root` on `SurfaceId::ROOT`.
-///
-/// Logs any browser mount failure to `console.error` so `#[wasm_bindgen(start)]` entrypoints stay
-/// one-line (`nativeview::backends::web_runtime::mount_app(App);`). For custom mount containers,
-/// table registrars, or lifecycle handles, call [`mount_app_with`] or
-/// [`start_surface_app_with_mode`].
-pub fn mount_app(root: fn() -> nativeview_dioxus::prelude::Element) {
-    if let Err(err) = mount_app_with(root, "nv-root", |_| {}) {
-        web_sys::console::error_1(&err);
-    }
-}
-
-/// Mounts a standalone Dioxus root component into `mount_id` with an optional web table registrar.
-pub fn mount_app_with(
-    root: fn() -> nativeview_dioxus::prelude::Element,
-    mount_id: &str,
-    register: fn(&mut nativeview_backend_web::WebTableRegistry),
-) -> Result<WebSurfaceController, JsValue> {
-    start_surface_app_with_mode(
-        "app",
-        DEFAULT_SURFACE_ID,
-        mount_id,
-        None,
-        false,
-        MountMode::Standalone,
-        move |surface_id, backend, viewport| {
-            let surface = nativeview_dioxus::DioxusSurface::new(surface_id, root);
-            WebAppSession::new(surface_id, surface, register, backend, viewport)
-        },
-        SurfaceRuntimeHooks::default(),
-    )
 }
 
 /// Mounts a standalone reactive root [`nativeview_view::View`] into `#nv-root` on `SurfaceId::ROOT`.

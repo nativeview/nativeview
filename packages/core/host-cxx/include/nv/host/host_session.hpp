@@ -159,6 +159,12 @@ class HostSession {
   [[nodiscard]] const NvTickOutcome& last_tick_outcome() const noexcept { return last_tick_outcome_; }
   [[nodiscard]] FrameClock& frame_clock() noexcept { return frame_clock_; }
 
+  /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to this surface's `MemoryPressureHub`.
+  [[nodiscard]] NvRuntimeStatus notify_memory_pressure(
+      NvMemoryPressureLevel level, NvMemoryTrimReport* out_report = nullptr) const noexcept {
+    return runtime_.notify_memory_pressure(level, out_report);
+  }
+
   /// Installs (or with `{}` removes) the UI-thread wake poster.
   void set_wake_poster(WakePoster poster) {
     (void)runtime_.clear_wake_callback();

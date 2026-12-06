@@ -25,13 +25,32 @@ fn no_sdk_library_crates_in_hosts_and_zero_packages_to_hosts_deps() {
     );
 }
 
-/// Enforces [INV:core-zero-dioxus].
+/// Enforces [INV:app-export-leaf-only].
 #[test]
-fn core_crates_zero_dioxus_and_platform_dependencies() {
+fn nv_get_interface_exported_only_from_leaf_packages() {
+    assert_no_violations(
+        "export_nv_app!(App) (nv_get_interface) only in packages without [[bin]] targets or workspace dependents",
+        &dag::app_export::check_app_export_leaf_only(repo_index()),
+    );
+}
+
+/// Enforces [INV:zero-dioxus].
+#[test]
+fn repository_has_zero_dioxus() {
+    assert_no_violations(
+        "Zero Dioxus manifests, lockfile entries, imports, or rsx! invocations",
+        &dag::check_zero_dioxus(repo_index()),
+    );
+}
+
+/// Enforces [INV:core-zero-platform-crates].
+#[test]
+fn core_crates_zero_platform_dependencies() {
     let idx = repo_index();
-    let mut violations = dag::check_core_zero_dioxus(&idx.graph);
-    violations.extend(dag::check_core_zero_platform_crates(&idx.graph));
-    assert_no_violations("Framework- & platform-agnostic packages/core/*", &violations);
+    assert_no_violations(
+        "Platform-agnostic packages/core/*",
+        &dag::check_core_zero_platform_crates(&idx.graph),
+    );
 }
 
 /// Enforces [INV:core-zero-native-cxx].
@@ -85,8 +104,8 @@ fn framework_rpc_and_server_layer_purity() {
         "expected `packages/framework/sync` to be registered and scanned by [INV:sync-sans-io-purity]"
     );
     assert!(
-        rpc_dag::workspace_has_sync_dioxus_and_web_crates(&idx.graph),
-        "expected `packages/framework/sync-dioxus` and `packages/framework/sync-web` to be registered and scanned by purity guards"
+        rpc_dag::workspace_has_sync_view_and_web_crates(&idx.graph),
+        "expected `packages/framework/sync-view` and `packages/framework/sync-web` to be registered and scanned by purity guards"
     );
     assert!(
         rpc_dag::workspace_has_sync_server_crate(&idx.graph),
@@ -94,7 +113,7 @@ fn framework_rpc_and_server_layer_purity() {
     );
     let violations = rpc_dag::check_framework_rpc_server_purity(&idx.graph);
     assert_no_violations(
-        "Framework RPC/server/sync layer purity (zero serde_json; zero tokio/hyper/axum/wasip2/smol/tungstenite/dioxus/web-sys in sans-I/O crates; zero core -> framework deps)",
+        "Framework RPC/server/sync layer purity (zero serde_json; zero tokio/hyper/axum/wasip2/smol/tungstenite/web-sys in sans-I/O crates; zero core -> framework deps)",
         &violations,
     );
 }
@@ -116,7 +135,7 @@ fn no_link_in_core_or_backends() {
     let idx = repo_index();
     let violations = link_eviction_guard::check_no_link_in_core_or_backends(idx);
     assert_no_violations(
-        "Zero NV Link/LinkTarget/LinkRel/LinkRow/NV_TEXT_RUN_FLAG_LINK/NodeKind::Link/openable_link definitions or references in packages/core/* and packages/backends/* ([INV:no-link-in-core-or-backends])",
+        "Zero NV Link/LinkTarget/LinkRel/LinkValue/NV_TEXT_RUN_FLAG_LINK/NodeKind::Link/openable_link definitions or references in packages/core/* and packages/backends/* ([INV:no-link-in-core-or-backends])",
         &violations,
     );
 }
@@ -214,7 +233,7 @@ fn no_duplicate_functions_workspace_wide() {
     assert_staged_ratchet(
         Stage::Post1B1D,
         "Pre-existing baselined duplicate functions",
-        71,
+        49,
         &report.allowlisted_violations,
     );
 }
@@ -265,7 +284,7 @@ fn cross_file_enums_converters_and_match_tables() {
     assert_staged_ratchet(
         Stage::Post1B1D,
         "Cross-file duplicate enums, redundant NV->NV converters, discriminant matches, core str tables",
-        57,
+        56,
         &violations,
     );
 }

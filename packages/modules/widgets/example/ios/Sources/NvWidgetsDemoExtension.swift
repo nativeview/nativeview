@@ -35,7 +35,7 @@ private struct NvTodosDemoWidget: Widget {
             NvWidgetRootView(scene: entry.scene)
         }
         .configurationDisplayName("NV Tasks")
-        .description("Interactive task checklist powered by NV Dioxus widgets.")
+        .description("Interactive task checklist powered by NV widgets.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular])
         .contentMarginsDisabled()
     }

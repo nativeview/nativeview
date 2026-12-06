@@ -476,6 +476,25 @@ impl DirectEventBus {
         self.state.borrow().retained.len()
     }
 
+    /// Copies all cached retained event snapshots from `prev` without firing subscribers (used
+    /// when rebuilding a surface across state restore while preserving live host state).
+    pub(crate) fn copy_retained_from(&self, prev: &Self) {
+        if self == prev {
+            return;
+        }
+        let snapshots: Vec<(HostServiceId, u32, Vec<u8>)> = {
+            let st = prev.state.borrow();
+            st.retained
+                .iter()
+                .map(|e| (e.service_id, e.event_id, e.payload.clone()))
+                .collect()
+        };
+        let mut dst = self.state.borrow_mut();
+        for (svc, ev, payload) in snapshots {
+            Self::upsert_retained_locked(&mut dst, svc, ev, &payload);
+        }
+    }
+
     /// Clears cached retained snapshots (called on host unbind/rebind).
     pub fn clear_retained(&self) {
         self.state.borrow_mut().retained.clear();

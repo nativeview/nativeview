@@ -22,14 +22,14 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
 use nativeview_sync::{RoomConfig, RoomId};
 use nativeview_sync_server::{
-    RoomRegistry, SyncWireServer, SyncWireServerConfig, UiHostAppFactory, UiHostPool,
-    UiHostPoolConfig,
+    RoomRegistry, SyncWireServer, SyncWireServerConfig, UiHostPool, UiHostPoolConfig,
+    UiHostAppFactory,
 };
 use nativeview_wire::{NvWireServer, NvWireServerConfig, generate_bearer_token};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::{
     DEFAULT_STUDIO_ROOM_NAME, STUDIO_ROOM_ID, make_studio_live_room_surface, parse_sha256_hex,
 };
 

@@ -16,7 +16,7 @@ use nativeview_charts::{
     Chart, ChartEvent, ChartKind, ChartPalette, ChartSpec, WebSvgOptions, chart_selection_of,
     write_web_svg_inner_with_options,
 };
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(target_arch = "wasm32")]
 use nativeview_charts::ChartSelection;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::{Accessibility, Layout};

@@ -1,11 +1,10 @@
-#![cfg(feature = "view")]
-//! End-to-end tests for `nativeview-sync-server`'s zero-Dioxus `view` feature:
-//! 1. `UiHostPool::spawn_view_session` + `open_html_dsd_stream_view` driving `ReactiveSurface`
+//! End-to-end tests for `nativeview-sync-server`'s `nativeview-view` host sessions:
+//! 1. `UiHostPool::spawn_session` + `open_html_dsd_stream` driving `ReactiveSurface`
 //!    with `RoomProvider`, `LiveSlot`, and `LiveInputSlot` (verifying DSD initial HTML, targeted
 //!    `<template shadowrootmode="open">` updates, `LiveInputSlot` immutability, and 0 wakes on
 //!    30 Hz cursor-only presence ticks).
-//! 2. `SyncWireServer` with `with_view_thin_client_selector` (`NvWireProjection`) +
-//!    `ViewWireSyncTransport`: verifying bidirectional CRDT <-> thin `ReactiveSurface` live sync
+//! 2. `SyncWireServer` with `with_thin_client_selector` (`NvWireProjection`) +
+//!    `WireSyncTransport`: verifying bidirectional CRDT <-> thin `ReactiveSurface` live sync
 //!    over loopback QUIC.
 
 use core::sync::atomic::{AtomicUsize, Ordering};
@@ -22,12 +21,10 @@ use nativeview_store::{NodeStore, RealizationOrder};
 use nativeview_sync::{
     AllowAllPolicy, PeerId, RoomConfig, RoomId, RoomStatus, SyncCounterKey, SyncKey,
 };
-use nativeview_sync_server::view::{
-    open_html_dsd_stream, ThinClientSelector, UiHostAppFactory, WireSyncTransport,
-};
 use nativeview_sync_server::{
-    HtmlDsdConfig, NvWireProjection, PresenceSubscription, RoomRegistry, SyncWireServer,
-    SyncWireServerConfig, UiHostPool, UiHostPoolConfig,
+    open_html_dsd_stream, HtmlDsdConfig, NvWireProjection, PresenceSubscription, RoomRegistry,
+    SyncWireServer, SyncWireServerConfig, ThinClientSelector, UiHostAppFactory, UiHostPool,
+    UiHostPoolConfig, WireSyncTransport,
 };
 use nativeview_sync_view::{
     use_synced_counter, use_synced_state, LiveInputSlot, LiveSlot, RoomHandle, RoomProvider,
@@ -230,14 +227,14 @@ async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_serve
         Arc::clone(&wire),
         registry.clone(),
         Some(pool.clone()),
-        SyncWireServerConfig::default().with_view_thin_client_selector(selector),
+        SyncWireServerConfig::default().with_thin_client_selector(selector),
     )
     .expect("attach sync wire server");
 
     let quic_port = wire.quic_addr().port();
     let cert_sha = wire.cert_sha256();
 
-    // 1. Connect thin NV02 client backed by server-side `ReactiveSurface` (`ViewThinClientSelector`).
+    // 1. Connect thin NV02 client backed by server-side `ReactiveSurface` (`ThinClientSelector`).
     let thin_uri = NvWireUri {
         host: "127.0.0.1".to_owned(),
         quic_port: Some(quic_port),
@@ -293,7 +290,7 @@ async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_serve
         "thin client must receive initial ReactiveSurface SceneKeyframe"
     );
 
-    // 2. Connect a `ViewWireSyncTransport` CRDT peer (`nativeview_sync_view::RoomHandle`) and mutate!
+    // 2. Connect a `WireSyncTransport` CRDT peer (`nativeview_sync_view::RoomHandle`) and mutate!
     let peer_room = RoomHandle::local_client(room_id, PeerId::new(42));
     let peer_uri = NvWireUri {
         host: "127.0.0.1".to_owned(),
@@ -315,7 +312,7 @@ async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_serve
         ReconnectConfig::default(),
         None,
     )
-    .expect("connect ViewWireSyncTransport");
+    .expect("connect WireSyncTransport");
 
     let deadline = Instant::now() + Duration::from_secs(3);
     while Instant::now() < deadline {
@@ -328,7 +325,7 @@ async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_serve
     assert_eq!(
         peer_room.status(),
         RoomStatus::Connected,
-        "ViewWireSyncTransport peer must join and connect"
+        "WireSyncTransport peer must join and connect"
     );
 
     peer_room
@@ -370,11 +367,11 @@ async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_serve
     }
     assert!(
         saw_delta,
-        "thin ReactiveSurface client must receive live CommandDelta from ViewWireSyncTransport mutation, store had: {}",
+        "thin ReactiveSurface client must receive live CommandDelta from WireSyncTransport mutation, store had: {}",
         collect_store_text(replica.store())
     );
 
-    // 3. Server-side `mutate_room_doc` propagates back to `ViewWireSyncTransport` peer too!
+    // 3. Server-side `mutate_room_doc` propagates back to `WireSyncTransport` peer too!
     sync_server
         .mutate_room_doc(room_id, |doc| {
             Ok(vec![doc.set_lww(
@@ -401,11 +398,11 @@ async fn view_thin_client_and_view_wire_transport_sync_live_over_sync_wire_serve
     }
     assert!(
         peer_saw_server_edit,
-        "ViewWireSyncTransport peer must receive authoritative server CRDT mutation"
+        "WireSyncTransport peer must receive authoritative server CRDT mutation"
     );
 
     // 4. Thin-client `EventBatch` press -> `ReactiveSurface::dispatch_events` ->
-    //    `flush_host_records` -> CRDT broadcast to `ViewWireSyncTransport` peer AND thin client!
+    //    `flush_host_records` -> CRDT broadcast to `WireSyncTransport` peer AND thin client!
     let inc_btn = replica
         .store()
         .get_by_test_id("inc-btn")
@@ -539,12 +536,12 @@ async fn non_visual_reactive_wake_flushes_host_records_immediately() {
     });
 
     let sub = registry
-        .open_view_ui_subscription(room_id, PresenceSubscription::Full, now_ms())
-        .expect("open_view_ui_subscription");
+        .open_ui_subscription(room_id, PresenceSubscription::Full, now_ms())
+        .expect("open_ui_subscription");
     let (_initial, session) = pool
-        .spawn_view_session(sub, factory, NvWireProjection::new, 16, None, |_out| {})
+        .spawn_session(sub, factory, NvWireProjection::new, 16, None, |_out| {})
         .await
-        .expect("spawn_view_session");
+        .expect("spawn_session");
 
     // Mutate `TRIGGER_KEY` -> non-visual effect writes `DERIVED_KEY = 420` -> must flush immediately!
     let mut outbound = Vec::new();

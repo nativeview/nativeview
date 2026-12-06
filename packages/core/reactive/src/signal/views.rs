@@ -501,7 +501,7 @@ impl<T: 'static> CopyProp<T> {
                 });
                 DerivedPropId::new(idx, 1)
             };
-            core.scopes.nodes[scope.index as usize]
+            core.scopes.records[scope.index as usize]
                 .owned_derived_props
                 .push(id);
             Self {
@@ -510,6 +510,12 @@ impl<T: 'static> CopyProp<T> {
                 _marker: PhantomData,
             }
         })
+    }
+
+    /// Returns `true` if this copy prop reads reactive state rather than a static stored value.
+    #[inline]
+    pub const fn is_reactive(self) -> bool {
+        unpack_copy_prop(self.tagged_index).0 != COPY_PROP_STORED
     }
 
     #[track_caller]

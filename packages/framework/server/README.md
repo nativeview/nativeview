@@ -40,7 +40,7 @@ let _server = Server::new(
 
 ## Invariants
 
-- Zero `tokio`, `hyper`, `axum`, `dioxus`, or `serde_json` runtime dependencies; compiles cleanly to `wasm32-wasip2` and `wasm32-unknown-unknown`.
+- Zero `tokio`, `hyper`, `axum`, or `serde_json` runtime dependencies; compiles cleanly to `wasm32-wasip2` and `wasm32-unknown-unknown`.
 - `Server` is `Clone + Send + Sync + 'static` on native targets so `tower_service::Service` wrappers mount cleanly in Axum/Hyper.
 
 ## Verification

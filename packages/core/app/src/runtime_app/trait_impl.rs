@@ -1,0 +1,232 @@
+//! [`Drop`] and [`nativeview_engine::RuntimeApp`] implementations for [`ReactiveRuntimeApp`].
+
+use std::sync::Arc;
+
+use nativeview_abi::{
+    FrameId, HostServiceId, NvBufferSlice, NvDirectHostEnv, NvHostCallbacks, NvPropsRef,
+    ValidatedEvents, METHOD_WINDOW_REQUEST_FRAME, SERVICE_WINDOW,
+};
+use nativeview_engine::{AppFrame, CapabilityUnsupported, HotPatchMsg, RuntimeApp, WakeBridge};
+use nativeview_interop::traits::reactive::dispatch_window_inset_events;
+use nativeview_reactive::{in_scope, ScopeId};
+use nativeview_store::NodeStore;
+
+use super::ReactiveRuntimeApp;
+
+/// Provenance-preserving wrapper for an opaque C host context pointer passed to
+/// `NvHostCallbacks::invoke(SERVICE_WINDOW, METHOD_WINDOW_REQUEST_FRAME)`.
+#[derive(Clone, Copy)]
+struct SendOpaquePtr(*mut core::ffi::c_void);
+
+// SAFETY: The embedding host guarantees `host_ctx` is valid for thread-safe
+// `METHOD_WINDOW_REQUEST_FRAME` calls until `bind_host(None)` or `Drop`, both of which
+// synchronize with any in-flight callback via `WakeBridge::clear_sink()`.
+unsafe impl Send for SendOpaquePtr {}
+// SAFETY: Same host lifecycle and `WakeBridge::clear_sink()` synchronization guarantee as `Send`.
+unsafe impl Sync for SendOpaquePtr {}
+
+impl Drop for ReactiveRuntimeApp {
+    fn drop(&mut self) {
+        self.surface.clear_wake_sink();
+        if !self.has_external_wake_bridge {
+            self.wake.bridge().clear_sink();
+        }
+        let direct_host = self.direct_host.clone();
+        let direct_events = self.direct_events.clone();
+        self.surface.run_in_runtime(|| {
+            in_scope(ScopeId::ROOT, || {
+                direct_host.unbind_for_drop();
+                direct_events.clear_all();
+            });
+        });
+    }
+}
+
+impl RuntimeApp for ReactiveRuntimeApp {
+    fn render_frame(&mut self, frame_id: FrameId) -> AppFrame<'_> {
+        self.clear_internal_wake_pending();
+        let first_mount = !self.surface.is_mounted();
+        let _ = self.surface.reconcile_frame(frame_id);
+        if !first_mount && self.surface.last_changes().is_empty() {
+            return AppFrame::Clean;
+        }
+        AppFrame::Direct {
+            changes: self.surface.last_changes(),
+        }
+    }
+
+    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
+        if events.is_empty() {
+            return false;
+        }
+        let mut command_dirty = false;
+        for ev in events.iter() {
+            if ev.is_custom() && ev.node().raw() == 0 {
+                let cmds = &self.host_commands;
+                let name = ev.custom_name();
+                let data = ev.custom_data();
+                self.surface.run_in_runtime(|| cmds.push(name, data));
+                command_dirty = true;
+            }
+        }
+        let surface_dirty = self.surface.dispatch_events(events);
+        command_dirty || surface_dirty
+    }
+
+    fn take_close_request(&mut self) -> bool {
+        self.surface.take_close_request()
+    }
+
+    fn take_unconsumed_key(&mut self) -> bool {
+        self.surface.take_unconsumed_key()
+    }
+
+    fn direct_store(&self) -> Option<&NodeStore> {
+        Some(self.surface.store())
+    }
+
+    fn direct_store_mut(&mut self) -> Option<&mut NodeStore> {
+        Some(self.surface.store_mut())
+    }
+
+    fn poll_async_work(&mut self) -> bool {
+        self.clear_internal_wake_pending();
+        self.surface.poll_work(self.wake.waker())
+    }
+
+    fn install_wake_bridge(&mut self, wake: Arc<WakeBridge>) -> bool {
+        if !self.has_external_wake_bridge {
+            self.wake.bridge().clear_sink();
+        }
+        self.has_external_wake_bridge = true;
+        let bridge_for_shared = Arc::clone(&wake);
+        self.surface.set_wake_sink(Arc::new(move || {
+            bridge_for_shared.trigger();
+        }));
+        let had_pending = self.wake.install(wake);
+        // Re-arm the surface's host waker onto the newly installed WakeBridge so already-parked
+        // tasks wake the new bridge instead of the silenced old waker.
+        let surface_woken = self
+            .surface
+            .runtime()
+            .surface_waker()
+            .arm_waker(self.wake.waker());
+        had_pending
+            || surface_woken
+            || self.surface.shared_bridge().has_dirty()
+            || self.surface.runtime().has_dirty_work()
+    }
+
+    fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, CapabilityUnsupported> {
+        #[cfg(feature = "hot-reload")]
+        {
+            Ok(self.surface.enqueue_hot_patch(patch))
+        }
+        #[cfg(not(feature = "hot-reload"))]
+        {
+            let _ = patch;
+            Err(CapabilityUnsupported)
+        }
+    }
+
+    fn set_props(&mut self, props: NvPropsRef<'_>) -> Result<bool, CapabilityUnsupported> {
+        let host_props = &self.host_props;
+        let changed = self
+            .surface
+            .run_in_runtime(|| host_props.replace_from_props(props));
+        Ok(changed)
+    }
+
+    fn drain_emitted_events(&mut self) -> Result<ValidatedEvents<'_>, CapabilityUnsupported> {
+        self.event_emitter.drain_into(&mut self.emitted_drain);
+        Ok(self.emitted_drain.as_validated())
+    }
+
+    fn supports_state(&self) -> bool {
+        true
+    }
+
+    fn snapshot_state(&mut self) -> Result<&[u8], CapabilityUnsupported> {
+        Ok(self.snapshot_all_state())
+    }
+
+    fn restore_state(&mut self, state: &[u8]) -> Result<(), CapabilityUnsupported> {
+        let _ = self.restore_state_checked(state);
+        Ok(())
+    }
+
+    fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) {
+        if self.has_external_wake_bridge {
+            return;
+        }
+        match callbacks.and_then(|cb| cb.invoke.map(|invoke| (cb.host_ctx, invoke))) {
+            Some((host_ctx, invoke)) => {
+                let host_ctx = SendOpaquePtr(host_ctx);
+                self.wake.bridge().set_sink(Arc::new(move || {
+                    let host_ctx = host_ctx;
+                    let mut out_len = 0usize;
+                    // SAFETY: `bind_host(None)` and `Drop` call `clear_sink()`, which acquires
+                    // the `WakeBridge` write lock and blocks until any in-flight call returns.
+                    unsafe {
+                        let _ = invoke(
+                            host_ctx.0,
+                            SERVICE_WINDOW,
+                            METHOD_WINDOW_REQUEST_FRAME,
+                            0,
+                            NvBufferSlice::EMPTY,
+                            core::ptr::null_mut(),
+                            0,
+                            &mut out_len,
+                        );
+                    }
+                }));
+            }
+            None => {
+                self.wake.bridge().clear_sink();
+            }
+        }
+    }
+
+    fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {
+        if batch.is_empty() {
+            return false;
+        }
+        let traits = &self.traits;
+        self.surface.run_in_runtime(|| {
+            dispatch_window_inset_events(batch, traits).is_some_and(|d| d.any_trait_changed)
+        })
+    }
+
+    fn bind_direct_host(&mut self, env: Option<NvDirectHostEnv>) {
+        let _ = self.bind_direct_host_sync(env);
+    }
+
+    fn dispatch_direct_completion(
+        &mut self,
+        local_req_id: u64,
+        status: i32,
+        payload: &[u8],
+    ) -> bool {
+        let direct_host = self.direct_host.clone();
+        self.surface.run_in_runtime(|| {
+            in_scope(ScopeId::ROOT, || {
+                direct_host.complete_in_root_scope(local_req_id, status, payload)
+            })
+        })
+    }
+
+    fn dispatch_direct_event(
+        &mut self,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: &[u8],
+    ) -> bool {
+        let direct_events = self.direct_events.clone();
+        self.surface.run_in_runtime(|| {
+            in_scope(ScopeId::ROOT, || {
+                direct_events.dispatch(service_id, event_id, flags, payload)
+            })
+        })
+    }
+}

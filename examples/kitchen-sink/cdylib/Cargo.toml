@@ -1,0 +1,23 @@
+[package]
+name = "nativeview-example-kitchen-sink"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Loadable `nv_get_interface` cdylib of `nativeview-example-kitchen-sink-app` (native hosts, `nv dev` and Tier-2 hot-swap)"
+
+# Only this leaf crate exports `nv_get_interface`: `nativeview-example-kitchen-sink-app` is an rlib other crates
+# link, so an export there would duplicate the symbol in every artifact linking two apps
+# [INV:app-export-leaf-only].
+[lib]
+name = "nativeview_example_kitchen_sink"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+nativeview-example-kitchen-sink-app = { workspace = true, default-features = true }
+nativeview-engine = { workspace = true }
+
+[lints]
+workspace = true

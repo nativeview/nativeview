@@ -1,5 +1,4 @@
-//! Apples-to-apples `ReactiveSurface` (`nativeview-view`) Criterion benchmarks mirroring
-//! `benches/dioxus.rs` and core reactive workloads:
+//! `ReactiveSurface` (`nativeview-view`) Criterion benchmarks for core reactive workloads:
 //! - Counter surface initial frame NV02 render, Press -> incremental NV02 diff, and Tier-1 hot patch
 //! - 32-row mount + NV02 encode
 //! - 32-node same-value and changed-value reactive updates (scalar, `TypedStyle`, `FlatStr`)
@@ -38,7 +37,7 @@ fn find_pressable_node_id(store: &NodeStore) -> NodeId {
 fn bench_counter_surface(c: &mut Criterion) {
     let mut group = c.benchmark_group("reactive_view");
 
-    // 1. Initial frame mount + NV02 render (mirrors dioxus/initial_frame_render).
+    // 1. Initial frame mount + NV02 render .
     group.bench_function("initial_frame_render", |b| {
         b.iter_batched(
             create_bench_reactive_surface,

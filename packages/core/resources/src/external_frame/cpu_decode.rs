@@ -2,6 +2,8 @@
 //! `NV12`, 10-bit MSB-aligned bi-planar `P010` with HLG/PQ soft tone-mapping, and tri-planar
 //! `YUV420_888` across Rec.601 / Rec.709 / BT.2020 full and video quantization ranges).
 
+use nativeview_abi::codec::ByteReader;
+
 use super::{
     ExternalFrame, ExternalFrameLease, FrameColorRange, FrameColorSpace, FramePixelFormat,
     FrameTransfer,
@@ -151,27 +153,27 @@ struct P010Layout<'a> {
     mat: (f32, f32, f32, f32),
 }
 
+/// Decodes the validated planes row by row: per row one `Y` reader (a 10-bit-in-16 LE sample per
+/// pixel) and one interleaved `CbCr` reader (a sample pair per 2 pixels, read once per pair).
 #[inline]
-fn decode_p010_rows(p: &P010Layout<'_>, scratch: &mut [u8], mut encode: impl FnMut(f32, f32, f32) -> [u8; 4]) {
+fn decode_p010_rows(p: &P010Layout<'_>, scratch: &mut [u8], mut encode: impl FnMut(f32, f32, f32) -> [u8; 4]) -> Option<()> {
     let (cr_r, cb_g, cr_g, cb_b) = p.mat;
-    for row in 0..p.h {
-        let y_row = &p.y_plane[row * p.y_stride..row * p.y_stride + p.y_row_bytes];
-        let uv_base = (row >> 1) * p.uv_stride;
-        let uv_row = &p.uv_plane[uv_base..uv_base + p.uv_row_bytes];
-        let dst_row = &mut scratch[row * p.w * 4..(row + 1) * p.w * 4];
-        for col in 0..p.w {
-            let yi = col * 2;
-            let y10 = u16::from_le_bytes([y_row[yi], y_row[yi + 1]]) >> 6;
-            let uvi = (col >> 1) * 4;
-            let cb10 = u16::from_le_bytes([uv_row[uvi], uv_row[uvi + 1]]) >> 6;
-            let cr10 = u16::from_le_bytes([uv_row[uvi + 2], uv_row[uvi + 3]]) >> 6;
-            let y = (f32::from(y10) - p.y_off) * p.y_inv;
-            let cb = (f32::from(cb10) - 512.0) * p.uv_inv;
-            let cr = (f32::from(cr10) - 512.0) * p.uv_inv;
-            let px = col * 4;
-            dst_row[px..px + 4].copy_from_slice(&encode(y + cr_r * cr, y - cb_g * cb - cr_g * cr, y + cb_b * cb));
+    for (row, dst_row) in scratch.chunks_exact_mut(p.w * 4).take(p.h).enumerate() {
+        let y_start = row * p.y_stride;
+        let mut y_r = ByteReader::new(p.y_plane.get(y_start..y_start + p.y_row_bytes)?);
+        let uv_start = (row >> 1) * p.uv_stride;
+        let mut uv_r = ByteReader::new(p.uv_plane.get(uv_start..uv_start + p.uv_row_bytes)?);
+        let (mut cb, mut cr) = (0.0, 0.0);
+        for (col, px) in dst_row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            if col & 1 == 0 {
+                cb = (f32::from(uv_r.read_u16().ok()? >> 6) - 512.0) * p.uv_inv;
+                cr = (f32::from(uv_r.read_u16().ok()? >> 6) - 512.0) * p.uv_inv;
+            }
+            let y = (f32::from(y_r.read_u16().ok()? >> 6) - p.y_off) * p.y_inv;
+            *px = encode(y + cr_r * cr, y - cb_g * cb - cr_g * cr, y + cb_b * cb);
         }
     }
+    Some(())
 }
 
 fn decode_p010(frame: &ExternalFrame, guard: &super::CpuPlanesGuard<'_>, w: usize, h: usize, scratch: &mut Vec<u8>) -> Option<usize> {
@@ -208,7 +210,7 @@ fn decode_p010(frame: &ExternalFrame, guard: &super::CpuPlanesGuard<'_>, w: usiz
         FrameTransfer::Srgb | FrameTransfer::Unspecified => decode_p010_rows(&layout, dst, |r, g, b| {
             [clamp_u8(b * 255.0), clamp_u8(g * 255.0), clamp_u8(r * 255.0), 255]
         }),
-    }
+    }?;
     Some(out_len)
 }
 

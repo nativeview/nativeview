@@ -103,11 +103,13 @@ impl Drop for FlushFlagGuard {
 /// RAII guard ensuring an effect's `ObserverFrame` is always popped on unwind.
 struct EffectObserverGuard {
     rt: Rc<RuntimeInner>,
+    prev_untrack_depth: u32,
     committed: bool,
 }
 
 impl EffectObserverGuard {
     fn enter(rt: Rc<RuntimeInner>, _eid: EffectId) -> Self {
+        let prev_untrack_depth = rt.untrack_depth.replace(0);
         {
             let mut core = rt.core.borrow_mut();
             let scratch = core.take_dep_scratch();
@@ -115,12 +117,14 @@ impl EffectObserverGuard {
         }
         Self {
             rt,
+            prev_untrack_depth,
             committed: false,
         }
     }
 
     fn commit(mut self, eid: EffectId) {
         self.committed = true;
+        self.rt.untrack_depth.set(self.prev_untrack_depth);
         let mut core = self.rt.core.borrow_mut();
         let new_deps = core
             .observer_stack
@@ -155,6 +159,7 @@ impl Drop for EffectObserverGuard {
         if self.committed {
             return;
         }
+        self.rt.untrack_depth.set(self.prev_untrack_depth);
         let mut core = self.rt.core.borrow_mut();
         if let Some(frame) = core.observer_stack.pop() {
             core.return_dep_scratch(frame.deps);
@@ -232,7 +237,7 @@ fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
                 });
                 EffectId::new(idx, 1)
             };
-            core.scopes.nodes[scope.index as usize].owned_effects.push(id);
+            core.scopes.records[scope.index as usize].owned_effects.push(id);
             core.mark_effect_dirty(id, true);
             id
         };

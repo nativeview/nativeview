@@ -9,7 +9,7 @@ use nativeview_abi::{
     EventBatchBuf, EventEnum, EventFlags, Key64, NodeId, NvAbi, SurfaceId, TimestampUs,
     ValidatedEvent,
 };
-use nativeview_store::{NvTable, Str, Transaction};
+use nativeview_store::{NvTable, Str};
 
 pub use input_hints::{AutofillHint, InputKind, InputMode};
 
@@ -65,44 +65,6 @@ pub struct TextInput {
     /// force native hosts to reset displayed text even when `value` matches the prior value).
     #[effect(paint)]
     pub value_gen: u32,
-}
-
-/// Owned value-keyed snapshot for writing a [`TextInput`] row through `nativeview_dioxus::table_attr`.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct TextInputRow {
-    pub value: String,
-    pub placeholder: String,
-    pub pattern: String,
-    pub multiline: bool,
-    pub secure: bool,
-    pub read_only: bool,
-    pub required: bool,
-    pub input_kind: InputKind,
-    pub input_mode: InputMode,
-    pub autofill: Option<AutofillHint>,
-    pub min_length: Option<u16>,
-    pub max_length: Option<u16>,
-    pub value_gen: u32,
-}
-
-impl TextInputRow {
-    /// Writes every data field of `row` onto `node`'s [`TextInput`] row inside `tx`.
-    pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
-        tx.edit::<TextInput>(node)
-            .value(&row.value)
-            .placeholder(&row.placeholder)
-            .pattern(&row.pattern)
-            .multiline(row.multiline)
-            .secure(row.secure)
-            .read_only(row.read_only)
-            .required(row.required)
-            .input_kind(row.input_kind)
-            .input_mode(row.input_mode)
-            .autofill(row.autofill)
-            .min_length(row.min_length)
-            .max_length(row.max_length)
-            .value_gen(row.value_gen);
-    }
 }
 
 /// Extension helpers for emitting [`TextInputEvent`] records into an [`EventBatchBuf`].
@@ -363,7 +325,7 @@ mod tests {
     fn text_input_row_write_and_event_batch_roundtrip() {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
-        let row = TextInputRow {
+        let row = TextInputValue {
             value: "seed".to_owned(),
             placeholder: "Type".to_owned(),
             pattern: "[a-z]+".to_owned(),
@@ -382,7 +344,7 @@ mod tests {
             let mut tx = store.tx();
             let n = tx.create();
             tx.set_children(NodeId::ROOT, &[n]);
-            TextInputRow::write(&mut tx, n, &row);
+            row.write(&mut tx, n);
             tx.commit_into(&mut changes);
             n
         };

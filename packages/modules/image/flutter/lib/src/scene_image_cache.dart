@@ -2,15 +2,21 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:nativeview_host/nativeview_host.dart';
+
+import 'asset_path.dart';
 
 /// Bounded-LRU async `ui.Image` decoder & cache supporting `data:image/png;base64,...`,
-/// `data:image/rgba;width=W;height=H;base64,...`, and `file://...` URIs.
+/// `data:image/rgba;width=W;height=H;base64,...`, `file://...`, and bundled `asset://<rel>`
+/// (`assets/<rel>` in [assetBundle], default [rootBundle]) URIs.
 class NvSceneImageCache {
-  NvSceneImageCache({this.maxEntries = 128}) : assert(maxEntries > 0);
+  NvSceneImageCache({this.maxEntries = 128, this.assetBundle}) : assert(maxEntries > 0);
+
+  /// Bundle `asset://` URIs resolve in; `null` uses [rootBundle].
+  final AssetBundle? assetBundle;
 
   static const int maxImageDimension = 16384;
   static const int maxRawRgbaBytes = 64 * 1024 * 1024;
@@ -68,7 +74,7 @@ class NvSceneImageCache {
     final gen = ++_generation;
     Future<ui.Image?> pending;
     try {
-      pending = (decode ?? () => decodeImageUri(key))();
+      pending = (decode ?? () => decodeImageUri(key, assetBundle: assetBundle))();
     } catch (_) {
       _markFailed(key);
       return Future<ui.Image?>.value(null);
@@ -139,6 +145,28 @@ class NvSceneImageCache {
     _inFlight.remove(key);
   }
 
+  /// Trims decoded entries to a fraction of capacity (`maxEntries ~/ 2`, `maxEntries ~/ 4`, `0`)
+  /// in response to OS memory pressure ([NvMemoryPressureLevel]), keeping repeated trims idempotent.
+  void trimMemory(NvMemoryPressureLevel level) {
+    if (_disposed) return;
+    switch (level) {
+      case NvMemoryPressureLevel.critical:
+        clear();
+      case NvMemoryPressureLevel.background:
+        _evictDownTo(maxEntries ~/ 4);
+      case NvMemoryPressureLevel.moderate:
+        _evictDownTo(maxEntries ~/ 2);
+    }
+  }
+
+  void _evictDownTo(int target) {
+    while (_entries.length > target) {
+      final oldestKey = _entries.keys.first;
+      final evicted = _entries.remove(oldestKey);
+      evicted?.dispose();
+    }
+  }
+
   /// Clears all cached [ui.Image] entries, disposes their GPU/memory handles, and invalidates
   /// every in-flight decode so stale completions are disposed and discarded.
   void clear() {
@@ -158,7 +186,9 @@ class NvSceneImageCache {
 
   /// Decodes `data:image/png;base64,...`, `data:image/rgba;width=W;height=H;base64,...`,
   /// or `file://...` into a Flutter [ui.Image].
-  static Future<ui.Image?> decodeImageUri(String rawUri) async {
+  static Future<ui.Image?> decodeImageUri(String rawUri, {AssetBundle? assetBundle}) async {
+    final assetRel = NvAssetPath.stripScheme(rawUri);
+    if (assetRel != null) return decodeAssetUri(assetRel, assetBundle ?? rootBundle);
     final trimmed = rawUri.trim();
     if (trimmed.isEmpty) return null;
     final lower = trimmed.toLowerCase();
@@ -248,6 +278,22 @@ class NvSceneImageCache {
     }
 
     return null;
+  }
+
+  /// Decodes the percent-encoded `asset://` payload [rel] from `assets/<rel>` in [bundle] under the
+  /// shared nativeview-assets path policy and byte cap (`null` when refused, missing, or
+  /// undecodable).
+  static Future<ui.Image?> decodeAssetUri(String rel, AssetBundle bundle) async {
+    final decoded = NvAssetPath.decodeRelative(rel);
+    if (decoded.status != NvAssetPathStatus.ok) return null;
+    final ByteData data;
+    try {
+      data = await bundle.load('${NvAssetPath.bundleDir}${decoded.path}');
+    } catch (_) {
+      return null;
+    }
+    if (data.lengthInBytes == 0 || data.lengthInBytes > NvAssetPath.maxBytes) return null;
+    return decodeEncodedBytes(data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes));
   }
 
   /// Decodes one encoded image (PNG, JPEG, WebP, GIF first frame, … as the engine supports).

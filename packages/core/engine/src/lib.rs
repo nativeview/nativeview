@@ -50,7 +50,7 @@ pub use focus_query::press_focus_target;
 pub use tracker::InteractionTracker;
 
 pub use hotreload::{
-    hot_patch_template_key, HotPatchDecodeError, HotPatchMsg, HOT_PATCH_VERSION,
+    HotPatchDecodeError, HotPatchMsg, HOT_PATCH_VERSION,
     HOT_PATCH_WIRE_MAGIC,
 };
 pub use persistence::{

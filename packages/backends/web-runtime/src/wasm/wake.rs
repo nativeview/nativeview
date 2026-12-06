@@ -281,3 +281,52 @@ pub fn browser_viewport(container: &web_sys::Element) -> Viewport {
         scale_factor: scale,
     }
 }
+
+/// Owns a `document` `visibilitychange` listener that dispatches `MemoryPressureLevel::Background`
+/// to `session` whenever the tab becomes hidden, removing the listener cleanly on `Drop`.
+pub(crate) struct VisibilityMemoryPressureGuard {
+    on_visibility: Option<Closure<dyn FnMut(web_sys::Event)>>,
+}
+
+impl VisibilityMemoryPressureGuard {
+    pub(crate) fn install(
+        window: &web_sys::Window,
+        session: &std::rc::Rc<std::cell::RefCell<crate::session::WebAppSession>>,
+    ) -> Option<Self> {
+        let weak = std::rc::Rc::downgrade(session);
+        let on_visibility = Closure::<dyn FnMut(web_sys::Event)>::new(move |_ev: web_sys::Event| {
+            let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+                return;
+            };
+            if doc.hidden() || doc.visibility_state() == web_sys::VisibilityState::Hidden {
+                if let Some(sess) = weak.upgrade()
+                    && let Ok(guard) = sess.try_borrow()
+                {
+                    let _ = guard.notify_memory_pressure(nativeview_abi::MemoryPressureLevel::Background);
+                }
+            }
+        });
+        let doc = window.document()?;
+        doc.add_event_listener_with_callback(
+            "visibilitychange",
+            on_visibility.as_ref().unchecked_ref(),
+        )
+        .ok()?;
+        Some(Self {
+            on_visibility: Some(on_visibility),
+        })
+    }
+}
+
+impl Drop for VisibilityMemoryPressureGuard {
+    fn drop(&mut self) {
+        if let Some(on_vis) = self.on_visibility.take()
+            && let Some(doc) = web_sys::window().and_then(|w| w.document())
+        {
+            let _ = doc.remove_event_listener_with_callback(
+                "visibilitychange",
+                on_vis.as_ref().unchecked_ref(),
+            );
+        }
+    }
+}

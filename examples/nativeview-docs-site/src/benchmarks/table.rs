@@ -1,12 +1,16 @@
 //! Semantic sortable & filterable `nativeview_ui::Table` for all live benchmark metrics in
 //! `benchmarks/baseline.json`.
 
-use nativeview_dioxus::prelude::*;
+use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_docs::use_docs_state;
+use nativeview_reactive::{LocalSignal, Signal};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::FlexWrap;
 use nativeview_ui::{
     Badge, BadgeVariant, Input, Table, TableAlign, TableBody, TableCell, TableHead,
     TableHeaderCell, TableRow, TableSortDirection,
 };
+use nativeview_view::{component, AnyView, Match, Node, Text, View};
 
 use super::data::{
     BASELINE_BENCHMARKS, BenchCategory, EmbeddedBaselineEntry, classify_metric, format_ns,
@@ -22,12 +26,12 @@ enum SortCol {
 }
 
 fn apply_sort(
-    mut sort_col: Signal<SortCol>,
-    mut sort_dir: Signal<TableSortDirection>,
+    sort_col: LocalSignal<SortCol>,
+    sort_dir: LocalSignal<TableSortDirection>,
     col: SortCol,
 ) {
-    if sort_col() == col {
-        let next = if sort_dir() == TableSortDirection::Ascending {
+    if sort_col.get() == col {
+        let next = if sort_dir.get() == TableSortDirection::Ascending {
             TableSortDirection::Descending
         } else {
             TableSortDirection::Ascending
@@ -43,25 +47,12 @@ fn apply_sort(
     }
 }
 
-/// Full semantic sortable/filterable benchmark table (`nativeview_ui::Table`).
-#[component]
-pub fn BenchmarkMetricsTable(
+fn filtered_sorted_rows(
     category: BenchCategory,
-    #[props(default = false)] show_search: bool,
-    #[props(default = "bench-latest-table")] test_id: &'static str,
-) -> Element {
-    let state = use_docs_state();
-    let theme = state.read().theme();
-
-    let mut query = use_signal(String::new);
-    let sort_col = use_signal(|| SortCol::Median);
-    let sort_dir = use_signal(|| TableSortDirection::Ascending);
-
-    let query_val = query();
-    let q = query_val.trim();
-    let cur_col = sort_col();
-    let cur_dir = sort_dir();
-
+    q: &str,
+    cur_col: SortCol,
+    cur_dir: TableSortDirection,
+) -> Vec<&'static EmbeddedBaselineEntry> {
     let mut rows: Vec<&'static EmbeddedBaselineEntry> = BASELINE_BENCHMARKS
         .iter()
         .filter(|e| category == BenchCategory::All || classify_metric(e) == category)
@@ -91,120 +82,176 @@ pub fn BenchmarkMetricsTable(
             ord
         }
     });
+    rows
+}
 
-    let col_sort_state = |col: SortCol| (cur_col == col).then_some(cur_dir);
+/// Full semantic sortable/filterable benchmark table (`nativeview_ui::Table`).
+#[component]
+pub fn BenchmarkMetricsTable(
+    category: BenchCategory,
+    #[prop(default = false)] show_search: bool,
+    #[prop(default = "bench-latest-table")] test_id: &'static str,
+) -> impl View {
+    let state = use_docs_state();
 
-    rsx! {
-        view {
-            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(10.0),
-            if show_search {
-                view {
-                    nv_style: TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_row()
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .align_items(FlexAlign::Center)
-                        .flex_wrap(FlexWrap::Wrap)
-                        .gap(10.0),
-                    view {
-                        nv_style: TypedStyle::new().min_width_px(220.0).max_width_px(360.0).flex_grow(1.0),
-                        Input {
-                            test_id: Some("bench-table-search".to_string()),
-                            value: query(),
-                            placeholder: Some("Filter by metric key, suite, or group...".to_string()),
-                            on_change: move |v: String| query.set(v),
-                        }
-                    }
-                    text {
-                        nv_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
-                        "Showing {rows.len()} / {BASELINE_BENCHMARKS.len()} metrics (click headers to sort)"
-                    }
-                }
-            }
+    let query = Signal::new(String::new());
+    let sort_col = LocalSignal::new(SortCol::Median);
+    let sort_dir = LocalSignal::new(TableSortDirection::Ascending);
 
-            Table {
-                test_id: Some(test_id.to_string()),
-                dense: true,
-                striped: true,
-                aria_label: Some("Verified NV benchmark latencies from benchmarks/baseline.json".to_string()),
-                TableHead {
-                    TableRow {
-                        TableHeaderCell {
-                            test_id: Some("bench-sort-name".to_string()),
-                            sort: col_sort_state(SortCol::Name),
-                            on_sort: move |_| apply_sort(sort_col, sort_dir, SortCol::Name),
-                            "Benchmark"
-                        }
-                        TableHeaderCell { "Layer / Suite" }
-                        TableHeaderCell {
-                            test_id: Some("bench-sort-median".to_string()),
-                            align: TableAlign::Right,
-                            sort: col_sort_state(SortCol::Median),
-                            on_sort: move |_| apply_sort(sort_col, sort_dir, SortCol::Median),
-                            "Median"
-                        }
-                        TableHeaderCell {
-                            test_id: Some("bench-sort-ops".to_string()),
-                            align: TableAlign::Right,
-                            sort: col_sort_state(SortCol::Ops),
-                            on_sort: move |_| apply_sort(sort_col, sort_dir, SortCol::Ops),
-                            "Ops/s"
-                        }
-                        TableHeaderCell { align: TableAlign::Right, "Tol." }
-                    }
-                }
-                TableBody {
-                    for entry in rows {
-                        {
-                            let is_cxx = entry.key.starts_with("cxx::");
-                            let badge_var = if is_cxx { BadgeVariant::Accent } else { BadgeVariant::Neutral };
-                            let tol_str = format!("±{:.0}%", entry.tolerance_pct);
-                            rsx! {
-                                TableRow {
-                                    key: "bench-row-{entry.key}",
-                                    test_id: Some(format!("bench-row-{}", entry.key)),
-                                    TableCell {
-                                        text {
-                                            nv_style: TypedStyle::new().font_size(12.0).font_family(theme.typography.code.family.css()).color(theme.text.primary),
-                                            "{entry.name}"
-                                        }
-                                    }
-                                    TableCell {
-                                        Badge {
-                                            label: if is_cxx { "cxx".to_string() } else { entry.suite.to_string() },
-                                            variant: badge_var,
-                                        }
-                                    }
-                                    TableCell {
-                                        align: Some(TableAlign::Right),
-                                        numeric: true,
-                                        text {
-                                            nv_style: TypedStyle::new().font_size(12.0).font_family(theme.typography.code.family.css()).font_weight(700).color(theme.text.link),
-                                            "{format_ns(entry.median_ns)}"
-                                        }
-                                    }
-                                    TableCell {
-                                        align: Some(TableAlign::Right),
-                                        numeric: true,
-                                        text {
-                                            nv_style: TypedStyle::new().font_size(12.0).font_family(theme.typography.code.family.css()).color(theme.text.secondary),
-                                            "{format_ops(entry.ops_per_sec)}"
-                                        }
-                                    }
-                                    TableCell {
-                                        align: Some(TableAlign::Right),
-                                        numeric: true,
-                                        text {
-                                            nv_style: TypedStyle::new().font_size(12.0).font_family(theme.typography.code.family.css()).color(theme.text.secondary),
-                                            "{tol_str}"
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let search_bar = show_search.then(move || {
+        Node::new()
+            .style(
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .flex_row()
+                    .justify_content(FlexJustify::SpaceBetween)
+                    .align_items(FlexAlign::Center)
+                    .flex_wrap(FlexWrap::Wrap)
+                    .gap(10.0),
+            )
+            .child(
+                Node::new()
+                    .style(
+                        TypedStyle::new()
+                            .min_width_px(220.0)
+                            .max_width_px(360.0)
+                            .flex_grow(1.0),
+                    )
+                    .child(
+                        Input::new()
+                            .test_id("bench-table-search")
+                            .value(move || query.get())
+                            .placeholder("Filter by metric key, suite, or group...")
+                            .on_change(move |v: String| {
+                                let _ = query.set_str(&v);
+                            }),
+                    ),
+            )
+            .child(
+                Text(move || {
+                    let count = query.with_view(|qv| {
+                        filtered_sorted_rows(category, qv.trim(), sort_col.get(), sort_dir.get())
+                            .len()
+                    });
+                    format!(
+                        "Showing {count} / {} metrics (click headers to sort)",
+                        BASELINE_BENCHMARKS.len()
+                    )
+                })
+                .style(move || {
+                    TypedStyle::new()
+                        .font_size(12.0)
+                        .color(state.theme().text.secondary)
+                }),
+            )
+    });
+
+    let body_rows = Match::new(
+        move || (query.get(), sort_col.get(), sort_dir.get()),
+        move |(qv, cur_col, cur_dir): &(String, SortCol, TableSortDirection)| {
+            let rows = filtered_sorted_rows(category, qv.trim(), *cur_col, *cur_dir);
+            let row_views: Vec<AnyView> = rows
+                .into_iter()
+                .map(|entry| {
+                    let is_cxx = entry.key.starts_with("cxx::");
+                    let badge_var = if is_cxx {
+                        BadgeVariant::Accent
+                    } else {
+                        BadgeVariant::Neutral
+                    };
+                    let tol_str = format!("±{:.0}%", entry.tolerance_pct);
+                    AnyView::new(
+                        TableRow::new()
+                            .test_id(format!("bench-row-{}", entry.key))
+                            .children((
+                                TableCell::new().children(Text(entry.name).style(move || {
+                                    let theme = state.theme();
+                                    TypedStyle::new()
+                                        .font_size(12.0)
+                                        .font_family(theme.typography.code.family.css())
+                                        .color(theme.text.primary)
+                                })),
+                                TableCell::new().children(
+                                    Badge::new(if is_cxx { "cxx" } else { entry.suite })
+                                        .variant(badge_var),
+                                ),
+                                TableCell::new()
+                                    .align(TableAlign::Right)
+                                    .numeric(true)
+                                    .children(Text(format_ns(entry.median_ns)).style(move || {
+                                        let theme = state.theme();
+                                        TypedStyle::new()
+                                            .font_size(12.0)
+                                            .font_family(theme.typography.code.family.css())
+                                            .font_weight(700)
+                                            .color(theme.text.link)
+                                    })),
+                                TableCell::new()
+                                    .align(TableAlign::Right)
+                                    .numeric(true)
+                                    .children(Text(format_ops(entry.ops_per_sec)).style(
+                                        move || {
+                                            let theme = state.theme();
+                                            TypedStyle::new()
+                                                .font_size(12.0)
+                                                .font_family(theme.typography.code.family.css())
+                                                .color(theme.text.secondary)
+                                        },
+                                    )),
+                                TableCell::new()
+                                    .align(TableAlign::Right)
+                                    .numeric(true)
+                                    .children(Text(tol_str).style(move || {
+                                        let theme = state.theme();
+                                        TypedStyle::new()
+                                            .font_size(12.0)
+                                            .font_family(theme.typography.code.family.css())
+                                            .color(theme.text.secondary)
+                                    })),
+                            )),
+                    )
+                })
+                .collect();
+            row_views
+        },
+    );
+
+    Node::new()
+        .style(TypedStyle::new().width_pct(100.0).flex_col().gap(10.0))
+        .child(search_bar)
+        .child(
+            Table::new()
+                .test_id(test_id)
+                .dense(true)
+                .striped(true)
+                .aria_label("Verified NV benchmark latencies from benchmarks/baseline.json")
+                .children((
+                    TableHead::new().children(TableRow::new().children((
+                        TableHeaderCell::new()
+                            .test_id("bench-sort-name")
+                            .sort(move || (sort_col.get() == SortCol::Name).then(|| sort_dir.get()))
+                            .on_sort(move |_| apply_sort(sort_col, sort_dir, SortCol::Name))
+                            .children(Text("Benchmark")),
+                        TableHeaderCell::new().children(Text("Layer / Suite")),
+                        TableHeaderCell::new()
+                            .test_id("bench-sort-median")
+                            .align(TableAlign::Right)
+                            .sort(move || {
+                                (sort_col.get() == SortCol::Median).then(|| sort_dir.get())
+                            })
+                            .on_sort(move |_| apply_sort(sort_col, sort_dir, SortCol::Median))
+                            .children(Text("Median")),
+                        TableHeaderCell::new()
+                            .test_id("bench-sort-ops")
+                            .align(TableAlign::Right)
+                            .sort(move || (sort_col.get() == SortCol::Ops).then(|| sort_dir.get()))
+                            .on_sort(move |_| apply_sort(sort_col, sort_dir, SortCol::Ops))
+                            .children(Text("Ops/s")),
+                        TableHeaderCell::new()
+                            .align(TableAlign::Right)
+                            .children(Text("Tol.")),
+                    ))),
+                    TableBody::new().children(body_rows),
+                )),
+        )
 }

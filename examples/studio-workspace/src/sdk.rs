@@ -1,8 +1,8 @@
 //! Lean `NV_IFACE_HOST = 5` (`SERVICE_WINDOW` / `SERVICE_CHANNEL`) + single-binary
 //! [`ServiceSlots`] fallback for **Aether Studio Workspace**.
 //!
-//! Direct-First `NV_IFACE_DIRECT_HOST = 6` state lives exclusively on `DioxusSurface::direct_host()`
-//! / `DioxusSurface::direct_events()` and is accessed via [`crate::direct_host`].
+//! Direct-First `NV_IFACE_DIRECT_HOST = 6` state lives exclusively on `ReactiveRuntimeApp::direct_host()`
+//! / `ReactiveRuntimeApp::direct_events()` and is accessed via [`crate::direct_host`].
 
 use std::any::{Any, TypeId};
 use std::sync::Arc;

@@ -3,12 +3,13 @@
 use std::sync::Arc;
 
 use nativeview_abi::SurfaceId;
+use nativeview_app::DirectHostHandle;
 use nativeview_app_scene::{
     AppPresence, AppSceneCapabilities, DirectAppSceneClient, DisplayInfo, FlyoutChrome,
     FlyoutSizing, ScreenRect, Size2f, SurfaceMaterial, SurfaceOpenSpec,
 };
 use nativeview_desktop_menu::{DirectDesktopMenuClient, TrayAnchorRect};
-use nativeview_dioxus::{DirectHostHandle, SharedAtom};
+use nativeview_reactive::SharedAtom;
 
 pub const TRAY_ID: u32 = 1;
 pub const MENU_ITEM_OPEN_FLYOUT: u32 = 100;
@@ -74,10 +75,7 @@ impl MonitorMetrics {
         self.paused = defaults.paused;
         self.show_cpu_in_menubar = defaults.show_cpu_in_menubar;
         self.alert_badge = defaults.alert_badge;
-        self.presence = if self
-            .capabilities
-            .is_some_and(|c| c.supports_accessory_mode)
-        {
+        self.presence = if self.capabilities.is_some_and(|c| c.supports_accessory_mode) {
             defaults.presence
         } else {
             AppPresence::Standard
@@ -178,12 +176,15 @@ pub fn pip_window_spec() -> SurfaceOpenSpec {
 
 pub(crate) fn direct_clients(
     host: &DirectHostHandle,
-) -> (Option<DirectDesktopMenuClient>, Option<DirectAppSceneClient>) {
+) -> (
+    Option<DirectDesktopMenuClient>,
+    Option<DirectAppSceneClient>,
+) {
     let Some(env) = host.env() else {
         return (None, None);
     };
     let async_tbl = Arc::clone(host.local_async());
-    // SAFETY: `env` comes directly from the live `DirectHostHandle` owned by this `DioxusSurface`.
+    // SAFETY: `env` comes directly from the live `DirectHostHandle` owned by this `ReactiveSurface`.
     let menu = unsafe { DirectDesktopMenuClient::from_env(env, Arc::clone(&async_tbl)) };
     // SAFETY: Same live `env` and `LocalAsyncTable`.
     let scene = unsafe { DirectAppSceneClient::from_env(env, async_tbl) };

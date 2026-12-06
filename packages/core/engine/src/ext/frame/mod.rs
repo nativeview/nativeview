@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use nativeview_abi::{
-    NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME,
+    NvTickOutcome, NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME,
 };
 use nativeview_store::{ChangeSet, NodeStore, Transaction};
 
@@ -95,13 +95,13 @@ impl TickDemand {
         }
     }
 
-    /// Decodes a C ABI `(NV_TICK_DEMAND_*, next_tick_ms)` pair into a typed [`TickDemand`].
+    /// Decodes a C ABI [`NvTickOutcome`] into a typed [`TickDemand`].
     #[inline]
-    pub const fn from_abi(demand: u32, next_tick_ms: u32) -> Option<Self> {
-        match demand {
+    pub const fn from_outcome(outcome: NvTickOutcome) -> Option<Self> {
+        match outcome.demand {
             NV_TICK_DEMAND_IDLE => Some(Self::Idle),
             NV_TICK_DEMAND_NEXT_FRAME => Some(Self::NextFrame),
-            NV_TICK_DEMAND_AFTER_MS => Some(Self::AfterMs(next_tick_ms).normalize()),
+            NV_TICK_DEMAND_AFTER_MS => Some(Self::AfterMs(outcome.next_tick_ms).normalize()),
             _ => None,
         }
     }

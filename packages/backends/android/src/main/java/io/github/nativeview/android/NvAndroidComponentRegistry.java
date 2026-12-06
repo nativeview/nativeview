@@ -97,4 +97,9 @@ public final class NvAndroidComponentRegistry {
     void clearComponents() {
         for (NvAndroidComponent comp : slots.values()) comp.clear();
     }
+
+    /** Notifies every registered component of an OS memory pressure signal ({@code NvAbi.MEMORY_PRESSURE_*}). */
+    public void notifyMemoryPressure(int level) {
+        for (NvAndroidComponent comp : slots.values()) comp.onMemoryPressure(level);
+    }
 }

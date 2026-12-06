@@ -7,85 +7,136 @@ mod common;
 use std::cell::Cell;
 
 use common::UiHarness;
-use nativeview_dioxus::prelude::*;
 use nativeview_i18n::{CalendarDate, LocaleId};
-use nativeview_ui::audit::{forced_colors_boundary_violations, indicator_contrast_violations, text_contrast_violations};
+use nativeview_ui::audit::{
+    forced_colors_boundary_violations, indicator_contrast_violations, text_contrast_violations,
+};
 use nativeview_ui::prelude::*;
 use nativeview_ui::{AppBrand, Polarity};
+use nativeview_view::{component, view, AnyView, Text, View};
 
 thread_local! {
     static POLARITY: Cell<Polarity> = const { Cell::new(Polarity::Light) };
 }
 
 #[component]
-fn Showcase() -> Element {
+fn Showcase() -> impl View {
     let theme = Theme::preset(POLARITY.with(Cell::get), AppBrand::Default);
-    let mut toast = use_toast();
-    use_hook(|| {
-        for v in [ToastVariant::Info, ToastVariant::Success, ToastVariant::Warning, ToastVariant::Danger] {
-            toast.push(ToastOptions::new(format!("{v:?} toast")).with_description("Details").with_variant(v).with_duration_ms(None));
-        }
-    });
+    let toast = use_toast();
+    for v in [
+        ToastVariant::Info,
+        ToastVariant::Success,
+        ToastVariant::Warning,
+        ToastVariant::Danger,
+    ] {
+        toast.push(
+            ToastOptions::new(format!("{v:?} toast"))
+                .with_description("Details")
+                .with_variant(v)
+                .with_duration_ms(None),
+        );
+    }
     let date = CalendarDate::new(2024, 2, 14).ok();
-    let Ok(locale) = LocaleId::parse("en-US") else { return rsx! {} };
-    let faq = vec![AccordionItem::new("q1", "Question", "Answer"), AccordionItem::new("q2", "Other", "More")];
-    let options = vec![ComboboxOption::new("rust", "Rust"), ComboboxOption::new("zig", "Zig")];
-    let menu = vec![MenuItem::new("edit", "Edit"), MenuItem::new("delete", "Delete").destructive(true)];
+    let locale = LocaleId::parse("en-US").expect("valid locale");
+    let faq = vec![
+        AccordionItem::new("q1", "Question", "Answer"),
+        AccordionItem::new("q2", "Other", "More"),
+    ];
+    let options = vec![
+        ComboboxOption::new("rust", "Rust"),
+        ComboboxOption::new("zig", "Zig"),
+    ];
+    let menu = vec![
+        MenuItem::new("edit", "Edit"),
+        MenuItem::new("delete", "Delete").destructive(true),
+    ];
 
-    rsx! {
-        ThemeProvider {
-            theme,
-            Col {
+    let buttons: Vec<AnyView> = [
+        ButtonVariant::Primary,
+        ButtonVariant::Secondary,
+        ButtonVariant::Ghost,
+        ButtonVariant::Destructive,
+        ButtonVariant::Outline,
+    ]
+    .into_iter()
+    .map(|v| {
+        AnyView::new(
+            Button::builder()
+                .variant(v)
+                .children(AnyView::new(Text(format!("{v:?}"))))
+                .build(),
+        )
+    })
+    .collect();
+
+    let badges: Vec<AnyView> = [
+        BadgeVariant::Neutral,
+        BadgeVariant::Accent,
+        BadgeVariant::Success,
+        BadgeVariant::Warning,
+        BadgeVariant::Danger,
+    ]
+    .into_iter()
+    .map(|v| {
+        AnyView::new(
+            Badge::builder()
+                .label(format!("{v:?}"))
+                .variant(v)
+                .build(),
+        )
+    })
+    .collect();
+
+    view! {
+        ThemeProvider(theme: theme) {
+            Col(
                 padding: 12.0,
                 gap: 8.0,
                 nv_style: TypedStyle::new().bg(theme.surface.canvas).color(theme.text.primary),
+            ) {
                 Row {
-                    for v in [ButtonVariant::Primary, ButtonVariant::Secondary, ButtonVariant::Ghost, ButtonVariant::Destructive, ButtonVariant::Outline] {
-                        Button { variant: v, "{v:?}" }
-                    }
-                    IconButton { accessibility_label: "Close".to_string(), icon: "x".to_string() }
+                    {buttons}
+                    IconButton(accessibility_label: "Close", icon: "x")
                 }
                 Row {
-                    for v in [BadgeVariant::Neutral, BadgeVariant::Accent, BadgeVariant::Success, BadgeVariant::Warning, BadgeVariant::Danger] {
-                        Badge { label: format!("{v:?}"), variant: v }
-                    }
+                    {badges}
                 }
                 Row {
-                    Checkbox { label: "Checked", checked: true }
-                    Checkbox { label: "Mixed", checked: nativeview_ui::CheckboxState::Indeterminate }
-                    Checkbox { label: "Off" }
-                    Switch { label: "On", checked: true }
-                    Switch { label: "Off" }
+                    Checkbox(label: "Checked", checked: CheckboxState::Checked)
+                    Checkbox(label: "Mixed", checked: CheckboxState::Indeterminate)
+                    Checkbox(label: "Off")
+                    Switch(label: "On", checked: true)
+                    Switch(label: "Off")
                 }
-                TabsRoot {
-                    default_value: "a",
+                TabsRoot(default_value: "a") {
                     TabList {
-                        TabTrigger { value: "a", "Selected" }
-                        TabTrigger { value: "b", "Other" }
+                        TabTrigger(value: "a") { "Selected" }
+                        TabTrigger(value: "b") { "Other" }
                     }
-                    TabPanel { value: "a", text { "Panel" } }
+                    TabPanel(value: "a", children: ChildrenFn::new(|| Text("Panel")))
                 }
-                Input { value: "ada".to_string(), label: "Email", helper_text: "Work address", error: Some("Invalid email".into()) }
-                Input { value: String::new(), label: "Notes", multiline: true }
-                Combobox { label: "Languages", options, multi: true, test_id: "fc-cb" }
-                Card {
-                    variant: CardVariant::Elevated,
-                    text { "Card body" }
-                    Separator { orientation: nativeview_ui::Orientation::Horizontal }
+                Input(value: "ada", label: "Email", helper_text: "Work address", error: "Invalid email")
+                Input(value: "", label: "Notes", multiline: true)
+                Combobox(label: "Languages", options: options, multi: true, test_id: "fc-cb")
+                Card(variant: CardVariant::Elevated) {
+                    "Card body"
+                    Separator(orientation: nativeview_ui::Orientation::Horizontal)
                 }
-                Accordion { items: faq, default_open_id: Some("q1".into()) }
-                Disclosure { summary: "More", default_open: true, text { "Disclosed" } }
-                DatePicker { label: "Date", locale, value: date, today: date, open: Some(true) }
-                DropdownMenu { open: true, trigger_label: "Menu".to_string(), items: menu }
-                Tooltip { content: "Hint".to_string(), open: Some(true), Button { "Hover" } }
+                Accordion(items: faq, default_open_id: "q1")
+                Disclosure(summary: "More", default_open: true) { "Disclosed" }
+                DatePicker(label: "Date", locale: locale, value: date, today: date, open: true)
+                DropdownMenu(open: true, trigger_label: "Menu", items: menu)
+                Tooltip(content: "Hint", open: true) {
+                    Button { "Hover" }
+                }
             }
         }
     }
 }
 
 #[component]
-fn Root() -> Element {
-    rsx! { ToastProvider { Showcase {} } }
+fn Root() -> impl View {
+    view! { ToastProvider { Showcase() } }
 }
 
 #[test]
@@ -95,30 +146,60 @@ fn every_component_state_is_readable_and_visible_in_every_polarity() {
     let mut indicators = 0;
     for p in Polarity::ALL {
         POLARITY.with(|c| c.set(p));
-        let h = UiHarness::new(Root);
+        let h = UiHarness::new(|| Root::builder().build());
         let store = h.surface.store();
         let theme = Theme::preset(p, AppBrand::Default);
         let text_min = if theme.is_high_contrast() { 7.0 } else { 4.5 };
-        runs += store.live_nodes().filter(|&id| store.try_row::<nativeview_tables::tables::TextContent>(id).is_some()).count();
+        runs += store
+            .live_nodes()
+            .filter(|&id| {
+                store
+                    .try_row::<nativeview_tables::tables::TextContent>(id)
+                    .is_some()
+            })
+            .count();
         indicators += store
             .live_nodes()
             .filter(|&id| {
-                store.try_row::<nativeview_tables::tables::Accessibility>(id).is_some_and(|a| {
-                    use nativeview_tables::tables::AriaTriState::{Mixed, True};
-                    matches!(a.checked(), Some(True | Mixed)) || a.selected() == Some(True)
-                })
+                store
+                    .try_row::<nativeview_tables::tables::Accessibility>(id)
+                    .is_some_and(|a| {
+                        use nativeview_tables::tables::AriaTriState::{Mixed, True};
+                        matches!(a.checked(), Some(True | Mixed)) || a.selected() == Some(True)
+                    })
             })
             .count();
         for v in text_contrast_violations(store, text_min) {
-            violations.push(format!("{p:?} text {:?} {:.2}:1 ({:?} on {:?})", v.text, v.ratio, v.fg, v.bg));
+            violations.push(format!(
+                "{p:?} text {:?} {:.2}:1 ({:?} on {:?})",
+                v.text, v.ratio, v.fg, v.bg
+            ));
         }
         for v in indicator_contrast_violations(store, theme.non_text_min()) {
-            violations.push(format!("{p:?} {} indicator #{} {:.2}:1 ({:?} on {:?})", v.text, v.node.raw(), v.ratio, v.fg, v.bg));
+            violations.push(format!(
+                "{p:?} {} indicator #{} {:.2}:1 ({:?} on {:?})",
+                v.text,
+                v.node.raw(),
+                v.ratio,
+                v.fg,
+                v.bg
+            ));
         }
     }
-    assert!(runs > 200, "showcase must mount its components, saw {runs} text runs");
-    assert!(indicators >= 4 * 5, "checked/selected states must reach the store, saw {indicators}");
-    assert!(violations.is_empty(), "{} violations:\n{}", violations.len(), violations.join("\n"));
+    assert!(
+        runs > 200,
+        "showcase must mount its components, saw {runs} text runs"
+    );
+    assert!(
+        indicators >= 4 * 5,
+        "checked/selected states must reach the store, saw {indicators}"
+    );
+    assert!(
+        violations.is_empty(),
+        "{} violations:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
 }
 
 /// Forced Colors repaints only reserved borders, so every interactive / container role in the
@@ -130,21 +211,34 @@ fn every_interactive_role_reserves_a_forced_colors_border_in_every_polarity() {
     let mut checked = 0usize;
     for p in Polarity::ALL {
         POLARITY.with(|c| c.set(p));
-        let mut h = UiHarness::new(Root);
+        let mut h = UiHarness::new(|| Root::builder().build());
         h.keydown("fc-cb-input", "ArrowDown", false);
         let store = h.surface.store();
         for role in ["menuitem", "option", "listbox", "menu"] {
             assert!(
-                store.live_nodes().any(|id| h.raw_str(id, "accessibilityRole") == Some(role)),
+                store
+                    .live_nodes()
+                    .any(|id| h.raw_str(id, "accessibilityRole") == Some(role)),
                 "{p:?}: showcase must mount an open `{role}`"
             );
         }
-        checked += store.live_nodes().filter(|&id| h.raw_str(id, "accessibilityRole").is_some()).count();
+        checked += store
+            .live_nodes()
+            .filter(|&id| h.raw_str(id, "accessibilityRole").is_some())
+            .count();
         for (id, role) in forced_colors_boundary_violations(store) {
             let tid = h.raw_str(id, "testID").unwrap_or("");
             violations.push(format!("{p:?} role={role} #{} test_id={tid:?}", id.raw()));
         }
     }
-    assert!(checked > 40, "showcase must mount role nodes, saw {checked}");
-    assert!(violations.is_empty(), "{} roles without a reserved border:\n{}", violations.len(), violations.join("\n"));
+    assert!(
+        checked > 40,
+        "showcase must mount role nodes, saw {checked}"
+    );
+    assert!(
+        violations.is_empty(),
+        "{} roles without a reserved border:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
 }

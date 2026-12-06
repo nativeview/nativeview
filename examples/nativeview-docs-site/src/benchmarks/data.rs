@@ -130,7 +130,7 @@ impl BenchCategory {
             Self::All => "All",
             Self::AbiWire => "ABI & Wire",
             Self::CxxScene => "C++ SceneReader",
-            Self::Backends => "Backends & Dioxus",
+            Self::Backends => "Backends & Reactive View",
             Self::LayoutInterop => "Layout & Interop",
         }
     }
@@ -152,7 +152,7 @@ pub fn classify_metric(entry: &EmbeddedBaselineEntry) -> BenchCategory {
         BenchCategory::CxxScene
     } else if entry.suite == "abi" {
         BenchCategory::AbiWire
-    } else if matches!(entry.suite, "backend_web" | "backend_skia" | "dioxus") {
+    } else if matches!(entry.suite, "backend_web" | "backend_skia" | "reactive_view") {
         BenchCategory::Backends
     } else {
         BenchCategory::LayoutInterop
@@ -166,7 +166,7 @@ pub const HOT_PATH_KEYS: &[(&str, &str)] = &[
     ("cxx:dirty", "cxx::scene_read_dirty_10_of_1000"),
     ("Value FFI", "rust::abi/value/value_direct_ffi_read"),
     ("Gesture", "rust::interop/gesture_arbitration/nested_scroll_sequence"),
-    ("Dioxus", "rust::dioxus/incremental_state_update_diff"),
+    ("View diff", "rust::reactive_view/incremental_state_update_diff"),
     ("DOM p10", "rust::backend_web/incremental_dom_patch_10_nodes"),
     ("cxx:1k", "cxx::scene_read_all_1000"),
     ("Hit 1k", "rust::backend_headless/hit_test/rows/1000"),

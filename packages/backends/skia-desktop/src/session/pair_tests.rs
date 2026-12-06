@@ -221,7 +221,7 @@ fn hot_reload_client_decodes_hot_patch_and_ignores_text_frames() {
         let mut ws = tungstenite::accept(stream).expect("ws handshake");
         let binary_msg = HotPatchMsg::TemplatePatch {
             generation: 7,
-            template_key: nativeview_engine::hot_patch_template_key("counter.rs", 0),
+            template_key: nativeview_abi::xxh64(b"counter.rs#0", 0),
             node_path: vec![0, 1],
             target_test_id: Some("counter-title".into()),
             row_patch_words: vec![],
@@ -268,7 +268,7 @@ fn hot_reload_client_decodes_hot_patch_and_ignores_text_frames() {
         first,
         HotPatchMsg::TemplatePatch {
             generation: 7,
-            template_key: nativeview_engine::hot_patch_template_key("counter.rs", 0),
+            template_key: nativeview_abi::xxh64(b"counter.rs#0", 0),
             node_path: vec![0, 1],
             target_test_id: Some("counter-title".into()),
             row_patch_words: vec![],

@@ -1,0 +1,59 @@
+---
+title: "view! & Signals"
+description: "Author declarative native UI with nativeview-view: zero-VDOM view! nodes, typed modifiers and events, ARIA props, fine-grained signals, and StateSlab hydration."
+order: 1
+---
+
+# `view!` & Signals (`nativeview-view`)
+
+`packages/core/view` is the only UI frontend of Native View Engine. It has no virtual DOM: `Node`, `LeafNode`, and `Text` write straight into single-owner `NodeStore` word tables through a `Transaction`, and fine-grained `nativeview-reactive` signals re-run only the props and regions that read them. The same tree renders in-process (`ReactiveSurface`), across FFI as `NV02` frames, and as streaming SSR HTML.
+
+## Nodes and the `view!` macro
+
+```rust
+use nativeview_view::prelude::*;
+
+#[component]
+pub fn Counter() -> impl View {
+    let count = Signal::new(0);
+    view! {
+        Column(style: TypedStyle::col().gap(8.0).padding(16.0)) {
+            Text("Count: {count}")
+            Node(test_id: "inc", on_press: move |_| count.set(count.get() + 1)) {
+                "Increment"
+            }
+        }
+    }
+}
+```
+
+- `Node` is a container, `LeafNode` a compile-time child-free node, and `Text` a single text node; bare string literals are text children.
+- Props take static values, signals, memos, or closures (`style: move || ...`); only reactive props subscribe.
+- The builder API is the same tree without the macro: `Node::new().style(...).on_press(...).child(Text("..."))`.
+- Control flow is structural: `if` / `else`, `match`, and `for item in items key item.id { ... }` lower to `Show`, `Match`, and keyed `For` regions that toggle or move existing nodes instead of re-rendering them.
+
+## Typed modifiers and events
+
+Styling flows only through `TypedStyle` (`style:`) and typed modifiers (`AriaProps`, `DragProps`, `ScrollProps`, `table_effect`); inline CSS strings are rejected by the architecture invariants. Events are typed per table with zero per-event allocation:
+
+- `on_press`, `on_long_press`, `on_pointer`, `on_key`, `on_focus`, `on_blur`, `on_scroll`, `on_layout`
+- `on_drag(DragDropEvent::DragStart | DragEnter | Drop | ...)` with `ecx.decode_drag_payload()` for MIME data and dropped files
+- every handler receives `EventCx` with `stop_propagation()` and `prevent_default()`; bubbling walks a stack-allocated ancestor path
+
+## Accessibility
+
+`AriaProps` writes the core `nv.accessibility` table read by every backend (UIAccessibility, AccessibilityNodeInfo, NSAccessibility, UIA, AT-SPI, Web ARIA):
+
+```rust
+Node::new()
+    .aria(AriaProps::new().role(AriaRole::Button).label("Save"))
+    .on_press(move |_| save())
+```
+
+## Signals and `StateSlab` hydration
+
+`Signal<T>`, `Memo<T>`, `Effect`, and `StoredValue` are 8-byte `Copy` generational handles. `#[derive(FlatState)]` state lives in a flat `StateSlab`, so a surface dumps it as one binary snapshot (`ReactiveSurface::dump_persisted_state`) and a fresh surface resumes from it (`ReactiveSurface::with_state_snapshot`) — the same path SSR uses to hydrate the browser and hot reload uses to keep state across rebuilds.
+
+## Hot reload
+
+`nv dev` diffs saved `view!` sources and patches literal text and `TypedStyle` values in place by `AnchorKey` (Tier 1, no rebuild); any logic edit falls back to a Tier-2 rebuild that keeps `StateSlab` state. See [Hot Reload](/architecture/hot-reload).

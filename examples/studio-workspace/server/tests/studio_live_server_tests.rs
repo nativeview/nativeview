@@ -17,17 +17,18 @@ use nativeview_rpc::{
     RpcStatus, procedures,
 };
 use nativeview_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::{
     DEFAULT_WORKSPACE_TITLE, LIVE_ADD_NOTE_PATH, LIVE_UPDATE_TITLE_PATH, STUDIO_ROOM_ID,
     SYNC_EDITS_COUNTER_KEY, WORKSPACE_TITLE_KEY, make_studio_live_room_surface,
     register_web_systems,
 };
 use nativeview_sync::{PeerId, RoomConfig, RoomStatus};
-use nativeview_sync_dioxus::RoomHandle;
 use nativeview_sync_server::{
     HtmlDsdConfig, RoomRegistry, SyncLiveHttpConfig, SyncLiveHttpService, SyncWireServer,
-    SyncWireServerConfig, UiHostAppFactory, UiHostPool, UiHostPoolConfig, WireSyncTransport,
+    SyncWireServerConfig, UiHostPool, UiHostPoolConfig, UiHostAppFactory,
+    WireSyncTransport,
 };
+use nativeview_sync_view::RoomHandle;
 use nativeview_wire::{
     NvWireClientConfig, NvWireServer, NvWireServerConfig, NvWireTransportKind, NvWireUri,
     ReconnectConfig,

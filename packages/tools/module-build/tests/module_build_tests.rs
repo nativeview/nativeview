@@ -1,7 +1,9 @@
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nativeview_module_build::{native_feature_enabled, probe_pkg_config, split_pkg_config_flags};
+use nativeview_module_build::{
+    apple_clang_rt_flavor, native_feature_enabled, probe_pkg_config, split_pkg_config_flags,
+};
 
 nativeview_test_support::install_counting_allocator!();
 
@@ -14,7 +16,10 @@ fn split_pkg_config_flags_parses_tokens_and_empty_input_is_zero_alloc() {
         assert!(out.is_empty());
         out
     });
-    assert_eq!(stats.allocs, 0, "empty pkg-config output must not allocate: {stats:?}");
+    assert_eq!(
+        stats.allocs, 0,
+        "empty pkg-config output must not allocate: {stats:?}"
+    );
 
     let (_probe, probe_stats) = nativeview_test_support::measure_allocs(|| Box::new(1u64));
     assert!(probe_stats.allocs >= 1, "CountingAlloc positive control");
@@ -24,6 +29,17 @@ fn split_pkg_config_flags_parses_tokens_and_empty_input_is_zero_alloc() {
         parsed,
         vec!["-I/usr/include/glib-2.0", "-pthread", "-lgio-2.0"]
     );
+}
+
+#[test]
+fn apple_clang_rt_flavor_maps_every_apple_target_and_skips_others() {
+    assert_eq!(apple_clang_rt_flavor("macos", ""), Some("osx"));
+    assert_eq!(apple_clang_rt_flavor("ios", ""), Some("ios"));
+    assert_eq!(apple_clang_rt_flavor("ios", "sim"), Some("iossim"));
+    assert_eq!(apple_clang_rt_flavor("ios", "macabi"), Some("osx"));
+    for os in ["linux", "windows", "android", ""] {
+        assert_eq!(apple_clang_rt_flavor(os, ""), None, "{os}");
+    }
 }
 
 #[test]
@@ -133,7 +149,10 @@ esac
     unsafe { std::env::set_var("PATH", &new_path) };
 
     let (cflags, libs) = probe_pkg_config("nv-stub-ok").expect("positive stub probe");
-    assert_eq!(cflags, vec!["-I/opt/nv/include", "-DNV_STUB=1", "-DFLAG_ONLY"]);
+    assert_eq!(
+        cflags,
+        vec!["-I/opt/nv/include", "-DNV_STUB=1", "-DFLAG_ONLY"]
+    );
     assert_eq!(libs, vec!["-L/opt/nv/lib", "-lnv_stub", "-lgio-2.0"]);
 
     assert!(

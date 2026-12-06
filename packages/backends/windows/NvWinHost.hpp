@@ -110,6 +110,11 @@ class NvWinHost {
   }
   bool register_component(WinComponentBundle bundle) { return tree_.register_component(std::move(bundle)); }
   void prune_paint_resources() noexcept { tree_.prune_paint_resources(); }
+  /// Broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to the runtime hub and visual tree.
+  void notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
+    if (session_) (void)session_->notify_memory_pressure(level);
+    tree_.notify_memory_pressure(level);
+  }
   [[nodiscard]] bool has_live_paint() const noexcept { return tree_.has_live_paint(); }
   bool tick_live_paint();
 

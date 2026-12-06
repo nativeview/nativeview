@@ -1,4 +1,3 @@
-#![cfg(feature = "dioxus")]
 //! Targeted regression tests covering every P0/P1/P2 finding from the Slice 3 4-lens review.
 
 use core::pin::Pin;
@@ -8,7 +7,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use dioxus_core::Element;
 use futures_util::{SinkExt as _, StreamExt as _};
 use http::header::{
     ACCESS_CONTROL_ALLOW_ORIGIN, AUTHORIZATION, CONTENT_TYPE, COOKIE, LOCATION, ORIGIN, SET_COOKIE,
@@ -19,7 +17,6 @@ use hyper::body::{Body, Frame};
 use hyper::service::Service;
 use nativeview_abi::SurfaceId;
 use nativeview_backend_web::{StreamingError, StreamingMode, WebBackend};
-use nativeview_dioxus::prelude::*;
 use nativeview_interop::crdt::{
     CrdtRecord, CrdtValue, HlcTimestamp, NvCrdtDelta, OpId, PeerId, VersionVector,
 };
@@ -38,7 +35,7 @@ use nativeview_sync::{
     SyncFrame, SyncKey, PRESENCE_SINGLE_UPDATE_BUF_LEN, RESERVED_SERVER_PEER_MIN,
     SYNC_FLAG_FULL_SNAPSHOT,
 };
-use nativeview_sync_dioxus::{use_synced_state, LiveSlot, RoomHandle, RoomProvider};
+use nativeview_sync_view::{use_synced_state, LiveSlot, RoomHandle, RoomProvider};
 use nativeview_sync_server::{
     HtmlDsdConfig, HtmlDsdProjection, PresenceSubscription, RoomRegistry, RoomUiEvent,
     SyncLiveHttpConfig, SyncLiveHttpService, SyncPresenceTickScratch, SyncWireServer,
@@ -46,6 +43,7 @@ use nativeview_sync_server::{
     UiProjection, WireSyncTransport, DEFAULT_LIVE_SESSION_COOKIE, DEFAULT_LIVE_SESSION_QUERY,
 };
 use nativeview_tables::tables::{DebugId, TextContent, Visual};
+use nativeview_view::{Node, ReactiveSurface, Text};
 use nativeview_web_html::{StreamBoundary, StreamSlotRole};
 use nativeview_wire::{
     generate_bearer_token, NvWireChannel, NvWireClient, NvWireClientConfig, NvWireFrame,
@@ -76,47 +74,16 @@ fn quic_uri(port: u16, token: &str, cert_sha: [u8; 32]) -> NvWireUri {
     }
 }
 
-#[derive(Clone)]
-struct SimpleProps {
-    room: RoomHandle,
-}
-
-impl PartialEq for SimpleProps {
-    fn eq(&self, other: &Self) -> bool {
-        self.room == other.room
-    }
-}
-
-fn simple_root(props: SimpleProps) -> Element {
-    rsx! {
-        RoomProvider {
-            room: props.room,
-            SimpleView {}
-        }
-    }
-}
-
-#[component]
-fn SimpleView() -> Element {
-    let title = use_synced_state(TITLE_KEY, || "Init".to_owned());
-    let cur = title.get();
-    rsx! {
-        view {
-            LiveSlot {
-                id: "main".to_owned(),
-                text { "title={cur}" }
-            }
-        }
-    }
-}
-
 fn simple_factory() -> UiHostAppFactory {
-    Arc::new(|room| {
-        DioxusSurface::new_with_props(
-            SurfaceId::from_raw(1).expect("surface 1"),
-            simple_root,
-            SimpleProps { room },
-        )
+    Arc::new(|room: RoomHandle| {
+        ReactiveSurface::new(SurfaceId::from_raw(1).expect("surface 1"), move || {
+            RoomProvider::new(room, || {
+                let title = use_synced_state(TITLE_KEY, || "Init".to_owned());
+                Node::new().child(
+                    LiveSlot::new("main").child(Text(move || format!("title={}", *title.get()))),
+                )
+            })
+        })
     })
 }
 

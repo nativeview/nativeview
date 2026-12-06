@@ -1,4 +1,4 @@
-//! Registry of all 5 interactive Dioxus playgrounds embedded in `docs/content/`.
+//! Registry of all 5 interactive `nativeview-view` playgrounds embedded in `docs/content/`.
 
 pub mod canvas_draw1;
 pub mod crdt_simulator;
@@ -8,7 +8,6 @@ pub mod virtual_list;
 
 use std::sync::{Arc, OnceLock};
 
-use nativeview_dioxus::prelude::*;
 use nativeview_docs::{PlaygroundMeta, PlaygroundRegistry};
 
 use canvas_draw1::{CANVAS_DRAW1_SOURCE, CanvasDraw1Demo};
@@ -31,7 +30,7 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
             "Live Button variants, Switch, Checkbox, Input, Badge, Tabs, and Toast notifications.",
         )
         .with_default_height(280),
-        || rsx! { UiPlaygroundDemo {} },
+        UiPlaygroundDemo::new,
     );
 
     reg.register(
@@ -44,7 +43,7 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
             "O(1) windowed virtualization across 100,000 rows with instant filters and jump controls.",
         )
         .with_default_height(300),
-        || rsx! { VirtualList100kDemo {} },
+        VirtualList100kDemo::new,
     );
 
     reg.register(
@@ -57,7 +56,7 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
             "Push/pop routes, toggle auth redirect guards, switch tabs, and inspect live history state.",
         )
         .with_default_height(260),
-        || rsx! { RouterSandboxDemo {} },
+        RouterSandboxDemo::new,
     );
 
     reg.register(
@@ -70,7 +69,7 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
             "Switch scenes, palettes, and stroke widths compiled directly to binary NV_DRAW1 draw ops.",
         )
         .with_default_height(260),
-        || rsx! { CanvasDraw1Demo {} },
+        CanvasDraw1Demo::new,
     );
 
     reg.register(
@@ -83,7 +82,7 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
             "Simulate offline partitions and binary NvCrdtDelta sync across LwwRegister, PnCounter, and OrSet.",
         )
         .with_default_height(290),
-        || rsx! { CrdtSimulatorDemo {} },
+        CrdtSimulatorDemo::new,
     );
 
     reg

@@ -16,6 +16,7 @@ skia-d3d = ["nativeview-backend-skia/skia-d3d"]
 nativeview-backend-skia = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-image = { workspace = true }
+nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 skia-safe = { workspace = true }
 

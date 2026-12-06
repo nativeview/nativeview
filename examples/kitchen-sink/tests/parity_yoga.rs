@@ -12,7 +12,7 @@ use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_layout::{DynLayoutEngine, StoreLayoutEngine, TaffyStoreLayout};
 use nativeview_layout_yoga::YogaLayoutEngine;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_tables::tables::{Display, Layout, TextContent};
+use nativeview_tables::tables::{Display, Layout, Responsive, TextContent};
 
 const PARITY_TOLERANCE_PX: f32 = 1.0;
 
@@ -79,10 +79,10 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
         return;
     }
 
-    let mut surface = nativeview_example_kitchen_sink::create_surface(SurfaceId::ROOT);
+    let mut surface = nativeview_example_kitchen_sink_app::create_surface(SurfaceId::ROOT);
     surface.reconcile(FrameId(1));
-    let store = surface.store();
-    let changes = surface.last_changes();
+    let store = surface.surface().store();
+    let changes = surface.surface().last_changes();
 
     // Kitchen Sink mounts its 248px desktop sidebar (`ShowOn(min_width(900))`); lay out at
     // desktop width so all 346 nodes (toolbar, sidebar, badges, scrollview, cards) match reality.
@@ -281,7 +281,7 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
         assert_rect_parity("kitchen_sink_after_swap_back_to_taffy", id, tr, fr);
     }
 
-    let mut mobile_surface = nativeview_example_kitchen_sink::create_surface(SurfaceId::ROOT);
+    let mut mobile_surface = nativeview_example_kitchen_sink_app::create_surface(SurfaceId::ROOT);
     mobile_surface.reconcile(nativeview_abi::FrameId(1));
     let mut hide_changes = ChangeSet::default();
     let desktop_only: Vec<NodeId> = node_ids
@@ -289,19 +289,22 @@ fn parity_examples_kitchen_sink_nodestore_and_live_swap() {
         .copied()
         .filter(|&id| {
             mobile_surface
-                .node_show_on(id)
+                .surface()
+                .store()
+                .try_row::<Responsive>(id)
+                .and_then(|r| r.show_on())
                 .is_some_and(|mq| mq.min_width_opt().is_some_and(|min_w| (min_w as f32) > mobile_vp.width))
         })
         .collect();
     assert!(!desktop_only.is_empty(), "expected desktop-only ShowOn nodes in kitchen-sink");
     {
-        let mut tx = mobile_surface.store_mut().tx();
+        let mut tx = mobile_surface.surface_mut().store_mut().tx();
         for id in desktop_only {
             tx.edit::<Layout>(id).display(Display::None);
         }
         tx.commit_into(&mut hide_changes);
     }
-    let m_store = mobile_surface.store();
+    let m_store = mobile_surface.surface().store();
     let mut m_full = ChangeSet::default();
     m_full.created = live_node_ids(m_store);
     let mut m_taffy = HeadlessBackend::new();

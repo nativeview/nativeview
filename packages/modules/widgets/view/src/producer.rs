@@ -18,7 +18,7 @@ use nativeview_view::{AnyView, ReactiveSurface, View};
 pub use nativeview_widgets::WidgetEntryState;
 use nativeview_widgets::{
     register_widget_tables, WidgetBatchSession, WidgetConfigOption, WidgetEntryInput, WidgetError,
-    WidgetFamily, WidgetProducer, WidgetTimelineMeta,
+    WidgetFamily, WidgetProducer, WidgetRegistry, WidgetRegistryBuilder, WidgetTimelineMeta,
 };
 
 static NEXT_WIDGET_SURFACE_ID: AtomicU32 = AtomicU32::new(1);
@@ -132,27 +132,11 @@ impl WidgetBatchSession for ViewWidgetBatchSession {
 }
 
 type RootViewFn = Arc<dyn Fn() -> AnyView + Send + Sync>;
-type TimelineFn =
-    Arc<dyn Fn(WidgetFamily, &[u8]) -> Result<WidgetTimelineMeta, WidgetError> + Send + Sync>;
-type ConfigOptionsFn =
-    Arc<dyn Fn(&str) -> Result<Vec<WidgetConfigOption>, WidgetError> + Send + Sync>;
-type SurfaceInitFn = Arc<dyn Fn(&mut ReactiveSurface) + Send + Sync>;
-
-struct RegisteredWidget {
-    kind: String,
-    root: RootViewFn,
-    timeline: TimelineFn,
-    config_options: Option<ConfigOptionsFn>,
-    surface_init: Option<SurfaceInitFn>,
-}
 
 /// Builder for registering one or more `nativeview-view` widget kinds on a [`ViewWidgetProducer`].
 #[derive(Default)]
 pub struct ViewWidgetProducerBuilder {
-    widgets: Vec<RegisteredWidget>,
-    pending_config_options: Vec<(String, ConfigOptionsFn)>,
-    pending_surface_inits: Vec<(String, SurfaceInitFn)>,
-    default_surface_init: Option<SurfaceInitFn>,
+    inner: WidgetRegistryBuilder<RootViewFn, ReactiveSurface>,
 }
 
 impl ViewWidgetProducerBuilder {
@@ -168,7 +152,7 @@ impl ViewWidgetProducerBuilder {
         mut self,
         init: impl Fn(&mut ReactiveSurface) + Send + Sync + 'static,
     ) -> Self {
-        self.default_surface_init = Some(Arc::new(init));
+        self.inner = self.inner.with_surface_init(init);
         self
     }
 
@@ -183,15 +167,9 @@ impl ViewWidgetProducerBuilder {
             + Sync
             + 'static,
     ) -> Self {
-        let kind = kind.into();
-        self.widgets.retain(|w| w.kind != kind);
-        self.widgets.push(RegisteredWidget {
-            kind,
-            root: Arc::new(move || AnyView::new(root())),
-            timeline: Arc::new(timeline),
-            config_options: None,
-            surface_init: None,
-        });
+        self.inner = self
+            .inner
+            .register(kind, Arc::new(move || AnyView::new(root())), timeline);
         self
     }
 
@@ -207,8 +185,7 @@ impl ViewWidgetProducerBuilder {
             + Sync
             + 'static,
     ) -> Self {
-        self.pending_config_options
-            .push((kind.to_owned(), Arc::new(options)));
+        self.inner = self.inner.with_config_options(kind, options);
         self
     }
 
@@ -221,8 +198,7 @@ impl ViewWidgetProducerBuilder {
         kind: &str,
         init: impl Fn(&mut ReactiveSurface) + Send + Sync + 'static,
     ) -> Self {
-        self.pending_surface_inits
-            .push((kind.to_owned(), Arc::new(init)));
+        self.inner = self.inner.with_widget_surface_init(kind, init);
         self
     }
 
@@ -231,27 +207,9 @@ impl ViewWidgetProducerBuilder {
     /// # Panics
     /// Panics if any `with_config_options` or `with_widget_surface_init` call named an unregistered
     /// widget `kind`.
-    pub fn build(mut self) -> ViewWidgetProducer {
-        for (kind, options) in self.pending_config_options {
-            let entry = self
-                .widgets
-                .iter_mut()
-                .find(|w| w.kind == kind)
-                .expect("with_config_options called for an unregistered widget kind");
-            entry.config_options = Some(options);
-        }
-        for (kind, init) in self.pending_surface_inits {
-            let entry = self
-                .widgets
-                .iter_mut()
-                .find(|w| w.kind == kind)
-                .expect("with_widget_surface_init called for an unregistered widget kind");
-            entry.surface_init = Some(init);
-        }
-        self.widgets.sort_unstable_by(|a, b| a.kind.cmp(&b.kind));
+    pub fn build(self) -> ViewWidgetProducer {
         ViewWidgetProducer {
-            widgets: self.widgets.into_boxed_slice(),
-            default_surface_init: self.default_surface_init,
+            registry: self.inner.build(),
         }
     }
 }
@@ -259,8 +217,7 @@ impl ViewWidgetProducerBuilder {
 /// Thread-safe (`Send + Sync`) `nativeview-view` [`WidgetProducer`] spawning scoped
 /// [`ViewWidgetBatchSession`]s on the caller's thread.
 pub struct ViewWidgetProducer {
-    widgets: Box<[RegisteredWidget]>,
-    default_surface_init: Option<SurfaceInitFn>,
+    registry: WidgetRegistry<RootViewFn, ReactiveSurface>,
 }
 
 impl ViewWidgetProducer {
@@ -281,14 +238,6 @@ impl ViewWidgetProducer {
     ) -> Self {
         Self::builder().widget(kind, root, timeline).build()
     }
-
-    fn lookup(&self, kind: &str) -> Result<&RegisteredWidget, WidgetError> {
-        let idx = self
-            .widgets
-            .binary_search_by(|w| w.kind.as_str().cmp(kind))
-            .map_err(|_| WidgetError::UnknownKind(kind.to_owned()))?;
-        Ok(&self.widgets[idx])
-    }
 }
 
 impl WidgetProducer for ViewWidgetProducer {
@@ -298,8 +247,7 @@ impl WidgetProducer for ViewWidgetProducer {
         family: WidgetFamily,
         config: &[u8],
     ) -> Result<WidgetTimelineMeta, WidgetError> {
-        let entry = self.lookup(kind)?;
-        (entry.timeline)(family, config)
+        self.registry.get_timeline(kind, family, config)
     }
 
     fn begin_batch(
@@ -308,12 +256,9 @@ impl WidgetProducer for ViewWidgetProducer {
         family: WidgetFamily,
         config: &[u8],
     ) -> Result<Box<dyn WidgetBatchSession>, WidgetError> {
-        let entry = self.lookup(kind)?;
+        let entry = self.registry.lookup(kind)?;
         let root_fn = Arc::clone(&entry.root);
-        let init = entry
-            .surface_init
-            .as_deref()
-            .or(self.default_surface_init.as_deref());
+        let init = self.registry.surface_init_for(entry);
         Ok(Box::new(ViewWidgetBatchSession::new(
             move || (root_fn)(),
             kind,
@@ -328,10 +273,6 @@ impl WidgetProducer for ViewWidgetProducer {
         kind: &str,
         query: &str,
     ) -> Result<Vec<WidgetConfigOption>, WidgetError> {
-        let entry = self.lookup(kind)?;
-        match &entry.config_options {
-            Some(f) => f(query),
-            None => Ok(Vec::new()),
-        }
+        self.registry.list_config_options(kind, query)
     }
 }

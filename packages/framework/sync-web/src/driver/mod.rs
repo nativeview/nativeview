@@ -5,10 +5,7 @@
 
 mod lifecycle;
 
-#[cfg(feature = "dioxus")]
 pub use lifecycle::RoomDriverAdapter;
-#[cfg(feature = "view")]
-pub use lifecycle::ViewRoomDriverAdapter;
 
 use nativeview_sync::{
     PeerId, PresenceOp, RoomStatus, SyncBody, SyncClient, SyncFrame, PRESENCE_SINGLE_UPDATE_BUF_LEN,

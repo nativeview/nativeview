@@ -1,18 +1,27 @@
-//! `⌘K` instant full-text search dialog built on `nativeview_ui::Dialog` and `nativeview_mdx::SearchIndex`.
+//! `⌘K` instant full-text search dialog built on `nativeview_ui::Dialog` and
+//! `nativeview_mdx::SearchIndex`.
 
-use nativeview_abi::{ColorRgba, Dimension};
-use nativeview_dioxus::prelude::*;
+use std::rc::Rc;
+
+use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexJustify};
+use nativeview_reactive::Memo;
+use nativeview_style::TypedStyle;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::tables::{AriaRole, AriaTriState, Display, FlexWrap, OverflowWrap};
+use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
-    accent_indicator, use_is_apple_platform, use_shortcut, with_input_states,
+    accent_indicator, use_is_apple_platform, use_shortcut, use_theme, with_input_states,
     with_pressable_states, Dialog, ModFlags, PhysicalKeyCode, Separator, ShortcutSpec, TextInput,
 };
+use nativeview_view::{component, AnyView, AriaProps, Match, Node, Prop, Text, View};
 
+use crate::render::{focusable_mod, html_data_attrs, scroll_y};
 use crate::search_helpers::search_match_segments;
-use crate::state::{navigate_to_target, use_docs_state};
+use crate::state::{navigate_to_target, use_docs_state, SearchIndexSource};
 
 #[component]
-fn SearchModalShortcuts() -> Element {
-    let mut state = use_docs_state();
+fn SearchModalShortcuts() -> impl View {
+    let state = use_docs_state();
     let alt_mod = if use_is_apple_platform() {
         ModFlags::CTRL
     } else {
@@ -21,16 +30,15 @@ fn SearchModalShortcuts() -> Element {
     use_shortcut(
         ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).allow_in_text_input(),
         move || {
-            state.write().close_search();
+            state.close_search();
         },
     );
     use_shortcut(
         ShortcutSpec::physical(alt_mod, PhysicalKeyCode::KeyK).allow_in_text_input(),
         move || {
-            state.write().close_search();
+            state.close_search();
         },
     );
-    rsx! {}
 }
 
 const MAX_SEARCH_HITS: usize = 10;
@@ -40,117 +48,77 @@ const MAX_SEARCH_HITS: usize = 10;
 fn HighlightedSearchText(
     text_value: String,
     query: String,
-    font_size: f32,
+    font_size: Prop<f32>,
     font_weight: u16,
-    base_color: ColorRgba,
-) -> Element {
-    let theme = nativeview_ui::use_theme();
-
+    base_color: Prop<ColorRgba>,
+) -> impl View {
+    let font_size = font_size.into_copy();
+    let base_color = base_color.into_copy();
     let mut raw_segments = Vec::with_capacity(8);
     search_match_segments(&text_value, &query, &mut raw_segments);
+    let owned_segments: Vec<(String, bool)> = raw_segments
+        .into_iter()
+        .map(|(seg, m)| (seg.to_owned(), m))
+        .collect();
 
-    rsx! {
-        view {
-            nv_style: TypedStyle::new()
+    let children: Vec<AnyView> = owned_segments
+        .into_iter()
+        .map(|(seg, is_match)| {
+            if is_match {
+                AnyView::new(
+                    Text(seg)
+                        .with(html_data_attrs(vec![(
+                            "search-match".to_owned(),
+                            "true".to_owned(),
+                        )]))
+                        .style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .display(Display::Inline)
+                                .font_size(font_size.get())
+                                .font_weight(700)
+                                .color(theme.text.link)
+                                .bg(theme.status.accent.subtle)
+                                .radius(3.0)
+                                .padding_xy(2.0, 0.0)
+                        }),
+                )
+            } else {
+                AnyView::new(Text(seg).style(move || {
+                    TypedStyle::new()
+                        .display(Display::Inline)
+                        .font_size(font_size.get())
+                        .font_weight(font_weight)
+                        .color(base_color.get())
+                }))
+            }
+        })
+        .collect();
+
+    Node::new()
+        .style(
+            TypedStyle::new()
                 .display(Display::Block)
                 .flex_row()
                 .flex_wrap(FlexWrap::Wrap)
                 .min_width_px(0.0)
                 .overflow_wrap(OverflowWrap::BreakWord),
-            for (seg_idx, (seg, is_match)) in raw_segments.into_iter().enumerate() {
-                if is_match {
-                    text {
-                        key: "seg-{seg_idx}",
-                        nv_table: crate::render::html_data_attrs(vec![(
-                            "search-match".to_owned(),
-                            "true".to_owned(),
-                        )]),
-                        nv_style: TypedStyle::new()
-                            .display(Display::Inline)
-                            .font_size(font_size)
-                            .font_weight(700)
-                            .color(theme.text.link)
-                            .bg(theme.status.accent.subtle)
-                            .radius(3.0)
-                            .padding_xy(2.0, 0.0),
-                        "{seg}"
-                    }
-                } else {
-                    text {
-                        key: "seg-{seg_idx}",
-                        nv_style: TypedStyle::new()
-                            .display(Display::Inline)
-                            .font_size(font_size)
-                            .font_weight(font_weight)
-                            .color(base_color),
-                        "{seg}"
-                    }
-                }
-            }
-        }
-    }
+        )
+        .children(children)
 }
 
 /// Modal `⌘K` search palette backed by the compiled binary inverted + trigram search index.
 #[component]
-pub fn SearchModal() -> Element {
-    let mut state = use_docs_state();
-    let theme = nativeview_ui::use_theme();
-    let snap = state.read();
-    let is_open = snap.search_open;
-    let query = snap.search_query.clone();
-    let selected_idx = snap.search_selected;
-    let config = snap.config.clone();
-    let hits = if is_open {
-        snap.search_hits(MAX_SEARCH_HITS)
-    } else {
-        Vec::new()
-    };
-    drop(snap);
+pub fn SearchModal() -> impl View {
+    let state = use_docs_state();
 
-    let mut focusable_ids = Vec::with_capacity(hits.len() + 2);
-    focusable_ids.push("docs-search-input".to_string());
-    for idx in 0..hits.len() {
-        focusable_ids.push(format!("docs-search-hit-{idx}"));
-    }
-    focusable_ids.push("docs-search-close".to_string());
-
-    let hit_count = hits.len();
-    let clamped_selected = if hit_count == 0 {
-        0
-    } else {
-        selected_idx.min(hit_count - 1)
-    };
-    let active_descendant = (hit_count > 0).then(|| format!("docs-search-hit-{clamped_selected}"));
-    let hits_for_input_key = hits.clone();
-
-    let input_style = with_input_states(
-        TypedStyle::new()
-            .flex_grow(1.0)
-            .min_width_px(0.0)
-            .padding_xy(12.0, 10.0)
-            .radius(8.0)
-            .border(1.0, accent_indicator(&theme))
-            .bg(theme.surface.canvas)
-            .color(theme.text.primary)
-            .font_size(theme.typography.body.size),
-        &theme,
-        theme.surface.canvas,
-        false,
-        false,
-    );
-
-    let close_style = with_pressable_states(
-        TypedStyle::new()
-            .flex_shrink(0.0)
-            .padding_xy(10.0, 8.0)
-            .radius(6.0)
-            .bg(theme.surface.subtle)
-            .border(1.0, theme.border.default),
-        &theme,
-        theme.surface.subtle,
-        false,
-    );
+    let hits_memo = Memo::new(move || {
+        if state.search_open() {
+            state.search_hits(MAX_SEARCH_HITS)
+        } else {
+            Vec::new()
+        }
+    });
 
     let results_scroll_style = TypedStyle::new()
         .width_pct(100.0)
@@ -162,235 +130,386 @@ pub fn SearchModal() -> Element {
             RowPatch::new().max_height(Dimension::Points(280.0)),
         );
 
-    rsx! {
-        Dialog {
-            open: is_open,
-            title: Some("Search Documentation".to_string()),
-            description: Some("Type to filter pages and headings. Use ↑/↓ and Enter to jump.".to_string()),
-            focusable_ids: focusable_ids,
-            previous_focus: Some("docs-search-trigger".to_string()),
-            close_on_escape: true,
-            close_on_backdrop: true,
-            test_id: Some("docs-search-dialog".to_string()),
-            nv_style: is_open.then(|| {
+    Dialog::new(move || state.search_open())
+        .title("Search Documentation")
+        .description("Type to filter pages and headings. Use ↑/↓ and Enter to jump.")
+        .focusable_ids(move || {
+            let len = hits_memo.with(Vec::len);
+            let mut ids = Vec::with_capacity(len + 2);
+            ids.push("docs-search-input".to_string());
+            for idx in 0..len {
+                ids.push(format!("docs-search-hit-{idx}"));
+            }
+            ids.push("docs-search-close".to_string());
+            ids
+        })
+        .previous_focus("docs-search-trigger")
+        .close_on_escape(true)
+        .close_on_backdrop(true)
+        .test_id("docs-search-dialog")
+        .nv_style(move || {
+            state.search_open().then(|| {
                 TypedStyle::new()
                     .min_width_px(0.0)
                     .width_px(580.0)
                     .max_width_pct(90.0)
                     .padding(18.0)
                     .gap(12.0)
-            }),
-            on_close: move |_| {
-                state.write().close_search();
-            },
+            })
+        })
+        .on_close(move |()| {
+            state.close_search();
+        })
+        .children(move || {
+            let config = state.config();
+            let scroll_style = results_scroll_style.clone();
 
-            SearchModalShortcuts {}
-
-            view {
-                test_id: "docs-search-body",
-                nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(12.0),
-
-                // Live query input (single source of keyboard navigation truth)
-                view {
-                    nv_style: TypedStyle::new().width_pct(100.0).flex_row().align_items(FlexAlign::Center).gap(8.0),
-                    TextInput {
-                        id: "docs-search-input".to_owned(),
-                        test_id: "docs-search-input".to_owned(),
-                        accessibility_role: "searchbox".to_owned(),
-                        accessibility_label: "Search documentation query".to_owned(),
-                        aria_controls: "docs-search-results".to_owned(),
-                        aria_activedescendant: active_descendant,
-                        autofocus: is_open,
-                        placeholder: "Search pages, headings, APIs...".to_owned(),
-                        value: query.clone(),
-                        nv_style: input_style,
-                        on_change: move |next: String| {
-                            state.write().set_search_query(next);
-                        },
-                        on_key_down: move |ev: KeyEvent| {
-                            let data = ev.data();
-                            match data.key.as_str() {
-                                "ArrowDown" => {
-                                    ev.stop_propagation();
-                                    state.write().move_search_selection(1, hits_for_input_key.len());
-                                }
-                                "ArrowUp" => {
-                                    ev.stop_propagation();
-                                    state.write().move_search_selection(-1, hits_for_input_key.len());
-                                }
-                                "Enter" => {
-                                    ev.stop_propagation();
-                                    let idx = state.read().search_selected;
-                                    if let Some(hit) = hits_for_input_key
-                                        .get(idx)
-                                        .or_else(|| hits_for_input_key.first())
-                                    {
-                                        let route = state.read().config.docs_route_for_content(&hit.route);
-                                        let anchor = (!hit.anchor.is_empty()).then(|| hit.anchor.clone());
-                                        navigate_to_target(state, Some(route), anchor);
-                                    }
-                                }
-                                "Escape" | "Esc" => {
-                                    ev.stop_propagation();
-                                    state.write().close_search();
-                                }
-                                _ => {}
-                            }
-                        },
-                    }
-                    pressable {
-                        id: "docs-search-close",
-                        test_id: "docs-search-close",
-                        accessibility_role: "button",
-                        accessibility_label: "Close search dialog",
-                        nv_style: close_style,
-                        onpress: move |_| {
-                            state.write().close_search();
-                        },
-                        text {
-                            nv_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
-                            "Esc"
-                        }
-                    }
-                }
-
-                // Scrollable result listbox
-                scrollview {
-                    id: "docs-search-results",
-                    test_id: "docs-search-results",
-                    accessibility_role: "listbox",
-                    accessibility_label: "Search results",
-                    nv_style: results_scroll_style,
-
+            let results_body = Match::new(
+                move || (state.search_query(), state.search_index_source()),
+                move |(query, _): &(String, SearchIndexSource)| {
+                    let hits = hits_memo.get();
+                    let hit_count = hits.len();
                     if hit_count == 0 {
-                        view {
-                            test_id: "docs-search-empty",
-                            nv_style: TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_col()
-                                .gap(6.0)
-                                .padding(20.0)
-                                .radius(8.0)
-                                .bg(theme.surface.subtle)
-                                .align_items(FlexAlign::Center),
-                            text {
-                                nv_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(600).color(theme.text.primary),
-                                "No matching results for \"{query}\"."
-                            }
-                            text {
-                                nv_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
-                                "Try a shorter keyword like \"button\", \"layout\", or \"ABI\"."
-                            }
-                        }
-                    } else {
-                        for (idx, hit) in hits.into_iter().enumerate() {
-                            {
-                                let is_selected = idx == clamped_selected;
-                                let bg = if is_selected { theme.status.accent.subtle } else { theme.surface.subtle };
-                                let border_c = if is_selected { accent_indicator(&theme) } else { theme.border.default };
-                                let title_c = if is_selected { theme.text.link } else { theme.text.primary };
-                                let tid = format!("docs-search-hit-{idx}");
-                                let sel_attr = if is_selected { "true" } else { "false" };
-                                let hit_route = config.docs_route_for_content(&hit.route);
-                                let hit_anchor = hit.anchor.clone();
-                                let section_badge = if hit.section.is_empty() || hit.section == hit.title {
-                                    hit_route.as_str().to_string()
-                                } else {
-                                    hit.section.clone()
-                                };
-                                let hit_style = with_pressable_states(
+                        let empty_msg = format!("No matching results for \"{query}\".");
+                        return AnyView::new(
+                            Node::new()
+                                .test_id("docs-search-empty")
+                                .style(move || {
+                                    let theme = use_theme();
                                     TypedStyle::new()
                                         .width_pct(100.0)
                                         .flex_col()
-                                        .gap(4.0)
-                                        .padding_xy(12.0, 10.0)
+                                        .gap(6.0)
+                                        .padding(20.0)
                                         .radius(8.0)
-                                        .bg(bg)
-                                        .border(1.0, border_c),
-                                    &theme,
-                                    bg,
-                                    false,
-                                );
+                                        .bg(theme.surface.subtle)
+                                        .align_items(FlexAlign::Center)
+                                })
+                                .child(Text(empty_msg).style(move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(theme.typography.ui.size)
+                                        .font_weight(600)
+                                        .color(theme.text.primary)
+                                }))
+                                .child(
+                                    Text(
+                                        "Try a shorter keyword like \"button\", \"layout\", or \"ABI\".",
+                                    )
+                                    .style(move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .font_size(theme.typography.label.size)
+                                            .color(theme.text.secondary)
+                                    }),
+                                ),
+                        );
+                    }
 
-                                rsx! {
-                                    pressable {
-                                        key: "search-hit-{idx}-{hit.route}-{hit.anchor}",
-                                        id: "{tid}",
-                                        test_id: "{tid}",
-                                        accessibility_role: "option",
-                                        aria_selected: "{sel_attr}",
-                                        nv_style: hit_style,
-                                        onpress: move |_| {
-                                            let anchor = (!hit_anchor.is_empty()).then(|| hit_anchor.clone());
-                                            navigate_to_target(state, Some(hit_route.clone()), anchor);
+                    let hit_views: Vec<AnyView> = hits
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, hit)| {
+                            let tid = format!("docs-search-hit-{idx}");
+                            let hit_route = config.docs_route_for_content(&hit.route);
+                            let hit_anchor = hit.anchor.clone();
+                            let section_badge = if hit.section.is_empty() || hit.section == hit.title
+                            {
+                                hit_route.as_str().to_string()
+                            } else {
+                                hit.section.clone()
+                            };
+                            let is_sel = move || {
+                                let clamped = state.search_selected().min(hit_count - 1);
+                                idx == clamped
+                            };
+                            let excerpt_view = (!hit.excerpt.is_empty()).then(|| {
+                                HighlightedSearchText::new(
+                                    hit.excerpt,
+                                    query.clone(),
+                                    move || use_theme().typography.label.size,
+                                    400,
+                                    move || use_theme().text.secondary,
+                                )
+                            });
+
+                            AnyView::new(
+                                Node::new()
+                                    .debug_id(tid.clone())
+                                    .test_id(tid)
+                                    .aria(AriaProps::new().role(AriaRole::Option).selected(
+                                        move || {
+                                            Some(if is_sel() {
+                                                AriaTriState::True
+                                            } else {
+                                                AriaTriState::False
+                                            })
                                         },
-                                        view {
-                                            nv_style: TypedStyle::new()
+                                    ))
+                                    .with(focusable_mod())
+                                    .style(move || {
+                                        let theme = use_theme();
+                                        let selected = is_sel();
+                                        let bg = if selected {
+                                            theme.status.accent.subtle
+                                        } else {
+                                            theme.surface.subtle
+                                        };
+                                        let border_c = if selected {
+                                            accent_indicator(&theme)
+                                        } else {
+                                            theme.border.default
+                                        };
+                                        with_pressable_states(
+                                            TypedStyle::new()
                                                 .width_pct(100.0)
-                                                .flex_row()
-                                                .justify_content(FlexJustify::SpaceBetween)
-                                                .align_items(FlexAlign::Center)
-                                                .gap(8.0),
-                                            view {
-                                                nv_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0),
-                                                HighlightedSearchText {
-                                                    text_value: hit.title,
-                                                    query: query.clone(),
-                                                    font_size: theme.typography.body.size,
-                                                    font_weight: 600,
-                                                    base_color: title_c,
-                                                }
-                                            }
-                                            view {
-                                                nv_style: TypedStyle::new()
-                                                    .flex_shrink(0.0)
-                                                    .padding_xy(6.0, 2.0)
-                                                    .radius(4.0)
-                                                    .bg(theme.surface.base)
-                                                    .border(1.0, theme.border.default),
-                                                text {
-                                                    nv_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.status.info.text),
-                                                    "{section_badge}"
-                                                }
-                                            }
-                                        }
-                                        if !hit.excerpt.is_empty() {
-                                            HighlightedSearchText {
-                                                text_value: hit.excerpt,
-                                                query: query.clone(),
-                                                font_size: theme.typography.label.size,
-                                                font_weight: 400,
-                                                base_color: theme.text.secondary,
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                                                .flex_col()
+                                                .gap(4.0)
+                                                .padding_xy(12.0, 10.0)
+                                                .radius(8.0)
+                                                .bg(bg)
+                                                .border(1.0, border_c),
+                                            &theme,
+                                            bg,
+                                            false,
+                                        )
+                                    })
+                                    .on_press(move |_| {
+                                        let anchor =
+                                            (!hit_anchor.is_empty()).then(|| hit_anchor.clone());
+                                        navigate_to_target(state, Some(hit_route.clone()), anchor);
+                                    })
+                                    .child(
+                                        Node::new()
+                                            .style(
+                                                TypedStyle::new()
+                                                    .width_pct(100.0)
+                                                    .flex_row()
+                                                    .justify_content(FlexJustify::SpaceBetween)
+                                                    .align_items(FlexAlign::Center)
+                                                    .gap(8.0),
+                                            )
+                                            .child(
+                                                Node::new()
+                                                    .style(
+                                                        TypedStyle::new()
+                                                            .flex_grow(1.0)
+                                                            .min_width_px(0.0),
+                                                    )
+                                                    .child(HighlightedSearchText::new(
+                                                        hit.title,
+                                                        query.clone(),
+                                                        move || use_theme().typography.body.size,
+                                                        600,
+                                                        move || {
+                                                            let theme = use_theme();
+                                                            if is_sel() {
+                                                                theme.text.link
+                                                            } else {
+                                                                theme.text.primary
+                                                            }
+                                                        },
+                                                    )),
+                                            )
+                                            .child(
+                                                Node::new()
+                                                    .style(move || {
+                                                        let theme = use_theme();
+                                                        TypedStyle::new()
+                                                            .flex_shrink(0.0)
+                                                            .padding_xy(6.0, 2.0)
+                                                            .radius(4.0)
+                                                            .bg(theme.surface.base)
+                                                            .border(1.0, theme.border.default)
+                                                    })
+                                                    .child(Text(section_badge).style(move || {
+                                                        let theme = use_theme();
+                                                        TypedStyle::new()
+                                                            .font_size(
+                                                                theme.typography.caption.size,
+                                                            )
+                                                            .color(theme.status.info.text)
+                                                    })),
+                                            ),
+                                    )
+                                    .child(excerpt_view),
+                            )
+                        })
+                        .collect();
+                    AnyView::new(hit_views)
+                },
+            );
 
-                // Compact keyboard legend footer
-                Separator {}
-                view {
-                    test_id: "docs-search-footer",
-                    nv_style: TypedStyle::new()
-                        .width_pct(100.0)
-                        .flex_row()
-                        .justify_content(FlexJustify::SpaceBetween)
-                        .align_items(FlexAlign::Center)
-                        .flex_wrap(FlexWrap::Wrap)
-                        .gap(8.0),
-                    text {
-                        nv_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
-                        "↑↓ Navigate · ↵ Open · Esc Close"
-                    }
-                    text {
-                        nv_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
-                        "{hit_count} result(s)"
-                    }
-                }
-            }
-        }
-    }
+            (
+                SearchModalShortcuts::new(),
+                Node::new()
+                    .test_id("docs-search-body")
+                    .style(TypedStyle::new().width_pct(100.0).flex_col().gap(12.0))
+                    // Live query input (single source of keyboard navigation truth)
+                    .child(
+                        Node::new()
+                            .style(
+                                TypedStyle::new()
+                                    .width_pct(100.0)
+                                    .flex_row()
+                                    .align_items(FlexAlign::Center)
+                                    .gap(8.0),
+                            )
+                            .child(
+                                TextInput::new()
+                                    .id("docs-search-input")
+                                    .test_id("docs-search-input")
+                                    .accessibility_role(AriaRole::SearchBox)
+                                    .accessibility_label("Search documentation query")
+                                    .aria_controls("docs-search-results")
+                                    .aria_activedescendant(move || {
+                                        let count = hits_memo.with(Vec::len);
+                                        if count == 0 {
+                                            None
+                                        } else {
+                                            let sel = state.search_selected().min(count - 1);
+                                            Some(format!("docs-search-hit-{sel}"))
+                                        }
+                                    })
+                                    .autofocus(move || state.search_open())
+                                    .placeholder("Search pages, headings, APIs...")
+                                    .value(move || state.search_query())
+                                    .nv_style(move || {
+                                        let theme = use_theme();
+                                        Some(with_input_states(
+                                            TypedStyle::new()
+                                                .flex_grow(1.0)
+                                                .min_width_px(0.0)
+                                                .padding_xy(12.0, 10.0)
+                                                .radius(8.0)
+                                                .border(1.0, accent_indicator(&theme))
+                                                .bg(theme.surface.canvas)
+                                                .color(theme.text.primary)
+                                                .font_size(theme.typography.body.size),
+                                            &theme,
+                                            theme.surface.canvas,
+                                            false,
+                                            false,
+                                        ))
+                                    })
+                                    .on_change(move |next: String| {
+                                        state.set_search_query(next);
+                                    })
+                                    .on_key_down(Rc::new(move |cx| {
+                                        let key = cx.event().key().to_owned();
+                                        match key.as_str() {
+                                            "ArrowDown" => {
+                                                cx.stop_propagation();
+                                                let len = hits_memo.with(Vec::len);
+                                                state.move_search_selection(1, len);
+                                            }
+                                            "ArrowUp" => {
+                                                cx.stop_propagation();
+                                                let len = hits_memo.with(Vec::len);
+                                                state.move_search_selection(-1, len);
+                                            }
+                                            "Enter" => {
+                                                cx.stop_propagation();
+                                                let idx = state.with_untracked(|s| s.search_selected);
+                                                let hit_opt = hits_memo.with(|hits| {
+                                                    hits.get(idx).or_else(|| hits.first()).cloned()
+                                                });
+                                                if let Some(hit) = hit_opt {
+                                                    let route = state.with_untracked(|s| {
+                                                        s.config.docs_route_for_content(&hit.route)
+                                                    });
+                                                    let anchor = (!hit.anchor.is_empty())
+                                                        .then(|| hit.anchor.clone());
+                                                    navigate_to_target(state, Some(route), anchor);
+                                                }
+                                            }
+                                            "Escape" | "Esc" => {
+                                                cx.stop_propagation();
+                                                state.close_search();
+                                            }
+                                            _ => {}
+                                        }
+                                    })),
+                            )
+                            .child(
+                                Node::new()
+                                    .debug_id("docs-search-close")
+                                    .test_id("docs-search-close")
+                                    .aria(
+                                        AriaProps::new()
+                                            .role(AriaRole::Button)
+                                            .label("Close search dialog"),
+                                    )
+                                    .with(focusable_mod())
+                                    .style(move || {
+                                        let theme = use_theme();
+                                        with_pressable_states(
+                                            TypedStyle::new()
+                                                .flex_shrink(0.0)
+                                                .padding_xy(10.0, 8.0)
+                                                .radius(6.0)
+                                                .bg(theme.surface.subtle)
+                                                .border(1.0, theme.border.default),
+                                            &theme,
+                                            theme.surface.subtle,
+                                            false,
+                                        )
+                                    })
+                                    .on_press(move |_| {
+                                        state.close_search();
+                                    })
+                                    .child(Text("Esc").style(move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .font_size(theme.typography.label.size)
+                                            .color(theme.text.secondary)
+                                    })),
+                            ),
+                    )
+                    // Scrollable result listbox
+                    .child(
+                        Node::new()
+                            .debug_id("docs-search-results")
+                            .test_id("docs-search-results")
+                            .aria(
+                                AriaProps::new()
+                                    .role(AriaRole::ListBox)
+                                    .label("Search results"),
+                            )
+                            .with(scroll_y())
+                            .style(scroll_style)
+                            .child(results_body),
+                    )
+                    // Compact keyboard legend footer
+                    .child(Separator::new())
+                    .child(
+                        Node::new()
+                            .test_id("docs-search-footer")
+                            .style(
+                                TypedStyle::new()
+                                    .width_pct(100.0)
+                                    .flex_row()
+                                    .justify_content(FlexJustify::SpaceBetween)
+                                    .align_items(FlexAlign::Center)
+                                    .flex_wrap(FlexWrap::Wrap)
+                                    .gap(8.0),
+                            )
+                            .child(Text("↑↓ Navigate · ↵ Open · Esc Close").style(move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.caption.size)
+                                    .color(theme.text.secondary)
+                            }))
+                            .child(
+                                Text(move || format!("{} result(s)", hits_memo.with(Vec::len)))
+                                    .style(move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .font_size(theme.typography.caption.size)
+                                            .color(theme.text.secondary)
+                                    }),
+                            ),
+                    ),
+            )
+        })
 }

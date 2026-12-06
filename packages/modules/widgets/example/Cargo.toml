@@ -11,28 +11,19 @@ name = "nativeview_widgets_demo"
 crate-type = ["rlib", "staticlib", "cdylib"]
 
 [dependencies]
-dioxus-core = { version = "0.7.10", default-features = false }
-dioxus-core-macro = "0.7.10"
-dioxus-signals = "0.7.10"
 nativeview-abi = { path = "../../../core/abi", default-features = false }
 nativeview-codec = { path = "../../../core/codec" }
 nativeview-date-text = { path = "../../date-text" }
-nativeview-dioxus = { path = "../../../core/dioxus", default-features = false }
 nativeview-gauge = { path = "../../gauge" }
 nativeview-progress = { path = "../../progress" }
+nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-store = { path = "../../../core/store" }
+nativeview-style = { path = "../../../core/style" }
 nativeview-svg = { path = "../../svg" }
 nativeview-svg-macros = { path = "../../svg/macros" }
 nativeview-tables = { path = "../../../core/tables" }
 nativeview-toggle = { path = "../../toggle" }
 nativeview-ui = { path = "../../../framework/ui", default-features = false }
+nativeview-view = { path = "../../../core/view", default-features = false, features = ["macros"] }
 nativeview-widgets = { path = ".." }
-nativeview-widgets-dioxus = { path = "../dioxus" }
-
-[patch.crates-io]
-dioxus-core = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-core-macro = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-core-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-rsx = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-signals = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-generational-box = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+nativeview-widgets-view = { path = "../view" }

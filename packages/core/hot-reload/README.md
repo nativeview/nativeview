@@ -1,6 +1,6 @@
 # `nativeview-hot-reload`
 
-Dev-optional Tier-1 binary hot-patch engine operating directly on `nativeview_store::Transaction` with zero `nativeview-view` or `dioxus-*` dependencies.
+Dev-optional Tier-1 binary hot-patch engine operating directly on `nativeview_store::Transaction` with zero `nativeview-view` dependency.
 
 ## Design
 

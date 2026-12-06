@@ -1,12 +1,10 @@
 //! Track 1B-1d staged debt scanners and permanent Track 1B-1e codegen guards:
 //! - `#[derive(NvTable)]` field hygiene (`#[bits(N)]`, magic sentinel defaults, split bool sentinels)
 //! - Hand-rolled `Unset` enum variants, manual `SET_*` masks, Tier-1 `encode_bytes`/`decode_bytes`
-//! - Dioxus numeric `AttributeValue::{Float,Int}` -> `String` round-trips
 //! - Platform purity (`packages/core/*` zero CSS/HTML formatters & zero `motion`/`MotionClock`)
 //! - Banned 4-letter format acronyms
 //! - Dart-web / TypeScript 53-bit integer safety & legacy codegen path bans (always enforced)
 
-use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Fields, ImplItem, Item, Type};
 
@@ -55,7 +53,7 @@ const LEGACY_CODEGEN_PATHS: &[&str] = &[
 
 /// Scans production Rust files under `packages/` for `#[derive(NvTable)]` field hygiene,
 /// `Unset` sentinel enum variants, manual `SET_*` mask constants, Tier-1 `encode_bytes`/
-/// `decode_bytes` on `#[repr(C)]` files, and numeric RSX -> `String` round-trips in `nativeview-dioxus`.
+/// and `decode_bytes` on `#[repr(C)]` files.
 pub fn scan_table_and_codec_hygiene(
     rel: &str,
     raw: &str,
@@ -70,7 +68,6 @@ pub fn scan_table_and_codec_hygiene(
         || (rel.starts_with("packages/modules/") && rel.matches('/').count() >= 4);
     let check_set_masks = rel.starts_with("packages/core/tables/");
     let in_core = rel.starts_with("packages/core/");
-    let in_dioxus = rel.starts_with("packages/core/dioxus/src/");
     let has_repr_c = file_has_repr_c_struct(&ast.items);
 
     scan_table_items(
@@ -80,12 +77,10 @@ pub fn scan_table_and_codec_hygiene(
         check_unset,
         check_set_masks,
         in_core && has_repr_c,
-        in_dioxus,
         out,
     );
 }
 
-#[expect(clippy::too_many_arguments, reason = "internal recursive AST walker sharing immutable file scope flags")]
 fn scan_table_items(
     rel: &str,
     raw: &str,
@@ -93,7 +88,6 @@ fn scan_table_items(
     check_unset: bool,
     check_set_masks: bool,
     check_tier1_bytes: bool,
-    in_dioxus: bool,
     out: &mut Vec<Violation>,
 ) {
     for item in items {
@@ -107,7 +101,6 @@ fn scan_table_items(
                         check_unset,
                         check_set_masks,
                         check_tier1_bytes,
-                        in_dioxus,
                         out,
                     );
                 }
@@ -209,9 +202,6 @@ fn scan_table_items(
                         "Hand-written `encode_bytes`/`decode_bytes` on Tier 1 `#[repr(C)]` POD is banned; pass typed memory or derive `#[derive(NvCodec)]`",
                     ));
                 }
-                if in_dioxus {
-                    scan_dioxus_numeric_to_string(rel, raw, &f.block, out);
-                }
             }
             Item::Impl(imp) if !is_cfg_test_attr(&imp.attrs) => {
                 for ii in &imp.items {
@@ -229,24 +219,21 @@ fn scan_table_items(
                                 "Manual `SET_*` mask constants are banned; use `#[nv_table(inherited)]`",
                             ));
                         }
-                        ImplItem::Fn(f) if !is_cfg_test_attr(&f.attrs) => {
-                            if check_tier1_bytes
+                        ImplItem::Fn(f)
+                            if !is_cfg_test_attr(&f.attrs)
+                                && check_tier1_bytes
                                 && matches!(
                                     f.sig.ident.to_string().as_str(),
                                     "encode_bytes" | "decode_bytes"
-                                )
-                            {
-                                let ln = f.sig.ident.span().start().line;
-                                out.push(Violation::new(
-                                    rel,
-                                    ln,
-                                    line_at(raw, ln),
-                                    "Hand-written `encode_bytes`/`decode_bytes` on Tier 1 `#[repr(C)]` POD is banned; pass typed memory or derive `#[derive(NvCodec)]`",
-                                ));
-                            }
-                            if in_dioxus {
-                                scan_dioxus_numeric_to_string(rel, raw, &f.block, out);
-                            }
+                                ) =>
+                        {
+                            let ln = f.sig.ident.span().start().line;
+                            out.push(Violation::new(
+                                rel,
+                                ln,
+                                line_at(raw, ln),
+                                "Hand-written `encode_bytes`/`decode_bytes` on Tier 1 `#[repr(C)]` POD is banned; pass typed memory or derive `#[derive(NvCodec)]`",
+                            ));
                         }
                         _ => {}
                     }
@@ -523,66 +510,6 @@ fn is_split_bool_sentinel(fname: &str, ty: &Type, all_fields: &[String]) -> bool
     fname
         .strip_prefix("has_")
         .is_some_and(|stem| all_fields.iter().any(|other| other == stem))
-}
-
-fn scan_dioxus_numeric_to_string(
-    rel: &str,
-    raw: &str,
-    block: &syn::Block,
-    out: &mut Vec<Violation>,
-) {
-    struct ArmScan<'a> {
-        rel: &'a str,
-        raw: &'a str,
-        out: &'a mut Vec<Violation>,
-    }
-    struct PatHasNumericAttr(bool);
-    impl<'ast> Visit<'ast> for PatHasNumericAttr {
-        fn visit_path(&mut self, p: &'ast syn::Path) {
-            let segs: Vec<String> = p.segments.iter().map(|s| s.ident.to_string()).collect();
-            if segs.windows(2).any(|w| {
-                w[0] == "AttributeValue" && (w[1] == "Float" || w[1] == "Int")
-            }) {
-                self.0 = true;
-            }
-            visit::visit_path(self, p);
-        }
-    }
-    struct BodyAllocString(bool);
-    impl<'ast> Visit<'ast> for BodyAllocString {
-        fn visit_expr_method_call(&mut self, node: &'ast syn::ExprMethodCall) {
-            if node.method == "to_string" {
-                self.0 = true;
-            }
-            visit::visit_expr_method_call(self, node);
-        }
-        fn visit_macro(&mut self, node: &'ast syn::Macro) {
-            if node.path.segments.last().is_some_and(|s| s.ident == "format") {
-                self.0 = true;
-            }
-        }
-    }
-    impl<'ast> Visit<'ast> for ArmScan<'_> {
-        fn visit_arm(&mut self, arm: &'ast syn::Arm) {
-            let mut pat = PatHasNumericAttr(false);
-            pat.visit_pat(&arm.pat);
-            if pat.0 {
-                let mut body = BodyAllocString(false);
-                body.visit_expr(&arm.body);
-                if body.0 {
-                    let ln = arm.pat.span().start().line;
-                    self.out.push(Violation::new(
-                        self.rel,
-                        ln,
-                        line_at(self.raw, ln),
-                        "Numeric RSX `f64`/`i64` -> `String` -> parse round-trip in `nativeview-dioxus` is banned; write typed numeric value directly",
-                    ));
-                }
-            }
-            visit::visit_arm(self, arm);
-        }
-    }
-    ArmScan { rel, raw, out }.visit_block(block);
 }
 
 fn line_contains_ident(line: &str, ident: &str) -> bool {

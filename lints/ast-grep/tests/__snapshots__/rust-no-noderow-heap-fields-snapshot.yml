@@ -80,23 +80,23 @@ snapshots:
     - source: Vec<nativeview_store::NodeId>
       style: primary
       start: 42
-      end: 64
+      end: 71
     - source: Vec
       style: secondary
       start: 42
       end: 45
     - source: NodeId
       style: secondary
-      start: 57
-      end: 63
+      start: 64
+      end: 70
     - source: nativeview_store::NodeId
       style: secondary
       start: 46
-      end: 63
+      end: 70
     - source: nativeview_store::NodeId
       style: secondary
       start: 46
-      end: 63
+      end: 70
     - source: LayoutNode
       style: secondary
       start: 11
@@ -107,11 +107,11 @@ snapshots:
         }
       style: secondary
       start: 0
-      end: 67
+      end: 74
     - source: "pub children: Vec<nativeview_store::NodeId>"
       style: secondary
       start: 28
-      end: 64
+      end: 71
   "pub struct LayoutNode {\n    pub children: std::vec::Vec<NodeId>,\n}\n":
     labels:
     - source: std::vec::Vec<NodeId>
@@ -154,7 +154,7 @@ snapshots:
     - source: std::vec::Vec<nativeview_store::NodeId>
       style: primary
       start: 36
-      end: 68
+      end: 75
     - source: Vec
       style: secondary
       start: 46
@@ -165,16 +165,16 @@ snapshots:
       end: 49
     - source: NodeId
       style: secondary
-      start: 61
-      end: 67
+      start: 68
+      end: 74
     - source: nativeview_store::NodeId
       style: secondary
       start: 50
-      end: 67
+      end: 74
     - source: nativeview_store::NodeId
       style: secondary
       start: 50
-      end: 67
+      end: 74
     - source: Node
       style: secondary
       start: 11
@@ -185,11 +185,11 @@ snapshots:
         }
       style: secondary
       start: 0
-      end: 71
+      end: 78
     - source: "pub children: std::vec::Vec<nativeview_store::NodeId>"
       style: secondary
       start: 22
-      end: 68
+      end: 75
   "pub struct Node {\n    pub extra: Box<u32>,\n}\n":
     labels:
     - source: Box

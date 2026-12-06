@@ -13,9 +13,8 @@
 //!   they sync through `use_form_value` (the prop is the single source of truth; a restored
 //!   `<Form persist_key>` draft is claimed once and applied through the control's `on_change`).
 //!
-//! `rsx!` and `view!` bodies are token streams `syn` cannot see into, so these guards scan
-//! comment-stripped source lines of non-test component files (covering both Dioxus `rsx!` and
-//! `nativeview-view` `view!` controls).
+//! `view!` bodies are token streams `syn` cannot see into, so these guards scan comment-stripped
+//! source lines of non-test component files.
 
 use crate::{RepoIndex, Violation};
 
@@ -27,13 +26,14 @@ const SKIA_A11Y_FILE: &str = "packages/backends/skia-desktop/src/a11y.rs";
 const TOOLTIP_CONSUMERS: &[&str] = &[
     "inputs/actions.rs",
     "inputs/forms.rs",
+    "inputs/input.rs",
     "inputs/radio.rs",
     "selection/select.rs",
     "inputs/slider.rs",
     "inputs/range_slider.rs",
 ];
 
-/// Tokens identifying a slider role in either Dioxus `rsx!` or `nativeview-view` `view!` sources.
+/// Tokens identifying a slider role in `nativeview-view` sources.
 const SLIDER_ROLE_MARKERS: &[&str] = &[
     "accessibility_role: \"slider\"",
     "AriaRole::Slider",
@@ -43,7 +43,7 @@ const SLIDER_ROLE_MARKERS: &[&str] = &[
     "role(\"slider\")",
 ];
 
-/// Tokens satisfying the AT numeric-value update handler in `rsx!` or `view!` sliders.
+/// Tokens satisfying the AT numeric-value update handler in sliders.
 const SLIDER_NUMERIC_HANDLERS: &[&str] = &[
     "onsetnumericvalue",
     "on_set_numeric_value",
@@ -98,7 +98,7 @@ fn component_sources(idx: &RepoIndex) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Scans one component source for slider text-input leaks (Dioxus `rsx!` and `view!`).
+/// Scans one component source for slider text-input leaks.
 pub fn scan_slider_source(rel: &str, src: &str, out: &mut Vec<Violation>) {
     if !is_slider_source(src) {
         return;
@@ -176,7 +176,7 @@ pub fn check_slider_no_text_input(idx: &RepoIndex) -> Vec<Violation> {
     out
 }
 
-/// Scans one tooltip-consuming component source (Dioxus `rsx!` or `nativeview-view` `view!`).
+/// Scans one tooltip-consuming component source.
 pub fn scan_tooltip_consumer(rel: &str, src: &str, required: bool, out: &mut Vec<Violation>) {
     let consumes = contains_code(src, "use_tooltip_trigger()");
     if !consumes {
@@ -196,11 +196,23 @@ pub fn scan_tooltip_consumer(rel: &str, src: &str, required: bool, out: &mut Vec
             "merge the tooltip id into its own aria-describedby",
         ),
         (
-            &["notify_focus(", "tip.on_focus.call(", "(tip.on_focus)(", "tip.on_focus.run("],
+            &[
+                "notify_focus(",
+                "tip.on_focus.call(",
+                "tip.on_focus.try_call(",
+                "(tip.on_focus)(",
+                "tip.on_focus.run(",
+            ],
             "report focus via `TooltipTriggerContext::notify_focus`",
         ),
         (
-            &["notify_blur(", "tip.on_blur.call(", "(tip.on_blur)(", "tip.on_blur.run("],
+            &[
+                "notify_blur(",
+                "tip.on_blur.call(",
+                "tip.on_blur.try_call(",
+                "(tip.on_blur)(",
+                "tip.on_blur.run(",
+            ],
             "report blur via `TooltipTriggerContext::notify_blur`",
         ),
     ];

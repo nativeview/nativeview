@@ -7,7 +7,7 @@ use nativeview_abi::{
     EventBatchBuf, FrameId, InteractionEvent, LayoutEvent, NodeId, TimestampUs,
 };
 use nativeview_backend_web::WebBackend;
-use nativeview_engine::Viewport;
+use nativeview_engine::{RuntimeApp, Viewport};
 use nativeview_wire::{
     decode_frame_ack_payload, NvWireFrame, NvWireKind, NvWireRejectReason, NvWireServer,
     NvWireServerConfig, FRAME_ACK_STATUS_APPLIED, NV_WIRE_MAGIC,
@@ -29,7 +29,7 @@ fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() 
     ))
     .expect("bind NvWireServer");
 
-    let mut kitchen_sink = nativeview_example_kitchen_sink::create_surface(SurfaceId::ROOT);
+    let mut kitchen_sink = nativeview_example_kitchen_sink_app::create_surface(SurfaceId::ROOT);
     let frame1 = kitchen_sink.render_nv02_slice(FrameId(1)).to_vec();
     server
         .broadcast_scene_keyframe(1, &frame1)

@@ -20,7 +20,7 @@ pub use axis::{ActiveScrollAxis, AxisPhase};
 pub use behavior::{
     BoundaryPhysics, ClampBoundary, ComposedScrollBehavior, DetentSnap, ExponentialDecayFling,
     FixedExtentSnap, FlingPhysics, FreeScroll, InstantWheel, MAX_DETENT_STOPS, NoFling,
-    OptInRubberBandBoundary, PageSnap, RubberBandBoundary, ScrollBehavior, SmoothWheel,
+    ExplicitRubberBandBoundary, PageSnap, RubberBandBoundary, ScrollBehavior, SmoothWheel,
     SnapPhysics, SnapQuery, SpringReturn, WheelPhysics,
 };
 pub use pool::{ActiveScrollEntry, MAX_ACTIVE_SCROLL_ENTRIES, PooledScrollPhysics};

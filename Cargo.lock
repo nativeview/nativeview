@@ -252,12 +252,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "anyhow"
-version = "1.0.105"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
-
-[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -963,36 +957,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
-name = "const_format"
-version = "0.2.37"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a3decb4d6965448659923544a634a0571ba44cede4e11ef15a5a317126840454"
-dependencies = [
- "const_format_proc_macros",
- "konst",
-]
-
-[[package]]
-name = "const_format_proc_macros"
-version = "0.2.37"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "941b570269a642506f08cb5b688c04bfa6cfd41a26f8bcdc49db8fd00c0ab659"
-dependencies = [
- "proc-macro2",
- "quote",
- "unicode-xid",
-]
-
-[[package]]
-name = "convert_case"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "baaaa0ecca5b51987b9423ccdc971514dd8b0bb7b4060b983d3664dad3f1f89f"
-dependencies = [
- "unicode-segmentation",
-]
-
-[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1217,9 +1181,9 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures",
@@ -1281,70 +1245,6 @@ dependencies = [
  "block-buffer",
  "const-oid",
  "crypto-common",
-]
-
-[[package]]
-name = "dioxus-core"
-version = "0.7.10"
-source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
-dependencies = [
- "anyhow",
- "const_format",
- "dioxus-core-types",
- "futures-channel",
- "futures-util",
- "generational-box",
- "longest-increasing-subsequence",
- "rustc-hash",
- "rustversion",
- "slab",
- "slotmap",
- "subsecond",
- "tracing",
-]
-
-[[package]]
-name = "dioxus-core-macro"
-version = "0.7.10"
-source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
-dependencies = [
- "convert_case",
- "dioxus-rsx",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "dioxus-core-types"
-version = "0.7.10"
-source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
-
-[[package]]
-name = "dioxus-rsx"
-version = "0.7.10"
-source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
-dependencies = [
- "proc-macro2",
- "proc-macro2-diagnostics",
- "quote",
- "rustversion",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "dioxus-signals"
-version = "0.7.10"
-source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
-dependencies = [
- "dioxus-core",
- "futures-channel",
- "futures-util",
- "generational-box",
- "parking_lot",
- "rustc-hash",
- "tracing",
- "warnings",
 ]
 
 [[package]]
@@ -1770,15 +1670,6 @@ dependencies = [
  "memchr",
  "pin-project-lite",
  "slab",
-]
-
-[[package]]
-name = "generational-box"
-version = "0.7.10"
-source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
-dependencies = [
- "parking_lot",
- "tracing",
 ]
 
 [[package]]
@@ -2374,21 +2265,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "konst"
-version = "0.2.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "128133ed7824fcd73d6e7b17957c5eb7bacb885649bd8c69708b2331a10bcefb"
-dependencies = [
- "konst_macro_rules",
-]
-
-[[package]]
-name = "konst_macro_rules"
-version = "0.2.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a4933f3f57a8e9d9da04db23fb153356ecaf00cbd14aee46279c33dc80925c37"
-
-[[package]]
 name = "kqueue"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2595,12 +2471,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
-name = "longest-increasing-subsequence"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b3bd0dd2cd90571056fdb71f6275fada10131182f84899f4b2a916e565d81d86"
-
-[[package]]
 name = "loom"
 version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2639,15 +2509,6 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
-
-[[package]]
-name = "memfd"
-version = "0.6.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57804b2c9b69967f1536a56f86297e367a33b19e98852ed624b84551cdbc0d90"
-dependencies = [
- "rustix 1.1.6",
-]
 
 [[package]]
 name = "memmap2"
@@ -2738,6 +2599,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-accessibility",
  "nativeview-adaptive-paint",
+ "nativeview-app",
  "nativeview-backend-headless",
  "nativeview-backend-skia",
  "nativeview-backend-skia-desktop",
@@ -2748,7 +2610,6 @@ dependencies = [
  "nativeview-codec",
  "nativeview-codegen",
  "nativeview-date-text",
- "nativeview-dioxus",
  "nativeview-docs",
  "nativeview-engine",
  "nativeview-gauge",
@@ -2772,7 +2633,8 @@ dependencies = [
  "nativeview-physics",
  "nativeview-progress",
  "nativeview-query",
- "nativeview-query-dioxus",
+ "nativeview-query-view",
+ "nativeview-reactive",
  "nativeview-resources",
  "nativeview-router",
  "nativeview-rpc",
@@ -2783,9 +2645,10 @@ dependencies = [
  "nativeview-shortcuts",
  "nativeview-ssr",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-sync",
- "nativeview-sync-dioxus",
  "nativeview-sync-server",
+ "nativeview-sync-view",
  "nativeview-sync-web",
  "nativeview-system-env",
  "nativeview-tables",
@@ -2794,6 +2657,7 @@ dependencies = [
  "nativeview-toggle",
  "nativeview-tv",
  "nativeview-ui",
+ "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
  "nativeview-wire",
@@ -2871,9 +2735,7 @@ name = "nativeview-adaptive-paint"
 version = "0.1.0"
 dependencies = [
  "criterion",
- "dioxus-core",
  "nativeview-abi",
- "nativeview-dioxus",
  "nativeview-reactive",
  "nativeview-store",
  "nativeview-style",
@@ -2936,7 +2798,6 @@ dependencies = [
  "nativeview-backend-skia",
  "nativeview-backend-web",
  "nativeview-codegen",
- "nativeview-dioxus",
  "nativeview-engine",
  "nativeview-golden",
  "nativeview-hash",
@@ -2949,12 +2810,24 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-ui",
+ "nativeview-view",
  "nativeview-xtask",
  "proc-macro2",
  "quote",
  "regex",
  "syn 2.0.119",
  "toml",
+]
+
+[[package]]
+name = "nativeview-assets"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nativeview-assets",
+ "nativeview-module-build",
+ "nativeview-resources",
+ "nativeview-store",
 ]
 
 [[package]]
@@ -3011,14 +2884,15 @@ dependencies = [
  "nativeview-abi",
  "nativeview-app",
  "nativeview-backend-skia",
- "nativeview-dioxus",
  "nativeview-engine",
  "nativeview-host-services",
  "nativeview-interop",
  "nativeview-layout",
  "nativeview-reactive",
+ "nativeview-resources",
  "nativeview-runtime",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
@@ -3063,11 +2937,11 @@ dependencies = [
  "nativeview-abi",
  "nativeview-app",
  "nativeview-backend-web",
- "nativeview-dioxus",
  "nativeview-engine",
  "nativeview-host-services",
  "nativeview-interop",
  "nativeview-reactive",
+ "nativeview-resources",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
@@ -3083,8 +2957,6 @@ version = "0.1.0"
 dependencies = [
  "bytes",
  "criterion",
- "dioxus-core",
- "dioxus-signals",
  "http",
  "minicbor",
  "nativeview-abi",
@@ -3093,7 +2965,7 @@ dependencies = [
  "nativeview-backend-web",
  "nativeview-canvas",
  "nativeview-canvas-skia",
- "nativeview-dioxus",
+ "nativeview-cli",
  "nativeview-engine",
  "nativeview-hash",
  "nativeview-http-wasip2",
@@ -3300,6 +3172,7 @@ dependencies = [
  "nativeview-hot-reload",
  "nativeview-linking",
  "nativeview-mdx",
+ "nativeview-resources",
  "nativeview-runtime",
  "nativeview-store",
  "nativeview-system-env",
@@ -3432,57 +3305,32 @@ dependencies = [
 ]
 
 [[package]]
-name = "nativeview-dioxus"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "nativeview-abi",
- "nativeview-codec",
- "nativeview-dioxus-macros",
- "nativeview-engine",
- "nativeview-host-services",
- "nativeview-interop",
- "nativeview-runtime",
- "nativeview-store",
- "nativeview-style",
- "nativeview-tables",
- "nativeview-test-support",
-]
-
-[[package]]
-name = "nativeview-dioxus-macros"
-version = "0.1.0"
-
-[[package]]
 name = "nativeview-docs"
 version = "0.1.0"
 dependencies = [
  "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
  "nativeview-abi",
  "nativeview-accessibility",
  "nativeview-accessibility-web",
  "nativeview-backend-headless",
  "nativeview-backend-web",
  "nativeview-clipboard",
- "nativeview-dioxus",
+ "nativeview-engine",
  "nativeview-host-services",
  "nativeview-interop",
  "nativeview-linking",
  "nativeview-linking-web",
  "nativeview-mdx",
+ "nativeview-reactive",
  "nativeview-router",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-system-env",
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-text-input",
  "nativeview-ui",
+ "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
 ]
@@ -3491,13 +3339,11 @@ dependencies = [
 name = "nativeview-docs-site"
 version = "0.1.0"
 dependencies = [
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
  "js-sys",
  "nativeview-abi",
  "nativeview-accessibility",
  "nativeview-accessibility-web",
+ "nativeview-app",
  "nativeview-backend-headless",
  "nativeview-backend-skia",
  "nativeview-backend-web",
@@ -3509,10 +3355,9 @@ dependencies = [
  "nativeview-charts-web",
  "nativeview-clipboard",
  "nativeview-clipboard-web",
- "nativeview-dioxus",
  "nativeview-docs",
  "nativeview-engine",
- "nativeview-example-kitchen-sink",
+ "nativeview-example-kitchen-sink-app",
  "nativeview-gauge-web",
  "nativeview-host-services",
  "nativeview-image",
@@ -3526,10 +3371,12 @@ dependencies = [
  "nativeview-mdx",
  "nativeview-progress-schema",
  "nativeview-progress-web",
+ "nativeview-reactive",
  "nativeview-router",
  "nativeview-shortcuts-web",
  "nativeview-store",
- "nativeview-studio-workspace",
+ "nativeview-studio-workspace-app",
+ "nativeview-style",
  "nativeview-svg-web",
  "nativeview-system-env",
  "nativeview-system-env-web",
@@ -3538,11 +3385,20 @@ dependencies = [
  "nativeview-text-input-skia",
  "nativeview-text-input-web",
  "nativeview-ui",
+ "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
  "serde_json",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "nativeview-docs-site-cdylib"
+version = "0.1.0"
+dependencies = [
+ "nativeview-docs-site",
+ "nativeview-engine",
 ]
 
 [[package]]
@@ -3599,21 +3455,22 @@ name = "nativeview-example-issues-client"
 version = "0.1.0"
 dependencies = [
  "base64",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
+ "nativeview-abi",
  "nativeview-accessibility-web",
  "nativeview-backend-web",
- "nativeview-dioxus",
  "nativeview-example-issues-api",
  "nativeview-http-web",
  "nativeview-image-web",
  "nativeview-linking-web",
  "nativeview-query",
- "nativeview-query-dioxus",
+ "nativeview-query-view",
+ "nativeview-reactive",
  "nativeview-rpc",
+ "nativeview-style",
+ "nativeview-tables",
  "nativeview-text-input-web",
  "nativeview-ui",
+ "nativeview-view",
  "nativeview-web-html-web",
  "wasm-bindgen",
  "web-sys",
@@ -3632,21 +3489,22 @@ dependencies = [
  "hyper-util",
  "minicbor",
  "nativeview-abi",
+ "nativeview-app",
  "nativeview-backend-web",
  "nativeview-canvas",
- "nativeview-dioxus",
  "nativeview-engine",
  "nativeview-example-issues-api",
  "nativeview-example-issues-client",
  "nativeview-http-hyper",
  "nativeview-query",
- "nativeview-query-dioxus",
+ "nativeview-query-view",
  "nativeview-rpc",
  "nativeview-server",
  "nativeview-ssr",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-ui",
+ "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-shell",
  "tokio",
@@ -3669,11 +3527,17 @@ dependencies = [
 name = "nativeview-example-kitchen-sink"
 version = "0.1.0"
 dependencies = [
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
+ "nativeview-engine",
+ "nativeview-example-kitchen-sink-app",
+]
+
+[[package]]
+name = "nativeview-example-kitchen-sink-app"
+version = "0.1.0"
+dependencies = [
  "nativeview-abi",
  "nativeview-accessibility-web",
+ "nativeview-app",
  "nativeview-backend-headless",
  "nativeview-backend-skia",
  "nativeview-backend-web",
@@ -3683,7 +3547,6 @@ dependencies = [
  "nativeview-canvas-skia",
  "nativeview-canvas-web",
  "nativeview-desktop-menu",
- "nativeview-dioxus",
  "nativeview-engine",
  "nativeview-host-services",
  "nativeview-i18n",
@@ -3694,7 +3557,9 @@ dependencies = [
  "nativeview-layout-yoga",
  "nativeview-linking-web",
  "nativeview-motion",
+ "nativeview-reactive",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-svg",
  "nativeview-svg-macros",
  "nativeview-svg-skia",
@@ -3706,6 +3571,7 @@ dependencies = [
  "nativeview-tv",
  "nativeview-tv-web",
  "nativeview-ui",
+ "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
  "wasm-bindgen",
@@ -3722,6 +3588,7 @@ dependencies = [
  "nativeview-host-services",
  "nativeview-hybrid-macros",
  "nativeview-module-build",
+ "nativeview-resources",
  "nativeview-test-support",
 ]
 
@@ -3932,6 +3799,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-codec",
  "nativeview-media-fit",
+ "nativeview-resources",
  "nativeview-store",
  "nativeview-test-support",
 ]
@@ -3946,6 +3814,7 @@ dependencies = [
  "nativeview-backend-skia",
  "nativeview-engine",
  "nativeview-image",
+ "nativeview-resources",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
@@ -3957,6 +3826,7 @@ name = "nativeview-image-web"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nativeview-assets",
  "nativeview-backend-web",
  "nativeview-engine",
  "nativeview-image",
@@ -4238,32 +4108,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nativeview-query-dioxus"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "minicbor",
- "nativeview-abi",
- "nativeview-backend-web",
- "nativeview-dioxus",
- "nativeview-query",
- "nativeview-rpc",
- "nativeview-store",
- "nativeview-tables",
- "nativeview-test-support",
- "nativeview-text-input",
- "nativeview-text-input-web",
- "nativeview-timer",
- "nativeview-ui",
- "nativeview-web-html",
- "nativeview-web-html-web",
-]
-
-[[package]]
 name = "nativeview-query-view"
 version = "0.1.0"
 dependencies = [
@@ -4302,6 +4146,7 @@ name = "nativeview-resources"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "libc",
  "nativeview-abi",
  "nativeview-store",
  "nativeview-test-support",
@@ -4312,13 +4157,9 @@ name = "nativeview-router"
 version = "0.1.0"
 dependencies = [
  "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
  "nativeview-abi",
  "nativeview-backend-headless",
  "nativeview-codec",
- "nativeview-dioxus",
  "nativeview-interop",
  "nativeview-reactive",
  "nativeview-store",
@@ -4375,6 +4216,7 @@ dependencies = [
  "nativeview-host-services",
  "nativeview-interop",
  "nativeview-layout",
+ "nativeview-resources",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",
@@ -4467,6 +4309,7 @@ dependencies = [
  "nativeview-accessibility",
  "nativeview-app",
  "nativeview-app-scene",
+ "nativeview-assets",
  "nativeview-backend-skia",
  "nativeview-backend-skia-desktop",
  "nativeview-camera",
@@ -4476,9 +4319,8 @@ dependencies = [
  "nativeview-charts-skia",
  "nativeview-clipboard",
  "nativeview-desktop-menu",
- "nativeview-dioxus",
  "nativeview-engine",
- "nativeview-example-kitchen-sink",
+ "nativeview-example-kitchen-sink-app",
  "nativeview-filesystem",
  "nativeview-gauge-skia",
  "nativeview-haptics",
@@ -4496,6 +4338,7 @@ dependencies = [
  "nativeview-scroll-physics",
  "nativeview-secure-store",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-svg-skia",
  "nativeview-system-env",
  "nativeview-tables",
@@ -4514,23 +4357,18 @@ dependencies = [
  "base64",
  "bytes",
  "criterion",
- "dioxus-core",
- "dioxus-core-macro",
  "getrandom 0.4.3",
  "http",
  "http-body-util",
  "hyper",
- "minicbor",
  "nativeview-abi",
  "nativeview-backend-web",
- "nativeview-dioxus",
  "nativeview-http-hyper",
  "nativeview-query",
- "nativeview-query-dioxus",
+ "nativeview-query-view",
  "nativeview-reactive",
- "nativeview-rpc",
- "nativeview-server",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-view",
@@ -4579,10 +4417,10 @@ dependencies = [
  "nativeview-http-hyper",
  "nativeview-rpc",
  "nativeview-server",
- "nativeview-studio-workspace",
+ "nativeview-studio-workspace-app",
  "nativeview-sync",
- "nativeview-sync-dioxus",
  "nativeview-sync-server",
+ "nativeview-sync-view",
  "nativeview-wire",
  "rustls",
  "tokio",
@@ -4593,13 +4431,19 @@ dependencies = [
 name = "nativeview-studio-workspace"
 version = "0.1.0"
 dependencies = [
+ "nativeview-engine",
+ "nativeview-studio-workspace-app",
+]
+
+[[package]]
+name = "nativeview-studio-workspace-app"
+version = "0.1.0"
+dependencies = [
  "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
  "minicbor",
  "nativeview-abi",
  "nativeview-accessibility-web",
+ "nativeview-app",
  "nativeview-backend-headless",
  "nativeview-backend-skia",
  "nativeview-backend-web",
@@ -4608,7 +4452,6 @@ dependencies = [
  "nativeview-canvas-web",
  "nativeview-clipboard",
  "nativeview-desktop-menu",
- "nativeview-dioxus",
  "nativeview-engine",
  "nativeview-filesystem",
  "nativeview-haptics",
@@ -4621,12 +4464,14 @@ dependencies = [
  "nativeview-layout-yoga",
  "nativeview-linking",
  "nativeview-linking-web",
+ "nativeview-reactive",
  "nativeview-router",
  "nativeview-runtime",
  "nativeview-secure-store",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-sync",
- "nativeview-sync-dioxus",
+ "nativeview-sync-view",
  "nativeview-sync-web",
  "nativeview-system-env",
  "nativeview-tables",
@@ -4635,6 +4480,7 @@ dependencies = [
  "nativeview-text-input-skia",
  "nativeview-text-input-web",
  "nativeview-ui",
+ "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
  "nativeview-wire",
@@ -4661,6 +4507,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-codec",
  "nativeview-hash",
+ "nativeview-resources",
  "nativeview-store",
  "nativeview-svg",
  "roxmltree",
@@ -4683,6 +4530,7 @@ dependencies = [
  "nativeview-backend-skia",
  "nativeview-engine",
  "nativeview-golden",
+ "nativeview-resources",
  "nativeview-store",
  "nativeview-svg",
  "nativeview-tables",
@@ -4716,34 +4564,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "nativeview-sync-dioxus"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "minicbor",
- "nativeview-abi",
- "nativeview-backend-web",
- "nativeview-dioxus",
- "nativeview-store",
- "nativeview-sync",
- "nativeview-tables",
- "nativeview-test-support",
- "nativeview-web-html",
- "nativeview-web-html-web",
-]
-
-[[package]]
 name = "nativeview-sync-server"
 version = "0.1.0"
 dependencies = [
  "bytes",
  "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
  "futures-util",
  "http",
  "http-body-util",
@@ -4754,7 +4579,6 @@ dependencies = [
  "nativeview-backend-headless",
  "nativeview-backend-web",
  "nativeview-codec",
- "nativeview-dioxus",
  "nativeview-engine",
  "nativeview-http-hyper",
  "nativeview-interop",
@@ -4762,7 +4586,6 @@ dependencies = [
  "nativeview-server",
  "nativeview-store",
  "nativeview-sync",
- "nativeview-sync-dioxus",
  "nativeview-sync-view",
  "nativeview-tables",
  "nativeview-test-support",
@@ -4802,7 +4625,6 @@ dependencies = [
  "criterion",
  "js-sys",
  "nativeview-sync",
- "nativeview-sync-dioxus",
  "nativeview-sync-view",
  "nativeview-test-support",
  "nativeview-wire-core",
@@ -4973,20 +4795,17 @@ dependencies = [
  "accesskit",
  "base64",
  "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
  "nativeview-abi",
  "nativeview-accessibility",
  "nativeview-accessibility-web",
  "nativeview-adaptive-paint",
+ "nativeview-app",
  "nativeview-backend-headless",
  "nativeview-backend-skia",
  "nativeview-backend-web",
  "nativeview-charts",
  "nativeview-codec",
  "nativeview-date-text",
- "nativeview-dioxus",
  "nativeview-engine",
  "nativeview-gauge",
  "nativeview-i18n",
@@ -4997,9 +4816,11 @@ dependencies = [
  "nativeview-motion",
  "nativeview-physics",
  "nativeview-progress",
+ "nativeview-reactive",
  "nativeview-rpc",
  "nativeview-shortcuts",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-text-input",
@@ -5007,6 +4828,7 @@ dependencies = [
  "nativeview-timer",
  "nativeview-toggle",
  "nativeview-tv",
+ "nativeview-view",
  "nativeview-web-html",
  "nativeview-web-html-web",
  "wasm-bindgen",
@@ -5132,12 +4954,8 @@ name = "nativeview-web-html"
 version = "0.1.0"
 dependencies = [
  "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
  "nativeview-abi",
  "nativeview-codec",
- "nativeview-dioxus",
  "nativeview-reactive",
  "nativeview-store",
  "nativeview-style",
@@ -5166,8 +4984,6 @@ name = "nativeview-web-shell"
 version = "0.1.0"
 dependencies = [
  "bytes",
- "dioxus-core",
- "dioxus-core-macro",
  "js-sys",
  "nativeview-abi",
  "nativeview-accessibility-web",
@@ -5186,11 +5002,10 @@ dependencies = [
  "nativeview-date-text-web",
  "nativeview-desktop-menu",
  "nativeview-desktop-menu-web",
- "nativeview-dioxus",
  "nativeview-engine",
  "nativeview-example-issues-api",
  "nativeview-example-issues-client",
- "nativeview-example-kitchen-sink",
+ "nativeview-example-kitchen-sink-app",
  "nativeview-haptics",
  "nativeview-haptics-web",
  "nativeview-host-services",
@@ -5204,11 +5019,12 @@ dependencies = [
  "nativeview-linking",
  "nativeview-linking-web",
  "nativeview-motion-web",
+ "nativeview-reactive",
  "nativeview-rpc",
  "nativeview-shortcuts",
  "nativeview-shortcuts-web",
  "nativeview-store",
- "nativeview-studio-workspace",
+ "nativeview-studio-workspace-app",
  "nativeview-svg-web",
  "nativeview-system-env",
  "nativeview-system-env-web",
@@ -5287,31 +5103,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nativeview-widgets-dioxus"
-version = "0.1.0"
-dependencies = [
- "criterion",
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "minicbor",
- "nativeview-abi",
- "nativeview-codec",
- "nativeview-dioxus",
- "nativeview-engine",
- "nativeview-query",
- "nativeview-query-dioxus",
- "nativeview-rpc",
- "nativeview-store",
- "nativeview-tables",
- "nativeview-test-support",
- "nativeview-toggle",
- "nativeview-ui",
- "nativeview-widgets",
- "nativeview-widgets-macros",
-]
-
-[[package]]
 name = "nativeview-widgets-macros"
 version = "0.1.0"
 dependencies = [
@@ -5336,6 +5127,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-toggle",
+ "nativeview-ui",
  "nativeview-view",
  "nativeview-widgets",
  "nativeview-widgets-macros",
@@ -5395,7 +5187,6 @@ name = "nativeview-xtask"
 version = "0.1.0"
 dependencies = [
  "clap",
- "dioxus-core",
  "nativeview-abi",
  "nativeview-adaptive-paint",
  "nativeview-app-scene",
@@ -5412,7 +5203,6 @@ dependencies = [
  "nativeview-codegen",
  "nativeview-date-text",
  "nativeview-desktop-menu",
- "nativeview-dioxus",
  "nativeview-engine",
  "nativeview-filesystem",
  "nativeview-gauge",
@@ -5423,10 +5213,12 @@ dependencies = [
  "nativeview-media-fit",
  "nativeview-progress",
  "nativeview-progress-schema",
+ "nativeview-reactive",
  "nativeview-runtime",
  "nativeview-scaffold",
  "nativeview-secure-store",
  "nativeview-store",
+ "nativeview-style",
  "nativeview-svg",
  "nativeview-system-env",
  "nativeview-tables",
@@ -5434,6 +5226,7 @@ dependencies = [
  "nativeview-text-input",
  "nativeview-toggle",
  "nativeview-video",
+ "nativeview-view",
  "nativeview-webview",
  "nativeview-widgets",
  "nativeview-wire",
@@ -5979,29 +5772,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f38d5652c16fde515bb1ecef450ab0f6a219d619a7274976324d5e377f7dceba"
 
 [[package]]
-name = "parking_lot"
-version = "0.12.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
-dependencies = [
- "lock_api",
- "parking_lot_core",
-]
-
-[[package]]
-name = "parking_lot_core"
-version = "0.9.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
-dependencies = [
- "cfg-if",
- "libc",
- "redox_syscall 0.5.18",
- "smallvec",
- "windows-link 0.2.1",
-]
-
-[[package]]
 name = "pastey"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6269,18 +6039,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "proc-macro2-diagnostics"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "af066a9c399a26e020ada66a034357a868728e72cd426f3adcd35f80d88d88c8"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
- "version_check",
 ]
 
 [[package]]
@@ -7000,7 +6758,6 @@ version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bdd58c3c93c3d278ca835519292445cb4b0d4dc59ccfdf7ceadaab3f8aeb4038"
 dependencies = [
- "serde",
  "version_check",
 ]
 
@@ -7115,28 +6872,6 @@ name = "strsim"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
-
-[[package]]
-name = "subsecond"
-version = "0.7.10"
-source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
-dependencies = [
- "libc",
- "libloading 0.8.9",
- "memfd",
- "memmap2",
- "serde",
- "subsecond-types",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "subsecond-types"
-version = "0.7.10"
-source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
-dependencies = [
- "serde",
-]
 
 [[package]]
 name = "subtle"
@@ -7730,12 +7465,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c6f5d3c3b1bf09027a88a6bc961fc00497d651009560b5463668dc81b0fa87a8"
 
 [[package]]
-name = "unicode-xid"
-version = "0.2.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
-
-[[package]]
 name = "untrusted"
 version = "0.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7815,28 +7544,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b"
 dependencies = [
  "try-lock",
-]
-
-[[package]]
-name = "warnings"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "64f68998838dab65727c9b30465595c6f7c953313559371ca8bf31759b3680ad"
-dependencies = [
- "pin-project",
- "tracing",
- "warnings-macro",
-]
-
-[[package]]
-name = "warnings-macro"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "59195a1db0e95b920366d949ba5e0d3fc0e70b67c09be15ce5abb790106b0571"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]

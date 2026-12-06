@@ -7,6 +7,9 @@
 
 #include <nv/host/core_resources.hpp>
 #include <nv/image/image_source.hpp>
+#if NV_MOD_IMAGE
+#include <nv/assets/nv_asset_file.hpp>
+#endif
 
 #include <filesystem>
 #include <fstream>
@@ -283,6 +286,25 @@ void test_a11y_inputs_images_and_styles() {
   flush(host);
   NV_CHECK(paintable(kImgBytes) != nullptr && gdk_paintable_get_intrinsic_width(paintable(kImgBytes)) == 5);
   NV_CHECK(gdk_paintable_get_intrinsic_width(paintable(kImgBad)) == 4);  // id 64 kept its bytes
+  // `asset://` resolves `<exe dir>/assets` under the shared nativeview-assets path policy.
+  {
+    const std::filesystem::path icons = nv::assets::default_root() / "icons";
+    std::filesystem::create_directories(icons);
+    { std::ofstream(icons / "nv gtk asset.png", std::ios::binary).write(reinterpret_cast<const char*>(red.data()), static_cast<std::streamsize>(red.size())); }
+    nv::image_gtk::GtkTextureLruCache assets_cache(8u);
+    const auto get = [&](const std::string& u) { return assets_cache.get(nv::image::ImageSource::from_url(u)); };
+    GdkTexture* asset = get(" ASSET://icons/nv%20gtk%20asset.png");
+    NV_CHECK(asset != nullptr && gdk_texture_get_width(asset) == 4 && gdk_texture_get_height(asset) == 3);
+    for (const char* refused : {"asset://../nv%20gtk%20asset.png", "asset://%2e%2e/icons/nv%20gtk%20asset.png",
+                                "asset:///etc/passwd", "asset://icons", "asset://icons/missing.png",
+                                "asset://icons%00/nv%20gtk%20asset.png", "asset://icons\\nv%20gtk%20asset.png"}) {
+      NV_CHECK(get(refused) == nullptr);
+    }
+    std::error_code ec;
+    std::filesystem::remove(icons / "nv gtk asset.png", ec);
+    std::filesystem::remove(icons, ec);
+    std::filesystem::remove(icons.parent_path(), ec);
+  }
 #else
   NV_CHECK(!GTK_IS_PICTURE(host.widget_for_node_id(kImgUrl)));
 #endif

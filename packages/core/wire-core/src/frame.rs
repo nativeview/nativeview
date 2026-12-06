@@ -134,11 +134,12 @@ pub fn decode_frame_ack_payload(payload: &[u8]) -> Result<(u32, u8), NvWireError
             "FrameAck payload must be exactly 5 bytes",
         ));
     }
-    let status = payload[4];
+    let mut r = ByteReader::new(payload);
+    let seq = r.read_u32()?;
+    let status = r.read_u8()?;
     if status > FRAME_ACK_STATUS_DECODE_ERROR {
         return Err(NvWireError::InvalidPayload("invalid FrameAck status"));
     }
-    let seq = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
     Ok((seq, status))
 }
 

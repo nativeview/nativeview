@@ -1,6 +1,7 @@
 //! Snapshot encoding (`dump_all`, `dump_persisted`), XXH64 checksum validation,
 //! zero-copy adoption (`load_snapshot`), pre-mount 3-way hot-reload merge, and `StateFile` I/O.
 
+use nativeview_abi::codec::{ByteReader, CodecError};
 use nativeview_abi::xxh64;
 use nativeview_engine::{PersistenceError, StateFile, StateSaveOutcome};
 use nativeview_store::Span;
@@ -57,6 +58,17 @@ impl core::fmt::Display for SnapshotError {
 
 impl std::error::Error for SnapshotError {}
 
+impl From<CodecError> for SnapshotError {
+    #[inline]
+    fn from(e: CodecError) -> Self {
+        match e {
+            CodecError::Truncated { .. } => Self::TooShort,
+            CodecError::BadMagic => Self::BadMagic,
+            _ => Self::CorruptSlotHeader,
+        }
+    }
+}
+
 /// Telemetry summarizing how a snapshot or hot-reload archive hydrated mounted signals.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HydrationReport {
@@ -81,32 +93,20 @@ pub(crate) struct ParsedSnapshot {
 
 impl ParsedSnapshot {
     pub(crate) fn parse(raw: &[u8]) -> Result<Self, SnapshotError> {
-        if raw.len() < SNAPSHOT_HEADER_BYTES {
-            return Err(SnapshotError::TooShort);
-        }
-        if raw[0..4] != SNAPSHOT_MAGIC {
-            return Err(SnapshotError::BadMagic);
-        }
-        let version = u32::from_le_bytes(
-            raw[4..8].try_into().map_err(|_| SnapshotError::TooShort)?,
-        );
+        let mut r = ByteReader::new(raw);
+        // A short file is `TooShort` even when its first bytes are not the magic.
+        r.ensure_remaining(SNAPSHOT_HEADER_BYTES)?;
+        r.expect_magic(&SNAPSHOT_MAGIC)?;
+        let version = r.read_u32()?;
         if version != SNAPSHOT_VERSION {
             return Err(SnapshotError::UnsupportedVersion(version));
         }
-        let slot_count = u32::from_le_bytes(
-            raw[8..12].try_into().map_err(|_| SnapshotError::TooShort)?,
-        ) as usize;
-        let words_len = u32::from_le_bytes(
-            raw[12..16].try_into().map_err(|_| SnapshotError::TooShort)?,
-        ) as usize;
-        let bytes_len = u32::from_le_bytes(
-            raw[16..20].try_into().map_err(|_| SnapshotError::TooShort)?,
-        ) as usize;
-        let expected_checksum = u64::from_le_bytes(
-            raw[20..28].try_into().map_err(|_| SnapshotError::TooShort)?,
-        );
+        let slot_count = r.read_u32()? as usize;
+        let words_len = r.read_u32()? as usize;
+        let bytes_len = r.read_u32()? as usize;
+        let expected_checksum = r.read_u64()?;
 
-        let payload = &raw[SNAPSHOT_HEADER_BYTES..];
+        let payload = r.remaining_slice();
         let headers_bytes = slot_count
             .checked_mul(SLOT_HEADER_BYTES)
             .ok_or(SnapshotError::BoundsOutOfRange)?;
@@ -126,10 +126,8 @@ impl ParsedSnapshot {
 
         let mut headers = Vec::with_capacity(slot_count);
         let mut by_key = FxHashMap::with_capacity_and_hasher(slot_count, Default::default());
-        for i in 0..slot_count {
-            let start = i * SLOT_HEADER_BYTES;
-            let hdr = SlotHeader::decode_le(&payload[start..start + SLOT_HEADER_BYTES])
-                .ok_or(SnapshotError::CorruptSlotHeader)?;
+        for _ in 0..slot_count {
+            let hdr = SlotHeader::decode_le(&mut r)?;
             let end = (hdr.offset as usize)
                 .checked_add(hdr.len as usize)
                 .ok_or(SnapshotError::BoundsOutOfRange)?;
@@ -146,14 +144,10 @@ impl ParsedSnapshot {
             headers.push(hdr);
         }
 
-        let words_slice = &payload[headers_bytes..headers_bytes + words_bytes];
-        let mut words = Vec::with_capacity(words_len);
-        for chunk in words_slice.as_chunks::<4>().0 {
-            words.push(u32::from_le_bytes(*chunk));
-        }
-
-        let bytes_start = headers_bytes + words_bytes;
-        let bytes = payload[bytes_start..bytes_start + bytes_len].to_vec();
+        let mut words = Vec::new();
+        r.read_u32_words_into(words_len, &mut words)?;
+        let bytes = r.read_exact(bytes_len)?.to_vec();
+        r.finish()?;
         let claimed = vec![false; headers.len()];
 
         Ok(Self {

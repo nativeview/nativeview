@@ -68,8 +68,9 @@ pub fn parse_cmake_commands(raw: &str) -> Vec<CmakeCommand> {
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                 i += 1;
             }
-            let mut name = raw[start..i].to_string();
-            name.make_ascii_lowercase();
+            // CMake command names are case-insensitive; `CmakeCommand::name` owns the canonical form.
+            #[expect(clippy::disallowed_methods, reason = "owned canonical lowercase CMake command name")]
+            let name = raw[start..i].to_ascii_lowercase();
             while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
                 i += 1;
             }

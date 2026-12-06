@@ -3,15 +3,18 @@
 //! composer, and scrollable task cards with PNG avatar `Image`s.
 //!
 //! [`BoardView`] subscribes to the `board` domain and [`BoardComposer`] to `board_draft`, so
-//! typing re-renders the composer only; each [`TaskCard`] is memoized on its task so a status
-//! change re-renders one card.
+//! typing updates ONLY the composer; each [`TaskCard`] receives a fine-grained `ReadSignal` so a
+//! status change updates one card without remounting siblings.
 
-use nativeview_dioxus::prelude::*;
-use nativeview_dioxus::use_direct_host;
+use nativeview_abi::ColorRgba;
+use nativeview_app::use_direct_host;
+use nativeview_reactive::{Memo, ReadSignal};
+use nativeview_style::TypedStyle;
 use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Image, ImageFit,
     Input, TabList, TabTrigger, TabsRoot,
 };
+use nativeview_view::{For, Show, View, component, view};
 
 use crate::assets::avatar_for_author;
 use crate::direct_host;
@@ -20,7 +23,8 @@ use crate::state::{BoardFilter, Priority, TaskItem, TaskStatus, filter_tasks};
 use crate::theme::task_status_tone;
 use crate::ui::store::use_studio;
 use crate::ui::style::{
-    StudioStyle, StudioStyleExt, fixed_dims, row_between, row_center, text_style, use_studio_style,
+    StudioStyle, StudioStyleExt, fixed_dims, pressable_mod, row_between, row_center, scroll_mod,
+    text_style, use_studio_style,
 };
 
 fn filter_key(filter: BoardFilter) -> &'static str {
@@ -55,83 +59,96 @@ fn board_button_style(s: &StudioStyle, width: u32, active: bool) -> TypedStyle {
 
 /// New-issue composer: the only board part subscribed to `board_draft`.
 #[component]
-fn BoardComposer() -> Element {
-    nativeview_dioxus::render_probe::record_render("BoardComposer");
+fn BoardComposer() -> impl View {
     let store = use_studio();
     let host = use_direct_host();
-    let s = use_studio_style();
-    let draft = store.board_draft.read().new_task_draft.clone();
     let host_sub = host.clone();
-    rsx! {
-        view {
-            nv_style: row_center(5.0).width_pct(100.0).flex_shrink(0.0),
-            view {
-                nv_style: TypedStyle::new().flex_1(),
-                Input {
-                    test_id: Some("board-new-task-input".into()),
-                    placeholder: Some("New custom issue title...".into()),
-                    value: draft,
-                    accessibility_label: Some("New issue title".into()),
+
+    view! {
+        Node(style: row_center(5.0).width_pct(100.0).flex_shrink(0.0)) {
+            Node(style: TypedStyle::new().flex_1()) {
+                Input(
+                    test_id: "board-new-task-input",
+                    placeholder: "New custom issue title...",
+                    value: move || store.board_draft.with(|d| d.new_task_draft.clone()),
+                    accessibility_label: "New issue title",
                     on_change: move |txt: String| store.update(|st| st.set_new_task_draft(txt)),
-                    on_submit: move |_| {
+                    on_submit: move |_: String| {
                         if store.update(|st| st.submit_new_task_draft()) {
                             let services = store.services();
-                            direct_host::haptic_confirm_batch(Some(&host_sub), Some(services.slots()));
+                            direct_host::haptic_confirm_batch(
+                                Some(&host_sub),
+                                Some(services.slots()),
+                            );
                         }
                     },
-                }
+                )
             }
-            Button {
+            Button(
                 variant: ButtonVariant::Secondary,
                 size: ButtonSize::Sm,
-                test_id: Some("board-new-task-submit".into()),
-                nv_style: Some(board_button_style(&s, 56, true)),
-                on_press: move |_| {
+                test_id: "board-new-task-submit",
+                nv_style: move || board_button_style(&use_studio_style(), 56, true),
+                on_press: move |()| {
                     if store.update(|st| st.submit_new_task_draft()) {
                         let services = store.services();
                         direct_host::haptic_confirm_batch(Some(&host), Some(services.slots()));
                     }
                 },
-                "+ Add"
+            ) {
+                Text("+ Add")
             }
         }
     }
 }
 
 #[component]
-pub(crate) fn BoardView() -> Element {
-    nativeview_dioxus::render_probe::record_render("BoardView");
+pub(crate) fn BoardView() -> impl View {
     let store = use_studio();
-    let s = use_studio_style();
-    let board = store.board.read();
-    let filter = board.board_filter;
-    let search = board.board_search_query.clone();
-    let focused = board.focused_task_id;
-    let total = board.tasks.len();
-    let done = board
-        .tasks
-        .iter()
-        .filter(|t| t.status == TaskStatus::Done)
-        .count();
-    let visible: Vec<TaskItem> = filter_tasks(&board.tasks, filter, &search)
-        .cloned()
-        .collect();
-    drop(board);
+    let counts = Memo::new(move || {
+        store.board.with(|b| {
+            let total = b.tasks.len();
+            let done = b
+                .tasks
+                .iter()
+                .filter(|t| t.status == TaskStatus::Done)
+                .count();
+            (total, done)
+        })
+    });
 
-    let row = s.row();
+    let tab_style = move |flt: BoardFilter, pill_w: u32| {
+        let s = use_studio_style();
+        let active = store.board.with(|b| b.board_filter == flt);
+        TypedStyle::new()
+            .width_px(pill_w as f32)
+            .height_px(26.0)
+            .flex_shrink(0.0)
+            .stretch_col()
+            .padding_xy(2.0, 0.0)
+            .bg(if active {
+                s.t.status.accent.subtle
+            } else {
+                s.t.surface.base
+            })
+            .radius(s.m.pill_radius as f32)
+            .outline(s.control(active))
+    };
 
-    rsx! {
-        TabsRoot {
-            value: Some(filter_key(filter).to_string()),
-            id_prefix: Some("board-filter".into()),
-            nv_style: Some(TypedStyle::new().width_pct(100.0).flex_shrink(0.0).gap(0.0)),
+    view! {
+        TabsRoot(
+            value: move || Some(filter_key(store.board.with(|b| b.board_filter))),
+            id_prefix: "board-filter",
+            nv_style: TypedStyle::new().width_pct(100.0).flex_shrink(0.0).gap(0.0),
             on_change: move |next: String| {
                 let flt = parse_filter(&next);
                 store.update(|st| st.set_board_filter(flt));
             },
-            TabList {
-                accessibility_label: Some("Board issue filter".into()),
-                nv_style: Some(
+        ) {
+            TabList(
+                accessibility_label: "Board issue filter",
+                nv_style: move || {
+                    let s = use_studio_style();
                     TypedStyle::new()
                         .width_pct(100.0)
                         .flex_shrink(0.0)
@@ -139,173 +156,217 @@ pub(crate) fn BoardView() -> Element {
                         .padding(0.0)
                         .bg(ColorRgba::TRANSPARENT)
                         .radius(0.0)
-                        .outline(row),
-                ),
-                for (flt, tid, lbl, pill_w) in [
-                    (BoardFilter::All, "filter-all", format!("All ({total})"), 68u32),
-                    (BoardFilter::Active, "filter-active", format!("Active ({})", total - done), 78u32),
-                    (BoardFilter::Done, "filter-done", format!("Done ({done})"), 70u32),
-                ] {
-                    TabTrigger {
-                        key: "{tid}",
-                        value: filter_key(flt).to_string(),
-                        test_id: Some(tid.into()),
-                        nv_style: Some(
-                            TypedStyle::new()
-                                .width_px(pill_w as f32)
-                                .height_px(26.0)
-                                .flex_shrink(0.0)
-                                .stretch_col()
-                                .padding_xy(2.0, 0.0)
-                                .bg(if filter == flt {
-                                    s.t.status.accent.subtle
-                                } else {
-                                    s.t.surface.base
-                                })
-                                .radius(s.m.pill_radius as f32)
-                                .outline(s.control(filter == flt)),
-                        ),
-                        "{lbl}"
-                    }
+                        .outline(s.row())
+                },
+            ) {
+                TabTrigger(
+                    value: "all",
+                    test_id: "filter-all",
+                    nv_style: move || tab_style(BoardFilter::All, 68),
+                ) {
+                    Text(move || format!("All ({})", counts.get().0))
+                }
+                TabTrigger(
+                    value: "active",
+                    test_id: "filter-active",
+                    nv_style: move || tab_style(BoardFilter::Active, 78),
+                ) {
+                    Text(move || {
+                        let (total, done) = counts.get();
+                        format!("Active ({})", total - done)
+                    })
+                }
+                TabTrigger(
+                    value: "done",
+                    test_id: "filter-done",
+                    nv_style: move || tab_style(BoardFilter::Done, 70),
+                ) {
+                    Text(move || format!("Done ({})", counts.get().1))
                 }
             }
         }
 
-        view {
-            nv_style: TypedStyle::new()
-                .width_pct(100.0)
-                .flex_shrink(0.0)
-                .flex_col()
-                .gap(5.0)
-                .outline(row),
-            view {
-                nv_style: row_center(5.0).width_pct(100.0).flex_shrink(0.0),
-                view {
-                    nv_style: TypedStyle::new().flex_1(),
-                    Input {
-                        test_id: Some("board-search-input".into()),
-                        placeholder: Some("Filter issues...".into()),
-                        value: search.clone(),
-                        accessibility_label: Some("Filter board issues".into()),
-                        on_change: move |q: String| store.update(|st| st.set_board_search_query(q)),
-                    }
+        Node(
+            style: move || {
+                let s = use_studio_style();
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .flex_shrink(0.0)
+                    .flex_col()
+                    .gap(5.0)
+                    .outline(s.row())
+            },
+        ) {
+            Node(style: row_center(5.0).width_pct(100.0).flex_shrink(0.0)) {
+                Node(style: TypedStyle::new().flex_1()) {
+                    Input(
+                        test_id: "board-search-input",
+                        placeholder: "Filter issues...",
+                        value: move || store.board.with(|b| b.board_search_query.clone()),
+                        accessibility_label: "Filter board issues",
+                        on_change: move |q: String| {
+                            store.update(|st| st.set_board_search_query(q));
+                        },
+                    )
                 }
-                if !search.is_empty() {
-                    Button {
-                        variant: ButtonVariant::Secondary,
-                        size: ButtonSize::Sm,
-                        test_id: Some("board-search-clear".into()),
-                        nv_style: Some(board_button_style(&s, 48, false)),
-                        on_press: move |_| store.update(|st| st.set_board_search_query("")),
-                        "Clear"
-                    }
-                }
+                {Show::new(
+                    move || store.board.with(|b| !b.board_search_query.is_empty()),
+                    move || {
+                        view! {
+                            Button(
+                                variant: ButtonVariant::Secondary,
+                                size: ButtonSize::Sm,
+                                test_id: "board-search-clear",
+                                nv_style: move || board_button_style(&use_studio_style(), 48, false),
+                                on_press: move |()| store.update(|st| st.set_board_search_query("")),
+                            ) {
+                                Text("Clear")
+                            }
+                        }
+                    },
+                )}
             }
-            BoardComposer {}
+            BoardComposer()
         }
 
-        scrollview {
-            nv_style: TypedStyle::new()
-                .width_pct(100.0)
-                .flex_1()
-                .flex_col()
-                .gap(s.m.list_gap as f32)
-                .outline(row),
-            for task in visible {
-                TaskCard { key: "task-{task.id}", focused: focused == Some(task.id), task }
-            }
+        Node(
+            with: scroll_mod(),
+            style: move || {
+                let s = use_studio_style();
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .flex_1()
+                    .flex_col()
+                    .gap(s.m.list_gap as f32)
+                    .outline(s.row())
+            },
+        ) {
+            {For::new(
+                move || {
+                    store.board.with(|b| {
+                        filter_tasks(&b.tasks, b.board_filter, &b.board_search_query)
+                            .cloned()
+                            .collect::<Vec<TaskItem>>()
+                    })
+                },
+                |task: &TaskItem| task.id,
+                |task_sig| view! { TaskCard(task: task_sig) },
+            )}
         }
     }
 }
 
-/// One issue card; re-renders only when its task, focus, or the style changes.
+/// One issue card; updates reactively when its task, focus, or the style changes.
 #[component]
-fn TaskCard(task: TaskItem, focused: bool) -> Element {
-    nativeview_dioxus::render_probe::record_render("TaskCard");
+fn TaskCard(task: ReadSignal<TaskItem>) -> impl View {
     let store = use_studio();
-    let s = use_studio_style();
-    let tid = task.id;
-    let card = s.card();
-    let (border_w, border_c) = if focused {
-        (2.0, s.t.status.accent.text)
-    } else {
-        (card.width as f32, card.color)
-    };
-    let card_style = TypedStyle::new()
-        .width_pct(100.0)
-        .flex_shrink(0.0)
-        .padding(s.m.card_pad as f32)
-        .gap(s.m.card_gap as f32)
-        .bg(s.t.surface.raised)
-        .radius(s.m.card_radius as f32)
-        .border(border_w, border_c);
-    let p_style = TypedStyle::new()
-        .width_px(30.0)
-        .height_px(20.0)
-        .flex_shrink(0.0)
-        .stretch_col()
-        .padding_xy(2.0, 0.0)
-        .radius(s.m.pill_radius as f32);
-    // Status pill: tinted tone fill + tone border; X-Ray outlines it like any row.
-    let tone = task_status_tone(&s.t, task.status);
-    let st_border = if s.xray() { s.row().color } else { tone.border };
-    let st_btn_style = s
-        .compact_control(fixed_dims(92.0, 24.0), 2, s.m.pill_radius, None)
-        .bg(tone.subtle)
-        .border(1.0, st_border);
-    let meta_line = format!("{} | {}", task.assignee, task.tag);
-    let avatar_src = avatar_for_author(&task.assignee);
-    let muted = s.t.text.tertiary;
+    let initial = task.peek();
+    let tid = initial.id;
+    let avatar_src = avatar_for_author(&initial.assignee);
 
-    rsx! {
-        Card {
+    view! {
+        Card(
             variant: CardVariant::Elevated,
-            padding: Some(s.m.card_pad as f32),
-            gap: Some(s.m.card_gap as f32),
-            nv_style: Some(card_style),
-            view {
-                nv_style: row_between().outline(s.row()),
-                pressable {
-                    test_id: "task-open-{tid}",
-                    nv_style: row_center(6.0),
-                    onpress: move |_| store.update(|st| {
-                        let _ = st.navigate_to(StudioRoute::Task { id: tid });
-                    }),
-                    Badge {
-                        label: task.priority.label().to_string(),
-                        variant: priority_badge_variant(task.priority),
-                        nv_style: Some(p_style),
-                    }
-                    text { nv_style: text_style(muted, 11.0), "{task.key}" }
+            padding: move || use_studio_style().m.card_pad as f32,
+            gap: move || use_studio_style().m.card_gap as f32,
+            nv_style: move || {
+                let s = use_studio_style();
+                let focused = store.board.with(|b| b.focused_task_id == Some(tid));
+                let card = s.card();
+                let (border_w, border_c) = if focused {
+                    (2.0, s.t.status.accent.text)
+                } else {
+                    (card.width as f32, card.color)
+                };
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .flex_shrink(0.0)
+                    .padding(s.m.card_pad as f32)
+                    .gap(s.m.card_gap as f32)
+                    .bg(s.t.surface.raised)
+                    .radius(s.m.card_radius as f32)
+                    .border(border_w, border_c)
+            },
+        ) {
+            Node(style: move || row_between().outline(use_studio_style().row())) {
+                Node(
+                    test_id: format!("task-open-{tid}"),
+                    with: pressable_mod(),
+                    style: row_center(6.0),
+                    on_press: move |_| {
+                        store.update(|st| {
+                            let _ = st.navigate_to(StudioRoute::Task { id: tid });
+                        });
+                    },
+                ) {
+                    Badge(
+                        label: move || task.with(|t| t.priority.label()),
+                        variant: move || task.with(|t| priority_badge_variant(t.priority)),
+                        nv_style: move || {
+                            let s = use_studio_style();
+                            TypedStyle::new()
+                                .width_px(30.0)
+                                .height_px(20.0)
+                                .flex_shrink(0.0)
+                                .stretch_col()
+                                .padding_xy(2.0, 0.0)
+                                .radius(s.m.pill_radius as f32)
+                        },
+                    )
+                    Text(
+                        move || task.with(|t| t.key.clone()),
+                        style: move || text_style(use_studio_style().t.text.tertiary, 11.0),
+                    )
                 }
-                Button {
+                Button(
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
-                    test_id: Some(format!("task-status-{tid}")),
-                    nv_style: Some(st_btn_style),
-                    on_press: move |_| store.update(|st| st.cycle_task_status(tid)),
-                    "{task.status.label()}"
+                    test_id: format!("task-status-{tid}"),
+                    nv_style: move || {
+                        let s = use_studio_style();
+                        let status = task.with(|t| t.status);
+                        let tone = task_status_tone(&s.t, status);
+                        let st_border = if s.xray() {
+                            s.row().color
+                        } else {
+                            tone.border
+                        };
+                        s.compact_control(fixed_dims(92.0, 24.0), 2, s.m.pill_radius, None)
+                            .bg(tone.subtle)
+                            .border(1.0, st_border)
+                    },
+                    on_press: move |()| store.update(|st| st.cycle_task_status(tid)),
+                ) {
+                    Text(move || task.with(|t| t.status.label()))
                 }
             }
-            text { nv_style: text_style(s.t.text.primary, 12.0), "{task.title}" }
-            view {
-                nv_style: row_center(6.0).width_pct(100.0).flex_shrink(0.0),
-                Image {
-                    test_id: Some(format!("task-avatar-{tid}")),
+            Text(
+                move || task.with(|t| t.title.clone()),
+                style: move || text_style(use_studio_style().t.text.primary, 12.0),
+            )
+            Node(style: row_center(6.0).width_pct(100.0).flex_shrink(0.0)) {
+                Image(
+                    test_id: format!("task-avatar-{tid}"),
                     src: avatar_src,
-                    alt: Some(task.assignee.clone()),
+                    alt: move || Some(task.with(|t| t.assignee.clone())),
                     fit: ImageFit::Cover,
-                    accessibility_label: Some(format!("Assignee avatar {}", task.assignee)),
-                    nv_style: Some(
+                    accessibility_label: move || {
+                        Some(task.with(|t| format!("Assignee avatar {}", t.assignee)))
+                    },
+                    nv_style: move || {
+                        let s = use_studio_style();
                         TypedStyle::new()
                             .width_px(18.0)
                             .height_px(18.0)
                             .flex_shrink(0.0)
                             .radius(9.0)
-                            .border(1.0, s.t.border.default),
-                    ),
-                }
-                text { nv_style: text_style(muted, 11.0), "{meta_line}" }
+                            .border(1.0, s.t.border.default)
+                    },
+                )
+                Text(
+                    move || task.with(|t| format!("{} | {}", t.assignee, t.tag)),
+                    style: move || text_style(use_studio_style().t.text.tertiary, 11.0),
+                )
             }
         }
     }

@@ -6,7 +6,7 @@ Skia direct-paint leaf adapter (`packages/modules/image/skia`, **Module leaf**) 
 
 - `ImageSkiaSystem`: `SkiaTableSystem` (`SkiaPaintPhase::BeforeBorders`, `paints_directly() == true`)
 - `ImagePresenterCache` & `ImageCacheStats`: per-presenter bounded `SlabLru` GPU/CPU `skia_safe::Image` cache + lock-free per-node `ImageSlotHandle` fast path
-- `register_skia_image_decoder`: idempotent `nativeview_image::register_image_decoder` hook backed by `skia_safe::Codec` (JPEG, WebP, GIF, etc.)
+- `SkiaImageResourceDecoder` & `register_skia_image_decoder`: idempotent `ResourceDecoder` registered onto `nativeview-image`'s `DecoderChain`, backed by `skia_safe::Codec` (JPEG, WebP, GIF, etc.)
 
 ```rust
 use nativeview_backend_skia::SkiaTableRegistry;

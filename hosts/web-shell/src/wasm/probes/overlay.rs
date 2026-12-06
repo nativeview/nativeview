@@ -1,4 +1,4 @@
-//! E2E-only (`issues-probes`) live probe of a real `nativeview-ui` [`Dialog`] mounted through Dioxus:
+//! E2E-only (`issues-probes`) live probe of a real `nativeview-ui` [`Dialog`] mounted through `ReactiveWebApp`:
 //! a TRUSTED backdrop click (CDP `Input.dispatchMouseEvent`, driven by `run_e2e.mjs`) closes the
 //! native modal `<dialog>`, the bridged `close` event drives `on_open_change(false)` into app
 //! state, and reopening re-enters `:modal`. The emulated `closedby="any"` light dismiss is proven
@@ -9,11 +9,12 @@
 use std::cell::RefCell;
 
 use nativeview_abi::SurfaceId;
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::WebBackend;
-use nativeview_dioxus::DioxusSurface;
-use nativeview_dioxus::prelude::*;
 use nativeview_engine::Viewport;
+use nativeview_reactive::LocalSignal;
 use nativeview_ui::prelude::*;
+use nativeview_view::{Text, View, view};
 use wasm_bindgen::prelude::*;
 
 use crate::session::WebAppSession;
@@ -48,25 +49,16 @@ thread_local! {
     static PROBE: RefCell<Option<MountedProbe>> = const { RefCell::new(None) };
 }
 
-#[component]
-fn ProbeDialogApp() -> Element {
-    let mut open = use_signal(|| true);
-    rsx! {
-        ThemeProvider {
-            theme: Theme::DARK,
-            view {
-                pressable {
-                    test_id: "probe-dialog-reopen",
-                    onpress: move |_| open.set(true),
-                    text { "Reopen" }
-                }
-                text { test_id: "probe-dialog-state", if open() { "open" } else { "closed" } }
-                Dialog {
-                    open: open(),
-                    test_id: "probe-dialog",
-                    title: "Probe",
-                    on_open_change: move |next: bool| open.set(next),
-                    text { "Dialog body" }
+fn probe_dialog_app() -> impl View {
+    let open = LocalSignal::new(true);
+    let state_text = Text(move || if open.get() { "open" } else { "closed" }).test_id("probe-dialog-state");
+    view! {
+        ThemeProvider(theme: Theme::DARK) {
+            Node {
+                Node(test_id: "probe-dialog-reopen", on_press: move |_| open.set(true)) { Text("Reopen") }
+                {state_text}
+                Dialog(open: open, test_id: "probe-dialog", title: "Probe", on_open_change: move |next: bool| open.set(next)) {
+                    Text("Dialog body")
                 }
             }
         }
@@ -113,9 +105,9 @@ fn mount() -> Result<String, String> {
         height: 840.0,
         scale_factor: 1.0,
     };
-    let mut session = WebAppSession::new(
+    let mut session = WebAppSession::new_reactive(
         SurfaceId::ROOT,
-        DioxusSurface::new(SurfaceId::ROOT, ProbeDialogApp),
+        ReactiveRuntimeApp::from_view(SurfaceId::ROOT, probe_dialog_app),
         crate::register_issues_web_systems,
         backend,
         viewport,

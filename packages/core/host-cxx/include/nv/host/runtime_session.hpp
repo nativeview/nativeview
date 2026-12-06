@@ -482,6 +482,15 @@ class RuntimeSession {
     return static_cast<NvRuntimeStatus>(api_->get_metrics(handle_, out_metrics));
   }
 
+  /// Any thread; broadcasts OS memory pressure (`NV_MEMORY_PRESSURE_*`) to this surface's
+  /// `MemoryPressureHub` and optionally writes aggregate trim telemetry into `out_report`.
+  [[nodiscard]] NvRuntimeStatus notify_memory_pressure(
+      NvMemoryPressureLevel level, NvMemoryTrimReport* out_report = nullptr) const noexcept {
+    if (!valid()) return NV_RUNTIME_INVALID_ARG;
+    return static_cast<NvRuntimeStatus>(
+        api_->notify_memory_pressure(handle_, static_cast<uint8_t>(level), out_report));
+  }
+
   [[nodiscard]] NvRuntimeStatus pair_connect(std::string_view uri,
                                               std::string_view token = {}) noexcept {
     if (!valid()) return NV_RUNTIME_INVALID_ARG;

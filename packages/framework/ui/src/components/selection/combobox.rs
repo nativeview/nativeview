@@ -1,20 +1,32 @@
-//! Accessible searchable single-select & multi-select [`Combobox`] RSX component backed by
+//! Accessible searchable single-select & multi-select [`Combobox`] component backed by
 //! [`ComboboxState`] (`role="combobox"`, `aria-expanded`, `aria-activedescendant`,
 //! `role="listbox"`, `role="option"`) with top-layer anchored listbox (`popover="auto"` +
 //! `OverlayLayer::Popover`).
 
-use dioxus_core::{use_hook, EventHandler};
-use dioxus_core_macro::Props;
-use dioxus_signals::CopyValue;
+use std::borrow::Cow;
+use std::rc::Rc;
+
 use nativeview_abi::FlexAlign;
-use nativeview_dioxus::prelude::*;
+use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, ReadSignal, StoredValue};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{
+    AriaAutoComplete, AriaHasPopup, AriaLive, AriaRole, AriaTriState, FlexWrap, OverflowWrap,
+    TextAlign,
+};
+use nativeview_view::{
+    component, AriaProps, For, ForKeyed, ModifierList, Node, OptProp, OptTextProp, Prop, Show,
+    Text, TextProp, View,
+};
 
 pub use crate::components::combobox_state::{
     default_combobox_filter, ComboboxAction, ComboboxOption, ComboboxState,
 };
-use crate::components::interactive::{use_instance_id, with_input_states, with_pressable_states};
+use crate::components::inputs::text_input::TextInput;
+use crate::components::interactive::{
+    use_instance_id, with_input_states, with_pressable_states, InteractionProps,
+};
 use crate::components::listbox::{
-    listbox_option_style, listbox_option_text_style, listbox_popover_style, listbox_popover_table,
+    listbox_option_style, listbox_option_text_style, listbox_popover_mod, listbox_popover_style,
 };
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
@@ -22,395 +34,506 @@ use crate::theme::use_theme;
 /// Accessible searchable single-select & multi-select combobox component with `role="combobox"`,
 /// `aria-expanded`, `aria-activedescendant`, `role="listbox"`, and `role="option"`.
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn Combobox(
-    options: Vec<ComboboxOption>,
-    #[props(default)] selected: Vec<String>,
-    #[props(default)] multi: bool,
-    #[props(default)] loading: bool,
-    #[props(default)] composing: bool,
-    #[props(default)] disabled: bool,
-    #[props(default)] label: Option<String>,
-    #[props(default)] placeholder: Option<String>,
-    #[props(default = String::from("No matching options"))] empty_message: String,
-    #[props(default = String::from("Loading..."))] loading_message: String,
-    #[props(default)] on_change: Option<EventHandler<Vec<String>>>,
-    #[props(default)] on_query_change: Option<EventHandler<String>>,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-) -> Element {
-    let theme = use_theme();
-    let mut last_selected_prop = use_hook(|| CopyValue::new(selected.clone()));
-    let mut pointer_down_on_input = use_hook(|| CopyValue::new(false));
-    let mut suppress_next_focus_open = use_hook(|| CopyValue::new(false));
-    let mut state = use_signal(|| {
-        let mut s = ComboboxState::new(options.clone(), multi).with_selected(selected.clone());
-        s.set_loading(loading);
-        s.set_composing(composing);
+    options: Prop<Vec<ComboboxOption>>,
+    #[prop(default)] selected: Prop<Vec<String>>,
+    #[prop(default = false)] multi: bool,
+    #[prop(default = false)] loading: Prop<bool>,
+    #[prop(default = false)] composing: Prop<bool>,
+    #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(default)] label: OptTextProp,
+    #[prop(default)] placeholder: OptTextProp,
+    #[prop(default = "No matching options")] empty_message: TextProp,
+    #[prop(default = "Loading...")] loading_message: TextProp,
+    #[prop(optional, strip_option, into)] on_change: Option<Callback<Vec<String>>>,
+    #[prop(optional, strip_option, into)] on_query_change: Option<Callback<String>>,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+) -> impl View {
+    let options_copy = options.into_copy();
+    let selected_copy = selected.into_copy();
+    let loading_copy = loading.into_copy();
+    let composing_copy = composing.into_copy();
+    let disabled_copy = disabled.into_copy();
+    let label_copy = label.into_copy();
+    let empty_msg_copy = empty_message.into_copy();
+    let loading_msg_copy = loading_message.into_copy();
+    let nv_style_copy = nv_style.into_copy();
+
+    let last_selected_prop = StoredValue::new(untrack(|| selected_copy.get()));
+    let pointer_down_on_input = StoredValue::new(false);
+    let suppress_next_focus_open = StoredValue::new(false);
+
+    let state = LocalSignal::new(untrack(|| {
+        let mut s = ComboboxState::new(options_copy.get(), multi).with_selected(selected_copy.get());
+        s.set_loading(loading_copy.get());
+        s.set_composing(composing_copy.get());
         s
+    }));
+
+    create_effect(move || {
+        let next_opts = options_copy.get();
+        let next_sel = selected_copy.get();
+        let next_load = loading_copy.get();
+        let next_comp = composing_copy.get();
+        state.with_mut(|s| {
+            if s.options() != next_opts.as_slice() {
+                s.set_options(next_opts);
+            }
+            if last_selected_prop.with(|prev| *prev != next_sel) {
+                last_selected_prop.set(next_sel.clone());
+                s.set_selected(next_sel);
+            }
+            s.set_loading(next_load);
+            s.set_composing(next_comp);
+        });
     });
 
-    // Synchronize prop updates (options, external `selected`, loading, composing) without render loops.
-    {
-        let mut s = state.write_unchecked();
-        if s.options() != options.as_slice() {
-            s.set_options(options.clone());
-        }
-        if *last_selected_prop.peek() != selected {
-            last_selected_prop.set(selected.clone());
-            s.set_selected(selected.clone());
-        }
-        s.set_loading(loading);
-        s.set_composing(composing);
-    }
-
-    let base_id = use_instance_id("nv-combobox", test_id.as_deref());
+    let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
+    let base_id = use_instance_id("nv-combobox", tid_init.as_deref());
     let input_id = format!("{base_id}-input");
     let listbox_id = format!("{base_id}-listbox");
-    let label_id = label.as_ref().map(|_| format!("{base_id}-label"));
+    let label_id_str = format!("{base_id}-label");
+    let tags_tid = format!("{base_id}-tags");
 
-    let (is_open, query_val, active_desc, selected_vals, is_empty, filtered_opts, active_val) = {
-        let s = state.read();
-        (
-            s.is_open(),
-            s.query().to_owned(),
-            s.active_option_id(&base_id),
-            s.selected().to_vec(),
-            s.is_empty(),
-            s.filtered_options().into_iter().cloned().collect::<Vec<_>>(),
-            s.highlighted_option().map(|o| o.value.clone()),
-        )
-    };
-    let display_value = if !multi && !is_open {
-        selected_vals
-            .first()
-            .and_then(|v| options.iter().find(|o| o.value == *v))
-            .map(|o| o.label.clone())
-            .unwrap_or_else(|| query_val.clone())
-    } else {
-        query_val.clone()
-    };
-
-    let wrap_style = TypedStyle::new()
-        .flex_col()
-        .gap(theme.spacing.xs)
-        .width_pct(100.0)
-        .min_width_px(0.0)
-        .merge_opt(nv_style.as_ref());
-
-    let input_bg = if disabled {
-        theme.surface.subtle
-    } else {
-        theme.surface.base
-    };
-    let input_style = with_input_states(
-        TypedStyle::new()
-            .width_pct(100.0)
-            .min_width_px(0.0)
-            .min_height_px(theme.scaled_control_px(38.0))
-            .padding_xy(theme.spacing.md, theme.spacing.sm)
-            .line_height_ratio(theme.typography.body.line_height)
-            .surface(TypedSurfaceStyle {
-                background: input_bg,
-                border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
-                border_color: theme.border.strong,
-                border_radius: theme.radius.md,
-                opacity: if disabled { 0.55 } else { 1.0 },
-                box_shadow: None,
-            })
-            .text_style(TypedTextStyle {
-                color: theme.text.primary,
-                font_size: theme.typography.body.size,
-                font_weight: 400,
-                text_align: TextAlign::Left,
-                opacity: if disabled { 0.55 } else { 1.0 },
-            }),
-        &theme,
-        input_bg,
-        false,
-        disabled,
+    let label_id_view = label_id_str.clone();
+    let label_view = Show::new(
+        move || label_copy.get().is_some(),
+        move || {
+            let lid = label_id_view.clone();
+            Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
+                .debug_id(lid.clone())
+                .test_id(lid)
+                .style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .min_width_px(0.0)
+                        .line_height_ratio(theme.typography.ui.line_height)
+                        .text_style(TypedTextStyle {
+                            color: theme.text.primary,
+                            font_size: theme.typography.ui.size,
+                            font_weight: 600,
+                            text_align: TextAlign::Left,
+                            opacity: 1.0,
+                        })
+                })
+        },
     );
 
-    let listbox_style = listbox_popover_style(&theme);
+    let base_id_tags = base_id.clone();
+    let tags_view = Show::new(
+        move || multi && state.with(|s| !s.selected().is_empty()),
+        move || {
+            let b_id = base_id_tags.clone();
+            let t_tid = tags_tid.clone();
+            let tags_list = ForKeyed::new(
+                move || state.with(|s| s.selected().to_vec()),
+                move |val: String| {
+                    let tag_tid = format!("{b_id}-tag-{val}");
+                    let val_label = val.clone();
+                    let val_a11y = val.clone();
+                    let remove_val = val;
 
-    let label_style = TypedStyle::new()
-        .min_width_px(0.0)
-        .line_height_ratio(theme.typography.ui.line_height)
-        .text_style(TypedTextStyle {
-            color: theme.text.primary,
-            font_size: theme.typography.ui.size,
-            font_weight: 600,
-            text_align: TextAlign::Left,
-            opacity: 1.0,
-        });
-
-    let muted_style = TypedStyle::new()
-        .min_width_px(0.0)
-        .line_height_ratio(theme.typography.ui.line_height)
-        .padding_xy(theme.spacing.md, theme.spacing.sm)
-        .text_style(TypedTextStyle {
-            color: theme.text.tertiary,
-            font_size: theme.typography.ui.size,
-            font_weight: 400,
-            text_align: TextAlign::Left,
-            opacity: 1.0,
-        });
-
-    let tags_row_style = TypedStyle::new()
-        .width_pct(100.0)
-        .min_width_px(0.0)
-        .flex_row()
-        .flex_wrap(FlexWrap::Wrap)
-        .gap(theme.spacing.xs)
-        .align_items(FlexAlign::Center);
-
-    let tag_style = with_pressable_states(
-        TypedStyle::new()
-            .flex_row()
-            .max_width_pct(100.0)
-            .min_width_px(0.0)
-            .align_items(FlexAlign::Center)
-            .padding_xy(theme.spacing.sm, theme.spacing.xs)
-            .surface(TypedSurfaceStyle {
-                background: theme.surface.subtle,
-                border_width: 1.0,
-                border_color: theme.border.default,
-                border_radius: theme.radius.full,
-                opacity: 1.0,
-                box_shadow: None,
-            }),
-        &theme,
-        theme.surface.subtle,
-        disabled,
-    );
-
-    let tag_text_style = TypedStyle::new()
-        .flex_shrink(1.0)
-        .min_width_px(0.0)
-        .overflow_wrap(OverflowWrap::BreakWord)
-        .line_height_ratio(theme.typography.caption.line_height)
-        .text_style(TypedTextStyle {
-            color: theme.text.primary,
-            font_size: theme.typography.caption.size,
-            font_weight: 500,
-            text_align: TextAlign::Left,
-            opacity: 1.0,
-        });
-
-    let rendered_tags: Vec<Element> = if multi {
-        selected_vals
-            .iter()
-            .map(|val| {
-                let tag_label = options
-                    .iter()
-                    .find(|o| o.value == *val)
-                    .map(|o| o.label.clone())
-                    .unwrap_or_else(|| val.clone());
-                let remove_val = val.clone();
-                let tag_tid = format!("{base_id}-tag-{val}");
-                rsx! {
-                    pressable {
-                        key: "{val}",
-                        test_id: "{tag_tid}",
-                        accessibility_role: "button",
-                        accessibility_label: format!("Remove {tag_label}"),
-                        disabled: disabled,
-                        nv_style: tag_style.clone(),
-                        onpress: move |_| {
-                            if !disabled {
-                                let removed = state.write().remove_selected(&remove_val);
-                                if removed && let Some(handler) = on_change {
-                                    handler.call(state.read().selected().to_vec());
+                    Node::new()
+                        .test_id(tag_tid)
+                        .aria(
+                            AriaProps::new()
+                                .role(AriaRole::Button)
+                                .label(OptTextProp::Derived(Box::new(move || {
+                                    let lbl = options_copy.with(|opts| {
+                                        opts.iter()
+                                            .find(|o| o.value == val_a11y)
+                                            .map(|o| o.label.clone())
+                                            .unwrap_or_else(|| val_a11y.clone())
+                                    });
+                                    Some(Cow::Owned(format!("Remove {lbl}")))
+                                }))),
+                        )
+                        .with(
+                            InteractionProps::new()
+                                .disabled(disabled_copy)
+                                .focusable(true),
+                        )
+                        .style(move || {
+                            let theme = use_theme();
+                            with_pressable_states(
+                                TypedStyle::new()
+                                    .flex_row()
+                                    .max_width_pct(100.0)
+                                    .min_width_px(0.0)
+                                    .align_items(FlexAlign::Center)
+                                    .padding_xy(theme.spacing.sm, theme.spacing.xs)
+                                    .surface(TypedSurfaceStyle {
+                                        background: theme.surface.subtle,
+                                        border_width: 1.0,
+                                        border_color: theme.border.default,
+                                        border_radius: theme.radius.full,
+                                        opacity: 1.0,
+                                        box_shadow: None,
+                                    }),
+                                &theme,
+                                theme.surface.subtle,
+                                disabled_copy.get(),
+                            )
+                        })
+                        .on_press(move |_| {
+                            if !untrack(|| disabled_copy.get()) {
+                                let removed = state.with_mut(|s| s.remove_selected(&remove_val));
+                                if removed
+                                    && let Some(handler) = on_change
+                                {
+                                    let sel = state.with_untracked(|s| s.selected().to_vec());
+                                    let _ = handler.try_call(sel);
                                 }
                             }
-                        },
-                        text {
-                            nv_style: tag_text_style.clone(),
-                            "{tag_label} ×"
-                        }
-                    }
+                        })
+                        .child(
+                            Text(move || {
+                                let lbl = options_copy.with(|opts| {
+                                    opts.iter()
+                                        .find(|o| o.value == val_label)
+                                        .map(|o| o.label.clone())
+                                        .unwrap_or_else(|| val_label.clone())
+                                });
+                                format!("{lbl} ×")
+                            })
+                            .style(move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .flex_shrink(1.0)
+                                    .min_width_px(0.0)
+                                    .overflow_wrap(OverflowWrap::BreakWord)
+                                    .line_height_ratio(theme.typography.caption.line_height)
+                                    .text_style(TypedTextStyle {
+                                        color: theme.text.primary,
+                                        font_size: theme.typography.caption.size,
+                                        font_weight: 500,
+                                        text_align: TextAlign::Left,
+                                        opacity: 1.0,
+                                    })
+                            }),
+                        )
+                },
+            );
+
+            Node::new()
+                .test_id(t_tid)
+                .style(move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .width_pct(100.0)
+                        .min_width_px(0.0)
+                        .flex_row()
+                        .flex_wrap(FlexWrap::Wrap)
+                        .gap(theme.spacing.xs)
+                        .align_items(FlexAlign::Center)
+                })
+                .child(tags_list)
+        },
+    );
+
+    let base_id_active = base_id.clone();
+    let label_id_aria = label_id_str;
+
+    let input_node = TextInput::builder()
+        .id(input_id.clone())
+        .test_id(input_id.clone())
+        .value(TextProp::Derived(Box::new(move || {
+            Cow::Owned(state.with(|s| {
+                if !multi && !s.is_open() {
+                    s.selected()
+                        .first()
+                        .and_then(|v| {
+                            options_copy.with(|opts| {
+                                opts.iter().find(|o| o.value == *v).map(|o| o.label.clone())
+                            })
+                        })
+                        .unwrap_or_else(|| s.query().to_owned())
+                } else {
+                    s.query().to_owned()
                 }
+            }))
+        })))
+        .placeholder(placeholder)
+        .disabled(disabled_copy)
+        .tab_index(move || Some(if disabled_copy.get() { -1i16 } else { 0i16 }))
+        .accessibility_role(AriaRole::ComboBox)
+        .aria_haspopup(AriaHasPopup::Listbox)
+        .aria_expanded(move || {
+            Some(if state.with(|s| s.is_open()) {
+                AriaTriState::True
+            } else {
+                AriaTriState::False
             })
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    let rendered_options: Vec<Element> = filtered_opts
-        .into_iter()
-        .map(|opt| {
-            let is_hl = active_val.as_deref() == Some(opt.value.as_str()) && !opt.disabled;
-            let is_sel = selected_vals.iter().any(|v| v == &opt.value);
-            let opt_tid = format!("{base_id}-option-{}", opt.value);
-            let opt_val = opt.value.clone();
-            let opt_label = opt.label.clone();
-            let opt_disabled = opt.disabled;
-            let opt_style = listbox_option_style(&theme, is_hl, opt_disabled);
-            let opt_text_style = listbox_option_text_style(&theme, is_sel, is_hl);
-
-            let aria_sel = if is_sel { "true" } else { "false" };
-            rsx! {
-                pressable {
-                    key: "{opt_val}",
-                    id: "{opt_tid}",
-                    test_id: "{opt_tid}",
-                    accessibility_role: "option",
-                    aria_selected: "{aria_sel}",
-                    disabled: opt_disabled,
-                    keep_focus_on_press: true,
-                    nv_style: opt_style,
-                    onpress: move |_| {
-                        if !disabled && !opt_disabled {
-                            let act = state.write().select_value(&opt_val);
-                            if !state.read().is_open() {
-                                suppress_next_focus_open.set(true);
-                            }
-                            if matches!(
-                                act,
-                                ComboboxAction::Selected(_) | ComboboxAction::Deselected(_)
-                            ) && let Some(handler) = on_change
-                            {
-                                handler.call(state.read().selected().to_vec());
-                            }
-                        }
-                    },
-                    text {
-                        nv_style: opt_text_style,
-                        "{opt_label}"
-                    }
+        })
+        .aria_controls(listbox_id.clone())
+        .aria_autocomplete(AriaAutoComplete::List)
+        .aria_activedescendant(OptTextProp::Derived(Box::new(move || {
+            state.with(|s| s.active_option_id(&base_id_active).map(Cow::Owned))
+        })))
+        .aria_labelledby(OptTextProp::Derived(Box::new(move || {
+            label_copy.get().map(|_| Cow::Owned(label_id_aria.clone()))
+        })))
+        .nv_style(move || {
+            let theme = use_theme();
+            let dis = disabled_copy.get();
+            let input_bg = if dis {
+                theme.surface.subtle
+            } else {
+                theme.surface.base
+            };
+            with_input_states(
+                TypedStyle::new()
+                    .width_pct(100.0)
+                    .min_width_px(0.0)
+                    .min_height_px(theme.scaled_control_px(38.0))
+                    .padding_xy(theme.spacing.md, theme.spacing.sm)
+                    .line_height_ratio(theme.typography.body.line_height)
+                    .surface(TypedSurfaceStyle {
+                        background: input_bg,
+                        border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
+                        border_color: theme.border.strong,
+                        border_radius: theme.radius.md,
+                        opacity: if dis { 0.55 } else { 1.0 },
+                        box_shadow: None,
+                    })
+                    .text_style(TypedTextStyle {
+                        color: theme.text.primary,
+                        font_size: theme.typography.body.size,
+                        font_weight: 400,
+                        text_align: TextAlign::Left,
+                        opacity: if dis { 0.55 } else { 1.0 },
+                    }),
+                &theme,
+                input_bg,
+                false,
+                dis,
+            )
+        })
+        .on_pointer_down(Rc::new(move |_| {
+            if !untrack(|| disabled_copy.get()) {
+                pointer_down_on_input.set(true);
+            }
+        }))
+        .on_pointer_up(Rc::new(move |_| {
+            pointer_down_on_input.set(false);
+        }))
+        .on_pointer_cancel(Rc::new(move |_| {
+            pointer_down_on_input.set(false);
+        }))
+        .on_press(move |()| {
+            pointer_down_on_input.set(false);
+            suppress_next_focus_open.set(false);
+            if !untrack(|| disabled_copy.get()) {
+                state.with_mut(|s| s.open());
+            }
+        })
+        .on_focus(move |()| {
+            if suppress_next_focus_open.get() {
+                suppress_next_focus_open.set(false);
+                return;
+            }
+            if !untrack(|| disabled_copy.get()) && !pointer_down_on_input.get() {
+                state.with_mut(|s| s.open());
+            }
+        })
+        .on_blur(move |()| {
+            pointer_down_on_input.set(false);
+            suppress_next_focus_open.set(false);
+        })
+        .on_change(move |next_q: String| {
+            pointer_down_on_input.set(false);
+            if !untrack(|| disabled_copy.get()) {
+                state.with_mut(|s| s.set_query(next_q.clone()));
+                if let Some(handler) = on_query_change {
+                    let _ = handler.try_call(next_q);
                 }
             }
         })
-        .collect();
+        .on_key_down(Rc::new(move |cx| {
+            pointer_down_on_input.set(false);
+            if untrack(|| disabled_copy.get()) {
+                return;
+            }
+            let key = cx.event().key().to_owned();
+            let act = state.with_mut(|s| s.handle_key(&key));
+            if act != ComboboxAction::None {
+                cx.stop_propagation();
+            }
+            if matches!(
+                act,
+                ComboboxAction::Selected(_)
+                    | ComboboxAction::Deselected(_)
+                    | ComboboxAction::RemovedLastTag(_)
+            ) && let Some(handler) = on_change
+            {
+                let sel = state.with_untracked(|s| s.selected().to_vec());
+                let _ = handler.try_call(sel);
+            }
+        }))
+        .build();
 
-    let aria_expanded = if is_open { "true" } else { "false" };
-    let aria_multi = if multi { "true" } else { "false" };
-    let listbox_table = listbox_popover_table(input_id.clone(), is_open);
+    let base_id_pop = base_id.clone();
+    let input_id_pop = input_id;
+    let listbox_id_pop = listbox_id;
 
-    rsx! {
-        view {
-            test_id: "{base_id}",
-            nv_style: wrap_style,
-            if let Some(ref lbl) = label {
-                text {
-                    id: label_id.clone(),
-                    test_id: label_id.clone(),
-                    nv_style: label_style,
-                    "{lbl}"
-                }
-            }
-            if !rendered_tags.is_empty() {
-                view {
-                    test_id: format!("{base_id}-tags"),
-                    nv_style: tags_row_style,
-                    {rendered_tags.into_iter()}
-                }
-            }
-            crate::components::inputs::text_input::TextInput {
-                id: input_id.clone(),
-                test_id: input_id.clone(),
-                value: display_value,
-                placeholder: placeholder,
-                disabled: disabled,
-                tab_index: if disabled { -1i16 } else { 0i16 },
-                accessibility_role: "combobox".to_owned(),
-                aria_haspopup: "listbox".to_owned(),
-                aria_expanded: aria_expanded.to_owned(),
-                aria_controls: listbox_id.clone(),
-                aria_autocomplete: "list".to_owned(),
-                aria_activedescendant: active_desc,
-                aria_labelledby: label_id,
-                nv_style: input_style,
-                on_pointer_down: move |_| {
-                    if !disabled {
-                        pointer_down_on_input.set(true);
-                    }
-                },
-                on_pointer_up: move |_| {
-                    pointer_down_on_input.set(false);
-                },
-                on_pointer_cancel: move |_| {
-                    pointer_down_on_input.set(false);
-                },
-                on_press: move |_| {
-                    pointer_down_on_input.set(false);
-                    suppress_next_focus_open.set(false);
-                    if !disabled {
-                        state.write().open();
-                    }
-                },
-                on_focus: move |_| {
-                    if *suppress_next_focus_open.peek() {
-                        suppress_next_focus_open.set(false);
-                        return;
-                    }
-                    if !disabled && !*pointer_down_on_input.peek() {
-                        state.write().open();
-                    }
-                },
-                on_blur: move |_| {
-                    pointer_down_on_input.set(false);
-                    suppress_next_focus_open.set(false);
-                },
-                on_change: move |next_q: String| {
-                    pointer_down_on_input.set(false);
-                    if !disabled {
-                        state.write().set_query(next_q.clone());
-                        if let Some(handler) = on_query_change {
-                            handler.call(next_q);
-                        }
-                    }
-                },
-                on_key_down: move |ev: KeyEvent| {
-                    pointer_down_on_input.set(false);
-                    if disabled {
-                        return;
-                    }
-                    let act = state.write().handle_key(ev.data().key.as_str());
-                    if act != ComboboxAction::None {
-                        ev.stop_propagation();
-                    }
-                    if matches!(
-                        act,
-                        ComboboxAction::Selected(_)
-                            | ComboboxAction::Deselected(_)
-                            | ComboboxAction::RemovedLastTag(_)
-                    ) && let Some(handler) = on_change
-                    {
-                        handler.call(state.read().selected().to_vec());
-                    }
-                },
-            }
-            if is_open {
-                view {
-                    id: "{listbox_id}",
-                    test_id: "{listbox_id}",
-                    nv_table: listbox_table,
-                    accessibility_role: "listbox",
-                    aria_multiselectable: "{aria_multi}",
-                    tab_index: -1,
-                    nv_style: listbox_style,
-                    onclose: move |_: CustomEvent| {
-                        state.write().close();
+    let muted_style = || {
+        let theme = use_theme();
+        TypedStyle::new()
+            .min_width_px(0.0)
+            .line_height_ratio(theme.typography.ui.line_height)
+            .padding_xy(theme.spacing.md, theme.spacing.sm)
+            .text_style(TypedTextStyle {
+                color: theme.text.tertiary,
+                font_size: theme.typography.ui.size,
+                font_weight: 400,
+                text_align: TextAlign::Left,
+                opacity: 1.0,
+            })
+    };
+
+    let popup_view = Show::new(
+        move || state.with(|s| s.is_open()),
+        move || {
+            let b_id = base_id_pop.clone();
+            let b_id_load = base_id_pop.clone();
+            let b_id_empty = base_id_pop.clone();
+            let iid = input_id_pop.clone();
+            let lbid = listbox_id_pop.clone();
+
+            let body = Show::new(loading_copy, move || {
+                Text(move || loading_msg_copy.get())
+                    .test_id(format!("{b_id_load}-loading"))
+                    .aria(AriaProps::new().live(AriaLive::Polite))
+                    .style(muted_style)
+            })
+            .fallback(move || {
+                let b_id_e = b_id_empty.clone();
+                let b_id_list = b_id.clone();
+                Show::new(
+                    move || state.with(|s| s.is_empty()),
+                    move || {
+                        Text(move || empty_msg_copy.get())
+                            .test_id(format!("{b_id_e}-empty"))
+                            .aria(AriaProps::new().live(AriaLive::Polite))
+                            .style(muted_style)
                     },
-                    if loading {
-                        text {
-                            test_id: format!("{base_id}-loading"),
-                            aria_live: "polite",
-                            nv_style: muted_style,
-                            "{loading_message}"
-                        }
-                    } else if is_empty {
-                        text {
-                            test_id: format!("{base_id}-empty"),
-                            aria_live: "polite",
-                            nv_style: muted_style,
-                            "{empty_message}"
-                        }
-                    } else {
-                        {rendered_options.into_iter()}
-                    }
-                }
-            }
-        }
-    }
+                )
+                .fallback(move || {
+                    let b_id_opt = b_id_list.clone();
+                    For::new(
+                        move || {
+                            state.with(|s| {
+                                s.filtered_options().into_iter().cloned().collect::<Vec<_>>()
+                            })
+                        },
+                        |opt| opt.value.clone(),
+                        move |opt_sig: ReadSignal<ComboboxOption>| {
+                            let opt_val = opt_sig.peek().value;
+                            let opt_tid = format!("{b_id_opt}-option-{opt_val}");
+                            let is_disabled = move || opt_sig.with(|o| o.disabled);
+                            let opt_val_sel = opt_val.clone();
+                            let opt_val_hl = opt_val.clone();
+                            let opt_val_txt = opt_val.clone();
+
+                            Node::new()
+                                .debug_id(opt_tid.clone())
+                                .test_id(opt_tid)
+                                .aria(AriaProps::new().role(AriaRole::Option).selected(move || {
+                                    let is_sel =
+                                        state.with(|s| s.selected().iter().any(|v| v == &opt_val_sel));
+                                    Some(if is_sel {
+                                        AriaTriState::True
+                                    } else {
+                                        AriaTriState::False
+                                    })
+                                }))
+                                .with(
+                                    InteractionProps::new()
+                                        .disabled(is_disabled)
+                                        .keep_focus_on_press(true),
+                                )
+                                .style(move || {
+                                    let theme = use_theme();
+                                    let opt_disabled = is_disabled();
+                                    let is_hl = !opt_disabled
+                                        && state.with(|s| {
+                                            s.highlighted_option()
+                                                .is_some_and(|o| o.value == opt_val_hl)
+                                        });
+                                    listbox_option_style(&theme, is_hl, opt_disabled)
+                                })
+                                .on_press(move |_| {
+                                    if !untrack(|| disabled_copy.get() || is_disabled()) {
+                                        let act = state.with_mut(|s| s.select_value(&opt_val));
+                                        if !state.with_untracked(|s| s.is_open()) {
+                                            suppress_next_focus_open.set(true);
+                                        }
+                                        if matches!(
+                                            act,
+                                            ComboboxAction::Selected(_)
+                                                | ComboboxAction::Deselected(_)
+                                        ) && let Some(handler) = on_change
+                                        {
+                                            let sel =
+                                                state.with_untracked(|s| s.selected().to_vec());
+                                            let _ = handler.try_call(sel);
+                                        }
+                                    }
+                                })
+                                .child(Text(move || opt_sig.with(|o| o.label.clone())).style(
+                                    move || {
+                                        let theme = use_theme();
+                                        let opt_disabled = is_disabled();
+                                        let (is_sel, is_hl) = state.with(|s| {
+                                            let sel = s.selected().iter().any(|v| v == &opt_val_txt);
+                                            let hl = !opt_disabled
+                                                && s.highlighted_option()
+                                                    .is_some_and(|o| o.value == opt_val_txt);
+                                            (sel, hl)
+                                        });
+                                        listbox_option_text_style(&theme, is_sel, is_hl)
+                                    },
+                                ))
+                        },
+                    )
+                })
+            });
+
+            Node::new()
+                .debug_id(lbid.clone())
+                .test_id(lbid)
+                .with(listbox_popover_mod(iid, || true))
+                .aria(
+                    AriaProps::new()
+                        .role(AriaRole::ListBox)
+                        .multiselectable(multi),
+                )
+                .with(InteractionProps::new().focusable(true).tab_index(-1i16))
+                .style(move || listbox_popover_style(&use_theme()))
+                .on_custom("close", move |_| {
+                    state.with_mut(|s| s.close());
+                })
+                .child(body)
+        },
+    );
+
+    Node::new()
+        .test_id(base_id)
+        .with(with)
+        .style(move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .flex_col()
+                .gap(theme.spacing.xs)
+                .width_pct(100.0)
+                .min_width_px(0.0)
+                .merge_opt(nv_style_copy.get().as_ref())
+        })
+        .child(label_view)
+        .child(tags_view)
+        .child(input_node)
+        .child(popup_view)
 }

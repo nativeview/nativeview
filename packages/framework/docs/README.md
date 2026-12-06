@@ -17,7 +17,7 @@ let _ = (route, DocsSiteConfig::default);
 
 ## Dependency Invariants
 
-- **Depends on**: `nativeview-abi`, `nativeview-dioxus`, `nativeview-interop`, `nativeview-mdx`, `nativeview-router`, `nativeview-host-services`, `nativeview-clipboard`, `nativeview-system-env`, `nativeview-ui`, `dioxus-*`.
+- **Depends on**: `nativeview-abi`, `nativeview-reactive`, `nativeview-style`, `nativeview-tables`, `nativeview-view`, `nativeview-interop`, `nativeview-mdx`, `nativeview-router`, `nativeview-host-services`, `nativeview-clipboard`, `nativeview-system-env`, `nativeview-ui`.
 - **Must NOT depend on**: `skia-safe`, `serde_json`, or `hosts/*`.
 
 ## Verification

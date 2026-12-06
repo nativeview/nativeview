@@ -16,21 +16,21 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use nativeview_abi::{
-    sink_bytes, DirectOpsHeader, EventBatchBuf, FrameId, HostServiceId, InterfaceId,
-    NvBufferSlice, NvDirectEventSink, NvDirectHostEnv, NvHostCallbacks, NvMapEntry,
-    NvModStatus, NvPropsRef, NvStrSlice, NvValue, OwnedHostOps, SurfaceId, SurfaceToken,
-    METHOD_WINDOW_REQUEST_FRAME, NV_DIRECT_ABI_VERSION, SERVICE_WINDOW,
+    DirectOpsHeader, EventBatchBuf, FrameId, HostServiceId, InterfaceId,
+    METHOD_WINDOW_REQUEST_FRAME, NV_DIRECT_ABI_VERSION, NvBufferSlice, NvDirectEventSink,
+    NvDirectHostEnv, NvHostCallbacks, NvMapEntry, NvModStatus, NvPropsRef, NvStrSlice, NvValue,
+    OwnedHostOps, SERVICE_WINDOW, SurfaceId, SurfaceToken, sink_bytes,
 };
-use nativeview_app_scene::{box_app_scene_backend_host_ops, NvModAppSceneHostOps};
+use nativeview_app::ReactiveMultiSurfaceNvApp;
+use nativeview_app_scene::{NvModAppSceneHostOps, box_app_scene_backend_host_ops};
 use nativeview_app_scene_web::WebAppScene;
 use nativeview_backend_web::WebBackend;
-use nativeview_desktop_menu::{box_desktop_menu_backend_host_ops, NvModDesktopMenuHostOps};
+use nativeview_desktop_menu::{NvModDesktopMenuHostOps, box_desktop_menu_backend_host_ops};
 use nativeview_desktop_menu_web::WebDesktopMenu;
-use nativeview_dioxus::DioxusMultiSurfaceNvApp;
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
+use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen::JsCast;
 
 use crate::AppSceneDemoApp;
 
@@ -75,8 +75,9 @@ unsafe extern "C" fn resolve_demo_web_ops(
         return core::ptr::null();
     };
     // SAFETY: `candidate` points to an `OwnedHostOps` header owned by `ops`.
-    if unsafe { DirectOpsHeader::validate_prefix(candidate, interface_id, schema_hash, expected_size) }
-    {
+    if unsafe {
+        DirectOpsHeader::validate_prefix(candidate, interface_id, schema_hash, expected_size)
+    } {
         candidate
     } else {
         core::ptr::null()
@@ -101,12 +102,14 @@ unsafe extern "C" fn emit_demo_web_event(
     let Some(bytes) = (unsafe { sink_bytes(ptr, len) }) else {
         return NvModStatus::Codec.as_i32();
     };
-    ops.pending_events.borrow_mut().push_back(PendingDirectEvent {
-        service_id,
-        event_id,
-        flags,
-        payload: bytes.to_vec(),
-    });
+    ops.pending_events
+        .borrow_mut()
+        .push_back(PendingDirectEvent {
+            service_id,
+            event_id,
+            flags,
+            payload: bytes.to_vec(),
+        });
     if let Some(rc) = ops.session_weak.borrow().upgrade() {
         schedule_demo_pump(rc);
     }
@@ -175,7 +178,7 @@ fn read_browser_viewport(window: &web_sys::Window) -> Viewport {
 struct WebDemoSession {
     surface_key: String,
     frame_id: FrameId,
-    app: DioxusMultiSurfaceNvApp<AppSceneDemoApp>,
+    app: ReactiveMultiSurfaceNvApp<AppSceneDemoApp>,
     backend: WebBackend,
     window: web_sys::Window,
     resize_cb: Option<Closure<dyn FnMut(web_sys::Event)>>,
@@ -241,7 +244,7 @@ impl WebDemoSession {
         self.backend.drain_events(&mut events);
         let dom_changed = !events.is_empty() && self.app.dispatch_events(events.as_validated());
         let direct_changed = self.drain_direct_events();
-        let atom_changed = self.app.surface_mut().sync_shared_atoms();
+        let atom_changed = self.app.surface_mut().poll_work(std::task::Waker::noop());
         if dom_changed || direct_changed || atom_changed {
             self.commit_next_frame();
         }
@@ -319,7 +322,7 @@ pub fn start_app_scene_demo(
         wake: None,
     };
 
-    let mut app = DioxusMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
+    let mut app = ReactiveMultiSurfaceNvApp::<AppSceneDemoApp>::create(SurfaceId::ROOT);
     let key_entries = [NvMapEntry {
         key: NvStrSlice::from_str("surface_key"),
         value: NvValue::from_str(surface_key),

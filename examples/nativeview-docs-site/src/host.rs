@@ -14,11 +14,11 @@ use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
 #[cfg(not(target_arch = "wasm32"))]
 use nativeview_clipboard::DirectClipboardClient;
 use nativeview_clipboard::{ClipboardBackend, MemoryClipboard};
-use nativeview_dioxus::DioxusSurface;
 use nativeview_docs::{
     DocsAppState, DocsHostServices, DocsRoute, DocsStateHandle, DocsViewport, SearchIndexSource,
     ThemeModeCell, create_docs_surface_with_state, docs_theme_config, system_appearance,
 };
+use nativeview_view::ReactiveSurface;
 #[cfg(not(target_arch = "wasm32"))]
 use nativeview_host_services::ServiceError;
 use nativeview_host_services::ServiceSlots;
@@ -324,7 +324,7 @@ impl DocsHost {
         route: &str,
         base_path: &str,
         viewport: DocsViewport,
-    ) -> DioxusSurface {
+    ) -> ReactiveSurface {
         let mut initial_state = DocsAppState::new_with_pages(
             nv_docs_site_config_with_theme(base_path, self.default_dark)
                 .with_theme_mode(self.theme_mode.clone())

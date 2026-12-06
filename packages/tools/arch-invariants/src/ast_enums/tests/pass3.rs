@@ -277,7 +277,7 @@ fn self_imports_local_globs_reverse_globs_inline_mod_and_sdk_shadowing() {
             }
         }
     "#;
-    let mir = scan_with_crates(&[("a.rs", mod_self_a, Some("nativeview_backend_headless")), ("b.rs", mod_self_b, Some("nativeview_dioxus"))]);
+    let mir = scan_with_crates(&[("a.rs", mod_self_a, Some("nativeview_backend_headless")), ("b.rs", mod_self_b, Some("nativeview_view"))]);
     assert_eq!(mir.len(), 1);
     assert_eq!(mir[0].kind, DuplicateKind::Mirrored);
 
@@ -319,7 +319,7 @@ fn self_imports_local_globs_reverse_globs_inline_mod_and_sdk_shadowing() {
     "#;
     assert!(scan_with_crates(&[("a.rs", inline_mod, Some("nativeview_ui"))]).is_empty());
 
-    let prelude_a = "use nativeview_dioxus::prelude::*;\nfn fa(a: FlexAlign) -> u8 { match a { FlexAlign::Stretch => 0, FlexAlign::FlexStart => 1, FlexAlign::Center => 2, FlexAlign::FlexEnd => 3 } }";
+    let prelude_a = "use nativeview_view::prelude::*;\nfn fa(a: FlexAlign) -> u8 { match a { FlexAlign::Stretch => 0, FlexAlign::FlexStart => 1, FlexAlign::Center => 2, FlexAlign::FlexEnd => 3 } }";
     let explicit_b = "use nativeview_abi::FlexAlign;\nfn fb(a: FlexAlign) -> u8 { match a { FlexAlign::Stretch => 0, FlexAlign::FlexStart => 1, FlexAlign::Center => 2, FlexAlign::FlexEnd => 3 } }";
     assert_eq!(scan_with_crates(&[("a.rs", prelude_a, Some("app")), ("b.rs", explicit_b, Some("web"))]).len(), 1);
 

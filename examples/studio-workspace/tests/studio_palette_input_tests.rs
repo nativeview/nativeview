@@ -12,7 +12,7 @@ use nativeview_text_input::TextInputEventBufExt;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_interop::PluginRequirement;
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::{
     AccentTheme, ActiveView, LayoutEngineMode, MOBILE_BREAKPOINT_PT, StudioWorkspaceModule,
     fuzzy_score,
 };

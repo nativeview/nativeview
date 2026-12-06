@@ -10,32 +10,18 @@ description = "Type-safe stack, tab, modal, and deep-link router bridged over bi
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
 
-[features]
-default = []
-view = [
-    "dep:nativeview-reactive",
-    "dep:nativeview-view",
-    "dep:nativeview-style",
-    "dep:nativeview-tables",
-]
-
 [dependencies]
 nativeview-codec = { workspace = true }
-nativeview-dioxus = { workspace = true }
 nativeview-interop = { workspace = true }
-nativeview-reactive = { workspace = true, optional = true }
-nativeview-style = { workspace = true, optional = true }
-nativeview-tables = { workspace = true, optional = true }
-nativeview-view = { version = "0.1.0", path = "../../core/view", default-features = false, optional = true }
-dioxus-core = { workspace = true }
-dioxus-core-macro = { workspace = true }
-dioxus-signals = { workspace = true }
+nativeview-reactive = { workspace = true }
+nativeview-style = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-view = { version = "0.1.0", path = "../../core/view", default-features = false }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-backend-headless = { workspace = true }
-nativeview-tables = { workspace = true }
 nativeview-store = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -44,14 +30,6 @@ web-sys = { workspace = true, features = ["console", "Document", "Element", "Eve
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
-
-[[test]]
-name = "view_ui_tests"
-required-features = ["view"]
-
-[[test]]
-name = "view_ui_regression_tests"
-required-features = ["view"]
 
 [[bench]]
 name = "router_bench"

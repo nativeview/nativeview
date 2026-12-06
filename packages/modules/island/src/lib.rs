@@ -14,7 +14,7 @@
 mod scheduler;
 pub use scheduler::{CapturedInteraction, IslandHydrationScheduler, IslandSpec};
 
-use nativeview_store::{NodeId, NvTable, Str, Transaction, WordEnum};
+use nativeview_store::{NvTable, Str, WordEnum};
 
 /// When the host loads and mounts (or hydrates) an island (Astro-style client directives).
 /// Single canonical trigger enum shared by `nativeview-island`, `nativeview-mdx`, `nativeview-docs`, and `nativeview-web-shell`.
@@ -265,44 +265,15 @@ pub struct Island {
     pub suspended: bool,
 }
 
-/// Island attachment, written with [`IslandProps::write_to`] (e.g. from an `nv_table` writer).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct IslandProps {
-    pub app: String,
-    pub src: String,
-    pub instance: String,
-    pub config: String,
-    pub trigger: IslandTrigger,
-    pub generation: u32,
-    pub suspended: bool,
-}
-
-impl IslandProps {
-    pub fn write_to(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        tx.edit::<Island>(node)
-            .app(&self.app)
-            .src(&self.src)
-            .instance(&self.instance)
-            .config(&self.config)
-            .trigger(self.trigger)
-            .generation(self.generation)
-            .suspended(self.suspended);
-    }
-
-    pub fn clear_from(tx: &mut Transaction<'_>, node: NodeId) {
-        tx.detach::<Island>(node);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nativeview_store::{ChangeSet, NodeStore};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     #[test]
     fn props_round_trip_through_the_table() {
         let mut store = NodeStore::new();
-        let props = IslandProps {
+        let props = IslandValue {
             app: "kitchen-sink".into(),
             src: "/examples/_islands/kitchen-sink/abc/nativeview_web_shell.js".into(),
             instance: "island-kitchen-sink".into(),
@@ -315,7 +286,7 @@ mod tests {
             let mut tx = store.tx();
             let node = tx.create();
             tx.append_child(NodeId::ROOT, node);
-            props.write_to(&mut tx, node);
+            props.write(&mut tx, node);
             tx.commit_into(&mut ChangeSet::default());
             node
         };

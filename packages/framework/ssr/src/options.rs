@@ -66,7 +66,7 @@ impl SsrLocalPoolConfig {
     }
 }
 
-/// Streaming timing and backpressure budget for [`crate::SsrLocalPool::render_streaming`].
+/// Streaming timing and backpressure budget for [`crate::SsrLocalPool::render_reactive_streaming`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamPlan {
     /// Maximum wall-clock time spent waiting for pending suspense slots after the shell flushes.
@@ -116,7 +116,7 @@ impl StreamPlan {
 }
 
 /// Per-request HTML document, CSP nonce, asset preloading, and status options for
-/// [`crate::SsrLocalPool::render_streaming`].
+/// [`crate::SsrLocalPool::render_reactive_streaming`].
 #[derive(Debug, Clone)]
 pub struct SsrPageOptions {
     /// Builds the per-request [`WebBackend`] on the `LocalSet` worker (where `!Send` backends

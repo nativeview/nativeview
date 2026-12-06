@@ -540,5 +540,56 @@ void main() {
       expect(byLabel['Hero banner']!.flagsCollection.isImage, isTrue);
       expect(byLabel['Explicit aria']!.flagsCollection.isImage, isTrue);
     });
+
+    test('trimMemory evicts LRU entries idempotently by capacity and disposes evicted ui.Images', () async {
+      final cache = NvSceneImageCache(maxEntries: 4);
+      addTearDown(cache.dispose);
+
+      final imgs = <ui.Image>[];
+      for (var i = 0; i < 4; i++) {
+        final png = makeSolidPngBytes(i * 40, 20, 200, width: 2, height: 2);
+        final uri = 'data:image/png;base64,${base64.encode(png)}';
+        final img = await cache.load(uri);
+        expect(img, isNotNull);
+        imgs.add(img!);
+      }
+      expect(cache.length, 4);
+
+      // Moderate trims down to maxEntries ~/ 2 == 2 (oldest 2 evicted and disposed, newest 2 kept).
+      cache.trimMemory(NvMemoryPressureLevel.moderate);
+      expect(cache.length, 2);
+      expect(imgs[0].debugDisposed, isTrue);
+      expect(imgs[1].debugDisposed, isTrue);
+      expect(imgs[2].debugDisposed, isFalse);
+      expect(imgs[3].debugDisposed, isFalse);
+
+      // Repeated Moderate trim is idempotent (stays at maxEntries ~/ 2 == 2).
+      cache.trimMemory(NvMemoryPressureLevel.moderate);
+      expect(cache.length, 2);
+      expect(imgs[2].debugDisposed, isFalse);
+      expect(imgs[3].debugDisposed, isFalse);
+
+      // Background trims down to maxEntries ~/ 4 == 1 via NvScenePainter -> NvImageTablePainter.
+      final imgPainter = NvImageTablePainter(cache);
+      final scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[imgPainter], ownsTablePainters: false);
+      addTearDown(() {
+        scenePainter.dispose();
+        imgPainter.dispose();
+      });
+      scenePainter.trimMemory(NvMemoryPressureLevel.background);
+      expect(cache.length, 1);
+      expect(imgs[2].debugDisposed, isTrue);
+      expect(imgs[3].debugDisposed, isFalse);
+
+      // Repeated Background trim is idempotent (stays at maxEntries ~/ 4 == 1).
+      scenePainter.trimMemory(NvMemoryPressureLevel.background);
+      expect(cache.length, 1);
+      expect(imgs[3].debugDisposed, isFalse);
+
+      // Critical clears remaining entries and disposes their GPU handles.
+      scenePainter.trimMemory(NvMemoryPressureLevel.critical);
+      expect(cache.length, 0);
+      expect(imgs[3].debugDisposed, isTrue);
+    });
   });
 }

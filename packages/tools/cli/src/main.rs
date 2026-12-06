@@ -23,7 +23,7 @@ mod sdk;
 mod static_http;
 mod web_shell;
 
-pub(crate) use nativeview_cli::{cargo_env, codegen, manifest, rsx_diff, view_diff};
+pub(crate) use nativeview_cli::{cargo_env, codegen, manifest, hot_diff};
 
 use std::path::PathBuf;
 

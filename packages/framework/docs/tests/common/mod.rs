@@ -4,14 +4,16 @@ use nativeview_tables::TestIdExt;
 use std::sync::Arc;
 
 use nativeview_abi::{
-    ColorRgba, EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs,
+    ColorRgba, EventBatchBuf, EventFlags, FlexAlign, FrameId, NodeId, SurfaceId, TimestampUs,
 };
 use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_linking::Link;
-use nativeview_tables::tables::{Accessibility, DebugId, TextContent, Visual};
-use nativeview_dioxus::DioxusSurface;
-use nativeview_dioxus::dioxus_elements::backend::{StoreBackend, Viewport};
-use nativeview_dioxus::prelude::*;
+use nativeview_reactive::Signal;
+use nativeview_style::TypedStyle;
+use nativeview_tables::media::MediaQuery;
+use nativeview_tables::tables::{Accessibility, AriaRole, DebugId, Responsive, ResponsiveRules, TextContent, Visual};
+use nativeview_view::{component, AriaProps, Node, ReactiveSurface, Text, View};
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 use nativeview_docs::{
     DocsHostServices, DocsNavSection, DocsSiteConfig, DocsViewport, PlaygroundMeta,
@@ -27,24 +29,22 @@ pub const RUST_SNIPPET: &str =
     "fn main() {\n    let surface = create_docs_surface();\n    println!(\"ready\");\n}";
 
 #[component]
-fn LiveCounterDemo() -> Element {
-    let mut count = use_signal(|| 0i32);
-    rsx! {
-        view {
-            test_id: "demo-counter-root",
-            nv_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(12.0),
-            text {
-                test_id: "demo-counter-value",
-                "Count: {count}"
-            }
-            pressable {
-                test_id: "demo-counter-inc",
-                accessibility_role: "button",
-                onpress: move |_| count += 1,
-                text { "+1" }
-            }
-        }
-    }
+fn LiveCounterDemo() -> impl View {
+    let count = Signal::new(0i32);
+    Node::new()
+        .test_id("demo-counter-root")
+        .style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(12.0))
+        .child(
+            Text(move || format!("Count: {}", count.get()))
+                .test_id("demo-counter-value"),
+        )
+        .child(
+            Node::new()
+                .test_id("demo-counter-inc")
+                .aria(AriaProps::new().role(AriaRole::Button))
+                .on_press(move |_| count.set(count.peek() + 1))
+                .child(Text("+1")),
+        )
 }
 
 pub fn build_fixture_site() -> Arc<CompiledSite> {
@@ -184,16 +184,16 @@ pub fn build_playgrounds() -> Arc<PlaygroundRegistry> {
         PlaygroundMeta::new(
             "counter",
             "Interactive Counter",
-            "let mut count = use_signal(|| 0);\nrsx! { button { onclick: move |_| count += 1, \"{count}\" } }",
+            "let count = Signal::new(0);\nview! { Button(on_press: move |_| count.set(count.get() + 1)) { Text(\"{count}\") } }",
         )
         .with_default_height(140),
-        || rsx! { LiveCounterDemo {} },
+        LiveCounterDemo::new,
     );
     Arc::new(reg)
 }
 
 pub struct DocsHarness {
-    pub surface: DioxusSurface,
+    pub surface: ReactiveSurface,
     pub backend: HeadlessBackend,
     pub services: DocsHostServices,
     pub clipboard: Arc<MemoryClipboard>,
@@ -321,6 +321,21 @@ impl DocsHarness {
             .store()
             .try_row::<Visual>(id)
             .map_or(ColorRgba::TRANSPARENT, |v| ColorRgba::from(v.background()))
+    }
+
+    pub fn node_show_on(&self, id: NodeId) -> Option<MediaQuery> {
+        self.surface
+            .store()
+            .try_row::<Responsive>(id)
+            .and_then(|r| r.show_on())
+    }
+
+    pub fn node_has_responsive_query(&self, id: NodeId, query: MediaQuery) -> bool {
+        let store = self.surface.store();
+        store
+            .try_row::<Responsive>(id)
+            .and_then(|r| store.resource::<ResponsiveRules>(r.rules()))
+            .is_some_and(|rules| rules.iter().any(|(q, _)| q == query))
     }
 
     pub fn raw_str(&self, id: NodeId, key: &str) -> Option<String> {

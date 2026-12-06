@@ -14,7 +14,7 @@ date/time displays: the `DateText` (`nv.date_text`) sparse `NvTable` and `DateTe
 
 ## Invariants
 
-- Pure specification crate with zero backend, Dioxus, `nativeview-ui`, or platform dependencies.
+- Pure specification crate with zero backend, `nativeview-ui`, or platform dependencies.
 - `BoundedCountdown` clamps strictly at `0:00` once `now_epoch_s >= target_epoch_s`.
 - Leaf backend adapters live in `web/` (`nativeview-date-text-web`) and `skia/` (`nativeview-date-text-skia`).
 

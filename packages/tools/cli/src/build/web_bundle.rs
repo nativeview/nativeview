@@ -109,6 +109,16 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Copies the app crate's `assets/` (when present) to `<stage>/assets/`, where the web image leaf
+/// points `asset://<rel>` (`assets/<rel>` relative to the document).
+pub(crate) fn stage_app_assets(manifest_dir: &Path, stage: &Path) -> Result<(), String> {
+    let src = manifest_dir.join(nativeview_resources::APP_ASSET_DIR);
+    if !src.is_dir() {
+        return Ok(());
+    }
+    copy_dir_contents(&src, &stage.join(nativeview_resources::APP_ASSET_DIR))
+}
+
 /// Performs one-time `wasm-bindgen` + `wasm32-unknown-unknown` toolchain validation for `app`.
 pub(crate) fn prepare_web_app_toolchain(
     app: &AppContext,
@@ -163,6 +173,7 @@ pub(crate) fn stage_web_app_with_toolchain(
         &web_src.join(&manifest.web.index),
         &pwa_guard.path().join(&manifest.web.index),
     )?;
+    stage_app_assets(&app.manifest_dir, pwa_guard.path())?;
 
     let ext_guard = if let Some(ext) = &manifest.web.extension {
         let ext_stage_path = out_dir.join(format!(".extension.staging-{pid}-{seq}"));

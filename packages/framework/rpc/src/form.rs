@@ -61,6 +61,14 @@ impl FieldErrors {
             Err(self)
         }
     }
+
+    /// Converts all field errors into `(field, message)` pairs for form controllers.
+    pub fn to_pairs(&self) -> Vec<(String, String)> {
+        self.errors
+            .iter()
+            .map(|e| (e.field.clone(), e.message.clone()))
+            .collect()
+    }
 }
 
 impl fmt::Display for FieldErrors {

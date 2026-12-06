@@ -1,6 +1,5 @@
 //! `nativeview-view` [`Modifier`] and `&mut Transaction` adapters for `nv.widget.action`,
-//! `#[widget_action]`, and `#[widget_rpc]` handles — zero `TableAttr`, zero `dioxus-*`, zero
-//! `nativeview-ui`.
+//! `#[widget_action]`, and `#[widget_rpc]` handles — zero `nativeview-ui`.
 
 mod reactive;
 

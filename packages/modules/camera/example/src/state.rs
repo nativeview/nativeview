@@ -1,86 +1,86 @@
-//! Reactive state signals, lifecycle guards, and pure formatting/cycling helpers.
+//! Reactive state signals, lifecycle guards, Direct-FFI invocation, and capture output paths.
 
+use std::ops::Deref;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use dioxus_signals::{ReadableExt, Signal, SyncStorage, WritableExt};
 use nativeview_abi::{LocalAsyncTable, NvDirectHostEnv};
+use nativeview_app::DirectHostHandle;
 use nativeview_camera::{
-    CameraCapabilities, CameraDeviceInfo, CameraDimensions, CameraErrorCode, CameraFlashMode,
-    CameraFormatInfo, CameraInterruptionReason, CameraLensKind, CameraMirrorMode,
-    CameraOrientationLock, CameraPermissionState, CameraPhotoQualityPrioritization,
-    CameraPosition, CameraResizeMode, CameraSessionConfig, CameraSessionState,
-    CameraStabilizationMode, CameraThermalState, CameraTorchMode, CameraVideoEffectsState,
-    CameraWhiteBalanceMode, CapturedPhoto, DirectCameraClient, ImageSampling, PhotoCaptureFormat,
-    RecordedVideo,
+    CameraCapabilities, CameraDeviceInfo, CameraDimensions, CameraFlashMode, CameraFormatInfo,
+    CameraLensKind, CameraMirrorMode, CameraOrientationLock, CameraPermissionState,
+    CameraPhotoQualityPrioritization, CameraPosition, CameraResizeMode, CameraSessionConfig,
+    CameraSessionState, CameraStabilizationMode, CameraThermalState, CameraTorchMode,
+    CameraVideoEffectsState, CameraWhiteBalanceMode, DirectCameraClient, ImageSampling,
+    PhotoCaptureFormat,
 };
-use nativeview_dioxus::DirectHostHandle;
+use nativeview_reactive::{SharedReadGuard, SharedSignal, SharedSignalHandle, use_shared_signal};
+
+use crate::format::photo_extension;
 
 static OUTPUT_SEQ: AtomicU64 = AtomicU64::new(1);
 
-pub const RESIZE_RING: [CameraResizeMode; 3] = [
-    CameraResizeMode::Cover,
-    CameraResizeMode::Contain,
-    CameraResizeMode::Fill,
-];
-
-pub const MIRROR_RING: [CameraMirrorMode; 3] = [
-    CameraMirrorMode::Auto,
-    CameraMirrorMode::Always,
-    CameraMirrorMode::Never,
-];
-
-pub const ORIENTATION_RING: [CameraOrientationLock; 3] = [
-    CameraOrientationLock::Auto,
-    CameraOrientationLock::Portrait,
-    CameraOrientationLock::LandscapeLeft,
-];
-
-pub const SAMPLING_RING: [ImageSampling; 4] = [
-    ImageSampling::Auto,
-    ImageSampling::High,
-    ImageSampling::Linear,
-    ImageSampling::Nearest,
-];
-
-pub const fn sampling_label(mode: ImageSampling) -> &'static str {
-    match mode {
-        ImageSampling::Auto => "Auto",
-        ImageSampling::Nearest => "Nearest",
-        ImageSampling::Linear => "Linear",
-        ImageSampling::High => "High",
-    }
+/// UI-thread reactive handle paired with its `Send + Sync` [`SharedSignal<T>`] backing store so
+/// UI closures subscribe finely while Direct-FFI `+ Send` callbacks write safely cross-thread.
+#[derive(Clone)]
+pub struct ReactiveShared<T: Send + Sync + 'static> {
+    raw: SharedSignal<T>,
+    handle: SharedSignalHandle<T>,
 }
 
-pub const PHOTO_FORMAT_RING: [PhotoCaptureFormat; 5] = [
-    PhotoCaptureFormat::Jpeg,
-    PhotoCaptureFormat::Heif,
-    PhotoCaptureFormat::RawDng,
-    PhotoCaptureFormat::AppleProRaw,
-    PhotoCaptureFormat::RawPlusJpeg,
-];
+impl<T: Send + Sync + 'static> ReactiveShared<T> {
+    pub fn new(initial: T) -> Self {
+        let raw = SharedSignal::new(initial);
+        let handle = use_shared_signal(&raw);
+        Self { raw, handle }
+    }
 
-pub const FLASH_RING: [CameraFlashMode; 3] = [
-    CameraFlashMode::Auto,
-    CameraFlashMode::On,
-    CameraFlashMode::Off,
-];
+    #[inline]
+    pub fn raw(&self) -> SharedSignal<T> {
+        self.raw.clone()
+    }
 
-pub const TORCH_RING: [CameraTorchMode; 3] = [
-    CameraTorchMode::Off,
-    CameraTorchMode::On,
-    CameraTorchMode::Auto,
-];
+    #[inline]
+    pub fn read(&self) -> SharedReadGuard<'_, T> {
+        self.handle.read()
+    }
 
-/// Advances `cur` to the next entry in `ring`, wrapping back to index 0.
-pub fn cycle_in_ring<T: Copy + PartialEq>(cur: T, ring: &[T]) -> T {
-    let idx = ring.iter().position(|&item| item == cur).unwrap_or(0);
-    ring[(idx + 1) % ring.len()]
+    #[inline]
+    pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.handle.with(f)
+    }
+
+    #[inline]
+    pub fn get(&self) -> T
+    where
+        T: Clone,
+    {
+        self.handle.get()
+    }
+
+    #[inline]
+    pub fn peek(&self) -> T
+    where
+        T: Clone,
+    {
+        self.raw.get()
+    }
+
+    #[inline]
+    pub fn set(&self, value: T) {
+        let _ = self.handle.set(value);
+    }
+
+    #[inline]
+    pub fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
+        self.handle.with_mut(f)
+    }
 }
 
 type SavedDirectEnv = (NvDirectHostEnv, Arc<LocalAsyncTable>);
 
-/// Shared lifecycle guards owned across async camera callbacks and `use_drop` teardown.
+/// Shared lifecycle guards owned across async camera callbacks and `on_cleanup` teardown.
 #[derive(Clone)]
 pub struct CameraLifetime {
     pub mounted: Arc<AtomicBool>,
@@ -113,10 +113,8 @@ impl CameraLifetime {
 
     pub fn remember_host(&self, host: &DirectHostHandle) {
         if let Some(env) = host.peek_env() {
-            *self
-                .last_host_env
-                .lock()
-                .unwrap_or_else(|e| e.into_inner()) = Some((env, Arc::clone(host.local_async())));
+            *self.last_host_env.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some((env, Arc::clone(host.local_async())));
         }
     }
 
@@ -192,129 +190,298 @@ impl CameraLifetime {
     }
 }
 
-impl PartialEq for CameraLifetime {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.mounted, &other.mounted)
+/// `Send + Sync` signal writers for Direct-FFI async completion callbacks.
+pub struct CameraDemoWritersInner {
+    pub capabilities: SharedSignal<Option<CameraCapabilities>>,
+    pub permission: SharedSignal<CameraPermissionState>,
+    pub devices: SharedSignal<Vec<CameraDeviceInfo>>,
+    pub formats: SharedSignal<Vec<CameraFormatInfo>>,
+    pub selected_device_idx: SharedSignal<usize>,
+    pub selected_format_id: SharedSignal<Option<u32>>,
+    pub selected_max_photo_dims: SharedSignal<Option<CameraDimensions>>,
+    pub photo_quality_prioritization: SharedSignal<CameraPhotoQualityPrioritization>,
+    pub photo_quality: SharedSignal<u8>,
+    pub session_id: SharedSignal<u32>,
+    pub session_state: SharedSignal<CameraSessionState>,
+    pub stream_paused: SharedSignal<bool>,
+    pub is_recording: SharedSignal<bool>,
+    pub recording_paused: SharedSignal<bool>,
+    pub recording_starting: SharedSignal<bool>,
+    pub recording_stopping: SharedSignal<bool>,
+    pub recording_hdr: SharedSignal<bool>,
+    pub recording_audio: SharedSignal<bool>,
+    pub photo_format: SharedSignal<PhotoCaptureFormat>,
+    pub photo_flash: SharedSignal<CameraFlashMode>,
+    pub preserve_exif: SharedSignal<bool>,
+    pub zoom_factor: SharedSignal<f32>,
+    pub zoom_ramping: SharedSignal<bool>,
+    pub torch_mode: SharedSignal<CameraTorchMode>,
+    pub exposure_ev: SharedSignal<f32>,
+    pub wb_mode: SharedSignal<CameraWhiteBalanceMode>,
+    pub wb_label: SharedSignal<String>,
+    pub locked_3a: SharedSignal<bool>,
+    pub fit_mode: SharedSignal<CameraResizeMode>,
+    pub mirror_mode: SharedSignal<CameraMirrorMode>,
+    pub orientation_lock: SharedSignal<CameraOrientationLock>,
+    pub sampling_mode: SharedSignal<ImageSampling>,
+    pub thermal_state: SharedSignal<CameraThermalState>,
+    pub video_effects: SharedSignal<CameraVideoEffectsState>,
+    pub status_line: SharedSignal<String>,
+    pub event_line: SharedSignal<String>,
+    pub photo_summary: SharedSignal<String>,
+    pub recording_summary: SharedSignal<String>,
+}
+
+/// Cheap `Arc`-backed `Send + Sync` handle to all camera demo [`SharedSignal`]s.
+#[derive(Clone)]
+pub struct CameraDemoWriters(Arc<CameraDemoWritersInner>);
+
+impl Deref for CameraDemoWriters {
+    type Target = CameraDemoWritersInner;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }
 
-/// Complete reactive state bundle for [`crate::CameraDemoApp`].
-#[derive(Clone, Copy, PartialEq)]
-pub struct CameraDemoSignals {
-    pub capabilities: Signal<Option<CameraCapabilities>, SyncStorage>,
-    pub permission: Signal<CameraPermissionState, SyncStorage>,
-    pub devices: Signal<Vec<CameraDeviceInfo>, SyncStorage>,
-    pub formats: Signal<Vec<CameraFormatInfo>, SyncStorage>,
-    pub selected_device_idx: Signal<usize, SyncStorage>,
-    pub selected_format_id: Signal<Option<u32>, SyncStorage>,
-    pub selected_max_photo_dims: Signal<Option<CameraDimensions>, SyncStorage>,
-    pub photo_quality_prioritization: Signal<CameraPhotoQualityPrioritization, SyncStorage>,
-    pub photo_quality: Signal<u8, SyncStorage>,
-    pub session_id: Signal<u32, SyncStorage>,
-    pub session_state: Signal<CameraSessionState, SyncStorage>,
-    pub stream_paused: Signal<bool, SyncStorage>,
-    pub is_recording: Signal<bool, SyncStorage>,
-    pub recording_paused: Signal<bool, SyncStorage>,
-    pub recording_starting: Signal<bool, SyncStorage>,
-    pub recording_stopping: Signal<bool, SyncStorage>,
-    pub recording_hdr: Signal<bool, SyncStorage>,
-    pub recording_audio: Signal<bool, SyncStorage>,
-    pub photo_format: Signal<PhotoCaptureFormat, SyncStorage>,
-    pub photo_flash: Signal<CameraFlashMode, SyncStorage>,
-    pub preserve_exif: Signal<bool, SyncStorage>,
-    pub zoom_factor: Signal<f32, SyncStorage>,
-    pub zoom_ramping: Signal<bool, SyncStorage>,
-    pub torch_mode: Signal<CameraTorchMode, SyncStorage>,
-    pub exposure_ev: Signal<f32, SyncStorage>,
-    pub wb_mode: Signal<CameraWhiteBalanceMode, SyncStorage>,
-    pub wb_label: Signal<String, SyncStorage>,
-    pub locked_3a: Signal<bool, SyncStorage>,
-    pub fit_mode: Signal<CameraResizeMode, SyncStorage>,
-    pub mirror_mode: Signal<CameraMirrorMode, SyncStorage>,
-    pub orientation_lock: Signal<CameraOrientationLock, SyncStorage>,
-    pub sampling_mode: Signal<ImageSampling, SyncStorage>,
-    pub thermal_state: Signal<CameraThermalState, SyncStorage>,
-    pub video_effects: Signal<CameraVideoEffectsState, SyncStorage>,
-    pub status_line: Signal<String, SyncStorage>,
-    pub event_line: Signal<String, SyncStorage>,
-    pub photo_summary: Signal<String, SyncStorage>,
-    pub recording_summary: Signal<String, SyncStorage>,
+/// The device at `idx` wrapped around `list`, or `None` when no device is enumerated.
+fn device_at(list: &[CameraDeviceInfo], idx: usize) -> Option<CameraDeviceInfo> {
+    (!list.is_empty()).then(|| list[idx % list.len()].clone())
 }
 
-fn new_sync<T: Send + Sync + 'static>(val: T) -> Signal<T, SyncStorage> {
-    Signal::<T, SyncStorage>::new_maybe_sync(val)
+impl CameraDemoWriters {
+    pub fn active_device(&self) -> Option<CameraDeviceInfo> {
+        device_at(&self.devices.read(), self.selected_device_idx.get())
+    }
+
+    pub fn set_status(&self, msg: impl Into<String>) {
+        let _ = self.status_line.set(msg.into());
+    }
+
+    pub fn set_event(&self, msg: impl Into<String>) {
+        let _ = self.event_line.set(msg.into());
+    }
+
+    pub fn reset_transient_session_flags(&self) {
+        let _ = self.stream_paused.set(false);
+        let _ = self.is_recording.set(false);
+        let _ = self.recording_paused.set(false);
+        let _ = self.recording_starting.set(false);
+        let _ = self.recording_stopping.set(false);
+        let _ = self.zoom_ramping.set(false);
+    }
+}
+
+/// Complete fine-grained reactive state bundle for [`crate::CameraDemoApp`].
+pub struct CameraDemoSignalsInner {
+    pub capabilities: ReactiveShared<Option<CameraCapabilities>>,
+    pub permission: ReactiveShared<CameraPermissionState>,
+    pub devices: ReactiveShared<Vec<CameraDeviceInfo>>,
+    pub formats: ReactiveShared<Vec<CameraFormatInfo>>,
+    pub selected_device_idx: ReactiveShared<usize>,
+    pub selected_format_id: ReactiveShared<Option<u32>>,
+    pub selected_max_photo_dims: ReactiveShared<Option<CameraDimensions>>,
+    pub photo_quality_prioritization: ReactiveShared<CameraPhotoQualityPrioritization>,
+    pub photo_quality: ReactiveShared<u8>,
+    pub session_id: ReactiveShared<u32>,
+    pub session_state: ReactiveShared<CameraSessionState>,
+    pub stream_paused: ReactiveShared<bool>,
+    pub is_recording: ReactiveShared<bool>,
+    pub recording_paused: ReactiveShared<bool>,
+    pub recording_starting: ReactiveShared<bool>,
+    pub recording_stopping: ReactiveShared<bool>,
+    pub recording_hdr: ReactiveShared<bool>,
+    pub recording_audio: ReactiveShared<bool>,
+    pub photo_format: ReactiveShared<PhotoCaptureFormat>,
+    pub photo_flash: ReactiveShared<CameraFlashMode>,
+    pub preserve_exif: ReactiveShared<bool>,
+    pub zoom_factor: ReactiveShared<f32>,
+    pub zoom_ramping: ReactiveShared<bool>,
+    pub torch_mode: ReactiveShared<CameraTorchMode>,
+    pub exposure_ev: ReactiveShared<f32>,
+    pub wb_mode: ReactiveShared<CameraWhiteBalanceMode>,
+    pub wb_label: ReactiveShared<String>,
+    pub locked_3a: ReactiveShared<bool>,
+    pub fit_mode: ReactiveShared<CameraResizeMode>,
+    pub mirror_mode: ReactiveShared<CameraMirrorMode>,
+    pub orientation_lock: ReactiveShared<CameraOrientationLock>,
+    pub sampling_mode: ReactiveShared<ImageSampling>,
+    pub thermal_state: ReactiveShared<CameraThermalState>,
+    pub video_effects: ReactiveShared<CameraVideoEffectsState>,
+    pub status_line: ReactiveShared<String>,
+    pub event_line: ReactiveShared<String>,
+    pub photo_summary: ReactiveShared<String>,
+    pub recording_summary: ReactiveShared<String>,
+    writers: CameraDemoWriters,
+}
+
+/// Cheap `Rc`-backed handle to the reactive camera demo state.
+#[derive(Clone)]
+pub struct CameraDemoSignals(Rc<CameraDemoSignalsInner>);
+
+impl Deref for CameraDemoSignals {
+    type Target = CameraDemoSignalsInner;
+
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
 impl CameraDemoSignals {
     pub fn use_init() -> Self {
-        dioxus_core::use_hook(|| Self {
-            capabilities: new_sync(None),
-            permission: new_sync(CameraPermissionState::NotDetermined),
-            devices: new_sync(Vec::new()),
-            formats: new_sync(Vec::new()),
-            selected_device_idx: new_sync(0),
-            selected_format_id: new_sync(None),
-            selected_max_photo_dims: new_sync(None),
-            photo_quality_prioritization: new_sync(CameraPhotoQualityPrioritization::Balanced),
-            photo_quality: new_sync(92),
-            session_id: new_sync(0),
-            session_state: new_sync(CameraSessionState::Idle),
-            stream_paused: new_sync(false),
-            is_recording: new_sync(false),
-            recording_paused: new_sync(false),
-            recording_starting: new_sync(false),
-            recording_stopping: new_sync(false),
-            recording_hdr: new_sync(false),
-            recording_audio: new_sync(true),
-            photo_format: new_sync(PhotoCaptureFormat::Jpeg),
-            photo_flash: new_sync(CameraFlashMode::Auto),
-            preserve_exif: new_sync(true),
-            zoom_factor: new_sync(1.0),
-            zoom_ramping: new_sync(false),
-            torch_mode: new_sync(CameraTorchMode::Off),
-            exposure_ev: new_sync(0.0),
-            wb_mode: new_sync(CameraWhiteBalanceMode::Auto),
-            wb_label: new_sync("WB: Auto".to_owned()),
-            locked_3a: new_sync(false),
-            fit_mode: new_sync(CameraResizeMode::Cover),
-            mirror_mode: new_sync(CameraMirrorMode::Auto),
-            orientation_lock: new_sync(CameraOrientationLock::Auto),
-            sampling_mode: new_sync(ImageSampling::Auto),
-            thermal_state: new_sync(CameraThermalState::Nominal),
-            video_effects: new_sync(CameraVideoEffectsState::default()),
-            status_line: new_sync("Idle — press Start Camera to begin live preview".to_owned()),
-            event_line: new_sync(
-                "Events: listening for session, thermal, interruption & error telemetry".to_owned(),
-            ),
-            photo_summary: new_sync("Photo: none captured yet".to_owned()),
-            recording_summary: new_sync("Video: idle".to_owned()),
-        })
+        let capabilities = ReactiveShared::new(None);
+        let permission = ReactiveShared::new(CameraPermissionState::NotDetermined);
+        let devices = ReactiveShared::new(Vec::new());
+        let formats = ReactiveShared::new(Vec::new());
+        let selected_device_idx = ReactiveShared::new(0);
+        let selected_format_id = ReactiveShared::new(None);
+        let selected_max_photo_dims = ReactiveShared::new(None);
+        let photo_quality_prioritization =
+            ReactiveShared::new(CameraPhotoQualityPrioritization::Balanced);
+        let photo_quality = ReactiveShared::new(92);
+        let session_id = ReactiveShared::new(0);
+        let session_state = ReactiveShared::new(CameraSessionState::Idle);
+        let stream_paused = ReactiveShared::new(false);
+        let is_recording = ReactiveShared::new(false);
+        let recording_paused = ReactiveShared::new(false);
+        let recording_starting = ReactiveShared::new(false);
+        let recording_stopping = ReactiveShared::new(false);
+        let recording_hdr = ReactiveShared::new(false);
+        let recording_audio = ReactiveShared::new(true);
+        let photo_format = ReactiveShared::new(PhotoCaptureFormat::Jpeg);
+        let photo_flash = ReactiveShared::new(CameraFlashMode::Auto);
+        let preserve_exif = ReactiveShared::new(true);
+        let zoom_factor = ReactiveShared::new(1.0);
+        let zoom_ramping = ReactiveShared::new(false);
+        let torch_mode = ReactiveShared::new(CameraTorchMode::Off);
+        let exposure_ev = ReactiveShared::new(0.0);
+        let wb_mode = ReactiveShared::new(CameraWhiteBalanceMode::Auto);
+        let wb_label = ReactiveShared::new("WB: Auto".to_owned());
+        let locked_3a = ReactiveShared::new(false);
+        let fit_mode = ReactiveShared::new(CameraResizeMode::Cover);
+        let mirror_mode = ReactiveShared::new(CameraMirrorMode::Auto);
+        let orientation_lock = ReactiveShared::new(CameraOrientationLock::Auto);
+        let sampling_mode = ReactiveShared::new(ImageSampling::Auto);
+        let thermal_state = ReactiveShared::new(CameraThermalState::Nominal);
+        let video_effects = ReactiveShared::new(CameraVideoEffectsState::default());
+        let status_line =
+            ReactiveShared::new("Idle — press Start Camera to begin live preview".to_owned());
+        let event_line = ReactiveShared::new(
+            "Events: listening for session, thermal, interruption & error telemetry".to_owned(),
+        );
+        let photo_summary = ReactiveShared::new("Photo: none captured yet".to_owned());
+        let recording_summary = ReactiveShared::new("Video: idle".to_owned());
+
+        let writers = CameraDemoWriters(Arc::new(CameraDemoWritersInner {
+            capabilities: capabilities.raw(),
+            permission: permission.raw(),
+            devices: devices.raw(),
+            formats: formats.raw(),
+            selected_device_idx: selected_device_idx.raw(),
+            selected_format_id: selected_format_id.raw(),
+            selected_max_photo_dims: selected_max_photo_dims.raw(),
+            photo_quality_prioritization: photo_quality_prioritization.raw(),
+            photo_quality: photo_quality.raw(),
+            session_id: session_id.raw(),
+            session_state: session_state.raw(),
+            stream_paused: stream_paused.raw(),
+            is_recording: is_recording.raw(),
+            recording_paused: recording_paused.raw(),
+            recording_starting: recording_starting.raw(),
+            recording_stopping: recording_stopping.raw(),
+            recording_hdr: recording_hdr.raw(),
+            recording_audio: recording_audio.raw(),
+            photo_format: photo_format.raw(),
+            photo_flash: photo_flash.raw(),
+            preserve_exif: preserve_exif.raw(),
+            zoom_factor: zoom_factor.raw(),
+            zoom_ramping: zoom_ramping.raw(),
+            torch_mode: torch_mode.raw(),
+            exposure_ev: exposure_ev.raw(),
+            wb_mode: wb_mode.raw(),
+            wb_label: wb_label.raw(),
+            locked_3a: locked_3a.raw(),
+            fit_mode: fit_mode.raw(),
+            mirror_mode: mirror_mode.raw(),
+            orientation_lock: orientation_lock.raw(),
+            sampling_mode: sampling_mode.raw(),
+            thermal_state: thermal_state.raw(),
+            video_effects: video_effects.raw(),
+            status_line: status_line.raw(),
+            event_line: event_line.raw(),
+            photo_summary: photo_summary.raw(),
+            recording_summary: recording_summary.raw(),
+        }));
+
+        Self(Rc::new(CameraDemoSignalsInner {
+            capabilities,
+            permission,
+            devices,
+            formats,
+            selected_device_idx,
+            selected_format_id,
+            selected_max_photo_dims,
+            photo_quality_prioritization,
+            photo_quality,
+            session_id,
+            session_state,
+            stream_paused,
+            is_recording,
+            recording_paused,
+            recording_starting,
+            recording_stopping,
+            recording_hdr,
+            recording_audio,
+            photo_format,
+            photo_flash,
+            preserve_exif,
+            zoom_factor,
+            zoom_ramping,
+            torch_mode,
+            exposure_ev,
+            wb_mode,
+            wb_label,
+            locked_3a,
+            fit_mode,
+            mirror_mode,
+            orientation_lock,
+            sampling_mode,
+            thermal_state,
+            video_effects,
+            status_line,
+            event_line,
+            photo_summary,
+            recording_summary,
+            writers,
+        }))
+    }
+
+    #[inline]
+    pub fn writers(&self) -> CameraDemoWriters {
+        self.writers.clone()
     }
 
     pub fn active_device(&self) -> Option<CameraDeviceInfo> {
-        let list = self.devices.read();
-        if list.is_empty() {
-            return None;
-        }
-        let idx = (*self.selected_device_idx.read()) % list.len();
-        list.get(idx).cloned()
+        device_at(&self.devices.read(), self.selected_device_idx.get())
     }
 
-    pub fn set_status(&mut self, msg: impl Into<String>) {
-        let _ = self.status_line.try_write().map(|mut w| *w = msg.into());
+    pub fn set_status(&self, msg: impl Into<String>) {
+        self.status_line.set(msg.into());
     }
 
-    pub fn set_event(&mut self, msg: impl Into<String>) {
-        let _ = self.event_line.try_write().map(|mut w| *w = msg.into());
+    pub fn set_event(&self, msg: impl Into<String>) {
+        self.event_line.set(msg.into());
     }
 
-    pub fn reset_transient_session_flags(&mut self) {
-        let _ = self.stream_paused.try_write().map(|mut w| *w = false);
-        let _ = self.is_recording.try_write().map(|mut w| *w = false);
-        let _ = self.recording_paused.try_write().map(|mut w| *w = false);
-        let _ = self.recording_starting.try_write().map(|mut w| *w = false);
-        let _ = self.recording_stopping.try_write().map(|mut w| *w = false);
-        let _ = self.zoom_ramping.try_write().map(|mut w| *w = false);
+    pub fn reset_transient_session_flags(&self) {
+        self.stream_paused.set(false);
+        self.is_recording.set(false);
+        self.recording_paused.set(false);
+        self.recording_starting.set(false);
+        self.recording_stopping.set(false);
+        self.zoom_ramping.set(false);
     }
 }
 
@@ -322,7 +489,11 @@ pub fn invoke_camera<R>(
     host: &DirectHostHandle,
     op: impl FnOnce(&DirectCameraClient) -> R,
 ) -> Option<R> {
-    host.with_client(DirectCameraClient::from_env, op)
+    let env = host.peek_env()?;
+    let local_async = Arc::clone(host.local_async());
+    // SAFETY: `env` stays valid while bound by the active host runtime.
+    let client = unsafe { DirectCameraClient::from_env(env, local_async) }?;
+    Some(op(&client))
 }
 
 pub fn swap_blob_slot(slot: &Mutex<Option<String>>, next_url: Option<String>) {
@@ -342,169 +513,6 @@ pub fn release_web_url(url: &str) {
     let _ = url;
 }
 
-pub const fn photo_format_meta(fmt: PhotoCaptureFormat) -> (&'static str, &'static str) {
-    match fmt {
-        PhotoCaptureFormat::Jpeg => ("JPEG", "jpg"),
-        PhotoCaptureFormat::Heif => ("HEIF", "heic"),
-        PhotoCaptureFormat::RawDng => ("RAW DNG", "dng"),
-        PhotoCaptureFormat::AppleProRaw => ("ProRAW", "dng"),
-        PhotoCaptureFormat::RawPlusJpeg => ("RAW+JPEG", "jpg"),
-    }
-}
-
-pub const fn photo_format_label(fmt: PhotoCaptureFormat) -> &'static str {
-    photo_format_meta(fmt).0
-}
-
-pub const fn photo_extension(fmt: PhotoCaptureFormat) -> &'static str {
-    photo_format_meta(fmt).1
-}
-
-pub const fn flash_label(mode: CameraFlashMode) -> &'static str {
-    match mode {
-        CameraFlashMode::Off => "Off",
-        CameraFlashMode::On => "On",
-        CameraFlashMode::Auto => "Auto",
-    }
-}
-
-pub const fn torch_label(mode: CameraTorchMode) -> &'static str {
-    match mode {
-        CameraTorchMode::Off => "Off",
-        CameraTorchMode::On => "On",
-        CameraTorchMode::Auto => "Auto",
-    }
-}
-
-pub const fn orientation_label(lock: CameraOrientationLock) -> &'static str {
-    match lock {
-        CameraOrientationLock::Auto => "Auto",
-        CameraOrientationLock::Portrait => "Portrait",
-        CameraOrientationLock::LandscapeLeft | CameraOrientationLock::LandscapeRight => "Landscape",
-        CameraOrientationLock::PortraitUpsideDown => "Portrait 180",
-    }
-}
-
-pub const fn permission_label(state: CameraPermissionState) -> &'static str {
-    match state {
-        CameraPermissionState::NotDetermined => "Not Determined",
-        CameraPermissionState::Granted => "Granted",
-        CameraPermissionState::Denied => "Denied",
-        CameraPermissionState::Restricted => "Restricted",
-    }
-}
-
-pub const fn position_label(pos: CameraPosition) -> &'static str {
-    match pos {
-        CameraPosition::Back => "Back",
-        CameraPosition::Front => "Front",
-        CameraPosition::External => "External",
-        CameraPosition::Unknown => "Unknown",
-    }
-}
-
-pub const fn lens_label(kind: CameraLensKind) -> &'static str {
-    match kind {
-        CameraLensKind::Wide => "Wide",
-        CameraLensKind::UltraWide => "Ultra-Wide",
-        CameraLensKind::Telephoto => "Telephoto",
-        CameraLensKind::Dual => "Dual",
-        CameraLensKind::DualWide => "Dual Wide",
-        CameraLensKind::Triple => "Triple",
-        CameraLensKind::TrueDepth => "TrueDepth",
-        CameraLensKind::External => "External",
-        CameraLensKind::Unknown => "Unknown",
-    }
-}
-
-pub const fn session_state_label(state: CameraSessionState) -> &'static str {
-    match state {
-        CameraSessionState::Idle => "Idle",
-        CameraSessionState::Ready => "Ready",
-        CameraSessionState::Active => "Active",
-        CameraSessionState::Interrupted => "Interrupted",
-        CameraSessionState::Closed => "Closed",
-    }
-}
-
-pub const fn interruption_label(reason: CameraInterruptionReason) -> &'static str {
-    match reason {
-        CameraInterruptionReason::Backgrounded => "Backgrounded",
-        CameraInterruptionReason::InUseByAnotherClient => "In Use By Another Client",
-        CameraInterruptionReason::AudioDeviceInUse => "Audio Device In Use",
-        CameraInterruptionReason::SystemPressure => "System Pressure",
-        CameraInterruptionReason::DeviceDisconnected => "Device Disconnected",
-        CameraInterruptionReason::Unknown => "Unknown",
-    }
-}
-
-pub const fn thermal_label(state: CameraThermalState) -> &'static str {
-    match state {
-        CameraThermalState::Nominal => "Nominal",
-        CameraThermalState::Fair => "Fair",
-        CameraThermalState::Serious => "Serious",
-        CameraThermalState::Critical => "Critical",
-    }
-}
-
-/// Decodes structured `CameraErrorCode` values (`DiskFull = 1001`, etc.) for status banners.
-pub fn format_camera_error(session_id: u32, code: u32, message: &str) -> String {
-    let kind = match CameraErrorCode::try_from_u32(code) {
-        Some(CameraErrorCode::DiskFull) => "DiskFull(1001)".to_owned(),
-        Some(CameraErrorCode::ThermalShutdown) => "ThermalShutdown(1002)".to_owned(),
-        Some(CameraErrorCode::HardwareDisconnected) => "HardwareDisconnected(1003)".to_owned(),
-        Some(CameraErrorCode::UnsupportedFormat) => "UnsupportedFormat(1004)".to_owned(),
-        Some(CameraErrorCode::ManualControlUnsupported) => {
-            "ManualControlUnsupported(1005)".to_owned()
-        }
-        None => format!("Code({code})"),
-    };
-    format!("Error [session #{session_id}] {kind}: {message}")
-}
-
-/// Formats shutter duration in nanoseconds as human-readable `1/120s` or `250ms`.
-pub fn format_shutter_ns(ns: u64) -> String {
-    if ns == 0 {
-        return "auto".to_owned();
-    }
-    if ns < 500_000_000 {
-        let denom = (1_000_000_000u64 / ns.max(1)).max(1);
-        format!("1/{denom}s")
-    } else {
-        format!("{:.2}s", (ns as f64) / 1_000_000_000.0)
-    }
-}
-
-pub fn format_captured_photo(photo: &CapturedPhoto) -> String {
-    let exif = if photo.iso > 0.0 || photo.exposure_duration_ns > 0 {
-        format!(
-            "ISO {:.0} · {} · f/{:.1} · {:.0}mm",
-            photo.iso,
-            format_shutter_ns(photo.exposure_duration_ns),
-            photo.aperture_f_number,
-            photo.focal_length_mm,
-        )
-    } else {
-        "EXIF stripped".to_owned()
-    };
-    let raw_part = match &photo.raw_file_path {
-        Some(raw) if raw != &photo.file_path => format!(" · RAW: {raw}"),
-        _ => String::new(),
-    };
-    format!(
-        "Photo: {}x{} · {}° · {} · {}{}",
-        photo.width, photo.height, photo.orientation_deg, exif, photo.file_path, raw_part
-    )
-}
-
-pub fn format_recorded_video(video: &RecordedVideo) -> String {
-    let audio = if video.has_audio { "audio" } else { "silent" };
-    format!(
-        "Video: {}ms · {} B · {}x{} ({}) · {}",
-        video.duration_ms, video.bytes_written, video.width, video.height, audio, video.file_path
-    )
-}
-
 pub fn next_photo_output_path(fmt: PhotoCaptureFormat) -> Option<String> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -517,8 +525,10 @@ pub fn next_photo_output_path(fmt: PhotoCaptureFormat) -> Option<String> {
         let ts = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
-        let path = std::env::temp_dir()
-            .join(format!("nv-camera-photo-{ts}-{seq}.{}", photo_extension(fmt)));
+        let path = std::env::temp_dir().join(format!(
+            "nv-camera-photo-{ts}-{seq}.{}",
+            photo_extension(fmt)
+        ));
         Some(path.to_string_lossy().into_owned())
     }
 }
@@ -544,12 +554,12 @@ pub fn next_video_output_path() -> String {
 
 pub fn build_session_config(
     device: Option<&CameraDeviceInfo>,
-    signals: CameraDemoSignals,
+    writers: &CameraDemoWriters,
 ) -> CameraSessionConfig {
-    let selected_fmt_id = *signals.selected_format_id.read();
+    let selected_fmt_id = writers.selected_format_id.get();
     let target_fps = selected_fmt_id
         .and_then(|id| {
-            signals
+            writers
                 .formats
                 .read()
                 .iter()
@@ -565,16 +575,16 @@ pub fn build_session_config(
         constraints: Vec::new(),
         enable_photo: true,
         enable_video: true,
-        enable_audio: *signals.recording_audio.read(),
+        enable_audio: writers.recording_audio.get(),
         enable_frame_processor: true,
         target_fps,
-        zoom: *signals.zoom_factor.read(),
-        torch: *signals.torch_mode.read(),
+        zoom: writers.zoom_factor.get(),
+        torch: writers.torch_mode.get(),
         stabilization: CameraStabilizationMode::Auto,
         active: true,
-        enable_hdr: *signals.recording_hdr.read(),
+        enable_hdr: writers.recording_hdr.get(),
         enable_multi_cam: false,
-        photo_quality_prioritization: *signals.photo_quality_prioritization.read(),
-        max_photo_dimensions: *signals.selected_max_photo_dims.read(),
+        photo_quality_prioritization: writers.photo_quality_prioritization.get(),
+        max_photo_dimensions: writers.selected_max_photo_dims.get(),
     }
 }

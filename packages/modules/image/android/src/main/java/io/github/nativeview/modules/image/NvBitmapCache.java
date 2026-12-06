@@ -484,20 +484,18 @@ public final class NvBitmapCache implements AutoCloseable {
         }
     }
 
-    @SuppressWarnings("deprecation")
-    public void onTrimMemory(int level) {
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE
-                || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+    /** Trims decoded bitmaps for a canonical {@code NvAbi.MEMORY_PRESSURE_*} level. */
+    public void trimMemory(int nvPressureLevel) {
+        if (nvPressureLevel == NvAbi.MEMORY_PRESSURE_CRITICAL) {
             clear();
-        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+        } else if (nvPressureLevel == NvAbi.MEMORY_PRESSURE_BACKGROUND) {
             synchronized (nativeLock) {
                 if (nativeHandle != 0L) {
                     NvNativeImageCache.nativeTrim(nativeHandle, NvAbi.MEMORY_PRESSURE_BACKGROUND);
                 }
             }
             lru.trimToSize(maxBytes / 4);
-        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE
-                || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+        } else if (nvPressureLevel == NvAbi.MEMORY_PRESSURE_MODERATE) {
             synchronized (nativeLock) {
                 if (nativeHandle != 0L) {
                     NvNativeImageCache.nativeTrim(nativeHandle, NvAbi.MEMORY_PRESSURE_MODERATE);
@@ -505,6 +503,12 @@ public final class NvBitmapCache implements AutoCloseable {
             }
             lru.trimToSize(maxBytes / 2);
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    public void onTrimMemory(int level) {
+        final int mapped = io.github.nativeview.host.RuntimeSurface.mapTrimMemoryLevel(level);
+        if (mapped != 0) trimMemory(mapped);
     }
 
     public void onLowMemory() {

@@ -10,6 +10,9 @@
 #include <nv/host/core_resources.hpp>
 #include <nv/host/demo_counter_app.hpp>
 #include <nv/image/image_source.hpp>
+#if NV_MOD_IMAGE
+#include <nv/assets/nv_asset_file.hpp>
+#endif
 
 #if NV_MOD_IMAGE
 #include <wincodec.h>
@@ -346,6 +349,22 @@ void test_paint_cache_images() {
   NV_CHECK(img_cache.bitmap(s.rt, nv::image::ImageSource::from_encoded(png)) != nullptr);
   img_cache.release();
   NV_CHECK(img_cache.bitmap(s.rt, url) != nullptr);  // re-decoded after a release
+  // `asset://` resolves `<exe dir>\assets` under the shared nativeview-assets path policy.
+  const std::filesystem::path icons = nv::assets::default_root() / "icons";
+  std::filesystem::create_directories(icons);
+  std::filesystem::copy_file(path, icons / "nv win asset.png", std::filesystem::copy_options::overwrite_existing);
+  NV_CHECK(img_cache.bitmap(s.rt, nv::image::ImageSource::from_url(" ASSET://icons/nv%20win%20asset.png")) != nullptr);
+  for (const char* refused : {"asset://../nv%20win%20asset.png", "asset://%2e%2e/icons/nv%20win%20asset.png",
+                              "asset:///C:/Windows/win.ini", "asset://C:/Windows/win.ini", "asset://icons",
+                              "asset://icons/missing.png", "asset://icons%00/nv%20win%20asset.png",
+                              "asset://icons\\nv%20win%20asset.png"}) {
+    NV_CHECK(img_cache.bitmap(s.rt, nv::image::ImageSource::from_url(refused)) == nullptr);
+  }
+  img_cache.release();
+  std::error_code ec;
+  std::filesystem::remove(icons / "nv win asset.png", ec);
+  std::filesystem::remove(icons, ec);
+  std::filesystem::remove(icons.parent_path(), ec);
 }
 
 std::vector<uint8_t> encode_bgra_png(IWICImagingFactory* wic, UINT w, UINT h,

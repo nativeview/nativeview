@@ -55,7 +55,7 @@ fn run_docs_site(action: DocsSiteAction) -> Result<(), String> {
     let meta = cargo_env::load_cargo_metadata(None)?;
     match action {
         DocsSiteAction::Check { content } => {
-            let bin = cargo_env::build_workspace_bin_in(&meta, DOCS_SITE_PKG, DOCS_SITE_PKG, true)?;
+            let bin = cargo_env::build_workspace_bin_in(&meta, DOCS_SITE_PKG, DOCS_SITE_PKG)?;
             let status = Command::new(&bin)
                 .arg("check")
                 .arg("--content")
@@ -77,7 +77,7 @@ fn run_docs_site(action: DocsSiteAction) -> Result<(), String> {
             web_shell_dist,
             with_examples,
         } => {
-            let bin = cargo_env::build_workspace_bin_in(&meta, DOCS_SITE_PKG, DOCS_SITE_PKG, true)?;
+            let bin = cargo_env::build_workspace_bin_in(&meta, DOCS_SITE_PKG, DOCS_SITE_PKG)?;
             let mut cmd = Command::new(&bin);
             cmd.arg("build")
                 .arg("--content")
@@ -113,7 +113,7 @@ fn run_docs_site(action: DocsSiteAction) -> Result<(), String> {
             port,
             skip_wasm,
         } => {
-            let nv_bin = cargo_env::build_workspace_bin_in(&meta, "nativeview-cli", "nv", false)?;
+            let nv_bin = cargo_env::build_workspace_bin_in(&meta, "nativeview-cli", "nv")?;
             let mut cmd = Command::new(&nv_bin);
             cmd.args(["docs", "dev", "--site-package", DOCS_SITE_PKG])
                 .arg("--content")

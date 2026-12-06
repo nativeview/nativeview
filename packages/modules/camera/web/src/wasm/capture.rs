@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
+use nativeview_abi::codec::ByteReader;
 use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_camera::{
     emit_camera_error, emit_camera_recording_progress, CapturedPhoto, PhotoCaptureOptions,
@@ -364,9 +365,11 @@ pub(crate) fn read_frame_rgba(instance_id: u64, session_id: u32) -> Option<(u32,
     }
     let mut raw = vec![0u8; len];
     arr.copy_to(&mut raw);
-    let w = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
-    let h = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
-    if w == 0 || h == 0 || raw.len() != 8 + (w as usize) * (h as usize) * 4 {
+    // `[width: u32 LE, height: u32 LE, rgba8...]`.
+    let mut r = ByteReader::new(&raw);
+    let (w, h) = (r.read_u32().ok()?, r.read_u32().ok()?);
+    let px_len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    if px_len == 0 || r.remaining() != px_len {
         return None;
     }
     Some((w, h, raw.split_off(8)))

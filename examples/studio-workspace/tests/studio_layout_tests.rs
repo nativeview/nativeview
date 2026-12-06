@@ -16,7 +16,7 @@ use nativeview_engine::{
 use nativeview_layout::{DynLayoutEngine, StoreLayoutEngine, TaffyStoreLayout, TextMeasurer};
 use nativeview_layout_yoga::YogaLayoutEngine;
 use nativeview_store::{ChangeSet, NodeStore};
-use nativeview_studio_workspace::{
+use nativeview_studio_workspace_app::{
     AccentTheme, ActiveView, CornerRadiusMode, DensityMode, LayoutEngineMode, StudioWorkspaceModule,
 };
 
@@ -213,15 +213,18 @@ fn stream_100k_virtualized_list_sub_2ms_jumps_and_fenwick_expand() {
             cx,
             cy,
         );
-        let handled = h.surface.dispatch_events(batch.as_validated());
+        let handled =
+            nativeview_engine::RuntimeApp::dispatch_events(&mut h.surface, batch.as_validated());
         assert!(handled);
         let t_disp = t0.elapsed().as_micros();
         let fid = h.next_frame;
         h.next_frame += 1;
-        let rec_us = h.surface.reconcile(FrameId(fid));
+        let t_rec = Instant::now();
+        let _ = h.surface.reconcile(FrameId(fid));
+        let rec_us = t_rec.elapsed().as_micros();
         let fe_us = t0.elapsed().as_micros();
-        let store = h.surface.store();
-        let changes = h.surface.last_changes();
+        let store = h.surface.surface().store();
+        let changes = h.surface.surface().last_changes();
         let stats = h.headless.commit(store, changes).unwrap();
         let total_us = t0.elapsed().as_micros();
         eprintln!(
@@ -277,8 +280,8 @@ fn stream_100k_virtualized_list_sub_2ms_jumps_and_fenwick_expand() {
     let fe_median_us = frontend_frame_us[frontend_frame_us.len() / 2];
     let e2e_median_us = e2e_frame_us[e2e_frame_us.len() / 2];
 
-    let v_idx = nativeview_studio_workspace::stream_row_heights(
-        nativeview_studio_workspace::DEFAULT_STREAM_ROW_COUNT,
+    let v_idx = nativeview_studio_workspace_app::stream_row_heights(
+        nativeview_studio_workspace_app::DEFAULT_STREAM_ROW_COUNT,
         DensityMode::Normal,
         true,
         &[50_000, 99_999],
@@ -286,7 +289,7 @@ fn stream_100k_virtualized_list_sub_2ms_jumps_and_fenwick_expand() {
     let t_slice = Instant::now();
     let mut acc_rows = 0usize;
     for step in 0..1_000usize {
-        let target = (step * 97) % nativeview_studio_workspace::DEFAULT_STREAM_ROW_COUNT;
+        let target = (step * 97) % nativeview_studio_workspace_app::DEFAULT_STREAM_ROW_COUNT;
         let off = v_idx.offset_of(target) as f64;
         let w = v_idx.slice(off, 480.0, 2);
         acc_rows += w.visible_count;

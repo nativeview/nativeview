@@ -23,7 +23,7 @@ storage.put("default", b"k", b"v").unwrap();
 ## Dependency Invariants
 
 - **Depends ONLY on**: `nativeview-codec`, `nativeview-hash`.
-- **Must NOT depend on**: `nativeview-engine`, `nativeview-store`, `nativeview-host-services`, `nv-backend-*`, `web-sys`, `skia-safe`, `dioxus*`, `serde_json`, or `hosts/*`.
+- **Must NOT depend on**: `nativeview-engine`, `nativeview-store`, `nativeview-host-services`, `nv-backend-*`, `web-sys`, `skia-safe`, `serde_json`, or `hosts/*`.
 
 ## Verification
 

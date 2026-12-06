@@ -4,8 +4,8 @@ snapshots:
     labels:
     - source: ComponentKind
       style: primary
-      start: 14
-      end: 27
+      start: 13
+      end: 26
   "auto v = ComponentKind::View;\n":
     labels:
     - source: ComponentKind
@@ -23,7 +23,7 @@ snapshots:
     - source: NV_HOST_CLASS_VIEW
       style: primary
       start: 8
-      end: 27
+      end: 26
   "namespace RenderSink {}\n":
     labels:
     - source: RenderSink

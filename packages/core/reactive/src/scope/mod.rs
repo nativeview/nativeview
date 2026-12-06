@@ -18,7 +18,7 @@ use crate::runtime::{with_runtime, RuntimeCore};
 
 pub(crate) use dispose::dispose_scope_inner;
 
-/// Lifecycle state of a scope node.
+/// Lifecycle state of a scope.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ScopeState {
     Alive,
@@ -37,7 +37,9 @@ pub(crate) struct NodeCleanupEntry {
     pub(crate) func: NodeCleanupFn,
 }
 
-pub(crate) struct ScopeNode {
+/// One reactive ownership scope (per component instance / effect owner, not per scene node), with
+/// its owned handles, contexts, and type-erased cleanup closures.
+pub(crate) struct ScopeRecord {
     pub(crate) generation: u32,
     pub(crate) parent: Option<ScopeId>,
     pub(crate) depth: u32,
@@ -64,7 +66,7 @@ pub(crate) struct ScopeNode {
     pub(crate) owned_fields: Vec<FieldId>,
 }
 
-impl ScopeNode {
+impl ScopeRecord {
     pub(crate) fn new_root() -> Self {
         Self {
             generation: 1,
@@ -122,21 +124,21 @@ impl ScopeNode {
 }
 
 pub(crate) struct ScopeTree {
-    pub(crate) nodes: Vec<ScopeNode>,
+    pub(crate) records: Vec<ScopeRecord>,
     pub(crate) free_list: VecDeque<u32>,
 }
 
 impl ScopeTree {
     pub(crate) fn new() -> Self {
         Self {
-            nodes: vec![ScopeNode::new_root()],
+            records: vec![ScopeRecord::new_root()],
             free_list: VecDeque::new(),
         }
     }
 
     #[inline]
     pub(crate) fn is_alive(&self, id: ScopeId) -> bool {
-        self.nodes
+        self.records
             .get(id.index as usize)
             .is_some_and(|n| n.generation == id.generation && n.state == ScopeState::Alive)
     }
@@ -151,7 +153,7 @@ impl ScopeTree {
     #[inline]
     pub(crate) fn is_faulted(&self, mut id: ScopeId) -> bool {
         loop {
-            let Some(node) = self.nodes.get(id.index as usize) else {
+            let Some(node) = self.records.get(id.index as usize) else {
                 return false;
             };
             if node.generation != id.generation || node.state == ScopeState::Dead {
@@ -181,11 +183,11 @@ impl ScopeTree {
             if !self.is_alive(sid) {
                 continue;
             }
-            let node = &mut self.nodes[sid.index as usize];
+            let node = &mut self.records[sid.index as usize];
             node.faulted = false;
             let child_count = node.children.len();
             for i in 0..child_count {
-                let child = self.nodes[sid.index as usize].children[i];
+                let child = self.records[sid.index as usize].children[i];
                 if self.is_alive(child) {
                     stack.push(child);
                 }
@@ -195,7 +197,7 @@ impl ScopeTree {
 
     #[inline]
     pub(crate) fn depth(&self, id: ScopeId) -> u32 {
-        self.nodes
+        self.records
             .get(id.index as usize)
             .filter(|n| n.generation == id.generation)
             .map_or(0, |n| n.depth)
@@ -205,7 +207,7 @@ impl ScopeTree {
         if !self.is_alive(parent) {
             return None;
         }
-        let p = &mut self.nodes[parent.index as usize];
+        let p = &mut self.records[parent.index as usize];
         let depth = p.depth.saturating_add(1);
         let child_ord = p.next_child_ordinal;
         p.next_child_ordinal = child_ord.wrapping_add(1);
@@ -215,18 +217,18 @@ impl ScopeTree {
         let path_hash = xxh64(&hbuf, 0);
 
         let id = if let Some(idx) = self.free_list.pop_front() {
-            let node = &mut self.nodes[idx as usize];
+            let node = &mut self.records[idx as usize];
             let generation = node.generation;
             node.reset_as_child(parent, depth, path_hash);
             ScopeId::new(idx, generation)
         } else {
-            let idx = u32::try_from(self.nodes.len()).expect("ScopeTree limit exceeded");
-            let mut node = ScopeNode::new_root();
+            let idx = u32::try_from(self.records.len()).expect("ScopeTree limit exceeded");
+            let mut node = ScopeRecord::new_root();
             node.reset_as_child(parent, depth, path_hash);
-            self.nodes.push(node);
+            self.records.push(node);
             ScopeId::new(idx, 1)
         };
-        self.nodes[parent.index as usize].children.push(id);
+        self.records[parent.index as usize].children.push(id);
         Some(id)
     }
 
@@ -234,7 +236,7 @@ impl ScopeTree {
         if !self.is_alive(scope) {
             return None;
         }
-        let n = &mut self.nodes[scope.index as usize];
+        let n = &mut self.records[scope.index as usize];
         let ord = n.next_signal_ordinal;
         n.next_signal_ordinal = ord.wrapping_add(1);
         Some((n.path_hash, ord))
@@ -246,7 +248,7 @@ impl ScopeTree {
         }
         let tid = TypeId::of::<T>();
         let rc: Rc<dyn Any> = Rc::new(value);
-        let node = &mut self.nodes[scope.index as usize];
+        let node = &mut self.records[scope.index as usize];
         if tid == TypeId::of::<ErrorContext>() {
             node.has_error_boundary = true;
         }
@@ -262,7 +264,7 @@ impl ScopeTree {
     pub(crate) fn find_context<T: 'static>(&self, mut scope: ScopeId) -> Option<Rc<T>> {
         let tid = TypeId::of::<T>();
         loop {
-            let node = self.nodes.get(scope.index as usize)?;
+            let node = self.records.get(scope.index as usize)?;
             if node.generation != scope.generation || node.state == ScopeState::Dead {
                 return None;
             }
@@ -282,13 +284,13 @@ impl ScopeTree {
     ) -> Option<R> {
         let tid = TypeId::of::<T>();
         loop {
-            let node = self.nodes.get(scope.index as usize)?;
+            let node = self.records.get(scope.index as usize)?;
             if node.generation != scope.generation || node.state == ScopeState::Dead {
                 return None;
             }
             #[expect(
                 clippy::disallowed_methods,
-                reason = "ScopeNode::contexts is a TypeId-indexed heterogeneous context map"
+                reason = "ScopeRecord::contexts is a TypeId-indexed heterogeneous context map"
             )]
             if let Some((_, rc)) = node.contexts.iter().find(|(t, _)| *t == tid)
                 && let Some(val) = rc.downcast_ref::<T>()
@@ -356,22 +358,30 @@ pub fn provide_context_in_scope<T: 'static>(scope: ScopeId, value: T) {
 }
 
 /// Looks up a `Clone` context of type `T` walking up from the current scope.
+///
+/// Returns `None` if no context of type `T` is provided or if no reactive runtime is active.
 #[inline]
 pub fn try_use_context<T: Clone + 'static>() -> Option<T> {
-    with_runtime(|rt| {
+    crate::runtime::try_with_runtime(|rt| {
         let sid = rt.current_scope.get();
         let rc = rt.core.borrow().scopes.find_context::<T>(sid)?;
         Some((*rc).clone())
     })
+    .ok()
+    .flatten()
 }
 
 /// Borrows a context of type `T` from the nearest ancestor scope without requiring `T: Clone`.
+///
+/// Returns `None` if no context of type `T` is provided or if no reactive runtime is active.
 #[inline]
 pub fn with_context<T: 'static, R>(f: impl FnOnce(&T) -> R) -> Option<R> {
-    let rc = with_runtime(|rt| {
+    let rc = crate::runtime::try_with_runtime(|rt| {
         let sid = rt.current_scope.get();
         rt.core.borrow().scopes.find_context::<T>(sid)
-    })?;
+    })
+    .ok()
+    .flatten()?;
     Some(f(&rc))
 }
 
@@ -382,7 +392,7 @@ pub fn on_cleanup(f: impl FnOnce() + 'static) {
         let sid = rt.current_scope.get();
         let mut core = rt.core.borrow_mut();
         if core.scopes.is_alive(sid) {
-            core.scopes.nodes[sid.index as usize]
+            core.scopes.records[sid.index as usize]
                 .cleanups
                 .push(Box::new(f));
         }
@@ -395,7 +405,7 @@ pub fn on_cleanup_in_scope(scope: ScopeId, f: impl FnOnce() + 'static) {
     with_runtime(|rt| {
         let mut core = rt.core.borrow_mut();
         if core.scopes.is_alive(scope) {
-            core.scopes.nodes[scope.index as usize]
+            core.scopes.records[scope.index as usize]
                 .cleanups
                 .push(Box::new(f));
         }
@@ -410,7 +420,7 @@ pub fn on_node_cleanup(node_scope: ScopeId, f: impl FnOnce(&mut dyn Any, bool) +
         let sid = rt.current_scope.get();
         let mut core = rt.core.borrow_mut();
         if core.scopes.is_alive(sid) {
-            core.scopes.nodes[sid.index as usize]
+            core.scopes.records[sid.index as usize]
                 .node_cleanups
                 .push(NodeCleanupEntry {
                     node_scope,
@@ -430,7 +440,7 @@ pub fn on_node_cleanup_in_scope(
     with_runtime(|rt| {
         let mut core = rt.core.borrow_mut();
         if core.scopes.is_alive(scope) {
-            core.scopes.nodes[scope.index as usize]
+            core.scopes.records[scope.index as usize]
                 .node_cleanups
                 .push(NodeCleanupEntry {
                     node_scope,
@@ -455,7 +465,7 @@ pub fn dispose_scope_with_payload(scope: ScopeId, payload: &mut dyn Any) {
 
 impl RuntimeCore {
     pub(crate) fn mark_scope_faulted(&mut self, scope: ScopeId) {
-        if let Some(node) = self.scopes.nodes.get_mut(scope.index as usize)
+        if let Some(node) = self.scopes.records.get_mut(scope.index as usize)
             && node.generation == scope.generation
         {
             node.faulted = true;

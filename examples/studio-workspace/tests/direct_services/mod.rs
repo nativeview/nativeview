@@ -53,14 +53,14 @@ pub use nativeview_secure_store::{
     box_secure_store_backend_host_ops, MemorySecureStore, NvModSecureStoreHostOps,
     SecureStoreBackend, NV_MOD_SECURE_STORE_SCHEMA_HASH, NV_MOD_SECURE_STORE_SERVICE_ID,
 };
-pub use nativeview_studio_workspace::collab::try_use_studio_sync;
-pub use nativeview_studio_workspace::direct_host::{
+pub use nativeview_studio_workspace_app::collab::try_use_studio_sync;
+pub use nativeview_studio_workspace_app::direct_host::{
     self, STUDIO_EXTERNAL_DOCS_URL, STUDIO_KEYCHAIN_ACCOUNT, STUDIO_KEYCHAIN_SERVICE,
 };
-pub use nativeview_studio_workspace::menu::{
+pub use nativeview_studio_workspace_app::menu::{
     MENU_FILE_EXPORT_MD, MENU_FILE_IMPORT_MD, MENU_VIEW_WORKBENCH,
 };
-pub use nativeview_studio_workspace::{
+pub use nativeview_studio_workspace_app::{
     ActiveView, DocBlockKind, StudioHostServices, StudioWorkspaceModule,
 };
 pub use nativeview_system_env::{
@@ -560,7 +560,9 @@ pub fn render_module_frame(
     frame_no: u64,
 ) {
     let bytes = module.render(FrameId(frame_no)).to_vec();
-    rep.submit_nv02_frame(&bytes).expect("submit frame");
+    if !bytes.is_empty() {
+        rep.submit_nv02_frame(&bytes).expect("submit frame");
+    }
 }
 
 pub fn press_test_id(

@@ -1,19 +1,18 @@
 //! Zero-dependency `data:` URI, `file://` URI, multi-format header dimension peek, base64
-//! decoder, and streaming-downscale image dispatch (pure-Rust streaming PNG + Skia
-//! `Codec` IDCT downscaling for JPEG/WebP/GIF).
+//! decoder, and streaming-downscale image dispatch built on [`nativeview_resources::AssetSourceChain`]
+//! and [`nativeview_resources::DecoderChain`].
 
-use std::path::PathBuf;
-
-use nativeview_codec::{hex_nibble, ByteReader};
+use nativeview_codec::ByteReader;
 use nativeview_media_fit::ImageFit;
+use nativeview_resources::AssetPayload;
+use nativeview_store::strip_prefix_ascii_ci;
 
+use crate::loader::ImagePipeline;
 use crate::policy::{compute_decode_bucket, quantize_decode_bucket};
-use super::png::{decode_png_scaled, peek_png_dimensions};
+use super::png::peek_png_dimensions;
 use super::{
     DecodedImage, ImageDecodeError, MAX_IMAGE_DIMENSION, SYNC_INLINE_DECODE_MAX_BYTES,
 };
-
-const PNG_SIG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
 /// Returns `true` when `src` / `inline_bytes` is a small inline asset (`<= 4 KiB` encoded AND
 /// `<= 256 px` natural max edge) eligible for synchronous first-hit decoding without paint-thread
@@ -23,7 +22,7 @@ pub(crate) fn is_tiny_inline_source(src: &str, inline_bytes: Option<&[u8]>) -> b
     if let Some(bytes) = inline_bytes {
         return is_tiny_encoded(bytes);
     }
-    let trimmed = src.trim();
+    let trimmed = nativeview_resources::trim_uri_ascii(src);
     let Some(rest) = strip_prefix_ascii_ci(trimmed, "data:") else {
         return false;
     };
@@ -49,16 +48,33 @@ fn is_tiny_encoded(bytes: &[u8]) -> bool {
 }
 
 /// Parsed `data:` URI header (`<mime>[;width=W][;height=H][;base64]`).
-struct DataUriMeta<'a> {
-    mime: &'a str,
-    raw_w: Option<u32>,
-    raw_h: Option<u32>,
+pub(crate) struct DataUriMeta<'a> {
+    pub(crate) mime: &'a str,
+    pub(crate) raw_w: Option<u32>,
+    pub(crate) raw_h: Option<u32>,
+}
+
+impl DataUriMeta<'_> {
+    /// `(width, height)` when both raw-RGBA dimension parameters parsed.
+    #[inline]
+    pub(crate) fn raw_dims(&self) -> Option<(u32, u32)> {
+        self.raw_w.zip(self.raw_h)
+    }
 }
 
 /// Splits `rest` (the text after `data:`) into its parsed header and base64 payload.
-fn parse_data_uri(rest: &str) -> Result<(DataUriMeta<'_>, &str), ImageDecodeError> {
-    let (meta, payload) = rest.split_once(',').ok_or(ImageDecodeError::InvalidDataUri)?;
-    let mut parts = meta.split(';');
+pub(crate) fn parse_data_uri(rest: &str) -> Result<(DataUriMeta<'_>, &str), ImageDecodeError> {
+    let (header, payload) = rest.split_once(',').ok_or(ImageDecodeError::InvalidDataUri)?;
+    match parse_media_type(header) {
+        (meta, true) => Ok((meta, payload)),
+        (_, false) => Err(ImageDecodeError::UnsupportedFormat("data URI must be base64-encoded".to_string())),
+    }
+}
+
+/// The single parser of a `data:` header / payload media type (`<mime>[;width=W][;height=H]
+/// [;base64]`): the parsed metadata and whether the `base64` flag is present.
+pub(crate) fn parse_media_type(header: &str) -> (DataUriMeta<'_>, bool) {
+    let mut parts = header.split(';');
     let mime = parts.next().unwrap_or("").trim();
     let mut is_base64 = false;
     let mut raw_w = None;
@@ -77,12 +93,7 @@ fn parse_data_uri(rest: &str) -> Result<(DataUriMeta<'_>, &str), ImageDecodeErro
             }
         }
     }
-    if !is_base64 {
-        return Err(ImageDecodeError::UnsupportedFormat(
-            "data URI must be base64-encoded".to_string(),
-        ));
-    }
-    Ok((DataUriMeta { mime, raw_w, raw_h }, payload))
+    (DataUriMeta { mime, raw_w, raw_h }, is_base64)
 }
 
 /// Peeks natural `(width, height)` from PNG (`IHDR`), JPEG (`SOF`), WebP (`VP8`/`VP8L`/`VP8X`),
@@ -190,135 +201,75 @@ fn validate_peek_dims(w: u32, h: u32) -> Option<(u32, u32)> {
     }
 }
 
-/// Decodes encoded image bytes downscaled to `max_edge` (`None` / `Some(0)` = full natural size).
-///
-/// PNG always routes through our zero-copy streaming `png.rs` decoder; non-PNG formats (JPEG, WebP, GIF) use `skia_safe::Codec::from_data` with native IDCT
-/// `get_scaled_dimensions`.
-pub fn decode_encoded_bytes_scaled(
-    bytes: &[u8],
-    max_edge: Option<u32>,
-) -> Result<DecodedImage, ImageDecodeError> {
-    if bytes.starts_with(&PNG_SIG) {
-        return decode_png_scaled(bytes, max_edge);
-    }
-    if let Some(res) = crate::loader::decode_via_registered_loaders(bytes, max_edge) {
-        return res;
-    }
-    decode_png_scaled(bytes, max_edge)
+/// Decodes encoded image bytes downscaled to `max_edge` (`None` / `Some(0)` = full natural size)
+/// through the process-wide [`crate::image_decoders`] chain.
+pub fn decode_encoded_bytes_scaled(bytes: &[u8], max_edge: Option<u32>) -> Result<DecodedImage, ImageDecodeError> {
+    ImagePipeline::standalone().decode(bytes, max_edge)
 }
 
-
 /// Decodes a `data:image/...;base64,...`, `data:image/rgba;width=W;height=H;base64,...`,
-/// or `file://...` image URI at full natural resolution.
+/// `file://...`, or globally registered asset URI at full natural resolution.
 pub fn decode_image_uri(src: &str) -> Result<DecodedImage, ImageDecodeError> {
     decode_image_uri_scaled(src, None)
 }
 
-/// Decodes a `data:` or `file://` image URI downscaled directly to `max_edge` (`None` = full-res).
-pub fn decode_image_uri_scaled(
-    src: &str,
-    max_edge: Option<u32>,
-) -> Result<DecodedImage, ImageDecodeError> {
-    decode_image_uri_with_fit(src, 0.0, 0.0, ImageFit::Contain, max_edge).map(|(img, _)| img)
+/// Decodes an image URI downscaled directly to `max_edge` (`None` = full-res).
+pub fn decode_image_uri_scaled(src: &str, max_edge: Option<u32>) -> Result<DecodedImage, ImageDecodeError> {
+    decode_uri_with_fit(ImagePipeline::standalone(), src, 0.0, 0.0, ImageFit::Contain, max_edge).map(|(img, _)| img)
 }
 
-/// Decodes `src` (either `data:` or `file://`) computing exact `fit`-adjusted quantized bucket
-/// from header dimensions when `dst_w_px > 0 && dst_h_px > 0` and `explicit_max_edge` is `None`.
-pub(crate) fn decode_image_uri_with_fit(
+/// Loads `src` through `pipeline` and decodes it for `dst_w_px x dst_h_px` under `fit`; returns
+/// the image and its effective decode bucket (`0` = natural size).
+pub(crate) fn decode_uri_with_fit(
+    pipeline: &ImagePipeline,
     src: &str,
     dst_w_px: f32,
     dst_h_px: f32,
     fit: ImageFit,
     explicit_max_edge: Option<u32>,
 ) -> Result<(DecodedImage, u16), ImageDecodeError> {
-    let trimmed = src.trim();
-    if let Some(rest) = strip_prefix_ascii_ci(trimmed, "data:") {
-        let (DataUriMeta { mime, raw_w, raw_h }, payload) = parse_data_uri(rest)?;
-        let decoded_bytes = decode_base64(payload)?;
-        if mime.eq_ignore_ascii_case("image/rgba") {
-            let (Some(w), Some(h)) = (raw_w, raw_h) else {
-                return Err(ImageDecodeError::InvalidDataUri);
-            };
-            let img = DecodedImage::from_rgba(w, h, decoded_bytes)?;
-            return Ok((img, 0));
-        }
-        if mime.eq_ignore_ascii_case("image/png")
-            || strip_prefix_ascii_ci(mime, "image/").is_some()
-        {
-            return decode_bytes_with_fit(&decoded_bytes, dst_w_px, dst_h_px, fit, explicit_max_edge);
-        }
-        return Err(ImageDecodeError::UnsupportedFormat(mime.to_string()));
+    let payload = pipeline.load(src)?;
+    if let Some((w, h)) = raw_rgba_dims(&payload)? {
+        return Ok((DecodedImage::from_rgba(w, h, payload.bytes.into_vec())?, 0));
     }
+    decode_bytes_with_fit(pipeline, &payload.bytes, dst_w_px, dst_h_px, fit, explicit_max_edge)
+}
 
-    if let Some(path_part) = strip_prefix_ascii_ci(trimmed, "file://") {
-        let path_str = path_part.strip_prefix("localhost").unwrap_or(path_part);
-        let decoded_path = percent_decode(path_str);
-        let path = PathBuf::from(decoded_path);
-        let bytes = std::fs::read(&path)
-            .map_err(|e| ImageDecodeError::Io(format!("{}: {e}", path.display())))?;
-        return decode_bytes_with_fit(&bytes, dst_w_px, dst_h_px, fit, explicit_max_edge);
+/// Dimensions of a raw RGBA payload (`image/rgba;width=W;height=H` media type), parsed by the
+/// same [`parse_media_type`] that validated the `data:` URI. A bare `image/rgba` from any source
+/// cannot be decoded (its size is unknown).
+fn raw_rgba_dims(payload: &AssetPayload) -> Result<Option<(u32, u32)>, ImageDecodeError> {
+    let Some(media_type) = payload.media_type.as_deref() else {
+        return Ok(None);
+    };
+    let (meta, _) = parse_media_type(media_type);
+    if !meta.mime.eq_ignore_ascii_case("image/rgba") {
+        return Ok(None);
     }
-
-    Err(ImageDecodeError::UnsupportedFormat(trimmed.to_string()))
+    meta.raw_dims()
+        .map(Some)
+        .ok_or_else(|| ImageDecodeError::UnsupportedFormat("image/rgba payload without width/height".into()))
 }
 
 pub(crate) fn decode_bytes_with_fit(
+    pipeline: &ImagePipeline,
     bytes: &[u8],
     dst_w_px: f32,
     dst_h_px: f32,
     fit: ImageFit,
     explicit_max_edge: Option<u32>,
 ) -> Result<(DecodedImage, u16), ImageDecodeError> {
-    let target_bucket = if let Some(max_edge) = explicit_max_edge {
-        if max_edge == 0 {
-            0
-        } else {
-            quantize_decode_bucket(max_edge)
-        }
-    } else if dst_w_px > 0.0 && dst_h_px > 0.0 {
-        if let Some((nat_w, nat_h)) = peek_image_dimensions(bytes) {
-            compute_decode_bucket(nat_w, nat_h, dst_w_px, dst_h_px, fit)
-        } else {
-            0
-        }
-    } else {
-        0
+    let target_bucket = match explicit_max_edge {
+        Some(0) => 0,
+        Some(max_edge) => quantize_decode_bucket(max_edge),
+        None if dst_w_px > 0.0 && dst_h_px > 0.0 => peek_image_dimensions(bytes)
+            .map_or(0, |(nat_w, nat_h)| compute_decode_bucket(nat_w, nat_h, dst_w_px, dst_h_px, fit)),
+        None => 0,
     };
     let max_edge = (target_bucket > 0).then_some(u32::from(target_bucket));
-    let img = decode_encoded_bytes_scaled(bytes, max_edge)?;
+    let img = pipeline.decode(bytes, max_edge)?;
     let effective_bucket = if img.is_natural_size() { 0 } else { target_bucket };
     Ok((img, effective_bucket))
-}
-
-fn strip_prefix_ascii_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
-    if s.len() < prefix.len() {
-        return None;
-    }
-    let head = s.get(..prefix.len())?;
-    if head.eq_ignore_ascii_case(prefix) {
-        Some(&s[prefix.len()..])
-    } else {
-        None
-    }
-}
-
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Decodes standard or URL-safe base64 ignoring ASCII whitespace.

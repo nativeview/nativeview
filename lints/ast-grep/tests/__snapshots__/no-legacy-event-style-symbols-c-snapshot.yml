@@ -5,7 +5,7 @@ snapshots:
     - source: NvDirectEvent
       style: primary
       start: 7
-      end: 21
+      end: 20
   "typedef int NativeEventKind;\n":
     labels:
     - source: NativeEventKind

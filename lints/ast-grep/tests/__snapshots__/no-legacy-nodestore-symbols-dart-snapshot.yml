@@ -11,7 +11,7 @@ snapshots:
     - source: NV_HOST_CLASS_VIEW
       style: primary
       start: 12
-      end: 31
+      end: 30
   "void mount(ComponentKind kind) {}\n":
     labels:
     - source: ComponentKind

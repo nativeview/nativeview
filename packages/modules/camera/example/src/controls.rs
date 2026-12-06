@@ -1,12 +1,16 @@
 //! Session, photo, video, and availability-gated capture quality/format controls.
 
-use dioxus_core::EventHandler;
-use dioxus_signals::{ReadableExt, WritableExt};
-use nativeview_dioxus::prelude::*;
+use std::borrow::Cow;
+
+use nativeview_app::use_direct_host;
+use nativeview_reactive::Callback;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{FlexWrap, OverflowWrap};
 use nativeview_ui::{
-    use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
-    Separator, Tooltip, TooltipTrigger,
+    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Separator, Tooltip,
+    TooltipTrigger, use_theme,
 };
+use nativeview_view::{OptTextProp, Prop, Show, TextProp, View, component, view};
 
 use crate::actions::{
     open_camera_session, stop_camera_session, switch_camera_device, toggle_stream_active,
@@ -14,114 +18,77 @@ use crate::actions::{
     trigger_toggle_pause_recording,
 };
 use crate::capture_options::{
-    active_format, available_max_photo_dims, available_photo_formats, available_stream_format_ids,
+    PHOTO_QUALITY_RING, PRIORITIZATION_RING, SessionSelectionSnapshot, active_format,
+    available_max_photo_dims, available_photo_formats, available_stream_format_ids,
     format_option_label, hdr_availability, max_photo_dims_availability, max_photo_dims_label,
     photo_format_availability, photo_quality_availability, photo_quality_label,
     prioritization_availability, prioritization_label, reconfigure_active_session,
-    stream_format_availability, SessionSelectionSnapshot, PHOTO_QUALITY_RING, PRIORITIZATION_RING,
+    stream_format_availability,
 };
+use crate::format::{FLASH_RING, cycle_in_ring, flash_label, photo_format_label};
 pub use crate::optics_controls::ProOpticsAndPreviewControls;
-use crate::state::{
-    cycle_in_ring, flash_label, photo_format_label, CameraDemoSignals, CameraLifetime, FLASH_RING,
-};
+use crate::state::{CameraDemoSignals, CameraLifetime};
 
 #[component]
 fn GatedActionButton(
     test_id: String,
-    variant: ButtonVariant,
-    label: String,
-    unavailable_reason: Option<String>,
-    on_press: EventHandler<()>,
-) -> Element {
-    if let Some(reason) = unavailable_reason {
-        let tip_id = format!("{test_id}-tooltip");
-        rsx! {
-            Tooltip {
-                test_id: Some(tip_id),
-                content: reason.clone(),
-                trigger: TooltipTrigger::Wrapper,
-                Button {
-                    test_id: Some(test_id),
-                    variant,
-                    size: ButtonSize::Sm,
-                    disabled: true,
-                    accessibility_hint: Some(reason),
-                    text { "{label}" }
+    variant: Prop<ButtonVariant>,
+    label: TextProp,
+    unavailable_reason: OptTextProp,
+    #[prop(into)] on_press: Callback<()>,
+) -> impl View {
+    let variant = variant.into_copy();
+    let label = label.into_copy();
+    let reason = unavailable_reason.into_copy();
+    let tid_disabled = test_id.clone();
+    let tid_enabled = test_id;
+
+    Show::new(
+        move || reason.get().is_some(),
+        move || {
+            let tip_id = format!("{tid_disabled}-tooltip");
+            let btn_id = tid_disabled.clone();
+            let reason_txt = move || reason.get().unwrap_or(Cow::Borrowed(""));
+            let hint_txt = move || reason.get();
+            view! {
+                Tooltip(
+                    test_id: tip_id,
+                    content: reason_txt,
+                    trigger: TooltipTrigger::Wrapper,
+                ) {
+                    Button(
+                        test_id: btn_id,
+                        variant: variant,
+                        size: ButtonSize::Sm,
+                        disabled: true,
+                        accessibility_hint: hint_txt,
+                    ) {
+                        Text(move || label.get())
+                    }
                 }
             }
-        }
-    } else {
-        rsx! {
-            Button {
-                test_id: Some(test_id),
-                variant,
+        },
+    )
+    .fallback(move || {
+        let btn_id = tid_enabled.clone();
+        view! {
+            Button(
+                test_id: btn_id,
+                variant: variant,
                 size: ButtonSize::Sm,
-                on_press: move |()| on_press.call(()),
-                text { "{label}" }
+                on_press: move |()| {
+                    let _ = on_press.try_call(());
+                },
+            ) {
+                Text(move || label.get())
             }
         }
-    }
+    })
 }
 
 #[component]
-pub fn SessionAndCaptureControls(signals: CameraDemoSignals, life: CameraLifetime) -> Element {
-    let theme = use_theme();
+pub fn SessionAndCaptureControls(signals: CameraDemoSignals, life: CameraLifetime) -> impl View {
     let host = use_direct_host();
-
-    let caps = *signals.capabilities.read();
-    let active_dev = signals.active_device();
-    let has_devices = !signals.devices.read().is_empty();
-    let formats = signals.formats.read().clone();
-    let selected_fmt_id = *signals.selected_format_id.read();
-    let selected_max_dims = *signals.selected_max_photo_dims.read();
-    let prio = *signals.photo_quality_prioritization.read();
-    let photo_quality = *signals.photo_quality.read();
-
-    let cur_sid = *signals.session_id.read();
-    let paused = *signals.stream_paused.read();
-    let recording = *signals.is_recording.read();
-    let rec_paused = *signals.recording_paused.read();
-    let hdr_on = *signals.recording_hdr.read();
-    let audio_on = *signals.recording_audio.read();
-    let fmt = *signals.photo_format.read();
-    let flash = *signals.photo_flash.read();
-    let exif_on = *signals.preserve_exif.read();
-    let photo_text = signals.photo_summary.read().clone();
-    let rec_text = signals.recording_summary.read().clone();
-
-    let current_fmt = active_format(&formats, selected_fmt_id);
-    let stream_fmt_ids = available_stream_format_ids(&formats);
-    let max_dims_ring = available_max_photo_dims(current_fmt);
-    let photo_fmt_ring = available_photo_formats(caps.as_ref(), active_dev.as_ref());
-
-    let stream_fmt_label = format!("Stream: {}", format_option_label(&formats, selected_fmt_id));
-    let max_dims_label = format!(
-        "Max Photo: {}",
-        max_photo_dims_label(selected_max_dims, current_fmt)
-    );
-    let prio_label = format!("Prioritization: {}", prioritization_label(prio));
-    let quality_label = format!("Quality: {}", photo_quality_label(photo_quality));
-    let photo_fmt_label = format!("Photo Format: {}", photo_format_label(fmt));
-    let hdr_label = if hdr_on { "HDR: On" } else { "HDR: Off" }.to_owned();
-
-    let stream_fmt_err = stream_format_availability(&formats, recording)
-        .err()
-        .map(str::to_owned);
-    let max_dims_err = max_photo_dims_availability(caps.as_ref(), current_fmt, recording)
-        .err()
-        .map(str::to_owned);
-    let prio_err = prioritization_availability(caps.as_ref(), has_devices, recording)
-        .err()
-        .map(str::to_owned);
-    let quality_err = photo_quality_availability(caps.as_ref(), fmt)
-        .err()
-        .map(str::to_owned);
-    let photo_fmt_err = photo_format_availability(caps.as_ref(), &photo_fmt_ring)
-        .err()
-        .map(str::to_owned);
-    let hdr_err = hdr_availability(caps.as_ref(), &formats, recording)
-        .err()
-        .map(str::to_owned);
 
     let h_start = host.clone();
     let h_pause = host.clone();
@@ -149,314 +116,518 @@ pub fn SessionAndCaptureControls(signals: CameraDemoSignals, life: CameraLifetim
     let l_rec = life.clone();
     let l_rec_stop = life;
 
-    let mut sig_stream_fmt = signals;
-    let mut sig_max_dims = signals;
-    let mut sig_prio = signals;
-    let mut sig_quality = signals;
-    let mut sig_fmt = signals;
-    let mut sig_flash = signals;
-    let mut sig_exif = signals;
-    let mut sig_hdr = signals;
-    let mut sig_audio = signals;
+    let s_start = signals.clone();
+    let s_pause_cb = signals.clone();
+    let s_pause_lbl = signals.clone();
+    let s_stop = signals.clone();
+    let s_switch = signals.clone();
 
-    let formats_for_stream_cb = formats.clone();
-    let formats_for_hdr_cb = formats.clone();
+    let s_sf_var = signals.clone();
+    let s_sf_lbl = signals.clone();
+    let s_sf_err = signals.clone();
+    let s_sf_cb = signals.clone();
 
-    rsx! {
-        Card {
-            test_id: Some("cam-session-card".to_owned()),
+    let s_md_var = signals.clone();
+    let s_md_lbl = signals.clone();
+    let s_md_err = signals.clone();
+    let s_md_cb = signals.clone();
+
+    let s_pr_lbl = signals.clone();
+    let s_pr_err = signals.clone();
+    let s_pr_cb = signals.clone();
+
+    let s_photo_cb = signals.clone();
+    let s_snap_cb = signals.clone();
+
+    let s_pf_lbl = signals.clone();
+    let s_pf_err = signals.clone();
+    let s_pf_cb = signals.clone();
+
+    let s_pq_lbl = signals.clone();
+    let s_pq_err = signals.clone();
+    let s_pq_cb = signals.clone();
+
+    let s_fl_cb = signals.clone();
+    let s_fl_lbl = signals.clone();
+
+    let s_ex_var = signals.clone();
+    let s_ex_cb = signals.clone();
+    let s_ex_lbl = signals.clone();
+
+    let s_photo_readout = signals.clone();
+
+    let s_rec_var = signals.clone();
+    let s_rec_cb = signals.clone();
+    let s_rec_lbl = signals.clone();
+    let s_rp_cb = signals.clone();
+    let s_rp_lbl = signals.clone();
+    let s_rs_cb = signals.clone();
+
+    let s_hdr_var = signals.clone();
+    let s_hdr_lbl = signals.clone();
+    let s_hdr_err = signals.clone();
+    let s_hdr_cb = signals.clone();
+
+    let s_aud_var = signals.clone();
+    let s_aud_cb = signals.clone();
+    let s_aud_lbl = signals.clone();
+
+    let s_sid_lbl = signals.clone();
+    let s_sid_var = signals.clone();
+    let s_rec_readout = signals;
+
+    view! {
+        Card(
+            test_id: "cam-session-card",
             variant: CardVariant::Outlined,
-            padding: Some(14.0),
-            gap: Some(12.0),
-
-            text {
-                nv_style: TypedStyle::new()
-                    .font_size(theme.typography.heading.size)
-                    .line_height_ratio(theme.typography.heading.line_height)
-                    .font_weight(700)
-                    .color(theme.text.primary),
-                "Session, Photo & Video Capture"
-            }
+            padding: 14.0,
+            gap: 12.0,
+        ) {
+            Text(
+                "Session, Photo & Video Capture",
+                style: move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .font_size(theme.typography.heading.size)
+                        .line_height_ratio(theme.typography.heading.line_height)
+                        .font_weight(700)
+                        .color(theme.text.primary)
+                },
+            )
 
             // Session lifecycle & device switcher
-            view {
-                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
-                Button {
-                    test_id: Some("cam-btn-start".to_owned()),
+            Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0)) {
+                Button(
+                    test_id: "cam-btn-start",
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
-                    on_press: move |_| open_camera_session(&h_start, signals, &l_start),
-                    text { "Start Camera" }
+                    on_press: move |()| open_camera_session(&h_start, &s_start, &l_start),
+                ) {
+                    Text("Start Camera")
                 }
-                Button {
-                    test_id: Some("cam-btn-pause-stream".to_owned()),
+                Button(
+                    test_id: "cam-btn-pause-stream",
                     variant: ButtonVariant::Outline,
                     size: ButtonSize::Sm,
-                    on_press: move |_| toggle_stream_active(&h_pause, signals),
-                    text { if paused { "Resume Stream" } else { "Pause Stream" } }
+                    on_press: move |()| toggle_stream_active(&h_pause, &s_pause_cb),
+                ) {
+                    Text(move || {
+                        if s_pause_lbl.stream_paused.get() {
+                            "Resume Stream"
+                        } else {
+                            "Pause Stream"
+                        }
+                    })
                 }
-                Button {
-                    test_id: Some("cam-btn-stop".to_owned()),
+                Button(
+                    test_id: "cam-btn-stop",
                     variant: ButtonVariant::Destructive,
                     size: ButtonSize::Sm,
-                    on_press: move |_| stop_camera_session(&h_stop, signals, &l_stop),
-                    text { "Stop Camera" }
+                    on_press: move |()| stop_camera_session(&h_stop, &s_stop, &l_stop),
+                ) {
+                    Text("Stop Camera")
                 }
-                Button {
-                    test_id: Some("cam-btn-switch".to_owned()),
+                Button(
+                    test_id: "cam-btn-switch",
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
-                    on_press: move |_| switch_camera_device(&h_switch, signals, &l_switch),
-                    text { "Switch Camera" }
+                    on_press: move |()| switch_camera_device(&h_switch, &s_switch, &l_switch),
+                ) {
+                    Text("Switch Camera")
                 }
             }
 
             // Session-level format, max photo dimensions & prioritization (availability-gated)
-            view {
-                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
-                GatedActionButton {
+            Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0)) {
+                GatedActionButton(
                     test_id: "cam-btn-stream-format".to_owned(),
-                    variant: if selected_fmt_id.is_some() { ButtonVariant::Secondary } else { ButtonVariant::Outline },
-                    label: stream_fmt_label,
-                    unavailable_reason: stream_fmt_err,
-                    on_press: move |()| {
-                        let prev = SessionSelectionSnapshot::capture(sig_stream_fmt);
-                        let next = cycle_in_ring(*sig_stream_fmt.selected_format_id.read(), &stream_fmt_ids);
-                        let _ = sig_stream_fmt.selected_format_id.try_write().map(|mut w| *w = next);
-                        let next_fmt = active_format(&formats_for_stream_cb, next);
-                        let cur_dim = *sig_stream_fmt.selected_max_photo_dims.read();
-                        if let Some(dim) = cur_dim
-                            && !next_fmt.is_some_and(|f| f.supported_photo_dimensions.contains(&dim))
-                        {
-                            let _ = sig_stream_fmt
-                                .selected_max_photo_dims
-                                .try_write()
-                                .map(|mut w| *w = None);
+                    variant: move || {
+                        if s_sf_var.selected_format_id.get().is_some() {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Outline
                         }
-                        let lbl = format_option_label(&formats_for_stream_cb, next);
+                    },
+                    label: move || {
+                        let formats = s_sf_lbl.formats.read();
+                        let sel = s_sf_lbl.selected_format_id.get();
+                        format!("Stream: {}", format_option_label(&formats, sel))
+                    },
+                    unavailable_reason: move || {
+                        let formats = s_sf_err.formats.read();
+                        let rec = s_sf_err.is_recording.get();
+                        stream_format_availability(&formats, rec).err()
+                    },
+                    on_press: move |()| {
+                        let prev = SessionSelectionSnapshot::capture(&s_sf_cb);
+                        let formats = s_sf_cb.formats.peek();
+                        let ring = available_stream_format_ids(&formats);
+                        let next = cycle_in_ring(s_sf_cb.selected_format_id.peek(), &ring);
+                        s_sf_cb.selected_format_id.set(next);
+                        let next_fmt = active_format(&formats, next);
+                        let cur_dim = s_sf_cb.selected_max_photo_dims.peek();
+                        if let Some(dim) = cur_dim
+                            && !next_fmt
+                                .is_some_and(|f| f.supported_photo_dimensions.contains(&dim))
+                        {
+                            s_sf_cb.selected_max_photo_dims.set(None);
+                        }
+                        let lbl = format_option_label(&formats, next);
                         reconfigure_active_session(
                             &h_stream_fmt,
-                            sig_stream_fmt,
+                            &s_sf_cb,
                             &l_stream_fmt,
                             prev,
                             format!("Stream format → {lbl}"),
                         );
                     },
-                }
-                GatedActionButton {
+                )
+                GatedActionButton(
                     test_id: "cam-btn-max-photo-dims".to_owned(),
-                    variant: if selected_max_dims.is_some() { ButtonVariant::Secondary } else { ButtonVariant::Outline },
-                    label: max_dims_label,
-                    unavailable_reason: max_dims_err,
+                    variant: move || {
+                        if s_md_var.selected_max_photo_dims.get().is_some() {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Outline
+                        }
+                    },
+                    label: move || {
+                        let formats = s_md_lbl.formats.read();
+                        let sel_fmt = s_md_lbl.selected_format_id.get();
+                        let cur_fmt = active_format(&formats, sel_fmt);
+                        let sel_dims = s_md_lbl.selected_max_photo_dims.get();
+                        format!("Max Photo: {}", max_photo_dims_label(sel_dims, cur_fmt))
+                    },
+                    unavailable_reason: move || {
+                        let caps = s_md_err.capabilities.get();
+                        let formats = s_md_err.formats.read();
+                        let sel_fmt = s_md_err.selected_format_id.get();
+                        let cur_fmt = active_format(&formats, sel_fmt);
+                        let rec = s_md_err.is_recording.get();
+                        max_photo_dims_availability(caps.as_ref(), cur_fmt, rec).err()
+                    },
                     on_press: move |()| {
-                        let prev = SessionSelectionSnapshot::capture(sig_max_dims);
-                        let next = cycle_in_ring(*sig_max_dims.selected_max_photo_dims.read(), &max_dims_ring);
-                        let _ = sig_max_dims.selected_max_photo_dims.try_write().map(|mut w| *w = next);
+                        let prev = SessionSelectionSnapshot::capture(&s_md_cb);
+                        let formats = s_md_cb.formats.peek();
+                        let cur_fmt = active_format(&formats, s_md_cb.selected_format_id.peek());
+                        let ring = available_max_photo_dims(cur_fmt);
+                        let next = cycle_in_ring(s_md_cb.selected_max_photo_dims.peek(), &ring);
+                        s_md_cb.selected_max_photo_dims.set(next);
                         let lbl = next.map_or_else(
                             || "Auto".to_owned(),
                             |d| format!("{}x{}", d.width, d.height),
                         );
                         reconfigure_active_session(
                             &h_max_dims,
-                            sig_max_dims,
+                            &s_md_cb,
                             &l_max_dims,
                             prev,
                             format!("Max photo dims → {lbl}"),
                         );
                     },
-                }
-                GatedActionButton {
+                )
+                GatedActionButton(
                     test_id: "cam-btn-photo-prio".to_owned(),
                     variant: ButtonVariant::Outline,
-                    label: prio_label,
-                    unavailable_reason: prio_err,
+                    label: move || {
+                        format!(
+                            "Prioritization: {}",
+                            prioritization_label(s_pr_lbl.photo_quality_prioritization.get())
+                        )
+                    },
+                    unavailable_reason: move || {
+                        let caps = s_pr_err.capabilities.get();
+                        let has_devs = !s_pr_err.devices.read().is_empty();
+                        let rec = s_pr_err.is_recording.get();
+                        prioritization_availability(caps.as_ref(), has_devs, rec).err()
+                    },
                     on_press: move |()| {
-                        let prev = SessionSelectionSnapshot::capture(sig_prio);
+                        let prev = SessionSelectionSnapshot::capture(&s_pr_cb);
                         let next = cycle_in_ring(
-                            *sig_prio.photo_quality_prioritization.read(),
+                            s_pr_cb.photo_quality_prioritization.peek(),
                             &PRIORITIZATION_RING,
                         );
-                        let _ = sig_prio
-                            .photo_quality_prioritization
-                            .try_write()
-                            .map(|mut w| *w = next);
+                        s_pr_cb.photo_quality_prioritization.set(next);
                         reconfigure_active_session(
                             &h_prio,
-                            sig_prio,
+                            &s_pr_cb,
                             &l_prio,
                             prev,
                             format!("Prioritization → {}", prioritization_label(next)),
                         );
                     },
-                }
+                )
             }
 
-            Separator {}
+            Separator()
 
             // Still photo controls
-            view {
-                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
-                Button {
-                    test_id: Some("cam-btn-photo".to_owned()),
+            Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0)) {
+                Button(
+                    test_id: "cam-btn-photo",
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
-                    on_press: move |_| trigger_take_photo(&h_photo, signals, &l_photo),
-                    text { "Take Photo" }
+                    on_press: move |()| trigger_take_photo(&h_photo, &s_photo_cb, &l_photo),
+                ) {
+                    Text("Take Photo")
                 }
-                Button {
-                    test_id: Some("cam-btn-snapshot".to_owned()),
+                Button(
+                    test_id: "cam-btn-snapshot",
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
-                    on_press: move |_| trigger_take_snapshot(&h_snap, signals, &l_snap),
-                    text { "Quick Snapshot" }
+                    on_press: move |()| trigger_take_snapshot(&h_snap, &s_snap_cb, &l_snap),
+                ) {
+                    Text("Quick Snapshot")
                 }
-                GatedActionButton {
+                GatedActionButton(
                     test_id: "cam-btn-photo-format".to_owned(),
                     variant: ButtonVariant::Outline,
-                    label: photo_fmt_label,
-                    unavailable_reason: photo_fmt_err,
+                    label: move || {
+                        format!(
+                            "Photo Format: {}",
+                            photo_format_label(s_pf_lbl.photo_format.get())
+                        )
+                    },
+                    unavailable_reason: move || {
+                        let caps = s_pf_err.capabilities.get();
+                        let dev = s_pf_err.active_device();
+                        let ring = available_photo_formats(caps.as_ref(), dev.as_ref());
+                        photo_format_availability(caps.as_ref(), &ring).err()
+                    },
                     on_press: move |()| {
-                        if !photo_fmt_ring.is_empty() {
-                            let next = cycle_in_ring(*sig_fmt.photo_format.read(), &photo_fmt_ring);
-                            let _ = sig_fmt.photo_format.try_write().map(|mut w| *w = next);
+                        let caps = s_pf_cb.capabilities.peek();
+                        let dev = s_pf_cb.writers().active_device();
+                        let ring = available_photo_formats(caps.as_ref(), dev.as_ref());
+                        if !ring.is_empty() {
+                            let next = cycle_in_ring(s_pf_cb.photo_format.peek(), &ring);
+                            s_pf_cb.photo_format.set(next);
                         }
                     },
-                }
-                GatedActionButton {
+                )
+                GatedActionButton(
                     test_id: "cam-btn-photo-quality".to_owned(),
                     variant: ButtonVariant::Outline,
-                    label: quality_label,
-                    unavailable_reason: quality_err,
-                    on_press: move |()| {
-                        let next = cycle_in_ring(*sig_quality.photo_quality.read(), &PHOTO_QUALITY_RING);
-                        let _ = sig_quality.photo_quality.try_write().map(|mut w| *w = next);
+                    label: move || {
+                        format!(
+                            "Quality: {}",
+                            photo_quality_label(s_pq_lbl.photo_quality.get())
+                        )
                     },
-                }
-                Button {
-                    test_id: Some("cam-btn-flash".to_owned()),
+                    unavailable_reason: move || {
+                        let caps = s_pq_err.capabilities.get();
+                        let fmt = s_pq_err.photo_format.get();
+                        photo_quality_availability(caps.as_ref(), fmt).err()
+                    },
+                    on_press: move |()| {
+                        let next =
+                            cycle_in_ring(s_pq_cb.photo_quality.peek(), &PHOTO_QUALITY_RING);
+                        s_pq_cb.photo_quality.set(next);
+                    },
+                )
+                Button(
+                    test_id: "cam-btn-flash",
                     variant: ButtonVariant::Outline,
                     size: ButtonSize::Sm,
-                    on_press: move |_| {
-                        let next = cycle_in_ring(*sig_flash.photo_flash.read(), &FLASH_RING);
-                        let _ = sig_flash.photo_flash.try_write().map(|mut w| *w = next);
+                    on_press: move |()| {
+                        let next = cycle_in_ring(s_fl_cb.photo_flash.peek(), &FLASH_RING);
+                        s_fl_cb.photo_flash.set(next);
                     },
-                    text { "Flash: {flash_label(flash)}" }
+                ) {
+                    Text(move || format!("Flash: {}", flash_label(s_fl_lbl.photo_flash.get())))
                 }
-                Button {
-                    test_id: Some("cam-btn-exif".to_owned()),
-                    variant: if exif_on { ButtonVariant::Secondary } else { ButtonVariant::Outline },
+                Button(
+                    test_id: "cam-btn-exif",
+                    variant: move || {
+                        if s_ex_var.preserve_exif.get() {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Outline
+                        }
+                    },
                     size: ButtonSize::Sm,
-                    on_press: move |_| {
-                        let next = !*sig_exif.preserve_exif.read();
-                        let _ = sig_exif.preserve_exif.try_write().map(|mut w| *w = next);
+                    on_press: move |()| {
+                        let next = !s_ex_cb.preserve_exif.peek();
+                        s_ex_cb.preserve_exif.set(next);
                     },
-                    text { if exif_on { "Preserve EXIF: On" } else { "Preserve EXIF: Off" } }
+                ) {
+                    Text(move || {
+                        if s_ex_lbl.preserve_exif.get() {
+                            "Preserve EXIF: On"
+                        } else {
+                            "Preserve EXIF: Off"
+                        }
+                    })
                 }
             }
 
-            text {
+            Text(
+                move || s_photo_readout.photo_summary.get(),
                 test_id: "cam-photo-readout",
-                nv_style: TypedStyle::new()
-                    .font_size(theme.typography.caption.size)
-                    .line_height_ratio(theme.typography.caption.line_height)
-                    .color(theme.text.secondary)
-                    .min_width_px(0.0)
-                    .overflow_wrap(OverflowWrap::Anywhere),
-                "{photo_text}"
-            }
+                style: move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .font_size(theme.typography.caption.size)
+                        .line_height_ratio(theme.typography.caption.line_height)
+                        .color(theme.text.secondary)
+                        .min_width_px(0.0)
+                        .overflow_wrap(OverflowWrap::Anywhere)
+                },
+            )
 
-            Separator {}
+            Separator()
 
             // Video recording controls
-            view {
-                nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
-                Button {
-                    test_id: Some("cam-btn-rec-start".to_owned()),
-                    variant: if recording { ButtonVariant::Secondary } else { ButtonVariant::Primary },
+            Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0)) {
+                Button(
+                    test_id: "cam-btn-rec-start",
+                    variant: move || {
+                        if s_rec_var.is_recording.get() {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Primary
+                        }
+                    },
                     size: ButtonSize::Sm,
-                    on_press: move |_| trigger_start_recording(&h_rec, signals, &l_rec),
-                    text { if recording { "Recording…" } else { "Record" } }
+                    on_press: move |()| trigger_start_recording(&h_rec, &s_rec_cb, &l_rec),
+                ) {
+                    Text(move || {
+                        if s_rec_lbl.is_recording.get() {
+                            "Recording…"
+                        } else {
+                            "Record"
+                        }
+                    })
                 }
-                Button {
-                    test_id: Some("cam-btn-rec-pause".to_owned()),
+                Button(
+                    test_id: "cam-btn-rec-pause",
                     variant: ButtonVariant::Outline,
                     size: ButtonSize::Sm,
-                    on_press: move |_| trigger_toggle_pause_recording(&h_rec_pause, signals),
-                    text { if rec_paused { "Resume Rec" } else { "Pause Rec" } }
+                    on_press: move |()| trigger_toggle_pause_recording(&h_rec_pause, &s_rp_cb),
+                ) {
+                    Text(move || {
+                        if s_rp_lbl.recording_paused.get() {
+                            "Resume Rec"
+                        } else {
+                            "Pause Rec"
+                        }
+                    })
                 }
-                Button {
-                    test_id: Some("cam-btn-rec-stop".to_owned()),
+                Button(
+                    test_id: "cam-btn-rec-stop",
                     variant: ButtonVariant::Destructive,
                     size: ButtonSize::Sm,
-                    on_press: move |_| trigger_stop_recording(&h_rec_stop, signals, &l_rec_stop),
-                    text { "Stop Rec" }
+                    on_press: move |()| trigger_stop_recording(&h_rec_stop, &s_rs_cb, &l_rec_stop),
+                ) {
+                    Text("Stop Rec")
                 }
-                GatedActionButton {
+                GatedActionButton(
                     test_id: "cam-btn-toggle-hdr".to_owned(),
-                    variant: if hdr_on { ButtonVariant::Secondary } else { ButtonVariant::Outline },
-                    label: hdr_label,
-                    unavailable_reason: hdr_err,
+                    variant: move || {
+                        if s_hdr_var.recording_hdr.get() {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Outline
+                        }
+                    },
+                    label: move || {
+                        if s_hdr_lbl.recording_hdr.get() {
+                            "HDR: On"
+                        } else {
+                            "HDR: Off"
+                        }
+                    },
+                    unavailable_reason: move || {
+                        let caps = s_hdr_err.capabilities.get();
+                        let formats = s_hdr_err.formats.read();
+                        let rec = s_hdr_err.is_recording.get();
+                        hdr_availability(caps.as_ref(), &formats, rec).err()
+                    },
                     on_press: move |()| {
-                        let prev = SessionSelectionSnapshot::capture(sig_hdr);
-                        let next = !*sig_hdr.recording_hdr.read();
-                        let _ = sig_hdr.recording_hdr.try_write().map(|mut w| *w = next);
-                        let cur_fid = *sig_hdr.selected_format_id.read();
+                        let prev = SessionSelectionSnapshot::capture(&s_hdr_cb);
+                        let next = !s_hdr_cb.recording_hdr.peek();
+                        s_hdr_cb.recording_hdr.set(next);
+                        let formats = s_hdr_cb.formats.peek();
+                        let cur_fid = s_hdr_cb.selected_format_id.peek();
                         if next
                             && let Some(fid) = cur_fid
-                            && let Some(cur_f) = formats_for_hdr_cb.iter().find(|f| f.format_id == fid)
+                            && let Some(cur_f) = formats.iter().find(|f| f.format_id == fid)
                             && !cur_f.supports_video_hdr
                             && !cur_f.supports_photo_hdr
                         {
-                            let _ = sig_hdr
-                                .selected_format_id
-                                .try_write()
-                                .map(|mut w| *w = None);
-                            let auto_fmt = active_format(&formats_for_hdr_cb, None);
-                            let cur_dim = *sig_hdr.selected_max_photo_dims.read();
+                            s_hdr_cb.selected_format_id.set(None);
+                            let auto_fmt = active_format(&formats, None);
+                            let cur_dim = s_hdr_cb.selected_max_photo_dims.peek();
                             if let Some(dim) = cur_dim
-                                && !auto_fmt.is_some_and(|f| f.supported_photo_dimensions.contains(&dim))
+                                && !auto_fmt
+                                    .is_some_and(|f| f.supported_photo_dimensions.contains(&dim))
                             {
-                                let _ = sig_hdr
-                                    .selected_max_photo_dims
-                                    .try_write()
-                                    .map(|mut w| *w = None);
+                                s_hdr_cb.selected_max_photo_dims.set(None);
                             }
                         }
                         reconfigure_active_session(
                             &h_hdr,
-                            sig_hdr,
+                            &s_hdr_cb,
                             &l_hdr,
                             prev,
                             if next { "HDR → On" } else { "HDR → Off" }.to_owned(),
                         );
                     },
-                }
-                Button {
-                    test_id: Some("cam-btn-toggle-audio".to_owned()),
-                    variant: if audio_on { ButtonVariant::Secondary } else { ButtonVariant::Outline },
-                    size: ButtonSize::Sm,
-                    on_press: move |_| {
-                        let next = !*sig_audio.recording_audio.read();
-                        let _ = sig_audio.recording_audio.try_write().map(|mut w| *w = next);
+                )
+                Button(
+                    test_id: "cam-btn-toggle-audio",
+                    variant: move || {
+                        if s_aud_var.recording_audio.get() {
+                            ButtonVariant::Secondary
+                        } else {
+                            ButtonVariant::Outline
+                        }
                     },
-                    text { if audio_on { "Audio: On" } else { "Audio: Off" } }
+                    size: ButtonSize::Sm,
+                    on_press: move |()| {
+                        let next = !s_aud_cb.recording_audio.peek();
+                        s_aud_cb.recording_audio.set(next);
+                    },
+                ) {
+                    Text(move || {
+                        if s_aud_lbl.recording_audio.get() {
+                            "Audio: On"
+                        } else {
+                            "Audio: Off"
+                        }
+                    })
                 }
-                Badge {
-                    label: if cur_sid != 0 { format!("Session #{cur_sid}") } else { "No Session".to_owned() },
-                    variant: if cur_sid != 0 { BadgeVariant::Success } else { BadgeVariant::Neutral },
-                }
+                Badge(
+                    label: move || {
+                        let cur_sid = s_sid_lbl.session_id.get();
+                        if cur_sid != 0 {
+                            format!("Session #{cur_sid}")
+                        } else {
+                            "No Session".to_owned()
+                        }
+                    },
+                    variant: move || {
+                        if s_sid_var.session_id.get() != 0 {
+                            BadgeVariant::Success
+                        } else {
+                            BadgeVariant::Neutral
+                        }
+                    },
+                )
             }
 
-            text {
+            Text(
+                move || s_rec_readout.recording_summary.get(),
                 test_id: "cam-record-readout",
-                nv_style: TypedStyle::new()
-                    .font_size(theme.typography.caption.size)
-                    .line_height_ratio(theme.typography.caption.line_height)
-                    .color(theme.text.secondary)
-                    .min_width_px(0.0)
-                    .overflow_wrap(OverflowWrap::Anywhere),
-                "{rec_text}"
-            }
+                style: move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .font_size(theme.typography.caption.size)
+                        .line_height_ratio(theme.typography.caption.line_height)
+                        .color(theme.text.secondary)
+                        .min_width_px(0.0)
+                        .overflow_wrap(OverflowWrap::Anywhere)
+                },
+            )
         }
     }
 }

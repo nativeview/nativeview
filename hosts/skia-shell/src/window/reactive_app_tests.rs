@@ -1,18 +1,22 @@
-//! Headless integration tests proving `nativeview_app::ReactiveRuntimeApp` and
-//! `ReactiveSkiaApp` drive `nativeview-backend-skia-desktop` and `SkiaHostServices` alongside
-//! Dioxus with full reactive updates, pointer press dispatch, background async wakeups, and
-//! `DesktopWindowHost::new_runtime_app_with_bridge`.
+//! Headless integration tests proving `nativeview_app::ReactiveRuntimeApp`, `ReactiveSkiaApp`,
+//! and coalesced `SkiaHostServices::request_frame_wake` drive `nativeview-backend-skia-desktop`
+//! with full reactive updates, pointer press dispatch, background async wakeups, reload-error
+//! preservation, and `DesktopWindowHost::new_runtime_app[_with_bridge]`.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Poll, Waker};
 
-use nativeview_abi::{ColorRgba, EventBatchBuf, SurfaceId, SurfaceToken, TimestampUs};
+use nativeview_abi::{
+    ColorRgba, EventBatchBuf, SurfaceId, SurfaceToken, TimestampUs, METHOD_WINDOW_REQUEST_FRAME,
+    SERVICE_WINDOW,
+};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_skia_desktop::{
-    render_reactive_headless_screenshot_with_bridge, ReactiveSkiaApp,
+    render_reactive_headless_screenshot_with_bridge, DesktopHostBridge, ReactiveSkiaApp,
 };
 use nativeview_engine::{HotPatchMsg, Viewport};
+use nativeview_host_services::HostServiceProvider;
 use nativeview_reactive::{spawn, LocalSignal};
 use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
@@ -24,6 +28,37 @@ use super::{
     DesktopWindowHost,
 };
 use crate::host_services::SkiaHostServices;
+
+#[test]
+fn request_frame_wake_coalesces_bursts_and_preserves_pre_sink_wakes() {
+    let _lock = DIRECT_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let services = SkiaHostServices::new();
+    let wake_calls = Arc::new(AtomicUsize::new(0));
+
+    // Fire 3 wakes BEFORE attaching a sink -> attaching sink fires exactly once.
+    services.request_frame_wake();
+    services.request_frame_wake();
+    services.request_frame_wake();
+
+    let calls_cb = Arc::clone(&wake_calls);
+    services.core.attach_wake_sink(Arc::new(move || {
+        calls_cb.fetch_add(1, Ordering::SeqCst);
+    }));
+    assert_eq!(wake_calls.load(Ordering::SeqCst), 1);
+
+    // Additional wakes while `pending_app_wake` is still armed coalesce to 0 extra calls!
+    services.request_frame_wake();
+    let _ = services.invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_REQUEST_FRAME, &[]);
+    assert_eq!(wake_calls.load(Ordering::SeqCst), 1);
+
+    // Consuming the pending flag re-arms coalesced delivery for the next wake.
+    assert!(services.take_pending_app_wake());
+    assert!(!services.take_pending_app_wake());
+    services.request_frame_wake();
+    assert_eq!(wake_calls.load(Ordering::SeqCst), 2);
+}
 
 #[test]
 fn reactive_skia_app_runs_headlessly_with_skia_shell_services_and_async_wake() {
@@ -113,7 +148,9 @@ fn reactive_skia_app_runs_headlessly_with_skia_shell_services_and_async_wake() {
     assert_ne!(session.last_frame_bytes(), bytes_before.as_slice());
     assert_eq!(read_status(&session), "PENDING#1");
 
-    // Rejected dylib reload preserves replica & subsequent incremental updates.
+    // Rejected dylib reload preserves replica, last_frame_bytes & subsequent incremental NV02 sync.
+    let bytes_before_reload = session.last_frame_bytes().to_vec();
+    assert!(!bytes_before_reload.is_empty());
     let err = session
         .handle_hot_patch(HotPatchMsg::DylibReload {
             generation: 2,
@@ -123,8 +160,13 @@ fn reactive_skia_app_runs_headlessly_with_skia_shell_services_and_async_wake() {
         .expect_err("in-process ReactiveSkiaApp must reject dylib reload");
     assert!(matches!(err, DesktopHostError::Reload(_)));
     assert_eq!(session.replica().store().live_nodes().count(), live_before);
+    assert_eq!(
+        session.last_frame_bytes(),
+        bytes_before_reload.as_slice(),
+        "failed reload must preserve last_frame_bytes"
+    );
 
-    // Background thread async wake triggers wake callback and updates replica cleanly.
+    // Background thread async wake triggers wake callback and updates replica + NV02 frame bytes cleanly.
     let before = wake_hits.load(Ordering::SeqCst);
     let bg_gate = gate.clone();
     std::thread::spawn(move || {
@@ -138,13 +180,27 @@ fn reactive_skia_app_runs_headlessly_with_skia_shell_services_and_async_wake() {
     assert!(wake_hits.load(Ordering::SeqCst) > before);
     assert!(session.app_mut().poll_async_work());
     session.render_and_rasterize().unwrap();
+    assert_ne!(
+        session.last_frame_bytes(),
+        bytes_before_reload.as_slice(),
+        "post-wake render must emit updated frame bytes"
+    );
+    assert_eq!(session.replica().store().live_nodes().count(), live_before);
     assert_eq!(read_status(&session), "RESOLVED#1");
     assert!(!session.app_mut().poll_async_work());
 
-    // Verify `DesktopWindowHost::new_runtime_app_with_bridge` binds `SkiaHostServices` + Direct-FFI.
+    // Verify `DesktopWindowHost::new_runtime_app` and `new_runtime_app_with_bridge` bind services cleanly.
     let _lock = DIRECT_REGISTRY_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
+    let default_host = DesktopWindowHost::new_runtime_app(
+        ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || Node::new().child(Text("default-ok"))),
+        DesktopPreviewOptions::default(),
+    )
+    .expect("DesktopWindowHost::new_runtime_app with ReactiveRuntimeApp");
+    assert_eq!(default_host.window_count(), 0);
+    drop(default_host);
+
     let bridge = SkiaHostServices::new();
     let host = DesktopWindowHost::new_runtime_app_with_bridge(
         ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || Node::new().child(Text("shell-ok"))),

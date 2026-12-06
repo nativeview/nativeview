@@ -219,7 +219,7 @@ class NvImageAndroidComponentTest {
 
     @Test
     @Suppress("DEPRECATION")
-    fun componentRegistersComponentCallbacksOnMountAndUnregistersOnClear() {
+    fun componentTrimsCacheViaOnMemoryPressureWithoutDuplicateAppCallbacks() {
         val app = RuntimeEnvironment.getApplication()
         val f1 = TestScene(frameId = 1, epoch = 1).node(2, 1, 0f, 0f, 40f, 40f)
         val img1 = f1.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS)
@@ -227,12 +227,12 @@ class NvImageAndroidComponentTest {
         apply(f1)
 
         cache.put("k", Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888))
+        // Component does not register its own Application ComponentCallbacks2 (host owns fan-out).
         app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
-        assertNull("mounted component trims cache on OS memory pressure", cache.getSync("k", 32, 32, NvMediaFitValues.ImageFit.CONTAIN))
+        assertNotNull("component does not double-register Application ComponentCallbacks2", cache.getSync("k", 32, 32, NvMediaFitValues.ImageFit.CONTAIN))
 
-        renderer.clear()
-        cache.put("k", Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888))
-        app.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
-        assertNotNull("cleared component unregistered ComponentCallbacks2", cache.getSync("k", 32, 32, NvMediaFitValues.ImageFit.CONTAIN))
+        // Host component registry dispatch trims the cache via onMemoryPressure.
+        renderer.components().notifyMemoryPressure(io.github.nativeview.host.generated.NvAbi.MEMORY_PRESSURE_CRITICAL)
+        assertNull("registry notifyMemoryPressure trims image cache", cache.getSync("k", 32, 32, NvMediaFitValues.ImageFit.CONTAIN))
     }
 }

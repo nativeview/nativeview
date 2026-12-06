@@ -15,7 +15,7 @@ use nativeview_tables::tables::{register_core_tables, Display, Layout, TextConte
 use nativeview_widgets::{
     nv_widget_batch_resource_payload, register_widget_tables, ImageAccentMode, NvWidgetBatch,
     WidgetActionCodec, WidgetActionRow, WidgetBatchSession, WidgetEntryInput, WidgetError,
-    WidgetFamily, WidgetProducer, WidgetStyleRow, WidgetTimelineMeta, WIDGET_ACTION_OPENS_APP,
+    WidgetFamily, WidgetProducer, WidgetStyleValue, WidgetTimelineMeta, WIDGET_ACTION_OPENS_APP,
     WIDGET_ACTION_TAKES_TOGGLE_BOOL,
 };
 
@@ -36,13 +36,10 @@ impl CxxTestSession {
         tx.edit::<Layout>(action_node).display(Display::Flex);
         tx.edit::<Layout>(hidden_node).display(Display::None);
         tx.edit::<TextContent>(action_node).text("Widget C++");
-        WidgetStyleRow::write(
-            &mut tx,
-            action_node,
-            &WidgetStyleRow::new()
-                .accentable(true)
-                .image_accent_mode(ImageAccentMode::Accented),
-        );
+        WidgetStyleValue::default()
+            .accentable(true)
+            .image_accent_mode(ImageAccentMode::Accented)
+            .write(&mut tx, action_node);
         assert!(WidgetActionRow::write(
             &mut tx,
             action_node,

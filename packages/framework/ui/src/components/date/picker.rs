@@ -1,13 +1,19 @@
-//! Accessible, locale-aware [`DatePicker`] and [`DateRangePicker`] RSX components built
+//! Accessible, locale-aware [`DatePicker`] and [`DateRangePicker`] components built
 //! on `nativeview-i18n`, `nativeview_ui::Theme` tokens, WAI-ARIA dialog/grid semantics (`role="dialog"`,
 //! `role="grid"`, `role="gridcell"`, `aria-selected`, `aria-disabled`), and top-layer anchored
 //! `popover="auto"` + `OverlayLayer::Popover` geometry.
 
-use dioxus_core::{use_hook, EventHandler};
-use dioxus_core_macro::Props;
-use dioxus_signals::CopyValue;
-use nativeview_dioxus::prelude::*;
+use std::borrow::Cow;
+use std::rc::Rc;
+
+use nativeview_abi::InteractionEvent;
 use nativeview_i18n::{CalendarDate, DateStyle, LocaleId, NameWidth};
+use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, Memo, StoredValue};
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{AriaRole, AriaTriState};
+use nativeview_view::{
+    component, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
+};
 
 use crate::components::date_picker_calendar::{
     build_trigger_styles, render_calendar_dialog, CalendarCallbacks, DEFAULT_FALLBACK_DATE,
@@ -19,7 +25,7 @@ pub use crate::components::date_picker_state::{
     DateSegment, DateSegmentInput, DateSegmentOrder, DisabledDatePredicate, HourCycle,
     RangeEndpoint, SegmentKeyOutcome, TimeOfDay,
 };
-use crate::components::interactive::use_instance_id;
+use crate::components::interactive::{use_instance_id, InteractionProps};
 use crate::components::overlays::resolve_anchored_position;
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::theme::use_theme;
@@ -28,122 +34,137 @@ use crate::theme::use_theme;
 /// 6×7 calendar grid (`role="dialog"`, `role="grid"`, `role="gridcell"`, `aria-selected`,
 /// `aria-disabled`), and top-layer anchored positioning.
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn DatePicker(
-    #[props(default)] value: Option<CalendarDate>,
-    #[props(default)] locale: LocaleId,
-    #[props(default)] today: Option<CalendarDate>,
-    #[props(default)] min_date: Option<CalendarDate>,
-    #[props(default)] max_date: Option<CalendarDate>,
-    #[props(default)] disabled_dates: Option<DisabledDatePredicate>,
-    #[props(default)] open: Option<bool>,
-    #[props(default)] default_open: bool,
-    #[props(default)] disabled: bool,
-    #[props(default)] label: Option<String>,
-    #[props(default = DateStyle::Medium)] date_style: DateStyle,
-    #[props(default = NameWidth::Abbreviated)] weekday_width: NameWidth,
-    #[props(default)] anchor_rect: Option<Rect>,
-    #[props(default)] overlay_size: Option<Size>,
-    #[props(default)] viewport: Option<Viewport>,
-    #[props(default)] position_options: Option<PositionOptions>,
-    #[props(default)] on_change: Option<EventHandler<Option<CalendarDate>>>,
-    #[props(default)] on_open_change: Option<EventHandler<bool>>,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-) -> Element {
-    let theme = use_theme();
-    let base_id = use_instance_id("nv-date-picker", test_id.as_deref());
-    let mut last_value_prop = use_hook(|| CopyValue::new(value));
-    let constraints = DateConstraints {
-        min_date,
-        max_date,
-        disabled_predicate: disabled_dates,
-    };
-    let anchor_date = value.or(today).unwrap_or(DEFAULT_FALLBACK_DATE);
-    let mut state = use_signal(|| {
-        DatePickerState::new(locale.clone(), anchor_date)
-            .with_today(today)
-            .with_constraints(constraints.clone())
-            .with_selected(value)
-            .with_open(open.unwrap_or(default_open))
-    });
+    #[prop(default)] value: OptProp<CalendarDate>,
+    #[prop(default)] locale: Prop<LocaleId>,
+    #[prop(default)] today: OptProp<CalendarDate>,
+    #[prop(default)] min_date: OptProp<CalendarDate>,
+    #[prop(default)] max_date: OptProp<CalendarDate>,
+    #[prop(optional, strip_option)] disabled_dates: Option<DisabledDatePredicate>,
+    #[prop(default)] open: OptProp<bool>,
+    #[prop(default = false)] default_open: bool,
+    #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(default)] label: OptTextProp,
+    #[prop(default = DateStyle::Medium)] date_style: Prop<DateStyle>,
+    #[prop(default = NameWidth::Abbreviated)] weekday_width: Prop<NameWidth>,
+    #[prop(default)] anchor_rect: OptProp<Rect>,
+    #[prop(default)] overlay_size: OptProp<Size>,
+    #[prop(default)] viewport: OptProp<Viewport>,
+    #[prop(default)] position_options: OptProp<PositionOptions>,
+    #[prop(optional, strip_option, into)] on_change: Option<Callback<Option<CalendarDate>>>,
+    #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+) -> impl View {
+    let value_copy = value.into_copy();
+    let locale_copy = locale.into_copy();
+    let today_copy = today.into_copy();
+    let min_copy = min_date.into_copy();
+    let max_copy = max_date.into_copy();
+    let open_copy = open.into_copy();
+    let disabled_copy = disabled.into_copy();
+    let label_copy = label.into_copy();
+    let date_style_copy = date_style.into_copy();
+    let weekday_width_copy = weekday_width.into_copy();
+    let anchor_rect = anchor_rect.into_copy();
+    let overlay_size = overlay_size.into_copy();
+    let viewport = viewport.into_copy();
+    let position_options = position_options.into_copy();
+    let nv_style_copy = nv_style.into_copy();
 
-    {
-        let mut s = state.write_unchecked();
-        if s.locale() != &locale {
-            s.set_locale(locale.clone());
-        }
-        if *last_value_prop.peek() != value {
-            last_value_prop.set(value);
-            s.set_selected(value);
-        }
-        if let Some(ctrl_open) = open {
-            if ctrl_open && !s.is_open() {
-                s.open();
-            } else if !ctrl_open && s.is_open() {
-                s.close();
-            }
-        }
-    }
-
+    let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
+    let base_id = use_instance_id("nv-date-picker", tid_init.as_deref());
     let trigger_id = format!("{base_id}-trigger");
     let dialog_id = format!("{base_id}-dialog");
-    let label_id = label.as_ref().map(|_| format!("{base_id}-label"));
+    let label_id_str = format!("{base_id}-label");
+    let value_tid = format!("{base_id}-value");
 
-    let (is_open, grid, display_text, has_value, seg_value) = {
-        let s = state.read();
-        let formatted = s.formatted_selected(date_style);
-        let segs = s.segments().formatted_value();
-        let has_val = s.selected().is_some();
-        (s.is_open(), s.grid(), formatted.unwrap_or_else(|| segs.clone()), has_val, segs)
-    };
+    let init_val = untrack(|| value_copy.get());
+    let last_value_prop = StoredValue::new(init_val);
+    let state = LocalSignal::new(untrack(|| {
+        let constraints = DateConstraints {
+            min_date: min_copy.get(),
+            max_date: max_copy.get(),
+            disabled_predicate: disabled_dates,
+        };
+        let init_today = today_copy.get();
+        let anchor_date = init_val.or(init_today).unwrap_or(DEFAULT_FALLBACK_DATE);
+        DatePickerState::new(locale_copy.get(), anchor_date)
+            .with_today(init_today)
+            .with_constraints(constraints)
+            .with_selected(init_val)
+            .with_open(open_copy.get().unwrap_or(default_open))
+    }));
 
-    let default_opts =
-        position_options.unwrap_or_else(|| PositionOptions::new(Placement::BottomStart).with_offset(6.0));
-    let est_scale = theme.text_scale.clamp(1.0, 2.5);
-    let computed = resolve_anchored_position(
-        anchor_rect,
-        overlay_size,
-        viewport,
-        Some(default_opts.clone()),
-        Size::new(300.0 * est_scale, 320.0 * est_scale),
-    );
-    let (wrap_style, label_style, trigger_style, trigger_text_style) =
-        build_trigger_styles(&theme, disabled, has_value);
-    let wrap_style = wrap_style.merge_opt(nv_style.as_ref());
+    create_effect(move || {
+        let loc = locale_copy.get();
+        let val = value_copy.get();
+        let ctrl_open = open_copy.get();
+        let cur_today = today_copy.get();
+        let cur_min = min_copy.get();
+        let cur_max = max_copy.get();
+        state.with_mut(|s| {
+            if s.locale() != &loc {
+                s.set_locale(loc);
+            }
+            if s.today() != cur_today {
+                s.set_today(cur_today);
+            }
+            s.sync_constraints(cur_min, cur_max);
+            if last_value_prop.get() != val {
+                last_value_prop.set(val);
+                s.set_selected(val);
+            }
+            if let Some(co) = ctrl_open {
+                if co && !s.is_open() {
+                    s.open();
+                } else if !co && s.is_open() {
+                    s.close();
+                }
+            }
+        });
+    });
 
-    let aria_expanded = if is_open { "true" } else { "false" };
-    let aria_dis = if disabled { "true" } else { "false" };
+    let seg_data_mod = crate::components::html_tables::html_data_attrs_mod(move || {
+        let segs = state.with(|s| s.segments().formatted_value());
+        vec![("segments".to_owned(), segs)]
+    });
+
     let cbs = CalendarCallbacks {
-        on_prev: EventHandler::new(move |_| state.write().prev_month()),
-        on_next: EventHandler::new(move |_| state.write().next_month()),
-        on_select: EventHandler::new(move |d: CalendarDate| {
-            if let DatePickerAction::Selected(sel) = state.write().select_date(d) {
+        on_prev: Callback::new(move |()| state.with_mut(|s| s.prev_month())),
+        on_next: Callback::new(move |()| state.with_mut(|s| s.next_month())),
+        on_select: Callback::new(move |d: CalendarDate| {
+            if let DatePickerAction::Selected(sel) = state.with_mut(|s| s.select_date(d)) {
                 if let Some(h) = on_change {
-                    h.call(Some(sel));
+                    let _ = h.try_call(Some(sel));
                 }
                 if let Some(h) = on_open_change {
-                    h.call(false);
+                    let _ = h.try_call(false);
                 }
             }
         }),
-        on_grid_key: EventHandler::new(move |ev: KeyEvent| {
-            let d = ev.data();
-            let act = state.write().handle_grid_key(d.key.as_str(), d.shift);
+        on_grid_key: Rc::new(move |cx| {
+            let ev = cx.event();
+            let key = ev.key().to_owned();
+            let shift = ev.shift();
+            let act = state.with_mut(|s| s.handle_grid_key(&key, shift));
             if act != DatePickerAction::None {
-                ev.stop_propagation();
+                cx.stop_propagation();
             }
             match act {
                 DatePickerAction::Selected(sel) => {
                     if let Some(h) = on_change {
-                        h.call(Some(sel));
+                        let _ = h.try_call(Some(sel));
                     }
                     if let Some(h) = on_open_change {
-                        h.call(false);
+                        let _ = h.try_call(false);
                     }
                 }
                 DatePickerAction::Closed => {
                     if let Some(h) = on_open_change {
-                        h.call(false);
+                        let _ = h.try_call(false);
                     }
                 }
                 _ => {}
@@ -151,273 +172,458 @@ pub fn DatePicker(
         }),
         on_hover_date: None,
         on_leave_grid: None,
-        on_close: EventHandler::new(move |_| {
-            if state.write().close() == DatePickerAction::Closed
+        on_close: Callback::new(move |()| {
+            if state.with_mut(|s| s.close()) == DatePickerAction::Closed
                 && let Some(h) = on_open_change
             {
-                h.call(false);
+                let _ = h.try_call(false);
             }
         }),
     };
 
-    rsx! {
-        view {
-            test_id: "{base_id}",
-            nv_style: wrap_style,
-            if let Some(ref lbl) = label {
-                text { id: label_id.clone(), test_id: label_id.clone(), nv_style: label_style, "{lbl}" }
-            }
-            pressable {
-                id: "{trigger_id}",
-                test_id: "{trigger_id}",
-                accessibility_role: "button",
-                aria_expanded: "{aria_expanded}",
-                aria_controls: "{dialog_id}",
-                aria_labelledby: label_id,
-                aria_disabled: "{aria_dis}",
-                disabled: disabled,
-                tab_index: if disabled { -1 } else { 0 },
-                nv_table: crate::components::html_tables::html_data_attrs(vec![("segments".to_owned(), seg_value.clone())]),
-                nv_style: trigger_style,
-                onpress: move |_| {
-                    if !disabled {
-                        let act = state.write().toggle();
+    let label_id_view = label_id_str.clone();
+    let label_view = Show::new(
+        move || label_copy.get().is_some(),
+        move || {
+            let lid = label_id_view.clone();
+            Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
+                .debug_id(lid.clone())
+                .test_id(lid)
+                .style(move || {
+                    let theme = use_theme();
+                    let (_, label_style, _, _) = build_trigger_styles(&theme, disabled_copy.get(), false);
+                    label_style
+                })
+        },
+    );
+
+    let grid_memo = Memo::new(move || state.with(|s| s.grid()));
+    let base_id_dialog = base_id.clone();
+
+    let dialog_view = Show::new(
+        move || state.with(|s| s.is_open()),
+        move || {
+            let b_id = base_id_dialog.clone();
+            let cbs = cbs.clone();
+            let pos_fn = move || {
+                let theme = use_theme();
+                let default_opts = position_options.get().unwrap_or_else(|| {
+                    PositionOptions::new(Placement::BottomStart).with_offset(6.0)
+                });
+                let est_scale = theme.text_scale.clamp(1.0, 2.5);
+                let computed = resolve_anchored_position(
+                    anchor_rect.get(),
+                    overlay_size.get(),
+                    viewport.get(),
+                    Some(default_opts.clone()),
+                    Size::new(300.0 * est_scale, 320.0 * est_scale),
+                );
+                (default_opts, computed)
+            };
+            render_calendar_dialog(
+                b_id,
+                grid_memo,
+                weekday_width_copy,
+                pos_fn,
+                disabled_copy,
+                cbs,
+            )
+        },
+    );
+
+    Node::new()
+        .test_id(base_id)
+        .with(with)
+        .style(move || {
+            let theme = use_theme();
+            let (wrap_style, _, _, _) = build_trigger_styles(&theme, disabled_copy.get(), false);
+            wrap_style.merge_opt(nv_style_copy.get().as_ref())
+        })
+        .child(label_view)
+        .child(
+            Node::new()
+                .debug_id(trigger_id.clone())
+                .test_id(trigger_id)
+                .aria(
+                    AriaProps::new()
+                        .role(AriaRole::Button)
+                        .expanded(move || {
+                            Some(if state.with(|s| s.is_open()) {
+                                AriaTriState::True
+                            } else {
+                                AriaTriState::False
+                            })
+                        })
+                        .controls(dialog_id)
+                        .labelled_by(OptTextProp::Derived(Box::new(move || {
+                            label_copy
+                                .get()
+                                .map(|_| Cow::Owned(label_id_str.clone()))
+                        }))),
+                )
+                .with(
+                    InteractionProps::new()
+                        .disabled(disabled_copy)
+                        .focusable(true)
+                        .tab_index(move || Some(if disabled_copy.get() { -1i16 } else { 0i16 })),
+                )
+                .with(seg_data_mod)
+                .style(move || {
+                    let theme = use_theme();
+                    let has_val = state.with(|s| s.selected().is_some());
+                    let (_, _, trigger_style, _) =
+                        build_trigger_styles(&theme, disabled_copy.get(), has_val);
+                    trigger_style
+                })
+                .on_press(move |_| {
+                    if !untrack(|| disabled_copy.get()) {
+                        let act = state.with_mut(|s| s.toggle());
                         if let Some(h) = on_open_change {
-                            h.call(matches!(act, DatePickerAction::Opened));
+                            let _ = h.try_call(matches!(act, DatePickerAction::Opened));
                         }
                     }
-                },
-                onkeydown: move |ev: KeyEvent| {
-                    if disabled {
+                })
+                .on_key(InteractionEvent::KeyDown, move |cx| {
+                    if untrack(|| disabled_copy.get()) {
                         return;
                     }
-                    let d = ev.data();
-                    if matches!(d.key.as_str(), "Enter" | " " | "Space") {
-                        ev.stop_propagation();
-                        let act = state.write().toggle();
+                    let ev = cx.event();
+                    let key = ev.key().to_owned();
+                    let shift = ev.shift();
+                    if matches!(key.as_str(), "Enter" | " " | "Space") {
+                        cx.stop_propagation();
+                        let act = state.with_mut(|s| s.toggle());
                         if let Some(h) = on_open_change {
-                            h.call(matches!(act, DatePickerAction::Opened));
+                            let _ = h.try_call(matches!(act, DatePickerAction::Opened));
                         }
                     } else {
-                        let act = state.write().handle_segment_key(&d.key, d.shift);
+                        let act = state.with_mut(|s| s.handle_segment_key(&key, shift));
                         if act != DatePickerAction::None {
-                            ev.stop_propagation();
+                            cx.stop_propagation();
                         }
                         if let DatePickerAction::Selected(sel) = act
                             && let Some(h) = on_change
                         {
-                            h.call(Some(sel));
+                            let _ = h.try_call(Some(sel));
                         }
                     }
-                },
-                text { test_id: format!("{base_id}-value"), nv_style: trigger_text_style, "{display_text}" }
-            }
-            if is_open {
-                {render_calendar_dialog(&base_id, &grid, weekday_width, default_opts, computed, &theme, disabled, cbs)}
-            }
-        }
-    }
+                })
+                .child(
+                    Text(move || {
+                        let ds = date_style_copy.get();
+                        state.with(|s| {
+                            s.formatted_selected(ds)
+                                .unwrap_or_else(|| s.segments().formatted_value())
+                        })
+                    })
+                    .test_id(value_tid)
+                    .style(move || {
+                        let theme = use_theme();
+                        let has_val = state.with(|s| s.selected().is_some());
+                        let (_, _, _, trigger_text_style) =
+                            build_trigger_styles(&theme, disabled_copy.get(), has_val);
+                        trigger_text_style
+                    }),
+                ),
+        )
+        .child(dialog_view)
 }
 
 /// Accessible locale-aware date-range picker with anchor/hover/normalized-range selection,
 /// localized 6×7 calendar grid (`role="dialog"`, `role="grid"`, `role="gridcell"`,
 /// `aria-selected`, `aria-disabled`), and top-layer anchored positioning.
 #[component]
+#[allow(clippy::too_many_arguments)]
 pub fn DateRangePicker(
-    #[props(default)] value: Option<DateRange>,
-    #[props(default)] locale: LocaleId,
-    #[props(default)] today: Option<CalendarDate>,
-    #[props(default)] min_date: Option<CalendarDate>,
-    #[props(default)] max_date: Option<CalendarDate>,
-    #[props(default)] disabled_dates: Option<DisabledDatePredicate>,
-    #[props(default)] open: Option<bool>,
-    #[props(default)] default_open: bool,
-    #[props(default)] disabled: bool,
-    #[props(default)] label: Option<String>,
-    #[props(default = DateStyle::Medium)] date_style: DateStyle,
-    #[props(default = NameWidth::Abbreviated)] weekday_width: NameWidth,
-    #[props(default)] anchor_rect: Option<Rect>,
-    #[props(default)] overlay_size: Option<Size>,
-    #[props(default)] viewport: Option<Viewport>,
-    #[props(default)] position_options: Option<PositionOptions>,
-    #[props(default)] on_change: Option<EventHandler<Option<DateRange>>>,
-    #[props(default)] on_open_change: Option<EventHandler<bool>>,
-    #[props(default)] test_id: Option<String>,
-    #[props(default)] nv_style: Option<TypedStyle>,
-) -> Element {
-    let theme = use_theme();
-    let base_id = use_instance_id("nv-date-range-picker", test_id.as_deref());
-    let mut last_value_prop = use_hook(|| CopyValue::new(value));
-    let constraints = DateConstraints {
-        min_date,
-        max_date,
-        disabled_predicate: disabled_dates,
-    };
-    let anchor_date = value
-        .map(|r| r.normalized().start)
-        .or(today)
-        .unwrap_or(DEFAULT_FALLBACK_DATE);
-    let mut state = use_signal(|| {
-        DateRangePickerState::new(locale.clone(), anchor_date)
-            .with_today(today)
-            .with_constraints(constraints.clone())
-            .with_selected(value)
-            .with_open(open.unwrap_or(default_open))
-    });
+    #[prop(default)] value: OptProp<DateRange>,
+    #[prop(default)] locale: Prop<LocaleId>,
+    #[prop(default)] today: OptProp<CalendarDate>,
+    #[prop(default)] min_date: OptProp<CalendarDate>,
+    #[prop(default)] max_date: OptProp<CalendarDate>,
+    #[prop(optional, strip_option)] disabled_dates: Option<DisabledDatePredicate>,
+    #[prop(default)] open: OptProp<bool>,
+    #[prop(default = false)] default_open: bool,
+    #[prop(default = false)] disabled: Prop<bool>,
+    #[prop(default)] label: OptTextProp,
+    #[prop(default = DateStyle::Medium)] date_style: Prop<DateStyle>,
+    #[prop(default = NameWidth::Abbreviated)] weekday_width: Prop<NameWidth>,
+    #[prop(default)] anchor_rect: OptProp<Rect>,
+    #[prop(default)] overlay_size: OptProp<Size>,
+    #[prop(default)] viewport: OptProp<Viewport>,
+    #[prop(default)] position_options: OptProp<PositionOptions>,
+    #[prop(optional, strip_option, into)] on_change: Option<Callback<Option<DateRange>>>,
+    #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+) -> impl View {
+    let value_copy = value.into_copy();
+    let locale_copy = locale.into_copy();
+    let today_copy = today.into_copy();
+    let min_copy = min_date.into_copy();
+    let max_copy = max_date.into_copy();
+    let open_copy = open.into_copy();
+    let disabled_copy = disabled.into_copy();
+    let label_copy = label.into_copy();
+    let date_style_copy = date_style.into_copy();
+    let weekday_width_copy = weekday_width.into_copy();
+    let anchor_rect = anchor_rect.into_copy();
+    let overlay_size = overlay_size.into_copy();
+    let viewport = viewport.into_copy();
+    let position_options = position_options.into_copy();
+    let nv_style_copy = nv_style.into_copy();
 
-    {
-        let mut s = state.write_unchecked();
-        if s.locale() != &locale {
-            s.set_locale(locale.clone());
-        }
-        if *last_value_prop.peek() != value {
-            last_value_prop.set(value);
-            s.set_selected(value);
-        }
-        if let Some(ctrl_open) = open {
-            if ctrl_open && !s.is_open() {
-                s.open();
-            } else if !ctrl_open && s.is_open() {
-                s.close();
-            }
-        }
-    }
-
+    let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
+    let base_id = use_instance_id("nv-date-range-picker", tid_init.as_deref());
     let trigger_id = format!("{base_id}-trigger");
     let dialog_id = format!("{base_id}-dialog");
-    let label_id = label.as_ref().map(|_| format!("{base_id}-label"));
+    let label_id_str = format!("{base_id}-label");
+    let value_tid = format!("{base_id}-value");
 
-    let (is_open, grid, display_text, has_value) = {
-        let s = state.read();
-        let placeholder = format!(
-            "{} – {}",
-            DateSegmentOrder::placeholder_for(s.locale()),
-            DateSegmentOrder::placeholder_for(s.locale())
-        );
-        let formatted = s.formatted_selected(date_style);
-        let has_val = s.selected().is_some();
-        (s.is_open(), s.grid(), formatted.unwrap_or(placeholder), has_val)
-    };
+    let init_val = untrack(|| value_copy.get());
+    let last_value_prop = StoredValue::new(init_val);
+    let state = LocalSignal::new(untrack(|| {
+        let constraints = DateConstraints {
+            min_date: min_copy.get(),
+            max_date: max_copy.get(),
+            disabled_predicate: disabled_dates,
+        };
+        let init_today = today_copy.get();
+        let anchor_date = init_val
+            .map(|r| r.normalized().start)
+            .or(init_today)
+            .unwrap_or(DEFAULT_FALLBACK_DATE);
+        DateRangePickerState::new(locale_copy.get(), anchor_date)
+            .with_today(init_today)
+            .with_constraints(constraints)
+            .with_selected(init_val)
+            .with_open(open_copy.get().unwrap_or(default_open))
+    }));
 
-    let default_opts =
-        position_options.unwrap_or_else(|| PositionOptions::new(Placement::BottomStart).with_offset(6.0));
-    let est_scale = theme.text_scale.clamp(1.0, 2.5);
-    let computed = resolve_anchored_position(
-        anchor_rect,
-        overlay_size,
-        viewport,
-        Some(default_opts.clone()),
-        Size::new(300.0 * est_scale, 320.0 * est_scale),
-    );
-    let (wrap_style, label_style, trigger_style, trigger_text_style) =
-        build_trigger_styles(&theme, disabled, has_value);
-    let wrap_style = wrap_style.merge_opt(nv_style.as_ref());
+    create_effect(move || {
+        let loc = locale_copy.get();
+        let val = value_copy.get();
+        let ctrl_open = open_copy.get();
+        let cur_today = today_copy.get();
+        let cur_min = min_copy.get();
+        let cur_max = max_copy.get();
+        state.with_mut(|s| {
+            if s.locale() != &loc {
+                s.set_locale(loc);
+            }
+            if s.today() != cur_today {
+                s.set_today(cur_today);
+            }
+            s.sync_constraints(cur_min, cur_max);
+            if last_value_prop.get() != val {
+                last_value_prop.set(val);
+                s.set_selected(val);
+            }
+            if let Some(co) = ctrl_open {
+                if co && !s.is_open() {
+                    s.open();
+                } else if !co && s.is_open() {
+                    s.close();
+                }
+            }
+        });
+    });
 
-    let aria_expanded = if is_open { "true" } else { "false" };
-    let aria_dis = if disabled { "true" } else { "false" };
     let cbs = CalendarCallbacks {
-        on_prev: EventHandler::new(move |_| state.write().prev_month()),
-        on_next: EventHandler::new(move |_| state.write().next_month()),
-        on_select: EventHandler::new(move |d: CalendarDate| {
-            if let DateRangeAction::Selected(range) = state.write().select_date(d) {
+        on_prev: Callback::new(move |()| state.with_mut(|s| s.prev_month())),
+        on_next: Callback::new(move |()| state.with_mut(|s| s.next_month())),
+        on_select: Callback::new(move |d: CalendarDate| {
+            if let DateRangeAction::Selected(range) = state.with_mut(|s| s.select_date(d)) {
                 if let Some(h) = on_change {
-                    h.call(Some(range));
+                    let _ = h.try_call(Some(range));
                 }
                 if let Some(h) = on_open_change {
-                    h.call(false);
+                    let _ = h.try_call(false);
                 }
             }
         }),
-        on_grid_key: EventHandler::new(move |ev: KeyEvent| {
-            let d = ev.data();
-            let act = state.write().handle_grid_key(d.key.as_str(), d.shift);
+        on_grid_key: Rc::new(move |cx| {
+            let ev = cx.event();
+            let key = ev.key().to_owned();
+            let shift = ev.shift();
+            let act = state.with_mut(|s| s.handle_grid_key(&key, shift));
             if act != DateRangeAction::None {
-                ev.stop_propagation();
+                cx.stop_propagation();
             }
             match act {
                 DateRangeAction::Selected(range) => {
                     if let Some(h) = on_change {
-                        h.call(Some(range));
+                        let _ = h.try_call(Some(range));
                     }
                     if let Some(h) = on_open_change {
-                        h.call(false);
+                        let _ = h.try_call(false);
                     }
                 }
                 DateRangeAction::Closed => {
                     if let Some(h) = on_open_change {
-                        h.call(false);
+                        let _ = h.try_call(false);
                     }
                 }
                 _ => {}
             }
         }),
-        on_hover_date: Some(EventHandler::new(move |d: CalendarDate| {
-            let should_update = {
-                let s = state.peek();
-                s.anchor().is_some() && s.hovered() != Some(d)
-            };
+        on_hover_date: Some(Callback::new(move |d: CalendarDate| {
+            let should_update =
+                state.with_untracked(|s| s.anchor().is_some() && s.hovered() != Some(d));
             if should_update {
-                let _ = state.write().hover_date(Some(d));
+                state.with_mut(|s| {
+                    let _ = s.hover_date(Some(d));
+                });
             }
         })),
-        on_leave_grid: Some(EventHandler::new(move |_| {
-            if state.peek().hovered().is_some() {
-                let _ = state.write().hover_date(None);
+        on_leave_grid: Some(Callback::new(move |()| {
+            if state.with_untracked(|s| s.hovered().is_some()) {
+                state.with_mut(|s| {
+                    let _ = s.hover_date(None);
+                });
             }
         })),
-        on_close: EventHandler::new(move |_| {
-            if state.write().close() == DateRangeAction::Closed
+        on_close: Callback::new(move |()| {
+            if state.with_mut(|s| s.close()) == DateRangeAction::Closed
                 && let Some(h) = on_open_change
             {
-                h.call(false);
+                let _ = h.try_call(false);
             }
         }),
     };
 
-    rsx! {
-        view {
-            test_id: "{base_id}",
-            nv_style: wrap_style,
-            if let Some(ref lbl) = label {
-                text { id: label_id.clone(), test_id: label_id.clone(), nv_style: label_style, "{lbl}" }
-            }
-            pressable {
-                id: "{trigger_id}",
-                test_id: "{trigger_id}",
-                accessibility_role: "button",
-                aria_expanded: "{aria_expanded}",
-                aria_controls: "{dialog_id}",
-                aria_labelledby: label_id,
-                aria_disabled: "{aria_dis}",
-                disabled: disabled,
-                tab_index: if disabled { -1 } else { 0 },
-                nv_style: trigger_style,
-                onpress: move |_| {
-                    if !disabled {
-                        let act = state.write().toggle();
+    let label_id_view = label_id_str.clone();
+    let label_view = Show::new(
+        move || label_copy.get().is_some(),
+        move || {
+            let lid = label_id_view.clone();
+            Text(move || label_copy.get().unwrap_or(Cow::Borrowed("")))
+                .debug_id(lid.clone())
+                .test_id(lid)
+                .style(move || {
+                    let theme = use_theme();
+                    let (_, label_style, _, _) = build_trigger_styles(&theme, disabled_copy.get(), false);
+                    label_style
+                })
+        },
+    );
+
+    let grid_memo = Memo::new(move || state.with(|s| s.grid()));
+    let base_id_dialog = base_id.clone();
+
+    let dialog_view = Show::new(
+        move || state.with(|s| s.is_open()),
+        move || {
+            let b_id = base_id_dialog.clone();
+            let cbs = cbs.clone();
+            let pos_fn = move || {
+                let theme = use_theme();
+                let default_opts = position_options.get().unwrap_or_else(|| {
+                    PositionOptions::new(Placement::BottomStart).with_offset(6.0)
+                });
+                let est_scale = theme.text_scale.clamp(1.0, 2.5);
+                let computed = resolve_anchored_position(
+                    anchor_rect.get(),
+                    overlay_size.get(),
+                    viewport.get(),
+                    Some(default_opts.clone()),
+                    Size::new(300.0 * est_scale, 320.0 * est_scale),
+                );
+                (default_opts, computed)
+            };
+            render_calendar_dialog(
+                b_id,
+                grid_memo,
+                weekday_width_copy,
+                pos_fn,
+                disabled_copy,
+                cbs,
+            )
+        },
+    );
+
+    Node::new()
+        .test_id(base_id)
+        .with(with)
+        .style(move || {
+            let theme = use_theme();
+            let (wrap_style, _, _, _) = build_trigger_styles(&theme, disabled_copy.get(), false);
+            wrap_style.merge_opt(nv_style_copy.get().as_ref())
+        })
+        .child(label_view)
+        .child(
+            Node::new()
+                .debug_id(trigger_id.clone())
+                .test_id(trigger_id)
+                .aria(
+                    AriaProps::new()
+                        .role(AriaRole::Button)
+                        .expanded(move || {
+                            Some(if state.with(|s| s.is_open()) {
+                                AriaTriState::True
+                            } else {
+                                AriaTriState::False
+                            })
+                        })
+                        .controls(dialog_id)
+                        .labelled_by(OptTextProp::Derived(Box::new(move || {
+                            label_copy
+                                .get()
+                                .map(|_| Cow::Owned(label_id_str.clone()))
+                        }))),
+                )
+                .with(
+                    InteractionProps::new()
+                        .disabled(disabled_copy)
+                        .focusable(true)
+                        .tab_index(move || Some(if disabled_copy.get() { -1i16 } else { 0i16 })),
+                )
+                .style(move || {
+                    let theme = use_theme();
+                    let has_val = state.with(|s| s.selected().is_some());
+                    let (_, _, trigger_style, _) =
+                        build_trigger_styles(&theme, disabled_copy.get(), has_val);
+                    trigger_style
+                })
+                .on_press(move |_| {
+                    if !untrack(|| disabled_copy.get()) {
+                        let act = state.with_mut(|s| s.toggle());
                         if let Some(h) = on_open_change {
-                            h.call(matches!(act, DateRangeAction::Opened));
+                            let _ = h.try_call(matches!(act, DateRangeAction::Opened));
                         }
                     }
-                },
-                onkeydown: move |ev: KeyEvent| {
-                    if disabled {
+                })
+                .on_key(InteractionEvent::KeyDown, move |cx| {
+                    if untrack(|| disabled_copy.get()) {
                         return;
                     }
-                    let d = ev.data();
-                    if matches!(d.key.as_str(), "Enter" | " " | "Space") {
-                        ev.stop_propagation();
-                        let act = state.write().toggle();
+                    if matches!(cx.event().key(), "Enter" | " " | "Space") {
+                        cx.stop_propagation();
+                        let act = state.with_mut(|s| s.toggle());
                         if let Some(h) = on_open_change {
-                            h.call(matches!(act, DateRangeAction::Opened));
+                            let _ = h.try_call(matches!(act, DateRangeAction::Opened));
                         }
                     }
-                },
-                text { test_id: format!("{base_id}-value"), nv_style: trigger_text_style, "{display_text}" }
-            }
-            if is_open {
-                {render_calendar_dialog(&base_id, &grid, weekday_width, default_opts, computed, &theme, disabled, cbs)}
-            }
-        }
-    }
+                })
+                .child(
+                    Text(move || {
+                        let ds = date_style_copy.get();
+                        state.with(|s| {
+                            s.formatted_selected(ds).unwrap_or_else(|| {
+                                let ph = DateSegmentOrder::placeholder_for(s.locale());
+                                format!("{ph} – {ph}")
+                            })
+                        })
+                    })
+                    .test_id(value_tid)
+                    .style(move || {
+                        let theme = use_theme();
+                        let has_val = state.with(|s| s.selected().is_some());
+                        let (_, _, _, trigger_text_style) =
+                            build_trigger_styles(&theme, disabled_copy.get(), has_val);
+                        trigger_text_style
+                    }),
+                ),
+        )
+        .child(dialog_view)
 }

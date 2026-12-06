@@ -1,0 +1,23 @@
+[package]
+name = "nativeview-docs-site-cdylib"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Loadable `nv_get_interface` cdylib of `nativeview-docs-site` (native hosts and `nv dev`)"
+
+# Only this leaf crate exports `nv_get_interface`: `nativeview-docs-site` also links its lib into
+# the site-builder binary, which must not carry (and interpose) an app export
+# [INV:app-export-leaf-only].
+[lib]
+name = "nativeview_docs_site_cdylib"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+nativeview-docs-site = { path = "..", default-features = false }
+nativeview-engine = { workspace = true }
+
+[lints]
+workspace = true

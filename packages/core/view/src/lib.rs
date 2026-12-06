@@ -39,7 +39,7 @@ pub use events::{
 pub use hooks::{use_controlled_signal, use_node_rect, use_node_ref, ControlledSignal, NodeRef};
 pub use nativeview_reactive::with_component_mount;
 pub use modifier::{
-    merge_aria_ids, table_cleanup, table_effect, table_fn, AnyModifier, AriaProps, DragProps,
+    merge_aria_ids, table_cleanup, table_effect, table_fn, table_value, AnyModifier, AriaProps, DragProps,
     Modifier, ModifierList, ScrollProps, TableCleanupModifier, TableEffectModifier,
     TableFnModifier, WhenModifier, WhenTableModifier,
 };
@@ -82,7 +82,7 @@ pub mod prelude {
     };
     pub use nativeview_reactive::with_component_mount;
     pub use crate::modifier::{
-        merge_aria_ids, table_cleanup, table_effect, table_fn, AnyModifier, AriaProps, DragProps,
+        merge_aria_ids, table_cleanup, table_effect, table_fn, table_value, AnyModifier, AriaProps, DragProps,
         Modifier, ModifierList, ScrollProps, WhenModifier, WhenTableModifier,
     };
     pub use crate::node::{LeafNode, Node, Text, TextView};

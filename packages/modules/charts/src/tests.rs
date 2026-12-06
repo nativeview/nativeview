@@ -423,18 +423,19 @@ fn chart_table_and_palette_roundtrip_in_node_store() {
     let mut tx = store.tx();
     let n = tx.create();
     tx.set_children(NodeId::ROOT, &[n]);
-    let row = ChartRow {
-        spec: ChartSpec::heatmap()
+    let row = ChartValue {
+        spec: Some(ChartSpec::heatmap()
             .x_labels(["Web", "Skia"])
             .y_labels(["Charts", "Gauge"])
             .heatmap_cell(ChartHeatmapCell::new(0, 0, 2.0, ChartColorSlot::Series1).label("L2"))
-            .heatmap_cell(ChartHeatmapCell::new(0, 1, 2.0, ChartColorSlot::Series1).label("L2")),
-        palette: ChartPalette::DEFAULT_LIGHT,
+            .heatmap_cell(ChartHeatmapCell::new(0, 1, 2.0, ChartColorSlot::Series1).label("L2"))),
+        palette: Some(ChartPalette::DEFAULT_LIGHT),
         title: "Coverage".to_owned(),
         aria_label: "Platform coverage matrix".to_owned(),
-        selected: Some(ChartSelection::new(0, 1)),
+        selected_group: Some(0),
+        selected_item: Some(1),
     };
-    ChartRow::write(&mut tx, n, &row);
+    row.write(&mut tx, n);
     tx.commit_into(&mut ChangeSet::default());
 
     let stored = store.try_row::<Chart>(n).expect("chart row");
@@ -444,7 +445,10 @@ fn chart_table_and_palette_roundtrip_in_node_store() {
     assert_eq!(store.resource::<ChartPalette>(stored.palette()), Some(ChartPalette::DEFAULT_LIGHT));
     let spec_view = store.resource::<ChartSpec>(stored.spec()).expect("chart spec");
     assert_eq!(spec_view.kind(), ChartKind::Heatmap);
-    assert_eq!(spec_view.to_owned(), row.spec);
+    assert_eq!(Some(spec_view.to_owned()), row.spec);
+    assert_eq!(row.selection(), Some(ChartSelection::new(0, 1)));
+    assert_eq!(ChartValue::default().with_selection(row.selection()), ChartValue { selected_group: Some(0), selected_item: Some(1), ..Default::default() });
+    assert_eq!(row.clone().with_selection(None).selection(), None);
 
     // ChartEvent::Select roundtrip through EventBatchBuf & ValidatedEvents.
     let mut buf = nativeview_abi::EventBatchBuf::new();

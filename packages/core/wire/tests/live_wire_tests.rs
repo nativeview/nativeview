@@ -317,6 +317,13 @@ fn reconnecting_wire_client_recovers_after_server_restart_with_keyframe() {
     assert_eq!(f2.kind, NvWireKind::SceneKeyframe);
     assert_eq!(f2.payload, b"post-reconnect-keyframe");
 
+    // The reconnect loop refreshes its metrics snapshot AFTER enqueueing a frame (so
+    // `frames_received >= N` implies N frames are visible), so receiving a frame does NOT imply
+    // the snapshot already counts it: wait for the snapshot instead of reading it once.
+    let metrics_deadline = Instant::now() + Duration::from_secs(30);
+    while client.metrics().frames_received < 2 && Instant::now() < metrics_deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let metrics = client.metrics();
     assert!(metrics.frames_received >= 2);
     assert!(metrics.events_sent >= 1);

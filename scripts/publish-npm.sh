@@ -583,6 +583,10 @@ trap cleanup EXIT
 
 PACK_DIR="${OUT_DIR:-$WORK_TMP/tarballs}"
 mkdir -p "$PACK_DIR"
+PACK_DIR="$(cd "$PACK_DIR" && pwd)"
+if [ -n "$CLI_ARTIFACTS_DIR" ]; then
+  CLI_ARTIFACTS_DIR="$(cd "$CLI_ARTIFACTS_DIR" && pwd)"
+fi
 CLI_STAGE_ROOT="$WORK_TMP/cli-platforms"
 mkdir -p "$CLI_STAGE_ROOT"
 
@@ -768,5 +772,11 @@ fi
 build_pack_and_publish "@nativeview/cli" "${REPO_ROOT}/packages/tools/cli-npm" "cli-launcher"
 build_pack_and_publish "@nativeview/rn" "${REPO_ROOT}/hosts/rn-kit" "js"
 build_pack_and_publish "@nativeview/nitro-ui" "${REPO_ROOT}/hosts/nitro-ui-kit" "js"
+
+if [ "$DRY_RUN" != "true" ]; then
+  for pkg_name in "@nativeview/cli" "@nativeview/rn" "@nativeview/nitro-ui"; do
+    wait_for_npm_visibility "$pkg_name" "$VERSION"
+  done
+fi
 
 echo "npm publish pipeline complete for version ${VERSION} (tag=${DIST_TAG}, dry_run=${DRY_RUN})."

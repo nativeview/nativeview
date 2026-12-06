@@ -10,17 +10,19 @@ use http::header::{
 use http::{Response, StatusCode};
 use nativeview_abi::SurfaceId;
 use nativeview_backend_web::WebBackend;
-use nativeview_dioxus::DioxusSurface;
 use nativeview_example_issues_api::{
     parse_comments_issue_query, parse_focus_issue_query, GetIssue, IssueFilter, ListIssues,
 };
-use nativeview_example_issues_client::{IssuesApp, IssuesAppProps};
+use nativeview_example_issues_client::IssuesApp;
 use nativeview_http_hyper::HttpBody;
-use nativeview_query_dioxus::erased_ssr_query_client;
+use nativeview_query_view::erased_ssr_query_client;
 use nativeview_rpc::{RpcError, RpcStatus};
 use nativeview_server::DirectTransport;
-use nativeview_ssr::{generate_csp_nonce, SsrError, SsrLocalPool, SsrPageOptions, StreamPlan};
+use nativeview_ssr::{
+    generate_csp_nonce, ReactiveSsr, SsrError, SsrLocalPool, SsrPageOptions, StreamPlan,
+};
 use nativeview_ui::theme::{ColorHex, Theme};
+use nativeview_view::ReactiveSurface;
 
 use crate::assets::{error_response, BOOT_JS_PATH};
 use crate::auth::Actor;
@@ -41,7 +43,7 @@ pub fn issues_web_backend() -> WebBackend {
 /// leaving the browser waiting for headers indefinitely.
 pub const CRITICAL_PREFETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Document-level CSS outside the Dioxus tree: zero body margin, full-height `#app` flex column
+/// Document-level CSS outside the view tree: zero body margin, full-height `#app` flex column
 /// (so the root `scrollview` fills the viewport in both DSD and hydrated modes), and the app's
 /// theme background behind it.
 fn document_head_extra(nonce: &str) -> String {
@@ -216,19 +218,21 @@ pub async fn render_issues_page(
             .with_async_boot_src(BOOT_JS_PATH);
     }
 
-    let rendered = pool
-        .render_streaming(page, StreamPlan::default(), client, move |c| {
-            DioxusSurface::new_with_props(
-                SurfaceId::ROOT,
-                IssuesApp,
-                IssuesAppProps {
-                    client: c,
-                    sleep: None,
-                    featured_issue_id,
-                },
-            )
-        })
-        .await;
+    let rendered = ReactiveSsr::render_query_stream(
+        &pool,
+        page,
+        StreamPlan::default(),
+        client,
+        move |c| {
+            ReactiveSurface::new(SurfaceId::ROOT, move || {
+                IssuesApp::builder()
+                    .client(c)
+                    .featured_issue_id(featured_issue_id)
+                    .build()
+            })
+        },
+    )
+    .await;
     match rendered {
         Ok(mut resp) => {
             let csp = HeaderValue::from_str(&content_security_policy(&nonce))

@@ -33,7 +33,7 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Stage 1: Preflight Gate (semver, version parity, codegen, upstream dioxus,
+  # Stage 1: Preflight Gate (semver, version parity, codegen,
   #          Layer-0 cargo package without --no-verify, npm & pub dry-runs)
   # ---------------------------------------------------------------------------
   verify-and-codegen:
@@ -107,6 +107,10 @@ jobs:
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          key: verify-and-codegen
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/ci/') }}
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -126,6 +130,48 @@ jobs:
           cargo xtask codegen abi
           cargo xtask codegen abi --check
 
+      - name: Package generated ABI files for downstream stages
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf dist/generated-abi-stage dist/generated-abi
+          mkdir -p dist/generated-abi-stage dist/generated-abi
+          cargo xtask codegen abi --out dist/generated-abi-stage
+          (
+            cd dist/generated-abi-stage
+            find . -type f | sed 's|^\./||' | LC_ALL=C sort
+          ) > dist/generated-abi/files.txt
+          test -s dist/generated-abi/files.txt
+          tar \
+            --sort=name \
+            --mtime='UTC 2020-01-01' \
+            --owner=0 \
+            --group=0 \
+            --numeric-owner \
+            -C dist/generated-abi-stage \
+            -cf - \
+            -T dist/generated-abi/files.txt | gzip -n -9 > dist/generated-abi/generated-abi.tar.gz
+          TAR_LIST="$(tar -tzf dist/generated-abi/generated-abi.tar.gz)"
+          for sentinel in \
+            packages/core/host-cxx/include/nv/generated/nv_abi.generated.h \
+            packages/core/host-cxx/include/nv/generated/nv_runtime_abi.generated.h \
+            packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvRuntimeAbi.java \
+            packages/core/host-cxx/include/nv/generated/nv_wire_c11.generated.h; do
+            if ! grep -Fxq "$sentinel" <<< "$TAR_LIST"; then
+              echo "::error::generated-abi.tar.gz is missing required sentinel file: ${sentinel}"
+              exit 1
+            fi
+          done
+          rm -rf dist/generated-abi-stage dist/generated-abi/files.txt
+
+      - name: Upload generated ABI archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi/generated-abi.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
       - name: Run architectural invariants
         shell: bash
         run: |
@@ -133,19 +179,12 @@ jobs:
           cargo fetch --locked
           cargo test --locked -p nativeview-arch-invariants
 
-      - name: Verify upstream dioxus-core compatibility
-        shell: bash
-        run: |
-          set -euo pipefail
-          scripts/check-upstream-dioxus.sh --full
-
       - name: Verify Layer-0 crates with full cargo package (no --no-verify)
         shell: bash
         run: |
           set -euo pipefail
           for crate in \
             nativeview-abi-macros \
-            nativeview-dioxus-macros \
             nativeview-hash \
             nativeview-i18n \
             nativeview-module-build \
@@ -187,115 +226,11 @@ jobs:
           scripts/publish-pub.sh --version "$VERSION" --dry-run --skip-codegen
 
   # ---------------------------------------------------------------------------
-  # Stage 2: Native Matrix, XCFramework, Unified SDK, and npm Staging
+  # Stage 2: Native Matrix (5 runners: 1 Apple + 4 Linux/Windows/Android),
+  #          Unified SDK, and npm Staging
   # ---------------------------------------------------------------------------
-  build-cli:
-    name: Stage 2 · CLI (${{ matrix.target }})
-    needs: verify-and-codegen
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            os: macos-15
-            archive_ext: tar.xz
-            bin_name: nv
-          - target: x86_64-apple-darwin
-            os: macos-15
-            archive_ext: tar.xz
-            bin_name: nv
-          - target: x86_64-unknown-linux-gnu
-            os: ubuntu-22.04
-            archive_ext: tar.xz
-            bin_name: nv
-          - target: aarch64-unknown-linux-gnu
-            os: ubuntu-22.04-arm
-            archive_ext: tar.xz
-            bin_name: nv
-          - target: x86_64-pc-windows-msvc
-            os: windows-latest
-            archive_ext: zip
-            bin_name: nv.exe
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: cli-${{ matrix.target }}
-
-      - name: Build nativeview-cli (${{ matrix.target }})
-        shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
-        run: |
-          set -euo pipefail
-          cargo build --locked --release -p nativeview-cli --target "$TARGET"
-
-      - name: Package CLI archive (Unix)
-        if: runner.os != 'Windows'
-        shell: bash
-        env:
-          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
-          TARGET: ${{ matrix.target }}
-          BIN_NAME: ${{ matrix.bin_name }}
-        run: |
-          set -euo pipefail
-          BIN_PATH="target/${TARGET}/release/${BIN_NAME}"
-          strip "$BIN_PATH" || true
-          mkdir -p "dist/release" "dist/cli-bin/${TARGET}"
-          cp "$BIN_PATH" "dist/cli-bin/${TARGET}/${BIN_NAME}"
-          STAGE_DIR="dist/stage/nv-v${VERSION}-${TARGET}"
-          mkdir -p "$STAGE_DIR"
-          cp "$BIN_PATH" "${STAGE_DIR}/${BIN_NAME}"
-          [ -f LICENSE ] && cp LICENSE "$STAGE_DIR/" || true
-          [ -f README.md ] && cp README.md "$STAGE_DIR/" || true
-          tar -cJf "dist/release/nv-v${VERSION}-${TARGET}.tar.xz" -C "dist/stage" "nv-v${VERSION}-${TARGET}"
-
-      - name: Package CLI archive (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
-          TARGET: ${{ matrix.target }}
-          BIN_NAME: ${{ matrix.bin_name }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          $binPath = "target/$env:TARGET/release/$env:BIN_NAME"
-          New-Item -ItemType Directory -Force -Path "dist/release", "dist/cli-bin/$env:TARGET", "dist/stage/nv-v$env:VERSION-$env:TARGET" | Out-Null
-          Copy-Item $binPath "dist/cli-bin/$env:TARGET/$env:BIN_NAME"
-          Copy-Item $binPath "dist/stage/nv-v$env:VERSION-$env:TARGET/$env:BIN_NAME"
-          if (Test-Path LICENSE) { Copy-Item LICENSE "dist/stage/nv-v$env:VERSION-$env:TARGET/" }
-          if (Test-Path README.md) { Copy-Item README.md "dist/stage/nv-v$env:VERSION-$env:TARGET/" }
-          Compress-Archive -Path "dist/stage/nv-v$env:VERSION-$env:TARGET/*" -DestinationPath "dist/release/nv-v$env:VERSION-$env:TARGET.zip" -Force
-
-      - name: Upload CLI release archive
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-cli-${{ matrix.target }}
-          path: dist/release/*
-          if-no-files-found: error
-          overwrite: true
-
-      - name: Upload raw CLI binary for npm staging
-        uses: actions/upload-artifact@v4
-        with:
-          name: cli-bin-${{ matrix.target }}
-          path: dist/cli-bin/${{ matrix.target }}/*
-          if-no-files-found: error
-          overwrite: true
-
-  build-xcframework:
-    name: Stage 2 · Apple NvRuntime.xcframework
+  build-apple:
+    name: Stage 2 · Apple (XCFramework, CLI, Runtimes)
     needs: verify-and-codegen
     runs-on: macos-15
     permissions:
@@ -312,19 +247,79 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          key: xcframework
+          key: apple-all
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/ci/') }}
 
-      - name: Materialize ABI headers & build NvRuntime.xcframework
+      - name: Install zstd on macOS
         shell: bash
         run: |
           set -euo pipefail
-          cargo xtask codegen abi
+          command -v zstd >/dev/null 2>&1 || brew install zstd
+
+      - name: Download generated ABI archive
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi
+
+      - name: Unpack generated ABI files
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xzf dist/generated-abi/generated-abi.tar.gz
+          test -f packages/core/host-cxx/include/nv/generated/nv_abi.generated.h
+
+      - name: Build NvRuntime.xcframework
+        shell: bash
+        run: |
+          set -euo pipefail
           mkdir -p dist/xcframework
           scripts/build-xcframework.sh --out dist/xcframework
           test -f dist/xcframework/NvRuntime.xcframework.zip
           if [ ! -f dist/xcframework/NvRuntime.xcframework.zip.sha256 ]; then
             shasum -a 256 dist/xcframework/NvRuntime.xcframework.zip | awk '{print $1}' > dist/xcframework/NvRuntime.xcframework.zip.sha256
           fi
+
+      - name: Build & package macOS CLI, runtime, and nv-skia-shell (arm64 + x64)
+        shell: bash
+        env:
+          VERSION: ${{ needs.verify-and-codegen.outputs.version }}
+        run: |
+          set -euo pipefail
+          export MACOSX_DEPLOYMENT_TARGET=13.0
+          for TARGET in aarch64-apple-darwin x86_64-apple-darwin; do
+            test -f "target/${TARGET}/release/libnv_runtime.a"
+            cargo build --locked --release -p nativeview-cli -p nativeview-runtime --target "$TARGET"
+            cargo build --locked --release -p nativeview-skia-shell --target "$TARGET" --features skia-metal
+            test -f "target/${TARGET}/release/libnv_runtime.a"
+
+            BIN_PATH="target/${TARGET}/release/nv"
+            strip "$BIN_PATH" || true
+            mkdir -p "dist/release-cli/${TARGET}" "dist/cli-bin/${TARGET}"
+            cp "$BIN_PATH" "dist/cli-bin/${TARGET}/nv"
+            CLI_STAGE="dist/stage/nv-v${VERSION}-${TARGET}"
+            mkdir -p "$CLI_STAGE"
+            cp "$BIN_PATH" "${CLI_STAGE}/nv"
+            [ -f LICENSE ] && cp LICENSE "$CLI_STAGE/" || true
+            [ -f README.md ] && cp README.md "$CLI_STAGE/" || true
+            tar -cJf "dist/release-cli/${TARGET}/nv-v${VERSION}-${TARGET}.tar.xz" -C dist/stage "nv-v${VERSION}-${TARGET}"
+
+            mkdir -p "dist/release-runtimes/${TARGET}"
+            RT_STAGE="dist/stage/libnv_runtime-v${VERSION}-${TARGET}"
+            mkdir -p "${RT_STAGE}/include"
+            cp "target/${TARGET}/release/libnv_runtime.a" "${RT_STAGE}/"
+            if [ -f "target/${TARGET}/release/libnv_runtime.dylib" ]; then
+              cp "target/${TARGET}/release/libnv_runtime.dylib" "${RT_STAGE}/"
+            fi
+            cp packages/core/host-cxx/include/nv/generated/nv_abi.generated.h "${RT_STAGE}/include/"
+            tar --zstd -cf "dist/release-runtimes/${TARGET}/libnv_runtime-v${VERSION}-${TARGET}.tar.zst" -C dist/stage "libnv_runtime-v${VERSION}-${TARGET}"
+
+            SKIA_STAGE="dist/stage/nv-skia-shell-v${VERSION}-${TARGET}"
+            mkdir -p "$SKIA_STAGE"
+            cp "target/${TARGET}/release/nativeview-skia-shell" "${SKIA_STAGE}/nv-skia-shell"
+            tar --zstd -cf "dist/release-runtimes/${TARGET}/nv-skia-shell-v${VERSION}-${TARGET}.tar.zst" -C dist/stage "nv-skia-shell-v${VERSION}-${TARGET}"
+          done
 
       - name: Upload XCFramework artifact
         uses: actions/upload-artifact@v4
@@ -336,8 +331,56 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+      - name: Upload macOS arm64 CLI release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-cli-aarch64-apple-darwin
+          path: dist/release-cli/aarch64-apple-darwin/*
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload macOS x64 CLI release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-cli-x86_64-apple-darwin
+          path: dist/release-cli/x86_64-apple-darwin/*
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload macOS arm64 raw CLI binary for npm staging
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-bin-aarch64-apple-darwin
+          path: dist/cli-bin/aarch64-apple-darwin/*
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload macOS x64 raw CLI binary for npm staging
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-bin-x86_64-apple-darwin
+          path: dist/cli-bin/x86_64-apple-darwin/*
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload macOS arm64 runtime release archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-runtimes-aarch64-apple-darwin
+          path: dist/release-runtimes/aarch64-apple-darwin/*
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Upload macOS x64 runtime release archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-runtimes-x86_64-apple-darwin
+          path: dist/release-runtimes/x86_64-apple-darwin/*
+          if-no-files-found: error
+          overwrite: true
+
   build-runtimes:
-    name: Stage 2 · Runtimes (${{ matrix.target }})
+    name: Stage 2 · CLI & Runtimes (${{ matrix.target }})
     needs: verify-and-codegen
     runs-on: ${{ matrix.os }}
     permissions:
@@ -346,30 +389,26 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: aarch64-apple-darwin
-            os: macos-15
-            kind: unix-desktop
-            skia_feature: skia-metal
-          - target: x86_64-apple-darwin
-            os: macos-15
-            kind: unix-desktop
-            skia_feature: skia-metal
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-22.04
             kind: unix-desktop
             skia_feature: skia-vulkan
+            bin_name: nv
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-22.04-arm
             kind: unix-desktop
             skia_feature: skia-vulkan
+            bin_name: nv
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             kind: windows-desktop
             skia_feature: skia-d3d
+            bin_name: nv.exe
           - target: android-all
             os: ubuntu-22.04
             kind: android
             skia_feature: ''
+            bin_name: ''
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -390,6 +429,8 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           key: runtimes-${{ matrix.target }}
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/ci/') }}
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -399,44 +440,78 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config zstd clang
 
-      - name: Install zstd on macOS
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          set -euo pipefail
-          command -v zstd >/dev/null 2>&1 || brew install zstd
-
       - name: Setup JDK 17 (android-all)
         if: matrix.kind == 'android'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android NDK (android-all)
+      - name: Setup Android SDK & NDK (android-all)
         if: matrix.kind == 'android'
-        uses: android-actions/setup-android@v3
-
-      - name: Materialize ABI headers
         shell: bash
         run: |
           set -euo pipefail
-          cargo xtask codegen abi
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK root not found at '$SDK_ROOT'."
+            exit 1
+          fi
+          {
+            echo "ANDROID_HOME=${SDK_ROOT}"
+            echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
+          } >> "$GITHUB_ENV"
+          SDKMANAGER=""
+          if [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -mindepth 3 -maxdepth 3 -path '*/bin/sdkmanager' -type f -executable 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under '${SDK_ROOT}/cmdline-tools/*/bin'."
+            exit 1
+          fi
+          dirname "$SDKMANAGER" >> "$GITHUB_PATH"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
 
-      - name: Build & package Unix desktop runtime and nv-skia-shell
+      - name: Download generated ABI archive
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi
+
+      - name: Unpack generated ABI files
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xzf dist/generated-abi/generated-abi.tar.gz
+          test -f packages/core/host-cxx/include/nv/generated/nv_abi.generated.h
+
+      - name: Build & package Unix desktop CLI, runtime, and nv-skia-shell
         if: matrix.kind == 'unix-desktop'
         shell: bash
         env:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}
           TARGET: ${{ matrix.target }}
           SKIA_FEATURE: ${{ matrix.skia_feature }}
+          BIN_NAME: ${{ matrix.bin_name }}
         run: |
           set -euo pipefail
           cargo rustc --locked --release -p nativeview-runtime --target "$TARGET" --crate-type staticlib
-          cargo build --locked --release -p nativeview-runtime --target "$TARGET"
+          cargo build --locked --release -p nativeview-cli -p nativeview-runtime --target "$TARGET"
           cargo build --locked --release -p nativeview-skia-shell --target "$TARGET" --features "$SKIA_FEATURE"
 
-          mkdir -p dist/release
+          BIN_PATH="target/${TARGET}/release/${BIN_NAME}"
+          strip "$BIN_PATH" || true
+          mkdir -p dist/release "dist/cli-bin/${TARGET}"
+          cp "$BIN_PATH" "dist/cli-bin/${TARGET}/${BIN_NAME}"
+          CLI_STAGE="dist/stage/nv-v${VERSION}-${TARGET}"
+          mkdir -p "$CLI_STAGE"
+          cp "$BIN_PATH" "${CLI_STAGE}/${BIN_NAME}"
+          [ -f LICENSE ] && cp LICENSE "$CLI_STAGE/" || true
+          [ -f README.md ] && cp README.md "$CLI_STAGE/" || true
+          tar -cJf "dist/release/nv-v${VERSION}-${TARGET}.tar.xz" -C dist/stage "nv-v${VERSION}-${TARGET}"
+
           RT_STAGE="dist/stage/libnv_runtime-v${VERSION}-${TARGET}"
           mkdir -p "${RT_STAGE}/include"
           cp "target/${TARGET}/release/libnv_runtime.a" "${RT_STAGE}/"
@@ -453,21 +528,29 @@ jobs:
           cp "target/${TARGET}/release/nativeview-skia-shell" "${SKIA_STAGE}/nv-skia-shell"
           tar --zstd -cf "dist/release/nv-skia-shell-v${VERSION}-${TARGET}.tar.zst" -C dist/stage "nv-skia-shell-v${VERSION}-${TARGET}"
 
-      - name: Build & package Windows runtime, nv-skia-shell, and nv_accessibility_windows
+      - name: Build & package Windows CLI, runtime, nv-skia-shell, and nv_accessibility_windows
         if: matrix.kind == 'windows-desktop'
         shell: pwsh
         env:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}
           TARGET: ${{ matrix.target }}
           SKIA_FEATURE: ${{ matrix.skia_feature }}
+          BIN_NAME: ${{ matrix.bin_name }}
         run: |
           $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
           cargo rustc --locked --release -p nativeview-runtime --target $env:TARGET --crate-type staticlib
-          cargo build --locked --release -p nativeview-runtime --target $env:TARGET
+          cargo build --locked --release -p nativeview-cli -p nativeview-runtime --target $env:TARGET
           cargo build --locked --release -p nativeview-skia-shell --target $env:TARGET --features $env:SKIA_FEATURE
           cargo build --locked --release -p nativeview-accessibility-windows --target $env:TARGET
 
-          New-Item -ItemType Directory -Force -Path "dist/release" | Out-Null
+          $binPath = "target/$env:TARGET/release/$env:BIN_NAME"
+          New-Item -ItemType Directory -Force -Path "dist/release", "dist/cli-bin/$env:TARGET", "dist/stage/nv-v$env:VERSION-$env:TARGET" | Out-Null
+          Copy-Item $binPath "dist/cli-bin/$env:TARGET/$env:BIN_NAME"
+          Copy-Item $binPath "dist/stage/nv-v$env:VERSION-$env:TARGET/$env:BIN_NAME"
+          if (Test-Path LICENSE) { Copy-Item LICENSE "dist/stage/nv-v$env:VERSION-$env:TARGET/" }
+          if (Test-Path README.md) { Copy-Item README.md "dist/stage/nv-v$env:VERSION-$env:TARGET/" }
+          Compress-Archive -Path "dist/stage/nv-v$env:VERSION-$env:TARGET/*" -DestinationPath "dist/release/nv-v$env:VERSION-$env:TARGET.zip" -Force
 
           $rtStage = "dist/stage/libnv_runtime-v$env:VERSION-$env:TARGET"
           New-Item -ItemType Directory -Force -Path "$rtStage/include" | Out-Null
@@ -505,7 +588,7 @@ jobs:
         run: |
           set -euo pipefail
           NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
-          if [ -z "$NDK_HOME" ]; then
+          if [ -z "$NDK_HOME" ] || [ ! -d "$NDK_HOME" ]; then
             sdkmanager --install "ndk;27.2.12479018"
             NDK_HOME="${ANDROID_HOME}/ndk/27.2.12479018"
           fi
@@ -530,8 +613,10 @@ jobs:
             export "AR_${target//-/_}=${TOOLCHAIN}/llvm-ar"
 
             cargo rustc --locked --release -p nativeview-runtime --target "$target" --crate-type staticlib
+            cargo rustc --locked --release -p nativeview-image --features c-api --target "$target" --lib --crate-type cdylib -- -C link-arg=-Wl,-soname,libnativeview_image.so
             mkdir -p "${STAGE}/lib/${abi}" "${STAGE}/jniLibs/${abi}"
             cp "target/${target}/release/libnv_runtime.a" "${STAGE}/lib/${abi}/"
+            cp "target/${target}/release/libnativeview_image.so" "${STAGE}/jniLibs/${abi}/"
 
             if [ -f hosts/android-shell/CMakeLists.txt ]; then
               cmake -S hosts/android-shell -B "build/android-shell-${abi}" -G Ninja \
@@ -539,9 +624,12 @@ jobs:
                 -DANDROID_ABI="${abi}" \
                 -DANDROID_PLATFORM=android-24 \
                 -DCMAKE_BUILD_TYPE=Release \
-                -DNV_RUNTIME_PREBUILT_LIB="${PWD}/target/${target}/release/libnv_runtime.a"
+                -DNV_RUNTIME_PREBUILT_LIB="${PWD}/target/${target}/release/libnv_runtime.a" \
+                -DNV_IMAGE_CACHE_PREBUILT_LIB="${PWD}/target/${target}/release/libnativeview_image.so"
               cmake --build "build/android-shell-${abi}"
               find "build/android-shell-${abi}" -name 'libnv_android_shell.so' -exec cp {} "${STAGE}/jniLibs/${abi}/" \;
+              test -f "${STAGE}/jniLibs/${abi}/libnv_android_shell.so"
+              test -f "${STAGE}/jniLibs/${abi}/libnativeview_image.so"
             fi
           done
 
@@ -555,9 +643,18 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+      - name: Upload raw CLI binary for npm staging
+        if: matrix.kind != 'android'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-bin-${{ matrix.target }}
+          path: dist/cli-bin/${{ matrix.target }}/*
+          if-no-files-found: error
+          overwrite: true
+
   build-sdk:
     name: Stage 2 · Unified SDK (.tar.gz + .tar.zst)
-    needs: [verify-and-codegen, build-xcframework, build-runtimes]
+    needs: [verify-and-codegen, build-apple, build-runtimes]
     runs-on: ubuntu-22.04
     permissions:
       contents: read
@@ -565,18 +662,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-
       - name: Install zstd
         shell: bash
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends zstd
+
+      - name: Download generated ABI archive
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi
+
+      - name: Unpack generated ABI files
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xzf dist/generated-abi/generated-abi.tar.gz
+          test -f packages/core/host-cxx/include/nv/generated/nv_abi.generated.h
 
       - name: Download prebuilt archives for sdk-manifest.json checksums
         uses: actions/download-artifact@v4
@@ -593,7 +697,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/sdk
-          scripts/package-sdk.sh --version "$VERSION" --out dist/sdk --artifacts-dir dist/prebuilt-inputs
+          scripts/package-sdk.sh --version "$VERSION" --out dist/sdk --artifacts-dir dist/prebuilt-inputs --skip-codegen
           test -f "dist/sdk/nativeview-sdk-v${VERSION}.tar.gz"
           test -f "dist/sdk/nativeview-sdk-v${VERSION}.tar.zst"
 
@@ -609,7 +713,7 @@ jobs:
 
   build-npm-stage:
     name: Stage 2 · npm Dist & Platform Staging
-    needs: [verify-and-codegen, build-cli, build-xcframework]
+    needs: [verify-and-codegen, build-apple, build-runtimes]
     runs-on: ubuntu-22.04
     permissions:
       contents: read
@@ -617,16 +721,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      - name: Download generated ABI archive
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi
 
       - name: Download CLI binaries
         uses: actions/download-artifact@v4
@@ -660,7 +764,8 @@ jobs:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}
         run: |
           set -euo pipefail
-          cargo xtask codegen abi
+          tar -xzf dist/generated-abi/generated-abi.tar.gz
+          test -f packages/core/host-cxx/include/nv/generated/nv_abi.generated.h
           mkdir -p dist/cli-binaries dist/npm-stage
           for dir in dist/cli-raw/cli-bin-*; do
             triple="${dir##*cli-bin-}"
@@ -684,7 +789,7 @@ jobs:
   # ---------------------------------------------------------------------------
   github-release:
     name: Stage 3 · GitHub Release & Provenance
-    needs: [verify-and-codegen, build-cli, build-xcframework, build-runtimes, build-sdk, build-npm-stage]
+    needs: [verify-and-codegen, build-apple, build-runtimes, build-sdk, build-npm-stage]
     if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
     runs-on: ubuntu-22.04
     environment: release
@@ -802,6 +907,10 @@ jobs:
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          key: publish-crates
+          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/ci/') }}
 
       - name: Detect crates.io auth mode (OIDC vs RC bootstrap token)
         id: auth-mode
@@ -892,7 +1001,7 @@ jobs:
 
       - name: Setup JDK 21
         if: steps.maven-check.outputs.skip_upload != 'true'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -900,11 +1009,45 @@ jobs:
 
       - name: Setup Android SDK & NDK
         if: steps.maven-check.outputs.skip_upload != 'true'
-        uses: android-actions/setup-android@v3
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK root not found at '$SDK_ROOT'."
+            exit 1
+          fi
+          {
+            echo "ANDROID_HOME=${SDK_ROOT}"
+            echo "ANDROID_SDK_ROOT=${SDK_ROOT}"
+          } >> "$GITHUB_ENV"
+          SDKMANAGER=""
+          if [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -mindepth 3 -maxdepth 3 -path '*/bin/sdkmanager' -type f -executable 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under '${SDK_ROOT}/cmdline-tools/*/bin'."
+            exit 1
+          fi
+          dirname "$SDKMANAGER" >> "$GITHUB_PATH"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
 
-      - name: Setup Rust toolchain (for ABI codegen)
+          PACKAGES=()
+          [ -d "${SDK_ROOT}/platforms/android-36" ] || PACKAGES+=("platforms;android-36")
+          [ -d "${SDK_ROOT}/build-tools/36.0.0" ] || PACKAGES+=("build-tools;36.0.0")
+          [ -x "${SDK_ROOT}/cmake/3.22.1/bin/cmake" ] || PACKAGES+=("cmake;3.22.1")
+          if [ "${#PACKAGES[@]}" -gt 0 ]; then
+            "$SDKMANAGER" --install "${PACKAGES[@]}"
+          fi
+
+      - name: Download generated ABI archive
         if: steps.maven-check.outputs.skip_upload != 'true'
-        uses: dtolnay/rust-toolchain@stable
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi
 
       - name: Download Android 4-ABI runtime archive
         if: steps.maven-check.outputs.skip_upload != 'true'
@@ -924,6 +1067,14 @@ jobs:
           ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.GPG_PASSPHRASE }}
         run: |
           set -euo pipefail
+          if [ -n "${ORG_GRADLE_PROJECT_signingInMemoryKey:-}" ] && [[ "${ORG_GRADLE_PROJECT_signingInMemoryKey}" != *"-----BEGIN PGP PRIVATE KEY BLOCK-----"* ]]; then
+            ORG_GRADLE_PROJECT_signingInMemoryKey="$(printf '%s' "$ORG_GRADLE_PROJECT_signingInMemoryKey" | tr -d '[:space:]' | base64 --decode)"
+            export ORG_GRADLE_PROJECT_signingInMemoryKey
+          fi
+          if [ -n "${ORG_GRADLE_PROJECT_signingInMemoryKey:-}" ] && [[ "${ORG_GRADLE_PROJECT_signingInMemoryKey}" != *"-----BEGIN PGP PRIVATE KEY BLOCK-----"* ]]; then
+            echo "::error::GPG_SIGNING_KEY does not contain an ASCII-armored PGP private key block even after base64 decoding."
+            exit 1
+          fi
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends zstd cmake ninja-build
           NDK_HOME="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
@@ -932,15 +1083,16 @@ jobs:
             NDK_HOME="${ANDROID_HOME}/ndk/27.2.12479018"
           fi
           export ANDROID_NDK_HOME="$NDK_HOME"
-          sdkmanager --install "cmake;3.22.1"
+          [ -x "${ANDROID_HOME}/cmake/3.22.1/bin/cmake" ] || sdkmanager --install "cmake;3.22.1"
           test -d "$ANDROID_NDK_HOME"
           test -x "${ANDROID_HOME}/cmake/3.22.1/bin/cmake"
-          cargo xtask codegen abi
+          tar -xzf dist/generated-abi/generated-abi.tar.gz
+          test -f packages/core/host-java/src/main/java/io/github/nativeview/host/generated/NvRuntimeAbi.java
           mkdir -p dist/android-unpacked
           tar --zstd -xf "dist/android-runtime/libnv_runtime-v${VERSION}-android-all.tar.zst" -C dist/android-unpacked
           export NV_ANDROID_RUNTIME_DIR
           NV_ANDROID_RUNTIME_DIR="${PWD}/dist/android-unpacked/libnv_runtime-v${VERSION}-android-all"
-          ./gradlew -c gradle/publish-settings.gradle.kts -PnativeviewVersion="$VERSION" publishAndReleaseToMavenCentral --no-daemon
+          ./gradlew -c gradle/publish-settings.gradle.kts -PnativeviewVersion="$VERSION" publishAndReleaseToMavenCentral --no-daemon --no-parallel
 
       - name: Poll repo1.maven.org for HTTP 200 propagation (up to 35 min)
         shell: bash
@@ -988,7 +1140,7 @@ jobs:
 
   publish-swift-mirror:
     name: Stage 4c · SwiftPM Mirror (nativeview-swift)
-    needs: [verify-and-codegen, github-release, build-xcframework]
+    needs: [verify-and-codegen, github-release, build-apple]
     if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
     runs-on: ubuntu-22.04
     environment: release
@@ -1007,8 +1159,11 @@ jobs:
           owner: nativeview
           repositories: nativeview-swift
 
-      - name: Setup Rust toolchain (for ABI codegen)
-        uses: dtolnay/rust-toolchain@stable
+      - name: Download generated ABI archive
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi
 
       - name: Download XCFramework archive
         uses: actions/download-artifact@v4
@@ -1034,7 +1189,8 @@ jobs:
             exit "$LS_RC"
           fi
 
-          cargo xtask codegen abi
+          tar -xzf dist/generated-abi/generated-abi.tar.gz
+          test -f packages/core/host-cxx/include/nv/generated/nv_abi.generated.h
           python3 scripts/stage-swift-mirror.py \
             --version "$VERSION" \
             --xcframework-zip dist/xcframework/NvRuntime.xcframework.zip \
@@ -1043,6 +1199,9 @@ jobs:
           git clone "$REMOTE_URL" dist/nativeview-swift-repo
           (
             cd dist/nativeview-swift-repo
+            if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+              git symbolic-ref HEAD refs/heads/main
+            fi
             git config user.name "nativeview-release-bot[bot]"
             git config user.email "release-bot@nativeview.org"
             find . -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
@@ -1081,11 +1240,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Rust toolchain (for ABI codegen)
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
+      - name: Download generated ABI archive
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi
 
       - name: Setup Flutter & Dart SDK
         uses: subosito/flutter-action@v2
@@ -1093,19 +1252,20 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Materialize generated Dart files & publish 29 packages
+      - name: Unpack generated Dart files & publish 29 packages
         shell: bash
         env:
           VERSION: ${{ needs.verify-and-codegen.outputs.version }}
         run: |
           set -euo pipefail
-          cargo xtask codegen abi
+          tar -xzf dist/generated-abi/generated-abi.tar.gz
+          test -f packages/core/host-cxx/include/nv/generated/nv_abi.generated.h
           flutter pub get
           scripts/publish-pub.sh --version "$VERSION" --skip-codegen
 
   publish-npm:
     name: Stage 4f · npm (@nativeview/*, OIDC)
-    needs: [verify-and-codegen, github-release, publish-maven, build-cli, build-xcframework]
+    needs: [verify-and-codegen, github-release, publish-maven, build-apple, build-runtimes]
     if: ${{ needs.verify-and-codegen.outputs.dry_run != 'true' }}
     runs-on: ubuntu-22.04
     environment: release
@@ -1116,14 +1276,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Rust toolchain (for ABI codegen)
-        uses: dtolnay/rust-toolchain@stable
-
       - name: Setup Node.js 22 & npm >= 11.5.1
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          registry-url: 'https://registry.npmjs.org'
 
       - name: Upgrade npm CLI for OIDC Trusted Publishing
         shell: bash
@@ -1131,6 +1287,12 @@ jobs:
           set -euo pipefail
           npm install -g 'npm@^11.5.1'
           npm --version
+
+      - name: Download generated ABI archive
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-abi
+          path: dist/generated-abi
 
       - name: Download CLI binaries
         uses: actions/download-artifact@v4
@@ -1165,12 +1327,20 @@ jobs:
           NPM_BOOTSTRAP_TOKEN: ${{ secrets.NPM_BOOTSTRAP_TOKEN }}
         run: |
           set -euo pipefail
+          NPMRC_FILE="${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}"
           if [ -n "${NPM_BOOTSTRAP_TOKEN:-}" ]; then
             export NODE_AUTH_TOKEN="$NPM_BOOTSTRAP_TOKEN"
+            printf "//registry.npmjs.org/:_authToken=\${NODE_AUTH_TOKEN}\n" > "$NPMRC_FILE"
+            chmod 600 "$NPMRC_FILE"
           else
             unset NODE_AUTH_TOKEN
+            if [ -f "$NPMRC_FILE" ]; then
+              grep -v '_authToken' "$NPMRC_FILE" > "${NPMRC_FILE}.tmp" || true
+              mv "${NPMRC_FILE}.tmp" "$NPMRC_FILE"
+            fi
           fi
-          cargo xtask codegen abi
+          tar -xzf dist/generated-abi/generated-abi.tar.gz
+          test -f packages/core/host-cxx/include/nv/generated/nv_abi.generated.h
           mkdir -p dist/cli-binaries
           for dir in dist/cli-raw/cli-bin-*; do
             triple="${dir##*cli-bin-}"
@@ -1239,6 +1409,9 @@ jobs:
 
           (
             cd dist/homebrew-tap
+            if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+              git symbolic-ref HEAD refs/heads/main
+            fi
             git config user.name "nativeview-release-bot[bot]"
             git config user.email "release-bot@nativeview.org"
             if git diff --quiet -- Formula/nativeview.rb && [ -z "$(git status --porcelain -- Formula/nativeview.rb)" ]; then
@@ -1298,7 +1471,7 @@ jobs:
         uses: dart-lang/setup-dart@v1
 
       - name: Setup JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'

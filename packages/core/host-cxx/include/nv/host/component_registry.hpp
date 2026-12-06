@@ -151,6 +151,12 @@ class PaintComponent {
   /// Releases device/GPU-bound cached resources (e.g. D2D render-target reset) while keeping
   /// portable per-node snapshot state intact.
   virtual void prune_resources() noexcept {}
+
+  /// Responds to OS memory pressure (`NV_MEMORY_PRESSURE_*`); defaults to `prune_resources()`
+  /// at `NV_MEMORY_PRESSURE_BACKGROUND` or higher.
+  virtual void on_memory_pressure(NvMemoryPressureLevel level) noexcept {
+    if (level >= NV_MEMORY_PRESSURE_BACKGROUND) prune_resources();
+  }
 };
 
 /// Backend-independent contract for table-driven native-widget/view components (`webview`, `video`,
@@ -194,6 +200,12 @@ class NativeViewComponent {
 
   /// Releases device/GPU/decoded cached resources (e.g. hibernation) while keeping per-node state.
   virtual void prune_resources() noexcept {}
+
+  /// Responds to OS memory pressure (`NV_MEMORY_PRESSURE_*`); defaults to `prune_resources()`
+  /// at `NV_MEMORY_PRESSURE_BACKGROUND` or higher.
+  virtual void on_memory_pressure(NvMemoryPressureLevel level) noexcept {
+    if (level >= NV_MEMORY_PRESSURE_BACKGROUND) prune_resources();
+  }
 };
 
 /// Slot-indexed 128-slot registry bridging `PaintComponent` + `NativeViewComponent` into a host's
@@ -359,6 +371,10 @@ class ComponentRegistry {
   void for_each_native(Fn&& fn) const { for (const auto& n : native_plugins_) fn(*n); }
   void clear_plugins() noexcept { for (auto& p : paint_plugins_) p->clear(); for (auto& n : native_plugins_) n->clear(); }
   void prune_resources() noexcept { for (auto& p : paint_plugins_) p->prune_resources(); for (auto& n : native_plugins_) n->prune_resources(); }
+  void notify_memory_pressure(NvMemoryPressureLevel level) noexcept {
+    for (auto& p : paint_plugins_) p->on_memory_pressure(level);
+    for (auto& n : native_plugins_) n->on_memory_pressure(level);
+  }
 
   void reset_binding() noexcept {
     bound_epoch_ = kNoEpoch;

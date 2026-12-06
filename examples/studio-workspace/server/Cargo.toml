@@ -11,11 +11,11 @@ name = "studio-sync-server"
 path = "src/main.rs"
 
 [dependencies]
-nativeview-studio-workspace = { version = "0.1.0", path = "..", features = ["web"] }
+nativeview-studio-workspace-app = { version = "0.1.0", path = "..", features = ["web"] }
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-sync = { workspace = true }
-nativeview-sync-dioxus = { workspace = true }
-nativeview-sync-server = { workspace = true }
+nativeview-sync-view = { workspace = true }
+nativeview-sync-server = { version = "0.1.0", path = "../../../packages/framework/sync-server" }
 nativeview-wire = { workspace = true, features = ["client", "server"] }
 nativeview-http-hyper = { workspace = true }
 nativeview-server = { workspace = true }

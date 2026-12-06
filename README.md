@@ -1,6 +1,6 @@
 # Native View Engine (`nv`)
 
-**Native View Engine (`nv`)** is a native-speed, multi-backend cross-platform UI engine written in Rust and C++20. Write declarative UI once in Rust (Dioxus 0.7 `rsx!` + fine-grained signals, or any custom frontend) and drive **real platform-native views**, **GPU/Skia canvases**, and **Web WASM + Semantic HTML5 SSR** from one zero-copy binary ABI — with sub-second agentic hot reload and zero JS VM overhead.
+**Native View Engine (`nv`)** is a native-speed, multi-backend cross-platform UI engine written in Rust and C++20. Write declarative UI once in Rust (`nativeview-view` `view!` + fine-grained signals, or any custom frontend) and drive **real platform-native views**, **GPU/Skia canvases**, and **Web WASM + Semantic HTML5 SSR** from one zero-copy binary ABI — with sub-second agentic hot reload and zero JS VM overhead.
 
 [Documentation](https://nativeview.github.io/nativeview/docs) · [Live Progress](https://nativeview.github.io/nativeview/progress) · [Live Benchmarks](https://nativeview.github.io/nativeview/benchmarks) · [Examples](https://nativeview.github.io/nativeview/examples) · [Changelog](docs/CHANGELOG.md) · [Roadmap](docs/BACKLOG.md)
 
@@ -105,7 +105,7 @@ Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified ·
 ## Architecture at a Glance
 
 ```text
-Rust App (Dioxus 0.7 rsx! via nativeview-dioxus, or any NvApp frontend)
+Rust App (nativeview-view view! + signals, or any NvApp frontend)
   │  Single-source #[derive(NvAbi)] & #[nativeview_hybrid_spec] (ABI v14)
   │  nv_get_interface(1..=6): Surface | Layout | Component | Dev | Host | DirectHost (6)
   │  Bit-packed NodeStore tables → NV02 wire slabs → single zero-copy NvSceneView

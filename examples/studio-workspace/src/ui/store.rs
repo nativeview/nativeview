@@ -1,4 +1,4 @@
-//! Fine-grained reactive Studio store: one Dioxus `Signal` per UI domain projected from the
+//! Fine-grained reactive Studio store: one [`LocalSignal`] per UI domain projected from the
 //! authoritative `Arc<Mutex<WorkspaceState>>` (shared with the `NvApp` module for persistence,
 //! host events, and time travel).
 //!
@@ -10,10 +10,13 @@
 
 use std::sync::{Arc, Mutex};
 
-use dioxus_core::{consume_context, provide_root_context, try_consume_context};
-use dioxus_signals::{CopyValue, ReadableExt, Signal, WritableExt};
-use nativeview_dioxus::traits::{ReactiveTraitStore, use_trait_store};
+use nativeview_interop::traits::{ReactiveTraitStore, use_trait_store};
+use nativeview_reactive::{
+    LocalSignal, ScopeId, StoredValue, batch, provide_context_in_scope, try_use_context,
+};
 
+use super::islands::IslandsSnapshot;
+use super::palette::CommandPaletteState;
 use crate::routes::StudioRoute;
 use crate::sdk::StudioHostServices;
 use crate::state::{
@@ -21,8 +24,6 @@ use crate::state::{
     SyncTelemetryState, TaskItem, WorkbenchState, WorkspaceDoc, WorkspaceState,
 };
 use crate::traits::{StudioCompactModeTrait, sync_reactive_trait_store};
-use super::islands::IslandsSnapshot;
-use super::palette::CommandPaletteState;
 
 /// The authoritative workspace state shared with `StudioWorkspaceModule`.
 pub type SharedWorkspace = Arc<Mutex<WorkspaceState>>;
@@ -127,11 +128,11 @@ macro_rules! studio_domains {
         /// Context-provided reactive store: `Copy` handle of per-domain signals.
         #[derive(Clone, Copy, PartialEq)]
         pub struct StudioStore {
-            backing: CopyValue<SharedWorkspace>,
-            services: CopyValue<Arc<StudioHostServices>>,
-            traits: CopyValue<ReactiveTraitStore>,
+            backing: StoredValue<SharedWorkspace>,
+            services: StoredValue<Arc<StudioHostServices>>,
+            traits: StoredValue<ReactiveTraitStore>,
             owns_traits: bool,
-            $(pub $field: Signal<$Domain>),+
+            $(pub $field: LocalSignal<$Domain>),+
         }
 
         impl StudioStore {
@@ -146,23 +147,24 @@ macro_rules! studio_domains {
                     DomainValues::project(&guard)
                 };
                 Self {
-                    backing: CopyValue::new(backing),
-                    services: CopyValue::new(services),
-                    traits: CopyValue::new(traits),
+                    backing: StoredValue::new_in_scope(ScopeId::ROOT, backing),
+                    services: StoredValue::new_in_scope(ScopeId::ROOT, services),
+                    traits: StoredValue::new_in_scope(ScopeId::ROOT, traits),
                     owns_traits,
-                    $($field: Signal::new(values.$field)),+
+                    $($field: LocalSignal::new_in_scope(ScopeId::ROOT, values.$field)),+
                 }
             }
 
             fn publish(&self, state: &WorkspaceState) -> DomainMask {
                 let mut mask = DomainMask::NONE;
-                $(
-                    if self.$field.peek().differs(state) {
-                        let mut sig = self.$field;
-                        sig.set($Domain::project(state));
-                        mask = mask.union(DomainMask::$Bit);
-                    }
-                )+
+                batch(|| {
+                    $(
+                        if self.$field.with_untracked(|cur| cur.differs(state)) {
+                            self.$field.set($Domain::project(state));
+                            mask = mask.union(DomainMask::$Bit);
+                        }
+                    )+
+                });
                 mask
             }
         }
@@ -299,11 +301,11 @@ impl WorkbenchDomain {
 impl StudioStore {
     /// Creates the store and provides it at the surface's root scope (to every view, and to the
     /// owning module via [`Self::from_root`]): syncs the host's live appearance/locale first
-    /// (authoritative from frame one) and reuses `DioxusSurface`'s root [`ReactiveTraitStore`]
+    /// (authoritative from frame one) and reuses `ReactiveRuntimeApp`'s root [`ReactiveTraitStore`]
     /// when present so host `SERVICE_WINDOW` insets (`KeyboardInsets`, `SafeAreaInsets`) flow
     /// unshadowed into mounted Studio components.
     pub fn mount(backing: SharedWorkspace, services: Arc<StudioHostServices>) -> Self {
-        let direct_host = nativeview_dioxus::try_use_direct_host();
+        let direct_host = nativeview_app::try_use_direct_host();
         let (traits, owns_traits) = {
             let mut guard = backing.lock().unwrap_or_else(|e| e.into_inner());
             guard.sync_system_env(direct_host.as_ref(), &services);
@@ -312,16 +314,18 @@ impl StudioStore {
                 root_traits.set::<StudioCompactModeTrait>(false);
                 (root_traits, false)
             } else {
-                (ReactiveTraitStore::new(guard.trait_store().clone()), true)
+                (ReactiveTraitStore::new_root(guard.trait_store().clone()), true)
             }
         };
-        provide_root_context(Self::create(backing, services, traits, owns_traits))
+        let store = Self::create(backing, services, traits, owns_traits);
+        provide_context_in_scope(ScopeId::ROOT, store);
+        store
     }
 
-    /// The store of the surface whose root scope is current (`DioxusSurface::in_root_scope`),
+    /// The store of the surface whose root scope is current (`ReactiveRuntimeApp::in_root_scope`),
     /// once mounted.
     pub fn from_root() -> Option<Self> {
-        try_consume_context::<Self>()
+        try_use_context::<Self>()
     }
 
     /// Mutates the authoritative state, syncs the reactive trait store, and republishes only the
@@ -332,41 +336,44 @@ impl StudioStore {
 
     /// [`Self::update`] that also reports which domains were republished.
     pub fn update_masked<R>(&self, f: impl FnOnce(&mut WorkspaceState) -> R) -> (R, DomainMask) {
-        let backing = self.backing.cloned();
+        let backing = self.backing.with(Arc::clone);
         let mut guard = backing.lock().unwrap_or_else(|e| e.into_inner());
         let out = f(&mut guard);
-        let _ = sync_reactive_trait_store(&self.traits.read(), &guard.current, &guard.system_env);
+        self.traits.with(|tr| {
+            let _ = sync_reactive_trait_store(tr, &guard.current, &guard.system_env);
+        });
         let mask = self.publish(&guard);
         (out, mask)
     }
 
     /// Read-only access to the authoritative state (e.g. Markdown export).
     pub fn with<R>(&self, f: impl FnOnce(&WorkspaceState) -> R) -> R {
-        let backing = self.backing.cloned();
+        let backing = self.backing.with(Arc::clone);
         let guard = backing.lock().unwrap_or_else(|e| e.into_inner());
         f(&guard)
     }
 
     /// Host capability services (`nativeview-clipboard`, `nativeview-system-env`).
     pub fn services(&self) -> Arc<StudioHostServices> {
-        self.services.cloned()
+        self.services.with(Arc::clone)
     }
 
-    /// The reactive environment trait store (either the `DioxusSurface` root store or a standalone
-    /// fallback store when mounted outside `DioxusSurface`).
+    /// The reactive environment trait store (either the `ReactiveRuntimeApp` root store or a
+    /// standalone fallback store when mounted outside `ReactiveRuntimeApp`).
     pub fn traits(&self) -> ReactiveTraitStore {
-        self.traits.cloned()
+        self.traits.get()
     }
 
     /// `true` iff [`Self::mount`] created a standalone [`ReactiveTraitStore`] because no ancestor
-    /// `DioxusSurface` root store existed (so `StudioWorkspaceApp` must wrap `<StudioShell>` in
-    /// `<TraitProvider>`).
+    /// `ReactiveRuntimeApp` root store existed (so `StudioWorkspaceApp` must wrap `StudioShell` in
+    /// `TraitProvider`).
     pub fn owns_traits(&self) -> bool {
         self.owns_traits
     }
 }
 
 /// The [`StudioStore`] provided at the surface root (every Studio view renders inside it).
+#[allow(clippy::expect_used)]
 pub fn use_studio() -> StudioStore {
-    consume_context::<StudioStore>()
+    try_use_context::<StudioStore>().expect("use_studio called outside StudioWorkspaceApp")
 }

@@ -2,16 +2,24 @@
 //! `:hover`/`:active`/`:focus-visible` + `CursorKind` showcase, `IconButton`, `Badge`, `Card`,
 //! `Separator`, and `Row`/`Col`/`Stack`.
 
-use nativeview_abi::{ColorRgba, FlexAlign};
-use nativeview_dioxus::prelude::*;
-use nativeview_motion::{write_transitions, Motion, TransitionSpec};
+use nativeview_abi::FlexAlign;
+use nativeview_motion::{write_transitions, TransitionSpec};
+use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::Interaction;
+use nativeview_tables::{CursorKind, FlexWrap, StylePatchExt};
 use nativeview_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Col,
     IconButton, Orientation, ScaledRow, Separator, Stack,
 };
+use nativeview_view::{component, table_fn, view, View};
 
 use crate::i18n_copy::copy;
-use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
+use crate::sections::focus_shortcuts_card::FocusAndShortcutsCard;
+use crate::sections::{
+    caption_muted_style, responsive_two_col, responsive_two_col_cell, title_text_style,
+    tv_focus_group, ui_bold_style, ui_muted_style, ui_text_style, SectionHeader,
+};
 use crate::shell::AppHandle;
 
 const CURSOR_DEMOS: [(&str, CursorKind); 6] = [
@@ -24,167 +32,171 @@ const CURSOR_DEMOS: [(&str, CursorKind); 6] = [
 ];
 
 #[component]
-pub fn OverviewSection(handle: AppHandle) -> Element {
-    let theme = use_theme();
-    let snap = handle.read_state();
-    let pseudo = snap.pseudo_locale;
-    let mut last_action = use_signal(|| "Ready — click any control".to_owned());
-    let mut loading_btn = use_signal(|| false);
+pub fn OverviewSection(handle: AppHandle) -> impl View {
+    let last_action = LocalSignal::new("Ready — click any control".to_owned());
+    let loading_btn = LocalSignal::new(false);
 
-    let text_primary = theme.text.primary;
-    let text_secondary = theme.text.secondary;
-    let text_muted = theme.text.tertiary;
-    let accent_text = theme.status.accent.text;
-    let surface_subtle = theme.surface.subtle;
-    let border = theme.border.default;
-    let scale = theme.text_scale;
-    let scale_pct = (scale * 100.0).round() as u32;
-    let cap_sz = theme.typography.caption.size;
-    let cap_lh = theme.typography.caption.line_height;
-    let ui_sz = theme.typography.ui.size;
-    let ui_lh = theme.typography.ui.line_height;
-    let body_sz = theme.typography.body.size;
-    let body_lh = theme.typography.body.line_height;
-    let title_sz = theme.typography.title.size;
-    let title_lh = theme.typography.title.line_height;
-    let display_sz = theme.typography.display_sm.size;
-    let display_lh = theme.typography.display_sm.line_height;
+    let pseudo = move || handle.read_state().pseudo_locale;
 
-    let hover_card_style = TypedStyle::new()
-        .padding_xy(14.0, 12.0)
-        .radius(10.0)
-        .bg(theme.surface.subtle)
-        .border(1.0, theme.border.default)
-        .cursor(CursorKind::Pointer)
-        .on_hover_with(|patch| {
-            patch
-                .bg(theme.status.accent.solid)
-                .border(1.0, theme.status.accent.text)
-        })
-        .on_active_with(|patch| patch.opacity(0.85))
-        .on_focus_visible_with(|patch| patch.border(2.0, theme.border.focus));
-
-    let hover_demo_label = copy(
-        "Hover, press, or focus me (:hover / :active / :focus-visible)",
-        pseudo,
-    );
-
-    rsx! {
-        view {
+    view! {
+        Node(
             test_id: "section-overview",
-            nv_style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
-
-            SectionHeader {
-                title: copy("Overview & Primitives", pseudo),
-                subtitle: copy("Core nativeview-ui building blocks: fine-grained signals, Button/IconButton matrices, pseudo-states + CursorKind, Badges, Cards, Separators, and Flex Stack/Row/Col.", pseudo),
-                tag: "8 Primitives".to_owned(),
-            }
+            style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
+        ) {
+            SectionHeader(
+                title: move || copy("Overview & Primitives", pseudo()),
+                subtitle: move || copy(
+                    "Core nativeview-ui building blocks: fine-grained signals, Button/IconButton matrices, pseudo-states + CursorKind, Badges, Cards, Separators, and Flex Stack/Row/Col.",
+                    pseudo(),
+                ),
+                tag: "8 Primitives",
+            )
 
             // Interactive Counter + Quick Telemetry Row
-            view {
-                nv_style: responsive_two_col(scale),
-
-                view {
-                    nv_style: responsive_two_col_cell(scale),
-                    Card {
-                        test_id: Some("ks-counter-card".to_owned()),
+            Node(style: move || responsive_two_col(use_theme().text_scale)) {
+                Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
+                    Card(
+                        test_id: "ks-counter-card",
                         variant: CardVariant::Elevated,
-                        padding: Some(16.0),
-                        gap: Some(12.0),
-                        ScaledRow {
-                            justify: Some("space-between".to_owned()),
-                            align: Some("center".to_owned()),
-                            stacked_align: Some(FlexAlign::FlexStart),
-                            text {
-                                nv_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).font_weight(700).color(accent_text),
-                                "{copy(\"INTERACTIVE COUNTER\", pseudo)}"
-                            }
-                            Badge {
-                                label: "Persisted Snapshot".to_owned(),
+                        padding: 16.0,
+                        gap: 12.0,
+                    ) {
+                        ScaledRow(
+                            justify: "space-between",
+                            align: "center",
+                            stacked_align: FlexAlign::FlexStart,
+                        ) {
+                            Text(
+                                move || copy("INTERACTIVE COUNTER", pseudo()),
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(theme.typography.caption.size)
+                                        .line_height_ratio(theme.typography.caption.line_height)
+                                        .font_weight(700)
+                                        .color(theme.status.accent.text)
+                                },
+                            )
+                            Badge(
+                                label: "Persisted Snapshot",
                                 variant: BadgeVariant::Success,
-                            }
+                            )
                         }
-                        text {
+                        Text(
+                            move || format!("Count: {}", handle.read_state().counter),
                             test_id: "ks-counter-value",
-                            nv_style: TypedStyle::new().font_size(display_sz).line_height_ratio(display_lh).font_weight(700).color(text_primary),
-                            "Count: {snap.counter}"
-                        }
-                        view {
-                            nv_table: crate::sections::tv_focus_group("ks-counter-shelf"),
-                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
-                            Button {
-                                id: Some("ks-counter-inc".to_owned()),
-                                test_id: Some("ks-counter-inc".to_owned()),
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.display_sm.size)
+                                    .line_height_ratio(theme.typography.display_sm.line_height)
+                                    .font_weight(700)
+                                    .color(theme.text.primary)
+                            },
+                        )
+                        Node(
+                            with: tv_focus_group("ks-counter-shelf"),
+                            style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                        ) {
+                            Button(
+                                id: "ks-counter-inc",
+                                test_id: "ks-counter-inc",
                                 variant: ButtonVariant::Primary,
                                 size: ButtonSize::Md,
-                                on_press: move |_| {
+                                on_press: move |()| {
                                     handle.update(|st| st.counter += 1);
                                     last_action.set("Incremented counter".to_owned());
                                 },
-                                text { "{copy(\"Increment +\", pseudo)}" }
+                            ) {
+                                Text(move || copy("Increment +", pseudo()))
                             }
-                            Button {
-                                test_id: Some("ks-counter-dec".to_owned()),
+                            Button(
+                                test_id: "ks-counter-dec",
                                 variant: ButtonVariant::Secondary,
                                 size: ButtonSize::Md,
-                                on_press: move |_| {
+                                on_press: move |()| {
                                     handle.update(|st| st.counter -= 1);
                                     last_action.set("Decremented counter".to_owned());
                                 },
-                                text { "{copy(\"Decrement -\", pseudo)}" }
+                            ) {
+                                Text(move || copy("Decrement -", pseudo()))
                             }
-                            Button {
-                                test_id: Some("ks-counter-reset".to_owned()),
+                            Button(
+                                test_id: "ks-counter-reset",
                                 variant: ButtonVariant::Outline,
                                 size: ButtonSize::Md,
-                                on_press: move |_| {
+                                on_press: move |()| {
                                     handle.update(|st| st.counter = 0);
                                     last_action.set("Reset counter to 0".to_owned());
                                 },
-                                text { "{copy(\"Reset\", pseudo)}" }
+                            ) {
+                                Text(move || copy("Reset", pseudo()))
                             }
                         }
                     }
                 }
 
                 // Interaction States (:hover / :active / :focus-visible) & CursorKind
-                view {
-                    nv_style: responsive_two_col_cell(scale),
-                    Card {
-                        test_id: Some("ks-cursor-card".to_owned()),
+                Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
+                    Card(
+                        test_id: "ks-cursor-card",
                         variant: CardVariant::Outlined,
-                        padding: Some(16.0),
-                        gap: Some(12.0),
-                        text {
-                            nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
-                            "{copy(\"Pseudo-States & CursorKind\", pseudo)}"
-                        }
-                        pressable {
+                        padding: 16.0,
+                        gap: 12.0,
+                    ) {
+                        Text(
+                            move || copy("Pseudo-States & CursorKind", pseudo()),
+                            style: title_text_style,
+                        )
+                        Node(
                             test_id: "ks-hover-demo",
-                            nv_style: hover_card_style,
-                            nv_table: nativeview_dioxus::table_attr::<Motion, _>(
-                                [TransitionSpec::all(150)],
-                                |tx, node, specs| write_transitions(tx, node, specs),
-                            ),
-                            onpress: move |_| {
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .padding_xy(14.0, 12.0)
+                                    .radius(10.0)
+                                    .bg(theme.surface.subtle)
+                                    .border(1.0, theme.border.default)
+                                    .cursor(CursorKind::Pointer)
+                                    .on_hover_with(|patch| {
+                                        patch
+                                            .bg(theme.status.accent.solid)
+                                            .border(1.0, theme.status.accent.text)
+                                    })
+                                    .on_active_with(|patch| patch.opacity(0.85))
+                                    .on_focus_visible_with(|patch| {
+                                        patch.border(2.0, theme.border.focus)
+                                    })
+                            },
+                            with: table_fn(|tx, node| {
+                                tx.edit::<Interaction>(node).focusable(true);
+                                write_transitions(tx, node, &[TransitionSpec::all(150)]);
+                            }),
+                            on_press: move |_| {
                                 last_action.set("Activated interactive pseudo-state tile".to_owned());
                             },
-                            text {
-                                nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_primary),
-                                "{hover_demo_label}"
-                            }
+                        ) {
+                            Text(
+                                move || copy(
+                                    "Hover, press, or focus me (:hover / :active / :focus-visible)",
+                                    pseudo(),
+                                ),
+                                style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
+                                        .font_size(theme.typography.ui.size)
+                                        .line_height_ratio(theme.typography.ui.line_height)
+                                        .font_weight(600)
+                                        .color(theme.text.primary)
+                                },
+                            )
                         }
-                        view {
-                            nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
-                            for (label, cursor_kind) in CURSOR_DEMOS {
-                                CursorChip {
-                                    key: "{label}",
-                                    label: label.to_owned(),
-                                    cursor_kind,
-                                    bg: theme.surface.subtle,
-                                    border: theme.border.default,
-                                    text_color: text_secondary,
-                                }
+                        Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0)) {
+                            for demo in CURSOR_DEMOS key |&(l, _)| l {
+                                CursorChip(
+                                    label: demo.peek().0,
+                                    cursor_kind: demo.peek().1,
+                                )
                             }
                         }
                     }
@@ -192,71 +204,84 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
             }
 
             // Button Variants, Sizes, States & IconButton Matrix
-            Card {
-                test_id: Some("ks-buttons-card".to_owned()),
+            Card(
+                test_id: "ks-buttons-card",
                 variant: CardVariant::Outlined,
-                padding: Some(16.0),
-                gap: Some(12.0),
-                ScaledRow {
-                    justify: Some("space-between".to_owned()),
-                    align: Some("center".to_owned()),
-                    text {
-                        nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
-                        "{copy(\"Button & IconButton Matrix\", pseudo)}"
-                    }
-                    text {
+                padding: 16.0,
+                gap: 12.0,
+            ) {
+                ScaledRow(justify: "space-between", align: "center") {
+                    Text(
+                        move || copy("Button & IconButton Matrix", pseudo()),
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.title.size)
+                                .line_height_ratio(theme.typography.title.line_height)
+                                .font_weight(700)
+                                .color(theme.text.primary)
+                        },
+                    )
+                    Text(
+                        move || last_action.get(),
                         test_id: "ks-last-action",
-                        nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
-                        "{last_action}"
-                    }
+                        style: ui_muted_style,
+                    )
                 }
 
                 // All 5 ButtonVariants
-                view {
-                    nv_table: crate::sections::tv_focus_group("ks-buttons-shelf"),
-                    nv_style: TypedStyle::new()
+                Node(
+                    with: tv_focus_group("ks-buttons-shelf"),
+                    style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
                         .gap(8.0)
                         .align_items(FlexAlign::Center),
-                    Button {
-                        test_id: Some("ks-btn-primary".to_owned()),
+                ) {
+                    Button(
+                        test_id: "ks-btn-primary",
                         variant: ButtonVariant::Primary,
-                        on_press: move |_| last_action.set("Pressed Primary".to_owned()),
-                        text { "{copy(\"Primary\", pseudo)}" }
+                        on_press: move |()| last_action.set("Pressed Primary".to_owned()),
+                    ) {
+                        Text(move || copy("Primary", pseudo()))
                     }
-                    Button {
+                    Button(
                         variant: ButtonVariant::Secondary,
-                        on_press: move |_| last_action.set("Pressed Secondary".to_owned()),
-                        text { "{copy(\"Secondary\", pseudo)}" }
+                        on_press: move |()| last_action.set("Pressed Secondary".to_owned()),
+                    ) {
+                        Text(move || copy("Secondary", pseudo()))
                     }
-                    Button {
+                    Button(
                         variant: ButtonVariant::Outline,
-                        on_press: move |_| last_action.set("Pressed Outline".to_owned()),
-                        text { "{copy(\"Outline\", pseudo)}" }
+                        on_press: move |()| last_action.set("Pressed Outline".to_owned()),
+                    ) {
+                        Text(move || copy("Outline", pseudo()))
                     }
-                    Button {
+                    Button(
                         variant: ButtonVariant::Ghost,
-                        on_press: move |_| last_action.set("Pressed Ghost".to_owned()),
-                        text { "{copy(\"Ghost\", pseudo)}" }
+                        on_press: move |()| last_action.set("Pressed Ghost".to_owned()),
+                    ) {
+                        Text(move || copy("Ghost", pseudo()))
                     }
-                    Button {
+                    Button(
                         variant: ButtonVariant::Destructive,
-                        on_press: move |_| last_action.set("Pressed Destructive".to_owned()),
-                        text { "{copy(\"Destructive\", pseudo)}" }
+                        on_press: move |()| last_action.set("Pressed Destructive".to_owned()),
+                    ) {
+                        Text(move || copy("Destructive", pseudo()))
                     }
-                    Button {
-                        test_id: Some("ks-btn-disabled".to_owned()),
+                    Button(
+                        test_id: "ks-btn-disabled",
                         variant: ButtonVariant::Primary,
                         disabled: true,
-                        text { "{copy(\"Disabled\", pseudo)}" }
+                    ) {
+                        Text(move || copy("Disabled", pseudo()))
                     }
-                    Button {
-                        test_id: Some("ks-loading-btn".to_owned()),
+                    Button(
+                        test_id: "ks-loading-btn",
                         variant: ButtonVariant::Secondary,
-                        loading: loading_btn(),
-                        on_press: move |_| {
-                            let next = !loading_btn();
+                        loading: loading_btn,
+                        on_press: move |()| {
+                            let next = !loading_btn.peek();
                             loading_btn.set(next);
                             last_action.set(if next {
                                 "Loading state ON".to_owned()
@@ -264,211 +289,289 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                                 "Loading state OFF".to_owned()
                             });
                         },
-                        text { "{copy(\"Toggle Loading\", pseudo)}" }
+                    ) {
+                        Text(move || copy("Toggle Loading", pseudo()))
                     }
                 }
 
-                Separator {}
+                Separator()
 
                 // Sizes + IconButtons
-                view {
-                    nv_table: crate::sections::tv_focus_group("ks-sizes-shelf"),
-                    nv_style: TypedStyle::new()
+                Node(
+                    with: tv_focus_group("ks-sizes-shelf"),
+                    style: TypedStyle::new()
                         .flex_row()
                         .flex_wrap(FlexWrap::Wrap)
                         .gap(10.0)
                         .align_items(FlexAlign::Center),
-                    Button {
+                ) {
+                    Button(
                         variant: ButtonVariant::Primary,
                         size: ButtonSize::Sm,
-                        on_press: move |_| last_action.set("Size Sm".to_owned()),
-                        text { "Small (Sm)" }
+                        on_press: move |()| last_action.set("Size Sm".to_owned()),
+                    ) {
+                        Text("Small (Sm)")
                     }
-                    Button {
+                    Button(
                         variant: ButtonVariant::Primary,
                         size: ButtonSize::Md,
-                        on_press: move |_| last_action.set("Size Md".to_owned()),
-                        text { "Medium (Md)" }
+                        on_press: move |()| last_action.set("Size Md".to_owned()),
+                    ) {
+                        Text("Medium (Md)")
                     }
-                    Button {
+                    Button(
                         variant: ButtonVariant::Primary,
                         size: ButtonSize::Lg,
-                        on_press: move |_| last_action.set("Size Lg".to_owned()),
-                        text { "Large (Lg)" }
+                        on_press: move |()| last_action.set("Size Lg".to_owned()),
+                    ) {
+                        Text("Large (Lg)")
                     }
-                    Separator { orientation: Orientation::Vertical, margin: 4.0 }
-                    IconButton {
-                        accessibility_label: "Add item".to_owned(),
-                        icon: "+".to_owned(),
+                    Separator(orientation: Orientation::Vertical, margin: 4.0)
+                    IconButton(
+                        accessibility_label: "Add item",
+                        icon: "+",
                         variant: ButtonVariant::Primary,
                         size: ButtonSize::Sm,
-                        on_press: move |_| last_action.set("IconButton +".to_owned()),
-                    }
-                    IconButton {
-                        accessibility_label: "Refresh view".to_owned(),
-                        icon: "↻".to_owned(),
+                        on_press: move |()| last_action.set("IconButton +".to_owned()),
+                    )
+                    IconButton(
+                        accessibility_label: "Refresh view",
+                        icon: "↻",
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Md,
-                        on_press: move |_| last_action.set("IconButton ↻".to_owned()),
-                    }
-                    IconButton {
-                        accessibility_label: "Delete item".to_owned(),
-                        icon: "×".to_owned(),
+                        on_press: move |()| last_action.set("IconButton ↻".to_owned()),
+                    )
+                    IconButton(
+                        accessibility_label: "Delete item",
+                        icon: "×",
                         variant: ButtonVariant::Destructive,
                         size: ButtonSize::Md,
-                        on_press: move |_| last_action.set("IconButton ×".to_owned()),
-                    }
-                    IconButton {
-                        accessibility_label: "Settings".to_owned(),
-                        icon: "⚙".to_owned(),
+                        on_press: move |()| last_action.set("IconButton ×".to_owned()),
+                    )
+                    IconButton(
+                        accessibility_label: "Settings",
+                        icon: "⚙",
                         variant: ButtonVariant::Outline,
                         size: ButtonSize::Lg,
-                        on_press: move |_| last_action.set("IconButton ⚙".to_owned()),
-                    }
+                        on_press: move |()| last_action.set("IconButton ⚙".to_owned()),
+                    )
                 }
             }
 
             // Dynamic Type 100%–300% & Adaptive ScaledRow Showcase
-            Card {
-                test_id: Some("ks-dynamic-type-card".to_owned()),
+            Card(
+                test_id: "ks-dynamic-type-card",
                 variant: CardVariant::Elevated,
-                padding: Some(16.0),
-                gap: Some(12.0),
-                ScaledRow {
-                    justify: Some("space-between".to_owned()),
-                    align: Some("center".to_owned()),
-                    stacked_align: Some(FlexAlign::FlexStart),
-                    text {
-                        nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
-                        "{copy(\"Dynamic Type & Adaptive Reflow\", pseudo)}"
-                    }
-                    Badge {
-                        test_id: Some("ks-text-scale-readout".to_owned()),
-                        label: format!("Scale: {scale_pct}%"),
-                        variant: if scale >= 1.5 { BadgeVariant::Warning } else { BadgeVariant::Accent },
-                    }
+                padding: 16.0,
+                gap: 12.0,
+            ) {
+                ScaledRow(
+                    justify: "space-between",
+                    align: "center",
+                    stacked_align: FlexAlign::FlexStart,
+                ) {
+                    Text(
+                        move || copy("Dynamic Type & Adaptive Reflow", pseudo()),
+                        style: move || {
+                            let theme = use_theme();
+                            TypedStyle::new()
+                                .font_size(theme.typography.title.size)
+                                .line_height_ratio(theme.typography.title.line_height)
+                                .font_weight(700)
+                                .color(theme.text.primary)
+                        },
+                    )
+                    Badge(
+                        test_id: "ks-text-scale-readout",
+                        label: move || {
+                            let pct = (use_theme().text_scale * 100.0).round() as u32;
+                            format!("Scale: {pct}%")
+                        },
+                        variant: move || {
+                            if use_theme().text_scale >= 1.5 {
+                                BadgeVariant::Warning
+                            } else {
+                                BadgeVariant::Accent
+                            }
+                        },
+                    )
                 }
-                view {
-                    nv_style: TypedStyle::new()
+                Node(style: move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
                         .width_pct(100.0)
                         .flex_col()
                         .gap(10.0)
                         .padding(12.0)
                         .radius(theme.radius.md)
-                        .bg(surface_subtle)
-                        .border(1.0, border),
-                    ScaledRow {
-                        test_id: Some("ks-scaled-row-demo".to_owned()),
-                        text {
+                        .bg(theme.surface.subtle)
+                        .border(1.0, theme.border.default)
+                }) {
+                    ScaledRow(test_id: "ks-scaled-row-demo") {
+                        Text(
+                            move || copy("Preferred Reading Scale", pseudo()),
                             test_id: "ks-scaled-row-label",
-                            nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_secondary),
-                            "{copy(\"Preferred Reading Scale\", pseudo)}"
-                        }
-                        text {
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.ui.size)
+                                    .line_height_ratio(theme.typography.ui.line_height)
+                                    .font_weight(600)
+                                    .color(theme.text.secondary)
+                            },
+                        )
+                        Text(
+                            move || {
+                                let theme = use_theme();
+                                let scale = theme.text_scale;
+                                let pct = (scale * 100.0).round() as u32;
+                                let body_sz = theme.typography.body.size;
+                                if scale >= 1.5 {
+                                    format!("{pct}% · Body {body_sz:.0}px · Stacked (Column)")
+                                } else {
+                                    format!("{pct}% · Body {body_sz:.0}px · Inline (Row)")
+                                }
+                            },
                             test_id: "ks-scaled-row-value",
-                            nv_style: TypedStyle::new().font_size(body_sz).line_height_ratio(body_lh).font_weight(700).color(text_primary),
-                            if scale >= 1.5 {
-                                "{scale_pct}% · Body {body_sz:.0}px · Stacked (Column)"
-                            } else {
-                                "{scale_pct}% · Body {body_sz:.0}px · Inline (Row)"
-                            }
-                        }
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.body.size)
+                                    .line_height_ratio(theme.typography.body.line_height)
+                                    .font_weight(700)
+                                    .color(theme.text.primary)
+                            },
+                        )
                     }
-                    Separator { margin: 0.0 }
-                    ScaledRow {
-                        test_id: Some("ks-scaled-row-action".to_owned()),
-                        stacked_align: Some(FlexAlign::FlexStart),
-                        text {
-                            nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
-                            "{copy(\"ScaledRow switches horizontal pairs to vertical columns at ≥ 150% so labels never clip or collide.\", pseudo)}"
-                        }
-                        Badge {
-                            label: if scale >= 1.5 { "Column Mode".to_owned() } else { "Row Mode".to_owned() },
+                    Separator(margin: 0.0)
+                    ScaledRow(
+                        test_id: "ks-scaled-row-action",
+                        stacked_align: FlexAlign::FlexStart,
+                    ) {
+                        Text(
+                            move || copy(
+                                "ScaledRow switches horizontal pairs to vertical columns at ≥ 150% so labels never clip or collide.",
+                                pseudo(),
+                            ),
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.ui.size)
+                                    .line_height_ratio(theme.typography.ui.line_height)
+                                    .color(theme.text.tertiary)
+                            },
+                        )
+                        Badge(
+                            label: move || {
+                                if use_theme().text_scale >= 1.5 {
+                                    "Column Mode"
+                                } else {
+                                    "Row Mode"
+                                }
+                            },
                             variant: BadgeVariant::Neutral,
-                        }
+                        )
                     }
                 }
             }
 
             // Badges + Card Variants + Stack/Row/Col
-            Card {
-                test_id: Some("ks-badges-cards".to_owned()),
+            Card(
+                test_id: "ks-badges-cards",
                 variant: CardVariant::Subtle,
-                padding: Some(16.0),
-                gap: Some(12.0),
-                text {
-                    nv_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
-                    "{copy(\"Badges, Cards & Stack / Row / Col\", pseudo)}"
+                padding: 16.0,
+                gap: 12.0,
+            ) {
+                Text(
+                    move || copy("Badges, Cards & Stack / Row / Col", pseudo()),
+                    style: move || {
+                        let theme = use_theme();
+                        TypedStyle::new()
+                            .font_size(theme.typography.title.size)
+                            .line_height_ratio(theme.typography.title.line_height)
+                            .font_weight(700)
+                            .color(theme.text.primary)
+                    },
+                )
+                Node(style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0)) {
+                    Badge(label: "Neutral", variant: BadgeVariant::Neutral)
+                    Badge(label: "Accent", variant: BadgeVariant::Accent)
+                    Badge(label: "Success", variant: BadgeVariant::Success)
+                    Badge(label: "Warning", variant: BadgeVariant::Warning)
+                    Badge(label: "Danger", variant: BadgeVariant::Danger)
                 }
-                view {
-                    nv_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
-                    Badge { label: "Neutral".to_owned(), variant: BadgeVariant::Neutral }
-                    Badge { label: "Accent".to_owned(), variant: BadgeVariant::Accent }
-                    Badge { label: "Success".to_owned(), variant: BadgeVariant::Success }
-                    Badge { label: "Warning".to_owned(), variant: BadgeVariant::Warning }
-                    Badge { label: "Danger".to_owned(), variant: BadgeVariant::Danger }
-                }
-                Separator {}
-                view {
-                    nv_style: responsive_two_col(scale),
-                    view {
-                        nv_style: responsive_two_col_cell(scale),
-                        Card {
-                            variant: CardVariant::Elevated,
-                            padding: Some(12.0),
-                            gap: Some(6.0),
-                            text { nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "CardVariant::Elevated" }
-                            text { nv_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Elevated surface with theme-aware shadow." }
+                Separator()
+                Node(style: move || responsive_two_col(use_theme().text_scale)) {
+                    Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
+                        Card(variant: CardVariant::Elevated, padding: 12.0, gap: 6.0) {
+                            Text(
+                                "CardVariant::Elevated",
+                                style: ui_bold_style,
+                            )
+                            Text(
+                                "Elevated surface with theme-aware shadow.",
+                                style: caption_muted_style,
+                            )
                         }
                     }
-                    view {
-                        nv_style: responsive_two_col_cell(scale),
-                        Card {
-                            variant: CardVariant::Outlined,
-                            padding: Some(12.0),
-                            gap: Some(6.0),
-                            text { nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "CardVariant::Outlined" }
-                            text { nv_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Crisp 1px semantic border container." }
+                    Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
+                        Card(variant: CardVariant::Outlined, padding: 12.0, gap: 6.0) {
+                            Text(
+                                "CardVariant::Outlined",
+                                style: ui_bold_style,
+                            )
+                            Text(
+                                "Crisp 1px semantic border container.",
+                                style: caption_muted_style,
+                            )
                         }
                     }
-                    view {
-                        nv_style: responsive_two_col_cell(scale),
-                        Card {
-                            variant: CardVariant::Subtle,
-                            padding: Some(12.0),
-                            gap: Some(6.0),
-                            text { nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "CardVariant::Subtle" }
-                            text { nv_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Low-contrast recessed surface." }
+                    Node(style: move || responsive_two_col_cell(use_theme().text_scale)) {
+                        Card(variant: CardVariant::Subtle, padding: 12.0, gap: 6.0) {
+                            Text(
+                                "CardVariant::Subtle",
+                                style: ui_bold_style,
+                            )
+                            Text(
+                                "Low-contrast recessed surface.",
+                                style: caption_muted_style,
+                            )
                         }
                     }
                 }
-                Stack {
-                    direction: Orientation::Vertical,
-                    gap: Some(8.0),
-                    Col {
-                        gap: Some(6.0),
-                        text {
-                            nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(600).color(text_secondary),
-                            "Row / Col / Stack Flex Primitives"
-                        }
-                        view {
-                            nv_style: TypedStyle::new()
+                Stack(direction: Orientation::Vertical, gap: 8.0) {
+                    Col(gap: 6.0) {
+                        Text(
+                            "Row / Col / Stack Flex Primitives",
+                            style: move || {
+                                let theme = use_theme();
+                                TypedStyle::new()
+                                    .font_size(theme.typography.ui.size)
+                                    .line_height_ratio(theme.typography.ui.line_height)
+                                    .font_weight(600)
+                                    .color(theme.text.secondary)
+                            },
+                        )
+                        Node(
+                            style: TypedStyle::new()
                                 .flex_row()
                                 .flex_wrap(FlexWrap::Wrap)
                                 .gap(8.0)
                                 .width_pct(100.0),
-                            for idx in 1..=3 {
-                                view {
-                                    key: "{idx}",
-                                    nv_style: TypedStyle::new()
+                        ) {
+                            for idx in [1u32, 2, 3] key |&i| i {
+                                Node(style: move || {
+                                    let theme = use_theme();
+                                    TypedStyle::new()
                                         .padding_xy(12.0, 8.0)
                                         .radius(6.0)
-                                        .bg(surface_subtle)
-                                        .border(1.0, border),
-                                    text {
-                                        nv_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_primary),
-                                        "Stack Item #{idx}"
-                                    }
+                                        .bg(theme.surface.subtle)
+                                        .border(1.0, theme.border.default)
+                                }) {
+                                    Text(
+                                        move || format!("Stack Item #{}", idx.get()),
+                                        style: ui_text_style,
+                                    )
                                 }
                             }
                         }
@@ -477,37 +580,33 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
             }
 
             // Tier-1 Unmount Focus Recovery & Declarative Shortcut Registry showcase
-            crate::sections::focus_shortcuts_card::FocusAndShortcutsCard { pseudo }
+            FocusAndShortcutsCard(pseudo: pseudo)
         }
     }
 }
 
 #[component]
-fn CursorChip(
-    label: String,
-    cursor_kind: CursorKind,
-    bg: ColorRgba,
-    border: ColorRgba,
-    text_color: ColorRgba,
-) -> Element {
-    let theme = use_theme();
-    let chip_style = TypedStyle::new()
-        .padding_xy(10.0, 6.0)
-        .radius(6.0)
-        .bg(bg)
-        .border(1.0, border)
-        .cursor(cursor_kind);
-
-    rsx! {
-        view {
-            nv_style: chip_style,
-            text {
-                nv_style: TypedStyle::new()
-                    .font_size(theme.typography.caption.size)
-                    .line_height_ratio(theme.typography.caption.line_height)
-                    .color(text_color),
-                "{label}"
-            }
+fn CursorChip(label: &'static str, cursor_kind: CursorKind) -> impl View {
+    view! {
+        Node(style: move || {
+            let theme = use_theme();
+            TypedStyle::new()
+                .padding_xy(10.0, 6.0)
+                .radius(6.0)
+                .bg(theme.surface.subtle)
+                .border(1.0, theme.border.default)
+                .cursor(cursor_kind)
+        }) {
+            Text(
+                label,
+                style: move || {
+                    let theme = use_theme();
+                    TypedStyle::new()
+                        .font_size(theme.typography.caption.size)
+                        .line_height_ratio(theme.typography.caption.line_height)
+                        .color(theme.text.secondary)
+                },
+            )
         }
     }
 }

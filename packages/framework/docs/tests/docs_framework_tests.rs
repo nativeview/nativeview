@@ -151,7 +151,7 @@ fn docs_theme_follows_os_with_docs_brand_and_syntax_and_callout_tones() {
 
 #[test]
 fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
-    use nativeview_dioxus::prelude::MediaQuery;
+    use nativeview_tables::media::MediaQuery;
 
     assert_eq!(MOBILE_BREAKPOINT_PT, 960.0);
     assert_eq!(TOC_BREAKPOINT_PT, 1200.0);
@@ -177,7 +177,7 @@ fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
         Some("navigation")
     );
     assert_eq!(
-        desktop.surface.node_show_on(desktop_sidebar),
+        desktop.node_show_on(desktop_sidebar),
         Some(MediaQuery::min_width(960))
     );
     assert_eq!(
@@ -192,27 +192,27 @@ fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
         Some("complementary")
     );
     assert_eq!(
-        desktop.surface.node_show_on(desktop_toc),
+        desktop.node_show_on(desktop_toc),
         Some(MediaQuery::min_width(1200))
     );
     let desktop_menu_toggle = desktop.find("docs-mobile-menu-toggle");
     assert_eq!(
-        desktop.surface.node_show_on(desktop_menu_toggle),
+        desktop.node_show_on(desktop_menu_toggle),
         Some(MediaQuery::max_width(959))
     );
     assert_eq!(
-        desktop.surface.node_show_on(desktop.find("docs-section-tabs")),
+        desktop.node_show_on(desktop.find("docs-section-tabs")),
         Some(MediaQuery::min_width(960))
     );
     assert_eq!(
-        desktop.surface.node_show_on(desktop.find("docs-github-link")),
+        desktop.node_show_on(desktop.find("docs-github-link")),
         Some(MediaQuery::min_width(960))
     );
     assert!(
-        desktop
-            .surface
-            .node_responsive_rules(desktop.find("docs-article-container"))
-            .is_some_and(|rules| rules.iter().any(|(q, _)| q == MediaQuery::max_width(959)))
+        desktop.node_has_responsive_query(
+            desktop.find("docs-article-container"),
+            MediaQuery::max_width(959)
+        )
     );
     assert!(desktop.maybe_find("docs-sidebar-drawer").is_none());
 
@@ -240,11 +240,11 @@ fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
         Some("tablet")
     );
     assert_eq!(
-        tablet.surface.node_show_on(tablet.find("docs-sidebar-desktop")),
+        tablet.node_show_on(tablet.find("docs-sidebar-desktop")),
         Some(MediaQuery::min_width(960))
     );
     assert_eq!(
-        tablet.surface.node_show_on(tablet.find("docs-toc")),
+        tablet.node_show_on(tablet.find("docs-toc")),
         Some(MediaQuery::min_width(1200))
     );
 
@@ -256,15 +256,15 @@ fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
         Some("mobile")
     );
     assert_eq!(
-        mobile.surface.node_show_on(mobile.find("docs-sidebar-desktop")),
+        mobile.node_show_on(mobile.find("docs-sidebar-desktop")),
         Some(MediaQuery::min_width(960))
     );
     assert_eq!(
-        mobile.surface.node_show_on(mobile.find("docs-toc")),
+        mobile.node_show_on(mobile.find("docs-toc")),
         Some(MediaQuery::min_width(1200))
     );
     assert_eq!(
-        mobile.surface.node_show_on(mobile.find("docs-mobile-menu-toggle")),
+        mobile.node_show_on(mobile.find("docs-mobile-menu-toggle")),
         Some(MediaQuery::max_width(959))
     );
     assert!(mobile.maybe_find("docs-sidebar-drawer").is_none());
@@ -667,7 +667,7 @@ fn interactive_tabs_and_live_demo_playground_work_in_page() {
             .contains("ctest --test-dir cxx/build")
     );
 
-    // 2. Verify LiveDemo island attributes & interactive Dioxus counter state
+    // 2. Verify LiveDemo island attributes & interactive counter state
     let demo_frame = h.find("docs-demo-counter");
     assert_eq!(
         h.raw_str(demo_frame, "data-nv-island").as_deref(),
@@ -687,7 +687,7 @@ fn interactive_tabs_and_live_demo_playground_work_in_page() {
     // 3. Switch LiveDemo to Code tab and back to Preview
     h.press("docs-demo-tab-code-counter");
     assert!(h.maybe_find("docs-demo-code-counter").is_some());
-    assert!(h.text_of("docs-demo-code-counter").contains("use_signal"));
+    assert!(h.text_of("docs-demo-code-counter").contains("Signal::new"));
 
     h.press("docs-demo-tab-preview-counter");
     assert!(h.maybe_find("docs-demo-preview-counter").is_some());
@@ -742,8 +742,8 @@ fn create_docs_surface_at_route_renders_target_page_for_ssr() {
 
 #[test]
 fn docs_prefix_and_custom_pages_coexist_cleanly() {
-    use nativeview_dioxus::prelude::*;
     use nativeview_docs::{CustomPageRegistry, create_docs_surface_with_pages};
+    use nativeview_view::{Node, Text};
 
     let cfg = build_config()
         .with_base_path("/repo")
@@ -771,12 +771,9 @@ fn docs_prefix_and_custom_pages_coexist_cleanly() {
 
     let mut custom = CustomPageRegistry::new();
     custom.register("/", || {
-        rsx! {
-            view {
-                test_id: "custom-landing",
-                text { "Custom Landing Hero" }
-            }
-        }
+        Node::new()
+            .test_id("custom-landing")
+            .child(Text("Custom Landing Hero"))
     });
     let custom = Arc::new(custom);
     let services = DocsHostServices::new();

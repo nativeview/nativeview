@@ -1,29 +1,34 @@
 //! Thread-safe quantized bounded LRU image cache backed by [`nativeview_store::lru::SlabLru`] with
 //! O(1) zero-allocation touch, lock-free per-slot handle validation, CLOCK second-chance recency,
-//! bounded lazy async decoding, generation-fenced memory pressure trimming, and bounded
-//! `register_png_bytes` source retention.
+//! bounded lazy async decoding ([`nativeview_resources::pipeline::ResourceWorkerPool`]),
+//! pluggable [`AssetSourceChain`] / [`DecoderChain`], and generation-fenced memory pressure trimming.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-
-use super::cache_state::{
-    BestBucketLookup, CacheState, ImageCacheCore, RegisteredSource, FAILED_MAX_ENTRIES,
-    META_MAX_BYTES, META_MAX_ENTRIES, REGISTERED_SOURCE_MAX_BYTES, REGISTERED_SOURCE_MAX_ENTRIES,
+use nativeview_abi::MemoryPressureLevel;
+use nativeview_media_fit::ImageFit;
+use nativeview_abi::DurationMs;
+use nativeview_resources::{
+    AssetSource, AssetSourceChain, AsyncResourceState, DecoderChain, MemoryPressureHub,
+    MemoryTrimOutcome, MemoryTrimParticipant, ResourceClock, ResourceGeneration,
 };
-use super::clock::ManualClock;
-use super::data_uri::decode_image_uri;
-use crate::policy::bucket_from_bit_index;
+use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
+
+use crate::loader::{builtin_sources, ImageDecoder, ImageDecoderChain, ImagePipeline, RegisteredBytesAssetSource, RegisteredSources};
+use crate::policy::{bucket_from_bit_index, FAILED_DECODE_RETRY_MS};
+use super::cache_state::{
+    BestBucketLookup, CacheState, ImageCacheCore, RegisteredSource, META_MAX_BYTES,
+    META_MAX_ENTRIES, REGISTERED_SOURCE_MAX_BYTES, REGISTERED_SOURCE_MAX_ENTRIES,
+};
 use super::png::decode_png;
-use super::worker::ImageDecoderPool;
+use super::worker::new_decoder_pool;
 use super::{
-    image_key_hash_from_src_hash, image_src_hash, DecodeGeneration, DecodeMode, DecodedImage,
+    image_key_hash_from_src_hash, image_src_hash, DecodeMode, DecodedImage,
     ImageDecodeError, ImageSlot, ImageSlotHandle, DEFAULT_MAX_CACHE_BYTES,
     DEFAULT_MAX_CACHE_ENTRIES, MAX_IMAGE_CACHE_SLOTS,
 };
-use nativeview_abi::MemoryPressureLevel;
-use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
 
 /// Thread-safe bounded quantized LRU cache for decoded images with lazy async worker pool.
 #[derive(Debug)]
@@ -44,25 +49,60 @@ impl Default for ImageCache {
 }
 
 impl ImageCache {
-    /// Returns the process-wide shared [`ImageCache`].
+    /// Returns the process-wide shared [`ImageCache`], automatically registered as a weak
+    /// participant on [`MemoryPressureHub::global`].
     pub fn shared() -> Arc<Self> {
         static SHARED: OnceLock<Arc<ImageCache>> = OnceLock::new();
-        Arc::clone(SHARED.get_or_init(|| Arc::new(Self::default())))
+        Arc::clone(SHARED.get_or_init(|| {
+            let cache = Arc::new(Self::default());
+            cache.core.hub_registered.store(true, Ordering::Release);
+            MemoryPressureHub::global().register_weak(
+                Arc::downgrade(&cache) as std::sync::Weak<dyn MemoryTrimParticipant>,
+            );
+            cache
+        }))
+    }
+
+    /// Returns `true` if this cache is automatically registered on [`MemoryPressureHub::global`].
+    #[inline]
+    pub fn is_hub_registered(&self) -> bool {
+        self.core.hub_registered.load(Ordering::Acquire)
     }
 
     /// Creates a new [`ImageCache`] bounded by both `max_entries` (clamped to
-    /// [`MAX_IMAGE_CACHE_SLOTS`]) and `max_bytes`.
+    /// [`MAX_IMAGE_CACHE_SLOTS`]) and `max_bytes`. Sources resolve through
+    /// `[RegisteredBytesAssetSource, DataUriAssetSource, FileAssetSource]`, then
+    /// [`AssetSourceChain::global`]; decoders through [`crate::image_decoders`].
     pub fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self::build(max_entries, max_bytes, |registered| {
+            let own = Arc::new(RegisteredBytesAssetSource::new(registered)) as Arc<dyn AssetSource>;
+            ImagePipeline::with_globals(builtin_sources([own]), DecoderChain::new())
+        })
+    }
+
+    /// Creates an [`ImageCache`] that resolves only through `sources` and `decoders` (no
+    /// built-in or process-wide chains), for isolated or custom codec pipelines.
+    pub fn isolated(
+        max_entries: usize,
+        max_bytes: usize,
+        sources: AssetSourceChain,
+        decoders: ImageDecoderChain,
+    ) -> Self {
+        Self::build(max_entries, max_bytes, |_| ImagePipeline::isolated(sources, decoders))
+    }
+
+    fn build(max_entries: usize, max_bytes: usize, pipeline: impl FnOnce(RegisteredSources) -> ImagePipeline) -> Self {
         let clamped_entries = max_entries.min(MAX_IMAGE_CACHE_SLOTS);
-        let lru = SlabLru::with_initial_capacity_and_hasher(
+        let res = AsyncResourceState::with_hasher(
             clamped_entries,
             max_bytes,
             clamped_entries.min(64),
+            DurationMs(FAILED_DECODE_RETRY_MS),
             IdentityU64BuildHasher,
         );
-        let slot_cap = lru.max_entries();
+        let slot_cap = res.lru().max_entries();
         let state = Mutex::new(CacheState {
-            lru,
+            res,
             by_src: HashMap::with_capacity_and_hasher(clamped_entries.min(64), IdentityU64BuildHasher),
             dimensions: SlabLru::with_initial_capacity_and_hasher(
                 META_MAX_ENTRIES,
@@ -70,21 +110,14 @@ impl ImageCache {
                 32,
                 IdentityU64BuildHasher,
             ),
-            failed: SlabLru::with_initial_capacity_and_hasher(
-                FAILED_MAX_ENTRIES,
-                FAILED_MAX_ENTRIES,
-                8,
-                IdentityU64BuildHasher,
-            ),
-            registered_sources: SlabLru::with_initial_capacity_and_hasher(
-                REGISTERED_SOURCE_MAX_ENTRIES,
-                REGISTERED_SOURCE_MAX_BYTES,
-                8,
-                IdentityU64BuildHasher,
-            ),
-            generation: DecodeGeneration(1),
         });
-        drop(state.lock());
+        let registered_sources: RegisteredSources = Arc::new(Mutex::new(SlabLru::with_initial_capacity_and_hasher(
+            REGISTERED_SOURCE_MAX_ENTRIES,
+            REGISTERED_SOURCE_MAX_BYTES,
+            8,
+            IdentityU64BuildHasher,
+        )));
+        let pipeline = pipeline(Arc::clone(&registered_sources));
         let slot_decoded_ids = (0..slot_cap)
             .map(|_| AtomicU64::new(0))
             .collect::<Vec<_>>()
@@ -93,24 +126,45 @@ impl ImageCache {
             .map(|_| AtomicBool::new(false))
             .collect::<Vec<_>>()
             .into_boxed_slice();
-        Self {
-            core: Arc::new(ImageCacheCore {
-                state,
-                slot_decoded_ids,
-                slot_referenced,
-                pool: ImageDecoderPool::new(),
-                decode_mode: AtomicU8::new(DecodeMode::Auto as u8),
-                decode_count: AtomicU64::new(0),
-                frame_epoch: AtomicU64::new(1),
-            }),
-        }
+
+        let core = Arc::new_cyclic(|weak| ImageCacheCore {
+            state,
+            registered_sources,
+            pipeline,
+            slot_decoded_ids,
+            slot_referenced,
+            // The one clock of the failure backoff and of the scheduled retry wakes.
+            pool: new_decoder_pool(weak.clone(), ResourceClock::default_clock()),
+            decode_mode: AtomicU8::new(DecodeMode::Auto as u8),
+            decode_count: AtomicU64::new(0),
+            frame_epoch: AtomicU64::new(1),
+            hub_registered: AtomicBool::new(false),
+        });
+        Self { core }
+    }
+
+    /// Registers a per-cache [`ResourceDecoder`] at the highest priority, ahead of the
+    /// process-wide decoders (replacing one with the same name).
+    pub fn register_decoder(&self, decoder: Arc<ImageDecoder>) {
+        self.core.pipeline.decoders.register(decoder);
+    }
+
+    /// Registers a per-cache [`AssetSource`] at the highest priority, ahead of the built-in and
+    /// process-wide sources (replacing one with the same name).
+    pub fn register_asset_source(&self, source: Arc<dyn AssetSource>) {
+        self.core.pipeline.sources.register(source);
     }
 
     /// Replaces the clock of the failed-decode backoff ([`crate::policy::FAILED_DECODE_RETRY_MS`])
-    /// and of the wake that retries a failed image when it ends; tests inject a
-    /// [`super::ManualClock`] and advance it instead of sleeping.
-    pub fn set_manual_clock(&self, clock: Arc<ManualClock>) {
-        self.core.pool.set_clock(&self.core, clock);
+    /// and of the wake that retries a failed image when it ends; tests inject
+    /// [`ResourceClock::manual`], advance it, then call [`Self::notify_clock_advanced`].
+    pub fn set_clock(&self, clock: ResourceClock) {
+        self.core.pool.set_clock(clock);
+    }
+
+    /// Lets the decode workers observe a manual clock that was advanced (scheduled wakes now due).
+    pub fn notify_clock_advanced(&self) {
+        self.core.pool.notify_time_advanced();
     }
 
     /// Holds (`true`) or releases (`false`) the decode workers: queued jobs are not started while
@@ -154,12 +208,8 @@ impl ImageCache {
         self.core.decode_count.load(Ordering::Relaxed)
     }
 
-    pub fn generation(&self) -> DecodeGeneration {
-        self.core
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .generation
+    pub fn generation(&self) -> ResourceGeneration {
+        self.core.state.lock().unwrap_or_else(|e| e.into_inner()).res.generation()
     }
 
     pub fn in_flight_count(&self) -> usize {
@@ -275,25 +325,16 @@ impl ImageCache {
             return Err(ImageDecodeError::InvalidDataUri);
         }
         let src_hash = image_src_hash(src);
-        let registered_bytes = {
+        {
             let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
             if let BestBucketLookup::Hit { handle, image, .. } =
                 ImageCacheCore::lookup_best_locked(&mut guard, src, src_hash, 0)
             {
                 return Ok((Some(handle), image));
             }
-            guard
-                .registered_sources
-                .get_mut(&src_hash)
-                .filter(|r| r.key.as_ref() == src)
-                .map(|r| Arc::clone(&r.bytes))
-        };
-        let decoded = if let Some(bytes) = registered_bytes {
-            Arc::new(decode_png(&bytes)?)
-        } else {
-            Arc::new(decode_image_uri(src)?)
-        };
-        self.core.record_decode();
+        }
+        let (img, _) = self.core.decode_job(None, src, 0.0, 0.0, ImageFit::Contain, None)?;
+        let decoded = Arc::new(img);
         let arc_key: Arc<str> = Arc::from(src);
         let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((h, img)) = ImageCacheCore::lookup_exact_locked(&mut guard, src, src_hash, 0) {
@@ -329,7 +370,7 @@ impl ImageCache {
             bucket_from_bit_index(15 - mask.leading_zeros())
         };
         let key_hash = image_key_hash_from_src_hash(src_hash, bucket);
-        let (slot, entry) = guard.lru.peek_slot_and_value(&key_hash)?;
+        let (slot, entry) = guard.res.lru().peek_slot_and_value(&key_hash)?;
         if entry.src.as_ref() != src || entry.bucket_px != bucket {
             return None;
         }
@@ -357,8 +398,12 @@ impl ImageCache {
         let src_hash = image_src_hash(&key);
         let arc_key: Arc<str> = Arc::from(key.as_str());
         let arc_bytes: Arc<[u8]> = Arc::from(png_bytes);
-        let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.registered_sources.insert(
+        let mut guard = self
+            .core
+            .registered_sources
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.insert(
             src_hash,
             RegisteredSource {
                 key: arc_key,
@@ -372,32 +417,36 @@ impl ImageCache {
     /// Trims resident decoded RGBA buffers in response to OS memory pressure:
     /// - `Moderate`: evicts oversized buckets first, then normal LRU tail to `50%` byte cap.
     /// - `Background`: evicts to `25%` byte cap (`0%` on iOS).
-    /// - `Critical`: purges `100%`, bumps [`DecodeGeneration`], and discards queued jobs.
+    /// - `Critical`: purges `100%`, bumps [`ResourceGeneration`], and discards queued jobs.
     pub fn trim_memory(&self, level: MemoryPressureLevel) {
+        let _ = self.trim_memory_with_outcome(level);
+    }
+
+    /// Trims resident decoded RGBA buffers under `level` and returns exact `(bytes_freed, entries_evicted)`.
+    pub fn trim_memory_with_outcome(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
         match level {
             MemoryPressureLevel::Moderate | MemoryPressureLevel::Background => {
                 let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
-                let target = level.trim_target_bytes(guard.lru.max_bytes());
+                let bytes_before = guard.res.lru().live_bytes();
+                let entries_before = guard.res.lru().len();
+                let target = level.trim_target_bytes(guard.res.lru().max_bytes());
                 self.trim_locked_to_bytes(&mut guard, target);
+                MemoryTrimOutcome {
+                    bytes_freed: bytes_before.saturating_sub(guard.res.lru().live_bytes()),
+                    entries_evicted: entries_before.saturating_sub(guard.res.lru().len()),
+                }
             }
             MemoryPressureLevel::Critical => self.purge(false),
         }
     }
 
-    /// Purges every resident image, bumps [`DecodeGeneration`], drops queued jobs of older
-    /// generations (`with_metadata` also forgets dimensions and registered sources), and wakes the
-    /// host exactly once: decodes fenced by the bump never wake, so this repaint re-requests every
-    /// visible image under the new generation.
-    fn purge(&self, with_metadata: bool) {
-        let new_gen = {
+    fn purge(&self, with_metadata: bool) -> MemoryTrimOutcome {
+        let (new_gen, outcome) = {
             let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
-            guard.generation = DecodeGeneration(guard.generation.0.wrapping_add(1).max(1));
-            guard.lru.clear();
+            let outcome = guard.res.purge(|_, _, _| {});
             guard.by_src.clear();
-            guard.failed.clear();
             if with_metadata {
                 guard.dimensions.clear();
-                guard.registered_sources.clear();
             }
             for cell in &self.core.slot_decoded_ids {
                 cell.store(0, Ordering::Release);
@@ -405,16 +454,23 @@ impl ImageCache {
             for flag in &self.core.slot_referenced {
                 flag.store(false, Ordering::Release);
             }
-            guard.generation
+            (guard.res.generation(), outcome)
         };
-        self.core.pool.clear_queued(new_gen);
+        if with_metadata {
+            self.core
+                .registered_sources
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+        }
+        self.core.pool.clear_older_than(new_gen);
         self.core.pool.notify_wake_coalesced();
+        outcome
     }
 
     fn trim_locked_to_bytes(&self, guard: &mut CacheState, target_bytes: usize) {
         let mut evicted_bits: Vec<(u64, u16)> = Vec::new();
-        // Pass 1: reclaim oversized buckets first.
-        guard.lru.evict_where_until_bytes(
+        guard.res.lru_mut().evict_where_until_bytes(
             target_bytes,
             |_, entry| entry.oversized,
             |slot, _, entry| {
@@ -422,8 +478,7 @@ impl ImageCache {
                 evicted_bits.push((entry.src_hash, entry.bucket_px));
             },
         );
-        // Pass 2: standard LRU tail eviction down to `target_bytes`.
-        guard.lru.trim_to_bytes_with_evict(target_bytes, |slot, _, entry| {
+        guard.res.lru_mut().trim_to_bytes_with_evict(target_bytes, |slot, _, entry| {
             self.core.store_slot_id(slot, 0);
             evicted_bits.push((entry.src_hash, entry.bucket_px));
         });
@@ -437,7 +492,8 @@ impl ImageCache {
             .state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .lru
+            .res
+            .lru()
             .len()
     }
 
@@ -450,11 +506,22 @@ impl ImageCache {
             .state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .lru
+            .res
+            .lru()
             .live_bytes()
     }
 
     pub fn clear(&self) {
-        self.purge(true);
+        let _ = self.purge(true);
+    }
+}
+
+impl MemoryTrimParticipant for ImageCache {
+    fn name(&self) -> &'static str {
+        "image-cache"
+    }
+
+    fn trim_memory(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
+        self.trim_memory_with_outcome(level)
     }
 }

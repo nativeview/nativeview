@@ -554,6 +554,17 @@ void main() {
   c.that(wide > right, 'wider viewport relayouts natively ($right -> $wide)');
   _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.setViewport(-1, 600, 1), 'negative viewport');
 
+  // Memory pressure notification across C ABI + invalid level rejection.
+  for (final level in NvMemoryPressureLevel.values) {
+    final report = session.notifyMemoryPressure(level);
+    c.that(report.participantsNotified >= 0 && report.bytesFreed >= 0 && report.entriesEvicted >= 0,
+        'notifyMemoryPressure(${level.name}) succeeds');
+  }
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.notifyMemoryPressureCode(0), 'pressure level 0');
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.notifyMemoryPressureCode(4), 'pressure level 4');
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.notifyMemoryPressureCode(257), 'pressure level 257');
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.notifyMemoryPressureCode(-1), 'pressure level -1');
+
   session.detachApp();
   c.eq(session.appLibrary, null, 'detach drops the module');
   session.setWakeListener(null);
@@ -561,6 +572,8 @@ void main() {
   session.dispose();
   c.that(session.isDisposed, 'disposed');
   c.throwsA<StateError>(() => session.tick(0), 'use after dispose');
+  c.throwsA<StateError>(
+      () => session.notifyMemoryPressure(NvMemoryPressureLevel.critical), 'notifyMemoryPressure after dispose');
   c.throwsA<StateError>(
       () => session.directEventEmit(0, 0, 1, 1, payload: Uint8List.fromList([1, 2, 3])),
       'directEventEmit after dispose');

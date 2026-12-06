@@ -4,31 +4,31 @@ snapshots:
     labels:
     - source: let _ = v.encode(w);
       style: primary
-      start: 56
-      end: 76
+      start: 55
+      end: 75
     - source: NvEncode
       style: secondary
       start: 19
-      end: 28
+      end: 27
     - source: |
         fn encode(v: &impl NvEncode, w: &mut ByteWriter) {
             let _ = v.encode(w);
         }
       style: secondary
       start: 0
-      end: 79
+      end: 78
     - source: encode
       style: secondary
-      start: 66
-      end: 72
+      start: 65
+      end: 71
     - source: v.encode
       style: secondary
-      start: 64
-      end: 72
+      start: 63
+      end: 71
     - source: v.encode(w)
       style: secondary
-      start: 64
-      end: 75
+      start: 63
+      end: 74
   "fn encode(w: &mut ByteWriter) {\n    let _ = w.patch_u32(0, 42);\n}\n":
     labels:
     - source: let _ = w.patch_u32(0, 42);

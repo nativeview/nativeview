@@ -13,7 +13,7 @@ mod native {
     use nativeview_tables::tables::{register_core_tables, TextContent};
     use nativeview_widgets::{
         register_widget_tables, ImageAccentMode, WidgetActionCodec, WidgetActionRow, WidgetFamily,
-        WidgetStyleRow,
+        WidgetStyleValue,
     };
     use nativeview_widgets_web::{
         WidgetPreviewAppearance, WidgetPreviewConfig, WidgetPreviewSurface,
@@ -29,14 +29,11 @@ mod native {
         for i in 0..12u64 {
             let n = tx.create();
             tx.edit::<TextContent>(n).text("Widget item");
-            WidgetStyleRow::write(
-                &mut tx,
-                n,
-                &WidgetStyleRow::new()
-                    .accentable(i % 2 == 0)
-                    .privacy_sensitive(i % 3 == 0)
-                    .image_accent_mode(ImageAccentMode::Accented),
-            );
+            WidgetStyleValue::default()
+                .accentable(i % 2 == 0)
+                .privacy_sensitive(i % 3 == 0)
+                .image_accent_mode(ImageAccentMode::Accented)
+                .write(&mut tx, n);
             WidgetActionRow::write(
                 &mut tx,
                 n,

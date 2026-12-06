@@ -1,7 +1,7 @@
 //! Architectural guards for `packages/modules/widgets/**`.
 //! Enforces `widgets-no-static-init-registry` (banning `inventory`/`linkme`/`ctor` and `#[used]` /
 //! `#[link_section]` / Rust 2024 `#[unsafe(link_section)]` / nested `#[cfg_attr]`) and
-//! `widgets-appex-lean-dag` (zero heavy normal deps in `.appex` targets, zero Dioxus/UI deps in
+//! `widgets-appex-lean-dag` (zero heavy normal deps in `.appex` targets, zero UI deps in
 //! `nativeview-widgets` / `nativeview-widgets-view`, zero widget deps in primitive modules).
 
 mod lean_dag;
@@ -16,8 +16,8 @@ use syn::{Attribute, Ident, ItemExternCrate, ItemUse, Token, UseTree};
 use crate::{RepoIndex, Violation};
 
 pub use lean_dag::{
-    check_banned_appex_normal_dep, check_widgets_appex_lean_dag, APPEX_BANNED_DIOXUS_AND_UI_DEPS,
-    APPEX_BANNED_NATIVE_ONLY_DEPS, APPEX_BANNED_NORMAL_DEPS, APPEX_DIOXUS_FREE_ROOTS,
+    check_banned_appex_normal_dep, check_widgets_appex_lean_dag, APPEX_BANNED_NATIVE_ONLY_DEPS,
+    APPEX_BANNED_NORMAL_DEPS, APPEX_BANNED_UI_DEPS,
 };
 
 const BANNED_CRATES: &[&str] = &["inventory", "linkme", "ctor"];

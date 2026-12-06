@@ -9,7 +9,7 @@ use nativeview_reactive::LocalSignal;
 use nativeview_tables::TestIdExt;
 use nativeview_view::{Node, ReactiveSurface, Show, Text};
 use nativeview_web_html::view::{
-    stream_slot_modifier, suspense_boundary_modifier, web_html_modifier, NvStreamSlot, RawHtml,
+    stream_slot_modifier, suspense_boundary_modifier, web_html_modifier, RawHtml,
     StreamBoundary as StreamBoundaryBuilder, StreamSlot,
 };
 use nativeview_web_html::{StreamBoundary, StreamSlotRole, WebHtml};
@@ -64,7 +64,7 @@ fn raw_html_writes_tag_and_html_and_updates_reactively() {
 }
 
 #[test]
-fn stream_slot_and_stream_boundary_match_dioxus_table_contracts_and_cleanup() {
+fn stream_slot_and_stream_boundary_match_table_contracts_and_cleanup() {
     let role_slot = Rc::new(RefCell::new(None::<LocalSignal<StreamSlotRole>>));
     let show_slot = Rc::new(RefCell::new(None::<LocalSignal<bool>>));
     let r_cap = Rc::clone(&role_slot);
@@ -80,7 +80,7 @@ fn stream_slot_and_stream_boundary_match_dioxus_table_contracts_and_cleanup() {
             StreamBoundaryBuilder::new("susp-feed")
                 .test_id("boundary")
                 .child(
-                    NvStreamSlot::new("draft")
+                    StreamSlot::new("draft")
                         .role(role)
                         .test_id("slot-leaf"),
                 )
@@ -162,7 +162,7 @@ fn stream_slot_container_fallback_children_input_role_and_for_slot() {
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
         Node::new()
             .child(
-                NvStreamSlot::new("composer")
+                StreamSlot::new("composer")
                     .role(StreamSlotRole::Input)
                     .test_id("input-slot")
                     .child(Text("Draft form").test_id("draft-txt")),

@@ -1,6 +1,6 @@
 # `nativeview-sync-web`
 
-Browser WebSocket / HTTP/3 WebTransport sync driver and `wasm32` bindings connecting `nativeview-sync` + `nativeview-wire-core` to `nativeview-sync-dioxus`'s `RoomHandle`.
+Browser WebSocket / HTTP/3 WebTransport sync driver and `wasm32` bindings connecting `nativeview-sync` + `nativeview-wire-core` to a `nativeview-sync` `RoomHandle`.
 
 ## Role & Architecture
 

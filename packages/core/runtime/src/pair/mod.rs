@@ -122,9 +122,10 @@ mod enabled {
             self.wake_alive.store(false, Ordering::Release);
         }
 
+        /// Inbound items queued for the next `tick()` (frames and resync sentinels).
         #[inline]
-        pub(crate) fn has_pending_frame(&self) -> bool {
-            self.client.has_pending_item()
+        pub(crate) fn pending_inbound(&self) -> usize {
+            self.client.pending_items()
         }
 
         #[inline]
@@ -270,6 +271,10 @@ mod enabled {
             dst.pair_connected = u32::from(self.client.is_connected());
         }
 
+        pub(crate) fn dropped_inbound(&self) -> u64 {
+            self.client.dropped_inbound()
+        }
+
         pub(crate) fn shutdown(&mut self) {
             self.disable_wake();
             self.pending_ack_session.store(0, Ordering::Release);
@@ -317,8 +322,8 @@ mod disabled {
             ))
         }
 
-        pub(crate) fn has_pending_frame(&self) -> bool {
-            false
+        pub(crate) fn pending_inbound(&self) -> usize {
+            0
         }
 
         pub(crate) fn on_session_started(
@@ -361,6 +366,10 @@ mod disabled {
 
         pub(crate) fn overlay_live_metrics(&self, dst: &mut NvRuntimeMetrics) {
             dst.pair_connected = 0;
+        }
+
+        pub(crate) fn dropped_inbound(&self) -> u64 {
+            0
         }
 
         pub(crate) fn disable_wake(&self) {}

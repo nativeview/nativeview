@@ -5,25 +5,17 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use bytes::BytesMut;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_sync::{RoomId, RoomPolicy};
 use nativeview_wire::NvWireServer;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_wire::NvWireTransportError;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use nativeview_wire_core::{NvWireChannel, NvWireHeader, NvWireKind};
 use tokio::sync::{mpsc, watch};
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use super::dispatch::{encode_into_bytes, WireDispatchCtx};
-#[cfg(any(feature = "dioxus", feature = "view"))]
-use crate::host_session::{HostAppFactoryKind, UiHostPool};
+use crate::host_session::{UiHostAppFactory, UiHostPool};
 use crate::host_session::UiHostControl;
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use crate::projection::{NvWireProjection, ProjectionOutput};
-#[cfg(any(feature = "dioxus", feature = "view"))]
 use crate::registry::{current_epoch_ms, PresenceSubscription};
 
 pub(super) struct ThinSessionEntry {
@@ -69,59 +61,33 @@ pub(super) fn retry_thin_client_keyframes(
     }
 }
 
-#[cfg(any(feature = "dioxus", feature = "view"))]
 pub(super) async fn attach_thin_client_session<P: RoomPolicy + Send + 'static>(
     ctx: WireDispatchCtx<P>,
     pool: UiHostPool,
     session_id: u32,
     room_id: RoomId,
-    factory: HostAppFactoryKind,
+    factory: UiHostAppFactory,
     output_cap: usize,
     thin_state: Arc<Mutex<ThinSessionsState>>,
 ) {
     let out_ctx = ctx.clone();
-    let spawn_res = match factory {
-        #[cfg(feature = "dioxus")]
-        HostAppFactoryKind::Dioxus(dioxus_factory) => {
-            let Ok(sub) = ctx.registry.open_ui_subscription(
-                room_id,
-                PresenceSubscription::Full,
-                current_epoch_ms(),
-            ) else {
-                ctx.wire.evict_peer(session_id);
-                return;
-            };
-            pool.spawn_session(
-                sub,
-                dioxus_factory,
-                NvWireProjection::new,
-                output_cap,
-                None,
-                move |packets| out_ctx.flush_outbound(packets),
-            )
-            .await
-        }
-        #[cfg(feature = "view")]
-        HostAppFactoryKind::View(view_factory) => {
-            let Ok(sub) = ctx.registry.open_view_ui_subscription(
-                room_id,
-                PresenceSubscription::Full,
-                current_epoch_ms(),
-            ) else {
-                ctx.wire.evict_peer(session_id);
-                return;
-            };
-            pool.spawn_view_session(
-                sub,
-                view_factory,
-                NvWireProjection::new,
-                output_cap,
-                None,
-                move |packets| out_ctx.flush_outbound(packets),
-            )
-            .await
-        }
+    let Ok(sub) =
+        ctx.registry
+            .open_ui_subscription(room_id, PresenceSubscription::Full, current_epoch_ms())
+    else {
+        ctx.wire.evict_peer(session_id);
+        return;
     };
+    let spawn_res = pool
+        .spawn_session(
+            sub,
+            factory,
+            NvWireProjection::new,
+            output_cap,
+            None,
+            move |packets| out_ctx.flush_outbound(packets),
+        )
+        .await;
 
     let Ok((initial, mut handle)) = spawn_res else {
         ctx.wire.evict_peer(session_id);

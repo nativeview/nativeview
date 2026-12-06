@@ -77,7 +77,7 @@ impl DesktopApp for PairReplicaClient {
 }
 
 /// Generic [`DesktopApp`] adapter hosting any [`nativeview_engine::RuntimeApp`] (such as
-/// `nativeview_dioxus::DioxusRuntimeApp`) inside [`DesktopSession`] / [`DesktopWindowHost`].
+/// [`ReactiveRuntimeApp`]) inside [`DesktopSession`] / [`DesktopWindowHost`].
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct RuntimeAppDesktopBridge<A: RuntimeApp> {
     // Field order is load-bearing: `app` MUST drop before `bindings` and `wake` so the app never
@@ -186,7 +186,7 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
 
 impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
     /// Creates a [`DesktopWindowHost`] directly hosting any [`nativeview_engine::RuntimeApp`]
-    /// (such as `nativeview_dioxus::DioxusRuntimeApp`) with zero `cdylib` boundary.
+    /// (such as [`ReactiveRuntimeApp`]) with zero `cdylib` boundary.
     pub fn new_runtime_app(
         app: A,
         options: DesktopPreviewOptions,

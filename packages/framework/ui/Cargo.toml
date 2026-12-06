@@ -21,7 +21,8 @@ spatial-focus = ["dep:nativeview-tv"]
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-accessibility = { workspace = true }
-nativeview-adaptive-paint = { workspace = true, features = ["dioxus"] }
+nativeview-adaptive-paint = { workspace = true, features = ["view"] }
+nativeview-app = { workspace = true }
 nativeview-charts = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-date-text = { workspace = true }
@@ -31,22 +32,21 @@ nativeview-layout = { workspace = true, optional = true }
 nativeview-linking = { workspace = true }
 nativeview-physics = { workspace = true }
 nativeview-progress = { workspace = true }
+nativeview-reactive = { workspace = true }
 nativeview-shortcuts = { workspace = true }
+nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true }
 nativeview-toggle = { workspace = true }
-nativeview-dioxus = { version = "0.1.0", path = "../../core/dioxus", default-features = false }
+nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nativeview-store = { workspace = true }
 nativeview-i18n = { workspace = true, optional = true }
-nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-features = false }
+nativeview-interop = { version = "0.1.0", path = "../../core/interop", default-features = false, features = ["reactive"] }
 nativeview-motion = { workspace = true, optional = true }
 nativeview-tv = { workspace = true, optional = true }
-nativeview-web-html = { workspace = true, optional = true }
+nativeview-web-html = { workspace = true, optional = true, features = ["view"] }
 base64 = { workspace = true }
-dioxus-core = { version = "0.7.10", default-features = false }
-dioxus-core-macro = { workspace = true }
-dioxus-signals = { workspace = true }
 nativeview-timer = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -86,6 +86,10 @@ required-features = ["overlays"]
 [[test]]
 name = "dynamic_type_reflow_tests"
 required-features = ["overlays", "motion"]
+
+[[test]]
+name = "m4a_review_fixes_tests"
+required-features = ["overlays", "motion", "web-html"]
 
 [[test]]
 name = "modal_shortcut_barrier_tests"

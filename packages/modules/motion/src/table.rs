@@ -117,7 +117,7 @@ pub fn resolve_transition_for(
 }
 
 /// Attaches `specs` as `node`'s [`Motion`] transitions, or detaches [`Motion`] when empty
-/// (e.g. from Dioxus: `nv_table: table_attr::<Motion, _>(specs, |tx, n, s| write_transitions(tx, n, s))`).
+/// (e.g. `table_effect(specs, |tx, n, s| write_transitions(tx, n, s))`).
 pub fn write_transitions(tx: &mut TxCore<'_>, node: NodeId, specs: &[TransitionSpec]) {
     if specs.is_empty() {
         tx.detach::<Motion>(node);

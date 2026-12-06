@@ -10,6 +10,7 @@ use std::any::TypeId;
 use std::collections::VecDeque;
 use std::mem::{ManuallyDrop, MaybeUninit};
 
+use nativeview_abi::codec::{ByteReader, CodecError};
 use nativeview_abi::xxh64;
 use nativeview_store::{Span, SpanPool};
 
@@ -62,17 +63,15 @@ impl SlotHeader {
         out.extend_from_slice(&self.flags.to_le_bytes());
     }
 
+    /// Reads one [`SLOT_HEADER_BYTES`] record written by [`Self::encode_le`].
     #[inline]
-    pub(crate) fn decode_le(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() < SLOT_HEADER_BYTES {
-            return None;
-        }
-        Some(Self {
-            key: u64::from_le_bytes(bytes[0..8].try_into().ok()?),
-            type_tag: u64::from_le_bytes(bytes[8..16].try_into().ok()?),
-            offset: u32::from_le_bytes(bytes[16..20].try_into().ok()?),
-            len: u32::from_le_bytes(bytes[20..24].try_into().ok()?),
-            flags: u32::from_le_bytes(bytes[24..28].try_into().ok()?),
+    pub(crate) fn decode_le(r: &mut ByteReader<'_>) -> Result<Self, CodecError> {
+        Ok(Self {
+            key: r.read_u64()?,
+            type_tag: r.read_u64()?,
+            offset: r.read_u32()?,
+            len: r.read_u32()?,
+            flags: r.read_u32()?,
         })
     }
 }

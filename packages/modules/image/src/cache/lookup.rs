@@ -7,12 +7,10 @@ use std::sync::Arc;
 
 use nativeview_media_fit::ImageFit;
 
-use super::cache_state::{BestBucketLookup, ImageCacheCore};
-use super::data_uri::{
-    decode_bytes_with_fit, decode_image_uri_with_fit, is_tiny_inline_source, peek_image_dimensions,
-};
 use crate::policy::{clamp_decode_bucket_to_budget, compute_decode_bucket, quantize_decode_bucket};
-use super::worker::DecodeJob;
+use super::cache_state::{BestBucketLookup, ImageCacheCore};
+use super::data_uri::{is_tiny_inline_source, peek_image_dimensions};
+use super::worker::{enqueue, DecodeJob};
 use super::{
     image_key_hash_from_src_hash, image_src_hash, DecodeMode, ImageCache, ImageKeyHash, ImageLookup,
     UNKNOWN_DIMENSIONS_BUCKET,
@@ -35,10 +33,10 @@ struct Miss {
     known_dims: bool,
     request_key: ImageKeyHash,
     placeholder: Option<(super::ImageSlotHandle, Arc<super::DecodedImage>)>,
-    generation: super::DecodeGeneration,
+    generation: nativeview_resources::ResourceGeneration,
     registered_bytes: Option<Arc<[u8]>>,
-    /// Inside a failure backoff: the clock time it ends.
-    retry_at: Option<std::time::Duration>,
+    /// Inside a failure backoff: the clock time (ms) it ends.
+    retry_at_ms: Option<u64>,
 }
 
 impl ImageCache {
@@ -85,28 +83,36 @@ impl ImageCache {
         if src.is_empty() {
             return ImageLookup::Failed;
         }
-        let req = Request { src, src_hash: image_src_hash(src), dst_w_px, dst_h_px, fit, allow_async };
+        let req = Request {
+            src,
+            src_hash: image_src_hash(src),
+            dst_w_px,
+            dst_h_px,
+            fit,
+            allow_async,
+        };
         let miss = match self.lookup_locked(&req) {
             Ok(hit) => return hit,
             Err(miss) => miss,
         };
-        let inline_slice = if miss.registered_bytes.is_none() { inline_bytes_fn() } else { None };
+        let inline_slice = if miss.registered_bytes.is_none() {
+            inline_bytes_fn()
+        } else {
+            None
+        };
         self.resolve_miss(&req, miss, inline_slice)
     }
 
     fn resolve_miss(&self, req: &Request<'_>, miss: Miss, inline_slice: Option<&[u8]>) -> ImageLookup {
         let placeholder = || miss.placeholder.clone().map(|(h, img)| (Some(h), img));
-        if let Some(retry_at) = miss.retry_at {
-            // Repaint (and so retry) once the backoff ends, even if nothing else redraws.
-            self.core.pool.schedule_wake_at(&self.core, retry_at);
+        if let Some(retry_at_ms) = miss.retry_at_ms {
+            self.core.pool.schedule_wake_at(retry_at_ms);
             return match placeholder() {
                 Some(ph) => ImageLookup::Pending { placeholder: Some(ph) },
                 None => ImageLookup::Failed,
             };
         }
         let bytes_for_size = miss.registered_bytes.as_deref().or(inline_slice);
-        // In-memory sources reveal their natural size from the header for free: record it so the
-        // request uses the exact (budget-clamped) aspect-aware bucket the decoder inserts.
         if !miss.known_dims
             && let Some((nat_w, nat_h)) = bytes_for_size.and_then(peek_image_dimensions)
         {
@@ -123,49 +129,48 @@ impl ImageCache {
 
         let explicit = miss.known_dims.then_some(miss.needed_bucket);
         if !req.allow_async || is_tiny_inline_source(req.src, bytes_for_size) {
-            let edge = explicit.map(u32::from);
-            let decoded = match bytes_for_size {
-                Some(bytes) => decode_bytes_with_fit(bytes, req.dst_w_px, req.dst_h_px, req.fit, edge),
-                None => decode_image_uri_with_fit(req.src, req.dst_w_px, req.dst_h_px, req.fit, edge),
-            };
+            let decoded = self
+                .core
+                .decode_job(bytes_for_size, req.src, req.dst_w_px, req.dst_h_px, req.fit, explicit)
+                .map(|(img, bucket)| (Arc::new(img), bucket));
             let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
-            let Ok((img, eff_bucket)) = decoded else {
-                guard.record_failure(miss.request_key, self.core.pool.now());
-                return ImageLookup::Failed;
+            return match self.core.store_decoded_locked(&mut guard, miss.request_key, Arc::from(req.src), req.src_hash, decoded) {
+                Some((handle, image)) => ImageLookup::Hit { handle, image, exact: true },
+                None => ImageLookup::Failed,
             };
-            self.core.record_decode();
-            let image = Arc::new(img);
-            let handle =
-                self.core.insert_locked(&mut guard, Arc::from(req.src), req.src_hash, eff_bucket, &image);
-            if handle.is_none() {
-                guard.record_failure(miss.request_key, self.core.pool.now());
-            }
-            return ImageLookup::Hit { handle, image, exact: true };
         }
 
         let job = DecodeJob {
             src: Arc::from(req.src),
             src_hash: req.src_hash,
-            inflight_key: miss.request_key,
-            inline_bytes: miss.registered_bytes.clone().or_else(|| inline_slice.map(Arc::from)),
+            inline_bytes: miss
+                .registered_bytes
+                .clone()
+                .or_else(|| inline_slice.map(Arc::from)),
             dst_w_px: req.dst_w_px,
             dst_h_px: req.dst_h_px,
             fit: req.fit,
             explicit_bucket: explicit,
-            frame_epoch: self.core.frame_epoch.load(Ordering::Relaxed),
-            generation: miss.generation,
         };
-        if self.core.pool.enqueue(&self.core, job) {
-            ImageLookup::Pending { placeholder: placeholder() }
+        let frame_epoch = self.core.frame_epoch.load(Ordering::Relaxed);
+        if enqueue(&self.core.pool, miss.request_key, miss.generation, frame_epoch, job) {
+            ImageLookup::Pending {
+                placeholder: placeholder(),
+            }
         } else {
             ImageLookup::Failed
         }
     }
 
-    /// Resolves `src` under the cache lock: `Ok` on a hit, else the miss context. The needed bucket
-    /// is aspect-aware and clamped to the byte budget once natural dimensions are known.
     fn lookup_locked(&self, req: &Request<'_>) -> Result<ImageLookup, Miss> {
-        let Request { src, src_hash, dst_w_px, dst_h_px, fit, .. } = *req;
+        let Request {
+            src,
+            src_hash,
+            dst_w_px,
+            dst_h_px,
+            fit,
+            ..
+        } = *req;
         let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
         let dims = guard.dimensions.peek(&src_hash).copied();
         let needed_bucket = match dims {
@@ -173,13 +178,17 @@ impl ImageCache {
                 nw,
                 nh,
                 compute_decode_bucket(nw, nh, dst_w_px, dst_h_px, fit),
-                guard.lru.max_bytes(),
+                guard.res.lru().max_bytes(),
             ),
             None if fit == ImageFit::None => 0,
             None => quantize_decode_bucket(dst_w_px.max(dst_h_px).ceil().max(1.0) as u32),
         };
         match ImageCacheCore::lookup_best_locked(&mut guard, src, src_hash, needed_bucket) {
-            BestBucketLookup::Hit { handle, image, exact } => Ok(ImageLookup::Hit {
+            BestBucketLookup::Hit {
+                handle,
+                image,
+                exact,
+            } => Ok(ImageLookup::Hit {
                 handle: Some(handle),
                 image,
                 exact,
@@ -187,20 +196,24 @@ impl ImageCache {
             BestBucketLookup::Miss(placeholder) => {
                 let request_key = image_key_hash_from_src_hash(
                     src_hash,
-                    if dims.is_some() { needed_bucket } else { UNKNOWN_DIMENSIONS_BUCKET },
+                    if dims.is_some() {
+                        needed_bucket
+                    } else {
+                        UNKNOWN_DIMENSIONS_BUCKET
+                    },
                 );
+                let generation = guard.res.generation();
+                let retry_at_ms = guard.res.retry_at_ms(&request_key, self.core.pool.now_ms());
+                drop(guard);
+                let registered_bytes = self.core.lookup_registered_bytes(src);
                 Err(Miss {
                     needed_bucket,
                     known_dims: dims.is_some(),
                     request_key,
                     placeholder,
-                    generation: guard.generation,
-                    registered_bytes: guard
-                        .registered_sources
-                        .get_mut(&src_hash)
-                        .filter(|r| r.key.as_ref() == src)
-                        .map(|r| Arc::clone(&r.bytes)),
-                    retry_at: guard.failure_retry_at(&request_key, self.core.pool.now()),
+                    generation,
+                    registered_bytes,
+                    retry_at_ms,
                 })
             }
         }

@@ -7,58 +7,60 @@ mod common;
 
 use common::UiHarness;
 use nativeview_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
-use nativeview_dioxus::prelude::*;
+use nativeview_reactive::Signal;
 use nativeview_ui::prelude::*;
 use nativeview_ui::{
-    ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutProvider, ShortcutSpec, use_shortcut,
+    use_shortcut, ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutProvider, ShortcutSpec,
 };
+use nativeview_view::{component, view, Node, Text, View};
 
 #[component]
-fn CtrlK(mut hits: Signal<u32>) -> Element {
+fn CtrlK(hits: Signal<u32>) -> impl View {
     use_shortcut(
         ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK),
         move || {
-            hits += 1;
+            hits.update(|c| *c += 1);
         },
     );
-    rsx! {}
 }
 
 #[component]
-fn ModalBarrierApp() -> Element {
-    let mut open = use_signal(|| true);
-    let mut veto = use_signal(|| false);
-    let hits = use_signal(|| 0u32);
-    rsx! {
-        ThemeProvider {
-            theme: Theme::LIGHT,
-            ShortcutProvider {
-                platform: PlatformKeyStyle::Standard,
+fn ModalBarrierApp() -> impl View {
+    let open = Signal::new(true);
+    let veto = Signal::new(false);
+    let hits = Signal::new(0u32);
+
+    let reopen = Node::new()
+        .test_id("reopen")
+        .on_press(move |_| open.set(true))
+        .child(Text("reopen"));
+    let veto_btn = Node::new()
+        .test_id("veto")
+        .on_press(move |_| veto.set(true))
+        .child(Text("veto"));
+    let state_txt = Text(move || format!("{}|{}", open.get(), hits.get())).test_id("state");
+
+    view! {
+        ThemeProvider(theme: Theme::LIGHT) {
+            ShortcutProvider(platform: PlatformKeyStyle::Standard) {
                 Col {
-                    CtrlK { hits }
-                    Dialog {
-                        open: open(),
+                    CtrlK(hits: hits)
+                    Dialog(
+                        open: open,
                         keep_mounted: true,
                         test_id: "dlg",
                         title: "Modal",
                         on_open_change: move |next: bool| {
-                            if !veto() {
+                            if !veto.peek() {
                                 open.set(next);
                             }
                         },
-                        text { "body" }
+                    ) {
+                        "body"
                     }
-                    pressable {
-                        test_id: "reopen",
-                        onpress: move |_| open.set(true),
-                        text { "reopen" }
-                    }
-                    pressable {
-                        test_id: "veto",
-                        onpress: move |_| veto.set(true),
-                        text { "veto" }
-                    }
-                    text { test_id: "state", "{open}|{hits}" }
+                    {reopen}
+                    {veto_btn}
+                    {state_txt}
                 }
             }
         }
@@ -88,7 +90,7 @@ fn ctrl_k(h: &mut UiHarness) {
 
 #[test]
 fn close_earlier_in_the_batch_releases_background_shortcuts() {
-    let mut h = UiHarness::new(ModalBarrierApp);
+    let mut h = UiHarness::new(|| ModalBarrierApp::builder().build());
     ctrl_k(&mut h);
     assert_eq!(h.text_of("state"), "true|0", "the open modal blocks Ctrl+K");
 
@@ -107,7 +109,7 @@ fn close_earlier_in_the_batch_releases_background_shortcuts() {
 
 #[test]
 fn close_in_an_unrendered_earlier_dispatch_releases_background_shortcuts() {
-    let mut h = UiHarness::new(ModalBarrierApp);
+    let mut h = UiHarness::new(|| ModalBarrierApp::builder().build());
     // C ABI hosts dispatch every input batch at once and render once per `tick`.
     let mut batch = EventBatchBuf::new();
     h.push_custom(&mut batch, "dlg", "close", false);
@@ -121,7 +123,7 @@ fn close_in_an_unrendered_earlier_dispatch_releases_background_shortcuts() {
 
 #[test]
 fn vetoed_close_restores_the_barrier_on_the_next_render() {
-    let mut h = UiHarness::new(ModalBarrierApp);
+    let mut h = UiHarness::new(|| ModalBarrierApp::builder().build());
     h.press("veto");
     // Within the batch the close is pending (like `CloseLatch::is_open`): Ctrl+K passes.
     let mut batch = EventBatchBuf::new();

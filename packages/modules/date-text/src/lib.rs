@@ -1,8 +1,8 @@
 //! Standalone live date/timer text capability (`packages/modules/date-text`).
 //!
-//! Pure-spec root crate with zero backend, Dioxus, or `nativeview-ui` dependencies: defines
+//! Pure-spec root crate with zero backend or `nativeview-ui` dependencies: defines
 //! [`DateTextMode`] (`#[derive(WordEnum)]`), [`DateText`] (`#[derive(NvTable)]`, `nv.date_text`),
-//! [`DateTextRow`], and deterministic pure-Rust formatting (`format_at`, `write_iso8601_utc`)
+//! [`DateTextValue`], and deterministic pure-Rust formatting (`format_at`, `write_iso8601_utc`)
 //! shared by SSR, Skia, and static hosts.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -11,7 +11,7 @@ mod tick_hook;
 
 pub use tick_hook::DateTextTickHook;
 
-use nativeview_store::{NodeId, NvTable, Str, Transaction, WordEnum};
+use nativeview_store::{NvTable, Str, WordEnum};
 
 /// Stack-allocated 64-byte UTF-8 scratch buffer shared by `nativeview-date-text-web` and
 /// `nativeview-date-text-skia` for zero-heap-allocation date/timer/ISO-8601 formatting.
@@ -373,16 +373,7 @@ impl DateTextRef<'_> {
     }
 }
 
-/// Authored values of one [`DateText`] row, compared by value for zero-churn table writes.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub struct DateTextRow {
-    pub start_epoch_s: i64,
-    pub target_epoch_s: i64,
-    pub mode: DateTextMode,
-    pub fallback: String,
-}
-
-impl DateTextRow {
+impl DateTextValue {
     /// Formats this row deterministically at `now_epoch_s` into `buf`.
     #[inline]
     pub fn format_at(&self, now_epoch_s: i64, buf: &mut String) {
@@ -395,21 +386,12 @@ impl DateTextRow {
             buf,
         );
     }
-
-    /// Writes `row` into the [`DateText`] table of `node`.
-    pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
-        tx.edit::<DateText>(node)
-            .start_epoch_s(row.start_epoch_s)
-            .target_epoch_s(row.target_epoch_s)
-            .mode(row.mode)
-            .fallback(&row.fallback);
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nativeview_store::{ChangeSet, NodeStore};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     nativeview_test_support::install_counting_allocator!();
 
@@ -471,13 +453,13 @@ mod tests {
         let mut store = NodeStore::new();
         let mut tx = store.tx();
         let n = tx.create();
-        let authored = DateTextRow {
+        let authored = DateTextValue {
             start_epoch_s: 1_700_000_000,
             target_epoch_s: 1_700_000_125,
             mode: DateTextMode::BoundedCountdown,
             fallback: "0:00".to_owned(),
         };
-        DateTextRow::write(&mut tx, n, &authored);
+        authored.write(&mut tx, n);
         tx.set_children(NodeId::ROOT, &[n]);
         let mut changes = ChangeSet::default();
         tx.commit_into(&mut changes);

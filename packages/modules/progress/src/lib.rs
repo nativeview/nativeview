@@ -1,7 +1,7 @@
 //! Standalone progress indicator capability (`packages/modules/progress`).
 //!
-//! Pure-spec root crate with zero backend, Dioxus, or `nativeview-ui` dependencies: defines [`Progress`]
-//! (`#[derive(NvTable)]`, `nv.progress`), [`ProgressRow`], and deterministic `fraction_at`
+//! Pure-spec root crate with zero backend or `nativeview-ui` dependencies: defines [`Progress`]
+//! (`#[derive(NvTable)]`, `nv.progress`), [`ProgressValue`], and deterministic `fraction_at`
 //! evaluation for determinate, indeterminate, and timer-interval progress.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -10,7 +10,7 @@ mod tick_hook;
 
 pub use tick_hook::ProgressTickHook;
 
-use nativeview_store::{NodeId, NvTable, Rgba, Transaction};
+use nativeview_store::{NvTable, Rgba};
 
 /// Progress indicator node table (`nv.progress`).
 #[derive(NvTable)]
@@ -69,20 +69,6 @@ impl Progress {
         let resolved = if counts_down { 1.0 - frac } else { frac };
         Some(if resolved == 0.0 { 0.0 } else { resolved })
     }
-
-    /// Evaluates [`Self::compute_fraction`] for this struct's fields at `now_epoch_s`.
-    #[inline]
-    pub fn fraction_at(&self, now_epoch_s: i64) -> Option<f32> {
-        Self::compute_fraction(
-            self.value,
-            self.total,
-            self.indeterminate,
-            self.counts_down,
-            self.timer_start_s,
-            self.timer_end_s,
-            now_epoch_s,
-        )
-    }
 }
 
 impl ProgressRef<'_> {
@@ -108,49 +94,7 @@ impl ProgressRef<'_> {
     }
 }
 
-/// Authored values of one [`Progress`] row, compared by value (with bitwise `f32` equality so
-/// `NaN` values still short-circuit `TableAttr` diffing) for zero-churn table writes.
-#[derive(Debug, Clone, Copy)]
-pub struct ProgressRow {
-    pub value: f32,
-    pub total: f32,
-    pub indeterminate: bool,
-    pub counts_down: bool,
-    pub timer_start_s: i64,
-    pub timer_end_s: i64,
-    pub tint: Option<Rgba>,
-}
-
-impl PartialEq for ProgressRow {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.value.to_bits() == other.value.to_bits()
-            && self.total.to_bits() == other.total.to_bits()
-            && self.indeterminate == other.indeterminate
-            && self.counts_down == other.counts_down
-            && self.timer_start_s == other.timer_start_s
-            && self.timer_end_s == other.timer_end_s
-            && self.tint == other.tint
-    }
-}
-
-impl Eq for ProgressRow {}
-
-impl Default for ProgressRow {
-    fn default() -> Self {
-        Self {
-            value: 0.0,
-            total: 1.0,
-            indeterminate: false,
-            counts_down: false,
-            timer_start_s: 0,
-            timer_end_s: 0,
-            tint: None,
-        }
-    }
-}
-
-impl ProgressRow {
+impl ProgressValue {
     /// Evaluates the progress fraction at `now_epoch_s`, or `None` when indeterminate.
     #[inline]
     pub fn fraction_at(&self, now_epoch_s: i64) -> Option<f32> {
@@ -164,24 +108,12 @@ impl ProgressRow {
             now_epoch_s,
         )
     }
-
-    /// Writes `row` into the [`Progress`] table of `node`.
-    pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) {
-        tx.edit::<Progress>(node)
-            .value(row.value)
-            .total(row.total)
-            .indeterminate(row.indeterminate)
-            .counts_down(row.counts_down)
-            .timer_start_s(row.timer_start_s)
-            .timer_end_s(row.timer_end_s)
-            .tint(row.tint);
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nativeview_store::{ChangeSet, NodeStore};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     #[test]
     fn fraction_at_handles_determinate_timer_counts_down_and_indeterminate() {
@@ -233,7 +165,7 @@ mod tests {
         let timer_n = tx.create();
         tx.set_children(NodeId::ROOT, &[def_n, timer_n]);
         let _ = tx.edit::<Progress>(def_n);
-        let authored = ProgressRow {
+        let authored = ProgressValue {
             value: 0.0,
             total: 1.0,
             indeterminate: false,
@@ -242,7 +174,7 @@ mod tests {
             timer_end_s: 1_700_000_600,
             tint: Some(Rgba::rgb(0, 122, 255)),
         };
-        ProgressRow::write(&mut tx, timer_n, &authored);
+        authored.write(&mut tx, timer_n);
         let mut changes = ChangeSet::default();
         tx.commit_into(&mut changes);
 
@@ -269,14 +201,14 @@ mod tests {
 
     #[test]
     fn progress_row_partial_eq_compares_floats_bitwise_including_nan() {
-        let nan_a = ProgressRow {
+        let nan_a = ProgressValue {
             value: f32::NAN,
             total: f32::NAN,
-            ..ProgressRow::default()
+            ..ProgressValue::default()
         };
         let nan_b = nan_a;
-        assert_eq!(nan_a, nan_b, "identical NaN ProgressRows must compare equal for TableAttr caching");
-        let finite = ProgressRow { value: 0.25, ..ProgressRow::default() };
+        assert_eq!(nan_a, nan_b, "identical NaN ProgressRows must compare equal for reactive prop caching");
+        let finite = ProgressValue { value: 0.25, ..ProgressValue::default() };
         assert_ne!(nan_a, finite);
     }
 }

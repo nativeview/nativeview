@@ -1,6 +1,6 @@
 # `nativeview-sync-view`
 
-Zero-Dioxus reactive multiplayer and Server-Driven UI (SDUI) bridge connecting `nativeview-sync` to `nativeview-reactive` and `nativeview-view`.
+Reactive multiplayer and Server-Driven UI (SDUI) bridge connecting `nativeview-sync` to `nativeview-reactive` and `nativeview-view`.
 
 ## Highlights
 

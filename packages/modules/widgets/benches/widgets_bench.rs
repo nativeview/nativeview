@@ -17,7 +17,7 @@ mod native {
     use nativeview_widgets::{
         register_widget_tables, widget_action, NvWidgetBatch, WidgetActionBinding,
         WidgetActionRouter, WidgetBatchSession, WidgetDomain, WidgetEntryInput, WidgetError,
-        WidgetFamily, WidgetProducer, WidgetScenePublisher, WidgetStyleRow, WidgetTimelineMeta,
+        WidgetFamily, WidgetProducer, WidgetScenePublisher, WidgetStyleValue, WidgetTimelineMeta,
     };
 
     #[derive(Debug, Clone, Default, NvCodec)]
@@ -91,11 +91,7 @@ mod native {
             tx.set_children(NodeId::ROOT, &[card]);
             tx.set_children(card, &[title_node, body_node]);
             tx.edit::<Visual>(card).background(Rgba::WHITE);
-            WidgetStyleRow::write(
-                &mut tx,
-                card,
-                &WidgetStyleRow::new().container_relative_shape(true),
-            );
+            WidgetStyleValue::default().container_relative_shape(true).write(&mut tx, card);
             tx.edit::<Layout>(title_node).flex_grow(1.0);
             tx.edit::<Typography>(title_node).font_size(14.0);
             tx.edit::<TextContent>(title_node).text("Hourly");

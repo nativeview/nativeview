@@ -2,12 +2,13 @@
 
 use nativeview_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::RuntimeApp;
 use nativeview_tables::TestIdExt;
 
 /// Presses the node with `test_id` at its laid-out origin and commits the resulting frame.
 #[allow(dead_code, reason = "not every test binary commits through `commit_to`")]
 pub fn press_test_id(
-    surface: &mut nativeview_dioxus::DioxusSurface,
+    surface: &mut nativeview_app::ReactiveRuntimeApp,
     backend: &mut HeadlessBackend,
     test_id: &str,
     frame_id: u64,
@@ -20,12 +21,16 @@ pub fn press_test_id(
 
 /// Dispatches a press on the node with `test_id` (laid out by `backend`) without committing.
 pub fn dispatch_press(
-    surface: &mut nativeview_dioxus::DioxusSurface,
+    surface: &mut nativeview_app::ReactiveRuntimeApp,
     backend: &HeadlessBackend,
     test_id: &str,
     frame_id: u64,
 ) {
-    let id = surface.store().get_by_test_id(test_id).expect("exactly one node with this test_id");
+    let id = surface
+        .surface()
+        .store()
+        .get_by_test_id(test_id)
+        .expect("exactly one node with this test_id");
     let rect = backend.layout_of(id).unwrap_or_default();
     let mut batch = EventBatchBuf::new();
     batch.push_press(

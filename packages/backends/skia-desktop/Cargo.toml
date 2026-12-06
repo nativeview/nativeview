@@ -26,6 +26,7 @@ nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-runtime = { workspace = true }
+nativeview-resources = { workspace = true }
 nativeview-layout = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-interop = { workspace = true }
@@ -72,8 +73,8 @@ objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
 ] }
 
 [dev-dependencies]
-nativeview-dioxus = { workspace = true }
 nativeview-reactive = { workspace = true }
+nativeview-style = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-wire = { workspace = true, features = ["client", "server"] }
 

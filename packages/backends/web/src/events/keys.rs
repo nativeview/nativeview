@@ -573,7 +573,7 @@ mod wasm {
 
 impl crate::WebBackend {
     /// Reports whether the app left the key down of the batch just dispatched unconsumed
-    /// (`DioxusSurface::take_unconsumed_key`). Hosts call it right after dispatching the events
+    /// (`ReactiveSurface::take_unconsumed_key`). Hosts call it right after dispatching the events
     /// drained in the [`Self::set_on_event`] callback, so the still running DOM `keydown`
     /// listener decides `Escape`'s `preventDefault()` and runs the key default actions from it;
     /// the browser itself raises the native close request.

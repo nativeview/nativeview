@@ -5,7 +5,7 @@ snapshots:
     - source: NvDirectEvent
       style: primary
       start: 15
-      end: 29
+      end: 28
   "enum NativeEventKind { PRESS }\n":
     labels:
     - source: NativeEventKind

@@ -386,7 +386,6 @@ pub fn build_workspace_bin_in(
     meta: &CargoMetadata,
     package: &str,
     bin_name: &str,
-    no_default_features: bool,
 ) -> Result<PathBuf, String> {
     let pkg = find_package(meta, package)
         .ok_or_else(|| format!("workspace package '{package}' not found in `cargo metadata`"))?;
@@ -402,7 +401,7 @@ pub fn build_workspace_bin_in(
         kind: ArtifactKind::Bin,
         crate_type_override: None,
         target_triple: None,
-        no_default_features,
+        no_default_features: false,
         features: Vec::new(),
         release: false,
         locked: meta.workspace_root.join("Cargo.lock").is_file(),

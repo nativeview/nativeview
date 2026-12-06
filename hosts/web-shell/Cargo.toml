@@ -33,15 +33,14 @@ web-host-services = [
     "dep:nativeview-webview",
     "dep:nativeview-webview-web",
 ]
-app-studio = ["dep:nativeview-studio-workspace", "nativeview-studio-workspace/web", "web-host-services"]
+app-studio = ["dep:nativeview-studio-workspace-app", "nativeview-studio-workspace-app/web", "web-host-services"]
 app-kitchen-sink = [
-    "dep:nativeview-example-kitchen-sink",
-    "nativeview-example-kitchen-sink/web",
-    "nativeview-example-kitchen-sink/tv-web",
+    "dep:nativeview-example-kitchen-sink-app",
+    "nativeview-example-kitchen-sink-app/web",
+    "nativeview-example-kitchen-sink-app/tv-web",
     "web-host-services",
 ]
 app-issues = [
-    "dep:dioxus-core",
     "dep:nativeview-example-issues-api",
     "dep:nativeview-example-issues-client",
     "nativeview-example-issues-client/web",
@@ -53,7 +52,6 @@ app-issues = [
 issues-probes = [
     "app-issues",
     "dep:bytes",
-    "dep:dioxus-core-macro",
     "dep:nativeview-http-web",
     "dep:nativeview-rpc",
     "dep:nativeview-test-support",
@@ -101,8 +99,8 @@ nativeview-web-html = { workspace = true }
 nativeview-web-html-web = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-app = { workspace = true }
+nativeview-reactive = { workspace = true }
 nativeview-view = { workspace = true }
-nativeview-dioxus = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-backend-web-runtime = { workspace = true, features = ["wasm-bindgen-exports"] }
 nativeview-inspector-web = { workspace = true }
@@ -127,11 +125,9 @@ nativeview-video = { workspace = true, optional = true }
 nativeview-video-web = { workspace = true, optional = true }
 nativeview-webview = { workspace = true, optional = true }
 nativeview-webview-web = { workspace = true, optional = true }
-nativeview-example-kitchen-sink = { workspace = true, optional = true }
-nativeview-studio-workspace = { workspace = true, optional = true }
+nativeview-example-kitchen-sink-app = { workspace = true, optional = true }
+nativeview-studio-workspace-app = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
-dioxus-core = { workspace = true, optional = true }
-dioxus-core-macro = { workspace = true, optional = true }
 nativeview-ui = { workspace = true, optional = true }
 nativeview-tv-web = { workspace = true, optional = true }
 nativeview-test-support = { workspace = true, optional = true }

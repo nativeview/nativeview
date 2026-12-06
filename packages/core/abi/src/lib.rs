@@ -45,7 +45,7 @@ pub use event::{
     NV_TABLE_DRAG_DROP, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
     target_local_norm,
 };
-pub use memory_pressure::MemoryPressureLevel;
+pub use memory_pressure::{MemoryPressureLevel, NvMemoryTrimReport};
 pub use nativeview_abi_macros::{abi_aliases, abi_callbacks, abi_consts, EventEnum, NvAbi, NvCodec, ReprEnum};
 pub use num::{
     alloc_nonzero_u32, contains_ignore_ascii_case, finite_non_neg_f32, format_u32_ascii,

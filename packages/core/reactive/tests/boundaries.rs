@@ -4,20 +4,18 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Waker;
 
 use nativeview_abi::SurfaceId;
 use nativeview_reactive::{
-    create_child_scope, create_effect, create_effect_in_scope, dispose_scope, flush, in_scope,
-    is_scope_faulted, on_cleanup, on_post_mount, spawn_in_scope, throw_ui_error, use_shared_atom,
-    use_shared_signal, Callback, ErrorBoundaryReset, ErrorContext, FlushMode, Memo,
-    SlabConflictPolicy,
-    ReactiveRuntime, ScopeId, SharedAtom, SharedAtomBridge, SharedSignal, Signal, SuspenseContext,
-    UiErrorReport,
+    Callback, ErrorBoundaryReset, ErrorContext, FlushMode, Memo, ReactiveRuntime, ScopeId,
+    SharedAtom, SharedAtomBridge, SharedSignal, Signal, SlabConflictPolicy, SuspenseContext,
+    UiErrorReport, create_child_scope, create_effect, create_effect_in_scope, dispose_scope, flush,
+    in_scope, is_scope_faulted, on_cleanup, on_post_mount, spawn_in_scope, throw_ui_error,
+    use_shared_atom, use_shared_signal,
 };
-
 
 #[test]
 fn error_context_routes_to_nearest_non_tripped_boundary_and_resets() {
@@ -236,7 +234,11 @@ fn shared_atom_and_shared_signal_cross_thread_wake_and_last_seen_gen_filtering()
     assert!(rt.poll_work(waker));
     rt.flush();
 
-    assert_eq!(atom_effect_runs.get(), 1, "last_seen_gen must filter unchanged atom");
+    assert_eq!(
+        atom_effect_runs.get(),
+        1,
+        "last_seen_gen must filter unchanged atom"
+    );
     assert_eq!(sig_effect_runs.get(), 2);
     assert_eq!(*last_sig_val.borrow(), "from-bg-thread");
 
@@ -307,6 +309,49 @@ fn shared_atom_bridge_sequential_bg_writes_each_fire_ffi_wake_sink() {
 }
 
 #[test]
+fn owner_handle_write_does_not_latch_own_wake_bridge_and_wakes_siblings() {
+    let rt_a = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let rt_b = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let bridge_a = SharedAtomBridge::new(SurfaceId::new(10, 0));
+    let bridge_b = SharedAtomBridge::new(SurfaceId::new(11, 0));
+
+    let wakes_a = Arc::new(AtomicUsize::new(0));
+    let wakes_b = Arc::new(AtomicUsize::new(0));
+    let wa = Arc::clone(&wakes_a);
+    let wb = Arc::clone(&wakes_b);
+    bridge_a.set_wake_sink(Arc::new(move || {
+        wa.fetch_add(1, Ordering::AcqRel);
+    }));
+    bridge_b.set_wake_sink(Arc::new(move || {
+        wb.fetch_add(1, Ordering::AcqRel);
+    }));
+
+    let shared = SharedSignal::new(1u64);
+    let handle_a = rt_a.run(|| {
+        bridge_a.install_in_scope(ScopeId::ROOT);
+        use_shared_signal(&shared)
+    });
+    let _handle_b = rt_b.run(|| {
+        bridge_b.install_in_scope(ScopeId::ROOT);
+        use_shared_signal(&shared)
+    });
+
+    // Owner-thread handle write on surface A must wake sibling surface B without latching A's own WakeBridge.
+    rt_a.run(|| {
+        handle_a.with_mut(|v| *v = 42);
+    });
+    assert_eq!(wakes_a.load(Ordering::Acquire), 0);
+    assert_eq!(wakes_b.load(Ordering::Acquire), 1);
+
+    // Subsequent external write must wake surface A cleanly (not coalesced by a stale self-latch).
+    shared.set(99);
+    assert_eq!(wakes_a.load(Ordering::Acquire), 1);
+
+    bridge_a.clear_for_drop();
+    bridge_b.clear_for_drop();
+}
+
+#[test]
 fn memo_panic_during_effect_deps_changed_is_routed_and_flush_completes() {
     #[cfg(panic = "unwind")]
     {
@@ -366,11 +411,18 @@ fn memo_panic_during_effect_deps_changed_is_routed_and_flush_completes() {
             flush();
         });
 
-        assert!(ctx.is_tripped_untracked(), "ErrorContext must catch memo panic");
+        assert!(
+            ctx.is_tripped_untracked(),
+            "ErrorContext must catch memo panic"
+        );
         let err = ctx.take_pending_error().expect("captured memo panic");
         assert!(err.is_panic());
         assert!(err.to_string().contains("memo divide by zero"));
-        assert_eq!(sibling_runs.get(), 2, "healthy sibling effect must still run");
+        assert_eq!(
+            sibling_runs.get(),
+            2,
+            "healthy sibling effect must still run"
+        );
         assert!(eow_ran.get(), "end_of_wave_hook must still run");
         assert!(post_mount_ran.get(), "post_mount_hooks must still run");
         assert!(
@@ -451,7 +503,11 @@ fn parent_scope_fault_suppresses_descendants_and_boundary_stays_live_and_recover
         flush();
     });
     assert_eq!(*boundary_states.borrow(), vec![false, true, false]);
-    assert_eq!(child_effect_runs.get(), 2, "child effect must recover after clear_errors");
+    assert_eq!(
+        child_effect_runs.get(),
+        2,
+        "child effect must recover after clear_errors"
+    );
 
     // Throwing directly inside `boundary` itself must NOT permanently fault `boundary`!
     rt.run(|| {

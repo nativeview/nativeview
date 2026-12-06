@@ -57,7 +57,7 @@ def _create_full_synthetic_repo(root: Path, version: str) -> None:
 resolver = "2"
 members = [
     "packages/core/hash",
-    "packages/core/dioxus",
+    "packages/core/view",
     "packages/tools/test-support",
 ]
 
@@ -69,7 +69,7 @@ edition = "2024"
 nativeview = {{ version = "{version}", path = "packages/nativeview" }}
 nativeview-test-support = {{ path = "packages/tools/test-support" }}
 nativeview-hash = {{ version = "{version}", path = "packages/core/hash" }}
-nativeview-dioxus = {{ version = "{version}", path = "packages/core/dioxus", default-features = false }}
+nativeview-view = {{ version = "{version}", path = "packages/core/view", default-features = false }}
 serde = "1.0.229"
 """,
         encoding="utf-8",
@@ -81,9 +81,9 @@ serde = "1.0.229"
             '[package]\nname = "nativeview-hash"\nversion.workspace = true\n',
         ),
         (
-            "packages/core/dioxus/Cargo.toml",
+            "packages/core/view/Cargo.toml",
             f"""[package]
-name = "nativeview-dioxus"
+name = "nativeview-view"
 version.workspace = true
 
 [dependencies]
@@ -213,11 +213,13 @@ nativeview-test-support = {{ path = "../../tools/test-support" }}
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         pkg_name = "nativeview_" + rel.replace("/pubspec.yaml", "").replace("/", "_").replace("-", "_")
+        publish_line = "publish_to: none\n" if rel == extra_pub else ""
         body = (
             f"name: {pkg_name}\n"
             "description: >-\n"
             "  Built on nativeview_host: ^0.1.0 prose that must stay intact.\n"
             f"version: {version}\n"
+            f"{publish_line}"
             "resolution: workspace\n"
         )
         if rel != "packages/core/host-dart/pubspec.yaml":
@@ -229,6 +231,13 @@ nativeview-test-support = {{ path = "../../tools/test-support" }}
                 f"  nativeview_flutter_test_support: ^{version}\n"
             )
         p.write_text(body, encoding="utf-8")
+        if rel != extra_pub:
+            cl_path = p.with_name("CHANGELOG.md")
+            if rel == "packages/core/host-dart/pubspec.yaml":
+                cl_body = f"# Changelog\n\n## {version}\n\n- Initial release.\n"
+            else:
+                cl_body = f"## {version}\n\n- Initial release.\n"
+            cl_path.write_text(cl_body, encoding="utf-8")
 
 
 class BumpVersionTest(unittest.TestCase):
@@ -302,7 +311,7 @@ class BumpVersionTest(unittest.TestCase):
                 self.assertIn(f'nativeview-hash = {{ version = "{target_ver}", path = "packages/core/hash" }}', root_cargo)
                 self.assertIn('serde = "1.0.229"', root_cargo)
 
-                member_cargo = (root / "packages/core/dioxus/Cargo.toml").read_text(encoding="utf-8")
+                member_cargo = (root / "packages/core/view/Cargo.toml").read_text(encoding="utf-8")
                 self.assertIn(
                     f'nativeview-hash = {{ version = "{target_ver}", path = "../hash", default-features = false }}',
                     member_cargo,
@@ -340,13 +349,100 @@ class BumpVersionTest(unittest.TestCase):
                 self.assertIn("  meta: ^1.15.0\n", flutter_pub)
                 self.assertIn("  Built on nativeview_host: ^0.1.0 prose that must stay intact.\n", flutter_pub)
 
-                # Additional Dart workspace member also updated.
+                # Additional Dart workspace member also updated, without creating CHANGELOG.md for publish_to: none.
                 blur_pub = (root / "packages/modules/blur/dart/pubspec.yaml").read_text(encoding="utf-8")
                 self.assertIn(f"version: {target_ver}\n", blur_pub)
                 self.assertIn(f"  nativeview_host: ^{target_ver}\n", blur_pub)
+                self.assertFalse((root / "packages/modules/blur/dart/CHANGELOG.md").exists())
 
-            # Final round-trip back to 0.1.0 must match initial snapshot byte-for-byte.
-            self.assertEqual(_snapshot_tree(root), initial_snapshot)
+                # Wave 1 Dart/Flutter changelogs contain the bumped heading.
+                host_cl = (root / "packages/core/host-dart/CHANGELOG.md").read_text(encoding="utf-8")
+                self.assertTrue(host_cl.startswith("# Changelog\n\n"))
+                self.assertIn(f"## {target_ver}\n", host_cl)
+                flutter_cl = (root / "packages/backends/flutter/CHANGELOG.md").read_text(encoding="utf-8")
+                self.assertIn(f"## {target_ver}\n", flutter_cl)
+
+            # Non-changelog files must match initial snapshot byte-for-byte after round-trip back to 0.1.0.
+            final_snap = _snapshot_tree(root)
+            self.assertEqual(
+                {k: v for k, v in final_snap.items() if not k.endswith("/CHANGELOG.md")},
+                {k: v for k, v in initial_snapshot.items() if not k.endswith("/CHANGELOG.md")},
+            )
+            # Changelogs accumulated 0.1.0-rc.1 and 0.2.0 while preserving 0.1.0.
+            host_cl_final = final_snap["packages/core/host-dart/CHANGELOG.md"]
+            self.assertEqual(
+                host_cl_final,
+                "# Changelog\n\n## 0.2.0\n\n- Release 0.2.0.\n\n## 0.1.0-rc.1\n\n- Release 0.1.0-rc.1.\n\n## 0.1.0\n\n- Initial release.\n",
+            )
+
+    def test_dart_changelog_heading_prepend_idempotency_and_check(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _create_full_synthetic_repo(root, "0.1.0")
+            # Remove one Wave 1 CHANGELOG.md to ensure --check catches missing changelog and bump creates it.
+            missing_cl = root / "packages/modules/media-fit/dart/CHANGELOG.md"
+            missing_cl.unlink()
+
+            chk_missing = self._run_bump("--version", "0.1.0", "--repo-root", str(root), "--check")
+            self.assertEqual(chk_missing.returncode, 1)
+            self.assertIn("packages/modules/media-fit/dart/CHANGELOG.md", chk_missing.stderr)
+
+            # Bump at 0.1.0 creates the missing CHANGELOG.md without duplicating existing 0.1.0 headings.
+            fix = self._run_bump("--version", "0.1.0", "--repo-root", str(root))
+            self.assertEqual(fix.returncode, 0, fix.stderr + fix.stdout)
+            self.assertEqual(missing_cl.read_text(encoding="utf-8"), "## 0.1.0\n\n- Release 0.1.0.\n")
+            self.assertEqual(
+                self._run_bump("--version", "0.1.0", "--repo-root", str(root), "--check").returncode,
+                0,
+            )
+
+            # Prerelease heading must not match base version or vice versa.
+            chk_rc = self._run_bump("--version", "0.1.0-rc.1", "--repo-root", str(root), "--check")
+            self.assertEqual(chk_rc.returncode, 1)
+            self.assertIn("packages/core/host-dart/CHANGELOG.md", chk_rc.stderr)
+
+            # Bump to 0.1.0-rc.1 twice -> idempotent.
+            r1 = self._run_bump("--version", "0.1.0-rc.1", "--repo-root", str(root))
+            self.assertEqual(r1.returncode, 0, r1.stderr + r1.stdout)
+            snap_after_first = _snapshot_tree(root)
+            r2 = self._run_bump("--version", "0.1.0-rc.1", "--repo-root", str(root))
+            self.assertEqual(r2.returncode, 0, r2.stderr + r2.stdout)
+            self.assertEqual(_snapshot_tree(root), snap_after_first)
+            self.assertEqual(snap_after_first["packages/core/host-dart/CHANGELOG.md"].count("## 0.1.0-rc.1"), 1)
+            self.assertEqual(snap_after_first["packages/backends/flutter/CHANGELOG.md"].count("## 0.1.0-rc.1"), 1)
+            self.assertFalse((root / "packages/modules/blur/dart/CHANGELOG.md").exists())
+
+    def test_gradle_property_get_or_else_bump_and_check(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _create_full_synthetic_repo(root, "0.1.0")
+            charts_gradle = root / "packages/modules/charts/android/build.gradle.kts"
+            charts_gradle.write_text(
+                'group = "io.github.nativeview"\nversion = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(self._run_check(root, "0.1.0").returncode, 0)
+
+            bump = self._run_bump("--version", "0.3.0-rc.2", "--repo-root", str(root))
+            self.assertEqual(bump.returncode, 0, bump.stderr + bump.stdout)
+            self.assertIn(
+                'version = providers.gradleProperty("nativeviewVersion").getOrElse("0.3.0-rc.2")',
+                charts_gradle.read_text(encoding="utf-8"),
+            )
+            self.assertEqual(self._run_check(root, "0.3.0-rc.2").returncode, 0)
+
+            # Drifting a single module's getOrElse default must fail both --check and check-release-versions.py.
+            charts_gradle.write_text(
+                'group = "io.github.nativeview"\nversion = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0")\n',
+                encoding="utf-8",
+            )
+            chk_bump = self._run_bump("--version", "0.3.0-rc.2", "--repo-root", str(root), "--check")
+            self.assertEqual(chk_bump.returncode, 1)
+            self.assertIn("packages/modules/charts/android/build.gradle.kts", chk_bump.stderr)
+
+            chk_strict = self._run_check(root, "0.3.0-rc.2")
+            self.assertEqual(chk_strict.returncode, 1)
+            self.assertIn("packages/modules/charts/android/build.gradle.kts", chk_strict.stderr)
 
     def test_cmake_literal_project_version_strips_prerelease(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -407,7 +503,16 @@ class BumpVersionTest(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
                 c = self._run_check(root, ver)
                 self.assertEqual(c.returncode, 0, c.stderr + c.stdout)
-            self.assertEqual(_snapshot_tree(root), initial)
+            final_snap = _snapshot_tree(root)
+            self.assertEqual(
+                {k: v for k, v in final_snap.items() if not k.endswith("/CHANGELOG.md")},
+                {k: v for k, v in initial.items() if not k.endswith("/CHANGELOG.md")},
+            )
+            for rel in _CRV.WAVE1_PUB_MANIFESTS:
+                cl_rel = Path(rel).with_name("CHANGELOG.md").as_posix()
+                self.assertIn(cl_rel, final_snap)
+                for ver in ("0.1.0-rc.1", "0.2.0", "0.1.0"):
+                    self.assertIn(f"## {ver}", final_snap[cl_rel])
 
     def test_zero_legacy_prefix_in_bump_script_and_tests(self) -> None:
         patterns = _build_legacy_boundary_regexes()

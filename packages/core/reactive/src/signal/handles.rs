@@ -46,7 +46,7 @@ impl Trigger {
                 "cannot create Trigger on disposed scope"
             );
             let id = Self::alloc_slot(&mut core, scope);
-            core.scopes.nodes[scope.index as usize]
+            core.scopes.records[scope.index as usize]
                 .owned_triggers
                 .push(id);
             Self {
@@ -210,6 +210,13 @@ impl<In: 'static, Out: 'static> fmt::Debug for Callback<In, Out> {
     }
 }
 
+impl<In: 'static, Out: 'static, F: Fn(In) -> Out + 'static> From<F> for Callback<In, Out> {
+    #[inline]
+    fn from(f: F) -> Self {
+        Self::new(f)
+    }
+}
+
 impl<In: 'static, Out: 'static> Callback<In, Out> {
     pub fn new(f: impl Fn(In) -> Out + 'static) -> Self {
         with_runtime(|rt| Self::new_in_scope(rt.current_scope.get(), f))
@@ -241,7 +248,7 @@ impl<In: 'static, Out: 'static> Callback<In, Out> {
                 });
                 CallbackId::new(idx, 1)
             };
-            core.scopes.nodes[scope.index as usize]
+            core.scopes.records[scope.index as usize]
                 .owned_callbacks
                 .push(id);
             Self {

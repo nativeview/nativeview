@@ -15,6 +15,7 @@ markup = ["dep:roxmltree"]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-hash = { workspace = true }
+nativeview-resources = { workspace = true }
 nativeview-store = { workspace = true }
 roxmltree = { workspace = true, optional = true }
 

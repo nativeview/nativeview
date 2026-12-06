@@ -22,7 +22,7 @@ assert!(opts.allow_multiple);
 ## Dependency Invariants
 
 - **Depends on**: `nativeview-abi`, `nativeview-host-services`.
-- **Must NOT depend on**: `nv-backend-*`, `web-sys`, `skia-safe`, `dioxus*`, `serde_json`, or `hosts/*`.
+- **Must NOT depend on**: `nv-backend-*`, `web-sys`, `skia-safe`, `serde_json`, or `hosts/*`.
 
 ## Verification
 

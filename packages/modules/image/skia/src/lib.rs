@@ -28,7 +28,7 @@ use skia_safe::{
 };
 
 pub use cache::{ImageCacheStats, ImagePresenterCache, MAX_SKIA_IMAGES, MAX_SKIA_IMAGE_BYTES};
-pub use codec::register_skia_image_decoder;
+pub use codec::{register_skia_image_decoder, SkiaImageResourceDecoder};
 
 /// Direct-paint [`SkiaTableSystem`] for [`Image`] (`nv.image`).
 ///
@@ -103,7 +103,11 @@ impl SkiaTableSystem for ImageSkiaSystem {
     }
 
     fn trim_memory(&self, level: MemoryPressureLevel) {
-        self.cache().trim_memory(level);
+        // Shared caches are trimmed once via `MemoryPressureHub::global()`; only trim private
+        // non-hub-registered `ImageCache::new(...)` instances here to prevent N+1 double-trims.
+        if !self.cache().is_hub_registered() {
+            self.cache().trim_memory(level);
+        }
     }
 
     fn set_wake_sink(&self, sink: Option<Arc<dyn Fn() + Send + Sync>>) {

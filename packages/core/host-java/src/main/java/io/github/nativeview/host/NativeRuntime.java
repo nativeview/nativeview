@@ -8,7 +8,8 @@ import java.nio.ByteBuffer;
  * ({@code hosts/android-shell}: {@code libnv_android_shell}); load it before the first call.
  *
  * <p>A {@code long} handle is one runtime surface. All calls except {@link #pairIsConnected},
- * {@link #completeHostRequest}, {@link #pushHostEvent}, and {@link #publishHostChannel} must run on
+ * {@link #notifyMemoryPressure}, {@link #completeHostRequest}, {@link #pushHostEvent}, and
+ * {@link #publishHostChannel} must run on
  * the thread that called {@link #create} (the runtime's owner thread; {@link #destroy} from another
  * thread is refused and leaks the surface rather than freeing it under its owner). Cross-thread
  * calls must not race {@link #destroy} of the same handle ({@link RuntimeSurface} serializes them).
@@ -239,6 +240,18 @@ public final class NativeRuntime {
 
     /** Cross-thread safe. */
     public static native boolean pairIsConnected(long handle);
+
+    /**
+     * Cross-thread safe: broadcasts OS memory pressure ({@code NvAbi.MEMORY_PRESSURE_*}) to this
+     * surface's {@code MemoryPressureHub}. When {@code outReport3} is non-null (length {@code >= 3}),
+     * writes {@code [participantsNotified, bytesFreed, entriesEvicted]}.
+     */
+    public static native int notifyMemoryPressure(long handle, int level, long[] outReport3);
+
+    /** Cross-thread safe shorthand without a trim report. */
+    public static int notifyMemoryPressure(long handle, int level) {
+        return notifyMemoryPressure(handle, level, null);
+    }
 
     /**
      * Forwards embedding-host props encoded as a single {@link BinWriter} {@code NvBinValue}

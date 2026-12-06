@@ -15,11 +15,9 @@ Every upstream bug, platform SDK quirk, or toolchain footgun discovered during d
 - **`StyleValuePool` float-to-int UB on large scalars (`|v| > 1e7f`)** — Passing finite floats with magnitude `> 1e7f` triggers signed integer overflow UB under UBSan inside Yoga's `StyleValuePool`. **Mitigation:** `packages/modules/layout-yoga/c_api/yoga_shim.cpp` only forwards finite, non-negative size values into Yoga; large style scalars are not range-clamped yet, and the default Taffy engine is unaffected.
 - **Detached `YGNodeRef` returns `NaN` layout metrics** — Reading layout geometry on detached/unlaid-out nodes yields `NaN`, triggering AppKit's `_NSViewValidateGeometry` `SIGTRAP`. **Mitigation:** `yoga_shim.cpp` (`sanitize_finite`) maps non-finite layout outputs to `0.0f` before they are published as `NvLayoutRect`s.
 
-### Dioxus (`dioxus-core 0.7.10`) & `wasm32`
+### Rust `std` on `wasm32`
 
-- **Nested `Text` wrapper/leaf split** — Inline literals inside styled `text { style: "...", "hello" }` emit a styled parent `Text` wrapping an unstyled leaf `Text`. **Mitigation:** `nativeview-dioxus` propagates `text_color` and `font_size` downward and the `host-*` readers resolve inherited typography; native hosts mount wrapper `Text` nodes as containers and leaf `Text` nodes as native text labels.
-- **Event attribute `"on"` prefix mismatch** — `WriteMutations` emits `"onclick"` while `VirtualDom::runtime().handle_event` expects `"click"`. **Mitigation:** `nativeview-dioxus` strips the leading `"on"`.
-- **`std::time::Instant::now()` panics on `wasm32-unknown-unknown`** — **Mitigation:** Target-gated `FrameTimer` in `packages/core/dioxus/src/lib.rs`.
+- **`std::time::Instant::now()` panics on `wasm32-unknown-unknown`** — **Mitigation:** commit timing is target-gated in `packages/backends/web-runtime`; browser frame time comes from the host `rAF` timestamp.
 
 ## Apple, Android & Linux Toolkits
 
@@ -40,7 +38,6 @@ Every upstream bug, platform SDK quirk, or toolchain footgun discovered during d
 
 - **`afd.sys` `SO_RCVTIMEO` UDP datagram drops & `WSAECONNRESET`** — Short `SO_RCVTIMEO` values on Windows 11 cancel pending `IOCTL_AFD_RECV_DATAGRAM` IRPs (~75% flake). **Mitigation:** `packages/core/interop/src/sync_transport/udp.rs` uses non-blocking sockets (`set_nonblocking(true)`) and ignores `ErrorKind::ConnectionReset`.
 - **Cargo `1.100.0` per-unit `build-dir` vs. 32 KiB `CreateProcessW` limit (`OS error 206`)** — Passing every dependency directory on the `rustc` CLI overflows Windows' 32,767-char command-line limit. **Mitigation:** `packages/core/codegen/tests/hybrid_codegen_tests.rs` passes flags via a `rustc @response_file`.
-- **MSVC `link.exe` `LNK2005` duplicate `nv_get_interface`** — Workspace feature unification can pull `cdylib-export` into multi-app `rlib` test binaries. **Mitigation:** Wrap `export_nv_app!` inside a private `mod cdylib_export` so `rustc` isolates the symbol into its own CGU.
 - **MSVC `mspdbsrv.exe` `C1090` on concurrent Ninja `/Zi /FS` builds** — **Mitigation:** Serialize MSVC Ninja builds or use `/Z7` / `Release`.
 - **Windows `core.autocrlf = true` vs. LF-only ABI drift checks** — **Mitigation:** `nativeview-codegen` tests and `cargo nv codegen abi --check` normalize `\r\n` to `\n` before comparison.
 

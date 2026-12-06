@@ -9,11 +9,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+#[cfg(feature = "island-frame0")]
 use nativeview_abi::{EventBatchBuf, FrameId, ROOT_NODE_ID, SurfaceId, TimestampUs};
-use nativeview_backend_web::{
-    ReplayScope, SsrDocumentOptions, WebBackend, pre_hydration_replay_script_tag,
-};
+#[cfg(feature = "island-frame0")]
+use nativeview_backend_web::{ReplayScope, WebBackend, pre_hydration_replay_script_tag};
+use nativeview_backend_web::SsrDocumentOptions;
 use nativeview_docs::DocsViewport;
+#[cfg(feature = "island-frame0")]
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
 use nativeview_island_web::IslandFrame0;
 use nativeview_mdx::{CompiledSite, SEARCH_INDEX_FILE_NAME};
@@ -236,6 +238,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     Ok(summary)
 }
 
+#[cfg(feature = "island-frame0")]
 fn build_island_frame0(enable_replay: bool) -> IslandFrame0 {
     Arc::new(move |app: &str, instance: &str| {
         let vp = Viewport {
@@ -246,8 +249,8 @@ fn build_island_frame0(enable_replay: bool) -> IslandFrame0 {
         let mut backend = WebBackend::new().with_id_scope(instance);
         let ssr = match app {
             "studio" => {
-                let services = Arc::new(nativeview_studio_workspace::StudioHostServices::new());
-                let mut module = nativeview_studio_workspace::StudioWorkspaceModule::with_services(
+                let services = Arc::new(nativeview_studio_workspace_app::StudioHostServices::new());
+                let mut module = nativeview_studio_workspace_app::StudioWorkspaceModule::with_services(
                     SurfaceId::ROOT,
                     services,
                 );
@@ -262,15 +265,15 @@ fn build_island_frame0(enable_replay: bool) -> IslandFrame0 {
                     vp.height,
                 );
                 let _ = module.dispatch_events(layout_ev.as_validated());
-                nativeview_studio_workspace::register_web_systems(backend.table_registry_mut());
+                nativeview_studio_workspace_app::register_web_systems(backend.table_registry_mut());
                 backend.set_viewport(SurfaceId::ROOT, vp);
                 module.commit_to_timed(FrameId(1), &mut backend).ok()?;
                 backend.render_ssr(module.surface().store())
             }
             "kitchen-sink" => {
                 let mut module =
-                    nativeview_example_kitchen_sink::KitchenSinkModule::create(SurfaceId::ROOT);
-                nativeview_example_kitchen_sink::register_web_systems(backend.table_registry_mut());
+                    nativeview_example_kitchen_sink_app::KitchenSinkModule::create(SurfaceId::ROOT);
+                nativeview_example_kitchen_sink_app::register_web_systems(backend.table_registry_mut());
                 backend.set_viewport(SurfaceId::ROOT, vp);
                 module.commit_to_timed(FrameId(1), &mut backend).ok()?;
                 backend.render_ssr(module.surface().store())
@@ -288,6 +291,11 @@ fn build_island_frame0(enable_replay: bool) -> IslandFrame0 {
         }
         Some(out)
     })
+}
+
+#[cfg(not(feature = "island-frame0"))]
+fn build_island_frame0(_enable_replay: bool) -> IslandFrame0 {
+    Arc::new(|_app: &str, _instance: &str| None)
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -49,12 +49,12 @@ snapshots:
     - source: impl<T> nativeview_store::WordValue for GenericProp<T> {}
       style: primary
       start: 0
-      end: 50
+      end: 57
     - source: WordValue
       style: secondary
-      start: 19
-      end: 28
+      start: 26
+      end: 35
     - source: nativeview_store::WordValue
       style: secondary
       start: 8
-      end: 28
+      end: 35

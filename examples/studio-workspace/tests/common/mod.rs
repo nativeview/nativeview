@@ -9,13 +9,16 @@ use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
 use nativeview_backend_web::WebBackend;
 use nativeview_canvas_skia::CanvasSkiaSystem;
 use nativeview_canvas_web::CanvasWebSystem;
-use nativeview_tables::tables::TextContent;
-use nativeview_dioxus::DioxusSurface;
+use nativeview_app::ReactiveRuntimeApp;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::NodeStore;
-use nativeview_studio_workspace::{create_surface_for_viewport, StudioHostServices, StudioWorkspaceModule};
+use nativeview_studio_workspace_app::{
+    StudioHostServices, StudioWorkspaceModule, create_surface_for_viewport,
+};
+use nativeview_tables::tables::TextContent;
 use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
 use nativeview_web_html_web::register_web_html_systems;
+use nv_runtime::RuntimeApp;
 
 /// A module over the Studio-default host services (dark, `en-US`), independent of the OS the
 /// tests run on (`NvApp::create` seeds from the OS appearance).
@@ -49,7 +52,7 @@ pub fn live_node_ids(store: &NodeStore) -> Vec<NodeId> {
 }
 
 pub struct MultiBackendHarness {
-    pub surface: DioxusSurface,
+    pub surface: ReactiveRuntimeApp,
     pub headless: HeadlessBackend,
     pub skia: SkiaBackend,
     pub web: WebBackend,
@@ -97,8 +100,8 @@ impl MultiBackendHarness {
         let fid = self.next_frame;
         self.next_frame += 1;
         self.surface.reconcile(FrameId(fid));
-        let store = self.surface.store();
-        let changes = self.surface.last_changes();
+        let store = self.surface.surface().store();
+        let changes = self.surface.surface().last_changes();
         self.headless
             .commit(store, changes)
             .expect("headless commit");
@@ -107,11 +110,11 @@ impl MultiBackendHarness {
     }
 
     pub fn find_by_test_id(&self, test_id: &str) -> Option<NodeId> {
-        self.surface.store().find_by_test_id(test_id)
+        self.surface.surface().store().find_by_test_id(test_id)
     }
 
     pub fn data_attr(&self, id: NodeId, key: &str) -> Option<String> {
-        data_attr_in_store(self.surface.store(), id, key)
+        data_attr_in_store(self.surface.surface().store(), id, key)
     }
 
     pub fn press(&mut self, test_id: &str) {
@@ -125,7 +128,7 @@ impl MultiBackendHarness {
         let rect = self
             .headless
             .scene()
-            .visual_rect_of(self.surface.store(), node_id)
+            .visual_rect_of(self.surface.surface().store(), node_id)
             .or_else(|| self.headless.layout_of(node_id));
         assert!(rect.is_some(), "missing layout rect for testID='{test_id}'");
         let rect = rect.expect("checked above");
@@ -135,7 +138,7 @@ impl MultiBackendHarness {
         );
         let cx = rect.x + rect.width * 0.5;
         let cy = rect.y + rect.height * 0.5;
-        let hit = self.headless.hit_test(self.surface.store(), cx, cy);
+        let hit = self.headless.hit_test(self.surface.surface().store(), cx, cy);
         assert!(
             hit.is_some(),
             "hit_test missed '{test_id}' at ({cx}, {cy}) rect={rect:?}"
@@ -154,7 +157,7 @@ impl MultiBackendHarness {
             cx,
             cy,
         );
-        let handled = self.surface.dispatch_events(batch.as_validated());
+        let handled = RuntimeApp::dispatch_events(&mut self.surface, batch.as_validated());
         assert!(handled, "press on '{test_id}' was not handled");
         self.render_next();
     }
@@ -175,17 +178,17 @@ impl MultiBackendHarness {
             TimestampUs(self.next_frame * 16_000),
             text,
         );
-        let handled = self.surface.dispatch_events(batch.as_validated());
+        let handled = RuntimeApp::dispatch_events(&mut self.surface, batch.as_validated());
         assert!(handled, "text change on '{test_id}' was not handled");
         self.render_next();
     }
 
     pub fn ascii(&self) -> String {
-        self.headless.render_ascii_tree(self.surface.store())
+        self.headless.render_ascii_tree(self.surface.surface().store())
     }
 
     pub fn html(&self) -> String {
-        self.web.render_html(self.surface.store())
+        self.web.render_html(self.surface.surface().store())
     }
 
     pub fn rasterize(&self) -> PixelBuffer {
@@ -196,7 +199,7 @@ impl MultiBackendHarness {
 
     pub fn assert_no_horizontal_overflow(&self, label: &str) {
         let vp_w = self.viewport.width;
-        let store = self.surface.store();
+        let store = self.surface.surface().store();
         for id in live_node_ids(store) {
             if id == NodeId::ROOT {
                 continue;

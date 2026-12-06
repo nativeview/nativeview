@@ -94,9 +94,6 @@ GRADLE_KTS_TOP_VERSION_RE = re.compile(
 GRADLE_MAVEN_COORD_RE = re.compile(
     rf'(io\.github\.nativeview:nativeview-[A-Za-z0-9-]+:)({_SEMVER_CORE})(["\'])'
 )
-GRADLE_SETTINGS_ARTIFACT_RE = re.compile(
-    r'"(nativeview-[A-Za-z0-9-]+)"\s+to\s+"([^"]+)"'
-)
 
 PODSPEC_LITERAL_VERSION_RE = re.compile(
     r"""^(\s*s\.version\s*=\s*)(['"])([^'"]+)\2(.*)$"""
@@ -114,6 +111,14 @@ PUBSPEC_TOP_VERSION_RE = re.compile(
 )
 PUBSPEC_DEP_CONSTRAINT_RE = re.compile(
     rf"""^(\s+nativeview_[a-z0-9_]+:\s*)(['"]?)([\^~]?){_SEMVER_CORE}\2(\s*(?:#.*)?)$"""
+)
+PUBSPEC_PUBLISH_TO_NONE_RE = re.compile(
+    r"""^publish_to:\s*['"]?none['"]?(?:\s*(?:#.*)?)$""",
+    re.MULTILINE,
+)
+CHANGELOG_TITLE_RE = re.compile(
+    r"^(\s*#\s+changelog\b[^\r\n]*)(?:\r?\n)*",
+    re.IGNORECASE,
 )
 
 
@@ -308,10 +313,7 @@ def update_gradle_coordinates_text(text: str, version: str) -> str:
 
 
 def _discover_gradle_wave1_projects(settings_path: Path) -> list[str]:
-    if not settings_path.is_file():
-        return []
-    text = settings_path.read_text(encoding="utf-8")
-    return [m.group(2) for m in GRADLE_SETTINGS_ARTIFACT_RE.finditer(text)]
+    return _CRV.discover_gradle_wave1_projects(settings_path)
 
 
 def update_podspec_text(text: str, version: str) -> str:
@@ -386,6 +388,34 @@ def update_pubspec_text(text: str, version: str) -> str:
     return "".join(out_lines)
 
 
+def _is_publishable_pubspec(pubspec_text: str) -> bool:
+    return PUBSPEC_PUBLISH_TO_NONE_RE.search(pubspec_text) is None
+
+
+def update_pub_changelog_text(text: str, version: str) -> str:
+    heading_re = re.compile(
+        rf"^##[ \t]+\[?{re.escape(version)}\]?(?:[ \t]*$|[ \t]+)",
+        re.MULTILINE,
+    )
+    if heading_re.search(text):
+        return text
+
+    entry = f"## {version}\n\n- Release {version}.\n\n"
+    if not text.strip():
+        return f"## {version}\n\n- Release {version}.\n"
+
+    m_title = CHANGELOG_TITLE_RE.match(text)
+    if m_title:
+        header = m_title.group(1)
+        rest = text[m_title.end() :]
+        if rest:
+            return f"{header}\n\n{entry}{rest}"
+        return f"{header}\n\n## {version}\n\n- Release {version}.\n"
+
+    rest = text.lstrip("\r\n")
+    return f"{entry}{rest}"
+
+
 def _discover_dart_workspace_pubspecs(root_pubspec: Path) -> list[str]:
     if not root_pubspec.is_file():
         return []
@@ -423,12 +453,24 @@ def plan_updates(repo_root: Path, version: str) -> list[PlannedChange]:
     plans: list[PlannedChange] = []
     seen: set[str] = set()
 
-    def add_plan(ecosystem: str, rel_path: str, transform) -> None:
+    def add_plan(
+        ecosystem: str,
+        rel_path: str,
+        transform,
+        *,
+        create_if_missing: bool = False,
+    ) -> None:
         norm = Path(rel_path).as_posix()
         if norm in seen:
             return
         full_path = repo_root / norm
         if not full_path.is_file():
+            if not create_if_missing:
+                return
+            seen.add(norm)
+            old_text = ""
+            new_text = transform(old_text)
+            plans.append(PlannedChange(ecosystem, norm, old_text, new_text))
             return
         seen.add(norm)
         old_text = full_path.read_text(encoding="utf-8")
@@ -478,6 +520,16 @@ def plan_updates(repo_root: Path, version: str) -> list[PlannedChange]:
             pub_rel_paths.append(ws_pub)
     for rel in pub_rel_paths:
         add_plan("pub", rel, lambda t: update_pubspec_text(t, version))
+        pub_path = repo_root / rel
+        if rel.startswith("packages/") and pub_path.is_file():
+            if _is_publishable_pubspec(pub_path.read_text(encoding="utf-8")):
+                changelog_rel = Path(rel).with_name("CHANGELOG.md").as_posix()
+                add_plan(
+                    "pub",
+                    changelog_rel,
+                    lambda t: update_pub_changelog_text(t, version),
+                    create_if_missing=True,
+                )
 
     return plans
 

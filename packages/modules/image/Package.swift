@@ -24,6 +24,7 @@ let package = Package(
                 .unsafeFlags([
                     "-I", "\(Context.packageDirectory)/../../core/host-cxx/include",
                     "-I", "\(Context.packageDirectory)/cxx/include",
+                    "-I", "\(Context.packageDirectory)/../assets/cxx/include",
                 ]),
             ],
             linkerSettings: [

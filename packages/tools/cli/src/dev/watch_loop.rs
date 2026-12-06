@@ -10,8 +10,8 @@ use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 use nativeview_engine::HotPatchMsg;
 
 use crate::pair::PairControlMsg;
-use crate::rsx_diff;
-use crate::rsx_diff::cache::RsxSnapshot;
+use crate::hot_diff;
+use crate::hot_diff::cache::WatchSnapshot;
 
 use super::control::{DevCoordinator, WatchTrigger};
 use super::session::DevSessionFiles;
@@ -27,7 +27,7 @@ pub(crate) struct WatchLoopState {
     pub force_tier2_for_web: bool,
     pub sync_standalone_web_on_tier1: bool,
     pub initial_ok: bool,
-    pub initial_snapshot: RsxSnapshot,
+    pub initial_snapshot: WatchSnapshot,
     pub ws_hub: Arc<DevWsHub>,
     pub pair_tx_slot: Arc<Mutex<Option<Sender<PairControlMsg>>>>,
     pub coord: Arc<DevCoordinator>,
@@ -35,7 +35,7 @@ pub(crate) struct WatchLoopState {
     pub skia_ready_tx: Sender<()>,
 }
 
-/// Runs the blocking `notify` + `ForceScan` watch loop for `nv dev`, dispatching Tier-1 RSX
+/// Runs the blocking `notify` + `ForceScan` watch loop for `nv dev`, dispatching Tier-1 `view!`
 /// hot-patches or Tier-2 incremental rebuilds.
 pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     state: WatchLoopState,
@@ -64,11 +64,11 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     } = state;
 
     let mut has_built_once = initial_ok;
-    let mut rsx_cache = rsx_diff::RsxWatchCache::with_workspace_root(workspace_root);
+    let mut watch_cache = hot_diff::WatchCache::with_workspace_root(workspace_root);
     if has_built_once {
-        rsx_cache.adopt_snapshot(initial_snapshot);
+        watch_cache.adopt_snapshot(initial_snapshot);
     } else {
-        rsx_cache.record_attempted_snapshot(&initial_snapshot, &[]);
+        watch_cache.record_attempted_snapshot(&initial_snapshot, &[]);
     }
 
     let (notify_tx, notify_rx) = unbounded();
@@ -89,7 +89,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     println!(
         "Watching {} root(s) ({} cached .rs file(s) for Tier-1 hot-patch; Ctrl-C to stop)...",
         watch_roots.len(),
-        rsx_cache.len()
+        watch_cache.len()
     );
     loop {
         let mut changed_paths: Vec<PathBuf> = Vec::new();
@@ -110,7 +110,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                 if let Ok(WatchTrigger::ForceScan { paths, target_scan_epoch }) = trig {
                     force_scan_epoch = Some(target_scan_epoch);
                     drain_notify_events(&notify_rx, &watch_roots, &excluded_dirs, &mut changed_paths);
-                    for p in rsx_cache.disk_changed_paths_with_assets(
+                    for p in watch_cache.disk_changed_paths_with_assets(
                         &watch_roots,
                         &web_asset_paths,
                         &excluded_dirs,
@@ -130,7 +130,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
             let (tier1_patches, fallback_reason) = if force_tier2_for_web {
                 (Vec::new(), Some("standalone web PWA requires WASM rebuild".to_owned()))
             } else {
-                classify_watch_changes(has_built_once, &changed_paths, &mut rsx_cache, next_gen)
+                classify_watch_changes(has_built_once, &changed_paths, &mut watch_cache, next_gen)
             };
             if let Some(reason) = fallback_reason {
                 if let Some(first) = changed_paths.first() {
@@ -138,7 +138,7 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                 }
                 // Snapshot watched `.rs` files + web assets BEFORE invoking Cargo so any edit
                 // saved mid-build differs from the adopted baseline on the next scan.
-                let pre_build_snap = rsx_diff::RsxWatchCache::snapshot_roots_with_assets(
+                let pre_build_snap = hot_diff::WatchCache::snapshot_roots_with_assets(
                     &watch_roots,
                     &web_asset_paths,
                     &excluded_dirs,
@@ -147,13 +147,13 @@ pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
                 if build_once(generation, &changed_paths, "tier2", Some(&reason)) {
                     let first_success = !has_built_once;
                     has_built_once = true;
-                    rsx_cache.adopt_snapshot(pre_build_snap);
+                    watch_cache.adopt_snapshot(pre_build_snap);
                     if first_success {
                         start_pair_server();
                         let _ = skia_ready_tx.try_send(());
                     }
                 } else {
-                    rsx_cache.record_attempted_snapshot(&pre_build_snap, &changed_paths);
+                    watch_cache.record_attempted_snapshot(&pre_build_snap, &changed_paths);
                 }
             } else if tier1_patches.is_empty() {
                 if let Some(first) = changed_paths.first() {

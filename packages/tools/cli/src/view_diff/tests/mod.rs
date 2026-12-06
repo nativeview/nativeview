@@ -388,3 +388,95 @@ fn screen(count: Signal<i32>, ready: bool) -> impl View {
         ViewDiffOutcome::NoOp
     );
 }
+
+fn node_with_style(chain: &str) -> String {
+    format!(
+        "fn panel() -> impl View {{\n    view! {{\n        Node(style: {chain}) {{\n            \"Body\"\n        }}\n    }}\n}}\n"
+    )
+}
+
+fn style_patch_prop<T: nativeview_store::NvTable, V: nativeview_store::ScalarField>(
+    old_chain: &str,
+    new_chain: &str,
+    prop: nativeview_store::Prop<T, V>,
+) -> Option<V> {
+    let msgs = expect_tier1(diff_view_source(
+        "src/panel.rs",
+        &node_with_style(old_chain),
+        &node_with_style(new_chain),
+        1,
+    ));
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    let HotPatchMsg::TemplatePatch { row_patch_words, .. } = &msgs[0] else {
+        unreachable!("expected TemplatePatch");
+    };
+    RowPatchView::from_words(row_patch_words)
+        .expect("valid binary RowPatch words")
+        .get_prop(prop)
+}
+
+#[test]
+fn position_fixed_and_newer_style_builder_methods_are_classified_correctly() {
+    use nativeview_tables::tables::Position;
+
+    assert_eq!(
+        style_patch_prop(
+            "TypedStyle::new().position(Position::Relative)",
+            "TypedStyle::new().position(Position::Fixed)",
+            Layout::POSITION,
+        ),
+        Some(Position::Fixed)
+    );
+    assert_eq!(
+        style_patch_prop(
+            "TypedStyle::new().position(PositionMode::Static)",
+            "TypedStyle::new().position(PositionMode::Fixed)",
+            Layout::POSITION,
+        ),
+        Some(Position::Fixed)
+    );
+
+    // Newer disjoint builder methods must not block unrelated Tier-1 edits in the same chain.
+    let disjoint_old = "TypedStyle::new()\
+        .user_select(UserSelect::None)\
+        .overscroll_behavior(OverscrollBehavior::Contain)\
+        .overscroll_behavior_x(OverscrollBehavior::None)\
+        .overscroll_behavior_y(OverscrollBehavior::Auto)\
+        .overflow_anchor(OverflowAnchor::None)\
+        .container_inline_size()\
+        .at_container(ContainerQuery::min_width(400.0), patch)\
+        .capture_on_primary_down()\
+        .pointer_events_none()\
+        .on_drag_over(drag_patch)\
+        .drag_over(drag_patch)\
+        .padding(8.0)";
+    let disjoint_new = disjoint_old.replace(".padding(8.0)", ".padding(16.0)");
+    assert_eq!(
+        style_patch_prop(disjoint_old, &disjoint_new, Layout::PADDING_TOP),
+        Some(Length::points(16.0))
+    );
+
+    // `z_index_auto`, `position_static`, and `position_fixed` shadow earlier setters on their slots.
+    for (old, new) in [
+        (
+            "TypedStyle::new().z_index(10).z_index_auto()",
+            "TypedStyle::new().z_index(20).z_index_auto()",
+        ),
+        (
+            "TypedStyle::new().position(Position::Relative).position_fixed()",
+            "TypedStyle::new().position(Position::Absolute).position_fixed()",
+        ),
+        (
+            "TypedStyle::new().position(Position::Relative).position_static()",
+            "TypedStyle::new().position(Position::Absolute).position_static()",
+        ),
+    ] {
+        let reason = expect_tier2(diff_view_source(
+            "src/panel.rs",
+            &node_with_style(old),
+            &node_with_style(new),
+            1,
+        ));
+        assert!(!reason.is_empty());
+    }
+}

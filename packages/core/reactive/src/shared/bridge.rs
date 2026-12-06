@@ -8,7 +8,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use nativeview_abi::SurfaceId;
 use nativeview_engine::{WakeBridge, WakeCallback};
 
-use crate::executor::{register_drain_hook, SurfaceWaker};
+use crate::executor::{SurfaceWaker, register_drain_hook};
 use crate::ids::ScopeId;
 use crate::runtime::{current_surface_waker, try_with_runtime};
 use crate::scope::{on_cleanup, provide_context_in_scope};
@@ -148,8 +148,7 @@ impl SharedAtomBridge {
         if !self.wake.dirty.swap(false, Ordering::SeqCst) {
             return false;
         }
-        let mut inline_triggers: [Option<Trigger>; INLINE_TRIGGER_CAP] =
-            [None; INLINE_TRIGGER_CAP];
+        let mut inline_triggers: [Option<Trigger>; INLINE_TRIGGER_CAP] = [None; INLINE_TRIGGER_CAP];
         let mut inline_len = 0usize;
         let mut overflow_triggers: Option<Vec<Trigger>> = None;
 
@@ -163,7 +162,9 @@ impl SharedAtomBridge {
                         inline_triggers[inline_len] = Some(slot.trigger);
                         inline_len += 1;
                     } else {
-                        overflow_triggers.get_or_insert_with(Vec::new).push(slot.trigger);
+                        overflow_triggers
+                            .get_or_insert_with(Vec::new)
+                            .push(slot.trigger);
                     }
                 }
             }
@@ -360,8 +361,12 @@ impl<T: Send + Sync + 'static> SharedAtomHandle<T> {
 
     #[inline]
     pub fn set(&self, value: T) -> u64 {
-        let next_gen = self.atom.set(value);
-        if let Some(bridge) = find_bridge_in_scope(self.bridge_scope) {
+        let bridge = find_bridge_in_scope(self.bridge_scope);
+        let next_gen = self
+            .atom
+            .inner()
+            .set_skip(value, bridge.as_ref().map(|b| &b.wake));
+        if let Some(bridge) = bridge {
             bridge.mark_owner_write_seen(core::ptr::from_ref(self.atom) as usize, next_gen);
         }
         self.trigger.notify();
@@ -370,8 +375,12 @@ impl<T: Send + Sync + 'static> SharedAtomHandle<T> {
 
     #[inline]
     pub fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        let (out, next_gen) = self.atom.inner().with_mut_gen(f);
-        if let Some(bridge) = find_bridge_in_scope(self.bridge_scope) {
+        let bridge = find_bridge_in_scope(self.bridge_scope);
+        let (out, next_gen) = self
+            .atom
+            .inner()
+            .with_mut_gen_skip(bridge.as_ref().map(|b| &b.wake), f);
+        if let Some(bridge) = bridge {
             bridge.mark_owner_write_seen(core::ptr::from_ref(self.atom) as usize, next_gen);
         }
         self.trigger.notify();
@@ -421,8 +430,12 @@ impl<T: Send + Sync + 'static> SharedSignalHandle<T> {
 
     #[inline]
     pub fn set(&self, value: T) -> u64 {
-        let next_gen = self.signal.set(value);
-        if let Some(bridge) = find_bridge_in_scope(self.bridge_scope) {
+        let bridge = find_bridge_in_scope(self.bridge_scope);
+        let next_gen = self
+            .signal
+            .inner
+            .set_skip(value, bridge.as_ref().map(|b| &b.wake));
+        if let Some(bridge) = bridge {
             bridge.mark_owner_write_seen(Arc::as_ptr(&self.signal.inner) as usize, next_gen);
         }
         self.trigger.notify();
@@ -431,8 +444,12 @@ impl<T: Send + Sync + 'static> SharedSignalHandle<T> {
 
     #[inline]
     pub fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
-        let (out, next_gen) = self.signal.inner.with_mut_gen(f);
-        if let Some(bridge) = find_bridge_in_scope(self.bridge_scope) {
+        let bridge = find_bridge_in_scope(self.bridge_scope);
+        let (out, next_gen) = self
+            .signal
+            .inner
+            .with_mut_gen_skip(bridge.as_ref().map(|b| &b.wake), f);
+        if let Some(bridge) = bridge {
             bridge.mark_owner_write_seen(Arc::as_ptr(&self.signal.inner) as usize, next_gen);
         }
         self.trigger.notify();

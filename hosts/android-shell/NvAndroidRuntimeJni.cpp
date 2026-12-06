@@ -332,6 +332,28 @@ JNIEXPORT jboolean JNICALL Java_io_github_nativeview_host_NativeRuntime_pairIsCo
   return s != nullptr && s->session.pair_is_connected() ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_notifyMemoryPressure(
+    JNIEnv* env, jclass, jlong handle, jint level, jlongArray out_report3) {
+  // Any thread (`RuntimeSurface.notifyMemoryPressure`): never mutates owner-thread scene or
+  // `last_error` state; out-of-range u8 levels are rejected before casting.
+  const AndroidSurface* s = surface_of(handle);
+  if (s == nullptr || level < 0 || level > 255) return NV_RUNTIME_INVALID_ARG;
+  NvMemoryTrimReport report{};
+  NvMemoryTrimReport* report_ptr =
+      (env != nullptr && out_report3 != nullptr && env->GetArrayLength(out_report3) >= 3) ? &report : nullptr;
+  const NvRuntimeStatus st = s->session.notify_memory_pressure(
+      static_cast<NvMemoryPressureLevel>(static_cast<uint8_t>(level)), report_ptr);
+  if (st == NV_RUNTIME_OK && report_ptr != nullptr) {
+    const jlong vals[3] = {
+        static_cast<jlong>(report.participants_notified),
+        static_cast<jlong>(report.bytes_freed),
+        static_cast<jlong>(report.entries_evicted),
+    };
+    env->SetLongArrayRegion(out_report3, 0, 3, vals);
+  }
+  return static_cast<jint>(st);
+}
+
 JNIEXPORT jbyteArray JNICALL Java_io_github_nativeview_host_NativeRuntime_snapshotState(JNIEnv* env, jclass, jlong handle,
                                                                            jintArray out_status) {
   AndroidSurface* s = owned_surface(handle);

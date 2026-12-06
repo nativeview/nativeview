@@ -21,8 +21,6 @@ members = [
     "packages/core/view-macros",
     "packages/core/view",
     "packages/core/app",
-    "packages/core/dioxus-macros",
-    "packages/core/dioxus",
     "packages/core/hybrid-spec",
     "packages/core/hybrid-macros",
     "packages/tools/module-build",
@@ -46,10 +44,8 @@ members = [
     "packages/framework/http-web",
     "packages/framework/http-wasip2",
     "packages/framework/query",
-    "packages/framework/query-dioxus",
     "packages/framework/query-view",
     "packages/framework/sync",
-    "packages/framework/sync-dioxus",
     "packages/framework/sync-view",
     "packages/framework/sync-web",
     "packages/framework/sync-server",
@@ -72,6 +68,7 @@ members = [
     "packages/modules/adaptive-paint",
     "packages/modules/app-scene",
     "packages/modules/app-scene/web",
+    "packages/modules/assets",
     "packages/modules/blur",
     "packages/modules/blur/web",
     "packages/modules/camera",
@@ -143,15 +140,17 @@ members = [
     "packages/modules/webview",
     "packages/modules/webview/web",
     "packages/modules/widgets",
-    "packages/modules/widgets/dioxus",
     "packages/modules/widgets/macros",
     "packages/modules/widgets/view",
     "packages/modules/widgets/web",
     "examples/embed-card",
     "examples/kitchen-sink",
+    "examples/kitchen-sink/cdylib",
     "examples/studio-workspace",
+    "examples/studio-workspace/cdylib",
     "examples/studio-workspace/server",
     "examples/nativeview-docs-site",
+    "examples/nativeview-docs-site/cdylib",
     "examples/fullstack-issues/api",
     "examples/fullstack-issues/client",
     "examples/fullstack-issues/server",
@@ -204,8 +203,6 @@ nativeview-view-syntax = { version = "0.1.0", path = "packages/core/view-syntax"
 nativeview-view-macros = { version = "0.1.0", path = "packages/core/view-macros" }
 nativeview-view = { version = "0.1.0", path = "packages/core/view" }
 nativeview-app = { version = "0.1.0", path = "packages/core/app" }
-nativeview-dioxus-macros = { version = "0.1.0", path = "packages/core/dioxus-macros" }
-nativeview-dioxus = { version = "0.1.0", path = "packages/core/dioxus" }
 nativeview-hybrid-spec = { version = "0.1.0", path = "packages/core/hybrid-spec" }
 nativeview-hybrid-macros = { version = "0.1.0", path = "packages/core/hybrid-macros" }
 nativeview-module-build = { version = "0.1.0", path = "packages/tools/module-build" }
@@ -224,10 +221,8 @@ nativeview-http-hyper = { version = "0.1.0", path = "packages/framework/http-hyp
 nativeview-http-web = { version = "0.1.0", path = "packages/framework/http-web" }
 nativeview-http-wasip2 = { version = "0.1.0", path = "packages/framework/http-wasip2" }
 nativeview-query = { version = "0.1.0", path = "packages/framework/query" }
-nativeview-query-dioxus = { version = "0.1.0", path = "packages/framework/query-dioxus" }
 nativeview-query-view = { version = "0.1.0", path = "packages/framework/query-view" }
 nativeview-sync = { version = "0.1.0", path = "packages/framework/sync" }
-nativeview-sync-dioxus = { version = "0.1.0", path = "packages/framework/sync-dioxus" }
 nativeview-sync-view = { version = "0.1.0", path = "packages/framework/sync-view" }
 nativeview-sync-web = { version = "0.1.0", path = "packages/framework/sync-web" }
 nativeview-sync-server = { version = "0.1.0", path = "packages/framework/sync-server" }
@@ -245,6 +240,7 @@ nativeview-accessibility-windows = { path = "packages/modules/accessibility/wind
 nativeview-adaptive-paint = { version = "0.1.0", path = "packages/modules/adaptive-paint" }
 nativeview-app-scene = { path = "packages/modules/app-scene" }
 nativeview-app-scene-web = { path = "packages/modules/app-scene/web" }
+nativeview-assets = { path = "packages/modules/assets" }
 nativeview-blur = { path = "packages/modules/blur" }
 nativeview-blur-web = { path = "packages/modules/blur/web" }
 nativeview-camera = { path = "packages/modules/camera" }
@@ -315,12 +311,11 @@ nativeview-web-html-web = { version = "0.1.0", path = "packages/modules/web-html
 nativeview-webview = { path = "packages/modules/webview" }
 nativeview-webview-web = { path = "packages/modules/webview/web" }
 nativeview-widgets = { path = "packages/modules/widgets" }
-nativeview-widgets-dioxus = { path = "packages/modules/widgets/dioxus" }
 nativeview-widgets-macros = { path = "packages/modules/widgets/macros" }
 nativeview-widgets-view = { path = "packages/modules/widgets/view" }
 nativeview-widgets-web = { path = "packages/modules/widgets/web" }
-nativeview-example-kitchen-sink = { path = "examples/kitchen-sink", default-features = false }
-nativeview-studio-workspace = { path = "examples/studio-workspace", default-features = false }
+nativeview-example-kitchen-sink-app = { path = "examples/kitchen-sink", default-features = false }
+nativeview-studio-workspace-app = { path = "examples/studio-workspace", default-features = false }
 nativeview-example-issues-api = { path = "examples/fullstack-issues/api" }
 nativeview-example-issues-client = { path = "examples/fullstack-issues/client" }
 
@@ -332,9 +327,6 @@ http-body-util = "0.1.5"
 tower-service = "0.3.3"
 axum = { version = "0.8.9", default-features = false }
 
-dioxus-core = "0.7.10"
-dioxus-signals = "0.7.10"
-dioxus-core-macro = "0.7.10"
 taffy = { version = "0.16.0", default-features = false, features = ["std", "flexbox", "grid", "content_size"] }
 cc = "1.11"
 libloading = "0.9.1"
@@ -421,17 +413,3 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "debuginfo"
-
-# Dioxus 0.7.10 + wasm-size & optional-subsecond fixes (upstream PR candidates), see docs/UPSTREAM.md "Dioxus":
-# anyhow without `std`, FxHashSet subscriber sets, optional `subsecond` Cargo feature in `dioxus-core`,
-# and subsecond's wasm32 loader behind `wasm-patching`.
-# Every crate of the dioxus workspace that we link is patched so `cargo tree -d` shows one copy.
-[patch.crates-io]
-dioxus-core = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-core-macro = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-core-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-rsx = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-signals = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-generational-box = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-subsecond = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-subsecond-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }

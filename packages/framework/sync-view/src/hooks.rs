@@ -13,23 +13,73 @@ use nativeview_sync::{
 use crate::bridge::{consume_bridge, SyncBridge};
 use crate::runtime::SyncListItem;
 
-fn acquire_and_retain(
-    bridge: &SyncBridge,
-    key: StateKey,
-    kind: SyncSlotKind,
-) -> (SyncSlotId, Trigger) {
-    let (slot, initial_ver) = bridge
-        .room()
-        .ensure_slot(key, kind)
-        .expect("sync slot registration must match slot kind and stay within max_slots");
-    bridge.room().retain_slot(slot);
-    let trig = bridge.acquire_slot_trigger(slot, initial_ver);
-    (slot, trig)
+#[derive(Clone)]
+struct SlotBinding {
+    bridge: SyncBridge,
+    state_key: StateKey,
+    slot: SyncSlotId,
+    slot_trigger: Trigger,
+    rebind_trigger: Trigger,
 }
 
-fn release_slot(bridge: &SyncBridge, slot: SyncSlotId) {
-    bridge.room().release_slot(slot);
-    bridge.release_slot_trigger(slot);
+impl SlotBinding {
+    fn acquire(bridge: &SyncBridge, state_key: StateKey, kind: SyncSlotKind) -> Self {
+        let (slot, initial_ver) = bridge
+            .room()
+            .ensure_slot(state_key, kind)
+            .expect("sync slot registration must match slot kind and stay within max_slots");
+        bridge.room().retain_slot(slot);
+        let slot_trigger = bridge.acquire_slot_trigger(slot, initial_ver);
+        Self {
+            bridge: bridge.clone(),
+            state_key,
+            slot,
+            slot_trigger,
+            rebind_trigger: Trigger::new(),
+        }
+    }
+
+    fn release_slot(bridge: &SyncBridge, slot: SyncSlotId) {
+        bridge.room().release_slot(slot);
+        bridge.release_slot_trigger(slot);
+    }
+
+    fn release(&self) {
+        Self::release_slot(&self.bridge, self.slot);
+    }
+
+    fn rebind(&mut self, new_key: StateKey, kind: SyncSlotKind) -> (SyncBridge, SyncSlotId) {
+        let (new_slot, initial_ver) = self
+            .bridge
+            .room()
+            .ensure_slot(new_key, kind)
+            .expect("sync slot registration must match slot kind and stay within max_slots");
+        self.bridge.room().retain_slot(new_slot);
+        let new_trig = self.bridge.acquire_slot_trigger(new_slot, initial_ver);
+        let old_slot = self.slot;
+        self.state_key = new_key;
+        self.slot = new_slot;
+        self.slot_trigger = new_trig;
+        (self.bridge.clone(), old_slot)
+    }
+
+    #[inline]
+    fn track(&self) {
+        self.rebind_trigger.track();
+        self.slot_trigger.track();
+    }
+
+    #[inline]
+    fn is_pending_ack(&self) -> bool {
+        self.track();
+        self.bridge.room().is_key_pending_ack(self.state_key)
+    }
+
+    #[inline]
+    fn last_rejected(&self) -> Option<SyncRejectReason> {
+        self.track();
+        self.bridge.room().last_rejected_for_key(self.state_key)
+    }
 }
 
 // ============================================================================
@@ -37,11 +87,8 @@ fn release_slot(bridge: &SyncBridge, slot: SyncSlotId) {
 // ============================================================================
 
 struct SyncedStateInner<T> {
-    bridge: SyncBridge,
+    binding: SlotBinding,
     key: SyncKey<T>,
-    slot: SyncSlotId,
-    slot_trigger: Trigger,
-    rebind_trigger: Trigger,
     default_value: Shared<T>,
 }
 
@@ -64,35 +111,17 @@ impl<T> UseSyncedState<T>
 where
     T: SyncValue + MaybeSend + MaybeSync + 'static,
 {
-    fn read_unsubscribed(&self) -> Shared<T> {
-        let (bridge, slot, default_val) = self
-            .state
-            .with(|st| (st.bridge.clone(), st.slot, Shared::clone(&st.default_value)));
-        bridge
-            .room()
-            .read_lww_typed_slot::<T>(slot)
-            .ok()
-            .flatten()
-            .unwrap_or(default_val)
-    }
-
     /// Reads the current value as a cached [`Shared<T>`] (**0 allocs** on warm hit) and tracks
     /// this slot's detached [`Trigger`].
     pub fn get(&self) -> Shared<T> {
-        let (bridge, slot, trig, rebind_trig, default_val) = self.state.with(|st| {
-            (
-                st.bridge.clone(),
-                st.slot,
-                st.slot_trigger,
-                st.rebind_trigger,
-                Shared::clone(&st.default_value),
-            )
-        });
-        rebind_trig.track();
-        trig.track();
-        bridge
+        let (binding, default_val) = self
+            .state
+            .with(|st| (st.binding.clone(), Shared::clone(&st.default_value)));
+        binding.track();
+        binding
+            .bridge
             .room()
-            .read_lww_typed_slot::<T>(slot)
+            .read_lww_typed_slot::<T>(binding.slot)
             .ok()
             .flatten()
             .unwrap_or(default_val)
@@ -105,20 +134,14 @@ where
     where
         T: Copy,
     {
-        let (bridge, slot, trig, rebind_trig, default_val) = self.state.with(|st| {
-            (
-                st.bridge.clone(),
-                st.slot,
-                st.slot_trigger,
-                st.rebind_trigger,
-                *st.default_value,
-            )
-        });
-        rebind_trig.track();
-        trig.track();
-        bridge
+        let (binding, default_val) = self
+            .state
+            .with(|st| (st.binding.clone(), *st.default_value));
+        binding.track();
+        binding
+            .bridge
             .room()
-            .read_lww_copy_slot::<T>(slot)
+            .read_lww_copy_slot::<T>(binding.slot)
             .unwrap_or(default_val)
     }
 
@@ -137,7 +160,7 @@ where
 
     /// Fallible version of [`Self::set`] returning the allocated [`OpId`] or [`SyncError`].
     pub fn try_set(&self, value: T) -> Result<OpId, SyncError> {
-        let (bridge, key) = self.state.with(|st| (st.bridge.clone(), st.key));
+        let (bridge, key) = self.state.with(|st| (st.binding.bridge.clone(), st.key));
         bridge.room().set_lww(key, &value)
     }
 
@@ -146,52 +169,43 @@ where
     where
         T: Clone,
     {
-        let mut next = (*self.read_unsubscribed()).clone();
-        f(&mut next);
-        self.set(next);
+        let (binding, key, fallback) = self
+            .state
+            .with(|st| (st.binding.clone(), st.key, Shared::clone(&st.default_value)));
+        let _ = binding
+            .bridge
+            .room()
+            .update_lww_with_fallback(binding.slot, key, &fallback, f);
     }
 
     /// Rebinds this handle to a new [`SyncKey<T>`], recycling the previous slot's detached
     /// [`Trigger`] immediately and notifying active observers.
     pub fn rebind(&self, key: SyncKey<T>, default: impl FnOnce() -> T) {
-        let (bridge, old_key, old_slot, rebind_trig) = self
-            .state
-            .with(|st| (st.bridge.clone(), st.key, st.slot, st.rebind_trigger));
+        let old_key = self.state.with(|st| st.key);
         if old_key == key {
             return;
         }
         // Evaluate `default()` before mutating slots so a panic never leaks `new_trig` or
         // double-releases `old_slot` on scope cleanup.
         let fallback = Shared::new(default());
-        let (new_slot, new_trig) = acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::Lww);
-        self.state.with_mut(|st| {
+        let (bridge, old_slot, rebind_trig) = self.state.with_mut(|st| {
+            let (bridge, old_slot) = st.binding.rebind(key.state_key(), SyncSlotKind::Lww);
             st.key = key;
-            st.slot = new_slot;
-            st.slot_trigger = new_trig;
             st.default_value = fallback;
+            (bridge, old_slot, st.binding.rebind_trigger)
         });
-        release_slot(&bridge, old_slot);
+        SlotBinding::release_slot(&bridge, old_slot);
         rebind_trig.notify();
     }
 
     /// Returns `true` while an optimistic local write on this key awaits server `SyncAck`.
     pub fn is_pending_ack(&self) -> bool {
-        let (bridge, key, trig, rebind_trig) = self
-            .state
-            .with(|st| (st.bridge.clone(), st.key, st.slot_trigger, st.rebind_trigger));
-        rebind_trig.track();
-        trig.track();
-        bridge.room().is_key_pending_ack(key.state_key())
+        self.state.with(|st| st.binding.clone()).is_pending_ack()
     }
 
     /// Returns the most recent server [`SyncRejectReason`] for this key, if any.
     pub fn last_rejected(&self) -> Option<SyncRejectReason> {
-        let (bridge, key, trig, rebind_trig) = self
-            .state
-            .with(|st| (st.bridge.clone(), st.key, st.slot_trigger, st.rebind_trigger));
-        rebind_trig.track();
-        trig.track();
-        bridge.room().last_rejected_for_key(key.state_key())
+        self.state.with(|st| st.binding.clone()).last_rejected()
     }
 }
 
@@ -209,20 +223,16 @@ where
     // Evaluate `default()` before retaining a slot or allocating a detached trigger so a panic
     // inside `default()` never leaks resources.
     let fallback = Shared::new(default());
-    let (slot, slot_trigger) = acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::Lww);
-    let rebind_trigger = Trigger::new();
+    let binding = SlotBinding::acquire(&bridge, key.state_key(), SyncSlotKind::Lww);
     let state = StoredValue::new(SyncedStateInner {
-        bridge,
+        binding,
         key,
-        slot,
-        slot_trigger,
-        rebind_trigger,
         default_value: fallback,
     });
 
     on_cleanup(move || {
-        if let Ok((bridge, slot)) = state.try_with(|st| (st.bridge.clone(), st.slot)) {
-            release_slot(&bridge, slot);
+        if let Ok(binding) = state.try_with(|st| st.binding.clone()) {
+            binding.release();
         }
     });
 
@@ -246,11 +256,8 @@ where
 // ============================================================================
 
 struct SyncedListInner<T> {
-    bridge: SyncBridge,
+    binding: SlotBinding,
     key: SyncListKey<T>,
-    slot: SyncSlotId,
-    slot_trigger: Trigger,
-    rebind_trigger: Trigger,
 }
 
 /// `Copy` reactive handle returned by [`use_synced_list`].
@@ -275,22 +282,16 @@ where
     /// Returns all visible list items as a cached `Shared<[SyncListItem<T>]>` and tracks this
     /// list slot's detached [`Trigger`].
     pub fn items(&self) -> Shared<[SyncListItem<T>]> {
-        let (bridge, slot, trig, rebind_trig) = self
-            .state
-            .with(|st| (st.bridge.clone(), st.slot, st.slot_trigger, st.rebind_trigger));
-        rebind_trig.track();
-        trig.track();
-        bridge.room().read_rga_items_slot::<T>(slot)
+        let binding = self.state.with(|st| st.binding.clone());
+        binding.track();
+        binding.bridge.room().read_rga_items_slot::<T>(binding.slot)
     }
 
     /// Returns the number of visible items (zero decode, zero allocs) and tracks this slot's trigger.
     pub fn len(&self) -> usize {
-        let (bridge, slot, trig, rebind_trig) = self
-            .state
-            .with(|st| (st.bridge.clone(), st.slot, st.slot_trigger, st.rebind_trigger));
-        rebind_trig.track();
-        trig.track();
-        bridge.room().read_rga_len_slot(slot)
+        let binding = self.state.with(|st| st.binding.clone());
+        binding.track();
+        binding.bridge.room().read_rga_len_slot(binding.slot)
     }
 
     #[inline]
@@ -304,7 +305,7 @@ where
     }
 
     pub fn try_push(&self, value: T) -> Result<OpId, SyncError> {
-        let (bridge, key) = self.state.with(|st| (st.bridge.clone(), st.key));
+        let (bridge, key) = self.state.with(|st| (st.binding.bridge.clone(), st.key));
         bridge.room().rga_push(key, &value)
     }
 
@@ -314,7 +315,7 @@ where
     }
 
     pub fn try_insert_at(&self, index: usize, value: T) -> Result<OpId, SyncError> {
-        let (bridge, key) = self.state.with(|st| (st.bridge.clone(), st.key));
+        let (bridge, key) = self.state.with(|st| (st.binding.bridge.clone(), st.key));
         bridge.room().rga_insert_at(key, index, &value)
     }
 
@@ -324,7 +325,7 @@ where
     }
 
     pub fn try_insert_after(&self, after: Option<OpId>, value: T) -> Result<OpId, SyncError> {
-        let (bridge, key) = self.state.with(|st| (st.bridge.clone(), st.key));
+        let (bridge, key) = self.state.with(|st| (st.binding.bridge.clone(), st.key));
         bridge.room().rga_insert_after(key, after, &value)
     }
 
@@ -334,45 +335,31 @@ where
     }
 
     pub fn try_remove(&self, id: OpId) -> Result<OpId, SyncError> {
-        let (bridge, key) = self.state.with(|st| (st.bridge.clone(), st.key));
+        let (bridge, key) = self.state.with(|st| (st.binding.bridge.clone(), st.key));
         bridge.room().rga_remove(key, id)
     }
 
     /// Rebinds this handle to a new [`SyncListKey<T>`], recycling the previous slot trigger.
     pub fn rebind(&self, key: SyncListKey<T>) {
-        let (bridge, old_key, old_slot, rebind_trig) = self
-            .state
-            .with(|st| (st.bridge.clone(), st.key, st.slot, st.rebind_trigger));
+        let old_key = self.state.with(|st| st.key);
         if old_key == key {
             return;
         }
-        let (new_slot, new_trig) =
-            acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::RgaList);
-        self.state.with_mut(|st| {
+        let (bridge, old_slot, rebind_trig) = self.state.with_mut(|st| {
+            let (bridge, old_slot) = st.binding.rebind(key.state_key(), SyncSlotKind::RgaList);
             st.key = key;
-            st.slot = new_slot;
-            st.slot_trigger = new_trig;
+            (bridge, old_slot, st.binding.rebind_trigger)
         });
-        release_slot(&bridge, old_slot);
+        SlotBinding::release_slot(&bridge, old_slot);
         rebind_trig.notify();
     }
 
     pub fn is_pending_ack(&self) -> bool {
-        let (bridge, key, trig, rebind_trig) = self
-            .state
-            .with(|st| (st.bridge.clone(), st.key, st.slot_trigger, st.rebind_trigger));
-        rebind_trig.track();
-        trig.track();
-        bridge.room().is_key_pending_ack(key.state_key())
+        self.state.with(|st| st.binding.clone()).is_pending_ack()
     }
 
     pub fn last_rejected(&self) -> Option<SyncRejectReason> {
-        let (bridge, key, trig, rebind_trig) = self
-            .state
-            .with(|st| (st.bridge.clone(), st.key, st.slot_trigger, st.rebind_trigger));
-        rebind_trig.track();
-        trig.track();
-        bridge.room().last_rejected_for_key(key.state_key())
+        self.state.with(|st| st.binding.clone()).last_rejected()
     }
 }
 
@@ -382,19 +369,12 @@ where
     T: SyncValue + MaybeSend + MaybeSync + 'static,
 {
     let bridge = consume_bridge();
-    let (slot, slot_trigger) = acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::RgaList);
-    let rebind_trigger = Trigger::new();
-    let state = StoredValue::new(SyncedListInner {
-        bridge,
-        key,
-        slot,
-        slot_trigger,
-        rebind_trigger,
-    });
+    let binding = SlotBinding::acquire(&bridge, key.state_key(), SyncSlotKind::RgaList);
+    let state = StoredValue::new(SyncedListInner { binding, key });
 
     on_cleanup(move || {
-        if let Ok((bridge, slot)) = state.try_with(|st| (st.bridge.clone(), st.slot)) {
-            release_slot(&bridge, slot);
+        if let Ok(binding) = state.try_with(|st| st.binding.clone()) {
+            binding.release();
         }
     });
 
@@ -409,11 +389,8 @@ where
 // ============================================================================
 
 struct SyncedCounterInner {
-    bridge: SyncBridge,
+    binding: SlotBinding,
     key: SyncCounterKey,
-    slot: SyncSlotId,
-    slot_trigger: Trigger,
-    rebind_trigger: Trigger,
 }
 
 /// `Copy` reactive handle returned by [`use_synced_counter`].
@@ -426,12 +403,9 @@ impl UseSyncedCounter {
     /// Reads the current signed `PnCounter` value (**0 allocs**) and tracks this slot's trigger.
     #[inline]
     pub fn value(&self) -> i64 {
-        let (bridge, slot, trig, rebind_trig) = self
-            .state
-            .with(|st| (st.bridge.clone(), st.slot, st.slot_trigger, st.rebind_trigger));
-        rebind_trig.track();
-        trig.track();
-        bridge.room().read_pn_counter_slot(slot)
+        let binding = self.state.with(|st| st.binding.clone());
+        binding.track();
+        binding.bridge.room().read_pn_counter_slot(binding.slot)
     }
 
     /// Increments the synced `PnCounter` by `delta`.
@@ -441,7 +415,7 @@ impl UseSyncedCounter {
     }
 
     pub fn try_increment(&self, delta: u64) -> Result<OpId, SyncError> {
-        let (bridge, key) = self.state.with(|st| (st.bridge.clone(), st.key));
+        let (bridge, key) = self.state.with(|st| (st.binding.bridge.clone(), st.key));
         bridge.room().pn_increment(key.state_key(), delta)
     }
 
@@ -452,65 +426,43 @@ impl UseSyncedCounter {
     }
 
     pub fn try_decrement(&self, delta: u64) -> Result<OpId, SyncError> {
-        let (bridge, key) = self.state.with(|st| (st.bridge.clone(), st.key));
+        let (bridge, key) = self.state.with(|st| (st.binding.bridge.clone(), st.key));
         bridge.room().pn_decrement(key.state_key(), delta)
     }
 
     /// Rebinds this handle to a new [`SyncCounterKey`], recycling the previous slot trigger.
     pub fn rebind(&self, key: SyncCounterKey) {
-        let (bridge, old_key, old_slot, rebind_trig) = self
-            .state
-            .with(|st| (st.bridge.clone(), st.key, st.slot, st.rebind_trigger));
+        let old_key = self.state.with(|st| st.key);
         if old_key == key {
             return;
         }
-        let (new_slot, new_trig) =
-            acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::PnCounter);
-        self.state.with_mut(|st| {
+        let (bridge, old_slot, rebind_trig) = self.state.with_mut(|st| {
+            let (bridge, old_slot) = st.binding.rebind(key.state_key(), SyncSlotKind::PnCounter);
             st.key = key;
-            st.slot = new_slot;
-            st.slot_trigger = new_trig;
+            (bridge, old_slot, st.binding.rebind_trigger)
         });
-        release_slot(&bridge, old_slot);
+        SlotBinding::release_slot(&bridge, old_slot);
         rebind_trig.notify();
     }
 
     pub fn is_pending_ack(&self) -> bool {
-        let (bridge, key, trig, rebind_trig) = self
-            .state
-            .with(|st| (st.bridge.clone(), st.key, st.slot_trigger, st.rebind_trigger));
-        rebind_trig.track();
-        trig.track();
-        bridge.room().is_key_pending_ack(key.state_key())
+        self.state.with(|st| st.binding.clone()).is_pending_ack()
     }
 
     pub fn last_rejected(&self) -> Option<SyncRejectReason> {
-        let (bridge, key, trig, rebind_trig) = self
-            .state
-            .with(|st| (st.bridge.clone(), st.key, st.slot_trigger, st.rebind_trigger));
-        rebind_trig.track();
-        trig.track();
-        bridge.room().last_rejected_for_key(key.state_key())
+        self.state.with(|st| st.binding.clone()).last_rejected()
     }
 }
 
 /// Binds the current scope to a synced `PnCounter` [`SyncCounterKey`].
 pub fn use_synced_counter(key: SyncCounterKey) -> UseSyncedCounter {
     let bridge = consume_bridge();
-    let (slot, slot_trigger) =
-        acquire_and_retain(&bridge, key.state_key(), SyncSlotKind::PnCounter);
-    let rebind_trigger = Trigger::new();
-    let state = StoredValue::new(SyncedCounterInner {
-        bridge,
-        key,
-        slot,
-        slot_trigger,
-        rebind_trigger,
-    });
+    let binding = SlotBinding::acquire(&bridge, key.state_key(), SyncSlotKind::PnCounter);
+    let state = StoredValue::new(SyncedCounterInner { binding, key });
 
     on_cleanup(move || {
-        if let Ok((bridge, slot)) = state.try_with(|st| (st.bridge.clone(), st.slot)) {
-            release_slot(&bridge, slot);
+        if let Ok(binding) = state.try_with(|st| st.binding.clone()) {
+            binding.release();
         }
     });
 

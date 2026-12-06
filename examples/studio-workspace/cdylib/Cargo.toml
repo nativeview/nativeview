@@ -1,0 +1,23 @@
+[package]
+name = "nativeview-studio-workspace"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Loadable `nv_get_interface` cdylib of `nativeview-studio-workspace-app` (native hosts, `nv dev` and Tier-2 hot-swap)"
+
+# Only this leaf crate exports `nv_get_interface`: `nativeview-studio-workspace-app` is an rlib other crates
+# link, so an export there would duplicate the symbol in every artifact linking two apps
+# [INV:app-export-leaf-only].
+[lib]
+name = "nativeview_studio_workspace"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+nativeview-studio-workspace-app = { workspace = true, default-features = true }
+nativeview-engine = { workspace = true }
+
+[lints]
+workspace = true

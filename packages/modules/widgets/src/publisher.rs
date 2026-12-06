@@ -7,6 +7,7 @@ use nativeview_abi::{
     NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE, NV_RUNTIME_SCHEMA_HASH,
 };
 use nativeview_adaptive_paint::{AdaptivePaint, SystemColor};
+use nativeview_codec::{ByteReader, CodecError};
 use nativeview_hash::Key64;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceId, Rgba, TableSlot};
 use nativeview_tables::tables::{Display, Layout};
@@ -268,30 +269,13 @@ impl WidgetScenePublisher {
                     let bytes = resources.payload_bytes(rid).ok_or_else(|| {
                         WidgetError::Codec("nv.res.image_src resource has no payload".into())
                     })?;
-                    if bytes.len() < 8 {
-                        return Err(WidgetError::Codec(format!(
-                            "nv.res.image_src payload truncated ({} < 8 bytes)",
-                            bytes.len()
-                        )));
-                    }
-                    let tag = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-                    match tag {
+                    // `ImageSrc` words: `[tag, byte_len, utf8_or_raster_bytes..]`.
+                    let codec = |e: CodecError| WidgetError::Codec(format!("nv.res.image_src: {e}"));
+                    let mut r = ByteReader::new(bytes);
+                    match r.read_u32().map_err(codec)? {
                         1 => return Err(WidgetError::InlineRasterForbidden),
                         0 => {
-                            let len = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]])
-                                as usize;
-                            let url_bytes = 8usize
-                                .checked_add(len)
-                                .and_then(|end| bytes.get(8..end))
-                                .ok_or_else(|| {
-                                    WidgetError::Codec(format!(
-                                        "nv.res.image_src URL length {len} exceeds payload ({} bytes)",
-                                        bytes.len()
-                                    ))
-                                })?;
-                            let url = core::str::from_utf8(url_bytes).map_err(|_| {
-                                WidgetError::Codec("nv.res.image_src URL is not valid UTF-8".into())
-                            })?;
+                            let url = r.read_str(bytes.len()).map_err(codec)?;
                             let trimmed = url.trim_start();
                             if starts_with_ascii_ci(trimmed, "data:image/svg+xml") {
                                 if trimmed.len() > MAX_SVG_OP_BYTES {
@@ -484,12 +468,12 @@ mod tests {
         // 3. Out-of-bounds URL length.
         assert!(matches!(
             publish_raw_image_src(vec![0u32, 64u32, 0x6162_6364]),
-            Err(WidgetError::Codec(ref m)) if m.contains("exceeds payload")
+            Err(WidgetError::Codec(ref m)) if m.contains("length 64 exceeds maximum 12")
         ));
         // 4. `len = u32::MAX` (would overflow `8 + len` on 32-bit `usize`).
         assert!(matches!(
             publish_raw_image_src(vec![0u32, u32::MAX, 0u32]),
-            Err(WidgetError::Codec(ref m)) if m.contains("exceeds payload")
+            Err(WidgetError::Codec(ref m)) if m.contains("exceeds maximum")
         ));
         // 5. Invalid UTF-8 bytes in URL.
         assert!(matches!(
