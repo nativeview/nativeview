@@ -11,6 +11,9 @@ use nativeview_abi::{
     NV_DIRECT_ABI_VERSION, NV_DIRECT_OPS_FLAG_SURFACE_SCOPED,
 };
 
+const SCOPED_SERVICE: u32 = 0x7001;
+const SCOPED_SCHEMA_HASH: u64 = nativeview_abi::xxh64(b"nv.test.surface_scoped_ops", 0);
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct SurfaceScopedTestOps {
@@ -37,8 +40,8 @@ unsafe impl Sync for SurfaceScopedTestOps {}
 
 // SAFETY: `SurfaceScopedTestOps` starts with the 24-byte `DirectOpsHeader` layout.
 unsafe impl DirectHostOps for SurfaceScopedTestOps {
-    const SERVICE_ID: HostServiceId = HostServiceId(0x7001);
-    const SCHEMA_HASH: u64 = 0x11;
+    const SERVICE_ID: HostServiceId = HostServiceId(SCOPED_SERVICE);
+    const SCHEMA_HASH: u64 = SCOPED_SCHEMA_HASH;
     const EXPECTED_RESERVED: u32 = NV_DIRECT_OPS_FLAG_SURFACE_SCOPED;
     fn host_ctx(&self) -> *mut c_void {
         self.host_ctx
@@ -119,8 +122,12 @@ fn notify_surface_teardown_runs_outside_locks_for_all_scoped_entries_and_ignores
         registry: None,
     });
 
-    let scoped_ok =
-        make_scoped_owned(InterfaceId(0x7001), 0x11, Arc::clone(&log1), Some(record_teardown));
+    let scoped_ok = make_scoped_owned(
+        InterfaceId(SCOPED_SERVICE),
+        SCOPED_SCHEMA_HASH,
+        Arc::clone(&log1),
+        Some(record_teardown),
+    );
     let scoped_sibling = make_scoped_owned(
         InterfaceId(0x7002),
         0x22,
@@ -222,8 +229,13 @@ fn direct_client_surface_teardown_skips_null_and_delivers_real_token_once() {
         reentered_registry: AtomicUsize::new(0),
         registry: None,
     });
-    // Service id and schema hash match `SurfaceScopedTestOps`'s `DirectHostOps` consts (0x7001 / 0x11).
-    let owned = make_scoped_owned(InterfaceId(0x7001), 0x11, Arc::clone(&log), Some(record_teardown));
+    // Service id and schema hash match `SurfaceScopedTestOps`'s `DirectHostOps` consts.
+    let owned = make_scoped_owned(
+        InterfaceId(SCOPED_SERVICE),
+        SCOPED_SCHEMA_HASH,
+        Arc::clone(&log),
+        Some(record_teardown),
+    );
     let surface = SurfaceToken::new(SurfaceId::from_raw_or_null(7), 3);
     let client = DirectClientCore::<SurfaceScopedTestOps, ()>::from_owned_ops(&owned, surface)
         .expect("surface-scoped ops with matching header validate");

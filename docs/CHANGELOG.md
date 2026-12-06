@@ -6,7 +6,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Green `cargo test --workspace` & Gate Suites
 
-- **Security:** `is_safe_web_attr` again rejects engine-reserved `data-nv-*` attributes (`data-nv-id` hydration-id spoofing, `data-nv-ssr`, `data-nv-hydrated`, …) outside the public allowlist. The `data-nve-` → `data-nv-` rename (`9b8aa12dc`) kept the hand-written slice length `[..9]` for an 8-byte prefix, so the check never matched. Prefix tests now use `nativeview_abi::starts_with_ignore_ascii_case` (also in `engine/drag`).
+- **Security:** `is_safe_web_attr` again rejects engine-reserved `data-nv-*` attributes (`data-nv-id` hydration-id spoofing, `data-nv-ssr`, `data-nv-hydrated`, …) outside the public allowlist. The repository-wide prefix rename (`9b8aa12dc`) kept the hand-written slice length `[..9]` for an 8-byte prefix, so the check never matched. Prefix tests now use `nativeview_abi::starts_with_ignore_ascii_case` (also in `engine/drag`).
 - `#[nativeview_hybrid_spec]` on a non-module item is rejected as `not valid on a trait` again: the marker filter only looked at the `nv_hybrid_` prefix, which the renamed spec attribute no longer shares.
 - `@nativeview/host` gained a `@nativeview/source` export condition (→ `src/*.ts`); the codegen TS/Node e2e tests resolve it via `customConditions`, so they no longer need the unbuilt `dist/` that the npm publish prep (`058551402`) made `exports` point at.
 - `import_rn` resolves RN 0.87+ `CodegenTypes.*`-qualified names (`WithDefault`, `DirectEventHandler`, …) through one `unqualified()` helper; events in namespaced specs were imported as props.
