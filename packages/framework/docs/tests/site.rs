@@ -20,7 +20,7 @@ use nativeview_interop::ContrastLevel;
 use nativeview_mdx::{CalloutKind, MdxTokenKind};
 use nativeview_ui::{AppBrand, Appearance, Polarity, Theme, ThemeMode, relative_luminance, wcag_contrast};
 use nativeview_router::Routable;
-use nativeview_system_env::{ColorScheme, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
+use nativeview_system_env::{ColorScheme, MemorySystemEnv, SystemEnvService, ThemeSnapshot};
 
 #[test]
 fn route_normalization_and_routable_roundtrip() {
@@ -106,7 +106,7 @@ fn docs_theme_follows_os_with_docs_brand_and_syntax_and_callout_tones() {
     let sys_env = Arc::new(MemorySystemEnv::new());
     let services = DocsHostServices::from_slots(
         ServiceSlots::builder()
-            .set::<dyn SystemEnvBackend>(Arc::clone(&sys_env) as _)
+            .set_value(SystemEnvService::new(Arc::clone(&sys_env)))
             .build(),
     );
     sys_env.set_theme(ThemeSnapshot {
@@ -832,7 +832,7 @@ fn docs_text_scale_returns_to_100_percent_without_split_brain() {
     });
     let bus = Arc::new(nativeview_host_services::TypedEventBus::new());
     let slots = nativeview_host_services::ServiceSlots::builder()
-        .set::<dyn SystemEnvBackend>(Arc::clone(&mem_env) as _)
+        .set_value(SystemEnvService::new(Arc::clone(&mem_env)))
         .build();
     let services = DocsHostServices::from_parts(slots, Arc::clone(&bus));
     SystemEnvBridge::publish_theme(&bus, mem_env.get_theme().unwrap());

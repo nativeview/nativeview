@@ -64,7 +64,7 @@ pub use nativeview_studio_workspace_app::{
     ActiveView, DocBlockKind, StudioHostServices, StudioWorkspaceModule,
 };
 pub use nativeview_system_env::{
-    box_system_env_backend_host_ops, encode_locale_changed_event, ContrastLevel, LocaleSnapshot,
+    box_system_env_host_ops, encode_locale_changed_event, ContrastLevel, LocaleSnapshot,
     MemorySystemEnv, NvModSystemEnvHostOps, TextDirection, ThemeSnapshot, EVENT_LOCALE_CHANGED,
     EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SCHEMA_HASH, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
@@ -337,7 +337,7 @@ impl FullMockDirectEnv {
         let secure = Arc::new(CountingSecureStore::new());
         Box::new(Self {
             clip_ops: box_clipboard_host_ops(Arc::clone(&clip)),
-            env_ops: box_system_env_backend_host_ops(Arc::clone(&env)),
+            env_ops: box_system_env_host_ops(Arc::clone(&env)),
             menu_ops: box_desktop_menu_backend_host_ops(Arc::clone(&menu)),
             linking_ops: box_linking_host_ops(Arc::clone(&linking)),
             haptics_ops: box_haptics_host_ops(Arc::clone(&haptics)),

@@ -20,11 +20,12 @@ pub use spec::{
     box_system_env_host_ops, decode_system_env_locale_changed, decode_system_env_theme_changed,
     emit_system_env_locale_changed, emit_system_env_theme_changed, DirectSystemEnvClient,
     LocaleSnapshot, NvModSystemEnvHostOps, RawColorScheme, RawContrastLevel, RawThemeSnapshot,
-    SystemEnvLocaleChangedEvent, SystemEnvThemeChangedEvent, TextDirection,
-    NV_MOD_SYSTEM_ENV_SCHEMA_HASH, NV_MOD_SYSTEM_ENV_SERVICE_ID,
+    SystemEnvBackend, SystemEnvContract, SystemEnvLocaleChangedEvent, SystemEnvProvider,
+    SystemEnvService, SystemEnvThemeChangedEvent, TextDirection, NV_MOD_SYSTEM_ENV_SCHEMA_HASH,
+    NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 pub use nativeview_abi::{ColorScheme, ContrastLevel};
-use nativeview_abi::{NvModStatus, OwnedHostOps};
+use nativeview_abi::NvModStatus;
 use nativeview_host_services::{
     ServiceError, ServiceSlot, ServiceSlotId, TypedEventBus, TypedEventSubscription,
     SLOT_SYSTEM_ENV,
@@ -247,38 +248,16 @@ pub enum SystemEnvEvent {
     LocaleChanged(LocaleSnapshot),
 }
 
-/// Direct typed in-process backend for live system theme and locale queries.
-pub trait SystemEnvBackend: Send + Sync {
-    fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError>;
-    fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError>;
-}
-
-impl ServiceSlot for dyn SystemEnvBackend {
+impl ServiceSlot for SystemEnvService {
     const SLOT: ServiceSlotId = SLOT_SYSTEM_ENV;
 }
 
-struct OwnedBackendAdapter<B: SystemEnvBackend + ?Sized>(Arc<B>);
-
-impl<B: SystemEnvBackend + ?Sized> spec::SystemEnvBackend for OwnedBackendAdapter<B> {
+impl SystemEnvService {
+    /// Returns the current system theme decoded into [`ThemeSnapshot`].
     #[inline]
-    fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus> {
-        self.0
-            .get_theme()
-            .map(RawThemeSnapshot::from)
-            .map_err(NvModStatus::from)
+    pub fn theme_snapshot(&self) -> Result<ThemeSnapshot, NvModStatus> {
+        self.get_theme().map(ThemeSnapshot::from)
     }
-
-    #[inline]
-    fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus> {
-        self.0.get_locale().map_err(NvModStatus::from)
-    }
-}
-
-/// Boxes any [`SystemEnvBackend`] into a Direct-First C-ABI [`NvModSystemEnvHostOps`] table.
-pub fn box_system_env_backend_host_ops<B: SystemEnvBackend + ?Sized + 'static>(
-    backend: Arc<B>,
-) -> OwnedHostOps<NvModSystemEnvHostOps> {
-    box_system_env_host_ops(Arc::new(OwnedBackendAdapter(backend)))
 }
 
 /// Zero-serialization bridge delivering live [`ThemeSnapshot`] and [`LocaleSnapshot`] updates
@@ -330,8 +309,8 @@ impl SystemEnvBridge {
         backend: &B,
         bus: &TypedEventBus,
     ) -> Result<(ThemeSnapshot, LocaleSnapshot), ServiceError> {
-        let theme = backend.get_theme()?;
-        let locale = backend.get_locale()?;
+        let theme = ThemeSnapshot::from(backend.get_theme().map_err(ServiceError::from)?);
+        let locale = backend.get_locale().map_err(ServiceError::from)?;
         Self::publish_theme(bus, theme);
         Self::publish_locale(bus, locale.clone());
         Ok((theme, locale))
@@ -472,11 +451,11 @@ impl MemorySystemEnv {
 }
 
 impl SystemEnvBackend for MemorySystemEnv {
-    fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError> {
-        Ok(self.theme())
+    fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus> {
+        Ok(RawThemeSnapshot::from(self.theme()))
     }
 
-    fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> {
+    fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus> {
         Ok(self.locale())
     }
 }

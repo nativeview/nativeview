@@ -46,9 +46,9 @@ use nativeview_store::NvTable;
 use nativeview_svg_skia::SvgSkiaSystem;
 use nativeview_text_input_skia::TextInputSkiaSystem;
 use nativeview_system_env::{
-    box_system_env_backend_host_ops, emit_system_env_locale_changed, emit_system_env_theme_changed,
-    ColorScheme, LocaleSnapshot, NativeSystemEnv, RawThemeSnapshot, SystemEnvBackend,
-    SystemEnvBridge, ThemeSnapshot, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
+    emit_system_env_locale_changed, emit_system_env_theme_changed, ColorScheme, LocaleSnapshot,
+    NativeSystemEnv, RawThemeSnapshot, SystemEnvBackend, SystemEnvBridge, SystemEnvService,
+    ThemeSnapshot, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
@@ -98,14 +98,14 @@ pub(crate) struct SkiaSystemEnvBackend {
     pub(crate) theme: Mutex<ThemeSnapshot>,
     pub(crate) surface_scales: Mutex<BTreeMap<SurfaceId, u16>>,
     pub(crate) locale: Mutex<LocaleSnapshot>,
-    pub(crate) live_source: Option<Arc<dyn SystemEnvBackend>>,
+    pub(crate) live_source: Option<SystemEnvService>,
 }
 
 impl SystemEnvBackend for SkiaSystemEnvBackend {
-    fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError> {
-        Ok(*self.theme.lock().unwrap_or_else(|e| e.into_inner()))
+    fn get_theme(&self) -> Result<RawThemeSnapshot, nativeview_abi::NvModStatus> {
+        Ok(RawThemeSnapshot::from(*self.theme.lock().unwrap_or_else(|e| e.into_inner())))
     }
-    fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> {
+    fn get_locale(&self) -> Result<LocaleSnapshot, nativeview_abi::NvModStatus> {
         Ok(self.locale.lock().unwrap_or_else(|e| e.into_inner()).clone())
     }
 }
@@ -126,7 +126,7 @@ fn register_direct_ops(slots: &ServiceSlots, native_camera: Option<&NativeCamera
     if let Some(b) = slots.get_arc::<dyn FilesystemBackend>() { guards.push(register_guard(box_filesystem_backend_host_ops(b))); }
     if let Some(b) = slots.get_arc::<dyn SecureStoreBackend>() { guards.push(register_guard(box_secure_store_backend_host_ops(b))); }
     if let Some(s) = slots.get::<LinkingService>() { guards.push(register_guard(s.host_ops())); }
-    if let Some(b) = slots.get_arc::<dyn SystemEnvBackend>() { guards.push(register_guard(box_system_env_backend_host_ops(b))); }
+    if let Some(s) = slots.get::<SystemEnvService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(b) = slots.get_arc::<dyn HapticsBackend>() { guards.push(register_guard(box_haptics_host_ops(b))); }
     if let Some(b) = slots.get_arc::<dyn DesktopMenuBackend>() { guards.push(register_guard(box_desktop_menu_backend_host_ops(b))); }
     if let Some(cam) = native_camera {
@@ -176,9 +176,9 @@ fn merge_os_theme(dst: &mut ThemeSnapshot, os: ThemeSnapshot) -> bool {
 
 impl SkiaHostServices {
     pub fn new() -> Arc<Self> {
-        let native_env = Arc::new(NativeSystemEnv::new());
+        let native_env = SystemEnvService::new(Arc::new(NativeSystemEnv::new()));
         let cached_env = Arc::new(SkiaSystemEnvBackend {
-            theme: Mutex::new(native_env.get_theme().unwrap_or_default()),
+            theme: Mutex::new(native_env.theme_snapshot().unwrap_or_default()),
             surface_scales: Mutex::new(BTreeMap::new()),
             locale: Mutex::new(native_env.get_locale().unwrap_or_default()),
             live_source: Some(native_env),
@@ -220,7 +220,7 @@ impl SkiaHostServices {
             .set::<dyn FilesystemBackend>(native_fs)
             .set::<dyn SecureStoreBackend>(Arc::new(NativeSecureStore::new()))
             .set_value(LinkingService::new(Arc::clone(&native_linking)))
-            .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
+            .set_value(SystemEnvService::new(Arc::clone(&cached_env)))
             .set::<dyn HapticsBackend>(Arc::new(NativeHaptics::new()))
             .set::<dyn DesktopMenuBackend>(Arc::clone(&native_menu) as _)
             .set::<dyn AppSceneBackend>(Arc::clone(&app_scene) as _)
@@ -289,7 +289,7 @@ impl SkiaHostServices {
     }
 
     pub(crate) fn update_global_theme(&self, theme: WinitTheme) -> (ThemeSnapshot, bool) {
-        let live = self.cached_env.live_source.as_ref().and_then(|s| s.get_theme().ok());
+        let live = self.cached_env.live_source.as_ref().and_then(|s| s.theme_snapshot().ok());
         let (updated, changed) = {
             let mut g = self.cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
             let prev = *g;
@@ -467,7 +467,7 @@ impl DesktopHostBridge for SkiaHostServices {
     }
     fn update_global_theme_from_winit(&self, theme: WinitTheme) -> bool { self.update_global_theme(theme).1 }
     fn refresh_os_theme_on_focus(&self) -> bool {
-        let Some(os) = self.cached_env.live_source.as_ref().and_then(|s| s.get_theme().ok()) else { return false; };
+        let Some(os) = self.cached_env.live_source.as_ref().and_then(|s| s.theme_snapshot().ok()) else { return false; };
         let updated = {
             let mut g = self.cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
             if !merge_os_theme(&mut g, os) { return false; }

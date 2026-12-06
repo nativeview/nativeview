@@ -33,7 +33,7 @@ use nv_runtime::{
 };
 use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
-    box_system_env_backend_host_ops, decode_system_env_theme_changed,
+    box_system_env_host_ops, decode_system_env_theme_changed,
     emit_system_env_theme_changed, DirectSystemEnvClient, LocaleSnapshot, MemorySystemEnv,
     RawThemeSnapshot, ThemeSnapshot, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
@@ -153,7 +153,7 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
         expected_theme,
         LocaleSnapshot::default(),
     ));
-    let device_env_ops = box_system_env_backend_host_ops(device_env);
+    let device_env_ops = box_system_env_host_ops(device_env);
     assert!(device_env_ops.register_global().is_ok());
 
     let device_linking = Arc::new(MemoryLinking::new());

@@ -30,7 +30,7 @@ use nativeview_secure_store::{DirectSecureStoreClient, SecureStoreBackend};
 use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
     DirectSystemEnvClient, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
-    NV_MOD_SYSTEM_ENV_SERVICE_ID, SystemEnvBackend, ThemeSnapshot,
+    NV_MOD_SYSTEM_ENV_SERVICE_ID, SystemEnvService, ThemeSnapshot,
     decode_system_env_locale_changed, decode_system_env_theme_changed,
 };
 use nativeview_view::{View, component};
@@ -129,7 +129,7 @@ pub fn fetch_system_env(
     fn theme(t: impl Into<ThemeSnapshot>) -> ThemeSnapshot {
         t.into()
     }
-    direct_or_slots!(host, slots, DirectSystemEnvClient => SystemEnvBackend, |b| {
+    direct_or_slots!(host, slots, DirectSystemEnvClient => value SystemEnvService, |b| {
         Ok::<_, ServiceError>(StudioSystemEnv {
             theme: theme(b.get_theme()?),
             locale: b.get_locale()?,

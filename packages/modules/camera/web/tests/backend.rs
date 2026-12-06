@@ -3,7 +3,7 @@
 //! hooks, and `web_camera` / `web_camera_host_ops` over the shared in-memory backend. The browser
 //! host itself runs in `hosts/web-shell/e2e/camera.mjs`.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{EventSet, NvDirectEventSink, NvModStatus, SurfaceToken};
 use nativeview_backend_web::{WebBackend, WebStoreRenderer, WebTableSystem};
@@ -12,7 +12,7 @@ use nativeview_camera::{
     CameraMirrorMode, CameraOrientationLock, CameraPhotoQualityPrioritization, CameraPosition,
     CameraPreviewEvent, CameraPreviewTable, CameraResizeMode, CameraSessionConfig,
     CameraSessionState, CameraStabilizationMode, CameraTorchMode, CameraWhiteBalanceMode,
-    DirectCameraClient, PhotoCaptureFormat, PhotoCaptureOptions, SnapshotOptions,
+    CapturedPhoto, DirectCameraClient, PhotoCaptureFormat, PhotoCaptureOptions, SnapshotOptions,
     DEFAULT_SNAPSHOT_QUALITY, MAX_ZOOM_RAMP_RATE, MIN_ZOOM_RAMP_RATE,
 };
 use nativeview_camera_web::preview::{MIRROR_ATTR, SESSION_ATTR};

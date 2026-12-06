@@ -1,34 +1,18 @@
 use std::sync::{Arc, Mutex};
 
 use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nativeview_abi::{NvModStatus, SurfaceToken};
+use nativeview_abi::SurfaceToken;
 use nativeview_host_services::{ServiceSlotsBuilder, TypedEventBus};
 use nativeview_system_env::spec::wire::{dispatch_system_env_wire, WireSystemEnvClient};
-use nativeview_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
 use nativeview_system_env::{
-    box_system_env_backend_host_ops, clamp_font_scale_x1000, decode_locale_changed_event,
+    box_system_env_host_ops, clamp_font_scale_x1000, decode_locale_changed_event,
     encode_locale_changed_event, parse_linux_text_scale, parse_locale_tag, ColorScheme,
     ContrastLevel, DirectSystemEnvClient, LocaleSnapshot, MemorySystemEnv, NativeSystemEnv,
-    RawThemeSnapshot, SystemEnvBackend, SystemEnvBridge, SystemEnvEvent, TextDirection,
-    ThemeSnapshot, NV_MOD_SYSTEM_ENV_SERVICE_ID, THEME_SNAPSHOT_REPR_C_LEN,
+    RawThemeSnapshot, SystemEnvBackend, SystemEnvBridge, SystemEnvEvent, SystemEnvService,
+    TextDirection, ThemeSnapshot, NV_MOD_SYSTEM_ENV_SERVICE_ID, THEME_SNAPSHOT_REPR_C_LEN,
 };
 
-struct GenAdapter(Arc<MemorySystemEnv>);
-
-impl GeneratedSystemEnvBackend for GenAdapter {
-    fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus> {
-        self.0
-            .get_theme()
-            .map(RawThemeSnapshot::from)
-            .map_err(NvModStatus::from)
-    }
-
-    fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus> {
-        self.0.get_locale().map_err(NvModStatus::from)
-    }
-}
-
-struct DirectWireLoopback(GenAdapter);
+struct DirectWireLoopback(Arc<MemorySystemEnv>);
 
 impl ByteTransport for DirectWireLoopback {
     fn call_sync(
@@ -41,7 +25,7 @@ impl ByteTransport for DirectWireLoopback {
         if service_id != NV_MOD_SYSTEM_ENV_SERVICE_ID.0 {
             return Err(TransportError::Unsupported);
         }
-        dispatch_system_env_wire(&self.0, method_id, req, on_reply)
+        dispatch_system_env_wire(&*self.0, method_id, req, on_reply)
     }
 
     fn call_async(
@@ -174,19 +158,19 @@ fn system_env_direct_typed_bridge_retained_replay_listeners_and_native() {
         ja_locale
     );
 
-    let wire = WireSystemEnvClient::new(DirectWireLoopback(GenAdapter(sys_mem.clone())));
+    let wire = WireSystemEnvClient::new(DirectWireLoopback(sys_mem.clone()));
     assert_eq!(ThemeSnapshot::from(wire.get_theme().unwrap()), updated_theme);
     assert_eq!(wire.get_locale().unwrap(), ja_locale);
 
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn SystemEnvBackend>(sys_mem.clone())
+        .set_value(SystemEnvService::new(sys_mem.clone()))
         .build();
     let handle = slots
-        .get::<dyn SystemEnvBackend>()
+        .get::<SystemEnvService>()
         .expect("system_env slot");
-    assert_eq!(handle.get_theme().unwrap(), updated_theme);
+    assert_eq!(handle.theme_snapshot().unwrap(), updated_theme);
 
-    let owned_ops = box_system_env_backend_host_ops(sys_mem);
+    let owned_ops = box_system_env_host_ops(sys_mem);
     let direct =
         DirectSystemEnvClient::from_owned_ops(&owned_ops, SurfaceToken::NULL).expect("valid ops");
     assert_eq!(

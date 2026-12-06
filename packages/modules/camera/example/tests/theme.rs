@@ -11,7 +11,7 @@ use nativeview_abi::{
 use nativeview_engine::{NvApp, WakeBridge};
 use nativeview_system_env::{
     MemorySystemEnv, NvModSystemEnvHostOps, RawThemeSnapshot, ThemeSnapshot,
-    box_system_env_backend_host_ops, emit_system_env_theme_changed,
+    box_system_env_host_ops, emit_system_env_theme_changed,
 };
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{TextContent, Typography, Visual};
@@ -28,7 +28,7 @@ struct RegisteredSysEnv(nativeview_abi::OwnedHostOps<NvModSystemEnvHostOps>);
 
 impl RegisteredSysEnv {
     fn new(sys_env: Arc<MemorySystemEnv>) -> Self {
-        let ops = box_system_env_backend_host_ops(sys_env as _);
+        let ops = box_system_env_host_ops(sys_env);
         assert!(ops.register_global().is_ok());
         Self(ops)
     }

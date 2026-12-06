@@ -8,7 +8,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_clipboard::ClipboardService;
 use nativeview_host_services::{ServiceSlots, TypedEventBus};
 use nativeview_mdx::{CalloutKind, MdxTokenKind};
-use nativeview_system_env::{SystemEnvBackend, ThemeSnapshot};
+use nativeview_system_env::{SystemEnvService, ThemeSnapshot};
 use nativeview_ui::{AppBrand, Appearance, Syntax, Theme, ThemeConfig, ThemeMode, Tone};
 
 /// Direct zero-serialization host-service bundle (`ServiceSlots` + `TypedEventBus`) for `nativeview-docs`.
@@ -53,8 +53,8 @@ impl DocsHostServices {
     }
 
     #[inline]
-    pub fn system_env(&self) -> Option<&dyn SystemEnvBackend> {
-        self.slots.get::<dyn SystemEnvBackend>()
+    pub fn system_env(&self) -> Option<&SystemEnvService> {
+        self.slots.get::<SystemEnvService>()
     }
 }
 
@@ -95,7 +95,7 @@ pub const fn docs_theme_config(mode: ThemeMode) -> ThemeConfig {
 /// Reads the host appearance from `nativeview-system-env`; `fallback_dark` applies when the host
 /// does not report a color scheme.
 pub fn system_appearance(services: &DocsHostServices, fallback_dark: bool) -> Appearance {
-    match services.system_env().and_then(|env| env.get_theme().ok()) {
+    match services.system_env().and_then(|env| env.theme_snapshot().ok()) {
         Some(snapshot) => snapshot_appearance(&snapshot, fallback_dark),
         None => fallback_appearance(fallback_dark),
     }

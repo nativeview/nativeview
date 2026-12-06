@@ -32,25 +32,5 @@ pub type WebSystemEnv = nativeview_system_env::MemorySystemEnv;
 
 /// Boxes [`WebSystemEnv`] into the Direct-FFI `NvModSystemEnvHostOps` table.
 pub fn web_system_env_host_ops(env: Arc<WebSystemEnv>) -> OwnedHostOps<NvModSystemEnvHostOps> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        nativeview_system_env::box_system_env_host_ops(env)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        nativeview_system_env::box_system_env_backend_host_ops(env)
-    }
-}
-
-// ServiceSlots bridge: forwards the in-process `nativeview_system_env::SystemEnvBackend` to the
-// generated backend. Delete once the generator emits it.
-#[cfg(target_arch = "wasm32")]
-impl nativeview_system_env::SystemEnvBackend for WebSystemEnvHost {
-    fn get_theme(&self) -> Result<nativeview_system_env::ThemeSnapshot, nativeview_host_services::ServiceError> {
-        nativeview_system_env::spec::SystemEnvBackend::get_theme(self).map(Into::into).map_err(Into::into)
-    }
-
-    fn get_locale(&self) -> Result<nativeview_system_env::LocaleSnapshot, nativeview_host_services::ServiceError> {
-        nativeview_system_env::spec::SystemEnvBackend::get_locale(self).map_err(Into::into)
-    }
+    nativeview_system_env::box_system_env_host_ops(env)
 }

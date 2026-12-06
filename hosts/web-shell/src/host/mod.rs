@@ -23,7 +23,7 @@ use nativeview_host_services::{CompletionSink, HostCallbackBridge, HostEvent, Ho
 mod tests;
 use nativeview_linking::LinkingService;
 use nativeview_linking_web::{WebLinking, web_linking_host_ops};
-use nativeview_system_env::SystemEnvBackend;
+use nativeview_system_env::SystemEnvService;
 use nativeview_system_env_web::{WebSystemEnv, web_system_env_host_ops};
 use nativeview_video::{VideoBackend, box_video_host_ops};
 use nativeview_video_web::WebVideo;
@@ -91,7 +91,7 @@ impl WebHostServices {
             .set::<dyn AppSceneBackend>(Arc::clone(&app_scene) as Arc<dyn AppSceneBackend>)
             .set::<dyn CameraBackend>(Arc::clone(&camera) as Arc<dyn CameraBackend>)
             .set_value(ClipboardService::new(Arc::clone(&clipboard)))
-            .set::<dyn SystemEnvBackend>(Arc::clone(&system_env) as Arc<dyn SystemEnvBackend>)
+            .set_value(SystemEnvService::new(Arc::clone(&system_env)))
             .set_value(LinkingService::new(linking))
             .set::<dyn HapticsBackend>(haptics as Arc<dyn HapticsBackend>)
             .set::<dyn DesktopMenuBackend>(desktop_menu as Arc<dyn DesktopMenuBackend>)

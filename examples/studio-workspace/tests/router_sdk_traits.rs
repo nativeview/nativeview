@@ -33,7 +33,7 @@ use nativeview_studio_workspace_app::{
     create_surface_with_services, resolve_studio_layout, studio_accent_override,
 };
 use nativeview_style::TypedStyle;
-use nativeview_system_env::{LocaleSnapshot, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
+use nativeview_system_env::{LocaleSnapshot, MemorySystemEnv, SystemEnvService, ThemeSnapshot};
 use nativeview_tables::tables::DebugId;
 use nativeview_view::{TraitProvider, TraitScope, View, component, view};
 use nv_runtime::RuntimeApp;
@@ -63,7 +63,7 @@ impl StudioHarness {
         ));
         let slots = ServiceSlots::builder()
             .set_value(ClipboardService::new(Arc::clone(&clipboard)))
-            .set::<dyn SystemEnvBackend>(sys_env)
+            .set_value(SystemEnvService::new(sys_env))
             .build();
         let host_services = Arc::new(StudioHostServices::with_slots(slots));
 

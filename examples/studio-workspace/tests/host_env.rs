@@ -21,7 +21,7 @@ use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_interop::traits::{ColorScheme, HighContrast, ReducedMotion};
 use nativeview_studio_workspace_app::StudioWorkspaceModule;
 use nativeview_system_env::{
-    box_system_env_backend_host_ops, encode_locale_changed_event, ContrastLevel, LocaleSnapshot,
+    box_system_env_host_ops, encode_locale_changed_event, ContrastLevel, LocaleSnapshot,
     MemorySystemEnv, NvModSystemEnvHostOps, SystemEnvEvent, TextDirection, ThemeSnapshot,
     EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SCHEMA_HASH,
     NV_MOD_SYSTEM_ENV_SERVICE_ID,
@@ -97,7 +97,7 @@ fn pure_spec_entry_point_uses_defaults_pre_bind_and_syncs_host_env_on_frame_1() 
     let host_env = Arc::new(MemorySystemEnv::with_initial(host_theme, host_locale.clone()));
     let direct_ctx = Box::new(LocalDirectEnv {
         clip_ops: box_clipboard_host_ops(host_clip),
-        env_ops: box_system_env_backend_host_ops(host_env),
+        env_ops: box_system_env_host_ops(host_env),
     });
 
     module.bind_direct_host(Some(make_direct_env(&direct_ctx)));
@@ -137,7 +137,7 @@ fn nv_iface_direct_host_6_clipboard_and_system_env_sync() {
     ));
     let direct_ctx = Box::new(LocalDirectEnv {
         clip_ops: box_clipboard_host_ops(Arc::clone(&host_clip)),
-        env_ops: box_system_env_backend_host_ops(Arc::clone(&host_env)),
+        env_ops: box_system_env_host_ops(Arc::clone(&host_env)),
     });
 
     // Bind Direct-FFI host env across `NV_IFACE_DIRECT_HOST = 6`.

@@ -7,12 +7,11 @@ use std::sync::Arc;
 
 use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nativeview_abi::{NvModStatus, SurfaceToken};
-use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_host_services::ServiceSlotsBuilder;
 use nativeview_system_env::spec::wire::{dispatch_system_env_wire, WireSystemEnvClient};
-use nativeview_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
 use nativeview_system_env::{
-    box_system_env_backend_host_ops, ColorScheme, ContrastLevel, DirectSystemEnvClient,
-    LocaleSnapshot, RawThemeSnapshot, SystemEnvBackend, ThemeSnapshot,
+    box_system_env_host_ops, ColorScheme, ContrastLevel, DirectSystemEnvClient, LocaleSnapshot,
+    RawThemeSnapshot, SystemEnvBackend, SystemEnvService, ThemeSnapshot,
 };
 
 use nativeview_test_support::count_allocs;
@@ -23,31 +22,16 @@ struct NoAllocSystemEnv {
 }
 
 impl SystemEnvBackend for NoAllocSystemEnv {
-    fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError> {
-        Ok(self.theme)
-    }
-
-    fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> {
-        Err(ServiceError::Unsupported)
-    }
-}
-
-struct GenAdapter(Arc<NoAllocSystemEnv>);
-
-impl GeneratedSystemEnvBackend for GenAdapter {
     fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus> {
-        self.0
-            .get_theme()
-            .map(RawThemeSnapshot::from)
-            .map_err(NvModStatus::from)
+        Ok(RawThemeSnapshot::from(self.theme))
     }
 
     fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus> {
-        self.0.get_locale().map_err(NvModStatus::from)
+        Err(NvModStatus::Unsupported)
     }
 }
 
-struct InlineWireTransport(GenAdapter);
+struct InlineWireTransport(Arc<NoAllocSystemEnv>);
 
 impl ByteTransport for InlineWireTransport {
     fn call_sync(
@@ -57,7 +41,7 @@ impl ByteTransport for InlineWireTransport {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        dispatch_system_env_wire(&self.0, method_id, req, on_reply)
+        dispatch_system_env_wire(&*self.0, method_id, req, on_reply)
     }
 
     fn call_async(
@@ -90,17 +74,17 @@ fn system_env_theme_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     };
     let backend = Arc::new(NoAllocSystemEnv { theme: expected });
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn SystemEnvBackend>(backend.clone())
+        .set_value(SystemEnvService::new(backend.clone()))
         .build();
-    let owned_ops = box_system_env_backend_host_ops(backend.clone());
+    let owned_ops = box_system_env_host_ops(backend.clone());
     let direct = DirectSystemEnvClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
-    let wire = WireSystemEnvClient::new(InlineWireTransport(GenAdapter(backend)));
+    let wire = WireSystemEnvClient::new(InlineWireTransport(backend));
 
     let (_, allocs) = count_allocs(|| {
         for _ in 0..64 {
-            let svc = slots.get::<dyn SystemEnvBackend>().unwrap();
-            assert_eq!(black_box(svc.get_theme().unwrap()), expected);
+            let svc = slots.get::<SystemEnvService>().unwrap();
+            assert_eq!(black_box(svc.theme_snapshot().unwrap()), expected);
 
             let from_direct = ThemeSnapshot::from(direct.get_theme().unwrap());
             assert_eq!(black_box(from_direct), expected);

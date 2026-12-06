@@ -13,12 +13,11 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
     use nativeview_abi::{NvModStatus, SurfaceToken};
-    use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+    use nativeview_host_services::ServiceSlotsBuilder;
     use nativeview_system_env::spec::wire::{dispatch_system_env_wire, WireSystemEnvClient};
-    use nativeview_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
     use nativeview_system_env::{
-        box_system_env_backend_host_ops, ColorScheme, ContrastLevel, DirectSystemEnvClient,
-        LocaleSnapshot, RawThemeSnapshot, SystemEnvBackend, ThemeSnapshot,
+        box_system_env_host_ops, ColorScheme, ContrastLevel, DirectSystemEnvClient,
+        LocaleSnapshot, RawThemeSnapshot, SystemEnvBackend, SystemEnvService, ThemeSnapshot,
     };
 
     struct BenchSystemEnv {
@@ -45,32 +44,17 @@ mod native {
 
     impl SystemEnvBackend for BenchSystemEnv {
         #[inline(never)]
-        fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError> {
-            Ok(black_box(self.theme))
+        fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus> {
+            Ok(RawThemeSnapshot::from(black_box(self.theme)))
         }
 
         #[inline(never)]
-        fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> {
+        fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus> {
             Ok(self.locale.clone())
         }
     }
 
-    struct GenAdapter(Arc<BenchSystemEnv>);
-
-    impl GeneratedSystemEnvBackend for GenAdapter {
-        fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus> {
-            self.0
-                .get_theme()
-                .map(RawThemeSnapshot::from)
-                .map_err(NvModStatus::from)
-        }
-
-        fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus> {
-            self.0.get_locale().map_err(NvModStatus::from)
-        }
-    }
-
-    struct FencedWireTransport(GenAdapter);
+    struct FencedWireTransport(Arc<BenchSystemEnv>);
 
     impl ByteTransport for FencedWireTransport {
         #[inline(never)]
@@ -82,7 +66,7 @@ mod native {
             on_reply: &mut dyn FnMut(&[u8]),
         ) -> Result<(), TransportError> {
             let _ = black_box(service_id);
-            dispatch_system_env_wire(&self.0, black_box(method_id), black_box(req), |reply| {
+            dispatch_system_env_wire(&*self.0, black_box(method_id), black_box(req), |reply| {
                 on_reply(black_box(reply));
             })
         }
@@ -101,22 +85,22 @@ mod native {
     fn bench_system_env(c: &mut Criterion) {
         let backend = Arc::new(BenchSystemEnv::default());
         let slots = ServiceSlotsBuilder::new()
-            .set::<dyn SystemEnvBackend>(backend.clone())
+            .set_value(SystemEnvService::new(backend.clone()))
             .build();
-        let cached = slots.get::<dyn SystemEnvBackend>().expect("slot");
-        let owned_ops = box_system_env_backend_host_ops(backend.clone());
+        let cached = slots.get::<SystemEnvService>().expect("slot");
+        let owned_ops = box_system_env_host_ops(backend.clone());
         let direct = DirectSystemEnvClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
             .expect("valid host ops");
-        let wire = WireSystemEnvClient::new(FencedWireTransport(GenAdapter(backend)));
+        let wire = WireSystemEnvClient::new(FencedWireTransport(backend));
 
         let mut g = c.benchmark_group("system_env_get_theme_12b_pod");
         g.bench_function("service_slots_cached", |b| {
-            b.iter(|| black_box(cached.get_theme().expect("get_theme")));
+            b.iter(|| black_box(cached.theme_snapshot().expect("get_theme")));
         });
         g.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
-                let svc = slots.get::<dyn SystemEnvBackend>().expect("slot");
-                black_box(svc.get_theme().expect("get_theme"))
+                let svc = slots.get::<SystemEnvService>().expect("slot");
+                black_box(svc.theme_snapshot().expect("get_theme"))
             });
         });
         g.bench_function("direct_c_abi", |b| {
@@ -133,7 +117,7 @@ mod native {
         });
         g2.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
-                let svc = slots.get::<dyn SystemEnvBackend>().expect("slot");
+                let svc = slots.get::<SystemEnvService>().expect("slot");
                 black_box(svc.get_locale().expect("get_locale"))
             });
         });

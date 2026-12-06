@@ -26,7 +26,7 @@ use nativeview_inspector_skia::{InspectorFlags, InspectorNodeSnapshot};
 use nv_runtime::direct::nv_runtime_direct_event_sink;
 use nativeview_store::NvTable;
 use nativeview_system_env::{
-    emit_system_env_locale_changed, encode_locale_changed_event, LocaleSnapshot, SystemEnvBackend,
+    emit_system_env_locale_changed, encode_locale_changed_event, LocaleSnapshot, SystemEnvService,
     SystemEnvBridge, ThemeSnapshot, EVENT_LOCALE_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 
@@ -207,8 +207,8 @@ impl SkiaHostServices {
         slots: ServiceSlots,
         inner: Arc<dyn HostServiceProvider>,
     ) -> Arc<Self> {
-        let live_source = slots.get_arc::<dyn SystemEnvBackend>();
-        let initial_theme = live_source.as_ref().and_then(|e| e.get_theme().ok()).unwrap_or_default();
+        let live_source = slots.get::<SystemEnvService>().cloned();
+        let initial_theme = live_source.as_ref().and_then(|e| e.theme_snapshot().ok()).unwrap_or_default();
         let initial_locale = live_source.as_ref().and_then(|e| e.get_locale().ok()).unwrap_or_default();
         let cached_env = Arc::new(SkiaSystemEnvBackend {
             theme: Mutex::new(initial_theme),
@@ -227,7 +227,7 @@ impl SkiaHostServices {
                 })
             })));
         }
-        let mut slots = slots.with_override::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _);
+        let mut slots = slots.with_override(Arc::new(SystemEnvService::new(Arc::clone(&cached_env))));
         if slots.get_arc::<dyn AppSceneBackend>().is_none() {
             slots = slots.with_override::<dyn AppSceneBackend>(Arc::clone(&app_scene) as _);
         }
@@ -246,7 +246,7 @@ impl SkiaHostServices {
         });
         let app_scene = HostAppScene::new(nv_runtime_direct_event_sink());
         let slots = ServiceSlots::builder()
-            .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
+            .set_value(SystemEnvService::new(Arc::clone(&cached_env)))
             .set::<dyn AppSceneBackend>(Arc::clone(&app_scene) as _)
             .build();
         Self::assemble(

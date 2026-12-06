@@ -22,7 +22,7 @@ use nativeview_docs::{
 use nativeview_clipboard::{ClipboardService, MemoryClipboard};
 use nativeview_host_services::ServiceSlots;
 use nativeview_mdx::{CompileOptions, CompiledSite, SiteSource, compile_site_with_validation};
-use nativeview_system_env::{ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot};
+use nativeview_system_env::{ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvService, ThemeSnapshot};
 use nativeview_ui::audit::{indicator_contrast_violations, text_contrast_violations};
 
 pub const RUST_SNIPPET: &str =
@@ -208,7 +208,7 @@ impl DocsHarness {
         let sys_env = Arc::new(MemorySystemEnv::new());
         let slots = ServiceSlots::builder()
             .set_value(ClipboardService::new(Arc::clone(&clipboard)))
-            .set::<dyn SystemEnvBackend>(Arc::clone(&sys_env) as _)
+            .set_value(SystemEnvService::new(Arc::clone(&sys_env)))
             .build();
         let services = DocsHostServices::from_slots(slots);
         let surface = create_docs_surface_with_viewport(

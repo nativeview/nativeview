@@ -16,7 +16,7 @@ use nativeview_studio_workspace_app::{
 };
 use nativeview_studio_workspace_app::{StudioConfig, TaskStatus};
 use nativeview_system_env::{
-    ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvBackend, ThemeSnapshot,
+    ColorScheme, ContrastLevel, MemorySystemEnv, SystemEnvService, ThemeSnapshot,
 };
 use nativeview_ui::audit::{indicator_contrast_violations, text_contrast_violations};
 use nativeview_ui::{Appearance, Theme, Tone, wcag_contrast};
@@ -44,14 +44,14 @@ fn services(scheme: ColorScheme, contrast: ContrastLevel) -> Arc<StudioHostServi
     let env = StudioSystemEnv::default();
     let slots = ServiceSlots::builder()
         .set_value(ClipboardService::new(Arc::new(MemoryClipboard::new())))
-        .set::<dyn SystemEnvBackend>(Arc::new(MemorySystemEnv::with_initial(
+        .set_value(SystemEnvService::new(Arc::new(MemorySystemEnv::with_initial(
             ThemeSnapshot {
                 color_scheme: Some(scheme),
                 contrast,
                 ..env.theme
             },
             env.locale,
-        )))
+        ))))
         .build();
     Arc::new(StudioHostServices::with_slots(slots))
 }

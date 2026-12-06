@@ -16,7 +16,7 @@ use nativeview_host_services::{
 };
 use nativeview_linking::{LinkingService, MemoryLinking};
 use nativeview_system_env::{
-    ColorScheme, LocaleSnapshot, MemorySystemEnv, SystemEnvBackend, SystemEnvBridge,
+    ColorScheme, LocaleSnapshot, MemorySystemEnv, SystemEnvBridge, SystemEnvService,
     SystemEnvEvent, ThemeSnapshot,
 };
 
@@ -62,9 +62,9 @@ impl HostEventSyncReport {
 fn default_slots(env: StudioSystemEnv) -> ServiceSlots {
     ServiceSlots::builder()
         .set_value(ClipboardService::new(Arc::new(MemoryClipboard::new())))
-        .set::<dyn SystemEnvBackend>(Arc::new(MemorySystemEnv::with_initial(
+        .set_value(SystemEnvService::new(Arc::new(MemorySystemEnv::with_initial(
             env.theme, env.locale,
-        )))
+        ))))
         .set_value(LinkingService::new(Arc::new(MemoryLinking::new())))
         .set::<dyn HapticsBackend>(Arc::new(MemoryHaptics::new()))
         .build()

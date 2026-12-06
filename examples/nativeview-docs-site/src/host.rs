@@ -28,7 +28,7 @@ use nativeview_mdx::{CompiledSite, SearchIndex, SearchIndexError};
 #[cfg(target_arch = "wasm32")]
 use nativeview_system_env::SystemEnvEvent;
 use nativeview_system_env::{
-    LocaleSnapshot, MemorySystemEnv, SystemEnvBackend, SystemEnvBridge, ThemeSnapshot,
+    LocaleSnapshot, MemorySystemEnv, SystemEnvBridge, SystemEnvService, ThemeSnapshot,
 };
 use nativeview_ui::{Theme, ThemeMode};
 
@@ -133,7 +133,7 @@ impl DocsHost {
         let system_env = Arc::new(MemorySystemEnv::with_initial(theme, LocaleSnapshot::default()));
         let slots = ServiceSlots::builder()
             .set_value(ClipboardService::new(Arc::new(MemoryClipboard::new())))
-            .set::<dyn SystemEnvBackend>(Arc::clone(&system_env) as _)
+            .set_value(SystemEnvService::new(Arc::clone(&system_env)))
             .build();
         let services = DocsHostServices::from_slots(slots);
         Self {
@@ -180,7 +180,7 @@ impl DocsHost {
             let clipboard = Arc::new(DirectOrMemoryClipboard::new());
             let slots = ServiceSlots::builder()
                 .set_value(ClipboardService::new(Arc::clone(&clipboard)))
-                .set::<dyn SystemEnvBackend>(Arc::clone(&system_env) as _)
+                .set_value(SystemEnvService::new(Arc::clone(&system_env)))
                 .build();
             let services = DocsHostServices::from_slots(slots);
             Self {
@@ -217,7 +217,7 @@ impl DocsHost {
         let typed_events = Arc::new(TypedEventBus::new());
         let slots = ServiceSlots::builder()
             .set_value(nativeview_clipboard_web::web_clipboard_service())
-            .set::<dyn SystemEnvBackend>(Arc::clone(&web_env) as _)
+            .set_value(SystemEnvService::new(Arc::clone(&web_env)))
             .build();
         let services = DocsHostServices::from_parts(slots, Arc::clone(&typed_events));
 

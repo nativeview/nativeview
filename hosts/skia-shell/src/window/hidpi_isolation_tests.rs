@@ -21,7 +21,7 @@ use nv_runtime::direct::DirectDrainScratch;
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeStore};
 use nativeview_system_env::{
-    ColorScheme, LocaleSnapshot, MemorySystemEnv, SystemEnvBackend, TextDirection, ThemeSnapshot,
+    ColorScheme, LocaleSnapshot, MemorySystemEnv, SystemEnvService, TextDirection, ThemeSnapshot,
     EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 use nativeview_tables::tables::{
@@ -245,7 +245,7 @@ fn make_services_with_env() -> (Arc<MemorySystemEnv>, Arc<SkiaHostServices>) {
         },
     ));
     let slots = ServiceSlots::builder()
-        .set::<dyn SystemEnvBackend>(Arc::clone(&sys_env) as _)
+        .set_value(SystemEnvService::new(Arc::clone(&sys_env)))
         .build();
     let services = SkiaHostServices::with_slots_and_provider(slots, mem);
     (sys_env, services)

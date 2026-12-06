@@ -41,7 +41,7 @@ use nativeview_secure_store::{DirectSecureStoreClient, MemorySecureStore, Secure
 use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
     ColorScheme, ContrastLevel, DirectSystemEnvClient, LocaleSnapshot, MemorySystemEnv,
-    SystemEnvBackend, SystemEnvBridge, TextDirection, ThemeSnapshot,
+    SystemEnvBridge, SystemEnvService, TextDirection, ThemeSnapshot,
 };
 use winit::window::Theme as WinitTheme;
 
@@ -93,7 +93,7 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
         .set::<dyn FilesystemBackend>(fs)
         .set::<dyn SecureStoreBackend>(Arc::new(MemorySecureStore::new()))
         .set_value(LinkingService::new(Arc::clone(&linking)))
-        .set::<dyn SystemEnvBackend>(sys_env)
+        .set_value(SystemEnvService::new(sys_env))
         .set::<dyn HapticsBackend>(Arc::clone(&haptics) as _)
         .set::<dyn DesktopMenuBackend>(Arc::clone(&desktop_menu) as _)
         .build();
@@ -613,9 +613,9 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
     assert_eq!(
         services
             .slots()
-            .get::<dyn SystemEnvBackend>()
+            .get::<SystemEnvService>()
             .unwrap()
-            .get_theme()
+            .theme_snapshot()
             .unwrap()
             .color_scheme,
         Some(ColorScheme::Dark)
@@ -634,7 +634,7 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
     assert_eq!(
         services
             .slots()
-            .get::<dyn SystemEnvBackend>()
+            .get::<SystemEnvService>()
             .unwrap()
             .get_locale()
             .unwrap(),
@@ -681,7 +681,7 @@ fn native_skia_host_services_delivers_typed_system_env_without_wire_codecs() {
     let services = SkiaHostServices::new();
     let system_env = services
         .slots()
-        .get::<dyn SystemEnvBackend>()
+        .get::<SystemEnvService>()
         .expect("system_env slot");
     let filesystem = services
         .slots()
@@ -769,7 +769,7 @@ fn skia_host_services_refreshes_live_font_scale_on_theme_and_focus_regain() {
         ..ThemeSnapshot::default()
     });
     let slots = ServiceSlots::builder()
-        .set::<dyn SystemEnvBackend>(Arc::clone(&mem_env) as _)
+        .set_value(SystemEnvService::new(Arc::clone(&mem_env)))
         .build();
     let services = SkiaHostServices::with_slots_and_provider(
         slots,

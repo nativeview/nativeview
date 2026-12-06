@@ -1,9 +1,9 @@
 //! Native OS system theme & locale backends backed by the canonical per-OS C/ObjC cores
 //! (`NativeViewSystemEnvAppleCore`, `nv_system_env_win_core`, `nv_system_env_linux_core`).
 
-use nativeview_host_services::ServiceError;
+use nativeview_abi::NvModStatus;
 
-use crate::{LocaleSnapshot, SystemEnvBackend, ThemeSnapshot};
+use crate::{LocaleSnapshot, RawThemeSnapshot, SystemEnvBackend, ThemeSnapshot};
 
 #[cfg(any(
     target_os = "macos",
@@ -32,12 +32,14 @@ impl NativeSystemEnv {
 }
 
 impl SystemEnvBackend for NativeSystemEnv {
-    fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError> {
+    fn get_theme(&self) -> Result<RawThemeSnapshot, NvModStatus> {
         platform::get_theme()
+            .map(RawThemeSnapshot::from)
+            .map_err(NvModStatus::from)
     }
 
-    fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> {
-        platform::get_locale()
+    fn get_locale(&self) -> Result<LocaleSnapshot, NvModStatus> {
+        platform::get_locale().map_err(NvModStatus::from)
     }
 }
 
