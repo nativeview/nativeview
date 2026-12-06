@@ -22,7 +22,7 @@ criterion = { workspace = true }
 trybuild = { workspace = true }
 
 [[bench]]
-name = "store_bench"
+name = "bench"
 harness = false
 
 [dev-dependencies]

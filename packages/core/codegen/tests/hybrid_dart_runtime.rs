@@ -90,7 +90,7 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
 
     assert!(src.contains("// ignore_for_file: no_leading_underscores_for_local_identifiers"));
     assert!(src.contains("import 'package:nativeview_host/nativeview_host.dart';"));
-    assert!(src.contains("import 'package:nativeview_host/nv_host_ffi.dart';"));
+    assert!(src.contains("import 'package:nativeview_host/ffi.dart';"));
     assert!(!src.contains("package:nativeview_flutter"));
     assert!(!src.contains("_NvGetInterfaceNative"));
     assert!(!src.contains("NvHybridDynamicValue"));
@@ -129,7 +129,7 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
         "generated client must pass generated abiVersion as named arg into hybridVerifyVtable"
     );
 
-    // Enum-only spec must omit unused `dart:ffi` / `nv_host_ffi.dart` imports.
+    // Enum-only spec must omit unused `dart:ffi` / `ffi.dart` imports.
     let enum_only = parse_hybrid_rust_spec(
         "#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_enum]\npub enum OnlyEnum { Alpha = 0, Beta = 1 } }",
     )
@@ -140,10 +140,10 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
         .content;
     assert!(enum_src.contains("import 'package:nativeview_host/nativeview_host.dart';"));
     assert!(!enum_src.contains("import 'dart:ffi'"));
-    assert!(!enum_src.contains("nv_host_ffi.dart"));
+    assert!(!enum_src.contains("ffi.dart"));
 
     // Spec-driven import gating: a non-POD struct named `NvValueHolder` with a String field must
-    // NOT trigger unused `dart:ffi`, `dart:typed_data`, or `nv_host_ffi.dart` imports.
+    // NOT trigger unused `dart:ffi`, `dart:typed_data`, or `ffi.dart` imports.
     let deceptive_names = parse_hybrid_rust_spec(
         "#[nativeview_hybrid_spec] pub mod ffi { #[nv_hybrid_struct]\npub struct NvValueHolder { pub ffi_uint8_list: String } }",
     )
@@ -155,7 +155,7 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
     assert!(deceptive_src.contains("import 'package:nativeview_host/nativeview_host.dart';"));
     assert!(!deceptive_src.contains("import 'dart:ffi'"));
     assert!(!deceptive_src.contains("import 'dart:typed_data'"));
-    assert!(!deceptive_src.contains("nv_host_ffi.dart"));
+    assert!(!deceptive_src.contains("ffi.dart"));
 
     // `*const Vec<u8>` maps to `ffi.Pointer<ffi.Void>` and must NOT import unused `dart:typed_data`.
     let raw_buf_ptr = parse_hybrid_rust_spec(
@@ -168,7 +168,7 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
         .content;
     assert!(raw_buf_src.contains("import 'dart:ffi' as ffi;"));
     assert!(!raw_buf_src.contains("import 'dart:typed_data'"));
-    assert!(!raw_buf_src.contains("nv_host_ffi.dart"));
+    assert!(!raw_buf_src.contains("ffi.dart"));
 
     // 1D POD FixedArray across struct, enum, bool, usize, u8 + Option<[u8; 4]> generates cleanly.
     let fixed_arr_spec = parse_hybrid_rust_spec(FIXED_ARRAY_POD_SPEC).expect("parse FixedArray spec");

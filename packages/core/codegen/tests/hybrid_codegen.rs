@@ -742,7 +742,7 @@ fn real_analyzer_verifies_generated_dart_ffi_bindings() {
 
     // Verify generated Dart reuses the static `package:nativeview_host` runtime instead of duplicating codecs/structs.
     assert!(dart_src.contains("import 'package:nativeview_host/nativeview_host.dart';"));
-    assert!(dart_src.contains("import 'package:nativeview_host/nv_host_ffi.dart';"));
+    assert!(dart_src.contains("import 'package:nativeview_host/ffi.dart';"));
     assert!(
         !dart_src.contains("package:nativeview_flutter"),
         "generated Dart hybrid client must depend on package:nativeview_host, not package:nativeview_flutter"
@@ -1492,7 +1492,7 @@ void check() {
     }
 
     // Generated Swift against the static host runtime (`common::swift`); the full Swift <-> Rust
-    // run lives in `hybrid_swift_runtime_tests`.
+    // run lives in `hybrid_swift_runtime`.
     if common::require_tool("swiftc") {
         let dir = temp_test_dir("adversarial_swift");
         let host = common::swift::build_host_swift(&dir, &[]);

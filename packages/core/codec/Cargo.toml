@@ -17,7 +17,7 @@ nativeview-abi-macros = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "codec_bench"
+name = "bench"
 harness = false
 
 [dev-dependencies]

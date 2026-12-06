@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#include <nv/host/host_session.hpp>
+#include <nv/host/session.hpp>
 #include <nv/host/nv02_writer.hpp>
 #include <nv/host/retained_tree.hpp>
 

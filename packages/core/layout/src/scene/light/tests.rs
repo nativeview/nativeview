@@ -1,4 +1,4 @@
-//! The light-dismiss rule table every host port (C++ `test_top_layer_policy.cpp`, Swift
+//! The light-dismiss rule table every host port (C++ `top_layer_policy.cpp`, Swift
 //! `TopLayerPolicyTests`) pins with the same scenarios.
 
 use nativeview_abi::ColorRgba;

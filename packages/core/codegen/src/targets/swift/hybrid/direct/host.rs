@@ -22,7 +22,7 @@ use super::emitter::{
 use super::codec::{
     emit_swift_wire_read, emit_swift_wire_write, swift_wire_write_can_throw,
 };
-use super::swift_wire_bridge::emit_swift_wire_to_direct;
+use super::wire_bridge::emit_swift_wire_to_direct;
 use super::super::{swift_label, swift_member};
 
 pub(crate) fn emit_swift_direct_host(

@@ -2,7 +2,7 @@ import CNvHostTestABI
 @testable import NativeViewHost
 import XCTest
 
-/// Parent map tree (mirrors the C++ `test_top_layer_policy`).
+/// Parent map tree (mirrors the C++ `top_layer_policy`).
 private struct MapTree: TopLayerTree {
     var parent: [UInt32: UInt32] = [:]
 

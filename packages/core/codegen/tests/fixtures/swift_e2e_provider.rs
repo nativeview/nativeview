@@ -1,5 +1,5 @@
 //! Live Rust provider of `realistic_hybrid.nv.rs` and `swift_edge_hybrid.nv.rs` for the Swift <->
-//! Rust end-to-end harness (`hybrid_swift_runtime_tests`). The view vtable wraps `set_props_direct`
+//! Rust end-to-end harness (`hybrid_swift_runtime`). The view vtable wraps `set_props_direct`
 //! to record the C `NvValue` tags each prop arrives with, so the client can prove they are not
 //! double-wrapped; the edge vtable replaces entries with raw ones that send what no typed Rust
 //! value can (unknown enum values, bare error statuses, malformed replies).

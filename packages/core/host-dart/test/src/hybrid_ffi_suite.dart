@@ -4,7 +4,7 @@ import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_host/ffi.dart';
 
 import 'check.dart';
 

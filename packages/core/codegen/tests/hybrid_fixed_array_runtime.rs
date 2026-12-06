@@ -13,7 +13,7 @@ use common::rustc::Rustc;
 use common::swift::{SWIFT_STRICT, build_host_swift, typecheck_generated};
 use nativeview_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const SPEC: &str = include_str!("fixtures/fixed_array/fixed_array_hybrid.rs");
+const SPEC: &str = include_str!("fixtures/fixed_array/hybrid.rs");
 const PROVIDER_RS: &str = include_str!("fixtures/fixed_array/provider.rs");
 const CPP_DRIVER: &str = include_str!("fixtures/fixed_array/driver.cpp");
 const SWIFT_MAIN: &str = include_str!("fixtures/fixed_array/main.swift");

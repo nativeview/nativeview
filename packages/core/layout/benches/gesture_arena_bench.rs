@@ -8,7 +8,7 @@
 //! - `gesture_arena/long_press`: a touch down, the deadline armed and fired by `tick_gestures`
 //!   (`ContextMenu`), the release.
 //!
-//! All three run with zero allocations in steady state (`tests/gesture_arena_tests.rs`).
+//! All three run with zero allocations in steady state (`tests/gesture_arena.rs`).
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}

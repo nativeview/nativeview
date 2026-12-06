@@ -2,7 +2,7 @@ import 'dart:ffi' as ffi;
 
 import 'package:nativeview_haptics_dart/nativeview_haptics_dart.dart';
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_host/ffi.dart';
 import 'package:test/test.dart';
 
 final class _RecordingHapticsAdapter implements HapticsPlatformAdapter {

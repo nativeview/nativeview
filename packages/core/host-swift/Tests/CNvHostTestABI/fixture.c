@@ -1,4 +1,4 @@
-#include "nv_host_test_abi.h"
+#include "nv/host_swift/mirror.h"
 
 /* key = Key64::of("nv.visual") = 0xB3745BAA3F92116C. Row layout matches TableSceneTests.swift. */
 static const uint32_t kTableRows[12] = {

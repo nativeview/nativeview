@@ -6,7 +6,7 @@ import 'dart:ffi' as ffi;
 import 'dart:io';
 
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_host/ffi.dart';
 
 import 'system_env_hybrid.generated.dart';
 

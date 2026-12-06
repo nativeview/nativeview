@@ -48,7 +48,7 @@ nativeview-store = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "wire_bench"
+name = "bench"
 harness = false
 
 [lints]

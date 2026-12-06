@@ -38,7 +38,7 @@ criterion = { workspace = true }
 nativeview-wire = { workspace = true, features = ["client", "server"] }
 
 [[bench]]
-name = "runtime_tick_bench"
+name = "tick"
 harness = false
 
 [[bench]]

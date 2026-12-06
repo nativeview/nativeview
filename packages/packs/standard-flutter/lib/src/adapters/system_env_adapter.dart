@@ -4,7 +4,7 @@ library;
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
-import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_host/ffi.dart';
 import 'package:nativeview_system_env_dart/nativeview_system_env_dart.dart' as sys_env;
 
 import 'common.dart';

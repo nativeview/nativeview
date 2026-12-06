@@ -23,7 +23,7 @@ use crate::{
 
 use super::container::scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::contents::BoxChildren;
-use super::layout_view::{LayoutView, tid_from_nv};
+use super::view::{LayoutView, tid_from_nv};
 use super::responsive::{MediaBreakpoints, RespMemo, RespMemoSlot, SyncOnlyMut};
 use super::responsive::sync::NodeStyleFlags;
 use super::responsive::text::{

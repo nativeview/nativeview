@@ -25,7 +25,7 @@
 #include "check.h"
 #include "nv/host/app_state.hpp"
 #include "nv/host/demo_counter_app.hpp"
-#include "nv/host/host_session.hpp"
+#include "nv/host/session.hpp"
 #include "nv/host/nv02_writer.hpp"
 #include "nv/host/testing/recorder.hpp"
 #include "nv/host/testing/scratch_dir.hpp"

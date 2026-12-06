@@ -1,4 +1,4 @@
-// Live Rust provider of `overlay_hybrid.nv.rs` (`hybrid_kotlin_runtime_tests`), built as a staticlib.
+// Live Rust provider of `overlay_hybrid.nv.rs` (`hybrid_kotlin_runtime`), built as a staticlib.
 
 use std::ffi::c_void;
 use overlay_view_hybrid::*;

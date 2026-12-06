@@ -473,7 +473,7 @@ fn frame0_decode_into_presized_store_has_o1_allocations_1k_vs_5k() {
 
     let (live_1k, allocs_1k) = decode_measure(&bytes_1k);
     let (live_5k, allocs_5k) = decode_measure(&bytes_5k);
-    eprintln!("[persistence_tests] NV02 decode allocs: 1k={allocs_1k}, 5k={allocs_5k}");
+    eprintln!("[persistence] NV02 decode allocs: 1k={allocs_1k}, 5k={allocs_5k}");
     assert_eq!(live_1k, 1_001);
     assert_eq!(live_5k, 5_001);
     assert!(allocs_1k >= 1);

@@ -6,7 +6,7 @@
 #endif
 
 #include <nv/generated/nv_scene_facts.generated.hpp>
-#include <nv/host/host_session.hpp>
+#include <nv/host/session.hpp>
 #include <nv/host/utf16.hpp>
 
 #include <windows.h>

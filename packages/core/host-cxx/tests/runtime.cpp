@@ -2,7 +2,7 @@
 // runtime decoder, `RetainedTree` + `SceneTables` decoding (kinds, styles, inherited typography,
 // resources, removal, slot reuse, relayout), `HostSession` with the built-in counter app, and the
 // core resource codecs. App modules, state files, and event-sink re-entrancy:
-// `test_host_session.cpp`.
+// `session.cpp`.
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -14,7 +14,7 @@
 #include "check.h"
 #include "nv/host/core_resources.hpp"
 #include "nv/host/demo_counter_app.hpp"
-#include "nv/host/host_session.hpp"
+#include "nv/host/session.hpp"
 #include "nv/host/nv02_writer.hpp"
 #include "nv/host/retained_tree.hpp"
 #include "nv/host/testing/recorder.hpp"

@@ -13,7 +13,7 @@ use crate::targets::direct_model::{
 use crate::writer::CodeWriter;
 
 use super::super::batch::emit_cpp_host_submit_batch_thunk;
-use super::super::c_emitter::push_c11_direct_params;
+use super::super::emitter::push_c11_direct_params;
 use super::emitter::{
     c11_pod_type, cpp_direct_async_sig, cpp_from_c11_scalar, cpp_to_c11_scalar,
 };

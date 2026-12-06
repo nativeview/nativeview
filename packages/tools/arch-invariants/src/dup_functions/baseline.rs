@@ -43,7 +43,7 @@ pub const BASELINE: &[BaselineEntry] = &[
     &[("packages/core/abi/src/sink/direct/async_call.rs", "decode_id"), ("packages/core/runtime/src/direct/async_slab.rs", "decode_request_id")],
     &[("packages/core/codec/src/reader.rs", "ByteReader::finish"), ("packages/core/codec/src/writer.rs", "SliceWriter::finish")],
     &[("packages/core/codegen/src/schema/export.rs", "MultiTargetExportOutput::write_to_dir"), ("packages/core/codegen/src/targets/mod.rs", "HybridGenerateOutput::write_to_dir")],
-    &[("packages/core/codegen/templates/dart/nv_abi_const.dart", "fromCode"), ("packages/core/codegen/templates/dart/nv_runtime_abi.dart", "fromCode")],
+    &[("packages/core/codegen/templates/dart/abi_const.dart", "fromCode"), ("packages/core/codegen/templates/dart/runtime_abi.dart", "fromCode")],
     &[("packages/core/host-cxx/include/nv/host/nv02_builder.hpp", "Nv02FrameBuilder::push_bytes"), ("packages/core/host-cxx/include/nv/host/nv02_writer.hpp", "Nv02Writer::bytes")],
     &[("packages/core/host-dart/lib/src/hybrid_ffi.dart", "HybridArena::writeBytesSlice"), ("packages/core/host-dart/lib/src/hybrid_ffi.dart", "HybridArena::writeUtf8BytesSlice")],
     &[("packages/core/host-dart/lib/src/wire_codec.dart", "WireReader::readI64"), ("packages/core/host-dart/lib/src/wire_codec.dart", "WireReader::readU64")],

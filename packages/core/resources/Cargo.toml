@@ -33,7 +33,7 @@ name = "memory_pressure_bench"
 harness = false
 
 [[bench]]
-name = "resource_pipeline_bench"
+name = "pipeline"
 harness = false
 
 [lints]

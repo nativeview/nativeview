@@ -8,7 +8,7 @@ mod children;
 use nativeview_abi::table::effect;
 
 use crate::id::{NodeId, NodeIndex, ResourceId};
-use crate::node::node_mut::{NodeMut, TempResources};
+use crate::node::edit::{NodeMut, TempResources};
 use crate::resource::FlatResource;
 use crate::row::{DirtyList, RowWriter};
 use crate::row::patch::{RowPatchView, WordMask, WordOp};

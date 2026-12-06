@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:nv_dart_e2e/crypto_hybrid.generated.dart';
 import 'package:nv_dart_e2e/multi_opt_shadow_hybrid.generated.dart';
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_host/ffi.dart';
 
 void expect(bool cond, String msg) {
   if (!cond) {

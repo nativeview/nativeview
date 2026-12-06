@@ -11,7 +11,7 @@ use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
 
 #[derive(Template)]
-#[template(path = "c/nv_shared_values.h", escape = "none")]
+#[template(path = "c/nv/generated/shared_values.h", escape = "none")]
 struct CSharedValues<'a> {
     guard: String,
     value_sets: &'a [&'static ValueSetDesc],
@@ -32,13 +32,13 @@ struct JavaSharedValues<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "dart/nv_shared_values.dart", escape = "none")]
+#[template(path = "dart/shared_values.dart", escape = "none")]
 struct DartSharedValues<'a> {
     value_sets: &'a [&'static ValueSetDesc],
 }
 
 #[derive(Template)]
-#[template(path = "ts/nv_shared_values.ts", escape = "none")]
+#[template(path = "ts/shared_values.ts", escape = "none")]
 struct TsSharedValues<'a> {
     value_sets: &'a [&'static ValueSetDesc],
 }

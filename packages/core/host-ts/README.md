@@ -46,5 +46,5 @@ node --test packages/core/host-ts/test/*.test.ts
 npx -y -p typescript tsc --noEmit -p packages/core/host-ts/tsconfig.json
 ```
 
-The `tsc` check needs no install: `test/node_test.d.ts` declares the small `node:test` /
+The `tsc` check needs no install: `test/node.d.ts` declares the small `node:test` /
 `node:assert` surface the suites use.

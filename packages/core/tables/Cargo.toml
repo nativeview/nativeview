@@ -23,7 +23,7 @@ serde = { workspace = true, optional = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "tables_bench"
+name = "bench"
 harness = false
 
 [dev-dependencies]

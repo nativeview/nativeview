@@ -7,7 +7,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:nativeview_camera_dart/nativeview_camera_dart.dart';
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_host/ffi.dart';
 
 import 'texture_registry.dart';
 

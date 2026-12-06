@@ -3,9 +3,9 @@
 
 pub mod compose;
 pub mod export_rn_android;
-pub(crate) mod kotlin_bin_codec;
+pub(crate) mod bin_codec;
 pub mod kotlin_hybrid;
-mod kotlin_rn_bridge;
+mod rn_bridge;
 
 pub use compose::generate_export_compose;
 pub use kotlin_hybrid::generate_hybrid_kotlin;

@@ -2,7 +2,7 @@
 
 #include "NvWinVisualTree.hpp"
 
-#include <nv/host/host_session.hpp>
+#include <nv/host/session.hpp>
 
 #include <cstdint>
 #include <functional>

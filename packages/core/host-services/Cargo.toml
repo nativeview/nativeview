@@ -19,7 +19,7 @@ nativeview-interop = { version = "0.1.0-rc.1", path = "../interop", default-feat
 criterion = { workspace = true }
 
 [[bench]]
-name = "host_services_bench"
+name = "bench"
 harness = false
 
 [[bench]]
@@ -27,7 +27,7 @@ name = "batch"
 harness = false
 
 [[bench]]
-name = "service_slots_bench"
+name = "slots"
 harness = false
 
 [dev-dependencies]

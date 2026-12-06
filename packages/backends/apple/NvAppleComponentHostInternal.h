@@ -5,7 +5,7 @@
 #include <nv/host/clock.hpp>
 #include <nv/host/close_key_press.hpp>
 #include <nv/host/owned_events.hpp>
-#include <nv/host/host_session.hpp>
+#include <nv/host/session.hpp>
 #include <nv/host/top_layer_policy.hpp>
 #include <nv/host/value_tree.hpp>
 

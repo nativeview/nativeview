@@ -2,7 +2,7 @@
 
 Zero-dependency pure-Dart NV host runtime for the VM, Flutter, and Dart-web. Its main library
 (`nativeview_host.dart`) imports no `dart:ffi` and no `dart:io`; the generated native `dart:ffi` structs
-live behind the separate `nv_host_ffi.dart`.
+live behind the separate `ffi.dart`.
 
 **64-bit rule:** every 64-bit value is a `Key64(lo, hi)` of unsigned 32-bit halves:
 
@@ -32,12 +32,12 @@ already-closed mark is rejected, and a rejected write leaves no bytes.
 | `src/table_reader.dart` | `FieldKind`, `FieldSpec`, `LengthValue`, `Rgba`, `TableReader` |
 | `src/scene_reader.dart` | `SceneReader` over slabs or over wasm32 linear memory via a generated `SceneLayout` |
 | `src/hybrid_runtime.dart` | `HybridStatus`, `HostStatus`, `HybridException`, `DynamicValue` |
-| `src/hybrid_ffi.dart` | Native `dart:ffi` hybrid vtable typedefs, `HybridOwnedBytes`, `HybridArena`, owned-bytes helpers (`nv_host_ffi.dart`) |
-| `src/value_tree.dart` | Native `NvValueTree` FFI tree builder and `HybridPropsBuilder` / `HybridPropsWriter` (`nv_host_ffi.dart`) |
+| `src/hybrid_ffi.dart` | Native `dart:ffi` hybrid vtable typedefs, `HybridOwnedBytes`, `HybridArena`, owned-bytes helpers (`ffi.dart`) |
+| `src/value_tree.dart` | Native `NvValueTree` FFI tree builder and `HybridPropsBuilder` / `HybridPropsWriter` (`ffi.dart`) |
 
 ## Generated data
 
-`nv codegen abi` writes `lib/src/generated/nv_abi_const.generated.dart` and `nv_tables.generated.dart` (web-safe, exported by `nativeview_host.dart`), `nv_abi_ffi.generated.dart` (`dart:ffi` structs, exported by `nv_host_ffi.dart`), and `test/src/hash_vectors.generated.dart` (all gitignored).
+`nv codegen abi` writes `lib/src/generated/nv_abi_const.generated.dart` and `nv_tables.generated.dart` (web-safe, exported by `nativeview_host.dart`), `nv_abi_ffi.generated.dart` (`dart:ffi` structs, exported by `ffi.dart`), and `test/src/hash_vectors.generated.dart` (all gitignored).
 
 ## Verify
 

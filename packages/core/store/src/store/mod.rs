@@ -10,7 +10,7 @@ use crate::id::{IndexVec, NodeId, NodeIndex, ResourceId, TableSet};
 mod tables;
 pub(crate) mod types;
 
-pub(crate) use crate::node::node_ref::NodeRef;
+pub(crate) use crate::node::read::NodeRef;
 use crate::resource::{FlatResource, ResourceStore};
 use crate::row::{DirtyList, RowRef};
 pub(crate) use crate::node::row::{

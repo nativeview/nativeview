@@ -45,7 +45,7 @@ nativeview-store = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "interop_bench"
+name = "bench"
 harness = false
 required-features = ["channel"]
 
@@ -55,19 +55,19 @@ harness = false
 required-features = ["window"]
 
 [[test]]
-name = "crdt_property_tests"
+name = "crdt_property"
 required-features = ["crdt"]
 
 [[test]]
-name = "traits_tests"
+name = "traits"
 required-features = ["traits"]
 
 [[test]]
-name = "window_manager_tests"
+name = "window_manager"
 required-features = ["window"]
 
 [[test]]
-name = "flyout_geometry_tests"
+name = "flyout_geometry"
 required-features = ["window"]
 
 [[test]]

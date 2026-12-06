@@ -220,7 +220,7 @@ import 'dart:typed_data';
 
 import 'package:nv_direct_dart_e2e/direct_services_hybrid.generated.dart';
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_host/ffi.dart';
 
 void expect(bool cond, String msg) {
   if (!cond) {
@@ -682,7 +682,7 @@ import 'dart:ffi' as ffi;
 
 import 'package:nv_direct_dart_edge/dart_edge_hybrid.generated.dart';
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_host/ffi.dart';
 
 void expect(bool cond, String msg) {
   if (!cond) throw StateError('assertion failed: $msg');

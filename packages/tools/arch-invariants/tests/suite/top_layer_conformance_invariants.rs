@@ -52,8 +52,8 @@ fn conformance_cases_cover_the_drift_prone_scenarios() {
 fn every_port_runs_the_generated_vectors() {
     let idx = repo_index();
     let suites = [
-        ("packages/core/host-cxx/tests/test_top_layer_policy.cpp", "top_layer_vectors::kPressVectors"),
-        ("packages/core/host-cxx/tests/test_top_layer_policy.cpp", "top_layer_vectors::kCloseKeyVectors"),
+        ("packages/core/host-cxx/tests/top_layer_policy.cpp", "top_layer_vectors::kPressVectors"),
+        ("packages/core/host-cxx/tests/top_layer_policy.cpp", "top_layer_vectors::kCloseKeyVectors"),
         ("packages/core/host-swift/Tests/NativeViewHostTests/TopLayerPolicyTests.swift", "topLayerPressVectors"),
         ("packages/core/host-swift/Tests/NativeViewHostTests/TopLayerPolicyTests.swift", "closeKeyVectors"),
         ("packages/core/host-java/src/test/java/io/github/nativeview/host/OverlaySlabTest.java", "TopLayerVectors.press()"),

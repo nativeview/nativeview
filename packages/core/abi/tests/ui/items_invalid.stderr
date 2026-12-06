@@ -1,5 +1,5 @@
 error: `#[cfg(...)]` is not supported inside `abi_{consts,aliases,callbacks}!`
- --> tests/ui/abi_items_invalid.rs:1:1
+ --> tests/ui/items_invalid.rs:1:1
   |
 1 | / nativeview_abi_macros::abi_consts! {
 2 | |     const BAD_CONSTS;
@@ -12,7 +12,7 @@ error: `#[cfg(...)]` is not supported inside `abi_{consts,aliases,callbacks}!`
   = note: this error originates in the macro `nativeview_abi_macros::abi_consts` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error: `#[cfg_attr(...)]` targeting ABI attributes is not supported inside `abi_{consts,aliases,callbacks}!`
-  --> tests/ui/abi_items_invalid.rs:8:1
+  --> tests/ui/items_invalid.rs:8:1
    |
  8 | / nativeview_abi_macros::abi_consts! {
  9 | |     const BAD_CFG_ATTR_CONSTS;
@@ -25,7 +25,7 @@ error: `#[cfg_attr(...)]` targeting ABI attributes is not supported inside `abi_
    = note: this error originates in the macro `nativeview_abi_macros::abi_consts` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error: abi_aliases!: `hex` is only valid in `abi_consts!`
-  --> tests/ui/abi_items_invalid.rs:15:1
+  --> tests/ui/items_invalid.rs:15:1
    |
 15 | / nativeview_abi_macros::abi_aliases! {
 16 | |     const BAD_ALIASES;
@@ -38,7 +38,7 @@ error: abi_aliases!: `hex` is only valid in `abi_consts!`
    = note: this error originates in the macro `nativeview_abi_macros::abi_aliases` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error: `#[cfg_attr(...)]` targeting ABI attributes is not supported inside `abi_{consts,aliases,callbacks}!`
-  --> tests/ui/abi_items_invalid.rs:22:1
+  --> tests/ui/items_invalid.rs:22:1
    |
 22 | / nativeview_abi_macros::abi_aliases! {
 23 | |     const BAD_CFG_ATTR_ALIASES;
@@ -51,7 +51,7 @@ error: `#[cfg_attr(...)]` targeting ABI attributes is not supported inside `abi_
    = note: this error originates in the macro `nativeview_abi_macros::abi_aliases` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error: `BadCb` does not allow `Option<...>` wrapper around function pointer
-  --> tests/ui/abi_items_invalid.rs:29:1
+  --> tests/ui/items_invalid.rs:29:1
    |
 29 | / nativeview_abi_macros::abi_callbacks! {
 30 | |     const BAD_CBS;
@@ -63,7 +63,7 @@ error: `BadCb` does not allow `Option<...>` wrapper around function pointer
    = note: this error originates in the macro `nativeview_abi_macros::abi_callbacks` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error: `DupParamCb`: duplicate parameter name `x`
-  --> tests/ui/abi_items_invalid.rs:35:1
+  --> tests/ui/items_invalid.rs:35:1
    |
 35 | / nativeview_abi_macros::abi_callbacks! {
 36 | |     const BAD_DUP_PARAM_CBS;

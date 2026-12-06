@@ -3,7 +3,7 @@
 #pragma once
 
 #include "demo_counter_app.hpp"
-#include "host_session.hpp"
+#include "session.hpp"
 #include "launch_options.hpp"
 #include "runtime_session.hpp"
 

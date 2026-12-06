@@ -380,8 +380,8 @@ fn anchor_key_parity_matches_view_syntax_scan_file_views_bit_exact() {
     surface.reconcile(FrameId(1));
 
     // Scan THIS exact file using the canonical workspace-relative path matching `cli/view_diff`.
-    let rel_file = "packages/core/view-macros/tests/view_macro_tests.rs";
-    let src = include_str!("view_macro_tests.rs");
+    let rel_file = "packages/core/view-macros/tests/expansion.rs";
+    let src = include_str!("expansion.rs");
     let calls = scan_file_views(src, rel_file).expect("scan_file_views");
 
     // Locate the outer and nested `view!` calls inside `build_anchored_fixture`.

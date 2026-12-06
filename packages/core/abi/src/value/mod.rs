@@ -8,7 +8,7 @@ mod ffi_views;
 #[cfg(test)]
 mod tests;
 #[cfg(feature = "wire")]
-mod value_tree;
+mod tree;
 
 nativeview_abi_macros::abi_consts! {
     pub(crate) const VALUE_ABI_CONSTS;
@@ -24,7 +24,7 @@ pub use bin::view::{BinArrayIter, BinMapIter, BinValueView, EMPTY_BIN_MAP};
 #[cfg(feature = "wire")]
 pub use bin::writer::{BinArrayWriter, BinMapWriter, BinWriter};
 #[cfg(feature = "wire")]
-pub use value_tree::NvValueTree;
+pub use tree::NvValueTree;
 pub(crate) use ffi_types::guarded_slice;
 pub use ffi_types::{
     NvMapEntry, NvStrSlice, NvValue, NvValueArray, NvValueData, NvValueMap, NvValueTag,

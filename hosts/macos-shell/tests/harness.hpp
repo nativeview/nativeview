@@ -13,7 +13,7 @@
 #include <nv/host/bin_codec.hpp>
 #include <nv/host/core_resources.hpp>
 #include <nv/host/drag_events.hpp>
-#include <nv/host/host_session.hpp>
+#include <nv/host/session.hpp>
 #include <nv/host/nv02_builder.hpp>
 #include <nv/host/nv02_writer.hpp>
 

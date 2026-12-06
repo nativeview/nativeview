@@ -331,7 +331,7 @@ import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import 'package:nv_batch_dart_e2e/batch_services_hybrid.generated.dart';
-import 'package:nativeview_host/nv_host_ffi.dart' show NvSurfaceToken;
+import 'package:nativeview_host/ffi.dart' show NvSurfaceToken;
 import 'package:nativeview_host/nativeview_host.dart';
 
 void expect(bool cond, String msg) {

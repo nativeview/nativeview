@@ -43,8 +43,8 @@ pub use changes::{ChangeSet, TableChanges};
 pub use events::SurfaceEventTracker;
 pub use id::{next_nonzero_u64, Idx, IndexVec, NodeId, NodeIndex, ResourceId, TableSet, TableSetIter};
 pub use inherited::{InheritedTable, ResolvedRow};
-pub use node::node_mut::{NodeMut, TempResources};
-pub use node::node_ref::NodeRef;
+pub use node::edit::{NodeMut, TempResources};
+pub use node::read::NodeRef;
 pub use nativeview_abi::{
     EventBatchBuf, EventEnum, EventFlags, EventId, EventSet, NvEvent, NvEventBatch, SurfaceId,
     TimestampUs, ValidatedEvent, ValidatedEvents,

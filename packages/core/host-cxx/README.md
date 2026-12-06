@@ -23,7 +23,7 @@ keys, and field specs.
 | `nv/host/urls.hpp` | C++20 | URL policy: `local_file_path` / `local_decoded_path` (local paths / `file:` URLs on localhost: no UNC or remote hosts) |
 | `nv/host/launch_options.hpp` | C++20 | Shared native-shell command line (`--dylib` / `--pair` / `--state` / ... + host flags) and app-state lifecycle (`resolve_launch_state`, `state_action_after_load`: a fallback app never touches the failed app's state) |
 | `nv/host/retained_tree.hpp` | C++20 | `RetainedTree<Adapter>`: O(changed) native-view reconciler (removals, `dirty_indices`, typography cascades, generation-checked slot reuse, relinking recreated views; `display: contents` nodes get no view, their children join the nearest box ancestor) |
-| `nv/host/host_session.hpp` | C++20 | `HostSession`: runtime surface + in-process / runtime-loaded `cdylib` (hot reload, `ModuleError` status mapping) / paired app, UI-thread wake poster, `EventFactory` (press / pointer / text / focus / scroll), emitted-event sink, props, app-state files |
+| `nv/host/session.hpp` | C++20 | `HostSession`: runtime surface + in-process / runtime-loaded `cdylib` (hot reload, `ModuleError` status mapping) / paired app, UI-thread wake poster, `EventFactory` (press / pointer / text / focus / scroll), emitted-event sink, props, app-state files |
 | `nv/host/app_state.hpp` | C++20 | App-state path policy only: per-app cache path, `NV_STATE_DISABLE` / `NV_STATE_PATH`, `reset_requested()` (`NV_RESET_STATE`); the file itself is the runtime's |
 | `nv/host/nv02_writer.hpp` | C++20 | `Nv02Writer`: `NV02` frames from generated `NV_TABLE_<T>_DESC`s (C++ apps, demos, fixtures) |
 | `nv/host/core_resources.hpp` | C++20 | `BoxShadows` / `AriaRelations` resource codecs |
@@ -77,8 +77,8 @@ cmake -S packages/core/host-cxx -B "$TMPDIR/nv-host-cxx" -G Ninja && cmake --bui
 The suites build with `-Wall -Wextra -Werror -pedantic -Wconversion -Wsign-conversion -Wshadow`
 under ASan and UBSan:
 
-- C11 (`tests/test_c11.c`)
-- C++20 XXH64, including `static_assert` golden vectors (`tests/test_xxh64.cpp`)
-- `BinReader` / `BinWriter` (`tests/test_bin_codec.cpp`): golden bytes, every truncated prefix, count bombs, depth 64/65, a 20k-case fuzz, and a counting `operator new` that proves reads and steady-state writes do not allocate
-- Table / scene layout and bounds (`tests/test_table_scene.cpp`)
+- C11 (`tests/c11.c`)
+- C++20 XXH64, including `static_assert` golden vectors (`tests/xxh64.cpp`)
+- `BinReader` / `BinWriter` (`tests/bin_codec.cpp`): golden bytes, every truncated prefix, count bombs, depth 64/65, a 20k-case fuzz, and a counting `operator new` that proves reads and steady-state writes do not allocate
+- Table / scene layout and bounds (`tests/table_scene.cpp`)
 - Negative compile checks (`tests/compile_fail.cpp`): invalid `field()` specs and non-UTF-8 `Key64::of` names must not compile

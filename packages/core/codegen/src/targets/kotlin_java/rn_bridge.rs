@@ -9,7 +9,7 @@ use crate::schema::hybrid::{
 use crate::targets::export_common::{resolve_enum_discriminant, view_type_matches};
 use crate::writer::CodeWriter;
 
-use super::kotlin_bin_codec::unwrap_opt;
+use super::bin_codec::unwrap_opt;
 
 pub(super) fn view_uses_rn_dynamic_value(file: &HybridFileSpec, view: &HybridViewSpec) -> bool {
     view_type_matches(file, view, |t| matches!(t, HybridType::Value))

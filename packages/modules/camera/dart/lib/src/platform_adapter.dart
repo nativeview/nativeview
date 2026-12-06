@@ -3,7 +3,7 @@
 library;
 
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_host/ffi.dart';
 
 import 'camera_hybrid.generated.dart';
 import 'nv_camera_policy.generated.dart';

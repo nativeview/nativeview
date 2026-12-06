@@ -16,7 +16,7 @@ categories = ["gui"]
 criterion = { workspace = true }
 
 [[bench]]
-name = "hash_bench"
+name = "bench"
 harness = false
 
 [dev-dependencies]

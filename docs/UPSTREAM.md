@@ -177,7 +177,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Mitigation**: `packages/core/interop/src/sync_transport/udp.rs` uses `set_nonblocking(true)` with a short sleep on `WouldBlock` and ignores `ErrorKind::ConnectionReset` on `recv_from`.
 - **Cargo `1.100.0` per-unit `build-dir` layout + Windows 32 KiB `CreateProcessW` limit (`OS error 206`)**
   - **Observed**: Cargo `1.100.0` places `.rlib`s under `target/<profile>/build/<pkg>/<hash>/out/` instead of flat `target/<profile>/deps/`. Passing every `-L dependency=...` directory on the `rustc` command line exceeds Windows' 32,767-char `CreateProcessW` limit (`ERROR_FILENAME_EXCED_RANGE`).
-  - **Mitigation**: `packages/core/codegen/tests/hybrid_codegen_tests.rs` scans both layouts and passes dependency flags via a `rustc @response_file`.
+  - **Mitigation**: `packages/core/codegen/tests/hybrid_codegen.rs` scans both layouts and passes dependency flags via a `rustc @response_file`.
 - **MSVC `mspdbsrv.exe` `C1090` RPC failure on concurrent Ninja `/Zi /FS` builds**
   - **Observed**: Running two independent Ninja MSVC builds concurrently in the same session can fail with `C1090` (`0x0000071A` / `0x000006BA`) when one build exits while another writes PDBs.
   - **Mitigation**: Serialize MSVC Ninja builds or use `/Z7` / `Release` without shared PDBs.
@@ -186,7 +186,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Mitigation**: `paint_visual_tree_d2d` queries for `ID2D1DeviceContext` once per frame and paints no shadows without it. `test_shadow_effect_pixels` fails if the query fails. Shadow shapes are recorded into command lists by a second context on the same `ID2D1Device` (no `SetTarget` while layers are pushed). Not yet verified live (`samuel-pc` offline).
 - **Windows `core.autocrlf = true` vs LF-only generated ABI drift checks**
   - **Observed**: Checking out generated `.h`/`.dart`/`.java`/`.ts` ABI bindings with CRLF on Windows trips byte-for-byte drift checks against LF generator output.
-  - **Mitigation**: `packages/core/codegen/tests/{codegen_tests,hybrid_codegen_tests}.rs` and `packages/tools/cli/src/codegen.rs` normalize `\r\n` to `\n` before comparison.
+  - **Mitigation**: `packages/core/codegen/tests/{rn_spec,hybrid_codegen}.rs` and `packages/tools/cli/src/codegen.rs` normalize `\r\n` to `\n` before comparison.
 
 ### WebAssembly size toolchain (rustc nightly 2026-09-28/10-20, wasm-bindgen 0.2.130, binaryen 133, wizer 10, wasm-snip 0.4)
 
@@ -227,7 +227,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **`compute_leaf_layout` drops `style.aspect_ratio` under `SizingMode::ContentSize`**
   - **Observed**: When Flexbox measures a leaf item's hypothetical cross size (`compute/flexbox.rs` passes `SizingMode::ContentSize` with `known_dimensions` populated from `flex-basis`), `compute/leaf.rs` resets `aspect_ratio` to `None`, so an empty leaf with `flex-basis` + `aspect-ratio` (and `width`/`height: auto`) collapses to `0` on the cross axis.
   - **Upstream**: DioxusLabs/taffy#804 (open; still on main `497de49`; candidate fixes #1081, #1213, #1215). Also hits `flex-grow` + `aspect-ratio`.
-  - **Mitigation**: `packages/core/layout/src/taffy_store/layout_view.rs` (`LayoutView::aspect_ratio_content_size`) transfers the single known axis through `aspect_ratio` in the empty-leaf measure function (non-text and empty `TextContent` leaves), matching Taffy's `box-sizing` semantics: border-box transfers then subtracts resolved padding + border, content-box subtracts first and transfers the content size; non-finite results fall back to 0; guarded by `taffy_store/tests.rs::empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis`. (Restored after the DOD NodeStore rewrite `cc116031` dropped the original `taffy_engine.rs` workaround.)
+  - **Mitigation**: `packages/core/layout/src/taffy_store/view.rs` (`LayoutView::aspect_ratio_content_size`) transfers the single known axis through `aspect_ratio` in the empty-leaf measure function (non-text and empty `TextContent` leaves), matching Taffy's `box-sizing` semantics: border-box transfers then subtracts resolved padding + border, content-box subtracts first and transfers the content size; non-finite results fall back to 0; guarded by `taffy_store/tests.rs::empty_leaf_aspect_ratio_with_flex_basis_and_flex_grow_resolves_the_cross_axis`. (Restored after the DOD NodeStore rewrite `cc116031` dropped the original `taffy_engine.rs` workaround.)
 - **No `Display::Contents`**
   - **Observed**: `taffy::Display` has only `Block`/`FlowRoot`/`Flex`/`Grid`/`None`; the low-level `LayoutPartialTree` API has no contents flattening, so a `display: contents` node laid out as a flex box.
   - **Mitigation**: `taffy_store/contents.rs` `BoxChildren` exposes Taffy a flattened child list for parents with contents children (rebuilt with inheritance on structural/`display` changes); contents nodes get a zero rect at the parent box origin, never clip (`snapshot.rs::node_clips_overflow`) or paint a box (`snapshot.rs::box_visual`), are never out of flow, are transparent to hit testing (`hit_test.rs`, hits bubble to them), never stop `mark_dirty`, and keep no hoisted or flattened list.

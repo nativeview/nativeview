@@ -4,7 +4,7 @@
 /// slab against its count, the text slab's UTF-8, every dirty / moved index, the scroll-offset
 /// order, and every published table once, in O(changed + tables) (never O(capacity)); a node's
 /// child range is checked when [children] reads it. Later reads are plain typed-list loads. Native hosts
-/// wrap the borrowed pointers with `Pointer.asTypedList` (`package:nativeview_host/nv_host_ffi.dart`);
+/// wrap the borrowed pointers with `Pointer.asTypedList` (`package:nativeview_host/ffi.dart`);
 /// tests and web hosts pass ordinary typed lists.
 library;
 

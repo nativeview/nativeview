@@ -37,7 +37,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "view_bench"
+name = "bench"
 harness = false
 
 [[test]]

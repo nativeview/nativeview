@@ -1,7 +1,7 @@
 /// Zero-dependency NV host runtime: XXH64 / Key64 on 32-bit halves, the `NvBinValue` codec,
 /// word-table / scene readers, and the generated web-safe ABI constants and table specs. Pure Dart
 /// (no `dart:ffi`, no `dart:io`), bit-identical on the Dart VM and on Dart-web. Native `dart:ffi`
-/// structs live in `nv_host_ffi.dart`.
+/// structs live in `ffi.dart`.
 library;
 
 export 'src/bin_codec.dart';

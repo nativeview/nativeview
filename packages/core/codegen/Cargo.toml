@@ -27,7 +27,7 @@ toml = { workspace = true }
 nativeview-test-support = { workspace = true }
 # The real core `TableDesc`s for ABI tests and benches (the library takes any `&[&TableDesc]`).
 nativeview-tables = { workspace = true }
-# Parser stack-bound probe tests (`tests/hybrid_spec_parser_limits_tests.rs`).
+# Parser stack-bound probe tests (`tests/hybrid_spec_parser_limits.rs`).
 syn = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
@@ -35,7 +35,7 @@ criterion = { workspace = true }
 nativeview-host-services = { workspace = true }
 
 [[bench]]
-name = "codegen_bench"
+name = "bench"
 harness = false
 
 [[bench]]

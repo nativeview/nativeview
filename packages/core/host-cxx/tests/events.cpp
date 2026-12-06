@@ -22,7 +22,7 @@
 #include "check.h"
 #include "nv/host/bin_codec.hpp"
 #include "nv/host/drag_events.hpp"
-#include "nv/host/host_session.hpp"
+#include "nv/host/session.hpp"
 #include "nv/host/owned_events.hpp"
 
 // --- Counting global allocator (this test binary only; counts both default and aligned new) -----

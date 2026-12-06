@@ -137,7 +137,7 @@ macro_rules! fact_templates {
 }
 
 fact_templates! {
-    CxxFacts: "c/nv_scene_facts.hpp";
+    CxxFacts: "c/nv/generated/scene_facts.hpp";
     SwiftFacts: "swift/SceneFacts.swift";
     JavaFacts: "java/NvSceneFacts.java";
     DartFacts: "dart/scene_facts.dart";

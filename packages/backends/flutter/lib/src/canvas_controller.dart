@@ -10,7 +10,7 @@ import 'dart:ui' show Offset, Size;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_host/ffi.dart';
 
 import 'scene_painter.dart';
 import 'scene_tree.dart';

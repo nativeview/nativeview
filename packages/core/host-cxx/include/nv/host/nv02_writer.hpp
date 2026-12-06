@@ -5,7 +5,7 @@
 // row shadows so bit fields sharing a word patch correctly, and ops emitted in the canonical
 // order `DeclareTables, CreateNodes, DefineResources, per table {Patch, SetStrings, Detach},
 // SetChildren, RemoveNodes, ReleaseResources`. Every frame round-trips through the real runtime
-// decoder in `tests/test_runtime_session.cpp`, which catches any opcode / layout drift.
+// decoder in `tests/runtime_session.cpp`, which catches any opcode / layout drift.
 #pragma once
 
 #include <algorithm>

@@ -54,12 +54,12 @@ const C_WIRE_C11_CXX_HEADER: &str =
 
 /// `nv_wire_c11.generated.h`: shared pure-C11 stack-first positional wire codec.
 #[derive(Template)]
-#[template(path = "c/nv_wire_c11.h", escape = "none")]
+#[template(path = "c/nv/generated/wire_c11.h", escape = "none")]
 struct CWireC11;
 
 /// Standalone capability-module C11 / C++20 ABI header generated from `#[derive(NvAbi)]` types.
 #[derive(Template)]
-#[template(path = "c/nv_module_abi.h", escape = "none")]
+#[template(path = "c/nv/generated/module_abi.h", escape = "none")]
 struct CModuleAbi<'a> {
     m: &'a ModuleAbiModel<'a>,
     guard: String,
@@ -86,17 +86,17 @@ macro_rules! templates {
 }
 
 templates! {
-    CAbi: "c/nv_abi.h" => m: AbiModel<'a>;
-    CRuntimeAbi: "c/nv_runtime_abi.h" => m: RuntimeAbiModel<'a>;
+    CAbi: "c/nv/generated/abi.h" => m: AbiModel<'a>;
+    CRuntimeAbi: "c/nv/generated/runtime_abi.h" => m: RuntimeAbiModel<'a>;
     CVectors: "c/hash_vectors.h" => vectors: [HashVector];
     SwiftVectors: "swift/HashVectors.swift" => vectors: [HashVector];
     JavaAbi: "java/NvAbi.java" => m: AbiModel<'a>;
     JavaRuntimeAbi: "java/NvRuntimeAbi.java" => m: RuntimeAbiModel<'a>;
     JavaJniFrame: "java/NvJniFrame.java" => m: JniFrameModel;
-    CxxJniFrame: "c/nv_jni_frame.hpp" => m: JniFrameModel;
+    CxxJniFrame: "c/nv/generated/jni_frame.hpp" => m: JniFrameModel;
     JavaVectors: "java/HashVectors.java" => vectors: [HashVector];
-    DartAbiFfi: "dart/nv_abi_ffi.dart" => m: AbiModel<'a>;
-    DartRuntimeAbi: "dart/nv_runtime_abi.dart" => m: RuntimeAbiModel<'a>;
+    DartAbiFfi: "dart/abi_ffi.dart" => m: AbiModel<'a>;
+    DartRuntimeAbi: "dart/runtime_abi.dart" => m: RuntimeAbiModel<'a>;
     DartVectors: "dart/hash_vectors.dart" => vectors: [HashVector];
     TsVectors: "ts/hash_vectors.ts" => vectors: [HashVector];
 }
@@ -112,7 +112,7 @@ struct SwiftAbiConsts<'a> {
 /// `nv_abi_const.generated.dart`: the web-safe Core and runtime scene constants (the runtime
 /// `SceneReader` runs on Dart-web too, so they never live in the `dart:ffi` runtime file).
 #[derive(Template)]
-#[template(path = "dart/nv_abi_const.dart", escape = "none")]
+#[template(path = "dart/abi_const.dart", escape = "none")]
 struct DartAbiConst<'a> {
     m: &'a AbiModel<'a>,
     rt: &'a RuntimeAbiModel<'a>,
@@ -121,7 +121,7 @@ struct DartAbiConst<'a> {
 /// `nv_abi.generated.ts`: the Core constants and records plus the runtime scene layout
 /// (`NV_SCENE_LAYOUT_WASM32`) the TypeScript `SceneReader` reads.
 #[derive(Template)]
-#[template(path = "ts/nativeview_abi.ts", escape = "none")]
+#[template(path = "ts/abi.ts", escape = "none")]
 struct TsAbi<'a> {
     m: &'a AbiModel<'a>,
     rt: &'a RuntimeAbiModel<'a>,
@@ -266,7 +266,7 @@ pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
 /// The C11 / C++20 table header: the core one (`module: None`, adds `NV_TABLE_COUNT` /
 /// `NV_TABLE_LIST`) or a capability module's (`NV_<MODULE>_TABLES_GENERATED_H`).
 #[derive(Template)]
-#[template(path = "c/nv_tables.h", escape = "none")]
+#[template(path = "c/nv/generated/tables.h", escape = "none")]
 struct CTables<'a> {
     tables: &'a [TableModel<'a>],
     value_sets: &'a [&'static ValueSetDesc],
@@ -317,7 +317,7 @@ pub(crate) struct JavaTables<'a> {
 
 /// Dart word-table mirror: field specs plus one `Nv<Set>` constant class per value set.
 #[derive(Template)]
-#[template(path = "dart/nativeview_tables.dart", escape = "none")]
+#[template(path = "dart/tables.dart", escape = "none")]
 struct DartTables<'a> {
     core: bool,
     namespace: &'a str,
@@ -328,7 +328,7 @@ struct DartTables<'a> {
 
 /// TypeScript word-table mirror (core `host-ts` or per-module leaf importing `@nativeview/host`).
 #[derive(Template)]
-#[template(path = "ts/nativeview_tables.ts", escape = "none")]
+#[template(path = "ts/tables.ts", escape = "none")]
 struct TsTables<'a> {
     core: bool,
     list_name: &'a str,

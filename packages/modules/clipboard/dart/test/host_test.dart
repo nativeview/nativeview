@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:nativeview_clipboard_dart/nativeview_clipboard_dart.dart';
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_host/ffi.dart';
 import 'package:test/test.dart';
 
 typedef _WriteTextDart = int Function(

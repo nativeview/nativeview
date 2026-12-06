@@ -2,7 +2,7 @@
 library;
 
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_host/nv_host_ffi.dart' show NvSurfaceToken;
+import 'package:nativeview_host/ffi.dart' show NvSurfaceToken;
 
 import 'haptics_hybrid.generated.dart';
 

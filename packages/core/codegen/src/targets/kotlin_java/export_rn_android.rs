@@ -16,7 +16,7 @@ use crate::targets::export_common::{
 };
 use crate::writer::CodeWriter;
 
-use super::kotlin_rn_bridge::{
+use super::rn_bridge::{
     emit_rn_dynamic_helpers, emit_rn_read_event_field, emit_rn_struct_codecs,
     emit_rn_write_prop_value, emit_rn_write_readable_array_elem, rn_prop_signature,
     view_uses_rn_dynamic_value, view_uses_rn_readable_array, view_uses_rn_readable_map,

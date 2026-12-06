@@ -5,7 +5,7 @@
 //! - Reuses `BinReader`, `BinWriter`, `DynamicValue`, `Key64`, `HybridStatus`, `HybridException`
 //!   (`package:nativeview_host/nativeview_host.dart`) and `HybridOwnedBytes`, `HybridArena`, `NvValueTree`,
 //!   `HybridPropsEncodable`, `HybridPropsBuilder`, `HybridPropsWriter`, plus core ABI structs and
-//!   vtable typedefs (`package:nativeview_host/nv_host_ffi.dart`)
+//!   vtable typedefs (`package:nativeview_host/ffi.dart`)
 //! - Emits POD `ffi.Struct`s, private POD `_NvHybridOpt*`, and `NvHybrid<Name>VTable`
 //! - Emits `abstract interface class Hybrid<Name>Spec` and `class <Name>HybridClient` verifying
 //!   `abiVersion` + `schemaHash`, caching vtable function closures at construction, and using
@@ -116,7 +116,7 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
     }
     writeln!(out, "import 'package:nativeview_host/nativeview_host.dart';");
     if import_host_ffi {
-        writeln!(out, "import 'package:nativeview_host/nv_host_ffi.dart';");
+        writeln!(out, "import 'package:nativeview_host/ffi.dart';");
     }
     writeln!(out);
     out.push_str(&body);

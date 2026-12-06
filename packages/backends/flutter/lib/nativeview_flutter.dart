@@ -12,7 +12,7 @@
 library;
 
 export 'package:nativeview_host/nativeview_host.dart';
-export 'package:nativeview_host/nv_host_ffi.dart';
+export 'package:nativeview_host/ffi.dart';
 
 export 'src/canvas_semantics.dart';
 export 'src/canvas_controller.dart';

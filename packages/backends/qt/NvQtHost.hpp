@@ -8,7 +8,7 @@
 #include "NvQtSemantics.hpp"
 
 #include <nv/host/core_resources.hpp>
-#include <nv/host/host_session.hpp>
+#include <nv/host/session.hpp>
 #include <nv/host/retained_tree.hpp>
 
 #include <QPointF>

@@ -1,7 +1,7 @@
 /* Test-only allocation counter: libmalloc calls `malloc_logger` (the hook Instruments and
  * MallocStackLogging use) for every malloc-family call, so temporary allocations that are freed
  * again — invisible to live-block statistics — are counted too. Only the calling thread counts. */
-#include "nv_host_test_abi.h"
+#include "nv/host_swift/mirror.h"
 
 #if defined(__APPLE__)
 #include <pthread.h>

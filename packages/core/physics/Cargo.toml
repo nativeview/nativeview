@@ -16,7 +16,7 @@ categories = ["gui", "mathematics", "simulation"]
 criterion = { workspace = true }
 
 [[bench]]
-name = "physics_bench"
+name = "bench"
 harness = false
 
 [dev-dependencies]

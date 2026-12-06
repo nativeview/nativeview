@@ -37,15 +37,15 @@ serde_json = { workspace = true }
 criterion = { workspace = true }
 
 [[test]]
-name = "engine_loader_tests"
+name = "loader"
 required-features = ["dynamic-loader"]
 
 [[test]]
-name = "engine_loader_host_tests"
+name = "loader_host"
 required-features = ["dynamic-loader"]
 
 [[bench]]
-name = "engine_bench"
+name = "bench"
 harness = false
 
 [lints]

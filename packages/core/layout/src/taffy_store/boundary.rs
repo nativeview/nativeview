@@ -19,7 +19,7 @@ use taffy::style::AvailableSpace;
 use taffy::tree::{LayoutInput, RunMode, SizingMode};
 
 use super::container::scope::{ActiveContainer, ContainerScope, scope_of};
-use super::layout_view::LayoutView;
+use super::view::LayoutView;
 use super::{TaffyStoreLayout, gen_tag};
 
 /// Cap on distinct dirty boundaries tracked in one frame; beyond this, fall back to a full pass.

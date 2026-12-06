@@ -14,7 +14,7 @@ use crate::targets::export_common::{
 };
 use crate::writer::CodeWriter;
 
-use super::kotlin_bin_codec::{
+use super::bin_codec::{
     emit_kotlin_bin_read_value, emit_kotlin_bin_write_value, emit_kotlin_enum, emit_kotlin_struct,
     kotlin_default_expr, kotlin_type, kotlin_zero_default, view_uses_dynamic_value,
 };

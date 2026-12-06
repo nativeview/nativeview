@@ -20,7 +20,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "view_syntax_bench"
+name = "bench"
 harness = false
 
 [lints]

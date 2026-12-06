@@ -411,7 +411,7 @@ console.log(`VAULT_REP=${hex(rep)}`);
 const DART_PARITY_DART: &str = r#"
 import 'dart:typed_data';
 import 'package:nv_batch_six_parity/batch_services_hybrid.generated.dart';
-import 'package:nativeview_host/nv_host_ffi.dart' show NvSurfaceToken, nvSurfaceToken;
+import 'package:nativeview_host/ffi.dart' show NvSurfaceToken, nvSurfaceToken;
 
 String hex(Uint8List b) => b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
 
@@ -669,7 +669,7 @@ batch_services::export_batch_kv_direct!(FastKv);
 
 /// Release-optimized live cross-boundary benchmarks (`N = 1, 16, 64, 256` individual `put` calls vs
 /// single `submitBatch` crossing) across Swift 6, Kotlin/JVM JNI, TypeScript/WASM32, and Dart FFI.
-/// Run via: `cargo test --locked -p nativeview-codegen --test hybrid_batch_six_lang_parity_tests -- --ignored --nocapture`
+/// Run via: `cargo test --locked -p nativeview-codegen --test hybrid_batch_six_lang_parity -- --ignored --nocapture`
 #[test]
 #[ignore]
 fn six_language_live_boundary_benchmarks() {

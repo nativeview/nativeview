@@ -17,7 +17,7 @@ mod type_helpers;
 
 // The JNI glue includes the C++ client, so it reuses its codec emitters.
 pub(crate) use bin_emitter::{emit_cpp_bin_read, emit_cpp_bin_write};
-pub(crate) use direct::c_emitter::push_c11_direct_params;
+pub(crate) use direct::emitter::push_c11_direct_params;
 pub(crate) use direct::cpp::emitter::{c11_pod_type, cpp_to_c11_scalar};
 pub(crate) use direct::codec::{emit_cpp_wire_read, emit_cpp_wire_write};
 pub(crate) use type_helpers::cpp_owned_type;
@@ -27,7 +27,7 @@ use std::collections::BTreeSet;
 use crate::targets::direct_model::{enum_repr_c_type, spec_has_direct_modules};
 use crate::writer::CodeWriter;
 use codec_emitter::emit_cpp20_spec;
-use direct::c_emitter::emit_c11_direct_module;
+use direct::emitter::emit_c11_direct_module;
 use type_helpers::{
     c_abi_struct_fields, c_fn_type, c_param_type, c_return_type, require_c_value_type,
 };

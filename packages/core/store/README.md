@@ -16,5 +16,5 @@ Data-oriented word-table `NodeStore`, transactional `Transaction`/`ChangeSet` co
 ## Verification
 
 ```bash
-cargo test -p nativeview-store && cargo bench -p nativeview-store --bench store_bench
+cargo test -p nativeview-store && cargo bench -p nativeview-store --bench bench
 ```

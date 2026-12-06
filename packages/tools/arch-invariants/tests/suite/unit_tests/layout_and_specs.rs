@@ -225,7 +225,7 @@ fn unit_single_source_generated_abi_rules_a_b_c_positive_and_negative() {
     assert!(guard::is_non_generated_prod_c_source(rk, "hosts/apple-common/foo.mm"));
     assert!(!guard::is_non_generated_prod_c_source(rk, "packages/core/host-cxx/include/nv/generated/nv_abi.generated.h"));
     assert!(!guard::is_non_generated_prod_c_source(rk, "packages/core/codegen/templates/c/records.h"));
-    assert!(!guard::is_non_generated_prod_c_source(rk, "packages/core/host-swift/Tests/CNvHostTestABI/include/nv_host_test_abi.h"));
+    assert!(!guard::is_non_generated_prod_c_source(rk, "packages/core/host-swift/Tests/CNvHostTestABI/include/nv/host_swift/mirror.h"));
     assert!(!guard::is_non_generated_prod_c_source(rk, "packages/modules/camera/cxx/tests/foo.h"));
     assert!(!guard::is_non_generated_prod_c_source(rk, "packages/modules/foo/testFixtures/bar.h"));
     assert!(!guard::is_non_generated_prod_c_source(rk, "packages/modules/foo/e2e/bar.cpp"));

@@ -19,7 +19,7 @@ use super::super::boundary::BoundaryLayoutInfo;
 use super::scope::{
     ActiveContainer, ContainerRecord, ContainerScope, PaddingBorder, scope_of,
 };
-use super::super::layout_view::{LayoutView, ix};
+use super::super::view::{LayoutView, ix};
 use super::super::responsive::{
     ResolvedResponsiveStyle, container_env_hash, env_hash, resolve_responsive_style,
 };

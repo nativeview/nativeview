@@ -5,7 +5,7 @@ import 'dart:convert' show utf8;
 import 'dart:ffi' as ffi;
 
 import 'package:nativeview_host/nativeview_host.dart';
-import 'package:nativeview_host/nv_host_ffi.dart';
+import 'package:nativeview_host/ffi.dart';
 
 typedef _CreateFn = ffi.Pointer<ffi.Void> Function();
 typedef _CreateNamedFn = ffi.Pointer<ffi.Void> Function(ffi.Pointer<ffi.Uint8>);
