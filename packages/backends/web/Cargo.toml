@@ -31,6 +31,7 @@ js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
     "Blob",
+    "CharacterData",
     "CompositionEvent",
     "Crypto",
     "CssStyleDeclaration",
@@ -64,6 +65,7 @@ web-sys = { workspace = true, features = [
     "ShadowRootMode",
     "Storage",
     "SvgElement",
+    "Text",
     "VisualViewport",
 ] }
 

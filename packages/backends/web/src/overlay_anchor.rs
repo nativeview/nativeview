@@ -403,7 +403,8 @@ export function nv_supports_css_anchor() {
         /// Starts, updates or stops the JS fallback for `id`; `true` when the element's inline
         /// style holds (or just lost) fallback positioning properties, i.e. its `style`
         /// attribute no longer equals what the live sync last wrote.
-        pub(crate) fn sync_node(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element) -> bool {
+        /// `id_scope` is the surface's DOM id scope: the anchor is looked up by its scoped id.
+        pub(crate) fn sync_node(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element, id_scope: Option<&str>) -> bool {
             let Some(ov) = store.try_row::<Overlay>(id) else {
                 return self.remove(id);
             };
@@ -414,7 +415,7 @@ export function nv_supports_css_anchor() {
             }
             let entry = FallbackEntry {
                 el: el.clone(),
-                anchor_id: anchor_id.to_owned(),
+                anchor_id: crate::document_host::scope::scope_dom_id(id_scope, anchor_id).to_string(),
                 opts: PositionOptions {
                     placement: ov.placement(),
                     offset: ov.offset_px(),
@@ -457,14 +458,12 @@ export function nv_supports_css_anchor() {
         }
     }
 
-    /// Resolves the anchor `id` inside the overlay's own mount root, skipping nested
-    /// `[data-nv-root]` descendants and applying `data-nv-scope` if present
-    /// ([INV:web-multi-surface-isolation]).
-    fn scoped_anchor(overlay: &web_sys::Element, id: &str) -> Option<web_sys::Element> {
+    /// Resolves the anchor by its surface-scoped id (`FallbackEntry::anchor_id`, scoped with the
+    /// backend's `id_scope` at `sync_node`) inside the overlay's own mount root, skipping nested
+    /// `[data-nv-root]` descendants ([INV:web-multi-surface-isolation]).
+    fn scoped_anchor(overlay: &web_sys::Element, scoped_id: &str) -> Option<web_sys::Element> {
         let root = overlay.closest(crate::document_host::MOUNT_ROOT_SELECTOR).ok()??;
-        let scope = root.get_attribute(crate::document_host::MOUNT_ROOT_SCOPE_ATTR);
-        let effective = crate::document_host::scope::scope_dom_id(scope.as_deref(), id);
-        crate::events::find_owned_by_id(&root, &effective)
+        crate::events::find_owned_by_id(&root, scoped_id)
     }
 
     /// Three-phase batched fallback pass eliminating read-after-write layout thrashing across

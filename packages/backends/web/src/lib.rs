@@ -176,6 +176,9 @@ pub struct WebBackend {
     pub(crate) mount_root: Option<web_sys::Element>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) live_elements: HashMap<NodeId, web_sys::Element>,
+    /// The own text node of each element the sync wrote text into (`wasm/inline.rs`).
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) own_text: wasm::inline::OwnTextNodes,
     #[cfg(target_arch = "wasm32")]
     pub(crate) delegated_events: Option<events::RootEventDelegator>,
     #[cfg(target_arch = "wasm32")]
@@ -283,6 +286,8 @@ impl WebBackend {
             mount_root: None,
             #[cfg(target_arch = "wasm32")]
             live_elements: HashMap::default(),
+            #[cfg(target_arch = "wasm32")]
+            own_text: Default::default(),
             #[cfg(target_arch = "wasm32")]
             delegated_events: None,
             #[cfg(target_arch = "wasm32")]

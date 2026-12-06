@@ -49,6 +49,7 @@ impl WebBackend {
         self.pending_events.borrow_mut().clear();
         self.live_elements.clear();
         self.renderer.dom_shadow.clear();
+        self.own_text.clear();
         self.mount_root = None;
     }
 
@@ -73,6 +74,7 @@ impl WebBackend {
         }
         self.live_elements.clear();
         self.renderer.dom_shadow.clear();
+        self.own_text.clear();
         self.last_requested_scroll_seq.clear();
         self.pending_scroll_sync.clear();
         self.pending_autofocus.clear();
@@ -126,6 +128,7 @@ impl WebBackend {
             self.clear_scroll_seq(id);
             let _ = self.overlay_anchors.remove(id);
             self.renderer.dom_shadow.removed(id);
+            self.own_text.set(id, None);
             if let Some(el) = self.live_elements.remove(&id) {
                 el.remove();
             }
@@ -156,7 +159,7 @@ impl WebBackend {
             }
             let (tag, ns) = self.renderer.registry().resolve_tag(store, id);
             let (el, restore_focus) = self.ensure_element(&doc, store, id, tag, ns, false, &mut retagged);
-            if self.sync_full_element(&doc, store, id, &el, tag, true) { deferred_anchors.push(id); }
+            if self.sync_full_element(store, id, &el, tag, true) { deferred_anchors.push(id); }
             self.renderer.full_style_rebuilds += 1;
             core_muts += 1;
             if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
@@ -196,7 +199,7 @@ impl WebBackend {
                 .inline_flags(id)
                 .is_none_or(|(_, para)| para != store.is_inline_context_root(id));
             let (el, restore_focus) = self.ensure_element(&doc, store, id, tag, ns, true, &mut retagged);
-            if self.sync_full_element(&doc, store, id, &el, tag, true) { deferred_anchors.push(id); }
+            if self.sync_full_element(store, id, &el, tag, true) { deferred_anchors.push(id); }
             self.renderer.full_style_rebuilds += 1;
             core_muts += 1;
             if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
@@ -218,7 +221,7 @@ impl WebBackend {
             &retagged,
         );
         // A plugin that released a core-owned attribute name hands it back to the core.
-        self.sync_released_core_attrs(&doc, store);
+        self.sync_released_core_attrs(store);
         // Sync deferred `<a>` `tabindex` ONCE after Step 4 so plugin-written `href` is present.
         for id in deferred_anchors {
             if let Some(el) = self.live_elements.get(&id).cloned() && let Some(inter) = store.try_row::<Interaction>(id) {
@@ -270,7 +273,7 @@ impl WebBackend {
                 extra.remove();
             }
             let (ptag, _) = self.live_tag(store, parent);
-            self.sync_own_text_node(&doc, store, parent, &parent_el, ptag);
+            self.sync_own_text_node(store, parent, &parent_el, ptag);
             // Recursively resync `.nv-p` / `.nv-i` and `div <-> span` tags across transitions.
             let mut inline_retagged = Vec::new();
             self.resync_inline_subtree(&doc, store, parent, &mut inline_retagged);
@@ -293,7 +296,7 @@ impl WebBackend {
 
         // 7. Reconcile overlay anchor-name ownership (O(M + D), stripping stale `anchor-name`
         //    on detach/remove/retarget), re-flushing only if anchor re-sync generated new rules.
-        self.reconcile_overlay_anchor_targets(&doc, store, changes);
+        self.reconcile_overlay_anchor_targets(store, changes);
         if self.stylesheet.has_pending_rules() {
             self.stylesheet.flush_to_dom(&doc);
         }

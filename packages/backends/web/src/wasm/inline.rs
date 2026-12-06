@@ -8,21 +8,69 @@
 
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::TextContent;
+use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::html::is_void_html_tag;
 use crate::table_system::shadow::TextWrite;
 use crate::WebBackend;
 
+#[wasm_bindgen(inline_js = "
+export function nv_own_text_insert(el, s) {
+  const t = document.createTextNode(s);
+  el.prepend(t);
+  return t;
+}
+export function nv_own_text_set(el, t, s, leaf) {
+  if (t.parentNode === el) { t.data = s; return t; }
+  // Someone else moved or replaced the backend's text node (e.g. page translation wrapping it
+  // in <font>): a leaf is rewritten whole, a container gets a fresh leading text node.
+  if (leaf) { el.textContent = s; return el.firstChild; }
+  return nv_own_text_insert(el, s);
+}
+")]
+extern "C" {
+    /// Prepends a new text node `s` to `el`; the node.
+    fn nv_own_text_insert(el: &web_sys::Element, s: &str) -> web_sys::Text;
+    /// Sets the backend's own text node `t` of `el` to `s` (one crossing); the node holding it.
+    fn nv_own_text_set(el: &web_sys::Element, t: &web_sys::Text, s: &str, leaf: bool) -> web_sys::Text;
+}
+
+/// The own text node the backend created (or adopted) for each element, by node slot index, so
+/// a text change writes that node without locating it in the DOM.
+#[derive(Default)]
+pub(crate) struct OwnTextNodes(Vec<Option<(NodeId, web_sys::Text)>>);
+
+impl OwnTextNodes {
+    fn get(&self, id: NodeId) -> Option<&web_sys::Text> {
+        self.0.get(id.index()).and_then(|e| e.as_ref()).filter(|(n, _)| *n == id).map(|(_, t)| t)
+    }
+
+    pub(crate) fn set(&mut self, id: NodeId, node: Option<web_sys::Text>) {
+        let idx = id.index();
+        if idx >= self.0.len() {
+            if node.is_none() {
+                return;
+            }
+            self.0.resize(idx + 1, None);
+        }
+        self.0[idx] = node.map(|t| (id, t));
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
 impl WebBackend {
-    /// Synchronizes `id`'s own `TextContent` onto `el`. The own text node is the element's only
-    /// child node for a leaf, else one leading `TEXT_NODE` before the first element child (none
-    /// for empty text); the shadow records what is there, so a change is one DOM write. Void HTML
-    /// tags (e.g. `<br>`, `<img>`, `<input>`) and plugin-owned-children / plugin-inner-HTML nodes
-    /// (including adopted SSR inner HTML no plugin claimed yet) never get text-node children.
+    /// Synchronizes `id`'s own `TextContent` onto `el`. The own text node is the element's
+    /// leading text node (the only child node of a leaf; none for empty text); the shadow records
+    /// its text and `own_text` holds the node, so a change is one DOM call that never locates or
+    /// reads anything. Void HTML tags (e.g. `<br>`, `<img>`, `<input>`) and plugin-owned-children
+    /// / plugin-inner-HTML nodes (including adopted SSR inner HTML no plugin claimed yet) never get
+    /// text-node children.
     pub(crate) fn sync_own_text_node(
         &mut self,
-        doc: &web_sys::Document,
         store: &NodeStore,
         id: NodeId,
         el: &web_sys::Element,
@@ -37,26 +85,19 @@ impl WebBackend {
         }
         let text = store.try_row::<TextContent>(id).map_or("", |tc| tc.text());
         let leaf = store.children(id).is_empty();
-        match self.renderer.dom_shadow.text(id, text) {
-            TextWrite::Keep => {}
-            TextWrite::Insert | TextWrite::Replace | TextWrite::Remove if leaf => {
-                el.set_text_content((!text.is_empty()).then_some(text));
+        let node = match (self.renderer.dom_shadow.text(id, text), self.own_text.get(id)) {
+            (TextWrite::Keep, _) => return,
+            (TextWrite::Insert, _) => Some(nv_own_text_insert(el, text)),
+            (TextWrite::Replace, Some(t)) => Some(nv_own_text_set(el, t, text, leaf)),
+            (TextWrite::Remove, Some(t)) => {
+                t.remove();
+                None
             }
-            TextWrite::Insert => {
-                let _ = el.insert_before(&doc.create_text_node(text), el.first_child().as_ref());
-            }
-            TextWrite::Replace => {
-                if let Some(node) = el.first_child() {
-                    node.set_node_value(Some(text));
-                }
-            }
-            TextWrite::Remove => {
-                if let Some(node) = el.first_child() {
-                    let _ = el.remove_child(&node);
-                }
-            }
-            TextWrite::Canonicalize => canonicalize_own_text(doc, el, text),
-        }
+            // No node although text was written (it cannot happen while the shadow and
+            // `own_text` agree) or an adopted element: shape the child nodes once.
+            (TextWrite::Replace | TextWrite::Remove | TextWrite::Canonicalize, _) => canonicalize_own_text(el, text),
+        };
+        self.own_text.set(id, node);
     }
 
     /// Walks `root` and descendants whenever an inline-context flag (`nv-i` / `nv-p`) or
@@ -81,7 +122,7 @@ impl WebBackend {
                 && !self.renderer.dom_shadow.tag_is(nid, self.renderer.dom_shadow.tag_key(ns, tag));
             if tag_changed || self.inline_flags_stale(store, nid) {
                 let (el, restore_focus) = self.ensure_element(doc, store, nid, tag, ns, true, retagged);
-                self.sync_full_element(doc, store, nid, &el, tag, false);
+                self.sync_full_element(store, nid, &el, tag, false);
                 if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
                     let _ = html_el.focus();
                 }
@@ -140,28 +181,30 @@ impl WebBackend {
     }
 }
 
-/// Puts `el` (an adopted element whose child nodes the backend never wrote) into the own-text
-/// shape: keeps the first text node before the first element child (`text` written into it, so
-/// an adopted SSR text node survives), removes every other non-element node, and inserts the
-/// text node when there was none.
-fn canonicalize_own_text(doc: &web_sys::Document, el: &web_sys::Element, text: &str) {
-    let first_el: Option<web_sys::Node> = el.first_element_child().map(Into::into);
-    let mut kept = false;
+/// Puts `el` (an element whose child nodes the backend did not write) into the own-text shape:
+/// keeps the first text node before the first element child (`text` written into it, so an
+/// adopted SSR text node survives, also across comment siblings), removes every other
+/// non-element node before or after it, and inserts the text node when there was none. Returns
+/// the own text node.
+fn canonicalize_own_text(el: &web_sys::Element, text: &str) -> Option<web_sys::Text> {
+    let mut kept: Option<web_sys::Text> = None;
+    let mut seen_element = false;
     let mut cur = el.first_child();
     while let Some(node) = cur {
         cur = node.next_sibling();
         match node.node_type() {
-            web_sys::Node::ELEMENT_NODE => {}
-            web_sys::Node::TEXT_NODE if !kept && !text.is_empty() && node.next_sibling() == first_el => {
+            web_sys::Node::ELEMENT_NODE => seen_element = true,
+            web_sys::Node::TEXT_NODE if kept.is_none() && !seen_element && !text.is_empty() => {
                 node.set_node_value(Some(text));
-                kept = true;
+                kept = node.dyn_into::<web_sys::Text>().ok();
             }
             _ => {
                 let _ = el.remove_child(&node);
             }
         }
     }
-    if !kept && !text.is_empty() {
-        let _ = el.insert_before(&doc.create_text_node(text), first_el.as_ref());
+    if kept.is_none() && !text.is_empty() {
+        kept = Some(nv_own_text_insert(el, text));
     }
+    kept
 }

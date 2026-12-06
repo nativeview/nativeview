@@ -243,7 +243,7 @@ fn web_multi_surface_isolation_scopes_ids_anchors_and_persistence() {
     require_contains(
         idx,
         "packages/backends/web/src/overlay_anchor.rs",
-        &["write_scoped_anchor_ident", "MOUNT_ROOT_SCOPE_ATTR"],
+        &["write_scoped_anchor_ident", "scope_dom_id(id_scope, anchor_id)"],
         "[INV:web-multi-surface-isolation] overlay_anchor.rs must scope CSS anchor identifiers per surface",
         &mut violations,
     );

@@ -58,11 +58,11 @@ impl WebBackend {
     }
 
     /// Re-syncs the nodes whose plugin released a core-owned attribute name this commit.
-    pub(crate) fn sync_released_core_attrs(&mut self, doc: &web_sys::Document, store: &NodeStore) {
+    pub(crate) fn sync_released_core_attrs(&mut self, store: &NodeStore) {
         for id in self.renderer.dom_shadow.take_resync() {
             if store.is_live(id) && let Some(el) = self.live_elements.get(&id).cloned() {
                 let (tag, _) = self.live_tag(store, id);
-                self.sync_full_element(doc, store, id, &el, tag, false);
+                self.sync_full_element(store, id, &el, tag, false);
             }
         }
     }
@@ -95,6 +95,7 @@ impl WebBackend {
                 let fresh = create_dom_element(doc, id, tag, ns);
                 self.live_elements.insert(id, fresh.clone());
                 self.renderer.dom_shadow.created(id, key);
+                self.own_text.set(id, None);
                 (fresh, false)
             }
         }
@@ -127,7 +128,6 @@ impl WebBackend {
     /// after Step 4 (plugin-written `href`).
     pub(crate) fn sync_full_element(
         &mut self,
-        doc: &web_sys::Document,
         store: &NodeStore,
         id: NodeId,
         el: &web_sys::Element,
@@ -161,7 +161,7 @@ impl WebBackend {
         // overrode or cleared come back).
         let ov = store.try_row::<Overlay>(id);
         let fallback_styled = if ov.is_some() {
-            self.overlay_anchors.sync_node(store, id, el)
+            self.overlay_anchors.sync_node(store, id, el, self.id_scope.as_deref())
         } else {
             self.overlay_anchors.remove(id)
         };
@@ -215,7 +215,7 @@ impl WebBackend {
             self.sync_element_tabindex(id, el, tag, inter);
         }
         self.sync_requested_scroll(store, id, el, true);
-        self.sync_own_text_node(doc, store, id, el, tag);
+        self.sync_own_text_node(store, id, el, tag);
         defer_tabindex && store.has::<Interaction>(id)
     }
 }
