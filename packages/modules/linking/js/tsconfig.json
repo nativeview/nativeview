@@ -9,6 +9,8 @@
     ],
     "types": [],
     "strict": true,
+    "allowJs": true,
+    "checkJs": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
@@ -26,6 +28,7 @@
     "index.ts",
     "web.ts",
     "../ts/nv_linking_tables.generated.ts",
-    "../web/ts/linking_hybrid.generated.ts"
+    "../web/ts/linking_hybrid.generated.ts",
+    "../web/js/host.js"
   ]
 }

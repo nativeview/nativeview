@@ -9,6 +9,8 @@
     ],
     "types": [],
     "strict": true,
+    "allowJs": true,
+    "checkJs": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
@@ -26,6 +28,11 @@
     "index.ts",
     "web.ts",
     "../ts/nv_camera_tables.generated.ts",
-    "../web/ts/camera_hybrid.generated.ts"
+    "../web/ts/camera_hybrid.generated.ts",
+    "../web/js/host.js",
+    "../web/js/session.js",
+    "../web/js/capture.js",
+    "../web/js/controls.js",
+    "../web/js/previews.js"
   ]
 }

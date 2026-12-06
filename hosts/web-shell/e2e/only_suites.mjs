@@ -5,6 +5,7 @@
 
 import { runCameraWebSuite } from "./camera.mjs";
 import { runCanvasLiveDprSuite } from "./canvas_dpr.mjs";
+import { runClipboardWebSuite } from "./clipboard.mjs";
 import { runCloseRequestSuite } from "./close_request.mjs";
 import { runContainerQuerySuite } from "./container_query.mjs";
 import { runCoreControlsSuite } from "./core_controls.mjs";
@@ -71,6 +72,12 @@ const ONLY_SUITES = {
     url: "?app=studio&ws=off&bundle=dev",
     ready: STUDIO_DEV_READY,
     run: (ctx) => runLinkingWebSuite(ctx),
+  },
+  clipboard: {
+    bundle: "dev",
+    url: "?app=studio&ws=off&bundle=dev",
+    ready: STUDIO_DEV_READY,
+    run: (ctx) => runClipboardWebSuite(ctx),
   },
   camera: {
     ...KITCHEN_SINK,

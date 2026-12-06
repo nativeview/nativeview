@@ -9,7 +9,7 @@
  * what `takePendingUrl` returns.
  */
 
-/** @typedef {import('../ts/linking_hybrid.generated.ts').HybridLinkingHost} HybridLinkingHost */
+/** @typedef {import('../ts/linking_hybrid.generated.js').HybridLinkingHost} HybridLinkingHost */
 /** @typedef {import('@nativeview/host').HybridHostRuntime} HybridHostRuntime */
 
 /**
@@ -55,5 +55,5 @@ class WebLinkingHost {
   }
 }
 
-/** @type {import('../ts/linking_hybrid.generated.ts').CreateLinkingHost} */
+/** @type {import('../ts/linking_hybrid.generated.js').CreateLinkingHost} */
 export const createLinkingHost = (_events, rt) => new WebLinkingHost(rt);

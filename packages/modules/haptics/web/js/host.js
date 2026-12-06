@@ -13,10 +13,10 @@
 
 import { NvHapticsWebPolicy } from './nv_haptics_web_policy.generated.js';
 
-/** @typedef {import('../ts/haptics_hybrid.generated.ts').ImpactStyle} ImpactStyle */
-/** @typedef {import('../ts/haptics_hybrid.generated.ts').NotificationHaptic} NotificationHaptic */
-/** @typedef {import('../ts/haptics_hybrid.generated.ts').InteractionHaptic} InteractionHaptic */
-/** @typedef {import('../ts/haptics_hybrid.generated.ts').HapticStyle} HapticStyle */
+/** @typedef {import('../ts/haptics_hybrid.generated.js').ImpactStyle} ImpactStyle */
+/** @typedef {import('../ts/haptics_hybrid.generated.js').NotificationHaptic} NotificationHaptic */
+/** @typedef {import('../ts/haptics_hybrid.generated.js').InteractionHaptic} InteractionHaptic */
+/** @typedef {import('../ts/haptics_hybrid.generated.js').HapticStyle} HapticStyle */
 
 /** Light, Medium, Heavy, Soft, Rigid. @type {Readonly<Record<ImpactStyle, number[]>>} */
 const IMPACT_MS = Object.freeze({
@@ -43,7 +43,7 @@ const SELECTION_MS = NvHapticsWebPolicy.selectionMs;
 /** @param {number} style */
 const isValidStyle = (style) => Number.isInteger(style) && style >= 1 && style <= 12;
 
-/** @type {import('../ts/haptics_hybrid.generated.ts').CreateHapticsHost} */
+/** @type {import('../ts/haptics_hybrid.generated.js').CreateHapticsHost} */
 export const createHapticsHost = (_events, status) => {
   // Built once: browsers without the API take the failure path on every call, and a fresh
   // `Error` per call would capture a stack each time.

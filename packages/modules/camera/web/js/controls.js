@@ -160,7 +160,7 @@ export function setWhiteBalance(s, status, mode, temperatureK) {
   applyAdvanced(vt, adv);
 }
 
-/** @type {typeof import('../ts/camera_hybrid.generated.ts').CameraWhiteBalanceMode} */
+/** @type {typeof import('../ts/camera_hybrid.generated.js').CameraWhiteBalanceMode} */
 const WhiteBalance = { Auto: 0, Manual: 1, Locked: 2 };
 
 /**

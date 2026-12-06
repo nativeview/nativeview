@@ -22,6 +22,10 @@
     "./web": {
       "types": "./dist/js/web.d.ts",
       "import": "./dist/js/web.js"
+    },
+    "./host": {
+      "types": "./dist/web/js/host.d.ts",
+      "import": "./dist/web/js/host.js"
     }
   },
   "files": [

@@ -21,34 +21,34 @@
  *   never forwards.
  */
 
-/** @typedef {import('../ts/app_scene_hybrid.generated.ts').HybridAppSceneHost} HybridAppSceneHost */
-/** @typedef {import('../ts/app_scene_hybrid.generated.ts').HybridAppSceneEvents} HybridAppSceneEvents */
-/** @typedef {import('../ts/app_scene_hybrid.generated.ts').AppSceneCapabilities} AppSceneCapabilities */
-/** @typedef {import('../ts/app_scene_hybrid.generated.ts').SurfaceOpenSpec} SurfaceOpenSpec */
-/** @typedef {import('../ts/app_scene_hybrid.generated.ts').ScreenRect} ScreenRect */
-/** @typedef {import('../ts/app_scene_hybrid.generated.ts').DisplayInfo} DisplayInfo */
-/** @typedef {import('../ts/app_scene_hybrid.generated.ts').SceneState} SceneState */
-/** @typedef {import('../ts/app_scene_hybrid.generated.ts').AppPresence} AppPresence */
-/** @typedef {Parameters<import('../ts/app_scene_hybrid.generated.ts').CreateAppSceneHost>[1]} Status */
+/** @typedef {import('../ts/app_scene_hybrid.generated.js').HybridAppSceneHost} HybridAppSceneHost */
+/** @typedef {import('../ts/app_scene_hybrid.generated.js').HybridAppSceneEvents} HybridAppSceneEvents */
+/** @typedef {import('../ts/app_scene_hybrid.generated.js').AppSceneCapabilities} AppSceneCapabilities */
+/** @typedef {import('../ts/app_scene_hybrid.generated.js').SurfaceOpenSpec} SurfaceOpenSpec */
+/** @typedef {import('../ts/app_scene_hybrid.generated.js').ScreenRect} ScreenRect */
+/** @typedef {import('../ts/app_scene_hybrid.generated.js').DisplayInfo} DisplayInfo */
+/** @typedef {import('../ts/app_scene_hybrid.generated.js').SceneState} SceneState */
+/** @typedef {import('../ts/app_scene_hybrid.generated.js').AppPresence} AppPresence */
+/** @typedef {Parameters<import('../ts/app_scene_hybrid.generated.js').CreateAppSceneHost>[1]} Status */
 
 // Enum values the host branches on, checked against the generated enums by `@satisfies`.
-const Role = /** @satisfies {typeof import('../ts/app_scene_hybrid.generated.ts').SurfaceRole} */ ({
+const Role = /** @satisfies {typeof import('../ts/app_scene_hybrid.generated.js').SurfaceRole} */ ({
   Primary: 1, Secondary: 2, FloatingPanel: 3, PictureInPicture: 4, AnchoredFlyout: 5, Sheet: 6,
 });
-const Anchor = /** @satisfies {typeof import('../ts/app_scene_hybrid.generated.ts').FlyoutAnchorKind} */ ({
+const Anchor = /** @satisfies {typeof import('../ts/app_scene_hybrid.generated.js').FlyoutAnchorKind} */ ({
   None: 0, StatusItem: 1, SurfaceRect: 2, ScreenRect: 3,
 });
-const Dismiss = /** @satisfies {typeof import('../ts/app_scene_hybrid.generated.ts').DismissPolicy} */ ({
+const Dismiss = /** @satisfies {typeof import('../ts/app_scene_hybrid.generated.js').DismissPolicy} */ ({
   Manual: 0, Transient: 1,
 });
-const State = /** @satisfies {typeof import('../ts/app_scene_hybrid.generated.ts').SceneState} */ ({
+const State = /** @satisfies {typeof import('../ts/app_scene_hybrid.generated.js').SceneState} */ ({
   Normal: 0, Minimized: 1, Maximized: 2, Fullscreen: 3, Hibernated: 4,
 });
-const Lifecycle = /** @satisfies {typeof import('../ts/app_scene_hybrid.generated.ts').SurfaceLifecycleKind} */ ({
+const Lifecycle = /** @satisfies {typeof import('../ts/app_scene_hybrid.generated.js').SurfaceLifecycleKind} */ ({
   Opened: 1, Shown: 2, Hibernated: 3, CloseRequested: 4, Closed: 5, Focused: 6, Blurred: 7,
   DismissedOutside: 8, DismissedEscape: 9,
 });
-const Presence = /** @satisfies {typeof import('../ts/app_scene_hybrid.generated.ts').AppPresence} */ ({
+const Presence = /** @satisfies {typeof import('../ts/app_scene_hybrid.generated.js').AppPresence} */ ({
   Standard: 1, Accessory: 2, Adaptive: 3,
 });
 
@@ -455,5 +455,5 @@ class WebAppSceneHost {
   }
 }
 
-/** @type {import('../ts/app_scene_hybrid.generated.ts').CreateAppSceneHost} */
+/** @type {import('../ts/app_scene_hybrid.generated.js').CreateAppSceneHost} */
 export const createAppSceneHost = (events, status) => new WebAppSceneHost(events, status);

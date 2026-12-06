@@ -10,7 +10,7 @@
  * capture listeners keep it current.
  */
 
-/** @typedef {import('../ts/clipboard_hybrid.generated.ts').HybridClipboardHost} HybridClipboardHost */
+/** @typedef {import('../ts/clipboard_hybrid.generated.js').HybridClipboardHost} HybridClipboardHost */
 /** @typedef {import('@nativeview/host').HybridHostRuntime} HybridHostRuntime */
 
 /** @implements {HybridClipboardHost} */
@@ -131,5 +131,5 @@ class WebClipboardHost {
   }
 }
 
-/** @type {import('../ts/clipboard_hybrid.generated.ts').CreateClipboardHost} */
+/** @type {import('../ts/clipboard_hybrid.generated.js').CreateClipboardHost} */
 export const createClipboardHost = (_events, rt) => new WebClipboardHost(rt);

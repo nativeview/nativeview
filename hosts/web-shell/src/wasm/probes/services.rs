@@ -69,3 +69,41 @@ pub fn canvas_dpr_watcher_counts() -> Vec<u32> {
         nativeview_canvas_web::CanvasWebSystem::debug_dpr_mql_fire_count(),
     ]
 }
+
+/// Drives the active host's Direct-FFI clipboard (`DirectClipboardClient` over `direct_env()`)
+/// for real-browser unmount / cancellation E2E:
+/// - `read_async`: starts an async `read_text_async` on `surface_id`, returning its request id
+///   (or `null` when completed inline); completion results append to the probe log.
+/// - `take_log`: drains and returns the probe log joined by `|`.
+#[wasm_bindgen]
+pub fn host_services_clipboard(surface_id: u32, op: &str) -> JsValue {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+    use nativeview_abi::LocalAsyncTable;
+    use nativeview_clipboard::spec::ClipboardAsyncBackend as _;
+    use nativeview_clipboard::DirectClipboardClient;
+
+    thread_local! {
+        static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+        static ASYNC_TABLE: Arc<LocalAsyncTable> = Arc::new(LocalAsyncTable::new());
+    }
+
+    match op {
+        "take_log" => JsValue::from(LOG.with(|l| l.borrow_mut().drain(..).collect::<Vec<_>>().join("|"))),
+        "read_async" => with_active_host_guard(surface_id, |g| {
+            let env = g.backend().services().direct_env();
+            let table = ASYNC_TABLE.with(Arc::clone);
+            // SAFETY: `env` belongs to the mounted `WebHostServices` kept alive by the guard;
+            // pending async slots are cancelled by `WebHostServices::cancel_pending()` on unmount.
+            let Some(client) = (unsafe { DirectClipboardClient::from_env(env, table) }) else {
+                return JsValue::UNDEFINED;
+            };
+            let req_id = client.read_text_async(Box::new(|res| {
+                LOG.with(|l| l.borrow_mut().push(format!("{res:?}")));
+            }));
+            req_id.map_or(JsValue::NULL, |id| JsValue::from(id as f64))
+        })
+        .unwrap_or(JsValue::UNDEFINED),
+        _ => JsValue::UNDEFINED,
+    }
+}

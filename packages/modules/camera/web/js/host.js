@@ -16,18 +16,18 @@ import { Previews } from './previews.js';
 import * as capture from './capture.js';
 import * as controls from './controls.js';
 
-/** @typedef {import('../ts/camera_hybrid.generated.ts')} Gen */
-/** @typedef {import('../ts/camera_hybrid.generated.ts').CreateCameraHost} CreateCameraHost */
-/** @typedef {import('../ts/camera_hybrid.generated.ts').HybridCameraHost} HybridCameraHost */
-/** @typedef {import('../ts/camera_hybrid.generated.ts').HybridCameraEvents} Events */
-/** @typedef {import('../ts/camera_hybrid.generated.ts').CameraSessionConfig} CameraSessionConfig */
-/** @typedef {import('../ts/camera_hybrid.generated.ts').CameraDeviceInfo} CameraDeviceInfo */
-/** @typedef {import('../ts/camera_hybrid.generated.ts').CapturedPhoto} CapturedPhoto */
+/** @typedef {import('../ts/camera_hybrid.generated.js')} Gen */
+/** @typedef {import('../ts/camera_hybrid.generated.js').CreateCameraHost} CreateCameraHost */
+/** @typedef {import('../ts/camera_hybrid.generated.js').HybridCameraHost} HybridCameraHost */
+/** @typedef {import('../ts/camera_hybrid.generated.js').HybridCameraEvents} Events */
+/** @typedef {import('../ts/camera_hybrid.generated.js').CameraSessionConfig} CameraSessionConfig */
+/** @typedef {import('../ts/camera_hybrid.generated.js').CameraDeviceInfo} CameraDeviceInfo */
+/** @typedef {import('../ts/camera_hybrid.generated.js').CapturedPhoto} CapturedPhoto */
 /** @typedef {import('./session.js').Session} Session */
 /** @typedef {import('./session.js').Status} Status */
 /** @typedef {import('./previews.js').Config} Config */
-/** @typedef {import('../ts/camera_hybrid.generated.ts').CameraPermissionState} CameraPermissionState */
-/** @typedef {import('../ts/camera_hybrid.generated.ts').CameraInterruptionReason} CameraInterruptionReason */
+/** @typedef {import('../ts/camera_hybrid.generated.js').CameraPermissionState} CameraPermissionState */
+/** @typedef {import('../ts/camera_hybrid.generated.js').CameraInterruptionReason} CameraInterruptionReason */
 /** @typedef {Error & { code: number }} StatusError */
 
 /** @type {Gen['CameraPermissionState']} */
@@ -495,7 +495,7 @@ class WebCameraHost {
   /**
    * @param {bigint} surface
    * @param {number} sessionId
-   * @param {import('../ts/camera_hybrid.generated.ts').PhotoCaptureOptions} opts
+   * @param {import('../ts/camera_hybrid.generated.js').PhotoCaptureOptions} opts
    * @param {number} requestId
    */
   takePhoto(surface, sessionId, opts, requestId) {
@@ -509,7 +509,7 @@ class WebCameraHost {
   /**
    * @param {bigint} surface
    * @param {number} sessionId
-   * @param {import('../ts/camera_hybrid.generated.ts').SnapshotOptions} opts
+   * @param {import('../ts/camera_hybrid.generated.js').SnapshotOptions} opts
    * @param {number} requestId
    */
   takeSnapshot(surface, sessionId, opts, requestId) {
@@ -525,7 +525,7 @@ class WebCameraHost {
   /**
    * @param {bigint} surface
    * @param {number} sessionId
-   * @param {import('../ts/camera_hybrid.generated.ts').RecordingOptions} opts
+   * @param {import('../ts/camera_hybrid.generated.js').RecordingOptions} opts
    * @param {number} _requestId
    */
   startRecording(surface, sessionId, opts, _requestId) {

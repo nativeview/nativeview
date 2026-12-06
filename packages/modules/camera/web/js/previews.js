@@ -9,7 +9,7 @@
  */
 
 /** @typedef {import('./session.js').Session} Session */
-/** @typedef {Parameters<import('../ts/camera_hybrid.generated.ts').CreateCameraHost>[2]} Config */
+/** @typedef {Parameters<import('../ts/camera_hybrid.generated.js').CreateCameraHost>[2]} Config */
 
 export class Previews {
   /**

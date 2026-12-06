@@ -14,6 +14,7 @@
     "index.ts",
     "web.ts",
     "../web/ts/haptics_hybrid.generated.ts",
-    "../web/js/host.js"
+    "../web/js/host.js",
+    "../web/js/nv_haptics_web_policy.generated.js"
   ]
 }

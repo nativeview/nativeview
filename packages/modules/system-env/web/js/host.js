@@ -14,13 +14,13 @@
  * emits `themeChanged` / `localeChanged` with fresh snapshots.
  */
 
-/** @typedef {import('../ts/system_env_hybrid.generated.ts').HybridSystemEnvHost} HybridSystemEnvHost */
-/** @typedef {import('../ts/system_env_hybrid.generated.ts').HybridSystemEnvEvents} HybridSystemEnvEvents */
-/** @typedef {import('../ts/system_env_hybrid.generated.ts').RawThemeSnapshot} RawThemeSnapshot */
-/** @typedef {import('../ts/system_env_hybrid.generated.ts').LocaleSnapshot} LocaleSnapshot */
-/** @typedef {import('../ts/system_env_hybrid.generated.ts').RawColorScheme} RawColorScheme */
-/** @typedef {import('../ts/system_env_hybrid.generated.ts').RawContrastLevel} RawContrastLevel */
-/** @typedef {import('../ts/system_env_hybrid.generated.ts').TextDirection} TextDirection */
+/** @typedef {import('../ts/system_env_hybrid.generated.js').HybridSystemEnvHost} HybridSystemEnvHost */
+/** @typedef {import('../ts/system_env_hybrid.generated.js').HybridSystemEnvEvents} HybridSystemEnvEvents */
+/** @typedef {import('../ts/system_env_hybrid.generated.js').RawThemeSnapshot} RawThemeSnapshot */
+/** @typedef {import('../ts/system_env_hybrid.generated.js').LocaleSnapshot} LocaleSnapshot */
+/** @typedef {import('../ts/system_env_hybrid.generated.js').RawColorScheme} RawColorScheme */
+/** @typedef {import('../ts/system_env_hybrid.generated.js').RawContrastLevel} RawContrastLevel */
+/** @typedef {import('../ts/system_env_hybrid.generated.js').TextDirection} TextDirection */
 
 /** Media queries, in the order of their flag bits. */
 const QUERIES = [
@@ -321,5 +321,5 @@ class WebSystemEnvHost {
   }
 }
 
-/** @type {import('../ts/system_env_hybrid.generated.ts').CreateSystemEnvHost} */
+/** @type {import('../ts/system_env_hybrid.generated.js').CreateSystemEnvHost} */
 export const createSystemEnvHost = (events) => new WebSystemEnvHost(events);

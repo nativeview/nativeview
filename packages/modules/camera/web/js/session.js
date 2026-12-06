@@ -8,11 +8,11 @@
  * live session (its negotiated resolution is format `1`), which only this host holds.
  */
 
-/** @typedef {import('../ts/camera_hybrid.generated.ts')} Gen */
-/** @typedef {Parameters<import('../ts/camera_hybrid.generated.ts').CreateCameraHost>[1]} Status */
-/** @typedef {import('../ts/camera_hybrid.generated.ts').CameraSessionConfig} CameraSessionConfig */
-/** @typedef {import('../ts/camera_hybrid.generated.ts').CameraFormatInfo} CameraFormatInfo */
-/** @typedef {import('../ts/camera_hybrid.generated.ts').CameraSessionState} CameraSessionState */
+/** @typedef {import('../ts/camera_hybrid.generated.js')} Gen */
+/** @typedef {Parameters<import('../ts/camera_hybrid.generated.js').CreateCameraHost>[1]} Status */
+/** @typedef {import('../ts/camera_hybrid.generated.js').CameraSessionConfig} CameraSessionConfig */
+/** @typedef {import('../ts/camera_hybrid.generated.js').CameraFormatInfo} CameraFormatInfo */
+/** @typedef {import('../ts/camera_hybrid.generated.js').CameraSessionState} CameraSessionState */
 
 /** @type {Gen['CameraPosition']} */
 export const Position = { Back: 0, Front: 1, External: 2, Unknown: 3 };
