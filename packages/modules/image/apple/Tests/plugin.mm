@@ -11,6 +11,7 @@
 #import "NvAppleImagePlugin.h"
 #import "NvAppleNodePress.h"
 #import "NvAppleSceneReconciler.h"
+#import "NvAppleSupport.h"
 #import "RCTNvMacComponentView.h"
 
 #include <nv/host/nv02_writer.hpp>
@@ -315,6 +316,9 @@ void test_async_no_waiter_storm_resize_and_cancel() {
 
   nv::image::apple::shared_image_cache().clear();
   RCTNvMacComponentView *view = make_host_view(600, 450);
+  // The plugin decodes for device pixels (`backing_scale`: window, else main screen); boxes are
+  // sized so the decode targets 100x75 px and 512x384 px at any scale.
+  const float px = 1.0f / static_cast<float>(nv::apple::backing_scale(view));
 
   Nv02Writer w;
   uint64_t frame = 0u;
@@ -322,7 +326,7 @@ void test_async_no_waiter_storm_resize_and_cancel() {
   w.define_resource(10u, nv::image::kImageSrcKind, url1);
   set_box(w, 1u, 600.0f, 450.0f);
   w.create(2u);
-  set_box(w, 2u, 100.0f, 75.0f);
+  set_box(w, 2u, 100.0f * px, 75.0f * px);
   set_image(w, 2u, 10u, NV_IMAGE_FIT_CONTAIN);
   const std::array<uint32_t, 1> kOne = {2u};
   w.set_children(1u, kOne);
@@ -343,7 +347,7 @@ void test_async_no_waiter_storm_resize_and_cancel() {
   CHECK(max_backing_edge(iv.image) <= 128u);
 
   // Resize box from 100x75 -> 512x384 in delta frame: crosses bucket (128 -> 512) and upgrades decode.
-  set_box(w, 2u, 512.0f, 384.0f);
+  set_box(w, 2u, 512.0f * px, 384.0f * px);
   CHECK(submit(view, w, frame));
   nv::image::apple::shared_image_cache().drain();
   pump_main(30);
