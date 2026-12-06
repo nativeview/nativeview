@@ -47,6 +47,19 @@ Every `nv dev` session writes `<target_dir>/nv-dev/<xxh64(repo_root)>-<package>/
 6. **Stage-by-Stage Telemetry:** Every committed frame records `FrameTiming` (`reconcile_us`, `encode_us`, `apply_us`, `layout_us`, `diff_us`, `mount_us`) and exports Chrome/Perfetto JSON traces (`cargo xtask bench --trace bench.trace.json`).
 7. **Fast local source guards:** Run `cargo run --locked -p nativeview-arch-invariants --bin land-guards` to check placement growth (`NV_PLACEMENT_BASE..NV_PLACEMENT_HEAD`) plus backend/host production LOC ratchets without linking the full `placement` test dev-dependencies. The `placement-growth.yml` workflow checks every push to `main` in CI. For an uncommitted local run, pass justifications as `NV_PLACEMENT_GROWTH="<TABLE> <key>: <reason>;…"`.
 
+## Verification Gates (`scripts/check-all.sh`)
+
+| Gate | Command | Runs | Warm wall time |
+| :--- | :--- | :--- | :--- |
+| **Quick (pre-landing)** | `./scripts/check-all.sh --quick` | Core tier + diff-selected platform suites | ~10 min warm (599 s measured at load avg 85; core tier only) |
+| **Full** | `./scripts/check-all.sh` | Every suite the machine has a toolchain for | 30+ min |
+| **CI** | `.github/workflows/ci.yml` | Every suite on Linux / macOS / Windows runners | — |
+
+- **Core tier (always in quick):** arch invariants (minus the scaffold roundtrip), ABI codegen + `--check` parity, ABI layout checks, host-cxx (ASan/UBSan) and host-ts runtimes, Clippy `--workspace --all-targets` (type-checks every bench), workspace tests + feature variants, and, in a **background lane** concurrent with the cargo lane, ast-grep `test` + `scan`, `cargo deny check`, host-ts and the Python script tests. Cargo stages stay sequential in the foreground: they serialize on the target-dir lock anyway, and one build at a time bounds memory.
+- **Platform tier (diff-selected in quick):** each suite owns path globs (`suite_paths` in `scripts/check-select.sh`); quick runs it only when `git diff <merge-base with --base, default origin/main>` plus uncommitted and untracked files (both sides of a move) touch one, and prints `[quick] <suite> selected: diff touches <file>`. Otherwise the summary shows `SKIP full gate only`. Force suites with `--with android,swiftui` (`--with all` = full coverage at quick ordering). Ids: `scaffold bench host-swift host-java host-dart skia rpc wasm wasip2 web-e2e windows qt gtk native-modules os-modules macos ios android-jni android swiftui flutter`. A typo in an id exits 2 instead of skipping; without a merge-base (shallow clone, wrong `--base`) every platform suite runs.
+- **Why the split is safe:** shared core inputs (`packages/core/{abi,codegen,runtime,host-cxx}`) are covered in quick by codegen parity and the host-cxx/ts runtimes; their platform consumers (Gradle/Compose, Xcode/SwiftUI, Flutter, MinGW, Qt/GTK, WASM bundle + CDP E2E, Criterion runs, the `nv new module` compile roundtrip) run in the full gate and CI. Add a path glob to `suite_paths` when a suite gains an input outside its globs; `scripts/tests/test_check_select.py` checks every `quick_skip` id in `check-all.sh` is known.
+- **Timing:** every suite records its wall time in the summary table; the totals line prints the gate's wall time. Profile a slow stage before moving it out of quick.
+
 ## Canonical Build, Test & Benchmark Commands
 
 ```bash

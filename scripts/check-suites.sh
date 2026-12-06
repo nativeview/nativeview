@@ -201,18 +201,37 @@ detect_java_home() {
 
 # --- Suite definitions ------------------------------------------------------
 
+# Every arch-invariants test except the `module_scaffold_roundtrip` binary (skipped by exact name,
+# listed from the binary itself): that one runs in "Module scaffold roundtrip".
 suite_arch_invariants() {
   cd "$REPO_ROOT"
-  cargo test --locked -p nativeview-arch-invariants
-  # [INV:module-scaffold-roundtrip]: build, lint and test the `nv new module` output (~1.5 min warm).
-  if [ "${QUICK_MODE:-0}" -eq 0 ]; then
-    cargo test --locked -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --ignored
+  local -a skips=()
+  local name
+  while IFS= read -r name; do
+    skips+=(--skip "$name")
+  done < <(cargo test --locked -q -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --list --format terse 2>/dev/null \
+    | sed -n 's/: test$//p')
+  if [ "${#skips[@]}" -eq 0 ]; then
+    echo "error: could not list the module_scaffold_roundtrip tests" >&2
+    return 1
   fi
+  cargo test --locked -p nativeview-arch-invariants -- --exact "${skips[@]}"
 }
 
+# [INV:module-scaffold-roundtrip]: the scaffold output laid over the tree passes every repository
+# guard (~1.5 min: one full guard run per shape), and builds, lints and tests (`#[ignore]`d, ~1.5 min).
+suite_module_scaffold_roundtrip() {
+  cd "$REPO_ROOT"
+  cargo test --locked -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --include-ignored
+}
+
+# Both halves always run: a failing rule self-test must not hide scan findings.
 suite_ast_grep() {
   cd "$REPO_ROOT"
-  ast-grep test && ast-grep scan
+  local status=0
+  ast-grep test || status=1
+  ast-grep scan || status=1
+  return "$status"
 }
 
 suite_cargo_deny() {
@@ -224,27 +243,21 @@ suite_rust_clippy() {
   cd "$REPO_ROOT"
   cargo clippy --locked --workspace --all-targets -- -D warnings
   cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
-  if has_wasm_target; then
-    cargo clippy --locked -p nativeview-web-shell -p nativeview-docs-site --target wasm32-unknown-unknown -- -D warnings
-    cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --no-default-features --lib -- -D warnings
-    cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --features dev --lib -- -D warnings
-    cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --features multi-window --lib -- -D warnings
-    cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime --all-features --lib -- -D warnings
-    cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-issues-client --features browser --lib -- -D warnings
-    cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink --features tv-web --lib -- -D warnings
-  fi
 }
 
 suite_rust_workspace() {
   cd "$REPO_ROOT"
-  cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
-  cargo test --workspace --exclude nativeview-arch-invariants
+  # The cdylibs the native hosts load (macOS / desktop live tests, Tier-2 hot swap).
+  cargo build --locked -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
+  cargo test --locked --workspace --exclude nativeview-arch-invariants
   cargo test --locked -p nativeview-backend-web-runtime --all-features
   cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus_tests
-  cargo bench --no-run
-  if [ "$QUICK_MODE" -eq 0 ]; then
-    cargo bench --workspace
-  fi
+}
+
+# Criterion runs (bench profile). Clippy `--all-targets` type-checks every bench in --quick.
+suite_rust_benches() {
+  cd "$REPO_ROOT"
+  cargo bench --locked --workspace
 }
 
 suite_skia_desktop_shell() {
@@ -310,6 +323,14 @@ check_web_shell_wasm_matrix() {
 
 suite_rust_wasm() {
   cd "$REPO_ROOT"
+  cargo clippy --locked -p nativeview-web-shell -p nativeview-docs-site --target wasm32-unknown-unknown -- -D warnings
+  local features
+  for features in --no-default-features "--features dev" "--features multi-window" --all-features; do
+    # shellcheck disable=SC2086 # `features` is one or two words on purpose.
+    cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-backend-web-runtime $features --lib -- -D warnings
+  done
+  cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-issues-client --features browser --lib -- -D warnings
+  cargo clippy --locked --target wasm32-unknown-unknown -p nativeview-example-kitchen-sink --features tv-web --lib -- -D warnings
   check_web_shell_wasm_matrix
   cargo check --locked -p nativeview-docs-site --target wasm32-unknown-unknown
   cargo check --locked -p nativeview-hash -p nativeview-rpc -p nativeview-server -p nativeview-query -p nativeview-http-web -p nativeview-query-view -p nativeview-example-issues-api -p nativeview-example-issues-client --target wasm32-unknown-unknown
@@ -424,7 +445,7 @@ cmake_build_host() {
 
 suite_macos_appkit() {
   local build_dir="$BUILD_ROOT/macos-shell"
-  cmake_build_host hosts/macos-shell macos-shell
+  cmake_build_host hosts/macos-shell macos-shell  # dylibs: built by "Rust workspace" (always runs)
   if otool -L "$build_dir/nv_macos_shell" | grep -E 'WebKit|AVFoundation|CoreMedia'; then
     echo "error: default nv_macos_shell unexpectedly linked optional module frameworks" >&2
     return 1

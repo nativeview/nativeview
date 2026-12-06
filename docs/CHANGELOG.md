@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Diff-Selected Quick Gate & Green Lint/Deny Baseline
+
+- `./scripts/check-all.sh --quick` is now a pre-landing gate of ~10 min warm under a load average of 85 (599 s: arch invariants 157 s, Clippy 142 s, codegen 100 s, host-cxx 100 s, workspace 96 s; was ~28 min): a core tier (arch invariants, codegen parity, ABI checks, host-cxx/ts, Clippy, workspace tests) plus only the platform suites whose owned path globs (`scripts/check-select.sh` `suite_paths`) the diff vs the `origin/main` merge-base, uncommitted and untracked files touch; `--with <ids>` forces suites, `--base` changes the base. ast-grep, cargo-deny, host-ts and the Python tests run in a background lane concurrent with the sequential cargo lane. Every suite reports its wall time; the totals line prints the gate's.
+- Moved out of quick (still in the full gate and CI): Gradle/Compose, SwiftUI/Xcode, Flutter, MinGW/Windows, Qt/GTK, native/OS module CTests, macOS/iOS hosts, WASM clippy + bundle + CDP E2E, RPC/Hyper matrix, Skia shell, Criterion runs, host Swift/Java/Dart and the `module_scaffold_roundtrip` binary (~100 s of the 120 s arch-invariants stage; its own `scaffold` suite, selected by scaffold/xtask/codegen/arch-invariants changes, also runs the ignored compile roundtrip).
+- `ast-grep test` green again: the rename (`9b8aa12dc`) rewrote rule test sources without their snapshot byte offsets; offsets regenerated (only `start`/`end` lines changed). The ast-grep suite now runs `scan` even when `test` fails.
+- `cargo deny check` green: `fnv` ban scoped to `wrappers = ["h2"]` (hyperium/h2#1022), `allow-wildcard-paths = true` for unpublished/dev path deps, curve25519-dalek 5.1.0 (RUSTSEC-2026-0620).
+- host-ts `draw_list.test.ts` imports `../src` instead of the unbuilt package `dist/`.
+
+---
+
 ## Generated `<Table>Value` Types (`#[derive(NvTable)]`)
 
 - `#[derive(NvTable)]` now emits one owned, value-compared `<Table>Value` per table, beside `<Table>Ref` / `<Table>Mut`: `Str` → `String`, `Res<R>` → `Option<R>`, scalars as declared, and every field of an `#[nv_table(inherited)]` table wrapped in `Option` (`None` → `clear_*`, inherit). `Default` decodes each scalar from `DESC.defaults` (the words `default_words` / `clear_*` read, so it can never drift from `#[default(..)]`); `PartialEq` compares `f32` / `f64` bitwise (also inside `Option`); `Clone` / `Debug` / `PartialEq` / `Eq` hold behind higher-ranked bounds on each field's inner type (no opt-out attribute); `Copy` when the table has no `Str` / `Res` field; `write(&self, tx, node)` goes through the edit builder. New `nativeview_store::TableValue` trait and `nativeview_view::table_value(prop)` modifier.

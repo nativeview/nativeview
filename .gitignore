@@ -1,12 +1,13 @@
 # Build artifacts
+# Gradle project caches and Python bytecode, wherever a build or test leaves them.
+.gradle/
+__pycache__/
 /target
 /build
 /cxx/build
 /.dart_tool/
 /pubspec.lock
-build-logic/.gradle/
 build-logic/build/
-gradle/.gradle/
 gradle/android-runtime/build/
 gradle/build/
 packages/modules/camera/flutter/darwin/nv_camera_vendor/
@@ -14,17 +15,14 @@ packages/core/host-cxx/build/
 hosts/*/build/
 packages/backends/*/.build/
 packages/packs/*/.build/
-packages/backends/android/.gradle/
 packages/backends/android/.kotlin/
 packages/backends/android/build/
-packages/backends/compose/.gradle/
 packages/backends/compose/.kotlin/
 packages/backends/compose/build/
 packages/backends/flutter/.dart_tool/
 packages/backends/flutter/pubspec.lock
 packages/backends/flutter/build/
 packages/packs/*/.dart_tool/
-packages/packs/*/.gradle/
 packages/packs/*/.kotlin/
 packages/packs/*/pubspec.lock
 packages/packs/*/build/
@@ -35,11 +33,9 @@ packages/modules/*/dart/.dart_tool/
 packages/modules/*/dart/pubspec.lock
 packages/modules/*/dart/build/
 packages/modules/*/android/.cxx/
-packages/modules/*/android/.gradle/
 packages/modules/*/android/.kotlin/
 packages/modules/*/android/build/
 packages/modules/*/android/local.properties
-packages/modules/*/compose/.gradle/
 packages/modules/*/compose/.kotlin/
 packages/modules/*/compose/build/
 packages/modules/*/compose/local.properties
@@ -69,7 +65,6 @@ packages/modules/*/compose/local.properties
 # Mobile & desktop shells
 hosts/ios-shell/Pods/
 hosts/ios-shell/*.xcworkspace
-hosts/android-shell/.gradle/
 hosts/android-shell/build-host/
 hosts/android-shell/local.properties
 
