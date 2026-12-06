@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use nativeview_abi::{NvModStatus, SurfaceId, SurfaceToken};
 use nativeview_app_scene::spec::AppSceneBackend as Browser;
 use nativeview_app_scene::{
-    emit_app_scene_surface_lifecycle, AppPresence, AppSceneBackend, AppSceneCapabilities,
+    emit_app_scene_surface_lifecycle, AppPresence, AppSceneCapabilities,
     DirectAppSceneClient, DismissPolicy, DisplayInfo, FlyoutAnchorKind, FlyoutEdge,
     FlyoutReanchorSpec, SceneState, ScreenRect, Size2f, SurfaceLifecycleKind, SurfaceOpenSpec,
     SurfaceRole,
@@ -191,7 +191,7 @@ fn ssr_headless_reports_all_false_capabilities_and_unsupported_without_panics() 
     assert!(!caps.supports_status_item_anchor && !caps.supports_global_positioning && !caps.supports_sheet);
     assert!(!caps.supports_pip && !caps.supports_backdrop_material && !caps.supports_app_badge);
 
-    assert!(matches!(scene.set_app_presence(AppPresence::Standard), Err(ServiceError::Unsupported)));
+    assert_eq!(scene.set_app_presence(AppPresence::Standard), Err(NvModStatus::Unsupported));
     assert_eq!(scene.set_app_badge(Some("3".into())), Err(NvModStatus::Unsupported));
     assert_eq!(scene.badge(), None, "a rejected badge is not recorded");
     assert_eq!(scene.request_app_quit(), Err(NvModStatus::Unsupported));

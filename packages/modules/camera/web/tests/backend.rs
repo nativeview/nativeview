@@ -335,13 +335,7 @@ fn contract_validates_and_applies_the_camera_policy() {
             Box::new(move |r| *out_c.lock().unwrap() = Some(r)),
             move |_id, passed, done| {
                 *seen_c.lock().unwrap() = Some(passed);
-                done(Ok(CapturedPhoto {
-                    bytes: Vec::new(),
-                    mime_type: String::new(),
-                    width: 0,
-                    height: 0,
-                    saved_path: None,
-                }));
+                done(Ok(CapturedPhoto::default()));
                 None
             },
         );
@@ -363,13 +357,7 @@ fn contract_validates_and_applies_the_camera_policy() {
             Box::new(|_| {}),
             move |_id, passed, done| {
                 *seen_c.lock().unwrap() = Some(passed.quality);
-                done(Ok(CapturedPhoto {
-                    bytes: Vec::new(),
-                    mime_type: String::new(),
-                    width: 0,
-                    height: 0,
-                    saved_path: None,
-                }));
+                done(Ok(CapturedPhoto::default()));
                 None
             },
         );
