@@ -19,7 +19,9 @@ STAGE_PACKAGE_SPEC=""
 XCFRAMEWORK_SHA256="${NV_XCFRAMEWORK_SHA256:-}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REGISTRY_URL="https://registry.npmjs.org"
-MAX_WAIT_SECONDS=180
+# A first publish of a new package can take minutes to appear (npm processes it before indexing;
+# @nativeview/host@0.1.0-rc.1 took ~4 min), so wait up to 15 min per package.
+MAX_WAIT_SECONDS="${NV_NPM_MAX_WAIT_SECONDS:-900}"
 
 usage() {
   cat <<'EOF'
