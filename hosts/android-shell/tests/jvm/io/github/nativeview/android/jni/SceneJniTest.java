@@ -505,7 +505,7 @@ public final class SceneJniTest {
         c.eq(NativeRuntime.tick(h, 0f, null), 0, "relayout with the measurer");
         s = scene.acquire();
         final int ti = s.resolve(title);
-        c.that(s.width(ti) == 90f && s.height(ti) == 20f, "host measurer sizes the title: " + s.width(ti) + "x" + s.height(ti));
+        c.that(s.width(ti) == 10f * "Hello NV".length() && s.height(ti) == 20f, "host measurer sizes the title: " + s.width(ti) + "x" + s.height(ti));
         c.that(measured.contains("Hello NV") && measured.stream().anyMatch(t -> t.startsWith("Row")), "measurer sees every text leaf");
         c.that(!Float.isNaN(lastStyle[2]) && lastStyle[2] >= 0f, "max width contract");
         final int row0 = s.resolve(fx.id("row0"));

@@ -438,7 +438,7 @@ public final class EventsJniTest {
 
                 // 3. applyHotPatch (valid hot-patch DevStatus frame + malformed rejection)
                 final BinWriter hotPatch = new BinWriter();
-                final byte[] hotPatchMagic = "NV_HOT_PATCH\0\0\0".getBytes(StandardCharsets.US_ASCII);
+                final byte[] hotPatchMagic = "NV_HOT_PATCH\0\0\0\0".getBytes(StandardCharsets.US_ASCII);
                 hotPatch.raw(hotPatchMagic, 0, hotPatchMagic.length);
                 hotPatch.u8(2); // HOT_PATCH_VERSION v2
                 hotPatch.u8(3); // DevStatus variant
