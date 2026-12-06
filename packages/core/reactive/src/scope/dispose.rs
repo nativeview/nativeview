@@ -84,11 +84,11 @@ pub(crate) fn dispose_scope_inner(
                 continue;
             }
             // Mark Disposing immediately so any subsequent checks see `is_alive == false`.
-            core.scopes.nodes[sid.index as usize].state = ScopeState::Disposing;
+            core.scopes.records[sid.index as usize].state = ScopeState::Disposing;
             stack.push((sid, true));
-            let child_count = core.scopes.nodes[sid.index as usize].children.len();
+            let child_count = core.scopes.records[sid.index as usize].children.len();
             for i in 0..child_count {
-                let child = core.scopes.nodes[sid.index as usize].children[i];
+                let child = core.scopes.records[sid.index as usize].children[i];
                 if core.scopes.is_alive(child) {
                     stack.push((child, false));
                 }
@@ -96,10 +96,10 @@ pub(crate) fn dispose_scope_inner(
         }
 
         // Detach target from its parent's children list.
-        if let Some(parent_id) = core.scopes.nodes[target.index as usize].parent
+        if let Some(parent_id) = core.scopes.records[target.index as usize].parent
             && core.scopes.is_alive(parent_id)
         {
-            core.scopes.nodes[parent_id.index as usize]
+            core.scopes.records[parent_id.index as usize]
                 .children
                 .retain(|&c| c != target);
         }
@@ -112,7 +112,7 @@ pub(crate) fn dispose_scope_inner(
         scope_list.drain_fifo(|sid| {
             post_copy.push(sid);
             let core = &mut *core;
-            let node = &mut core.scopes.nodes[sid.index as usize];
+            let node = &mut core.scopes.records[sid.index as usize];
             node.children.clear();
             for tid in node.owned_tasks.drain(..) {
                 if let Some(fut) = core.executor.cancel_and_take_task(tid) {
@@ -252,7 +252,7 @@ pub(crate) fn dispose_scope_inner(
 
         // Bump generation and recycle scope indices (never recycle ROOT index 0 into free_list).
         scopes_postorder.drain_fifo(|sid| {
-            let node = &mut core.scopes.nodes[sid.index as usize];
+            let node = &mut core.scopes.records[sid.index as usize];
             if node.generation == sid.generation {
                 node.generation = next_gen(node.generation);
                 node.state = ScopeState::Dead;

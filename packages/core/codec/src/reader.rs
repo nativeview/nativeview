@@ -87,6 +87,12 @@ impl<'a> ByteReader<'a> {
         Ok(out)
     }
 
+    /// Advances past `len` bytes without inspecting them (`Truncated` if fewer remain).
+    #[inline]
+    pub fn skip(&mut self, len: usize) -> Result<(), CodecError> {
+        self.read_exact(len).map(|_| ())
+    }
+
     #[inline]
     pub fn expect_magic<const N: usize>(&mut self, magic: &[u8; N]) -> Result<(), CodecError> {
         let got = self.read_exact(N)?;
@@ -189,6 +195,19 @@ impl<'a> ByteReader<'a> {
     #[inline]
     pub fn read_f64_raw(&mut self) -> Result<f64, CodecError> {
         Ok(f64::from_le_bytes(self.read_array::<8>()?))
+    }
+
+    /// Appends `count` raw little-endian `u32` words to `out` with one bounds check and one
+    /// reservation (`Truncated` before any allocation if fewer than `count * 4` bytes remain).
+    pub fn read_u32_words_into(&mut self, count: usize, out: &mut Vec<u32>) -> Result<(), CodecError> {
+        let byte_len = count.checked_mul(4).ok_or(CodecError::LenOverflow {
+            len: count,
+            max: usize::MAX / 4,
+        })?;
+        let bytes = self.read_exact(byte_len)?;
+        out.reserve(count);
+        out.extend(bytes.as_chunks::<4>().0.iter().map(|&w| u32::from_le_bytes(w)));
+        Ok(())
     }
 
     /// Reads a `u32` sequence length bounded by `max` AND guaranteed to fit `min_elem_bytes`

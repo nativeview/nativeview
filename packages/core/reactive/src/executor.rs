@@ -372,7 +372,7 @@ where
             let id = core
                 .executor
                 .spawn(scope, &rt.surface_wake, Box::pin(future));
-            core.scopes.nodes[scope.index as usize].owned_tasks.push(id);
+            core.scopes.records[scope.index as usize].owned_tasks.push(id);
             id
         };
         // Invoke `host_waker.wake()` strictly AFTER dropping `rt.core.borrow_mut()` so
@@ -391,7 +391,7 @@ pub fn register_drain_hook(scope: ScopeId, hook: impl Fn() + 'static) -> Option<
             return None;
         }
         let id = core.executor.add_drain_hook(scope, Rc::new(hook));
-        core.scopes.nodes[scope.index as usize]
+        core.scopes.records[scope.index as usize]
             .owned_drain_hooks
             .push(id);
         Some(id)

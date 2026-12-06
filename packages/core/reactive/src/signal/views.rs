@@ -501,7 +501,7 @@ impl<T: 'static> CopyProp<T> {
                 });
                 DerivedPropId::new(idx, 1)
             };
-            core.scopes.nodes[scope.index as usize]
+            core.scopes.records[scope.index as usize]
                 .owned_derived_props
                 .push(id);
             Self {

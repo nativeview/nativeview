@@ -4,6 +4,7 @@
 use std::sync::OnceLock;
 
 use nativeview_abi::Key64;
+use nativeview_codec::ByteReader;
 use nativeview_hash::xxh64;
 
 use crate::id::ResourceId;
@@ -189,9 +190,8 @@ impl ResourceStore {
         }
 
         self.scratch.clear();
-        self.scratch.reserve(word_len);
-        for &chunk in bytes.as_chunks::<4>().0 {
-            self.scratch.push(u32::from_le_bytes(chunk));
+        if ByteReader::new(bytes).read_u32_words_into(word_len, &mut self.scratch).is_err() {
+            return Ok(false);
         }
 
         let old_len = self.entries.len();

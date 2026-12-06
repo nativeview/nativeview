@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Green `ast-grep scan`: Hand-Rolled Byte Decoding → `nativeview-codec`
+
+- All 40 `ast-grep scan` errors fixed at the root (no rule, glob or ignore changed). 36 `rust-no-private-slice-byte-readers`: every hand-rolled `from_le_bytes` decode outside the Tier-1 allowlist now goes through `ByteReader` or a codec helper — `StateSlab` snapshot header/slot headers/words (`SlotHeader::decode_le(&mut ByteReader)`, `From<CodecError> for SnapshotError`), scene-fact node-id / `F32x4` validation, P010 CPU decode (one `Y` and one `CbCr` reader per row; chroma read once per pixel pair), `FrameAck` payload, `custom_event_f64`, camera-web RGBA frame header (now overflow-checked), `nv.res.image_src` guard in the widgets publisher, `NV_OP001` outbox envelope, widget action payload words, SVG flat header/words, chart hash sink, and the CLI APK ZIP EOCD (now overflow-checked).
+- `nativeview-codec` extensions (tests + `CountingAlloc` guard): `ByteReader::skip`, `ByteReader::read_u32_words_into` (one bounds check before any reservation), `for_each_padded_le_word` (shared by `write_flat_op_bytes_words` and the chart hasher), `read_flat_op_padded_bytes` (byte form of a `StrSlice` block; `read_flat_op_str_bytes` builds on it). `WidgetActionPayload` encode/decode and `nativeview-store`'s resource define path reuse them instead of private loops.
+- Other 4: `OptInRubberBandBoundary` → `ExplicitRubberBandBoundary`, `OptSuspenseModifier` → `SuspenseIdModifier` (neither wraps an `Option`); reactive `ScopeNode` → `ScopeRecord` (a per-scope ownership record, not a scene node); the CMake parser lowercases command names with an audited `str::to_ascii_lowercase`.
+
+---
+
 ## `nv_get_interface` Exported Only From Leaf Packages
 
 - `cargo test --workspace` linked again: `nativeview-docs-site` (bin + tests) pulled in the kitchen-sink, studio-workspace, and its own `export_nv_app!` exports, so `ld64.lld` reported duplicate `nv_get_interface`. Feature unification enabled each app's default `cdylib-export` feature in every rlib consumer, and the private `mod cdylib_export` CGU trick only hid this from MSVC.

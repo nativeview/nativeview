@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use nativeview_abi::codec::{ByteReader, CodecError};
 use nativeview_cli::manifest::{AndroidShell, NvManifest};
 
 use super::bundle::{
@@ -53,15 +54,19 @@ pub(crate) fn append_stored_entries_to_zip(
     let min_eocd = buf.len().saturating_sub(22 + 65_535);
     let eocd_pos = (min_eocd..=buf.len() - 22)
         .rev()
-        .find(|&pos| u32::from_le_bytes([buf[pos], buf[pos + 1], buf[pos + 2], buf[pos + 3]]) == ZIP_EOCD_SIG)
+        .find(|&pos| ByteReader::new(&buf[pos..]).read_u32() == Ok(ZIP_EOCD_SIG))
         .ok_or_else(|| format!("ZIP EOCD record not found in '{}'", zip_path.display()))?;
 
-    let mut total_entries =
-        u32::from(u16::from_le_bytes([buf[eocd_pos + 10], buf[eocd_pos + 11]]));
-    let cd_size = u32::from_le_bytes([buf[eocd_pos + 12], buf[eocd_pos + 13], buf[eocd_pos + 14], buf[eocd_pos + 15]]) as usize;
-    let cd_offset = u32::from_le_bytes([buf[eocd_pos + 16], buf[eocd_pos + 17], buf[eocd_pos + 18], buf[eocd_pos + 19]]) as usize;
-    if cd_offset + cd_size > eocd_pos {
-        return Err(format!("corrupt ZIP central directory in '{}'", zip_path.display()));
+    // EOCD: `sig, disk, cd_disk, disk_entries: u16, total_entries: u16, cd_size: u32, cd_offset: u32`.
+    let corrupt = || format!("corrupt ZIP central directory in '{}'", zip_path.display());
+    let mut eocd = ByteReader::new(&buf[eocd_pos..]);
+    let (mut total_entries, cd_size, cd_offset) = (|| {
+        eocd.skip(10)?;
+        Ok::<_, CodecError>((u32::from(eocd.read_u16()?), eocd.read_u32()? as usize, eocd.read_u32()? as usize))
+    })()
+    .map_err(|_| corrupt())?;
+    if cd_offset.checked_add(cd_size).is_none_or(|end| end > eocd_pos) {
+        return Err(corrupt());
     }
 
     let mut cd_bytes = buf[cd_offset..cd_offset + cd_size].to_vec();

@@ -368,7 +368,7 @@ impl<T: 'static> Memo<T> {
                 });
                 MemoId::new(idx, 1)
             };
-            core.scopes.nodes[scope.index as usize].owned_memos.push(id);
+            core.scopes.records[scope.index as usize].owned_memos.push(id);
             Self::from_raw(id)
         })
     }

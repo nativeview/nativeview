@@ -421,7 +421,7 @@ impl View for StreamBoundaryView {
         match self.suspense_id {
             OptTextProp::Static(None) => {}
             other => {
-                node = node.with(OptSuspenseModifier(other));
+                node = node.with(SuspenseIdModifier(other));
             }
         }
         if let Some(slot_mod) = self.slot {
@@ -431,9 +431,9 @@ impl View for StreamBoundaryView {
     }
 }
 
-struct OptSuspenseModifier(OptTextProp);
+struct SuspenseIdModifier(OptTextProp);
 
-impl Modifier for OptSuspenseModifier {
+impl Modifier for SuspenseIdModifier {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
         apply_opt_text_prop(self.0, cx, node, |tx, n, id| {
             tx.edit::<StreamBoundaryTable>(n)

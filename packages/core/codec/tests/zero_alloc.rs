@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use nativeview_codec::{
-    call_sync_decode, encode_f32_stack, read_flat_op_str_bytes, read_flat_op_str_words_into,
+    call_sync_decode, encode_f32_stack, for_each_padded_le_word, read_flat_op_str_bytes, read_flat_op_str_words_into,
     try_with_stack_writer, validate_flat_op_str_words, with_stack_writer, write_flat_op_str_bytes,
     write_flat_op_str_words, ByteReader, ByteTransport, ByteWriter, CodecError, NvCodec,
     NvDecode, NvEncode, TransportError, DEFAULT_MAX_ITEMS,
@@ -284,4 +284,31 @@ fn flat_op_str_helpers_allocate_zero_bytes_in_steady_state() {
         allocs, 0,
         "steady-state flat_op_str encode/validate/decode must allocate 0 bytes"
     );
+}
+
+#[test]
+fn word_helpers_allocate_zero_bytes_when_warm_and_on_lying_counts() {
+    let bytes: Vec<u8> = (0..=255u8).cycle().take(1027).collect();
+    let mut words = Vec::with_capacity(256);
+    let ((), allocs) = count_allocs(|| {
+        for _ in 0..64 {
+            words.clear();
+            let mut r = ByteReader::new(&bytes);
+            r.skip(3).unwrap();
+            r.read_u32_words_into(256, &mut words).unwrap();
+            r.finish().unwrap();
+            let mut hash = 0u32;
+            for_each_padded_le_word(&bytes, |w| hash = hash.rotate_left(5) ^ w);
+            std::hint::black_box(hash);
+        }
+    });
+    assert_eq!(words.len(), 256);
+    assert_eq!(allocs, 0, "warm skip/read_u32_words_into/for_each_padded_le_word must not allocate");
+
+    // A lying word count fails its bounds check before reserving anything.
+    let mut cold = Vec::new();
+    let (res, lying_allocs) =
+        count_allocs(|| ByteReader::new(&bytes).read_u32_words_into(1 << 28, &mut cold));
+    assert!(matches!(res, Err(CodecError::Truncated { .. })));
+    assert_eq!(lying_allocs, 0);
 }

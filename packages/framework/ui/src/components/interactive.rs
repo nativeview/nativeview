@@ -3,6 +3,7 @@
 //! monotonic millisecond clock.
 
 use nativeview_abi::ColorRgba;
+use nativeview_codec::ByteReader;
 use nativeview_reactive::current_scope_id;
 use nativeview_store::{NodeId, Transaction, ValidatedEvent};
 use nativeview_style::TypedStyle;
@@ -258,8 +259,9 @@ impl Modifier for InteractionProps {
 /// Decodes an 8-byte little-endian finite `f64` from a custom event payload (e.g. `setnumericvalue`).
 #[inline]
 pub(crate) fn custom_event_f64(ev: &ValidatedEvent<'_>) -> Option<f64> {
-    let bytes: [u8; 8] = ev.custom_data().try_into().ok()?;
-    let value = f64::from_le_bytes(bytes);
+    let mut r = ByteReader::new(ev.custom_data());
+    let value = r.read_f64_raw().ok()?;
+    r.finish().ok()?;
     value.is_finite().then_some(value)
 }
 

@@ -82,7 +82,7 @@ impl<T: 'static> LocalSignal<T> {
                 });
                 LocalId::new(idx, 1)
             };
-            core.scopes.nodes[scope.index as usize].owned_local.push(id);
+            core.scopes.records[scope.index as usize].owned_local.push(id);
             Self {
                 index: id.index,
                 generation: id.generation,
@@ -358,7 +358,7 @@ impl<T: 'static> StoredValue<T> {
                 });
                 StoredId::new(idx, 1)
             };
-            core.scopes.nodes[scope.index as usize].owned_stored.push(id);
+            core.scopes.records[scope.index as usize].owned_stored.push(id);
             Self {
                 index: id.index,
                 generation: id.generation,

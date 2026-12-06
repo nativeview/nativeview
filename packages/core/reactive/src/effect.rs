@@ -237,7 +237,7 @@ fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
                 });
                 EffectId::new(idx, 1)
             };
-            core.scopes.nodes[scope.index as usize].owned_effects.push(id);
+            core.scopes.records[scope.index as usize].owned_effects.push(id);
             core.mark_effect_dirty(id, true);
             id
         };

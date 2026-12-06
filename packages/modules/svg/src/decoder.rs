@@ -6,6 +6,7 @@
 use std::mem::size_of;
 use std::sync::{Arc, OnceLock};
 
+use nativeview_codec::{ByteReader, CodecError};
 use nativeview_resources::{DecodedResource, DecoderChain, ResourceDecodeError, ResourceDecoder};
 
 use crate::{SvgPicture, VectorPathCmd, VectorShape, MAX_SVG_OPS};
@@ -62,19 +63,17 @@ impl ResourceDecoder<SvgPicture, ()> for SvgFlatResourceDecoder {
         if bytes.len() < FLAT_HEADER_BYTES || !bytes.len().is_multiple_of(4) {
             return false;
         }
-        let word = |idx: usize| -> u32 {
-            let off = idx * 4;
-            u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]])
+        // Header words: `[op_count, _, _, view_x, view_y, view_w, view_h]`.
+        let header = || -> Result<bool, CodecError> {
+            let mut r = ByteReader::new(bytes);
+            if r.read_u32()? as usize > MAX_SVG_OPS {
+                return Ok(false);
+            }
+            r.skip(8)?;
+            let [vx, vy, vw, vh] = [r.read_f32_raw()?, r.read_f32_raw()?, r.read_f32_raw()?, r.read_f32_raw()?];
+            Ok([vx, vy, vw, vh].iter().all(|v| v.is_finite()) && vw > 0.0 && vh > 0.0)
         };
-        let op_count = word(0) as usize;
-        if op_count > MAX_SVG_OPS {
-            return false;
-        }
-        let vx = f32::from_bits(word(3));
-        let vy = f32::from_bits(word(4));
-        let vw = f32::from_bits(word(5));
-        let vh = f32::from_bits(word(6));
-        vx.is_finite() && vy.is_finite() && vw.is_finite() && vh.is_finite() && vw > 0.0 && vh > 0.0
+        header().unwrap_or(false)
     }
 
     fn decode(
@@ -85,7 +84,8 @@ impl ResourceDecoder<SvgPicture, ()> for SvgFlatResourceDecoder {
         if !self.can_decode(bytes) {
             return None;
         }
-        let words: Vec<u32> = bytes.as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w)).collect();
+        let mut words = Vec::new();
+        ByteReader::new(bytes).read_u32_words_into(bytes.len() / 4, &mut words).ok()?;
         match SvgPicture::from_words(&words) {
             Some(pic) => {
                 let cost = estimate_picture_bytes(&pic).max(bytes.len());

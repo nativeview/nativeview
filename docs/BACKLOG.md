@@ -16,7 +16,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P0 — Green Quick Gate (`./scripts/check-all.sh --quick`)
 
-- [ ] **`ast-grep scan` violations (40 errors, red on `main` CI)**: 36 `rust-no-private-slice-byte-readers` (hand-rolled `from_le_bytes` → `nativeview_codec::ByteReader`; `reactive/state_slab`, `cli/build/android/view.rs`, `widgets/store`, `runtime/scene_fact_reader.rs`, `resources/external_frame/cpu_decode.rs`, `svg`, `charts`, `camera/web`, `wire-core`, …), 2 `rust-no-opt-wrapper-types` (`OptSuspenseModifier` web-html, `OptInRubberBandBoundary` scroll-physics), 1 `rust-no-noderow-heap-fields`, 1 `rust-no-owned-ascii-lowercase-evasion`.
 - [ ] **`cargo test --workspace` link failure**: duplicate `nv_get_interface` (`ld64.lld`) and the `nativeview-web-shell` `wasm_dom_tests` compile failure.
 - [ ] **arch-invariants guard runtime**: one full `run_repo_guards` pass over a repo overlay costs ~30–60 s under load; `module_scaffold_roundtrip` does ~7 of them (now outside the quick core tier). Incremental guard runs (re-check only the overlaid files' guards) would bring it back into quick.
 
