@@ -152,25 +152,38 @@ The call-based API stays, for programmatic haptics: a success tick after a save 
 
 **Automated**
 
-- `nativeview-haptics` unit and integration tests:
-  - the `nv.haptic` row round-trips, and the modifier writes it;
-  - the interceptor fires exactly once per touch or pen `Press` (`MemoryHaptics` log);
-  - it does not fire for mouse, keyboard or AT `Press`, for a disabled subtree, for `ContextMenu` / long press, or for a tap lost to scroll or drag (driven through the core gesture arena);
-  - `Unsupported` is swallowed;
-  - `CountingAlloc` guard: 0 allocations per press in steady state.
-- `nativeview-backend-web` unit tests: the decoration child survives child reconciliation, retagging and hydration, and is removed on detach and unmount.
-- `nativeview-haptics-web` wasm DOM tests (overlay capability forced on):
-  - the overlay appears only on rows that qualify;
-  - it is absent on `a[href]`, submit buttons, nodes with interactive descendants and draggable nodes;
-  - the switch is disabled while the owner is;
-  - a label click gives exactly one `Press` on the owner and no `input` / `change` reaches the root;
-  - it is absent from SSR HTML and present after hydration.
-- web E2E (`run.mjs`, Playwright WebKit with `hasTouch`):
-  - DOM structure;
-  - one `Press` per tap;
-  - a touch scroll that starts on the overlay scrolls;
-  - Tab focus order is unchanged.
-- Each platform host's existing haptics tests cover the style mapping. Android gets new tests for the `performHapticFeedback` mapping and the API < 30 fallback.
+- `nativeview-haptics` unit and integration tests (`tests/declarative.rs`):
+  - the 1-word `nv.haptic` row round-trips all 4 triggers × 12 styles, and `NodeHapticExt` / `view!` writes it;
+  - the interceptor fires for **all** input modalities (touch, pen, mouse, keyboard, AT activation);
+  - `PressPhase::Down` fires immediately on `PointerDown` (not on `Press`); `LongPress` fires strictly on `ContextMenu` (never on `Press`);
+  - disabled subtrees, nested plain inner pressables, and taps lost to scroll or drag (driven through the core gesture arena) stay silent;
+  - raw `PointerDown` over a `Press`-only haptic node calls `HapticsSpec::prepare`;
+  - `Unsupported` is swallowed and pre-dispatch fires even if an app's `on_press` handler panics;
+  - `CountingAlloc` guard: **0 allocations** per press + prepare in steady state across 10,000 haptic nodes (both `SurfaceRuntime` and `ReactiveSurface` Direct-FFI rebind).
+- `nativeview-backend-web` unit tests (`tests/decoration.rs`, `src/retag_tests.rs`): the decoration child survives child reconciliation, retagging and hydration (leaf + non-leaf), and is removed per-slot on detach and unmount.
+- `nativeview-haptics-web` DOM tests (`tests/overlay.rs`, overlay capability forced on & off):
+  - non-iOS attaches 0 overlays and emits 0 `.nv-haptic-host` rules;
+  - the overlay appears only on eligible `PressActivate` rows (absent on `PressDown`-only, `LongPress`-only, `Snap`-only, `a`, `draggable`, and nodes with interactive descendants);
+  - `.nv-haptic-host` (`position:relative`) is emitted only for `Layout::position == Position::Static`;
+  - the switch mirrors `disabled` via watched `Interaction` table;
+  - absent from SSR HTML and attaches cleanly post-hydration with 0 mismatches;
+  - 10,000 haptic nodes commit and tear down cleanly (0.04 s).
+- Browser E2E (`hosts/web-shell/e2e/haptics_overlay.mjs`, headless Chrome CDP, zero npm deps):
+  - single trusted click produces 1 root `Press`, 1 switch toggle, and 0 leaked `input`/`change` events;
+  - disabled switch stays silent;
+  - Tab focus order skips the hidden switch input;
+  - `touch-action: inherit` preserves scroll gestures.
+- Android (`AndroidDirectOsHostsTest`, Robolectric SDK 34 & SDK 29): verifies `View.performHapticFeedback` constants across all 12 styles, Compose `HapticFeedbackType` adapter (`packages/modules/haptics/compose`), API 29 fallbacks, `prepare`, and honest `UNSUPPORTED`.
+- Windows (`hosts/windows-shell/tests/direct_modules.cpp`): verifies all 12 HID Haptic Usage Page 0x0E waveform + intensity mappings, invalid-style rejection, and honest `NV_MOD_UNSUPPORTED` without hardware.
+
+**Measured performance (macOS arm64, Criterion `--quick` + `CountingAlloc`):**
+
+| Path | Median Latency | Allocations |
+|---|---:|---:|
+| `haptics_press_interceptor/press_to_backend` | 15.14 ns (15.06–15.46 ns) | 0 B |
+| `haptics_press_interceptor/press_to_direct_c_abi` | 18.85 ns (18.84–18.86 ns) | 0 B |
+| `haptics_press_interceptor/pointer_down_prepare_direct_c_abi` | 21.72 ns (21.71–21.73 ns) | 0 B |
+| Steady-state `SurfaceRuntime` + `ReactiveSurface` dispatch (10k haptic nodes) | — | 0 B (`CountingAlloc`) |
 
 **Manual real-device matrix** (physical tactile actuation cannot be observed in automation)
 
