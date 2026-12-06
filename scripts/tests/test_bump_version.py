@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -481,7 +482,11 @@ class BumpVersionTest(unittest.TestCase):
         bump_mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(bump_mod)
 
-        plans = bump_mod.plan_updates(REPO_ROOT, "0.1.0")
+        live = tomllib.loads((REPO_ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"][
+            "package"
+        ]["version"]
+        round_trip = ("9.9.9-rc.1", "9.9.9", live)
+        plans = bump_mod.plan_updates(REPO_ROOT, live)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             # Copy root pubspec.yaml + gradle/publish-settings.gradle.kts so discovery matches live repo.
@@ -498,7 +503,7 @@ class BumpVersionTest(unittest.TestCase):
                 shutil.copy2(src, dst)
 
             initial = _snapshot_tree(root)
-            for ver in ("0.1.0-rc.1", "0.2.0", "0.1.0"):
+            for ver in round_trip:
                 r = self._run_bump("--version", ver, "--repo-root", str(root))
                 self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
                 c = self._run_check(root, ver)
@@ -511,7 +516,7 @@ class BumpVersionTest(unittest.TestCase):
             for rel in _CRV.WAVE1_PUB_MANIFESTS:
                 cl_rel = Path(rel).with_name("CHANGELOG.md").as_posix()
                 self.assertIn(cl_rel, final_snap)
-                for ver in ("0.1.0-rc.1", "0.2.0", "0.1.0"):
+                for ver in round_trip:
                     self.assertIn(f"## {ver}", final_snap[cl_rel])
 
     def test_zero_legacy_prefix_in_bump_script_and_tests(self) -> None:
