@@ -374,7 +374,7 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nativeview_code
     let specs = discovered_specs(out_root)?;
     let module_layouts = discovered_module_layouts(out_root, &specs)?;
     files.extend(
-        nativeview_codegen::generate_policy_files(nativeview_xtask::policy_registry::POLICIES, &module_layouts)
+        nativeview_codegen::generate_policy_files(&nativeview_xtask::policy_registry::module_policies(), &module_layouts)
             .map_err(|e| format!("nv_policy codegen failed: {e}"))?,
     );
     files.extend(

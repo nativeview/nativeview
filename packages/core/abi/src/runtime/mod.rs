@@ -35,6 +35,11 @@ pub use focus::{
     NV_FOCUS_TRAVERSE_OUT_SCROLLED, NV_FOCUS_TRAVERSE_OUT_TRAPPED, NV_FOCUS_TRAVERSE_OUT_WRAPPED,
     NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW,
 };
+/// Every [`crate::policy::PolicyHome::Core`] policy family: rendered with the core ABI files
+/// (`nativeview_codegen::generate_all_abi_files`), so harnesses that materialize the host runtimes
+/// get them without a hand-kept list.
+pub const CORE_POLICIES: &[&crate::policy::Policy] = &[&GESTURE_POLICY];
+
 pub use gesture::{
     NvGestureSettings, DOUBLE_TAP_MS, GESTURE_POLICY, LONG_PRESS_MS, MAX_ACTIVE_POINTERS,
     MIN_FLING_DP_S, MOUSE_DRAG_SLOP_PX, TOUCH_SLOP_DP,

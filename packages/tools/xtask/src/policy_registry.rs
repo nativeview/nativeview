@@ -4,7 +4,7 @@
 //! pure-spec modules. `nativeview-arch-invariants` derives its `[INV:host-policy-single-source]`
 //! manifest and per-consumer read check from the same list.
 
-use nativeview_abi::policy::Policy;
+use nativeview_abi::policy::{Policy, PolicyHome};
 
 /// The registered policy families.
 pub const POLICIES: &[&Policy] = &[
@@ -17,3 +17,22 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_video::policy::VIDEO_POLICY,
     &nativeview_camera::policy::CAMERA_POLICY,
 ];
+
+/// The registered families `nv codegen abi` renders beyond the core ABI files: the module-homed
+/// ones (core-homed families ride with `generate_all_abi_files`).
+pub fn module_policies() -> Vec<&'static Policy> {
+    POLICIES.iter().copied().filter(|p| !matches!(p.home, PolicyHome::Core)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A core-homed family missing from `CORE_POLICIES` would never be generated.
+    #[test]
+    fn core_policies_are_exactly_the_core_homed_registry_entries() {
+        let core: Vec<_> = POLICIES.iter().filter(|p| matches!(p.home, PolicyHome::Core)).map(|p| p.family).collect();
+        let listed: Vec<_> = nativeview_abi::runtime::CORE_POLICIES.iter().map(|p| p.family).collect();
+        assert_eq!(core, listed);
+    }
+}

@@ -194,7 +194,7 @@ fn record_layouts_match_rustc_on_every_data_model() {
             continue;
         }
         let mut asserts = String::from(
-            "#![no_std]\n#![allow(unused_imports)]\nuse nativeview_abi::*;\nuse nativeview_abi::table::NvTableView;\n",
+            "#![no_std]\n#![allow(unused_imports)]\nuse nativeview_abi::*;\nuse nativeview_abi::runtime::*;\nuse nativeview_abi::table::NvTableView;\n",
         );
         for r in model.records.iter().chain(&runtime.records) {
             let rust_align = r.align.at(data_model).max(r.slab_align.unwrap_or(1));
