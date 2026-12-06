@@ -4228,6 +4228,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-runtime-cdylib"
+version = "0.1.0-rc.1"
+dependencies = [
+ "nativeview-runtime",
+]
+
+[[package]]
 name = "nativeview-scaffold"
 version = "0.1.0-rc.1"
 dependencies = [

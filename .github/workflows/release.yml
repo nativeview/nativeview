@@ -290,7 +290,7 @@ jobs:
           export MACOSX_DEPLOYMENT_TARGET=13.0
           for TARGET in aarch64-apple-darwin x86_64-apple-darwin; do
             test -f "target/${TARGET}/release/libnv_runtime.a"
-            cargo build --locked --release -p nativeview-cli -p nativeview-runtime --target "$TARGET"
+            cargo build --locked --release -p nativeview-cli -p nativeview-runtime-cdylib --target "$TARGET"
             cargo build --locked --release -p nativeview-skia-shell --target "$TARGET" --features skia-metal
             test -f "target/${TARGET}/release/libnv_runtime.a"
 
@@ -498,7 +498,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo rustc --locked --release -p nativeview-runtime --target "$TARGET" --crate-type staticlib
-          cargo build --locked --release -p nativeview-cli -p nativeview-runtime --target "$TARGET"
+          cargo build --locked --release -p nativeview-cli -p nativeview-runtime-cdylib --target "$TARGET"
           cargo build --locked --release -p nativeview-skia-shell --target "$TARGET" --features "$SKIA_FEATURE"
 
           BIN_PATH="target/${TARGET}/release/${BIN_NAME}"
@@ -540,7 +540,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           cargo rustc --locked --release -p nativeview-runtime --target $env:TARGET --crate-type staticlib
-          cargo build --locked --release -p nativeview-cli -p nativeview-runtime --target $env:TARGET
+          cargo build --locked --release -p nativeview-cli -p nativeview-runtime-cdylib --target $env:TARGET
           cargo build --locked --release -p nativeview-skia-shell --target $env:TARGET --features $env:SKIA_FEATURE
           cargo build --locked --release -p nativeview-accessibility-windows --target $env:TARGET
 

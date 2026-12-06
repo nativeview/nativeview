@@ -33,7 +33,7 @@ Framework-agnostic host runtime for `native-view-engine`.
   returning `const NvRuntimeApi*`. Link from native C/C++ hosts via `cxx/cmake/NvRuntime.cmake`
   (`nv::runtime`) + `packages/core/host-cxx/include/nv/host/runtime_session.hpp`, or build on
   demand with `cargo rustc -p nativeview-runtime --lib --crate-type staticlib`; dynamically loading
-  hosts (`dart:ffi`, JNI) use the `cdylib` built by default.
+  hosts (`dart:ffi`, JNI) use the `libnv_runtime` cdylib of `nativeview-runtime-cdylib` (`cargo build -p nativeview-runtime-cdylib`).
 
 ```rust
 use nativeview_abi::SurfaceId;

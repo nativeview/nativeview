@@ -54,7 +54,7 @@ NvCanvasView(
 ## Verification
 
 ```bash
-cargo build -p nativeview-runtime -p nativeview-host-fixtures
+cargo build -p nativeview-runtime-cdylib -p nativeview-host-fixtures
 cmake -S cxx/os-modules -B cxx/os-modules/build -DCMAKE_BUILD_TYPE=Debug -DNV_HOST_CXX_BUILD_TESTS=OFF
 cmake --build cxx/os-modules/build
 (cd packages/packs/standard-flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)

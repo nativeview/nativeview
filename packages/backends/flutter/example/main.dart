@@ -9,7 +9,7 @@ import 'package:nativeview_flutter/nativeview_flutter.dart';
 ///
 /// Build both libraries first from the repo root:
 /// ```bash
-/// cargo build -p nativeview-runtime -p nativeview-example-kitchen-sink
+/// cargo build -p nativeview-runtime-cdylib -p nativeview-example-kitchen-sink
 /// ```
 void main() {
   runApp(const NvCanvasExampleApp());

@@ -324,7 +324,7 @@ jobs:
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
           cargo run --locked -p nativeview-xtask -- codegen abi
           cargo run --locked -p nativeview-xtask -- codegen abi --check
-          cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace -p nativeview-runtime -p nativeview-host-fixtures
+          cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace -p nativeview-runtime-cdylib -p nativeview-host-fixtures
           # Shallow clone: the placement growth guard runs in the Linux job and the push workflow.
           cargo test --locked -p nativeview-arch-invariants -- --skip growth::placement_tables_only_shrink
           # Also runs every golden suite (see the Linux job).
@@ -424,7 +424,7 @@ jobs:
 
       - name: Test Apple Core, SwiftUI backend, visual component modules, and Standard Swift pack
         run: |
-          cargo build --locked -p nativeview-runtime -p nativeview-host-fixtures
+          cargo build --locked -p nativeview-runtime-cdylib -p nativeview-host-fixtures
           export NV_RUNTIME_LIB="$PWD/target/debug/libnv_runtime.dylib"
           export NV_HOST_FIXTURE_APP_LIB="$PWD/target/debug/libnativeview_host_fixture_app.dylib"
           swift test --package-path packages/backends/apple -Xswiftc -warnings-as-errors

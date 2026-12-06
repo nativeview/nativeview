@@ -12,9 +12,7 @@ categories = ["gui"]
 
 [lib]
 name = "nv_runtime"
-# `cdylib` for dynamically loaded hosts (Flutter `dart:ffi`, JNI); CMake builds the staticlib via
-# `cargo rustc --crate-type staticlib`.
-crate-type = ["rlib", "cdylib"]
+crate-type = ["rlib"]
 
 [features]
 default = ["wire"]

@@ -105,7 +105,7 @@ host_runtime_ffi_libs() {
     Darwin) dylib=dylib ;;
     *) dylib=so ;;
   esac
-  (cd "$HOST_RT_ROOT" && cargo build --locked -p nativeview-runtime -p nativeview-example-kitchen-sink -p nativeview-host-fixtures) || return 1
+  (cd "$HOST_RT_ROOT" && cargo build --locked -p nativeview-runtime-cdylib -p nativeview-example-kitchen-sink -p nativeview-host-fixtures) || return 1
   export NV_RUNTIME_LIB="$target_dir/libnv_runtime.$dylib"
   export NV_KITCHEN_SINK_LIB="$target_dir/libnativeview_example_kitchen_sink.$dylib"
   export NV_HOST_FIXTURE_APP_LIB="$target_dir/libnativeview_host_fixture_app.$dylib"

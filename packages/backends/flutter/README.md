@@ -51,7 +51,7 @@ See [example/main.dart](example/main.dart).
 ## Verification
 
 ```bash
-cargo build -p nativeview-runtime -p nativeview-example-kitchen-sink -p nativeview-host-fixtures
+cargo build -p nativeview-runtime-cdylib -p nativeview-example-kitchen-sink -p nativeview-host-fixtures
 (cd packages/backends/flutter && flutter analyze --fatal-infos && flutter test)
 ```
 

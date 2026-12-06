@@ -11,7 +11,7 @@ import XCTest
 final class NvLiveRuntimeTests: XCTestCase {
     private static func library(_ env: String) throws -> String {
         guard let path = ProcessInfo.processInfo.environment[env], !path.isEmpty else {
-            throw XCTSkip("\(env) unset: `cargo build -p nativeview-runtime -p nativeview-host-fixtures` and export it")
+            throw XCTSkip("\(env) unset: `cargo build -p nativeview-runtime-cdylib -p nativeview-host-fixtures` and export it")
         }
         return path
     }

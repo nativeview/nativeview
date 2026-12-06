@@ -2,7 +2,7 @@
 //
 // Loads `libnv_runtime`, the kitchen-sink app module, and the echo fixture app
 // (`NV_RUNTIME_LIB` / `NV_KITCHEN_SINK_LIB` / `NV_HOST_FIXTURE_APP_LIB`, else `<repo>/target/debug`;
-// build with `cargo build -p nativeview-runtime -p nativeview-example-kitchen-sink -p nativeview-host-fixtures`).
+// build with `cargo build -p nativeview-runtime-cdylib -p nativeview-example-kitchen-sink -p nativeview-host-fixtures`).
 import 'dart:convert' show jsonEncode;
 import 'dart:ffi' as ffi;
 import 'dart:io';
@@ -30,7 +30,7 @@ String _lib(String env, String stem) {
     }
   }
   throw StateError(
-      '$name not found: set $env or run `cargo build -p nativeview-runtime -p nativeview-example-kitchen-sink -p nativeview-host-fixtures`');
+      '$name not found: set $env or run `cargo build -p nativeview-runtime-cdylib -p nativeview-example-kitchen-sink -p nativeview-host-fixtures`');
 }
 
 void _expectStatus(Check c, NvRuntimeStatus status, void Function() body, String what) {

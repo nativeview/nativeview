@@ -82,7 +82,7 @@ class _CounterScreenState extends State<CounterScreen> {
 ```
 
 ```bash title="Run Flutter plugin tests (live runtime + kitchen sink)"
-cargo build -p nativeview-runtime -p nativeview-example-kitchen-sink
+cargo build -p nativeview-runtime-cdylib -p nativeview-example-kitchen-sink
 (cd packages/backends/flutter && flutter analyze --fatal-infos && flutter test)
 (cd packages/packs/standard-flutter && flutter analyze --fatal-infos && flutter test)
 ```

@@ -1,6 +1,6 @@
 /// Live `libnv_runtime` + kitchen-sink support shared by the widget tests that drive a real
 /// runtime. Libraries: `NV_RUNTIME_LIB` / `NV_KITCHEN_SINK_LIB` / `NV_HOST_FIXTURE_APP_LIB`, else
-/// `<repo>/target/debug` (`cargo build -p nativeview-runtime -p nativeview-example-kitchen-sink -p nativeview-host-fixtures`).
+/// `<repo>/target/debug` (`cargo build -p nativeview-runtime-cdylib -p nativeview-example-kitchen-sink -p nativeview-host-fixtures`).
 library;
 
 import 'dart:ffi' as ffi;
@@ -18,7 +18,7 @@ String runtimeLib(String env, String stem) {
   final name = Platform.isWindows ? '$stem.dll' : Platform.isMacOS ? 'lib$stem.dylib' : 'lib$stem.so';
   final path = '${Directory.current.path}/../../../target/debug/$name';
   if (!File(path).existsSync()) {
-    throw StateError('$name not found: set $env or run `cargo build -p nativeview-runtime -p nativeview-example-kitchen-sink`');
+    throw StateError('$name not found: set $env or run `cargo build -p nativeview-runtime-cdylib -p nativeview-example-kitchen-sink`');
   }
   return path;
 }

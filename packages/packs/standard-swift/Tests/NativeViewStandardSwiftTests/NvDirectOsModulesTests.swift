@@ -188,7 +188,7 @@ final class NvDirectOsModulesTests: XCTestCase {
 
     func testLiveRuntimeRegistrationAndCAbiRoundTrip() throws {
         guard let path = ProcessInfo.processInfo.environment["NV_RUNTIME_LIB"], !path.isEmpty else {
-            throw XCTSkip("NV_RUNTIME_LIB unset: `cargo build -p nativeview-runtime` and export it")
+            throw XCTSkip("NV_RUNTIME_LIB unset: `cargo build -p nativeview-runtime-cdylib` and export it")
         }
         guard let lib = dlopen(path, RTLD_NOW | RTLD_LOCAL),
               let sym = dlsym(lib, "nv_runtime_get_interface")

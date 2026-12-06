@@ -14,7 +14,7 @@ String _lib(String env, String stem) {
   final name = Platform.isWindows ? '$stem.dll' : Platform.isMacOS ? 'lib$stem.dylib' : 'lib$stem.so';
   final path = '${Directory.current.path}/../../../target/debug/$name';
   if (!File(path).existsSync()) {
-    throw StateError('$name not found: set $env or run `cargo build -p nativeview-runtime -p nativeview-host-fixtures`');
+    throw StateError('$name not found: set $env or run `cargo build -p nativeview-runtime-cdylib -p nativeview-host-fixtures`');
   }
   return path;
 }

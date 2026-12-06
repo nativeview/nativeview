@@ -445,7 +445,7 @@ class ReleaseWorkflowSpecTest(unittest.TestCase):
         apple_run_text = "\n".join(s.get("run", "") for s in apple_steps)
         self.assertIn("scripts/build-xcframework.sh --out dist/xcframework", apple_run_text)
         self.assertNotIn("cargo rustc", apple_run_text, "build-apple must reuse libnv_runtime.a from build-xcframework.sh")
-        self.assertIn("cargo build --locked --release -p nativeview-cli -p nativeview-runtime --target", apple_run_text)
+        self.assertIn("cargo build --locked --release -p nativeview-cli -p nativeview-runtime-cdylib --target", apple_run_text)
         self.assertIn("cargo build --locked --release -p nativeview-skia-shell --target \"$TARGET\" --features skia-metal", apple_run_text)
         self.assertNotIn("cargo xtask codegen abi", apple_run_text)
 

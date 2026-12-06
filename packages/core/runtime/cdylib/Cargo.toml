@@ -1,0 +1,23 @@
+[package]
+name = "nativeview-runtime-cdylib"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "`libnv_runtime.{dylib,so,dll}`: the dynamically loaded `nativeview-runtime` C ABI for Flutter `dart:ffi`, JNI, and native host tests"
+
+# A cdylib output has no metadata hash in its file name, so building it from `nativeview-runtime`
+# itself made every cargo invocation with a different feature unification rewrite the same
+# `libnv_runtime.dylib` and invalidate runtime and all of its dependents. Only invocations naming
+# this leaf write the file; CMake and the CLI build the staticlib via `cargo rustc --crate-type staticlib`.
+[lib]
+name = "nv_runtime"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+runtime = { package = "nativeview-runtime", path = ".." }
+
+[lints]
+workspace = true
