@@ -9,7 +9,7 @@
 
 #[cfg(not(target_arch = "wasm32"))] pub(crate) mod native;
 #[cfg(not(target_arch = "wasm32"))] pub(crate) mod native_parse;
-#[cfg(test)] mod tests;
+#[cfg(all(test, feature = "hydrate", not(target_arch = "wasm32")))] mod tests;
 #[cfg(target_arch = "wasm32")] pub(crate) mod wasm;
 
 use std::rc::Rc;

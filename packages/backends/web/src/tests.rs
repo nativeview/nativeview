@@ -96,7 +96,7 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     assert!(doc.contains("<style data-nv-base>"));
     assert!(doc.contains("<style data-nv-ssr"));
 
-    #[cfg(feature = "hydrate")]
+    #[cfg(all(feature = "hydrate", not(target_arch = "wasm32")))]
     {
         // Hydration seeds rule hashes with zero duplicate CSS rules.
         let hydrated = WebBackend::hydrate_from_ssr(&ssr);
@@ -123,7 +123,7 @@ fn web_backend_ssr_dedup_css_composite_fast_lane_hydrate_and_hot_patch() {
     assert!(after.style_css.contains("letter-spacing:1px;"));
 }
 
-#[cfg(feature = "hydrate")]
+#[cfg(all(feature = "hydrate", not(target_arch = "wasm32")))]
 #[test]
 fn pre_hydration_press_on_child_text_bubbles_to_interactive_parent_and_drops_stale() {
     use nativeview_abi::{EventBatchBuf, InteractionEvent};
