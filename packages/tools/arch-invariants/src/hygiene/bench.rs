@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use guppy::graph::BuildTargetId;
+use guppy::graph::{BuildTargetId, BuildTargetKind};
 use syn::visit::{self, Visit};
 
 use crate::ast_layout::file_contains_ident;
@@ -173,7 +173,14 @@ pub fn check_crate_benchmarks_and_alloc_guards(idx: &RepoIndex) -> BenchAllocRep
         let Some(dir) = pkg.source().workspace_path().map(|p| p.as_str().replace('\\', "/")) else {
             continue;
         };
+        // A library with no `rlib` output (a cdylib re-export leaf such as `libnv_runtime`) cannot be
+        // linked by a benchmark: its benchmarks live in the crate it re-exports.
+        let linkable = pkg.build_target(&BuildTargetId::Library).is_none_or(|lib| {
+            !matches!(lib.kind(), BuildTargetKind::LibraryOrExample(types)
+                if types.iter().all(|t| t == "cdylib" || t == "staticlib"))
+        });
         if pkg.is_proc_macro()
+            || !linkable
             || dir == "packages/tools/bench"
             || dir == "packages/tools/arch-invariants"
             || dir == "packages/nativeview"
