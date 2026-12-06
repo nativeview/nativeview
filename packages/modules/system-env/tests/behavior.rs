@@ -136,7 +136,7 @@ fn system_env_direct_typed_bridge_retained_replay_listeners_and_native() {
     assert_eq!(parse_locale_tag("POSIX", None, false).tag, "en-US");
 
     let native = NativeSystemEnv::new();
-    let nt = native.get_theme().unwrap();
+    let nt = ThemeSnapshot::from(native.get_theme().unwrap());
     let repr_c = nt.to_repr_c_bytes();
     assert_eq!(repr_c.len(), THEME_SNAPSHOT_REPR_C_LEN);
     assert_eq!(ThemeSnapshot::from_repr_c_bytes(&repr_c).unwrap(), nt);
@@ -259,7 +259,7 @@ fn font_scale_clamping_linux_parser_and_native_query_are_sanitized() {
     assert_eq!(parse_linux_text_scale(None, None, Some(ini_only_other)), 1000);
 
     // Live native OS query always returns a finite sanitized scale in [0.5, 3.5].
-    let live = NativeSystemEnv::new().get_theme().unwrap();
+    let live = ThemeSnapshot::from(NativeSystemEnv::new().get_theme().unwrap());
     let s = live.font_scale();
     assert!(s.is_finite() && (0.5..=3.5).contains(&s), "unexpected live font_scale: {s}");
 }

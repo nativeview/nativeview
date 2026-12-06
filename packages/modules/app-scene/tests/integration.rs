@@ -200,21 +200,22 @@ fn memory_app_scene_reanchor_close_request_clamped_bounds_and_debounce_points() 
     let mut settings = SurfaceOpenSpec::secondary_singleton("settings", "Settings", 400.0, 300.0);
     settings.min_size = Some(Size2f::new(300.0, 200.0));
     settings.max_size = Some(Size2f::new(800.0, 600.0));
-    let sid = backend.open_surface(settings).expect("open settings");
+    let sid_raw = backend.open_surface(settings).expect("open settings");
+    let sid = SurfaceId::from_raw(sid_raw).unwrap();
     let _ = backend.take_events();
 
     // `set_surface_bounds` clamps against `min_size` and emits clamped bounds.
     backend
-        .set_surface_bounds(sid, ScreenRect::new(50.0, 60.0, 100.0, 80.0))
+        .set_surface_bounds(sid_raw, ScreenRect::new(50.0, 60.0, 100.0, 80.0))
         .expect("set bounds");
     let bounds_events = backend.take_events();
     assert!(bounds_events.iter().any(|ev| matches!(
         ev,
         AppSceneEvent::SurfaceBoundsChanged { update }
-            if update.surface_id == sid.raw() && update.width == 300.0 && update.height == 200.0
+            if update.surface_id == sid_raw && update.width == 300.0 && update.height == 200.0
     )));
 
-    backend.close_surface(sid, false).expect("request close");
+    backend.close_surface(sid_raw, false).expect("request close");
     assert_eq!(backend.open_surface_count(), 1, "soft close must await respond_close_request");
     assert!(backend.take_events().iter().any(|ev| matches!(
         ev,
@@ -222,7 +223,7 @@ fn memory_app_scene_reanchor_close_request_clamped_bounds_and_debounce_points() 
             if *surface_id == sid
     )));
     backend
-        .respond_close_request(sid, true)
+        .respond_close_request(sid_raw, true)
         .expect("confirm close");
     assert_eq!(backend.open_surface_count(), 0);
 
@@ -233,12 +234,13 @@ fn memory_app_scene_reanchor_close_request_clamped_bounds_and_debounce_points() 
         Some(ScreenRect::new(1380.0, 0.0, 28.0, 25.0)),
         Size2f::new(300.0, 200.0),
     );
-    let fid = backend.open_surface(flyout_spec.clone()).expect("open flyout");
+    let fid_raw = backend.open_surface(flyout_spec.clone()).expect("open flyout");
+    let fid = SurfaceId::from_raw(fid_raw).unwrap();
     let _ = backend.take_events();
 
     backend
         .reanchor_flyout(FlyoutReanchorSpec {
-            surface_id: fid.raw(),
+            surface_id: fid_raw,
             anchor_kind: FlyoutAnchorKind::ScreenRect,
             anchor_id: 0,
             anchor_rect: Some(ScreenRect::new(200.0, 100.0, 40.0, 20.0)),
@@ -249,14 +251,14 @@ fn memory_app_scene_reanchor_close_request_clamped_bounds_and_debounce_points() 
     assert!((new_bounds.y - 126.0).abs() < 1e-2, "expected y=126, got {new_bounds:?}");
     assert!(backend.take_events().iter().any(|ev| matches!(
         ev,
-        AppSceneEvent::SurfaceBoundsChanged { update } if update.surface_id == fid.raw()
+        AppSceneEvent::SurfaceBoundsChanged { update } if update.surface_id == fid_raw
     )));
 
     // Duplicate hibernate suppresses duplicate events.
-    backend.close_surface(fid, false).expect("hibernate 1");
+    backend.close_surface(fid_raw, false).expect("hibernate 1");
     let hib1 = backend.take_events();
     assert_eq!(hib1.len(), 2);
-    backend.close_surface(fid, false).expect("hibernate 2");
+    backend.close_surface(fid_raw, false).expect("hibernate 2");
     assert!(backend.take_events().is_empty(), "duplicate hibernate must emit zero events");
 
     // Multi-status-item debounce: dismissing item A at x=1380 must NOT suppress toggling item B at x=500!
@@ -350,10 +352,11 @@ fn host_app_scene_lifecycle_debounce_reanchor_modal_and_zero_wm_leak() {
         0
     );
 
-    let fid = scene
+    let fid_raw = scene
         .toggle_surface(flyout_spec.clone())
         .expect("toggle open")
         .expect("flyout id");
+    let fid = SurfaceId::from_raw(fid_raw).unwrap();
     assert_eq!(scene.wm_pending_events_len(), 0);
 
     // Intrinsic flyout bounds calculation clamps against min/max.
@@ -368,7 +371,7 @@ fn host_app_scene_lifecycle_debounce_reanchor_modal_and_zero_wm_leak() {
     let mut resized_spec = flyout_spec.clone();
     resized_spec.initial_bounds.width = 360.0;
     let reused = scene.open_surface(resized_spec).expect("reuse flyout");
-    assert_eq!(reused, fid);
+    assert_eq!(reused, fid_raw);
     {
         let log = cmds.lock().unwrap();
         assert!(
@@ -384,7 +387,7 @@ fn host_app_scene_lifecycle_debounce_reanchor_modal_and_zero_wm_leak() {
     // Reanchor flyout updates bounds cleanly.
     scene
         .reanchor_flyout(FlyoutReanchorSpec {
-            surface_id: fid.raw(),
+            surface_id: fid_raw,
             anchor_kind: FlyoutAnchorKind::ScreenRect,
             anchor_id: 0,
             anchor_rect: Some(ScreenRect::new(200.0, 100.0, 40.0, 20.0)),
@@ -408,7 +411,7 @@ fn host_app_scene_lifecycle_debounce_reanchor_modal_and_zero_wm_leak() {
         .expect("toggle after unrelated outside click");
     assert_eq!(
         reopened,
-        Some(fid),
+        Some(fid_raw),
         "unrelated outside click at (10, 500) must NOT suppress reopen"
     );
 
@@ -430,7 +433,7 @@ fn host_app_scene_lifecycle_debounce_reanchor_modal_and_zero_wm_leak() {
     scene.set_synthetic_clock_ns(Some(3_000_000_000));
     assert_eq!(
         scene.toggle_surface(flyout_spec.clone()).expect("reopen"),
-        Some(fid)
+        Some(fid_raw)
     );
     let esc_cmd = scene
         .handle_transient_dismiss(fid, true, None)
@@ -442,7 +445,7 @@ fn host_app_scene_lifecycle_debounce_reanchor_modal_and_zero_wm_leak() {
     scene.set_synthetic_clock_ns(Some(3_020_000_000));
     assert_eq!(
         scene.toggle_surface(flyout_spec).expect("reopen after escape"),
-        Some(fid)
+        Some(fid_raw)
     );
 
     // Secondary window + modal sheet: modal blocking + close-veto + cascade close!
