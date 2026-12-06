@@ -23,34 +23,11 @@ pub const FALLBACK_STYLE_PROPS: [&str; 8] = [
     "max-height",
 ];
 
-/// Applies the canonical overlay fallback sync + inline `style` + `data-nv-overlay` update
-/// sequence in strict order:
-/// 1. Sync/remove JS anchor fallback state FIRST so exiting fallback clears old positioning
-///    properties before fresh author inline styles are written.
-/// 2. Write (or remove) the element's freshly computed `style` attribute.
-/// 3. Sync the `data-nv-overlay` attribute.
+/// The `data-nv-overlay` attribute value (`open` / `closed`) of an `Overlay` row, shared by SSR
+/// and the live DOM; `None` (absent) without a row.
 #[inline]
-pub fn apply_overlay_and_inline_style(
-    store: &NodeStore,
-    id: NodeId,
-    inline_style: &str,
-    sync_fallback: impl FnOnce(Option<&nativeview_tables::tables::OverlayRef<'_>>),
-    set_inline_style: impl FnOnce(&str),
-    set_overlay_attr: impl FnOnce(Option<&'static str>),
-) {
-    let ov = store.try_row::<Overlay>(id);
-    sync_fallback(ov.as_ref());
-    set_inline_style(inline_style);
-    if let Some(ov) = ov {
-        let state = if ov.options().contains(OverlayFlags::OPEN) {
-            "open"
-        } else {
-            "closed"
-        };
-        set_overlay_attr(Some(state));
-    } else {
-        set_overlay_attr(None);
-    }
+pub fn overlay_state_attr(ov: Option<&nativeview_tables::tables::OverlayRef<'_>>) -> Option<&'static str> {
+    ov.map(|ov| if ov.options().contains(OverlayFlags::OPEN) { "open" } else { "closed" })
 }
 
 /// Sanitizes an arbitrary DOM `id` into a valid CSS `<dashed-ident>` (`--nv-a-<ident>`).
@@ -390,12 +367,15 @@ export function nv_supports_css_anchor() {
             std::mem::replace(&mut self.dirty, false)
         }
 
-        pub(crate) fn remove(&mut self, id: NodeId) {
+        /// Stops the JS fallback for `id`; `true` when it cleared fallback positioning properties
+        /// from the element's inline style (which the caller must then rewrite).
+        pub(crate) fn remove(&mut self, id: NodeId) -> bool {
             let (removed, empty) = {
                 let mut map = self.entries.borrow_mut();
                 let removed = map.remove(&id);
                 (removed, map.is_empty())
             };
+            let cleared = removed.is_some();
             if let Some(entry) = removed {
                 clear_fallback_styles(&entry.el);
             }
@@ -403,6 +383,7 @@ export function nv_supports_css_anchor() {
                 self.dirty = false;
                 self.listeners = None;
             }
+            cleared
         }
 
         pub(crate) fn clear(&mut self) {
@@ -419,16 +400,17 @@ export function nv_supports_css_anchor() {
             self.listeners = None;
         }
 
-        pub(crate) fn sync_node(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element) {
+        /// Starts, updates or stops the JS fallback for `id`; `true` when the element's inline
+        /// style holds (or just lost) fallback positioning properties, i.e. its `style`
+        /// attribute no longer equals what the live sync last wrote.
+        pub(crate) fn sync_node(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element) -> bool {
             let Some(ov) = store.try_row::<Overlay>(id) else {
-                self.remove(id);
-                return;
+                return self.remove(id);
             };
             let opts = ov.options();
             let anchor_id = ov.anchor_id();
             if !needs_js_anchor_fallback(self.supports_css_anchor, !anchor_id.is_empty(), opts) {
-                self.remove(id);
-                return;
+                return self.remove(id);
             }
             let entry = FallbackEntry {
                 el: el.clone(),
@@ -446,6 +428,7 @@ export function nv_supports_css_anchor() {
             self.entries.borrow_mut().insert(id, entry);
             self.dirty = true;
             self.ensure_listeners();
+            true
         }
 
         pub(crate) fn reposition_all(&self) {

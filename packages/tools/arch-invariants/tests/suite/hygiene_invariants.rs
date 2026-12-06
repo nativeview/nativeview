@@ -2,7 +2,7 @@
 //! hygiene invariants.
 
 use nativeview_arch_invariants::{
-    assert_no_violations, assert_staged_ratchet, ast_layout, bench, dag, hot_path, hygiene,
+    assert_no_violations, assert_staged_ratchet, ast_layout, bench, dag, dom_readback, hot_path, hygiene,
     inline_style_keys, is_self_invariant_file, progress_guard, purity, repo_index,
     scene_abi_guard, spec_registry, theme_hygiene, ui_focus_guard, Stage, Violation,
 };
@@ -122,6 +122,15 @@ fn zero_python_sources_or_invocations() {
     assert_no_violations(
         "Zero tracked Python sources and zero Python interpreter invocations (scripts, CI, docs)",
         &hygiene::zero_python::check_zero_python(repo_index()),
+    );
+}
+
+/// Enforces [INV:web-no-dom-readback].
+#[test]
+fn web_live_dom_sync_never_reads_dom_back() {
+    assert_no_violations(
+        "Web live DOM sync reads no DOM state back (compares against `DomShadow`)",
+        &dom_readback::check_web_no_dom_readback(repo_index()),
     );
 }
 

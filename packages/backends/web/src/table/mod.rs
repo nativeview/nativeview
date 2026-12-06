@@ -23,6 +23,8 @@ use nativeview_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, TableSlot};
 
 mod ctx;
 mod registry;
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) mod shadow;
 mod ssr;
 
 #[cfg(any(target_arch = "wasm32", feature = "ssr", test))]
@@ -31,6 +33,8 @@ pub(crate) use ctx::INNER_HTML_HASH_ATTR;
 pub(crate) use ctx::needs_connected_sync_on_place;
 #[cfg(test)]
 pub(crate) use ctx::{should_write_inner_html, RetagElementSink};
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) use ctx::parse_ssr_inner_hash;
 pub use ctx::WebSystemCommitCtx;
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) use ssr::effective_tab_index;
@@ -82,6 +86,9 @@ pub struct WebStoreRenderer {
     connected_visited: nativeview_abi::hash::HashSet<NodeId>,
     #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
     pub(crate) deferred_controls: nativeview_abi::hash::HashSet<NodeId>,
+    /// What the live DOM sync last wrote onto each owned element ([INV:web-no-dom-readback]).
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) dom_shadow: shadow::DomShadow,
     pub events: EventBatchBuf,
     pub composite_fast_lane_hits: u64,
     pub full_style_rebuilds: u64,
@@ -124,6 +131,12 @@ impl WebStoreRenderer {
     /// `String` mirror allocations), so this method returns `None` while mounted in a browser.
     pub fn realized(&self, id: NodeId) -> Option<&RealizedWebNode> {
         self.realized.get(&id)
+    }
+
+    /// The live sync's [`shadow::DomShadow`] together with `id`'s plugin-written attributes.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn shadow_and_plugin_attrs(&mut self, id: NodeId) -> (&mut shadow::DomShadow, &[(String, String)]) {
+        (&mut self.dom_shadow, self.slot_data.effective_attrs(id))
     }
 
     pub fn plugin_attrs(&self, id: NodeId) -> &[(String, String)] {
@@ -308,6 +321,8 @@ impl WebStoreRenderer {
             write_seq: &mut self.write_seq,
             #[cfg(target_arch = "wasm32")]
             live_element,
+            #[cfg(target_arch = "wasm32")]
+            dom_shadow: &mut self.dom_shadow,
             is_retagged,
             hydration_deferred,
             #[cfg(not(target_arch = "wasm32"))]

@@ -1,34 +1,27 @@
-//! Live `wasm32` DOM inline-paragraph text node and `box <-> inline` subtree reconciliation.
+//! Live `wasm32` DOM own-text node and `box <-> inline` subtree reconciliation.
 //!
 //! Keeps leading own `TextContent` synchronized alongside inline element children (matching
 //! `ssr.rs` and `ParagraphStore::compile_paragraph`) and re-syncs `.nv-p`/`.nv-i` classes and
 //! `div <-> span` tags across deep `box <-> inline` transitions (including `TextContent`
-//! attach/detach without child-list edits).
+//! attach/detach without child-list edits). Both decide from the renderer's `DomShadow`, never
+//! from the DOM ([INV:web-no-dom-readback]).
 
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::TextContent;
 use wasm_bindgen::JsCast;
 
 use crate::html::is_void_html_tag;
-use crate::wasm_dom::create_dom_element;
+use crate::table_system::shadow::TextWrite;
 use crate::WebBackend;
 
-/// `classList.contains`: valid on every `Element`. `Element::class_name` is not: on an SVG
-/// element `className` is an `SVGAnimatedString`, which wasm-bindgen cannot read as a string.
-pub(crate) fn has_css_class(el: &web_sys::Element, cls: &str) -> bool {
-    el.class_list().contains(cls)
-}
-
 impl WebBackend {
-    /// Synchronizes `id`'s own `TextContent` onto `el`:
-    /// - For leaf nodes (`children.is_empty()`), sets `text_content` directly.
-    /// - For container/paragraph nodes with element children, maintains at most one leading
-    ///   `TEXT_NODE` before `first_element_child` for non-empty own text and removes stray text
-    ///   nodes elsewhere.
-    /// - Void HTML tags (e.g. `<br>`, `<img>`, `<input>`) and plugin-owned-children /
-    ///   plugin-inner-HTML nodes are never given text-node children.
+    /// Synchronizes `id`'s own `TextContent` onto `el`. The own text node is the element's only
+    /// child node for a leaf, else one leading `TEXT_NODE` before the first element child (none
+    /// for empty text); the shadow records what is there, so a change is one DOM write. Void HTML
+    /// tags (e.g. `<br>`, `<img>`, `<input>`) and plugin-owned-children / plugin-inner-HTML nodes
+    /// (including adopted SSR inner HTML no plugin claimed yet) never get text-node children.
     pub(crate) fn sync_own_text_node(
-        &self,
+        &mut self,
         doc: &web_sys::Document,
         store: &NodeStore,
         id: NodeId,
@@ -38,46 +31,31 @@ impl WebBackend {
         if is_void_html_tag(tag)
             || self.renderer.plugin_inner_html(id).is_some()
             || self.renderer.registry().owns_children(store, id)
-            || el.has_attribute(crate::table_system::INNER_HTML_HASH_ATTR)
+            || self.renderer.dom_shadow.ssr_inner_hash(id).is_some()
         {
             return;
         }
-        let own_text = store
-            .try_row::<TextContent>(id)
-            .map_or("", |tc| tc.text());
-        if store.children(id).is_empty() {
-            if (!own_text.is_empty() || el.first_child().is_some())
-                && el.text_content().as_deref() != Some(own_text)
-            {
-                el.set_text_content(Some(own_text));
+        let text = store.try_row::<TextContent>(id).map_or("", |tc| tc.text());
+        let leaf = store.children(id).is_empty();
+        match self.renderer.dom_shadow.text(id, text) {
+            TextWrite::Keep => {}
+            TextWrite::Insert | TextWrite::Replace | TextWrite::Remove if leaf => {
+                el.set_text_content((!text.is_empty()).then_some(text));
             }
-            return;
-        }
-
-        let first_el: Option<web_sys::Node> = el.first_element_child().map(Into::into);
-        let mut kept_leading: Option<web_sys::Node> = None;
-        let mut cur = el.first_child();
-        while let Some(node) = cur {
-            cur = node.next_sibling();
-            if node.node_type() == web_sys::Node::ELEMENT_NODE {
-                continue;
+            TextWrite::Insert => {
+                let _ = el.insert_before(&doc.create_text_node(text), el.first_child().as_ref());
             }
-            let is_leading_text = !own_text.is_empty()
-                && kept_leading.is_none()
-                && node.node_type() == web_sys::Node::TEXT_NODE
-                && node.next_sibling() == first_el;
-            if is_leading_text {
-                if node.node_value().as_deref() != Some(own_text) {
-                    node.set_node_value(Some(own_text));
+            TextWrite::Replace => {
+                if let Some(node) = el.first_child() {
+                    node.set_node_value(Some(text));
                 }
-                kept_leading = Some(node);
-            } else {
-                let _ = el.remove_child(&node);
             }
-        }
-        if !own_text.is_empty() && kept_leading.is_none() {
-            let text_node = doc.create_text_node(own_text);
-            let _ = el.insert_before(&text_node, first_el.as_ref());
+            TextWrite::Remove => {
+                if let Some(node) = el.first_child() {
+                    let _ = el.remove_child(&node);
+                }
+            }
+            TextWrite::Canonicalize => canonicalize_own_text(doc, el, text),
         }
     }
 
@@ -94,47 +72,26 @@ impl WebBackend {
         let mut visited = 0usize;
         let cap = store.capacity().max(1);
         while let Some(nid) = stack.pop() {
-            if visited > cap || !store.is_live(nid) {
+            if visited > cap || !store.is_live(nid) || !self.live_elements.contains_key(&nid) {
                 continue;
             }
             visited += 1;
-            let Some(existing) = self.live_elements.get(&nid).cloned() else {
-                continue;
-            };
-            let want_inline = store.is_inline(nid);
-            let want_para = store.is_inline_context_root(nid);
-            let has_inline = has_css_class(&existing, "nv-i");
-            let has_para = has_css_class(&existing, "nv-p");
             let (tag, ns) = if nid == NodeId::ROOT {
                 ("div", None)
             } else {
                 self.renderer.registry().resolve_tag(store, nid)
             };
-            let tag_changed = nid != NodeId::ROOT && !existing.tag_name().eq_ignore_ascii_case(tag);
-            let flipped = has_inline != want_inline || has_para != want_para || tag_changed;
-            if flipped {
-                let (el, restore_focus) = if tag_changed {
-                    let fresh = create_dom_element(doc, nid, tag, ns);
-                    let was_active = self.retag_live(store, nid, &existing, &fresh);
-                    retagged.push(nid);
-                    (fresh, was_active)
-                } else {
-                    (existing, false)
-                };
-                self.sync_full_element(store, nid, &el, tag, false);
+            let tag_changed = nid != NodeId::ROOT && !self.renderer.dom_shadow.tag_is(nid, tag);
+            if tag_changed || self.inline_flags_stale(store, nid) {
+                let (el, restore_focus) = self.ensure_element(doc, store, nid, tag, ns, true, retagged);
+                self.sync_full_element(doc, store, nid, &el, tag, false);
                 if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
                     let _ = html_el.focus();
                 }
-                for &child in store.children(nid) {
-                    stack.push(child);
-                }
+                stack.extend_from_slice(store.children(nid));
             } else if nid == root {
                 for &child in store.children(nid) {
-                    if store.is_live(child)
-                        && let Some(cel) = self.live_elements.get(&child)
-                        && (has_css_class(cel, "nv-i") != store.is_inline(child)
-                            || has_css_class(cel, "nv-p") != store.is_inline_context_root(child))
-                    {
+                    if store.is_live(child) && self.live_elements.contains_key(&child) && self.inline_flags_stale(store, child) {
                         stack.push(child);
                     }
                 }
@@ -142,23 +99,13 @@ impl WebBackend {
         }
     }
 
-    /// Records when the currently focused DOM element's `tabindex` transitions from `"0"` to
-    /// `"-1"` (roving tabindex in composite ARIA widgets such as `radiogroup`/`tablist`).
-    pub(crate) fn record_roving_tabindex_loss(
-        &mut self,
-        id: NodeId,
-        el: &web_sys::Element,
-        next_tabindex: Option<&str>,
-    ) {
-        if next_tabindex == Some("-1")
-            && el.get_attribute("tabindex").as_deref() == Some("0")
-            && el
-                .owner_document()
-                .and_then(|d| d.active_element())
-                .is_some_and(|active| active.is_same_node(Some(el)))
-        {
-            self.pending_roving_focus.push(id);
-        }
+    /// Whether `id`'s written `nv-i` / `nv-p` classes (unknown counts as stale) disagree with the
+    /// store's inline context.
+    fn inline_flags_stale(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.renderer
+            .dom_shadow
+            .inline_flags(id)
+            .is_none_or(|flags| flags != (store.is_inline(id), store.is_inline_context_root(id)))
     }
 
     /// Moves DOM focus to the newly active `[tabindex="0"]` sibling inside the same composite
@@ -193,5 +140,31 @@ impl WebBackend {
                 let _ = html_el.focus();
             }
         }
+    }
+}
+
+/// Puts `el` (an adopted element whose child nodes the backend never wrote) into the own-text
+/// shape: keeps the first text node before the first element child (`text` written into it, so
+/// an adopted SSR text node survives), removes every other non-element node, and inserts the
+/// text node when there was none.
+fn canonicalize_own_text(doc: &web_sys::Document, el: &web_sys::Element, text: &str) {
+    let first_el: Option<web_sys::Node> = el.first_element_child().map(Into::into);
+    let mut kept = false;
+    let mut cur = el.first_child();
+    while let Some(node) = cur {
+        cur = node.next_sibling();
+        match node.node_type() {
+            web_sys::Node::ELEMENT_NODE => {}
+            web_sys::Node::TEXT_NODE if !kept && !text.is_empty() && node.next_sibling() == first_el => {
+                node.set_node_value(Some(text));
+                kept = true;
+            }
+            _ => {
+                let _ = el.remove_child(&node);
+            }
+        }
+    }
+    if !kept && !text.is_empty() {
+        let _ = el.insert_before(&doc.create_text_node(text), first_el.as_ref());
     }
 }

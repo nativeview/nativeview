@@ -10,6 +10,7 @@ use crate::WebBackend;
 impl WebBackend {
     pub(crate) fn reconcile_overlay_anchor_targets(
         &mut self,
+        doc: &web_sys::Document,
         store: &NodeStore,
         changes: &ChangeSet,
     ) {
@@ -104,7 +105,7 @@ impl WebBackend {
                     } else {
                         self.renderer.registry().resolve_tag(store, aid)
                     };
-                    self.sync_full_element(store, aid, &ael, tag, false);
+                    self.sync_full_element(doc, store, aid, &ael, tag, false);
                 }
             }
         }

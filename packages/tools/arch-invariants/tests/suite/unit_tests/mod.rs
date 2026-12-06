@@ -4,7 +4,7 @@
 
 use guppy::graph::PackageGraph;
 use nativeview_arch_invariants::{
-    ast_enums, ast_layout, bench, codegen_53bit, dag, examples_dag, hot_path, hygiene,
+    ast_enums, ast_layout, bench, codegen_53bit, dag, dom_readback, examples_dag, hot_path, hygiene,
     is_cfg_test_attr, native_build, purity,
 };
 

@@ -5,6 +5,7 @@
 pub mod bench;
 pub mod component_dispatch;
 pub mod dir_clutter;
+pub mod dom_readback;
 pub mod extension_points;
 pub mod handles;
 pub mod hot_path;

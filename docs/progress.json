@@ -1199,7 +1199,7 @@
         "disposition": "keep-and-harden",
         "summary": "Criterion benchmark suites (abi, reactive_view, backends, interop) and WASM/Brotli bundle-size budget verifier.",
         "gaps": [
-          "No automated GPU Skia or live browser DOM Criterion benchmark driver yet."
+          "No automated GPU Skia benchmark driver yet (live browser DOM sync: `web-dom-bench`)."
         ]
       },
       {
@@ -1261,6 +1261,12 @@
         "level": "L2",
         "disposition": "keep",
         "summary": "Dev-only shared test tooling providing the workspace's single CountingAlloc global allocator (install_counting_allocator!, per-thread and process measurement helpers) and shared web control fixtures."
+      },
+      {
+        "id": "web-dom-bench",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Headless-Chrome CDP benchmark and edge-case probe of the web backend's live DOM sync: commit time, JS<->wasm string crossings and JS calls per frame (instrumented wasm-bindgen glue) over 1k/10k-row scenarios, plus `--check` edge cases run by the land rules."
       },
       {
         "id": "xtask",

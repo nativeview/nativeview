@@ -32,7 +32,7 @@ pub use guards::eviction::{
     table_semantics as table_semantics_eviction_guard, text_input as text_input_eviction_guard,
 };
 pub use hygiene::{
-    bench, component_dispatch, dir_clutter, extension_points, handles as handle_hygiene, hot_path,
+    bench, component_dispatch, dir_clutter, dom_readback, extension_points, handles as handle_hygiene, hot_path,
     publish_closure, purity, theme as theme_hygiene,
 };
 pub use native::{

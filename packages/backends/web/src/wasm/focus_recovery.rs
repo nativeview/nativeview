@@ -89,7 +89,11 @@ fn active_node_in_surface(
     mount_root: &web_sys::Element,
 ) -> Option<(NodeId, web_sys::Element, web_sys::Element)> {
     let active = doc.active_element()?;
-    if is_body_or_html(&active) || !crate::events::owned_target(&active, mount_root) {
+    // `contains` first: the common unfocused case (`<body>` active) costs one string-free call.
+    if !mount_root.contains(Some(&active))
+        || is_body_or_html(&active)
+        || !crate::events::owned_target(&active, mount_root)
+    {
         return None;
     }
     let mut cur = Some(active.clone());
@@ -126,7 +130,7 @@ fn is_plugin_owned_focus_host<O: SemanticStyleOracle + ?Sized>(
         && store.is_connected(id)
         && (r.registry().owns_children(store, id)
             || r.plugin_inner_html(id).is_some()
-            || host_el.has_attribute(crate::table_system::INNER_HTML_HASH_ATTR))
+            || r.dom_shadow.ssr_inner_hash(id).is_some())
         && !oracle.is_subtree_display_none(store, id)
         && !nativeview_engine::is_subtree_closed_overlay(store, id)
         && !nativeview_engine::is_subtree_disabled(store, id)

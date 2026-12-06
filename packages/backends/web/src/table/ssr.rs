@@ -3,7 +3,7 @@
 use core::fmt::Write as _;
 
 use nativeview_tables::tables::{
-    DebugId, DragDrop, Interaction, Layout, Overlay, OverlayFlags, PointerCaptureMode, Scroll,
+    DebugId, DragDrop, Interaction, Layout, Overlay, PointerCaptureMode, Scroll,
     TextContent, Transform, Typography, Visibility, Visual,
 };
 use nativeview_store::{NodeId, NodeStore};
@@ -106,12 +106,7 @@ pub(crate) fn write_core_ssr_attrs(
     if !node_disabled && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable()) {
         write_attr("draggable", "true", out);
     }
-    if let Some(ov) = store.try_row::<Overlay>(id) {
-        let state = if ov.options().contains(OverlayFlags::OPEN) {
-            "open"
-        } else {
-            "closed"
-        };
+    if let Some(state) = crate::overlay_anchor::overlay_state_attr(store.try_row::<Overlay>(id).as_ref()) {
         write_attr("data-nv-overlay", state, out);
     }
     if id != NodeId::ROOT {

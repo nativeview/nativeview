@@ -70,7 +70,7 @@ pub fn nv_dom_bench_setup(n: u32) {
             tx.edit::<Visual>(row).background(BG_A);
             tx.edit::<Accessibility>(row).label(&format!("label {i}"));
             tx.edit::<DebugId>(row).test_id(&format!("r{i}"));
-            if i % CONTAINER_EVERY == 0 {
+            if i.is_multiple_of(CONTAINER_EVERY) {
                 let child = tx.create();
                 tx.edit::<TextContent>(child).text(&format!("child {i}"));
                 tx.set_children(row, &[child]);
@@ -115,14 +115,14 @@ fn edit_frame(tx: &mut Transaction<'_>, scenario: &str, frame: u32, rows: &[Node
                 tx.edit::<TextContent>(row).text(&text);
             }
             "class-all" => {
-                tx.edit::<Visual>(row).background(if frame % 2 == 1 { BG_B } else { BG_A });
+                tx.edit::<Visual>(row).background(if frame.is_multiple_of(2) { BG_A } else { BG_B });
             }
             "aria-all" => {
                 let _ = write!(text, "label {i} f{frame}");
                 tx.edit::<Accessibility>(row).label(&text);
             }
             "text-empty-toggle" => {
-                if frame % 2 == 0 {
+                if frame.is_multiple_of(2) {
                     let _ = write!(text, "x{i}");
                 }
                 tx.edit::<TextContent>(row).text(&text);

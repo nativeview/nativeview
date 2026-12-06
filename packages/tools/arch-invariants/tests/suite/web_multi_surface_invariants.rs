@@ -250,8 +250,15 @@ fn web_multi_surface_isolation_scopes_ids_anchors_and_persistence() {
     require_contains(
         idx,
         "packages/backends/web/src/wasm/dom.rs",
-        &["MOUNT_ROOT_SCOPE_ATTR", "scope_dom_id", "pub fn detach_dom("],
-        "[INV:web-multi-surface-isolation] wasm/dom.rs must read MOUNT_ROOT_SCOPE_ATTR, scope ids, and detach DOM listeners cleanly",
+        &["MOUNT_ROOT_SCOPE_ATTR", "pub fn detach_dom("],
+        "[INV:web-multi-surface-isolation] wasm/dom.rs must read MOUNT_ROOT_SCOPE_ATTR and detach DOM listeners cleanly",
+        &mut violations,
+    );
+    require_contains(
+        idx,
+        "packages/backends/web/src/wasm/element.rs",
+        &["scope_dom_id"],
+        "[INV:web-multi-surface-isolation] the live element sync must scope DOM ids per surface",
         &mut violations,
     );
     require_contains(

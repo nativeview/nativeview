@@ -380,6 +380,11 @@ impl WebBackend {
             if parse_ssr_id(&el) != Some(node) {
                 let _ = el.set_attribute("data-nv-id", &node.raw().to_string());
             }
+            // Adoption reads the SSR element once; the live sync never reads it back.
+            let ssr_inner = el
+                .get_attribute(crate::table_system::INNER_HTML_HASH_ATTR)
+                .map(|hex| crate::table_system::parse_ssr_inner_hash(&hex));
+            self.renderer.dom_shadow.adopted(node, &el.tag_name(), ssr_inner);
             self.live_elements.insert(node, el);
         }
         self.renderer

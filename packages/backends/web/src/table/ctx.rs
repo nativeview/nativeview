@@ -17,13 +17,19 @@ pub(crate) const INNER_HTML_HASH_ATTR: &str = "data-nv-html-hash";
 
 /// Whether `set_inner_html` must write to the live DOM element: skips when non-retagged and
 /// either (a) the Rust `inner_html` mirror already equals `html`, or (b) an adopted SSR element's
-/// `data-nv-html-hash` matches `xxh64(html.as_bytes(), 0)`.
+/// `data-nv-html-hash` (parsed by [`parse_ssr_inner_hash`] at adoption) matches
+/// `xxh64(html.as_bytes(), 0)`.
 #[cfg(any(target_arch = "wasm32", test))]
 #[inline]
-pub(crate) fn should_write_inner_html(is_retagged: bool, mirror: Option<&str>, ssr_hash_attr: Option<&str>, html: &str) -> bool {
-    is_retagged
-        || (mirror != Some(html)
-            && !ssr_hash_attr.is_some_and(|hex| u64::from_str_radix(hex, 16).is_ok_and(|h| h == nativeview_abi::xxh64(html.as_bytes(), 0))))
+pub(crate) fn should_write_inner_html(is_retagged: bool, mirror: Option<&str>, ssr_hash: Option<u64>, html: &str) -> bool {
+    is_retagged || (mirror != Some(html) && ssr_hash != Some(nativeview_abi::xxh64(html.as_bytes(), 0)))
+}
+
+/// The `data-nv-html-hash` value of an adopted SSR element; malformed hex maps to 0, which
+/// matches no real hash, so the plugin's inner HTML is written.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn parse_ssr_inner_hash(hex: &str) -> u64 {
+    u64::from_str_radix(hex, 16).unwrap_or(0)
 }
 
 /// Whether placing `cid` via a non-state-preserving insert into a connected parent needs a
@@ -139,6 +145,9 @@ pub struct WebSystemCommitCtx<'a> {
     pub(crate) write_seq: &'a mut u64,
     #[cfg(target_arch = "wasm32")]
     pub live_element: Option<&'a web_sys::Element>,
+    /// The core sync's record of `live_element`; plugin writes invalidate what they overwrite.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) dom_shadow: &'a mut super::shadow::DomShadow,
     pub(crate) is_retagged: bool,
     pub(crate) hydration_deferred: bool,
     #[cfg(not(target_arch = "wasm32"))]
@@ -181,9 +190,19 @@ impl<'a> WebSystemCommitCtx<'a> {
     #[inline]
     fn write_effective_attr(&mut self, node: NodeId, name: &str, value: &str) {
         self.slot_data.entry_mut(node).write_mirror_attr(name, value);
+        self.write_dom_attr(node, name, Some(value));
+    }
+
+    /// Writes (`Some`) or removes `name` on the live element, invalidating a core value of it.
+    #[inline]
+    fn write_dom_attr(&mut self, _node: NodeId, _name: &str, _value: Option<&str>) {
         #[cfg(target_arch = "wasm32")]
         if let Some(el) = self.live_element {
-            let _ = el.set_attribute(name, value);
+            let _ = match _value {
+                Some(v) => el.set_attribute(_name, v),
+                None => el.remove_attribute(_name),
+            };
+            self.dom_shadow.invalidate_attr(_node, _name);
         }
     }
 
@@ -201,10 +220,7 @@ impl<'a> WebSystemCommitCtx<'a> {
             Some((fallback, _)) => self.write_effective_attr(node, name, &fallback),
             None => {
                 self.remove_mirror_attr(node, name);
-                #[cfg(target_arch = "wasm32")]
-                if let Some(el) = self.live_element {
-                    let _ = el.remove_attribute(name);
-                }
+                self.write_dom_attr(node, name, None);
             }
         }
     }
@@ -250,10 +266,7 @@ impl<'a> WebSystemCommitCtx<'a> {
             return;
         }
         let seq = self.next_seq();
-        #[cfg(target_arch = "wasm32")]
-        if let Some(el) = self.live_element {
-            let _ = el.set_attribute(name, value);
-        }
+        self.write_dom_attr(node, name, Some(value));
         let d = self.slot_data.entry_mut(node);
         d.write_mirror_attr(name, value);
         let owned = if let Some(pos) = d.attrs.iter().position(|e| e.slot == self.current_slot) {
@@ -314,12 +327,14 @@ impl<'a> WebSystemCommitCtx<'a> {
         if let Some(el) = self.live_element
             && !same
         {
-            let ssr_hash = el.get_attribute(INNER_HTML_HASH_ATTR);
-            if should_write_inner_html(self.is_retagged, mirror, ssr_hash.as_deref(), &html) {
+            let ssr_hash = self.dom_shadow.ssr_inner_hash(node);
+            if should_write_inner_html(self.is_retagged, mirror, ssr_hash, &html) {
                 el.set_inner_html(&html);
+                self.dom_shadow.invalidate_text(node);
             }
             if ssr_hash.is_some() {
                 let _ = el.remove_attribute(INNER_HTML_HASH_ATTR);
+                self.dom_shadow.claim_ssr_inner(node);
             }
         }
         let d = self.slot_data.entry_mut(node);
@@ -343,13 +358,16 @@ impl<'a> WebSystemCommitCtx<'a> {
             }
         });
         #[cfg(target_arch = "wasm32")]
-        if let Some(el) = self.live_element
-            && (_owned
-                || (!self.slot_data.has_inner_html_owner(node)
-                    && el.has_attribute(INNER_HTML_HASH_ATTR)))
-        {
-            el.set_inner_html("");
-            let _ = el.remove_attribute(INNER_HTML_HASH_ATTR);
+        if let Some(el) = self.live_element {
+            let ssr = self.dom_shadow.ssr_inner_hash(node).is_some();
+            if _owned || (ssr && !self.slot_data.has_inner_html_owner(node)) {
+                el.set_inner_html("");
+                self.dom_shadow.invalidate_text(node);
+            }
+            if ssr {
+                let _ = el.remove_attribute(INNER_HTML_HASH_ATTR);
+                self.dom_shadow.claim_ssr_inner(node);
+            }
         }
     }
 

@@ -67,7 +67,6 @@ function build(profile) {
   run("cargo", ["rustc", "--locked", "-p", CRATE, "--lib", "--crate-type", "cdylib", "--target", "wasm32-unknown-unknown", "--profile", profile]);
   fs.rmSync(outDir, { recursive: true, force: true });
   run("wasm-bindgen", ["--target", "web", "--out-dir", outDir, "--no-typescript", wasm]);
-  fs.writeFileSync(path.join(outDir, "index.html"), PAGE);
   return outDir;
 }
 
@@ -111,11 +110,14 @@ globalThis.__nvBench = {
   edgeCases: () => bench.nv_dom_sync_edge_cases(),
   mount(n) {
     bench.nv_dom_bench_setup(n);
-    globalThis.__nvXing = counting ? reset() : null;
+    const xing = counting ? reset() : null;
+    globalThis.__nvXing = xing;
     const t0 = performance.now();
     bench.nv_dom_bench_commit();
     const ms = performance.now() - t0;
-    return { ms, xing: globalThis.__nvXing, verify: bench.nv_dom_bench_verify() };
+    globalThis.__nvXing = null;
+    if (xing) xing.top = Object.entries(xing.byImport).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    return { ms, xing, verify: bench.nv_dom_bench_verify() };
   },
   run(scenario, frames, warmup) {
     const commit = [], withLayout = [];
@@ -162,6 +164,7 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const profile = opts.check ? "dev" : "wasm-bench";
   const outDir = opts.build ? build(profile) : path.join(REPO_ROOT, "target", "web-dom-bench", profile);
+  fs.writeFileSync(path.join(outDir, "index.html"), PAGE);
   const { server, port } = await startStaticServer(outDir, { transform: instrumentGlue });
   const chrome = await launchHeadlessChrome(findChromeBinary());
   const errors = [];
@@ -207,6 +210,7 @@ async function main() {
             `${fmt(s.xing.toJs).padStart(12)} ${fmt(s.xing.toWasm).padStart(13)} ${fmt(s.xing.calls).padStart(12)}`,
         );
       }
+      console.log(`  mount top calls: ${row.mount.xing.top.map(([k, v]) => `${k}=${v}`).join(" ")}`);
       for (const [name, s] of Object.entries(row.scenarios)) {
         console.log(`  ${name} top calls/frame: ${s.xing.top.map(([k, v]) => `${k}=${fmt(v)}`).join(" ")}`);
       }

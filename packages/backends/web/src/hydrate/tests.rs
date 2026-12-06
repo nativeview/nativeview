@@ -40,7 +40,7 @@ fn ssr_plugin_inner_html_emits_xxh64_hash_and_skips_redundant_writes() {
     use nativeview_store::{NvTable, TableSlot};
     use nativeview_tables::tables::DebugId;
 
-    use crate::table_system::{should_write_inner_html, WebTableSystem};
+    use crate::table_system::{parse_ssr_inner_hash, should_write_inner_html, WebTableSystem};
 
     struct RawHtmlPlugin;
     impl WebTableSystem for RawHtmlPlugin {
@@ -75,15 +75,16 @@ fn ssr_plugin_inner_html_emits_xxh64_hash_and_skips_redundant_writes() {
     assert!(ssr.html.contains(&expected_attr), "missing {expected_attr} in {}", ssr.html);
     assert!(ssr.html.contains(inner), "{}", ssr.html);
 
+    let expected = parse_ssr_inner_hash(&expected_hex);
     // 1. Adopted SSR element with matching XXH64 hash skips DOM clobber on first commit.
-    assert!(!should_write_inner_html(false, None, Some(&expected_hex), inner));
+    assert!(!should_write_inner_html(false, None, Some(expected), inner));
     // 2. Mismatching or malformed hash writes new inner HTML.
-    assert!(should_write_inner_html(false, None, Some("0000000000000000"), inner));
-    assert!(should_write_inner_html(false, None, Some("not-hex"), inner));
+    assert!(should_write_inner_html(false, None, Some(parse_ssr_inner_hash("0000000000000000")), inner));
+    assert!(should_write_inner_html(false, None, Some(parse_ssr_inner_hash("not-hex")), inner));
     assert!(should_write_inner_html(false, None, None, inner));
     // 3. Steady-state matching Rust mirror skips DOM write; changed HTML writes.
     assert!(!should_write_inner_html(false, Some(inner), None, inner));
     assert!(should_write_inner_html(false, Some(inner), None, "<span>changed</span>"));
     // 4. Retagged fresh element ALWAYS writes even when mirror or hash matched previously.
-    assert!(should_write_inner_html(true, Some(inner), Some(&expected_hex), inner));
+    assert!(should_write_inner_html(true, Some(inner), Some(expected), inner));
 }

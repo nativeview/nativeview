@@ -3,13 +3,10 @@
 //! synchronization.
 
 use nativeview_abi::table::effect;
-use nativeview_tables::tables::{
-    DebugId, DragDrop, Interaction, Overlay, PointerCaptureMode, Scroll,
-};
+use nativeview_tables::tables::{Interaction, Overlay, Scroll};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use wasm_bindgen::JsCast;
 
-use crate::css::write_compositor_css;
 use crate::events::RootEventDelegator;
 use crate::scroll_dom::apply_compositor_properties_live;
 use crate::WebBackend;
@@ -50,6 +47,7 @@ impl WebBackend {
         self.overlay_anchor_targets.clear();
         self.pending_events.borrow_mut().clear();
         self.live_elements.clear();
+        self.renderer.dom_shadow = Default::default();
         self.mount_root = None;
     }
 
@@ -73,6 +71,7 @@ impl WebBackend {
             root.set_inner_html("");
         }
         self.live_elements.clear();
+        self.renderer.dom_shadow = Default::default();
         self.last_requested_scroll_seq.clear();
         self.pending_scroll_sync.clear();
         self.pending_autofocus.clear();
@@ -93,14 +92,22 @@ impl WebBackend {
         let Some(mount_root) = self.mount_root.clone() else {
             return 0;
         };
-        let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
-            return 0;
-        };
         if self.native_event_bridges.is_stale(self.renderer.registry()) {
             let sinks = self.event_sinks();
             self.native_event_bridges
                 .refresh(self.renderer.registry(), &mount_root, &sinks);
         }
+        // Nothing the store owns changed, so no element, attribute, text or focus anchor needs a
+        // write: only overlay fallback geometry dirtied between commits (resize, scroll) moves.
+        if changes.is_empty() && !self.stylesheet.has_pending_rules() {
+            if self.overlay_anchors.take_dirty() && !self.overlay_anchors.is_empty() {
+                self.overlay_anchors.reposition_all();
+            }
+            return 0;
+        }
+        let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+            return 0;
+        };
 
         // 0. Snapshot pre-removal DOM focus anchor and immediately recover to any pre-existing
         //    surviving target BEFORE Step 1 calls `el.remove()`, preserving native `:focus-visible`.
@@ -116,7 +123,8 @@ impl WebBackend {
             .remove_plugins(changes, self.id_scope.as_deref(), Some(&self.live_elements));
         for &id in &changes.removed {
             self.clear_scroll_seq(id);
-            self.overlay_anchors.remove(id);
+            let _ = self.overlay_anchors.remove(id);
+            self.renderer.dom_shadow.removed(id);
             if let Some(el) = self.live_elements.remove(&id) {
                 el.remove();
             }
@@ -129,7 +137,9 @@ impl WebBackend {
         }
         if let Some(tc) = changes.table(Overlay::slot()) {
             for &id in &tc.detached {
-                self.overlay_anchors.remove(id);
+                if self.overlay_anchors.remove(id) {
+                    self.renderer.dom_shadow.invalidate_attr(id, "style");
+                }
             }
         }
 
@@ -144,21 +154,8 @@ impl WebBackend {
                 continue;
             }
             let (tag, ns) = self.renderer.registry().resolve_tag(store, id);
-            let (el, restore_focus) = if let Some(adopted) = self.live_elements.get(&id).cloned() {
-                if adopted.tag_name().eq_ignore_ascii_case(tag) {
-                    (adopted, false)
-                } else {
-                    let fresh = create_dom_element(&doc, id, tag, ns);
-                    let was_active = self.retag_live(store, id, &adopted, &fresh);
-                    retagged.push(id);
-                    (fresh, was_active)
-                }
-            } else {
-                let fresh = create_dom_element(&doc, id, tag, ns);
-                self.live_elements.insert(id, fresh.clone());
-                (fresh, false)
-            };
-            if self.sync_full_element(store, id, &el, tag, true) { deferred_anchors.push(id); }
+            let (el, restore_focus) = self.ensure_element(&doc, store, id, tag, ns, false, &mut retagged);
+            if self.sync_full_element(&doc, store, id, &el, tag, true) { deferred_anchors.push(id); }
             self.renderer.full_style_rebuilds += 1;
             core_muts += 1;
             if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
@@ -182,6 +179,8 @@ impl WebBackend {
             if fx == effect::COMPOSITE {
                 if let Some(el) = self.live_elements.get(&id).cloned() {
                     apply_compositor_properties_live(store, id, &el);
+                    // The CSSOM write changed the `style` attribute behind the shadow's back.
+                    self.renderer.dom_shadow.invalidate_attr(id, "style");
                     self.sync_requested_scroll(store, id, &el, true);
                     self.renderer.composite_fast_lane_hits += 1;
                     core_muts += 1;
@@ -193,33 +192,21 @@ impl WebBackend {
             } else {
                 self.renderer.registry().resolve_tag(store, id)
             };
-            let had_inline_cls = self
-                .live_elements
-                .get(&id)
-                .is_some_and(|e| crate::wasm_dom_inline::has_css_class(e, "nv-p"));
-            let (el, restore_focus) = if let Some(existing) = self.live_elements.get(&id).cloned() {
-                if id != NodeId::ROOT && !existing.tag_name().eq_ignore_ascii_case(tag) {
-                    let fresh = create_dom_element(&doc, id, tag, ns);
-                    let was_active = self.retag_live(store, id, &existing, &fresh);
-                    retagged.push(id);
-                    (fresh, was_active)
-                } else {
-                    (existing, false)
-                }
-            } else {
-                let fresh = create_dom_element(&doc, id, tag, ns);
-                self.live_elements.insert(id, fresh.clone());
-                (fresh, false)
-            };
-            if self.sync_full_element(store, id, &el, tag, true) { deferred_anchors.push(id); }
+            // Unknown class flags (adopted element) count as a flip.
+            let para_flipped = self
+                .renderer
+                .dom_shadow
+                .inline_flags(id)
+                .is_none_or(|(_, para)| para != store.is_inline_context_root(id));
+            let (el, restore_focus) = self.ensure_element(&doc, store, id, tag, ns, true, &mut retagged);
+            if self.sync_full_element(&doc, store, id, &el, tag, true) { deferred_anchors.push(id); }
             self.renderer.full_style_rebuilds += 1;
             core_muts += 1;
             if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
                 let _ = html_el.focus();
             }
             if !store.children(id).is_empty()
-                && (had_inline_cls != store.is_inline_context_root(id)
-                    || fx & effect::REALIZE != 0)
+                && (para_flipped || fx & effect::REALIZE != 0)
             {
                 self.resync_inline_subtree(&doc, store, id, &mut retagged);
             }
@@ -267,12 +254,12 @@ impl WebBackend {
                 } else {
                     let ref_node: Option<&web_sys::Node> = cursor.as_deref().map(AsRef::as_ref);
                     if !crate::dom_move::place_child(&parent_el, child_el, ref_node)
-                        && parent_el.is_connected()
                         && crate::table_system::needs_connected_sync_on_place(
                             &self.created_scratch,
                             store,
                             cid,
                         )
+                        && parent_el.is_connected()
                     {
                         let _ = self.renderer.queue_connected_sync_subtree(store, cid);
                     }
@@ -310,7 +297,7 @@ impl WebBackend {
 
         // 7. Reconcile overlay anchor-name ownership (O(M + D), stripping stale `anchor-name`
         //    on detach/remove/retarget), re-flushing only if anchor re-sync generated new rules.
-        self.reconcile_overlay_anchor_targets(store, changes);
+        self.reconcile_overlay_anchor_targets(&doc, store, changes);
         if self.stylesheet.has_pending_rules() {
             self.stylesheet.flush_to_dom(&doc);
         }
@@ -386,163 +373,4 @@ impl WebBackend {
         self.live_elements.insert(id, fresh.clone());
         was_active
     }
-
-    fn sync_element_tabindex(&mut self, id: NodeId, el: &web_sys::Element, tag: &str, inter: nativeview_tables::tables::InteractionRef<'_>) {
-        let mut buf = [0u8; 8];
-        let has_href = tag.eq_ignore_ascii_case("a") && el.get_attribute("href").is_some_and(|h| !h.is_empty());
-        let ti = crate::table_system::effective_tab_index(tag, has_href, inter.focusable(), inter.disabled(), inter.tab_index())
-            .map(|idx| format_tab_index(idx, &mut buf));
-        self.record_roving_tabindex_loss(id, el, ti);
-        set_or_remove_attr(el, "tabindex", ti.unwrap_or(""));
-    }
-
-    /// Returns `true` when `defer_anchor_tabindex` deferred an `<a>` `tabindex` sync until after Step 4.
-    pub(crate) fn sync_full_element(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element, tag: &str, defer_anchor_tabindex: bool) -> bool {
-        let active = self.renderer.registry().active_mask(store, id);
-        let resolved =
-            self.stylesheet
-                .resolve_node_with_active(store, id, self.renderer.registry(), active);
-        // The `class` attribute, never `className`: SVG-namespace elements (`nv.svg`) expose
-        // `className` as a read-only `SVGAnimatedString`, so assigning it throws.
-        if el.get_attribute("class").as_deref().unwrap_or_default() != resolved.classes {
-            let _ = el.set_attribute("class", &resolved.classes);
-        }
-        let mut inline = String::new();
-        if !resolved.inline_fallback.is_empty() {
-            inline.push_str(&resolved.inline_fallback);
-        }
-        write_compositor_css(store, id, &mut inline);
-        let inline_mask = active & self.renderer.registry().inline_css_mask();
-        if inline_mask != 0 {
-            self.renderer.registry().for_each_in_mask(inline_mask, |sys| {
-                sys.write_inline_css(store, id, &mut inline);
-            });
-        }
-        crate::overlay_anchor::apply_overlay_and_inline_style(
-            store,
-            id,
-            &inline,
-            |ov| {
-                if ov.is_some() {
-                    self.overlay_anchors.sync_node(store, id, el);
-                } else {
-                    self.overlay_anchors.remove(id);
-                }
-            },
-            |style| {
-                if style.is_empty() {
-                    let _ = el.remove_attribute("style");
-                } else {
-                    let _ = el.set_attribute("style", style);
-                }
-            },
-            |state| {
-                if let Some(s) = state {
-                    let _ = el.set_attribute("data-nv-overlay", s);
-                } else {
-                    let _ = el.remove_attribute("data-nv-overlay");
-                }
-            },
-        );
-
-        let dbg = store.try_row::<DebugId>(id);
-        let dom_id = dbg.map_or("", |d| d.id());
-        // An adopted mount container (`<div id="app" data-nv-id="1">`) keeps its host `id`.
-        if !dom_id.is_empty() || id != NodeId::ROOT || self.mount_root.as_ref() != Some(el) {
-            let scoped = crate::document_host::scope::scope_dom_id(self.id_scope(), dom_id);
-            set_or_remove_attr(el, "id", &scoped);
-        }
-        set_or_remove_attr(el, "data-testid", dbg.map_or("", |d| d.test_id()));
-        set_or_remove_attr(el, "slot", dbg.map_or("", |d| d.slot()));
-
-        if let Some(inter) = store.try_row::<Interaction>(id) {
-            set_bool_attr(el, "disabled", inter.disabled());
-            if inter.disabled() || crate::aria::should_remove_core_attr("aria-disabled", self.renderer.plugin_attrs(id)) {
-                set_or_remove_attr(el, "aria-disabled", if inter.disabled() { "true" } else { "" });
-            }
-            if !(defer_anchor_tabindex && tag.eq_ignore_ascii_case("a")) {
-                self.sync_element_tabindex(id, el, tag, inter);
-            }
-            let cap = if !inter.disabled() && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown { "primary" } else { "" };
-            set_or_remove_attr(el, "data-nv-capture", cap);
-            set_bool_attr(el, "data-nv-keep-focus", inter.keep_focus_on_press());
-            let want_autofocus = inter.autofocus() && !inter.disabled();
-            if want_autofocus && !el.has_attribute("autofocus") {
-                let _ = el.set_attribute("autofocus", "");
-                self.pending_autofocus.push(id);
-            } else if !want_autofocus && el.has_attribute("autofocus") {
-                let _ = el.remove_attribute("autofocus");
-            }
-        } else {
-            let pa = self.renderer.plugin_attrs(id);
-            for attr in ["disabled", "aria-disabled", "tabindex", "data-nv-capture", "data-nv-keep-focus", "autofocus"] {
-                if crate::aria::should_remove_core_attr(attr, pa) { let _ = el.remove_attribute(attr); }
-            }
-        }
-        let node_disabled = store.try_row::<Interaction>(id).is_some_and(|i| i.disabled());
-        set_or_remove_attr(el, "draggable", if !node_disabled && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable()) { "true" } else { "" });
-        if id != NodeId::ROOT {
-            crate::aria::sync_accessibility_dom_attrs(
-                store,
-                id,
-                el,
-                self.id_scope(),
-                self.renderer.plugin_attrs(id),
-            );
-        }
-        self.sync_requested_scroll(store, id, el, true);
-        if let Some(doc) = el.owner_document() {
-            self.sync_own_text_node(&doc, store, id, el, tag);
-        }
-        defer_anchor_tabindex && tag.eq_ignore_ascii_case("a") && store.has::<Interaction>(id)
-    }
-}
-
-#[inline]
-fn format_tab_index(idx: i16, buf: &mut [u8; 8]) -> &str {
-    match idx {
-        0 => "0",
-        -1 => "-1",
-        n => {
-            let (mut pos, mut v) = (buf.len(), n.unsigned_abs());
-            while v > 0 { pos -= 1; buf[pos] = b'0' + (v % 10) as u8; v /= 10; }
-            if n < 0 { pos -= 1; buf[pos] = b'-'; }
-            std::str::from_utf8(&buf[pos..]).unwrap_or("")
-        }
-    }
-}
-
-#[inline]
-fn set_or_remove_attr(el: &web_sys::Element, name: &str, value: &str) {
-    if value.is_empty() {
-        let _ = el.remove_attribute(name);
-    } else {
-        let _ = el.set_attribute(name, value);
-    }
-}
-
-#[inline]
-fn set_bool_attr(el: &web_sys::Element, name: &str, enabled: bool) {
-    if enabled {
-        let _ = el.set_attribute(name, "");
-    } else {
-        let _ = el.remove_attribute(name);
-    }
-}
-
-pub(crate) fn create_dom_element(
-    doc: &web_sys::Document,
-    id: NodeId,
-    tag: &str,
-    ns: Option<&'static str>,
-) -> web_sys::Element {
-    let el = if let Some(ns_uri) = ns {
-        doc.create_element_ns(Some(ns_uri), tag)
-            .unwrap_or_else(|_| doc.create_element("div").expect("create fallback div"))
-    } else {
-        doc.create_element(tag)
-            .unwrap_or_else(|_| doc.create_element("div").expect("create fallback div"))
-    };
-    let _ = el.set_attribute("data-nv-id", &id.raw().to_string());
-    el
 }

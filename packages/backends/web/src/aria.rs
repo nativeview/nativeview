@@ -136,30 +136,34 @@ pub(crate) fn should_remove_core_attr(attr: &str, plugin_attrs: &[(String, Strin
     !plugin_attrs.iter().any(|(k, _)| k == attr)
 }
 
-/// Synchronizes all WAI-ARIA attributes on a live `wasm32` DOM element, setting every active
-/// attribute via [`visit_aria_attrs_scoped`] and removing stale attributes not owned by plugins.
+/// Synchronizes all WAI-ARIA attributes on a live `wasm32` DOM element: when the attribute set
+/// [`visit_aria_attrs_scoped`] emits differs from what `shadow` recorded, writes every present
+/// attribute and removes the previously present ones that are gone (unless a plugin owns them).
+/// An unchanged set costs no DOM call ([INV:web-no-dom-readback]).
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn sync_accessibility_dom_attrs(
+    shadow: &mut crate::table_system::shadow::DomShadow,
     store: &NodeStore,
     id: NodeId,
     el: &web_sys::Element,
     id_scope: Option<&str>,
     plugin_attrs: &[(String, String)],
 ) {
-    let mut present_mask: u64 = 0;
+    let (mut mask, mut key) = (0u32, 0u64);
     visit_aria_attrs_scoped(store, id, id_scope, |name, val| {
         if let Some(idx) = ALL_ACCESSIBILITY_ATTRS.iter().position(|&a| a == name) {
-            present_mask |= 1u64 << idx;
+            mask |= 1 << idx;
         }
-        if el.get_attribute(name).as_deref() != Some(val) {
-            let _ = el.set_attribute(name, val);
-        }
+        key = crate::table_system::shadow::fold_attr(key, name, val);
+    });
+    let Some(prev_mask) = shadow.aria(id, mask, key) else {
+        return;
+    };
+    visit_aria_attrs_scoped(store, id, id_scope, |name, val| {
+        let _ = el.set_attribute(name, val);
     });
     for (idx, &attr) in ALL_ACCESSIBILITY_ATTRS.iter().enumerate() {
-        if (present_mask & (1u64 << idx)) == 0
-            && el.has_attribute(attr)
-            && should_remove_core_attr(attr, plugin_attrs)
-        {
+        if prev_mask & !mask & (1 << idx) != 0 && should_remove_core_attr(attr, plugin_attrs) {
             let _ = el.remove_attribute(attr);
         }
     }

@@ -40,7 +40,7 @@ pub use table as table_system;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::microtask;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use wasm::{dom as wasm_dom, dom_move, focus_recovery, inline as wasm_dom_inline, scroll_dom};
+pub(crate) use wasm::{dom_move, focus_recovery, scroll_dom};
 
 #[cfg(test)]
 mod retag_tests;

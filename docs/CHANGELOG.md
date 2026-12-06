@@ -4,6 +4,27 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web Live DOM Sync Without Read-Back (`DomShadow`, [INV:web-no-dom-readback])
+
+- **Problem (measured)**: every touched node re-synced ~20 attributes and its text: 25 `hasAttribute` (ARIA cleanup + `autofocus`), 11 unconditional `removeAttribute`, `getAttribute` read-backs of `class` / ARIA / `href` / `tabindex`, `tagName`, `classList.contains`, `textContent` / `nodeValue`: ~47 JS calls, 42 wasm -> JS string decodes and 4 JS -> wasm string copies per node, whatever changed. An empty commit still ran focus recovery (`activeElement`, `tagName`).
+- **`DomShadow`** (`packages/backends/web/src/table/shadow.rs`): `xxh64` keys of what the sync last wrote (tag, class + `nv-i`/`nv-p` flags, 12 core attributes, the ARIA set, own text, unclaimed SSR inner-HTML hash) in a dense slab by node slot, generation-checked. Created elements start absent, adopted SSR elements unknown (written once; the adopted text node is kept); retags keep the moved text; plugin attribute / inner-HTML writes and the compositor fast lane / anchor fallback invalidate what they overwrite. Own text is one write per change (`set_text_content` on leaves, the leading text node's value otherwise). `href` for `<a>` tabindex comes from the plugin mirror. An empty `ChangeSet` returns before any DOM call.
+- **Benchmark** (`packages/tools/web-dom-bench`, headless Chrome, 10k rows, `wasm-bench` profile; commit ms / wasm->JS decodes / JS->wasm copies / JS calls per frame):
+
+  | scenario | before | after |
+  |---|---|---|
+  | idle (empty commit) | 0.0 / 0 / 2 / 24 | 0.0 / 0 / 0 / 0 |
+  | text-one | 0.1 / 42 / 6 / 71 | 0.1 / 1 / 0 / 25 |
+  | text-all | 100 / 420k / 40k / 473k | 14.6 / 10k / 0 / 12.5k |
+  | class-all | 94.4 / 430k / 40k / 473k | 10.8 / 20k / 0 / 10k |
+  | aria-all | 99.5 / 430k / 40k / 473k | 15.0 / 20k / 0 / 10k |
+  | text-empty-toggle | 94.1 / 419k / 38k / 466k | 9.8 / 4k / 0 / 13.5k |
+  | mount | 296 / 1.27M / 80k / 1.3M | 61.5 / 115k / 0 / 80k |
+
+- **Edge cases** (`nv_dom_sync_edge_cases`, real Chrome): text empty <-> non-empty on leaves and containers, leaf <-> container, void tags, plugin inner HTML, SVG-namespace class, retag, node-slot reuse, attribute removal, external mutation, anchor-fallback exit, SSR hydration with matching (text node kept) and differing values.
+- **Not taken**: `wasm-bindgen` `enable-interning` for attribute names halves the class/ARIA decodes but measured no time gain while adding a cache lookup to every string crossing.
+
+---
+
 ## Module Flat-Op Codecs Leave the Core Hosts ([INV:core-generated-core-only])
 
 - **Placement**: `nativeview_codegen::generate_flat_op_codec_files(desc, FlatOpModule { cap_dir, swift_target, java_package })` is the one emitter; every language lands in the owning module (`cxx/include/nv/<stem>/nv_<snake>.generated.hpp`, `ts/nv_<snake>.generated.ts`, plus the existing Swift / Java / Dart leaves). The core-placing variant and its Swift `import_nv_host` switch are gone; module TS decoders import `@nativeview/host`, C++ ones `<nv/generated/nv_wire_c11.generated.h>`.

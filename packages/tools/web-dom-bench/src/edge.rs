@@ -4,7 +4,7 @@
 
 use nativeview_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot, Transaction};
-use nativeview_tables::tables::{Accessibility, DebugId, TextContent, Visual};
+use nativeview_tables::tables::{Accessibility, DebugId, Overlay, OverlayFlags, TextContent, Visual};
 use nativeview_web_html::{HtmlDataAttrs, HtmlSemantics, SemanticElement, WebHtml};
 use wasm_bindgen::prelude::*;
 
@@ -34,7 +34,8 @@ impl WebTableSystem for SvgTagProbe {
 /// Runs every edge case against real Chrome DOM: `"OK: <n> cases"` or `"FAIL: <case>: <why>"`.
 #[wasm_bindgen]
 pub fn nv_dom_sync_edge_cases() -> String {
-    let cases: &[(&str, fn() -> Probe)] = &[
+    type Case = (&'static str, fn() -> Probe);
+    let cases: &[Case] = &[
         ("text transitions", text_transitions),
         ("void tag", void_tag),
         ("plugin inner html", plugin_inner_html),
@@ -43,6 +44,7 @@ pub fn nv_dom_sync_edge_cases() -> String {
         ("node index reuse", node_index_reuse),
         ("attribute removal", attribute_removal),
         ("external mutation", external_mutation),
+        ("overlay fallback exit", overlay_fallback_exit),
         ("hydration", hydration),
     ];
     for (name, case) in cases {
@@ -260,6 +262,40 @@ fn external_mutation() -> Probe {
     })?;
     live.check_text(ids[0])?;
     check(el.get_attribute("aria-label").as_deref() == Some("mine again"), || "aria-label did not converge".to_owned())
+}
+
+/// Leaving the JS anchor fallback strips its positioning properties from the inline style, so the
+/// style must be rewritten even though the computed value did not change.
+fn overlay_fallback_exit() -> Probe {
+    let build = |flags: OverlayFlags| {
+        move |tx: &mut Transaction<'_>| {
+            let (anchor, overlay) = (NodeId::new(2, 0), NodeId::new(3, 0));
+            let _ = tx.create_at(NodeId::ROOT);
+            let _ = tx.create_at(anchor);
+            let _ = tx.create_at(overlay);
+            tx.edit::<DebugId>(anchor).id("nv-probe-anchor");
+            tx.edit::<TextContent>(anchor).text("anchor");
+            tx.edit::<Overlay>(overlay).anchor_id("nv-probe-anchor").options(flags);
+            tx.edit::<Visual>(overlay).opacity(0.5);
+            tx.edit::<TextContent>(overlay).text("overlay");
+            tx.set_children(NodeId::ROOT, &[anchor, overlay]);
+        }
+    };
+    let overlay = NodeId::new(3, 0);
+    let expected = {
+        let mut fresh = Live::mount()?;
+        fresh.commit(build(OverlayFlags::OPEN))?;
+        fresh.attr(overlay, "style")?
+    };
+    let mut live = Live::mount()?;
+    live.commit(build(OverlayFlags::OPEN | OverlayFlags::AUTO_SIZE))?;
+    let positioned = live.attr(overlay, "style")?.unwrap_or_default();
+    check(positioned.contains("position"), || format!("fallback did not position the overlay: {positioned:?}"))?;
+    live.commit(|tx| {
+        tx.edit::<Overlay>(overlay).options(OverlayFlags::OPEN);
+    })?;
+    let style = live.attr(overlay, "style")?;
+    check(style == expected, || format!("style after fallback exit {style:?} != fresh mount {expected:?}"))
 }
 
 /// SSR adoption compares once: values that match the server markup keep their DOM nodes, values

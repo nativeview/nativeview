@@ -1,0 +1,227 @@
+//! Per-element live sync: realizing `id`'s element and writing its core attributes and own text
+//! through the renderer's [`DomShadow`], so only values that changed since the backend's own
+//! last write cross into JS and nothing is read back ([INV:web-no-dom-readback]).
+
+use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::{DebugId, DragDrop, Interaction, InteractionRef, Overlay, PointerCaptureMode};
+
+use crate::aria::should_remove_core_attr;
+use crate::css::write_compositor_css;
+use crate::table_system::shadow::{AttrWrite, CoreAttr, DomShadow};
+use crate::WebBackend;
+
+/// One element's core-attribute writes, each skipped when the shadow already holds the value.
+pub(crate) struct AttrSync<'a> {
+    pub(crate) shadow: &'a mut DomShadow,
+    pub(crate) el: &'a web_sys::Element,
+    pub(crate) id: NodeId,
+}
+
+impl AttrSync<'_> {
+    /// Sets `attr` to `value` (`None` removes it) unless that is what the backend last wrote.
+    #[inline]
+    pub(crate) fn set(&mut self, attr: CoreAttr, value: Option<&str>) {
+        match self.shadow.attr(self.id, attr, value) {
+            AttrWrite::Keep => {}
+            AttrWrite::Set => {
+                let _ = self.el.set_attribute(attr.name(), value.unwrap_or_default());
+            }
+            AttrWrite::Remove => {
+                let _ = self.el.remove_attribute(attr.name());
+            }
+        }
+    }
+}
+
+/// A string attribute: absent when empty.
+#[inline]
+const fn non_empty(v: &str) -> Option<&str> {
+    if v.is_empty() { None } else { Some(v) }
+}
+
+/// A boolean attribute: present with an empty value.
+#[inline]
+const fn flag(on: bool) -> Option<&'static str> {
+    if on { Some("") } else { None }
+}
+
+impl WebBackend {
+    /// `id`'s live element as `<tag>`: the existing one when its tag matches (`keep_root`: the
+    /// root keeps whatever element it is mounted on), else a fresh one replacing (retagging) the
+    /// existing one. Returns the element and whether the replaced element held focus.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn ensure_element(
+        &mut self,
+        doc: &web_sys::Document,
+        store: &NodeStore,
+        id: NodeId,
+        tag: &str,
+        ns: Option<&'static str>,
+        keep_root: bool,
+        retagged: &mut Vec<NodeId>,
+    ) -> (web_sys::Element, bool) {
+        match self.live_elements.get(&id).cloned() {
+            Some(existing) if (keep_root && id == NodeId::ROOT) || self.renderer.dom_shadow.tag_is(id, tag) => (existing, false),
+            Some(existing) => {
+                let fresh = create_dom_element(doc, id, tag, ns);
+                let was_active = self.retag_live(store, id, &existing, &fresh);
+                self.renderer.dom_shadow.retagged(id, tag);
+                retagged.push(id);
+                (fresh, was_active)
+            }
+            None => {
+                let fresh = create_dom_element(doc, id, tag, ns);
+                self.live_elements.insert(id, fresh.clone());
+                self.renderer.dom_shadow.created(id, tag);
+                (fresh, false)
+            }
+        }
+    }
+
+    pub(crate) fn sync_element_tabindex(&mut self, id: NodeId, el: &web_sys::Element, tag: &str, inter: InteractionRef<'_>) {
+        let mut buf = [0u8; 8];
+        // `href` is plugin-written (`nv.link`): its mirror is the source, never the DOM.
+        let has_href = tag.eq_ignore_ascii_case("a")
+            && self.renderer.plugin_attrs(id).iter().any(|(k, v)| k == "href" && !v.is_empty());
+        let ti = crate::table_system::effective_tab_index(tag, has_href, inter.focusable(), inter.disabled(), inter.tab_index())
+            .map(|idx| format_tab_index(idx, &mut buf));
+        // A focused roving item losing `tabindex="0"` (composite ARIA widgets) hands focus to
+        // the group's new `tabindex="0"` item after the commit.
+        if ti == Some("-1")
+            && self.renderer.dom_shadow.attr_is(id, CoreAttr::TabIndex, Some("0"))
+            && el
+                .owner_document()
+                .and_then(|d| d.active_element())
+                .is_some_and(|active| active.is_same_node(Some(el)))
+        {
+            self.pending_roving_focus.push(id);
+        }
+        AttrSync { shadow: &mut self.renderer.dom_shadow, el, id }.set(CoreAttr::TabIndex, ti);
+    }
+
+    /// Syncs `id`'s class, inline style, core attributes, ARIA, scroll request and own text onto
+    /// `el`. Returns `true` when `defer_anchor_tabindex` deferred an `<a>` `tabindex` sync until
+    /// after Step 4 (plugin-written `href`).
+    pub(crate) fn sync_full_element(
+        &mut self,
+        doc: &web_sys::Document,
+        store: &NodeStore,
+        id: NodeId,
+        el: &web_sys::Element,
+        tag: &str,
+        defer_anchor_tabindex: bool,
+    ) -> bool {
+        let active = self.renderer.registry().active_mask(store, id);
+        let resolved = self.stylesheet.resolve_node_with_active(store, id, self.renderer.registry(), active);
+        let mut inline = String::new();
+        inline.push_str(&resolved.inline_fallback);
+        // The `class` attribute, never `className`: SVG-namespace elements (`nv.svg`) expose
+        // `className` as a read-only `SVGAnimatedString`, so assigning it throws.
+        if self.renderer.dom_shadow.class(id, &resolved.classes) {
+            let _ = el.set_attribute("class", &resolved.classes);
+        }
+        write_compositor_css(store, id, &mut inline);
+        let inline_mask = active & self.renderer.registry().inline_css_mask();
+        if inline_mask != 0 {
+            self.renderer.registry().for_each_in_mask(inline_mask, |sys| {
+                sys.write_inline_css(store, id, &mut inline);
+            });
+        }
+        // Exiting the JS anchor fallback clears its positioning properties BEFORE the style write;
+        // a fallback-positioned element's style is rewritten whole (author values the fallback
+        // overrode or cleared come back).
+        let ov = store.try_row::<Overlay>(id);
+        let fallback_styled = if ov.is_some() {
+            self.overlay_anchors.sync_node(store, id, el)
+        } else {
+            self.overlay_anchors.remove(id)
+        };
+        if fallback_styled {
+            self.renderer.dom_shadow.invalidate_attr(id, "style");
+        }
+        let dbg = store.try_row::<DebugId>(id);
+        let dom_id = dbg.map_or("", |d| d.id());
+        // An adopted mount container (`<div id="app" data-nv-id="1">`) keeps its host `id`.
+        let scoped_id = (!dom_id.is_empty() || id != NodeId::ROOT || self.mount_root.as_ref() != Some(el))
+            .then(|| crate::document_host::scope::scope_dom_id(self.id_scope.as_deref(), dom_id));
+        let inter = store.try_row::<Interaction>(id);
+        let disabled = inter.as_ref().is_some_and(|i| i.disabled());
+        let draggable = !disabled && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable());
+        let id_scope = self.id_scope.as_deref();
+        let (shadow, plugin_attrs) = self.renderer.shadow_and_plugin_attrs(id);
+        let mut attrs = AttrSync { shadow, el, id };
+        attrs.set(CoreAttr::Style, non_empty(&inline));
+        attrs.set(CoreAttr::Overlay, crate::overlay_anchor::overlay_state_attr(ov.as_ref()));
+        if let Some(scoped) = &scoped_id {
+            attrs.set(CoreAttr::Id, non_empty(scoped));
+        }
+        attrs.set(CoreAttr::TestId, non_empty(dbg.map_or("", |d| d.test_id())));
+        attrs.set(CoreAttr::Slot, non_empty(dbg.map_or("", |d| d.slot())));
+        attrs.set(CoreAttr::Draggable, draggable.then_some("true"));
+        let mut autofocus_added = false;
+        if let Some(inter) = &inter {
+            attrs.set(CoreAttr::Disabled, flag(disabled));
+            if disabled || should_remove_core_attr("aria-disabled", plugin_attrs) {
+                attrs.set(CoreAttr::AriaDisabled, disabled.then_some("true"));
+            }
+            let capture = !disabled && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown;
+            attrs.set(CoreAttr::Capture, capture.then_some("primary"));
+            attrs.set(CoreAttr::KeepFocus, flag(inter.keep_focus_on_press()));
+            let want_autofocus = inter.autofocus() && !disabled;
+            autofocus_added = want_autofocus && attrs.shadow.attr_is(id, CoreAttr::Autofocus, None);
+            attrs.set(CoreAttr::Autofocus, flag(want_autofocus));
+        } else {
+            for attr in [CoreAttr::Disabled, CoreAttr::AriaDisabled, CoreAttr::TabIndex, CoreAttr::Capture, CoreAttr::KeepFocus, CoreAttr::Autofocus] {
+                if should_remove_core_attr(attr.name(), plugin_attrs) {
+                    attrs.set(attr, None);
+                }
+            }
+        }
+        if id != NodeId::ROOT {
+            crate::aria::sync_accessibility_dom_attrs(attrs.shadow, store, id, el, id_scope, plugin_attrs);
+        }
+        if autofocus_added {
+            self.pending_autofocus.push(id);
+        }
+        let defer_tabindex = defer_anchor_tabindex && tag.eq_ignore_ascii_case("a");
+        if let Some(inter) = inter
+            && !defer_tabindex
+        {
+            self.sync_element_tabindex(id, el, tag, inter);
+        }
+        self.sync_requested_scroll(store, id, el, true);
+        self.sync_own_text_node(doc, store, id, el, tag);
+        defer_tabindex && store.has::<Interaction>(id)
+    }
+}
+
+#[inline]
+fn format_tab_index(idx: i16, buf: &mut [u8; 8]) -> &str {
+    match idx {
+        0 => "0",
+        -1 => "-1",
+        n => {
+            let (mut pos, mut v) = (buf.len(), n.unsigned_abs());
+            while v > 0 { pos -= 1; buf[pos] = b'0' + (v % 10) as u8; v /= 10; }
+            if n < 0 { pos -= 1; buf[pos] = b'-'; }
+            std::str::from_utf8(&buf[pos..]).unwrap_or("")
+        }
+    }
+}
+
+pub(crate) fn create_dom_element(
+    doc: &web_sys::Document,
+    id: NodeId,
+    tag: &str,
+    ns: Option<&'static str>,
+) -> web_sys::Element {
+    let el = if let Some(ns_uri) = ns {
+        doc.create_element_ns(Some(ns_uri), tag)
+            .unwrap_or_else(|_| doc.create_element("div").expect("create fallback div"))
+    } else {
+        doc.create_element(tag)
+            .unwrap_or_else(|_| doc.create_element("div").expect("create fallback div"))
+    };
+    let _ = el.set_attribute("data-nv-id", &id.raw().to_string());
+    el
+}

@@ -3,6 +3,31 @@
 use super::*;
 
 #[test]
+fn unit_dom_readback_scanner_flags_dom_getters_only() {
+    let src = r#"
+fn sync(el: &web_sys::Element, node: &web_sys::Node) {
+    let _ = el.get_attribute("class");
+    let _ = el.has_attribute("x");
+    let _ = node.node_value();
+    let _ = el.tag_name();
+    let _ = el.class_list();
+    let _ = el.text_content();
+    el.set_attribute("class", "a");
+    let _ = slot_data.inner_html(node_id);
+    let _ = sys.tag_name(store, node_id);
+}
+fn mount(el: &web_sys::Element) { let _ = el.get_attribute("scope"); }
+#[cfg(test)]
+mod tests { fn t(el: &web_sys::Element) { let _ = el.get_attribute("x"); } }
+"#;
+    let ast = syn::parse_file(src).unwrap();
+    let mut v = Vec::new();
+    dom_readback::scan_dom_readback("a.rs", src, &ast, &["mount"], &mut v);
+    let lines: Vec<usize> = v.iter().map(|x| x.line).collect();
+    assert_eq!(lines, vec![3, 4, 5, 6, 7, 8], "{v:?}");
+}
+
+#[test]
 fn unit_restored_active_and_staged_scanners_positive_and_negative() {
     let inner_test_src = "#![cfg(test)]\npub const BAD_SCHEMA_HASH: u64 = 0x1234;\npub fn write_css() {}\npub fn hot() { let _ = std::str::from_utf8(b\"x\"); let _ = x.downcast_ref::<u32>(); }";
     let inner_ast = syn::parse_file(inner_test_src).unwrap();

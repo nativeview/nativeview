@@ -3,6 +3,7 @@
 pub(crate) mod anchors;
 pub(crate) mod dom;
 pub(crate) mod dom_move;
+pub(crate) mod element;
 pub(crate) mod focus_recovery;
 pub(crate) mod inline;
 pub mod microtask;
