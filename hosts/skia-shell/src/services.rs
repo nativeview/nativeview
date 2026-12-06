@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{OwnedHostOps, SurfaceId, SurfaceToken, NV_DIRECT_EVENT_FLAG_RETAINED};
 use nativeview_app_scene::{
-    AppSceneService, HostAppScene, OsCloseAction, ResolvedStatusAnchor, ScreenRect,
+    AppSceneBackend, AppSceneService, HostAppScene, OsCloseAction, ResolvedStatusAnchor,
+    ScreenRect,
 };
 use nativeview_backend_skia_desktop::{
     resolve_surface_token, scale_to_x100, A11yWindowAdapter, CoreHostServices, DebugOverlayHost,
@@ -25,7 +26,7 @@ use nativeview_charts_skia::ChartSkiaSystem;
 use nativeview_clipboard::{
     ClipboardService, FallbackClipboard, NativeClipboard, NativeDisplayHandle,
 };
-use nativeview_desktop_menu::{DesktopMenuService, NativeDesktopMenu};
+use nativeview_desktop_menu::{DesktopMenuBackend, DesktopMenuService, NativeDesktopMenu};
 use nativeview_filesystem::{
     register_standard_path_assets, FilesystemService, NativeFilesystem,
 };
@@ -397,7 +398,7 @@ impl DesktopHostBridge for SkiaHostServices {
         }
     }
     fn is_close_pending(&self, sid: SurfaceId) -> bool { self.app_scene.is_close_pending(sid) }
-    fn respond_close_request(&self, sid: SurfaceId, allow: bool) { let _ = self.app_scene.respond_close_request(sid, allow); }
+    fn respond_close_request(&self, sid: SurfaceId, allow: bool) { let _ = self.app_scene.respond_close_request(sid.raw(), allow); }
     fn on_os_surface_closed(&self, sid: SurfaceId) { let _ = self.app_scene.on_os_surface_closed(sid); }
     fn on_os_surface_focused(&self, sid: SurfaceId, focused: bool) -> Result<(), SurfaceId> { self.app_scene.on_os_surface_focused(sid, focused) }
     fn on_os_surface_bounds_changed(&self, sid: SurfaceId, b: WindowRect, scale: f32) {

@@ -34,7 +34,7 @@ pub struct WebLinking(WebLinkingHost);
 impl WebLinking {
     /// Installs (or replaces) the page's browser linking host.
     pub fn install() -> Result<(), nativeview_abi::NvModStatus> {
-        WebLinkingHost::install()
+        WebLinkingHost::install().map(|_| ())
     }
 }
 

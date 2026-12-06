@@ -485,7 +485,7 @@ fn multi_window_fractional_hidpi_isolates_siblings_hit_test_ime_and_a11y() {
     assert_eq!(b_dark.last().map(|t| (t.color_scheme, t.scale_factor_x100)), Some((Some(ColorScheme::Dark), 200)));
 
     // Simulate OS high-contrast + font-scale change on focus regain.
-    let mut os_theme = sys_env.get_theme().unwrap();
+    let mut os_theme = sys_env.theme();
     os_theme.contrast = ContrastLevel::High;
     os_theme.font_scale_x1000 = 1500;
     sys_env.set_theme(os_theme);

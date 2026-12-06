@@ -19,7 +19,7 @@ use nativeview_abi::{
 };
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_clipboard::{ClipboardService, MemoryClipboard};
+use nativeview_clipboard::{ClipboardBackend, ClipboardService, MemoryClipboard};
 use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
 use nativeview_host_services::ServiceSlots;
 use nativeview_interop::traits::{

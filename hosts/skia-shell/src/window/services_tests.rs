@@ -708,7 +708,7 @@ fn native_skia_host_services_delivers_typed_system_env_without_wire_codecs() {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = native_menu_caps;
 
-    let theme = system_env.get_theme().expect("native theme");
+    let theme = system_env.theme_snapshot().expect("native theme");
     let locale = system_env.get_locale().expect("native locale");
     assert!(!locale.tag.is_empty());
     let cache = filesystem
