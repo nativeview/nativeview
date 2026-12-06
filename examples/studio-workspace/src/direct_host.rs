@@ -9,10 +9,9 @@ use nativeview_abi::HostServiceId;
 use nativeview_app::{DirectHostHandle, use_direct_event, use_direct_host};
 use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
 use nativeview_clipboard::{ClipboardService, DirectClipboardClient};
-use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nativeview_desktop_menu::{
     ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DesktopMenuEvent,
-    DirectDesktopMenuClient, EVENT_MENU_ACTION, MenuItemPatch, MenuItemSpec,
+    DesktopMenuService, DirectDesktopMenuClient, EVENT_MENU_ACTION, MenuItemPatch, MenuItemSpec,
     NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
 use nativeview_haptics::{
@@ -141,7 +140,7 @@ pub fn desktop_menu_capabilities(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> DesktopMenuCapabilities {
-    direct_or_slots!(host, slots, DirectDesktopMenuClient => DesktopMenuBackend, |b| b.capabilities())
+    direct_or_slots!(host, slots, DirectDesktopMenuClient => value DesktopMenuService, |b| b.capabilities())
         .unwrap_or_default()
 }
 
@@ -155,7 +154,7 @@ pub fn install_desktop_menu(
     if !caps.has_app_menu_bar && !caps.has_window_menu_bar {
         return false;
     }
-    direct_or_slots!(host, slots, DirectDesktopMenuClient => DesktopMenuBackend, |b| {
+    direct_or_slots!(host, slots, DirectDesktopMenuClient => value DesktopMenuService, |b| {
         if caps.has_app_menu_bar {
             b.set_app_menu(items)
         } else {
@@ -170,7 +169,7 @@ pub fn update_desktop_menu_item(
     slots: Option<&ServiceSlots>,
     patch: MenuItemPatch,
 ) -> bool {
-    direct_or_slots!(host, slots, DirectDesktopMenuClient => DesktopMenuBackend, |b| b.update_item(patch))
+    direct_or_slots!(host, slots, DirectDesktopMenuClient => value DesktopMenuService, |b| b.update_item(patch))
         .is_ok()
 }
 
@@ -182,7 +181,7 @@ pub fn show_desktop_context_menu(
     if !desktop_menu_capabilities(host, slots).has_native_context_menu {
         return false;
     }
-    direct_or_slots!(host, slots, DirectDesktopMenuClient => DesktopMenuBackend, |b| b.show_context_menu(req))
+    direct_or_slots!(host, slots, DirectDesktopMenuClient => value DesktopMenuService, |b| b.show_context_menu(req))
         .is_ok()
 }
 

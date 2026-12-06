@@ -20,7 +20,7 @@ pub(crate) use nativeview_backend_skia_desktop::{
     PairConnectConfig, RuntimeAppDesktopBridge, ShellSkiaBackend, DEFAULT_WS_URL,
 };
 use nativeview_camera_skia::CameraFrameHub;
-use nativeview_desktop_menu::DesktopMenuBackend;
+use nativeview_desktop_menu::DesktopMenuService;
 use nativeview_host_services::{HostServiceProvider, ServiceSlots, TypedEventBus};
 use nativeview_inspector_skia::{InspectorFlags, InspectorNodeSnapshot};
 use nv_runtime::direct::nv_runtime_direct_event_sink;
@@ -217,7 +217,7 @@ impl SkiaHostServices {
             live_source,
         });
         let app_scene = HostAppScene::new(nv_runtime_direct_event_sink());
-        if let Some(menu) = slots.get_arc::<dyn DesktopMenuBackend>() {
+        if let Some(menu) = slots.get::<DesktopMenuService>().cloned() {
             app_scene.set_anchor_resolver(Some(Arc::new(move |tray_id| {
                 let anchor = menu.get_tray_anchor_rect(tray_id).ok().flatten()?;
                 Some(ResolvedStatusAnchor {

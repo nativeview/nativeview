@@ -10,15 +10,14 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nativeview_abi::SurfaceToken;
-    use nativeview_desktop_menu::spec::DesktopMenuBackend as _;
     use nativeview_desktop_menu::{
-        box_desktop_menu_backend_host_ops, DesktopMenuBackend, DirectDesktopMenuClient,
+        box_desktop_menu_host_ops, DesktopMenuBackend, DirectDesktopMenuClient,
     };
     use nativeview_desktop_menu_web::WebDesktopMenu;
 
     fn bench_desktop_menu_web(c: &mut Criterion) {
         let web = Arc::new(WebDesktopMenu::new());
-        let owned_ops = box_desktop_menu_backend_host_ops(web.clone());
+        let owned_ops = box_desktop_menu_host_ops(web.clone());
         let direct = DirectDesktopMenuClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
             .expect("valid host ops");
 

@@ -14,7 +14,6 @@
 pub mod spec;
 
 pub mod accelerator;
-mod direct_ops;
 mod memory;
 #[cfg(feature = "native")]
 pub mod native;
@@ -24,15 +23,15 @@ pub mod validate;
 use std::mem::{offset_of, size_of};
 
 pub use accelerator::{Accelerator, AcceleratorKey, AcceleratorPlatform, Modifiers};
-pub use direct_ops::box_desktop_menu_backend_host_ops;
 pub use spec::{
     box_desktop_menu_host_ops, decode_desktop_menu_context_menu_closed,
     decode_desktop_menu_menu_action, decode_desktop_menu_tray_activated,
     decode_desktop_menu_tray_availability_changed, emit_desktop_menu_context_menu_closed,
     emit_desktop_menu_menu_action, emit_desktop_menu_tray_activated,
     emit_desktop_menu_tray_availability_changed, register_desktop_menu_wire_bridge, BarEdge,
-    ContextMenuRequest, DesktopMenuCapabilities, DesktopMenuContextMenuClosedEvent,
-    DesktopMenuMenuActionEvent, DesktopMenuTrayActivatedEvent,
+    ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities,
+    DesktopMenuContextMenuClosedEvent, DesktopMenuContract, DesktopMenuMenuActionEvent,
+    DesktopMenuProvider, DesktopMenuService, DesktopMenuTrayActivatedEvent,
     DesktopMenuTrayAvailabilityChangedEvent, DirectDesktopMenuClient, MenuEventSource,
     MenuItemKind, MenuItemPatch, MenuItemSpec, NvModDesktopMenuHostOps, PredefinedMenuRole,
     TrayAnchorRect, TrayIconFrame, TrayIconPatch, TrayIconSpec, TrayTrigger,
@@ -48,8 +47,7 @@ pub use validate::{
     MAX_MENU_ITEMS, MAX_TRAY_ICON_DIM, MAX_TRAY_ICON_FRAMES,
 };
 
-use nativeview_abi::SurfaceToken;
-use nativeview_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_DESKTOP_MENU};
+use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_DESKTOP_MENU};
 
 pub const METHOD_CAPABILITIES: u32 = spec::NV_MOD_DESKTOP_MENU_METHOD_CAPABILITIES;
 pub const METHOD_SET_APP_MENU: u32 = spec::NV_MOD_DESKTOP_MENU_METHOD_SET_APP_MENU;
@@ -167,29 +165,6 @@ impl DesktopMenuEvent {
     }
 }
 
-/// Direct typed in-process backend for desktop menu bars, native context menus, and system tray.
-pub trait DesktopMenuBackend: Send + Sync {
-    fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError>;
-    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), ServiceError>;
-    fn set_window_menu(&self, surface_id: u32, items: Vec<MenuItemSpec>)
-        -> Result<(), ServiceError>;
-    fn update_item(&self, patch: MenuItemPatch) -> Result<(), ServiceError>;
-    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), ServiceError>;
-    /// Displays a context menu preserving the caller's Direct-FFI [`SurfaceToken`].
-    fn show_context_menu_for_surface(
-        &self,
-        surface: SurfaceToken,
-        req: ContextMenuRequest,
-    ) -> Result<(), ServiceError> {
-        let _ = surface;
-        self.show_context_menu(req)
-    }
-    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), ServiceError>;
-    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), ServiceError>;
-    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError>;
-    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, ServiceError>;
-}
-
-impl ServiceSlot for dyn DesktopMenuBackend {
+impl ServiceSlot for DesktopMenuService {
     const SLOT: ServiceSlotId = SLOT_DESKTOP_MENU;
 }

@@ -263,7 +263,7 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
         DirectOpsHeader, InterfaceId, NvDirectHostEnv, SurfaceToken, NV_DIRECT_ABI_VERSION,
     };
     use nativeview_desktop_menu::{
-        box_desktop_menu_backend_host_ops, DesktopMenuCapabilities, MemoryDesktopMenu,
+        box_desktop_menu_host_ops, DesktopMenuCapabilities, MemoryDesktopMenu,
         MenuEventSource, NvModDesktopMenuHostOps, TrayTrigger, EVENT_CONTEXT_MENU_CLOSED,
         EVENT_MENU_ACTION, EVENT_TRAY_ACTIVATED, NV_MOD_DESKTOP_MENU_SERVICE_ID,
     };
@@ -294,7 +294,7 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
     }
 
     let mem = Arc::new(MemoryDesktopMenu::new());
-    let owned_ops = box_desktop_menu_backend_host_ops(Arc::clone(&mem));
+    let owned_ops = box_desktop_menu_host_ops(Arc::clone(&mem));
     let env = NvDirectHostEnv {
         abi_version: NV_DIRECT_ABI_VERSION,
         struct_size: core::mem::size_of::<NvDirectHostEnv>() as u32,

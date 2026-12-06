@@ -15,10 +15,9 @@ use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_clipboard::spec::ClipboardBackend as DirectClipboardOps;
 use nativeview_clipboard::{ClipboardService, DirectClipboardClient, MemoryClipboard};
-use nativeview_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nativeview_desktop_menu::{
-    DesktopMenuBackend, DesktopMenuCapabilities, DirectDesktopMenuClient, MemoryDesktopMenu,
-    MenuBuilder, MenuItemPatch,
+    DesktopMenuBackend, DesktopMenuCapabilities, DesktopMenuService, DirectDesktopMenuClient,
+    MemoryDesktopMenu, MenuBuilder, MenuItemPatch,
 };
 use nativeview_engine::{Viewport, WakeBridge};
 use nativeview_filesystem::{
@@ -99,7 +98,7 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
         .set_value(LinkingService::new(Arc::clone(&linking)))
         .set_value(SystemEnvService::new(sys_env))
         .set::<HapticsService>(Arc::new(HapticsService::new(Arc::clone(&haptics))))
-        .set::<dyn DesktopMenuBackend>(Arc::clone(&desktop_menu) as _)
+        .set::<DesktopMenuService>(Arc::new(DesktopMenuService::new(Arc::clone(&desktop_menu))))
         .build();
 
     let channel_bus = mem.channel_bus();
@@ -693,7 +692,7 @@ fn native_skia_host_services_delivers_typed_system_env_without_wire_codecs() {
         .expect("filesystem slot");
     let native_menu = services
         .slots()
-        .get::<dyn DesktopMenuBackend>()
+        .get::<DesktopMenuService>()
         .expect("desktop_menu slot");
     let native_menu_caps = native_menu.capabilities().expect("native desktop menu caps");
     #[cfg(target_os = "macos")]

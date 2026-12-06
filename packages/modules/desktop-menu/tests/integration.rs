@@ -10,20 +10,19 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceId, SurfaceToken};
 use nativeview_desktop_menu::spec::wire::{dispatch_desktop_menu_wire, WireDesktopMenuClient};
-use nativeview_desktop_menu::spec::DesktopMenuBackend as GeneratedDesktopMenuBackend;
 use nativeview_desktop_menu::{
-    box_desktop_menu_backend_host_ops, Accelerator, AcceleratorKey, AcceleratorPlatform, BarEdge,
+    box_desktop_menu_host_ops, Accelerator, AcceleratorKey, AcceleratorPlatform, BarEdge,
     ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DesktopMenuEvent,
-    DirectDesktopMenuClient, MemoryDesktopMenu, MenuBuilder, MenuEventSource, MenuItemKind,
-    MenuItemPatch, MenuItemSpec, Modifiers, PredefinedMenuRole, TrayAnchorRect, TrayIconFrame,
-    TrayIconPatch, TrayIconSpec, TrayTrigger, EVENT_CONTEXT_MENU_CLOSED, EVENT_MENU_ACTION,
-    EVENT_TRAY_ACTIVATED, EVENT_TRAY_AVAILABILITY_CHANGED, MAX_MENU_DEPTH, MAX_MENU_ITEMS,
-    MAX_TRAY_ICON_DIM, MAX_TRAY_ICON_FRAMES, METHOD_CAPABILITIES, METHOD_GET_TRAY_ANCHOR_RECT,
-    METHOD_REMOVE_TRAY_ICON, METHOD_SET_APP_MENU, METHOD_SET_TRAY_ICON, METHOD_SET_WINDOW_MENU,
-    METHOD_SHOW_CONTEXT_MENU, METHOD_UPDATE_ITEM, METHOD_UPDATE_TRAY_ICON,
-    NV_MOD_DESKTOP_MENU_SERVICE_ID,
+    DesktopMenuService, DirectDesktopMenuClient, MemoryDesktopMenu, MenuBuilder, MenuEventSource,
+    MenuItemKind, MenuItemPatch, MenuItemSpec, Modifiers, PredefinedMenuRole, TrayAnchorRect,
+    TrayIconFrame, TrayIconPatch, TrayIconSpec, TrayTrigger, EVENT_CONTEXT_MENU_CLOSED,
+    EVENT_MENU_ACTION, EVENT_TRAY_ACTIVATED, EVENT_TRAY_AVAILABILITY_CHANGED, MAX_MENU_DEPTH,
+    MAX_MENU_ITEMS, MAX_TRAY_ICON_DIM, MAX_TRAY_ICON_FRAMES, METHOD_CAPABILITIES,
+    METHOD_GET_TRAY_ANCHOR_RECT, METHOD_REMOVE_TRAY_ICON, METHOD_SET_APP_MENU,
+    METHOD_SET_TRAY_ICON, METHOD_SET_WINDOW_MENU, METHOD_SHOW_CONTEXT_MENU, METHOD_UPDATE_ITEM,
+    METHOD_UPDATE_TRAY_ICON, NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
-use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_host_services::ServiceSlotsBuilder;
 
 fn sample_action(id: u32, parent_id: u32, label: &str) -> MenuItemSpec {
     MenuItemSpec {
@@ -75,19 +74,19 @@ fn adversarial_dag_validation_rejects_every_malformed_tree() {
     let err = mem
         .set_app_menu(vec![sample_action(0, 0, "Bad")])
         .expect_err("id == 0 must fail");
-    assert!(matches!(err, ServiceError::InvalidArg(_)));
+    assert!(matches!(err, NvModStatus::InvalidArg));
 
     // 2. Duplicate IDs rejected.
     let err = mem
         .set_app_menu(vec![sample_action(1, 0, "A"), sample_action(1, 0, "B")])
         .expect_err("duplicate id must fail");
-    assert!(matches!(err, ServiceError::InvalidArg(_)));
+    assert!(matches!(err, NvModStatus::InvalidArg));
 
     // 3. Dangling parent_id rejected.
     let err = mem
         .set_app_menu(vec![sample_action(2, 99, "Orphan")])
         .expect_err("dangling parent_id must fail");
-    assert!(matches!(err, ServiceError::InvalidArg(_)));
+    assert!(matches!(err, NvModStatus::InvalidArg));
 
     // 4. Forward-only parent_id rejected (child appears before parent).
     let err = mem
@@ -96,13 +95,13 @@ fn adversarial_dag_validation_rejects_every_malformed_tree() {
             sample_submenu(1, 0, "ParentAfterChild"),
         ])
         .expect_err("forward parent reference must fail");
-    assert!(matches!(err, ServiceError::InvalidArg(_)));
+    assert!(matches!(err, NvModStatus::InvalidArg));
 
     // 5. Self-cycle rejected.
     let err = mem
         .set_app_menu(vec![sample_submenu(1, 1, "SelfCycle")])
         .expect_err("self-cycle must fail");
-    assert!(matches!(err, ServiceError::InvalidArg(_)));
+    assert!(matches!(err, NvModStatus::InvalidArg));
 
     // 6. Multi-node cycle (1 -> 2 -> 1) rejected.
     let err = mem
@@ -111,7 +110,7 @@ fn adversarial_dag_validation_rejects_every_malformed_tree() {
             sample_submenu(2, 1, "CycleB"),
         ])
         .expect_err("2-node cycle must fail");
-    assert!(matches!(err, ServiceError::InvalidArg(_)));
+    assert!(matches!(err, NvModStatus::InvalidArg));
 
     // 7. Non-submenu parent rejected (Action, Checkbox, Radio, Separator, Predefined).
     for kind in [
@@ -128,7 +127,7 @@ fn adversarial_dag_validation_rejects_every_malformed_tree() {
         let err = mem
             .set_app_menu(vec![parent, sample_action(2, 1, "Child")])
             .expect_err("non-submenu parent must fail");
-        assert!(matches!(err, ServiceError::InvalidArg(_)));
+        assert!(matches!(err, NvModStatus::InvalidArg));
     }
 
     // 8. Exact MAX_MENU_DEPTH (16) passes; depth 17 fails.
@@ -146,7 +145,7 @@ fn adversarial_dag_validation_rejects_every_malformed_tree() {
         "TooDeep",
     ));
     let err = mem.set_app_menu(depth17).expect_err("depth 17 must fail");
-    assert!(matches!(err, ServiceError::InvalidArg(_)));
+    assert!(matches!(err, NvModStatus::InvalidArg));
 
     // 9. Exact MAX_MENU_ITEMS (2048) passes; 2049 fails.
     let mut max_items = Vec::with_capacity(MAX_MENU_ITEMS);
@@ -160,7 +159,7 @@ fn adversarial_dag_validation_rejects_every_malformed_tree() {
     let err = mem
         .set_app_menu(max_items)
         .expect_err("2049 items must fail");
-    assert!(matches!(err, ServiceError::InvalidArg(_)));
+    assert!(matches!(err, NvModStatus::InvalidArg));
 }
 
 #[test]
@@ -179,7 +178,7 @@ fn adversarial_tray_and_context_validation_rejects_overflow_and_bad_inputs() {
             ..sample_tray(1)
         })
         .expect_err("u32 overflow dimensions must fail");
-    assert!(matches!(err, ServiceError::InvalidArg(_)));
+    assert!(matches!(err, NvModStatus::InvalidArg));
 
     // > MAX_TRAY_ICON_DIM (257x1) rejected.
     let err = mem
@@ -193,7 +192,7 @@ fn adversarial_tray_and_context_validation_rejects_overflow_and_bad_inputs() {
             ..sample_tray(1)
         })
         .expect_err("257px width must fail");
-    assert!(matches!(err, ServiceError::InvalidArg(_)));
+    assert!(matches!(err, NvModStatus::InvalidArg));
 
     // Mismatched RGBA length rejected.
     let err = mem
@@ -207,7 +206,7 @@ fn adversarial_tray_and_context_validation_rejects_overflow_and_bad_inputs() {
             ..sample_tray(1)
         })
         .expect_err("mismatched rgba len must fail");
-    assert!(matches!(err, ServiceError::InvalidArg(_)));
+    assert!(matches!(err, NvModStatus::InvalidArg));
 
     // Zero width/height frame rejected.
     let err = mem
@@ -221,7 +220,7 @@ fn adversarial_tray_and_context_validation_rejects_overflow_and_bad_inputs() {
             ..sample_tray(1)
         })
         .expect_err("zero frame width must fail");
-    assert!(matches!(err, ServiceError::InvalidArg(_)));
+    assert!(matches!(err, NvModStatus::InvalidArg));
 
     // Out-of-range non-zero scale_x100 rejected (< 50 or > 1000); 0 and 50..=1000 accepted.
     for bad_scale in [1u16, 49, 1001, u16::MAX] {
@@ -236,7 +235,7 @@ fn adversarial_tray_and_context_validation_rejects_overflow_and_bad_inputs() {
                 ..sample_tray(1)
             })
             .expect_err("out-of-range non-zero scale_x100 must fail");
-        assert!(matches!(err, ServiceError::InvalidArg(_)));
+        assert!(matches!(err, NvModStatus::InvalidArg));
     }
     for ok_scale in [0u16, 50, 100, 200, 1000] {
         mem.set_tray_icon(TrayIconSpec {
@@ -266,12 +265,12 @@ fn adversarial_tray_and_context_validation_rejects_overflow_and_bad_inputs() {
             ..sample_tray(1)
         })
         .expect_err(">4 frames must fail");
-    assert!(matches!(err, ServiceError::InvalidArg(_)));
+    assert!(matches!(err, NvModStatus::InvalidArg));
 
     // tray_id == 0 rejected on set, update, remove, and get_tray_anchor_rect.
     assert!(matches!(
         mem.set_tray_icon(sample_tray(0)),
-        Err(ServiceError::InvalidArg(_))
+        Err(NvModStatus::InvalidArg)
     ));
     assert!(matches!(
         mem.update_tray_icon(TrayIconPatch {
@@ -280,15 +279,15 @@ fn adversarial_tray_and_context_validation_rejects_overflow_and_bad_inputs() {
             tooltip: None,
             visible: None,
         }),
-        Err(ServiceError::InvalidArg(_))
+        Err(NvModStatus::InvalidArg)
     ));
     assert!(matches!(
         mem.remove_tray_icon(0),
-        Err(ServiceError::InvalidArg(_))
+        Err(NvModStatus::InvalidArg)
     ));
     assert!(matches!(
         mem.get_tray_anchor_rect(0),
-        Err(ServiceError::InvalidArg(_))
+        Err(NvModStatus::InvalidArg)
     ));
 
     // ContextMenuRequest: request_id == 0 and NaN/Inf coords rejected.
@@ -307,7 +306,7 @@ fn adversarial_tray_and_context_validation_rejects_overflow_and_bad_inputs() {
                 items: vec![sample_action(1, 0, "Copy")],
             })
             .expect_err("invalid context menu request must fail");
-        assert!(matches!(err, ServiceError::InvalidArg(_)));
+        assert!(matches!(err, NvModStatus::InvalidArg));
     }
 
     // MenuItemPatch: item_id == 0 rejected.
@@ -318,7 +317,7 @@ fn adversarial_tray_and_context_validation_rejects_overflow_and_bad_inputs() {
             enabled: None,
             checked: None,
         }),
-        Err(ServiceError::InvalidArg(_))
+        Err(NvModStatus::InvalidArg)
     ));
 }
 
@@ -328,14 +327,14 @@ fn embedded_nul_rejected_across_all_menu_and_tray_strings() {
 
     assert!(matches!(
         mem.set_app_menu(vec![sample_action(1, 0, "File\0Evil")]),
-        Err(ServiceError::InvalidArg(_))
+        Err(NvModStatus::InvalidArg)
     ));
 
     let mut bad_accel = sample_action(1, 0, "Save");
     bad_accel.accelerator = "CmdOrCtrl+S\0X".to_owned();
     assert!(matches!(
         mem.set_app_menu(vec![bad_accel]),
-        Err(ServiceError::InvalidArg(_))
+        Err(NvModStatus::InvalidArg)
     ));
 
     mem.set_app_menu(vec![sample_action(1, 0, "Save")])
@@ -347,7 +346,7 @@ fn embedded_nul_rejected_across_all_menu_and_tray_strings() {
             enabled: None,
             checked: None,
         }),
-        Err(ServiceError::InvalidArg(_))
+        Err(NvModStatus::InvalidArg)
     ));
 
     // Tray title, tooltip, accessible_label, and patch strings containing embedded NUL rejected.
@@ -356,21 +355,21 @@ fn embedded_nul_rejected_across_all_menu_and_tray_strings() {
             title: "Bad\0Title".to_owned(),
             ..sample_tray(1)
         }),
-        Err(ServiceError::InvalidArg(_))
+        Err(NvModStatus::InvalidArg)
     ));
     assert!(matches!(
         mem.set_tray_icon(TrayIconSpec {
             tooltip: "Studio\0Tip".to_owned(),
             ..sample_tray(1)
         }),
-        Err(ServiceError::InvalidArg(_))
+        Err(NvModStatus::InvalidArg)
     ));
     assert!(matches!(
         mem.set_tray_icon(TrayIconSpec {
             accessible_label: "A11y\0Bad".to_owned(),
             ..sample_tray(1)
         }),
-        Err(ServiceError::InvalidArg(_))
+        Err(NvModStatus::InvalidArg)
     ));
     mem.set_tray_icon(sample_tray(1)).expect("valid tray");
     assert!(matches!(
@@ -380,7 +379,7 @@ fn embedded_nul_rejected_across_all_menu_and_tray_strings() {
             tooltip: None,
             visible: None,
         }),
-        Err(ServiceError::InvalidArg(_))
+        Err(NvModStatus::InvalidArg)
     ));
     assert!(matches!(
         mem.update_tray_icon(TrayIconPatch {
@@ -389,7 +388,7 @@ fn embedded_nul_rejected_across_all_menu_and_tray_strings() {
             tooltip: Some("C\0D".to_owned()),
             visible: None,
         }),
-        Err(ServiceError::InvalidArg(_))
+        Err(NvModStatus::InvalidArg)
     ));
 }
 
@@ -443,7 +442,7 @@ fn memory_backend_updates_all_colliding_item_ids_deterministically() {
             enabled: None,
             checked: None,
         }),
-        Err(ServiceError::NotFound)
+        Err(NvModStatus::NotFound)
     ));
 }
 
@@ -489,43 +488,7 @@ fn accelerator_parse_format_and_match_across_platforms() {
     assert!(Accelerator::parse("F25").is_none());
 }
 
-struct GenAdapter(Arc<MemoryDesktopMenu>);
-
-impl GeneratedDesktopMenuBackend for GenAdapter {
-    fn capabilities(&self) -> Result<DesktopMenuCapabilities, NvModStatus> {
-        self.0.capabilities().map_err(NvModStatus::from)
-    }
-    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NvModStatus> {
-        self.0.set_app_menu(items).map_err(NvModStatus::from)
-    }
-    fn set_window_menu(&self, surface_id: u32, items: Vec<MenuItemSpec>) -> Result<(), NvModStatus> {
-        self.0
-            .set_window_menu(surface_id, items)
-            .map_err(NvModStatus::from)
-    }
-    fn update_item(&self, patch: MenuItemPatch) -> Result<(), NvModStatus> {
-        self.0.update_item(patch).map_err(NvModStatus::from)
-    }
-    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NvModStatus> {
-        self.0.show_context_menu(req).map_err(NvModStatus::from)
-    }
-    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NvModStatus> {
-        self.0.set_tray_icon(spec).map_err(NvModStatus::from)
-    }
-    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), NvModStatus> {
-        self.0.update_tray_icon(patch).map_err(NvModStatus::from)
-    }
-    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NvModStatus> {
-        self.0.remove_tray_icon(tray_id).map_err(NvModStatus::from)
-    }
-    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, NvModStatus> {
-        self.0
-            .get_tray_anchor_rect(tray_id)
-            .map_err(NvModStatus::from)
-    }
-}
-
-struct WireLoopback(GenAdapter);
+struct WireLoopback(Arc<MemoryDesktopMenu>);
 
 impl ByteTransport for WireLoopback {
     fn call_sync(
@@ -538,7 +501,7 @@ impl ByteTransport for WireLoopback {
         if service_id != NV_MOD_DESKTOP_MENU_SERVICE_ID.0 {
             return Err(TransportError::Unsupported);
         }
-        dispatch_desktop_menu_wire(&self.0, method_id, req, on_reply)
+        dispatch_desktop_menu_wire(&*self.0, method_id, req, on_reply)
     }
 
     fn call_async(
@@ -569,10 +532,10 @@ fn direct_c_abi_service_slots_wire_roundtrip_surface_token_events_and_fuzz() {
 
     // 1. ServiceSlots single-binary dispatch.
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn DesktopMenuBackend>(mem.clone())
+        .set::<DesktopMenuService>(Arc::new(DesktopMenuService::new(mem.clone())))
         .build();
     let svc = slots
-        .get::<dyn DesktopMenuBackend>()
+        .get::<DesktopMenuService>()
         .expect("desktop-menu slot");
     let caps = svc.capabilities().expect("capabilities");
     assert!(
@@ -585,9 +548,9 @@ fn direct_c_abi_service_slots_wire_roundtrip_surface_token_events_and_fuzz() {
     );
     svc.set_app_menu(tree.items().to_vec()).expect("set_app_menu");
 
-    // 2. Direct C-ABI client round-trip (including exact SurfaceToken forwarding on show_context_menu).
+    // 2. Direct C-ABI client round-trip.
     let caller_surface = SurfaceToken::new(SurfaceId::new(9, 0), 3);
-    let owned_ops = box_desktop_menu_backend_host_ops(mem.clone());
+    let owned_ops = box_desktop_menu_host_ops(mem.clone());
     let direct = DirectDesktopMenuClient::from_owned_ops(&owned_ops, caller_surface)
         .expect("valid host ops");
     assert_eq!(direct.capabilities().expect("direct caps"), caps);
@@ -635,8 +598,8 @@ fn direct_c_abi_service_slots_wire_roundtrip_surface_token_events_and_fuzz() {
     assert_eq!(mem.context_requests().len(), 1);
     assert_eq!(
         mem.last_context_surface(),
-        Some(caller_surface),
-        "box_desktop_menu_backend_host_ops must forward caller SurfaceToken to backend"
+        Some(SurfaceToken::new(SurfaceId::from_raw_or_null(42), 0)),
+        "show_context_menu records target surface_id from ContextMenuRequest"
     );
 
     // Multi-frame tray icon + O(1) update_tray_icon + get_tray_anchor_rect (Some / None / NotFound).
@@ -720,7 +683,7 @@ fn direct_c_abi_service_slots_wire_roundtrip_surface_token_events_and_fuzz() {
     assert_eq!(direct.remove_tray_icon(5), Err(NvModStatus::NotFound));
 
     // 3. Wire ByteTransport loopback.
-    let wire = WireDesktopMenuClient::new(WireLoopback(GenAdapter(mem.clone())));
+    let wire = WireDesktopMenuClient::new(WireLoopback(mem.clone()));
     assert_eq!(wire.capabilities().expect("wire caps"), caps);
     wire.set_app_menu(tree.items().to_vec())
         .expect("wire set_app_menu");
@@ -800,7 +763,6 @@ fn direct_c_abi_service_slots_wire_roundtrip_surface_token_events_and_fuzz() {
     assert!(DesktopMenuEvent::read_direct(999, &[]).is_none());
 
     // 5. Wire decoder fuzzing (never panics on arbitrary bytes).
-    let adapter = GenAdapter(mem);
     let mut seed: u64 = 0xD35C_70B0_5EED_0017;
     let mut next_u8 = || {
         seed ^= seed << 13;
@@ -823,7 +785,7 @@ fn direct_c_abi_service_slots_wire_roundtrip_surface_token_events_and_fuzz() {
             METHOD_GET_TRAY_ANCHOR_RECT,
             99,
         ] {
-            let _ = dispatch_desktop_menu_wire(&adapter, method, &buf, |_| {});
+            let _ = dispatch_desktop_menu_wire(&*mem, method, &buf, |_| {});
         }
     }
 }

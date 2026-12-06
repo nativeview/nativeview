@@ -25,7 +25,7 @@ use nativeview_charts_skia::ChartSkiaSystem;
 use nativeview_clipboard::{
     ClipboardService, FallbackClipboard, NativeClipboard, NativeDisplayHandle,
 };
-use nativeview_desktop_menu::{box_desktop_menu_backend_host_ops, DesktopMenuBackend, NativeDesktopMenu};
+use nativeview_desktop_menu::{DesktopMenuService, NativeDesktopMenu};
 use nativeview_filesystem::{
     register_standard_path_assets, FilesystemService, NativeFilesystem,
 };
@@ -127,7 +127,7 @@ fn register_direct_ops(slots: &ServiceSlots, native_camera: Option<&NativeCamera
     if let Some(s) = slots.get::<LinkingService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<SystemEnvService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<HapticsService>() { guards.push(register_guard(s.host_ops())); }
-    if let Some(b) = slots.get_arc::<dyn DesktopMenuBackend>() { guards.push(register_guard(box_desktop_menu_backend_host_ops(b))); }
+    if let Some(s) = slots.get::<DesktopMenuService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(cam) = native_camera {
         register_camera_wire_bridge();
         guards.push(register_guard(cam.to_owned_host_ops()));
@@ -221,7 +221,7 @@ impl SkiaHostServices {
             .set_value(LinkingService::new(Arc::clone(&native_linking)))
             .set_value(SystemEnvService::new(Arc::clone(&cached_env)))
             .set::<HapticsService>(Arc::new(HapticsService::new(Arc::new(NativeHaptics::new()))))
-            .set::<dyn DesktopMenuBackend>(Arc::clone(&native_menu) as _)
+            .set::<DesktopMenuService>(Arc::new(DesktopMenuService::new(Arc::clone(&native_menu))))
             .set_value(AppSceneService::new(Arc::clone(&app_scene)))
             .build();
         Self::assemble(

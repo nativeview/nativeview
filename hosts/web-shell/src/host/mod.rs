@@ -13,7 +13,7 @@ use nativeview_camera::CameraService;
 use nativeview_camera_web::{WebCamera, WebCameraEvents, subscribe_web_camera, web_camera, web_camera_host_ops};
 use nativeview_clipboard::ClipboardService;
 use nativeview_clipboard_web::{WebClipboard, web_clipboard, web_clipboard_host_ops};
-use nativeview_desktop_menu::{DesktopMenuBackend, box_desktop_menu_backend_host_ops};
+use nativeview_desktop_menu::{DesktopMenuService, box_desktop_menu_host_ops};
 use nativeview_desktop_menu_web::WebDesktopMenu;
 use nativeview_haptics::{HapticsService, box_haptics_host_ops};
 use nativeview_haptics_web::WebHaptics;
@@ -77,7 +77,7 @@ impl WebHostServices {
             Box::new(web_system_env_host_ops(Arc::clone(&system_env))),
             Box::new(web_linking_host_ops(Arc::clone(&linking))),
             Box::new(box_haptics_host_ops(Arc::clone(&haptics))),
-            Box::new(box_desktop_menu_backend_host_ops(Arc::clone(&desktop_menu))),
+            Box::new(box_desktop_menu_host_ops(Arc::clone(&desktop_menu))),
             Box::new(box_web_view_host_ops(Arc::clone(&webview))),
             Box::new(box_video_host_ops(Arc::clone(&video))),
         ];
@@ -94,7 +94,7 @@ impl WebHostServices {
             .set_value(SystemEnvService::new(Arc::clone(&system_env)))
             .set_value(LinkingService::new(linking))
             .set::<HapticsService>(Arc::new(HapticsService::new(haptics)))
-            .set::<dyn DesktopMenuBackend>(desktop_menu as Arc<dyn DesktopMenuBackend>)
+            .set::<DesktopMenuService>(Arc::new(DesktopMenuService::new(desktop_menu)))
             .set::<WebViewService>(Arc::new(WebViewService::new(Arc::clone(&webview))))
             .set::<VideoService>(Arc::new(VideoService::new(Arc::clone(&video))))
             .build();

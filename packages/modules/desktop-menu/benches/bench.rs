@@ -14,12 +14,11 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nativeview_abi::SurfaceToken;
-    use nativeview_desktop_menu::spec::DesktopMenuBackend as _;
     use nativeview_desktop_menu::{
-        box_desktop_menu_backend_host_ops, validate_menu_items, Accelerator, AcceleratorPlatform,
-        BarEdge, DesktopMenuBackend, DirectDesktopMenuClient, MemoryDesktopMenu, MenuItemKind,
-        MenuItemPatch, MenuItemSpec, PredefinedMenuRole, TrayAnchorRect, TrayIconPatch,
-        TrayIconSpec,
+        box_desktop_menu_host_ops, validate_menu_items, Accelerator, AcceleratorPlatform, BarEdge,
+        DesktopMenuBackend, DesktopMenuService, DirectDesktopMenuClient, MemoryDesktopMenu,
+        MenuItemKind, MenuItemPatch, MenuItemSpec, PredefinedMenuRole, TrayAnchorRect,
+        TrayIconPatch, TrayIconSpec,
     };
     use nativeview_host_services::ServiceSlotsBuilder;
 
@@ -81,10 +80,10 @@ mod native {
 
         let mem = Arc::new(MemoryDesktopMenu::new());
         let slots = ServiceSlotsBuilder::new()
-            .set::<dyn DesktopMenuBackend>(mem.clone())
+            .set::<DesktopMenuService>(Arc::new(DesktopMenuService::new(mem.clone())))
             .build();
-        let cached = slots.get::<dyn DesktopMenuBackend>().expect("slot");
-        let owned_ops = box_desktop_menu_backend_host_ops(Arc::clone(&mem));
+        let cached = slots.get::<DesktopMenuService>().expect("slot");
+        let owned_ops = box_desktop_menu_host_ops(Arc::clone(&mem));
         let direct = DirectDesktopMenuClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
             .expect("valid host ops");
 

@@ -19,7 +19,7 @@ use nativeview_cli::pair_host::PairByteTransport;
 use nativeview_desktop_menu::spec::wire::WireDesktopMenuClient;
 use nativeview_desktop_menu::spec::DesktopMenuBackend as GeneratedDesktopMenuBackend;
 use nativeview_desktop_menu::{
-    box_desktop_menu_backend_host_ops, box_desktop_menu_host_ops,
+    box_desktop_menu_host_ops,
     decode_desktop_menu_tray_activated, emit_desktop_menu_tray_activated, DirectDesktopMenuClient,
     MemoryDesktopMenu, TrayAnchorRect, TrayIconSpec, TrayTrigger, NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
@@ -50,7 +50,7 @@ fn pair_loopback_tunnels_desktop_menu_app_scene_and_haptics_rpc() {
     DirectEventHub::global().clear_retained();
 
     let device_menu = Arc::new(MemoryDesktopMenu::new());
-    let device_menu_ops = box_desktop_menu_backend_host_ops(Arc::clone(&device_menu));
+    let device_menu_ops = box_desktop_menu_host_ops(Arc::clone(&device_menu));
     assert!(device_menu_ops.register_global().is_ok());
 
     let device_scene = Arc::new(MemoryAppScene::new());

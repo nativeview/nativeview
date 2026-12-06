@@ -24,7 +24,7 @@ pub use nativeview_clipboard::{
 };
 pub use nativeview_desktop_menu::spec::emit_desktop_menu_menu_action;
 pub use nativeview_desktop_menu::{
-    box_desktop_menu_backend_host_ops, box_desktop_menu_host_ops, MemoryDesktopMenu,
+    box_desktop_menu_host_ops, MemoryDesktopMenu,
     MenuEventSource, NvModDesktopMenuHostOps, EVENT_MENU_ACTION,
     NV_MOD_DESKTOP_MENU_SCHEMA_HASH, NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
@@ -335,7 +335,7 @@ impl FullMockDirectEnv {
         Box::new(Self {
             clip_ops: box_clipboard_host_ops(Arc::clone(&clip)),
             env_ops: box_system_env_host_ops(Arc::clone(&env)),
-            menu_ops: box_desktop_menu_backend_host_ops(Arc::clone(&menu)),
+            menu_ops: box_desktop_menu_host_ops(Arc::clone(&menu)),
             linking_ops: box_linking_host_ops(Arc::clone(&linking)),
             haptics_ops: box_haptics_host_ops(Arc::clone(&haptics)),
             fs_ops: box_filesystem_host_ops(Arc::clone(&fs)),

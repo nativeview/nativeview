@@ -25,7 +25,7 @@ use nativeview_app::ReactiveMultiSurfaceNvApp;
 use nativeview_app_scene::{NvModAppSceneHostOps, box_app_scene_host_ops};
 use nativeview_app_scene_web::WebAppScene;
 use nativeview_backend_web::WebBackend;
-use nativeview_desktop_menu::{NvModDesktopMenuHostOps, box_desktop_menu_backend_host_ops};
+use nativeview_desktop_menu::{NvModDesktopMenuHostOps, box_desktop_menu_host_ops};
 use nativeview_desktop_menu_web::WebDesktopMenu;
 use nativeview_engine::{NvApp, StoreBackend, Viewport};
 use wasm_bindgen::JsCast;
@@ -300,7 +300,7 @@ pub fn start_app_scene_demo(
     let raw_ops = Box::into_raw(Box::new(DemoWebOps {
         app_scene_backend: Arc::clone(&app_scene),
         app_scene: box_app_scene_host_ops(Arc::clone(&app_scene)),
-        desktop_menu: box_desktop_menu_backend_host_ops(desktop_menu),
+        desktop_menu: box_desktop_menu_host_ops(desktop_menu),
         pending_events: RefCell::new(VecDeque::new()),
         session_weak: RefCell::new(Weak::new()),
     }));

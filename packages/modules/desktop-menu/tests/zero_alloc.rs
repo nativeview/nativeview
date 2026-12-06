@@ -14,18 +14,17 @@ use std::sync::Arc;
 use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceToken};
 use nativeview_desktop_menu::spec::wire::{dispatch_desktop_menu_wire, WireDesktopMenuClient};
-use nativeview_desktop_menu::spec::DesktopMenuBackend as GeneratedDesktopMenuBackend;
 use nativeview_desktop_menu::{
-    box_desktop_menu_backend_host_ops, decode_desktop_menu_menu_action,
+    box_desktop_menu_host_ops, decode_desktop_menu_menu_action,
     decode_desktop_menu_tray_activated, decode_desktop_menu_tray_availability_changed,
     emit_desktop_menu_menu_action, emit_desktop_menu_tray_activated,
     emit_desktop_menu_tray_availability_changed, Accelerator, AcceleratorPlatform, BarEdge,
-    ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DirectDesktopMenuClient,
-    MenuEventSource, MenuItemPatch, MenuItemSpec, TrayAnchorRect, TrayIconPatch, TrayIconSpec,
-    TrayTrigger, EVENT_MENU_ACTION, EVENT_TRAY_ACTIVATED, EVENT_TRAY_AVAILABILITY_CHANGED,
-    NV_MOD_DESKTOP_MENU_SERVICE_ID,
+    ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DesktopMenuService,
+    DirectDesktopMenuClient, MenuEventSource, MenuItemPatch, MenuItemSpec, TrayAnchorRect,
+    TrayIconPatch, TrayIconSpec, TrayTrigger, EVENT_MENU_ACTION, EVENT_TRAY_ACTIVATED,
+    EVENT_TRAY_AVAILABILITY_CHANGED, NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
-use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_host_services::ServiceSlotsBuilder;
 
 use nativeview_test_support::count_allocs;
 nativeview_test_support::install_counting_allocator!();
@@ -36,37 +35,37 @@ struct NoAllocDesktopMenu {
 }
 
 impl DesktopMenuBackend for NoAllocDesktopMenu {
-    fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError> {
+    fn capabilities(&self) -> Result<DesktopMenuCapabilities, NvModStatus> {
         Ok(self.caps)
     }
-    fn set_app_menu(&self, _items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
+    fn set_app_menu(&self, _items: Vec<MenuItemSpec>) -> Result<(), NvModStatus> {
         Ok(())
     }
-    fn set_window_menu(&self, _surface_id: u32, _items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
+    fn set_window_menu(&self, _surface_id: u32, _items: Vec<MenuItemSpec>) -> Result<(), NvModStatus> {
         Ok(())
     }
-    fn update_item(&self, _patch: MenuItemPatch) -> Result<(), ServiceError> {
+    fn update_item(&self, _patch: MenuItemPatch) -> Result<(), NvModStatus> {
         Ok(())
     }
-    fn show_context_menu(&self, _req: ContextMenuRequest) -> Result<(), ServiceError> {
+    fn show_context_menu(&self, _req: ContextMenuRequest) -> Result<(), NvModStatus> {
         Ok(())
     }
-    fn set_tray_icon(&self, _spec: TrayIconSpec) -> Result<(), ServiceError> {
+    fn set_tray_icon(&self, _spec: TrayIconSpec) -> Result<(), NvModStatus> {
         Ok(())
     }
-    fn update_tray_icon(&self, _patch: TrayIconPatch) -> Result<(), ServiceError> {
+    fn update_tray_icon(&self, _patch: TrayIconPatch) -> Result<(), NvModStatus> {
         Ok(())
     }
-    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
+    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NvModStatus> {
         if tray_id == 0 {
-            Err(ServiceError::InvalidArg(String::new()))
+            Err(NvModStatus::InvalidArg)
         } else {
             Ok(())
         }
     }
-    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, ServiceError> {
+    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, NvModStatus> {
         if tray_id == 0 {
-            Err(ServiceError::InvalidArg(String::new()))
+            Err(NvModStatus::InvalidArg)
         } else if tray_id == 7 {
             Ok(Some(self.anchor))
         } else {
@@ -75,43 +74,7 @@ impl DesktopMenuBackend for NoAllocDesktopMenu {
     }
 }
 
-struct GenAdapter(Arc<NoAllocDesktopMenu>);
-
-impl GeneratedDesktopMenuBackend for GenAdapter {
-    fn capabilities(&self) -> Result<DesktopMenuCapabilities, NvModStatus> {
-        self.0.capabilities().map_err(NvModStatus::from)
-    }
-    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NvModStatus> {
-        self.0.set_app_menu(items).map_err(NvModStatus::from)
-    }
-    fn set_window_menu(&self, surface_id: u32, items: Vec<MenuItemSpec>) -> Result<(), NvModStatus> {
-        self.0
-            .set_window_menu(surface_id, items)
-            .map_err(NvModStatus::from)
-    }
-    fn update_item(&self, patch: MenuItemPatch) -> Result<(), NvModStatus> {
-        self.0.update_item(patch).map_err(NvModStatus::from)
-    }
-    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NvModStatus> {
-        self.0.show_context_menu(req).map_err(NvModStatus::from)
-    }
-    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NvModStatus> {
-        self.0.set_tray_icon(spec).map_err(NvModStatus::from)
-    }
-    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), NvModStatus> {
-        self.0.update_tray_icon(patch).map_err(NvModStatus::from)
-    }
-    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NvModStatus> {
-        self.0.remove_tray_icon(tray_id).map_err(NvModStatus::from)
-    }
-    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, NvModStatus> {
-        self.0
-            .get_tray_anchor_rect(tray_id)
-            .map_err(NvModStatus::from)
-    }
-}
-
-struct InlineWireTransport(GenAdapter);
+struct InlineWireTransport(Arc<NoAllocDesktopMenu>);
 
 impl ByteTransport for InlineWireTransport {
     fn call_sync(
@@ -121,7 +84,7 @@ impl ByteTransport for InlineWireTransport {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        dispatch_desktop_menu_wire(&self.0, method_id, req, on_reply)
+        dispatch_desktop_menu_wire(&*self.0, method_id, req, on_reply)
     }
 
     fn call_async(
@@ -170,17 +133,17 @@ fn desktop_menu_hot_paths_capabilities_anchor_rect_events_and_accelerator_are_ze
         anchor: expected_anchor,
     });
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn DesktopMenuBackend>(backend.clone())
+        .set::<DesktopMenuService>(Arc::new(DesktopMenuService::new(backend.clone())))
         .build();
-    let owned_ops = box_desktop_menu_backend_host_ops(backend.clone());
+    let owned_ops = box_desktop_menu_host_ops(backend.clone());
     let direct = DirectDesktopMenuClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
-    let wire = WireDesktopMenuClient::new(InlineWireTransport(GenAdapter(backend)));
+    let wire = WireDesktopMenuClient::new(InlineWireTransport(backend));
 
     // 1. capabilities(), remove_tray_icon(), and get_tray_anchor_rect() across all 3 transports.
     let (_, call_allocs) = count_allocs(|| {
         for _ in 0..64 {
-            let svc = slots.get::<dyn DesktopMenuBackend>().expect("slot");
+            let svc = slots.get::<DesktopMenuService>().expect("slot");
             assert_eq!(black_box(svc.capabilities().expect("slot caps")), expected_caps);
             svc.remove_tray_icon(black_box(7)).expect("slot remove_tray");
             assert_eq!(

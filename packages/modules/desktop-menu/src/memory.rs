@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 
 use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
-use nativeview_host_services::ServiceError;
 
 use crate::{
     emit_desktop_menu_context_menu_closed, emit_desktop_menu_menu_action,
@@ -282,7 +281,7 @@ fn default_memory_anchor(tray_id: u32) -> TrayAnchorRect {
 }
 
 impl DesktopMenuBackend for MemoryDesktopMenu {
-    fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError> {
+    fn capabilities(&self) -> Result<DesktopMenuCapabilities, nativeview_abi::NvModStatus> {
         Ok(self
             .state
             .lock()
@@ -290,40 +289,44 @@ impl DesktopMenuBackend for MemoryDesktopMenu {
             .capabilities)
     }
 
-    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
-        validate_menu_items(&items).map_err(ServiceError::from)?;
+    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_menu_items(&items).map_err(nativeview_abi::NvModStatus::from)?;
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if !st.capabilities.has_app_menu_bar {
-            return Err(ServiceError::Unsupported);
+            return Err(nativeview_abi::NvModStatus::Unsupported);
         }
         st.app_menu = items;
         rebuild_index(&mut st);
         Ok(())
     }
 
-    fn set_window_menu(&self, surface_id: u32, items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
-        validate_menu_items(&items).map_err(ServiceError::from)?;
+    fn set_window_menu(
+        &self,
+        surface_id: u32,
+        items: Vec<MenuItemSpec>,
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_menu_items(&items).map_err(nativeview_abi::NvModStatus::from)?;
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if !st.capabilities.has_window_menu_bar {
-            return Err(ServiceError::Unsupported);
+            return Err(nativeview_abi::NvModStatus::Unsupported);
         }
         st.window_menus.insert(surface_id, items);
         rebuild_index(&mut st);
         Ok(())
     }
 
-    fn update_item(&self, patch: MenuItemPatch) -> Result<(), ServiceError> {
-        validate_menu_item_patch(&patch).map_err(ServiceError::from)?;
+    fn update_item(&self, patch: MenuItemPatch) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_menu_item_patch(&patch).map_err(nativeview_abi::NvModStatus::from)?;
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(locs) = st.item_index.get(&patch.item_id) else {
-            return Err(ServiceError::NotFound);
+            return Err(nativeview_abi::NvModStatus::NotFound);
         };
         let first = locs.first;
         if locs.extra.is_empty() {
             return if apply_patch_at(&mut st, first, &patch) {
                 Ok(())
             } else {
-                Err(ServiceError::NotFound)
+                Err(nativeview_abi::NvModStatus::NotFound)
             };
         }
         let extra = locs.extra.clone();
@@ -334,34 +337,32 @@ impl DesktopMenuBackend for MemoryDesktopMenu {
         if updated {
             Ok(())
         } else {
-            Err(ServiceError::NotFound)
+            Err(nativeview_abi::NvModStatus::NotFound)
         }
     }
 
-    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), ServiceError> {
-        self.show_context_menu_for_surface(SurfaceToken::NULL, req)
-    }
-
-    fn show_context_menu_for_surface(
+    fn show_context_menu(
         &self,
-        surface: SurfaceToken,
         req: ContextMenuRequest,
-    ) -> Result<(), ServiceError> {
-        validate_context_menu_request(&req).map_err(ServiceError::from)?;
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_context_menu_request(&req).map_err(nativeview_abi::NvModStatus::from)?;
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if !st.capabilities.has_native_context_menu {
-            return Err(ServiceError::Unsupported);
+            return Err(nativeview_abi::NvModStatus::Unsupported);
         }
-        st.last_context_surface = Some(surface);
+        st.last_context_surface = Some(SurfaceToken::new(
+            nativeview_abi::SurfaceId::from_raw_or_null(req.surface_id),
+            0,
+        ));
         st.context_requests.push(req);
         Ok(())
     }
 
-    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), ServiceError> {
-        validate_tray_icon_spec(&spec).map_err(ServiceError::from)?;
+    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_tray_icon_spec(&spec).map_err(nativeview_abi::NvModStatus::from)?;
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if !st.capabilities.has_system_tray {
-            return Err(ServiceError::Unsupported);
+            return Err(nativeview_abi::NvModStatus::Unsupported);
         }
         let tid = spec.tray_id;
         st.tray_icons.insert(tid, spec);
@@ -372,14 +373,14 @@ impl DesktopMenuBackend for MemoryDesktopMenu {
         Ok(())
     }
 
-    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), ServiceError> {
-        validate_tray_icon_patch(&patch).map_err(ServiceError::from)?;
+    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_tray_icon_patch(&patch).map_err(nativeview_abi::NvModStatus::from)?;
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if !st.capabilities.has_system_tray {
-            return Err(ServiceError::Unsupported);
+            return Err(nativeview_abi::NvModStatus::Unsupported);
         }
         let Some(spec) = st.tray_icons.get_mut(&patch.tray_id) else {
-            return Err(ServiceError::NotFound);
+            return Err(nativeview_abi::NvModStatus::NotFound);
         };
         if let Some(title) = patch.title {
             spec.title = title;
@@ -393,28 +394,31 @@ impl DesktopMenuBackend for MemoryDesktopMenu {
         Ok(())
     }
 
-    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
-        validate_tray_id(tray_id).map_err(ServiceError::from)?;
+    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), nativeview_abi::NvModStatus> {
+        validate_tray_id(tray_id).map_err(nativeview_abi::NvModStatus::from)?;
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if !st.capabilities.has_system_tray {
-            return Err(ServiceError::Unsupported);
+            return Err(nativeview_abi::NvModStatus::Unsupported);
         }
         if st.tray_icons.remove(&tray_id).is_none() {
-            return Err(ServiceError::NotFound);
+            return Err(nativeview_abi::NvModStatus::NotFound);
         }
         st.tray_anchors.remove(&tray_id);
         rebuild_index(&mut st);
         Ok(())
     }
 
-    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, ServiceError> {
-        validate_tray_id(tray_id).map_err(ServiceError::from)?;
+    fn get_tray_anchor_rect(
+        &self,
+        tray_id: u32,
+    ) -> Result<Option<TrayAnchorRect>, nativeview_abi::NvModStatus> {
+        validate_tray_id(tray_id).map_err(nativeview_abi::NvModStatus::from)?;
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if !st.capabilities.has_system_tray {
-            return Err(ServiceError::Unsupported);
+            return Err(nativeview_abi::NvModStatus::Unsupported);
         }
         let Some(spec) = st.tray_icons.get(&tray_id) else {
-            return Err(ServiceError::NotFound);
+            return Err(nativeview_abi::NvModStatus::NotFound);
         };
         if !spec.visible || !st.capabilities.has_tray_anchor_rect {
             return Ok(None);

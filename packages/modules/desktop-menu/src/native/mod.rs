@@ -10,7 +10,6 @@
 //!   menu bars & context menus return honest `Unsupported` so `nativeview-ui` renders portable menus.
 
 use nativeview_abi::{NvDirectEventSink, SurfaceId, SurfaceToken};
-use nativeview_host_services::ServiceError;
 
 use crate::{
     ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, MenuItemPatch, MenuItemSpec,
@@ -26,7 +25,7 @@ mod platform {
 
     use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceId, SurfaceToken};
     use nativeview_host_services::ServiceError;
-
+    
     use crate::{
         emit_desktop_menu_context_menu_closed, ContextMenuRequest, DesktopMenuCapabilities,
         MenuItemPatch, MenuItemSpec, TrayAnchorRect, TrayIconPatch, TrayIconSpec,
@@ -445,57 +444,60 @@ impl NativeDesktopMenu {
 }
 
 impl DesktopMenuBackend for NativeDesktopMenu {
-    fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError> {
-        self.inner.capabilities()
+    fn capabilities(&self) -> Result<DesktopMenuCapabilities, nativeview_abi::NvModStatus> {
+        self.inner.capabilities().map_err(nativeview_abi::NvModStatus::from)
     }
 
-    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
-        self.inner.set_app_menu(items)
+    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), nativeview_abi::NvModStatus> {
+        self.inner.set_app_menu(items).map_err(nativeview_abi::NvModStatus::from)
     }
 
     fn set_window_menu(
         &self,
         surface_id: u32,
         items: Vec<MenuItemSpec>,
-    ) -> Result<(), ServiceError> {
-        self.inner.set_window_menu(surface_id, items)
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        self.inner
+            .set_window_menu(surface_id, items)
+            .map_err(nativeview_abi::NvModStatus::from)
     }
 
-    fn update_item(&self, patch: MenuItemPatch) -> Result<(), ServiceError> {
-        self.inner.update_item(patch)
+    fn update_item(&self, patch: MenuItemPatch) -> Result<(), nativeview_abi::NvModStatus> {
+        self.inner.update_item(patch).map_err(nativeview_abi::NvModStatus::from)
     }
 
-    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), ServiceError> {
-        let token = SurfaceToken::new(SurfaceId::from_raw_or_null(req.surface_id), 0);
-        self.inner.show_context_menu(token, req)
-    }
-
-    fn show_context_menu_for_surface(
+    fn show_context_menu(
         &self,
-        surface: SurfaceToken,
         req: ContextMenuRequest,
-    ) -> Result<(), ServiceError> {
-        let effective = if surface.is_null() && req.surface_id != 0 {
-            SurfaceToken::new(SurfaceId::from_raw_or_null(req.surface_id), 0)
-        } else {
-            surface
-        };
-        self.inner.show_context_menu(effective, req)
+    ) -> Result<(), nativeview_abi::NvModStatus> {
+        let token = SurfaceToken::new(SurfaceId::from_raw_or_null(req.surface_id), 0);
+        self.inner
+            .show_context_menu(token, req)
+            .map_err(nativeview_abi::NvModStatus::from)
     }
 
-    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), ServiceError> {
-        self.inner.set_tray_icon(spec)
+    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), nativeview_abi::NvModStatus> {
+        self.inner.set_tray_icon(spec).map_err(nativeview_abi::NvModStatus::from)
     }
 
-    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), ServiceError> {
-        self.inner.update_tray_icon(patch)
+    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), nativeview_abi::NvModStatus> {
+        self.inner
+            .update_tray_icon(patch)
+            .map_err(nativeview_abi::NvModStatus::from)
     }
 
-    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
-        self.inner.remove_tray_icon(tray_id)
+    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), nativeview_abi::NvModStatus> {
+        self.inner
+            .remove_tray_icon(tray_id)
+            .map_err(nativeview_abi::NvModStatus::from)
     }
 
-    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, ServiceError> {
-        self.inner.get_tray_anchor_rect(tray_id)
+    fn get_tray_anchor_rect(
+        &self,
+        tray_id: u32,
+    ) -> Result<Option<TrayAnchorRect>, nativeview_abi::NvModStatus> {
+        self.inner
+            .get_tray_anchor_rect(tray_id)
+            .map_err(nativeview_abi::NvModStatus::from)
     }
 }
