@@ -165,7 +165,7 @@ fn filesystem_async_import_save_busy_guard_and_inline_sync_completion_no_deadloc
     let mem_fs = Arc::new(MemoryFilesystem::new());
     mem_fs.set_pick_files_result(Ok(vec![sync_path.to_string_lossy().into_owned()]));
     let slots = ServiceSlots::builder()
-        .set::<dyn FilesystemBackend>(mem_fs)
+        .set::<FilesystemService>(Arc::new(FilesystemService::new(mem_fs)))
         .build();
     let mut slot_mod =
         StudioWorkspaceModule::with_services(SurfaceId::ROOT, Arc::new(StudioHostServices::with_slots(slots)));
@@ -406,10 +406,10 @@ fn filesystem_512kib_limit_android_content_uri_and_unsupported_save_fallback() {
     );
     host.clip.set_fail_write(false);
 
-    // Also test `box_filesystem_backend_host_ops` returning `ServiceError::Unsupported` cleanly.
+    // Also test `box_filesystem_host_ops` returning `NvModStatus::Unsupported` cleanly.
     let unsupported_fs = Arc::new(MemoryFilesystem::new());
-    unsupported_fs.set_save_file_result(Err(ServiceError::Unsupported));
-    let _ops = box_filesystem_backend_host_ops(unsupported_fs);
+    unsupported_fs.set_save_file_result(Err(NvModStatus::Unsupported));
+    let _ops = box_filesystem_host_ops(unsupported_fs);
 
     module.bind_direct_host(None);
     frame_no += 1;

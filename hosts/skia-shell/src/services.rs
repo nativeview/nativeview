@@ -27,7 +27,7 @@ use nativeview_clipboard::{
 };
 use nativeview_desktop_menu::{box_desktop_menu_backend_host_ops, DesktopMenuBackend, NativeDesktopMenu};
 use nativeview_filesystem::{
-    box_filesystem_backend_host_ops, register_standard_path_assets, FilesystemBackend, NativeFilesystem,
+    register_standard_path_assets, FilesystemService, NativeFilesystem,
 };
 use nativeview_gauge_skia::GaugeSkiaSystem;
 use nativeview_haptics::{HapticsService, NativeHaptics};
@@ -122,7 +122,7 @@ fn register_guard<T: Send + Sync + 'static>(ops: OwnedHostOps<T>) -> Box<dyn Any
 fn register_direct_ops(slots: &ServiceSlots, native_camera: Option<&NativeCamera>) -> Vec<Box<dyn Any + Send + Sync>> {
     let mut guards = Vec::with_capacity(9);
     if let Some(s) = slots.get::<ClipboardService>() { guards.push(register_guard(s.host_ops())); }
-    if let Some(b) = slots.get_arc::<dyn FilesystemBackend>() { guards.push(register_guard(box_filesystem_backend_host_ops(b))); }
+    if let Some(s) = slots.get::<FilesystemService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<SecureStoreService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<LinkingService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<SystemEnvService>() { guards.push(register_guard(s.host_ops())); }
@@ -216,7 +216,7 @@ impl SkiaHostServices {
         let _ = nativeview_assets::register_bundle_assets();
         let slots = ServiceSlots::builder()
             .set_value(ClipboardService::new(Arc::clone(&native_clipboard)))
-            .set::<dyn FilesystemBackend>(native_fs)
+            .set::<FilesystemService>(Arc::new(FilesystemService::new(native_fs)))
             .set::<SecureStoreService>(Arc::new(SecureStoreService::new(Arc::new(NativeSecureStore::new()))))
             .set_value(LinkingService::new(Arc::clone(&native_linking)))
             .set_value(SystemEnvService::new(Arc::clone(&cached_env)))

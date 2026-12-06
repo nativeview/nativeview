@@ -7,12 +7,11 @@ use std::sync::Arc;
 use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_filesystem::spec::wire::{dispatch_filesystem_wire, WireFilesystemClient};
-use nativeview_filesystem::spec::FilesystemBackend as GeneratedFilesystemBackend;
 use nativeview_filesystem::{
-    box_filesystem_backend_host_ops, DirectFilesystemClient, FilePickerOptions, FilesystemBackend,
-    SaveFileOptions, StandardPathKind,
+    box_filesystem_host_ops, DirectFilesystemClient, FilePickerOptions, FilesystemAsyncBackend,
+    FilesystemBackend, FilesystemService, SaveFileOptions, StandardPathKind,
 };
-use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_host_services::ServiceSlotsBuilder;
 
 use nativeview_test_support::count_allocs;
 nativeview_test_support::install_counting_allocator!();
@@ -20,28 +19,32 @@ nativeview_test_support::install_counting_allocator!();
 struct NoAllocFilesystem;
 
 impl FilesystemBackend for NoAllocFilesystem {
-    fn standard_path(&self, _kind: StandardPathKind) -> Result<String, ServiceError> {
-        Err(ServiceError::NotFound)
-    }
-
-    fn pick_files(&self, _opts: &FilePickerOptions) -> Result<Vec<String>, ServiceError> {
-        Ok(Vec::new())
-    }
-
-    fn save_file(&self, _opts: &SaveFileOptions) -> Result<Option<String>, ServiceError> {
-        Ok(None)
+    fn standard_path(&self, _kind: StandardPathKind) -> Result<String, NvModStatus> {
+        Err(NvModStatus::NotFound)
     }
 }
 
-struct GenAdapter(Arc<NoAllocFilesystem>);
+impl FilesystemAsyncBackend for NoAllocFilesystem {
+    fn pick_files(
+        &self,
+        _opts: FilePickerOptions,
+        on_done: Box<dyn FnOnce(Result<Vec<String>, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Ok(Vec::new()));
+        None
+    }
 
-impl GeneratedFilesystemBackend for GenAdapter {
-    fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus> {
-        self.0.standard_path(kind).map_err(NvModStatus::from)
+    fn save_file(
+        &self,
+        _opts: SaveFileOptions,
+        on_done: Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(Ok(None));
+        None
     }
 }
 
-struct InlineWireTransport(GenAdapter);
+struct InlineWireTransport(Arc<NoAllocFilesystem>);
 
 impl ByteTransport for InlineWireTransport {
     fn call_sync(
@@ -51,7 +54,7 @@ impl ByteTransport for InlineWireTransport {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        dispatch_filesystem_wire(&self.0, method_id, req, on_reply)
+        dispatch_filesystem_wire(&*self.0, method_id, req, on_reply)
     }
 
     fn call_async(
@@ -75,22 +78,20 @@ fn filesystem_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
 
     let backend = Arc::new(NoAllocFilesystem);
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn FilesystemBackend>(backend.clone())
+        .set::<FilesystemService>(Arc::new(FilesystemService::new(backend.clone())))
         .build();
-    let owned_ops = box_filesystem_backend_host_ops(backend.clone());
+    let owned_ops = box_filesystem_host_ops(backend.clone());
     let direct = DirectFilesystemClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
-    let wire = WireFilesystemClient::new(InlineWireTransport(GenAdapter(backend)));
+    let wire = WireFilesystemClient::new(InlineWireTransport(backend));
 
     let (_, allocs) = count_allocs(|| {
         for _ in 0..64 {
-            let svc = slots.get::<dyn FilesystemBackend>().unwrap();
+            let svc = slots.get::<FilesystemService>().unwrap();
             assert_eq!(
                 svc.standard_path(black_box(StandardPathKind::Cache)),
-                Err(ServiceError::NotFound)
+                Err(NvModStatus::NotFound)
             );
-            assert_eq!(svc.save_file(&SaveFileOptions::default()).unwrap(), None);
-            assert!(svc.pick_files(&FilePickerOptions::default()).unwrap().is_empty());
 
             assert_eq!(
                 direct.standard_path(black_box(StandardPathKind::Cache)),

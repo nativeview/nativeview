@@ -21,8 +21,10 @@ use nativeview_desktop_menu::{
     MenuBuilder, MenuItemPatch,
 };
 use nativeview_engine::{Viewport, WakeBridge};
-use nativeview_filesystem::spec::FilesystemBackend as DirectFilesystemOps;
-use nativeview_filesystem::{DirectFilesystemClient, FilesystemBackend, MemoryFilesystem, StandardPathKind};
+use nativeview_filesystem::{
+    DirectFilesystemClient, FilesystemBackend, FilesystemService, MemoryFilesystem,
+    StandardPathKind,
+};
 use nativeview_haptics::{
     DirectHapticsClient, HapticsBackend, HapticsService, ImpactStyle, MemoryHaptics,
     NotificationHaptic,
@@ -92,7 +94,7 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
     ));
     let slots = ServiceSlots::builder()
         .set_value(ClipboardService::new(Arc::new(MemoryClipboard::new())))
-        .set::<dyn FilesystemBackend>(fs)
+        .set::<FilesystemService>(Arc::new(FilesystemService::new(fs)))
         .set::<SecureStoreService>(Arc::new(SecureStoreService::new(Arc::new(MemorySecureStore::new()))))
         .set_value(LinkingService::new(Arc::clone(&linking)))
         .set_value(SystemEnvService::new(sys_env))
@@ -687,7 +689,7 @@ fn native_skia_host_services_delivers_typed_system_env_without_wire_codecs() {
         .expect("system_env slot");
     let filesystem = services
         .slots()
-        .get::<dyn FilesystemBackend>()
+        .get::<FilesystemService>()
         .expect("filesystem slot");
     let native_menu = services
         .slots()

@@ -7,9 +7,12 @@
 //!   `core.c` (with pure-Rust XDG standard-path fallback when GIO is absent)
 //! - WebAssembly (`wasm32`): honest [`ServiceError::Unsupported`].
 
+use nativeview_abi::NvModStatus;
 use nativeview_host_services::ServiceError;
 
-use crate::{FilePickerOptions, FilesystemBackend, SaveFileOptions, StandardPathKind};
+use crate::{
+    FilePickerOptions, FilesystemAsyncBackend, FilesystemBackend, SaveFileOptions, StandardPathKind,
+};
 
 /// Resolves a well-known OS directory directly for callers that need native paths in-process.
 pub fn native_standard_path(kind: StandardPathKind) -> Result<String, ServiceError> {
@@ -27,16 +30,28 @@ impl NativeFilesystem {
 }
 
 impl FilesystemBackend for NativeFilesystem {
-    fn standard_path(&self, kind: StandardPathKind) -> Result<String, ServiceError> {
-        platform::standard_path(kind)
+    fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus> {
+        platform::standard_path(kind).map_err(NvModStatus::from)
+    }
+}
+
+impl FilesystemAsyncBackend for NativeFilesystem {
+    fn pick_files(
+        &self,
+        opts: FilePickerOptions,
+        on_done: Box<dyn FnOnce(Result<Vec<String>, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(platform::pick_files(&opts).map_err(NvModStatus::from));
+        None
     }
 
-    fn pick_files(&self, opts: &FilePickerOptions) -> Result<Vec<String>, ServiceError> {
-        platform::pick_files(opts)
-    }
-
-    fn save_file(&self, opts: &SaveFileOptions) -> Result<Option<String>, ServiceError> {
-        platform::save_file(opts)
+    fn save_file(
+        &self,
+        opts: SaveFileOptions,
+        on_done: Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(platform::save_file(&opts).map_err(NvModStatus::from));
+        None
     }
 }
 

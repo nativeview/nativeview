@@ -9,7 +9,7 @@ use nativeview_abi::NvModStatus;
 use nativeview_app::DirectHostHandle;
 use nativeview_filesystem::{
     DirectFilesystemClient, FileFilter, FilePickerOptions, FilesystemAsyncBackend,
-    FilesystemBackend, SaveFileOptions,
+    FilesystemService, SaveFileOptions,
 };
 use nativeview_host_services::ServiceSlots;
 use nativeview_reactive::{LocalSignal, ScopeId, try_use_context};
@@ -32,7 +32,7 @@ fn direct_fs_client(host: Option<&DirectHostHandle>) -> Option<DirectFilesystemC
 /// Returns `true` when Direct-FFI `nativeview-filesystem` or an explicit test `ServiceSlots` backend exists.
 pub fn filesystem_available(host: Option<&DirectHostHandle>, slots: Option<&ServiceSlots>) -> bool {
     direct_fs_client(host).is_some()
-        || slots.and_then(|s| s.get::<dyn FilesystemBackend>()).is_some()
+        || slots.and_then(|s| s.get::<FilesystemService>()).is_some()
 }
 
 /// Parses GitHub-Flavored Markdown into `(optional_h1_title, blocks)`.
@@ -304,9 +304,8 @@ impl FsOpController {
         };
         let req_id = if let Some(c) = direct_fs_client(host) {
             c.pick_files(opts, Box::new(move |res| finish_markdown_import(op_gen, res)))
-        } else if let Some(b) = services.slots().get::<dyn FilesystemBackend>() {
-            finish_markdown_import(op_gen, b.pick_files(&opts).map_err(NvModStatus::from));
-            None
+        } else if let Some(b) = services.slots().get::<FilesystemService>() {
+            b.pick_files(opts, Box::new(move |res| finish_markdown_import(op_gen, res)))
         } else {
             finish_markdown_import(op_gen, Err(NvModStatus::Unsupported));
             None
@@ -341,9 +340,8 @@ impl FsOpController {
         };
         let req_id = if let Some(c) = direct_fs_client(host) {
             c.save_file(opts, Box::new(move |res| finish_markdown_save(op_gen, markdown, res)))
-        } else if let Some(b) = services.slots().get::<dyn FilesystemBackend>() {
-            finish_markdown_save(op_gen, markdown, b.save_file(&opts).map_err(NvModStatus::from));
-            None
+        } else if let Some(b) = services.slots().get::<FilesystemService>() {
+            b.save_file(opts, Box::new(move |res| finish_markdown_save(op_gen, markdown, res)))
         } else {
             finish_markdown_save(op_gen, markdown, Err(NvModStatus::Unsupported));
             None

@@ -5,45 +5,15 @@ use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_filesystem::spec::wire::{
     dispatch_filesystem_wire, dispatch_filesystem_wire_async, WireFilesystemClient,
 };
-use nativeview_filesystem::spec::{
-    FilesystemAsyncBackend, FilesystemBackend as GeneratedFilesystemBackend,
-};
 use nativeview_filesystem::{
-    box_filesystem_backend_host_ops, DirectFilesystemClient, FileFilter, FilePickerOptions,
-    FilesystemBackend, MemoryFilesystem, NativeFilesystem, SaveFileOptions, StandardPathKind,
-    METHOD_PICK_FILES, METHOD_SAVE_FILE, METHOD_STANDARD_PATH, NV_MOD_FILESYSTEM_SERVICE_ID,
+    box_filesystem_host_ops, DirectFilesystemClient, FileFilter, FilePickerOptions,
+    FilesystemAsyncBackend, FilesystemBackend, FilesystemService, MemoryFilesystem,
+    NativeFilesystem, SaveFileOptions, StandardPathKind, METHOD_PICK_FILES, METHOD_SAVE_FILE,
+    METHOD_STANDARD_PATH, NV_MOD_FILESYSTEM_SERVICE_ID,
 };
-use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_host_services::ServiceSlotsBuilder;
 
-struct GenAdapter(Arc<MemoryFilesystem>);
-
-impl GeneratedFilesystemBackend for GenAdapter {
-    fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus> {
-        self.0.standard_path(kind).map_err(NvModStatus::from)
-    }
-}
-
-impl FilesystemAsyncBackend for GenAdapter {
-    fn pick_files(
-        &self,
-        opts: FilePickerOptions,
-        on_done: Box<dyn FnOnce(Result<Vec<String>, NvModStatus>) + Send>,
-    ) -> Option<u64> {
-        on_done(self.0.pick_files(&opts).map_err(NvModStatus::from));
-        None
-    }
-
-    fn save_file(
-        &self,
-        opts: SaveFileOptions,
-        on_done: Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>,
-    ) -> Option<u64> {
-        on_done(self.0.save_file(&opts).map_err(NvModStatus::from));
-        None
-    }
-}
-
-struct DirectWireLoopback(GenAdapter);
+struct DirectWireLoopback(Arc<MemoryFilesystem>);
 
 impl ByteTransport for DirectWireLoopback {
     fn call_sync(
@@ -56,7 +26,7 @@ impl ByteTransport for DirectWireLoopback {
         if service_id != NV_MOD_FILESYSTEM_SERVICE_ID.0 {
             return Err(TransportError::Unsupported);
         }
-        dispatch_filesystem_wire(&self.0, method_id, req, on_reply)
+        dispatch_filesystem_wire(&*self.0, method_id, req, on_reply)
     }
 
     fn call_async(
@@ -70,7 +40,7 @@ impl ByteTransport for DirectWireLoopback {
             on_done(Err(TransportError::Unsupported));
             return;
         }
-        dispatch_filesystem_wire_async(&self.0, method_id, req, on_done);
+        dispatch_filesystem_wire_async(&*self.0, method_id, req, on_done);
     }
 }
 
@@ -116,9 +86,9 @@ fn filesystem_memory_native_direct_c_abi_async_and_truncation_fuzz() {
 
     // ServiceSlots single-binary dispatch.
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn FilesystemBackend>(fs_mem.clone())
+        .set::<FilesystemService>(Arc::new(FilesystemService::new(fs_mem.clone())))
         .build();
-    let handle = slots.get::<dyn FilesystemBackend>().expect("fs slot");
+    let handle = slots.get::<FilesystemService>().expect("fs slot");
     for (kind, expected) in [
         (StandardPathKind::Data, "/mem/data"),
         (StandardPathKind::Cache, "/mem/cache"),
@@ -144,17 +114,27 @@ fn filesystem_memory_native_direct_c_abi_async_and_truncation_fuzz() {
         filters: vec![FileFilter::new("NV Binary", ["nv"])],
     };
 
-    assert_eq!(
-        handle.pick_files(&pick_opts).unwrap(),
-        vec!["/mem/documents/sample.txt".to_string()]
-    );
-    assert_eq!(
-        handle.save_file(&save_opts).unwrap().as_deref(),
-        Some("/mem/documents/output.bin")
-    );
+    {
+        let out = Arc::new(Mutex::new(None));
+        let out_c = Arc::clone(&out);
+        let _ = handle.pick_files(pick_opts.clone(), Box::new(move |r| *out_c.lock().unwrap() = Some(r)));
+        assert_eq!(
+            out.lock().unwrap().take().unwrap().unwrap(),
+            vec!["/mem/documents/sample.txt".to_string()]
+        );
+    }
+    {
+        let out = Arc::new(Mutex::new(None));
+        let out_c = Arc::clone(&out);
+        let _ = handle.save_file(save_opts.clone(), Box::new(move |r| *out_c.lock().unwrap() = Some(r)));
+        assert_eq!(
+            out.lock().unwrap().take().unwrap().unwrap().as_deref(),
+            Some("/mem/documents/output.bin")
+        );
+    }
 
     // Direct C-ABI host ops (sync standard_path + async pick_files / save_file).
-    let owned_ops = box_filesystem_backend_host_ops(fs_mem.clone());
+    let owned_ops = box_filesystem_host_ops(fs_mem.clone());
     let direct = DirectFilesystemClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
     assert_eq!(
@@ -165,7 +145,7 @@ fn filesystem_memory_native_direct_c_abi_async_and_truncation_fuzz() {
         await_pick(&direct, pick_opts.clone()).unwrap(),
         vec!["/mem/documents/sample.txt".to_string()]
     );
-    fs_mem.set_pick_files_result(Err(ServiceError::Cancelled));
+    fs_mem.set_pick_files_result(Err(NvModStatus::Cancelled));
     assert_eq!(
         await_pick(&direct, pick_opts.clone()),
         Err(NvModStatus::Cancelled)
@@ -177,7 +157,7 @@ fn filesystem_memory_native_direct_c_abi_async_and_truncation_fuzz() {
     );
 
     // Wire remote ByteTransport roundtrip (sync + async).
-    let wire = WireFilesystemClient::new(DirectWireLoopback(GenAdapter(fs_mem.clone())));
+    let wire = WireFilesystemClient::new(DirectWireLoopback(fs_mem.clone()));
     assert_eq!(
         wire.standard_path(StandardPathKind::Cache).unwrap(),
         "/mem/cache"
@@ -214,7 +194,6 @@ fn filesystem_memory_native_direct_c_abi_async_and_truncation_fuzz() {
         let mut r = nativeview_abi::codec::ByteReader::new(&valid_picker[..len]);
         assert!(<FilePickerOptions as nativeview_abi::codec::NvDecode>::decode(&mut r).is_err());
     }
-    let adapter = GenAdapter(fs_mem);
     let mut seed: u64 = 0xF11E_5757_5EED_0002;
     let mut next_u8 = || {
         seed ^= seed << 13;
@@ -225,10 +204,10 @@ fn filesystem_memory_native_direct_c_abi_async_and_truncation_fuzz() {
     for i in 0..512 {
         let len = i % 64;
         let buf: Vec<u8> = (0..len).map(|_| next_u8()).collect();
-        let _ = dispatch_filesystem_wire(&adapter, METHOD_STANDARD_PATH, &buf, |_| {});
-        let _ = dispatch_filesystem_wire(&adapter, 99, &buf, |_| {});
+        let _ = dispatch_filesystem_wire(&*fs_mem, METHOD_STANDARD_PATH, &buf, |_| {});
+        let _ = dispatch_filesystem_wire(&*fs_mem, 99, &buf, |_| {});
         for method in [METHOD_PICK_FILES, METHOD_SAVE_FILE, 99] {
-            dispatch_filesystem_wire_async(&adapter, method, &buf, Box::new(|_| {}));
+            dispatch_filesystem_wire_async(&*fs_mem, method, &buf, Box::new(|_| {}));
         }
     }
 }

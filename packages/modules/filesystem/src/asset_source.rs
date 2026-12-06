@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use nativeview_host_services::ServiceError;
+use nativeview_abi::NvModStatus;
 use nativeview_resources::{
     strip_uri_scheme, validate_relative_asset_path, AssetError, AssetPayload, AssetSource, AssetSourceChain, DEFAULT_MAX_ASSET_BYTES,
 };
@@ -68,9 +68,9 @@ impl<B: FilesystemBackend> StandardPathAssetSource<B> {
             .filter(|kind| self.kinds.contains(kind))
             .ok_or(AssetError::Unsupported)?;
         let root = self.backend.standard_path(kind).map_err(|err| match err {
-            ServiceError::Unsupported => AssetError::Unsupported,
-            ServiceError::NotFound => AssetError::NotFound,
-            other => AssetError::Io(other.to_string()),
+            NvModStatus::Unsupported => AssetError::Unsupported,
+            NvModStatus::NotFound => AssetError::NotFound,
+            other => AssetError::Io(format!("{other:?}")),
         })?;
         read_under(&std::path::Path::new(&root).join(&*self.app_dir), rel, self.max_bytes)
     }

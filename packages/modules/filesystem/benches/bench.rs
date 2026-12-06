@@ -14,19 +14,18 @@ mod native {
     use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
     use nativeview_abi::{NvModStatus, SurfaceToken};
     use nativeview_filesystem::spec::wire::{dispatch_filesystem_wire, WireFilesystemClient};
-    use nativeview_filesystem::spec::FilesystemBackend as GeneratedFilesystemBackend;
     use nativeview_filesystem::{
-        box_filesystem_backend_host_ops, DirectFilesystemClient, FilePickerOptions,
-        FilesystemBackend, SaveFileOptions, StandardPathKind,
+        box_filesystem_host_ops, DirectFilesystemClient, FilePickerOptions, FilesystemAsyncBackend,
+        FilesystemBackend, FilesystemService, SaveFileOptions, StandardPathKind,
     };
-    use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+    use nativeview_host_services::ServiceSlotsBuilder;
 
     #[derive(Default)]
     struct BenchFilesystem;
 
     impl FilesystemBackend for BenchFilesystem {
         #[inline(never)]
-        fn standard_path(&self, kind: StandardPathKind) -> Result<String, ServiceError> {
+        fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus> {
             Ok(match kind {
                 StandardPathKind::Data => "/nv/data".to_owned(),
                 StandardPathKind::Cache => "/nv/cache".to_owned(),
@@ -36,27 +35,29 @@ mod native {
                 StandardPathKind::Downloads => "/nv/downloads".to_owned(),
             })
         }
+    }
 
-        #[inline(never)]
-        fn pick_files(&self, _opts: &FilePickerOptions) -> Result<Vec<String>, ServiceError> {
-            Ok(Vec::new())
+    impl FilesystemAsyncBackend for BenchFilesystem {
+        fn pick_files(
+            &self,
+            _opts: FilePickerOptions,
+            on_done: Box<dyn FnOnce(Result<Vec<String>, NvModStatus>) + Send>,
+        ) -> Option<u64> {
+            on_done(Ok(Vec::new()));
+            None
         }
 
-        #[inline(never)]
-        fn save_file(&self, _opts: &SaveFileOptions) -> Result<Option<String>, ServiceError> {
-            Ok(None)
+        fn save_file(
+            &self,
+            _opts: SaveFileOptions,
+            on_done: Box<dyn FnOnce(Result<Option<String>, NvModStatus>) + Send>,
+        ) -> Option<u64> {
+            on_done(Ok(None));
+            None
         }
     }
 
-    struct GenAdapter(Arc<BenchFilesystem>);
-
-    impl GeneratedFilesystemBackend for GenAdapter {
-        fn standard_path(&self, kind: StandardPathKind) -> Result<String, NvModStatus> {
-            self.0.standard_path(kind).map_err(NvModStatus::from)
-        }
-    }
-
-    struct FencedWireTransport(GenAdapter);
+    struct FencedWireTransport(Arc<BenchFilesystem>);
 
     impl ByteTransport for FencedWireTransport {
         #[inline(never)]
@@ -68,7 +69,7 @@ mod native {
             on_reply: &mut dyn FnMut(&[u8]),
         ) -> Result<(), TransportError> {
             let _ = black_box(service_id);
-            dispatch_filesystem_wire(&self.0, black_box(method_id), black_box(req), |reply| {
+            dispatch_filesystem_wire(&*self.0, black_box(method_id), black_box(req), |reply| {
                 on_reply(black_box(reply));
             })
         }
@@ -87,13 +88,13 @@ mod native {
     fn bench_filesystem(c: &mut Criterion) {
         let backend = Arc::new(BenchFilesystem);
         let slots = ServiceSlotsBuilder::new()
-            .set::<dyn FilesystemBackend>(backend.clone())
+            .set::<FilesystemService>(Arc::new(FilesystemService::new(backend.clone())))
             .build();
-        let cached = slots.get::<dyn FilesystemBackend>().expect("slot");
-        let owned_ops = box_filesystem_backend_host_ops(backend.clone());
+        let cached = slots.get::<FilesystemService>().expect("slot");
+        let owned_ops = box_filesystem_host_ops(backend.clone());
         let direct = DirectFilesystemClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
             .expect("valid host ops");
-        let wire = WireFilesystemClient::new(FencedWireTransport(GenAdapter(backend)));
+        let wire = WireFilesystemClient::new(FencedWireTransport(backend));
 
         let mut g = c.benchmark_group("filesystem_standard_path");
         g.bench_function("service_slots_cached", |b| {
@@ -107,7 +108,7 @@ mod native {
         });
         g.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
-                let svc = slots.get::<dyn FilesystemBackend>().expect("slot");
+                let svc = slots.get::<FilesystemService>().expect("slot");
                 black_box(
                     svc.standard_path(black_box(StandardPathKind::Cache))
                         .expect("standard_path"),

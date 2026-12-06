@@ -29,12 +29,9 @@ pub use nativeview_desktop_menu::{
     NV_MOD_DESKTOP_MENU_SCHEMA_HASH, NV_MOD_DESKTOP_MENU_SERVICE_ID,
 };
 pub use nativeview_engine::{AppFrame, NvApp, StoreBackend, StoreWireReplica, Viewport};
-pub use nativeview_filesystem::spec::{
-    FilesystemAsyncBackend, FilesystemBackend as GeneratedFilesystemBackend,
-};
 pub use nativeview_filesystem::{
-    box_filesystem_backend_host_ops, box_filesystem_host_ops, FilePickerOptions,
-    FilesystemBackend, MemoryFilesystem, NvModFilesystemHostOps, SaveFileOptions,
+    box_filesystem_host_ops, FilePickerOptions, FilesystemAsyncBackend, FilesystemBackend,
+    FilesystemService, MemoryFilesystem, NvModFilesystemHostOps, SaveFileOptions,
     StandardPathKind, NV_MOD_FILESYSTEM_SCHEMA_HASH, NV_MOD_FILESYSTEM_SERVICE_ID,
 };
 pub use nativeview_haptics::{
@@ -175,7 +172,7 @@ impl ControllableAsyncFs {
     }
 }
 
-impl GeneratedFilesystemBackend for ControllableAsyncFs {
+impl FilesystemBackend for ControllableAsyncFs {
     fn standard_path(&self, _kind: StandardPathKind) -> Result<String, NvModStatus> {
         Ok(std::env::temp_dir().to_string_lossy().into_owned())
     }
