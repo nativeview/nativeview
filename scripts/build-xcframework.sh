@@ -112,10 +112,8 @@ compute_sha256() {
   local target="$1"
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "${target}" | awk '{print $1}'
-  elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "${target}" | awk '{print $1}'
   else
-    python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "${target}"
+    shasum -a 256 "${target}" | awk '{print $1}'
   fi
 }
 

@@ -21,7 +21,7 @@ env:
 
 jobs:
   linux:
-    name: Linux (Rust + Skia + WASM E2E + Python + host runtimes + native modules + Qt6 + GTK4 + Android JNI)
+    name: Linux (Rust + Skia + WASM E2E + host runtimes + native modules + Qt6 + GTK4 + Android JNI)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -116,9 +116,6 @@ jobs:
           # [INV:module-scaffold-roundtrip] end to end: build, lint and test the `nv new module`
           # output and run `nv codegen abi` on it (reuses the warm workspace build, ~1.5 min).
           cargo test --locked -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --ignored
-
-      - name: Run Python benchmark-regression unit tests
-        run: python3 -B -m unittest discover -s scripts/tests -v
 
       - name: Setup Dart (host-dart runtime suite)
         uses: dart-lang/setup-dart@v1

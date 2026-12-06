@@ -1,0 +1,99 @@
+//! Shared helpers of the `nv-repo` integration tests: run the binary, build fixture trees,
+//! snapshot them.
+
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+pub const NV_REPO: &str = env!("CARGO_BIN_EXE_nv-repo");
+
+/// Repository root (two levels above this crate's manifest).
+pub fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().expect("repo root")
+}
+
+/// Outcome of one process run: exit code plus captured streams.
+pub struct Run {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+}
+
+impl Run {
+    pub fn all(&self) -> String {
+        format!("{}{}", self.stdout, self.stderr)
+    }
+}
+
+impl From<Output> for Run {
+    fn from(o: Output) -> Self {
+        Run {
+            code: o.status.code().unwrap_or(-1),
+            stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+        }
+    }
+}
+
+/// Runs `nv-repo ARGS`, optionally feeding `stdin`.
+pub fn nv_repo(args: &[&str], stdin: Option<&str>) -> Run {
+    let mut cmd = Command::new(NV_REPO);
+    cmd.args(args);
+    run_cmd(cmd, stdin)
+}
+
+/// Runs a repository shell script with `NV_REPO_TOOL` pointing at the test build.
+pub fn script(rel: &str, args: &[&str], env: &[(&str, &str)]) -> Run {
+    let mut cmd = Command::new("bash");
+    cmd.arg(repo_root().join(rel)).args(args).env("NV_REPO_TOOL", NV_REPO);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    run_cmd(cmd, None)
+}
+
+pub fn run_cmd(mut cmd: Command, stdin: Option<&str>) -> Run {
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
+    let mut child = cmd.spawn().expect("spawn");
+    if let Some(input) = stdin {
+        use std::io::Write;
+        child.stdin.take().expect("stdin").write_all(input.as_bytes()).expect("write stdin");
+    }
+    child.wait_with_output().expect("wait").into()
+}
+
+/// Writes `content` to `root/rel`, creating parent directories.
+pub fn put(root: &Path, rel: &str, content: impl AsRef<[u8]>) {
+    let p = root.join(rel);
+    std::fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+    std::fs::write(&p, content).expect("write");
+}
+
+pub fn get(root: &Path, rel: &str) -> String {
+    std::fs::read_to_string(root.join(rel)).expect(rel)
+}
+
+/// Every file under `root` (relative POSIX path -> content), sorted.
+pub fn snapshot(root: &Path) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).expect("read_dir") {
+            let p = e.expect("entry").path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                let rel = p.strip_prefix(root).expect("rel").to_string_lossy().replace('\\', "/");
+                out.insert(rel, String::from_utf8_lossy(&std::fs::read(&p).expect("read")).into_owned());
+            }
+        }
+    }
+    out
+}
+
+pub fn tmp() -> tempfile::TempDir {
+    tempfile::tempdir().expect("tempdir")
+}

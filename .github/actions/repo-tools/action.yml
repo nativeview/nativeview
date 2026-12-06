@@ -1,0 +1,21 @@
+name: Install repository tool
+description: >-
+  Downloads the nv-repo binary (packages/tools/repo-tools) that the verify-and-codegen job built
+  and exports NV_REPO_TOOL, so release scripts (scripts/lib/repo-tool.sh) run it without a cargo build.
+runs:
+  using: composite
+  steps:
+    - name: Download nv-repo
+      uses: actions/download-artifact@v4
+      with:
+        name: repo-tools
+        path: ${{ runner.temp }}/repo-tools
+
+    - name: Export NV_REPO_TOOL
+      shell: bash
+      run: |
+        set -euo pipefail
+        tool="${RUNNER_TEMP}/repo-tools/nv-repo"
+        chmod +x "$tool"
+        "$tool" --version
+        echo "NV_REPO_TOOL=${tool}" >> "$GITHUB_ENV"

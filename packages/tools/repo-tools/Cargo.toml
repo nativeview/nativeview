@@ -1,0 +1,32 @@
+[package]
+name = "nativeview-repo-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Repository tooling (`cargo repo`): release manifests, staging and publish helpers, gate helpers, worktree target seeding, wasm post-processing"
+
+[[bin]]
+name = "nv-repo"
+path = "src/main.rs"
+
+# Kept light on purpose: release jobs and `scripts/worktree-setup.sh` build it before anything
+# else (the seed restore must run before the first workspace build), so it must not pull in the
+# engine, codegen or Skia the way `nativeview-xtask` does.
+[dependencies]
+clap = { workspace = true }
+serde_json = { workspace = true }
+toml = { workspace = true }
+regex = { workspace = true }
+sha2 = { workspace = true }
+flate2 = { workspace = true }
+tar = { workspace = true }
+libc = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+# Structural checks of .github/workflows/release.yml (tests/release_workflow.rs).
+serde_yaml_ng = { workspace = true }
+
+[lints]
+workspace = true

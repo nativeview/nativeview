@@ -6,8 +6,10 @@
 #
 # Usage:
 #   scripts/publish-crates.sh --version <X.Y.Z> [--dry-run] [--max-wait-seconds <N>] [--pace-seconds <N>]
-#   scripts/publish-crates.sh --topo-sort-stdin   # reads cargo metadata JSON on stdin, emits JSON layers
 #   scripts/publish-crates.sh --sparse-url <crate>
+#
+# The layer computation, sparse-index lookups and 429 back-off parsing live in
+# `cargo repo crates …` (packages/tools/repo-tools/src/release/crates.rs).
 
 set -euo pipefail
 
@@ -23,6 +25,8 @@ LAST_CRATE_PUBLISHED="false"
 OIDC_REFRESH_INTERVAL_SECONDS="${NV_OIDC_REFRESH_SECONDS:-1200}"
 CRATES_OIDC_TOKEN_URL="${NV_CRATES_OIDC_TOKEN_URL:-https://crates.io/api/v1/trusted_publishing/tokens}"
 OIDC_MINTED_AT="${NV_OIDC_MINTED_AT:-$(date +%s)}"
+# shellcheck source=lib/repo-tool.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib/repo-tool.sh"
 
 usage() {
   cat <<'EOF'
@@ -34,7 +38,6 @@ Options:
   --max-wait-seconds <N>    Max seconds to wait for sparse index visibility per layer (default: 300)
   --pace-seconds <N>        Proactive sleep seconds after each published crate when more remain (default: 0; env: NV_CRATES_PACE_SECONDS)
   --manifest-path <path>    Path to root Cargo.toml (default: Cargo.toml)
-  --topo-sort-stdin         Internal/test helper: read cargo metadata JSON on stdin and print layers JSON
   --sparse-url <crate>      Internal/test helper: print crates.io sparse index URL for <crate>
   --refresh-oidc-once       Internal/test helper: exercise OIDC token refresh and print status
   -h, --help                Show this help
@@ -62,10 +65,6 @@ while [ $# -gt 0 ]; do
     --manifest-path)
       MANIFEST_PATH="${2:-}"
       shift 2
-      ;;
-    --topo-sort-stdin)
-      MODE="topo-sort-stdin"
-      shift
       ;;
     --sparse-url)
       MODE="sparse-url"
@@ -103,109 +102,12 @@ sparse_index_url() {
   fi
 }
 
-compute_topo_layers() {
-  local expected_version="${1:-}"
-  python3 -c '
-import collections
-import json
-import sys
-
-expected_version = sys.argv[1]
-meta = json.load(sys.stdin)
-
-workspace_ids = set(meta.get("workspace_members", []))
-packages = [p for p in meta.get("packages", []) if p.get("id") in workspace_ids]
-
-publishable = {}
-unpublished = set()
-
-for pkg in packages:
-    name = pkg["name"]
-    pub = pkg.get("publish")
-    # Cargo metadata: publish is None (default allowed) or non-empty list of registries; [] means publish = false.
-    if pub is not None and len(pub) == 0:
-        unpublished.add(name)
-    else:
-        publishable[name] = pkg
-
-if expected_version:
-    mismatches = [
-        (name, pkg["version"])
-        for name, pkg in sorted(publishable.items())
-        if pkg["version"] != expected_version
-    ]
-    if mismatches:
-        sys.stderr.write(
-            f"error: publishable crate version mismatch (expected {expected_version}):\n"
-        )
-        for name, ver in mismatches:
-            sys.stderr.write(f"  - {name}: {ver}\n")
-        sys.exit(1)
-
-# Build DAG over the dependencies `cargo publish` resolves against crates.io: normal, build, and
-# dev-dependencies that carry a version requirement. Cargo strips path-only dev-dependencies
-# (req `*`) from the published manifest, but keeps versioned ones, so those must be published first.
-in_degree = {name: 0 for name in publishable}
-dependents = collections.defaultdict(set)
-closure_violations = []
-
-for name, pkg in publishable.items():
-    seen_deps = set()
-    for dep in pkg.get("dependencies", []):
-        kind = dep.get("kind")
-        if kind == "dev" and dep.get("req", "*") == "*":
-            continue
-        dep_name = dep["name"]
-        if dep_name == name:
-            continue
-        if dep_name in unpublished:
-            closure_violations.append((name, dep_name, kind or "normal"))
-        elif dep_name in publishable and dep_name not in seen_deps:
-            seen_deps.add(dep_name)
-            dependents[dep_name].add(name)
-            in_degree[name] += 1
-
-if closure_violations:
-    sys.stderr.write("error: publishable crate depends on publish = false workspace crate:\n")
-    for src, dst, kind in sorted(closure_violations):
-        sys.stderr.write(f"  - {src} --({kind})--> {dst}\n")
-    sys.exit(1)
-
-layers = []
-ready = sorted(name for name, deg in in_degree.items() if deg == 0)
-visited = 0
-
-while ready:
-    layers.append(ready)
-    next_ready = []
-    for node in ready:
-        visited += 1
-        for nxt in dependents[node]:
-            in_degree[nxt] -= 1
-            if in_degree[nxt] == 0:
-                next_ready.append(nxt)
-    ready = sorted(next_ready)
-
-if visited != len(publishable):
-    remaining = sorted(name for name, deg in in_degree.items() if deg > 0)
-    sys.stderr.write(f"error: dependency cycle detected among publishable crates: {remaining}\n")
-    sys.exit(1)
-
-print(json.dumps(layers))
-' "$expected_version"
-}
-
 if [ "$MODE" = "sparse-url" ]; then
   if [ -z "$SPARSE_CRATE" ]; then
     echo "error: --sparse-url requires a crate name" >&2
     exit 2
   fi
   sparse_index_url "$SPARSE_CRATE"
-  exit 0
-fi
-
-if [ "$MODE" = "topo-sort-stdin" ]; then
-  compute_topo_layers "$VERSION"
   exit 0
 fi
 
@@ -236,14 +138,15 @@ maybe_refresh_oidc_token() {
 
   local oidc_resp jwt payload token_resp new_token
   oidc_resp="$(curl -fsSL -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "$req_url")"
-  jwt="$(python3 -c 'import json,sys; v=json.load(sys.stdin).get("value",""); sys.exit(1) if not v else print(v)' <<<"$oidc_resp")"
-  payload="$(python3 -c 'import json,sys; print(json.dumps({"jwt": sys.argv[1]}))' "$jwt")"
+  jwt="$(repo_tool json get /value <<<"$oidc_resp")"
+  # A JWT is base64url segments joined by dots: nothing in it needs JSON escaping.
+  payload="$(printf '{"jwt":"%s"}' "$jwt")"
   token_resp="$(curl -fsSL -X POST \
     -H "Content-Type: application/json" \
     -H "User-Agent: nativeview-release-publisher" \
     -d "$payload" \
     "$CRATES_OIDC_TOKEN_URL")"
-  new_token="$(python3 -c 'import json,sys; t=json.load(sys.stdin).get("token",""); sys.exit(1) if not t else print(t)' <<<"$token_resp")"
+  new_token="$(repo_tool json get /token <<<"$token_resp")"
 
   export CARGO_REGISTRY_TOKEN="$new_token"
   OIDC_MINTED_AT="$(date +%s)"
@@ -285,30 +188,8 @@ fi
 sparse_index_has_version() {
   local crate="$1"
   local ver="$2"
-  local url
-  url="$(sparse_index_url "$crate")"
-  local body
-  body="$(curl -fsSL -H 'User-Agent: nativeview-release-publisher' "$url" 2>/dev/null || true)"
-  if [ -z "$body" ]; then
-    return 1
-  fi
-  python3 -c '
-import json
-import sys
-
-target = sys.argv[1]
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    try:
-        rec = json.loads(line)
-    except json.JSONDecodeError:
-        continue
-    if rec.get("vers") == target:
-        sys.exit(0)
-sys.exit(1)
-' "$ver" <<<"$body"
+  curl -fsSL -H 'User-Agent: nativeview-release-publisher' "$(sparse_index_url "$crate")" 2>/dev/null \
+    | repo_tool crates index-has "$ver"
 }
 
 wait_for_sparse_index() {
@@ -367,28 +248,7 @@ publish_one_crate() {
     if grep -qiE '429|too many requests|rate limit|please try again after' "$tmp_log"; then
       local wait_s="$backoff"
       local parsed_wait
-      parsed_wait="$(python3 - "$tmp_log" <<'PY'
-import email.utils
-import re
-import sys
-import time
-
-text = open(sys.argv[1], encoding="utf-8", errors="replace").read()
-m = re.search(r"try again after\s+([A-Za-z]{3},\s+\d+\s+[A-Za-z]{3}\s+\d{4}\s+\d{2}:\d{2}:\d{2}\s+GMT)", text, re.I)
-if m:
-    try:
-        dt = email.utils.parsedate_to_datetime(m.group(1))
-        delta = int(dt.timestamp() - time.time()) + 5
-        if delta > 0:
-            print(min(delta, 900))
-            sys.exit(0)
-    except Exception:
-        pass
-m2 = re.search(r"retry-after[:\s]+(\d+)", text, re.I)
-if m2:
-    print(min(int(m2.group(1)) + 5, 900))
-PY
-)"
+      parsed_wait="$(repo_tool crates retry-after "$tmp_log")"
       if [ -n "$parsed_wait" ] && [[ "$parsed_wait" =~ ^[0-9]+$ ]]; then
         wait_s="$parsed_wait"
       fi
@@ -411,10 +271,15 @@ PY
 }
 
 echo "Computing topological publish layers from ${MANIFEST_PATH}..."
-LAYERS_JSON="$(cargo metadata --no-deps --format-version 1 --manifest-path "$MANIFEST_PATH" | compute_topo_layers "$VERSION")"
-
-LAYER_COUNT="$(python3 -c 'import json,sys; print(len(json.loads(sys.argv[1])))' "$LAYERS_JSON")"
-TOTAL_CRATES="$(python3 -c 'import json,sys; print(sum(len(l) for l in json.loads(sys.argv[1])))' "$LAYERS_JSON")"
+# One line per layer, crate names separated by spaces.
+LAYERS_TEXT="$(cargo metadata --no-deps --format-version 1 --manifest-path "$MANIFEST_PATH" \
+  | repo_tool crates layers --version "$VERSION")"
+LAYERS=()
+while IFS= read -r layer_line; do
+  [ -n "$layer_line" ] && LAYERS+=("$layer_line")
+done <<<"$LAYERS_TEXT"
+LAYER_COUNT="${#LAYERS[@]}"
+TOTAL_CRATES="$(printf '%s\n' "${LAYERS[@]}" | wc -w | tr -d ' ')"
 echo "Resolved ${TOTAL_CRATES} publishable workspace crate(s) across ${LAYER_COUNT} topological layer(s) for version ${VERSION}."
 
 DRY_RUN_NO_VERIFY_FLAGS=(--no-verify)
@@ -425,10 +290,7 @@ fi
 CRATES_PROCESSED=0
 
 for (( idx = 0; idx < LAYER_COUNT; idx++ )); do
-  LAYER_CRATES=()
-  while IFS= read -r crate_line; do
-    [ -n "$crate_line" ] && LAYER_CRATES+=("$crate_line")
-  done < <(python3 -c 'import json,sys; print("\n".join(json.loads(sys.argv[1])[int(sys.argv[2])]))' "$LAYERS_JSON" "$idx")
+  read -r -a LAYER_CRATES <<<"${LAYERS[$idx]}"
   echo "=== Layer ${idx} (${#LAYER_CRATES[@]} crate(s)) ==="
   maybe_refresh_oidc_token
   PUBLISHED_IN_LAYER=()

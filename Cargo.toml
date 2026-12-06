@@ -55,6 +55,7 @@ members = [
     "packages/framework/docs",
     "packages/tools/cli",
     "packages/tools/xtask",
+    "packages/tools/repo-tools",
     "packages/tools/host-conformance",
     "packages/tools/host-fixtures",
     "packages/tools/arch-invariants",
@@ -367,6 +368,11 @@ bytes = "1"
 url = "2"
 base64 = "0.23"
 flate2 = "1"
+regex = "1"
+sha2 = "0.11"
+tar = "0.4"
+tempfile = "3"
+serde_yaml_ng = "0.10"
 getrandom = "0.4.3"
 crossbeam-channel = "0.5.17"
 skia-safe = "0.157.0"
