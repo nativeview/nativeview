@@ -6,7 +6,7 @@ use std::sync::{Arc, Weak};
 
 use nativeview_media_fit::ImageFit;
 
-use super::cache_state::ImageCacheCore;
+use super::state::ImageCacheCore;
 use super::ImageKeyHash;
 
 /// Maximum pending off-thread decode requests; when full, the oldest `frame_epoch` request

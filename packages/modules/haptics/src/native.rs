@@ -1,5 +1,5 @@
 //! Native OS haptics backends delegating to:
-//! - Apple (macOS `NSHapticFeedbackManager` / iOS `UIFeedbackGenerator`): canonical `nv_haptics_apple_core.m`
+//! - Apple (macOS `NSHapticFeedbackManager` / iOS `UIFeedbackGenerator`): canonical `core.m`
 //! - Other targets (Linux / Windows / WASM): honest [`NvModStatus::Unsupported`].
 
 use nativeview_abi::NvModStatus;

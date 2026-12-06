@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include <nv/app_scene/app_scene_common.hpp>
+#include <nv/app_scene/common.hpp>
 #include <nv/os_modules/ui_dispatch_gate.hpp>
 
 namespace nv::app_scene {

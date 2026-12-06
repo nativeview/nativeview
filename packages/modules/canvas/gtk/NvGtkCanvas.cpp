@@ -1,5 +1,5 @@
 // `nv.canvas` on GTK4: flat `nv.res.draw_list` replayed onto Cairo as a `GtkPaintComponent`.
-#include <nv/canvas/gtk/canvas_paint_component.hpp>
+#include <nv/canvas/gtk/paint_component.hpp>
 #include <nv/canvas/paint_state.hpp>
 
 #include <algorithm>

@@ -3,7 +3,7 @@
 use core::fmt::Write as _;
 
 use crate::axes::{PlotRect, truncate_label};
-use crate::chart_spec::ChartSpec;
+use crate::model::ChartSpec;
 use crate::geometry::{compute_heatmap_layout, compute_treemap_for_spec};
 use crate::palette::ChartColorSlot;
 use crate::svg::{ColorMode, MONO_FONT, SANS_FONT, WebSvgOptions, emit_axis_titles, write_xml_escaped};

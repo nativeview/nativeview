@@ -34,7 +34,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "adaptive_paint_bench"
+name = "bench"
 harness = false
 
 [[test]]

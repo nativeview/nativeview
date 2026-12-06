@@ -30,7 +30,7 @@ accesskit_windows = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "win_a11y_bench"
+name = "a11y"
 harness = false
 
 [dev-dependencies]

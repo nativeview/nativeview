@@ -16,7 +16,7 @@
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/bound_table.hpp>
 #include <nv/host/scene_reader.hpp>
-#include <nv/image/image_source.hpp>
+#include <nv/image/source.hpp>
 #include <nv/media_fit/nv_media_fit_values.generated.h>
 #include <nv/widgets/windows/color_map.hpp>
 #include <nv/widgets/windows/detail/table_adapters.hpp>

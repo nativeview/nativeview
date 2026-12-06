@@ -1,4 +1,4 @@
-//! C-ABI entry points (`include/nv_a11y_win.h`) wrapping [`WinA11yBridge`] and (on Windows)
+//! C-ABI entry points (`include/nv/accessibility/windows/a11y.h`) wrapping [`WinA11yBridge`] and (on Windows)
 //! `accesskit_windows::Adapter`.
 
 use core::cell::RefCell;
@@ -16,11 +16,11 @@ use nativeview_accessibility::{
 use crate::action::{with_ffi_action, NvA11yWinAction};
 use crate::bridge::{ResourceReader, WinA11yBridge};
 
-/// Matches `NvA11yWinActionCallback` in `include/nv_a11y_win.h`.
+/// Matches `NvA11yWinActionCallback` in `include/nv/accessibility/windows/a11y.h`.
 pub type NvA11yWinActionCallback =
     Option<unsafe extern "C" fn(ctx: *mut c_void, action: *const NvA11yWinAction)>;
 
-/// Matches `NvA11yResourceLookupFn` in `include/nv_a11y_win.h`.
+/// Matches `NvA11yResourceLookupFn` in `include/nv/accessibility/windows/a11y.h`.
 pub type NvA11yResourceLookupFn = Option<
     unsafe extern "C" fn(
         ctx: *mut c_void,
@@ -76,7 +76,7 @@ impl ActionBridge {
             with_ffi_action(&resolved, |payload| {
                 // SAFETY: `ctx_addr` is guaranteed valid until `nv_a11y_win_destroy` calls
                 // `detach()` while holding `self.sink`; `payload` lives for this callback call.
-                // Per `nv_a11y_win.h`, `cb` only copies/enqueues asynchronously and never
+                // Per `nv/accessibility/windows/a11y.h`, `cb` only copies/enqueues asynchronously and never
                 // re-enters `nv_a11y_win_*`, so holding `self.sink` cannot self-deadlock.
                 unsafe { cb(ctx_addr as *mut c_void, payload) };
             });

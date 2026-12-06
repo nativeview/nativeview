@@ -2,11 +2,11 @@
 #include "NvGtkWindowManager.hpp"
 #include "nv_host_modules.generated.h"
 
-#include <linux/nv_app_scene_linux_core.h>
+#include <linux/shell_core.h>
 #include <nv/os_modules/app_scene_wm_wiring.hpp>
 #if NV_MOD_IMAGE
 #include <nv/host/testing/scripted_app.hpp>
-#include <nv/image/image_source.hpp>
+#include <nv/image/source.hpp>
 #endif
 
 #include <cmath>

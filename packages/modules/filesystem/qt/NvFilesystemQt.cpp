@@ -1,6 +1,6 @@
 #include "NvFilesystemQt.hpp"
 
-#include <nv/filesystem/filesystem_helpers.hpp>
+#include <nv/filesystem/helpers.hpp>
 #include <nv/os_modules/ui_dispatch_qt.hpp>
 
 #include <QByteArray>

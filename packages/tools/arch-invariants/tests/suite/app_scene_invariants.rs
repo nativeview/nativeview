@@ -250,7 +250,7 @@ fn desktop_menu_enforces_tray_popover_coordinate_and_click_contract() {
         "desktop-menu/src/spec.rs must declare the v2 tray anchor, split-click, availability, and multi-DPI spec",
     );
     check.require_tokens(
-        "packages/modules/desktop-menu/apple/Sources/NativeViewDesktopMenuAppleCore/nv_desktop_menu_apple_core.m",
+        "packages/modules/desktop-menu/apple/Sources/NativeViewDesktopMenuAppleCore/core.m",
         &[
             "convertRectToScreen:",
             "nv_dm_apple_get_tray_anchor_rect(",
@@ -260,7 +260,7 @@ fn desktop_menu_enforces_tray_popover_coordinate_and_click_contract() {
         "Apple desktop-menu core must convert status-item bounds to screen coordinates and preserve split clicks",
     );
     check.require_tokens(
-        "packages/modules/desktop-menu/windows/nv_desktop_menu_win_core.c",
+        "packages/modules/desktop-menu/windows/core.c",
         &[
             "Shell_NotifyIconGetRect(",
             "nv_dm_win_get_tray_anchor_rect(",
@@ -270,7 +270,7 @@ fn desktop_menu_enforces_tray_popover_coordinate_and_click_contract() {
         "Win32 desktop-menu core must resolve screen-space TrayAnchorRect and split clicks",
     );
     check.require_tokens(
-        "packages/modules/desktop-menu/linux/nv_desktop_menu_linux_sni_core.c",
+        "packages/modules/desktop-menu/linux/sni_core.c",
         &[
             "nv_dm_linux_sni_get_tray_anchor_rect(",
             "menu_on_left_click",
@@ -343,7 +343,7 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
         "windows-shell must support headless controllers and resident loop lifetime",
     );
     check.require_tokens(
-        "packages/modules/app-scene/windows/nv_app_scene_win_core.c",
+        "packages/modules/app-scene/windows/shell_core.c",
         &["HWND_MESSAGE"],
         "Win32 app-scene core must maintain an HWND_MESSAGE residency/marshaling window",
     );

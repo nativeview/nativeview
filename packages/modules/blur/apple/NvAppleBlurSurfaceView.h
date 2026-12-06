@@ -1,6 +1,6 @@
 #pragma once
 
-#import "nv_blur_apple_core.h"
+#import "nv/blur/apple/core.h"
 
 #if !TARGET_OS_WATCH
 #import "NvAppleTablePlugin.h"

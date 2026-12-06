@@ -1,6 +1,6 @@
 // `nv.date_text` on Qt 6 (Widgets + Quick share it): deterministic formatted date/timer text
 // painted via `QPainter` as a `QtPaintComponent` plugin.
-#include <nv/date_text/qt/date_text_paint_component.hpp>
+#include <nv/date_text/qt/paint_component.hpp>
 
 #include <QFont>
 

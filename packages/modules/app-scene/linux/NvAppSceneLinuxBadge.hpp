@@ -5,8 +5,8 @@
 #include <string>
 #include <string_view>
 
-#include <linux/nv_app_scene_linux_core.h>
-#include <nv/app_scene/app_scene_common.hpp>
+#include <linux/shell_core.h>
+#include <nv/app_scene/common.hpp>
 
 namespace nv::app_scene {
 

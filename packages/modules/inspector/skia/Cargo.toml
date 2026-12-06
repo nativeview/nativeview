@@ -24,7 +24,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "inspector_bench"
+name = "bench"
 harness = false
 
 [lints]

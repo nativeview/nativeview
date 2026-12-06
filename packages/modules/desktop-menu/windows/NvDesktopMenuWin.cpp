@@ -1,8 +1,8 @@
 #include "NvDesktopMenuWin.hpp"
 
-#include "nv_desktop_menu_win_core.h"
+#include "core.h"
 
-#include <nv/desktop_menu/desktop_menu_common.hpp>
+#include <nv/desktop_menu/common.hpp>
 
 #include <cstring>
 #include <string>

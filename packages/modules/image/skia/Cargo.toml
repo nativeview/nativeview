@@ -33,7 +33,7 @@ nativeview-backend-skia = { workspace = true, features = ["skia-metal"] }
 criterion = { workspace = true }
 
 [[bench]]
-name = "image_decode_bench"
+name = "decode"
 harness = false
 
 [lints]

@@ -18,7 +18,7 @@ use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
 
 use crate::loader::{builtin_sources, ImageDecoder, ImageDecoderChain, ImagePipeline, RegisteredBytesAssetSource, RegisteredSources};
 use crate::policy::{bucket_from_bit_index, FAILED_DECODE_RETRY_MS};
-use super::cache_state::{
+use super::state::{
     BestBucketLookup, CacheState, ImageCacheCore, RegisteredSource, META_MAX_BYTES,
     META_MAX_ENTRIES, REGISTERED_SOURCE_MAX_BYTES, REGISTERED_SOURCE_MAX_ENTRIES,
 };

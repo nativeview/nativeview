@@ -15,7 +15,7 @@ nativeview-host-services = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "desktop_menu_web_bench"
+name = "bench"
 harness = false
 
 [lints]

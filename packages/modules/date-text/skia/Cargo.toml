@@ -21,7 +21,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "date_text_skia_bench"
+name = "bench"
 harness = false
 
 [lints]

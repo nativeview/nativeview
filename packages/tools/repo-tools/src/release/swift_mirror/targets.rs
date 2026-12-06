@@ -118,7 +118,7 @@ const OS_MODULES: &[OsModule] = &[
         symbol: "nv_app_scene_service_id",
         core_deps: &[],
         frameworks: &[("Foundation", ALL), ("AppKit", MAC), ("QuartzCore", MAC)],
-        extra_headers: &["nv/app_scene/nv_app_scene_surface_policy.generated.h", "nv/app_scene/app_scene_policy.h"],
+        extra_headers: &["nv/app_scene/nv_app_scene_surface_policy.generated.h", "nv/app_scene/policy.h"],
     },
     OsModule {
         dir: "camera",

@@ -1,6 +1,6 @@
 // `nv.gauge` on GTK4: circular arc rings and linear bars painted via Cairo + Pango inside
 // `NvGtkPaintFixed::snapshot` as a `GtkPaintComponent` plugin.
-#include <nv/gauge/gtk/gauge_paint_component.hpp>
+#include <nv/gauge/gtk/paint_component.hpp>
 
 #include <pango/pangocairo.h>
 

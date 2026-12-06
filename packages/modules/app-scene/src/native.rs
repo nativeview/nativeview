@@ -1,7 +1,7 @@
 //! Canonical native OS `app-scene` primitives compiled via `build.rs` (`[INV:os-module-single-source]`).
 //!
 //! - **macOS / iOS**: delegates directly to the single canonical ARC Objective-C core
-//!   (`apple/Sources/NativeViewAppSceneAppleCore/nv_app_scene_apple_core.m`, symbols namespaced under
+//!   (`apple/Sources/NativeViewAppSceneAppleCore/core.m`, symbols namespaced under
 //!   `NV_APP_SCENE_APPLE_RUST_BUILD=1`).
 //! - **Other targets**: honest portable fallback until their Slice 3/4/5 OS cores land.
 

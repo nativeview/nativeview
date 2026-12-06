@@ -18,7 +18,7 @@ nativeview-store = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "gauge_bench"
+name = "bench"
 harness = false
 
 [lints]
@@ -44,19 +44,19 @@ factory = "nv::gauge::apple::make_gauge_paint_component"
 subdir = "gauge/gtk"
 target = "nv::gauge_gtk"
 raw_targets = ["nv_gauge_gtk"]
-header = "<nv/gauge/gtk/gauge_paint_component.hpp>"
+header = "<nv/gauge/gtk/paint_component.hpp>"
 factory = "nv::gauge_gtk::make_gauge_paint_component"
 
 [package.metadata.nativeview.component.qt]
 subdir = "gauge/qt"
 target = "nv::gauge_qt"
 raw_targets = ["nv_gauge_qt"]
-header = "<nv/gauge/qt/gauge_paint_component.hpp>"
+header = "<nv/gauge/qt/paint_component.hpp>"
 factory = "nv::gauge_qt::make_gauge_paint_component"
 
 [package.metadata.nativeview.component.windows]
 subdir = "gauge/windows"
 target = "nv::gauge_windows"
 raw_targets = ["nv_gauge_windows"]
-header = "<nv/gauge/windows/gauge_paint_component.hpp>"
+header = "<nv/gauge/windows/paint_component.hpp>"
 factory = "nv::gauge_windows::make_gauge_paint_component"

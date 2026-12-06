@@ -19,7 +19,7 @@ nativeview-engine = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "gauge_web_bench"
+name = "bench"
 harness = false
 
 [lints]

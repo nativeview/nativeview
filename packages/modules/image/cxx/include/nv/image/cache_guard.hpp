@@ -1,7 +1,7 @@
 // RAII scope-exit cancel guard for synchronous `nv_image_cache_lookup` -> `deliver`/`fail` paths.
 #pragma once
 
-#include "nv/image/image_cache_abi.h"
+#include "nv/image/cache_abi.h"
 
 #include <cstddef>
 #include <cstdint>

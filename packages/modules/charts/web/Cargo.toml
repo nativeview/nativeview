@@ -23,7 +23,7 @@ nativeview-engine = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "charts_web_bench"
+name = "bench"
 harness = false
 
 [lints]

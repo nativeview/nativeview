@@ -4,4 +4,4 @@ library;
 
 export 'package:nativeview_date_text_dart/nativeview_date_text_dart.dart';
 
-export 'src/date_text_table_painter.dart';
+export 'src/table_painter.dart';

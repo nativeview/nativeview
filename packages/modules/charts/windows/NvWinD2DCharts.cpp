@@ -1,7 +1,7 @@
 // `nv.chart` Windows `PaintComponent` plugin: portable snapshot preparation + Direct2D/DirectWrite
 // chart painting through `nv::charts::draw_chart` under `#if defined(_WIN32)`.
-#include <nv/charts/chart_layout.hpp>
-#include <nv/charts/windows/charts_paint_component.hpp>
+#include <nv/charts/layout.hpp>
+#include <nv/charts/windows/paint_component.hpp>
 
 #include <algorithm>
 #include <cmath>

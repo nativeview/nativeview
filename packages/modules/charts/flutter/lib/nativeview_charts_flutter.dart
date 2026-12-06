@@ -4,5 +4,5 @@ library;
 
 export 'package:nativeview_charts_dart/nativeview_charts_dart.dart';
 
-export 'src/chart_painter.dart';
-export 'src/chart_table_painter.dart';
+export 'src/painter.dart';
+export 'src/table_painter.dart';

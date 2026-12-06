@@ -1,7 +1,7 @@
 #import "NativeViewFilesystemApple.h"
-#include "nv_filesystem_apple_core.h"
+#include "nv/filesystem/apple/core.h"
 
-#include <nv/filesystem/filesystem_helpers.hpp>
+#include <nv/filesystem/helpers.hpp>
 
 #include <memory>
 #include <string>

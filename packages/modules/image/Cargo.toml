@@ -32,7 +32,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "image_cache_ffi_bench"
+name = "cache_ffi"
 harness = false
 required-features = ["c-api"]
 
@@ -62,19 +62,19 @@ factory = "nv::image::apple::make_image_view_component"
 subdir = "image/gtk"
 target = "nv::image_gtk"
 raw_targets = ["nv_image_gtk"]
-header = "<nv/image/gtk/image_component.hpp>"
+header = "<nv/image/gtk/component.hpp>"
 factory = "nv::image_gtk::make_image_component"
 
 [package.metadata.nativeview.component.qt]
 subdir = "image/qt"
 target = "nv::image_qt"
 raw_targets = ["nv_image_qt"]
-header = "<nv/image/qt/image_paint_component.hpp>"
+header = "<nv/image/qt/paint_component.hpp>"
 factory = "nv::image_qt::make_image_paint_component"
 
 [package.metadata.nativeview.component.windows]
 subdir = "image/windows"
 target = "nv::image_windows"
 raw_targets = ["nv_image_windows"]
-header = "<nv/image/windows/image_paint_component.hpp>"
+header = "<nv/image/windows/paint_component.hpp>"
 factory = "nv::image_windows::make_image_paint_component"

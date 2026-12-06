@@ -199,7 +199,7 @@ fn main() {
         ),
         // Unrelated non-Cargo native-view AppleCore (no build.rs) must not be flagged.
         (
-            "packages/modules/blur/apple/Sources/NativeViewBlurAppleCore/nv_blur_apple_core.m".into(),
+            "packages/modules/blur/apple/Sources/NativeViewBlurAppleCore/core.m".into(),
             "@interface NvAppleBlurTintOverlayView : NSView\n@end\n".into(),
         ),
     ];

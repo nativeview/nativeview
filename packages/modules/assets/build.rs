@@ -4,10 +4,10 @@ fn main() {
     if !native_feature_enabled() {
         return;
     }
-    rerun_if_changed(&["cxx/include/nv/assets/nv_asset_path.h", "cxx/include/nv/assets/nv_asset_apple.h"]);
+    rerun_if_changed(&["cxx/include/nv/assets/path.h", "cxx/include/nv/assets/apple.h"]);
     compile_apple_core(&AppleCoreConfig {
-        source: "apple/Sources/NativeViewAssetsAppleCore/nv_assets_apple_core.m",
-        header: "apple/Sources/NativeViewAssetsAppleCore/include/nv_assets_apple_core.h",
+        source: "apple/Sources/NativeViewAssetsAppleCore/core.m",
+        header: "apple/Sources/NativeViewAssetsAppleCore/include/nv/assets/apple/core.h",
         include_dir: "apple/Sources/NativeViewAssetsAppleCore/include",
         extra_files: &[],
         extra_includes: &[],

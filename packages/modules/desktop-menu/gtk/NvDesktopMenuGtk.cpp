@@ -1,6 +1,6 @@
 #include "NvDesktopMenuGtk.hpp"
 #include "NvDesktopMenuGtkModel.hpp"
-#include <linux/nv_desktop_menu_linux_sni_core.h>
+#include <linux/sni_core.h>
 
 #include <algorithm>
 #include <cmath>
@@ -11,7 +11,7 @@
 #include <vector>
 
 #include <gio/gio.h>
-#include <nv/desktop_menu/desktop_menu_common.hpp>
+#include <nv/desktop_menu/common.hpp>
 #include <nv/os_modules/ui_dispatch_gtk.hpp>
 
 namespace nv::desktop_menu {

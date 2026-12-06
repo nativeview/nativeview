@@ -4,4 +4,4 @@ library;
 
 export 'package:nativeview_gauge_dart/nativeview_gauge_dart.dart';
 
-export 'src/gauge_table_painter.dart';
+export 'src/table_painter.dart';

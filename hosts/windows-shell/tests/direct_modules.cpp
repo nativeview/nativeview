@@ -3,7 +3,7 @@
 #include "NvWinDirectModules.hpp"
 #include "helpers.hpp"
 
-#include <nv/filesystem/filesystem_helpers.hpp>
+#include <nv/filesystem/helpers.hpp>
 #include <nv/host/launch_options.hpp>
 #include <nv/linking/linking_validate.hpp>
 #include <nv/secure_store/secure_store_validate.hpp>

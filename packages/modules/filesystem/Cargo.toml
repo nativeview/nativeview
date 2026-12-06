@@ -27,7 +27,7 @@ nativeview-module-build = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "filesystem_bench"
+name = "bench"
 harness = false
 
 [dev-dependencies]

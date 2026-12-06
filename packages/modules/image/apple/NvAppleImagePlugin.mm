@@ -3,7 +3,7 @@
 #import "NvAppleNodePress.h"
 
 #include <nv/host/bound_table.hpp>
-#include <nv/image/image_source.hpp>
+#include <nv/image/source.hpp>
 #include <nv/image/nv_image_tables.generated.h>
 #include <nv/media_fit/placement.hpp>
 

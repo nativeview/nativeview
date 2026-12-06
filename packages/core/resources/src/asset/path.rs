@@ -1,6 +1,6 @@
 //! URI trimming, scheme stripping, path decoding, and the single hardened relative-path validator
 //! shared by every directory-rooted [`super::AssetSource`] (`file://`, `asset://`, `nv-path://`).
-//! Native ports (`nv_asset_path.h`, `NvAssetPath.java`, Dart `NvAssetPath`) mirror these rules
+//! Native ports (`path.h`, `NvAssetPath.java`, Dart `NvAssetPath`) mirror these rules
 //! exactly; `packages/modules/assets/tests/fixtures/*.tsv` holds the shared parity vectors.
 
 use nativeview_store::strip_prefix_ascii_ci;

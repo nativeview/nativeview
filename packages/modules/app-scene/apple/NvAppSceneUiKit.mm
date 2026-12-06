@@ -2,9 +2,9 @@
 
 #if !TARGET_OS_OSX || defined(NV_APP_SCENE_UIKIT_HOST_TEST)
 
-#include "nv_app_scene_uikit_core.h"
+#include "nv/app_scene/apple/uikit_core.h"
 
-#include <nv/app_scene/app_scene_policy.h>
+#include <nv/app_scene/policy.h>
 
 #include <cmath>
 #include <limits>

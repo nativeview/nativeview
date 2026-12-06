@@ -1,7 +1,7 @@
 /* Canonical pure-C11 Win32 PMv2 multi-monitor stitched logical <-> physical coordinate transform.
  *
- * Shared by `packages/modules/app-scene/windows/nv_app_scene_win_core.c`,
- * `packages/modules/desktop-menu/windows/nv_desktop_menu_win_core.c`, and
+ * Shared by `packages/modules/app-scene/windows/shell_core.c`,
+ * `packages/modules/desktop-menu/windows/core.c`, and
  * `packages/backends/windows/NvWinHostWindow.cpp` so `DisplayInfo`, `TrayAnchorRect`,
  * `compute_flyout_rect`, and `SetWindowPos` operate in ONE coherent, non-overlapping logical DIP
  * space across single-monitor HiDPI (125/150/200%) AND mixed-DPI multi-monitor layouts.

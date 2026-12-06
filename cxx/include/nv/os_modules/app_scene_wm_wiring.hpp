@@ -3,7 +3,7 @@
 // `NvQtWindowManager`). Included ONLY by thin shells (`hosts/*`), never by `packages/backends/*`.
 #pragma once
 
-#include <nv/app_scene/app_scene_common.hpp>
+#include <nv/app_scene/common.hpp>
 #include <nv/host/managed_window_ops.hpp>
 
 #include <algorithm>

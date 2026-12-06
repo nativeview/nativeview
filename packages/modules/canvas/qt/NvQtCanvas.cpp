@@ -1,7 +1,7 @@
 // Flat `nv.res.draw_list` canvas draw lists painted with `QPainter` as a `QtPaintComponent`
 // (shared by Qt Widgets and Qt Quick hosts).
 #include <nv/canvas/paint_state.hpp>
-#include <nv/canvas/qt/canvas_paint_component.hpp>
+#include <nv/canvas/qt/paint_component.hpp>
 
 #include "NvQtPaint.hpp"
 

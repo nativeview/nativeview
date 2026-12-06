@@ -20,7 +20,7 @@ criterion = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [[bench]]
-name = "app_scene_web_bench"
+name = "bench"
 harness = false
 
 [lints]

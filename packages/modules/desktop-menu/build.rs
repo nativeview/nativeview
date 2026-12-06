@@ -9,10 +9,10 @@ fn main() {
     if !native_feature_enabled() {
         return;
     }
-    rerun_if_changed(&["cxx/include/nv/desktop_menu/desktop_menu_helpers_c.h"]);
+    rerun_if_changed(&["cxx/include/nv/desktop_menu/helpers_c.h"]);
     compile_apple_core(&AppleCoreConfig {
-        source: "apple/Sources/NativeViewDesktopMenuAppleCore/nv_desktop_menu_apple_core.m",
-        header: "apple/Sources/NativeViewDesktopMenuAppleCore/include/nv_desktop_menu_apple_core.h",
+        source: "apple/Sources/NativeViewDesktopMenuAppleCore/core.m",
+        header: "apple/Sources/NativeViewDesktopMenuAppleCore/include/nv/desktop_menu/apple/core.h",
         include_dir: "apple/Sources/NativeViewDesktopMenuAppleCore/include",
         extra_files: &[],
         extra_includes: &[],
@@ -23,8 +23,8 @@ fn main() {
         ios_frameworks: &[],
     });
     compile_win_core(&WinCoreConfig {
-        source: "windows/nv_desktop_menu_win_core.c",
-        header: "windows/nv_desktop_menu_win_core.h",
+        source: "windows/core.c",
+        header: "windows/core.h",
         include_dir: "windows",
         extra_includes: &[Path::new("../../../cxx/include")],
         defines: &[("NV_DESKTOP_MENU_WIN_RUST_BUILD", "1")],
@@ -34,8 +34,8 @@ fn main() {
     compile_linux_pkg_core(&LinuxPkgCoreConfig {
         pkg: "gio-2.0",
         rustc_cfg: "nv_linux_gio",
-        source: "linux/nv_desktop_menu_linux_sni_core.c",
-        header: "linux/nv_desktop_menu_linux_sni_core.h",
+        source: "linux/sni_core.c",
+        header: "linux/sni_core.h",
         include_dir: "linux",
         extra_includes: &[],
         defines: &[

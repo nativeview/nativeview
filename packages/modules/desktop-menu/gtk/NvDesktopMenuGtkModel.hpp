@@ -9,7 +9,7 @@
 
 #include <gio/gio.h>
 #include <gtk/gtk.h>
-#include <nv/desktop_menu/desktop_menu_common.hpp>
+#include <nv/desktop_menu/common.hpp>
 
 namespace nv::desktop_menu::gtk_detail {
 

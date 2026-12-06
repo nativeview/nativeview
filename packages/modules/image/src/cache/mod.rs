@@ -2,7 +2,7 @@
 //! eviction, lazy off-thread worker decoding, generation-fenced memory pressure trimming, and
 //! cross-backend `ImageFit` placement math.
 
-pub(crate) mod cache_state;
+pub(crate) mod state;
 pub(crate) mod data_uri;
 mod lookup;
 mod lru;

@@ -21,7 +21,7 @@ nativeview-backend-web = { workspace = true, features = ["ssr"] }
 criterion = { workspace = true }
 
 [[bench]]
-name = "island_web_bench"
+name = "bench"
 harness = false
 
 [lints]

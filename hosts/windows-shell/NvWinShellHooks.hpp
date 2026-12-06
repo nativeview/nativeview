@@ -6,10 +6,10 @@
 
 #include "NvWinHostWindow.hpp"
 
-#include <nv_a11y_win.h>
+#include <nv/accessibility/windows/a11y.h>
 #include <windows/NvAppSceneWin.hpp>
 #include <windows/NvDesktopMenuWin.hpp>
-#include <windows/nv_app_scene_win_core.h>
+#include <windows/shell_core.h>
 
 #include <memory>
 #include <utility>

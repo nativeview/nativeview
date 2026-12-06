@@ -4,7 +4,7 @@ import XCTest
 
 import NativeViewAssetsAppleCore
 
-/// The Apple `asset://` core (`nv_asset_path.h` + `nv_asset_apple.h`, shared with the Apple image
+/// The Apple `asset://` core (`path.h` + `apple.h`, shared with the Apple image
 /// leaf): the shared policy vectors and every read edge case.
 final class AssetsAppleCoreTests: XCTestCase {
     private var tmp: URL!
@@ -92,7 +92,7 @@ final class AssetsAppleCoreTests: XCTestCase {
     }
 
     func testSharedSchemeVectors() throws {
-        let text = try String(contentsOf: Self.fixtures.appendingPathComponent("asset_uris.tsv"), encoding: .utf8)
+        let text = try String(contentsOf: Self.fixtures.appendingPathComponent("uris.tsv"), encoding: .utf8)
         var checked = 0
         for line in text.split(separator: "\n", omittingEmptySubsequences: true) where !line.hasPrefix("#") {
             let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)

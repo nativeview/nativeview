@@ -22,7 +22,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "date_text_bench"
+name = "bench"
 harness = false
 
 [lints]
@@ -48,19 +48,19 @@ factory = "nv::date_text::apple::make_date_text_paint_component"
 subdir = "date-text/gtk"
 target = "nv::date_text_gtk"
 raw_targets = ["nv_date_text_gtk"]
-header = "<nv/date_text/gtk/date_text_paint_component.hpp>"
+header = "<nv/date_text/gtk/paint_component.hpp>"
 factory = "nv::date_text_gtk::make_date_text_paint_component"
 
 [package.metadata.nativeview.component.qt]
 subdir = "date-text/qt"
 target = "nv::date_text_qt"
 raw_targets = ["nv_date_text_qt"]
-header = "<nv/date_text/qt/date_text_paint_component.hpp>"
+header = "<nv/date_text/qt/paint_component.hpp>"
 factory = "nv::date_text_qt::make_date_text_paint_component"
 
 [package.metadata.nativeview.component.windows]
 subdir = "date-text/windows"
 target = "nv::date_text_windows"
 raw_targets = ["nv_date_text_windows"]
-header = "<nv/date_text/windows/date_text_paint_component.hpp>"
+header = "<nv/date_text/windows/paint_component.hpp>"
 factory = "nv::date_text_windows::make_date_text_paint_component"

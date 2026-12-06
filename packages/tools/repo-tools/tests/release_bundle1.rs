@@ -161,7 +161,7 @@ fn mock_swift_repo(root: &Path) {
     .map(|d| d.to_string())
     .collect();
     let hybrid: [(&str, &str, &str, &str, &[&str]); 9] = [
-        ("app-scene", "AppScene", "app_scene", "NV_MOD_APP_SCENE_SERVICE_ID", &["nv_app_scene_surface_policy.generated.h", "app_scene_policy.h"]),
+        ("app-scene", "AppScene", "app_scene", "NV_MOD_APP_SCENE_SERVICE_ID", &["nv_app_scene_surface_policy.generated.h", "policy.h"]),
         ("camera", "Camera", "camera", "NV_MOD_CAMERA_SERVICE_ID", &["nv_camera_policy.generated.h"]),
         ("clipboard", "Clipboard", "clipboard", "NV_MOD_CLIPBOARD_SERVICE_ID", &[]),
         ("desktop-menu", "DesktopMenu", "desktop_menu", "NV_MOD_DESKTOP_MENU_SERVICE_ID", &[]),

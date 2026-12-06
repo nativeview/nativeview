@@ -1,6 +1,6 @@
 // `nv.gauge` Windows `PaintComponent` plugin: portable snapshot preparation + Direct2D circular
 // ring / linear bar and DirectWrite value-text painting under `#if defined(_WIN32)`.
-#include <nv/gauge/windows/gauge_paint_component.hpp>
+#include <nv/gauge/windows/paint_component.hpp>
 
 #include <algorithm>
 #include <cmath>

@@ -7,10 +7,10 @@ fn main() {
     if !native_feature_enabled() {
         return;
     }
-    rerun_if_changed(&["cxx/include/nv/filesystem/filesystem_helpers_c.h"]);
+    rerun_if_changed(&["cxx/include/nv/filesystem/helpers_c.h"]);
     compile_apple_core(&AppleCoreConfig {
-        source: "apple/Sources/NativeViewFilesystemAppleCore/nv_filesystem_apple_core.m",
-        header: "apple/Sources/NativeViewFilesystemAppleCore/include/nv_filesystem_apple_core.h",
+        source: "apple/Sources/NativeViewFilesystemAppleCore/core.m",
+        header: "apple/Sources/NativeViewFilesystemAppleCore/include/nv/filesystem/apple/core.h",
         include_dir: "apple/Sources/NativeViewFilesystemAppleCore/include",
         extra_files: &[],
         extra_includes: &[],
@@ -21,8 +21,8 @@ fn main() {
         ios_frameworks: &["UIKit"],
     });
     compile_win_core(&WinCoreConfig {
-        source: "windows/nv_filesystem_win_core.c",
-        header: "windows/nv_filesystem_win_core.h",
+        source: "windows/core.c",
+        header: "windows/core.h",
         include_dir: "windows",
         extra_includes: &[],
         defines: &[("NV_FILESYSTEM_WIN_RUST_BUILD", "1")],
@@ -32,8 +32,8 @@ fn main() {
     compile_linux_pkg_core(&LinuxPkgCoreConfig {
         pkg: "gio-2.0",
         rustc_cfg: "nv_linux_gio",
-        source: "linux/nv_filesystem_linux_core.c",
-        header: "linux/nv_filesystem_linux_core.h",
+        source: "linux/core.c",
+        header: "linux/core.h",
         include_dir: "linux",
         extra_includes: &[],
         defines: &[

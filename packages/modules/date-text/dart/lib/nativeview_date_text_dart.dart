@@ -2,5 +2,5 @@
 /// and deterministic pure-Dart date/timer formatting.
 library;
 
-export 'src/date_text_format.dart';
+export 'src/format.dart';
 export 'src/nv_date_text_tables.generated.dart';

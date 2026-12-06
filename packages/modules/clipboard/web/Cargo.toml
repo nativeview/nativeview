@@ -18,7 +18,7 @@ wasm-bindgen = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "clipboard_web_bench"
+name = "bench"
 harness = false
 
 [dev-dependencies]

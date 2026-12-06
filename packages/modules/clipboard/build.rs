@@ -7,8 +7,8 @@ fn main() {
         return;
     }
     compile_apple_core(&AppleCoreConfig {
-        source: "apple/Sources/NativeViewClipboardAppleCore/nv_clipboard_apple_core.m",
-        header: "apple/Sources/NativeViewClipboardAppleCore/include/nv_clipboard_apple_core.h",
+        source: "apple/Sources/NativeViewClipboardAppleCore/core.m",
+        header: "apple/Sources/NativeViewClipboardAppleCore/include/nv/clipboard/apple/core.h",
         include_dir: "apple/Sources/NativeViewClipboardAppleCore/include",
         extra_files: &[],
         extra_includes: &[],
@@ -19,8 +19,8 @@ fn main() {
         ios_frameworks: &["UIKit"],
     });
     compile_win_core(&WinCoreConfig {
-        source: "windows/nv_clipboard_win_core.c",
-        header: "windows/nv_clipboard_win_core.h",
+        source: "windows/core.c",
+        header: "windows/core.h",
         include_dir: "windows",
         extra_includes: &[],
         defines: &[("NV_CLIP_WIN_RUST_BUILD", "1")],

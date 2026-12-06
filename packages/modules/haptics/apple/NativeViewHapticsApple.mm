@@ -1,6 +1,6 @@
 #import "NativeViewHapticsApple.h"
 
-#include "nv_haptics_apple_core.h"
+#include "nv/haptics/apple/core.h"
 
 static_assert(NV_HAPTICS_APPLE_OK == NV_MOD_OK);
 static_assert(NV_HAPTICS_APPLE_UNSUPPORTED == NV_MOD_UNSUPPORTED);

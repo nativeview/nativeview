@@ -2,9 +2,9 @@
 #pragma once
 
 #include "NativeViewAppSceneApple.hpp"
-#include "nv_app_scene_apple_core.h"
+#include "nv/app_scene/apple/core.h"
 
-#include <nv/app_scene/app_scene_policy.h>
+#include <nv/app_scene/policy.h>
 #include <nv/host/ascii.hpp>
 
 #include <chrono>

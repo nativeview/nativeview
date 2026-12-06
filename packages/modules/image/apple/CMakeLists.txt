@@ -6,8 +6,8 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 nv_define_apple_view_module(
   NAME image
   SOURCES
-    Sources/NativeViewAppleImageCore/nv_apple_image_decoder.m
-    Sources/NativeViewAppleImageCore/nv_apple_image_core.m
+    Sources/NativeViewAppleImageCore/decoder.m
+    Sources/NativeViewAppleImageCore/core.m
     NvAppleImageCache.mm
     NvAppleImagePlugin.mm
   PUBLIC_INCLUDES

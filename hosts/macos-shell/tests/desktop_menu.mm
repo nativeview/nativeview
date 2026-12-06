@@ -4,7 +4,7 @@
 #import <Foundation/Foundation.h>
 
 #include "NativeViewDesktopMenuApple.hpp"
-#include <nv/desktop_menu/desktop_menu_helpers_c.h>
+#include <nv/desktop_menu/helpers_c.h>
 #include <nv/host/nv02_writer.hpp>
 #include <nv/host/runtime_session.hpp>
 

@@ -10,9 +10,9 @@ pub const RULE_A_LEGACY_FILES: &[&str] = &[
     // Pre-existing ObjC layout parity locks comparing `NvAppleText*` to generated `NvText*`.
     "packages/backends/apple/Sources/NativeViewAppleCore/nv_apple_text_core.m",
     // Pre-existing ObjC layout parity locks comparing `NvDmAppleItem` to `NvDmCItemView`.
-    "packages/modules/desktop-menu/apple/Sources/NativeViewDesktopMenuAppleCore/nv_desktop_menu_apple_core.m",
+    "packages/modules/desktop-menu/apple/Sources/NativeViewDesktopMenuAppleCore/core.m",
     // Pre-existing C layout parity locks comparing `NvDmWinItem` to `NvDmCItemView`.
-    "packages/modules/desktop-menu/windows/nv_desktop_menu_win_core.c",
+    "packages/modules/desktop-menu/windows/core.c",
     // Pre-existing internal Yoga C++ shim FFI paired with `packages/modules/layout-yoga/src/ffi.rs`.
     "packages/modules/layout-yoga/c_api/yoga_shim.cpp",
 ];
@@ -21,8 +21,8 @@ pub const RULE_A_LEGACY_FILES: &[&str] = &[
 /// definitions mirroring a Rust `#[repr(C)]` / `#[repr(<int>)]` / `#[repr(transparent)]` item.
 pub const RULE_B_LEGACY_MIRRORS: &[(&str, &str)] = &[
     // Pre-existing Windows UIA C ABI (`packages/modules/accessibility/windows/src/action.rs`).
-    ("packages/modules/accessibility/windows/include/nv_a11y_win.h", "NvA11yWinActionKind"),
-    ("packages/modules/accessibility/windows/include/nv_a11y_win.h", "NvA11yWinAction"),
+    ("packages/modules/accessibility/windows/include/nv/accessibility/windows/a11y.h", "NvA11yWinActionKind"),
+    ("packages/modules/accessibility/windows/include/nv/accessibility/windows/a11y.h", "NvA11yWinAction"),
 ];
 
 /// Shrink-only Rule C allowlist: `(rust_rel, struct_name)` entries permitted to invoke `offset_of!`

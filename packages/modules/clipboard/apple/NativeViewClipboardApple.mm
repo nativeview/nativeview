@@ -1,6 +1,6 @@
 #include "NativeViewClipboardApple.h"
 
-#include <nv_clipboard_apple_core.h>
+#include <nv/clipboard/apple/core.h>
 
 #include <exception>
 #include <utility>

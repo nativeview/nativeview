@@ -12,7 +12,7 @@ use nativeview_resources::{
 use nativeview_store::lru::{IdentityU64BuildHasher, SlabLru};
 use nativeview_store::strip_prefix_ascii_ci;
 
-use crate::cache::cache_state::RegisteredSource;
+use crate::cache::state::RegisteredSource;
 use crate::cache::data_uri::{decode_base64, parse_media_type};
 use crate::cache::{decode_png_scaled, image_src_hash, DecodedImage, ImageDecodeError};
 

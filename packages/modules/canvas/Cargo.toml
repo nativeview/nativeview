@@ -15,7 +15,7 @@ nativeview-store = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "canvas_dispatch_bench"
+name = "dispatch"
 harness = false
 
 [dev-dependencies]
@@ -45,19 +45,19 @@ factory = "nv::canvas::apple::make_canvas_paint_component"
 subdir = "canvas/gtk"
 target = "nv::canvas_gtk"
 raw_targets = ["nv_canvas_gtk"]
-header = "<nv/canvas/gtk/canvas_paint_component.hpp>"
+header = "<nv/canvas/gtk/paint_component.hpp>"
 factory = "nv::canvas_gtk::make_canvas_paint_component"
 
 [package.metadata.nativeview.component.qt]
 subdir = "canvas/qt"
 target = "nv::canvas_qt"
 raw_targets = ["nv_canvas_qt"]
-header = "<nv/canvas/qt/canvas_paint_component.hpp>"
+header = "<nv/canvas/qt/paint_component.hpp>"
 factory = "nv::canvas_qt::make_canvas_paint_component"
 
 [package.metadata.nativeview.component.windows]
 subdir = "canvas/windows"
 target = "nv::canvas_windows"
 raw_targets = ["nv_canvas_windows"]
-header = "<nv/canvas/windows/canvas_paint_component.hpp>"
+header = "<nv/canvas/windows/paint_component.hpp>"
 factory = "nv::canvas_windows::make_canvas_paint_component"

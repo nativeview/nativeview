@@ -1,6 +1,6 @@
 //! Native OS clipboard backends delegating to:
-//! - Apple (macOS `NSPasteboard` / iOS `UIPasteboard`): canonical `nv_clipboard_apple_core.m`
-//! - Windows (`CF_UNICODETEXT`): canonical hardened `nv_clipboard_win_core.c`
+//! - Apple (macOS `NSPasteboard` / iOS `UIPasteboard`): canonical `core.m`
+//! - Windows (`CF_UNICODETEXT`): canonical hardened `core.c`
 //! - Linux: native Wayland (`wl_data_device_manager`) + X11 (`x11rb` ICCCM/`INCR`)
 //! - Other targets (WASM/Android native crate): honest [`ServiceError::Unsupported`].
 

@@ -18,7 +18,7 @@ use crate::desc::{
     SERIES_FLAG_AREA_FILL, SERIES_FLAG_DASHED, TILE_FLAG_HATCHED,
 };
 use crate::palette::ChartColorSlot;
-use crate::chart_spec::{
+use crate::model::{
     ChartHeatmapCell, ChartPoint, ChartReferenceLine, ChartSeries, ChartSpec, ChartTreemapGroup,
     ChartTreemapItem,
 };

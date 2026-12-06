@@ -156,12 +156,12 @@ target_link_libraries(nv_macos_app_scene_test PRIVATE nv_test_macos_shell ${NV_A
 nv_configure_host_modules(TARGET nv_macos_app_scene_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "")
 add_test(NAME macos_app_scene_test COMMAND nv_macos_app_scene_test)
 
-add_executable(nv_apple_image_cache_test "${NV_MODULES_DIR}/image/apple/Tests/apple_image_cache_test.mm")
+add_executable(nv_apple_image_cache_test "${NV_MODULES_DIR}/image/apple/Tests/cache.mm")
 target_compile_options(nv_apple_image_cache_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_apple_image_cache_test PRIVATE nv::image_apple nv_test_macos_shell "-framework UniformTypeIdentifiers")
 add_test(NAME apple_image_cache_test COMMAND nv_apple_image_cache_test)
 
-add_executable(nv_apple_image_plugin_test "${NV_MODULES_DIR}/image/apple/Tests/apple_image_plugin_test.mm")
+add_executable(nv_apple_image_plugin_test "${NV_MODULES_DIR}/image/apple/Tests/plugin.mm")
 target_compile_options(nv_apple_image_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_apple_image_plugin_test PRIVATE nv::image_apple nv_test_macos_shell "-framework UniformTypeIdentifiers")
 add_test(NAME apple_image_plugin_test COMMAND nv_apple_image_plugin_test)

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use nativeview_media_fit::ImageFit;
 
 use crate::policy::{clamp_decode_bucket_to_budget, compute_decode_bucket, quantize_decode_bucket};
-use super::cache_state::{BestBucketLookup, ImageCacheCore};
+use super::state::{BestBucketLookup, ImageCacheCore};
 use super::data_uri::{is_tiny_inline_source, peek_image_dimensions};
 use super::worker::{enqueue, DecodeJob};
 use super::{

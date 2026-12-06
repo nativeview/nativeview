@@ -9,7 +9,7 @@
 #include "NvWinWindowManager.hpp"
 #include "nv_host_modules.generated.h"
 #include <nv/os_modules/win_display_layout.h>
-#include <windows/nv_app_scene_win_core.h>
+#include <windows/shell_core.h>
 
 #include <cmath>
 

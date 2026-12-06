@@ -1,8 +1,8 @@
 #include "NativeViewDesktopMenuApple.hpp"
 
-#include "nv_desktop_menu_apple_core.h"
+#include "nv/desktop_menu/apple/core.h"
 
-#include <nv/desktop_menu/desktop_menu_common.hpp>
+#include <nv/desktop_menu/common.hpp>
 
 #include <cstring>
 #include <vector>

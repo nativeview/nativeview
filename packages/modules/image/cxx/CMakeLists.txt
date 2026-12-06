@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 project(nv_image_cxx LANGUAGES C CXX)
 
 # Header-only C/C++20 `nv.image` leaf: generated table mirror (`nv_image_tables.generated.h`),
-# `image_cache_abi.h` (inbound C ABI), `image_source.hpp` (`nv.res.image_src` codec), and
+# `cache_abi.h` (inbound C ABI), `source.hpp` (`nv.res.image_src` codec), and
 # `paint_state.hpp` (shared per-node snapshot state across GTK4, Qt, and Windows).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 if(NOT TARGET nv::media_fit_cxx)
@@ -15,7 +15,7 @@ if(PROJECT_IS_TOP_LEVEL)
   set(CMAKE_CXX_STANDARD 20)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
   enable_testing()
-  add_executable(nv_image_cxx_test tests/image_cxx_test.cpp)
+  add_executable(nv_image_cxx_test tests/integration.cpp)
   if(MSVC)
     target_compile_options(nv_image_cxx_test PRIVATE /Zc:__cplusplus /utf-8 /W4 /WX)
   else()
@@ -24,7 +24,7 @@ if(PROJECT_IS_TOP_LEVEL)
   target_link_libraries(nv_image_cxx_test PRIVATE nv::image_cxx)
   add_test(NAME image_cxx_test COMMAND nv_image_cxx_test)
 
-  add_executable(nv_image_c11_abi_test tests/image_c11_abi_test.c)
+  add_executable(nv_image_c11_abi_test tests/c11_abi.c)
   set_target_properties(nv_image_c11_abi_test PROPERTIES
     C_STANDARD 11
     C_STANDARD_REQUIRED ON

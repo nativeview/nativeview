@@ -1,5 +1,5 @@
 //! FFI to the Apple core (`apple/Sources/NativeViewAssetsAppleCore`): NSBundle root discovery and
-//! the contained, bounded read shared with the Apple image leaf (`nv_asset_apple.h`).
+//! the contained, bounded read shared with the Apple image leaf (`apple.h`).
 
 use std::ffi::{c_char, c_void};
 use std::path::{Path, PathBuf};

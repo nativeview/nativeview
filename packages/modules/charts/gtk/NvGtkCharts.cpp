@@ -1,7 +1,7 @@
 // `nv.chart` on GTK4: Bar/StackedBar/Line/Area/Sparkline/Treemap/Heatmap charts rendered via
 // Cairo + Pango through the shared `nv::charts::draw_chart` driver as a `GtkPaintComponent`.
-#include <nv/charts/chart_layout.hpp>
-#include <nv/charts/gtk/charts_paint_component.hpp>
+#include <nv/charts/layout.hpp>
+#include <nv/charts/gtk/paint_component.hpp>
 #include <nv/paint_helpers.hpp>
 
 #include <pango/pangocairo.h>

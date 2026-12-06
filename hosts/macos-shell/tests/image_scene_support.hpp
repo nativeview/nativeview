@@ -3,7 +3,7 @@
 
 #include "harness.hpp"
 
-#include <nv/image/image_source.hpp>
+#include <nv/image/source.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>
 
 namespace macos_test {

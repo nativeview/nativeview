@@ -1,5 +1,5 @@
 #import "NvAppleCanvasPlugin.h"
-#import "nv_canvas_apple_core.h"
+#import "nv/canvas/apple/core.h"
 
 #include <nv/canvas/canvas.hpp>
 #include <nv/canvas/nv_canvas_tables.generated.h>

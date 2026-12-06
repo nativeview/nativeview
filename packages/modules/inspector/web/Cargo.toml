@@ -41,7 +41,7 @@ web-sys = { workspace = true, features = [
 criterion = { workspace = true }
 
 [[bench]]
-name = "inspector_web_bench"
+name = "bench"
 harness = false
 
 [lints]

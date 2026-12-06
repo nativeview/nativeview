@@ -1,7 +1,7 @@
 // `nv.canvas` Windows `PaintComponent` plugin: portable draw-list snapshot preparation + Direct2D
 // draw-list streaming under `#if defined(_WIN32)`.
 #include <nv/canvas/paint_state.hpp>
-#include <nv/canvas/windows/canvas_paint_component.hpp>
+#include <nv/canvas/windows/paint_component.hpp>
 
 #include <algorithm>
 

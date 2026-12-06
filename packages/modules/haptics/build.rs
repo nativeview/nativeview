@@ -5,8 +5,8 @@ fn main() {
         return;
     }
     compile_apple_core(&AppleCoreConfig {
-        source: "apple/Sources/NativeViewHapticsAppleCore/nv_haptics_apple_core.m",
-        header: "apple/Sources/NativeViewHapticsAppleCore/include/nv_haptics_apple_core.h",
+        source: "apple/Sources/NativeViewHapticsAppleCore/core.m",
+        header: "apple/Sources/NativeViewHapticsAppleCore/include/nv/haptics/apple/core.h",
         include_dir: "apple/Sources/NativeViewHapticsAppleCore/include",
         extra_files: &[],
         extra_includes: &[],

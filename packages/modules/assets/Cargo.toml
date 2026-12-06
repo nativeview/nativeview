@@ -26,7 +26,7 @@ nativeview-assets = { workspace = true, features = ["native"] }
 criterion = { workspace = true }
 
 [[bench]]
-name = "assets_bench"
+name = "bench"
 harness = false
 
 [lints]

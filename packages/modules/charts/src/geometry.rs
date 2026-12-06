@@ -5,7 +5,7 @@
 use crate::axes::{AxisLayout, AxisScale, PlotRect, compute_nice_axis};
 use crate::desc::{AXIS_Y, ChartKind};
 use crate::palette::ChartColorSlot;
-use crate::chart_spec::ChartSpec;
+use crate::model::ChartSpec;
 use crate::treemap::{
     TreemapGroupInput, TreemapLayout, TreemapTileInput, layout_treemap,
 };

@@ -23,7 +23,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "charts_bench"
+name = "bench"
 harness = false
 
 [lints]
@@ -50,19 +50,19 @@ factory = "nv::charts::apple::make_charts_paint_component"
 subdir = "charts/gtk"
 target = "nv::charts_gtk"
 raw_targets = ["nv_charts_gtk"]
-header = "<nv/charts/gtk/charts_paint_component.hpp>"
+header = "<nv/charts/gtk/paint_component.hpp>"
 factory = "nv::charts_gtk::make_charts_paint_component"
 
 [package.metadata.nativeview.component.qt]
 subdir = "charts/qt"
 target = "nv::charts_qt"
 raw_targets = ["nv_charts_qt"]
-header = "<nv/charts/qt/charts_paint_component.hpp>"
+header = "<nv/charts/qt/paint_component.hpp>"
 factory = "nv::charts_qt::make_charts_paint_component"
 
 [package.metadata.nativeview.component.windows]
 subdir = "charts/windows"
 target = "nv::charts_windows"
 raw_targets = ["nv_charts_windows"]
-header = "<nv/charts/windows/charts_paint_component.hpp>"
+header = "<nv/charts/windows/paint_component.hpp>"
 factory = "nv::charts_windows::make_charts_paint_component"

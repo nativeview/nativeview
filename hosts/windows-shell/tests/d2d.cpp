@@ -9,9 +9,9 @@
 #include <nv/canvas/draw_list_encoder.hpp>
 #include <nv/host/core_resources.hpp>
 #include <nv/host/demo_counter_app.hpp>
-#include <nv/image/image_source.hpp>
+#include <nv/image/source.hpp>
 #if NV_MOD_IMAGE
-#include <nv/assets/nv_asset_file.hpp>
+#include <nv/assets/file.hpp>
 #endif
 
 #if NV_MOD_IMAGE

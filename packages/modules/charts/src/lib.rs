@@ -9,7 +9,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod axes;
-pub mod chart_spec;
+pub mod model;
 mod desc;
 mod flat;
 pub mod geometry;
@@ -29,7 +29,7 @@ pub use desc::{
     REF_LINE_FLAG_DASHED, SERIES_FLAG_AREA_FILL, SERIES_FLAG_DASHED, TILE_FLAG_HATCHED,
 };
 pub use palette::{CHART_PALETTE_WORDS, ChartColorSlot, ChartPalette};
-pub use chart_spec::{
+pub use model::{
     ChartHeatmapCell, ChartPoint, ChartReferenceLine, ChartSeries, ChartSpec, ChartTreemapGroup,
     ChartTreemapItem,
 };

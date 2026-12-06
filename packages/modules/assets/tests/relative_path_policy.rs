@@ -7,7 +7,7 @@ use nativeview_assets::{
 use nativeview_resources::{decode_relative_asset_path, AssetError, DEFAULT_MAX_ASSET_BYTES};
 
 const FIXTURE: &str = include_str!("fixtures/relative_paths.tsv");
-const URI_FIXTURE: &str = include_str!("fixtures/asset_uris.tsv");
+const URI_FIXTURE: &str = include_str!("fixtures/uris.tsv");
 
 /// Expands the fixture's `\u{HEX}` code-point escapes.
 fn unescape(s: &str) -> String {
@@ -37,7 +37,7 @@ fn scheme_and_trim_match_shared_vectors() {
     }
     assert!(checked >= 18);
 }
-const C_HEADER: &str = include_str!("../cxx/include/nv/assets/nv_asset_path.h");
+const C_HEADER: &str = include_str!("../cxx/include/nv/assets/path.h");
 
 fn vectors() -> impl Iterator<Item = (&'static str, &'static str)> {
     FIXTURE

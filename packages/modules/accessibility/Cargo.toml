@@ -31,7 +31,7 @@ nativeview-layout = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "a11y_bench"
+name = "a11y"
 harness = false
 
 [lints]

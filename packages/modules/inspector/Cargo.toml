@@ -13,7 +13,7 @@ nativeview-layout = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "inspector_flags_bench"
+name = "flags"
 harness = false
 
 [lints]

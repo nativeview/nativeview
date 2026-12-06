@@ -1,15 +1,15 @@
 // `nv.image` Windows `PaintComponent` plugin: portable `ImagePaintState` snapshot preparation +
 // Direct2D / WIC bitmap decode & cache under `#if defined(_WIN32)`.
-#include <nv/image/windows/image_paint_component.hpp>
+#include <nv/image/windows/paint_component.hpp>
 
 #if defined(_WIN32)
-#include <nv/assets/nv_asset_file.hpp>
+#include <nv/assets/file.hpp>
 #include <nv/host/ascii.hpp>
 #include <nv/host/clock.hpp>
 #include <nv/host/urls.hpp>
 #include <nv/host/utf16.hpp>
 #include <nv/image/cache_guard.hpp>
-#include <nv/image/image_cache_abi.h>
+#include <nv/image/cache_abi.h>
 #include <nv/media_fit/placement.hpp>
 
 #include <shlwapi.h>

@@ -1,15 +1,15 @@
 // `nv.image` GTK4 `NativeViewComponent` plugin (`GtkPicture` + `GtkTextureLruCache`).
-#include <nv/image/gtk/image_component.hpp>
+#include <nv/image/gtk/component.hpp>
 
 #include <NvGtkHost.hpp>
 
-#include <nv/assets/nv_asset_file.hpp>
+#include <nv/assets/file.hpp>
 #include <nv/generated/nv_tables.generated.h>
 #include <nv/host/ascii.hpp>
 #include <nv/host/clock.hpp>
 #include <nv/host/urls.hpp>
 #include <nv/image/cache_guard.hpp>
-#include <nv/image/image_cache_abi.h>
+#include <nv/image/cache_abi.h>
 
 #include <algorithm>
 #include <string>

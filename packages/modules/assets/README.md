@@ -19,7 +19,7 @@ assert!(asset_web_url("asset://../secret").unwrap().is_err());
 
 | Platform | Root / resolution | Consumer |
 | --- | --- | --- |
-| macOS, iOS | `apple/Sources/NativeViewAssetsAppleCore` + header-only `cxx/include/nv/assets/nv_asset_apple.h`: an `.app`'s macOS `Contents/Resources` / iOS `<bundle>/assets` (never Info.plist, the executable, or signatures), else `<exe dir>/assets` (`native` feature) | `hosts/skia-shell` (`register_bundle_assets`), Apple image leaf (`nv_apple_image_decoder.m`, AppKit/UIKit/SwiftUI) |
+| macOS, iOS | `apple/Sources/NativeViewAssetsAppleCore` + header-only `cxx/include/nv/assets/apple.h`: an `.app`'s macOS `Contents/Resources` / iOS `<bundle>/assets` (never Info.plist, the executable, or signatures), else `<exe dir>/assets` (`native` feature) | `hosts/skia-shell` (`register_bundle_assets`), Apple image leaf (`decoder.m`, AppKit/UIKit/SwiftUI) |
 | Linux, Windows | `<exe dir>/assets` via `read_contained_file` | `hosts/skia-shell` |
 | Android | `AssetManager` in the image leaf (`NvAssetPath.java` mirrors the policy + 32 MiB cap) | Android/Compose image leaves |
 | Web | `asset_web_url` → `assets/<rel>` fetched by the browser | `nativeview-image-web` (`<img src>`, SSR + DOM) |

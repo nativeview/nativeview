@@ -9,7 +9,7 @@ typedef NvAssetPathResult = ({NvAssetPathStatus status, String? path});
 
 /// Dart mirror of the `asset://<rel>` policy of `nativeview_resources`
 /// (`decode_relative_asset_path`, `DEFAULT_MAX_ASSET_BYTES`) and of
-/// `packages/modules/assets/cxx/include/nv/assets/nv_asset_path.h`, so a Flutter asset lookup
+/// `packages/modules/assets/cxx/include/nv/assets/path.h`, so a Flutter asset lookup
 /// accepts exactly the paths every other platform accepts. Parity is enforced by replaying
 /// `packages/modules/assets/tests/fixtures/relative_paths.tsv`.
 abstract final class NvAssetPath {

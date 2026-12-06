@@ -23,7 +23,7 @@
 #include <QScreen>
 #include <QSystemTrayIcon>
 
-#include <nv/desktop_menu/desktop_menu_common.hpp>
+#include <nv/desktop_menu/common.hpp>
 #include <nv/os_modules/ui_dispatch_qt.hpp>
 
 namespace nv::desktop_menu {

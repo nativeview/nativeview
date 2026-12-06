@@ -5,5 +5,5 @@ library;
 
 export 'package:nativeview_canvas_dart/nativeview_canvas_dart.dart';
 
-export 'src/canvas_table_painter.dart';
+export 'src/table_painter.dart';
 export 'src/draw_list_painter.dart';

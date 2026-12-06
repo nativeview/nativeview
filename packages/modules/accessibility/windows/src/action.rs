@@ -2,7 +2,7 @@
 
 use nativeview_accessibility::{A11yAction, ResolvedA11yAction};
 
-/// Discriminant mirroring `NvA11yWinActionKind` in `include/nv_a11y_win.h`.
+/// Discriminant mirroring `NvA11yWinActionKind` in `include/nv/accessibility/windows/a11y.h`.
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NvA11yWinActionKind {
@@ -23,7 +23,7 @@ pub enum NvA11yWinActionKind {
     ShowContextMenu = 15,
 }
 
-/// C-ABI POD struct mirroring `NvA11yWinAction` in `include/nv_a11y_win.h`.
+/// C-ABI POD struct mirroring `NvA11yWinAction` in `include/nv/accessibility/windows/a11y.h`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct NvA11yWinAction {

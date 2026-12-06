@@ -1,10 +1,10 @@
 //! Native OS standard paths & file picker backends delegating to canonical per-OS C cores:
 //! - Apple (macOS `NSFileManager`/`NSOpenPanel`/`NSSavePanel` & iOS `NSFileManager`):
-//!   `nv_filesystem_apple_core.m`
+//!   `core.m`
 //! - Windows (`SHGetKnownFolderPath`/`GetTempPathW` & COM STA `IFileOpenDialog`/`IFileSaveDialog`):
-//!   `nv_filesystem_win_core.c`
+//!   `core.c`
 //! - Linux (XDG paths + `org.freedesktop.portal.FileChooser` over pure GIO GDBus):
-//!   `nv_filesystem_linux_core.c` (with pure-Rust XDG standard-path fallback when GIO is absent)
+//!   `core.c` (with pure-Rust XDG standard-path fallback when GIO is absent)
 //! - WebAssembly (`wasm32`): honest [`ServiceError::Unsupported`].
 
 use nativeview_host_services::ServiceError;

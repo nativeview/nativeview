@@ -51,7 +51,7 @@ void main() {
   });
 
   test('scheme and trim match the shared vectors', () {
-    final vectors = _fixture('asset_uris.tsv');
+    final vectors = _fixture('uris.tsv');
     expect(vectors.length, greaterThanOrEqualTo(18));
     for (final (uri, expected) in vectors) {
       expect(NvAssetPath.stripScheme(_unescape(uri)) ?? 'none', _unescape(expected), reason: 'uri $uri');

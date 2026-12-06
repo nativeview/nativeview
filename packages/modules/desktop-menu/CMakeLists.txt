@@ -5,13 +5,13 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 
 nv_define_os_module(
   NAME desktop_menu
-  WIN_SOURCES            windows/nv_desktop_menu_win_core.c windows/NvDesktopMenuWin.cpp
+  WIN_SOURCES            windows/core.c windows/NvDesktopMenuWin.cpp
   WIN_LIBS               user32 gdi32 shell32
-  LINUX_SOURCES          linux/nv_desktop_menu_linux_sni_core.c
+  LINUX_SOURCES          linux/sni_core.c
   LINUX_GIO_DEFINE       NV_DESKTOP_MENU_LINUX_HAS_GIO
   GTK_SOURCES            gtk/NvDesktopMenuGtk.cpp
   QT_SOURCES             qt/NvDesktopMenuQt.cpp
-  APPLE_SOURCES          apple/Sources/NativeViewDesktopMenuAppleCore/nv_desktop_menu_apple_core.m apple/NativeViewDesktopMenuApple.mm
+  APPLE_SOURCES          apple/Sources/NativeViewDesktopMenuAppleCore/core.m apple/NativeViewDesktopMenuApple.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewDesktopMenuAppleCore/include
   APPLE_FRAMEWORKS_MACOS AppKit
 )

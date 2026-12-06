@@ -7,5 +7,5 @@ export 'package:nativeview_image_dart/nativeview_image_dart.dart';
 export 'package:nativeview_media_fit_dart/nativeview_media_fit_dart.dart';
 
 export 'src/asset_path.dart';
-export 'src/image_table_painter.dart';
+export 'src/table_painter.dart';
 export 'src/scene_image_cache.dart';

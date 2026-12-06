@@ -1,6 +1,6 @@
 // `nv.date_text` Windows `PaintComponent` plugin: portable snapshot preparation + DirectWrite/
 // Direct2D formatted text painting under `#if defined(_WIN32)`.
-#include <nv/date_text/windows/date_text_paint_component.hpp>
+#include <nv/date_text/windows/paint_component.hpp>
 
 #include <algorithm>
 #include <cmath>

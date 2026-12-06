@@ -20,7 +20,7 @@ nativeview-engine = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "date_text_web_bench"
+name = "bench"
 harness = false
 
 [lints]

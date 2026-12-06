@@ -42,7 +42,7 @@ public class NvAssetPathTest {
     @Test
     public void sharedSchemeVectors() throws IOException {
         int checked = 0;
-        for (String line : Files.readAllLines(fixture("asset_uris.tsv"), StandardCharsets.UTF_8)) {
+        for (String line : Files.readAllLines(fixture("uris.tsv"), StandardCharsets.UTF_8)) {
             if (line.startsWith("#")) continue;
             final int tab = line.indexOf('\t');
             final String uri = unescape(line.substring(0, tab));

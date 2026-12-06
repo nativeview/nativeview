@@ -1,7 +1,7 @@
 #include "NvFilesystemLinux.hpp"
-#include "nv_filesystem_linux_core.h"
+#include "core.h"
 
-#include <nv/filesystem/filesystem_helpers.hpp>
+#include <nv/filesystem/helpers.hpp>
 
 #include <utility>
 

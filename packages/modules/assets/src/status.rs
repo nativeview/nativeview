@@ -1,4 +1,4 @@
-//! The `NvAssetStatus` codes of `cxx/include/nv/assets/nv_asset_path.h` (the C policy native
+//! The `NvAssetStatus` codes of `cxx/include/nv/assets/path.h` (the C policy native
 //! resolvers share) and their [`AssetError`] mapping; parity with the header is tested.
 
 use nativeview_resources::AssetError;

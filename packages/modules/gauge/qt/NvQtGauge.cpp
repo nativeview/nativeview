@@ -1,6 +1,6 @@
 // `nv.gauge` on Qt 6 (Widgets + Quick share it): circular arc rings and linear bars painted
 // via `QPainter` as a `QtPaintComponent` plugin.
-#include <nv/gauge/qt/gauge_paint_component.hpp>
+#include <nv/gauge/qt/paint_component.hpp>
 
 #include <QFont>
 #include <QPainterPath>

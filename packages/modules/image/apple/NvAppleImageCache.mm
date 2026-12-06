@@ -1,10 +1,10 @@
 #import "NvAppleImageCache.h"
-#include <nv_apple_image_core.h>
+#include <nv/image/apple/core.h>
 
 #import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
 
-#include <nv/image/image_source.hpp>
+#include <nv/image/source.hpp>
 
 #include <algorithm>
 #include <utility>

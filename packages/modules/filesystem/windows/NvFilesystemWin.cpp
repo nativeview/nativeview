@@ -1,7 +1,7 @@
 #include "NvFilesystemWin.hpp"
-#include "nv_filesystem_win_core.h"
+#include "core.h"
 
-#include <nv/filesystem/filesystem_helpers.hpp>
+#include <nv/filesystem/helpers.hpp>
 
 #include <utility>
 

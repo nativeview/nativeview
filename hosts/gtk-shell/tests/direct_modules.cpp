@@ -11,7 +11,7 @@
 #include "NvGtkDirectModules.hpp"
 #include "helpers.hpp"
 
-#include <nv/filesystem/filesystem_helpers.hpp>
+#include <nv/filesystem/helpers.hpp>
 #include <nv/host/launch_options.hpp>
 #include <nv/linking/linking_validate.hpp>
 #include <nv/os_modules/ui_dispatch_gtk.hpp>

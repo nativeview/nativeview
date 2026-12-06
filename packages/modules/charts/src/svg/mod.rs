@@ -16,7 +16,7 @@ use crate::geometry::{
     compute_value_axis, line_x_at,
 };
 use crate::palette::{ChartColorSlot, ChartPalette};
-use crate::chart_spec::ChartSpec;
+use crate::model::ChartSpec;
 mod bands;
 mod grid;
 

@@ -9,7 +9,7 @@
 #include <nv/canvas/draw_list_encoder.hpp>
 #include <nv/host/core_resources.hpp>
 #include <nv/host/testing/scratch_dir.hpp>
-#include <nv/image/image_source.hpp>
+#include <nv/image/source.hpp>
 
 #include <algorithm>
 #include <fstream>

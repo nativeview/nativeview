@@ -4,4 +4,4 @@ library;
 
 export 'package:nativeview_blur_dart/nativeview_blur_dart.dart';
 
-export 'src/blur_table_layer_painter.dart';
+export 'src/table_layer_painter.dart';

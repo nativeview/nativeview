@@ -2,4 +2,4 @@
 library;
 
 export 'src/clipboard_hybrid.generated.dart';
-export 'src/dart_clipboard_host.dart';
+export 'src/host.dart';

@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-#include <nv/app_scene/app_scene_common.hpp>
+#include <nv/app_scene/common.hpp>
 
 struct NvAsWinCore;
 

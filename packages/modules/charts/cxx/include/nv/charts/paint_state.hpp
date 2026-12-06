@@ -2,7 +2,7 @@
 // adapters (GTK4, Qt Widgets/Quick, Windows D2D).
 #pragma once
 
-#include "chart_layout.hpp"
+#include "layout.hpp"
 
 #include <nv/host/component_registry.hpp>
 #include <nv/paint_helpers.hpp>

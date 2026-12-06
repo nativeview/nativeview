@@ -13,7 +13,7 @@
 #import "NvAppleTogglePlugin.h"
 #import "RCTNvMacComponentView.h"
 
-#include <nv/charts/chart_model.hpp>
+#include <nv/charts/model.hpp>
 #include <nv/date_text/nv_date_text_tables.generated.h>
 #include <nv/gauge/nv_gauge_tables.generated.h>
 #include <nv/host/nv02_builder.hpp>

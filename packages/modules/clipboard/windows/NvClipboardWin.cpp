@@ -1,6 +1,6 @@
 #include "NvClipboardWin.hpp"
 
-#include "nv_clipboard_win_core.h"
+#include "core.h"
 
 #include <exception>
 #include <utility>

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <nv/clipboard/ClipboardHybridSpec.generated.hpp>
-#include <nv/clipboard/clipboard_host_helpers.hpp>
+#include <nv/clipboard/host_helpers.hpp>
 
 #include <cstdint>
 #include <optional>

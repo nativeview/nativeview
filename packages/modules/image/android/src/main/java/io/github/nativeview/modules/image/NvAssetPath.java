@@ -8,7 +8,7 @@ import java.nio.charset.StandardCharsets;
 /**
  * Java mirror of the {@code asset://<rel>} policy of {@code nativeview_resources}
  * ({@code decode_relative_asset_path}, {@code DEFAULT_MAX_ASSET_BYTES}) and of
- * {@code packages/modules/assets/cxx/include/nv/assets/nv_asset_path.h}, so an Android
+ * {@code packages/modules/assets/cxx/include/nv/assets/path.h}, so an Android
  * {@code AssetManager} read accepts exactly the paths every other platform accepts. Parity is
  * enforced by replaying {@code packages/modules/assets/tests/fixtures/relative_paths.tsv}.
  */

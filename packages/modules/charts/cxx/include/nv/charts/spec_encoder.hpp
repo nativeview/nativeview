@@ -2,7 +2,7 @@
 // `nativeview_charts::flat::ChartSpec` / `ChartPalette` wire layout (used by cross-host C++ tests).
 #pragma once
 
-#include "chart_model.hpp"
+#include "model.hpp"
 
 #include <bit>
 #include <cstdint>

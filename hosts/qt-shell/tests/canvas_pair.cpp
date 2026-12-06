@@ -7,7 +7,7 @@
 
 #include <nv/canvas/canvas.hpp>
 #include <nv/canvas/draw_list_encoder.hpp>
-#include <nv/image/image_source.hpp>
+#include <nv/image/source.hpp>
 
 #include <vector>
 

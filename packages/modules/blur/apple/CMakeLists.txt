@@ -6,7 +6,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 nv_define_apple_view_module(
   NAME blur
   SOURCES
-    Sources/NativeViewBlurAppleCore/nv_blur_apple_core.m
+    Sources/NativeViewBlurAppleCore/core.m
     NvAppleBlurSurfaceView.mm
   PUBLIC_INCLUDES
     Sources/NativeViewBlurAppleCore/include

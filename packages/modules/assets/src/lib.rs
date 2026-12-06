@@ -3,7 +3,7 @@
 //! via the `native` core, `<exe dir>/assets` on Linux/Windows and unbundled runs), and
 //! [`asset_web_url`] maps the same URIs to document-base-relative URLs for the web leaf. Native
 //! image leaves that resolve `asset://` without Rust share the C policy in
-//! `cxx/include/nv/assets/nv_asset_path.h`.
+//! `cxx/include/nv/assets/path.h`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 

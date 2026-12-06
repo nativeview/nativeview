@@ -1,7 +1,7 @@
 // `nv.chart` on Qt 6 (Widgets + Quick share it): Bar/StackedBar/Line/Area/Sparkline/Treemap/
 // Heatmap charts rendered via `QPainter` through `nv::charts::draw_chart` as a `QtPaintComponent`.
-#include <nv/charts/chart_layout.hpp>
-#include <nv/charts/qt/charts_paint_component.hpp>
+#include <nv/charts/layout.hpp>
+#include <nv/charts/qt/paint_component.hpp>
 
 #include <QFont>
 #include <QPainterPath>

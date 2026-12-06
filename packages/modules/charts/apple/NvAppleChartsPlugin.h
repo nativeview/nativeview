@@ -2,7 +2,7 @@
 
 #import "NvAppleTablePlugin.h"
 
-#include <nv/charts/chart_model.hpp>
+#include <nv/charts/model.hpp>
 
 #import <CoreGraphics/CoreGraphics.h>
 #include <cstdint>

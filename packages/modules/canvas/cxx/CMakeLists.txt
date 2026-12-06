@@ -9,7 +9,7 @@ nv_define_cxx_abi_target(NAME canvas INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/in
 option(NV_CANVAS_CXX_BUILD_TESTS "Build the nv_canvas_cxx test suite" ${PROJECT_IS_TOP_LEVEL})
 if(NV_CANVAS_CXX_BUILD_TESTS)
   enable_testing()
-  add_executable(nv_canvas_draw_list_test tests/test_draw_list.cpp)
+  add_executable(nv_canvas_draw_list_test tests/draw_list.cpp)
   set_target_properties(nv_canvas_draw_list_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   target_link_libraries(nv_canvas_draw_list_test PRIVATE nv_canvas_cxx)
   target_compile_options(nv_canvas_draw_list_test PRIVATE -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow)

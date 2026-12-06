@@ -8,12 +8,12 @@ fn main() {
     if !native_feature_enabled() {
         return;
     }
-    rerun_if_changed(&["apple/Sources/NativeViewAppSceneAppleCore/nv_app_scene_apple_core_internal.h"]);
+    rerun_if_changed(&["apple/Sources/NativeViewAppSceneAppleCore/internal.h"]);
     compile_apple_core(&AppleCoreConfig {
-        source: "apple/Sources/NativeViewAppSceneAppleCore/nv_app_scene_apple_core.m",
-        header: "apple/Sources/NativeViewAppSceneAppleCore/include/nv_app_scene_apple_core.h",
+        source: "apple/Sources/NativeViewAppSceneAppleCore/core.m",
+        header: "apple/Sources/NativeViewAppSceneAppleCore/include/nv/app_scene/apple/core.h",
         include_dir: "apple/Sources/NativeViewAppSceneAppleCore/include",
-        extra_files: &["apple/Sources/NativeViewAppSceneAppleCore/nv_app_scene_apple_flyout.m"],
+        extra_files: &["apple/Sources/NativeViewAppSceneAppleCore/flyout.m"],
         extra_includes: &[Path::new("apple/Sources/NativeViewAppSceneAppleCore")],
         defines: &[("NV_APP_SCENE_APPLE_RUST_BUILD", "1")],
         lib_name: "nv_app_scene_apple_core",

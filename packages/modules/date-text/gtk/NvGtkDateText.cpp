@@ -1,6 +1,6 @@
 // `nv.date_text` on GTK4: deterministic formatted date/timer text rendered via Pango+Cairo inside
 // `NvGtkPaintFixed::snapshot` as a `GtkPaintComponent` plugin.
-#include <nv/date_text/gtk/date_text_paint_component.hpp>
+#include <nv/date_text/gtk/paint_component.hpp>
 
 #include <pango/pangocairo.h>
 

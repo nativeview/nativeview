@@ -3,7 +3,7 @@
 #include "NvWinDirectModules.hpp"
 #include "helpers.hpp"
 
-#include <nv/desktop_menu/desktop_menu_common.hpp>
+#include <nv/desktop_menu/common.hpp>
 
 #include <cmath>
 #include <cstdint>
