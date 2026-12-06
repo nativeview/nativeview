@@ -51,6 +51,7 @@ impl WebBackend {
         self.renderer.dom_shadow.clear();
         self.own_text.clear();
         self.mount_root = None;
+        self.doc = None;
     }
 
     /// Pauses or resumes this surface's key-dispatcher registration (when suspended, keys bypass
@@ -108,8 +109,13 @@ impl WebBackend {
             }
             return 0;
         }
-        let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
-            return 0;
+        // The mount's document, cached at mount (no global `window` / `document` lookups).
+        let doc = match &self.doc {
+            Some(doc) => doc.clone(),
+            None => match mount_root.owner_document() {
+                Some(doc) => self.doc.insert(doc).clone(),
+                None => return 0,
+            },
         };
 
         // 0. Snapshot pre-removal DOM focus anchor and immediately recover to any pre-existing

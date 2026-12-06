@@ -181,6 +181,9 @@ pub struct WebBackend {
     pub(crate) own_text: wasm::inline::OwnTextNodes,
     #[cfg(target_arch = "wasm32")]
     pub(crate) text_lane: wasm::element::TextOnlyLane,
+    /// The mount root's document (resolved on the first commit).
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) doc: Option<web_sys::Document>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) delegated_events: Option<events::RootEventDelegator>,
     #[cfg(target_arch = "wasm32")]
@@ -292,6 +295,8 @@ impl WebBackend {
             own_text: Default::default(),
             #[cfg(target_arch = "wasm32")]
             text_lane: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            doc: None,
             #[cfg(target_arch = "wasm32")]
             delegated_events: None,
             #[cfg(target_arch = "wasm32")]
