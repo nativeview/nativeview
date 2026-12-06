@@ -31,18 +31,18 @@ enable_testing()
 
 nv_add_app_module_fixtures(nv_gtk_fixture)
 add_executable(nv_gtk_shell_test
-  tests/gtk_shell_test.cpp
-  tests/gtk_shell_a11y_media_test.cpp
-  tests/gtk_shell_canvas_pair_test.cpp
-  tests/gtk_shadow_test.cpp
-  tests/gtk_shell_svg_test.cpp
-  tests/gtk_shell_components_test.cpp
-  tests/gtk_shell_input_parity_test.cpp
-  tests/gtk_top_layer_test.cpp
-  tests/gtk_shell_reconcile_test.cpp
-  tests/gtk_window_manager_test.cpp
-  tests/gtk_direct_modules_test.cpp
-  tests/gtk_desktop_menu_test.cpp
+  tests/basic.cpp
+  tests/a11y_media.cpp
+  tests/canvas_pair.cpp
+  tests/shadow.cpp
+  tests/svg.cpp
+  tests/components.cpp
+  tests/input_parity.cpp
+  tests/top_layer.cpp
+  tests/reconcile.cpp
+  tests/window_manager.cpp
+  tests/direct_modules.cpp
+  tests/desktop_menu.cpp
 )
 target_include_directories(nv_gtk_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 nv_set_desktop_warnings(nv_gtk_shell_test)
@@ -68,7 +68,7 @@ nv_link_app_scene_module(nv_gtk_shell_test gtk)
 add_test(NAME gtk_shell_test COMMAND nv_gtk_shell_test)
 
 # Minimal consumer compile-check: links ONLY `nv::backend_gtk` (zero `nv::{svg,canvas}_cxx`).
-add_executable(nv_gtk_backend_consumer_check tests/gtk_backend_consumer_check.cpp)
+add_executable(nv_gtk_backend_consumer_check tests/backend_consumer_check.cpp)
 nv_set_desktop_warnings(nv_gtk_backend_consumer_check)
 target_link_libraries(nv_gtk_backend_consumer_check PRIVATE nv::backend_gtk)
 add_test(NAME gtk_backend_consumer_check COMMAND nv_gtk_backend_consumer_check)

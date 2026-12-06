@@ -152,7 +152,7 @@ web-sys = { workspace = true, features = ["Location", "WebSocket"] }
 talc = "5.1.1"
 
 [[test]]
-name = "wasm_dom_tests"
+name = "wasm_dom"
 required-features = ["app-studio", "app-kitchen-sink", "dev"]
 
 [lints]

@@ -3,7 +3,7 @@
 
 pub mod bento;
 pub mod examples;
-mod examples_strip;
+mod strip;
 pub mod hero;
 mod hero_card;
 pub mod island_page;
@@ -123,7 +123,7 @@ pub fn LandingPage() -> impl View {
                     )
                     .child(bento::BentoArchitectureGrid::new())
                     .child(progression::DevAndBenchProgression::new())
-                    .child(examples_strip::LiveExamplesStrip::new())
+                    .child(strip::LiveExamplesStrip::new())
                     .child(SiteFooter::new()),
             ),
         )

@@ -51,7 +51,7 @@ ctest --test-dir hosts/qt-shell/build --output-on-failure
 - **Multi-window** — `NvGtkWindowManager.{hpp,cpp}` binds `GtkWindow`, `gtk_window_set_transient_for`, `gtk_window_set_modal`, and `close-request` veto.
 
 <Callout kind="info" title="GTK 4.24.2 unmapped widget coordinates">
-In GTK 4.24.2, `gtk_fixed_get_child_position` returns `(0, 0)` for unmapped/offscreen test widgets. `hosts/gtk-shell/tests/gtk_shell_test.cpp` reads child positions via `gtk_fixed_get_child_transform` + `gsk_transform_to_translate`.
+In GTK 4.24.2, `gtk_fixed_get_child_position` returns `(0, 0)` for unmapped/offscreen test widgets. `hosts/gtk-shell/tests/basic.cpp` reads child positions via `gtk_fixed_get_child_transform` + `gsk_transform_to_translate`.
 </Callout>
 
 ```bash title="Build, run headless CTest under Xvfb, and launch GTK4 shell"

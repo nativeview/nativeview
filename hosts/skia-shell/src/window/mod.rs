@@ -31,8 +31,8 @@ use nativeview_system_env::{
 };
 
 use crate::a11y_adapter::SkiaA11yGeometry;
-use crate::host_services::{theme_to_host_event, SkiaHostServices, SkiaSystemEnvBackend};
-use crate::shell_adapters::{map_bar_edge, SkiaInspectorOverlay};
+use crate::services::{theme_to_host_event, SkiaHostServices, SkiaSystemEnvBackend};
+use crate::adapters::{map_bar_edge, SkiaInspectorOverlay};
 
 pub(crate) mod multi_window {
     pub(crate) use super::headless_multi_window_tests::HeadlessMultiWindowHost;
@@ -62,7 +62,7 @@ pub(crate) mod session {
             viewport,
             layout,
         );
-        crate::host_services::register_shell_skia_capabilities(replica.backend_mut());
+        crate::services::register_shell_skia_capabilities(replica.backend_mut());
         replica
     }
 
@@ -75,7 +75,7 @@ pub(crate) mod session {
             &self.core
         }
         fn configure_backend(&self, backend: &mut ShellSkiaBackend) {
-            crate::host_services::register_shell_skia_capabilities(backend);
+            crate::services::register_shell_skia_capabilities(backend);
         }
     }
 
@@ -136,7 +136,7 @@ pub(crate) trait DesktopSessionTestExt {
 
 impl<A: DesktopApp> DesktopSessionTestExt for DesktopSession<A> {
     fn attach_shell_capabilities(&mut self) {
-        crate::host_services::register_shell_skia_capabilities(self.backend_mut());
+        crate::services::register_shell_skia_capabilities(self.backend_mut());
         self.set_debug_overlay(Box::new(SkiaInspectorOverlay::new()));
     }
 
@@ -360,8 +360,8 @@ mod camera_preview_tests;
 mod conformance_tests;
 mod headless_multi_window_tests;
 mod hidpi_isolation_tests;
-mod host_reload_tests;
-mod host_services_tests;
+mod reload_tests;
+mod services_tests;
 mod inspector_e2e_tests;
 mod key_routing_tests;
 mod kitchen_sink_e2e_tests;

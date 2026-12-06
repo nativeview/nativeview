@@ -3,7 +3,7 @@
 
 #import "NvAppleTextInputPlugin.h"
 #import "NvMacInputField.h"
-#import "macos_test_support.hpp"
+#import "harness.hpp"
 
 #include <nv/text_input/nv_text_input_tables.generated.h>
 

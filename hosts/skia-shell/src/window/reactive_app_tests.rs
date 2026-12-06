@@ -22,12 +22,12 @@ use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 use nativeview_view::{Node, Text};
 
-use super::host_services_tests::DIRECT_REGISTRY_TEST_LOCK;
+use super::services_tests::DIRECT_REGISTRY_TEST_LOCK;
 use super::{
     DesktopApp, DesktopHostError, DesktopPreviewOptions, DesktopSession, DesktopSessionTestExt,
     DesktopWindowHost,
 };
-use crate::host_services::SkiaHostServices;
+use crate::services::SkiaHostServices;
 
 #[test]
 fn request_frame_wake_coalesces_bursts_and_preserves_pre_sink_wakes() {

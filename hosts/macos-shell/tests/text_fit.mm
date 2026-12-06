@@ -1,0 +1,483 @@
+// Text fit: a mounted label draws all of its text inside the box `native_paragraph_measure` gave
+// it. The label cell draws unclipped into a bitmap with a margin around the measured box; any ink
+// outside the box is text the view's bounds would clip (a word or glyph wrapped onto a line past
+// the box, or a line wider than it). Swept over strings x CSS weights x sizes x alignments x letter
+// spacing x wrap modes x widths, plus mixed-weight runs and `max_lines`. Fixed line heights place
+// glyphs as CSS does: half the leading above, half below (a button's label is vertically centered).
+#include "harness.hpp"
+#import "NvAppleTextInputPlugin.h"
+#import "NvMacInputField.h"
+#import "NvMacLabelField.h"
+#import "NvAppleSupport.h"
+
+#include <algorithm>
+#include <initializer_list>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+constexpr CGFloat kMargin = 24.0;  // unclipped room around the measured box
+constexpr CGFloat kSlack = 1.0;    // glyph ink may overhang its advance by a hair (side bearings)
+constexpr NSInteger kScale = 2;
+
+struct Measured {
+  CGFloat width;
+  CGFloat height;
+};
+
+Measured measure(const NvTextParagraphView &pv, float max_width) {
+  float w = 0.0f, h = 0.0f;
+  nv::apple::native_paragraph_measure(nullptr, &pv, max_width, &w, &h);
+  return {w, h};
+}
+
+/// `label`'s cell drawn into `box` without any clip, on a bitmap spanning `box` plus `kMargin` on
+/// every side at `kScale`.
+NSBitmapImageRep *render_unclipped(NvLabelTextField *label, Measured box) {
+  const NSSize size = NSMakeSize(std::ceil(box.width) + 2.0 * kMargin, std::ceil(box.height) + 2.0 * kMargin);
+  NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                                                  pixelsWide:static_cast<NSInteger>(size.width) * kScale
+                                                                  pixelsHigh:static_cast<NSInteger>(size.height) * kScale
+                                                               bitsPerSample:8
+                                                             samplesPerPixel:4
+                                                                    hasAlpha:YES
+                                                                    isPlanar:NO
+                                                              colorSpaceName:NSDeviceRGBColorSpace
+                                                                 bytesPerRow:0
+                                                                bitsPerPixel:0];
+  rep.size = size;
+  NSGraphicsContext *bitmap = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+  CGContextRef cg = bitmap.CGContext;
+  CGContextTranslateCTM(cg, 0.0, size.height);
+  CGContextScaleCTM(cg, 1.0, -1.0);
+  [NSGraphicsContext saveGraphicsState];
+  NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:cg flipped:YES];
+  [label.cell drawInteriorWithFrame:NSMakeRect(kMargin, kMargin, box.width, box.height) inView:label];
+  [NSGraphicsContext restoreGraphicsState];
+  return rep;
+}
+
+/// Alpha-channel view of a rendered bitmap (fetched once: the rep's accessors are message sends).
+struct Ink {
+  const unsigned char *px;
+  NSInteger stride, width, height;
+  explicit Ink(NSBitmapImageRep *rep)
+      : px(rep.bitmapData), stride(rep.bytesPerRow), width(rep.pixelsWide), height(rep.pixelsHigh) {}
+  bool at(NSInteger x, NSInteger y) const { return px[y * stride + x * 4 + 3] > 64u; }
+};
+
+/// Pixels inked beside or below `box` (see `render_unclipped`). Glyph overhang is tolerated as on
+/// the web, where ink overflows the line box: `kSlack` sideways (side bearings), `0.1em` below (a
+/// heavy `ç` cedilla), and anything above (a heavy `Ü` diaeresis). A wrapped line still shows: its
+/// glyph bodies lie a full line below the box.
+int ink_outside(NvLabelTextField *label, Measured box, float font_size) {
+  NSBitmapImageRep *rep = render_unclipped(label, box);
+  const Ink ink(rep);
+  const CGFloat x0 = (kMargin - kSlack) * kScale, x1 = (kMargin + box.width + kSlack) * kScale;
+  const CGFloat y1 = (kMargin + box.height + std::max<CGFloat>(kSlack, 0.1 * font_size)) * kScale;
+  int outside = 0;
+  for (NSInteger y = 0; y < ink.height; ++y) {
+    for (NSInteger x = 0; x < ink.width; ++x) {
+      const bool inside = x >= x0 && x < x1 && y < y1;
+      if (!inside && ink.at(x, y)) ++outside;
+    }
+  }
+  return outside;
+}
+
+/// Mounts `pv` exactly as the host does (`attributed_string_for_paragraph` into an
+/// `NvLabelTextField` sized to the measured box) and checks it draws nothing outside the box.
+void check_fits(const NvTextParagraphView &pv, float max_width, const char *what) {
+  const Measured box = measure(pv, max_width);
+  CHECK(box.width > 0.0 && box.height > 0.0);
+  NvLabelTextField *label = [[NvLabelTextField alloc] initWithFrame:NSMakeRect(0, 0, box.width, box.height)];
+  label.nvMaxLines = pv.max_lines;
+  label.attributedStringValue = nv::apple::attributed_string_for_paragraph(pv);
+  float font_size = 0.0f;
+  for (uint32_t i = 0; i < pv.run_count; ++i) font_size = std::max(font_size, pv.runs[i].font_size);
+  const int outside = ink_outside(label, box, font_size);
+  // The label's own fitting size at its measured width is the measured box too.
+  const NSSize fit = [label.cell cellSizeForBounds:NSMakeRect(0, 0, box.width, CGFLOAT_MAX)];
+  if (outside != 0 || fit.width > box.width || fit.height > box.height) {
+    std::fprintf(stderr, "  clipped: %s (max_width %.1f) box %.1fx%.1f fit %.2fx%.2f, %d px outside\n", what,
+                 max_width, box.width, box.height, fit.width, fit.height, outside);
+  }
+  CHECK(outside == 0);
+  CHECK(fit.width <= box.width && fit.height <= box.height);
+}
+
+NvTextRun run_for(std::string_view text, float size, uint16_t weight, float letter_spacing) {
+  NvTextRun run{};
+  run.text_off = 0u;
+  run.text_len = static_cast<uint32_t>(text.size());
+  run.color = 0xFF000000u;
+  run.font_size = size;
+  run.font_weight = weight;
+  run.letter_spacing = letter_spacing;
+  run.line_height_unit = NV_LINE_HEIGHT_AUTO;
+  return run;
+}
+
+NvTextParagraphView paragraph(std::string_view text, const NvTextRun *runs, uint32_t count, uint8_t align,
+                               uint8_t white_space) {
+  NvTextParagraphView pv{};
+  pv.text = NvStrSlice{reinterpret_cast<const uint8_t *>(text.data()), text.size()};
+  pv.runs = runs;
+  pv.run_count = count;
+  pv.text_align = align;
+  pv.white_space = white_space;
+  return pv;
+}
+
+/// Ink extent of a rendered box in points from its top-left (`render_unclipped` coordinates).
+struct InkBox {
+  CGFloat left = INFINITY, right = -INFINITY, top = INFINITY, bottom = -INFINITY;
+};
+
+/// One band of inked rows per line of `H`s in `rep` (at `kScale`, its box `margin` points in from
+/// the top-left): `top` is the cap top, `bottom` the baseline, in points from the box's top-left.
+std::vector<InkBox> ink_lines(NSBitmapImageRep *rep, CGFloat margin) {
+  const Ink ink(rep);
+  std::vector<InkBox> lines;
+  bool inLine = false;
+  for (NSInteger y = 0; y <= ink.height; ++y) {
+    NSInteger left = -1, right = -1;
+    for (NSInteger x = 0; y < ink.height && x < ink.width; ++x) {
+      if (!ink.at(x, y)) continue;
+      if (left < 0) left = x;
+      right = x;
+    }
+    const CGFloat row = static_cast<CGFloat>(y) / kScale - margin;
+    if (left >= 0) {
+      if (!inLine) lines.push_back(InkBox{INFINITY, -INFINITY, row, row});
+      inLine = true;
+      InkBox &line = lines.back();
+      line.left = std::min(line.left, static_cast<CGFloat>(left) / kScale - margin);
+      line.right = std::max(line.right, static_cast<CGFloat>(right + 1) / kScale - margin);
+      line.bottom = row + 1.0 / kScale;
+    } else {
+      inLine = false;
+    }
+  }
+  return lines;
+}
+
+std::vector<InkBox> ink_lines(NvLabelTextField *label, Measured box) { return ink_lines(render_unclipped(label, box), kMargin); }
+
+NvLabelTextField *mounted_label(const NvTextParagraphView &pv, Measured box) {
+  NvLabelTextField *label = [[NvLabelTextField alloc] initWithFrame:NSMakeRect(0, 0, box.width, box.height)];
+  label.nvMaxLines = pv.max_lines;
+  label.attributedStringValue = nv::apple::attributed_string_for_paragraph(pv);
+  return label;
+}
+
+NvTextRun h_run(uint32_t offset, uint32_t length, float size, uint16_t weight, float line_height) {
+  NvTextRun run = run_for(std::string_view{}, size, weight, 0.0f);
+  run.text_off = offset;
+  run.text_len = length;
+  run.line_height = line_height;
+  run.line_height_unit = NV_LINE_HEIGHT_POINTS;
+  run.node_id = 7u + offset;
+  return run;
+}
+
+/// Each line of an `H`-only paragraph sits where CSS puts it (CSS 2.1 §10.8.1 half-leading): line
+/// `i`'s baseline at `i * line_height` + the largest `(line_height - (ascent + descent)) / 2 +
+/// ascent` among its fonts, the cap top `capHeight` above, within half a device pixel plus
+/// antialiasing (`check_cap_top = false` when the last line ends in an ellipsis). The measured box
+/// holds exactly `lines` line heights.
+void check_lines(const char *what, const NvTextParagraphView &pv, float max_width, size_t lines, bool check_cap_top = true) {
+  const Measured box = measure(pv, max_width);
+  const CGFloat height = pv.runs[0].line_height;
+  CHECK(box.height == std::ceil(height * static_cast<CGFloat>(lines)));
+  CGFloat baseline = 0.0, cap = 0.0;
+  for (uint32_t i = 0; i < pv.run_count; ++i) {
+    NSFont *font = nv::apple::platform_font(pv.runs[i].font_size, pv.runs[i].font_weight, false);
+    baseline = std::max(baseline, (height - (font.ascender - font.descender)) * 0.5 + font.ascender);
+    cap = std::max(cap, font.capHeight);
+  }
+  const std::vector<InkBox> drawn = ink_lines(mounted_label(pv, box), box);
+  bool placed = drawn.size() == lines;
+  for (size_t i = 0; placed && i < lines; ++i) {
+    const CGFloat expected = static_cast<CGFloat>(i) * height + baseline;
+    placed = std::fabs(drawn[i].bottom - expected) <= 0.75 &&
+             (!check_cap_top || (i + 1 < lines) || std::fabs(drawn[i].top - (expected - cap)) <= 0.75);
+    if (!placed) {
+      std::fprintf(stderr, "  off-center: %s line %zu: ink %.2f..%.2f, CSS cap top %.2f baseline %.2f\n", what, i,
+                   drawn[i].top, drawn[i].bottom, expected - cap, expected);
+    }
+  }
+  if (drawn.size() != lines) std::fprintf(stderr, "  %s: %zu ink lines, expected %zu\n", what, drawn.size(), lines);
+  CHECK(placed);
+}
+
+/// The runtime's hit test agrees with the drawn ink of a lone `H` in a `box_width` box: the glyph's
+/// center hits its run; the alignment gap beside it and the half-leading above it miss.
+void check_hit_matches_ink(uint8_t align, float size, float line_height, float box_width) {
+  const NvTextRun run = h_run(0u, 1u, size, 600u, line_height);
+  NvTextParagraphView pv = paragraph("H", &run, 1u, align, NV_WHITE_SPACE_NO_WRAP);
+  const Measured box{box_width, measure(pv, INFINITY).height};
+  const std::vector<InkBox> drawn = ink_lines(mounted_label(pv, box), box);
+  CHECK(drawn.size() == 1u);
+  if (drawn.size() != 1u) return;
+  const InkBox ink = drawn[0];
+  const auto hit = [&](CGFloat x, CGFloat y) {
+    return nv::apple::native_paragraph_hit_test(nullptr, &pv, box_width, static_cast<float>(x), static_cast<float>(y));
+  };
+  const CGFloat midY = (ink.top + ink.bottom) * 0.5;
+  const bool center = hit((ink.left + ink.right) * 0.5, midY) == run.node_id;
+  const bool gap = ink.left < 3.0 || hit(ink.left * 0.5, midY) == 0u;
+  NSFont *font = nv::apple::platform_font(size, 600u, false);
+  const CGFloat contentTop = ink.bottom - font.ascender;  // CSS inline box top
+  const bool above = contentTop < 2.0 || hit((ink.left + ink.right) * 0.5, contentTop * 0.5) == 0u;
+  if (!(center && gap && above)) {
+    std::fprintf(stderr, "  hit-test vs ink: align%u %.0fpt line-height %.1f box %.0f: ink x %.2f..%.2f y %.2f..%.2f "
+                 "center %d gap %d above %d\n", align, size, line_height, box_width, ink.left, ink.right, ink.top,
+                 ink.bottom, center, gap, above);
+  }
+  CHECK(center && gap && above);
+}
+
+/// A selectable label's text stays put when selection starts: with the field editor drawing it
+/// (empty selection, so no highlight), the label shows the same lines, as many (`max_lines`
+/// included), at the same places, as its cell drew before.
+void check_editor_matches_cell(const char *what, const NvTextParagraphView &pv, float max_width) {
+  const Measured box = measure(pv, max_width);
+  NvLabelTextField *label = mounted_label(pv, box);
+  label.selectable = YES;
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, box.width + 40.0, box.height + 40.0)
+                                                 styleMask:NSWindowStyleMaskTitled  // can take focus
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+  window.releasedWhenClosed = NO;
+  NSView *content = [[NSView alloc] initWithFrame:window.contentView.bounds];
+  window.contentView = content;
+  label.frame = NSMakeRect(20.0, 20.0, box.width, box.height);
+  [content addSubview:label];
+  const auto render = [&] {
+    [window.contentView layoutSubtreeIfNeeded];
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                                                    pixelsWide:static_cast<NSInteger>(std::ceil(box.width)) * kScale
+                                                                    pixelsHigh:static_cast<NSInteger>(std::ceil(box.height)) * kScale
+                                                                 bitsPerSample:8
+                                                               samplesPerPixel:4
+                                                                      hasAlpha:YES
+                                                                      isPlanar:NO
+                                                                colorSpaceName:NSDeviceRGBColorSpace
+                                                                   bytesPerRow:0
+                                                                  bitsPerPixel:0];
+    rep.size = NSMakeSize(std::ceil(box.width), std::ceil(box.height));
+    [label cacheDisplayInRect:label.bounds toBitmapImageRep:rep];
+    return ink_lines(rep, 0.0);
+  };
+  const std::vector<InkBox> cell = render();
+  CHECK([window makeFirstResponder:label]);
+  [label selectText:nil];  // what becoming first responder does in a key window
+  NSText *editor = label.currentEditor;
+  CHECK(editor != nil);
+  editor.selectedRange = NSMakeRange(0u, 0u);
+  const std::vector<InkBox> edited = render();
+  bool same = editor != nil && cell.size() == edited.size() && !cell.empty();
+  for (size_t i = 0; same && i < cell.size(); ++i) {
+    same = std::fabs(cell[i].top - edited[i].top) <= 0.5 && std::fabs(cell[i].bottom - edited[i].bottom) <= 0.5 &&
+           std::fabs(cell[i].left - edited[i].left) <= 0.5 && std::fabs(cell[i].right - edited[i].right) <= 0.5;
+  }
+  if (!same) {
+    std::fprintf(stderr, "  field editor moved text: %s: cell %zu line(s), editor %zu line(s)\n", what, cell.size(),
+                 edited.size());
+    for (size_t i = 0; i < std::max(cell.size(), edited.size()); ++i) {
+      const InkBox c = i < cell.size() ? cell[i] : InkBox{}, e = i < edited.size() ? edited[i] : InkBox{};
+      std::fprintf(stderr, "    line %zu: cell x %.1f..%.1f y %.1f..%.1f  editor x %.1f..%.1f y %.1f..%.1f\n", i,
+                   c.left, c.right, c.top, c.bottom, e.left, e.right, e.top, e.bottom);
+    }
+  }
+  CHECK(same);
+  [window makeFirstResponder:nil];
+  [window close];
+}
+
+/// `view` rendered into a bitmap at `kScale`, its bounds only (`ink_lines(rep, 0.0)` coordinates).
+NSBitmapImageRep *render_view(NSView *view) {
+  const NSSize size = view.bounds.size;
+  NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                                                  pixelsWide:static_cast<NSInteger>(size.width) * kScale
+                                                                  pixelsHigh:static_cast<NSInteger>(size.height) * kScale
+                                                               bitsPerSample:8
+                                                             samplesPerPixel:4
+                                                                    hasAlpha:YES
+                                                                    isPlanar:NO
+                                                              colorSpaceName:NSDeviceRGBColorSpace
+                                                                 bytesPerRow:0
+                                                                bitsPerPixel:0];
+  rep.size = size;
+  [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+  return rep;
+}
+
+/// A text input draws its value where a web `<input>` does: from the content box's left edge (CSS
+/// border + padding), the line's content area vertically centered in the content box; editing
+/// (the field editor) keeps it there. `content` is relative to the field's bounds.
+void check_input_text_in_content_box(float size, NSRect frame, NSRect content) {
+  NSTextField *input = nv::text_input::apple::make_input_field(false);
+  NSFont *font = nv::apple::platform_font(size, 400u, false);
+  input.font = font;
+  input.textColor = NSColor.blackColor;
+  input.stringValue = @"HHH";
+  nv::text_input::apple::TextInputProps props{};
+  props.value = "HHH";
+  nv::text_input::apple::apply_text_input_props(input, props, true);
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, frame.size.width + 40.0, frame.size.height + 40.0)
+                                                 styleMask:NSWindowStyleMaskTitled  // can take focus
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+  window.releasedWhenClosed = NO;
+  window.contentView = [[NSView alloc] initWithFrame:window.contentView.bounds];
+  input.frame = NSOffsetRect(frame, 20.0, 20.0);
+  [window.contentView addSubview:input];
+  [(id<NvContentBoxView>)input setNvContentBox:content];
+  // The secure variant lays out the same rect.
+  NSTextField *secure = nv::text_input::apple::make_input_field(true);
+  secure.font = font;
+  nv::text_input::apple::apply_text_input_props(secure, props, true);
+  [(id<NvContentBoxView>)secure setNvContentBox:content];
+  const NSRect bounds = NSMakeRect(0, 0, frame.size.width, frame.size.height);
+  CHECK(NSEqualRects([secure.cell drawingRectForBounds:bounds], [input.cell drawingRectForBounds:bounds]));
+  const CGFloat baseline = NSMidY(content) - (font.ascender - font.descender) * 0.5 + font.ascender;
+  const auto placed = [&](const char *state, const std::vector<InkBox> &ink) {
+    const bool ok = ink.size() == 1u && ink[0].left >= NSMinX(content) && ink[0].left <= NSMinX(content) + 1.5 &&
+                    std::fabs(ink[0].bottom - baseline) <= 0.75 && std::fabs(ink[0].top - (baseline - font.capHeight)) <= 0.75;
+    if (!ok) {
+      std::fprintf(stderr, "  input text off its content box (%s, %.0fpt, box %.0f,%.0f %.0fx%.0f): %zu line(s)", state,
+                   size, NSMinX(content), NSMinY(content), content.size.width, content.size.height, ink.size());
+      if (!ink.empty()) {
+        std::fprintf(stderr, " ink x %.2f.. y %.2f..%.2f, CSS x %.2f cap top %.2f baseline %.2f", ink[0].left, ink[0].top,
+                     ink[0].bottom, NSMinX(content), baseline - font.capHeight, baseline);
+      }
+      std::fprintf(stderr, "\n");
+    }
+    CHECK(ok);
+  };
+  placed("drawn", ink_lines(render_view(input), 0.0));
+  CHECK([window makeFirstResponder:input]);
+  [input selectText:nil];  // what becoming first responder does in a key window
+  NSTextView *editor = (NSTextView *)input.currentEditor;
+  CHECK([editor isKindOfClass:[NSTextView class]]);
+  editor.insertionPointColor = NSColor.clearColor;
+  editor.selectedRange = NSMakeRange(3u, 0u);
+  placed("editing", ink_lines(render_view(input), 0.0));
+  [window makeFirstResponder:nil];
+  [window close];
+}
+
+}  // namespace
+
+int main() {
+  @autoreleasepool {
+    [NSApplication sharedApplication];
+    // The kitchen-sink labels that clipped under `NSTextFieldCell`'s private insets, plus
+    // punctuation, digits, hyphens, and accents.
+    constexpr std::string_view kStrings[] = {
+        "Compact", "Comfortable", "Spacious", "Danger", "Accent", "Success", "Pseudo", "Inspector", "en-US",
+        "de-DE", "10", "8", "Theme: Auto", "Reduced Motion: OFF", "Binary Snapshot Ready",
+        "Motion, Graphics & Resilience", "Ünïcödé façade", "WWW iii 000",
+    };
+    constexpr uint8_t kAligns[] = {NV_TEXT_ALIGN_LEFT, NV_TEXT_ALIGN_CENTER, NV_TEXT_ALIGN_RIGHT,
+                                   NV_TEXT_ALIGN_START, NV_TEXT_ALIGN_END, NV_TEXT_ALIGN_JUSTIFY};
+    int cases = 0;
+    for (const std::string_view text : kStrings) {
+      for (const uint16_t weight : {100u, 400u, 600u, 900u}) {
+        for (const float size : {9.0f, 11.0f, 13.0f, 17.0f, 26.0f}) {
+          for (const uint8_t align : kAligns) {
+            for (const float spacing : {0.0f, 1.5f}) {
+              for (const uint8_t ws : {uint8_t{NV_WHITE_SPACE_NORMAL}, uint8_t{NV_WHITE_SPACE_NO_WRAP}}) {
+                const NvTextRun run = run_for(text, size, weight, spacing);
+                const NvTextParagraphView pv = paragraph(text, &run, 1u, align, ws);
+                char what[160];
+                std::snprintf(what, sizeof what, "\"%.*s\" w%u %.0fpt align%u ls%.1f ws%u",
+                              static_cast<int>(text.size()), text.data(), weight, size, align, spacing, ws);
+                // Shrink-to-fit (max-content), a definite width that forces wrapping, and the
+                // min-content probe (widest word).
+                for (const float max_width : {INFINITY, 60.0f, 0.0f}) check_fits(pv, max_width, what);
+                cases += 3;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Mixed-weight runs in one paragraph (inline bold span) and `max_lines` capping.
+    constexpr std::string_view kMixed = "Count badge 128 items";
+    NvTextRun mixed[2] = {run_for(kMixed.substr(0, 12), 13.0f, 400u, 0.0f), run_for(kMixed.substr(12), 13.0f, 800u, 0.0f)};
+    mixed[1].text_off = 12u;
+    for (const uint8_t align : kAligns) {
+      NvTextParagraphView pv = paragraph(kMixed, mixed, 2u, align, NV_WHITE_SPACE_NORMAL);
+      for (const float max_width : {INFINITY, 70.0f, 0.0f}) check_fits(pv, max_width, "mixed weights");
+      pv.max_lines = 2u;
+      for (const float max_width : {INFINITY, 50.0f}) check_fits(pv, max_width, "mixed weights, max_lines 2");
+      cases += 5;
+    }
+
+    // Fixed line heights: one line per size x weight x ratio (0.9 overflows its line box evenly).
+    for (const float size : {11.0f, 13.0f, 15.0f, 20.0f, 32.0f}) {
+      for (const uint16_t weight : {400u, 600u, 800u}) {
+        for (const float ratio : {0.9f, 1.2f, 1.5f, 2.0f, 3.0f}) {
+          const NvTextRun run = h_run(0u, 1u, size, weight, std::round(size * ratio * 2.0f) / 2.0f);
+          check_lines("one H", paragraph("H", &run, 1u, NV_TEXT_ALIGN_LEFT, NV_WHITE_SPACE_NORMAL), INFINITY, 1u);
+          cases += 1;
+        }
+      }
+    }
+    // Every line of a paragraph, soft-wrapped and hard-broken, also capped by `max_lines`.
+    for (const float ratio : {1.2f, 2.0f, 3.0f}) {
+      const float lh = std::round(15.0f * ratio * 2.0f) / 2.0f;
+      const NvTextRun run = h_run(0u, 5u, 15.0f, 600u, lh);
+      NvTextParagraphView wrapped = paragraph("H H H", &run, 1u, NV_TEXT_ALIGN_CENTER, NV_WHITE_SPACE_NORMAL);
+      check_lines("soft-wrapped", wrapped, 0.0f, 3u);  // min-content: one H per line
+      check_lines("hard-broken", paragraph("H\nH\nH", &run, 1u, NV_TEXT_ALIGN_LEFT, NV_WHITE_SPACE_PRE), INFINITY, 3u);
+      wrapped.max_lines = 2u;
+      check_lines("max_lines 2", wrapped, 0.0f, 2u, false);
+      cases += 3;
+    }
+    // Mixed sizes on one line share one CSS baseline.
+    {
+      const NvTextRun mixed[2] = {h_run(0u, 2u, 13.0f, 400u, 40.0f), h_run(2u, 1u, 26.0f, 800u, 40.0f)};
+      check_lines("mixed sizes", paragraph("H H", mixed, 2u, NV_TEXT_ALIGN_LEFT, NV_WHITE_SPACE_NORMAL), INFINITY, 1u);
+      cases += 1;
+    }
+    // Hit-testing agrees with the drawn ink: alignment within a wider box, lifted fixed lines.
+    for (const uint8_t align : {uint8_t{NV_TEXT_ALIGN_LEFT}, uint8_t{NV_TEXT_ALIGN_CENTER}, uint8_t{NV_TEXT_ALIGN_RIGHT}}) {
+      for (const float ratio : {1.2f, 3.0f}) {
+        check_hit_matches_ink(align, 15.0f, 15.0f * ratio, 120.0f);
+        cases += 1;
+      }
+    }
+
+    // Selecting a label hands its text to the field editor without moving or uncapping it.
+    for (const float ratio : {1.2f, 2.4f}) {
+      const float lh = std::round(15.0f * ratio * 2.0f) / 2.0f;
+      const NvTextRun run = h_run(0u, 7u, 15.0f, 600u, lh);
+      NvTextParagraphView pv = paragraph("H H H H", &run, 1u, NV_TEXT_ALIGN_CENTER, NV_WHITE_SPACE_NORMAL);
+      check_editor_matches_cell("wrapped, centered", pv, 0.0f);
+      pv.max_lines = 2u;
+      check_editor_matches_cell("max_lines 2", pv, 0.0f);
+      const NvTextRun mixed[2] = {h_run(0u, 2u, 13.0f, 400u, lh * 1.5f), h_run(2u, 1u, 26.0f, 800u, lh * 1.5f)};
+      check_editor_matches_cell("mixed sizes", paragraph("H H", mixed, 2u, NV_TEXT_ALIGN_LEFT, NV_WHITE_SPACE_NORMAL),
+                                INFINITY);
+      cases += 3;
+    }
+
+    // Text inputs: border 1 + padding (12, 8) as `nativeview_ui::Input`, a taller box, no padding at all.
+    for (const float size : {13.0f, 15.0f, 20.0f}) {
+      check_input_text_in_content_box(size, NSMakeRect(0, 0, 220, 44), NSMakeRect(13, 9, 194, 26));
+      check_input_text_in_content_box(size, NSMakeRect(0, 0, 220, 64), NSMakeRect(13, 9, 194, 46));
+      check_input_text_in_content_box(size, NSMakeRect(0, 0, 220, 30), NSMakeRect(0, 0, 220, 30));
+      cases += 3;
+    }
+
+    std::printf("macos_text_fit_test: %s (%d case(s), %d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", cases,
+                g_failures);
+  }
+  return g_failures == 0 ? 0 : 1;
+}

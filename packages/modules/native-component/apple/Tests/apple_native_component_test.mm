@@ -8,7 +8,7 @@
 // - a factory registered after host start serves nodes mounted afterwards; removal releases.
 
 #import "NvAppleNativeComponent.h"
-#import "macos_test_support.hpp"
+#import "harness.hpp"
 
 #include <nv/host/xxh64.hpp>
 #include <nv/native_component/nv_native_component_policy.generated.h>

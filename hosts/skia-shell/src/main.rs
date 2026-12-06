@@ -1,17 +1,17 @@
 //! Native View Engine — Skia Desktop Shell CLI (`nativeview-skia-shell`).
 //!
 //! Thin runnable binary composing [`nativeview_backend_skia_desktop`] with all native OS capability
-//! modules and Skia component table systems via [`host_services::SkiaHostServices`].
+//! modules and Skia component table systems via [`services::SkiaHostServices`].
 
 mod a11y_adapter;
-mod host_services;
-mod shell_adapters;
+mod services;
+mod adapters;
 #[cfg(test)]
 mod window;
 
 use std::path::PathBuf;
 
-use host_services::SkiaHostServices;
+use services::SkiaHostServices;
 use nativeview_backend_skia::gpu::GpuBackendKind;
 use nativeview_backend_skia_desktop::{
     detect_macos_bundle, parse_presence_str, render_headless_screenshot_with_bridge,

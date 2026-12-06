@@ -20,7 +20,7 @@ use nativeview_engine::WakeBridge;
 use nativeview_interop::SurfacePresentation;
 use nv_runtime::direct::{next_global_reload_gen, DirectSurfaceBinding};
 
-use super::host_services_tests::{make_memory_services, DIRECT_REGISTRY_TEST_LOCK};
+use super::services_tests::{make_memory_services, DIRECT_REGISTRY_TEST_LOCK};
 
 fn make_status_flyout_spec(tray_id: u32) -> SurfaceOpenSpec {
     SurfaceOpenSpec {

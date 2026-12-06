@@ -56,7 +56,7 @@ target_link_libraries(nv_test_macos_shell PUBLIC
 
 foreach(_fixture NO_ENTRY NO_SURFACE STATEFUL CREATE_FAIL)
   string(TOLOWER "${_fixture}" _name)
-  add_library(nv_test_dylib_${_name} SHARED tests/test_dylib_fixtures.cpp)
+  add_library(nv_test_dylib_${_name} SHARED tests/dylib_fixtures.cpp)
   target_compile_definitions(nv_test_dylib_${_name} PRIVATE NV_FIXTURE_${_fixture}=1)
   target_include_directories(nv_test_dylib_${_name} PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/core/host-cxx/include" ${NV_APPLE_BACKEND_DIR})
@@ -64,7 +64,7 @@ foreach(_fixture NO_ENTRY NO_SURFACE STATEFUL CREATE_FAIL)
   add_dependencies(nv_test_dylib_${_name} nv_runtime)  # generated headers
 endforeach()
 
-add_executable(nv_macos_shell_test tests/macos_shell_test.mm)
+add_executable(nv_macos_shell_test tests/basic.mm)
 target_compile_options(nv_macos_shell_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_compile_definitions(nv_macos_shell_test PRIVATE
   NV_TEST_NO_ENTRY_DYLIB="$<TARGET_FILE:nv_test_dylib_no_entry>"
@@ -78,7 +78,7 @@ add_dependencies(nv_macos_shell_test
 add_test(NAME macos_shell_test COMMAND nv_macos_shell_test)
 
 foreach(_suite parity hit_test svg paint_components top_layer external_drag text_fit)
-  add_executable(nv_macos_${_suite}_test tests/macos_${_suite}_test.mm)
+  add_executable(nv_macos_${_suite}_test tests/${_suite}.mm)
   target_compile_options(nv_macos_${_suite}_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
   target_link_libraries(nv_macos_${_suite}_test PRIVATE nv_test_macos_shell)
   add_test(NAME macos_${_suite}_test COMMAND nv_macos_${_suite}_test)
@@ -91,12 +91,12 @@ target_link_libraries(nv_macos_text_fit_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_paint_components_test PRIVATE
   nv::toggle_apple nv::gauge_apple nv::progress_apple nv::date_text_apple nv::charts_apple)
 
-add_executable(nv_macos_window_manager_test tests/window_manager_test.mm)
+add_executable(nv_macos_window_manager_test tests/window_manager.mm)
 target_compile_options(nv_macos_window_manager_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_macos_window_manager_test PRIVATE nv_test_macos_shell)
 add_test(NAME macos_window_manager_test COMMAND nv_macos_window_manager_test)
 
-add_executable(nv_macos_native_views_test tests/macos_native_views_test.mm)
+add_executable(nv_macos_native_views_test tests/native_views.mm)
 target_compile_options(nv_macos_native_views_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_macos_native_views_test PRIVATE
   nv_test_macos_shell
@@ -107,7 +107,7 @@ target_link_libraries(nv_macos_native_views_test PRIVATE
 )
 add_test(NAME macos_native_views_test COMMAND nv_macos_native_views_test)
 
-add_executable(nv_apple_mobile_hints_insets_test tests/apple_mobile_hints_insets_test.mm)
+add_executable(nv_apple_mobile_hints_insets_test tests/mobile_hints_insets.mm)
 target_compile_options(nv_apple_mobile_hints_insets_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_apple_mobile_hints_insets_test PRIVATE nv_test_macos_shell)
 add_test(NAME apple_mobile_hints_insets_test COMMAND nv_apple_mobile_hints_insets_test)
@@ -115,8 +115,8 @@ add_test(NAME apple_mobile_hints_insets_test COMMAND nv_apple_mobile_hints_inset
 # Compile the `dlopen`'d test fixture with `OBJCXX` so it always uses the exact same compiler and
 # ASan runtime as `nv_macos_os_modules_test` even when `CMAKE_CXX_COMPILER` (AppleClang) differs
 # from `CMAKE_OBJCXX_COMPILER` (Homebrew LLVM).
-set_source_files_properties(tests/test_direct_ffi_app.cpp PROPERTIES LANGUAGE OBJCXX)
-add_library(nv_test_dylib_direct_ffi SHARED tests/test_direct_ffi_app.cpp)
+set_source_files_properties(tests/direct_ffi_app.cpp PROPERTIES LANGUAGE OBJCXX)
+add_library(nv_test_dylib_direct_ffi SHARED tests/direct_ffi_app.cpp)
 set_target_properties(nv_test_dylib_direct_ffi PROPERTIES LINKER_LANGUAGE OBJCXX)
 target_compile_options(nv_test_dylib_direct_ffi PRIVATE -Wall -Wextra -Werror -fvisibility=hidden -fvisibility-inlines-hidden)
 target_link_libraries(nv_test_dylib_direct_ffi PRIVATE
@@ -129,7 +129,7 @@ target_link_libraries(nv_test_dylib_direct_ffi PRIVATE
 )
 add_dependencies(nv_test_dylib_direct_ffi nv_runtime)
 
-add_executable(nv_macos_os_modules_test tests/macos_os_modules_test.mm NvMacOsModules.mm)
+add_executable(nv_macos_os_modules_test tests/os_modules.mm NvMacOsModules.mm)
 target_compile_options(nv_macos_os_modules_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_compile_definitions(nv_macos_os_modules_test PRIVATE
   NV_TEST_DIRECT_FFI_DYLIB="$<TARGET_FILE:nv_test_dylib_direct_ffi>"
@@ -145,12 +145,12 @@ target_compile_options(nv_linking_pending_url_queue_test PRIVATE -Wall -Wextra -
 target_link_libraries(nv_linking_pending_url_queue_test PRIVATE nv::linking_cxx nv::runtime)
 add_test(NAME linking_pending_url_queue_test COMMAND nv_linking_pending_url_queue_test)
 
-add_executable(nv_macos_desktop_menu_test tests/macos_desktop_menu_test.mm)
+add_executable(nv_macos_desktop_menu_test tests/desktop_menu.mm)
 target_compile_options(nv_macos_desktop_menu_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_macos_desktop_menu_test PRIVATE nv_test_macos_shell nv::desktop_menu_apple)
 add_test(NAME macos_desktop_menu_test COMMAND nv_macos_desktop_menu_test)
 
-add_executable(nv_macos_app_scene_test tests/macos_app_scene_test.mm NvMacOsModules.mm)
+add_executable(nv_macos_app_scene_test tests/app_scene.mm NvMacOsModules.mm)
 target_compile_options(nv_macos_app_scene_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_macos_app_scene_test PRIVATE nv_test_macos_shell ${NV_APPLE_OS_MODULE_TARGETS})
 nv_configure_host_modules(TARGET nv_macos_app_scene_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "")

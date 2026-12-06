@@ -16,7 +16,7 @@ use super::multi_window::{CloseVetoHandler, SecondaryAppFactory};
 use super::physical_size::{apply_physical_size, scale_change_extent, Extent, ScaleReconcile};
 use super::session::DesktopSession;
 use super::{locale_to_host_event, DesktopApp, DesktopHostBridge, DesktopHostError, DesktopHostEvent};
-use crate::host_services::{theme_to_host_event, SkiaHostServices};
+use crate::services::{theme_to_host_event, SkiaHostServices};
 
 /// Outcome of handling a window close request or close command.
 #[derive(Debug, Clone, PartialEq, Eq)]

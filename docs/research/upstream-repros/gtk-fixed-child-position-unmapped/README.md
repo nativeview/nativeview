@@ -47,4 +47,4 @@ gsk_transform_to_translate (t, &fx, &fy);   /* or handle non-2D-translate catego
 None found (GitLab issue/MR API search `gtk_fixed_get_child_position`, web search). File new at https://gitlab.gnome.org/GNOME/gtk/-/issues/new.
 
 ## Our mitigation
-`hosts/gtk-shell/tests/gtk_shell_test.cpp` reads `gtk_fixed_get_child_transform` + `gsk_transform_to_translate`.
+`hosts/gtk-shell/tests/basic.cpp` reads `gtk_fixed_get_child_transform` + `gsk_transform_to_translate`.

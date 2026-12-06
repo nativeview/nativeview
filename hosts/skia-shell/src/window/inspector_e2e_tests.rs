@@ -25,7 +25,7 @@ use nativeview_tables::tables::Layout;
 use nativeview_view::{table_fn, Node, Text};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use crate::host_services::SkiaHostServices;
+use crate::services::SkiaHostServices;
 
 use super::{DesktopSession, DesktopSessionTestExt, RuntimeAppDesktopBridge};
 
@@ -290,7 +290,7 @@ fn desktop_session_inspector_hidpi_scale2_box_model_and_non_interactive_pick() {
 
 #[test]
 fn skia_host_services_handles_window_set_inspector() {
-    let _lock = super::host_services_tests::DIRECT_REGISTRY_TEST_LOCK
+    let _lock = super::services_tests::DIRECT_REGISTRY_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let services = SkiaHostServices::new();

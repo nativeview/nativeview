@@ -30,11 +30,11 @@ use nativeview_tables::tables::{
 use nativeview_text_input::{TextInput, TextInputEvent};
 use winit::window::Theme as WinitTheme;
 
-use super::host_services_tests::DIRECT_REGISTRY_TEST_LOCK;
+use super::services_tests::DIRECT_REGISTRY_TEST_LOCK;
 use super::multi_window::HeadlessMultiWindowHost;
 use super::physical_size::SCALE_RECONCILE_GRACE_REDRAWS;
 use super::{DesktopApp, DesktopHostError, DesktopHostEvent, DesktopSession, DesktopSessionTestExt};
-use crate::host_services::SkiaHostServices;
+use crate::services::SkiaHostServices;
 
 struct HiDpiTestApp {
     initial_frame: Vec<u8>,

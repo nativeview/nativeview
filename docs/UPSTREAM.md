@@ -74,7 +74,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 
 - **`gtk_fixed_get_child_position` returns the last *allocated* offset, not the put/move position**
   - **Observed**: In GTK 4.24.2 (unchanged on main), `gtk_fixed_get_child_position` uses `gtk_widget_compute_point`, i.e. the child's allocation: it returns `(0, 0)` until the first size-allocate (e.g. headless CTest fixtures) and the old position after `gtk_fixed_move` until the next allocation. Mapping/rooting is irrelevant. The docs promise the put/move translation. Reported: GNOME/gtk#8579 (repro: `docs/research/upstream-repros/gtk-fixed-child-position-unmapped`).
-  - **Mitigation**: Read child translation from `gtk_fixed_get_child_transform` + `gsk_transform_to_translate` (see `hosts/gtk-shell/tests/gtk_shell_test.cpp`).
+  - **Mitigation**: Read child translation from `gtk_fixed_get_child_transform` + `gsk_transform_to_translate` (see `hosts/gtk-shell/tests/basic.cpp`).
   - https://gitlab.gnome.org/GNOME/gtk/-/work_items/8579
 - **macOS GDK backend crashes on `gdk_clipboard_set_content(cb, NULL)`**
   - **Observed**: On macOS (`gtk4 4.24.2`), calling the documented `gdk_clipboard_set_content(cb, NULL)` clear API emits `Gdk-CRITICAL` assertions (`GDK_IS_CONTENT_PROVIDER (provider)`) inside `_gdk_macos_clipboard_claim` and dereferences a `NULL` formats pointer inside `-[GdkMacosPasteboardItemDataProvider types]` (`SEGV` under ASan).
@@ -117,7 +117,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Mitigation**: Every container whose children change after attachment is an identity `QSGTransformNode` or another state node; renderables are retained and updated in place (`hosts/qt-shell/NvQtSGBuilder.cpp`).
 - **Software scene graph: `QSGClipNode` honours `clipRect()` only**
   - **Observed**: Non-rectangular clip geometry (rounded `overflow` clips) is ignored by the software adaptation; RHI backends stencil it.
-  - **Mitigation**: None needed at runtime; `QT_QUICK_BACKEND=software` tests assert the clip node's geometry and check corner pixels on RHI backends only (`hosts/qt-shell/tests/qt_quick_test.cpp`).
+  - **Mitigation**: None needed at runtime; `QT_QUICK_BACKEND=software` tests assert the clip node's geometry and check corner pixels on RHI backends only (`hosts/qt-shell/tests/quick.cpp`).
 - **`QAccessible::deleteAccessibleInterface` posts `ObjectDestroyed` itself**
   - **Observed**: Posting it manually before deleting reports every removed node twice; handlers receiving it may query the interface (and its owner) synchronously, including during the owner's destructor.
   - **Mitigation**: Only delete the interface; `NvQtQuickItem::impl()` is null during teardown so node interfaces turn invalid instead of dereferencing it.
@@ -129,7 +129,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Mitigation**: None in Qt Widgets; use the Qt Quick item for CSS-exact overflow.
 - **`QT_QPA_PLATFORM=offscreen`: `QStyleHints::setColorScheme` is a no-op**
   - **Observed**: Under the `offscreen` QPA plugin (`Qt 6.12`), `QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark)` leaves `colorScheme()` at `Qt::ColorScheme::Unknown` and does not emit `colorSchemeChanged`.
-  - **Mitigation**: `QtSystemEnvHost` observes both `QStyleHints::colorSchemeChanged` (for real desktop QPA plugins) and `QEvent::ApplicationPaletteChange` (`QPalette::Accent`), and `hosts/qt-shell/tests/qt_direct_modules_test.cpp` tests live `QGuiApplication::setPalette` + `QStyleHints::setColorScheme` when supported by the active QPA.
+  - **Mitigation**: `QtSystemEnvHost` observes both `QStyleHints::colorSchemeChanged` (for real desktop QPA plugins) and `QEvent::ApplicationPaletteChange` (`QPalette::Accent`), and `hosts/qt-shell/tests/direct_modules.cpp` tests live `QGuiApplication::setPalette` + `QStyleHints::setColorScheme` when supported by the active QPA.
 
 ### Eclipse OpenJ9 (`openj9 0.59.0` / OpenJDK 25.0.3) + Android SDK `d8` (`build-tools 36.0.0`)
 

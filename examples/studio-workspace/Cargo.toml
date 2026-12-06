@@ -81,7 +81,7 @@ criterion = { workspace = true }
 nativeview-runtime = { workspace = true }
 
 [[bench]]
-name = "studio_style_bench"
+name = "style"
 harness = false
 
 [lints]

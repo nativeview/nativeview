@@ -171,22 +171,22 @@ enable_testing()
 
 nv_add_app_module_fixtures(nv_win_fixture)
 add_executable(nv_windows_shell_test
-  tests/windows_shell_test.cpp
-  tests/windows_shell_media_test.cpp
-  tests/windows_shell_canvas_scroll_test.cpp
-  tests/windows_shell_svg_test.cpp
-  tests/windows_shell_components_test.cpp
-  tests/windows_shell_parity_test.cpp
-  tests/windows_top_layer_test.cpp
-  tests/windows_direct_modules_test.cpp
-  tests/windows_desktop_menu_test.cpp
+  tests/basic.cpp
+  tests/media.cpp
+  tests/canvas_scroll.cpp
+  tests/svg.cpp
+  tests/components.cpp
+  tests/parity.cpp
+  tests/top_layer.cpp
+  tests/direct_modules.cpp
+  tests/desktop_menu.cpp
 )
 target_include_directories(nv_windows_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 if(WIN32)
   target_sources(nv_windows_shell_test PRIVATE
-    tests/windows_shell_d2d_test.cpp
-    tests/windows_shell_d2d_svg_test.cpp
-    tests/windows_shell_window_hooks_test.cpp
+    tests/d2d.cpp
+    tests/d2d_svg.cpp
+    tests/window_hooks.cpp
   )
   target_link_libraries(nv_windows_shell_test PRIVATE uiautomationcore nativeview_accessibility_windows)
   add_custom_command(TARGET nv_windows_shell_test POST_BUILD
@@ -230,7 +230,7 @@ endif()
 add_test(NAME windows_shell_test COMMAND nv_windows_shell_test)
 
 # Minimal consumer compile-check: links ONLY `nv::backend_windows` (zero `nv::{svg,canvas}_cxx`).
-add_executable(nv_windows_backend_consumer_check tests/windows_backend_consumer_check.cpp)
+add_executable(nv_windows_backend_consumer_check tests/backend_consumer_check.cpp)
 nv_set_desktop_warnings(nv_windows_backend_consumer_check)
 target_link_libraries(nv_windows_backend_consumer_check PRIVATE nv::backend_windows)
 add_test(NAME windows_backend_consumer_check COMMAND nv_windows_backend_consumer_check)

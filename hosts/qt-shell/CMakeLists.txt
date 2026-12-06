@@ -33,17 +33,17 @@ enable_testing()
 nv_add_app_module_fixtures(nv_qt_fixture)
 
 add_executable(nv_qt_shell_test
-  tests/qt_shell_test.cpp
-  tests/qt_shell_input_scroll_test.cpp
-  tests/qt_widget_top_layer_test.cpp
-  tests/qt_shadow_test.cpp
-  tests/qt_shell_a11y_media_test.cpp
-  tests/qt_shell_canvas_pair_test.cpp
-  tests/qt_shell_svg_test.cpp
-  tests/qt_shell_components_test.cpp
-  tests/qt_window_manager_test.cpp
-  tests/qt_direct_modules_test.cpp
-  tests/qt_desktop_menu_test.cpp
+  tests/basic.cpp
+  tests/input_scroll.cpp
+  tests/widget_top_layer.cpp
+  tests/shadow.cpp
+  tests/a11y_media.cpp
+  tests/canvas_pair.cpp
+  tests/svg.cpp
+  tests/components.cpp
+  tests/window_manager.cpp
+  tests/direct_modules.cpp
+  tests/desktop_menu.cpp
 )
 target_include_directories(nv_qt_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 nv_set_desktop_warnings(nv_qt_shell_test QT_MSVC)
@@ -70,7 +70,7 @@ add_test(NAME qt_shell_test COMMAND nv_qt_shell_test)
 set_tests_properties(qt_shell_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Own executable: it configures a two-screen (dpr 1 / dpr 2) offscreen QPA before `QApplication`.
-add_executable(nv_qt_dpr_reparent_test tests/qt_dpr_reparent_test.cpp)
+add_executable(nv_qt_dpr_reparent_test tests/dpr_reparent.cpp)
 target_include_directories(nv_qt_dpr_reparent_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 nv_set_desktop_warnings(nv_qt_dpr_reparent_test QT_MSVC)
 target_link_libraries(nv_qt_dpr_reparent_test PRIVATE
@@ -80,7 +80,7 @@ target_link_libraries(nv_qt_dpr_reparent_test PRIVATE
 add_test(NAME qt_dpr_reparent_test COMMAND nv_qt_dpr_reparent_test)
 
 # Minimal consumer compile-check: links ONLY `nv::backend_qt` (zero `nv::{svg,canvas}_cxx`).
-add_executable(nv_qt_backend_consumer_check tests/qt_backend_consumer_check.cpp)
+add_executable(nv_qt_backend_consumer_check tests/backend_consumer_check.cpp)
 nv_set_desktop_warnings(nv_qt_backend_consumer_check QT_MSVC)
 target_link_libraries(nv_qt_backend_consumer_check PRIVATE nv::backend_qt)
 add_test(NAME qt_backend_consumer_check COMMAND nv_qt_backend_consumer_check)
@@ -94,12 +94,12 @@ if(TARGET nv::backend_qt_quick)
   target_link_libraries(nv_qt_backend_consumer_check PRIVATE nv::backend_qt_quick)
 
   add_executable(nv_qt_quick_test
-    tests/qt_quick_test.cpp
-    tests/qt_quick_input_test.cpp
-    tests/qt_quick_top_layer_test.cpp
-    tests/qt_quick_media_canvas_test.cpp
-    tests/qt_quick_svg_test.cpp
-    tests/qt_quick_components_test.cpp
+    tests/quick.cpp
+    tests/quick_input.cpp
+    tests/quick_top_layer.cpp
+    tests/quick_media_canvas.cpp
+    tests/quick_svg.cpp
+    tests/quick_components.cpp
   )
   target_include_directories(nv_qt_quick_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   nv_set_desktop_warnings(nv_qt_quick_test QT_MSVC)
