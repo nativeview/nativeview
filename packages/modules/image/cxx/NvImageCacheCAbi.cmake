@@ -169,8 +169,11 @@ if(NOT TARGET nv_image_cache_cabi)
           IMPORTED_IMPLIB "${_nv_img_implib_path}")
       endif()
     endif()
+    # The SONAME (`@rpath/...` install name on Apple) lets CMake put the cargo output dir on the
+    # consumers' build-tree rpath; `@loader_path` / `$ORIGIN` cover a copy next to the executable.
     if(APPLE)
       set_target_properties(nv_image_cache_cabi PROPERTIES
+        IMPORTED_SONAME "@rpath/libnativeview_image.dylib"
         INTERFACE_LINK_OPTIONS "LINKER:-rpath,@loader_path")
     elseif(UNIX AND NOT ANDROID)
       set_target_properties(nv_image_cache_cabi PROPERTIES
