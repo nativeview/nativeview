@@ -242,6 +242,16 @@ sys.exit(1)
 ' "$ver" <<<"$body"
 }
 
+# `dart pub publish` in GitHub Actions authenticates via OIDC, which pub.dev accepts only for an
+# existing package with automated publishing enabled. For a package that does not exist yet it falls
+# back to an interactive browser login and blocks until the job times out, so first publishes must
+# be done locally (`scripts/publish-pub.sh --version <v>` with a `dart pub login` session).
+pub_package_exists() {
+  local code
+  code="$(curl -sS -o /dev/null -w '%{http_code}' "https://pub.dev/api/packages/$1" 2>/dev/null || true)"
+  [ "$code" != "404" ]
+}
+
 wait_for_pub_visibility() {
   local pkg="$1"
   local ver="$2"
@@ -318,6 +328,11 @@ publish_layer() {
     if [ "$DRY_RUN" != "true" ] && pub_version_exists "$pkg_name" "$VERSION"; then
       echo "  [skip] ${pkg_name}@${VERSION} already published on pub.dev."
       continue
+    fi
+
+    if [ "$DRY_RUN" != "true" ] && [ "${GITHUB_ACTIONS:-}" = "true" ] && ! pub_package_exists "$pkg_name"; then
+      echo "::error::${pkg_name} does not exist on pub.dev yet; CI (OIDC) cannot create it. Publish it locally first, then transfer it to nativeview.org and enable automated publishing, and re-run." >&2
+      exit 1
     fi
 
     local pub_tool
