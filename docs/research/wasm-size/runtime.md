@@ -16,7 +16,7 @@ Every number comes from [`runtime/measure.sh`](runtime/measure.sh):
 brotli of the wasm-bindgen output **without** wasm-opt (the shipped baseline the task gave); the
 `wasm-opt -Oz` column is in the logs and moves by ±2 KB (it makes gzip/brotli *worse* for the large
 builds, see handoffs). Symbol builds (`SYMBOLS=1`, `strip=none`, `--keep-debug`) feed twiggy and
-[`runtime/why.py`](runtime/why.py).
+a one-off retention-path script (since removed with the repository's Python tooling).
 
 Baseline HEAD `4e046ca`, default features: **wasm 842,689 raw / 310,944 gz / 251,485 br, JS 64,404
 raw / 8,630 br, total 260,115 br.**
@@ -48,7 +48,7 @@ one `render(i32)` import, two exports):
 
 twiggy's dominator/paths view stops at `table[0]` for every address-taken function (vtables,
 `fmt::Arguments` function pointers, `Box<dyn Fn>`), which is exactly where most of the weight hides.
-`runtime/why.py` re-adds those edges (`i32.const <slot>` and rodata vtable words) on the
+The retention-path script re-added those edges (`i32.const <slot>` and rodata vtable words) on the
 `wasm-tools print` output; its fn-pointer edges are over-approximate (small table indices collide),
 so every lead below was confirmed by an experiment that removes it.
 
@@ -190,7 +190,7 @@ nightly immediate-abort panic strategy from the toolchain track).
 - `hosts/web-shell`: features `app-studio`, `app-counter`, `dev`, `multi-window`, `scene-view`
   (default = all), `alloc-talc` / `alloc-lol` / `alloc-lol-leak`.
 - `nativeview-engine` `HotPatchMsg::from_wire`: binary-only (`NV_HOT_PATCH`) on wasm32; `nativeview-cli dev` broadcasts `NV_HOT_PATCH` binary.
-- Tools: `docs/research/wasm-size/runtime/measure.sh`, `why.py`, `probe/`.
+- Tools: `docs/research/wasm-size/runtime/measure.sh`, `probe/`.
 - Verified: `cargo test -p nativeview-abi -p nv-components -p nativeview-backend-web -p nativeview-web-shell`,
   `nativeview-engine` hotreload tests, `cargo check -p nativeview-cli`, wasm32 builds of every feature combo.
 
@@ -207,7 +207,8 @@ nightly immediate-abort panic strategy from the toolchain track).
 - **subsecond 0.7.10 / tracing 0.1**: zero release cost — no action needed (documented to stop
   people from chasing them because twiggy names functions `subsecond::HotFunction::call_it`).
 - **twiggy 0.7**: dominators/paths stop at `table[0]` for all indirect calls, so retention of
-  vtable/fn-pointer reached code (fmt impls, closures) is invisible. Mitigation: `why.py`.
+  vtable/fn-pointer reached code (fmt impls, closures) is invisible. Mitigation: follow
+  `i32.const <slot>` and rodata vtable words in `wasm-tools print` output.
 - **wasm-opt (binaryen 133) -Oz** on these builds lowers raw bytes 7–8 % but raises gzip/brotli by
   1–2 % (toolchain track).
 - **wasm-bindgen 0.2.130**: closure descriptor `Debug` strings remain in `.rodata` of the final

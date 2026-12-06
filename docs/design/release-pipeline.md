@@ -29,7 +29,7 @@ Every public identifier, package coordinate, binary, environment variable, heade
 - **Full name / package namespace:** `nativeview` (umbrella Rust crate), `nativeview-*` (modular Rust crates & Maven artifacts), `nativeview-cli` (CLI crate), `@nativeview/*` (npm scope), `io.github.nativeview:*` (Maven Central `groupId`), `nativeview_*` (pub.dev packages), `NativeView*` (SwiftPM products & Apple frameworks), `nativeview.toml` (app manifest).
 - **Short prefix:** `nv` — CLI binary (`nv build`, `nv dev`, `nv run`, `nv pair`, `nv sdk`, `nv docs`, `nv doctor`, `nv xcframework`, `nv init`), C symbols (`nv_*`), C/CMake/env macros (`NV_*`, `NV_SDK_ROOT`), C/ObjC/Swift/Java ABI types (`Nv*`, `NvRuntime.xcframework`, `CNvAbi`).
 - **Explicit cross-ecosystem mappings:**
-  - **Java / Kotlin namespaces & Maven `groupId`:** Both Java/Kotlin source package namespaces and Maven Central `groupId` are unified under `io.github.nativeview` (e.g., `io.github.nativeview.host`, `io.github.nativeview.host.generated`, `io.github.nativeview.android`, `io.github.nativeview.compose`, `io.github.nativeview.modules.widgets`, matching `scripts/rename-to-nativeview.py` and `docs/design/rename-spec.md`).
+  - **Java / Kotlin namespaces & Maven `groupId`:** Both Java/Kotlin source package namespaces and Maven Central `groupId` are unified under `io.github.nativeview` (e.g., `io.github.nativeview.host`, `io.github.nativeview.host.generated`, `io.github.nativeview.android`, `io.github.nativeview.compose`, `io.github.nativeview.modules.widgets`, matching `docs/design/rename-spec.md`).
   - **Crate name vs executable binary name:** Rust executable crates use the full `nativeview-*` crate name and the short `nv*` binary name — `nativeview-cli` → binary `nv`, and `nativeview-skia-shell` → binary `nv-skia-shell`.
   - **Nitro UI kit metadata (`hosts/nitro-ui-kit/nitro.json`):** `environment: "bare"`, `cxxNamespace: ["nv", "kit"]`, `apple.moduleName: "NativeViewHost"`, `android.namespace: ["nv", "kit"]`, `android.cxxLibName: "NativeViewHost"`.
 
@@ -699,7 +699,6 @@ flowchart LR
   ```bash
   cargo xtask codegen abi
   scripts/publish-npm.sh --dry-run
-  scripts/tests/verify_npm_tarballs.sh
   ```
 
 ### Workstream W4 — SwiftPM Mirror (`nativeview/nativeview-swift`), `NvRuntime.xcframework` & Maven Central Gradle Publishing

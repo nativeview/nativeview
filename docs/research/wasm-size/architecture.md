@@ -5,9 +5,9 @@ How small can the NV web bundle get, which architectural changes get it there, a
 **Protocol.** I measure the shipped artifacts after `wasm-bindgen --target web`: the wasm as raw bytes, `gzip -9` and `brotli -q 11`, and the JS glue the same way. **total br** is wasm br plus JS br. The tooling is in [`architecture/`](architecture/):
 
 - `measure.sh` and `build-crate.sh` (build, then bindgen, then optional `wasm-opt -Oz`, then measure);
-- `build-std-probe.sh` (nightly build-std with immediate-abort panics);
-- `crate-attrib.py` (groups twiggy output by crate);
-- `rodata-classify.py` (classifies the strings in the data segment).
+- `build-std-probe.sh` (nightly build-std with immediate-abort panics).
+
+The one-off twiggy crate-attribution and rodata-classification helpers used for the numbers below were removed with the repository's Python tooling.
 
 ## TL;DR
 
@@ -58,7 +58,7 @@ Rust costs about 200 B br over hand-written WAT for the same design. That is the
 
 ### 1.3 Irreducible engine pieces: minimum versus today
 
-Per-crate attribution (twiggy, symbol build, `crate-attrib.py`) of the **counter-only** minimal shell. Generic monomorphisations are counted under `core`, `alloc` and `hashbrown`. Bytes are raw code+data.
+Per-crate attribution (twiggy, symbol build, twiggy output grouped by crate) of the **counter-only** minimal shell. Generic monomorphisations are counted under `core`, `alloc` and `hashbrown`. Bytes are raw code+data.
 
 | Piece | Today (counter-only, std) | Today after build-std + JS apply | Minimal design | Minimal size *(est.; floor-rs measured)* |
 |---|---:|---:|---|---:|

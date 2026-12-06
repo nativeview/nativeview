@@ -1,6 +1,6 @@
 # Canonical `nativeview` / `nv` Rename Specification & `[INV:zero-legacy-prefix]`
 
-This document specifies the deterministic repository-wide migration from the retired three-letter legacy prefix (`n`+`v`+`e` in all casings) to the canonical `nativeview` / `nv` naming scheme, executed by `scripts/rename-to-nativeview.py`, and defines the mechanical invariant `[INV:zero-legacy-prefix]` to enforce zero regressions in `packages/tools/arch-invariants` once flag-day lands.
+This document specifies the deterministic repository-wide migration from the retired three-letter legacy prefix (`n`+`v`+`e` in all casings) to the canonical `nativeview` / `nv` naming scheme, executed once by a flag-day migration script (finished and removed), and defines the mechanical invariant `[INV:zero-legacy-prefix]` to enforce zero regressions in `packages/tools/arch-invariants` once flag-day lands.
 
 > Note: This document intentionally avoids spelling the retired three-letter prefix literally so `[INV:zero-legacy-prefix]` scans the entire tree with zero exemptions.
 
@@ -52,7 +52,7 @@ This document specifies the deterministic repository-wide migration from the ret
 
 ## 2. Boundary Rules & False-Positive Prevention
 
-The migration script (`scripts/rename-to-nativeview.py`) enforces strict case-aware identifier boundaries so ordinary English words and mixed-case compounds are **never** corrupted:
+The flag-day migration enforced strict case-aware identifier boundaries so ordinary English words and mixed-case compounds are **never** corrupted:
 
 1. **Exact casing only**: Only exact all-lowercase, TitleCase, or ALL-CAPS occurrences of the 3-letter prefix are eligible. Mixed-case boundaries such as `VersionVector`, `SystemEnvEvent`, `ValidationVector`, `TokenVerifier`, `liveEnvEvents`, `kotlinVersion`, `runVerticalAlign`, `MinVersion`, and `kWidgetActionVerb` are structurally impossible to match.
 2. **Boundary checks**:
@@ -62,10 +62,10 @@ The migration script (`scripts/rename-to-nativeview.py`) enforces strict case-aw
 
 ## 3. Mechanical Invariant `[INV:zero-legacy-prefix]`
 
-Once flag-day executes `scripts/rename-to-nativeview.py --apply` on `main`, wire `[INV:zero-legacy-prefix]` into `packages/tools/arch-invariants` as a registered `REPO_GUARDS` check:
+The flag-day migration has landed; `[INV:zero-legacy-prefix]` is a registered `REPO_GUARDS` check in `packages/tools/arch-invariants`:
 
 - **Scope**: Every `git ls-files` tracked path and every non-binary tracked text file (plus `codegen abi` generated outputs when checked). Zero allowlist / baseline exemptions (the guard itself constructs the 3-letter pattern dynamically via `concat!("n", "ve")` or byte array `[b'n', b'v', b'e']` so the guard source also passes with zero hits).
-- **Matcher**: Byte-for-byte identical boundary rules to `scripts/rename-to-nativeview.py --verify`:
+- **Matcher**: The boundary rules of §2:
   1. Path segments checked with the boundary-aware legacy matcher.
   2. File text scanned line-by-line with the exact same case-aware boundary matcher (exact lowercase, TitleCase, ALL-CAPS + explicit fixed-width magic/compound tokens; zero false positives on English words or mixed-case compounds).
 - **Failure diagnostic**: Reports `<path>:<line> [<token>]: legacy prefix banned by [INV:zero-legacy-prefix]; use nativeview-* / NativeView* for packages or nv_* / Nv* / NV_* for ABI, CLI, macros, env vars, and types.`
@@ -73,26 +73,3 @@ Once flag-day executes `scripts/rename-to-nativeview.py --apply` on `main`, wire
   - Unit tests proving both positive detection (crate names, C ABI symbols, Java `dev.<legacy>.*`, `@<legacy>/*`, `-D<LEGACY>_*`, `CN<legacy>Abi`, wire magics) and negative non-detection (`convert`, `inverse`, `envelope`, `convention`, `inventory`, `unverified`, `VersionVector`, `SystemEnvEvent`, `TokenVerifier`, `kotlinVersion`, `"\nversion"`).
   - Runs in `< 150 ms` across the entire repository as part of `cargo test -p nativeview-arch-invariants`.
 
-## 4. Flag-Day Execution Runbook
-
-```bash
-# 1. Preview
-python3 scripts/rename-to-nativeview.py --dry-run
-
-# 2. Apply atomically on clean main
-python3 scripts/rename-to-nativeview.py --apply
-
-# 3. Verify zero legacy tokens + idempotency
-python3 scripts/rename-to-nativeview.py --verify
-python3 scripts/rename-to-nativeview.py --apply --skip-cargo-lock
-git diff --stat   # verify unchanged vs step 2 (or commit before step 3 to assert empty diff)
-
-# 4. Regenerate ABI artifacts & verify parity
-cargo run --locked -p nativeview-cli -- codegen abi
-cargo run --locked -p nativeview-cli -- codegen abi --check
-
-# 5. Full verification
-cargo check --workspace --all-targets
-cargo test -p nativeview-arch-invariants -p nativeview-codegen -p nativeview-cli
-./scripts/host-runtimes.sh ts
-```

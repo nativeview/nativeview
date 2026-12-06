@@ -58,7 +58,7 @@ fn is_escaped_ws_before(bytes: &[u8], pos: usize) -> bool {
 /// `bytes[start..start + 3]` equals `LOWER`, `TITLE`, or `UPPER`), or `None` when the occurrence
 /// is an ordinary English word or mixed-case compound.
 ///
-/// Mirrors the exact case-aware boundary rules of `scripts/rename-to-nativeview.py --verify`.
+/// The case-aware boundary rules of `docs/design/rename-spec.md` §2.
 fn match_legacy_at(bytes: &[u8], start: usize) -> Option<(usize, usize)> {
     let end = start + 3;
     let tok = &bytes[start..end];
