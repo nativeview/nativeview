@@ -19,6 +19,7 @@
 //! division).
 
 use std::str::FromStr;
+use std::sync::Arc;
 
 use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
@@ -30,7 +31,7 @@ pub enum Strip {
 }
 
 /// Lexical family of a source file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lang {
     Rust,
     /// C, Objective-C and any C-like text of unknown origin: `'` opens a char literal.
@@ -98,7 +99,11 @@ pub struct LexSpan {
 ///
 /// # Panics
 /// When a Rust file does not lex (every workspace Rust file must).
-pub fn lex_spans(lang: Lang, text: &str) -> Vec<LexSpan> {
+pub fn lex_spans(lang: Lang, text: &str) -> Arc<[LexSpan]> {
+    super::span_cache::get_or_lex(lang, text, lex_spans_uncached)
+}
+
+fn lex_spans_uncached(lang: Lang, text: &str) -> Vec<LexSpan> {
     if lang == Lang::Rust {
         return rust_spans(text).unwrap_or_else(|e| {
             #[expect(clippy::panic, reason = "workspace Rust files must lex")]
@@ -118,7 +123,7 @@ pub fn lex_spans(lang: Lang, text: &str) -> Vec<LexSpan> {
 /// When a Rust file does not lex (every workspace Rust file must).
 pub fn strip(lang: Lang, text: &str, what: Strip) -> String {
     let mut out = text.as_bytes().to_vec();
-    for s in lex_spans(lang, text) {
+    for s in lex_spans(lang, text).iter() {
         if s.kind == SpanKind::Comment || what == Strip::CommentsAndStrings {
             out[s.start..s.end].iter_mut().for_each(|c| *c = blank_byte(*c));
         }

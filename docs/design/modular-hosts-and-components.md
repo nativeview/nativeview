@@ -81,7 +81,7 @@ Three structural flaws compound each other today:
 2. **M3b-2 (Android + Compose):**
    - Move `packages/core/host-android` → `packages/backends/android` and `hosts/compose-kit` → `packages/backends/compose`.
    - Give `packages/core/host-java`, `packages/backends/android`, and Android module leaves proper Gradle subprojects (`build.gradle.kts`), deleting raw 7-module `srcDir` splicing from `compose-kit/build.gradle.kts:74-111`.
-   - Move `NvAndroidDirectHosts.kt` + `NvHostActivity.kt` into `packages/packs/standard-android` / `hosts/android-shell`; move `<queries>` + `consumer-rules.pro` onto `packages/modules/linking/android`'s Gradle subproject and update `packages/tools/arch-invariants/tests/linking_android_packaging.rs:66-75`, `packages/modules/camera/android/run-tests.sh:6`, and `packages/modules/widgets/example/android/build-apk.sh:91` (`GRADLEW`).
+   - Move `NvAndroidDirectHosts.kt` + `NvHostActivity.kt` into `packages/packs/standard-android` / `hosts/android-shell`; move `<queries>` + `consumer-rules.pro` onto `packages/modules/linking/android`'s Gradle subproject and update `packages/tools/arch-invariants/tests/suite/linking_android_packaging.rs:66-75`, `packages/modules/camera/android/run-tests.sh:6`, and `packages/modules/widgets/example/android/build-apk.sh:91` (`GRADLEW`).
 3. **M3b-3 (Flutter):**
    - Move `hosts/flutter-plugin` → `packages/backends/flutter`; move `adapters/*_adapter.dart`, `common.dart`, `direct_os_modules_test.dart`, and the 6 `nv_*_dart` deps into `packages/packs/standard-flutter`. Update `packages/modules/camera/flutter/pubspec.yaml:19`.
 4. **M3b-4 (Qt, GTK, Windows):**

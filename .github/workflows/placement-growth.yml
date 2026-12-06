@@ -56,4 +56,4 @@ jobs:
             BEFORE="$BASE"
           fi
           NV_PLACEMENT_BASE="$BEFORE" NV_PLACEMENT_HEAD="$GITHUB_SHA" \
-            cargo test --locked -p nativeview-arch-invariants --test placement -- growth::
+            cargo test --locked -p nativeview-arch-invariants --test suite -- placement::growth::

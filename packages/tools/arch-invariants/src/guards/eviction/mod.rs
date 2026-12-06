@@ -149,7 +149,11 @@ pub(crate) fn scan_eviction_source(
         }
     }
 
+    // The item scan only reports `struct` / `enum` / `type` / `mod` names listed in the spec, which
+    // must then occur in the text: files naming none of them are not parsed.
+    let may_define = spec.rust_item_names.iter().chain(spec.rust_mod_names).any(|name| raw.contains(name));
     if rel.ends_with(".rs")
+        && may_define
         && let Ok(ast) = syn::parse_file(raw)
         && !is_cfg_test_attr(&ast.attrs)
     {

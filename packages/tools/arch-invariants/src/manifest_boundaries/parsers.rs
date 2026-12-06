@@ -295,7 +295,7 @@ pub fn extract_swift_path_refs(manifest: &str, raw: &str) -> Vec<ManifestRef> {
     let mut out = Vec::new();
     let mut cursor = 0usize;
     let mut line = 1usize;
-    for span in lex_spans(Lang::Swift, raw) {
+    for span in lex_spans(Lang::Swift, raw).iter() {
         if span.kind != SpanKind::Literal {
             continue;
         }

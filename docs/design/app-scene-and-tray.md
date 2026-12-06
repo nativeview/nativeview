@@ -12,7 +12,7 @@
 > - Slices 3 & 4 (Windows & Linux `app-scene` parity, single-source `WindowManagerHost`, Qt OS-unified `desktop-menu`): `0684ca85b`, `0569a6977`
 > - Slice 2 (macOS `app-scene/apple`, `macos-shell`, `swiftui-kit`, `skia-shell` hibernation/multi-surface, promoted to `packages/modules/app-scene/example`): `a4ccb882b`
 >
-> **Note:** All 7 invariants in §8 (`[INV:...]`) are promoted into `docs/architecture.md` (ADR-015) and mechanically enforced (`GuardStrength::Enforced`) in `packages/tools/arch-invariants/tests/app_scene_invariants.rs`.
+> **Note:** All 7 invariants in §8 (`[INV:...]`) are promoted into `docs/architecture.md` (ADR-015) and mechanically enforced (`GuardStrength::Enforced`) in `packages/tools/arch-invariants/tests/suite/app_scene_invariants.rs`.
 
 ---
 

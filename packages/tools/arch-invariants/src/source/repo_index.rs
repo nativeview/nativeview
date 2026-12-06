@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use guppy::graph::PackageGraph;
 use guppy::MetadataCommand;
@@ -69,6 +69,8 @@ pub struct RepoIndex {
     /// Planned files laid over the working tree (path → content); empty for the live index.
     overlay: BTreeMap<String, String>,
     text_cache: RwLock<BTreeMap<String, Option<String>>>,
+    /// Memo of [`DiskTree::files_under`] per directory: every guard walks the same trees.
+    walk_cache: Mutex<BTreeMap<String, Arc<Vec<String>>>>,
     rust_kinds: OnceLock<rust_modules::RustFileKinds>,
 }
 
@@ -96,6 +98,7 @@ impl RepoIndex {
             graph,
             overlay,
             text_cache: RwLock::new(text_cache),
+            walk_cache: Mutex::default(),
             rust_kinds: OnceLock::new(),
         }
     }
@@ -172,7 +175,11 @@ impl RepoIndex {
 
     pub fn files_under(&self, dir: &str) -> Vec<String> {
         let prefix = dir_prefix(dir);
-        let mut files: BTreeSet<String> = self.disk.files_under(dir).into_iter().collect();
+        let walked = {
+            let mut cache = self.walk_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            Arc::clone(cache.entry(dir.to_string()).or_insert_with(|| Arc::new(self.disk.files_under(dir))))
+        };
+        let mut files: BTreeSet<String> = walked.iter().cloned().collect();
         files.extend(self.overlay.keys().filter(|r| r.starts_with(&prefix)).cloned());
         files.into_iter().collect()
     }

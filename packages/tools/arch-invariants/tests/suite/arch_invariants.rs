@@ -1,5 +1,5 @@
 //! Workspace architectural invariant suite: crate DAG boundaries and cross-file `syn` AST checks
-//! (see `tests/unit_tests/` for synthetic positive/negative unit tests).
+//! (see `tests/suite/unit_tests/` for synthetic positive/negative unit tests).
 
 use nativeview_arch_invariants::{
     assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, core_tables_guard, dag,

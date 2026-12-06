@@ -46,6 +46,10 @@ impl RustFileKinds {
                 continue;
             }
             let Some(text) = tree.read_text(&rel) else { continue };
+            // A file declares child modules only through the `mod` keyword.
+            if !text.contains("mod") {
+                continue;
+            }
             let Ok(ast) = syn::parse_file(&text) else { continue };
             let exists = |p: &str| tree.is_file(p);
             for child in declared_files(&rel, mod_rs, &ast.items, &exists) {
