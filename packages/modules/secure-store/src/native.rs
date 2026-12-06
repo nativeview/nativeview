@@ -4,7 +4,7 @@
 //! - Linux (Freedesktop Secret Service via GIO GDBus): `linux/core.c`
 //! - Other targets / headless Linux without GIO: honest [`ServiceError::Unsupported`].
 
-use nativeview_host_services::ServiceError;
+use nativeview_abi::NvModStatus;
 
 use crate::{validate_key, SecureStoreBackend};
 
@@ -19,19 +19,19 @@ impl NativeSecureStore {
 }
 
 impl SecureStoreBackend for NativeSecureStore {
-    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, ServiceError> {
+    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
         validate_key(service, account)?;
-        platform::get(service, account)
+        platform::get(service, account).map_err(NvModStatus::from)
     }
 
-    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), ServiceError> {
+    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NvModStatus> {
         validate_key(service, account)?;
-        platform::set(service, account, secret)
+        platform::set(service, account, secret).map_err(NvModStatus::from)
     }
 
-    fn delete(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
+    fn delete(&self, service: &str, account: &str) -> Result<bool, NvModStatus> {
         validate_key(service, account)?;
-        platform::delete(service, account)
+        platform::delete(service, account).map_err(NvModStatus::from)
     }
 }
 
@@ -439,7 +439,7 @@ mod platform {
 #[cfg(all(test, target_os = "macos"))]
 mod apple_core_tests {
     use crate::{NativeSecureStore, SecureStoreBackend};
-    use nativeview_host_services::ServiceError;
+    use nativeview_abi::NvModStatus;
 
     struct CleanupGuard {
         svc: String,
@@ -478,7 +478,7 @@ mod apple_core_tests {
                 assert!(!store.delete(&svc, &acct).unwrap());
                 assert_eq!(store.get(&svc, &acct).unwrap(), None);
             }
-            Err(ServiceError::PermissionDenied | ServiceError::IoError(_)) => {
+            Err(NvModStatus::PermissionDenied | NvModStatus::IoError) => {
                 // Headless locked CI keychains may refuse writes; key validation is tested elsewhere.
             }
             Err(other) => panic!("unexpected Keychain error: {other:?}"),

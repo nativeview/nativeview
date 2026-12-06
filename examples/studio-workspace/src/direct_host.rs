@@ -26,9 +26,7 @@ use nativeview_linking::{
 };
 use nativeview_reactive::{ScopeId, create_effect, provide_context_in_scope, try_use_context};
 #[cfg(feature = "secure-store")]
-use nativeview_secure_store::spec::SecureStoreBackend as DirectSecureStoreOps;
-#[cfg(feature = "secure-store")]
-use nativeview_secure_store::{DirectSecureStoreClient, SecureStoreBackend};
+use nativeview_secure_store::{DirectSecureStoreClient, SecureStoreBackend, SecureStoreService};
 use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
     DirectSystemEnvClient, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
@@ -300,7 +298,7 @@ fn secret_slots<'a>(
 #[cfg(feature = "secure-store")]
 pub fn secure_store_available(host: Option<&DirectHostHandle>, slots: Option<&ServiceSlots>) -> bool {
     direct_client!(host, DirectSecureStoreClient).is_some()
-        || secret_slots(host, slots).is_some_and(|s| s.get::<dyn SecureStoreBackend>().is_some())
+        || secret_slots(host, slots).is_some_and(|s| s.get::<SecureStoreService>().is_some())
 }
 
 #[cfg(feature = "secure-store")]
@@ -308,7 +306,7 @@ pub fn secure_store_get(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Result<Option<Vec<u8>>, ServiceError> {
-    direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => SecureStoreBackend, |b| {
+    direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => value SecureStoreService, |b| {
         b.get(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT)
     })
 }
@@ -319,7 +317,7 @@ pub fn secure_store_set(
     slots: Option<&ServiceSlots>,
     secret: &[u8],
 ) -> Result<(), ServiceError> {
-    direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => SecureStoreBackend, |b| {
+    direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => value SecureStoreService, |b| {
         b.set(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT, secret)
     })
 }
@@ -329,7 +327,7 @@ pub fn secure_store_delete(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Result<bool, ServiceError> {
-    direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => SecureStoreBackend, |b| {
+    direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => value SecureStoreService, |b| {
         b.delete(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT)
     })
 }

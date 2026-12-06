@@ -40,7 +40,7 @@ use nativeview_motion_skia::MotionDriver;
 use nativeview_progress_skia::ProgressSkiaSystem;
 use nativeview_scroll_physics::{PlatformScrollPhysics, ScrollPhysics};
 use nv_runtime::direct::nv_runtime_direct_event_sink;
-use nativeview_secure_store::{box_secure_store_backend_host_ops, NativeSecureStore, SecureStoreBackend};
+use nativeview_secure_store::{NativeSecureStore, SecureStoreService};
 use nativeview_store::NvTable;
 use nativeview_svg_skia::SvgSkiaSystem;
 use nativeview_text_input_skia::TextInputSkiaSystem;
@@ -123,7 +123,7 @@ fn register_direct_ops(slots: &ServiceSlots, native_camera: Option<&NativeCamera
     let mut guards = Vec::with_capacity(9);
     if let Some(s) = slots.get::<ClipboardService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(b) = slots.get_arc::<dyn FilesystemBackend>() { guards.push(register_guard(box_filesystem_backend_host_ops(b))); }
-    if let Some(b) = slots.get_arc::<dyn SecureStoreBackend>() { guards.push(register_guard(box_secure_store_backend_host_ops(b))); }
+    if let Some(s) = slots.get::<SecureStoreService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<LinkingService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<SystemEnvService>() { guards.push(register_guard(s.host_ops())); }
     if let Some(s) = slots.get::<HapticsService>() { guards.push(register_guard(s.host_ops())); }
@@ -217,7 +217,7 @@ impl SkiaHostServices {
         let slots = ServiceSlots::builder()
             .set_value(ClipboardService::new(Arc::clone(&native_clipboard)))
             .set::<dyn FilesystemBackend>(native_fs)
-            .set::<dyn SecureStoreBackend>(Arc::new(NativeSecureStore::new()))
+            .set::<SecureStoreService>(Arc::new(SecureStoreService::new(Arc::new(NativeSecureStore::new()))))
             .set_value(LinkingService::new(Arc::clone(&native_linking)))
             .set_value(SystemEnvService::new(Arc::clone(&cached_env)))
             .set::<HapticsService>(Arc::new(HapticsService::new(Arc::new(NativeHaptics::new()))))

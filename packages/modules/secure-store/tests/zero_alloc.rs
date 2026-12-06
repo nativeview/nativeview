@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nativeview_abi::{NvModStatus, SurfaceToken};
-use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+use nativeview_host_services::ServiceSlotsBuilder;
 use nativeview_secure_store::spec::wire::{dispatch_secure_store_wire, WireSecureStoreClient};
-use nativeview_secure_store::spec::SecureStoreBackend as GeneratedSecureStoreBackend;
 use nativeview_secure_store::{
-    box_secure_store_backend_host_ops, validate_key, DirectSecureStoreClient, SecureStoreBackend,
+    box_secure_store_host_ops, validate_key, DirectSecureStoreClient, SecureStoreBackend,
+    SecureStoreService,
 };
 
 use nativeview_test_support::count_allocs;
@@ -19,39 +19,23 @@ nativeview_test_support::install_counting_allocator!();
 struct NoAllocSecureStore;
 
 impl SecureStoreBackend for NoAllocSecureStore {
-    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, ServiceError> {
+    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
         validate_key(service, account)?;
         Ok(None)
     }
 
-    fn set(&self, service: &str, account: &str, _secret: &[u8]) -> Result<(), ServiceError> {
+    fn set(&self, service: &str, account: &str, _secret: &[u8]) -> Result<(), NvModStatus> {
         validate_key(service, account)?;
         Ok(())
     }
 
-    fn delete(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
+    fn delete(&self, service: &str, account: &str) -> Result<bool, NvModStatus> {
         validate_key(service, account)?;
         Ok(true)
     }
 }
 
-struct GenAdapter(Arc<NoAllocSecureStore>);
-
-impl GeneratedSecureStoreBackend for GenAdapter {
-    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
-        self.0.get(service, account).map_err(NvModStatus::from)
-    }
-    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NvModStatus> {
-        self.0
-            .set(service, account, secret)
-            .map_err(NvModStatus::from)
-    }
-    fn delete(&self, service: &str, account: &str) -> Result<bool, NvModStatus> {
-        self.0.delete(service, account).map_err(NvModStatus::from)
-    }
-}
-
-struct InlineWireTransport(GenAdapter);
+struct InlineWireTransport(Arc<NoAllocSecureStore>);
 
 impl ByteTransport for InlineWireTransport {
     fn call_sync(
@@ -61,7 +45,7 @@ impl ByteTransport for InlineWireTransport {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        dispatch_secure_store_wire(&self.0, method_id, req, on_reply)
+        dispatch_secure_store_wire(&*self.0, method_id, req, on_reply)
     }
 
     fn call_async(
@@ -85,16 +69,16 @@ fn secure_store_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
 
     let backend = Arc::new(NoAllocSecureStore);
     let slots = ServiceSlotsBuilder::new()
-        .set::<dyn SecureStoreBackend>(backend.clone())
+        .set::<SecureStoreService>(Arc::new(SecureStoreService::new(backend.clone())))
         .build();
-    let owned_ops = box_secure_store_backend_host_ops(backend.clone());
+    let owned_ops = box_secure_store_host_ops(backend.clone());
     let direct = DirectSecureStoreClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
-    let wire = WireSecureStoreClient::new(InlineWireTransport(GenAdapter(backend)));
+    let wire = WireSecureStoreClient::new(InlineWireTransport(backend));
 
     let (_, allocs) = count_allocs(|| {
         for _ in 0..64 {
-            let svc = slots.get::<dyn SecureStoreBackend>().unwrap();
+            let svc = slots.get::<SecureStoreService>().unwrap();
             assert_eq!(svc.get(black_box("app.nv"), black_box("tok")).unwrap(), None);
             svc.set(black_box("app.nv"), black_box("tok"), black_box(b"secret"))
                 .unwrap();

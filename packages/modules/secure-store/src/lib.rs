@@ -13,13 +13,14 @@ pub mod spec;
 pub mod native;
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 pub use spec::{
     box_secure_store_host_ops, DirectSecureStoreClient, NvModSecureStoreHostOps,
+    SecureStoreBackend, SecureStoreContract, SecureStoreProvider, SecureStoreService,
     NV_MOD_SECURE_STORE_SCHEMA_HASH, NV_MOD_SECURE_STORE_SERVICE_ID,
 };
-use nativeview_abi::{NvModStatus, OwnedHostOps};
+use nativeview_abi::NvModStatus;
 use nativeview_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_SECURE_STORE};
 
 #[cfg(feature = "native")]
@@ -44,64 +45,52 @@ pub fn validate_key(service: &str, account: &str) -> Result<(), ServiceError> {
     Ok(())
 }
 
-/// Direct typed in-process backend for OS Keychain / Credential Manager storage.
-pub trait SecureStoreBackend: Send + Sync {
-    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, ServiceError>;
-    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), ServiceError>;
-    fn delete(&self, service: &str, account: &str) -> Result<bool, ServiceError>;
+/// Secure-store spec contract (`contract = "crate::SecureStoreRules"`): validates `(service, account)`
+/// keys and normalizes `NotFound` to `Ok(None)` on `get` and `Ok(false)` on `delete`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SecureStoreRules;
+
+impl SecureStoreContract for SecureStoreRules {
+    #[inline]
+    fn get(
+        service: &str,
+        account: &str,
+        mut next: impl FnMut(&str, &str) -> Result<Option<Vec<u8>>, NvModStatus>,
+    ) -> Result<Option<Vec<u8>>, NvModStatus> {
+        validate_key(service, account)?;
+        match next(service, account) {
+            Err(NvModStatus::NotFound) => Ok(None),
+            other => other,
+        }
+    }
+
+    #[inline]
+    fn set(
+        service: &str,
+        account: &str,
+        secret: &[u8],
+        mut next: impl FnMut(&str, &str, &[u8]) -> Result<(), NvModStatus>,
+    ) -> Result<(), NvModStatus> {
+        validate_key(service, account)?;
+        next(service, account, secret)
+    }
+
+    #[inline]
+    fn delete(
+        service: &str,
+        account: &str,
+        mut next: impl FnMut(&str, &str) -> Result<bool, NvModStatus>,
+    ) -> Result<bool, NvModStatus> {
+        validate_key(service, account)?;
+        match next(service, account) {
+            Err(NvModStatus::NotFound) => Ok(false),
+            other => other,
+        }
+    }
 }
 
-impl ServiceSlot for dyn SecureStoreBackend {
+impl ServiceSlot for SecureStoreService {
     const SLOT: ServiceSlotId = SLOT_SECURE_STORE;
-}
-
-#[inline]
-fn normalize_get_result(res: Result<Option<Vec<u8>>, ServiceError>) -> Result<Option<Vec<u8>>, ServiceError> {
-    match res {
-        Ok(secret) => Ok(secret),
-        Err(ServiceError::NotFound) => Ok(None),
-        Err(err) => Err(err),
-    }
-}
-
-#[inline]
-fn normalize_delete_result(res: Result<bool, ServiceError>) -> Result<bool, ServiceError> {
-    match res {
-        Ok(deleted) => Ok(deleted),
-        Err(ServiceError::NotFound) => Ok(false),
-        Err(err) => Err(err),
-    }
-}
-
-struct OwnedBackendAdapter<B: SecureStoreBackend + ?Sized>(Arc<B>);
-
-impl<B: SecureStoreBackend + ?Sized> spec::SecureStoreBackend for OwnedBackendAdapter<B> {
-    #[inline]
-    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
-        validate_key(service, account).map_err(NvModStatus::from)?;
-        normalize_get_result(self.0.get(service, account)).map_err(NvModStatus::from)
-    }
-
-    #[inline]
-    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NvModStatus> {
-        validate_key(service, account).map_err(NvModStatus::from)?;
-        self.0
-            .set(service, account, secret)
-            .map_err(NvModStatus::from)
-    }
-
-    #[inline]
-    fn delete(&self, service: &str, account: &str) -> Result<bool, NvModStatus> {
-        validate_key(service, account).map_err(NvModStatus::from)?;
-        normalize_delete_result(self.0.delete(service, account)).map_err(NvModStatus::from)
-    }
-}
-
-/// Boxes any [`SecureStoreBackend`] into a Direct-First C-ABI [`NvModSecureStoreHostOps`] table.
-pub fn box_secure_store_backend_host_ops<B: SecureStoreBackend + ?Sized + 'static>(
-    backend: Arc<B>,
-) -> OwnedHostOps<NvModSecureStoreHostOps> {
-    box_secure_store_host_ops(Arc::new(OwnedBackendAdapter(backend)))
 }
 
 /// Deterministic in-memory [`SecureStoreBackend`] for tests and headless environments.
@@ -117,20 +106,20 @@ impl MemorySecureStore {
 }
 
 impl SecureStoreBackend for MemorySecureStore {
-    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, ServiceError> {
+    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
         validate_key(service, account)?;
         let secrets = self.secrets.lock().unwrap_or_else(|e| e.into_inner());
         Ok(secrets.get(&(service.to_owned(), account.to_owned())).cloned())
     }
 
-    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), ServiceError> {
+    fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NvModStatus> {
         validate_key(service, account)?;
         let mut secrets = self.secrets.lock().unwrap_or_else(|e| e.into_inner());
         secrets.insert((service.to_owned(), account.to_owned()), secret.to_vec());
         Ok(())
     }
 
-    fn delete(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
+    fn delete(&self, service: &str, account: &str) -> Result<bool, NvModStatus> {
         validate_key(service, account)?;
         let mut secrets = self.secrets.lock().unwrap_or_else(|e| e.into_inner());
         Ok(secrets

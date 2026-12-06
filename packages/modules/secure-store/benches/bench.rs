@@ -14,12 +14,11 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nativeview_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
     use nativeview_abi::{NvModStatus, SurfaceToken};
-    use nativeview_host_services::{ServiceError, ServiceSlotsBuilder};
+    use nativeview_host_services::ServiceSlotsBuilder;
     use nativeview_secure_store::spec::wire::{dispatch_secure_store_wire, WireSecureStoreClient};
-    use nativeview_secure_store::spec::SecureStoreBackend as GeneratedSecureStoreBackend;
     use nativeview_secure_store::{
-        box_secure_store_backend_host_ops, validate_key, DirectSecureStoreClient,
-        SecureStoreBackend,
+        box_secure_store_host_ops, validate_key, DirectSecureStoreClient, SecureStoreBackend,
+        SecureStoreService,
     };
 
     #[derive(Default)]
@@ -29,50 +28,28 @@ mod native {
 
     impl SecureStoreBackend for BenchSecureStore {
         #[inline(never)]
-        fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, ServiceError> {
+        fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
             validate_key(service, account)?;
             self.ops.fetch_add(1, Ordering::Relaxed);
             Ok(None)
         }
 
         #[inline(never)]
-        fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), ServiceError> {
+        fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NvModStatus> {
             validate_key(service, account)?;
             self.ops.fetch_add(secret.len(), Ordering::Relaxed);
             Ok(())
         }
 
         #[inline(never)]
-        fn delete(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
+        fn delete(&self, service: &str, account: &str) -> Result<bool, NvModStatus> {
             validate_key(service, account)?;
             self.ops.fetch_add(1, Ordering::Relaxed);
             Ok(true)
         }
     }
 
-    struct GenAdapter(Arc<BenchSecureStore>);
-
-    impl GeneratedSecureStoreBackend for GenAdapter {
-        #[inline]
-        fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
-            validate_key(service, account).map_err(NvModStatus::from)?;
-            self.0.get(service, account).map_err(NvModStatus::from)
-        }
-        #[inline]
-        fn set(&self, service: &str, account: &str, secret: &[u8]) -> Result<(), NvModStatus> {
-            validate_key(service, account).map_err(NvModStatus::from)?;
-            self.0
-                .set(service, account, secret)
-                .map_err(NvModStatus::from)
-        }
-        #[inline]
-        fn delete(&self, service: &str, account: &str) -> Result<bool, NvModStatus> {
-            validate_key(service, account).map_err(NvModStatus::from)?;
-            self.0.delete(service, account).map_err(NvModStatus::from)
-        }
-    }
-
-    struct FencedWireTransport(GenAdapter);
+    struct FencedWireTransport(Arc<BenchSecureStore>);
 
     impl ByteTransport for FencedWireTransport {
         #[inline(never)]
@@ -84,7 +61,7 @@ mod native {
             on_reply: &mut dyn FnMut(&[u8]),
         ) -> Result<(), TransportError> {
             let _ = black_box(service_id);
-            dispatch_secure_store_wire(&self.0, black_box(method_id), black_box(req), |reply| {
+            dispatch_secure_store_wire(&*self.0, black_box(method_id), black_box(req), |reply| {
                 on_reply(black_box(reply));
             })
         }
@@ -103,13 +80,13 @@ mod native {
     fn bench_secure_store(c: &mut Criterion) {
         let backend = Arc::new(BenchSecureStore::default());
         let slots = ServiceSlotsBuilder::new()
-            .set::<dyn SecureStoreBackend>(backend.clone())
+            .set::<SecureStoreService>(Arc::new(SecureStoreService::new(backend.clone())))
             .build();
-        let cached = slots.get::<dyn SecureStoreBackend>().expect("slot");
-        let owned_ops = box_secure_store_backend_host_ops(backend.clone());
+        let cached = slots.get::<SecureStoreService>().expect("slot");
+        let owned_ops = box_secure_store_host_ops(backend.clone());
         let direct = DirectSecureStoreClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
             .expect("valid host ops");
-        let wire = WireSecureStoreClient::new(FencedWireTransport(GenAdapter(backend.clone())));
+        let wire = WireSecureStoreClient::new(FencedWireTransport(backend.clone()));
 
         let mut g = c.benchmark_group("secure_store_delete");
         g.bench_function("service_slots_cached", |b| {
@@ -123,7 +100,7 @@ mod native {
         });
         g.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
-                let svc = slots.get::<dyn SecureStoreBackend>().expect("slot");
+                let svc = slots.get::<SecureStoreService>().expect("slot");
                 black_box(svc.delete(black_box("app.nv"), black_box("token")).expect("delete"))
             });
         });
@@ -161,7 +138,7 @@ mod native {
         });
         g2.bench_function("service_slots_lookup", |b| {
             b.iter(|| {
-                let svc = slots.get::<dyn SecureStoreBackend>().expect("slot");
+                let svc = slots.get::<SecureStoreService>().expect("slot");
                 svc.set(
                     black_box("app.nv"),
                     black_box("token"),

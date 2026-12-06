@@ -37,8 +37,9 @@ use nativeview_interop::{
 use nativeview_linking::spec::LinkingBackend as DirectLinkingOps;
 use nativeview_linking::{DirectLinkingClient, LinkingService, MemoryLinking};
 use nv_runtime::direct::{next_global_reload_gen, DirectSurfaceBinding};
-use nativeview_secure_store::spec::SecureStoreBackend as DirectSecureStoreOps;
-use nativeview_secure_store::{DirectSecureStoreClient, MemorySecureStore, SecureStoreBackend};
+use nativeview_secure_store::{
+    DirectSecureStoreClient, MemorySecureStore, SecureStoreBackend, SecureStoreService,
+};
 use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
     ColorScheme, ContrastLevel, DirectSystemEnvClient, LocaleSnapshot, MemorySystemEnv,
@@ -92,7 +93,7 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
     let slots = ServiceSlots::builder()
         .set_value(ClipboardService::new(Arc::new(MemoryClipboard::new())))
         .set::<dyn FilesystemBackend>(fs)
-        .set::<dyn SecureStoreBackend>(Arc::new(MemorySecureStore::new()))
+        .set::<SecureStoreService>(Arc::new(SecureStoreService::new(Arc::new(MemorySecureStore::new()))))
         .set_value(LinkingService::new(Arc::clone(&linking)))
         .set_value(SystemEnvService::new(sys_env))
         .set::<HapticsService>(Arc::new(HapticsService::new(Arc::clone(&haptics))))

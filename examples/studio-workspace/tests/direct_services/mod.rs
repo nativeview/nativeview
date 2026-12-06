@@ -50,7 +50,7 @@ pub use nativeview_linking::{
 };
 pub use nv_runtime::{CAbiAppAdapter, RuntimeApp};
 pub use nativeview_secure_store::{
-    box_secure_store_backend_host_ops, MemorySecureStore, NvModSecureStoreHostOps,
+    box_secure_store_host_ops, MemorySecureStore, NvModSecureStoreHostOps,
     SecureStoreBackend, NV_MOD_SECURE_STORE_SCHEMA_HASH, NV_MOD_SECURE_STORE_SERVICE_ID,
 };
 pub use nativeview_studio_workspace_app::collab::try_use_studio_sync;
@@ -289,20 +289,20 @@ impl CountingSecureStore {
 }
 
 impl SecureStoreBackend for CountingSecureStore {
-    fn set(&self, service: &str, account: &str, value: &[u8]) -> Result<(), ServiceError> {
+    fn set(&self, service: &str, account: &str, value: &[u8]) -> Result<(), NvModStatus> {
         self.set_calls.fetch_add(1, Ordering::AcqRel);
         self.inner.set(service, account, value)
     }
 
-    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, ServiceError> {
+    fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NvModStatus> {
         self.get_calls.fetch_add(1, Ordering::AcqRel);
         self.inner.get(service, account)
     }
 
-    fn delete(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
+    fn delete(&self, service: &str, account: &str) -> Result<bool, NvModStatus> {
         self.delete_calls.fetch_add(1, Ordering::AcqRel);
         if let Some(err) = self.fail_delete.lock().expect("fail_delete lock").clone() {
-            return Err(err);
+            return Err(NvModStatus::from(err));
         }
         self.inner.delete(service, account)
     }
@@ -342,7 +342,7 @@ impl FullMockDirectEnv {
             linking_ops: box_linking_host_ops(Arc::clone(&linking)),
             haptics_ops: box_haptics_host_ops(Arc::clone(&haptics)),
             fs_ops: box_filesystem_host_ops(Arc::clone(&fs)),
-            secure_ops: box_secure_store_backend_host_ops(Arc::clone(&secure)),
+            secure_ops: box_secure_store_host_ops(Arc::clone(&secure)),
             clip,
             menu,
             linking,

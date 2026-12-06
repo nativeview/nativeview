@@ -5,7 +5,8 @@ pub mod ffi {
         name = "SecureStore",
         binding = "direct",
         impl = "host",
-        interface_id = 0x0012
+        interface_id = 0x0012,
+        contract = "crate::SecureStoreRules"
     )]
     pub trait SecureStoreSpec {
         /// Retrieves a stored secret for `(service, account)` (`Ok(None)` when absent).
