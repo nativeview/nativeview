@@ -114,12 +114,13 @@ void test_pointer_hover_links_and_picking() {
   NV_CHECK(h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_DOWN)->ev, 0u) == float(down_at.x()) &&
             h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_UP)->ev, 1u) == float(down_at.y()));
 
-  // Hover: enter once, move, leave when moving off; cursors follow.
+  // Hover: the press already entered kHover (core emits `PointerEnter` on the down sample, W3C
+  // `pointerover` / `pointerenter` before `pointerdown`), so the moves add no second enter.
   q.move(hover.topLeft() + QPointF(3, 4));
   q.move(hover.topLeft() + QPointF(7, 8));
   NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_ENTER, kHover) == 1u &&
             app.count(NV_INTERACTION_EVENT_POINTER_MOVE, kHover) >= 2u);
-  NV_CHECK(h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_ENTER)->ev, 0u) == float(hover.left() + 3.0) &&
+  NV_CHECK(h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_ENTER)->ev, 0u) == float(down_at.x()) &&
             h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_MOVE)->ev, 1u) == float(hover.top() + 8.0));
   NV_CHECK(item.cursor().shape() == Qt::OpenHandCursor);
   q.move(q.center(kLink));
