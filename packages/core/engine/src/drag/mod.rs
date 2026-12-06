@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 
 use nativeview_abi::{
     DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, NodeId,
-    MAX_DRAG_FILES,
+    starts_with_ignore_ascii_case, MAX_DRAG_FILES,
 };
 use nativeview_tables::tables::{DragAcceptMask, DropEffect};
 
@@ -180,8 +180,7 @@ pub const fn drag_enter_leave_metas(
 pub fn build_internal_drag_payload(mime: &str, data: &str) -> DragPayload {
     let effective_mime = if mime.is_empty() { "text/plain" } else { mime };
     let is_uri_list = effective_mime.eq_ignore_ascii_case("text/uri-list");
-    let is_text =
-        effective_mime.len() >= 5 && effective_mime.as_bytes()[..5].eq_ignore_ascii_case(b"text/");
+    let is_text = starts_with_ignore_ascii_case(effective_mime, "text/");
     let uris = if is_uri_list && !data.is_empty() {
         parse_uri_list(data, MAX_DRAG_FILES)
     } else {

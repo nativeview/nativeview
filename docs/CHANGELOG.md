@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Green `cargo test --workspace` & Gate Suites
+
+- **Security:** `is_safe_web_attr` again rejects engine-reserved `data-nv-*` attributes (`data-nv-id` hydration-id spoofing, `data-nv-ssr`, `data-nv-hydrated`, …) outside the public allowlist. The `data-nve-` → `data-nv-` rename (`9b8aa12dc`) kept the hand-written slice length `[..9]` for an 8-byte prefix, so the check never matched. Prefix tests now use `nativeview_abi::starts_with_ignore_ascii_case` (also in `engine/drag`).
+- `#[nativeview_hybrid_spec]` on a non-module item is rejected as `not valid on a trait` again: the marker filter only looked at the `nv_hybrid_` prefix, which the renamed spec attribute no longer shares.
+- `@nativeview/host` gained a `@nativeview/source` export condition (→ `src/*.ts`); the codegen TS/Node e2e tests resolve it via `customConditions`, so they no longer need the unbuilt `dist/` that the npm publish prep (`058551402`) made `exports` point at.
+- `import_rn` resolves RN 0.87+ `CodegenTypes.*`-qualified names (`WithDefault`, `DirectEventHandler`, …) through one `unqualified()` helper; events in namespaced specs were imported as props.
+- Outdated test expectations rewritten: RN 0.87+ `CodegenTypes.*` names (`0f94dee45`), the single-sourced `DirectClientCore::on_surface_teardown` guard, the post-redesign docs-site layout (one `index.html` per sitemap route, `examples/_islands/` instead of `_runtime/`), SVG `currentColor` E2E paints read from computed style (`var(--nv-svg-tint)`, `2b1fbd322`).
+- Module scaffold `--component` emits `#[nv_table(priority = 100)]` (the derive key since Slice M0) instead of `realization_priority`.
+- `RuntimeModules` swap drops the old module at scope end (no `drop_non_drop` without `dynamic-loader`); native-only hydration-simulator tests are gated off wasm32, and the WASM suite now type-checks `nativeview-web-shell` / `nativeview-backend-web` test targets on wasm32.
+
+---
+
 ## Green `ast-grep scan`: Hand-Rolled Byte Decoding → `nativeview-codec`
 
 - All 40 `ast-grep scan` errors fixed at the root (no rule, glob or ignore changed). 36 `rust-no-private-slice-byte-readers`: every hand-rolled `from_le_bytes` decode outside the Tier-1 allowlist now goes through `ByteReader` or a codec helper — `StateSlab` snapshot header/slot headers/words (`SlotHeader::decode_le(&mut ByteReader)`, `From<CodecError> for SnapshotError`), scene-fact node-id / `F32x4` validation, P010 CPU decode (one `Y` and one `CbCr` reader per row; chroma read once per pixel pair), `FrameAck` payload, `custom_event_f64`, camera-web RGBA frame header (now overflow-checked), `nv.res.image_src` guard in the widgets publisher, `NV_OP001` outbox envelope, widget action payload words, SVG flat header/words, chart hash sink, and the CLI APK ZIP EOCD (now overflow-checked).

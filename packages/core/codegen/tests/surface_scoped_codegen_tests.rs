@@ -2,6 +2,10 @@
 
 use nativeview_codegen::{generate_hybrid_all, parse_hybrid_rust_spec, HybridTarget};
 
+/// Generated direct clients forward teardown to `DirectClientCore`, which canonicalizes the token
+/// and drops the null surface once for every module.
+const TEARDOWN_FORWARD: &str = "fn on_surface_teardown(&self, surface: nativeview_abi::SurfaceToken) { self.0.on_surface_teardown(surface); }";
+
 const SPEC_PLAIN: &str = r#"
 #[nativeview_hybrid_macros::nativeview_hybrid_spec]
 pub mod probe {
@@ -105,9 +109,11 @@ fn surface_scoped_true_emits_teardown_and_surface_forwarding_across_targets() {
     ));
     assert!(rust.contains("NV_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
     assert!(rust.contains("impl DirectProbeClient"));
-    assert!(rust.contains("let _nv_s = surface.canonicalize();\n        if _nv_s.is_null() { return; }"));
-    assert!(rust.contains("_nv_alloc(env.env_ctx, surface.canonicalize(), _nv_local_id"));
-    assert!(rust.contains("pub fn dispatch_probe_wire<B: super::ProbeBackend + ?Sized>(\n        backend: &B,\n        surface: nativeview_abi::SurfaceToken,"));
+    // The canonicalize + null-surface guard is single-sourced in `DirectClientCore::on_surface_teardown`.
+    assert!(rust.contains(TEARDOWN_FORWARD));
+    assert!(rust.contains("self.0.call_async_on(surface.canonicalize(), move |_nv_st, _nv_payload|"));
+    // The wire dispatcher signature is emitted on a single line.
+    assert!(rust.contains("pub fn dispatch_probe_wire<B: super::ProbeBackend + ?Sized>(backend: &B, surface: nativeview_abi::SurfaceToken, method_id: u32,"));
 
     let c_hdr = find("HybridAbi.generated.h");
     assert!(c_hdr.contains("NvDirectSurfaceTeardownFn on_surface_teardown;"));
@@ -251,9 +257,11 @@ pub mod async_scoped {
     assert!(!rust.contains("pub trait AsyncScopedBackend"));
     assert!(rust.contains("pub trait AsyncScopedAsyncBackend"));
     assert!(rust.contains("fn on_surface_teardown(&self, _surface: nativeview_abi::SurfaceToken) {}"));
-    assert!(rust.contains("<B as AsyncScopedAsyncBackend>::on_surface_teardown("));
-    assert!(rust.contains("let _nv_s = surface.canonicalize();\n        if _nv_s.is_null() { return; }"));
-    assert!(rust.contains("_nv_alloc(env.env_ctx, surface.canonicalize(), _nv_local_id"));
+    assert!(rust.contains(
+        "nativeview_abi::run_boxed_async_teardown::<B>(_nv_host_ctx, _nv_surface, <B as AsyncScopedAsyncBackend>::on_surface_teardown)"
+    ));
+    assert!(rust.contains(TEARDOWN_FORWARD));
+    assert!(rust.contains("self.0.call_async_on(surface.canonicalize(), move |_nv_st, _nv_payload|"));
     assert!(rust.contains("NV_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
 
     let dart = find(".generated.dart");

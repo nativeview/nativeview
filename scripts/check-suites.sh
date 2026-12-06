@@ -312,6 +312,8 @@ suite_rust_rpc_hyper_matrix() {
 check_web_shell_wasm_matrix() {
   cd "$REPO_ROOT"
   cargo check --locked -p nativeview-web-shell --target wasm32-unknown-unknown
+  # Test targets too: `wasm_dom_tests` checks the wasm_bindgen entrypoints on wasm32.
+  cargo check --locked -p nativeview-web-shell -p nativeview-backend-web --tests --target wasm32-unknown-unknown
   cargo check --locked -p nativeview-web-shell --no-default-features --features app-studio --target wasm32-unknown-unknown
   cargo check --locked -p nativeview-web-shell --no-default-features --features app-kitchen-sink --target wasm32-unknown-unknown
   cargo check --locked -p nativeview-web-shell --no-default-features --features app-issues --target wasm32-unknown-unknown

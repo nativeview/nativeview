@@ -19,9 +19,10 @@ pub const SAFE_MODULE_ATTRS: &[&str] = &[
     "deprecated",
 ];
 
-/// The `nv_hybrid_*` markers this frontend understands; any other `nv_hybrid_*` is a typo.
+/// The markers this frontend understands: `#[nativeview_hybrid_spec]` plus the `nv_hybrid_*`
+/// item markers; any other `nv_hybrid_*` is a typo.
 const MARKERS: &[&str] = &[
-    "nativeview_hybrid_spec",
+    super::SPEC_ATTR,
     "nv_hybrid_enum",
     "nv_hybrid_struct",
     "nv_hybrid_union",
@@ -142,7 +143,9 @@ pub(super) fn check_markers(
             seen.push(name);
             continue;
         }
-        if !name.starts_with("nv_hybrid_") {
+        // The spec attribute does not share the `nv_hybrid_` prefix: match it by name so a
+        // misplaced `#[nativeview_hybrid_spec]` is rejected instead of silently skipped.
+        if !name.starts_with("nv_hybrid_") && name != super::SPEC_ATTR {
             continue;
         }
         if !MARKERS.contains(&name.as_str()) {

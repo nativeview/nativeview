@@ -202,7 +202,7 @@ fn scaffolded_modules_pass_every_repository_guard() {
                 .find(|f| f.rel == format!("packages/modules/{}/src/lib.rs", plan.name.kebab))
                 .expect("component src/lib.rs");
             assert!(
-                lib_rs.content.contains("priority = 100"),
+                lib_rs.content.contains("priority = 100)]"),
                 "[INV:module-scaffold-roundtrip] --component must set #[nv_table(priority = 100)] in {}",
                 lib_rs.rel
             );

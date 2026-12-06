@@ -1,4 +1,5 @@
-#![cfg(all(feature = "ssr", feature = "hydrate"))]
+// Native headless hydration simulator only (`hydrate/native.rs`).
+#![cfg(all(feature = "ssr", feature = "hydrate", not(target_arch = "wasm32")))]
 //! `<QuerySuspense>` wrapper placement (`data-nv-suspense` > `data-nv-stream-slot`) must never
 //! hide an HTML foster-parent / `<select>` / `<form>` trap, and a TCP-truncated chunk `<style>`
 //! must never seed its rule hashes (a closed one does).

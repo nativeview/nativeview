@@ -335,7 +335,7 @@ impl RuntimeModule {
         // surface. If any surface is `SceneBusy` or poisoned, every guard drops and zero Gen N
         // surfaces are mutated.
         let mut pending_teardown = Vec::with_capacity(cores.len());
-        let old_module = {
+        let _old_module = {
             let mut locked_indices = Vec::with_capacity(cores.len());
             let mut write_guards = Vec::with_capacity(cores.len());
             let mut wake_defers = Vec::with_capacity(cores.len());
@@ -370,11 +370,10 @@ impl RuntimeModule {
         };
 
         // Phase 6: tear down every Gen N app handle & direct binding strictly outside write locks
-        // and strictly BEFORE dropping `old_module` (`dlclose`).
+        // and strictly BEFORE `_old_module` drops (`dlclose` with `dynamic-loader`) at scope end.
         for (core, swapped, wake_defer) in pending_teardown {
             core.finish_swapped_app_teardown(swapped, wake_defer);
         }
-        drop(old_module);
 
         Ok(next_gen)
     }

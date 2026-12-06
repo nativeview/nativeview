@@ -1,5 +1,7 @@
 //! Security sanitizers for web URLs, custom HTML tags, and HTML attribute name/value pairs.
 
+use nativeview_abi::starts_with_ignore_ascii_case;
+
 /// Security helper: allows only safe URL schemes (`https:`, `http:`, `mailto:`, `tel:`, `blob:`,
 /// raster-only `data:image/{png,jpeg,jpg,webp,gif,avif};`, or safe relative/fragment URLs).
 ///
@@ -186,10 +188,10 @@ pub fn is_safe_web_attr(name: &str, value: &str) -> bool {
         "data-nv-next-up",
         "data-nv-next-down",
         "data-nv-next-left",
-        "data-nv-next-right", "data-nv-numeric",
+        "data-nv-next-right",
+        "data-nv-numeric",
     ];
-    if name.len() >= 9
-        && name.as_bytes()[..9].eq_ignore_ascii_case(b"data-nv-")
+    if starts_with_ignore_ascii_case(name, "data-nv-")
         && !ALLOWED_NV_ATTRS.iter().any(|a| name.eq_ignore_ascii_case(a))
     {
         return false;
@@ -205,7 +207,7 @@ pub fn is_safe_web_attr(name: &str, value: &str) -> bool {
         "values",
         "by",
     ];
-    if (name.len() >= 2 && name.as_bytes()[..2].eq_ignore_ascii_case(b"on"))
+    if starts_with_ignore_ascii_case(name, "on")
         || BANNED_ATTRS.iter().any(|b| name.eq_ignore_ascii_case(b))
     {
         return false;

@@ -301,13 +301,19 @@ fn export_rn_generates_valid_five_file_package_and_roundtrips_through_import_rn(
     assert!(ts.contains("export type CounterVariant = 0 | 1 | 2;"));
     assert!(ts.contains("export type CounterBadge = Readonly<{"));
     assert!(ts.contains("export interface NativeProps extends ViewProps"));
-    assert!(ts.contains("initialCount?: WithDefault<Int32, 0>;"));
+    // RN 0.87+ strict TS API: top-level `react-native` imports, codegen types via `CodegenTypes.*`
+    // (deep `react-native/Libraries/*` imports have `"types": null`).
+    assert!(ts.contains(
+        "import { codegenNativeCommands, codegenNativeComponent, type CodegenTypes, type HostComponent, type ViewProps } from 'react-native';"
+    ));
+    assert!(!ts.contains("react-native/Libraries"));
+    assert!(ts.contains("initialCount?: CodegenTypes.WithDefault<CodegenTypes.Int32, 0>;"));
     assert!(ts.contains("accentColor?: string | null;"));
-    assert!(ts.contains("variant?: WithDefault<CounterVariant, 0>;"));
+    assert!(ts.contains("variant?: CodegenTypes.WithDefault<CounterVariant, 0>;"));
     assert!(ts.contains("pairUrl?: string;"));
     assert!(ts.contains("pairToken?: string;"));
-    assert!(ts.contains("onCountChange?: DirectEventHandler<CountChangeEvent>;"));
-    assert!(ts.contains("onReset?: DirectEventHandler<null>;"));
+    assert!(ts.contains("onCountChange?: CodegenTypes.DirectEventHandler<CountChangeEvent>;"));
+    assert!(ts.contains("onReset?: CodegenTypes.DirectEventHandler<null>;"));
     assert!(ts.contains("export default codegenNativeComponent<NativeProps>('NvCounterCard');"));
     assert_balanced_delimiters("NvCounterCardNativeComponent.generated.ts", ts);
 
@@ -330,7 +336,11 @@ fn export_rn_generates_valid_five_file_package_and_roundtrips_through_import_rn(
     assert!(mm.contains("measureContent("));
     assert!(mm.contains("measureNvSurfaceWithMaxWidth:"));
     assert!(mm.contains("nvWriteStructCounterBadge"));
-    assert!(mm.contains("return &nv_get_interface_counter_card;"));
+    // The vtable resolves lazily from the component's own `<Mod>Core.framework` (RTLD_LOCAL), never
+    // through a link-time `extern` symbol that would collide across exported components.
+    assert!(mm.contains("RTLD_NOW | RTLD_LOCAL)"));
+    assert!(mm.contains("dlsym(handle, \"nv_get_interface"));
+    assert!(!mm.contains("return &nv_get_interface") && !mm.contains("extern \"C\" const void* nv_get_interface"));
     assert_balanced_delimiters("NvCounterCardComponentView.generated.mm", mm);
 
     // 3. Android Kotlin assertions: pure FrameLayout NvAndroidViewSurface (ZERO Jetpack Compose!) + Fabric Event + ReactPackage
@@ -356,7 +366,8 @@ fn export_rn_generates_valid_five_file_package_and_roundtrips_through_import_rn(
     assert_balanced_delimiters("NvCounterCardViewManager.generated.kt", kt);
 
     let pkg_kt = &out.android_react_package_kt.content;
-    assert!(pkg_kt.contains("class NvCounterCardReactPackage : ReactPackage"));
+    // RN 0.87+: `BaseReactPackage` (the legacy `ReactPackage` interface is no longer emitted).
+    assert!(pkg_kt.contains("class NvCounterCardReactPackage : BaseReactPackage() {"));
     assert!(pkg_kt.contains("listOf(NvCounterCardViewManager())"));
     assert_balanced_delimiters("NvCounterCardReactPackage.generated.kt", pkg_kt);
 
@@ -371,6 +382,7 @@ fn export_rn_generates_valid_five_file_package_and_roundtrips_through_import_rn(
     assert_balanced_delimiters("NvCounterCardRnwComponentView.generated.hpp", rnw);
 
     // 5. Full bi-directional round-trip: parse our own generated TS right back via `import_rn`!
+    // The generated spec uses RN 0.87+ `CodegenTypes.*` names, which the importer must resolve.
     let roundtrip = import_rn_source(ts).expect("round-trip parse generated NativeComponent.ts");
     let ParsedRnSpec::Component(rt) = &roundtrip.spec else {
         panic!("expected component on round-trip");

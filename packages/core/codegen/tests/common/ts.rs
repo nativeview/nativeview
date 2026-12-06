@@ -6,11 +6,14 @@ use std::process::Command;
 use nativeview_codegen::generate_all_abi_files;
 
 /// The strict `tsconfig.json` compiler options of `host-ts`, over every `.ts` file in the directory.
+/// `customConditions` resolves `@nativeview/host` to its `src/` (the package's `@nativeview/source`
+/// export condition) instead of the unbuilt `dist/` its published `exports` name.
 pub const STRICT_TSCONFIG: &str = r#"{
   "compilerOptions": {
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    "customConditions": ["@nativeview/source"],
     "lib": ["ES2024", "DOM"],
     "types": [],
     "strict": true,

@@ -1,4 +1,5 @@
-#![cfg(all(feature = "ssr", feature = "hydrate"))]
+// Native headless hydration simulator only (`hydrate/native.rs`).
+#![cfg(all(feature = "ssr", feature = "hydrate", not(target_arch = "wasm32")))]
 //! Slice 1c top-down positional hydration over `NodeStore` (`hydrate_from_ssr` &
 //! `hydrate_from_streaming_html`):
 //! - `stream_slot_state` + `render_ssr_subtree_delta` stateful CSS deduplication.

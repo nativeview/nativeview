@@ -223,6 +223,9 @@ fn ssr_variants_and_streaming_respect_explicit_compact_naming() {
     assert!(delta.rule_hashes.is_empty(), "already-sent compact rules must not be re-emitted: {:?}", delta.rule_hashes);
 }
 
+/// Native headless hydration simulator only (`hydrate/native.rs`); wasm32 hydrates a live DOM
+/// through `WebBackend::hydrate_into`.
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn hydration_auto_infers_naming_from_ssr_hashes_unless_overridden() {
     let (store, changes) = build_rich_store(Rgba::rgb(15, 23, 42), "#38bdf8");

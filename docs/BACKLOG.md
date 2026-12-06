@@ -16,7 +16,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P0 — Green Quick Gate (`./scripts/check-all.sh --quick`)
 
-- [ ] **`cargo test --workspace` link failure**: duplicate `nv_get_interface` (`ld64.lld`) and the `nativeview-web-shell` `wasm_dom_tests` compile failure.
 - [ ] **arch-invariants guard runtime**: one full `run_repo_guards` pass over a repo overlay costs ~30–60 s under load; `module_scaffold_roundtrip` does ~7 of them (now outside the quick core tier). Incremental guard runs (re-check only the overlaid files' guards) would bring it back into quick.
 
 ## P1 — Direct Typed Render ABI, Interaction Primitives & Host Parity (from [progress.json](./progress.json))

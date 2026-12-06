@@ -325,6 +325,8 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
         ("style", "background:url(javascript:alert(1))"),
         ("class", "injected"),
         ("data-nv-id", "999"),
+        ("DaTa-Nv-Id", "999"),
+        ("data-nv-capture", "1"),
         ("data-nv-ssr", "1"),
         ("data-nv-hydrated", "true"),
         ("attributeName", "href"),

@@ -16,14 +16,17 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
+      "@nativeview/source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
     "./codecs": {
+      "@nativeview/source": "./src/codecs.ts",
       "types": "./dist/codecs.d.ts",
       "import": "./dist/codecs.js"
     },
     "./draw-list": {
+      "@nativeview/source": "./src/generated/nv_draw_list.generated.ts",
       "types": "./dist/generated/nv_draw_list.generated.d.ts",
       "import": "./dist/generated/nv_draw_list.generated.js"
     }

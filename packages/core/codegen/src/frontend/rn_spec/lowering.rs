@@ -1,6 +1,12 @@
 use super::*;
 use super::calls::*;
 
+/// Last segment of a possibly namespace-qualified type name: RN 0.87+ specs write
+/// `CodegenTypes.WithDefault` / `CodegenTypes.DirectEventHandler`, older ones the bare names.
+fn unqualified(name: &str) -> &str {
+    name.rsplit('.').next().unwrap_or(name)
+}
+
 impl Parser {
     pub(super) fn build_ir(&self) -> Result<ParsedRnSpec, CodegenError> {
         if let Some(comp_call) = &self.component_call {
@@ -15,7 +21,7 @@ impl Parser {
         if let Some(spec_iface) = self.interfaces.values().find(|i| {
             i.extends
                 .iter()
-                .any(|e| e == "TurboModule" || e.ends_with(".TurboModule"))
+                .any(|e| unqualified(e) == "TurboModule")
         }) {
             let synthetic = TurboModuleCall {
                 spec_name: Some(spec_iface.name.clone()),
@@ -103,7 +109,7 @@ impl Parser {
         out: &mut Vec<RawMember>,
         visited: &mut HashSet<String>,
     ) -> Result<(), CodegenError> {
-        if name == "ViewProps" || name.ends_with(".ViewProps") {
+        if unqualified(name) == "ViewProps" {
             *extends_view_props = true;
             return Ok(());
         }
@@ -136,7 +142,7 @@ impl Parser {
         match expr {
             TypeExpr::Object { spreads, members } => {
                 for sp in spreads {
-                    if sp == "ViewProps" || sp.ends_with(".ViewProps") {
+                    if unqualified(sp) == "ViewProps" {
                         *extends_view_props = true;
                     } else if self.interfaces.contains_key(sp) || self.type_aliases.contains_key(sp)
                     {
@@ -152,7 +158,7 @@ impl Parser {
                 {
                     return self.collect_expr_members(inner, extends_view_props, out, visited);
                 }
-                if name == "ViewProps" || name.ends_with(".ViewProps") {
+                if unqualified(name) == "ViewProps" {
                     *extends_view_props = true;
                     return Ok(());
                 }
@@ -187,7 +193,7 @@ impl Parser {
             return Ok(None);
         };
 
-        let bubbling = match type_name.as_str() {
+        let bubbling = match unqualified(type_name) {
             "DirectEventHandler" => EventBubbling::Direct,
             "BubblingEventHandler" => EventBubbling::Bubbling,
             _ => return Ok(None),
@@ -250,7 +256,7 @@ impl Parser {
             args,
         } = inner
         {
-            if wrapper == "WithDefault" && !args.is_empty() {
+            if unqualified(wrapper) == "WithDefault" && !args.is_empty() {
                 if let Some(def_expr) = args.get(1) {
                     default_value = extract_default_value(def_expr);
                     if matches!(default_value, Some(DefaultValue::Null)) {
@@ -496,8 +502,7 @@ impl Parser {
                 }
             }
             TypeExpr::Named { name, args } => {
-                let short = name.rsplit('.').next().unwrap_or(name.as_str());
-                match short {
+                match unqualified(name) {
                     "boolean" | "Boolean" => Ok(PropType::Bool),
                     "Int32" => Ok(PropType::Int32),
                     "Float" => Ok(PropType::Float),

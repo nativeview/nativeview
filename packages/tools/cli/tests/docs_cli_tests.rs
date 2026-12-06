@@ -1,5 +1,6 @@
 //! Integration tests for `cargo nv docs check` and `cargo nv docs build`.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -106,105 +107,145 @@ fn docs_check_generic_validates_standalone_external_mdx_without_site_package() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[test]
-fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_index() {
-    let out_dir = temp_test_dir("build-base");
-    let output = Command::new(nv_bin())
-        .current_dir(repo_root())
-        .args([
-            "docs",
-            "build",
-            "--content",
-            "docs/content",
-            "--skip-wasm",
-            "--base-path",
-            "/nativeview",
-            "--site-url",
-            "https://nativeview.github.io/nativeview",
-            "--out",
-        ])
-        .arg(&out_dir)
-        .output()
-        .expect("run nv docs build --skip-wasm");
+const SITE_URL: &str = "https://nativeview.github.io/nativeview";
 
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+/// The official site's non-MDX routes (`nativeview_docs_site::CUSTOM_ROUTES`, without slashes);
+/// every other route is one `/docs/**` page per MDX file.
+const CUSTOM_ROUTES: [&str; 6] =
+    ["", "progress", "benchmarks", "examples", "examples/studio", "examples/kitchen-sink"];
+
+/// `nv docs build --content docs/content --skip-wasm <extra…> --out <out>`.
+fn docs_build(extra: &[&std::ffi::OsStr], out: &Path) -> std::process::Output {
+    Command::new(nv_bin())
+        .current_dir(repo_root())
+        .args(["docs", "build", "--content", "docs/content", "--skip-wasm"])
+        .args(extra)
+        .arg("--out")
+        .arg(out)
+        .output()
+        .expect("run nv docs build")
+}
+
+fn assert_success(output: &std::process::Output) {
     assert!(
         output.status.success(),
-        "docs build failed:\nstdout: {stdout}\nstderr: {stderr}"
+        "docs build failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
+}
 
-    // Verify top-level static artifacts
+/// Route (relative dir, no slashes) of every `index.html` under `dir`.
+fn emitted_routes(root: &Path, dir: &Path, out: &mut BTreeSet<String>) {
+    for entry in fs::read_dir(dir).expect("read out dir").flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            emitted_routes(root, &p, out);
+        } else if p.file_name().is_some_and(|n| n == "index.html") {
+            let rel = p.parent().unwrap().strip_prefix(root).unwrap();
+            out.insert(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+fn count_files_with_ext(dir: &Path, ext: &str) -> usize {
+    fs::read_dir(dir)
+        .expect("read dir")
+        .flatten()
+        .map(|e| e.path())
+        .map(|p| {
+            if p.is_dir() {
+                count_files_with_ext(&p, ext)
+            } else {
+                usize::from(p.extension().is_some_and(|e| e == ext))
+            }
+        })
+        .sum()
+}
+
+#[test]
+fn docs_build_skip_wasm_emits_one_page_per_sitemap_route_plus_search_index() {
+    let out_dir = temp_test_dir("build-base");
+    let output = docs_build(
+        &["--base-path".as_ref(), "/nativeview".as_ref(), "--site-url".as_ref(), SITE_URL.as_ref()],
+        &out_dir,
+    );
+    assert_success(&output);
+
+    // Top-level static artifacts.
     assert!(out_dir.join(".nojekyll").is_file());
     assert!(out_dir.join("404.html").is_file());
     assert!(out_dir.join("sitemap.xml").is_file());
     assert!(out_dir.join(SEARCH_INDEX_FILE_NAME).is_file());
 
-    // Verify binary search index decodes and answers queries
-    let idx_bytes =
-        fs::read(out_dir.join(SEARCH_INDEX_FILE_NAME)).expect("read search.nv-idx");
+    // The binary search index decodes and answers queries.
+    let idx_bytes = fs::read(out_dir.join(SEARCH_INDEX_FILE_NAME)).expect("read search.nv-idx");
     assert_eq!(&idx_bytes[..SEARCH_INDEX_MAGIC.len()], SEARCH_INDEX_MAGIC);
     let index = SearchIndex::decode(&idx_bytes).expect("decode search index");
-    let hits = index.query("VirtualList", 5);
-    assert!(!hits.is_empty(), "expected search hits for VirtualList");
+    assert!(!index.query("VirtualList", 5).is_empty(), "expected search hits for VirtualList");
 
-    // Verify sitemap contains canonical URLs for Landing, Examples, and /docs/**
+    // Every sitemap `<loc>` is a canonical, slash-terminated URL under the site URL, listed once.
     let sitemap = fs::read_to_string(out_dir.join("sitemap.xml")).expect("read sitemap.xml");
-    assert!(sitemap.contains("https://nativeview.github.io/nativeview/</loc>"));
-    assert!(sitemap.contains("https://nativeview.github.io/nativeview/examples/</loc>"));
-    assert!(
-        sitemap.contains("https://nativeview.github.io/nativeview/examples/studio/</loc>")
-    );
-    assert!(
-        sitemap.contains("https://nativeview.github.io/nativeview/docs/guides/ui-components/</loc>")
-    );
+    let mut sitemap_routes = BTreeSet::new();
+    for loc in sitemap.split("<loc>").skip(1) {
+        let url = loc.split_once("</loc>").expect("closed <loc>").0;
+        let route = url
+            .strip_prefix(SITE_URL)
+            .and_then(|r| r.strip_prefix('/'))
+            .and_then(|r| r.strip_suffix('/').or((r.is_empty()).then_some(r)))
+            .unwrap_or_else(|| panic!("non-canonical sitemap loc {url}"));
+        assert!(sitemap_routes.insert(route.to_string()), "duplicate sitemap loc {url}");
+    }
 
-    // Verify all 35 HTML files exist:
-    // 1 Landing (/) + 1 Examples Gallery (/examples) + 2 Live Example Wrappers (/examples/{studio,counter})
-    // + 30 Docs pages (/docs/**) + 404.html = 35 HTML files
-    let html_files = count_html_files(&out_dir);
-    assert_eq!(
-        html_files, 35,
-        "expected 34 route index.html files + 404.html, found {html_files}"
-    );
+    // Pages: exactly one `<route>/index.html` per sitemap route, plus `404.html`, and nothing else.
+    let mut emitted = BTreeSet::new();
+    emitted_routes(&out_dir, &out_dir, &mut emitted);
+    assert_eq!(emitted, sitemap_routes, "emitted index.html routes differ from sitemap routes");
+    assert_eq!(count_files_with_ext(&out_dir, "html"), sitemap_routes.len() + 1);
 
-    // Inspect Landing root index.html (must NOT download Studio WASM)
+    // Routes: every custom route, and one `/docs/**` route per MDX source file.
+    for route in CUSTOM_ROUTES {
+        assert!(sitemap_routes.contains(route), "missing custom route `/{route}`");
+    }
+    let docs_routes: Vec<_> =
+        sitemap_routes.iter().filter(|r| !CUSTOM_ROUTES.contains(&r.as_str())).collect();
+    assert!(docs_routes.iter().all(|r| *r == "docs" || r.starts_with("docs/")), "{docs_routes:?}");
+    assert_eq!(docs_routes.len(), count_files_with_ext(&repo_root().join("docs/content"), "mdx"));
+
+    // `--skip-wasm` ships no WASM: no islands, no hydration bundle, no bootstrap script, and the
+    // pre-redesign `examples/_runtime/` portal is gone.
+    assert!(!out_dir.join("examples/_islands").exists());
+    assert!(!out_dir.join("examples/_runtime").exists());
+    assert!(!out_dir.join("assets/nativeview_docs_site_bg.wasm").exists());
+
+    // Landing: SSR document with base-path-prefixed CTAs and no example WASM.
     let root_html = fs::read_to_string(out_dir.join("index.html")).expect("read root index.html");
     assert!(root_html.contains("<!doctype html>"));
     assert!(root_html.contains("<style data-nv-base>"));
     assert!(root_html.contains("<style data-nv-ssr data-nv-hashes=\""));
     assert!(root_html.contains("<h1"));
     assert!(root_html.contains("Native-speed UI in Rust"));
-    assert!(!root_html.contains("nativeview_web_shell.js"));
-    assert!(
-        root_html.contains("href=\"/nativeview/docs/getting-started/quickstart\""),
-        "expected base_path + /docs prefixed quickstart CTA href"
-    );
-    assert!(
-        root_html.contains("href=\"/nativeview/examples/studio/\""),
-        "expected base_path prefixed studio launch CTA href"
-    );
+    assert!(!root_html.contains("<script type=\"module\""), "--skip-wasm must not bootstrap hydration");
+    assert!(!root_html.contains("nativeview_web_shell"));
+    assert!(root_html.contains("href=\"/nativeview/docs/getting-started/quickstart\""));
+    assert!(root_html.contains("href=\"/nativeview/examples/studio/\""));
 
-    // Inspect /examples/ gallery and /examples/{studio,kitchen-sink}/ fallback portal wrappers
-    let examples_html =
-        fs::read_to_string(out_dir.join("examples/index.html")).expect("read examples/index.html");
-    assert!(examples_html.contains("Interactive Examples &amp; Live Playgrounds") || examples_html.contains("Interactive Examples"));
-    let studio_html = fs::read_to_string(out_dir.join("examples/studio/index.html"))
-        .expect("read examples/studio/index.html");
-    assert!(studio_html.contains("Back to Examples") && studio_html.contains("data-nv-example-fallback=\"studio\""));
-    let kitchen_sink_html = fs::read_to_string(out_dir.join("examples/kitchen-sink/index.html"))
-        .expect("read examples/kitchen-sink/index.html");
-    assert!(kitchen_sink_html.contains("Back to Examples") && kitchen_sink_html.contains("data-nv-example-fallback=\"kitchen-sink\""));
+    // Example pages server-render their island host and its frame-0 mount root, with a canonical URL.
+    for (slug, title) in
+        [("studio", "Aether Workspace + NV Studio"), ("kitchen-sink", "NV Kitchen Sink Gallery")]
+    {
+        let html = fs::read_to_string(out_dir.join(format!("examples/{slug}/index.html")))
+            .expect("read example page");
+        assert!(html.contains(&format!("<title>{title} — Native View Engine</title>")), "{slug}");
+        assert!(html.contains(&format!("{SITE_URL}/examples/{slug}/\"")), "{slug} canonical");
+        assert!(html.contains(&format!("data-nv-island-host=\"{slug}\"")), "{slug} island host");
+        assert!(html.contains(&format!("data-nv-app=\"{slug}\"")), "{slug} mount root");
+    }
 
-    // Inspect /docs/ and nested /docs/guides/ui-components/ semantic HTML5
-    let docs_root_html =
-        fs::read_to_string(out_dir.join("docs/index.html")).expect("read docs/index.html");
+    // Docs pages: semantic HTML5 with `/docs`-prefixed internal links.
+    let docs_root_html = fs::read_to_string(out_dir.join("docs/index.html")).expect("read docs/index.html");
     assert!(docs_root_html.contains("<nav") && docs_root_html.contains("<main") && docs_root_html.contains("<article"));
-    assert!(
-        docs_root_html.contains("href=\"/nativeview/docs/getting-started/quickstart\""),
-        "expected /docs prefixed internal links in docs index"
-    );
-
+    assert!(docs_root_html.contains("href=\"/nativeview/docs/getting-started/quickstart\""));
     let guide_html = fs::read_to_string(out_dir.join("docs/guides/ui-components/index.html"))
         .expect("read docs/guides/ui-components/index.html");
     assert!(guide_html.contains("<h1") && guide_html.contains("data-nv-island=\"ui-playground\""));
@@ -213,15 +254,17 @@ fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_inde
 }
 
 #[test]
-fn docs_build_discovers_both_unified_and_per_app_web_shell_bundles() {
-    // 1. Unified `build.sh` layout: `index.html` + `pkg/<bundle>/manifest.json` naming the entry
-    //    files in a content-hashed `pkg/<bundle>/<hash>/` directory. The dev bundle is not shipped.
+fn docs_build_stages_hashed_and_direct_web_shell_bundles_as_islands() {
+    let dist_arg = |dir: &Path| -> [std::ffi::OsString; 2] { ["--web-shell-dist".into(), dir.into()] };
+    let build = |dist: &Path, out: &Path| {
+        let args = dist_arg(dist);
+        docs_build(&[args[0].as_os_str(), args[1].as_os_str()], out)
+    };
+
+    // 1. Unified `build.sh` layout: `pkg/<bundle>/manifest.json` naming the entry files in a
+    //    content-hashed `pkg/<bundle>/<hash>/` directory. Only example apps are staged, never `dev`.
     let unified_src = temp_test_dir("ws-unified-src");
-    fs::write(
-        unified_src.join("index.html"),
-        "<html><head></head><body><header class=\"topbar\"></header><main id=\"app\"></main></body></html>",
-    )
-    .unwrap();
+    fs::write(unified_src.join("index.html"), "<html></html>").unwrap();
     for (bundle, hash) in [("studio", "0123456789abcdef"), ("kitchen-sink", "fedcba9876543210"), ("dev", "00112233aabbccdd")] {
         let dir = unified_src.join("pkg").join(bundle).join(hash);
         fs::create_dir_all(dir.join("snippets/nv-web-shell-1/")).unwrap();
@@ -234,138 +277,58 @@ fn docs_build_discovers_both_unified_and_per_app_web_shell_bundles() {
         )
         .unwrap();
     }
-
     let out_unified = temp_test_dir("ws-unified-out");
-    let status = Command::new(nv_bin())
-        .current_dir(repo_root())
-        .args([
-            "docs",
-            "build",
-            "--content",
-            "docs/content",
-            "--skip-wasm",
-            "--web-shell-dist",
-        ])
-        .arg(&unified_src)
-        .arg("--out")
-        .arg(&out_unified)
-        .status()
-        .expect("run docs build with unified web-shell");
-    assert!(status.success());
-    let runtime_pkg = out_unified.join("examples/_runtime/pkg");
+    assert_success(&build(&unified_src, &out_unified));
+    let islands = out_unified.join("examples/_islands");
     for file in [
-        "studio/manifest.json",
+        "studio/0123456789abcdef/nativeview_web_shell.js",
         "studio/0123456789abcdef/nativeview_web_shell_bg.wasm",
         "studio/0123456789abcdef/snippets/nv-web-shell-1/inline0.js",
-        "kitchen-sink/manifest.json",
         "kitchen-sink/fedcba9876543210/nativeview_web_shell.js",
+        "kitchen-sink/fedcba9876543210/nativeview_web_shell_bg.wasm",
     ] {
-        assert!(runtime_pkg.join(file).is_file(), "{file} copied");
+        assert!(islands.join(file).is_file(), "{file} staged");
     }
-    assert!(
-        !runtime_pkg.join("dev").exists(),
-        "dev-only bundle should be excluded from production static docs output"
-    );
-    let studio_unified = fs::read_to_string(out_unified.join("examples/studio/index.html")).unwrap();
-    assert!(studio_unified.contains("../_runtime/studio.html?app=studio&ws=off&embed=1"));
-    assert!(studio_unified.contains("data-bundle-mode=\"unified\""));
-    assert!(studio_unified.contains("data-testid=\"portal-reset-btn\""));
-    let studio_runtime_html =
-        fs::read_to_string(out_unified.join("examples/_runtime/studio.html")).unwrap();
-    assert!(studio_runtime_html.contains("data-nv-base"));
-    assert!(studio_runtime_html.contains("data-nv-ssr"));
-    assert!(studio_runtime_html.contains("data-nv-snapshot-boot"));
-    assert!(studio_runtime_html.contains("data-nv-replay"));
-    let kitchen_sink_unified =
-        fs::read_to_string(out_unified.join("examples/kitchen-sink/index.html")).unwrap();
-    assert!(kitchen_sink_unified.contains("../_runtime/kitchen-sink.html?app=kitchen-sink&ws=off&embed=1"));
-    let kitchen_sink_runtime_html =
-        fs::read_to_string(out_unified.join("examples/_runtime/kitchen-sink.html")).unwrap();
-    assert!(kitchen_sink_runtime_html.contains("data-nv-ssr"));
-    assert!(kitchen_sink_runtime_html.contains("data-nv-snapshot-boot"));
+    assert!(!islands.join("dev").exists(), "dev-only bundle must not ship in static docs output");
+    assert!(!out_unified.join("examples/_runtime").exists());
+    for slug in ["studio", "kitchen-sink"] {
+        let html = fs::read_to_string(out_unified.join(format!("examples/{slug}/index.html"))).unwrap();
+        assert!(html.contains(&format!("data-nv-island-host=\"{slug}\"")), "{slug}");
+    }
 
-    // A `pkg/` without the app's manifest is not a bundle for that app, and an explicit
-    // `--web-shell-dist` missing a bundle fails the build instead of shipping a fallback page.
+    // 2. An explicit `--web-shell-dist` missing an app's bundle (here: no manifest) fails the build
+    //    before any page is written.
     let no_manifest_src = temp_test_dir("ws-no-manifest-src");
     fs::create_dir_all(no_manifest_src.join("pkg/studio/0123456789abcdef")).unwrap();
-    fs::write(no_manifest_src.join("index.html"), "<html></html>").unwrap();
     fs::write(no_manifest_src.join("pkg/studio/0123456789abcdef/nativeview_web_shell_bg.wasm"), b"\0asm").unwrap();
     let out_no_manifest = temp_test_dir("ws-no-manifest-out");
-    let output_nm = Command::new(nv_bin())
-        .current_dir(repo_root())
-        .args(["docs", "build", "--content", "docs/content", "--skip-wasm", "--web-shell-dist"])
-        .arg(&no_manifest_src)
-        .arg("--out")
-        .arg(&out_no_manifest)
-        .output()
-        .expect("run docs build without manifests");
+    let output_nm = build(&no_manifest_src, &out_no_manifest);
     let stderr_nm = String::from_utf8_lossy(&output_nm.stderr);
     assert!(!output_nm.status.success(), "missing bundles must fail the build");
     assert!(stderr_nm.contains("has no WASM bundle for [\"studio\", \"kitchen-sink\"]"), "{stderr_nm}");
-    assert!(!out_no_manifest.join("examples/studio/index.html").exists(), "no fallback page may be emitted");
+    assert!(!out_no_manifest.join("examples/studio/index.html").exists(), "no page may be emitted");
+    assert!(!out_no_manifest.join("examples/_islands").exists());
 
-    // 2. Future per-app layout (`<dist>/studio/` + `<dist>/kitchen-sink/` + shared `nv_dom.js`)
+    // 3. Per-app direct layout (`<dist>/<slug>/nativeview_web_shell.js`, unhashed): the whole app
+    //    dir is staged as the island, and siblings outside it are not.
     let per_app_src = temp_test_dir("ws-perapp-src");
-    fs::create_dir_all(per_app_src.join("studio")).unwrap();
-    fs::create_dir_all(per_app_src.join("kitchen-sink")).unwrap();
-    fs::write(per_app_src.join("nv_dom.js"), "// thin interpreter").unwrap();
-    fs::write(
-        per_app_src.join("studio/index.html"),
-        "<html><head></head><body>studio per-app</body></html>",
-    )
-    .unwrap();
-    fs::write(per_app_src.join("studio/studio.wasm"), b"\0asm").unwrap();
-    fs::write(
-        per_app_src.join("kitchen-sink/index.html"),
-        "<html><head></head><body>kitchen-sink per-app</body></html>",
-    )
-    .unwrap();
-    fs::write(per_app_src.join("kitchen-sink/kitchen-sink.wasm"), b"\0asm").unwrap();
-
-    let out_per_app = temp_test_dir("ws-perapp-out");
-    let status2 = Command::new(nv_bin())
-        .current_dir(repo_root())
-        .args([
-            "docs",
-            "build",
-            "--content",
-            "docs/content",
-            "--skip-wasm",
-            "--web-shell-dist",
-        ])
-        .arg(&per_app_src)
-        .arg("--out")
-        .arg(&out_per_app)
-        .status()
-        .expect("run docs build with per-app web-shell");
-    assert!(status2.success());
-    assert!(out_per_app.join("examples/studio/app/studio.wasm").is_file());
-    assert!(out_per_app.join("examples/studio/nv_dom.js").is_file());
-    assert!(out_per_app.join("examples/kitchen-sink/app/kitchen-sink.wasm").is_file());
-    let studio_per = fs::read_to_string(out_per_app.join("examples/studio/index.html")).unwrap();
-    assert!(studio_per.contains("./app/index.html?ws=off&embed=1"));
-    assert!(studio_per.contains("data-bundle-mode=\"per-app\""));
-
-    let _ = fs::remove_dir_all(&unified_src);
-    let _ = fs::remove_dir_all(&out_unified);
-    let _ = fs::remove_dir_all(&per_app_src);
-    let _ = fs::remove_dir_all(&out_per_app);
-    let _ = fs::remove_dir_all(&no_manifest_src);
-    let _ = fs::remove_dir_all(&out_no_manifest);
-}
-
-fn count_html_files(dir: &Path) -> usize {
-    let mut count = 0;
-    let Ok(entries) = fs::read_dir(dir) else {
-        return 0;
-    };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.is_dir() {
-            count += count_html_files(&p);
-        } else if p.extension().and_then(|e| e.to_str()) == Some("html") {
-            count += 1;
-        }
+    fs::write(per_app_src.join("nv_dom.js"), "// shared, not part of any island").unwrap();
+    for slug in ["studio", "kitchen-sink"] {
+        let dir = per_app_src.join(slug);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("nativeview_web_shell.js"), "export default function(){}").unwrap();
+        fs::write(dir.join(format!("{slug}.wasm")), b"\0asm").unwrap();
     }
-    count
+    let out_per_app = temp_test_dir("ws-perapp-out");
+    assert_success(&build(&per_app_src, &out_per_app));
+    let islands = out_per_app.join("examples/_islands");
+    for slug in ["studio", "kitchen-sink"] {
+        assert!(islands.join(slug).join("nativeview_web_shell.js").is_file(), "{slug} entry");
+        assert!(islands.join(slug).join(format!("{slug}.wasm")).is_file(), "{slug} wasm");
+    }
+    assert!(!islands.join("nv_dom.js").exists() && !out_per_app.join("examples/nv_dom.js").exists());
+
+    for dir in [unified_src, out_unified, no_manifest_src, out_no_manifest, per_app_src, out_per_app] {
+        let _ = fs::remove_dir_all(dir);
+    }
 }
