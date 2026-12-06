@@ -16,6 +16,9 @@ namespace {
 using host::ascii_starts_with_ci;
 using host::ascii_trim_ws;
 
+/// Pairing deep-link scheme; matched case-insensitively and re-emitted lowercase.
+constexpr std::string_view kPairScheme = "nv://";
+
 /// `uri` with every `transport=` query parameter removed, then `transport=<append_transport>`
 /// appended when non-empty.
 std::string strip_transport_query(std::string_view uri, std::string_view append_transport) {
@@ -71,7 +74,7 @@ std::optional<PairUrlConfig> parse_pair_url(std::string_view url) {
   if (!has_host) return std::nullopt;
   // Preserve canonical `nv://pair?host=...&quic=...&wss=...&token=...&cert_hash=...` intact
   // (lowercasing the `nv://` scheme for `nativeview-wire`'s `parse_wire_uri`).
-  cfg.endpoint = "nv://" + std::string(trimmed.substr(6u));
+  cfg.endpoint = std::string(kPairScheme) + std::string(trimmed.substr(kPairScheme.size()));
   return cfg;
 }
 
@@ -97,8 +100,8 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
   if (!canon) return std::nullopt;
   if (trimmed_uri.empty()) return std::string();
 
-  if (ascii_starts_with_ci(trimmed_uri, "nv://")) {
-    const std::string normalized = "nv://" + std::string(trimmed_uri.substr(6u));
+  if (ascii_starts_with_ci(trimmed_uri, kPairScheme)) {
+    const std::string normalized = std::string(kPairScheme) + std::string(trimmed_uri.substr(kPairScheme.size()));
     return strip_transport_query(normalized, *canon == "auto" ? std::string_view{} : *canon);
   }
 
