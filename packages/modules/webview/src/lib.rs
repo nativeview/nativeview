@@ -27,8 +27,9 @@ pub use spec::{
     decode_web_view_load_start, decode_web_view_message, emit_web_view_error,
     emit_web_view_load_end, emit_web_view_load_start, emit_web_view_message,
     register_web_view_wire_bridge, DirectWebViewClient, NvModWebViewHostOps,
-    WebViewAsyncBackend, WebViewBackend, WebViewCapabilities, WebViewConfig, WebViewErrorEvent,
-    WebViewLoadEndEvent, WebViewLoadStartEvent, WebViewMessageEvent, WebViewNavigationState,
+    WebViewAsyncBackend, WebViewBackend, WebViewCapabilities, WebViewConfig, WebViewContract,
+    WebViewErrorEvent, WebViewLoadEndEvent, WebViewLoadStartEvent, WebViewMessageEvent,
+    WebViewNavigationState, WebViewProvider, WebViewService,
     NV_MOD_WEB_VIEW_EVENT_ERROR, NV_MOD_WEB_VIEW_EVENT_LOAD_END,
     NV_MOD_WEB_VIEW_EVENT_LOAD_START, NV_MOD_WEB_VIEW_EVENT_MESSAGE,
     NV_MOD_WEB_VIEW_SCHEMA_HASH, NV_MOD_WEB_VIEW_SERVICE_ID,
@@ -157,6 +158,6 @@ impl WebViewDirectEvent {
     }
 }
 
-impl ServiceSlot for dyn WebViewBackend {
+impl ServiceSlot for WebViewService {
     const SLOT: ServiceSlotId = SLOT_WEBVIEW;
 }

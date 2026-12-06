@@ -151,9 +151,9 @@ fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
     let s2 = SurfaceToken::new(SurfaceId::from_raw_or_null(2), 1);
 
     let slots = ServiceSlots::builder()
-        .set::<dyn WebViewBackend>(Arc::clone(&mem) as Arc<dyn WebViewBackend>)
+        .set::<nativeview_webview::WebViewService>(Arc::new(nativeview_webview::WebViewService::new(Arc::clone(&mem))))
         .build();
-    let via_slot = slots.get::<dyn WebViewBackend>().expect("SLOT_WEBVIEW registered");
+    let via_slot = slots.get::<nativeview_webview::WebViewService>().expect("SLOT_WEBVIEW registered");
     assert!(via_slot.capabilities(s1).expect("caps").supported);
 
     assert_eq!(

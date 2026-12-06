@@ -25,9 +25,9 @@ use nativeview_linking::LinkingService;
 use nativeview_linking_web::{WebLinking, web_linking_host_ops};
 use nativeview_system_env::SystemEnvService;
 use nativeview_system_env_web::{WebSystemEnv, web_system_env_host_ops};
-use nativeview_video::{VideoBackend, box_video_host_ops};
+use nativeview_video::{VideoService, box_video_host_ops};
 use nativeview_video_web::WebVideo;
-use nativeview_webview::{WebViewBackend, box_web_view_host_ops};
+use nativeview_webview::{WebViewService, box_web_view_host_ops};
 use nativeview_webview_web::WebWebView;
 
 /// Composite browser host-capability service bound to web-hosted NV apps.
@@ -95,8 +95,8 @@ impl WebHostServices {
             .set_value(LinkingService::new(linking))
             .set::<HapticsService>(Arc::new(HapticsService::new(haptics)))
             .set::<dyn DesktopMenuBackend>(desktop_menu as Arc<dyn DesktopMenuBackend>)
-            .set::<dyn WebViewBackend>(Arc::clone(&webview) as Arc<dyn WebViewBackend>)
-            .set::<dyn VideoBackend>(Arc::clone(&video) as Arc<dyn VideoBackend>)
+            .set::<WebViewService>(Arc::new(WebViewService::new(Arc::clone(&webview))))
+            .set::<VideoService>(Arc::new(VideoService::new(Arc::clone(&video))))
             .build();
         // Eager: the host's media-query / DPR / font / language watchers run from now on.
         #[cfg(target_arch = "wasm32")]

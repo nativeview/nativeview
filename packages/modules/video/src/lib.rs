@@ -26,10 +26,10 @@ pub use spec::{
     box_video_host_ops, decode_video_ended, decode_video_error, decode_video_progress,
     decode_video_ready, decode_video_state_changed, emit_video_ended, emit_video_error,
     emit_video_progress, emit_video_ready, emit_video_state_changed, register_video_wire_bridge,
-    DirectVideoClient, NvModVideoHostOps, VideoBackend, VideoCapabilities, VideoEndedEvent,
-    VideoErrorEvent, VideoPlaybackSnapshot, VideoPlaybackState, VideoPlayerConfig,
-    VideoProgressEvent, VideoReadyEvent, VideoStateChangedEvent, NV_MOD_VIDEO_SCHEMA_HASH,
-    NV_MOD_VIDEO_SERVICE_ID,
+    DirectVideoClient, NvModVideoHostOps, VideoBackend, VideoCapabilities, VideoContract,
+    VideoEndedEvent, VideoErrorEvent, VideoPlaybackSnapshot, VideoPlaybackState, VideoPlayerConfig,
+    VideoProgressEvent, VideoProvider, VideoReadyEvent, VideoService, VideoStateChangedEvent,
+    NV_MOD_VIDEO_SCHEMA_HASH, NV_MOD_VIDEO_SERVICE_ID,
 };
 pub use memory::{MemoryVideo, MemoryVideoSession};
 pub use policy::{
@@ -143,7 +143,7 @@ impl VideoEvent {
     }
 }
 
-impl ServiceSlot for dyn VideoBackend {
+impl ServiceSlot for VideoService {
     const SLOT: ServiceSlotId = SLOT_VIDEO;
 }
 
