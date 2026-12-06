@@ -136,9 +136,11 @@ mod tests {
 
     use super::*;
 
+    type HookFn = Box<dyn FnMut(usize)>;
+
     thread_local! {
         static LOG: RefCell<Vec<(usize, u32)>> = const { RefCell::new(Vec::new()) };
-        static HOOK: RefCell<Option<Box<dyn FnMut(usize)>>> = const { RefCell::new(None) };
+        static HOOK: RefCell<Option<HookFn>> = const { RefCell::new(None) };
     }
 
     unsafe extern "C" fn record(ctx: *mut c_void, _: SurfaceToken, _: HostServiceId, event_id: u32, _: u32, _: *const u8, _: usize) -> i32 {

@@ -60,7 +60,7 @@ pub fn stem_tokens(stem: &str, camel: bool) -> Option<Vec<Token>> {
             tokens.extend(camel_spans(part).into_iter().map(|(s, e)| Token {
                 start: start + s,
                 end: start + e,
-                canon: canon(&part[s..e].to_ascii_lowercase()),
+                canon: canon(&part[s..e]),
             }));
             start = i + 1;
         }
@@ -73,7 +73,7 @@ pub fn stem_tokens(stem: &str, camel: bool) -> Option<Vec<Token>> {
 /// `CNvHostTestABI` → c, nv, host, test, abi).
 pub fn component_words(component: &str, out: &mut BTreeSet<String>) {
     for part in component.split(['_', '-', '.', ' ']).filter(|p| !p.is_empty()) {
-        out.extend(camel_spans(part).into_iter().map(|(s, e)| canon(&part[s..e].to_ascii_lowercase())));
+        out.extend(camel_spans(part).into_iter().map(|(s, e)| canon(&part[s..e])));
     }
 }
 
@@ -122,28 +122,28 @@ fn camel_spans(part: &str) -> Vec<(usize, usize)> {
 ///   (`charts/chart_axis.hpp`). Words of `<= 3` letters and `-ss` endings (`class`, `process`)
 ///   stay as they are.
 pub fn canon(word: &str) -> String {
-    match word {
+    let mut lower: String = word.chars().map(|c| c.to_ascii_lowercase()).collect();
+    match lower.as_str() {
         "nativeview" => return PROJECT.to_owned(),
         "win" | "windows" => return "windows".to_owned(),
         "cpp" | "cxx" => return "cxx".to_owned(),
         _ => {}
     }
-    if word.len() >= 5
-        && let Some(stem) = word.strip_suffix("ies")
-    {
-        return format!("{stem}y");
+    if lower.len() >= 5 && lower.ends_with("ies") {
+        lower.truncate(lower.len() - 3);
+        lower.push('y');
+        return lower;
     }
-    if let Some(stem) = word.strip_suffix("es")
+    if let Some(stem) = lower.strip_suffix("es")
         && ["ch", "sh", "ss", "x"].iter().any(|end| stem.ends_with(end))
     {
-        return stem.to_owned();
+        lower.truncate(lower.len() - 2);
+        return lower;
     }
-    if word.len() >= 4 && !word.ends_with("ss")
-        && let Some(stem) = word.strip_suffix('s')
-    {
-        return stem.to_owned();
+    if lower.len() >= 4 && !lower.ends_with("ss") && lower.ends_with('s') {
+        lower.pop();
     }
-    word.to_owned()
+    lower
 }
 
 /// File names a tool dictates, so the rule never judges them. Each entry names its tool.

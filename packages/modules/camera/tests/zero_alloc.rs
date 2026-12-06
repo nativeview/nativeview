@@ -272,7 +272,7 @@ fn direct_camera_pod_controls_allocate_zero_bytes() {
         .unwrap();
     let ops = box_camera_host_ops(Arc::clone(&mem));
     let client = DirectCameraClient::from_owned_ops(&ops, SurfaceToken::default()).unwrap();
-    let dev = mem.list_devices().unwrap().into_iter().next().unwrap();
+    let dev = mem.list_devices(SurfaceToken::default()).unwrap().into_iter().next().unwrap();
     let thermal = ThermalDegradationPolicy::default();
     let disk = DiskSpacePolicy::default();
     let mut inter = InterruptionStateMachine::new(true);

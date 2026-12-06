@@ -74,7 +74,7 @@ impl DesktopMenuBackend for WebDesktopMenu {
     }
 
     fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NvModStatus> {
-        validate_menu_items(&items).map_err(NvModStatus::from)?;
+        validate_menu_items(&items)?;
         Err(NvModStatus::Unsupported)
     }
 
@@ -83,37 +83,37 @@ impl DesktopMenuBackend for WebDesktopMenu {
         _surface_id: u32,
         items: Vec<MenuItemSpec>,
     ) -> Result<(), NvModStatus> {
-        validate_menu_items(&items).map_err(NvModStatus::from)?;
+        validate_menu_items(&items)?;
         Err(NvModStatus::Unsupported)
     }
 
     fn update_item(&self, patch: MenuItemPatch) -> Result<(), NvModStatus> {
-        validate_menu_item_patch(&patch).map_err(NvModStatus::from)?;
+        validate_menu_item_patch(&patch)?;
         Err(NvModStatus::Unsupported)
     }
 
     fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NvModStatus> {
-        validate_context_menu_request(&req).map_err(NvModStatus::from)?;
+        validate_context_menu_request(&req)?;
         Err(NvModStatus::Unsupported)
     }
 
     fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NvModStatus> {
-        validate_tray_icon_spec(&spec).map_err(NvModStatus::from)?;
+        validate_tray_icon_spec(&spec)?;
         Err(NvModStatus::Unsupported)
     }
 
     fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), NvModStatus> {
-        validate_tray_icon_patch(&patch).map_err(NvModStatus::from)?;
+        validate_tray_icon_patch(&patch)?;
         Err(NvModStatus::Unsupported)
     }
 
     fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NvModStatus> {
-        validate_tray_id(tray_id).map_err(NvModStatus::from)?;
+        validate_tray_id(tray_id)?;
         Err(NvModStatus::Unsupported)
     }
 
     fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, NvModStatus> {
-        validate_tray_id(tray_id).map_err(NvModStatus::from)?;
+        validate_tray_id(tray_id)?;
         Err(NvModStatus::Unsupported)
     }
 }

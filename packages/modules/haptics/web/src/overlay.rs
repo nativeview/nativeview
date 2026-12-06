@@ -65,7 +65,7 @@ fn is_interactive_descendant_tag(tag: &str) -> bool {
 pub fn is_node_layout_static(store: &NodeStore, node: NodeId) -> bool {
     store
         .try_row::<Layout>(node)
-        .map_or(true, |l| l.position() == Position::Static)
+        .is_none_or(|l| l.position() == Position::Static)
 }
 
 /// Returns `true` when any live descendant of `root` is interactive (owns a `Press`/`KeyDown`
@@ -289,7 +289,7 @@ fn check_submit_button(tag: &str, ctx: &WebSystemCommitCtx<'_>, store: &NodeStor
     tag.eq_ignore_ascii_case("input")
 }
 
-fn resolve_core_tag<'a>(store: &'a NodeStore, node: NodeId) -> &'a str {
+fn resolve_core_tag(store: &NodeStore, node: NodeId) -> &str {
     WebTableRegistry::new().resolve_tag(store, node).0
 }
 

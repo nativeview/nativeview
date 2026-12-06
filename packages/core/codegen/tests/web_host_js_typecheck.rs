@@ -99,9 +99,12 @@ fn every_web_host_module_passes_its_node_tests() {
 /// `<dir>/<cap>/js/*.js` beside `<dir>/<cap>/ts/<stem>_hybrid.generated.ts`, mirroring the
 /// module's `web/js` + `web/ts` layout the host's imports and JSDoc imports resolve against.
 fn stage_module(dir: &Path, cap: &str, module: &Path, files: &[(String, String)]) {
-    let spec_src = std::fs::read_to_string(module.join("src/spec.rs"))
-        .unwrap_or_else(|e| panic!("{cap}: web host without src/spec.rs: {e}"));
-    let spec = parse_hybrid_rust_spec(&spec_src).unwrap_or_else(|e| panic!("{cap}: parse spec: {e}"));
+    let spec_src = std::fs::read_to_string(module.join("src/spec.rs"));
+    assert!(spec_src.is_ok(), "{cap}: web host without src/spec.rs: {:?}", spec_src.err());
+    let spec_src = spec_src.expect("checked above");
+    let spec = parse_hybrid_rust_spec(&spec_src);
+    assert!(spec.is_ok(), "{cap}: parse spec: {:?}", spec.err());
+    let spec = spec.expect("checked above");
     let ts = generate_hybrid_target(&spec, HybridTarget::TypeScript).expect("generate TS");
     for file in &ts.files {
         // Regression: surface-only signatures once rendered as `capabilities(surface: bigint, )`.

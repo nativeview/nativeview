@@ -835,7 +835,7 @@ fn docs_text_scale_returns_to_100_percent_without_split_brain() {
         .set_value(SystemEnvService::new(Arc::clone(&mem_env)))
         .build();
     let services = DocsHostServices::from_parts(slots, Arc::clone(&bus));
-    SystemEnvBridge::publish_theme(&bus, mem_env.get_theme().unwrap());
+    SystemEnvBridge::publish_theme(&bus, mem_env.get_theme().unwrap().into());
 
     let mut surface = create_docs_surface(
         nativeview_abi::SurfaceId::new(20, 0),

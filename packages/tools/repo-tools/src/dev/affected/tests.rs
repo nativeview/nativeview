@@ -176,7 +176,7 @@ fn dev_edges_do_not_propagate() {
     // An edge declared both normal and dev is normal.
     w.add_edge("cli", "core", true);
     w.add_edge("cli", "core", false);
-    assert_eq!(w.rdeps["core"]["cli"], false);
+    assert!(!w.rdeps["core"]["cli"]);
 }
 
 #[test]

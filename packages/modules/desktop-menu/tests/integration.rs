@@ -12,7 +12,7 @@ use nativeview_abi::{HostServiceId, NvDirectEventSink, NvModStatus, SurfaceId, S
 use nativeview_desktop_menu::spec::wire::{dispatch_desktop_menu_wire, WireDesktopMenuClient};
 use nativeview_desktop_menu::{
     box_desktop_menu_host_ops, Accelerator, AcceleratorKey, AcceleratorPlatform, BarEdge,
-    ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DesktopMenuEvent,
+    ContextMenuRequest, DesktopMenuBackend, DesktopMenuEvent,
     DesktopMenuService, DirectDesktopMenuClient, MemoryDesktopMenu, MenuBuilder, MenuEventSource,
     MenuItemKind, MenuItemPatch, MenuItemSpec, Modifiers, PredefinedMenuRole, TrayAnchorRect,
     TrayIconFrame, TrayIconPatch, TrayIconSpec, TrayTrigger, EVENT_CONTEXT_MENU_CLOSED,

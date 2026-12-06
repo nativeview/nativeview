@@ -264,6 +264,6 @@ fn capture_requests_keep_the_latest_per_pointer_in_order_and_evict_the_oldest() 
     q.drain(&mut |r| drained.push(r));
     assert_eq!(drained.len(), MAX_ACTIVE_POINTERS);
     assert!(q.is_empty());
-    let collected = PointerCaptureRequests::collect(|sink| drained.iter().copied().for_each(|r| sink(r)));
+    let collected = PointerCaptureRequests::collect(|sink| drained.iter().copied().for_each(sink));
     assert_eq!(collected.as_slice(), drained.as_slice());
 }

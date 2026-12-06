@@ -89,7 +89,8 @@ impl Rustc {
     #[allow(dead_code)]
     pub fn dep_rlib(&self, crate_name: &str) -> PathBuf {
         let prefix = format!("lib{crate_name}-");
-        self.dep_dirs
+        let found = self
+            .dep_dirs
             .iter()
             .flat_map(|d| std::fs::read_dir(d).into_iter().flatten().flatten())
             .map(|e| e.path())
@@ -98,8 +99,9 @@ impl Rustc {
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".rlib"))
             })
-            .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH))
-            .unwrap_or_else(|| panic!("no {prefix}*.rlib in {:?}", self.dep_dirs))
+            .max_by_key(|p| std::fs::metadata(p).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH));
+        assert!(found.is_some(), "no {prefix}*.rlib in {:?}", self.dep_dirs);
+        found.expect("checked above")
     }
 
     /// Ensures `nativeview-abi` and `nativeview-test-support` are built for `wasm32-unknown-unknown` in a dedicated cache target dir

@@ -386,7 +386,7 @@ unsafe extern "C" fn record(
         unsafe { core::slice::from_raw_parts(ptr, len) }
     };
     let event = CameraEvent::read_direct(event_id, bytes).expect("valid camera event");
-    EVENTS.lock().unwrap().push((target, event));
+    EVENTS.lock().unwrap_or_else(|e| e.into_inner()).push((target, event));
     0
 }
 

@@ -276,6 +276,7 @@ impl DomShadow {
     }
 
     /// Records `classes` as the class list written onto `id`'s custom element; the previous one.
+    #[cfg(target_arch = "wasm32")]
     pub(crate) fn swap_class_text(&mut self, id: NodeId, classes: &str) -> Option<String> {
         self.class_text.insert(id, classes.to_owned())
     }

@@ -149,10 +149,10 @@ fn err_map(err: Option<&HybridType>) -> &'static str {
 
 /// Why the module cannot bind, if it cannot.
 fn module_unsupported(m: &HybridModuleSpec, spec: &HybridFileSpec) -> Option<String> {
-    if let Some(cfg) = &m.web_config {
-        if spec.find_struct(cfg).is_none() {
-            return Some(format!("`web_config = \"{cfg}\"` names no spec struct"));
-        }
+    if let Some(cfg) = &m.web_config
+        && spec.find_struct(cfg).is_none()
+    {
+        return Some(format!("`web_config = \"{cfg}\"` names no spec struct"));
     }
     for method in &m.methods {
         if !method.is_async && !matches!(method.return_type, HybridType::Result { .. }) {

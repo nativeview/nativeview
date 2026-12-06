@@ -16,7 +16,7 @@ mod native {
         c.bench_function("hybrid_web_token_table_round_trip", |b| {
             b.iter(|| {
                 let id = table.next_id();
-                table.insert(id, Box::new(|r| {
+                table.insert(id, (1, 0), Box::new(|r| {
                     black_box(r.ok());
                 }));
                 if let Some(done) = table.take(black_box(id)) {

@@ -55,7 +55,17 @@ fn plugin_emitted_names_replace_the_core_copy() {
         ("data-testid=\"kept\"", 1),
         ("aria-description=\"kept hint\"", 1),
     ] {
-        let found = tag.to_ascii_lowercase().matches(&needle.to_ascii_lowercase()).count();
+        let mut found = 0usize;
+        let mut rest = tag.as_bytes();
+        let nb = needle.as_bytes();
+        while rest.len() >= nb.len() {
+            if rest[..nb.len()].eq_ignore_ascii_case(nb) {
+                found += 1;
+                rest = &rest[nb.len()..];
+            } else {
+                rest = &rest[1..];
+            }
+        }
         assert_eq!(found, count, "{needle} in {tag}");
     }
 }

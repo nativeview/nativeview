@@ -304,7 +304,10 @@ impl Plan {
         let prefix = project_redundant && body_end >= 2 && tokens[0].canon == PROJECT;
         let in_ctx = |r: Range<usize>| match r.len() {
             1 => ctx.contains(&tokens[r.start].canon),
-            _ => ctx.contains(&words::canon(&tokens[r].iter().map(|t| stem[t.start..t.end].to_ascii_lowercase()).collect::<String>())),
+            _ => {
+                let joined: String = tokens[r].iter().flat_map(|t| stem[t.start..t.end].chars()).collect();
+                ctx.contains(&words::canon(&joined))
+            }
         };
         let (mut lo, mut hi) = (usize::from(prefix), body_end);
         let (mut leading, mut trailing) = (Vec::new(), Vec::new());

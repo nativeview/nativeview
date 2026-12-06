@@ -129,7 +129,7 @@ impl Browser for MockBrowser {
         Ok(id)
     }
     fn toggle_surface(&self, _spec: SurfaceOpenSpec) -> Result<Option<u32>, NvModStatus> {
-        panic!("WebAppScene never forwards toggle_surface")
+        unreachable!("WebAppScene never forwards toggle_surface")
     }
     fn close_surface(&self, surface_id: u32, _force: bool) -> Result<(), NvModStatus> {
         self.calls().closed.push(surface_id);
@@ -156,10 +156,10 @@ impl Browser for MockBrowser {
         Ok(())
     }
     fn reanchor_flyout(&self, _spec: FlyoutReanchorSpec) -> Result<(), NvModStatus> {
-        panic!("WebAppScene never forwards reanchor_flyout")
+        unreachable!("WebAppScene never forwards reanchor_flyout")
     }
     fn respond_close_request(&self, _surface_id: u32, _allow: bool) -> Result<(), NvModStatus> {
-        panic!("WebAppScene never forwards respond_close_request")
+        unreachable!("WebAppScene never forwards respond_close_request")
     }
     fn list_displays(&self) -> Result<Vec<DisplayInfo>, NvModStatus> {
         Ok(vec![DisplayInfo {

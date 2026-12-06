@@ -238,6 +238,10 @@ pub(crate) fn emit_component_rust(spec: &RnComponentSpec, mod_name: &str) -> Str
     );
     writeln!(
         out,
+        "            // SAFETY: `map_val` borrows `entries`, which outlives this call."
+    );
+    writeln!(
+        out,
         "            encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&map_val) }})"
     );
     writeln!(out, "        }}");

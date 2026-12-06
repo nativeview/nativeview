@@ -1292,7 +1292,7 @@ fn memory_camera_take_snapshot_validates_state_rejects_raw_and_strips_exif() {
     assert_eq!(direct_photo.iso, 0.0);
 
     // Paused session -> InvalidArg; unknown session -> NotFound.
-    mem.set_active(front_sid, false).expect("pause session");
+    mem.set_active(nativeview_abi::SurfaceToken::NULL, front_sid, false).expect("pause session");
     assert!(matches!(
         mem.take_snapshot(
             front_sid,

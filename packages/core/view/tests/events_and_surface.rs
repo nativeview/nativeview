@@ -289,13 +289,14 @@ fn has_pointer_capture_follows_implicit_capture_got_events_and_sequential_reques
     use nativeview_abi::{pointer_word3, NvEvent, ValidatedEvent, NV_POINTER_TYPE_TOUCH};
     use nativeview_engine::tracker::{PointerCaptureRequest, PointerKey, PointerType};
 
-    let seen = Rc::new(RefCell::new(Vec::<(InteractionEvent, bool, bool)>::new()));
+    type CaptureLog = Rc<RefCell<Vec<(InteractionEvent, bool, bool)>>>;
+    let seen: CaptureLog = Rc::new(RefCell::new(Vec::new()));
     let refs = Rc::new(RefCell::new(None::<(NodeRef, NodeRef)>));
     let (s, r) = (Rc::clone(&seen), Rc::clone(&refs));
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         let (leaf_ref, other_ref) = (use_node_ref(), use_node_ref());
         *r.borrow_mut() = Some((leaf_ref, other_ref));
-        let log = |s: &Rc<RefCell<Vec<(InteractionEvent, bool, bool)>>>, kind| {
+        let log = |s: &CaptureLog, kind| {
             let s = Rc::clone(s);
             move |cx: &mut EventCx<'_, ValidatedEvent<'_>>| {
                 let (leaf, other) = (leaf_ref.get().expect("leaf"), other_ref.get().expect("other"));

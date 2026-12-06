@@ -18,7 +18,7 @@ fn store_with(names: &[&str]) -> (NodeStore, Vec<NodeId>) {
         .iter()
         .map(|name| {
             let node = tx.create();
-            tx.edit::<NativeComponent>(node).component(*name).props(Some(&NativeComponentProps(vec![1, 2, 3].into())));
+            tx.edit::<NativeComponent>(node).component(name).props(Some(&NativeComponentProps(vec![1, 2, 3].into())));
             node
         })
         .collect();

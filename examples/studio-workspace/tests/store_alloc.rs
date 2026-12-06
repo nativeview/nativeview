@@ -140,6 +140,15 @@ impl HapticsBackend for NoAllocHaptics {
         self.selections.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
+
+    fn interaction(&self, _kind: nativeview_haptics::InteractionHaptic) -> Result<(), NvModStatus> {
+        self.selections.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn prepare(&self, _style: nativeview_haptics::HapticStyle) -> Result<(), NvModStatus> {
+        Ok(())
+    }
 }
 
 struct HapticsOnlyDirectEnv {

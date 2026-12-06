@@ -66,11 +66,13 @@ impl HapticsBackend for CountingNoAllocHaptics {
     }
 }
 
+type BuildFn = Box<dyn FnMut(&mut NodeStore, &mut ChangeSet)>;
+
 struct TestApp {
     store: NodeStore,
     changes: ChangeSet,
     built: bool,
-    on_build: Box<dyn FnMut(&mut NodeStore, &mut ChangeSet)>,
+    on_build: BuildFn,
     press_count: Arc<AtomicUsize>,
     panic_on_press: bool,
 }
@@ -115,7 +117,7 @@ impl RuntimeApp for TestApp {
             if ev.interaction() == Some(InteractionEvent::Press) {
                 self.press_count.fetch_add(1, Ordering::Relaxed);
                 if self.panic_on_press {
-                    panic!("simulated app on_press panic");
+                    std::panic::resume_unwind(Box::new("simulated app on_press panic"));
                 }
             }
         }

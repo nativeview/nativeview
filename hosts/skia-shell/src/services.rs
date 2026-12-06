@@ -33,7 +33,7 @@ use nativeview_filesystem::{
 use nativeview_gauge_skia::GaugeSkiaSystem;
 use nativeview_haptics::{HapticsService, NativeHaptics};
 use nativeview_image_skia::ImageSkiaSystem;
-use nativeview_host_services::{ServiceError, ServiceSlots};
+use nativeview_host_services::ServiceSlots;
 use nativeview_interop::{AppPresence, SurfacePresentation, WindowRect};
 use nativeview_layout::DynLayoutEngine;
 use nativeview_linking::{LinkingService, NativeLinking};

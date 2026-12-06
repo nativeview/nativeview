@@ -35,7 +35,7 @@ fn ts_wasm_scalar_type(ty: &HybridType) -> &'static str {
 }
 
 /// The wire-decoded type of a synchronous ok sink payload, `None` for raw strings / bytes.
-fn sink_wire_type<'a>(ret: &'a DirectReturnSpec) -> Option<&'a HybridType> {
+fn sink_wire_type(ret: &DirectReturnSpec) -> Option<&HybridType> {
     match &ret.ok {
         DirectOkKind::Scalar(ty)
         | DirectOkKind::OptPod { inner: ty, .. }

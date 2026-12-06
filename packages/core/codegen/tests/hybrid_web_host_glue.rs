@@ -28,7 +28,9 @@ const APP_SCENE_RS: &str = include_str!("fixtures/web_host_glue/app_scene.rs");
 const APP_SCENE_MJS: &str = include_str!("fixtures/web_host_glue/app_scene.mjs");
 
 fn run(cmd: &mut Command, what: &str) {
-    let out = cmd.output().unwrap_or_else(|e| panic!("run {what}: {e}"));
+    let out = cmd.output();
+    assert!(out.is_ok(), "run {what}: {:?}", out.err());
+    let out = out.expect("checked above");
     assert!(
         out.status.success(),
         "{what} failed:\nstdout:\n{}\nstderr:\n{}",

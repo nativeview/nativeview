@@ -34,6 +34,7 @@ pub(super) fn emit_rust_bin_map_payload(
         }
     }
     writeln!(out, "{indent}let map_val = NvValue::map(&entries);");
+    writeln!(out, "{indent}// SAFETY: `map_val` borrows `entries`, which outlives this call.");
     writeln!(
         out,
         "{indent}let payload = encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&map_val) }})?;"
@@ -207,6 +208,7 @@ pub(super) fn emit_rust_object_struct(out: &mut CodeWriter, struct_name: &str, f
         }
     }
     writeln!(out, "            let map_val = NvValue::map(&entries);");
+    writeln!(out, "            // SAFETY: `map_val` borrows `entries`, which outlives this call.");
     writeln!(
         out,
         "            encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&map_val) }})"
@@ -305,26 +307,26 @@ pub(super) fn rust_prop_preencode_stmt(
     }
     let encode_var = |var: &str| match ty {
         PropType::Point => format!(
-            "{{ let arr = [NvValue::f64({var}.0 as f64), NvValue::f64({var}.1 as f64)]; let v = NvValue::array(&arr); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})? }}"
+            "{{\n                let arr = [NvValue::f64({var}.0 as f64), NvValue::f64({var}.1 as f64)];\n                let v = NvValue::array(&arr);\n                // SAFETY: `v` borrows `arr`, which outlives this call.\n                encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})?\n            }}"
         ),
         PropType::EdgeInsets => format!(
-            "{{ let arr = [NvValue::f64({var}.0 as f64), NvValue::f64({var}.1 as f64), NvValue::f64({var}.2 as f64), NvValue::f64({var}.3 as f64)]; let v = NvValue::array(&arr); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})? }}"
+            "{{\n                let arr = [NvValue::f64({var}.0 as f64), NvValue::f64({var}.1 as f64), NvValue::f64({var}.2 as f64), NvValue::f64({var}.3 as f64)];\n                let v = NvValue::array(&arr);\n                // SAFETY: `v` borrows `arr`, which outlives this call.\n                encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})?\n            }}"
         ),
         PropType::Object { .. } => format!("{var}.to_bin_bytes()?"),
         PropType::Array { item } => match item.as_ref() {
             PropType::Object { .. } => format!(
-                "{{ let encoded_items: Vec<Vec<u8>> = {var}.iter().map(|item| item.to_bin_bytes()).collect::<Result<Vec<_>, _>>()?; let items: Vec<NvValue> = encoded_items.iter().map(|b| NvValue::from_bytes(b.as_slice())).collect(); let v = NvValue::array(&items); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})? }}"
+                "{{\n                let encoded_items: Vec<Vec<u8>> = {var}.iter().map(|item| item.to_bin_bytes()).collect::<Result<Vec<_>, _>>()?;\n                let items: Vec<NvValue> = encoded_items.iter().map(|b| NvValue::from_bytes(b.as_slice())).collect();\n                let v = NvValue::array(&items);\n                // SAFETY: `v` borrows `items` and `encoded_items`, which outlive this call.\n                encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})?\n            }}"
             ),
             PropType::Point => format!(
-                "{{ let encoded_items: Vec<Vec<u8>> = {var}.iter().map(|item| {{ let arr = [NvValue::f64(item.0 as f64), NvValue::f64(item.1 as f64)]; let v = NvValue::array(&arr); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }}) }}).collect::<Result<Vec<_>, _>>()?; let items: Vec<NvValue> = encoded_items.iter().map(|b| NvValue::from_bytes(b.as_slice())).collect(); let v = NvValue::array(&items); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})? }}"
+                "{{\n                let encoded_items: Vec<Vec<u8>> = {var}.iter().map(|item| {{\n                    let arr = [NvValue::f64(item.0 as f64), NvValue::f64(item.1 as f64)];\n                    let v = NvValue::array(&arr);\n                    // SAFETY: `v` borrows `arr`, which outlives this call.\n                    encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})\n                }}).collect::<Result<Vec<_>, _>>()?;\n                let items: Vec<NvValue> = encoded_items.iter().map(|b| NvValue::from_bytes(b.as_slice())).collect();\n                let v = NvValue::array(&items);\n                // SAFETY: `v` borrows `items` and `encoded_items`, which outlive this call.\n                encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})?\n            }}"
             ),
             PropType::EdgeInsets => format!(
-                "{{ let encoded_items: Vec<Vec<u8>> = {var}.iter().map(|item| {{ let arr = [NvValue::f64(item.0 as f64), NvValue::f64(item.1 as f64), NvValue::f64(item.2 as f64), NvValue::f64(item.3 as f64)]; let v = NvValue::array(&arr); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }}) }}).collect::<Result<Vec<_>, _>>()?; let items: Vec<NvValue> = encoded_items.iter().map(|b| NvValue::from_bytes(b.as_slice())).collect(); let v = NvValue::array(&items); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})? }}"
+                "{{\n                let encoded_items: Vec<Vec<u8>> = {var}.iter().map(|item| {{\n                    let arr = [NvValue::f64(item.0 as f64), NvValue::f64(item.1 as f64), NvValue::f64(item.2 as f64), NvValue::f64(item.3 as f64)];\n                    let v = NvValue::array(&arr);\n                    // SAFETY: `v` borrows `arr`, which outlives this call.\n                    encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})\n                }}).collect::<Result<Vec<_>, _>>()?;\n                let items: Vec<NvValue> = encoded_items.iter().map(|b| NvValue::from_bytes(b.as_slice())).collect();\n                let v = NvValue::array(&items);\n                // SAFETY: `v` borrows `items` and `encoded_items`, which outlive this call.\n                encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})?\n            }}"
             ),
             _ => {
                 let elem_expr = rust_nv_value_expr("item", item, true);
                 format!(
-                    "{{ let items: Vec<NvValue> = {var}.iter().map(|item| {elem_expr}).collect(); let v = NvValue::array(&items); encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})? }}"
+                    "{{\n                let items: Vec<NvValue> = {var}.iter().map(|item| {elem_expr}).collect();\n                let v = NvValue::array(&items);\n                // SAFETY: `v` borrows `items`, which outlives this call.\n                encode_bin_value_to_vec(unsafe {{ NvValueRef::from_raw(&v) }})?\n            }}"
                 )
             }
         },
