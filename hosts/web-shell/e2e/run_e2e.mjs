@@ -2517,7 +2517,7 @@ async function main() {
           const start1 = delivered(1);
           const start97 = delivered(97);
 
-          // 1x -> 2x: the `resize` fallback (Blink fires no MQL change for emulated DPR) re-arms.
+          // 1x -> 2x: the resize fallback (Blink fires no MQL change for emulated DPR) re-arms.
           setDpr(2);
           window.dispatchEvent(new Event('resize'));
           await tick();
