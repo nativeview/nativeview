@@ -1,7 +1,7 @@
 // Windows toolkit adapter of `nv::native_component::Component`: custom events through
 // `NvWinHost::dispatch_custom`, a `STATIC` placeholder child window, `OutputDebugString`
 // diagnostics, and `WinNativeChildHook` placement of every view on its node frame.
-#include <nv/native_component/windows/native_component.hpp>
+#include <nv/native_component/windows/core.hpp>
 
 #include "NvWinHost.hpp"
 

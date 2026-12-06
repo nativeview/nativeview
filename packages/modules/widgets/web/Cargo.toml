@@ -19,7 +19,7 @@ nativeview-tables = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "widgets_web_bench"
+name = "bench"
 harness = false
 
 [lints]

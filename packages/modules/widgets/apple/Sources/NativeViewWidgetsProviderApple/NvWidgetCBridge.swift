@@ -17,7 +17,7 @@ extension CNvAbi.NvSceneFact: @retroactive SceneFactABI {}
 extension CNvAbi.NvTableView: @retroactive TableViewABI {}
 extension CNvAbi.NvSceneView: @retroactive SceneViewABI {}
 
-/// Errors raised by `NvWidgetCBridge` when crossing `include/nv_widgets_scene.h`.
+/// Errors raised by `NvWidgetCBridge` when crossing `include/nv/widgets/scene.h`.
 public enum NvWidgetBridgeError: Error, Equatable, Sendable {
     case runtimeUnavailable
     case status(NvWidgetRuntimeStatus)
@@ -26,7 +26,7 @@ public enum NvWidgetBridgeError: Error, Equatable, Sendable {
     case nullSceneView
 }
 
-/// Injectable C function table matching all 10 `extern "C"` functions in `include/nv_widgets_scene.h`.
+/// Injectable C function table matching all 10 `extern "C"` functions in `include/nv/widgets/scene.h`.
 ///
 /// Extensions statically linking a widget Rust staticlib can pass the direct C symbols at startup,
 /// or resolve them dynamically from the process image via `resolveFromProcess()` (so unit tests run
@@ -290,7 +290,7 @@ public final class NvWidgetBatchScope {
     }
 }
 
-/// Safe Swift 6 wrapper over all 10 `include/nv_widgets_scene.h` provider C ABI entry points.
+/// Safe Swift 6 wrapper over all 10 `include/nv/widgets/scene.h` provider C ABI entry points.
 public struct NvWidgetCBridge: Sendable {
     public let functions: NvWidgetCFunctions
     public let expectedSchema: Key64

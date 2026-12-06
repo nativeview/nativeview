@@ -17,7 +17,7 @@
 
 pub mod action;
 pub mod producer;
-pub mod widget_style;
+pub mod style;
 
 pub use action::{
     provide_widget_domain, provide_widget_domain_dispatcher, provide_widget_domain_flat,
@@ -37,4 +37,4 @@ pub use producer::{
     try_use_widget_entry, use_widget_entry, ViewWidgetBatchSession, ViewWidgetProducer,
     ViewWidgetProducerBuilder, WidgetEntryState,
 };
-pub use widget_style::{widget_style, widget_style_modifier, WidgetStyleBuilder};
+pub use style::{widget_style, widget_style_modifier, WidgetStyleBuilder};

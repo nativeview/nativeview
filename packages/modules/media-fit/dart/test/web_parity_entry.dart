@@ -1,5 +1,5 @@
 // Dart-web / VM parity entry: `dart compile js -O2 -o out.js test/web_parity_entry.dart && node out.js`.
-import 'src/media_fit_suite.dart';
+import 'src/suite.dart';
 
 void main(List<String> args) {
   final c = MediaFitCheck();

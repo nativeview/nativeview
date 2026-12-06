@@ -21,7 +21,7 @@ nv_define_desktop_component_module(
 if(NV_SVG_WINDOWS_BUILD_TESTS)
   enable_testing()
 
-  add_executable(nv_svg_windows_test tests/test_svg_adaptive_card.cpp)
+  add_executable(nv_svg_windows_test tests/adaptive_card.cpp)
   set_target_properties(nv_svg_windows_test PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   target_link_libraries(nv_svg_windows_test PRIVATE nv::svg_windows nv::svg_cxx_fixture)
@@ -30,7 +30,7 @@ if(NV_SVG_WINDOWS_BUILD_TESTS)
 
   # Standalone header self-containment checks.
   set(_hdr_tu "${CMAKE_CURRENT_BINARY_DIR}/header_check_svg_windows.cpp")
-  file(WRITE "${_hdr_tu}" "#include <nv/svg/windows/detail/wic_png.hpp>\n#include <nv/svg/windows/adaptive_card.hpp>\n#include <nv/svg/windows/svg_paint_component.hpp>\n")
+  file(WRITE "${_hdr_tu}" "#include <nv/svg/windows/detail/wic_png.hpp>\n#include <nv/svg/windows/adaptive_card.hpp>\n#include <nv/svg/windows/paint_component.hpp>\n")
   add_library(nv_svg_windows_hdr_check OBJECT "${_hdr_tu}")
   set_target_properties(nv_svg_windows_hdr_check PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)

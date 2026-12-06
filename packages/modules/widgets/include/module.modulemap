@@ -1,4 +1,4 @@
 module CNvWidgetsScene [system] {
-  header "nv_widgets_scene.h"
+  header "nv/widgets/scene.h"
   export *
 }

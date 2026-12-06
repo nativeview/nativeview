@@ -20,7 +20,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "tv_web_bench"
+name = "bench"
 harness = false
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

@@ -27,8 +27,8 @@
 #include <windows.h>
 #endif
 
-#include <nv/widgets/windows/widget_c_bridge.hpp>
-#include <nv/widgets/windows/widget_provider_core.hpp>
+#include <nv/widgets/windows/c_bridge.hpp>
+#include <nv/widgets/windows/provider_core.hpp>
 #include <nv/widgets/windows/winrt_provider.hpp>
 
 extern "C" int32_t nv_widgets_demo_init(void);

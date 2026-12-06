@@ -66,14 +66,14 @@ if(NV_WIDGETS_WINDOWS_BUILD_TESTS)
     set(_nv_win_warnings -Wall -Wextra -Werror -pedantic -Wconversion -Wsign-conversion -Wshadow)
   endif()
 
-  add_executable(nv_widgets_windows_emitter_test tests/test_adaptive_card_emitter.cpp)
+  add_executable(nv_widgets_windows_emitter_test tests/adaptive_card_emitter.cpp)
   set_target_properties(nv_widgets_windows_emitter_test PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   target_link_libraries(nv_widgets_windows_emitter_test PRIVATE nv::widgets_windows)
   target_compile_options(nv_widgets_windows_emitter_test PRIVATE ${_nv_win_warnings})
   add_test(NAME nv_widgets_windows_emitter COMMAND nv_widgets_windows_emitter_test)
 
-  add_executable(nv_widgets_windows_provider_test tests/test_widget_provider.cpp)
+  add_executable(nv_widgets_windows_provider_test tests/provider.cpp)
   set_target_properties(nv_widgets_windows_provider_test PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   target_link_libraries(nv_widgets_windows_provider_test PRIVATE nv::widgets_windows)
@@ -85,13 +85,13 @@ if(NV_WIDGETS_WINDOWS_BUILD_TESTS)
     "nv/widgets/windows/json_writer.hpp"
     "nv/widgets/windows/detail/json_parse.hpp"
     "nv/widgets/windows/color_map.hpp"
-    "nv/widgets/windows/widget_codec.hpp"
+    "nv/widgets/windows/codec.hpp"
     "nv/widgets/windows/customization_card.hpp"
     "nv/widgets/windows/detail/table_adapters.hpp"
     "nv/widgets/windows/detail/emitter_helpers.hpp"
     "nv/widgets/windows/adaptive_card_emitter.hpp"
-    "nv/widgets/windows/widget_c_bridge.hpp"
-    "nv/widgets/windows/widget_provider_core.hpp"
+    "nv/widgets/windows/c_bridge.hpp"
+    "nv/widgets/windows/provider_core.hpp"
     "nv/widgets/windows/winrt_provider.hpp"
     "nv/widgets/windows/winrt_host.hpp")
   set(_hdr_tus)

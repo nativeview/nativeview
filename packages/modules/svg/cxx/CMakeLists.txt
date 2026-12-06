@@ -7,7 +7,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 nv_define_cxx_abi_target(NAME svg INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
 # Shared cross-host fixture (`native_paint.svgpic` + `.expect`) and its pixel checker, for host
-# suites that render it natively (`#include <nv_svg_native_fixture.hpp>`).
+# suites that render it natively (`#include <native_fixture.hpp>`).
 if(NOT TARGET nv_svg_cxx_fixture)
   add_library(nv_svg_cxx_fixture INTERFACE)
   add_library(nv::svg_cxx_fixture ALIAS nv_svg_cxx_fixture)
@@ -20,7 +20,7 @@ endif()
 option(NV_SVG_CXX_BUILD_TESTS "Build the nv_svg_cxx test suite" ${PROJECT_IS_TOP_LEVEL})
 if(NV_SVG_CXX_BUILD_TESTS)
   enable_testing()
-  add_executable(nv_svg_picture_test tests/test_svg_picture.cpp)
+  add_executable(nv_svg_picture_test tests/picture.cpp)
   set_target_properties(nv_svg_picture_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   target_link_libraries(nv_svg_picture_test PRIVATE nv_svg_cxx_fixture)
   target_compile_options(nv_svg_picture_test PRIVATE -Wall -Wextra -Werror -pedantic -Wconversion -Wshadow)

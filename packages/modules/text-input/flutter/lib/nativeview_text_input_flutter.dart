@@ -5,6 +5,6 @@ library;
 
 export 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
 
-export 'src/text_input_flutter_hints.dart';
-export 'src/text_input_flutter_overlay.dart';
-export 'src/text_input_table_painter.dart';
+export 'src/hints.dart';
+export 'src/overlay.dart';
+export 'src/table_painter.dart';

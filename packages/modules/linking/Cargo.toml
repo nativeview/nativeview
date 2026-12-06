@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
-include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewLinkingAppleCore/**", "windows/nv_linking_win_core.c", "windows/nv_linking_win_core.h", "linux/nv_linking_linux_core.c", "linux/nv_linking_linux_core.h", "cxx/include/nv/linking/url_validate_c.h"]
+include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewLinkingAppleCore/**", "windows/core.c", "windows/core.h", "linux/core.c", "linux/core.h", "cxx/include/nv/linking/url_validate_c.h"]
 
 [features]
 default = ["spec"]
@@ -33,7 +33,7 @@ nativeview-module-build = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "linking_bench"
+name = "bench"
 harness = false
 
 [dev-dependencies]

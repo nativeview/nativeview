@@ -1,7 +1,7 @@
 // `nv.svg` on GTK4: flat `nv.res.svg_picture` replayed onto cairo paths (`cairo_curve_to`, with
 // quadratics raised to exact cubics; `cairo_set_fill_rule` for even-odd / winding) as a
 // `GtkPaintComponent` plugin.
-#include <nv/svg/gtk/svg_paint_component.hpp>
+#include <nv/svg/gtk/paint_component.hpp>
 #include <nv/svg/paint_state.hpp>
 
 #include <algorithm>

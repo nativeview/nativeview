@@ -28,7 +28,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "shortcuts_bench"
+name = "bench"
 harness = false
 
 [lints]

@@ -7,7 +7,7 @@
 #include "quick_helpers.hpp"
 
 #if NV_MOD_TEXT_INPUT
-#include <nv/text_input/qt/text_input_component.hpp>
+#include <nv/text_input/qt/component.hpp>
 #endif
 
 #include <QInputMethodEvent>

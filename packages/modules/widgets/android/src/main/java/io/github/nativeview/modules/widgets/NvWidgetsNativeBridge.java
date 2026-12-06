@@ -4,7 +4,7 @@ import java.nio.ByteBuffer;
 
 /**
  * JNI bridge and pluggable {@link Backend} abstraction over the 10 stateless C ABI functions in
- * {@code packages/modules/widgets/include/nv_widgets_scene.h} (implemented in
+ * {@code packages/modules/widgets/include/nv/widgets/scene.h} (implemented in
  * {@code jni/NvWidgetsJni.cpp}).
  *
  * <p>Production Android apps use {@link #nativeBackend()} (backed by {@code NvWidgetsJni.cpp});
@@ -12,7 +12,7 @@ import java.nio.ByteBuffer;
  */
 public final class NvWidgetsNativeBridge {
 
-    /** Native-or-test provider backend implementing the {@code nv_widgets_scene.h} contract. */
+    /** Native-or-test provider backend implementing the {@code nv/widgets/scene.h} contract. */
     public interface Backend {
         int configureContainer(String containerDir);
 

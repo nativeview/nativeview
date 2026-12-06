@@ -8,7 +8,7 @@
 
 #include <nv/host/bound_table.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>
-#include <nv/text_input/text_input_hints.hpp>
+#include <nv/text_input/hints.hpp>
 
 #include <cstdint>
 #include <memory>

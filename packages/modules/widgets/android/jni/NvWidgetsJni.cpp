@@ -1,6 +1,6 @@
 // Shared CheckJNI-clean C++20 JNI bridge for `io.github.nativeview.modules.widgets.NvWidgetsNativeBridge`.
 // Reuses `packages/core/host-cxx/include/nv/host/jni_frame_packer.hpp` (`JniFramePacker`) and
-// `packages/modules/widgets/include/nv_widgets_scene.h`.
+// `packages/modules/widgets/include/nv/widgets/scene.h`.
 #include <jni.h>
 
 #include <cstddef>
@@ -18,7 +18,7 @@
 #include <nv/host/jni_frame_packer.hpp>
 #include <nv/host/scene_reader.hpp>
 
-#include "nv_widgets_scene.h"
+#include "nv/widgets/scene.h"
 
 namespace {
 

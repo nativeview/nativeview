@@ -5,4 +5,4 @@ library;
 
 export 'package:nativeview_native_component_dart/nativeview_native_component_dart.dart';
 
-export 'src/native_component_overlay.dart';
+export 'src/overlay.dart';

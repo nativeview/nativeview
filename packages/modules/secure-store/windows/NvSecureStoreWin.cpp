@@ -1,8 +1,8 @@
 #include "NvSecureStoreWin.hpp"
 
-#include "nv_secure_store_win_core.h"
+#include "core.h"
 
-#include <nv/secure_store/secure_store_validate.hpp>
+#include <nv/secure_store/validate.hpp>
 
 #include <string>
 

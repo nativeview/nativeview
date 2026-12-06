@@ -1,6 +1,6 @@
 #import "NvAppleTextInputHints.h"
 
-#include <nv/text_input/text_input_hints.hpp>
+#include <nv/text_input/hints.hpp>
 
 namespace nv::text_input::apple {
 

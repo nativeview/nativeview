@@ -19,7 +19,7 @@ pub struct Required {
 /// Native renderers: platform path API, fill rule, and generated-reader tokens.
 pub const RENDERERS: &[Required] = &[
     Required {
-        file: "packages/modules/svg/apple/Sources/NativeViewSvgAppleCore/nv_svg_apple_core.m",
+        file: "packages/modules/svg/apple/Sources/NativeViewSvgAppleCore/core.m",
         tokens: &[
             "CGContextAddQuadCurveToPoint",
             "CGContextAddCurveToPoint",
@@ -45,7 +45,7 @@ pub const RENDERERS: &[Required] = &[
         tokens: &["quadraticTo", "cubicTo", "PathFillType.EvenOdd", "clipRect(", "SvgPicture.draw"],
     },
     Required {
-        file: "packages/modules/svg/flutter/lib/src/svg_picture_painter.dart",
+        file: "packages/modules/svg/flutter/lib/src/picture_painter.dart",
         tokens: &["quadraticBezierTo", "cubicTo", "PathFillType.evenOdd", "NvSvgPicture.streamValidated"],
     },
     Required {
@@ -106,7 +106,7 @@ pub const CALL_SITES: &[Required] = &[
     Required { file: "packages/modules/svg/compose/src/main/kotlin/io/github/nativeview/modules/svg/compose/NvSvgComposeComponent.kt", tokens: &["NvSvgTables.Svg.KEY", "NvSvgPainter()"] },
     Required { file: "packages/packs/standard-android/src/main/kotlin/io/github/nativeview/compose/NvStandardAndroidComponents.kt", tokens: &["NvSvgComposeComponent()", "NvSvgAndroidComponent()"] },
     Required {
-        file: "packages/modules/svg/flutter/lib/src/svg_table_painter.dart",
+        file: "packages/modules/svg/flutter/lib/src/table_painter.dart",
         tokens: &["SvgTable.key", "SvgTable.picture", "SvgTable.tint", "_painter.paint("],
     },
     Required {

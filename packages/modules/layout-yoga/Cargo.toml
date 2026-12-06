@@ -25,11 +25,11 @@ nativeview-runtime = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "layout_yoga_bench"
+name = "bench"
 harness = false
 
 [[bench]]
-name = "overlay_toggle_bench"
+name = "overlay_toggle"
 harness = false
 
 [lints]

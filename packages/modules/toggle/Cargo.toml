@@ -18,7 +18,7 @@ nativeview-store = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "toggle_bench"
+name = "bench"
 harness = false
 
 [lints]
@@ -44,19 +44,19 @@ factory = "nv::toggle::apple::make_toggle_paint_component"
 subdir = "toggle/gtk"
 target = "nv::toggle_gtk"
 raw_targets = ["nv_toggle_gtk"]
-header = "<nv/toggle/gtk/toggle_paint_component.hpp>"
+header = "<nv/toggle/gtk/paint_component.hpp>"
 factory = "nv::toggle_gtk::make_toggle_paint_component"
 
 [package.metadata.nativeview.component.qt]
 subdir = "toggle/qt"
 target = "nv::toggle_qt"
 raw_targets = ["nv_toggle_qt"]
-header = "<nv/toggle/qt/toggle_paint_component.hpp>"
+header = "<nv/toggle/qt/paint_component.hpp>"
 factory = "nv::toggle_qt::make_toggle_paint_component"
 
 [package.metadata.nativeview.component.windows]
 subdir = "toggle/windows"
 target = "nv::toggle_windows"
 raw_targets = ["nv_toggle_windows"]
-header = "<nv/toggle/windows/toggle_paint_component.hpp>"
+header = "<nv/toggle/windows/paint_component.hpp>"
 factory = "nv::toggle_windows::make_toggle_paint_component"

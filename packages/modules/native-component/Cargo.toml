@@ -36,21 +36,21 @@ factory = "nv::native_component::apple::make_native_component_view_component"
 subdir = "native-component/gtk"
 target = "nv::native_component_gtk"
 raw_targets = ["nv_native_component_gtk"]
-header = "<nv/native_component/gtk/native_component.hpp>"
+header = "<nv/native_component/gtk/core.hpp>"
 factory = "nv::native_component_gtk::make_native_component"
 
 [package.metadata.nativeview.component.qt]
 subdir = "native-component/qt"
 target = "nv::native_component_qt"
 raw_targets = ["nv_native_component_qt"]
-header = "<nv/native_component/qt/native_component.hpp>"
+header = "<nv/native_component/qt/core.hpp>"
 factory = "nv::native_component_qt::make_native_component"
 
 [package.metadata.nativeview.component.windows]
 subdir = "native-component/windows"
 target = "nv::native_component_windows"
 raw_targets = ["nv_native_component_windows"]
-header = "<nv/native_component/windows/native_component.hpp>"
+header = "<nv/native_component/windows/core.hpp>"
 factory = "nv::native_component_windows::make_native_component"
 
 [dependencies]
@@ -66,7 +66,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "native_component_bench"
+name = "bench"
 harness = false
 
 [lints]

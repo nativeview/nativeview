@@ -25,7 +25,7 @@
 #include <nv/widgets/windows/detail/emitter_helpers.hpp>
 #include <nv/widgets/windows/detail/table_adapters.hpp>
 #include <nv/widgets/windows/json_writer.hpp>
-#include <nv/widgets/windows/widget_codec.hpp>
+#include <nv/widgets/windows/codec.hpp>
 
 namespace nv::widgets_windows {
 

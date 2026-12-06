@@ -4,4 +4,4 @@ library;
 
 export 'package:nativeview_progress_dart/nativeview_progress_dart.dart';
 
-export 'src/progress_table_painter.dart';
+export 'src/table_painter.dart';

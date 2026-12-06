@@ -1,8 +1,8 @@
 #include "NvSecureStoreLinux.hpp"
 
-#include "nv_secure_store_linux_core.h"
+#include "core.h"
 
-#include <nv/secure_store/secure_store_validate.hpp>
+#include <nv/secure_store/validate.hpp>
 
 static_assert(NV_SECURE_STORE_LINUX_OK == NV_MOD_OK);
 static_assert(NV_SECURE_STORE_LINUX_OK_NONE == NV_MOD_OK_NONE);

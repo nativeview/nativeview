@@ -3,7 +3,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod input_hints;
+pub mod hints;
 
 use nativeview_abi::{
     EventBatchBuf, EventEnum, EventFlags, Key64, NodeId, NvAbi, SurfaceId, TimestampUs,
@@ -11,7 +11,7 @@ use nativeview_abi::{
 };
 use nativeview_store::{NvTable, Str};
 
-pub use input_hints::{AutofillHint, InputKind, InputMode};
+pub use hints::{AutofillHint, InputKind, InputMode};
 
 /// Events emitted by the [`TextInput`] table (`nv.text_input`).
 #[repr(u8)]

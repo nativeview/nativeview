@@ -211,7 +211,7 @@ void register() {
         "packages/modules/svg/flutter/pubspec.yaml",
         "packages/modules/blur/flutter/pubspec.yaml",
         "packages/modules/text-input/flutter/pubspec.yaml",
-        "packages/modules/text-input/flutter/lib/src/text_input_flutter_overlay.dart",
+        "packages/modules/text-input/flutter/lib/src/overlay.dart",
         "packages/modules/clipboard/dart/pubspec.yaml",
     ]
     .into_iter()

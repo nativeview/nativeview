@@ -192,7 +192,7 @@ mod tests {
             ),
             (
                 "packages/backends/gtk/src/a.cpp",
-                "#include <nv/text_input/text_input_hints.hpp>",
+                "#include <nv/text_input/hints.hpp>",
             ),
             (
                 "packages/backends/apple/NativeViewApple.mm",

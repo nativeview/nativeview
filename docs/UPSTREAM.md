@@ -9,10 +9,10 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **`StyleValuePool` float-to-int overflow UB on large scalars**
   - **Observed**: `StyleValuePool::isIntegerPackable` does `static_cast<int32_t>(f)` before its range check, so any setter value with `|v| >= 2^31` (or `±inf` on number setters such as `flexGrow`) is float-cast-overflow UB (`StyleValuePool.h:182` under UBSan).
   - **Upstream**: fixed by react/yoga#2075 (`3a201ff4`, 2026-11-26), not yet in a release (v3.2.2) nor in React Native's vendored copy.
-  - **Mitigation**: `packages/modules/layout-yoga/c_api/yoga_shim.cpp` only forwards finite, non-negative size values into Yoga setters. Style scalars with `|v| >= 2^31` are not range-clamped there yet: keep them out of Yoga-laid-out trees (the default Taffy engine is unaffected) until the upstream fix ships.
+  - **Mitigation**: `packages/modules/layout-yoga/c_api/shim.cpp` only forwards finite, non-negative size values into Yoga setters. Style scalars with `|v| >= 2^31` are not range-clamped there yet: keep them out of Yoga-laid-out trees (the default Taffy engine is unaffected) until the upstream fix ships.
 - **Detached `YGNodeRef` returns `NaN` layout metrics**
   - **Observed**: Reading `YGNodeLayoutGet{Left,Top,Width,Height}` on a node that was never laid out or was detached returns `NaN`, which triggers AppKit's `_NSViewValidateGeometry` `SIGTRAP` if forwarded into `NSView.frame`.
-  - **Mitigation**: `packages/modules/layout-yoga/c_api/yoga_shim.cpp` (`sanitize_finite`) maps non-finite `YGNodeLayoutGet*` results to `0.0f` before they become `NvLayoutRect`s, so hosts never see `NaN` frames.
+  - **Mitigation**: `packages/modules/layout-yoga/c_api/shim.cpp` (`sanitize_finite`) maps non-finite `YGNodeLayoutGet*` results to `0.0f` before they become `NvLayoutRect`s, so hosts never see `NaN` frames.
 
 ### `web-transport-quinn 0.14.0` vs `rind-rustls 0.23.4`
 

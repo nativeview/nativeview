@@ -31,7 +31,7 @@ nativeview-engine = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "web_html_web_bench"
+name = "bench"
 harness = false
 
 [lints]

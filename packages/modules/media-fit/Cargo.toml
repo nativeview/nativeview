@@ -23,7 +23,7 @@ serde = { workspace = true, optional = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "media_fit_bench"
+name = "bench"
 harness = false
 
 [lints]

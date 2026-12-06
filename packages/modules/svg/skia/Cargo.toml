@@ -22,7 +22,7 @@ nativeview-golden = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "svg_skia_bench"
+name = "bench"
 harness = false
 
 [lints]

@@ -1,6 +1,6 @@
 #pragma once
 
-#import "nv_video_apple_core.h"
+#import "nv/video/apple/core.h"
 
 #if !TARGET_OS_WATCH
 #import "NvAppleTablePlugin.h"

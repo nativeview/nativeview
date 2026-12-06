@@ -8,8 +8,8 @@ fn main() {
         return;
     }
     compile_apple_core(&AppleCoreConfig {
-        source: "apple/Sources/NativeViewSecureStoreAppleCore/nv_secure_store_apple_core.m",
-        header: "apple/Sources/NativeViewSecureStoreAppleCore/include/nv_secure_store_apple_core.h",
+        source: "apple/Sources/NativeViewSecureStoreAppleCore/core.m",
+        header: "apple/Sources/NativeViewSecureStoreAppleCore/include/nv/secure_store/apple/core.h",
         include_dir: "apple/Sources/NativeViewSecureStoreAppleCore/include",
         extra_files: &[],
         extra_includes: &[],
@@ -20,8 +20,8 @@ fn main() {
         ios_frameworks: &[],
     });
     compile_win_core(&WinCoreConfig {
-        source: "windows/nv_secure_store_win_core.c",
-        header: "windows/nv_secure_store_win_core.h",
+        source: "windows/core.c",
+        header: "windows/core.h",
         include_dir: "windows",
         extra_includes: &[],
         defines: &[("NV_SECURE_STORE_WIN_RUST_BUILD", "1")],
@@ -31,8 +31,8 @@ fn main() {
     compile_linux_pkg_core(&LinuxPkgCoreConfig {
         pkg: "gio-2.0",
         rustc_cfg: "nv_linux_gio",
-        source: "linux/nv_secure_store_linux_core.c",
-        header: "linux/nv_secure_store_linux_core.h",
+        source: "linux/core.c",
+        header: "linux/core.h",
         include_dir: "linux",
         extra_includes: &[],
         defines: &[

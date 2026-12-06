@@ -1,5 +1,5 @@
 #include "NvSystemEnvWin.hpp"
-#include "nv_system_env_win_core.h"
+#include "core.h"
 
 #include <nv/host/ascii.hpp>
 #include <nv/system_env/locale_parser.hpp>

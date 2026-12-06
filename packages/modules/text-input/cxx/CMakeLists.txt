@@ -3,7 +3,7 @@ project(nv_text_input_cxx LANGUAGES C CXX)
 
 # Header-only C/C++20 `nv.text_input` leaf: generated table & value-set mirrors
 # (`nv_text_input_tables.generated.h`, `nv_text_input_values.generated.h`),
-# `controlled_text.hpp`, and `text_input_hints.hpp`.
+# `controlled_text.hpp`, and `nv/text_input/hints.hpp`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 nv_define_cxx_abi_target(NAME text_input INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
 
@@ -13,8 +13,8 @@ if(PROJECT_IS_TOP_LEVEL)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
   enable_testing()
   add_executable(nv_text_input_cxx_test
-    tests/text_input_cxx_test.cpp
-    tests/text_input_cxx_core_first_test.cpp
+    tests/behavior.cpp
+    tests/core_first.cpp
   )
   if(MSVC)
     target_compile_options(nv_text_input_cxx_test PRIVATE /Zc:__cplusplus /utf-8 /W4 /WX)

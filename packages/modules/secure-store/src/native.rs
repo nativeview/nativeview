@@ -1,7 +1,7 @@
 //! Native OS secure credential backends delegating to canonical per-OS C-ABI cores:
-//! - Apple (macOS/iOS Keychain): `apple/Sources/NativeViewSecureStoreAppleCore/nv_secure_store_apple_core.m`
-//! - Windows (Credential Manager): `windows/nv_secure_store_win_core.c`
-//! - Linux (Freedesktop Secret Service via GIO GDBus): `linux/nv_secure_store_linux_core.c`
+//! - Apple (macOS/iOS Keychain): `apple/Sources/NativeViewSecureStoreAppleCore/core.m`
+//! - Windows (Credential Manager): `windows/core.c`
+//! - Linux (Freedesktop Secret Service via GIO GDBus): `linux/core.c`
 //! - Other targets / headless Linux without GIO: honest [`ServiceError::Unsupported`].
 
 use nativeview_host_services::ServiceError;

@@ -1,5 +1,5 @@
 #import "NativeViewLinkingApple.h"
-#include "nv_linking_apple_core.h"
+#include "nv/linking/apple/core.h"
 
 namespace nv::linking::apple {
 

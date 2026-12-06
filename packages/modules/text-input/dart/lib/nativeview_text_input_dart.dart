@@ -4,4 +4,4 @@ library;
 
 export 'src/nv_text_input_tables.generated.dart';
 export 'src/nv_text_input_values.generated.dart';
-export 'src/text_input_hints.dart';
+export 'src/hints.dart';

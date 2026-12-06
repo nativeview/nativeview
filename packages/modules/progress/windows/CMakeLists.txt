@@ -25,7 +25,7 @@ if(NV_PROGRESS_WINDOWS_BUILD_TESTS)
     set(_nv_win_warnings -Wall -Wextra -Werror -pedantic -Wconversion -Wsign-conversion -Wshadow)
   endif()
 
-  add_executable(nv_progress_windows_test tests/test_progress_adaptive_card.cpp)
+  add_executable(nv_progress_windows_test tests/adaptive_card.cpp)
   set_target_properties(nv_progress_windows_test PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   target_link_libraries(nv_progress_windows_test PRIVATE nv::progress_windows)
@@ -33,7 +33,7 @@ if(NV_PROGRESS_WINDOWS_BUILD_TESTS)
   add_test(NAME nv_progress_windows COMMAND nv_progress_windows_test)
 
   set(_hdr_tu "${CMAKE_CURRENT_BINARY_DIR}/header_check_progress_windows.cpp")
-  file(WRITE "${_hdr_tu}" "#include <nv/progress/windows/adaptive_card.hpp>\n#include <nv/progress/windows/progress_paint_component.hpp>\n")
+  file(WRITE "${_hdr_tu}" "#include <nv/progress/windows/adaptive_card.hpp>\n#include <nv/progress/windows/paint_component.hpp>\n")
   add_library(nv_progress_windows_hdr_check OBJECT "${_hdr_tu}")
   set_target_properties(nv_progress_windows_hdr_check PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)

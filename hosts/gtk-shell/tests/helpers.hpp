@@ -4,7 +4,7 @@
 
 #include <nv/host/testing/scratch_dir.hpp>
 #include <nv/host/testing/scripted_app.hpp>
-#include <nv/text_input/text_input_hints.hpp>
+#include <nv/text_input/hints.hpp>
 
 #include <cmath>
 #include <cstdlib>

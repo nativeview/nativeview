@@ -8,7 +8,7 @@
 #include "NvWinTextMeasurer.hpp"
 
 #include <nv/host/utf16.hpp>
-#include <nv/text_input/text_offsets.hpp>
+#include <nv/text_input/offsets.hpp>
 
 #include <commctrl.h>
 #include <imm.h>

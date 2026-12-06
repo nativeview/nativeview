@@ -1,5 +1,5 @@
 #import "NvAppleSvgPlugin.h"
-#import "nv_svg_apple_core.h"
+#import "nv/svg/apple/core.h"
 
 #include <nv/svg/nv_svg_tables.generated.h>
 #include <nv/svg/svg.hpp>

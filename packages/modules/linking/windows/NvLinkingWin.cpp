@@ -1,5 +1,5 @@
 #include "NvLinkingWin.hpp"
-#include "nv_linking_win_core.h"
+#include "core.h"
 
 #include <string>
 

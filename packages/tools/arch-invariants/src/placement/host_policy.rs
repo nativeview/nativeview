@@ -56,8 +56,8 @@ pub const POLICY_FAMILY_BASELINE: &[FamilyCopy] = &[
     copy("deep-link-queue", "packages/modules/linking/android/jni/NvLinkingAndroid.cpp", 1, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/apple/Sources/NativeViewLinkingApple/AppleLinkingHost.swift", 2, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/cxx/include/nv/linking/incoming_urls.hpp", 4, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/cxx/include/nv/linking/linking_validate.hpp", 2, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/dart/lib/src/dart_linking_host.dart", 3, Slice::S8),
+    copy("deep-link-queue", "packages/modules/linking/cxx/include/nv/linking/validate.hpp", 2, Slice::S8),
+    copy("deep-link-queue", "packages/modules/linking/dart/lib/src/host.dart", 3, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/web/src/lib.rs", 3, Slice::S8),
 ];
 

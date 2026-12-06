@@ -2,7 +2,7 @@
 // geometry recording (`ID2D1PathGeometry`, `AddQuadraticBezier`, `D2D1_FILL_MODE_ALTERNATE`)
 // under `#if defined(_WIN32)`.
 #include <nv/svg/paint_state.hpp>
-#include <nv/svg/windows/svg_paint_component.hpp>
+#include <nv/svg/windows/paint_component.hpp>
 
 #include <algorithm>
 #include <cmath>

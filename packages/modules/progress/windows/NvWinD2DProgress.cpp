@@ -1,6 +1,6 @@
 // `nv.progress` Windows `PaintComponent` plugin: portable snapshot preparation + Direct2D rounded
 // track and progress bar painting under `#if defined(_WIN32)`.
-#include <nv/progress/windows/progress_paint_component.hpp>
+#include <nv/progress/windows/paint_component.hpp>
 
 #include <algorithm>
 #include <cmath>

@@ -30,7 +30,7 @@ winit = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "text_input_skia_bench"
+name = "bench"
 harness = false
 
 [lints]

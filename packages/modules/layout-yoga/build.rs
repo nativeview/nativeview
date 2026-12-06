@@ -25,7 +25,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=RN_REACT_COMMON_DIR");
     println!("cargo:rerun-if-env-changed=RN_COMMON_DIR");
     println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-changed=c_api/yoga_shim.cpp");
+    println!("cargo:rerun-if-changed=c_api/shim.cpp");
 
     let rn_common = env::var_os("RN_REACT_COMMON_DIR")
         .or_else(|| env::var_os("RN_COMMON_DIR"))
@@ -62,7 +62,7 @@ fn main() {
         .cpp(true)
         .std("c++20")
         .include(&yoga_root)
-        .file("c_api/yoga_shim.cpp")
+        .file("c_api/shim.cpp")
         .files(&cpp_files)
         .warnings(false);
 

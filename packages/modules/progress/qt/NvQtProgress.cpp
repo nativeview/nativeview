@@ -1,6 +1,6 @@
 // `nv.progress` on Qt 6 (Widgets + Quick share it): rounded track + determinate / timer /
 // indeterminate capsule painted via `QPainter` as a `QtPaintComponent` plugin.
-#include <nv/progress/qt/progress_paint_component.hpp>
+#include <nv/progress/qt/paint_component.hpp>
 
 #include <QPainterPath>
 

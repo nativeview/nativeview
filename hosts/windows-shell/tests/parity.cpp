@@ -4,7 +4,7 @@
 // Frame-0 file + bytes cold boot.
 #include "helpers.hpp"
 
-#include <nv/text_input/text_offsets.hpp>
+#include <nv/text_input/offsets.hpp>
 
 #include <nv/host/demo_counter_app.hpp>
 #include <nv/host/drag_events.hpp>

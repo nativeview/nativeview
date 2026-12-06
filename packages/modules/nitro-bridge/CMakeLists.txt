@@ -5,10 +5,10 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(NV_WITH_RN_JSI "Enable optional facebook::jsi::NativeState hook in nv_nitro_core.hpp" OFF)
+option(NV_WITH_RN_JSI "Enable optional facebook::jsi::NativeState hook in nv/nitro_bridge/core.hpp" OFF)
 
 add_library(nv_nitro_bridge STATIC
-  src/nv_nitro_c_api.cpp
+  src/c_api.cpp
 )
 
 target_include_directories(nv_nitro_bridge
@@ -31,7 +31,7 @@ endif()
 
 if(PROJECT_IS_TOP_LEVEL)
   enable_testing()
-  add_executable(nv_nitro_bridge_test tests/nitro_bridge_test.cpp)
+  add_executable(nv_nitro_bridge_test tests/behavior.cpp)
   if(MSVC)
     target_compile_options(nv_nitro_bridge_test PRIVATE /Zc:__cplusplus /utf-8 /W4 /WX /DNOMINMAX)
   else()

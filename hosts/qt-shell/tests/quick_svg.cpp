@@ -4,7 +4,7 @@
 #include "quick_helpers.hpp"
 
 #include <nv/svg/svg.hpp>
-#include <nv_svg_native_fixture.hpp>
+#include <native_fixture.hpp>
 
 #include <vector>
 

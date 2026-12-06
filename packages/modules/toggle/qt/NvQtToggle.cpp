@@ -1,6 +1,6 @@
 // `nv.toggle` on Qt 6 (Widgets + Quick share it): rounded capsule track + circular thumb painted
 // via `QPainter` as a `QtPaintComponent` plugin.
-#include <nv/toggle/qt/toggle_paint_component.hpp>
+#include <nv/toggle/qt/paint_component.hpp>
 
 #include <cmath>
 

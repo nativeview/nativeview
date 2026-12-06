@@ -3,8 +3,8 @@
 #include "NvQtHost.hpp"
 
 #include <nv/host/testing/scripted_app.hpp>
-#if __has_include(<nv/text_input/text_input_hints.hpp>)
-#include <nv/text_input/text_input_hints.hpp>
+#if __has_include(<nv/text_input/hints.hpp>)
+#include <nv/text_input/hints.hpp>
 #endif
 
 #include <QApplication>
@@ -76,7 +76,7 @@ inline void subscribe(host::Nv02Writer& w, uint32_t id, std::initializer_list<Nv
   w.set_events(id, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_EVENTS_WORD, mask);
 }
 
-#if __has_include(<nv/text_input/text_input_hints.hpp>)
+#if __has_include(<nv/text_input/hints.hpp>)
 inline void subscribe(host::Nv02Writer& w, uint32_t id, std::initializer_list<NvTextInputEvent> kinds) {
   uint32_t mask = 0u;
   for (const NvTextInputEvent k : kinds) mask |= nv::text_input::event_set_bit(k);

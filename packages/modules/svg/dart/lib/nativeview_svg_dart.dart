@@ -4,4 +4,4 @@ library;
 
 export 'src/nv_svg_picture.generated.dart';
 export 'src/nv_svg_tables.generated.dart';
-export 'src/svg_helpers.dart';
+export 'src/helpers.dart';

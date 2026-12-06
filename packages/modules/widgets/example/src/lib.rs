@@ -1,7 +1,7 @@
 //! Shared cross-platform NV Widgets Demo library (`rlib` + `staticlib` + `cdylib`).
 //!
 //! Exports `nv_widgets_demo_init()` alongside the 10 standard C ABI entry points from
-//! `packages/modules/widgets/include/nv_widgets_scene.h` for iOS WidgetKit `.appex` and Android
+//! `packages/modules/widgets/include/nv/widgets/scene.h` for iOS WidgetKit `.appex` and Android
 //! `AppWidgetProvider` JNI hosts.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]

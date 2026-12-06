@@ -2,7 +2,7 @@
 //!
 //! Strictly `impl = "host"` so Main Apps link the OS widget control plane (`WidgetCenter`,
 //! `AppWidgetManager`, `WidgetManager`, ActivityKit) while stateless OS widget extensions
-//! link only the lean `include/nv_widgets_scene.h` provider ABI.
+//! link only the lean `include/nv/widgets/scene.h` provider ABI.
 
 #[nativeview_hybrid_macros::nativeview_hybrid_spec(namespace = "widgets")]
 pub mod ffi {

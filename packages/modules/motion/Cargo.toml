@@ -22,7 +22,7 @@ nativeview-store = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "motion_bench"
+name = "bench"
 harness = false
 
 [dev-dependencies]

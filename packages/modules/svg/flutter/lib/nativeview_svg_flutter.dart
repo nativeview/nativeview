@@ -4,5 +4,5 @@ library;
 
 export 'package:nativeview_svg_dart/nativeview_svg_dart.dart';
 
-export 'src/svg_picture_painter.dart';
-export 'src/svg_table_painter.dart';
+export 'src/picture_painter.dart';
+export 'src/table_painter.dart';

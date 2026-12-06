@@ -30,7 +30,7 @@ nativeview-toggle = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "widgets_bench"
+name = "bench"
 harness = false
 
 [lints]

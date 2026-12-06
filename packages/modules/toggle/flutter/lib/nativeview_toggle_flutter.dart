@@ -4,4 +4,4 @@ library;
 
 export 'package:nativeview_toggle_dart/nativeview_toggle_dart.dart';
 
-export 'src/toggle_table_painter.dart';
+export 'src/table_painter.dart';

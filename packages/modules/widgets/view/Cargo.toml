@@ -28,7 +28,7 @@ nativeview-ui = { version = "0.1.0-rc.1", path = "../../../framework/ui", defaul
 criterion = { workspace = true }
 
 [[bench]]
-name = "widgets_view_bench"
+name = "bench"
 harness = false
 
 [lints]

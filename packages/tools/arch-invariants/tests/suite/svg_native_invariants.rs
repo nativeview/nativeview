@@ -179,7 +179,7 @@ fn extracted_backend_renderer_is_checked_identically_to_hosts() {
 #[test]
 fn module_leaf_renderer_covers_its_backend_and_rejects_rasterizer_tokens() {
     let renderers = &[Required {
-        file: "packages/modules/svg/flutter/lib/src/svg_picture_painter.dart",
+        file: "packages/modules/svg/flutter/lib/src/picture_painter.dart",
         tokens: &["quadraticBezierTo", "PathFillType.evenOdd"],
     }];
     let call_sites = &[Required {
@@ -191,7 +191,7 @@ fn module_leaf_renderer_covers_its_backend_and_rejects_rasterizer_tokens() {
 
     let ok = check_sources_with_tables(
         |f| match f {
-            "packages/modules/svg/flutter/lib/src/svg_picture_painter.dart" => {
+            "packages/modules/svg/flutter/lib/src/picture_painter.dart" => {
                 Some("p.quadraticBezierTo(0, 0, 1, 1); p.fillType = PathFillType.evenOdd;".into())
             }
             "packages/packs/standard-flutter/lib/src/painters.dart" => {
@@ -211,7 +211,7 @@ fn module_leaf_renderer_covers_its_backend_and_rejects_rasterizer_tokens() {
 
     let bad = check_sources_with_tables(
         |f| match f {
-            "packages/modules/svg/flutter/lib/src/svg_picture_painter.dart" => {
+            "packages/modules/svg/flutter/lib/src/picture_painter.dart" => {
                 Some("p.quadraticBezierTo(0, 0, 1, 1); // PathFillType.evenOdd\nint scanline = 0;".into())
             }
             "packages/packs/standard-flutter/lib/src/painters.dart" => {
@@ -234,7 +234,7 @@ fn module_leaf_renderer_covers_its_backend_and_rejects_rasterizer_tokens() {
 #[test]
 fn unit_dir_of_ignores_non_backend_svg_module_subdirs() {
     assert_eq!(
-        svg_native_guard::unit_dir_of("packages/modules/svg/flutter/lib/src/svg_picture_painter.dart").as_deref(),
+        svg_native_guard::unit_dir_of("packages/modules/svg/flutter/lib/src/picture_painter.dart").as_deref(),
         Some("packages/backends/flutter"),
     );
     for non_backend in [

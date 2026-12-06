@@ -18,7 +18,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "progress_skia_bench"
+name = "bench"
 harness = false
 
 [lints]

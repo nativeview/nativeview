@@ -1,6 +1,6 @@
 // `nv.toggle` on GTK4: rounded capsule track + circular thumb painted via Cairo inside
 // `NvGtkPaintFixed::snapshot` as a `GtkPaintComponent` plugin.
-#include <nv/toggle/gtk/toggle_paint_component.hpp>
+#include <nv/toggle/gtk/paint_component.hpp>
 
 #include <algorithm>
 #include <cmath>

@@ -3,4 +3,4 @@
 library;
 
 export 'src/nv_progress_tables.generated.dart';
-export 'src/progress_math.dart';
+export 'src/math.dart';

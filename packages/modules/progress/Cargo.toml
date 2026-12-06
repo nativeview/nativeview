@@ -22,7 +22,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "progress_bench"
+name = "bench"
 harness = false
 
 [lints]
@@ -48,19 +48,19 @@ factory = "nv::progress::apple::make_progress_paint_component"
 subdir = "progress/gtk"
 target = "nv::progress_gtk"
 raw_targets = ["nv_progress_gtk"]
-header = "<nv/progress/gtk/progress_paint_component.hpp>"
+header = "<nv/progress/gtk/paint_component.hpp>"
 factory = "nv::progress_gtk::make_progress_paint_component"
 
 [package.metadata.nativeview.component.qt]
 subdir = "progress/qt"
 target = "nv::progress_qt"
 raw_targets = ["nv_progress_qt"]
-header = "<nv/progress/qt/progress_paint_component.hpp>"
+header = "<nv/progress/qt/paint_component.hpp>"
 factory = "nv::progress_qt::make_progress_paint_component"
 
 [package.metadata.nativeview.component.windows]
 subdir = "progress/windows"
 target = "nv::progress_windows"
 raw_targets = ["nv_progress_windows"]
-header = "<nv/progress/windows/progress_paint_component.hpp>"
+header = "<nv/progress/windows/paint_component.hpp>"
 factory = "nv::progress_windows::make_progress_paint_component"

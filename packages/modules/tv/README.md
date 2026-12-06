@@ -41,5 +41,5 @@ assert_eq!(map_web_tv_key(platform, &back), Some(nativeview_tv::RemoteAction::Ba
 
 ```bash
 cargo test -p nativeview-tv                       # incl. thread-local CountingAlloc 0-alloc guards
-cargo bench -p nativeview-tv --bench tv_bench     # spatial_move_500_focusables, map_web_tv_key
+cargo bench -p nativeview-tv --bench bench     # spatial_move_500_focusables, map_web_tv_key
 ```

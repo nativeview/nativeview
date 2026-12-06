@@ -1,6 +1,6 @@
 #pragma once
 
-#include "nv_webview_apple_core.h"
+#include "nv/webview/apple/core.h"
 
 #include <nv/webview/WebviewHybridSpec.generated.hpp>
 

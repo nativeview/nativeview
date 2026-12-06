@@ -1,6 +1,6 @@
 // `nv.progress` on GTK4: rounded track + determinate / timer / indeterminate capsule painted via
 // Cairo inside `NvGtkPaintFixed::snapshot` as a `GtkPaintComponent` plugin.
-#include <nv/progress/gtk/progress_paint_component.hpp>
+#include <nv/progress/gtk/paint_component.hpp>
 
 #include <algorithm>
 #include <cmath>

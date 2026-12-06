@@ -26,7 +26,7 @@ nativeview-svg = { workspace = true, features = ["markup"] }
 criterion = { workspace = true }
 
 [[bench]]
-name = "svg_bench"
+name = "bench"
 harness = false
 
 [lints]
@@ -53,19 +53,19 @@ factory = "nv::svg::apple::make_svg_paint_component"
 subdir = "svg/gtk"
 target = "nv::svg_gtk"
 raw_targets = ["nv_svg_gtk"]
-header = "<nv/svg/gtk/svg_paint_component.hpp>"
+header = "<nv/svg/gtk/paint_component.hpp>"
 factory = "nv::svg_gtk::make_svg_paint_component"
 
 [package.metadata.nativeview.component.qt]
 subdir = "svg/qt"
 target = "nv::svg_qt"
 raw_targets = ["nv_svg_qt"]
-header = "<nv/svg/qt/svg_paint_component.hpp>"
+header = "<nv/svg/qt/paint_component.hpp>"
 factory = "nv::svg_qt::make_svg_paint_component"
 
 [package.metadata.nativeview.component.windows]
 subdir = "svg/windows"
 target = "nv::svg_windows"
 raw_targets = ["nv_svg_windows"]
-header = "<nv/svg/windows/svg_paint_component.hpp>"
+header = "<nv/svg/windows/paint_component.hpp>"
 factory = "nv::svg_windows::make_svg_paint_component"

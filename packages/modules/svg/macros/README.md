@@ -16,7 +16,7 @@ Compile-time SVG icon baking for `nv.svg`.
 
 - Host-only proc-macro: the `roxmltree` markup parser (`nativeview-svg/markup`) never reaches the
   caller's target build, so web bundles carry only the encoded pictures.
-- The baked picture equals the runtime parse of the same file (`tests/svg_picture.rs`).
+- The baked picture equals the runtime parse of the same file (`tests/picture.rs`).
 
 ## Verification
 

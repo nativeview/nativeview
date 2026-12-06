@@ -1,0 +1,12 @@
+import 'package:test/test.dart';
+
+import 'src/picture_suite.dart';
+
+void main() {
+  test('SvgTable metadata, NvSvgPicture decoder, and svg helper parity', () {
+    final c = SvgCheck();
+    runSvgPictureSuite(c);
+    expect(c.failed, 0, reason: c.failures.join('\n'));
+    expect(c.passed, greaterThan(50));
+  });
+}

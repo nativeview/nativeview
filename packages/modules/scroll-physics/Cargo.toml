@@ -28,7 +28,7 @@ nativeview-engine = { workspace = true }
 nativeview-test-support = { workspace = true }
 
 [[bench]]
-name = "scroll_physics_bench"
+name = "bench"
 harness = false
 
 [lints]

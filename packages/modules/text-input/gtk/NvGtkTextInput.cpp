@@ -1,10 +1,10 @@
 // `nv.text_input` GTK4 `NativeViewComponent` plugin (`GtkEntry` / `GtkTextView`).
-#include <nv/text_input/gtk/text_input_component.hpp>
+#include <nv/text_input/gtk/component.hpp>
 
 #include <nv/text_input/controlled_text.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>
-#include <nv/text_input/text_input_hints.hpp>
-#include <nv/text_input/text_input_state.hpp>
+#include <nv/text_input/hints.hpp>
+#include <nv/text_input/state.hpp>
 
 #include <algorithm>
 #include <atomic>

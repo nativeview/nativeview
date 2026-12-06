@@ -10,7 +10,7 @@ and cross-language host foundations:
   `AutofillHint` (`nativeview-store` + `nativeview-abi` only).
 - **C++20 (`cxx/`, `nv::text_input_cxx`)**: header-only `controlled_text.hpp` (`ControlledText`,
   `ControlledAnswer`, `ControlledEdit`, `dispatch_controlled_edit`, explicit reset `value_gen` sync) and
-  `text_input_hints.hpp` consuming generated `nv_text_input_tables.generated.h`.
+  `nv/text_input/hints.hpp` consuming generated `nv_text_input_tables.generated.h`.
 - **SwiftPM (`Package.swift` + `apple/`, `NativeViewTextInputApple`)**: `NvControlledTextState` and
   `NvTextInputHints` consuming generated `NvTextInputTables.generated.swift` and
   `NvTextInputValues.generated.swift`.

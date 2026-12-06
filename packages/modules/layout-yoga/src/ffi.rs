@@ -1,4 +1,4 @@
-//! Raw FFI declarations for the `c_api/yoga_shim.cpp` wrapper around real React Native Yoga.
+//! Raw FFI declarations for the `c_api/shim.cpp` wrapper around real React Native Yoga.
 
 use std::ffi::c_void;
 

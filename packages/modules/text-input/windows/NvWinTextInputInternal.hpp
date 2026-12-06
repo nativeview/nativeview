@@ -1,13 +1,13 @@
 // Internal shared declaration for the `nv.text_input` Windows `WinNativeViewComponent` leaf.
 #pragma once
 
-#include <nv/text_input/windows/text_input_component.hpp>
+#include <nv/text_input/windows/component.hpp>
 
 #include "NvWinHost.hpp"
 
 #include <nv/text_input/controlled_text.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>
-#include <nv/text_input/text_input_state.hpp>
+#include <nv/text_input/state.hpp>
 
 #include <atomic>
 #include <cstdint>

@@ -1,6 +1,6 @@
 // GTK4 toolkit adapter of `nv::native_component::Component`: custom events through
 // `NvGtkHost::dispatch_custom`, a CSS-styled `GtkLabel` placeholder, `g_warning` diagnostics.
-#include <nv/native_component/gtk/native_component.hpp>
+#include <nv/native_component/gtk/core.hpp>
 
 #include <cstdio>
 #include <string>

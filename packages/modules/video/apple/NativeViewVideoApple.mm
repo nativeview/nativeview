@@ -1,5 +1,5 @@
 #import "NativeViewVideoApple.h"
-#include "nv_video_apple_core.h"
+#include "nv/video/apple/core.h"
 
 static_assert(static_cast<int32_t>(NV_VIDEO_APPLE_OK) == static_cast<int32_t>(NV_MOD_OK),
               "NV_VIDEO_APPLE_OK mismatch");

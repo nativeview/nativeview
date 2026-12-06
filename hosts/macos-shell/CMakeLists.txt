@@ -140,7 +140,7 @@ add_dependencies(nv_macos_os_modules_test nv_test_dylib_direct_ffi)
 add_test(NAME macos_os_modules_test COMMAND nv_macos_os_modules_test)
 
 add_executable(nv_linking_pending_url_queue_test
-  "${NV_MODULES_DIR}/linking/cxx/tests/pending_url_queue_test.cpp")
+  "${NV_MODULES_DIR}/linking/cxx/tests/pending_url_queue.cpp")
 target_compile_options(nv_linking_pending_url_queue_test PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(nv_linking_pending_url_queue_test PRIVATE nv::linking_cxx nv::runtime)
 add_test(NAME linking_pending_url_queue_test COMMAND nv_linking_pending_url_queue_test)
@@ -167,8 +167,8 @@ target_link_libraries(nv_apple_image_plugin_test PRIVATE nv::image_apple nv_test
 add_test(NAME apple_image_plugin_test COMMAND nv_apple_image_plugin_test)
 
 add_executable(nv_apple_text_input_plugin_test
-  "${NV_MODULES_DIR}/text-input/apple/Tests/apple_text_input_plugin_test.mm"
-  "${NV_MODULES_DIR}/text-input/apple/Tests/apple_text_input_lifecycle_test.mm"
+  "${NV_MODULES_DIR}/text-input/apple/Tests/plugin.mm"
+  "${NV_MODULES_DIR}/text-input/apple/Tests/lifecycle.mm"
 )
 target_compile_options(nv_apple_text_input_plugin_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_include_directories(nv_apple_text_input_plugin_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
@@ -176,7 +176,7 @@ target_link_libraries(nv_apple_text_input_plugin_test PRIVATE nv::text_input_app
 add_test(NAME apple_text_input_plugin_test COMMAND nv_apple_text_input_plugin_test)
 
 add_executable(nv_apple_native_component_test
-  "${NV_MODULES_DIR}/native-component/apple/Tests/apple_native_component_test.mm")
+  "${NV_MODULES_DIR}/native-component/apple/Tests/behavior.mm")
 target_compile_options(nv_apple_native_component_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_include_directories(nv_apple_native_component_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(nv_apple_native_component_test PRIVATE nv::native_component_apple nv_test_macos_shell)

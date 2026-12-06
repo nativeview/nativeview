@@ -8,7 +8,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 add_subdirectory(../.. nv-nitro-bridge-build)
 
 add_library(nv_nitro_jni SHARED
-  nv_nitro_jni.cpp
+  core.cpp
 )
 
 target_include_directories(nv_nitro_jni
@@ -33,7 +33,7 @@ if(NOT ANDROID)
 
   include(CTest)
   if(BUILD_TESTING)
-    add_executable(nv_nitro_jni_test tests/nitro_jni_test.cpp)
+    add_executable(nv_nitro_jni_test tests/behavior.cpp)
     if(MSVC)
       target_compile_options(nv_nitro_jni_test PRIVATE /Zc:__cplusplus /utf-8 /W4 /WX /DNOMINMAX)
     else()

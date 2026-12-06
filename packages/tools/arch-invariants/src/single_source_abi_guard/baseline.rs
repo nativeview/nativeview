@@ -14,7 +14,7 @@ pub const RULE_A_LEGACY_FILES: &[&str] = &[
     // Pre-existing C layout parity locks comparing `NvDmWinItem` to `NvDmCItemView`.
     "packages/modules/desktop-menu/windows/core.c",
     // Pre-existing internal Yoga C++ shim FFI paired with `packages/modules/layout-yoga/src/ffi.rs`.
-    "packages/modules/layout-yoga/c_api/yoga_shim.cpp",
+    "packages/modules/layout-yoga/c_api/shim.cpp",
 ];
 
 /// Shrink-only Rule B allowlist: pre-existing `(header_rel, type_name)` hand-written C/C++

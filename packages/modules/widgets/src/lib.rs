@@ -12,7 +12,7 @@
 //! - [`domain`], [`router`], [`store`]: `WidgetDomain`, sorted-slice `WidgetActionRouter`, and
 //!   crash-safe monotonic HLC outbox persistence.
 //! - [`ffi`]: 10 stateless provider & scoped `NvWidgetBatch` `extern "C"` functions matching
-//!   `include/nv_widgets_scene.h`.
+//!   `include/nv/widgets/scene.h`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 

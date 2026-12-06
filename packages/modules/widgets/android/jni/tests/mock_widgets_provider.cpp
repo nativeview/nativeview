@@ -1,4 +1,4 @@
-// Strict C++20 mock provider implementing all 10 `extern "C"` functions of `nv_widgets_scene.h`
+// Strict C++20 mock provider implementing all 10 `extern "C"` functions of `nv/widgets/scene.h`
 // for live JVM `-Xcheck:jni` verification of `NvWidgetsJni.cpp` + `JniFramePacker`.
 #include <jni.h>
 
@@ -16,7 +16,7 @@
 #include <nv/host/scene_reader.hpp>
 #include <nv/widgets/nv_widgets_tables.generated.h>
 
-#include "nv_widgets_scene.h"
+#include "nv/widgets/scene.h"
 
 namespace {
 

@@ -257,7 +257,7 @@ extern "C" fn rust_measure_callback(
         }
     };
     // SAFETY: `out_width` and `out_height` are non-null stack pointers passed by
-    // `nv_yoga_measure_trampoline` in `yoga_shim.cpp`.
+    // `nv_yoga_measure_trampoline` in `shim.cpp`.
     unsafe {
         *out_width = w;
         *out_height = h;

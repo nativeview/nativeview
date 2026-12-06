@@ -22,7 +22,7 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "text_input_bench"
+name = "bench"
 harness = false
 
 [lints]
@@ -49,19 +49,19 @@ factory = "nv::text_input::apple::make_text_input_view_component"
 subdir = "text-input/gtk"
 target = "nv::text_input_gtk"
 raw_targets = ["nv_text_input_gtk"]
-header = "<nv/text_input/gtk/text_input_component.hpp>"
+header = "<nv/text_input/gtk/component.hpp>"
 factory = "nv::text_input_gtk::make_text_input_component"
 
 [package.metadata.nativeview.component.qt]
 subdir = "text-input/qt"
 target = "nv::text_input_qt"
 raw_targets = ["nv_text_input_qt"]
-header = "<nv/text_input/qt/text_input_component.hpp>"
+header = "<nv/text_input/qt/component.hpp>"
 factory = "nv::text_input_qt::make_text_input_component"
 
 [package.metadata.nativeview.component.windows]
 subdir = "text-input/windows"
 target = "nv::text_input_windows"
 raw_targets = ["nv_text_input_windows"]
-header = "<nv/text_input/windows/text_input_component.hpp>"
+header = "<nv/text_input/windows/component.hpp>"
 factory = "nv::text_input_windows::make_text_input_component"

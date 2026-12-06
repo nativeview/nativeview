@@ -1,5 +1,5 @@
 #include "NvLinkingLinux.hpp"
-#include "nv_linking_linux_core.h"
+#include "core.h"
 
 namespace nv::linking_linux {
 

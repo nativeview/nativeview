@@ -4,7 +4,7 @@
 // An app registers an `NvNativeComponentFactory` per component name (the RN
 // `codegenNativeComponent` name) through `NvNativeComponentRegistry`, before or after the host
 // starts. Factories are stored in the shared C++ `nv::native_component::registry<NvPlatformView *>()`,
-// so the semantics match the GTK / Qt / Windows hosts (`native_component.hpp`).
+// so the semantics match the GTK / Qt / Windows hosts (`nv/native_component/core.hpp`).
 #pragma once
 
 #import "NvAppleTablePlugin.h"

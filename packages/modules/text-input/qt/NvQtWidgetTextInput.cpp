@@ -1,13 +1,13 @@
 // `nv.text_input` Qt Widgets `NativeViewComponent` plugin (`QLineEdit` / `QPlainTextEdit`).
-#include <nv/text_input/qt/text_input_component.hpp>
+#include <nv/text_input/qt/component.hpp>
 
 #include "NvQtPaint.hpp"
 #include "NvQtText.hpp"
 
 #include <nv/text_input/controlled_text.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>
-#include <nv/text_input/text_input_hints.hpp>
-#include <nv/text_input/text_input_state.hpp>
+#include <nv/text_input/hints.hpp>
+#include <nv/text_input/state.hpp>
 
 #include <QEnterEvent>
 #include <QFocusEvent>

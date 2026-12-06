@@ -13,9 +13,9 @@
 
 #include <nv/filesystem/helpers.hpp>
 #include <nv/host/launch_options.hpp>
-#include <nv/linking/linking_validate.hpp>
+#include <nv/linking/validate.hpp>
 #include <nv/os_modules/ui_dispatch_gtk.hpp>
-#include <nv/secure_store/secure_store_validate.hpp>
+#include <nv/secure_store/validate.hpp>
 #include <nv/system_env/locale_parser.hpp>
 
 #if defined(__APPLE__)

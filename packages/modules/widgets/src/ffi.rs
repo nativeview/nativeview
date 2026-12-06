@@ -1,4 +1,4 @@
-//! Stateless Provider & Scoped Batch Scene C ABI (`include/nv_widgets_scene.h`).
+//! Stateless Provider & Scoped Batch Scene C ABI (`include/nv/widgets/scene.h`).
 //!
 //! All 10 `extern "C"` entry points are thread-safe, catch panics before crossing FFI, enforce
 //! owner `ThreadId` confinement on `NvWidgetBatch`, and use explicit `WidgetRuntime::install`
@@ -74,7 +74,7 @@ impl WidgetRuntime {
     }
 }
 
-/// Opaque thread-confined render batch exposed as `NvWidgetBatch*` in `include/nv_widgets_scene.h`.
+/// Opaque thread-confined render batch exposed as `NvWidgetBatch*` in `include/nv/widgets/scene.h`.
 pub struct NvWidgetBatch {
     owner_thread: ThreadId,
     kind: String,

@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
-include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewSystemEnvAppleCore/**", "windows/nv_system_env_win_core.c", "windows/nv_system_env_win_core.h", "linux/nv_system_env_linux_core.c", "linux/nv_system_env_linux_core.h", "cxx/include/nv/system_env/theme_helpers_c.h"]
+include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewSystemEnvAppleCore/**", "windows/core.c", "windows/core.h", "linux/core.c", "linux/core.h", "cxx/include/nv/system_env/theme_helpers_c.h"]
 
 [features]
 default = ["spec"]
@@ -31,7 +31,7 @@ nativeview-module-build = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "system_env_bench"
+name = "bench"
 harness = false
 
 [dev-dependencies]

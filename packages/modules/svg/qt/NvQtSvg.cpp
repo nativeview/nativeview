@@ -1,7 +1,7 @@
 // `nv.svg` on Qt 6 (Widgets + Quick share it): flat `nv.res.svg_picture` replayed onto
 // `QPainterPath`s and painted with `QPainter::fillPath` / `strokePath` as a `QtPaintComponent`.
 #include <nv/svg/paint_state.hpp>
-#include <nv/svg/qt/svg_paint_component.hpp>
+#include <nv/svg/qt/paint_component.hpp>
 
 #include <QPainterPath>
 #include <QPen>

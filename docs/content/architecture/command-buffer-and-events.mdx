@@ -37,7 +37,7 @@ WireDecoder::apply(&wire, &mut replica)?;
 ```
 
 <Callout kind="warning" title="Yoga scalar sanitization invariant">
-The Yoga layout engine (`packages/modules/layout-yoga`) maps non-finite layout results to `0.0f` (`sanitize_finite` in `yoga_shim.cpp`) and only forwards finite, non-negative sizes into Yoga setters. Huge style scalars (`|v| >= 2^31`) can still trigger float-cast-overflow UB inside Yoga's `StyleValuePool` until the upstream fix ships; see [Upstream Notes](/reference/upstream-notes).
+The Yoga layout engine (`packages/modules/layout-yoga`) maps non-finite layout results to `0.0f` (`sanitize_finite` in `shim.cpp`) and only forwards finite, non-negative sizes into Yoga setters. Huge style scalars (`|v| >= 2^31`) can still trigger float-cast-overflow UB inside Yoga's `StyleValuePool` until the upstream fix ships; see [Upstream Notes](/reference/upstream-notes).
 </Callout>
 
 ## Uniform 64-Byte `NvEvent` & `NV0V` v2 `EventRing`

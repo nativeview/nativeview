@@ -1,4 +1,4 @@
-//! Cross-language C11/C++20 verification of `include/nv_widgets_scene.h`,
+//! Cross-language C11/C++20 verification of `include/nv/widgets/scene.h`,
 //! `WidgetScenePublisher`, generated `nv_widgets_tables.generated.h`, and
 //! `nv_widget_batch_resource_payload` against real compiled `nv::host::SceneReader::open()`.
 
@@ -145,11 +145,11 @@ fn cxx_scene_reader_opens_widget_scene_and_reads_tables_and_resource_payload() {
     let _ = fs::remove_dir_all(&tmp_dir);
     fs::create_dir_all(&tmp_dir).expect("create tmp dir");
 
-    // 1. Verify strict C11 header cleanliness of `include/nv_widgets_scene.h`.
+    // 1. Verify strict C11 header cleanliness of `include/nv/widgets/scene.h`.
     let c11_probe = tmp_dir.join("c11_probe.c");
     fs::write(
         &c11_probe,
-        "#include \"nv_widgets_scene.h\"\nint nv_c11_header_ok(void) { return 0; }\n",
+        "#include \"nv/widgets/scene.h\"\nint nv_c11_header_ok(void) { return 0; }\n",
     )
     .expect("write c11 probe");
     let c11_status = Command::new("clang")
@@ -180,7 +180,7 @@ fn cxx_scene_reader_opens_widget_scene_and_reads_tables_and_resource_payload() {
 #include <cstdint>
 #include <cstring>
 #include <string_view>
-#include "nv_widgets_scene.h"
+#include "nv/widgets/scene.h"
 #include "nv/generated/nv_tables.generated.h"
 #include "nv/host/scene_reader.hpp"
 #include "nv/widgets/nv_widgets_tables.generated.h"

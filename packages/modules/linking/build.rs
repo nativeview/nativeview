@@ -31,8 +31,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let extra_inc: Vec<&Path> = bootstrap_inc.as_deref().into_iter().collect();
 
     compile_apple_core(&AppleCoreConfig {
-        source: "apple/Sources/NativeViewLinkingAppleCore/nv_linking_apple_core.m",
-        header: "apple/Sources/NativeViewLinkingAppleCore/include/nv_linking_apple_core.h",
+        source: "apple/Sources/NativeViewLinkingAppleCore/core.m",
+        header: "apple/Sources/NativeViewLinkingAppleCore/include/nv/linking/apple/core.h",
         include_dir: "apple/Sources/NativeViewLinkingAppleCore/include",
         extra_files: &[],
         extra_includes: &extra_inc,
@@ -43,8 +43,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         ios_frameworks: &["UIKit"],
     });
     compile_win_core(&WinCoreConfig {
-        source: "windows/nv_linking_win_core.c",
-        header: "windows/nv_linking_win_core.h",
+        source: "windows/core.c",
+        header: "windows/core.h",
         include_dir: "windows",
         extra_includes: &extra_inc,
         defines: &[("NV_LINKING_WIN_RUST_BUILD", "1")],
@@ -54,8 +54,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     compile_linux_pkg_core(&LinuxPkgCoreConfig {
         pkg: "gio-2.0",
         rustc_cfg: "nv_linux_gio",
-        source: "linux/nv_linking_linux_core.c",
-        header: "linux/nv_linking_linux_core.h",
+        source: "linux/core.c",
+        header: "linux/core.h",
         include_dir: "linux",
         extra_includes: &extra_inc,
         defines: &[

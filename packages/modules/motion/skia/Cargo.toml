@@ -20,7 +20,7 @@ nativeview-engine = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "driver_bench"
+name = "driver"
 harness = false
 
 [lints]

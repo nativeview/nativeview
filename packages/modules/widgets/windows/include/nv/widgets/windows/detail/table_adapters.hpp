@@ -27,7 +27,7 @@
 #include <nv/widgets/windows/color_map.hpp>
 #include <nv/widgets/windows/detail/json_parse.hpp>
 #include <nv/widgets/windows/json_writer.hpp>
-#include <nv/widgets/windows/widget_codec.hpp>
+#include <nv/widgets/windows/codec.hpp>
 
 namespace nv::widgets_windows {
 

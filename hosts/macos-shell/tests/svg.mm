@@ -14,7 +14,7 @@
 
 #include <nv/host/nv02_builder.hpp>
 #include <nv/svg/svg.hpp>
-#include <nv_svg_native_fixture.hpp>
+#include <native_fixture.hpp>
 
 #include <array>
 #include <cstdio>

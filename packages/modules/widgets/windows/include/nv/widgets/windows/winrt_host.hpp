@@ -17,8 +17,8 @@
 #include <vector>
 
 #include <nv/widgets/WidgetsHybridSpec.generated.hpp>
-#include <nv/widgets/windows/widget_codec.hpp>
-#include <nv/widgets/windows/widget_provider_core.hpp>
+#include <nv/widgets/windows/codec.hpp>
+#include <nv/widgets/windows/provider_core.hpp>
 
 #if defined(_WIN32) && defined(__has_include)
 #if __has_include(<winrt/Microsoft.Windows.Widgets.Providers.h>) && __has_include(<winrt/Windows.Storage.h>)

@@ -10,7 +10,7 @@
 #include <string_view>
 
 #include <nv/widgets/windows/json_writer.hpp>
-#include <nv/widgets/windows/widget_codec.hpp>
+#include <nv/widgets/windows/codec.hpp>
 
 namespace nv::widgets_windows {
 

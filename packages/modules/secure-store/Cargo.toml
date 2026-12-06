@@ -26,7 +26,7 @@ nativeview-module-build = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "secure_store_bench"
+name = "bench"
 harness = false
 
 [dev-dependencies]

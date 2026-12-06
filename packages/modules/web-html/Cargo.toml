@@ -31,11 +31,11 @@ nativeview-tables = { workspace = true }
 criterion = { workspace = true }
 
 [[test]]
-name = "view_web_html_tests"
+name = "view_web_html"
 required-features = ["view"]
 
 [[bench]]
-name = "web_html_bench"
+name = "bench"
 harness = false
 
 [lints]

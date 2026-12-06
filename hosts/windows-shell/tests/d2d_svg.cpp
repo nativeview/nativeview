@@ -5,7 +5,7 @@
 
 #include "nv_host_modules.generated.h"
 
-#include <nv_svg_native_fixture.hpp>
+#include <native_fixture.hpp>
 
 #include <cstring>
 #include <vector>

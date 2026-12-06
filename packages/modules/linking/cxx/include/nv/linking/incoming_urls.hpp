@@ -3,7 +3,7 @@
 #pragma once
 
 #include <nv/linking/LinkingHybridSpec.generated.hpp>
-#include <nv/linking/linking_validate.hpp>
+#include <nv/linking/validate.hpp>
 
 #include <mutex>
 #include <optional>

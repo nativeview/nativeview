@@ -12,8 +12,8 @@ Every upstream bug, platform SDK quirk, or toolchain footgun discovered during d
 
 ### React Native Yoga (`yogacore`)
 
-- **`StyleValuePool` float-to-int UB on large scalars (`|v| > 1e7f`)** — Passing finite floats with magnitude `> 1e7f` triggers signed integer overflow UB under UBSan inside Yoga's `StyleValuePool`. **Mitigation:** `packages/modules/layout-yoga/c_api/yoga_shim.cpp` only forwards finite, non-negative size values into Yoga; large style scalars are not range-clamped yet, and the default Taffy engine is unaffected.
-- **Detached `YGNodeRef` returns `NaN` layout metrics** — Reading layout geometry on detached/unlaid-out nodes yields `NaN`, triggering AppKit's `_NSViewValidateGeometry` `SIGTRAP`. **Mitigation:** `yoga_shim.cpp` (`sanitize_finite`) maps non-finite layout outputs to `0.0f` before they are published as `NvLayoutRect`s.
+- **`StyleValuePool` float-to-int UB on large scalars (`|v| > 1e7f`)** — Passing finite floats with magnitude `> 1e7f` triggers signed integer overflow UB under UBSan inside Yoga's `StyleValuePool`. **Mitigation:** `packages/modules/layout-yoga/c_api/shim.cpp` only forwards finite, non-negative size values into Yoga; large style scalars are not range-clamped yet, and the default Taffy engine is unaffected.
+- **Detached `YGNodeRef` returns `NaN` layout metrics** — Reading layout geometry on detached/unlaid-out nodes yields `NaN`, triggering AppKit's `_NSViewValidateGeometry` `SIGTRAP`. **Mitigation:** `shim.cpp` (`sanitize_finite`) maps non-finite layout outputs to `0.0f` before they are published as `NvLayoutRect`s.
 
 ### Rust `std` on `wasm32`
 

@@ -1,7 +1,7 @@
 // Qt 6 toolkit adapters of `nv::native_component::Component`: custom events through
 // `QtHost::dispatch_custom`, a styled `QLabel` (Widgets) / painted item (Quick) placeholder,
 // `qWarning` diagnostics.
-#include <nv/native_component/qt/native_component.hpp>
+#include <nv/native_component/qt/core.hpp>
 
 #include <QColor>
 #include <QLabel>

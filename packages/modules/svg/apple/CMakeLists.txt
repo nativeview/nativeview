@@ -6,7 +6,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
 nv_define_apple_view_module(
   NAME svg
   SOURCES
-    Sources/NativeViewSvgAppleCore/nv_svg_apple_core.m
+    Sources/NativeViewSvgAppleCore/core.m
     NvAppleSvgPlugin.mm
   PUBLIC_INCLUDES
     Sources/NativeViewSvgAppleCore/include

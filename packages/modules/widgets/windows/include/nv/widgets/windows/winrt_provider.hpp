@@ -10,7 +10,7 @@
 #include <string>
 #include <utility>
 
-#include <nv/widgets/windows/widget_provider_core.hpp>
+#include <nv/widgets/windows/provider_core.hpp>
 
 #if defined(_WIN32) && defined(__has_include)
 #if __has_include(<winrt/Microsoft.Windows.Widgets.Providers.h>) && \

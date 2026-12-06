@@ -1,6 +1,6 @@
 #include "NvSystemEnvGtk.hpp"
 
-#include <linux/nv_system_env_linux_core.h>
+#include <linux/core.h>
 #include <nv/host/ascii.hpp>
 #include <nv/host/glib_helpers.hpp>
 #include <nv/os_modules/ui_dispatch_gtk.hpp>

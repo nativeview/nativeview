@@ -4,7 +4,7 @@
 #include <nv/host/apple_objc.hpp>
 #include <nv/host/bound_table.hpp>
 #include <nv/host/xxh64.hpp>
-#include <nv/native_component/native_component.hpp>
+#include <nv/native_component/core.hpp>
 
 #include <string>
 #include <string_view>

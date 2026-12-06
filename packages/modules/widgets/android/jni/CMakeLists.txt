@@ -57,7 +57,7 @@ if(NOT ANDROID)
   if(BUILD_TESTING)
     find_package(Java 11 REQUIRED COMPONENTS Runtime Development)
 
-    # Live shared JNI library linking NvWidgetsJni.cpp against a strict C++20 mock of `nv_widgets_scene.h`.
+    # Live shared JNI library linking NvWidgetsJni.cpp against a strict C++20 mock of `nv/widgets/scene.h`.
     add_library(nv_widgets_jni_test SHARED
       $<TARGET_OBJECTS:nv_widgets_jni>
       tests/mock_widgets_provider.cpp

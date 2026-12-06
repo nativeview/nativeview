@@ -1,6 +1,6 @@
 // `nv.toggle` Windows `PaintComponent` plugin: portable snapshot preparation + Direct2D capsule
 // track and thumb painting under `#if defined(_WIN32)`.
-#include <nv/toggle/windows/toggle_paint_component.hpp>
+#include <nv/toggle/windows/paint_component.hpp>
 
 #include <cmath>
 

@@ -1,8 +1,8 @@
 #import "NativeViewSecureStoreApple.h"
 
-#include "nv_secure_store_apple_core.h"
+#include "nv/secure_store/apple/core.h"
 
-#include <nv/secure_store/secure_store_validate.hpp>
+#include <nv/secure_store/validate.hpp>
 
 #include <string>
 
