@@ -283,9 +283,10 @@ class WebAppSceneHost {
     surface.live = null;
     surface.handle = null;
     if (handle === null) return;
-    if (handle instanceof HTMLElementCtor()) {
-      if (typeof handle.hidePopover === 'function' && handle.matches(':popover-open')) handle.hidePopover();
-      handle.remove();
+    if (surface.kind === 'popover') {
+      const el = /** @type {HTMLElement} */ (handle);
+      if (el.matches(':popover-open')) el.hidePopover();
+      el.remove();
     } else {
       /** @type {Window} */ (handle).close();
     }
@@ -412,8 +413,8 @@ class WebAppSceneHost {
     const handle = surface.handle;
     if (surface.kind === 'document') {
       if (surface.live) this.resizeDocument(bounds);
-    } else if (handle instanceof HTMLElementCtor()) {
-      this.placePopover(handle, bounds);
+    } else if (surface.kind === 'popover') {
+      if (handle) this.placePopover(/** @type {HTMLElement} */ (handle), bounds);
     } else if (handle) {
       /** @type {Window} */ (handle).resizeTo(Math.max(1, Math.round(bounds.width)), Math.max(1, Math.round(bounds.height)));
     }
@@ -463,11 +464,6 @@ class WebAppSceneHost {
       reserved2: 0,
     }];
   }
-}
-
-/** `HTMLElement`, or a class nothing is an instance of where the DOM has none. */
-function HTMLElementCtor() {
-  return typeof HTMLElement === 'undefined' ? class {} : HTMLElement;
 }
 
 /** @type {import('../ts/app_scene_hybrid.generated.ts').CreateAppSceneHost} */
