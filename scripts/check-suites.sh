@@ -561,7 +561,7 @@ suite_ios_simulator_sdk() {
     -DNV_APP_SCENE_UIKIT_HOST_TEST=1 \
     -Ipackages/core/host-cxx/include \
     -Ipackages/modules/app-scene/cxx/include \
-    -Ipackages/modules/app-scene/apple \
+    -Ipackages/modules/app-scene/apple/include \
     -Ipackages/modules/app-scene/apple/Sources/NativeViewAppSceneUiKitCore/include \
     packages/modules/app-scene/apple/NvAppSceneUiKit.mm \
     packages/modules/app-scene/apple/Tests/uikit_host.mm \
