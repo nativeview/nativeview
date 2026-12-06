@@ -53,11 +53,8 @@ export function findChromeBinary() {
   );
 }
 
-/**
- * Serves `rootDir` on an ephemeral 127.0.0.1 port. `transform(relPath, text)` may rewrite a
- * served `.js` file (e.g. to instrument wasm-bindgen glue); it returns the new text or `null`.
- */
-export function startStaticServer(rootDir, { transform = null } = {}) {
+/** Serves `rootDir` on an ephemeral 127.0.0.1 port. */
+export function startStaticServer(rootDir) {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
       const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
@@ -82,11 +79,6 @@ export function startStaticServer(rootDir, { transform = null } = {}) {
           "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
           "Cache-Control": "no-store",
         });
-        const rewritten = transform && ext === ".js" ? transform(relPath, fs.readFileSync(absPath, "utf8")) : null;
-        if (rewritten !== null) {
-          res.end(rewritten);
-          return;
-        }
         fs.createReadStream(absPath).pipe(res);
       });
     });

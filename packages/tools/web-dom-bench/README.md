@@ -13,12 +13,19 @@ node packages/tools/web-dom-bench/run.mjs --sizes 1000 --frames 50 --out bench.j
 - **Scenarios**: `idle` (empty commit), `text-one`, `text-all`, `class-all`, `aria-all`,
   `text-empty-toggle`, plus the initial mount. Every fourth row is a container with a leading text
   node before a child element. Each frame is prepared in Rust untimed; only the commit is timed
-  (median, p95, and commit + forced style/layout). Every scenario is verified against the store.
-- **Crossings**: the served wasm-bindgen glue is instrumented to count `getStringFromWasm0`
-  (wasm -> JS string decodes), `passStringToWasm0` (JS -> wasm string copies) and every imported
-  JS call per name, on frames separate from the timed ones.
+  (median, p95, and commit + forced style/layout); mounts are sampled 7 times after 2 warmups.
+- **Oracle**: after every scenario and every edge-case commit the mounted tree is compared with
+  `WebBackend::render_ssr` of the same store (the single source of core and plugin attributes),
+  parsed into an inert document: per `data-nv-id`, the tag, the full attribute set and values
+  (`class` as a token set, `style` by its CSSOM serialization), own text and child order.
+- **Crossings**: counting runs load an instrumented copy of the wasm-bindgen glue (`counted/`)
+  that counts `getStringFromWasm0` (wasm -> JS string decodes), `passStringToWasm0` (JS -> wasm
+  string copies) and every imported JS call per name; timed runs load the untouched glue.
 - **Edge cases** (`nv_dom_sync_edge_cases`): own text empty <-> non-empty on leaves and containers,
   leaf <-> container, void tags, plugin inner HTML, SVG-namespace class, retag, node-slot reuse,
-  attribute removal, external mutation, anchor-fallback exit, SSR hydration.
+  attribute removal, external mutation, anchor-fallback exit, SSR hydration, `Interaction`
+  attribute transitions, compositor fast lane followed by a full sync, plugin-driven retags.
+- `--check` runs in `.pi/land.json` (web backend, `modules/*/web`, this crate) and in the
+  `web-e2e` suite of `scripts/check-all.sh`.
 
 The crate is wasm32-only (`#![cfg(target_arch = "wasm32")]`); native builds compile an empty rlib.

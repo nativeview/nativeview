@@ -42,7 +42,7 @@
       "run": ["scripts/check-all.sh --only wasm"]
     },
     { "match": ["packages/backends/web*/**", "hosts/web-shell/**", "packages/modules/*/web/**", "packages/core/codegen/templates/ts/**", "examples/**"], "run": ["scripts/check-all.sh --only web-e2e"] },
-    { "match": ["packages/backends/web/src/**", "packages/tools/web-dom-bench/**", "hosts/web-shell/e2e/cdp.mjs"], "run": ["node packages/tools/web-dom-bench/run.mjs --check"] },
+    { "match": ["packages/backends/web/src/**", "packages/modules/*/web/**", "packages/tools/web-dom-bench/**", "hosts/web-shell/e2e/cdp.mjs"], "run": ["node packages/tools/web-dom-bench/run.mjs --check"] },
     { "match": ["packages/backends/windows/**", "hosts/windows-shell/**", "packages/modules/*/windows/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only windows"] },
     { "match": ["packages/backends/qt/**", "hosts/qt-shell/**", "packages/modules/*/qt/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only qt"] },
     { "match": ["packages/backends/gtk/**", "hosts/gtk-shell/**", "packages/modules/*/{gtk,linux}/**", "packages/modules/*/cxx/**", "cxx/**"], "run": ["scripts/check-all.sh --only gtk"] },

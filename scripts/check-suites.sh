@@ -384,6 +384,8 @@ suite_web_wasm_e2e() {
   cd "$REPO_ROOT"
   if [ "$WEB_E2E_BUILD_BUNDLE" -eq 1 ]; then
     "$REPO_ROOT/hosts/web-shell/build.sh" --dev
+    # Live DOM sync edge cases + every bench scenario checked against the SSR rendering.
+    NV_CHROME_BIN="$DETECTED_CHROME_BIN" node "$REPO_ROOT/packages/tools/web-dom-bench/run.mjs" --check
   fi
   NV_CHROME_BIN="$DETECTED_CHROME_BIN" \
     node "$REPO_ROOT/hosts/web-shell/e2e/run_e2e.mjs" --no-screenshot

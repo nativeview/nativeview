@@ -3,7 +3,7 @@
 use nativeview_backend_web::WebBackend;
 use nativeview_engine::StoreBackend;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Transaction};
-use nativeview_tables::tables::{register_core_tables, Accessibility, TextContent};
+use nativeview_tables::tables::{register_core_tables, TextContent};
 use nativeview_web_html::register_web_html_tables;
 
 pub(crate) type Probe<T = ()> = Result<T, String>;
@@ -66,23 +66,4 @@ pub(crate) fn check_own_text(store: &NodeStore, id: NodeId, el: &web_sys::Elemen
     let got = lead.node_value().unwrap_or_default();
     check(got == want, || format!("{id:?} leading text {got:?} != {want:?}"))?;
     check(lead.next_sibling() == first_el, || format!("{id:?} has more than one leading text node"))
-}
-
-/// Asserts every bench row (children of the mount's root element) against the store.
-pub(crate) fn verify_rows(host: &web_sys::Element, store: &NodeStore, rows: &[NodeId]) -> Probe {
-    let root = host.first_element_child().ok_or("missing root element")?;
-    let mut cur = root.first_element_child();
-    for (i, &row) in rows.iter().enumerate() {
-        let el = cur.ok_or_else(|| format!("missing row {i}"))?;
-        check_own_text(store, row, &el)?;
-        if let Some(&child) = store.children(row).first() {
-            let child_el = el.first_element_child().ok_or_else(|| format!("row {i} lost its child"))?;
-            check_own_text(store, child, &child_el)?;
-        }
-        let label = store.try_row::<Accessibility>(row).map_or("", |a| a.label());
-        let got = el.get_attribute("aria-label").unwrap_or_default();
-        check(got == label, || format!("row {i} aria-label {got:?} != {label:?}"))?;
-        cur = el.next_element_sibling();
-    }
-    check(cur.is_none(), || "extra row elements".to_owned())
 }

@@ -10,6 +10,8 @@ use wasm_bindgen::prelude::*;
 
 use crate::fixture::{append_host, check, check_own_text, commit, new_store, Probe};
 
+mod state;
+
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
 /// Realizes `HtmlDataAttrs` rows as SVG-namespace `<svg>` elements (whose `className` is a
@@ -46,6 +48,9 @@ pub fn nv_dom_sync_edge_cases() -> String {
         ("external mutation", external_mutation),
         ("overlay fallback exit", overlay_fallback_exit),
         ("hydration", hydration),
+        ("interaction attributes", state::interaction_attributes),
+        ("composite then full sync", state::composite_then_full_sync),
+        ("plugin tag retag", state::plugin_tag_retag),
     ];
     for (name, case) in cases {
         if let Err(e) = case() {
@@ -70,7 +75,14 @@ impl Live {
         Ok(Self { host, web, store: new_store() })
     }
 
+    /// Commits `build` and checks the whole mounted tree against the SSR rendering.
     fn commit<R>(&mut self, build: impl FnOnce(&mut Transaction<'_>) -> R) -> Probe {
+        self.commit_unchecked(build)?;
+        crate::oracle::check_against_ssr(&self.host, &self.web, &self.store)
+    }
+
+    /// Commits without the SSR comparison (runtime-only DOM state such as anchor fallback geometry).
+    fn commit_unchecked<R>(&mut self, build: impl FnOnce(&mut Transaction<'_>) -> R) -> Probe {
         commit(&mut self.web, &mut self.store, build)
     }
 
@@ -288,7 +300,7 @@ fn overlay_fallback_exit() -> Probe {
         fresh.attr(overlay, "style")?
     };
     let mut live = Live::mount()?;
-    live.commit(build(OverlayFlags::OPEN | OverlayFlags::AUTO_SIZE))?;
+    live.commit_unchecked(build(OverlayFlags::OPEN | OverlayFlags::AUTO_SIZE))?;
     let positioned = live.attr(overlay, "style")?.unwrap_or_default();
     check(positioned.contains("position"), || format!("fallback did not position the overlay: {positioned:?}"))?;
     live.commit(|tx| {

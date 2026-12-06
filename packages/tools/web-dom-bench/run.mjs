@@ -67,16 +67,22 @@ function build(profile) {
   run("cargo", ["rustc", "--locked", "-p", CRATE, "--lib", "--crate-type", "cdylib", "--target", "wasm32-unknown-unknown", "--profile", profile]);
   fs.rmSync(outDir, { recursive: true, force: true });
   run("wasm-bindgen", ["--target", "web", "--out-dir", outDir, "--no-typescript", wasm]);
+  // Counting runs load an instrumented copy (`counted/`); timed runs load the untouched glue.
+  const counted = path.join(outDir, "counted");
+  for (const entry of fs.readdirSync(outDir)) {
+    fs.cpSync(path.join(outDir, entry), path.join(counted, entry), { recursive: true });
+  }
+  const glue = path.join(counted, GLUE);
+  fs.writeFileSync(glue, instrumentGlue(fs.readFileSync(glue, "utf8")));
   return outDir;
 }
 
-/** Counts string crossings and imported-function calls in the wasm-bindgen glue (runtime-gated). */
-function instrumentGlue(relPath, text) {
-  if (!relPath.endsWith(`/${GLUE}`)) return null;
+/** Counts string crossings and imported-function calls in the wasm-bindgen glue. */
+function instrumentGlue(text) {
   const patches = [
     ["function getStringFromWasm0(ptr, len) {", "const x = globalThis.__nvXing; if (x) { x.toJs++; x.toJsBytes += len; }"],
     ["function passStringToWasm0(arg, malloc, realloc) {", "if (globalThis.__nvXing) globalThis.__nvXing.toWasm++;"],
-    ["    return {\n        __proto__: null,\n", "globalThis.__nvWrapImports?.(import0);"],
+    ["    return {\n        __proto__: null,\n", "globalThis.__nvWrapImports(import0);"],
   ];
   for (const [anchor, inject] of patches) {
     if (!text.includes(anchor)) throw new Error(`wasm-bindgen glue changed: anchor not found: ${anchor}`);
@@ -90,7 +96,6 @@ function instrumentGlue(relPath, text) {
 const PAGE = `<!doctype html><meta charset="utf-8"><body><script type="module">
 const counting = new URLSearchParams(location.search).has("count");
 globalThis.__nvWrapImports = (imports) => {
-  if (!counting) return;
   for (const [name, fn] of Object.entries(imports)) {
     if (typeof fn !== "function") continue;
     const short = name.replace(/^__wbg_/, "").replace(/_[0-9a-f]{16}$/, "");
@@ -101,23 +106,35 @@ globalThis.__nvWrapImports = (imports) => {
     };
   }
 };
-import init, * as bench from "./${GLUE}";
-await init();
+const bench = await import(counting ? "./counted/${GLUE}" : "./${GLUE}");
+await bench.default();
 const reset = () => ({ toJs: 0, toJsBytes: 0, toWasm: 0, calls: 0, byImport: {} });
 const quantile = (xs, q) => { const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; };
 globalThis.__nvBench = {
   scenarios: bench.nv_dom_bench_scenarios().split(","),
   edgeCases: () => bench.nv_dom_sync_edge_cases(),
-  mount(n) {
-    bench.nv_dom_bench_setup(n);
-    const xing = counting ? reset() : null;
-    globalThis.__nvXing = xing;
-    const t0 = performance.now();
-    bench.nv_dom_bench_commit();
-    const ms = performance.now() - t0;
-    globalThis.__nvXing = null;
+  // Mounts \`n\` rows \`samples\` times (the first \`warmup\` untimed) and keeps the last mount.
+  mount(n, samples, warmup) {
+    const times = [];
+    let xing = null;
+    for (let i = 0; i < samples; i++) {
+      bench.nv_dom_bench_setup(n);
+      xing = counting ? reset() : null;
+      globalThis.__nvXing = xing;
+      const t0 = performance.now();
+      bench.nv_dom_bench_commit();
+      const t1 = performance.now();
+      globalThis.__nvXing = null;
+      document.body.offsetHeight;
+      if (i >= warmup) times.push([t1 - t0, performance.now() - t0]);
+    }
     if (xing) xing.top = Object.entries(xing.byImport).sort((a, b) => b[1] - a[1]).slice(0, 8);
-    return { ms, xing, verify: bench.nv_dom_bench_verify() };
+    return {
+      ms: quantile(times.map((t) => t[0]), 0.5),
+      layoutMs: quantile(times.map((t) => t[1]), 0.5),
+      xing,
+      verify: bench.nv_dom_bench_verify(),
+    };
   },
   run(scenario, frames, warmup) {
     const commit = [], withLayout = [];
@@ -165,7 +182,7 @@ async function main() {
   const profile = opts.check ? "dev" : "wasm-bench";
   const outDir = opts.build ? build(profile) : path.join(REPO_ROOT, "target", "web-dom-bench", profile);
   fs.writeFileSync(path.join(outDir, "index.html"), PAGE);
-  const { server, port } = await startStaticServer(outDir, { transform: instrumentGlue });
+  const { server, port } = await startStaticServer(outDir);
   const chrome = await launchHeadlessChrome(findChromeBinary());
   const errors = [];
   let cdp;
@@ -188,10 +205,10 @@ async function main() {
       const row = (results.sizes[n] = { mount: {}, scenarios: {} });
       for (const counting of [false, true]) {
         await loadPage(cdp, base, counting);
-        const mount = await evalJs(cdp, `__nvBench.mount(${n})`);
+        const mount = await evalJs(cdp, counting ? `__nvBench.mount(${n}, 1, 0)` : `__nvBench.mount(${n}, 7, 2)`);
         if (mount.verify !== "OK") throw new Error(`mount n=${n}: ${mount.verify}`);
         if (counting) row.mount.xing = mount.xing;
-        else row.mount.ms = mount.ms;
+        else Object.assign(row.mount, { ms: mount.ms, layoutMs: mount.layoutMs });
         const names = await evalJs(cdp, "__nvBench.scenarios");
         for (const [id, name] of names.entries()) {
           const frames = counting ? Math.min(opts.frames, 5) : opts.frames;
@@ -202,7 +219,7 @@ async function main() {
           else Object.assign(s, { medianMs: r.medianMs, p95Ms: r.p95Ms, layoutMedianMs: r.layoutMedianMs });
         }
       }
-      console.log(`\nn=${n} rows (${profile}, ${opts.frames} frames) mount ${fmt(row.mount.ms)} ms, ${fmt(row.mount.xing.toJs)} toJs / ${fmt(row.mount.xing.toWasm)} toWasm`);
+      console.log(`\nn=${n} rows (${profile}, ${opts.frames} frames) mount ${fmt(row.mount.ms)} ms (+layout ${fmt(row.mount.layoutMs)}), ${fmt(row.mount.xing.toJs)} toJs / ${fmt(row.mount.xing.toWasm)} toWasm`);
       console.log("scenario            commit ms  p95 ms  +layout ms   toJs/frame  toWasm/frame  calls/frame");
       for (const [name, s] of Object.entries(row.scenarios)) {
         console.log(

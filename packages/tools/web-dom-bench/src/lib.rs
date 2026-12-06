@@ -12,6 +12,7 @@
 
 mod edge;
 mod fixture;
+mod oracle;
 
 use std::cell::RefCell;
 use std::fmt::Write as _;
@@ -142,10 +143,10 @@ pub fn nv_dom_bench_commit() {
     });
 }
 
-/// `"OK"` when every row's text, child and `aria-label` match the store, else the first mismatch.
+/// `"OK"` when the mounted tree equals the SSR rendering of the store, else the first mismatch.
 #[wasm_bindgen]
 pub fn nv_dom_bench_verify() -> String {
-    with_bench(|b| match fixture::verify_rows(&b.host, &b.store, &b.rows) {
+    with_bench(|b| match oracle::check_against_ssr(&b.host, &b.web, &b.store) {
         Ok(()) => "OK".to_owned(),
         Err(e) => format!("FAIL: {e}"),
     })
