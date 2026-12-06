@@ -38,17 +38,29 @@ impl Host {
     /// The host's one runner: a live file, or why it does not exist yet.
     #[must_use]
     pub const fn runner(self) -> Runner {
-        match self {
-            Self::SkiaShell => Runner::Live("hosts/skia-shell/src/window/conformance_tests.rs"),
-            Self::Macos => Runner::Pending("phase 2: AppKit probe over NvAppleComponentHost not landed yet"),
-            Self::Gtk => Runner::Pending("phase 2: GTK probe over NvGtkHost not landed yet"),
-            Self::Qt => Runner::Pending("phase 2: Qt Widgets probe over QtHost not landed yet"),
-            Self::Windows => Runner::Pending("phase 2: Win32 probe over NvWinHost not landed yet"),
-            Self::AndroidJvm => Runner::Pending("phase 2: JVM probe over RuntimeSurface not landed yet"),
-            Self::Web => Runner::Pending("phase 4: web-e2e CDP probe over WebBackend not landed yet"),
-        }
+        RUNNERS[self as usize]
     }
 }
+
+// `RUNNERS` is indexed by discriminant: `Host::ALL` must list the hosts in declaration order.
+const _: () = {
+    let mut i = 0;
+    while i < Host::ALL.len() {
+        assert!(Host::ALL[i] as usize == i, "Host::ALL is out of declaration order");
+        i += 1;
+    }
+};
+
+/// Each host's runner, in declaration (= [`Host::ALL`]) order.
+const RUNNERS: [Runner; Host::ALL.len()] = [
+    Runner::Live("hosts/skia-shell/src/window/conformance_tests.rs"),
+    Runner::Pending("phase 2: AppKit probe over NvAppleComponentHost not landed yet"),
+    Runner::Pending("phase 2: GTK probe over NvGtkHost not landed yet"),
+    Runner::Pending("phase 2: Qt Widgets probe over QtHost not landed yet"),
+    Runner::Pending("phase 2: Win32 probe over NvWinHost not landed yet"),
+    Runner::Pending("phase 2: JVM probe over RuntimeSurface not landed yet"),
+    Runner::Pending("phase 4: web-e2e CDP probe over WebBackend not landed yet"),
+];
 
 /// Where a host's runner lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
