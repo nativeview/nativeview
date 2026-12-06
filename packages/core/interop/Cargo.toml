@@ -50,7 +50,7 @@ harness = false
 required-features = ["channel"]
 
 [[bench]]
-name = "flyout_bench"
+name = "flyout"
 harness = false
 required-features = ["window"]
 

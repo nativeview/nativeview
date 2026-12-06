@@ -25,11 +25,11 @@ nativeview-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "external_frame_decode_bench"
+name = "external_frame_decode"
 harness = false
 
 [[bench]]
-name = "memory_pressure_bench"
+name = "memory_pressure"
 harness = false
 
 [[bench]]

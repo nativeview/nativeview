@@ -42,7 +42,7 @@ name = "tick"
 harness = false
 
 [[bench]]
-name = "box_kinds_bench"
+name = "box_kinds"
 harness = false
 
 [dev-dependencies]

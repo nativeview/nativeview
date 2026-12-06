@@ -39,11 +39,11 @@ name = "bench"
 harness = false
 
 [[bench]]
-name = "direct_ffi_bench"
+name = "direct_ffi"
 harness = false
 
 [[bench]]
-name = "direct_batch_bench"
+name = "direct_batch"
 harness = false
 
 [lints]

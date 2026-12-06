@@ -21,11 +21,11 @@ taffy = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]
-name = "scroll_anchor_bench"
+name = "scroll_anchor"
 harness = false
 
 [[bench]]
-name = "gesture_arena_bench"
+name = "gesture_arena"
 harness = false
 
 [dev-dependencies]
