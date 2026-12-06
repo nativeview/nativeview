@@ -17,7 +17,10 @@ use crate::naming::{rust_ident, to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
 use crate::writer::CodeWriter;
 
-use super::super::super::type_map::rust_owned_type_with_prefix;
+use crate::rust_emit::type_map::rust_owned_type_with_prefix;
+
+mod body;
+mod structs;
 
 pub(super) const MARSHAL: &str = "::nativeview_hybrid_web::marshal";
 pub(super) const STATUS: &str = "nativeview_abi::NvModStatus";
@@ -177,7 +180,7 @@ pub(crate) fn emit_web_host_macro(out: &mut CodeWriter, m: &HybridModuleSpec, sp
     if let Some(reason) = module_unsupported(m, spec) {
         writeln!(out, "        ::core::compile_error!(\"export_{snake}_web_host!: {reason}\");");
     } else {
-        super::web_body::emit_body(out, m, spec, &pascal, &snake);
+        body::emit_body(out, m, spec, &pascal, &snake);
     }
     writeln!(out, "    }};");
     writeln!(out, "}}");
@@ -228,10 +231,17 @@ pub(super) fn result_conv(method: &HybridMethodSpec, spec: &HybridFileSpec) -> (
     (from_js(ok, "&_v", spec), err_map(err))
 }
 
-pub(super) fn event_parts(
-    m: &HybridModuleSpec,
-    spec: &HybridFileSpec,
-) -> Vec<(String, String, Vec<String>, Vec<String>, String)> {
+/// One event's `wasm_bindgen` emitter: JS / Rust names, `JsValue` params, their conversions to the
+/// Rust event arguments, and the generated `emit_*` path.
+pub(super) struct EventParts {
+    pub(super) js_name: String,
+    pub(super) rust_name: String,
+    pub(super) params: Vec<String>,
+    pub(super) convs: Vec<String>,
+    pub(super) emit: String,
+}
+
+pub(super) fn event_parts(m: &HybridModuleSpec, spec: &HybridFileSpec) -> Vec<EventParts> {
     let mod_snake = to_snake_case(&m.name);
     m.events
         .iter()
@@ -246,7 +256,7 @@ pub(super) fn event_parts(
                 convs.push(if by_ref { format!("&{value}") } else { value });
             }
             let emit = format!("$($spec)::+::emit_{mod_snake}_{}", to_snake_case(&ev.name));
-            (to_camel_case(&ev.name), rust_ident(&ev.name), params, convs, emit)
+            EventParts { js_name: to_camel_case(&ev.name), rust_name: rust_ident(&ev.name), params, convs, emit }
         })
         .collect()
 }

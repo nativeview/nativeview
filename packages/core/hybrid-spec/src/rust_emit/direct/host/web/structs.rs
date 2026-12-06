@@ -8,7 +8,7 @@ use crate::naming::{rust_ident, to_camel_case, to_snake_case};
 use crate::schema::{HybridFileSpec, HybridType};
 use crate::writer::CodeWriter;
 
-use super::web::{MARSHAL, STATUS, from_js, to_js};
+use super::{MARSHAL, STATUS, from_js, to_js};
 
 const I: &str = "        ";
 
@@ -41,7 +41,7 @@ fn mk_param(ty: &HybridType, field: &str, spec: &HybridFileSpec) -> (String, Str
     match ty {
         HybridType::Bool | HybridType::U8 | HybridType::U16 | HybridType::U32 | HybridType::I32
         | HybridType::Usize | HybridType::F32 | HybridType::F64 | HybridType::U64 | HybridType::I64 => {
-            (super::super::super::type_map::rust_owned_type(ty), v)
+            (crate::rust_emit::type_map::rust_owned_type(ty), v)
         }
         HybridType::String => ("&str".to_owned(), format!("&{v}")),
         HybridType::Bytes => ("&[u8]".to_owned(), format!("&{v}")),
