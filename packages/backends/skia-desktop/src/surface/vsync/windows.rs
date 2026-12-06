@@ -214,7 +214,9 @@ mod dwm {
         fn DwmGetCompositionTimingInfo(hwnd: *mut c_void, info: *mut DwmTimingInfo) -> i32;
     }
 
-    pub(crate) fn query_nominal_interval_us() -> Option<u32> {
+    /// `None` when DWM composition is unavailable (headless/non-DWM session); otherwise the
+    /// nominal vblank interval, `Some(None)` when DWM reports no usable `rateRefresh`.
+    pub(crate) fn query_nominal_interval_us() -> Option<Option<u32>> {
         // SAFETY: `DwmTimingInfo` is zero-initialized with exact `cbSize = sizeof(DWM_TIMING_INFO)`.
         unsafe {
             let mut info: DwmTimingInfo = std::mem::zeroed();
@@ -225,10 +227,10 @@ mod dwm {
             let num = info.rate_refresh.numerator;
             let den = info.rate_refresh.denominator;
             if num == 0 || den == 0 {
-                return None;
+                return Some(None);
             }
             let us = (u64::from(den) * 1_000_000u64) / u64::from(num);
-            (us > 0 && us <= u64::from(u32::MAX)).then_some(us as u32)
+            Some((us > 0 && us <= u64::from(u32::MAX)).then_some(us as u32))
         }
     }
 
@@ -238,16 +240,10 @@ mod dwm {
         fallback_nominal_us: Option<u32>,
     ) -> Option<VblankWorkerPacer> {
         // Non-blocking DWM availability probe via `DwmGetCompositionTimingInfo` so window spawn
-        // never stalls the UI thread for up to one full vblank; headless/non-DWM sessions fall back
-        // to `TimerVsyncPacer`.
-        let nominal_us = query_nominal_interval_us().or_else(|| {
-            // Confirm composition is queryable even if `rateRefresh` was zero.
-            let mut info: DwmTimingInfo = unsafe { std::mem::zeroed() };
-            info.cb_size = size_of::<DwmTimingInfo>() as u32;
-            (unsafe { DwmGetCompositionTimingInfo(std::ptr::null_mut(), &mut info) } == 0)
-                .then_some(fallback_nominal_us)
-                .flatten()
-        })?;
+        // never stalls the UI thread for up to one full vblank; only headless/non-DWM sessions fall
+        // back to `TimerVsyncPacer`. A DWM that reports no `rateRefresh` still paces: the interval
+        // is then the caller's fallback, or unknown.
+        let nominal_us = query_nominal_interval_us()?.or(fallback_nominal_us);
         VblankWorkerPacer::spawn(
             "nv-dwm-vsync",
             || {
