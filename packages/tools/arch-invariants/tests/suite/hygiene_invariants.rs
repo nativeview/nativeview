@@ -107,6 +107,15 @@ fn no_retired_reloc_mmap_snapshot_paths_symbols_or_memmap2_deps() {
     );
 }
 
+/// Enforces [INV:island-attr-single-source].
+#[test]
+fn island_vocabulary_is_single_sourced() {
+    assert_no_violations(
+        "The island DOM vocabulary is spelled only in `nativeview_island::attr`",
+        &hygiene::island_attrs::check_island_attr_single_source(repo_index()),
+    );
+}
+
 /// Enforces [INV:zero-fnv1a].
 #[test]
 fn active_hot_path_utf8_alloc_guards_and_zero_fnv1a_repo_wide() {

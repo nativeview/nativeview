@@ -13,8 +13,6 @@ mod app_sessions;
 mod close_bridge_session_tests;
 #[cfg(feature = "web-host-services")]
 pub mod host;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod hydrate_tests;
 #[cfg(all(test, feature = "dev", not(target_arch = "wasm32")))]
 mod pairing_tests;
 #[cfg(test)]
@@ -81,9 +79,6 @@ pub use wasm_shell::NvWebHost;
 pub use nativeview_backend_web_runtime::SsrRenderResult;
 #[cfg(all(target_arch = "wasm32", feature = "multi-window"))]
 pub use nativeview_backend_web_runtime::{broadcast_window_commands, close_popup_window, open_popup_window, WebPopupController};
-pub use nativeview_island::{CapturedInteraction, IslandHydrationScheduler, IslandSpec, IslandTrigger};
-#[cfg(target_arch = "wasm32")]
-pub use nativeview_island_web::ProgressiveIslandHost;
 #[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
 pub use wasm_dom_probe::{nv_probe_container_root_hydration, nv_probe_native_overlays};
 #[cfg(all(target_arch = "wasm32", feature = "app-issues"))]

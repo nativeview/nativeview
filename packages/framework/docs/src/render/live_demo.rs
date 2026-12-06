@@ -1,16 +1,16 @@
 //! Interactive `:::demo{id="..."}` / `<LiveDemo id="..." />` playground frame with `Preview | Code`
-//! `nativeview_ui` WAI-ARIA tabs and `data-nv-island` / `data-nv-hydrate` progressive hydration
-//! attributes.
+//! `nativeview_ui` WAI-ARIA tabs; the frame is a [`nativeview_island::IslandRegion`] activated by
+//! its `hydrate` trigger.
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_mdx::{highlight_code, Block, IslandTrigger};
+use nativeview_island::{IslandRegionValue, IslandTrigger};
+use nativeview_mdx::{highlight_code, Block};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap, Overflow};
 use nativeview_ui::{use_theme, Separator, TabList, TabPanel, TabTrigger, TabsRoot};
-use nativeview_view::{component, AnyView, AriaProps, Node, Text, View};
+use nativeview_view::{component, table_value, AnyView, AriaProps, Node, Text, View};
 
 use crate::render::code_block::HighlightedCodeView;
-use crate::render::html_data_attrs;
 use crate::state::use_docs_state;
 
 /// Interactive playground frame rendered for `:::demo{id="..."}` and `<LiveDemo id="..." />`.
@@ -48,7 +48,6 @@ pub fn LiveDemoView(
         .or_else(|| entry.as_ref().and_then(|e| e.meta.default_height))
         .unwrap_or(140);
     let hydrate_str = hydrate.as_str();
-
     let group_for_value = tab_group.clone();
     let group_for_change = tab_group;
     let id_for_preview = id.clone();
@@ -178,10 +177,13 @@ pub fn LiveDemoView(
     Node::new()
         .test_id(format!("docs-demo-{id}"))
         .aria(AriaProps::new().role(AriaRole::Region).label(a11y_title))
-        .with(html_data_attrs(vec![
-            ("nv-island".to_owned(), id.clone()),
-            ("nv-hydrate".to_owned(), hydrate_str.to_owned()),
-        ]))
+        .with(table_value::<IslandRegionValue, _>({
+            let id = id.clone();
+            move || IslandRegionValue {
+                id: id.clone(),
+                trigger: hydrate,
+            }
+        }))
         .style(move || {
             let theme = use_theme();
             TypedStyle::new()

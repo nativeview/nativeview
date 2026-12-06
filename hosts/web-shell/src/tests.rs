@@ -424,10 +424,8 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     // 4. Islands view bus broadcast & gesture arbitration.
     press_test_id(&mut session, "nav-islands", 3000);
     press_test_id(&mut session, "island-bus-theme", 3100);
-    press_test_id(&mut session, "island-gesture-claim", 3200);
     let html_islands = session.render_html();
     assert!(html_islands.contains("Bus: 1 tx"));
-    assert!(html_islands.contains("Claim | winner:"));
 
     // 5. 100k Stream view jump #50k, #99,999, and ScrollEvent::Scroll.
     press_test_id(&mut session, "nav-stream", 4000);

@@ -29,7 +29,7 @@ async function realHover(cdp, selector) {
   await new Promise((r) => setTimeout(r, 60));
 }
 
-async function realClick(cdp, selector) {
+export async function realClick(cdp, selector) {
   const pt = await cdp.eval(`(() => {
     const el = document.querySelector(${JSON.stringify(selector)});
     if (!el) return null;

@@ -1,7 +1,12 @@
-//! Web leaf of the island module: [`IslandWebSystem`] renders an [`Island`] node as a host `<div>`
-//! wrapping the island's own mount root (`<div data-nv-root id=instance data-nv-scope=instance>`)
-//! and, in the browser, loads the island's ES module per [`nativeview_island::IslandTrigger`] and drives
-//! its lifecycle (mount, suspend/resume, reset in place on a generation bump, unmount on removal).
+//! Web leaf of the island module. Both island kinds carry the shared [`attr`] vocabulary and are
+//! activated by one browser controller (`loader`):
+//!
+//! - [`IslandWebSystem`] renders an [`Island`] node as a host `<div>` wrapping the island's own
+//!   mount root (`<div data-nv-root id=instance data-nv-scope=instance>`) and, in the browser,
+//!   loads the island's ES module per [`nativeview_island::IslandTrigger`] and drives its
+//!   lifecycle (mount, suspend/resume, reset in place on a generation bump, unmount on removal).
+//! - [`IslandRegionWebSystem`] marks an [`nativeview_island::IslandRegion`] node and activates it
+//!   when its trigger fires.
 //!
 //! The host renderer never pairs, reconciles or removes anything below the node
 //! ([`WebTableSystem::owns_children`]); the island module hydrates its server-rendered Frame-0
@@ -16,22 +21,32 @@ use std::sync::Arc;
 
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem};
-use nativeview_island::Island;
+use nativeview_island::{attr, Island, IslandTrigger};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 
 #[cfg(target_arch = "wasm32")]
 mod controller;
 #[cfg(target_arch = "wasm32")]
 mod loader;
-#[cfg(target_arch = "wasm32")]
-mod progressive;
+mod region;
 #[cfg(target_arch = "wasm32")]
 pub use controller::{ClearIslandStorageFn, IslandController, IslandMountHandle, MountIslandFn};
-#[cfg(target_arch = "wasm32")]
-pub use progressive::ProgressiveIslandHost;
+pub use region::IslandRegionWebSystem;
 
 #[cfg(target_arch = "wasm32")]
 static NEXT_OWNER_ID: AtomicU32 = AtomicU32::new(1);
+
+/// A fresh browser owner id: `reset()` only tears down the islands its system synced.
+#[cfg(target_arch = "wasm32")]
+fn next_owner_id() -> u32 {
+    NEXT_OWNER_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Writes the shared island attributes ([`attr::ISLAND`], [`attr::HYDRATE`]) of one island.
+fn write_island_attrs(id: &str, trigger: IslandTrigger, out: &mut String) {
+    write_attr(attr::ISLAND, id, out);
+    write_attr(attr::HYDRATE, trigger.as_str(), out);
+}
 
 /// Server-side Frame-0 renderer: `(app, instance) -> HTML` placed inside the mount root (the
 /// island's SSR markup, its `<style data-nv-ssr>` and replay script). Only native SSG/SSR hosts
@@ -60,7 +75,7 @@ impl IslandWebSystem {
         Self {
             frame0: None,
             #[cfg(target_arch = "wasm32")]
-            owner_id: NEXT_OWNER_ID.fetch_add(1, Ordering::Relaxed),
+            owner_id: next_owner_id(),
         }
     }
 
@@ -71,9 +86,9 @@ impl IslandWebSystem {
     }
 }
 
-/// Registers the island plugin onto `registry`.
+/// Registers both island plugins onto `registry`.
 pub fn register_island_systems(registry: &mut WebTableRegistry, system: IslandWebSystem) {
-    registry.register(system);
+    registry.register(system).register(IslandRegionWebSystem::new());
 }
 
 impl WebTableSystem for IslandWebSystem {
@@ -109,8 +124,7 @@ impl WebTableSystem for IslandWebSystem {
         let Some(row) = store.try_row::<Island>(node) else {
             return;
         };
-        write_attr("data-nv-island-host", row.app(), out);
-        write_attr("data-nv-trigger", row.trigger().as_str(), out);
+        write_island_attrs(row.instance(), row.trigger(), out);
     }
 
     fn write_ssr_inner(&self, store: &NodeStore, node: NodeId, out: &mut String) -> bool {
@@ -140,23 +154,25 @@ impl WebTableSystem for IslandWebSystem {
         let Some(row) = store.try_row::<Island>(node) else {
             return;
         };
-        loader::sync(
+        loader::sync_island(
             self.owner_id,
             el,
-            row.app(),
-            row.src(),
-            row.instance(),
-            row.config(),
-            row.trigger() as u8,
-            row.generation(),
-            row.suspended(),
+            loader::IslandSync {
+                app: row.app(),
+                src: row.src(),
+                instance: row.instance(),
+                config: row.config(),
+                trigger: row.trigger(),
+                generation: row.generation(),
+                suspended: row.suspended(),
+            },
         );
     }
 
     #[cfg(target_arch = "wasm32")]
     fn remove_node(&self, ctx: &mut WebSystemCommitCtx<'_>, _node: NodeId) {
         if let Some(el) = ctx.live_element {
-            loader::unmount_el(el);
+            loader::unmount_island(el);
         }
     }
 
@@ -180,8 +196,15 @@ pub fn write_mount_root(app: &str, instance: &str, out: &mut String) {
 mod tests {
     use super::*;
     use nativeview_backend_web::WebBackend;
-    use nativeview_island::{IslandValue, IslandTrigger};
+    use nativeview_island::{IslandRegionValue, IslandTrigger, IslandValue};
     use nativeview_store::ChangeSet;
+
+    const TRIGGERS: [IslandTrigger; 4] = [
+        IslandTrigger::Load,
+        IslandTrigger::Visible,
+        IslandTrigger::Idle,
+        IslandTrigger::Interaction,
+    ];
 
     fn island_store(props: &IslandValue) -> NodeStore {
         let mut store = NodeStore::new();
@@ -191,6 +214,76 @@ mod tests {
         props.write(&mut tx, node);
         tx.commit_into(&mut ChangeSet::default());
         store
+    }
+
+    fn render(store: &NodeStore) -> String {
+        let mut web = WebBackend::new();
+        register_island_systems(web.renderer_mut().registry_mut(), IslandWebSystem::new());
+        web.render_ssr(store).html
+    }
+
+    /// The `(id, trigger)` of every element carrying [`attr::ISLAND`], parsed back from SSR HTML
+    /// with the same constants and [`IslandTrigger::parse`] the browser side relies on.
+    fn parse_islands(html: &str) -> Vec<(String, IslandTrigger)> {
+        let value = |tag: &str, name: &str| {
+            let start = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+            Some(tag[start..].split('"').next()?.to_owned())
+        };
+        html.split('<')
+            .filter_map(|tag| {
+                let tag = tag.split('>').next()?;
+                let id = value(tag, attr::ISLAND)?;
+                let trigger = IslandTrigger::parse(&value(tag, attr::HYDRATE)?)?;
+                Some((id, trigger))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn both_island_kinds_render_one_vocabulary_that_round_trips_every_trigger() {
+        for trigger in TRIGGERS {
+            let island = island_store(&IslandValue {
+                app: "studio".into(),
+                instance: "island-studio".into(),
+                trigger,
+                ..Default::default()
+            });
+            assert_eq!(
+                parse_islands(&render(&island)),
+                [("island-studio".to_owned(), trigger)]
+            );
+
+            let mut store = NodeStore::new();
+            let mut tx = store.tx();
+            let region = tx.create();
+            tx.append_child(NodeId::ROOT, region);
+            IslandRegionValue { id: "demo".into(), trigger }.write(&mut tx, region);
+            let child = tx.create();
+            tx.append_child(region, child);
+            tx.commit_into(&mut ChangeSet::default());
+            let html = render(&store);
+            assert_eq!(parse_islands(&html), [("demo".to_owned(), trigger)], "{html}");
+            assert!(
+                html.contains(&format!("data-nv-id=\"{}\"", child.raw())),
+                "a region's subtree stays the host's: {html}"
+            );
+            let mut registry = WebTableRegistry::new();
+            register_island_systems(&mut registry, IslandWebSystem::new());
+            assert!(!registry.owns_children(&store, region));
+        }
+    }
+
+    #[test]
+    fn no_retired_island_attribute_is_rendered() {
+        let island = island_store(&IslandValue {
+            app: "studio".into(),
+            instance: "island-studio".into(),
+            ..Default::default()
+        });
+        let html = render(&island);
+        for retired in ["data-nv-island-host", "data-nv-trigger", attr::HYDRATED] {
+            assert!(!html.contains(retired), "{retired}: {html}");
+        }
     }
 
     #[test]
@@ -210,7 +303,7 @@ mod tests {
         register_island_systems(web.renderer_mut().registry_mut(), system);
         let html = web.render_ssr(&store).html;
         assert!(
-            html.contains("data-nv-island-host=\"kitchen-sink\" data-nv-trigger=\"visible\""),
+            html.contains("data-nv-island=\"island-&quot;ks\" data-nv-hydrate=\"visible\""),
             "{html}"
         );
         assert!(

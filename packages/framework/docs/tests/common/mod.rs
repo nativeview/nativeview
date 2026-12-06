@@ -338,6 +338,12 @@ impl DocsHarness {
             .is_some_and(|rules| rules.iter().any(|(q, _)| q == query))
     }
 
+    /// `(id, trigger)` of `node`'s `IslandRegion` row.
+    pub fn island_region(&self, node: NodeId) -> Option<(String, nativeview_island::IslandTrigger)> {
+        let row = self.surface.store().try_row::<nativeview_island::IslandRegion>(node)?;
+        Some((row.id().to_owned(), row.trigger()))
+    }
+
     pub fn raw_str(&self, id: NodeId, key: &str) -> Option<String> {
         let store = self.surface.store();
         let nid = id;

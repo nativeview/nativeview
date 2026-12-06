@@ -8,6 +8,7 @@ pub mod dir_clutter;
 pub mod extension_points;
 pub mod handles;
 pub mod hot_path;
+pub mod island_attrs;
 pub mod legacy_prefix;
 pub mod publish_closure;
 pub mod purity;

@@ -6,15 +6,13 @@ license.workspace = true
 publish = false
 
 [dependencies]
-nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-island = { workspace = true }
 nativeview-store = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["Document", "Element", "Event", "EventTarget", "FocusEvent", "IntersectionObserver", "KeyboardEvent", "MouseEvent", "NodeList", "Window"] }
+web-sys = { workspace = true, features = ["Element"] }
 
 [dev-dependencies]
 nativeview-backend-web = { workspace = true, features = ["ssr"] }

@@ -1833,56 +1833,6 @@ async function main() {
       () => (document.getElementById("app")?.innerText || "").includes("Done (2)")
     );
 
-    // 7b. Verify ProgressiveIslandHost (load, visible via IntersectionObserver, interaction + event replay, idle).
-    const islandCheck = await evalJs(
-      cdp,
-      `(async () => {
-        const box = document.createElement('div');
-        box.id = 'nv-island-probe';
-        box.innerHTML =
-          '<div data-nv-id="20" data-nv-island="isl-load" data-nv-hydrate="load"></div>' +
-          '<div data-nv-id="21" data-nv-island="isl-vis" data-nv-hydrate="visible" style="width:20px;height:20px;"></div>' +
-          '<div data-nv-id="22" data-nv-island="isl-int" data-nv-hydrate="interaction"><button id="isl-btn" data-nv-id="23">Go</button></div>' +
-          '<div data-nv-id="24" data-nv-island="isl-idle" data-nv-hydrate="idle"></div>';
-        document.body.appendChild(box);
-        let replayedClicks = 0;
-        const intEl = box.querySelector('[data-nv-island="isl-int"]');
-        intEl.addEventListener('nv:island-hydrated', () => {
-          box.querySelector('#isl-btn').addEventListener('click', () => { replayedClicks += 1; });
-        });
-        const host = window.__nvWasmMod.ProgressiveIslandHost.attach('nv-island-probe');
-        const loadImmediate = host.is_hydrated('isl-load');
-        const intBeforeClick = host.is_hydrated('isl-int');
-        box.querySelector('#isl-btn').click();
-        await new Promise((r) => setTimeout(r, 120));
-        const res = {
-          loadImmediate,
-          intBeforeClick,
-          visHydrated: host.is_hydrated('isl-vis'),
-          intHydrated: host.is_hydrated('isl-int'),
-          idleHydrated: host.is_hydrated('isl-idle'),
-          hydratedCount: Number(host.hydrated_count()),
-          replayedEvents: Number(host.replayed_event_count()),
-          replayedClicks,
-        };
-        host.free();
-        box.remove();
-        return res;
-      })()`
-    );
-    if (
-      !islandCheck.loadImmediate ||
-      islandCheck.intBeforeClick ||
-      !islandCheck.visHydrated ||
-      !islandCheck.intHydrated ||
-      !islandCheck.idleHydrated ||
-      islandCheck.hydratedCount !== 4 ||
-      islandCheck.replayedEvents < 1 ||
-      islandCheck.replayedClicks < 1
-    ) {
-      throw new Error(`ProgressiveIslandHost E2E check failed: ${JSON.stringify(islandCheck)}`);
-    }
-
     // The semantic-style probe is a dev-bundle export (`dev` feature).
     await cdp.send("Page.navigate", { url: `${baseUrl}/?app=studio&ws=off&bundle=dev` });
     await waitForCondition(
@@ -1947,7 +1897,7 @@ async function main() {
     }
 
     console.log(
-      `    PASS SSR + Zero-Flicker Hydration (adopted=${hydrateStats.adopted}, mismatches=0, elBefore===elAfter, focus preserved, boxShadow=${styleProbe.boxShadow}, fontWeight=${styleProbe.fontWeight}, textAlign=${styleProbe.textAlign}, islands=4/4 replayed=${islandCheck.replayedClicks}, SSR=${hydrateStats.ssrHtmlBytes + hydrateStats.ssrCssBytes}B vs legacy=${hydrateStats.legacyHtmlBytes}B)`
+      `    PASS SSR + Zero-Flicker Hydration (adopted=${hydrateStats.adopted}, mismatches=0, elBefore===elAfter, focus preserved, boxShadow=${styleProbe.boxShadow}, fontWeight=${styleProbe.fontWeight}, textAlign=${styleProbe.textAlign}, SSR=${hydrateStats.ssrHtmlBytes + hydrateStats.ssrCssBytes}B vs legacy=${hydrateStats.legacyHtmlBytes}B)`
     );
 
     // 7d. Hostile CommandBuffers against the live DOM path (root container, cycles, moves,

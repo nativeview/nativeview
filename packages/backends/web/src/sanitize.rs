@@ -176,10 +176,7 @@ pub fn is_safe_web_attr(name: &str, value: &str) -> bool {
         return false;
     }
     const ALLOWED_NV_ATTRS: &[&str] = &[
-        "data-nv-island",
-        "data-nv-hydrate",
         "data-nv-hard-nav",
-        "data-nv-stream-slot",
         "data-nv-dirty",
         "data-nv-draft-restored",
         "data-nv-focus-group",

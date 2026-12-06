@@ -271,8 +271,8 @@ fn web_multi_surface_isolation_scopes_ids_anchors_and_persistence() {
     require_contains(
         idx,
         "packages/modules/island/web/src/lib.rs",
-        &["MOUNT_ROOT_SCOPE_ATTR", "data-nv-island-host"],
-        "[INV:web-multi-surface-isolation] nativeview-island-web must stamp MOUNT_ROOT_SCOPE_ATTR and non-colliding host attr",
+        &["MOUNT_ROOT_SCOPE_ATTR", "write_island_attrs("],
+        "[INV:web-multi-surface-isolation] nativeview-island-web must stamp MOUNT_ROOT_SCOPE_ATTR and the shared island attributes",
         &mut violations,
     );
     require_contains(

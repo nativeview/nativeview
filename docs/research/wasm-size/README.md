@@ -128,7 +128,7 @@ and dev 205,633 B. The dioxus fork plus the removed snip step alone was −2.9 K
 bundle (240,304 → 237,443). Production bundles also drop the other app, `dev`, `multi-window` and
 `scene-view`. The counter misses the 87.1 KB research figure by ~12 KB. That figure predates the
 SSR/hydration merges (~21 KB on every bundle); the counter bundle still ships
-`render_counter_ssr_bundle` and `ProgressiveIslandHost`.
+`render_counter_ssr_bundle` and `ProgressiveIslandHost` (since removed).
 
 The name section of the dev build contains no `core::fmt::float`, `flt2dec`, `dec2flt`, SipHash,
 `RandomState`, dlmalloc or backtrace code. One merged `<[u8]>::starts_with` instance carries a

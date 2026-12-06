@@ -241,7 +241,10 @@ fn docs_build_skip_wasm_emits_one_page_per_sitemap_route_plus_search_index() {
             .expect("read example page");
         assert!(html.contains(&format!("<title>{title} — Native View Engine</title>")), "{slug}");
         assert!(html.contains(&format!("{SITE_URL}/examples/{slug}/\"")), "{slug} canonical");
-        assert!(html.contains(&format!("data-nv-island-host=\"{slug}\"")), "{slug} island host");
+        assert!(
+            html.contains(&format!("data-nv-island=\"island-{slug}\" data-nv-hydrate=\"load\"")),
+            "{slug} island host"
+        );
         assert!(html.contains(&format!("data-nv-app=\"{slug}\"")), "{slug} mount root");
     }
 
@@ -296,7 +299,7 @@ fn docs_build_stages_hashed_and_direct_web_shell_bundles_as_islands() {
     assert!(!out_unified.join("examples/_runtime").exists());
     for slug in ["studio", "kitchen-sink"] {
         let html = fs::read_to_string(out_unified.join(format!("examples/{slug}/index.html"))).unwrap();
-        assert!(html.contains(&format!("data-nv-island-host=\"{slug}\"")), "{slug}");
+        assert!(html.contains(&format!("data-nv-island=\"island-{slug}\"")), "{slug}");
     }
 
     // 2. An explicit `--web-shell-dist` missing an app's bundle (here: no manifest) fails the build

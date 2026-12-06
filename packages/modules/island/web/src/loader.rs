@@ -1,20 +1,70 @@
-//! Browser island loader. Islands of every module on the page share one record,
-//! `document.__nvHost.islands[instance]`; each entry tracks its `id`, module URL, the controller
-//! returned by `mount_island(app, mountId, config)` and its lifecycle state (`LifecycleState`:
-//! `pending -> loading -> mounted <-> paused/resumed -> destroyed`, `failed` on a load or control
-//! error), mirrored on the mount root as `data-nv-island-state`. Wasm-bindgen module inits are
-//! memoized per URL, so two islands of the same bundle share one wasm instance.
+//! Browser island controller: the one place that watches [`nativeview_island::IslandTrigger`]s.
+//!
+//! Both island kinds share the trigger watcher and the [`nativeview_island::attr`] vocabulary
+//! (stamped on live-created elements too, SSR writes it up front). When an island's trigger
+//! fires, its element gets [`attr::HYDRATED`] and dispatches [`attr::HYDRATED_EVENT`]; then:
+//!
+//! - an [`nativeview_island::Island`] loads its module. Islands of every module on the page share
+//!   one record, `document.__nvHost.islands[instance]`; each entry tracks its `id`, module URL,
+//!   the controller returned by `mount_island(app, mountId, config)` and its lifecycle state
+//!   (`pending -> loading -> mounted <-> paused/resumed -> destroyed`, `failed` on a load or
+//!   control error), mirrored on the mount root as [`attr::STATE`]. Wasm-bindgen module inits are
+//!   memoized per URL, so two islands of the same bundle share one wasm instance.
+//! - an [`nativeview_island::IslandRegion`] is done: its subtree belongs to the host app.
 
+use std::sync::Once;
+
+use nativeview_island::{attr, IslandTrigger};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(inline_js = r#"
+const A = {};
+export function nv_island_vocabulary(island, hydrate, hydrated, state, event) {
+  Object.assign(A, { island, hydrate, hydrated, state, event });
+}
 const host = () => (document.__nvHost ??= {});
 const islands = () => (host().islands ??= {});
+const regions = new Map();
 const isCurrent = (s) => islands()[s.id] === s;
 const mark = (s, state) => {
   s.state = state;
-  if (isCurrent(s)) s.root.dataset.nvIslandState = state;
+  if (isCurrent(s)) s.root.setAttribute(A.state, state);
 };
+function stamp(el, id, triggerName) {
+  if (el.getAttribute(A.island) !== id) el.setAttribute(A.island, id);
+  if (el.getAttribute(A.hydrate) !== triggerName) el.setAttribute(A.hydrate, triggerName);
+}
+function activate(el, id, triggerName) {
+  el.setAttribute(A.hydrated, 'true');
+  el.dispatchEvent(new CustomEvent(A.event, { bubbles: true, detail: { islandId: id, trigger: triggerName } }));
+}
+// Runs `go` once `trigger` (`IslandTrigger` discriminant) fires for `el`, never synchronously
+// (a `load` island activates in a microtask, outside the host's commit); returns its cancel
+// function.
+function watch(el, trigger, go) {
+  if (trigger === 1 && 'IntersectionObserver' in window) {
+    const io = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting)) { io.disconnect(); go(); }
+    }, { rootMargin: '200px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }
+  if (trigger === 2) {
+    const ric = window.requestIdleCallback;
+    const t = ric ? ric(go, { timeout: 2000 }) : setTimeout(go, 200);
+    return () => (ric ? cancelIdleCallback(t) : clearTimeout(t));
+  }
+  if (trigger === 3) {
+    const evs = ['pointerdown', 'focusin', 'keydown'];
+    const off = () => { for (const e of evs) el.removeEventListener(e, f, true); };
+    const f = () => { off(); go(); };
+    for (const e of evs) el.addEventListener(e, f, true);
+    return off;
+  }
+  let live = true;
+  queueMicrotask(() => { if (live) go(); });
+  return () => { live = false; };
+}
 function drainReplay(id) {
   const replay = host().replay;
   if (!replay) return;
@@ -23,30 +73,16 @@ function drainReplay(id) {
   }
   delete replay[id];
 }
-function schedule(s, trigger) {
+function schedule(s) {
   if (s.suspended) {
     mark(s, 'paused');
     return;
   }
-  const go = () => { s.cancel = null; load(s); };
-  if (trigger === 1 && 'IntersectionObserver' in window) {
-    const io = new IntersectionObserver((es) => {
-      if (es.some((e) => e.isIntersecting)) { io.disconnect(); go(); }
-    }, { rootMargin: '200px' });
-    io.observe(s.root);
-    s.cancel = () => io.disconnect();
-  } else if (trigger === 2) {
-    const ric = window.requestIdleCallback;
-    const t = ric ? ric(go, { timeout: 2000 }) : setTimeout(go, 200);
-    s.cancel = () => (ric ? cancelIdleCallback(t) : clearTimeout(t));
-  } else if (trigger === 3) {
-    const evs = ['pointerdown', 'focusin', 'keydown'];
-    const f = () => { s.cancel?.(); go(); };
-    for (const e of evs) s.root.addEventListener(e, f, true);
-    s.cancel = () => { for (const e of evs) s.root.removeEventListener(e, f, true); };
-  } else {
-    go();
-  }
+  s.cancel = watch(s.el, s.trigger, () => {
+    s.cancel = null;
+    activate(s.el, s.id, s.triggerName);
+    load(s);
+  });
 }
 function effectiveConfig(s) {
   if (!s.pendingReset) return s.config;
@@ -98,10 +134,12 @@ function drop(s) {
   drainReplay(s.id);
   s.root.textContent = '';
   s.root.removeAttribute('data-nv-live');
-  if (isCurrent(s)) s.root.dataset.nvIslandState = 'destroyed';
+  s.el.removeAttribute(A.hydrated);
+  if (isCurrent(s)) s.root.setAttribute(A.state, 'destroyed');
   s.state = 'destroyed';
 }
-export function nv_island_sync(owner, el, app, src, id, config, trigger, generation, suspended) {
+export function nv_island_sync(owner, el, app, src, id, config, trigger, triggerName, generation, suspended) {
+  stamp(el, id, triggerName);
   let root = el.querySelector(':scope > [data-nv-root]');
   if (!root) {
     root = document.createElement('div');
@@ -125,18 +163,21 @@ export function nv_island_sync(owner, el, app, src, id, config, trigger, generat
   }
   if (!s) {
     s = all[id] = {
-      owner, id, app, src, config, trigger, generation, suspended,
+      owner, el, id, app, src, config, trigger, triggerName, generation, suspended,
       pendingReset: false, root, ctrl: null, cancel: null, state: '',
     };
     mark(s, 'pending');
-    schedule(s, trigger);
+    schedule(s);
     return;
   }
-  if (s.trigger !== trigger && s.state === 'pending') {
+  if (s.trigger !== trigger) {
     s.trigger = trigger;
-    s.cancel?.();
-    s.cancel = null;
-    schedule(s, trigger);
+    s.triggerName = triggerName;
+    if (s.state === 'pending') {
+      s.cancel?.();
+      s.cancel = null;
+      schedule(s);
+    }
   }
   if (s.generation !== generation) {
     s.generation = generation;
@@ -168,7 +209,7 @@ export function nv_island_sync(owner, el, app, src, id, config, trigger, generat
       if (s.state === 'pending') mark(s, 'paused');
     } else if (s.state === 'paused') {
       mark(s, 'pending');
-      schedule(s, s.trigger);
+      schedule(s);
     }
   }
 }
@@ -193,12 +234,43 @@ export function nv_island_reset_owner(owner) {
       delete all[id];
     }
   }
+  for (const [el, r] of regions) {
+    if (r.owner === owner) {
+      r.cancel?.();
+      regions.delete(el);
+    }
+  }
+}
+export function nv_region_sync(owner, el, id, trigger, triggerName) {
+  stamp(el, id, triggerName);
+  const prev = regions.get(el);
+  if (prev && prev.id === id && (prev.done || prev.trigger === trigger)) return;
+  prev?.cancel?.();
+  el.removeAttribute(A.hydrated);
+  const r = { owner, id, trigger, done: false, cancel: null };
+  regions.set(el, r);
+  r.cancel = watch(el, trigger, () => {
+    r.cancel = null;
+    if (!el.isConnected) {
+      regions.delete(el);
+      return;
+    }
+    r.done = true;
+    activate(el, id, triggerName);
+  });
+}
+export function nv_region_remove(el) {
+  const r = regions.get(el);
+  if (!r) return;
+  r.cancel?.();
+  regions.delete(el);
+  for (const a of [A.island, A.hydrate, A.hydrated]) el.removeAttribute(a);
 }
 "#)]
 extern "C" {
+    fn nv_island_vocabulary(island: &str, hydrate: &str, hydrated: &str, state: &str, event: &str);
     #[allow(clippy::too_many_arguments)]
-    #[wasm_bindgen(js_name = nv_island_sync)]
-    pub(crate) fn sync(
+    fn nv_island_sync(
         owner: u32,
         el: &web_sys::Element,
         app: &str,
@@ -206,11 +278,65 @@ extern "C" {
         instance: &str,
         config: &str,
         trigger: u8,
+        trigger_name: &str,
         generation: u32,
         suspended: bool,
     );
-    #[wasm_bindgen(js_name = nv_island_unmount_el)]
-    pub(crate) fn unmount_el(el: &web_sys::Element);
-    #[wasm_bindgen(js_name = nv_island_reset_owner)]
-    pub(crate) fn reset_owner(owner: u32);
+    fn nv_island_unmount_el(el: &web_sys::Element);
+    fn nv_island_reset_owner(owner: u32);
+    fn nv_region_sync(owner: u32, el: &web_sys::Element, id: &str, trigger: u8, trigger_name: &str);
+    fn nv_region_remove(el: &web_sys::Element);
+}
+
+/// Hands the JS controller the [`attr`] vocabulary (once), so no name is spelled twice.
+fn vocabulary() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        nv_island_vocabulary(attr::ISLAND, attr::HYDRATE, attr::HYDRATED, attr::STATE, attr::HYDRATED_EVENT);
+    });
+}
+
+/// The [`nativeview_island::Island`] row's fields the controller syncs.
+pub(crate) struct IslandSync<'a> {
+    pub app: &'a str,
+    pub src: &'a str,
+    pub instance: &'a str,
+    pub config: &'a str,
+    pub trigger: IslandTrigger,
+    pub generation: u32,
+    pub suspended: bool,
+}
+
+pub(crate) fn sync_island(owner: u32, el: &web_sys::Element, row: IslandSync<'_>) {
+    vocabulary();
+    nv_island_sync(
+        owner,
+        el,
+        row.app,
+        row.src,
+        row.instance,
+        row.config,
+        row.trigger as u8,
+        row.trigger.as_str(),
+        row.generation,
+        row.suspended,
+    );
+}
+
+pub(crate) fn unmount_island(el: &web_sys::Element) {
+    nv_island_unmount_el(el);
+}
+
+pub(crate) fn sync_region(owner: u32, el: &web_sys::Element, id: &str, trigger: IslandTrigger) {
+    vocabulary();
+    nv_region_sync(owner, el, id, trigger as u8, trigger.as_str());
+}
+
+pub(crate) fn remove_region(el: &web_sys::Element) {
+    nv_region_remove(el);
+}
+
+/// Tears down every island and region of `owner` (a renderer reset).
+pub(crate) fn reset_owner(owner: u32) {
+    nv_island_reset_owner(owner);
 }

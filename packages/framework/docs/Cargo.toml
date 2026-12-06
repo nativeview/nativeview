@@ -13,6 +13,7 @@ categories = ["gui"]
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-interop = { version = "0.1.0-rc.1", path = "../../core/interop", default-features = false, features = ["reactive"] }
+nativeview-island = { workspace = true }
 nativeview-mdx = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-router = { version = "0.1.0-rc.1", path = "../router" }

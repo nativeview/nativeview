@@ -274,8 +274,6 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
 
     // Attribute name & URL-bearing attribute checks
     assert!(is_safe_web_attr("data-state", "open"));
-    assert!(is_safe_web_attr("data-nv-island", "ui-playground"));
-    assert!(is_safe_web_attr("data-nv-hydrate", "visible"));
     for tv_attr in [
         "data-nv-focus-group",
         "data-nv-focus-trap",
@@ -328,7 +326,15 @@ fn web_security_sanitizers_block_xss_and_css_breakout_vectors() {
         ("DaTa-Nv-Id", "999"),
         ("data-nv-capture", "1"),
         ("data-nv-ssr", "1"),
+        // Island markers and streaming slots come only from their typed tables
+        // (`nv.island*`, `StreamBoundary`), never from raw attributes.
+        ("data-nv-island", "spoof"),
+        ("DATA-NV-ISLAND", "spoof"),
+        ("data-nv-hydrate", "load"),
         ("data-nv-hydrated", "true"),
+        ("data-nv-island-state", "mounted"),
+        ("data-nv-stream-slot", "spoof"),
+        ("Data-Nv-Stream-Slot", "spoof"),
         ("attributeName", "href"),
         ("to", "javascript:alert(1)"),
         ("href", "java\tscript:alert(1)"),

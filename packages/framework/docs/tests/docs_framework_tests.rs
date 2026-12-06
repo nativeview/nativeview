@@ -667,16 +667,13 @@ fn interactive_tabs_and_live_demo_playground_work_in_page() {
             .contains("ctest --test-dir cxx/build")
     );
 
-    // 2. Verify LiveDemo island attributes & interactive counter state
+    // 2. Verify the LiveDemo island region & interactive counter state
     let demo_frame = h.find("docs-demo-counter");
     assert_eq!(
-        h.raw_str(demo_frame, "data-nv-island").as_deref(),
-        Some("counter")
+        h.island_region(demo_frame),
+        Some(("counter".to_owned(), nativeview_island::IslandTrigger::Interaction))
     );
-    assert_eq!(
-        h.raw_str(demo_frame, "data-nv-hydrate").as_deref(),
-        Some("interaction")
-    );
+    assert_eq!(h.raw_str(demo_frame, "data-nv-island"), None, "no raw island attrs");
     assert_eq!(h.text_of("demo-counter-value"), "Count: 0");
 
     h.press("demo-counter-inc");

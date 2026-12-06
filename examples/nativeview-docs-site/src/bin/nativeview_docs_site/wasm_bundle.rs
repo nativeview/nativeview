@@ -6,6 +6,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// File stem of the docs-site cdylib and of everything `wasm-bindgen` writes for it
+/// (`<stem>.js`, `<stem>_bg.wasm`).
+pub(crate) const BUNDLE_STEM: &str = "nativeview_docs_site";
+
 pub(crate) fn build_wasm_hydration_bundle(
     repo_root: &Path,
     target_dir: &Path,
@@ -38,7 +42,7 @@ pub(crate) fn build_wasm_hydration_bundle(
         return Err(format!("cargo wasm32 build failed with status {}", out.status));
     }
 
-    let wasm_input = parse_cdylib_artifact_from_json(&out.stdout, "nativeview_docs_site", ".wasm")?;
+    let wasm_input = parse_cdylib_artifact_from_json(&out.stdout, BUNDLE_STEM, ".wasm")?;
     if !wasm_input.is_file() {
         return Err(format!(
             "expected compiled WASM artifact at {}",
@@ -69,9 +73,9 @@ pub(crate) fn build_wasm_hydration_bundle(
         return Err(format!("wasm-bindgen failed with status {bg_status}"));
     }
 
-    let wasm_out = assets_dir.join("nv_docs_site_bg.wasm");
+    let wasm_out = assets_dir.join(format!("{BUNDLE_STEM}_bg.wasm"));
     let wasm_opt = env::var("WASM_OPT").unwrap_or_else(|_| "wasm-opt".to_string());
-    let opt_tmp = assets_dir.join("nv_docs_site_bg.opt.wasm");
+    let opt_tmp = assets_dir.join(format!("{BUNDLE_STEM}_bg.opt.wasm"));
     if let Ok(opt_status) = Command::new(&wasm_opt)
         .args([
             "-Oz",

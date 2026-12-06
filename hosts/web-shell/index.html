@@ -547,9 +547,6 @@
 								tvToggleBtn.dataset.active = String(Boolean(controller.set_tv_mode(next)));
 							});
 						}
-						if (appEl && appEl.querySelector("[data-nv-island]")) {
-							window.__nvIslandHost = wasmMod.ProgressiveIslandHost.attach("app");
-						}
 					}
 				} catch (err) {
 					console.error("[NV Web] Boot failed:", err);

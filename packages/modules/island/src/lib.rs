@@ -1,6 +1,12 @@
-//! Island capability module (`packages/modules/island`): one table, [`Island`] (`nv.island`),
-//! describing an independently built, lazily loaded app mounted into a host surface's node, plus
-//! the shared island trigger, config codec, storage key, and lifecycle state machine.
+//! Island capability module (`packages/modules/island`): two tables sharing one trigger and one
+//! DOM vocabulary ([`attr`]):
+//!
+//! - [`Island`] (`nv.island`): an independently built, lazily loaded app mounted into a host
+//!   surface's node (the island module owns everything below it).
+//! - [`IslandRegion`] (`nv.island.region`): an in-tree subtree of the host app (e.g. a docs
+//!   `<LiveDemo>`) that activates when its trigger fires; its subtree stays the host app's.
+//!
+//! Plus the shared island trigger, config codec, storage key, and lifecycle state machine.
 //!
 //! An island is any ES module that exports a default `init()` (wasm-bindgen style) and
 //! `mount_island(app, mountId, config)` returning a controller with `suspend()`, `resume()`,
@@ -11,13 +17,28 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-mod scheduler;
-pub use scheduler::{CapturedInteraction, IslandHydrationScheduler, IslandSpec};
-
 use nativeview_store::{NvTable, Str, WordEnum};
 
-/// When the host loads and mounts (or hydrates) an island (Astro-style client directives).
-/// Single canonical trigger enum shared by `nativeview-island`, `nativeview-mdx`, `nativeview-docs`, and `nativeview-web-shell`.
+/// The single DOM vocabulary of both island kinds, written by SSR and the browser controller
+/// (`nativeview-island-web`) and read by tests, e2e and CSS. Nothing else spells these names.
+pub mod attr {
+    /// Island id on the island's element: the [`crate::Island`] instance or the
+    /// [`crate::IslandRegion`] id.
+    pub const ISLAND: &str = "data-nv-island";
+    /// [`crate::IslandTrigger::as_str`] of the island.
+    pub const HYDRATE: &str = "data-nv-hydrate";
+    /// Set to `"true"` once the island's trigger fired.
+    pub const HYDRATED: &str = "data-nv-hydrated";
+    /// [`crate::Island`] mount-root lifecycle (`pending`, `loading`, `mounted`, `paused`,
+    /// `resumed`, `failed`, `destroyed`).
+    pub const STATE: &str = "data-nv-island-state";
+    /// Bubbling `CustomEvent` dispatched on the island's element when its trigger fires
+    /// (`detail: { islandId, trigger }`).
+    pub const HYDRATED_EVENT: &str = "nv:island-hydrated";
+}
+
+/// When an island activates (Astro-style client directives): an [`Island`] loads and mounts its
+/// module, an [`IslandRegion`] starts receiving interactions.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum IslandTrigger {
@@ -28,13 +49,12 @@ pub enum IslandTrigger {
     Visible = 1,
     /// When the browser is idle (`requestIdleCallback`, `setTimeout` fallback).
     Idle = 2,
-    /// On the first pointer, focus or key interaction inside the mount root (the server-rendered
-    /// Frame-0 stays inert until then; pre-hydration clicks replay after mount).
+    /// On the first pointer, focus or key interaction inside the island.
     Interaction = 3,
 }
 
 impl IslandTrigger {
-    /// Stable attribute value (`data-nv-trigger` / `data-nv-hydrate`).
+    /// Stable [`attr::HYDRATE`] value.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Load => "load",
@@ -243,7 +263,7 @@ impl IslandState {
 #[derive(NvTable)]
 #[nv_table(name = "nv.island", storage = "sparse", flags = "publish", priority = 110)]
 pub struct Island {
-    /// App slug (persistence namespace, `data-nv-app`).
+    /// App slug (persistence namespace, the mount root's `data-nv-app`).
     #[effect(realize)]
     pub app: Str,
     /// URL of the island's ES module (baked at build time; no runtime manifest).
@@ -263,6 +283,18 @@ pub struct Island {
     /// Suspended islands stop rendering, timers and sync (`LifecycleState::Paused`).
     #[effect(realize)]
     pub suspended: bool,
+}
+
+/// An in-tree island (`nv.island.region`): this node's subtree belongs to the host app; the
+/// region activates (see [`attr`]) when `trigger` fires.
+#[derive(NvTable)]
+#[nv_table(name = "nv.island.region", storage = "sparse", flags = "publish", priority = 110)]
+pub struct IslandRegion {
+    /// Island id, unique per document ([`attr::ISLAND`]).
+    #[effect(realize)]
+    pub id: Str,
+    #[effect(realize)]
+    pub trigger: IslandTrigger,
 }
 
 #[cfg(test)]

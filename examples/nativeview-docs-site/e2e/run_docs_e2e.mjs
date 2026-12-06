@@ -20,6 +20,7 @@ import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { runThemeScenarios } from "./theme_e2e.mjs";
 import { runPass2Scenarios, realKey } from "./pass2_e2e.mjs";
+import { runIslandScenarios } from "./islands_e2e.mjs";
 
 const MIME_TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -1093,6 +1094,7 @@ async function run() {
     // -----------------------------------------------------------------------
     await runPass2Scenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
     await runThemeScenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
+    await runIslandScenarios({ createPageCdp, debugPort: chrome.debugPort, origin, assert });
 
     console.log("==> [4/5] Verifying coordinated NV Islands (/examples/studio/ & /examples/kitchen-sink/)...");
 
@@ -1126,7 +1128,7 @@ async function run() {
       const resp = await fetch(`${origin}/examples/${slug}/`);
       assert(resp.status === 200, `Expected HTTP 200 for /examples/${slug}/, got ${resp.status}`);
       const html = await resp.text();
-      assert(html.includes(`data-nv-island-host="${slug}"`), `/examples/${slug}/ missing data-nv-island-host`);
+      assert(html.includes(`data-nv-island="island-${slug}" data-nv-hydrate="load"`), `/examples/${slug}/ missing data-nv-island`);
       assert(html.includes(`data-nv-scope="island-${slug}"`), `/examples/${slug}/ missing data-nv-scope`);
       assert(html.includes(needle), `/examples/${slug}/ cold SSR missing Frame-0 content "${needle}"`);
       assert(html.includes("data-nv-ssr"), `/examples/${slug}/ cold SSR missing <style data-nv-ssr>`);

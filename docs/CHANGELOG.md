@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Islands: One Vocabulary, One Row-Driven Trigger Controller
+
+- **Bug**: LiveDemo regions (`data-nv-island` / `data-nv-hydrate`) were never activated: the only reader, the DOM-scan `ProgressiveIslandHost`, was attached by web-shell's `index.html` only (no web-shell app has a region) and never by the docs site. A one-shot scan would also miss regions created by client-side navigation. App-embed islands stamped a second vocabulary (`data-nv-island-host` / `data-nv-trigger`) that nothing read.
+- **`nativeview-island`**: `attr` holds the one DOM vocabulary (`data-nv-island`, `data-nv-hydrate`, `data-nv-hydrated`, `data-nv-island-state`, `nv:island-hydrated`). New `IslandRegion` table (`nv.island.region`: `id`, `trigger`) for in-tree regions. `IslandHydrationScheduler` / `IslandSpec` / `CapturedInteraction` and the `nativeview-island` / `nv-hydrate` aliases are deleted.
+- **`nativeview-island-web`**: one browser controller, driven by the table rows (`sync_connected` / `remove_node` / `reset`), watches the triggers of both `Island` (module load) and `IslandRegion` (`IslandRegionWebSystem`, registered by `register_island_systems`). SSR and live-created elements carry the same attributes. When a trigger fires the element gets `data-nv-hydrated="true"` and dispatches `nv:island-hydrated`. `ProgressiveIslandHost`, the web-shell bootstrap, `hydrate_tests` and e2e 7b are deleted.
+- **Docs**: `LiveDemo` writes an `IslandRegion` row instead of raw `HtmlDataAttrs`. The sanitizer no longer lets raw attributes spoof island markers or `data-nv-stream-slot` (typed tables only). The guides demo every trigger (`ui-playground` interaction, `virtual-list-100k` / `canvas-draw1` visible, `router-sandbox` idle, `crdt-simulator` load).
+- **Guards**: `[INV:island-attr-single-source]` (the vocabulary is spelled only in `nativeview_island::attr`). The SSR round-trip test covers both kinds and every trigger. The docs-site `islands_e2e.mjs` proves each trigger fires at its moment (none early; visible on scroll; interaction on the first press; idle and load on regions created by SPA navigation).
+- **Docs-site build fix**: the bundler expected `nv_docs_site_bg.wasm` after the rename to `nativeview_docs_site`; the stem is single-sourced in `wasm_bundle::BUNDLE_STEM`.
+
+---
+
 ## Pluggable & Composable Engine Seams (Rank 5 — Slice P5b: Core Gesture Arena, Touch Scroll Handoff & Scene Hosts on Raw Pointers)
 
 - **Gesture arena** (`nativeview-engine` `ext/gesture/{mod, arena}.rs`): Flutter `GestureArena` rules per active pointer (members join innermost-first on down, eager accept wins at close, the last member standing wins, sweep on up) over the closed `enum CoreRecognizer { Tap, CapturePan, ScrollDrag, ContextMenu }` (no `Box<dyn>`). Takeover members (scroll, long press) never win by default. Fixed `[PointerArena; MAX_ACTIVE_POINTERS]`, per-pointer `VelocityTracker::DRAG`, zero allocations.

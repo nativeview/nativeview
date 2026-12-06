@@ -9,6 +9,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::wasm_bundle::BUNDLE_STEM;
+
 #[cfg(feature = "island-frame0")]
 use nativeview_abi::{EventBatchBuf, FrameId, ROOT_NODE_ID, SurfaceId, TimestampUs};
 #[cfg(feature = "island-frame0")]
@@ -459,7 +461,7 @@ fn hydration_bootstrap_script(base_path: &str, encoded_island_srcs: &str) -> Str
     let escaped_srcs = encoded_island_srcs.replace('\\', "\\\\").replace('"', "\\\"");
     format!(
         "<script type=\"module\">\n\
-         import init, {{ hydrate_docs_app }} from \"{assets_prefix}/nativeview_docs_site.js\";\n\
+         import init, {{ hydrate_docs_app }} from \"{assets_prefix}/{BUNDLE_STEM}.js\";\n\
          (async () => {{\n\
            try {{\n\
              await init();\n\
