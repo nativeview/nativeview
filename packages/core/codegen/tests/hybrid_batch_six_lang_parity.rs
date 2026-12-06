@@ -2,8 +2,9 @@
 //! (`N = 1, 16, 64, 256`) for Direct-First Phase 5 (`#[batchable]` command-buffer codegen):
 //! - `six_language_golden_byte_parity_across_rust_cpp_swift_kotlin_ts_and_dart`:
 //!   Encodes the exact same `DesktopMenuBatch`, `NoteVaultBatch`, and `BatchKvBatch` command buffers
-//!   AND executes `NoteVault` to produce the trailer-indexed reply buffer in ALL 6 languages
-//!   (Rust, C++20, Swift 6, Kotlin, TypeScript, Dart) and asserts byte-for-byte identical hex output!
+//!   AND executes `NoteVault` to produce the trailer-indexed reply buffer in Rust, C++20, Swift 6,
+//!   Kotlin and Dart (TypeScript encodes only the `impl = "rust"` `BatchKvBatch`), asserting
+//!   byte-for-byte identical hex output.
 //! - `six_language_live_boundary_benchmarks` (`#[ignore]`; run with `-- --ignored --nocapture`):
 //!   Builds with release optimization (`-O` / `-O2` / `-C opt-level=3` + JIT warmup) and measures
 //!   individual `N` boundary calls vs single `submitBatch` crossing across Swift 6, Kotlin/JVM JNI,
@@ -353,35 +354,17 @@ fun main() {
 }
 "#;
 
+/// TypeScript builds only `impl = "rust"` command buffers (`BatchKvBatch` for
+/// `BatchKvDirectWasmClient`); `impl = "host"` modules bind to browser JS through generated
+/// wasm-bindgen glue (ADR-018) and have no TS batch dispatcher.
 const TS_PARITY_TS: &str = r#"
-import * as _nv from '@nativeview/host';
-import {
-  BatchKvBatch,
-  DesktopMenuBatch,
-  MenuItemKind,
-  NoteVaultBatch,
-  createNoteVaultHostWireDispatcher,
-  type BatchRecord,
-  type HybridNoteVaultHost,
-} from './batch_services_hybrid.generated.ts';
+import { BatchKvBatch, type BatchRecord } from './batch_services_hybrid.generated.ts';
 
 function hex(b: Uint8Array): string {
   return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 }
 
-const mb = new DesktopMenuBatch()
-  .createSubmenu(0, 10, 'File')
-  .addItem(10, 11, MenuItemKind.Checkable, 'Save ✓')
-  .setItemChecked(11, true)
-  .setRect(10, { bounds: [1.0, 2.5, 100.0, 200.0], flags: 7 });
-
 const rec: BatchRecord = { label: 'rec', tags: [10, 20, 30], note: 'hi 🌍', magic: [1, 2, 3, 4] };
-const vb = new NoteVaultBatch();
-vb.putNote('k1', 'val1');
-vb.getNote('k1');
-vb.deleteNote('missing');
-vb.echoRecord(rec);
-
 const kb = new BatchKvBatch();
 kb.put('a', Uint8Array.of(0xde, 0xad));
 kb.get('a');
@@ -389,23 +372,7 @@ kb.incCounter(5n);
 kb.sumVec([1, 2, 3], [10, 20, 30, 40]);
 kb.echoRecord(rec);
 
-const map = new Map<string, string>();
-const vault: HybridNoteVaultHost = {
-  putNote(k, v) { map.set(k, v); },
-  getNote(k) { return map.get(k) ?? null; },
-  deleteNote(k) { return map.delete(k); },
-  echoRecord(r) { return r; },
-  flushSync() {},
-  syncRemote() { return 0; },
-};
-const disp = createNoteVaultHostWireDispatcher(vault);
-const framed = disp.dispatchSync(_nv.NV_DIRECT_METHOD_SUBMIT_BATCH, vb.batchBytes());
-const rep = _nv.decodeWireBatchReply(framed, true);
-
-console.log(`MENU_REQ=${hex(mb.batchBytes())}`);
-console.log(`VAULT_REQ=${hex(vb.batchBytes())}`);
 console.log(`KV_REQ=${hex(kb.batchBytes())}`);
-console.log(`VAULT_REP=${hex(rep)}`);
 "#;
 
 const DART_PARITY_DART: &str = r#"
@@ -598,7 +565,8 @@ fn six_language_golden_byte_parity_across_rust_cpp_swift_kotlin_ts_and_dart() {
         std::fs::write(&ts_main, TS_PARITY_TS).unwrap();
         let stdout = common::ts::run_node(&hook, &ts_main);
         let got = parse_kv_lines(&stdout);
-        assert_eq!(got, golden, "TypeScript byte parity mismatch vs Rust!");
+        let want: BTreeMap<_, _> = golden.iter().filter(|(k, _)| k.as_str() == "KV_REQ").map(|(k, v)| (k.clone(), v.clone())).collect();
+        assert_eq!(got, want, "TypeScript byte parity mismatch vs Rust!");
         checked_langs.push("TypeScript");
     }
 

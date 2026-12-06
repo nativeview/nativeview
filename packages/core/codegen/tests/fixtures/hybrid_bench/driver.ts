@@ -7,11 +7,8 @@ import { PerformanceObserver } from 'node:perf_hooks';
 import * as _nv from '@nativeview/host';
 import {
   BenchRustDirectWasmClient,
-  BenchSvcWireClient,
-  createBenchSvcHostWireDispatcher,
   type BenchPod,
   type BenchRustDirectWasmExports,
-  type HybridBenchSvcHost,
 } from './hybrid_bench_hybrid.generated.ts';
 
 declare const gc: () => void;
@@ -111,56 +108,6 @@ add('rust/opt_str_in/none', 0, () => rust.optStrIn(null), () => check(rust.optSt
 add('rust/opt_str_in/empty', 0, () => rust.optStrIn(''), () => check(rust.optStrIn('') === 0, 'optStrIn empty'));
 add('rust/opt_str_out/none', 0, () => rust.optStrNone(), () => check(rust.optStrNone() === null, 'optStrNone'));
 add('rust/struct', 12, () => rust.echoPod(pod), () => check(rust.echoPod(pod).c === 9, 'echoPod'));
-
-// ---- impl = "host": JS client -> wire transport -> JS host dispatcher ----------------------
-let hostStr = '';
-let hostBytes = new Uint8Array(0);
-const host: HybridBenchSvcHost = {
-  hasText: () => true,
-  addI32: (a, b) => (a + b) | 0,
-  strIn: (s) => s.length,
-  strOut: () => hostStr,
-  bytesIn: (b) => b.byteLength,
-  bytesOut: () => hostBytes,
-  optStrNone: () => null,
-  echoPod: (p) => p,
-};
-const dispatcher = createBenchSvcHostWireDispatcher(host);
-const svc = new BenchSvcWireClient({
-  callSync: (_service: number, method: number, request: Uint8Array): Uint8Array => dispatcher.dispatchSync(method, request),
-});
-add('host/fallible_bool', 0, () => svc.hasText(), () => check(svc.hasText() === true, 'host hasText'));
-add('host/i32_args', 0, () => svc.addI32(40, 2), () => check(svc.addI32(40, 2) === 42, 'host addI32'));
-for (const units of [16, 1024, 65536]) {
-  for (const [kind, s] of [['ascii', ascii(units)], ['utf8', nonAscii(units)]] as const) {
-    const len = utf8Len(s);
-    add(`host/str_in/${kind}/${units}`, len, () => svc.strIn(s), () => check(svc.strIn(s) === s.length, 'host strIn'));
-    add(
-      `host/str_out/${kind}/${units}`,
-      len,
-      () => svc.strOut(),
-      () => {
-        hostStr = s;
-        check(svc.strOut() === s, 'host strOut');
-      },
-    );
-  }
-}
-for (const size of [1024, 1 << 20]) {
-  const b = new Uint8Array(size).fill(7);
-  add(`host/bytes_in/${size}`, size, () => svc.bytesIn(b), () => check(svc.bytesIn(b) === size, 'host bytesIn'));
-  add(
-    `host/bytes_out/${size}`,
-    size,
-    () => svc.bytesOut(),
-    () => {
-      hostBytes = b;
-      check(svc.bytesOut().byteLength === size, 'host bytesOut');
-    },
-  );
-}
-add('host/opt_str_out/none', 0, () => svc.optStrNone(), () => check(svc.optStrNone() === null, 'host optStrNone'));
-add('host/struct', 12, () => svc.echoPod(pod), () => check(svc.echoPod(pod).c === 9, 'host echoPod'));
 
 // ---- measurement ---------------------------------------------------------------------------
 /** Iterations so one window moves ~`budget` payload bytes, clamped to `[lo, hi]`. */

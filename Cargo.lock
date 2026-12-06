@@ -3798,6 +3798,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-hybrid-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-abi",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "nativeview-i18n"
 version = "0.1.0-rc.1"
 dependencies = [

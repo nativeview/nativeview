@@ -367,6 +367,15 @@
         "summary": "Browser wasm32 FetchTransport (inline JS + js-sys fetch, zero web-sys dep, AbortController timeout/drop abort, ReadableStream byte cap, redirect manual 302 rejection, Nv-Invalidate/Nv-Error-Kind parsing), BrowserClock, cancellation-safe sleep, and lifecycle hooks verified live in Headless Chrome CDP E2E."
       },
       {
+        "id": "hybrid-web",
+        "level": "L1",
+        "disposition": "keep-and-wire",
+        "summary": "wasm32 runtime of generated export_<module>_web_host! bindings (ADR-018): thrown JS {code} -> NvModStatus, one async token table + completion closure for every module, validated JS value marshaling for structs / arrays / options / numbers.",
+        "gaps": [
+          "Only clipboard is migrated; 11 impl=host modules still hand-write wasm-bindgen inline_js glue."
+        ]
+      },
+      {
         "id": "i18n",
         "level": "L2",
         "disposition": "keep-and-harden",

@@ -4,20 +4,14 @@ import { test } from 'node:test';
 import {
   BatchError,
   BatchReplyTable,
-  BatchReplyWriter,
   Key64,
   ModStatus,
-  NV_DIRECT_BATCH_HEADER_SIZE,
   WIRE_DEFAULT_MAX_BYTES,
   WIRE_DEFAULT_MAX_DEPTH,
   WireCodecError,
   WireReader,
   WireWriter,
-  decodeWireBatchReply,
-  encodeWireBatchError,
-  isBatchProtocolStatus,
   nextBatchGen,
-  readBatchHeader,
   writeBatchHeader,
 } from '../src/index.ts';
 
@@ -56,34 +50,28 @@ test('WireCodec security caps (16 MiB, depth 64) and patchU32', () => {
   dr.enterDepth();
 });
 
-test('Batch header validation, reply table, wrongBatch, and error framing', () => {
+test('Batch header, reply table, and wrongBatch', () => {
   const hash = new Key64(0x89ab_cdef, 0x0123_4567);
   const w = new WireWriter();
   writeBatchHeader(w, 2, hash);
-  w.putU16(1);
-  w.putU16(2);
-  const framed = w.toBytes();
-  const hdr = readBatchHeader(framed, hash);
-  assert.equal(hdr.opCount, 2);
-  assert.equal(hdr.reader.remaining, 4);
+  const hdr = new WireReader(w.toBytes());
+  assert.deepEqual([hdr.readU8(), hdr.readU8(), hdr.readU16(), hdr.readU32()], [1, 0, 0, 2]);
+  assert.deepEqual([hdr.readU32(), hdr.readU32()], [hash.lo, hash.hi]);
+  hdr.requireEnd();
 
-  assert.equal(readBatchHeader(new Uint8Array(0), hash).opCount, 0);
-  for (let len = 1; len < NV_DIRECT_BATCH_HEADER_SIZE; len += 1) {
-    assert.throws(() => readBatchHeader(framed.subarray(0, len), hash), BatchError);
-  }
-  assert.throws(
-    () => readBatchHeader(framed, new Key64(0x89ab_cdee, 0x0123_4567)),
-    (e: unknown) => e instanceof BatchError && e.code === ModStatus.SchemaMismatch && e.opIndex === null,
-  );
-
-  const poisoned = new BatchReplyWriter();
-  assert.throws(() => poisoned.writeReply(1, () => { throw new Error('boom'); }));
-  assert.throws(() => poisoned.finish(), BatchError);
-
-  const rw = new BatchReplyWriter();
-  rw.writeReply(1, (out) => out.putU32(99));
-  rw.writeReply(2, (out) => out.putStr('ok'));
-  const replies = rw.finish();
+  // Two replies `[u16 opcode, payload]` followed by the `[offsets..., trailerStart, count]` trailer.
+  const rw = new WireWriter();
+  rw.putU16(1);
+  rw.putU32(99);
+  const second = rw.size;
+  rw.putU16(2);
+  rw.putStr('ok');
+  const trailerStart = rw.size;
+  rw.putU32(0);
+  rw.putU32(second);
+  rw.putU32(trailerStart);
+  rw.putU32(2);
+  const replies = rw.toBytes();
   const g1 = nextBatchGen();
   const g2 = nextBatchGen();
   assert.notEqual(g1, 0);
@@ -96,6 +84,8 @@ test('Batch header validation, reply table, wrongBatch, and error framing', () =
     () => tbl.read({ replyIdx: 0, batchGen: g2, expectedOpcode: 1, decode: (rr) => rr.readU32() }),
     (e: unknown) => e instanceof BatchError && e.wrongBatch === true,
   );
+  assert.throws(() => BatchReplyTable.parse(replies, g1, 3), BatchError);
+  assert.equal(ModStatus.Codec, -11);
 
   // putUsize rejects negative, non-integer, and non-safe-integer inputs
   const uw = new WireWriter();
@@ -112,16 +102,4 @@ test('Batch header validation, reply table, wrongBatch, and error framing', () =
   }
   assert.throws(() => uw.putUsize(-1n), WireCodecError);
 
-  const errFrame = encodeWireBatchError(4, ModStatus.ErrMessage, 'fail-4');
-  assert.throws(
-    () => decodeWireBatchReply(errFrame, true),
-    (e: unknown) => e instanceof BatchError && e.code === ModStatus.ErrMessage && e.opIndex === 4 && e.message === 'fail-4',
-  );
-  const emptyErrFrame = encodeWireBatchError(2, ModStatus.ErrMessage, '');
-  assert.throws(
-    () => decodeWireBatchReply(emptyErrFrame, true),
-    (e: unknown) => e instanceof BatchError && e.code === ModStatus.ErrMessage && e.opIndex === 2 && e.message === '',
-  );
-  assert.equal(isBatchProtocolStatus(ModStatus.Codec), true);
-  assert.equal(isBatchProtocolStatus(ModStatus.NotFound), false);
 });

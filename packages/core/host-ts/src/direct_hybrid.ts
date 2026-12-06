@@ -1,20 +1,11 @@
 /**
- * Direct-First Hybrid FFI TypeScript/WASM runtime prelude (`ModStatus`, `DirectError`,
- * `DirectByteTransport`, `DirectEventBus`, batch support, and strict codec helpers). The
- * per-instance wasm client runtime is `DirectWasmHost` (`direct_wasm_host.ts`).
+ * Direct-First Hybrid FFI TypeScript/WASM runtime prelude (`ModStatus`, `DirectError`, batch
+ * support, and strict codec helpers). The per-instance wasm client runtime is `DirectWasmHost`
+ * (`direct_wasm_host.ts`).
  */
-import {
-  NV_DIRECT_BATCH_HEADER_SIZE,
-  NV_DIRECT_BATCH_MAX_BYTES,
-  NV_DIRECT_BATCH_MAX_OPS,
-  NV_DIRECT_BATCH_NO_OP_INDEX,
-  NV_DIRECT_BATCH_VERSION,
-} from './generated/nv_abi.generated.ts';
+import { NV_DIRECT_BATCH_MAX_BYTES, NV_DIRECT_BATCH_MAX_OPS, NV_DIRECT_BATCH_VERSION } from './generated/nv_abi.generated.ts';
 import { Key64 } from './key64.ts';
-import { UTF8_DECODER, requireWellFormed } from './utf8.ts';
 import { WireCodecError, WireReader, WireWriter } from './wire_codec.ts';
-
-const UTF8_ENCODER = new TextEncoder();
 
 export const MAX_WIRE_VEC_ITEMS = 65536 as const;
 
@@ -60,19 +51,6 @@ export function checkedWasmUsizeArg(v: number): number {
   return v >>> 0;
 }
 
-export function encodeUtf8Strict(s: string): Uint8Array {
-  requireWellFormed(s);
-  return UTF8_ENCODER.encode(s);
-}
-
-export function decodeUtf8Strict(bytes: Uint8Array): string {
-  try {
-    return UTF8_DECODER.decode(bytes);
-  } catch {
-    throw new DirectError(ModStatus.Codec, `invalid UTF-8 (${bytes.byteLength} bytes)`);
-  }
-}
-
 export function decodeBoolAbi(raw: number): boolean {
   if (raw === 0) return false;
   if (raw === 1) return true;
@@ -95,46 +73,6 @@ export class DirectError extends Error {
   }
 }
 
-export interface DirectByteTransport {
-  callSync(serviceId: number, methodId: number, request: Uint8Array): Uint8Array;
-  callAsync?(serviceId: number, methodId: number, request: Uint8Array): Promise<Uint8Array>;
-}
-
-export type DirectEventListener = (
-  serviceId: number,
-  eventId: number,
-  retained: boolean,
-  payload: Uint8Array,
-) => void;
-
-/** In-memory Direct-First event bus with retained snapshot replay for web/WASM hosts. */
-export class DirectEventBus {
-  private readonly listeners = new Set<DirectEventListener>();
-  private readonly retained = new Map<string, { serviceId: number; eventId: number; payload: Uint8Array }>();
-
-  publish(serviceId: number, eventId: number, retained: boolean, payload: Uint8Array): void {
-    const copy = payload.slice();
-    if (retained) {
-      this.retained.set(`${serviceId}:${eventId}`, { serviceId, eventId, payload: copy });
-    }
-    for (const listener of this.listeners) {
-      listener(serviceId, eventId, retained, copy);
-    }
-  }
-
-  subscribe(listener: DirectEventListener, replayRetained = true): () => void {
-    this.listeners.add(listener);
-    if (replayRetained) {
-      for (const snap of this.retained.values()) {
-        listener(snap.serviceId, snap.eventId, true, snap.payload.slice());
-      }
-    }
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
-}
-
 // ============================================================================
 // Direct-First Phase 5 (`#[batchable]`) Command-Buffer Runtime Support
 // ============================================================================
@@ -146,16 +84,6 @@ export function nextBatchGen(): number {
   const g = _nextBatchGen;
   _nextBatchGen = g >= 0xffff_ffff ? 1 : g + 1;
   return g;
-}
-
-/** Returns `true` for protocol-level batch failure statuses (`Codec/SchemaMismatch/NullHandle/InternalError`). */
-export function isBatchProtocolStatus(status: number): boolean {
-  return (
-    status === ModStatus.Codec ||
-    status === ModStatus.SchemaMismatch ||
-    status === ModStatus.NullHandle ||
-    status === ModStatus.InternalError
-  );
 }
 
 /** Lossless fail-fast error raised by generated TypeScript `#[batchable]` clients and reply readers. */
@@ -297,76 +225,6 @@ export class BatchReplyTable {
   }
 }
 
-/** Single-pass trailer-indexed batch reply encoder for TypeScript hosts. */
-export class BatchReplyWriter {
-  private readonly writer: WireWriter;
-  private readonly offsets: number[] = [];
-  private readonly prefixLen: number;
-  private finished = false;
-  private failed = false;
-
-  constructor(prefixByte?: number) {
-    this.writer = new WireWriter(256);
-    if (prefixByte !== void 0) {
-      this.writer.putU8(prefixByte);
-      this.prefixLen = 1;
-    } else {
-      this.prefixLen = 0;
-    }
-  }
-
-  get replyCount(): number {
-    return this.offsets.length;
-  }
-
-  writeReply(opcode: number, encode: (w: WireWriter) => void): void {
-    if (this.failed || this.finished || this.offsets.length >= NV_DIRECT_BATCH_MAX_OPS) {
-      this.failed = true;
-      throw new BatchError(ModStatus.Codec, null, 'batch reply overflow');
-    }
-    const payloadOff = this.writer.size - this.prefixLen;
-    if (payloadOff > NV_DIRECT_BATCH_MAX_BYTES) {
-      this.failed = true;
-      throw new BatchError(ModStatus.Codec, null, 'batch reply exceeds max bytes');
-    }
-    this.offsets.push(payloadOff);
-    this.writer.putU16(opcode);
-    try {
-      encode(this.writer);
-    } catch (err) {
-      this.failed = true;
-      throw err;
-    }
-    if (this.writer.size - this.prefixLen > NV_DIRECT_BATCH_MAX_BYTES) {
-      this.failed = true;
-      throw new BatchError(ModStatus.Codec, null, 'batch reply exceeds max bytes');
-    }
-  }
-
-  finish(): Uint8Array {
-    if (this.failed) {
-      throw new BatchError(ModStatus.Codec, null, 'batch reply writer poisoned');
-    }
-    if (!this.finished) {
-      this.finished = true;
-      if (this.offsets.length > 0) {
-        const trailerStart = this.writer.size - this.prefixLen;
-        const trailerBytes = (this.offsets.length + 2) * 4;
-        if (trailerStart > NV_DIRECT_BATCH_MAX_BYTES || trailerBytes > NV_DIRECT_BATCH_MAX_BYTES - trailerStart) {
-          this.failed = true;
-          throw new BatchError(ModStatus.Codec, null, 'batch reply trailer exceeds max bytes');
-        }
-        for (const off of this.offsets) {
-          this.writer.putU32(off);
-        }
-        this.writer.putU32(trailerStart);
-        this.writer.putU32(this.offsets.length);
-      }
-    }
-    return this.writer.toBytes();
-  }
-}
-
 /** Writes the 16-byte `#[batchable]` command-buffer header using 53-bit-safe `Key64` halves. */
 export function writeBatchHeader(w: WireWriter, opCount: number, schemaHash: Key64): void {
   w.putU8(NV_DIRECT_BATCH_VERSION);
@@ -375,87 +233,4 @@ export function writeBatchHeader(w: WireWriter, opCount: number, schemaHash: Key
   w.putU32(opCount);
   w.putU32(schemaHash.lo);
   w.putU32(schemaHash.hi);
-}
-
-/** Validates and parses the 16-byte `#[batchable]` command-buffer header. */
-export function readBatchHeader(
-  cmds: Uint8Array,
-  expectedSchemaHash: Key64,
-): { opCount: number; reader: WireReader } {
-  if (cmds.byteLength > NV_DIRECT_BATCH_MAX_BYTES) {
-    throw new BatchError(ModStatus.Codec, null, 'batch exceeds max bytes');
-  }
-  if (cmds.byteLength === 0) {
-    return { opCount: 0, reader: new WireReader(new Uint8Array(0)) };
-  }
-  if (cmds.byteLength < NV_DIRECT_BATCH_HEADER_SIZE) {
-    throw new BatchError(ModStatus.Codec, null, 'truncated batch header');
-  }
-  const r = new WireReader(cmds);
-  const version = r.readU8();
-  const flags = r.readU8();
-  const reserved = r.readU16();
-  const opCount = r.readU32();
-  const hashLo = r.readU32();
-  const hashHi = r.readU32();
-  if (version !== NV_DIRECT_BATCH_VERSION || flags !== 0 || reserved !== 0) {
-    throw new BatchError(ModStatus.Codec, null, 'invalid batch header');
-  }
-  if (hashLo !== expectedSchemaHash.lo || hashHi !== expectedSchemaHash.hi) {
-    throw new BatchError(ModStatus.SchemaMismatch, null, 'batch schema hash mismatch');
-  }
-  if (opCount > NV_DIRECT_BATCH_MAX_OPS || opCount * 2 > r.remaining) {
-    throw new BatchError(ModStatus.Codec, null, 'invalid batch op count');
-  }
-  if (opCount === 0 && r.remaining !== 0) {
-    throw new BatchError(ModStatus.Codec, null, 'trailing bytes on empty batch');
-  }
-  return { opCount, reader: r };
-}
-
-/** Encodes a `ByteTransport` batch failure frame `[1, failedOp: u32, status: i32, (errStr)?]`. */
-export function encodeWireBatchError(failedOp: number, status: number, errMsg?: string): Uint8Array {
-  const w = new WireWriter(errMsg !== void 0 ? 16 + errMsg.length : 16);
-  w.putU8(1);
-  w.putU32(failedOp >>> 0);
-  w.putI32(status | 0);
-  if (errMsg !== void 0) {
-    try {
-      w.putStr(errMsg);
-    } catch {
-      // Keep status-only frame if errMsg contained invalid UTF-16 surrogates.
-    }
-  }
-  return w.toBytes();
-}
-
-/** Decodes a `ByteTransport` batch reply frame `[0, replies...]` or throws `BatchError` on `[1, ...]`. */
-export function decodeWireBatchReply(reply: Uint8Array, hasStringErr: boolean): Uint8Array {
-  if (reply.byteLength === 0) {
-    throw new BatchError(ModStatus.Codec, null, 'empty batch reply frame');
-  }
-  const tag = reply[0]!;
-  if (tag === 0) {
-    return reply.subarray(1);
-  }
-  if (tag === 1) {
-    const r = new WireReader(reply.subarray(1));
-    let failedOp: number;
-    let status: number;
-    let detail: string;
-    try {
-      failedOp = r.readU32();
-      status = r.readI32();
-      detail = hasStringErr && r.remaining > 0 ? r.readStr() : `direct batch failed (${status})`;
-      r.requireEnd();
-    } catch {
-      throw new BatchError(ModStatus.Codec, null, 'malformed batch error frame');
-    }
-    if (status >= 0) {
-      throw new BatchError(ModStatus.Codec, null, 'invalid non-negative batch error status');
-    }
-    const opIndex = failedOp === NV_DIRECT_BATCH_NO_OP_INDEX ? null : failedOp;
-    throw new BatchError(status, opIndex, detail);
-  }
-  throw new BatchError(ModStatus.Codec, null, `invalid batch reply frame tag ${tag}`);
 }

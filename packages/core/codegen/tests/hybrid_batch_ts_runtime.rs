@@ -5,9 +5,6 @@
 //!   `GROW_MEM` & `GROW_THEN_FAIL` `memory.grow()` mid-call stress tests proving Patch F.3 post-call
 //!   `DataView` never detaches, `wrongBatch`, `resetBatch` reuse, `DirectWasmHost.liveCount === 0`,
 //!   and OOM (`alloc === 0`) handling.
-//! - Live TS `HostWireDispatcher` <-> `WireClient` (`DesktopMenu` + `NoteVault`): strict 4-step Patch D.2
-//!   lifecycle (`beginBatch` throw, mid-batch throw -> `endBatch(false)` + exact `opIndex`, `endBatch(true)`
-//!   throw suppressing replies, custom `executeBatch` override) + full adversarial truncation/DoS/codec matrix.
 
 mod common;
 
@@ -93,19 +90,8 @@ import { WASM_BYTES } from './wasm_bytes.ts';
 import {
   BatchKvBatch,
   BatchKvDirectWasmClient,
-  DesktopMenuBatch,
-  DesktopMenuWireClient,
-  MenuError,
-  MenuItemKind,
-  NoteVaultBatch,
-  NoteVaultWireClient,
-  createDesktopMenuHostWireDispatcher,
-  createNoteVaultHostWireDispatcher,
-  decodeBatchRecordWire,
   type BatchKvDirectWasmExports,
   type BatchRecord,
-  type HybridDesktopMenuHost,
-  type HybridNoteVaultHost,
 } from './batch_services_hybrid.generated.ts';
 
 function assert(cond: boolean, msg: string): void {
@@ -201,198 +187,6 @@ expectBatchErr(
   (e) => e.code === _nv.ModStatus.NullHandle && e.opIndex === null,
   'disposed client',
 );
-
-// 2. HostWireDispatcher <-> WireClient (DesktopMenu + NoteVault) + Patch D.2 lifecycle
-const menuLog: string[] = [];
-const menuIds = new Set<number>();
-let failNextMenuBegin = false;
-const menuHost: HybridDesktopMenuHost = {
-  beginBatch() {
-    menuLog.push('begin');
-    if (failNextMenuBegin) {
-      failNextMenuBegin = false;
-      // P2-1: even if beginBatch throws BatchError with opIndex != null, dispatcher strips to NO_OP_INDEX!
-      throw new _nv.BatchError(_nv.ModStatus.PermissionDenied, 4, 'begin blocked');
-    }
-  },
-  endBatch(committed) {
-    menuLog.push(committed ? 'commit' : 'rollback');
-  },
-  createSubmenu(parentId, submenuId, title) {
-    if (menuIds.has(submenuId)) throw new _nv.DirectError(MenuError.DuplicateId, 'dup');
-    menuIds.add(submenuId);
-    menuLog.push(`sub:${parentId}->${submenuId}:${title}`);
-  },
-  addItem(menuId, itemId, kind, label) {
-    if (menuIds.has(itemId)) throw new _nv.DirectError(MenuError.DuplicateId, 'dup');
-    menuIds.add(itemId);
-    menuLog.push(`item:${menuId}:${itemId}:${kind}:${label}`);
-  },
-  setItemChecked(itemId, checked) {
-    if (!menuIds.has(itemId)) throw new _nv.DirectError(MenuError.NotFound, 'missing');
-    menuLog.push(`chk:${itemId}:${checked}`);
-  },
-  setRect(menuId, rect) {
-    menuLog.push(`rect:${menuId}:${rect.flags}`);
-  },
-};
-const menuDisp = createDesktopMenuHostWireDispatcher(menuHost);
-const menuClient = new DesktopMenuWireClient({
-  callSync: (_svc, mid, req) => menuDisp.dispatchSync(mid, req),
-});
-
-const mb = new DesktopMenuBatch();
-mb.createSubmenu(0, 10, 'File')
-  .addItem(10, 11, MenuItemKind.Checkable, 'Save ✓')
-  .setItemChecked(11, true)
-  .setRect(10, { bounds: [1.0, 2.5, 100.0, 200.0], flags: 7 });
-menuClient.submitBatch(mb);
-assert(menuLog[0] === 'begin' && menuLog[menuLog.length - 1] === 'commit', `menu log: ${menuLog.join(',')}`);
-
-// Mid-batch MenuError.DuplicateId at op 1 -> rollback!
-mb.resetBatch();
-mb.createSubmenu(0, 20, 'Edit').createSubmenu(0, 10, 'Dup');
-expectBatchErr(
-  () => menuClient.submitBatch(mb),
-  (e) => e.code === MenuError.DuplicateId && e.opIndex === 1,
-  'menu DuplicateId at op 1',
-);
-assert(menuLog[menuLog.length - 1] === 'rollback', 'rollback on mid-batch fail');
-
-// beginBatch failure -> NO endBatch called!
-const logLenBeforeBeginFail = menuLog.length;
-failNextMenuBegin = true;
-mb.resetBatch();
-mb.createSubmenu(0, 99, 'Never');
-expectBatchErr(
-  () => menuClient.submitBatch(mb),
-  (e) => e.code === _nv.ModStatus.PermissionDenied && e.opIndex === null,
-  'beginBatch failure',
-);
-assert(menuLog.length === logLenBeforeBeginFail + 1 && menuLog[menuLog.length - 1] === 'begin', 'no endBatch after beginBatch fail');
-
-// NoteVault mixed void/value + String error + endBatch(true) fail
-const vaultMap = new Map<string, string>();
-let failVaultCommit = false;
-const vaultLifecycle: string[] = [];
-const vaultHost: HybridNoteVaultHost = {
-  beginBatch() {
-    failVaultCommit = false;
-    vaultLifecycle.push('begin');
-  },
-  endBatch(committed) {
-    vaultLifecycle.push(committed ? 'commit' : 'rollback');
-    if (committed && failVaultCommit) {
-      // P2-1: endBatch(true) throwing BatchError with opIndex != null must strip to NO_OP_INDEX!
-      throw new _nv.BatchError(_nv.ModStatus.ErrMessage, 2, 'commit-boom');
-    }
-  },
-  putNote(key, body) {
-    if (key === 'ERR') throw new _nv.DirectError(_nv.ModStatus.ErrMessage, `rejected:${body}`);
-    if (key === 'EMPTY_ERR') throw new _nv.DirectError(_nv.ModStatus.ErrMessage, '');
-    if (key === 'PLAIN_ERR') throw new Error('plain-ts-boom');
-    if (key === 'COMMIT_FAIL') failVaultCommit = true;
-    vaultMap.set(key, body);
-  },
-  getNote(key) {
-    return vaultMap.get(key) ?? null;
-  },
-  deleteNote(key) {
-    return vaultMap.delete(key);
-  },
-  echoRecord(rec) {
-    return rec;
-  },
-  flushSync() {},
-  syncRemote(token) {
-    return token.length;
-  },
-};
-const vaultDisp = createNoteVaultHostWireDispatcher(vaultHost);
-const vaultClient = new NoteVaultWireClient({
-  callSync: (_svc, mid, req) => vaultDisp.dispatchSync(mid, req),
-});
-
-const vb = new NoteVaultBatch();
-vb.putNote('n1', 'hello');
-const vtGet = vb.getNote('n1');
-const vtDel = vb.deleteNote('n1');
-const vtRec = vb.echoRecord(sampleRec);
-const vRep = vaultClient.submitBatch(vb);
-assert(vRep.read(vtGet) === 'hello' && vRep.read(vtDel) === true && vRep.read(vtRec).label === 'ts-wasm', 'vault replies');
-
-// Mid-batch String error at op 1
-vb.resetBatch();
-vb.putNote('ok', '1');
-vb.putNote('ERR', 'nope');
-expectBatchErr(
-  () => vaultClient.submitBatch(vb),
-  (e) => e.code === _nv.ModStatus.ErrMessage && e.opIndex === 1 && e.message === 'rejected:nope',
-  'vault mid-batch string err',
-);
-
-// P1-6a: Empty String error Err("") preserved across HostWireDispatcher <-> WireClient
-vb.resetBatch();
-vb.putNote('EMPTY_ERR', '');
-expectBatchErr(
-  () => vaultClient.submitBatch(vb),
-  (e) => e.code === _nv.ModStatus.ErrMessage && e.opIndex === 0 && e.message === '',
-  'vault empty string err preserved',
-);
-
-// P1-6b: Plain JS Error on uses_err_sink() module maps to ErrMessage + message
-vb.resetBatch();
-vb.putNote('PLAIN_ERR', '');
-expectBatchErr(
-  () => vaultClient.submitBatch(vb),
-  (e) => e.code === _nv.ModStatus.ErrMessage && e.opIndex === 0 && e.message === 'plain-ts-boom',
-  'vault plain JS error mapped to ErrMessage',
-);
-
-// endBatch(true) failure suppresses reply delivery!
-vb.resetBatch();
-vb.putNote('COMMIT_FAIL', '1');
-vb.getNote('COMMIT_FAIL');
-expectBatchErr(
-  () => vaultClient.submitBatch(vb),
-  (e) => e.code === _nv.ModStatus.ErrMessage && e.opIndex === null && e.message === 'commit-boom',
-  'vault commit fail',
-);
-
-// 3. Adversarial wire fuzzing on HostWireDispatcher (truncation at every byte offset, bad header,
-//    bad opcode, bad enum, trailing bytes, lying Vec count DoS guard).
-const validMenuBytes = new DesktopMenuBatch().createSubmenu(0, 500, 'Fuzz').batchBytes();
-for (let len = 1; len < validMenuBytes.byteLength; len += 1) {
-  const frame = menuDisp.dispatchSync(_nv.NV_DIRECT_METHOD_SUBMIT_BATCH, validMenuBytes.subarray(0, len));
-  assert(frame[0] === 1, `truncation at ${len} must return err tag 1`);
-}
-const wrongHash = validMenuBytes.slice();
-wrongHash[8] = (wrongHash[8]! ^ 0xff) & 0xff;
-expectBatchErr(
-  () => _nv.decodeWireBatchReply(menuDisp.dispatchSync(_nv.NV_DIRECT_METHOD_SUBMIT_BATCH, wrongHash), false),
-  (e) => e.code === _nv.ModStatus.SchemaMismatch && e.opIndex === null,
-  'wrong schema hash',
-);
-const trailingBytes = new Uint8Array(validMenuBytes.byteLength + 1);
-trailingBytes.set(validMenuBytes);
-trailingBytes[validMenuBytes.byteLength] = 0x99;
-expectBatchErr(
-  () => _nv.decodeWireBatchReply(menuDisp.dispatchSync(_nv.NV_DIRECT_METHOD_SUBMIT_BATCH, trailingBytes), false),
-  (e) => e.code === _nv.ModStatus.Codec && e.opIndex === null,
-  'trailing bytes',
-);
-
-// Lying Vec count DoS check (50_000 u32s with 0 bytes remaining -> immediate 'truncated')
-const dosW = new _nv.WireWriter();
-dosW.putStr('dos');
-dosW.putU32(50_000);
-let dosCaught = false;
-try {
-  decodeBatchRecordWire(new _nv.WireReader(dosW.toBytes()));
-} catch (e) {
-  dosCaught = e instanceof _nv.WireCodecError && e.kind === 'truncated';
-}
-assert(dosCaught, 'lying Vec count rejected immediately as truncated');
 
 console.log('BATCH_TS_WASM32_E2E_OK');
 "#;

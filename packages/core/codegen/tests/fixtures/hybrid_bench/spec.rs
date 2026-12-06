@@ -1,7 +1,6 @@
 //! Hybrid TypeScript/WASM call-cost benchmark spec: every crossing shape a generated binding
-//! carries (scalar, fallible scalar, string / bytes in and out, `Option`, POD struct) in both
-//! directions (`impl = "rust"`: JS calls Rust wasm exports; `impl = "host"`: JS implements the
-//! host behind the wire dispatcher).
+//! carries (scalar, fallible scalar, string / bytes in and out, `Option`, POD struct) from JS into
+//! `impl = "rust"` wasm exports.
 
 #[nativeview_hybrid_spec(namespace = "hybrid_bench")]
 pub mod ffi {
@@ -29,19 +28,6 @@ pub mod ffi {
         fn opt_str_in(s: Option<String>) -> u32;
         fn opt_str_none() -> Option<String>;
         fn echo_pod(p: BenchPod) -> BenchPod;
-    }
-
-    /// Host-implemented module: `BenchSvcWireClient` -> transport -> `createBenchSvcHostWireDispatcher`.
-    #[nv_hybrid_module(name = "BenchSvc", binding = "direct", impl = "host")]
-    pub trait BenchSvcSpec {
-        fn has_text(&self) -> Result<bool, NvModStatus>;
-        fn add_i32(&self, a: i32, b: i32) -> Result<i32, NvModStatus>;
-        fn str_in(&self, s: &str) -> Result<u32, NvModStatus>;
-        fn str_out(&self) -> Result<String, NvModStatus>;
-        fn bytes_in(&self, b: &[u8]) -> Result<u32, NvModStatus>;
-        fn bytes_out(&self) -> Result<Vec<u8>, NvModStatus>;
-        fn opt_str_none(&self) -> Result<Option<String>, NvModStatus>;
-        fn echo_pod(&self, p: BenchPod) -> Result<BenchPod, NvModStatus>;
     }
 }
 pub use ffi::*;

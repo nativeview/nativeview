@@ -10,7 +10,7 @@
 //!   and `DirectCounterDirectWasmClient` (including `setTheme(Option<ThemeSnapshot>)`, idempotent dispose)
 //! - Verifies `DirectWasmHost.liveCount === 0`, OOM (`alloc === 0`) rejection, 53-bit `checkedUsize`
 //!   overflow rejection, lone-surrogate UTF-8 rejection, and `Option<String>` `on_text_changed` event
-//!   wire parity (`[0]`, `[1]`, `[1, raw...]`) alongside `DirectByteTransport` + `DirectEventBus`.
+//!   plus the `impl = "host"` web host interfaces (`Hybrid<Pascal>Host` / `Create<Pascal>Host`).
 
 mod common;
 
@@ -151,22 +151,14 @@ import {
   DialogError,
   DirectMathDirectWasmClient,
   DirectCounterDirectWasmClient,
-  SystemThemeWireClient,
-  ClipboardWireClient,
-  FileDialogWireClient,
-  createSystemThemeHostWireDispatcher,
-  createClipboardHostWireDispatcher,
-  createFileDialogHostWireDispatcher,
-  decodeSystemThemeOnThemeChangedEvent,
-  publishSystemThemeOnThemeChanged,
-  encodeClipboardOnTextChangedEvent,
-  decodeClipboardOnTextChangedEvent,
-  NV_MOD_SYSTEM_THEME_SERVICE_ID,
-  NV_MOD_SYSTEM_THEME_EVENT_ON_THEME_CHANGED,
-  NV_MOD_CLIPBOARD_SERVICE_ID,
-  NV_MOD_FILE_DIALOG_SERVICE_ID,
-  encodeThemeSnapshotWire,
   type ThemeSnapshot,
+  type PickedFile,
+  type HybridSystemThemeHost,
+  type HybridClipboardHost,
+  type HybridFileDialogHost,
+  type CreateSystemThemeHost,
+  type CreateClipboardHost,
+  type CreateFileDialogHost,
   type DirectMathDirectWasmExports,
   type DirectCounterDirectWasmExports,
 } from './direct_services_hybrid.generated.ts';
@@ -303,7 +295,7 @@ assert(
 );
 assert(sinks.liveCount === 0, `expected 0 open frames after nesting, got ${sinks.liveCount}`);
 
-// 2. Hardening checks: OOM alloc === 0, 53-bit checkedUsize, lone surrogate rejection, Option<String> event parity.
+// 2. Hardening checks: OOM alloc === 0, 53-bit checkedUsize.
 const oomExports: DirectMathDirectWasmExports = {
   ...exports,
   nv_hybrid_alloc: () => 0,
@@ -317,112 +309,34 @@ let usizeOverflow = false;
 try { _nv.checkedUsize(BigInt(Number.MAX_SAFE_INTEGER) + 1n); } catch (e) { usizeOverflow = e instanceof _nv.WireCodecError && e.kind === 'lenOverflow'; }
 assert(usizeOverflow, 'checkedUsize must reject > MAX_SAFE_INTEGER');
 
-let surrogateCaught = false;
-try { _nv.encodeUtf8Strict('\uD800'); } catch { surrogateCaught = true; }
-assert(surrogateCaught, 'lone UTF-16 surrogate must be rejected');
-
-const evNone = encodeClipboardOnTextChangedEvent({ text: null });
-assert(evNone.byteLength === 1 && evNone[0] === 0, 'OptRawStr None must be [0]');
-assert(decodeClipboardOnTextChangedEvent(evNone).text === null, 'OptRawStr None decode');
-const evEmpty = encodeClipboardOnTextChangedEvent({ text: '' });
-assert(evEmpty.byteLength === 1 && evEmpty[0] === 1, 'OptRawStr Some("") must be [1]');
-assert(decodeClipboardOnTextChangedEvent(evEmpty).text === '', 'OptRawStr Some("") decode');
-const evHi = encodeClipboardOnTextChangedEvent({ text: 'hi' });
-assert(evHi.byteLength === 3 && evHi[0] === 1 && evHi[1] === 0x68 && evHi[2] === 0x69, 'OptRawStr Some("hi") must be [1, h, i]');
-assert(decodeClipboardOnTextChangedEvent(evHi).text === 'hi', 'OptRawStr Some("hi") decode');
-
-// 3. Host wire dispatchers <-> WireClients over DirectByteTransport with exact byte-size assertions.
-let currentSnap: ThemeSnapshot = { ...snap };
-let clipText: string | null = null;
-const clipBlobs = new Map<string, Uint8Array>();
-
-const themeDisp = createSystemThemeHostWireDispatcher({
-  current: () => currentSnap,
-  setPreferredScheme: (s) => { currentSnap = { ...currentSnap, scheme: s }; },
-});
-const clipDisp = createClipboardHostWireDispatcher({
-  readText: () => clipText,
-  writeText: (t) => { clipText = t; },
-  readBytes: (m) => clipBlobs.get(m) ?? null,
-  writeBytes: (m, d) => { clipBlobs.set(m, d.slice()); },
-  clear: () => { clipText = null; clipBlobs.clear(); },
-});
-const dialogDisp = createFileDialogHostWireDispatcher({
-  openFiles: async (opts) => {
-    if (opts.title === 'CANCEL') throw new _nv.DirectError(DialogError.Cancelled, 'cancelled');
-    return [{ path: '/a.rs', name: 'a.rs', sizeBytes: 128n }];
-  },
-  pickFolder: async (title) => (title === null ? null : `/dir/${title}`),
-});
-
-const recordedReqLens: number[] = [];
-const recordedRespLens: number[] = [];
-const transport: _nv.DirectByteTransport = {
-  callSync(serviceId, methodId, req) {
-    recordedReqLens.push(req.byteLength);
-    let resp: Uint8Array;
-    if (serviceId === NV_MOD_SYSTEM_THEME_SERVICE_ID) resp = themeDisp.dispatchSync(methodId, req);
-    else if (serviceId === NV_MOD_CLIPBOARD_SERVICE_ID) resp = clipDisp.dispatchSync(methodId, req);
-    else throw new _nv.DirectError(_nv.ModStatus.Unsupported, 'unknown service');
-    recordedRespLens.push(resp.byteLength);
-    return resp;
-  },
-  async callAsync(serviceId, methodId, req) {
-    if (serviceId === NV_MOD_FILE_DIALOG_SERVICE_ID) return dialogDisp.dispatchAsync(methodId, req);
-    return this.callSync(serviceId, methodId, req);
-  },
+// 3. `impl = "host"` web host interfaces: what a browser JS host module implements (ADR-018).
+const themeHost: HybridSystemThemeHost = { current: () => snap, setPreferredScheme: (_scheme: ColorScheme) => {} };
+const clipHost: HybridClipboardHost = {
+  readText: () => null,
+  writeText: (_text: string) => {},
+  readBytes: (_mime: string) => new Uint8Array([1]),
+  writeBytes: (_mime: string, _data: Uint8Array) => {},
+  clear: () => {},
 };
-
-const themeClient = new SystemThemeWireClient(transport);
-const gotSnap = themeClient.current();
-assert(gotSnap.scheme === ColorScheme.Dark && gotSnap.accentRgba === 0x11223344, 'theme current');
-assert(recordedReqLens.at(-1) === 0, 'current() request must be 0 bytes');
-assert(recordedRespLens.at(-1) === 12, 'ThemeSnapshot reply must be 12 bytes');
-
-themeClient.setPreferredScheme(ColorScheme.Light);
-assert(recordedReqLens.at(-1) === 1, 'setPreferredScheme(u8) request must be 1 byte');
-assert(themeClient.current().scheme === ColorScheme.Light, 'scheme updated');
-
-const clipClient = new ClipboardWireClient(transport);
-assert(clipClient.readText() === null, 'clip initially null');
-assert(recordedRespLens.at(-1) === 1, 'Option::None reply must be 1 byte');
-clipClient.writeText('hello');
-assert(recordedReqLens.at(-1) === 5, 'writeText("hello") must be raw 5 bytes');
-assert(clipClient.readText() === 'hello', 'clip readText');
-assert(recordedRespLens.at(-1) === 6, 'Option::Some("hello") reply must be 1+5 = 6 bytes');
-clipClient.writeText('');
-assert(clipClient.readText() === '', 'Some("") preserved distinct from null');
-clipClient.clear();
-assert(recordedReqLens.at(-1) === 0, 'clear() must be 0 bytes');
-assert(clipClient.readText() === null, 'cleared');
-
-const dialogClient = new FileDialogWireClient(transport);
-const files = await dialogClient.openFiles({
-  title: 'Open',
-  multiple: true,
-  filters: [{ label: 'Rust', extensions: ['rs'] }],
-});
-assert(files !== null && files.length === 1 && files[0]?.sizeBytes === 128n, 'async openFiles');
-assert((await dialogClient.pickFolder(null)) === null, 'async pickFolder null');
-assert((await dialogClient.pickFolder('work')) === '/dir/work', 'async pickFolder some');
-
-// 4. Retained DirectEventBus replay + wire codec roundtrip.
-const bus = new _nv.DirectEventBus();
-const w = new _nv.WireWriter();
-encodeThemeSnapshotWire(w, currentSnap);
-assert(w.size === 12, 'ThemeSnapshot wire size is 12 bytes');
-publishSystemThemeOnThemeChanged(bus, { snapshot: currentSnap });
-let replayed = 0;
-const unsub = bus.subscribe((svc, evId, retained, payload) => {
-  if (svc === NV_MOD_SYSTEM_THEME_SERVICE_ID && evId === NV_MOD_SYSTEM_THEME_EVENT_ON_THEME_CHANGED) {
-    assert(retained, 'retained flag preserved');
-    const decoded = decodeSystemThemeOnThemeChangedEvent(payload);
-    assert(decoded.snapshot.scheme === ColorScheme.Light, 'replayed snapshot scheme');
-    replayed += 1;
-  }
-});
-assert(replayed === 1, 'late subscriber receives retained snapshot');
-unsub();
+const picked: PickedFile[] = [{ path: '/a', name: 'a', sizeBytes: 1n }];
+const dialogHost: HybridFileDialogHost = {
+  openFiles: async (_options, _requestId: number) => picked,
+  pickFolder: (_title: string | null, _requestId: number) => null,
+  cancel: (_requestId: number) => {},
+};
+const createTheme: CreateSystemThemeHost = (events, status) => {
+  assert(events.onThemeChanged(snap) === status.Ok, 'events sink typed');
+  return themeHost;
+};
+const createClip: CreateClipboardHost = (events, _status) => {
+  events.onChanged(1n);
+  events.onTextChanged(null);
+  return clipHost;
+};
+const createDialog: CreateFileDialogHost = (_events: undefined, _status) => dialogHost;
+assert(createDialog(undefined, _nv.ModStatus).pickFolder(null, 1) === null, 'host interface callable');
+assert(typeof createTheme === 'function' && typeof createClip === 'function', 'factories typed');
+assert(DialogError.Cancelled === -100 && MotionPreference.Full === 0, 'enums exported');
 
 console.log('DIRECT_TS_E2E_OK');
 "#;

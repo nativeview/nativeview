@@ -1,0 +1,24 @@
+[package]
+name = "nativeview-hybrid-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "wasm32 runtime of generated `export_<module>_web_host!` bindings: JS host errors, one async token table, and JS value marshaling"
+publish = false
+
+[dependencies]
+nativeview-abi = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+js-sys = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "table"
+harness = false
+
+[lints]
+workspace = true
