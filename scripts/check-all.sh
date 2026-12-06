@@ -71,15 +71,12 @@ CARGO_TARGET_ROOT="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
 # (Ninja + ccache) instead of configuring and compiling from scratch. A second gate running in the
 # same worktree meanwhile gets a throwaway directory.
 BUILD_ROOT_PERSISTENT=0
-BUILD_LOCK="$CARGO_TARGET_ROOT/nv-check-build.lock"
 mkdir -p "$CARGO_TARGET_ROOT"
-# The lock is a symlink whose target is the holder's pid (created atomically with it), so a lock
-# whose pid is dead is one a gate left when it died without its EXIT trap (SIGKILL, power loss).
-_lock_pid="$(readlink "$BUILD_LOCK" 2>/dev/null || true)"
-if [ -n "$_lock_pid" ] && ! kill -0 "$_lock_pid" 2>/dev/null; then
-  rm -f "$BUILD_LOCK"
-fi
-if ln -s "$$" "$BUILD_LOCK" 2>/dev/null; then
+# An flock(2) on fd 9, which this shell (and every build it starts) keeps open: atomic, and the
+# kernel drops it however the gate ends (SIGKILL and power loss included), so it never goes stale.
+# Without `fcntl` (Windows Python) every gate builds in a temp dir.
+exec 9>>"$CARGO_TARGET_ROOT/nv-check-build.flock"
+if python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)' 2>/dev/null; then
   BUILD_ROOT="$CARGO_TARGET_ROOT/nv-check-build"
   BUILD_ROOT_PERSISTENT=1
   mkdir -p "$BUILD_ROOT"
@@ -117,7 +114,6 @@ cleanup() {
   [ -z "${BG_PIDS+x}" ] || [ "${#BG_PIDS[@]}" -eq 0 ] || kill "${BG_PIDS[@]}" 2>/dev/null || true
   if [ "$BUILD_ROOT_PERSISTENT" -eq 1 ]; then
     rm -f "$BUILD_ROOT"/bg-*.log*
-    rm -f "$BUILD_LOCK"
   else
     rm -rf "$BUILD_ROOT"
   fi
@@ -188,11 +184,15 @@ run_suite() {
   local start_s="$SECONDS"
   local rc=0
   set +e
+  # A tracked job, so a signal to the gate reaches it (and its builds) through `on_gate_signal`.
   (
     set -euo pipefail
     "$fn"
-  )
+  ) &
+  SUITE_PID=$!
+  wait "$SUITE_PID"
   rc=$?
+  SUITE_PID=""
   set -e
   local elapsed=$((SECONDS - start_s))
   if [ "$rc" -eq 0 ]; then
@@ -219,6 +219,7 @@ source "$REPO_ROOT/scripts/check-select.sh"
 source "$REPO_ROOT/scripts/check-cache.sh"
 [ "$NO_CACHE" -eq 0 ] || USE_CACHE=0
 apply_gate_jobs
+trap on_gate_signal INT TERM HUP
 
 # --- Execution --------------------------------------------------------------
 
@@ -227,6 +228,7 @@ printf 'NV Unified Verification Runner\n'
 printf '  Repo root  : %s\n' "$REPO_ROOT"
 printf '  Build root : %s\n' "$BUILD_ROOT"
 printf '  OS         : %s\n' "$OS_NAME"
+printf '  Load       : %s\n' "$(uptime | sed -E 's/.*load averages?: *//')"
 printf '  Jobs       : %s (cargo / CMake / nextest; idle CPUs by load average)\n' "$CARGO_BUILD_JOBS"
 cache_init
 printf '  Stage cache: %s\n' "$([ "$USE_CACHE" -eq 1 ] && printf 'on (tree %s; --no-cache to force)' "${TREE_SNAPSHOT:0:12}" || printf 'off')"
@@ -399,7 +401,7 @@ elif command -v cargo >/dev/null 2>&1 && has_wasm_target && has_wasm_bindgen; th
   WEB_E2E_BUILD_BUNDLE=1
   run_suite "Web WASM E2E (CDP)" suite_web_wasm_e2e "build.sh --dev + headless Chrome CDP"
 elif [ -f "$WEB_PKG_MANIFEST" ]; then
-  run_suite "Web WASM E2E (CDP)" suite_web_wasm_e2e "existing pkg/ + headless Chrome CDP"
+  run_suite "Web WASM E2E (CDP, existing pkg/)" suite_web_wasm_e2e "prebuilt hosts/web-shell/pkg/ + headless Chrome CDP"
 else
   skip_suite "Web WASM E2E (CDP)" "wasm-bindgen or wasm32-unknown-unknown target not installed"
 fi
@@ -541,7 +543,7 @@ done
 
 cache_commit
 printf '%s\n' '------------------------------------------------------------------------'
-printf 'Totals: %d PASS, %d SKIP, %d FAIL in %ds wall\n' "$PASS_COUNT" "$SKIP_COUNT" "$FAIL_COUNT" "$((SECONDS - GATE_START_S))"
+printf 'Totals: %d PASS, %d SKIP, %d FAIL in %ds wall (load average now: %s)\n' "$PASS_COUNT" "$SKIP_COUNT" "$FAIL_COUNT" "$((SECONDS - GATE_START_S))" "$(uptime | sed -E 's/.*load averages?: *//')"
 printf '%s\n' '========================================================================'
 
 if [ "$FAIL_COUNT" -gt 0 ]; then

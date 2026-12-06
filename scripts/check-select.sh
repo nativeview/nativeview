@@ -112,6 +112,31 @@ quick_skip() {
 # cargo lane; cargo stages stay sequential in the foreground (one build at a time bounds memory and
 # they would serialize on the target-dir lock anyway). Output goes to a per-suite log, printed on join.
 
+# Kills process `$1` and its descendants, children first (cargo -> rustc, cmake -> ninja -> cc):
+# killing only the suite's shell leaves its build running and writing into the next run's log.
+kill_tree() {
+  local child
+  command -v pgrep >/dev/null 2>&1 || { kill "$1" 2>/dev/null || true; return 0; }
+  for child in $(pgrep -P "$1" 2>/dev/null); do
+    kill_tree "$child"
+  done
+  kill "$1" 2>/dev/null || true
+}
+
+# The foreground suite's pid while it runs (scripts/check-all.sh `run_suite`).
+SUITE_PID=""
+
+# INT / TERM: stop the running suite and the background lane with all their descendants; the EXIT
+# trap then removes the lock and scratch files.
+on_gate_signal() {
+  local pid
+  [ -z "$SUITE_PID" ] || kill_tree "$SUITE_PID"
+  for pid in ${BG_PIDS[@]+"${BG_PIDS[@]}"}; do
+    kill_tree "$pid"
+  done
+  exit 130
+}
+
 BG_NAMES=()
 BG_PIDS=()
 BG_NOTES=()

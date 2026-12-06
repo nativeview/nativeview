@@ -201,21 +201,28 @@ detect_java_home() {
 
 # --- Suite definitions ------------------------------------------------------
 
-# Every arch-invariants test except the `module_scaffold_roundtrip` binary (skipped by exact name,
-# listed from the binary itself): that one runs in "Module scaffold roundtrip".
+# Every arch-invariants test target except `module_scaffold_roundtrip` (it runs in "Module scaffold
+# roundtrip"; Clippy `--all-targets` still lints it), in one cargo invocation: the targets come from
+# `cargo metadata` (no build), so a new `tests/*.rs` joins automatically. The crate has no doctests
+# (`--lib --bins --test …` would skip them).
 suite_arch_invariants() {
   cd "$REPO_ROOT"
-  local -a skips=()
+  local -a targets=()
   local name
   while IFS= read -r name; do
-    skips+=(--skip "$name")
-  done < <(cargo test --locked -q -p nativeview-arch-invariants --test module_scaffold_roundtrip -- --list --format terse 2>/dev/null \
-    | sed -n 's/: test$//p')
-  if [ "${#skips[@]}" -eq 0 ]; then
-    echo "error: could not list the module_scaffold_roundtrip tests" >&2
+    targets+=(--test "$name")
+  done < <(cargo metadata --locked --no-deps --format-version 1 | python3 -c '
+import json, sys
+for p in json.load(sys.stdin)["packages"]:
+    if p["name"] == "nativeview-arch-invariants":
+        for t in p["targets"]:
+            if "test" in t["kind"] and t["name"] != "module_scaffold_roundtrip":
+                print(t["name"])')
+  if [ "${#targets[@]}" -eq 0 ]; then
+    echo "error: found no nativeview-arch-invariants test targets in cargo metadata" >&2
     return 1
   fi
-  cargo test --locked -p nativeview-arch-invariants -- --exact "${skips[@]}"
+  cargo test --locked -p nativeview-arch-invariants --lib --bins "${targets[@]}"
 }
 
 # [INV:module-scaffold-roundtrip]: the scaffold output laid over the tree passes every repository
@@ -272,7 +279,7 @@ quick_workspace_tests() {
   tree="${TREE_SNAPSHOT:-$(worktree_tree)}"
   base="$(stage_last_green_tree "Rust workspace" || git -C "$REPO_ROOT" merge-base "$DIFF_BASE" HEAD 2>/dev/null || true)"
   if [ -n "$base" ] && [ -n "$tree" ]; then
-    affected="$(python3 "$REPO_ROOT/scripts/check_affected.py" "$REPO_ROOT" "$base" "$tree")"
+    affected="$(NV_SNAPSHOT_OBJECTS="$SNAPSHOT_OBJECTS" python3 "$REPO_ROOT/scripts/check_affected.py" "$REPO_ROOT" "$base" "$tree")"
   else
     affected=ALL
   fi
@@ -282,21 +289,23 @@ quick_workspace_tests() {
     cargo test --locked --workspace --exclude nativeview-arch-invariants --doc
     return
   fi
-  affected="$(printf '%s\n' "$affected" | grep -vx nativeview-arch-invariants || true)"
-  if [ -z "$affected" ]; then
-    echo "[quick] workspace tests: no package affected since ${base:0:12}"
-    return 0
-  fi
-  local filter="" pkgs=() name
-  while IFS= read -r name; do
+  local filter="" doc_pkgs=() count=0 name doctests
+  while IFS="$(printf '\t')" read -r name doctests; do
+    [ -n "$name" ] && [ "$name" != nativeview-arch-invariants ] || continue
     filter="${filter:+$filter | }package(=$name)"
-    pkgs+=(-p "$name")
+    count=$((count + 1))
+    [ "$doctests" != 1 ] || doc_pkgs+=(-p "$name")
   done <<EOF
 $affected
 EOF
-  printf '[quick] workspace tests: %d affected packages since %s\n' "${#pkgs[@]}" "${base:0:12}"
+  if [ "$count" -eq 0 ]; then
+    echo "[quick] workspace tests: no package affected since ${base:0:12}"
+    return 0
+  fi
+  printf '[quick] workspace tests: %d affected packages since %s\n' "$count" "${base:0:12}"
   cargo nextest run --locked --workspace --exclude nativeview-arch-invariants --no-fail-fast --no-tests=pass -E "$filter"
-  cargo test --locked --doc "${pkgs[@]}"
+  # `--doc` on a package without a doctest-capable lib target is an error, not a no-op.
+  [ "${#doc_pkgs[@]}" -eq 0 ] || cargo test --locked --doc "${doc_pkgs[@]}"
 }
 
 # Criterion runs (bench profile). Clippy `--all-targets` type-checks every bench in --quick.

@@ -161,6 +161,20 @@ class CheckSelectTest(unittest.TestCase):
                          'set -f; suite_affected_by android >/dev/null; case "$-" in *f*) echo NOGLOB;; *) echo GLOB;; esac\n')
         self.assertEqual(out.stdout.split(), ["GLOB", "NOGLOB"])
 
+    def test_kill_tree_stops_every_descendant(self) -> None:
+        # A suite shell -> a build driver -> a compiler, like run_suite -> cargo -> rustc.
+        out = self._bash(
+            '( bash -c \'sleep 300 & echo $! > "$0/grandchild"; wait\' "$BUILD_ROOT" ) &\n'
+            "suite=$!\n"
+            'for _ in $(seq 50); do [ -s "$BUILD_ROOT/grandchild" ] && break; sleep 0.1; done\n'
+            'grandchild="$(cat "$BUILD_ROOT/grandchild")"\n'
+            'kill_tree "$suite"; sleep 0.3\n'
+            'kill -0 "$grandchild" 2>/dev/null && echo ALIVE || echo GONE\n'
+            'kill -0 "$suite" 2>/dev/null && echo ALIVE || echo GONE\n'
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.split(), ["GONE", "GONE"])
+
     def test_background_lane_records_status_and_time(self) -> None:
         out = self._bash(
             'ok() { echo fine; }; bad() { echo broken; false; echo not-reached; }\n'

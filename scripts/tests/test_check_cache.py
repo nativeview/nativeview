@@ -126,41 +126,132 @@ class StageCacheTest(unittest.TestCase):
         self._write("src/lib.rs", "fn a() {}\n")
         self.assertFalse(self._cached("Rust Clippy"))
 
-    def test_last_green_tree_tracks_the_latest_pass(self) -> None:
+    def test_last_green_tree_tracks_the_latest_pass_per_environment(self) -> None:
         self.assertEqual(self._bash('stage_last_green_tree "Rust workspace" || echo NONE').strip(), "NONE")
         self._pass("Rust workspace")
         first = self._tree()
         self.assertEqual(self._bash('stage_last_green_tree "Rust workspace"').strip(), first)
+        # A toolchain / env change: the earlier green run proves nothing about the new environment.
+        self.assertEqual(
+            self._bash('export RUSTFLAGS=-Cdebug-assertions; ENV_FINGERPRINT="$(env_fingerprint | git hash-object --stdin)"; '
+                       'stage_last_green_tree "Rust workspace" || echo NONE').strip(), "NONE")
+
+    def test_change_and_revert_during_the_gate_caches_nothing(self) -> None:
+        out = self._bash(
+            f'stage_passed "Rust Clippy"; sleep 1.1; echo edit > "{self.repo}/src/lib.rs"; '
+            f'printf "fn a() {{}}\\n" > "{self.repo}/src/lib.rs"; cache_commit 2>&1')
+        self.assertIn("src/lib.rs", out)
+        self.assertFalse(self._cached("Rust Clippy"))
+
+    def test_snapshots_stay_out_of_the_repository_object_store(self) -> None:
+        self._write("src/new.rs", "fn unique_snapshot_blob() {}\n")
+        tree = self._tree()
+        plain = subprocess.run(["git", "-C", str(self.repo), "cat-file", "-e", f"{tree}^{{tree}}"], capture_output=True)
+        self.assertNotEqual(plain.returncode, 0)
+        self.assertTrue(any((self.repo / "target/nv-check-cache/objects").rglob("*")))
+        self.assertEqual(self._bash(f'snapshot_git cat-file -t {tree}').strip(), "tree")
+
+    def test_ignored_dependency_locks_are_fingerprinted(self) -> None:
+        self._write(".gitignore", "target/\nignored.txt\nweb/pubspec.lock\nnode_modules/\n")
+        _git(self.repo, "add", "-A")
+        _git(self.repo, "commit", "-q", "-m", "ignore")
+        key = self._key()
+        self._write("web/pubspec.lock", "a: 1\n")
+        with_lock = self._key()
+        self.assertNotEqual(with_lock, key)
+        self._write("web/pubspec.lock", "a: 2\n")
+        self.assertNotEqual(self._key(), with_lock)
+        self._write("node_modules/.package-lock.json", "{}\n")
+        npm = self._key()
+        self._write("node_modules/.package-lock.json", "{\"x\": 1}\n")
+        self.assertNotEqual(self._key(), npm)
+        self._write("ignored.txt", "noise\n")  # other ignored files stay out
+        self.assertEqual(self._key(), self._key())
+
+    def test_prebuilt_bundle_e2e_is_never_cached(self) -> None:
+        self._pass("Web WASM E2E (CDP, existing pkg/)")
+        self.assertFalse(self._cached("Web WASM E2E (CDP, existing pkg/)"))
+        self._pass("Web WASM E2E (CDP)")
+        self.assertTrue(self._cached("Web WASM E2E (CDP)"))
 
     def test_gate_jobs_stays_within_cpus_and_keeps_a_floor(self) -> None:
         jobs = int(self._bash("gate_jobs").strip())
         cpus = int(subprocess.run(["getconf", "_NPROCESSORS_ONLN"], capture_output=True, text=True).stdout)
-        self.assertGreaterEqual(jobs, min(4, cpus))
-        self.assertLessEqual(jobs, max(cpus, 4))
+        self.assertGreaterEqual(jobs, max(cpus // 2, 2))
+        self.assertLessEqual(jobs, max(cpus, 2))
         self.assertEqual(self._bash('CARGO_BUILD_JOBS=3; apply_gate_jobs; echo "$CARGO_BUILD_JOBS"').strip(), "3")
 
 
 class AffectedPackagesTest(unittest.TestCase):
     DIRS = {"crates/core": "core", "crates/ui": "ui", "crates/app": "app", "crates/tool": "tool",
-            "crates/core/nested": "nested"}
-    DEPS = {"core": set(), "ui": {"core"}, "app": {"ui"}, "tool": set(), "nested": set()}
+            "crates/core/nested": "nested", "crates/gen": "gen"}
+    DEPS = {"core": set(), "ui": {"core"}, "app": {"ui"}, "tool": set(), "nested": set(), "gen": set()}
 
-    def _affected(self, *files: str) -> list[str] | None:
-        return check_affected.affected(list(files), self.DIRS, self.DEPS)
+    def _ws(self, sources: dict[str, str] | None = None) -> check_affected.Workspace:
+        ws = check_affected.Workspace(dict(self.DIRS), {k: set(v) for k, v in self.DEPS.items()},
+                                      {name: name != "app" for name in self.DEPS})
+        pkg_dir = {name: d for d, name in self.DIRS.items()}
+        for path, text in (sources or {}).items():
+            name = check_affected.owner(path, ws.dirs)
+            assert name
+            check_affected.add_reads(ws, name, pkg_dir[name], path, text)
+        return ws
+
+    def _affected(self, *files: str, sources: dict[str, str] | None = None) -> list[str] | None:
+        return check_affected.affected(list(files), self._ws(sources))
 
     def test_reverse_dependency_closure(self) -> None:
         self.assertEqual(self._affected("crates/core/src/lib.rs"), ["app", "core", "ui"])
         self.assertEqual(self._affected("crates/app/tests/t.rs"), ["app"])
-        self.assertEqual(self._affected("crates/tool/Cargo.toml", "crates/ui/src/a.rs"), ["app", "tool", "ui"])
+        self.assertEqual(self._affected("crates/tool/src/x.rs", "crates/ui/src/a.rs"), ["app", "tool", "ui"])
 
     def test_deepest_package_owns_a_file(self) -> None:
         self.assertEqual(self._affected("crates/core/nested/src/lib.rs"), ["nested"])
 
-    def test_files_outside_every_package_and_empty_diffs_select_all(self) -> None:
+    def test_any_manifest_or_lock_change_selects_all(self) -> None:
+        # Feature unification: a dependency's manifest can change how unrelated packages build.
+        self.assertIsNone(self._affected("crates/tool/Cargo.toml"))
         self.assertIsNone(self._affected("Cargo.lock"))
+        self.assertIsNone(self._affected("Cargo.toml"))
+
+    def test_files_outside_every_package_and_empty_diffs_select_all(self) -> None:
         self.assertIsNone(self._affected("docs/architecture.md", "crates/ui/src/a.rs"))
         self.assertIsNone(self._affected("crates/README.md"))
         self.assertIsNone(self._affected())
+
+    def test_cross_package_reads_select_the_reader_and_its_dependents(self) -> None:
+        sources = {
+            # runtime read relative to the manifest dir, as tests and build scripts do
+            "crates/tool/tests/spec.rs": 'let s = read("../core/src/spec.rs");',
+            # compile-time read relative to the source file
+            "crates/ui/src/lib.rs": 'const H: &str = include_str!("../../tool/data/h.txt");',
+            # a package-local read is no cross-package edge
+            "crates/app/src/lib.rs": '#![doc = include_str!("../README.md")]',
+        }
+        self.assertEqual(self._affected("crates/core/src/spec.rs", sources=sources), ["app", "core", "tool", "ui"])
+        self.assertEqual(self._affected("crates/tool/data/h.txt", sources=sources), ["app", "tool", "ui"])
+        self.assertEqual(self._affected("crates/app/README.md", sources=sources), ["app"])
+
+    def test_reads_outside_every_package_count_as_readers(self) -> None:
+        sources = {"crates/gen/tests/docs.rs": 'let d = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/content/{page}.md");'}
+        self.assertIsNone(self._affected("docs/content/a.md"))
+        self.assertEqual(self._affected("docs/content/a.md", sources=sources), ["gen"])
+
+    def test_escaped_and_templated_literals_keep_their_path(self) -> None:
+        sources = {"crates/gen/build.rs": 'println!("cargo:rerun-if-changed=../tool/templates\\n");'}
+        ws = self._ws(sources)
+        self.assertEqual(ws.reads["gen"], {"crates/tool/templates"})
+
+    def test_computed_repo_paths_select_the_reader_on_any_change(self) -> None:
+        sources = {"crates/gen/tests/walk.rs": 'let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();'}
+        self.assertEqual(self._affected("crates/core/src/x.rs", sources=sources), ["app", "core", "gen", "ui"])
+        sources = {"crates/gen/tests/walk.rs": 'let root = workspace_root();'}
+        self.assertEqual(self._affected("crates/app/src/x.rs", sources=sources), ["app", "gen"])
+
+    def test_doctest_flag_marks_packages_with_doctest_libs(self) -> None:
+        ws = self._ws()
+        self.assertFalse(ws.doctests["app"])
+        self.assertTrue(ws.doctests["core"])
 
     def test_changed_files_diff_trees_with_renames_split(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
