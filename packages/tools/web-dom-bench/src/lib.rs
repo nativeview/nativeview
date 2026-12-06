@@ -1,0 +1,159 @@
+//! Browser benchmark and edge-case probe for the web backend's live DOM sync
+//! (`WebBackend::commit` -> `commit_live_dom`), driven over CDP by `run.mjs`.
+//!
+//! The benchmark keeps one mounted [`WebBackend`] with `n` rows and exposes a two-step frame:
+//! [`nv_dom_bench_prepare`] builds the scenario's transaction (pure Rust, untimed) and
+//! [`nv_dom_bench_commit`] commits it, so the driver times and counts the JS<->wasm string
+//! crossings of the DOM sync alone. [`nv_dom_bench_verify`] checks the DOM against the store
+//! after every scenario; [`edge::nv_dom_sync_edge_cases`] covers the sync contract's edge cases.
+
+#![cfg(target_arch = "wasm32")]
+
+mod edge;
+mod fixture;
+
+use std::cell::RefCell;
+use std::fmt::Write as _;
+
+use nativeview_backend_web::WebBackend;
+use nativeview_engine::StoreBackend;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, Transaction};
+use nativeview_tables::tables::{Accessibility, DebugId, TextContent, Visual};
+use wasm_bindgen::prelude::*;
+
+pub use edge::nv_dom_sync_edge_cases;
+
+/// Every fourth row is a container whose own text is a leading text node before a child element.
+const CONTAINER_EVERY: usize = 4;
+const BG_A: Rgba = Rgba::rgb(15, 23, 42);
+const BG_B: Rgba = Rgba::rgb(30, 64, 175);
+
+/// The benchmark scenarios, in the order `run.mjs` runs them (index = scenario id).
+const SCENARIOS: &[&str] = &["idle", "text-one", "text-all", "class-all", "aria-all", "text-empty-toggle"];
+
+struct Bench {
+    host: web_sys::Element,
+    web: WebBackend,
+    store: NodeStore,
+    rows: Vec<NodeId>,
+    pending: Option<ChangeSet>,
+}
+
+thread_local! {
+    static BENCH: RefCell<Option<Bench>> = const { RefCell::new(None) };
+}
+
+fn with_bench<R>(f: impl FnOnce(&mut Bench) -> R) -> R {
+    BENCH.with_borrow_mut(|b| f(b.as_mut().expect("nv_dom_bench_setup must run first")))
+}
+
+/// Comma-separated scenario names; the scenario id is the position.
+#[wasm_bindgen]
+pub fn nv_dom_bench_scenarios() -> String {
+    SCENARIOS.join(",")
+}
+
+/// Mounts a fresh backend into a new `<div>` and prepares the initial mount of `n` rows (commit
+/// it with [`nv_dom_bench_commit`] to time the mount).
+#[wasm_bindgen]
+pub fn nv_dom_bench_setup(n: u32) {
+    nv_dom_bench_teardown();
+    let host = fixture::append_host().expect("bench host");
+    let web = WebBackend::mount_into(host.clone());
+    let mut store = fixture::new_store();
+    let mut rows = Vec::with_capacity(n as usize);
+    let pending = fixture::transact(&mut store, |tx| {
+        let _ = tx.create_at(NodeId::ROOT);
+        for i in 0..n as usize {
+            let row = tx.create();
+            tx.edit::<TextContent>(row).text(&format!("row {i}"));
+            tx.edit::<Visual>(row).background(BG_A);
+            tx.edit::<Accessibility>(row).label(&format!("label {i}"));
+            tx.edit::<DebugId>(row).test_id(&format!("r{i}"));
+            if i % CONTAINER_EVERY == 0 {
+                let child = tx.create();
+                tx.edit::<TextContent>(child).text(&format!("child {i}"));
+                tx.set_children(row, &[child]);
+            }
+            rows.push(row);
+        }
+        tx.set_children(NodeId::ROOT, &rows);
+    });
+    BENCH.with_borrow_mut(|b| {
+        *b = Some(Bench { host, web, store, rows, pending: Some(pending) });
+    });
+}
+
+/// Builds scenario `scenario`'s transaction for frame `frame` (untimed); `false` for an unknown id.
+#[wasm_bindgen]
+pub fn nv_dom_bench_prepare(scenario: u32, frame: u32) -> bool {
+    let Some(&name) = SCENARIOS.get(scenario as usize) else {
+        return false;
+    };
+    with_bench(|b| {
+        let rows = &b.rows;
+        let changes = fixture::transact(&mut b.store, |tx| edit_frame(tx, name, frame, rows));
+        b.pending = Some(changes);
+    });
+    true
+}
+
+fn edit_frame(tx: &mut Transaction<'_>, scenario: &str, frame: u32, rows: &[NodeId]) {
+    let mut text = String::new();
+    for (i, &row) in rows.iter().enumerate() {
+        text.clear();
+        match scenario {
+            "idle" => return,
+            "text-one" => {
+                if i == frame as usize % rows.len() {
+                    let _ = write!(text, "row {i} f{frame}");
+                    tx.edit::<TextContent>(row).text(&text);
+                }
+            }
+            "text-all" => {
+                let _ = write!(text, "row {i} f{frame}");
+                tx.edit::<TextContent>(row).text(&text);
+            }
+            "class-all" => {
+                tx.edit::<Visual>(row).background(if frame % 2 == 1 { BG_B } else { BG_A });
+            }
+            "aria-all" => {
+                let _ = write!(text, "label {i} f{frame}");
+                tx.edit::<Accessibility>(row).label(&text);
+            }
+            "text-empty-toggle" => {
+                if frame % 2 == 0 {
+                    let _ = write!(text, "x{i}");
+                }
+                tx.edit::<TextContent>(row).text(&text);
+            }
+            _ => unreachable!("unknown scenario {scenario}"),
+        }
+    }
+}
+
+/// Commits the prepared transaction (the timed and counted step).
+#[wasm_bindgen]
+pub fn nv_dom_bench_commit() {
+    with_bench(|b| {
+        let changes = b.pending.take().unwrap_or_default();
+        b.web.commit(&b.store, &changes).expect("bench commit");
+    });
+}
+
+/// `"OK"` when every row's text, child and `aria-label` match the store, else the first mismatch.
+#[wasm_bindgen]
+pub fn nv_dom_bench_verify() -> String {
+    with_bench(|b| match fixture::verify_rows(&b.host, &b.store, &b.rows) {
+        Ok(()) => "OK".to_owned(),
+        Err(e) => format!("FAIL: {e}"),
+    })
+}
+
+/// Drops the mounted backend and removes its host element.
+#[wasm_bindgen]
+pub fn nv_dom_bench_teardown() {
+    if let Some(b) = BENCH.with_borrow_mut(Option::take) {
+        b.host.remove();
+    }
+}

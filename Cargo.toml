@@ -62,6 +62,7 @@ members = [
     "packages/tools/arch-invariants",
     "packages/tools/bench",
     "packages/tools/bench-schema",
+    "packages/tools/web-dom-bench",
     "packages/tools/golden",
     "packages/tools/import-rn-tests",
     "packages/tools/progress-schema",
@@ -431,3 +432,13 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = "debuginfo"
+
+# Optimized but fast-to-rebuild WASM profile for the browser DOM-sync benchmark
+# (`hosts/web-shell/bench/dom_sync_bench.mjs`): release codegen without LTO so a backend edit
+# relinks in seconds; timings compare before/after on the same profile.
+[profile.wasm-bench]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+panic = "abort"

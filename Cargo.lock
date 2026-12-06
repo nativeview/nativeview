@@ -5030,6 +5030,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-web-dom-bench"
+version = "0.1.0-rc.1"
+dependencies = [
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-web-html",
+ "nativeview-web-html-web",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "nativeview-web-element"
 version = "0.1.0-rc.1"
 dependencies = [
