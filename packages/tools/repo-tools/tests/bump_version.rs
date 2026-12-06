@@ -1,4 +1,4 @@
-//! `nv-repo release bump` / `release check-versions` (ported from scripts/tests/test_bump_version.py).
+//! `nv-repo release bump` / `release check-versions`.
 
 mod common;
 

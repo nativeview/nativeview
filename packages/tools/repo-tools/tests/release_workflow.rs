@@ -1,5 +1,4 @@
-//! Structural invariants of `.github/workflows/release.yml` (ported from the workflow half of
-//! scripts/tests/test_release_bundle2.py).
+//! Structural invariants of `.github/workflows/release.yml`.
 
 mod common;
 

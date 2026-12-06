@@ -46,8 +46,8 @@ cargo run -p nativeview-skia-shell -- \
 # (hot reload, pairing) with the size-tuned release pipeline
 ./hosts/web-shell/build.sh
 
-# Serve hosts/web-shell over HTTP (e.g., Python or miniserve)
-python3 -m http.server 8080 --directory hosts/web-shell
+# Serve hosts/web-shell over HTTP
+cargo nv serve hosts/web-shell --port 8080
 ```
 ::tab{label="macOS AppKit"}
 ```bash title="Build and launch the native macOS AppKit host"

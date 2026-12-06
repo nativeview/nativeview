@@ -17,7 +17,7 @@ Mounts any `native-view-engine` reactive app directly into browser DOM via `nati
 - Rust target: `rustup target add wasm32-unknown-unknown` (`--dev` builds on stable)
 - `wasm-bindgen` CLI matching the workspace `wasm-bindgen` crate version (`cargo install wasm-bindgen-cli --version <ver>`)
 - Release builds additionally need: the pinned nightly with `rust-src` (auto-installed; override with
-  `NV_WASM_TOOLCHAIN`), binaryen `wasm-opt`, `wasm-tools`, `brotli`, `python3`, and optionally `npx`
+  `NV_WASM_TOOLCHAIN`), binaryen `wasm-opt`, `wasm-tools`, `brotli`, and optionally `npx`
   (terser JS minification). The release pipeline and its measured savings are documented in
   `docs/research/wasm-size/toolchain.md`; `pkg/` contains precompressed `.br`/`.gz` files to serve.
   Release bundles keep panic messages and locations: a production panic logs
@@ -36,7 +36,7 @@ Mounts any `native-view-engine` reactive app directly into browser DOM via `nati
 ./hosts/web-shell/build.sh --dev
 
 # Serve locally
-python3 -m http.server 8080 -d hosts/web-shell
+cargo nv serve hosts/web-shell --port 8080
 ```
 
 Open `http://127.0.0.1:8080` (studio) or `?app=kitchen-sink` in any modern browser; each loads its own

@@ -238,16 +238,8 @@ if [[ ! -f "$APPEX_ACTIONSDATA" ]] || ! grep -q "NvWidgetActionIntent" "$APPEX_A
   echo "error: AppIntents metadata missing NvWidgetActionIntent in $APPEX_ACTIONSDATA" >&2
   exit 1
 fi
-if python3 - "$APPEX_ACTIONSDATA" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1]))
-act = d.get("actions", {}).get("NvWidgetActionIntent", {})
-protos = act.get("systemProtocols", [])
-if any("SessionStarting" in str(p) or "LiveActivity" in str(p) for p in protos):
-    sys.exit(0)
-sys.exit(1)
-PY
-then
+if plutil -extract actions.NvWidgetActionIntent.systemProtocols json -o - "$APPEX_ACTIONSDATA" 2>/dev/null \
+  | grep -qE 'SessionStarting|LiveActivity'; then
   echo "error: NvWidgetActionIntent must not carry SessionStartingAction/LiveActivityIntent (forces main-app wake)" >&2
   exit 1
 fi

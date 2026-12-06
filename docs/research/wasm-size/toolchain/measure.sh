@@ -61,14 +61,14 @@ post)
   rm -rf "$d"
   ;;
 final)
-  # Same post-processing as hosts/web-shell/build.sh: bindgen (names kept) -> snip -> tuned
+  # Same post-processing as hosts/web-shell/build.sh: bindgen (names kept) -> size sort -> tuned
   # wasm-opt -> terser; JS size includes the snippets/ files.
   name="$1"
   d=$(mktemp -d)
   mkdir "$d/in" && cp "$OUT/${name}.raw.wasm" "$d/in/nativeview_web_shell.wasm"
   wasm-bindgen --target web --out-dir "$d/o" --no-typescript --remove-producers-section "$d/in/nativeview_web_shell.wasm" 2>/dev/null
   w="$d/o/nativeview_web_shell_bg.wasm"
-  python3 "$REPO/hosts/web-shell/tools/wat-snip.py" "$w" "$w" 'rustc_demangle\[' 'std\[[0-9a-f]+\]::backtrace' 2>/dev/null
+  (cd "$REPO" && cargo repo wasm sort-funcs "$w" "$w")
   wasm-opt --strip-debug --strip-producers --strip-target-features --duplicate-function-elimination \
     --remove-unused-module-elements --vacuum --merge-blocks --dce --remove-unused-brs \
     --optimize-instructions --precompute --reorder-locals --converge "$w" -o "$w.o" && mv "$w.o" "$w"

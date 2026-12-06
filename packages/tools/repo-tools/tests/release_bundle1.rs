@@ -1,5 +1,4 @@
-//! Homebrew formula, SwiftPM mirror, SDK packaging and installers (ported from
-//! scripts/tests/test_release_bundle1.py).
+//! Homebrew formula, SwiftPM mirror, SDK packaging and installers.
 
 mod common;
 

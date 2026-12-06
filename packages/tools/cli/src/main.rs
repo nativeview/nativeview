@@ -49,6 +49,17 @@ pub(crate) struct Cli {
 pub(crate) enum Commands {
     /// Check local toolchain, mobile SDKs, compilation caches, and React Native sources.
     Doctor,
+    /// Serve a directory over local HTTP (e.g. a prebuilt `hosts/web-shell` bundle).
+    Serve {
+        /// Directory to serve.
+        dir: PathBuf,
+        /// TCP port.
+        #[arg(long, default_value_t = 8080)]
+        port: u16,
+        /// Bind address (`0.0.0.0` allows LAN/phone clients).
+        #[arg(long, default_value = "127.0.0.1")]
+        bind: String,
+    },
     /// Manage the read-only cached NativeView SDK (`install`, `path`, `verify`).
     Sdk {
         #[command(subcommand)]
@@ -309,6 +320,7 @@ fn main() {
     let cli = Cli::parse();
     match cli.command {
         Commands::Doctor => doctor::cmd_doctor(),
+        Commands::Serve { dir, port, bind } => static_http::cmd_serve(dir, &bind, port),
         Commands::Sdk { action } => sdk::cmd_sdk(action),
         Commands::New { action } => new::cmd_new(action),
         Commands::Init { name, sdk_version } => new::cmd_init(name, &sdk_version),

@@ -114,7 +114,7 @@ if [[ "$START_WEB" -eq 1 ]]; then
     "$ROOT_DIR/hosts/web-shell/build.sh"
   fi
   launch "Web WASM (http://0.0.0.0:${WEB_PORT}/?app=${WEB_APP})" \
-    python3 -m http.server "$WEB_PORT" --bind 0.0.0.0 --directory "$ROOT_DIR/hosts/web-shell"
+    cargo run --locked -q -p nativeview-cli -- serve "$ROOT_DIR/hosts/web-shell" --port "$WEB_PORT" --bind 0.0.0.0
 fi
 
 # 6. Optional mobile simulators

@@ -28,6 +28,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../scripts/lib/repo-tool.sh
+. "${SCRIPT_DIR}/../../scripts/lib/repo-tool.sh"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 PKG_ROOT="${SCRIPT_DIR}/pkg"
 
@@ -173,7 +175,7 @@ build_release_bundle() {
 
   # --- 3. Order functions by size. -------------------------------------------------------------------
   # Step 4 must not run --reorder-functions (or -O2+/-Os/-Oz, which include it) after this.
-  python3 "${SCRIPT_DIR}/tools/wasm-sort-funcs.py" "${WASM_OUT}" "${WASM_OUT}"
+  repo_tool wasm sort-funcs "${WASM_OUT}" "${WASM_OUT}"
 
   # --- 4. wasm-opt tuned for brotli size. -----------------------------------------------------------
   # -Oz/-Os/-O2+ shrink raw bytes but grow brotli bytes (inlining, local-cse, memory-packing,
@@ -221,7 +223,7 @@ OVER_BUDGET=()
 for bundle in "${BUNDLES[@]}"; do
   build_release_bundle "${bundle}"
 done
-echo "==> Serve locally: python3 -m http.server 8080 -d hosts/web-shell"
+echo "==> Serve locally: cargo nv serve hosts/web-shell --port 8080"
 if (( ${#OVER_BUDGET[@]} )); then
   echo "Warning: over brotli budget (set WASM_BUDGET_STRICT=1 to fail): ${OVER_BUDGET[*]}" >&2
   if [[ "${WASM_BUDGET_STRICT:-0}" == "1" ]]; then

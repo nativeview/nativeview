@@ -1,5 +1,5 @@
 //! npm tarball hygiene and native-kit staging, pub.dev helpers, the release smoke script and
-//! final-layer visibility waits (ported from scripts/tests/test_release_bundle2.py).
+//! final-layer visibility waits.
 
 mod common;
 

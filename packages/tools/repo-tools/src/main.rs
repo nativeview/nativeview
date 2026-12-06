@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use nativeview_repo_tools::dev;
 use nativeview_repo_tools::release::{bump, crates, homebrew, manifests, npm, pubdev, sdk, swift_mirror, RELEASE_BASE_URL};
 use nativeview_repo_tools::util::{fail, io, resolve_repo_root, Fail, Res};
 
@@ -32,6 +33,34 @@ enum Cmd {
     /// JSON on stdin.
     #[command(subcommand)]
     Json(Json),
+    /// Seed this worktree's cargo target dir from a saved build (scripts/worktree-setup.sh).
+    Seed {
+        #[arg(value_enum)]
+        mode: SeedMode,
+        /// `restore`: replace an existing build.
+        #[arg(long)]
+        force: bool,
+    },
+    /// wasm post-processing.
+    #[command(subcommand)]
+    Wasm(Wasm),
+    /// Live `wasmtime serve` E2E of a WASI P2 component.
+    Wasip2E2e { component: PathBuf },
+    /// Exit 0 when an exclusive non-blocking flock(2) on the inherited descriptor FD succeeds.
+    LockFd { fd: i32 },
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum SeedMode {
+    Save,
+    Restore,
+    Sync,
+}
+
+#[derive(Subcommand)]
+enum Wasm {
+    /// Order a module's functions by size (a `wasm-tools print`/`parse` round trip).
+    SortFuncs { input: PathBuf, output: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -184,6 +213,23 @@ fn stdin() -> Res<String> {
     Ok(s)
 }
 
+#[cfg(unix)]
+fn run_seed(mode: SeedMode, force: bool) -> Res<()> {
+    use nativeview_repo_tools::dev::seed;
+    let repo = nativeview_repo_tools::util::repo_root()?;
+    let (target, root) = (seed::target_dir(&repo), seed::seed_root());
+    match mode {
+        SeedMode::Save => seed::save(&repo, &target, &root),
+        SeedMode::Restore => seed::restore(&repo, &target, &root, force),
+        SeedMode::Sync => seed::sync(&repo, &root),
+    }
+}
+
+#[cfg(not(unix))]
+fn run_seed(_mode: SeedMode, _force: bool) -> Res<()> {
+    fail("seed needs a unix host (APFS / reflink clones and utimensat)")
+}
+
 fn check(ok: bool) -> Res<()> {
     if ok { Ok(()) } else { Err(Fail { code: 1, msg: String::new() }) }
 }
@@ -253,6 +299,10 @@ fn run(cmd: Cmd) -> Res<()> {
                 Ok(())
             }
         },
+        Cmd::Seed { mode, force } => run_seed(mode, force),
+        Cmd::Wasm(Wasm::SortFuncs { input, output }) => dev::wasm_sort::sort_funcs(&input, &output),
+        Cmd::Wasip2E2e { component } => dev::wasip2_e2e::run(&component),
+        Cmd::LockFd { fd } => check(dev::lock_fd(fd)),
         Cmd::Json(Json::Get { pointer }) => {
             let v: serde_json::Value = serde_json::from_str(&stdin()?).or_else(|e| fail(format!("invalid JSON: {e}")))?;
             let value = match v.pointer(&pointer) {

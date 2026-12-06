@@ -39,7 +39,7 @@ Pinned nightly, `-Zbuild-std` with `optimize_for_size`, `panic = "abort"` with p
 ::step{title="Generate ES module bindings"}
 `wasm-bindgen --target web --no-typescript` into a staging directory.
 ::step{title="Sort functions by size"}
-`tools/wasm-sort-funcs.py` (worth ~1 KB brotli / ~22 KB gzip).
+`cargo repo wasm sort-funcs` (worth ~1 KB brotli / ~22 KB gzip).
 ::step{title="Compression-tuned wasm-opt, terser, precompression"}
 An explicit brotli-positive pass list (not `-Oz`), minified JS glue, and `.br`/`.gz` files next to each shipped file. Each bundle must stay under its brotli budget.
 ::step{title="Publish content-hashed"}

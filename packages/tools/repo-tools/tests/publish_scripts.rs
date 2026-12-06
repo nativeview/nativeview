@@ -1,6 +1,7 @@
 //! Version parity, crates.io layering / OIDC / pacing, npm tarball hygiene and kit staging, pub.dev
-//! helpers and the release smoke script (ported from the publisher half of
-//! scripts/tests/test_release_bundle2.py).
+//! helpers and the release smoke script.
+
+#![cfg(unix)]
 
 mod common;
 

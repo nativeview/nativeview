@@ -57,6 +57,23 @@ pub(crate) fn serve(
     serve_mounted(listener, root, Vec::new(), rebuild_lock, redirect);
 }
 
+/// `nv serve <dir>`: serves `dir` on `bind:port` until interrupted.
+pub(crate) fn cmd_serve(dir: PathBuf, bind: &str, port: u16) {
+    if !dir.is_dir() {
+        eprintln!("error: not a directory: {}", dir.display());
+        std::process::exit(2);
+    }
+    let listener = match TcpListener::bind((bind, port)) {
+        Ok(l) => l,
+        Err(err) => {
+            eprintln!("error: cannot bind {bind}:{port}: {err}");
+            std::process::exit(1);
+        }
+    };
+    println!("Serving {} at http://{bind}:{port}/", dir.display());
+    serve(listener, dir, Arc::new(RwLock::new(())), None);
+}
+
 /// [`serve`] with `mounts` checked before `root`.
 pub(crate) fn serve_mounted(
     listener: TcpListener,

@@ -109,7 +109,7 @@ compared with the same build with the three flags (measured by setting them thro
 `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS`, which `build.sh` no longer sets). The budgets in `build.sh` were re-based ~3 % above the new sizes.
 
 wasm-bindgen emits the start entry as an unnamed shim (externref table init, then the hook).
-`tools/wasm-sort-funcs.py` therefore prints with `wasm-tools print --name-unnamed`, because a
+`cargo repo wasm sort-funcs` therefore prints with `wasm-tools print --name-unnamed`, because a
 function without a name would be referenced by index and could not be moved.
 
 ### 2. Target and features
@@ -220,9 +220,9 @@ On `wasm32-unknown-unknown`, std's backtrace is `unsupported`: `capture` never p
 statically reachable: 15.0 KB + 2.1 KB raw. Replacing those 46 bodies with `unreachable` and letting wasm-opt remove
 the callees saves **−5.8…−6.3 KB brotli** with zero behaviour change.
 
-- `wasm-snip` 0.4.0 cannot parse externref modules (`found type anyref`), so
-  [`hosts/web-shell/tools/wat-snip.py`](../../../hosts/web-shell/tools/wat-snip.py) does it with a
-  `wasm-tools print`/`parse` round trip (1.3 s). The same pass does the size sort.
+- `wasm-snip` 0.4.0 cannot parse externref modules (`found type anyref`), so the snip was done with a
+  `wasm-tools print`/`parse` round trip (1.3 s). The snip step was later dropped; the size sort lives on as
+  `cargo repo wasm sort-funcs` (`hosts/web-shell/build.sh`).
 - `--snip-rust-fmt-code` / `--snip-rust-panicking-code` have no effect after immediate-abort: there is nothing left to snip.
 - `wasm-metadce` needs a manual reachability graph and would only rediscover what `--remove-unused-module-elements`
   already does.
@@ -295,7 +295,7 @@ The step was removed. Removing the source-side `wizer.initialize` export and `Pr
 | 1 | Precompressed brotli q11 at the edge instead of on-the-fly q4–q5 | **27–42 KB** vs typical CDN | S | Needs host config (`.br` sidecars are now emitted) |
 | 2 | Compression Dictionary Transport for returning visitors | −73 … −90 % per update | M | Chromium only; other browsers fall back; the server must keep old builds addressable |
 | 3 | Nightly `-Zbuild-std` + `-Cpanic=immediate-abort` | **23.1 KB** (measured) | S (reverted) | Reverted by decision, see "Decision: panic messages in production". Panics trap without a message or location, so a production panic cannot be diagnosed |
-| 4 | Snip `rustc_demangle` + `std::backtrace` | **5.8 KB** | S (done) | None at runtime (unreachable on this target). Build needs python3 + wasm-tools |
+| 4 | Snip `rustc_demangle` + `std::backtrace` | **5.8 KB** | S (done) | None at runtime (unreachable on this target). Build needs wasm-tools |
 | 5 | `optimize_for_size` std | **4.2 KB** | S (done) | Slower sort/fmt algorithms (not hot here) |
 | 6 | Tuned wasm-opt list instead of `-Oz` | 3.2 KB vs none; 5.9 KB vs working `-Oz` | S (done) | None |
 | 7 | Minify the JS glue (terser) | **2.6 KB** | S (done) | Needs `npx`; skipped with a notice when absent |
@@ -315,14 +315,13 @@ The step was removed. Removing the source-side `wizer.initialize` export and `Pr
      rustflags `-Zunstable-options -Cpanic=immediate-abort -Zfmt-debug=shallow -Zlocation-detail=none` were
      later removed again (see "Decision: panic messages in production").
   2. wasm-bindgen with names kept.
-  3. `tools/wat-snip.py`: snip, then size sort.
+  3. Snip, then size sort (today: size sort only, `cargo repo wasm sort-funcs`).
   4. The tuned wasm-opt list.
   5. terser.
   6. `.br`/`.gz` sidecars, and a brotli (wasm+JS) budget of 240 KB.
 
   `--dev` is unchanged: stable, no post-processing. CI only runs `--dev`. The wizer step is gone.
-- `hosts/web-shell/tools/wat-snip.py`: snip + order tool, a wasm-tools round trip that is safe for externref.
-- `docs/research/wasm-size/toolchain/measure.sh` (harness) and `wat-reorder.py` (ordering experiment).
+- `docs/research/wasm-size/toolchain/measure.sh` (harness).
 - `docs/UPSTREAM.md`: new "WebAssembly size toolchain" section.
 - Verified: `./hosts/web-shell/build.sh` runs in about 50 s (warm deps), and `node hosts/web-shell/e2e/run_e2e.mjs`
   passes all 6 suites: Studio desktop, mobile resize, Counter, Docs, Workbench, and live `nv pair` thin client.
@@ -336,7 +335,7 @@ The step was removed. Removing the source-side `wizer.initialize` export and `Pr
 | binaryen 133 `-Oz`/`-Os`/`-O2+` | raw −7 % but brotli +1.1 % / gzip +1.6 % on LLVM `-Oz` input; reordering, inlining, local-cse and memory-packing cost compressibility ([#4322](https://github.com/WebAssembly/binaryen/issues/4322)) | explicit pass list + size-sorted order |
 | binaryen 133 | the `name` section is dropped unless `-g` is passed | run name-based tools before wasm-opt |
 | wasm-bindgen 0.2.130 | without `target_features` it falls back to heap-slab JS glue (+6.5 KB raw) | keep the section ([#5382](https://github.com/wasm-bindgen/wasm-bindgen/pull/5382)) |
-| wasm-snip 0.4.0 | cannot parse externref (`found type anyref`) | `tools/wat-snip.py` |
+| wasm-snip 0.4.0 | cannot parse externref (`found type anyref`) | `wasm-tools print`/`parse` round trip |
 | wizer 10.0.0 | `unsupported ref.null` on bindgen output; on raw input +61 KB brotli | removed |
 | rustc nightly 2026-09-28 `-Zvirtual-function-elimination` | LLVM ICE with build-std ([rust#164267](https://github.com/rust-lang/rust/issues/164267), fix [#164290](https://github.com/rust-lang/rust/pull/164290)) | not used |
 | rustc nightly ≥ 2025-09-24 | `-Zbuild-std-features=panic_immediate_abort` is an error | `-Zunstable-options -Cpanic=immediate-abort` |
