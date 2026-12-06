@@ -136,16 +136,6 @@ class WebAppSceneHost {
   constructor(events, status) {
     this.events = events;
     this.status = status;
-    // Bridge until the generated status table carries `fail` / `fromDomError` (hybrid-web
-    // generator fix): delete these two fallbacks then and call `status.*` directly.
-    const s = /** @type {Status & { fail?: (code: number, message: string) => Error, fromDomError?: (err: unknown, fallback: number) => Error }} */ (status);
-    /** @type {(code: number, message: string) => Error} */
-    this.fail = s.fail?.bind(s) ?? ((code, message) => Object.assign(new Error(message), { code }));
-    /** @type {(err: unknown, fallback: number) => Error} */
-    this.fromDomError = s.fromDomError?.bind(s) ?? ((err, fallback) => {
-      const name = err !== null && typeof err === 'object' && 'name' in err ? String(err.name) : '';
-      return this.fail(name === 'NotAllowedError' || name === 'SecurityError' ? status.PermissionDenied : fallback, name || String(err));
-    });
     this.env = probe();
     /** @type {Map<number, Surface>} */
     this.surfaces = new Map();
@@ -163,7 +153,7 @@ class WebAppSceneHost {
 
   /** @param {string} message @returns {never} */
   unsupported(message) {
-    throw this.fail(this.status.Unsupported, message);
+    throw this.status.fail(this.status.Unsupported, message);
   }
 
   /** @returns {BrowserEnv} */
@@ -225,7 +215,7 @@ class WebAppSceneHost {
         case 'window': {
           const features = `popup=yes,width=${Math.max(1, Math.round(bounds.width))},height=${Math.max(1, Math.round(bounds.height))},resizable=yes,scrollbars=yes`;
           const popup = window.open('', `nv-surface-${this.prefix}${id}`, features);
-          if (!popup) throw this.fail(this.status.PermissionDenied, 'popup blocked');
+          if (!popup) throw this.status.fail(this.status.PermissionDenied, 'popup blocked');
           surface.handle = popup;
           this.mountRoot(popup, `nv-popup-root-${this.prefix}${id}`, title);
           popup.addEventListener('beforeunload', () => this.closedByBrowser(id, surface, token, false), { once: true });
@@ -274,7 +264,7 @@ class WebAppSceneHost {
 
   /** A status error passes through; anything else the browser threw maps by its DOM name. @param {unknown} err */
   rethrow(err) {
-    return err !== null && typeof err === 'object' && 'code' in err ? err : this.fromDomError(err, this.status.InternalError);
+    return err !== null && typeof err === 'object' && 'code' in err ? err : this.status.fromDomError(err, this.status.InternalError);
   }
 
   /** Tears the browser realization down; listeners of it go silent. @param {Surface} surface */
@@ -340,10 +330,9 @@ class WebAppSceneHost {
     if (presence !== Presence.Standard) this.unsupported('browsers have no accessory presence');
   }
 
-  /** @param {string | null | undefined} label `undefined` until the generator passes `null` for `None`. */
-  setAppBadge(label) {
+  /** @param {string | null} text */
+  setAppBadge(text) {
     const env = this.browser();
-    const text = label ?? null;
     try {
       if (env.action) {
         detach(env.action.setBadgeText({ text: text ?? '' }));
@@ -366,7 +355,7 @@ class WebAppSceneHost {
   /** @param {SurfaceOpenSpec} spec */
   openSurface(spec) {
     const kind = this.kindOf(spec);
-    if (this.nextId > 0xffff_ffff) throw this.fail(this.status.InternalError, 'surface ids exhausted');
+    if (this.nextId > 0xffff_ffff) throw this.status.fail(this.status.InternalError, 'surface ids exhausted');
     const id = this.nextId++;
     /** @type {Surface} */
     const surface = { kind, spec, title: spec.title, bounds: spec.initialBounds, live: null, handle: null };

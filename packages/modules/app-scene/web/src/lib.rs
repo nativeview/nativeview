@@ -219,15 +219,14 @@ unsafe extern "C" fn route_browser_event(
     }
 }
 
-/// The browser host, installed once per wasm instance with [`WebAppScene::browser_event_sink`];
-/// a host whose factory fails leaves the scene headless.
+/// The page's browser host, created now (its DOM listeners report browser-side closes from the
+/// start) and subscribed once to [`WebAppScene::browser_event_sink`] for the life of the wasm
+/// instance; a host whose factory fails leaves the scene headless.
 #[cfg(target_arch = "wasm32")]
 fn browser_host() -> Arc<dyn Browser> {
     thread_local! {
-        static HOST: Result<WebAppSceneHost, NvModStatus> = WebAppSceneHost::install(WebAppScene::browser_event_sink());
+        static ROUTED: Result<nativeview_hybrid_web::EventSubscription, NvModStatus> =
+            WebAppSceneHost::subscribe(WebAppScene::browser_event_sink(), SurfaceToken::NULL);
     }
-    match HOST.with(|h| *h) {
-        Ok(host) => Arc::new(host),
-        Err(_) => Arc::new(HeadlessBrowser),
-    }
+    if ROUTED.with(Result::is_ok) { Arc::new(WebAppSceneHost) } else { Arc::new(HeadlessBrowser) }
 }
