@@ -25,6 +25,7 @@
 //! paint-accurate hit test. Zero heap allocations in steady state.
 
 mod geometry;
+mod gesture;
 mod resolve;
 
 use nativeview_abi::{
@@ -82,6 +83,10 @@ pub struct PointerResolution {
     pub capture: Option<NodeId>,
     /// Primary button-0 `Down`: the deepest painted node (hosts reuse it for press focus).
     pub painted: Option<NodeId>,
+    /// A core scroll drag moved a scroll container: republish / repaint.
+    pub scrolled: bool,
+    /// Scroll physics (fling, rubber band) is animating after the sample: keep ticking.
+    pub animating: bool,
 }
 
 /// The read-only half of resolution (see the module docs).
@@ -136,6 +141,10 @@ impl PointerProbe {
             owner: None,
             press: None,
         };
+        if phase != InteractionEvent::PointerDown && scene.gestures.get(key).is_some_and(|a| a.taken_over()) {
+            // A core gesture owns the contact: no hit test, capture or top-layer press.
+            return Some(probe);
+        }
         let tracker = &scene.interaction;
         probe.capture = tracker
             .pointers()
@@ -175,12 +184,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     #[inline]
     pub fn is_capture_target(&self, store: &NodeStore, node: NodeId) -> bool {
         !node.is_null() && store.is_connected(node) && !self.is_subtree_disabled(store, node)
-    }
-
-    /// Caps simultaneously tracked pointers (`NvGestureSettings::max_pointers`).
-    #[inline]
-    pub fn set_max_pointers(&mut self, max: usize) {
-        self.interaction.pointers_mut().set_limit(max);
     }
 
     /// The top-layer press decision over the open overlays for press hit `painted`.

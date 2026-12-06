@@ -38,6 +38,11 @@ nativeview_abi_macros::abi_consts! {
     /// The `PointerTable` was full: the contact was refused and cancelled.
     #[nativeview_abi(hex)]
     pub const NV_POINTER_OUTCOME_REFUSED: u32 = 1 << 12;
+    /// The core gesture arena took a raw pointer over (a touch scroll drag or a long-press
+    /// context menu): the app saw `pointercancel` and the contact now drives the core gesture.
+    /// Native hosts keep the stream (disallow parent interception) until it ends.
+    #[nativeview_abi(hex)]
+    pub const NV_POINTER_OUTCOME_CONSUMED: u32 = 1 << 13;
 }
 
 crate::define_bitflags! {
@@ -50,7 +55,14 @@ crate::define_bitflags! {
         const CLAIMED = NV_POINTER_OUTCOME_CLAIMED;
         const MODAL_BARRIER = NV_POINTER_OUTCOME_MODAL_BARRIER;
         const REFUSED = NV_POINTER_OUTCOME_REFUSED;
+        const CONSUMED = NV_POINTER_OUTCOME_CONSUMED;
     }
+}
+
+impl PointerOutcomeFlags {
+    /// The NV scene keeps this pointer stream (claimed by a node or consumed by a core gesture):
+    /// native hosts stop their own interception.
+    pub const KEEP_STREAM: Self = Self::CLAIMED.union(Self::CONSUMED);
 }
 
 /// Typed input dispatch disposition matching `NV_INPUT_DISPOSITION_*`.

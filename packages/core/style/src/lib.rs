@@ -41,7 +41,7 @@ pub use mask::{
 };
 pub use override_mask::{
     color_channels_from_style_mask, style_mask_from_color_channels, StyleOverrideMask,
-    OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
+    OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_TOUCH_ACTION,
     OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
     OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_INTERACTION_EXTRA_BITS,
     OVERRIDE_LAYOUT_EXTRA_BITS, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR,
@@ -64,7 +64,7 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::tables::{
     BoxShadow, FlexWrap, FontStyle, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, UserSelect, WhiteSpace,
+    PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, TouchAction, UserSelect, WhiteSpace,
 };
 use nativeview_tables::transform::Transform2D;
 use nativeview_tables::{LayoutSnapshot, VisualSnapshot};
@@ -121,6 +121,7 @@ pub struct TypedStyle {
     pub(crate) container_rules: Option<Arc<Vec<PendingContainerRule>>>,
     pub cursor: Option<CursorKind>,
     pub capture_mode: Option<PointerCaptureMode>,
+    pub touch_action: Option<TouchAction>,
     pub pointer_events: Option<PointerEvents>,
     pub(crate) state_rules: Option<Arc<Vec<PendingStateRule>>>,
 }
@@ -170,6 +171,7 @@ impl TypedStyle {
             container_rules: None,
             cursor: None,
             capture_mode: None,
+            touch_action: None,
             pointer_events: None,
             state_rules: None,
         }

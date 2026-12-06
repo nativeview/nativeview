@@ -3434,6 +3434,7 @@ dependencies = [
  "libloading 0.9.1",
  "nativeview-abi",
  "nativeview-codec",
+ "nativeview-physics",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",

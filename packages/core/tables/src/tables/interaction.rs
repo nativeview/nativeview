@@ -1,6 +1,6 @@
 //! `Interaction`, `Accessibility`, and `DebugId` sparse tables.
 
-use nativeview_store::{NvTable, Res, Str, WordEnum};
+use nativeview_store::{word_flags, NvTable, Res, Str, WordEnum};
 
 pub use crate::interaction::CursorKind;
 
@@ -25,6 +25,50 @@ pub enum PointerEvents {
     None = 1,
 }
 
+word_flags! {
+    /// CSS `touch-action`: the touch / pen gestures the core gesture arena may take over from a
+    /// contact that starts on this node. The effective value of a contact intersects the values
+    /// from its hit up to the scroll container it would pan (CSS), so a `pan-y` carousel slide
+    /// never scrolls horizontally. A `capture_on_primary_down` owner behaves as `NONE`.
+    pub struct TouchAction(u8) {
+        const PAN_X = 1 << 0;
+        const PAN_Y = 1 << 1;
+        const PINCH_ZOOM = 1 << 2;
+        const DOUBLE_TAP_ZOOM = 1 << 3;
+    }
+}
+
+impl TouchAction {
+    /// `auto`: every gesture (the default).
+    pub const AUTO: Self = Self::ALL;
+    /// `manipulation`: panning and pinch zoom, no double-tap zoom.
+    pub const MANIPULATION: Self = Self::PAN_X.union(Self::PAN_Y).union(Self::PINCH_ZOOM);
+
+    /// The allowed pan axes `(x, y)`.
+    #[inline]
+    pub const fn pan_axes(self) -> (bool, bool) {
+        (self.contains(Self::PAN_X), self.contains(Self::PAN_Y))
+    }
+
+    /// The CSS `touch-action` value (`None` for the `auto` default).
+    pub const fn css(self) -> Option<&'static str> {
+        if self.contains(Self::ALL) {
+            return None;
+        }
+        // CSS spells double-tap zoom only as part of `auto`: every other set drops it.
+        Some(match self.bits() & Self::MANIPULATION.bits() {
+            0b000 => "none",
+            0b001 => "pan-x",
+            0b010 => "pan-y",
+            0b011 => "pan-x pan-y",
+            0b100 => "pinch-zoom",
+            0b101 => "pan-x pinch-zoom",
+            0b110 => "pan-y pinch-zoom",
+            _ => "manipulation",
+        })
+    }
+}
+
 /// Interactive subscriptions, pointer cursor, focusability, capture policy, and pseudo-state style rules.
 #[derive(NvTable)]
 #[nv_table(
@@ -45,6 +89,10 @@ pub struct Interaction {
     pub tab_index: Option<i16>,
     #[effect(semantics, events)]
     pub capture_mode: PointerCaptureMode,
+    /// CSS `touch-action` ([`TouchAction`], `auto` by default).
+    #[effect(semantics, events)]
+    #[default(TouchAction::AUTO)]
+    pub touch_action: TouchAction,
     /// Requests initial keyboard focus when connected or entering an open modal dialog.
     #[effect(semantics, events)]
     pub autofocus: bool,
@@ -76,10 +124,11 @@ pub struct Interaction {
 }
 
 const _: () = {
-    // `capture_mode` (1 bit), `autofocus` (1 bit), `keep_focus_on_press` (1 bit),
-    // `pointer_events` (2 bits), `captures_text_keys` (1 bit), `roving_focus_group` (1 bit),
-    // and `global_key_target` (1 bit) pack into the existing `semantics|events` word alongside
-    // `focusable` (1 bit) and `tab_index` (17 bits) — 26/32 bits, 0 extra words (5 words total).
+    // `capture_mode` (1 bit), `touch_action` (4 bits), `autofocus` (1 bit),
+    // `keep_focus_on_press` (1 bit), `pointer_events` (2 bits), `captures_text_keys` (1 bit),
+    // `roving_focus_group` (1 bit), and `global_key_target` (1 bit) pack into the existing
+    // `semantics|events` word alongside `focusable` (1 bit) and `tab_index` (17 bits) — 30/32
+    // bits, 0 extra words (5 words total).
     assert!(Interaction::DESC.defaults.len() == 5);
 };
 

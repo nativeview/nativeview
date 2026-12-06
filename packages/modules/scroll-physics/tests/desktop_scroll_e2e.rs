@@ -377,3 +377,57 @@ fn skia_desktop_session_honors_per_container_page_snap_override() {
     // Page 1 (`HORIZ_B`, pink 236, 72, 153) is now filling the horizontal carousel!
     assert_eq!(session.pixel_buffer().get_rgb(50, 210), Some((236, 72, 153)));
 }
+
+/// Touch through the core gesture arena (Rank 5 P5b) on the real desktop session: a vertical
+/// drag on INNER scrolls it from the slop on and reports `ScrollEvent::Scroll`, the release hands
+/// the gesture to the physics engine (which settles, never scrolling back), and a horizontal swipe
+/// past half a page on the paged HORIZ carousel snaps to the next page. The session stamps samples
+/// with the wall clock, so the fling distance itself is covered deterministically by
+/// `arena_fling.rs`.
+#[test]
+fn skia_desktop_session_touch_drag_scrolls_flings_and_pages_through_the_core_arena() {
+    use nativeview_backend_skia_desktop::pointer::TouchPhase as T;
+
+    let vp = Viewport { width: 240.0, height: 260.0, scale_factor: 1.0 };
+    let mut session = DesktopSession::new(
+        PhysicsSceneApp::new(OverscrollBehavior::Contain, true),
+        SurfaceId::ROOT,
+        vp,
+        ColorRgba::BLACK,
+        false,
+    );
+    session.set_scroll_physics(Box::new(PlatformScrollPhysics::apple()));
+    session.render_and_rasterize().unwrap();
+
+    session.handle_touch_logical(T::Started, 1, 100.0, 110.0, None).unwrap();
+    for (i, y) in [100.0, 85.0, 70.0, 55.0].into_iter().enumerate() {
+        assert!(session.handle_touch_logical(T::Moved, 1, 100.0, y, None).unwrap(), "move {i} redraws");
+    }
+    let dragged = session.backend().scroll_offset(PhysicsSceneApp::INNER).1;
+    assert!(dragged > 30.0, "the drag scrolled INNER from the slop on: {dragged}");
+    assert!(session.app().scroll_events.iter().any(|e| e.0 == PhysicsSceneApp::INNER));
+    assert_eq!(session.backend().scroll_offset(PhysicsSceneApp::OUTER).1, 0.0);
+    session.handle_touch_logical(T::Ended, 1, 100.0, 55.0, None).unwrap();
+    let mut settled = false;
+    for _ in 0..600 {
+        if !session.tick_animations_dt(1.0 / 120.0) {
+            settled = true;
+            break;
+        }
+    }
+    assert!(settled, "the release settles");
+    let released = session.backend().scroll_offset(PhysicsSceneApp::INNER).1;
+    assert!(released >= dragged, "the release never scrolls back: {dragged} -> {released}");
+
+    session.handle_touch_logical(T::Started, 2, 220.0, 220.0, None).unwrap();
+    for x in [200.0, 140.0, 60.0] {
+        session.handle_touch_logical(T::Moved, 2, x, 222.0, None).unwrap();
+    }
+    session.handle_touch_logical(T::Ended, 2, 60.0, 222.0, None).unwrap();
+    for _ in 0..600 {
+        if !session.tick_animations_dt(1.0 / 120.0) {
+            break;
+        }
+    }
+    assert_eq!(session.backend().scroll_offset(PhysicsSceneApp::HORIZ).0, 240.0, "paged to the second slide");
+}

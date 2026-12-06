@@ -56,6 +56,8 @@ pub const OVERRIDE_STATE_RULES: u32 = 1 << 22;
 pub const OVERRIDE_RESPONSIVE: u32 = 1 << 23;
 /// Standalone modifier override bit for `Responsive::container_rules`.
 pub const OVERRIDE_CONTAINER_RULES: u32 = 1 << 24;
+/// Standalone modifier override bit for `Interaction::touch_action`.
+pub const OVERRIDE_TOUCH_ACTION: u32 = 1 << 25;
 
 pub const OVERRIDE_OVERFLOW_BOTH: u32 = OVERRIDE_OVERFLOW_X | OVERRIDE_OVERFLOW_Y;
 pub const OVERRIDE_LAYOUT_EXTRA_BITS: u32 = OVERRIDE_FLEX_WRAP;
@@ -73,7 +75,11 @@ pub const OVERRIDE_TYPO_EXTRA_BITS: u32 = OVERRIDE_FONT_FAMILY
 pub const OVERRIDE_SCROLL_EXTRA_BITS: u32 =
     OVERRIDE_OVERSCROLL_X | OVERRIDE_OVERSCROLL_Y | OVERRIDE_OVERFLOW_ANCHOR;
 pub const OVERRIDE_INTERACTION_EXTRA_BITS: u32 =
-    OVERRIDE_CURSOR | OVERRIDE_CAPTURE_MODE | OVERRIDE_POINTER_EVENTS | OVERRIDE_STATE_RULES;
+    OVERRIDE_CURSOR
+        | OVERRIDE_CAPTURE_MODE
+        | OVERRIDE_TOUCH_ACTION
+        | OVERRIDE_POINTER_EVENTS
+        | OVERRIDE_STATE_RULES;
 pub const OVERRIDE_RESPONSIVE_EXTRA_BITS: u32 =
     OVERRIDE_SHOW_ON | OVERRIDE_RESPONSIVE | OVERRIDE_CONTAINER_RULES;
 
@@ -270,6 +276,11 @@ impl StyleOverrideMask {
     #[inline]
     pub fn mark_capture_mode(&mut self) -> &mut Self {
         self.mark_extra(OVERRIDE_CAPTURE_MODE)
+    }
+
+    #[inline]
+    pub fn mark_touch_action(&mut self) -> &mut Self {
+        self.mark_extra(OVERRIDE_TOUCH_ACTION)
     }
 
     #[inline]

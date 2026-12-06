@@ -199,7 +199,8 @@ fn touch_captures_implicitly_has_no_sticky_hover_and_releases_per_pointer() {
     assert!(f.events()[0].4, "the captured down carries CAPTURE");
     assert_eq!(f.state(f.a), InteractionState::ACTIVE, "touch sets :active, never :hover");
 
-    let r = f.touch(Move, 5, 210.0, 10.0);
+    // Within the touch slop (the core arena would otherwise cancel the tap).
+    let r = f.touch(Move, 5, 14.0, 10.0);
     assert_eq!(r.outcome, O::TARGETED | O::CAPTURED);
     assert_eq!(f.events(), vec![(Some(Move), f.a, 5, true, true, true)]);
     assert!(!r.changed, "captured moves freeze pseudo-state");

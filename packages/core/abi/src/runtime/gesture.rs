@@ -15,8 +15,8 @@ use crate::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 
 crate::nv_policy! {
     /// Gesture recognition defaults every host and the core pointer resolver share. The Flutter
-    /// canvas reports `MediaQuery.gestureSettings` over these defaults and, until it sends raw
-    /// samples (P5b), applies the touch slop itself.
+    /// canvas reports `MediaQuery.gestureSettings` over these defaults; the core gesture arena
+    /// alone applies them.
     pub policy GESTURE_POLICY = "gesture" in PolicyHome::Core, consumers [
         PolicyConsumer { lang: PolicyLang::Dart, path: "packages/backends/flutter/lib/" },
     ];

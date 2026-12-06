@@ -1,7 +1,7 @@
 //! Z-ordered, clip-aware, scroll-shifted, sticky-clamped, animated `Transform2D` hit testing for
 //! [`crate::SkiaBackend`] delegating directly to [`nativeview_layout::LaidOutScene`].
 
-use nativeview_abi::{EventBatchBuf, NodeId, ValidatedEvent};
+use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs, ValidatedEvent};
 use nativeview_layout::{
     LaidOutScene, PointerHitTest, PointerProbe, PointerResolution, ResolvedOverlay, StoreLayoutEngine,
 };
@@ -214,8 +214,48 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.apply_interaction_change(store, relayout)
     }
 
-    pub fn clear_active_press(&mut self, store: &NodeStore) -> bool {
-        let relayout = self.layout_tree.scene_mut().clear_active_in_store(store).relayout;
-        self.apply_interaction_change(store, relayout)
+    /// A host gesture (drag and drop) takes pointer `key` over
+    /// ([`nativeview_layout::LaidOutScene::take_over_pointer`]): `pointercancel` lands in `out`.
+    pub fn take_over_pointer(
+        &mut self,
+        store: &NodeStore,
+        key: nativeview_engine::tracker::PointerKey,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        out: &mut EventBatchBuf,
+    ) -> PointerResolution {
+        let r = self.layout_tree.scene_mut().take_over_pointer(store, key, surface, timestamp, out);
+        if r.changed {
+            let _ = self.apply_interaction_change(store, r.relayout);
+        }
+        r
+    }
+
+    /// Fires due core gesture deadlines (long press) on the frame clock `now_ms`
+    /// ([`nativeview_layout::LaidOutScene::tick_gestures`]).
+    pub fn tick_gestures(
+        &mut self,
+        store: &NodeStore,
+        surface: SurfaceId,
+        now_ms: u64,
+        out: &mut EventBatchBuf,
+    ) -> PointerResolution {
+        let r = self.layout_tree.scene_mut().tick_gestures(store, surface, now_ms, out);
+        if r.changed {
+            let _ = self.apply_interaction_change(store, r.relayout);
+        }
+        r
+    }
+
+    /// The frame the core gesture arenas need next (`Idle` without a pending long press).
+    #[inline]
+    pub fn gesture_demand(&self, now_ms: u64) -> nativeview_engine::ext::frame::TickDemand {
+        self.layout_tree.scene().gesture_demand(now_ms)
+    }
+
+    /// The resolved gesture settings (slop, long press, fling) of the core pointer stage.
+    #[inline]
+    pub fn gesture_settings(&self) -> nativeview_abi::runtime::NvGestureSettings {
+        self.layout_tree.scene().gesture_settings()
     }
 }

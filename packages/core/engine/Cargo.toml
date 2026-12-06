@@ -17,6 +17,7 @@ dynamic-loader = ["dep:libloading"]
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-codec = { workspace = true }
+nativeview-physics = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-store = { workspace = true }
 serde = { workspace = true }

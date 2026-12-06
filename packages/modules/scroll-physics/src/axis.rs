@@ -118,6 +118,20 @@ impl ActiveScrollAxis {
         self.vel = tracker.velocity();
     }
 
+    /// Adopts the core gesture arena's release velocity `v` on an axis that was still following
+    /// the finger at release (dragging, not stretched, moving the same way, input within the
+    /// pause window), so nested containers that stopped consuming never fling. A zero `v` (below
+    /// the host's minimum fling velocity) stops every dragging axis.
+    pub(crate) fn adopt_release_velocity(&mut self, v: f32, paused_ms: u64) {
+        if self.phase == AxisPhase::Dragging
+            && self.overscroll.abs() <= 1e-4
+            && v.is_finite()
+            && (v == 0.0 || (paused_ms <= VELOCITY_PAUSE_RESET_MS && self.vel * v > 0.0))
+        {
+            self.vel = v.clamp(-MAX_VELOCITY_PX_S, MAX_VELOCITY_PX_S);
+        }
+    }
+
     /// Unwinds active overscroll before consuming clamped motion; returns `(changed, leftover)`.
     /// Resets closed-form spring state so active `RubberBand` never teleports back on the next tick.
     pub(crate) fn unwind_overscroll(

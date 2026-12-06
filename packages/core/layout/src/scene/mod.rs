@@ -55,7 +55,7 @@ pub use overlay::resolved::{ResolvedOverlay, close_request_owner, topmost_modal_
 pub use scroll::{ScrollChainOutcome, ScrollOffsets, push_unique_node, scroll_axes_allow};
 pub use scroll::engine::{
     InstantScrollPhysics, ScrollAxis, ScrollBoundsLookup, ScrollContainerCtx, ScrollDeltaResult,
-    ScrollInputKind, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase,
+    ScrollGestureEnd, ScrollInputKind, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase,
     default_px_per_line, normalize_shift_wheel,
 };
 pub use scroll::extent::{
@@ -80,6 +80,10 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) text_measurer: Arc<dyn TextMeasurer>,
     pub(crate) interaction: InteractionTracker,
     pub(crate) interaction_epoch: u64,
+    /// Core gesture arenas of the active pointers (`scene::pointer::gesture`).
+    pub(crate) gestures: nativeview_engine::ext::gesture::GestureArenas,
+    /// Resolved live OS gesture settings (`set_gesture_settings`).
+    pub(crate) gesture: nativeview_abi::runtime::NvGestureSettings,
     pub(crate) scroll: ScrollOffsets,
     pub(crate) scroll_physics: Box<dyn ScrollPhysicsEngine>,
     pub(crate) overlays: OverlayState,
@@ -144,6 +148,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             text_measurer,
             interaction: InteractionTracker::new(),
             interaction_epoch: 1,
+            gestures: Default::default(),
+            gesture: nativeview_abi::runtime::NvGestureSettings::DEFAULT,
             scroll: ScrollOffsets::default(),
             scroll_physics: Box::new(InstantScrollPhysics),
             overlays: OverlayState::default(),
@@ -218,6 +224,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             text_measurer: self.text_measurer,
             interaction: self.interaction,
             interaction_epoch: self.interaction_epoch,
+            gestures: self.gestures,
+            gesture: self.gesture,
             scroll: self.scroll,
             scroll_physics: self.scroll_physics,
             overlays: self.overlays,
@@ -373,6 +381,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn reset(&mut self) {
         self.layout.reset();
         self.interaction.clear();
+        self.gestures.clear();
         self.bump_interaction_epoch();
         self.scroll.clear();
         self.scroll_physics.clear();

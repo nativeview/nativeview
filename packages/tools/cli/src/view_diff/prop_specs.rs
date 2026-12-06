@@ -109,6 +109,7 @@ pub(super) fn classify_direct_arg_overlap(name: &str) -> DirectArgOverlap {
         | "pointer_events_none"
         | "capture_mode"
         | "capture_on_primary_down"
+        | "touch_action"
         | "container_type"
         | "container_inline_size"
         | "container_size"

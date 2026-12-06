@@ -2,6 +2,7 @@
 //! here ships with at least two non-test implementations or registrations.
 
 pub mod frame;
+pub mod gesture;
 pub mod input;
 pub mod slot_registry;
 pub mod vsync;

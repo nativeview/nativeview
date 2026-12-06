@@ -24,6 +24,10 @@ criterion = { workspace = true }
 name = "scroll_anchor_bench"
 harness = false
 
+[[bench]]
+name = "gesture_arena_bench"
+harness = false
+
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
 

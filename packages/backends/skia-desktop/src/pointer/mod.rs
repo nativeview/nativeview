@@ -70,7 +70,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     #[inline]
-    fn resolve_mouse(
+    pub(crate) fn resolve_mouse(
         &mut self,
         events: &mut EventBatchBuf,
         kind: InteractionEvent,
@@ -326,7 +326,15 @@ impl<A: DesktopApp> DesktopSession<A> {
         let mut events = EventBatchBuf::with_capacity(6, 0);
         let flags = pointer_flags(self.modifiers, 0, EventFlags::EMPTY);
         let r = self.resolve_raw_pointer(&mut events, kind, (pid, NV_POINTER_TYPE_TOUCH), x, y, flags, ext);
-        self.finalize_input_turn(&mut events, r.changed)
+        // A core scroll drag (the gesture arena took the contact over) moved containers: their
+        // `Scroll` events are already in `events`; repaint and resync their semantics.
+        if r.scrolled {
+            for i in 0..self.replica.backend().last_scroll_chain_clamped_changed().len() {
+                let id = self.replica.backend().last_scroll_chain_clamped_changed()[i];
+                self.mark_a11y_dirty(id);
+            }
+        }
+        Ok(self.finalize_input_turn(&mut events, r.changed || r.scrolled)? || r.animating)
     }
 
     /// Finishes any in-progress mouse drag selection and releases primary press state.

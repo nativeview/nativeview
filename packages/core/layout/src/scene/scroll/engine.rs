@@ -61,6 +61,18 @@ pub enum ScrollInputKind {
     Instant,
 }
 
+/// How a phased touch / trackpad scroll gesture ended
+/// ([`ScrollPhysicsEngine::on_gesture_end`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ScrollGestureEnd {
+    /// The gesture was cancelled (no momentum).
+    pub cancelled: bool,
+    /// Release velocity of a core touch scroll drag in content px/s (the finger's, from the
+    /// gesture arena's `VelocityTracker::DRAG`, zeroed below the host's minimum fling velocity).
+    /// `None` for trackpad phases: the engine keeps its own estimate.
+    pub release_velocity: Option<(f32, f32)>,
+}
+
 /// Axis selector for per-axis scroll physics callbacks.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -200,14 +212,15 @@ pub trait ScrollPhysicsEngine: Send {
     }
 
     /// Called when a phased trackpad/touch gesture ends or is cancelled, transitioning active
-    /// drags into fling momentum, snap animations, or boundary return springs. Any immediate
-    /// clamped offset changes must push affected node IDs into both `out_visual` and `out_clamped`.
+    /// drags into fling momentum (from `end.release_velocity` when the core arena measured one),
+    /// snap animations, or boundary return springs. Any immediate clamped offset changes must push
+    /// affected node IDs into both `out_visual` and `out_clamped`.
     fn on_gesture_end(
         &mut self,
         _store: &NodeStore,
         _scroll: &mut ScrollOffsets,
         _now_ms: ScrollTimestampMs,
-        _cancelled: bool,
+        _end: ScrollGestureEnd,
         _out_visual: &mut Vec<NodeId>,
         _out_clamped: &mut Vec<NodeId>,
     ) {

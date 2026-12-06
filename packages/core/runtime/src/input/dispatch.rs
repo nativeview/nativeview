@@ -49,6 +49,7 @@ impl RuntimeInner {
         self.apply_pointer_capture_requests();
         outcome.pointer = prepared.outcome;
         outcome.scene_dirty |= prepared.scene_dirty;
+        outcome.gesture_pending = prepared.gesture_pending;
         outcome
     }
 
@@ -170,6 +171,7 @@ impl RuntimeInner {
             scene_dirty,
             disposition,
             pointer: nativeview_layout::PointerOutcomeFlags::empty(),
+            gesture_pending: false,
         }
     }
 

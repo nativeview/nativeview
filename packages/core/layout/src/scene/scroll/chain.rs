@@ -9,8 +9,8 @@ use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::super::{LaidOutScene, cascade_of};
 use super::engine::{
-    ScrollAxis, ScrollBoundsLookup, ScrollContainerCtx, ScrollDeltaResult, ScrollInputKind,
-    ScrollTimestampMs, ScrollTouchPhase,
+    ScrollAxis, ScrollBoundsLookup, ScrollContainerCtx, ScrollDeltaResult, ScrollGestureEnd,
+    ScrollInputKind, ScrollTimestampMs, ScrollTouchPhase,
 };
 use super::extent::compute_scroll_content_size;
 use super::{ScrollChainOutcome, scroll_axes_allow};
@@ -247,18 +247,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
             match touch_phase {
                 ScrollTouchPhase::Ended | ScrollTouchPhase::Cancelled => {
-                    let mut out_visual = std::mem::take(&mut self.scroll.chain_changed_scratch);
-                    let mut out_clamped = std::mem::take(&mut self.scroll.chain_clamped_scratch);
-                    self.scroll_physics.on_gesture_end(
-                        store,
-                        &mut self.scroll,
-                        now_ms,
-                        touch_phase == ScrollTouchPhase::Cancelled,
-                        &mut out_visual,
-                        &mut out_clamped,
-                    );
-                    self.scroll.chain_changed_scratch = out_visual;
-                    self.scroll.chain_clamped_scratch = out_clamped;
+                    let end = ScrollGestureEnd {
+                        cancelled: touch_phase == ScrollTouchPhase::Cancelled,
+                        release_velocity: None,
+                    };
+                    self.finish_scroll_gesture(store, now_ms, end);
                 }
                 ScrollTouchPhase::Moved => {
                     self.scroll_physics.on_gesture_move(now_ms);
@@ -274,6 +267,69 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             any_clamped_changed: !self.scroll.chain_clamped_scratch.is_empty(),
             active_physics: self.scroll_physics.has_active(),
         }
+    }
+
+    /// Ends the latched phased gesture (`on_gesture_end`), appending its immediate changes to the
+    /// chain's changed / clamped lists.
+    fn finish_scroll_gesture(&mut self, store: &NodeStore, now_ms: ScrollTimestampMs, end: ScrollGestureEnd) {
+        let mut out_visual = std::mem::take(&mut self.scroll.chain_changed_scratch);
+        let mut out_clamped = std::mem::take(&mut self.scroll.chain_clamped_scratch);
+        self.scroll_physics
+            .on_gesture_end(store, &mut self.scroll, now_ms, end, &mut out_visual, &mut out_clamped);
+        self.scroll.chain_changed_scratch = out_visual;
+        self.scroll.chain_clamped_scratch = out_clamped;
+    }
+
+    /// Ends a core touch scroll drag (the gesture arena's `ScrollDrag`) with its release
+    /// velocity: fling, paging and rubber-band return come from the [`ScrollPhysicsEngine`]. The
+    /// changed / clamped lists are the chain's ([`Self::last_scroll_chain_changed`]).
+    pub fn end_scroll_gesture(&mut self, store: &NodeStore, timestamp_ms: u64, end: ScrollGestureEnd) -> ScrollChainOutcome {
+        self.scroll.chain_changed_scratch.clear();
+        self.scroll.chain_clamped_scratch.clear();
+        self.finish_scroll_gesture(store, ScrollTimestampMs::new(timestamp_ms), end);
+        ScrollChainOutcome {
+            consumed_x: false,
+            consumed_y: false,
+            any_visual_changed: !self.scroll.chain_changed_scratch.is_empty(),
+            any_clamped_changed: !self.scroll.chain_clamped_scratch.is_empty(),
+            active_physics: self.scroll_physics.has_active(),
+        }
+    }
+
+    /// Whether a scroll delta `(dx, dy)` starting at `start` would move any container of its
+    /// scroll chain (or stretch a bouncing one), walking the same ancestors as
+    /// [`Self::apply_scroll_chain`]: `Scroll::axes`, per-axis `overscroll-behavior` (`contain` /
+    /// `none` keep the delta, so the container counts as consuming), and top-layer isolation.
+    /// Pure: the gesture arena asks it once at the slop.
+    pub fn scroll_chain_can_consume(&self, store: &NodeStore, start: NodeId, dx: f32, dy: f32) -> bool {
+        let wants = |d: f32, offset: f32, max: f32| (d > 1e-4 && offset < max - 1e-3) || (d < -1e-4 && offset > 1e-3);
+        let mut cur = Some(start);
+        for _ in 0..MAX_TREE_DEPTH {
+            let Some(id) = cur else {
+                break;
+            };
+            if store.is_live(id)
+                && let Some(sc) = store.try_row::<Scroll>(id)
+                && let Some((_, _, max_x, max_y)) = self.scroll_bounds(store, id)
+            {
+                let (ax, ay) = scroll_axes_allow(store, id);
+                let (ox, oy) = self.scroll.get(id);
+                if (ax && wants(dx, ox, max_x)) || (ay && wants(dy, oy, max_y)) {
+                    return true;
+                }
+                let keeps = |b: OverscrollBehavior| b != OverscrollBehavior::Auto;
+                if (dx.abs() > 1e-4 && ax && (keeps(sc.overscroll_behavior_x()) || sc.bounce()))
+                    || (dy.abs() > 1e-4 && ay && (keeps(sc.overscroll_behavior_y()) || sc.bounce()))
+                {
+                    return true;
+                }
+            }
+            if self.overlays.get(id).is_some() {
+                break;
+            }
+            cur = store.parent(id).filter(|&p| p != id);
+        }
+        false
     }
 
     /// Advances all active scroll animations in the installed [`ScrollPhysicsEngine`] by `dt_s`

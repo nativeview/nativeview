@@ -2,9 +2,9 @@
 //! `:disabled`), pointer capture, and ancestor-inheriting [`CursorKind`] resolution shared across
 //! [`LaidOutScene`] consumers.
 
-use nativeview_abi::TimestampUs;
+use nativeview_abi::{NV_POINTER_ID_ALL, TimestampUs};
 use nativeview_engine::InteractionTracker;
-use nativeview_engine::tracker::PointerKey;
+use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_store::{NodeId, NodeStore, ResolvedRow, ResourceId, Rgba, RowPatchView};
 use nativeview_tables::interaction::{
     CursorKind, FocusModality, InteractionState,
@@ -448,6 +448,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     #[inline]
     pub fn pointer_cancel_in_store(&mut self, store: &NodeStore) -> InteractionChange<'_> {
         self.bump_interaction_epoch();
+        self.cancel_arenas(store, PointerKey::new(PointerType::Mouse, NV_POINTER_ID_ALL), TimestampUs(0));
         let _ = self.interaction.pointer_cancel_all();
         self.interaction_change(store)
     }
@@ -463,14 +464,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let _ = self
             .interaction
             .set_drag_over_with(target, |id| store.parent(id));
-        self.interaction_change(store)
-    }
-
-    /// Zero-alloc `:active` press clear against `store` (used on drag activation).
-    #[inline]
-    pub fn clear_active_in_store(&mut self, store: &NodeStore) -> InteractionChange<'_> {
-        self.bump_interaction_epoch();
-        let _ = self.interaction.clear_active_slice();
         self.interaction_change(store)
     }
 

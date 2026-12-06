@@ -17,7 +17,7 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use nativeview_tables::tables::{
     BoxShadow, FontStyle, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
-    PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, UserSelect, WhiteSpace,
+    PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, TouchAction, UserSelect, WhiteSpace,
 };
 use nativeview_tables::StylePatchExt;
 
@@ -468,6 +468,14 @@ impl TypedStyle {
     #[inline]
     pub fn capture_on_primary_down(self) -> Self {
         self.capture_mode(PointerCaptureMode::OnPrimaryDown)
+    }
+
+    /// CSS `touch-action`: the touch / pen gestures the core may take over from a contact that
+    /// starts here (`TouchAction::NONE`: the app handles them all).
+    #[inline]
+    pub fn touch_action(mut self, action: TouchAction) -> Self {
+        self.touch_action = Some(action);
+        self
     }
 
     #[inline]

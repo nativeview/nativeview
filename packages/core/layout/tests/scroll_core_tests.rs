@@ -5,8 +5,8 @@
 use nativeview_engine::Viewport;
 use nativeview_layout::{
     InstantScrollPhysics, LaidOutScene, ScrollBoundsLookup, ScrollContainerCtx, ScrollDeltaResult,
-    ScrollInputKind, ScrollOffsets, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase,
-    TaffyStoreLayout, normalize_shift_wheel,
+    ScrollGestureEnd, ScrollInputKind, ScrollOffsets, ScrollPhysicsEngine, ScrollTimestampMs,
+    ScrollTouchPhase, TaffyStoreLayout, normalize_shift_wheel,
 };
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{
@@ -272,11 +272,11 @@ fn custom_scroll_physics_engine_contract_hooks_work_on_laid_out_scene() {
             _store: &NodeStore,
             _scroll: &mut ScrollOffsets,
             _now_ms: ScrollTimestampMs,
-            cancelled: bool,
+            end: ScrollGestureEnd,
             _out_visual: &mut Vec<NodeId>,
             _out_clamped: &mut Vec<NodeId>,
         ) {
-            if cancelled {
+            if end.cancelled {
                 self.active_node = None;
             }
         }

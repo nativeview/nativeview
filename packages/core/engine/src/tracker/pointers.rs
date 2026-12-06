@@ -132,8 +132,11 @@ pub struct PointerSlot {
     pub key: PointerKey,
     /// W3C `isPrimary`, fixed when the pointer became active.
     pub primary: bool,
-    /// A modal swallowed the press: the pointer's events are dropped until it ends.
+    /// A modal swallowed the press, or a gesture took the pointer over: its events are dropped
+    /// until it ends.
     pub blocked: bool,
+    /// A core or host gesture took the pointer over (the app saw `pointercancel`).
+    pub consumed: bool,
     /// Pressed buttons at the latest sample.
     pub buttons: u16,
     /// Hit target of the down (the press target; `NULL` when nothing was hit).

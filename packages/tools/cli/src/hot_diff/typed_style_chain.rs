@@ -68,6 +68,7 @@ fn classify_opaque_method(method: &str) -> OpaqueEffect {
         | "container_size"
         | "capture_mode"
         | "capture_on_primary_down"
+        | "touch_action"
         | "pointer_events"
         | "pointer_events_none"
         | "on_compact"

@@ -6,6 +6,8 @@ use nativeview_engine::ext::frame::{
 };
 use nativeview_layout::{LaidOutScene, ScrollPhysicsEngine};
 
+use nativeview_abi::SurfaceId;
+
 use crate::app::AppFrame;
 use crate::builder::{RuntimeError, Timer};
 use crate::host_router::RuntimeHostRouter;
@@ -97,7 +99,7 @@ impl SurfaceRuntime {
         let (outcome, layout_invalidated) = self.with_write(|inner| {
             // Clear pending wake ONLY after acquiring the write lock so `SceneBusy` never drops wakes.
             let _ = self.core.wake.take_pending();
-            inner.tick_ex(dt, now_ms, &self.core.host_router)
+            inner.tick_ex(dt, now_ms, self.core.surface_id, &self.core.host_router)
         })?;
         if layout_invalidated {
             self.core.intrinsic_size.notify();
@@ -128,6 +130,7 @@ impl RuntimeInner {
         &mut self,
         dt_s: f32,
         now_ms: u64,
+        surface_id: SurfaceId,
         host_router: &RuntimeHostRouter,
     ) -> Result<(TickOutcome, bool), RuntimeError> {
         let mut has_changes = false;
@@ -269,6 +272,7 @@ impl RuntimeInner {
                 state.needs_publish = true;
             }
         }
+        self.tick_gesture_events(surface_id, now_ms, scroll_physics_active);
 
         let layout_invalidated = self.state.intrinsic_size_dirty
             || (has_changes && changes_affect_layout(&self.state.merged_changes));
@@ -296,7 +300,11 @@ impl RuntimeInner {
         }
 
         let mut demand = self.state.tick_hooks.next_demand(now_ms);
-        if scroll_physics_active || remaining_work || self.state.tick_hooks.has_pending_wakes() {
+        if let Some(scene) = self.state.scene.as_ref() {
+            demand = demand.merge(scene.gesture_demand(now_ms));
+        }
+        let app_dirty = self.state.needs_render && self.app.is_some();
+        if scroll_physics_active || remaining_work || app_dirty || self.state.tick_hooks.has_pending_wakes() {
             demand = demand.merge(TickDemand::NextFrame);
         }
 

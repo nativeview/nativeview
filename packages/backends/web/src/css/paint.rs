@@ -4,7 +4,7 @@ use crate::css::{Keyword, WriteCss};
 use nativeview_abi::num::{write_i64, write_u64};
 use nativeview_abi::ColorRgba;
 use nativeview_tables::tables::{
-    is_translucent_opacity, BackgroundFillRes, BoxShadows, FontStyle, Interaction, Isolation,
+    is_translucent_opacity, BackgroundFillRes, BoxShadows, FontStyle, Interaction, InteractionRef, Isolation,
     Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerEvents, Scroll, ScrollAxes,
     Scrollbars, TextAlign, TextContent, TextDecoration, Transform, Typography, UserSelect,
     Visibility, Visual, WhiteSpace, WordBreak,
@@ -97,11 +97,7 @@ pub(super) fn write_visual_and_typography_css(
     }
 
     if let Some(inter) = store.try_row::<Interaction>(id) {
-        match inter.pointer_events() {
-            None => {}
-            Some(PointerEvents::Auto) => out.push_str("pointer-events:auto;"),
-            Some(PointerEvents::None) => out.push_str("pointer-events:none;"),
-        }
+        write_interaction_css(inter, out);
     }
 
     if let Some(t) = store.try_row::<Typography>(id) {
@@ -263,6 +259,21 @@ pub fn write_compositor_css(store: &NodeStore, id: NodeId, out: &mut String) {
 
 /// Emits canonical `user-select` + Safari `-webkit-user-select` CSS declarations.
 #[inline]
+/// `Interaction` inline CSS shared by the DOM and SSR paths: `pointer-events` and `touch-action`
+/// (the browser runs the gesture arena on the Web).
+pub fn write_interaction_css(inter: InteractionRef<'_>, out: &mut String) {
+    match inter.pointer_events() {
+        None => {}
+        Some(PointerEvents::Auto) => out.push_str("pointer-events:auto;"),
+        Some(PointerEvents::None) => out.push_str("pointer-events:none;"),
+    }
+    if let Some(ta) = inter.touch_action().css() {
+        out.push_str("touch-action:");
+        out.push_str(ta);
+        out.push(';');
+    }
+}
+
 pub fn write_user_select_css(mode: UserSelect, out: &mut String) {
     let kw = mode.keyword();
     out.push_str("user-select:");

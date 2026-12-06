@@ -2,7 +2,8 @@
 //! parent module docs).
 
 use nativeview_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, NodeId, ValidatedEvent, NV_POINTER_ID_ALL,
+    EventBatchBuf, EventFlags, InteractionEvent, NodeId, SurfaceId, TimestampUs, ValidatedEvent,
+    NV_POINTER_ID_ALL,
 };
 use nativeview_engine::ext::input::{has_ancestor_listener, has_direct_listener};
 use nativeview_engine::tracker::{CaptureError, PointerCaptureRequest, PointerKey, PointerSlot};
@@ -14,24 +15,41 @@ use crate::scene::LaidOutScene;
 
 const CAPTURED_FLAGS: EventFlags = EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE);
 
-/// One resolved-event emitter for the sample being resolved.
-struct Emit<'s, 'e> {
-    store: &'s NodeStore,
-    ev: &'s ValidatedEvent<'e>,
-    key: PointerKey,
-    primary: bool,
+/// One resolved-event emitter for one pointer: the sample being resolved, or (`ev: None`) a
+/// gesture deadline firing between samples.
+#[derive(Clone, Copy)]
+pub(super) struct Emit<'s, 'e> {
+    pub(super) store: &'s NodeStore,
+    pub(super) ev: Option<&'s ValidatedEvent<'e>>,
+    pub(super) surface: SurfaceId,
+    pub(super) timestamp: TimestampUs,
+    pub(super) at: [f32; 2],
+    pub(super) key: PointerKey,
+    pub(super) primary: bool,
 }
 
-impl Emit<'_, '_> {
+impl<'s, 'e> Emit<'s, 'e> {
+    pub(super) fn sample(store: &'s NodeStore, ev: &'s ValidatedEvent<'e>, key: PointerKey, primary: bool) -> Self {
+        Self { store, ev: Some(ev), surface: ev.surface(), timestamp: ev.timestamp(), at: [ev.x(), ev.y()], key, primary }
+    }
+
     /// Pushes `kind` to `target` when `target` (`NO_BUBBLE`: itself) or an ancestor listens.
-    fn push(&self, out: &mut EventBatchBuf, kind: InteractionEvent, target: NodeId, extra: EventFlags) {
+    pub(super) fn push(&self, out: &mut EventBatchBuf, kind: InteractionEvent, target: NodeId, extra: EventFlags) {
         let listens = if extra.contains(EventFlags::NO_BUBBLE) {
             has_direct_listener(self.store, target, kind)
         } else {
             has_ancestor_listener(self.store, target, kind)
         };
-        if listens {
-            out.push_resolved_pointer(self.ev, kind, target, self.key.id, self.key.kind.as_u8(), self.primary, extra);
+        if !listens {
+            return;
+        }
+        let (id, kind_code) = (self.key.id, self.key.kind.as_u8());
+        match self.ev {
+            Some(ev) => out.push_resolved_pointer(ev, kind, target, id, kind_code, self.primary, extra),
+            None => out.push_pointer_ex_norm(
+                self.surface, target, self.timestamp, kind, self.at[0], self.at[1], id, 0, kind_code, self.primary,
+                extra, None,
+            ),
         }
     }
 }
@@ -46,14 +64,28 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         out: &mut EventBatchBuf,
     ) -> PointerResolution {
         let mut r = PointerResolution { painted: p.painted, ..PointerResolution::default() };
+        if self.gestures.get(p.key).is_some_and(|a| a.taken_over()) {
+            if p.phase != InteractionEvent::PointerDown {
+                let primary = self.interaction.pointers().get(p.key).is_some_and(|s| s.primary);
+                self.drive_taken_over(store, &Emit::sample(store, ev, p.key, primary), out, p, &mut r);
+                return r;
+            }
+            // The host lost the taken-over contact's end: drop it before the new contact.
+            self.cancel_arenas(store, p.key, p.timestamp);
+            let _ = self.interaction.pointers_mut().end(p.key);
+        }
         let slot = self.interaction.pointers().get(p.key).copied();
         let primary = slot.map_or_else(|| self.interaction.pointers().would_be_primary(p.key), |s| s.primary);
-        let em = Emit { store, ev, key: p.key, primary };
+        let em = Emit::sample(store, ev, p.key, primary);
         if slot.is_some_and(|s| s.blocked) && p.phase != InteractionEvent::PointerLeave {
             if matches!(p.phase, InteractionEvent::PointerUp | InteractionEvent::PointerCancel) {
                 let _ = self.interaction.pointers_mut().end(p.key);
             }
-            r.outcome = PointerOutcomeFlags::MODAL_BARRIER;
+            r.outcome = if slot.is_some_and(|s| s.consumed) {
+                PointerOutcomeFlags::CONSUMED
+            } else {
+                PointerOutcomeFlags::MODAL_BARRIER
+            };
             return r;
         }
         let transitioned = match p.phase {
@@ -74,12 +106,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 hovering
             }
         };
-        if transitioned && !self.interaction.last_dirty().is_empty() {
-            self.bump_interaction_epoch();
-            r.changed = true;
-            r.relayout = self.sync_interaction_dirty(store);
+        if transitioned {
+            self.sync_tracker(store, &mut r);
         }
         r
+    }
+
+    /// Applies the tracker's latest pseudo-state transition (epoch, inline paragraphs, relayout).
+    pub(super) fn sync_tracker(&mut self, store: &NodeStore, r: &mut PointerResolution) {
+        if !self.interaction.last_dirty().is_empty() {
+            self.bump_interaction_epoch();
+            r.changed = true;
+            r.relayout |= self.sync_interaction_dirty(store);
+        }
     }
 
     /// W3C `setPointerCapture` / `releasePointerCapture` from the app: sets the pointer's pending
@@ -165,6 +204,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             r.capture = Some(node);
             em.push(out, InteractionEvent::GotPointerCapture, node, EventFlags::EMPTY);
         }
+        self.open_arena(store, p, primary, p.owner);
         true
     }
 
@@ -176,6 +216,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         p: &PointerProbe,
         r: &mut PointerResolution,
     ) -> bool {
+        if self.arena_move(store, em, out, p, r) {
+            return false;
+        }
         if let Some(cap) = self.settle_capture(store, em, out) {
             self.mark_captured(p.key, cap, r);
             em.push(out, InteractionEvent::PointerMove, cap, CAPTURED_FLAGS);
@@ -202,6 +245,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         p: &PointerProbe,
         r: &mut PointerResolution,
     ) -> bool {
+        self.arena_up(store, p, r);
         let cap = self.settle_capture(store, em, out);
         if let Some(cap) = cap {
             self.mark_captured(p.key, cap, r);
@@ -218,13 +262,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let end = self.interaction.pointer_up_with(p.key, p.hit, |id| store.parent(id));
         self.emit_transitions(em, out);
         if let Some(clicked) = end.clicked {
-            out.push_press(em.ev.surface(), clicked, p.timestamp, p.x, p.y);
+            out.push_press(em.surface, clicked, p.timestamp, p.x, p.y);
             r.clicked = Some(clicked);
         }
         true
     }
 
     fn apply_cancel(&mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf) -> bool {
+        self.cancel_arenas(store, em.key, em.timestamp);
         if em.key.id != NV_POINTER_ID_ALL {
             let end = self.interaction.pointer_cancel(em.key);
             self.emit_transitions(em, out);
@@ -246,7 +291,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// W3C `pointercancel` to the ended pointer's capture target (else its down target), then
     /// `lostpointercapture`.
-    fn emit_cancel(&self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf, slot: &PointerSlot) {
+    pub(super) fn emit_cancel(&self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf, slot: &PointerSlot) {
         if slot.blocked {
             return;
         }

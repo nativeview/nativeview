@@ -54,6 +54,9 @@ pub(crate) struct SurfaceState {
     /// Reused copy of a dispatched batch with its raw pointer samples resolved and its
     /// `TARGET_LOCAL_NORM`s annotated.
     pub(crate) pointer_scratch: nativeview_abi::EventBatchBuf,
+    /// Reused batch of the events core gestures emit between samples (long press, fling
+    /// `Scroll` events).
+    pub(crate) gesture_scratch: nativeview_abi::EventBatchBuf,
     /// Live OS gesture settings (`set_gesture_settings`, resolved against `GESTURE_POLICY`).
     pub(crate) gesture: nativeview_abi::runtime::NvGestureSettings,
     /// `NvSceneView::scene_epoch`: bumped by every scene reset.

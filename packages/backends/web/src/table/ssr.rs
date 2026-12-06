@@ -3,8 +3,8 @@
 use core::fmt::Write as _;
 
 use nativeview_tables::tables::{
-    DebugId, DragDrop, Interaction, Layout, Overlay, OverlayFlags, PointerCaptureMode,
-    PointerEvents, Scroll, TextContent, Transform, Typography, Visibility, Visual,
+    DebugId, DragDrop, Interaction, Layout, Overlay, OverlayFlags, PointerCaptureMode, Scroll,
+    TextContent, Transform, Typography, Visibility, Visual,
 };
 use nativeview_store::{NodeId, NodeStore};
 
@@ -179,11 +179,7 @@ impl WebStoreRenderer {
             crate::css::write_user_select_css(t.user_select(), &mut style);
         }
         if let Some(inter) = store.try_row::<Interaction>(node) {
-            match inter.pointer_events() {
-                None => {}
-                Some(PointerEvents::Auto) => style.push_str("pointer-events:auto;"),
-                Some(PointerEvents::None) => style.push_str("pointer-events:none;"),
-            }
+            crate::css::write_interaction_css(inter, &mut style);
         }
         if store.has::<Scroll>(node) {
             style.push_str("overflow:auto;");

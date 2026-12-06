@@ -70,6 +70,24 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.replica.backend().needs_next_frame() || self.debug_overlay.needs_next_frame()
     }
 
+    /// Whether a core gesture deadline (long press) is due at `now_ms`, or a new one waits to be
+    /// armed on this clock.
+    #[inline]
+    fn gestures_due(&self, now_ms: u64) -> bool {
+        self.replica.backend().gesture_demand(now_ms).normalize() == TickDemand::NextFrame
+    }
+
+    /// Fires due core gesture deadlines (long press → `pointercancel` + `ContextMenu`) and
+    /// dispatches their events to the app.
+    fn tick_gestures(&mut self, now_ms: u64) {
+        let mut events = EventBatchBuf::with_capacity(4, 0);
+        let r = {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            backend.tick_gestures(store, self.surface_id, now_ms, &mut events)
+        };
+        let _ = self.finalize_input_turn(&mut events, r.changed);
+    }
+
     /// Returns the aggregate [`TickDemand`] combining `SkiaBackend`, debug overlay, and
     /// `tick_hooks` at this session's monotonic clock.
     pub fn next_tick_demand(&mut self) -> TickDemand {
@@ -78,7 +96,7 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     /// Deterministic variant of [`Self::next_tick_demand`] at explicit `now_ms`.
     pub fn next_tick_demand_at(&mut self, now_ms: u64) -> TickDemand {
-        let mut demand = self.tick_hooks.next_demand(now_ms);
+        let mut demand = self.tick_hooks.next_demand(now_ms).merge(self.replica.backend().gesture_demand(now_ms));
         if self.needs_next_frame() {
             demand = demand.merge(TickDemand::NextFrame);
         }
@@ -95,10 +113,10 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// `AfterMs(ms)`) at explicit `now_ms`.
     pub fn tick_demand_dt(&mut self, dt_s: f32, now_ms: u64, track_a11y: bool) -> TickDemand {
         let backend_due = self.needs_next_frame();
-        let hooks_due = self.tick_hooks.has_due(now_ms);
+        let hooks_due = self.tick_hooks.has_due(now_ms) || self.gestures_due(now_ms);
         if !backend_due && !hooks_due {
             self.frame_clock.reset();
-            return self.tick_hooks.next_demand(now_ms);
+            return self.next_tick_demand_at(now_ms);
         }
         self.tick_animations_with_dt(dt_s, now_ms, track_a11y, backend_due)
     }
@@ -112,9 +130,9 @@ impl<A: DesktopApp> DesktopSession<A> {
     pub fn tick_animations_demand_for_a11y(&mut self, track_a11y: bool) -> TickDemand {
         let now_ms = self.monotonic_now_ms();
         let backend_due = self.needs_next_frame();
-        let hooks_due = self.tick_hooks.has_due(now_ms);
+        let hooks_due = self.tick_hooks.has_due(now_ms) || self.gestures_due(now_ms);
         let Some(dt_s) = self.frame_clock.step(backend_due || hooks_due) else {
-            return self.tick_hooks.next_demand(now_ms);
+            return self.next_tick_demand_at(now_ms);
         };
         self.tick_animations_with_dt(dt_s, now_ms, track_a11y, backend_due)
     }
@@ -126,6 +144,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         track_a11y: bool,
         backend_due: bool,
     ) -> TickDemand {
+        if self.gestures_due(now_ms) {
+            self.tick_gestures(now_ms);
+        }
         let mut hooks_changed = false;
         if self.tick_hooks.has_due(now_ms) {
             let tick_hooks = &mut self.tick_hooks;
@@ -211,8 +232,8 @@ impl<A: DesktopApp> DesktopSession<A> {
             self.rasterize_current();
         }
 
-        let mut demand = self.tick_hooks.next_demand(now_ms);
-        if frame_animating || scroll_animating || overlay_flashing || self.needs_next_frame() {
+        let mut demand = self.next_tick_demand_at(now_ms);
+        if frame_animating || scroll_animating || overlay_flashing {
             demand = demand.merge(TickDemand::NextFrame);
         }
         if demand != TickDemand::NextFrame {

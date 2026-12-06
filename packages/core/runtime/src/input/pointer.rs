@@ -2,7 +2,7 @@
 //! the runtime input funnel, plus the live OS gesture settings.
 
 use nativeview_abi::runtime::NvGestureSettings;
-use nativeview_abi::{EventBatchBuf, ValidatedEvents};
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs, ValidatedEvents};
 use nativeview_engine::ext::input::{annotate_pointer_norms, needs_pointer_norms};
 use nativeview_engine::tracker::{PointerCaptureRequest, MAX_ACTIVE_POINTERS};
 use nativeview_layout::PointerOutcomeFlags;
@@ -16,8 +16,10 @@ pub(crate) struct PreparedPointers {
     /// The batch to dispatch (raw samples resolved, norms annotated); `None`: dispatch as is.
     pub(crate) batch: Option<EventBatchBuf>,
     pub(crate) outcome: PointerOutcomeFlags,
-    /// A pseudo-state (`:hover` / `:active`) changed: republish.
+    /// A pseudo-state (`:hover` / `:active`) or a core scroll drag changed the scene: republish.
     pub(crate) scene_dirty: bool,
+    /// A core gesture needs frames (a long press to arm, a fling to animate).
+    pub(crate) gesture_pending: bool,
 }
 
 impl RuntimeInner {
@@ -31,6 +33,7 @@ impl RuntimeInner {
             batch: None,
             outcome: PointerOutcomeFlags::empty(),
             scene_dirty: false,
+            gesture_pending: false,
         };
         if !raw && !(has_scene && needs_pointer_norms(events)) {
             return prepared;
@@ -46,9 +49,11 @@ impl RuntimeInner {
                     && let Some(r) = scene.resolve_pointer(store, &ev, &mut out)
                 {
                     prepared.outcome.insert(r.outcome);
-                    prepared.scene_dirty |= r.changed;
+                    prepared.scene_dirty |= r.changed || r.scrolled;
+                    prepared.gesture_pending |= r.animating;
                 }
             }
+            prepared.gesture_pending |= state.scene.as_ref().is_some_and(|s| !s.gesture_demand(0).is_idle());
         } else {
             out.extend_from_validated(events);
         }
@@ -60,6 +65,33 @@ impl RuntimeInner {
         state.needs_publish |= prepared.scene_dirty;
         prepared.batch = Some(out);
         prepared
+    }
+
+    /// Fires due core gesture deadlines (long press → `pointercancel` + `ContextMenu`) and, after
+    /// a physics step (`stepped`), reports momentum `ScrollEvent::Scroll`s; both reach the app
+    /// like input. Zero allocations once the scratch batch is warm.
+    pub(crate) fn tick_gesture_events(&mut self, surface_id: SurfaceId, now_ms: u64, stepped: bool) {
+        if self.app.is_none() || self.state.scene.is_none() {
+            return;
+        }
+        let mut out = std::mem::take(&mut self.state.gesture_scratch);
+        out.clear();
+        let (store, _, state) = self.split_store_and_state();
+        if let Some(scene) = state.scene.as_mut() {
+            let r = scene.tick_gestures(store, surface_id, now_ms, &mut out);
+            state.needs_publish |= r.changed || r.scrolled;
+            if stepped {
+                let scene = &*scene;
+                let ts = TimestampUs(now_ms.saturating_mul(1_000));
+                scene.push_scroll_events(store, surface_id, ts, scene.last_physics_clamped_changed(), &mut out);
+            }
+        }
+        if !out.is_empty() {
+            let outcome = self.dispatch_app_events_with_outcome(surface_id, out.as_validated());
+            self.state.needs_render |= outcome.dirty;
+            self.state.needs_publish |= outcome.scene_dirty;
+        }
+        self.state.gesture_scratch = out;
     }
 
     /// Returns a prepared batch's buffer for reuse.
@@ -103,7 +135,7 @@ impl SurfaceRuntime {
         self.with_write(|inner| {
             inner.state.gesture = resolved;
             if let Some(scene) = inner.state.scene.as_mut() {
-                scene.set_max_pointers(resolved.max_pointers as usize);
+                scene.set_gesture_settings(resolved);
             }
             Ok(())
         })

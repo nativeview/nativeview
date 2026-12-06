@@ -2,7 +2,8 @@
 
 use nativeview_layout::{
     ScrollAxis, ScrollBoundsLookup, ScrollContainerCtx, ScrollDeltaResult, ScrollInputKind,
-    ScrollOffsets, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase, push_unique_node,
+    ScrollGestureEnd, ScrollOffsets, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase,
+    push_unique_node,
 };
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{OverscrollBehavior, Scroll};
@@ -188,11 +189,13 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
         store: &NodeStore,
         scroll: &mut ScrollOffsets,
         now_ms: ScrollTimestampMs,
-        cancelled: bool,
+        end: ScrollGestureEnd,
         out_visual: &mut Vec<NodeId>,
         out_clamped: &mut Vec<NodeId>,
     ) {
-        let allow_mom = self.synthetic_momentum;
+        let cancelled = end.cancelled;
+        // A core touch drag has no OS momentum to defer to: it always flings synthetically.
+        let allow_mom = self.synthetic_momentum || end.release_velocity.is_some();
         let reduced = self.reduced_motion;
         let min_fling = self.behavior.min_fling_velocity();
         for idx in 0..self.entry_len.0 {
@@ -201,6 +204,10 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
             let spring = resolve_spring(&self.behavior, store, id);
             let paused_x = now_ms.saturating_sub(self.entries[idx].x.last_input_ms);
             let paused_y = now_ms.saturating_sub(self.entries[idx].y.last_input_ms);
+            if let Some((vx, vy)) = end.release_velocity {
+                self.entries[idx].x.adopt_release_velocity(vx, paused_x);
+                self.entries[idx].y.adopt_release_velocity(vy, paused_y);
+            }
             let snap_x = self.entries[idx].x.finish_drag(
                 cancelled,
                 allow_mom,

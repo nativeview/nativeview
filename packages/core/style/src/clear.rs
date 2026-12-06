@@ -7,7 +7,7 @@ use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::{
     AlignItems, AlignSelf, ContainerType, Direction, Display, FlexWrap, GridItem, GridLayout,
     Interaction, JustifyContent, Layout, Overflow, OverflowAnchor, OverscrollBehavior,
-    PointerCaptureMode, Position, Responsive, Scroll, Transform, Typography, Visual,
+    PointerCaptureMode, Position, Responsive, Scroll, TouchAction, Transform, Typography, Visual,
 };
 
 use crate::mask::{
@@ -22,7 +22,7 @@ use crate::mask::{
     S_BORDER_WIDTH, S_FONT_SIZE, S_OPACITY, S_TEXT_COLOR, S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::override_mask::{
-    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE,
+    StyleOverrideMask, OVERRIDE_BACKGROUND_FILL, OVERRIDE_BOX_SHADOWS, OVERRIDE_CAPTURE_MODE, OVERRIDE_TOUCH_ACTION,
     OVERRIDE_CONTAINER_RULES, OVERRIDE_CURSOR, OVERRIDE_FLEX_WRAP, OVERRIDE_FONT_FAMILY,
     OVERRIDE_FONT_STYLE, OVERRIDE_FONT_WEIGHT, OVERRIDE_LINE_HEIGHT, OVERRIDE_OVERFLOW_ANCHOR,
     OVERRIDE_OVERFLOW_WRAP, OVERRIDE_OVERFLOW_X, OVERRIDE_OVERFLOW_Y, OVERRIDE_OVERSCROLL_X,
@@ -100,6 +100,13 @@ impl TypedStyle {
         {
             tx.edit::<Interaction>(node)
                 .capture_mode(PointerCaptureMode::None);
+        }
+        if (ov_extra & OVERRIDE_TOUCH_ACTION == 0)
+            && self.touch_action.is_some()
+            && next.is_none_or(|n| n.touch_action.is_none())
+            && tx.store().has::<Interaction>(node)
+        {
+            tx.edit::<Interaction>(node).touch_action(TouchAction::AUTO);
         }
         if (ov_extra & OVERRIDE_POINTER_EVENTS == 0)
             && self.pointer_events.is_some()

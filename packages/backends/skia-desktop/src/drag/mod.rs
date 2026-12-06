@@ -6,8 +6,9 @@ use std::path::PathBuf;
 
 use nativeview_abi::{
     DragDropEvent, DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind,
-    EventBatchBuf, EventFlags, NodeId, TimestampUs,
+    EventBatchBuf, EventFlags, InteractionEvent, NodeId, TimestampUs,
 };
+use nativeview_engine::tracker::PointerKey;
 use nativeview_backend_skia::{CursorKind, PaintLayer};
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{DragAcceptMask, DragDrop, DropEffect, TextContent};
@@ -21,12 +22,6 @@ use crate::{DesktopApp, DesktopHostError};
 pub(crate) mod os;
 #[cfg(test)]
 mod tests;
-
-/// Squared mouse drag activation slop (`GESTURE_POLICY::MOUSE_DRAG_SLOP_PX`, Euclidean).
-const DRAG_SLOP_SQ: f32 = {
-    let slop = nativeview_abi::runtime::MOUSE_DRAG_SLOP_PX as f32;
-    slop * slop
-};
 
 #[derive(Debug, Clone)]
 pub(crate) enum DragPhase {
@@ -297,7 +292,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         if let DragPhase::Pending { source, start_xy } = self.drag.phase {
             let dx = x - start_xy.0;
             let dy = y - start_xy.1;
-            if dx * dx + dy * dy < DRAG_SLOP_SQ {
+            // The core pointer stage's mouse drag slop (`NvGestureSettings`, Euclidean).
+            let slop = self.replica.backend().gesture_settings().mouse_drag_slop_px;
+            if dx * dx + dy * dy < slop * slop {
                 self.drag.events_scratch = events;
                 return Ok(None);
             }
@@ -306,10 +303,11 @@ impl<A: DesktopApp> DesktopSession<A> {
                 self.drag.events_scratch = events;
                 return Ok(None);
             }
-            // Cancel `:active` press so `PointerUp` NEVER synthesizes a stray `Press`.
+            // W3C: starting a drag operation cancels the pointer (`pointercancel`, no `:active`,
+            // no `Press`); its later samples belong to the drag until the drop ends it.
             {
                 let (store, backend) = self.replica.store_and_backend_mut();
-                let _ = backend.clear_active_press(store);
+                let _ = backend.take_over_pointer(store, PointerKey::MOUSE, self.surface_id, ts, &mut events);
             }
             let session_id = self.drag.alloc_session_id();
             let (payload, payload_bytes, allowed_effects, ghost_label) =
@@ -474,6 +472,8 @@ impl<A: DesktopApp> DesktopSession<A> {
             let end_meta = internal_drag_meta(session_id, source, end_effect, allowed_effects, end_flags);
             events.push_drag_end(self.surface_id, end_node, ts, x, y, end_meta, drag_flags(modifiers, EventFlags::EMPTY));
         }
+        // The drop ends the taken-over mouse pointer in the core stage (no events).
+        let _ = self.resolve_mouse(&mut events, InteractionEvent::PointerUp, x, y, 0, modifiers);
         let res = self.finalize_input_turn(&mut events, true);
         self.drag.events_scratch = events;
         Ok(Some(res?))
@@ -493,6 +493,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
 
         let prev = std::mem::replace(&mut self.drag.phase, DragPhase::Idle);
+        let internal = matches!(prev, DragPhase::ActiveInternal { .. });
         self.drag.clear_ghost();
         let (x, y) = self.cursor_logical;
         let ts = TimestampUs(now_us());
@@ -536,6 +537,10 @@ impl<A: DesktopApp> DesktopSession<A> {
                 }
             }
             DragPhase::Idle | DragPhase::Pending { .. } => {}
+        }
+        if internal {
+            let mods = self.modifiers;
+            let _ = self.resolve_mouse(&mut events, InteractionEvent::PointerCancel, x, y, 0, mods);
         }
 
         let res = self.finalize_input_turn(&mut events, true);

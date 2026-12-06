@@ -142,6 +142,7 @@ impl TypedStyle {
         merge_arc_rules(&mut self.container_rules, &other.container_rules);
         if let Some(v) = other.cursor { self.cursor = Some(v); }
         if let Some(v) = other.capture_mode { self.capture_mode = Some(v); }
+        if let Some(v) = other.touch_action { self.touch_action = Some(v); }
         if let Some(v) = other.pointer_events { self.pointer_events = Some(v); }
         merge_arc_rules(&mut self.state_rules, &other.state_rules);
         self

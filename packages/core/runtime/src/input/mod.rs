@@ -97,6 +97,9 @@ pub struct InputDispatchOutcome {
     /// What the pointer-resolution stage did with the batch's raw pointer samples
     /// (`NV_POINTER_OUTCOME_*`, bits 8.. of the `dispatch_events_ex` disposition word).
     pub pointer: nativeview_layout::PointerOutcomeFlags,
+    /// A core gesture needs frames without a state change: a long press to arm or a fling to
+    /// animate (the host learns the pace from the next `tick_ex`).
+    pub gesture_pending: bool,
 }
 
 impl InputDispatchOutcome {
@@ -105,6 +108,12 @@ impl InputDispatchOutcome {
     #[inline]
     pub const fn any_changed(self) -> bool {
         self.dirty || self.scene_dirty
+    }
+
+    /// Whether the host must tick soon: a change to publish or a pending core gesture.
+    #[inline]
+    pub const fn needs_tick(self) -> bool {
+        self.any_changed() || self.gesture_pending
     }
 }
 
@@ -430,7 +439,7 @@ impl SurfaceRuntime {
                 let outcome = inner.dispatch_app_events_with_outcome(surface_id, events);
                 inner.state.needs_render |= outcome.dirty;
                 inner.state.needs_publish |= outcome.scene_dirty;
-                return Ok((outcome, outcome.any_changed()));
+                return Ok((outcome, outcome.needs_tick()));
             }
             if let Some(pair) = inner.pair.as_ref() {
                 let _ = pair.send_events(events);

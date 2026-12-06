@@ -374,6 +374,7 @@ impl RuntimeBuilder {
                 state: SurfaceState {
                     headless: self.headless,
                     pointer_scratch: nativeview_abi::EventBatchBuf::new(),
+                    gesture_scratch: nativeview_abi::EventBatchBuf::new(),
                     gesture: nativeview_abi::runtime::NvGestureSettings::DEFAULT,
                     frame_id: FrameId::ZERO,
                     scene_epoch: 0,
