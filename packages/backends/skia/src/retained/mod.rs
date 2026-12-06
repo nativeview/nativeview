@@ -116,6 +116,21 @@ impl CompositorScene {
         &self.chunks
     }
 
+    /// Returns `id`'s retained visual/damage bounds rect (border box inflated outward by any
+    /// positive outline extent `ceil(max(0, outline_offset + outline_width))`).
+    #[inline]
+    pub fn chunk_visual_bounds(&self, id: NodeId) -> Option<nativeview_engine::LayoutRect> {
+        let cidx = self.live_chunk_idx(id)?;
+        let tf = self.props.transforms[cidx.index()];
+        let pad = f32::from(self.props.effects[cidx.index()].outline_outset_px);
+        Some(nativeview_engine::LayoutRect {
+            x: tf.base_x - pad,
+            y: tf.base_y - pad,
+            width: tf.width + pad * 2.0,
+            height: tf.height + pad * 2.0,
+        })
+    }
+
     #[inline]
     pub fn reset_stats(&mut self) {
         self.stats = SceneSyncStats::default();

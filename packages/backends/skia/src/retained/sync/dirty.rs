@@ -17,7 +17,7 @@ use crate::retained::{
     chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText},
     emit::{compute_inherit_hash, SceneSyncEnv},
     paragraph_arena::lift_inline_to_paragraph,
-    property_tree::{ChunkIdx, TF_IS_STICKY},
+    property_tree::{outline_outset_px_of, ChunkIdx, TF_IS_STICKY},
     CompositorScene, SceneDirtyKind,
 };
 use crate::display_list::{
@@ -466,6 +466,7 @@ impl CompositorScene {
             let eff = &mut self.props.effects[cidx.index()];
             let prev_hidden = eff.effective_hidden;
             eff.opacity = style.opacity;
+            eff.outline_outset_px = outline_outset_px_of(&style);
             eff.effective_hidden = effective_hidden;
 
             if !is_layout {

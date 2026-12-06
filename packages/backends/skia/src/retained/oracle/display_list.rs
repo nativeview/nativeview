@@ -13,7 +13,8 @@ use nativeview_layout::{
 };
 use nativeview_store::{NodeStore, Rgba};
 use nativeview_tables::tables::{
-    is_translucent_opacity, BackgroundFillRes, BoxShadows, Overlay, Scroll, TextContent, Visual,
+    is_translucent_opacity, BackgroundFillRes, BoxShadows, OutlineOuterBox, Overlay, Scroll,
+    TextContent, Visual,
 };
 
 use crate::display_list::{
@@ -21,6 +22,7 @@ use crate::display_list::{
     is_node_display_none_effective, resolve_node_text_style,
 };
 use crate::frame_hook::SkiaFrameHooks;
+use crate::retained::property_tree::outline_outset_px_of;
 use crate::retained::sync::SkiaStackingStyleSource;
 use crate::retained::ResolvedChunkText;
 use crate::table_system::SkiaTableRegistry;
@@ -352,7 +354,13 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         }
 
         let clip_rect = self.current_clip_rect();
-        let in_clip = any_tf || (!self.is_clipped_empty() && intersects_clip(clip_rect, world_rect, 1.0));
+        let in_clip = any_tf
+            || (!self.is_clipped_empty()
+                && intersects_clip(
+                    clip_rect,
+                    world_rect,
+                    1.0 + f32::from(outline_outset_px_of(&style)),
+                ));
 
         let start = scope.items_start as usize;
         let end = start + scope.items_len.as_usize();
@@ -440,7 +448,13 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             return;
         }
         let clip_rect = self.current_clip_rect();
-        let in_clip = any_tf || (!self.is_clipped_empty() && intersects_clip(clip_rect, world_rect, 1.0));
+        let in_clip = any_tf
+            || (!self.is_clipped_empty()
+                && intersects_clip(
+                    clip_rect,
+                    world_rect,
+                    1.0 + f32::from(outline_outset_px_of(&style)),
+                ));
         self.emit_node_local(
             item.node_id,
             world_rect,
@@ -551,6 +565,29 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                         radius,
                         width: style.border_width,
                         color: style.border_color,
+                    });
+                }
+                if style.outline_color.a > 0
+                    && let Some(ob) = OutlineOuterBox::compute(
+                        rect.x,
+                        rect.y,
+                        rect.width,
+                        rect.height,
+                        radius,
+                        style.outline_width,
+                        style.outline_offset,
+                    )
+                {
+                    self.ops.push(PaintOp::StrokeRoundedRect {
+                        rect: LayoutRect {
+                            x: ob.x,
+                            y: ob.y,
+                            width: ob.width,
+                            height: ob.height,
+                        },
+                        radius: ob.outer_radius,
+                        width: ob.stroke_width,
+                        color: style.outline_color,
                     });
                 }
             }

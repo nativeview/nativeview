@@ -314,8 +314,13 @@ fn replay_scope_tree<S: ReplaySink>(
                 };
                 let clip_rect = active_clips.current_clip();
                 let clipped_empty = active_clips.is_empty_clip();
-                let in_clip =
-                    any_tf || (!clipped_empty && intersects_clip(clip_rect, world_rect, 1.0));
+                let in_clip = any_tf
+                    || (!clipped_empty
+                        && intersects_clip(
+                            clip_rect,
+                            world_rect,
+                            1.0 + f32::from(eff.outline_outset_px),
+                        ));
                 paint_chunk_ops(
                     scene,
                     &scene.chunks[cidx.index()],
@@ -430,7 +435,13 @@ fn enter_scope<S: ReplaySink>(
 
     let clip_rect = active_clips.current_clip();
     let clipped_empty = active_clips.is_empty_clip();
-    let in_clip = any_tf || (!clipped_empty && intersects_clip(clip_rect, world_rect, 1.0));
+    let in_clip = any_tf
+        || (!clipped_empty
+            && intersects_clip(
+                clip_rect,
+                world_rect,
+                1.0 + f32::from(eff.outline_outset_px),
+            ));
 
     let meta = &scene.chunks[ci];
     let has_fg_ops = (meta.fg_op_offset as usize) < (meta.op_len as usize);

@@ -10,7 +10,7 @@ use nativeview_layout::{
 use nativeview_store::{NodeStore, Rgba};
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::tables::{
-    BackgroundFillRes, BoxShadows, Position, Scroll, TextContent, Visual,
+    BackgroundFillRes, BoxShadows, OutlineOuterBox, Position, Scroll, TextContent, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -19,7 +19,8 @@ pub(crate) mod helpers;
 use super::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use super::paragraph_arena::{has_focused_inline_run, is_plain_single_run_paragraph};
 use super::property_tree::{
-    ClipNode, EffectNode, ScrollPropIdx, ScrollPropertyNode, TransformNode, TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
+    outline_outset_px_of, ClipNode, EffectNode, ScrollPropIdx, ScrollPropertyNode, TransformNode,
+    TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
 };
 use super::sync::SkiaStackingStyleSource;
 use crate::frame_hook::SkiaFrameHooks;
@@ -155,6 +156,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
 
         let effective_hidden = style_src.visibility_hidden(self.store, id, inherited_hidden);
         effect_node.opacity = style.opacity;
+        effect_node.outline_outset_px = outline_outset_px_of(style);
         effect_node.effective_hidden = effective_hidden;
     }
 
@@ -285,6 +287,29 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
                 radius,
                 width: style.border_width,
                 color: style.border_color,
+            });
+        }
+        if style.outline_color.a > 0
+            && let Some(ob) = OutlineOuterBox::compute(
+                local_rect.x,
+                local_rect.y,
+                local_rect.width,
+                local_rect.height,
+                radius,
+                style.outline_width,
+                style.outline_offset,
+            )
+        {
+            arenas.ops.push(LocalPaintOp::StrokeRoundedRect {
+                local_rect: LayoutRect {
+                    x: ob.x,
+                    y: ob.y,
+                    width: ob.width,
+                    height: ob.height,
+                },
+                radius: ob.outer_radius,
+                width: ob.stroke_width,
+                color: style.outline_color,
             });
         }
 

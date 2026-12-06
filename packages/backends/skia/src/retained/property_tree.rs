@@ -161,10 +161,13 @@ pub struct ClipNode {
     pub clips_children: bool,
 }
 
-/// Opacity & CSS visibility property node (strictly `Copy` POD, 1:1 with [`ChunkIdx`]).
+/// Opacity, outline visual-bounds expansion & CSS visibility property node (strictly `Copy` POD, 1:1 with [`ChunkIdx`]).
 #[derive(Debug, Clone, Copy)]
 pub struct EffectNode {
     pub opacity: f32,
+    /// Outward visual/damage bounds inflation in logical pixels caused by `Visual::outline_*`
+    /// (`ceil(max(0, outline_offset + outline_width))`, 0 when outline is absent or inset).
+    pub outline_outset_px: u16,
     pub effective_hidden: bool,
 }
 
@@ -172,8 +175,23 @@ impl Default for EffectNode {
     fn default() -> Self {
         Self {
             opacity: 1.0,
+            outline_outset_px: 0,
             effective_hidden: false,
         }
+    }
+}
+
+/// Computes `EffectNode::outline_outset_px` from a resolved [`nativeview_tables::snapshots::VisualSnapshot`].
+#[inline]
+pub(crate) fn outline_outset_px_of(style: &nativeview_tables::snapshots::VisualSnapshot) -> u16 {
+    if style.outline_color.a == 0 {
+        return 0;
+    }
+    let ext = nativeview_tables::tables::outline_outset_extent(style.outline_width, style.outline_offset);
+    if ext > 0.0 {
+        ext.ceil().min(f32::from(u16::MAX)) as u16
+    } else {
+        0
     }
 }
 
