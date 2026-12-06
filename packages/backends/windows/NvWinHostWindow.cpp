@@ -273,6 +273,10 @@ bool NvWinHostWindow::create(HINSTANCE instance, std::string* error) {
   if (hooks_.apply_window_style) {
     hooks_.apply_window_style(hwnd_, options_);
   }
+  // The core gesture arena owns touch long press: no OS press-and-hold right click / feedback.
+  (void)::SetPropW(hwnd_, L"MicrosoftTabletPenServiceProperty",
+                   reinterpret_cast<HANDLE>(static_cast<uintptr_t>(0x00000001u /* TABLET_DISABLE_PRESSANDHOLD */)));
+  report_gesture_settings();
   if (on_hwnd_ready_) {
     on_hwnd_ready_(options_.surface_id, hwnd_);
   }

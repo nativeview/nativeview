@@ -128,7 +128,8 @@ public final class NvSceneStore: ObservableObject {
         return id
     }
 
-    /// Innermost scroll container under `point` (honors hoisted top-layer overlays and modal blocking).
+    /// Innermost scroll container under `point` (honors hoisted top-layer overlays and modal
+    /// blocking): the target of wheel-like input (the watchOS Digital Crown).
     public func scrollTarget(at point: CGPoint) -> NodeId? {
         withTables { t -> NodeId? in
             let top = topLayerScrollResolution(in: t, at: point)

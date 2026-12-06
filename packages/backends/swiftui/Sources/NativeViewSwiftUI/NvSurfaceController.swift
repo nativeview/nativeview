@@ -261,6 +261,31 @@ public final class NvSurfaceController: ObservableObject {
         return changed
     }
 
+    /// The scene canvas's raw pointer forwarder (one per surface, so active contacts survive view
+    /// updates).
+    lazy var scenePointers = NvScenePointerForwarder(self)
+
+    /// Dispatches one untargeted raw pointer sample to the core pointer stage (which runs the
+    /// top-layer press, hit testing, capture, pseudo-states and the gesture arena) and pumps the
+    /// runtime, returning the `NV_POINTER_OUTCOME_*` bits (`0` on failure).
+    @discardableResult
+    public func dispatchPointerRaw(
+        _ event: InteractionEventId, x: Float, y: Float, pointerId: UInt32, button: Int = 0, buttons: UInt16 = 0,
+        pointerType: UInt8, ext: PointerExt? = nil
+    ) -> UInt32 {
+        var batch = EventBatchBuilder()
+        swap(&batch, &inboundBatch)
+        batch.clear()
+        batch.pushPointerRaw(surface: surfaceId, timestamp: NvEvent.nowUs(), event: event, x: x, y: y,
+                             pointerId: pointerId, flags: EventFlags().withPointerButton(UInt8(button & 7)),
+                             buttons: buttons, pointerType: pointerType, ext: ext)
+        let outcome = (try? batch.withRawBatch { try session.dispatchEx($0) })?.pointerOutcome ?? 0
+        batch.clear()
+        if inboundBatch.isEmpty { swap(&inboundBatch, &batch) }
+        pump()
+        return outcome
+    }
+
     @discardableResult
     public func dispatchEvents(_ events: [NvEvent]) -> Bool {
         guard !events.isEmpty else { return false }
@@ -294,16 +319,6 @@ public final class NvSurfaceController: ObservableObject {
 
     public func dispatchCommand(name: String, args: [String: Any] = [:]) {
         if let entries = try? NvBinValue.canonicalEntries(from: args) { dispatchCommand(name: name, value: .map(entries)) }
-    }
-
-    /// Dispatches one non-bubbling (`EventFlags.noBubble`) `"close"` custom event per node, in
-    /// order, as one batch (a light dismiss closing nested overlays together). No-op when empty.
-    public func dispatchClose(nodeIds: [NodeId]) {
-        _ = sendInboundBatch { batch in
-            let ts = NvEvent.nowUs()
-            for id in nodeIds where !id.isNull { batch.pushCustom(surface: surfaceId, node: id.raw, timestamp: ts, name: "close", data: EmptyCollection<UInt8>(), flags: .noBubble) }
-            return !batch.isEmpty
-        }
     }
 
     /// The focused node (raw `NodeId`, `0`: none), tracked from the `focus` / `blur` events this

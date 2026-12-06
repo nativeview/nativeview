@@ -240,6 +240,15 @@ class NvWinHostWindow {
   void on_paint();
   void sync_surface_size(float scale_override = 0.0f);
   void on_wheel(WPARAM wparam, LPARAM lparam, bool horizontal);
+  // Pointer input (NvWinHostWindowPointer.cpp): raw samples to the core pointer stage.
+  LRESULT on_mouse(UINT msg, WPARAM wparam, LPARAM lparam);
+  /// `WM_POINTER*` of a touch / pen contact; `false` for the mouse (handled as `WM_MOUSE*`).
+  bool on_pointer(UINT msg, WPARAM wparam);
+  /// Window deactivation: every pointer ends (W3C `pointercancel`).
+  void cancel_pointers();
+  void press_focus(float x, float y);
+  /// The live OS drag slop and double-click time for the core gesture arena.
+  void report_gesture_settings();
   void on_key(WPARAM wparam, LPARAM lparam, bool pressed);
   static void on_native_tab(void* user, bool reverse);
   static bool on_native_focus(void* user, uint32_t node_id);

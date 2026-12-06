@@ -282,12 +282,6 @@ public struct NvSceneCanvasView: View {
     public let backgroundColor: Color?
 
     @Environment(\.displayScale) private var displayScale
-    @State private var activeScroll: NodeId?
-    @State private var lastDrag: CGPoint?
-    /// The current press ran its pointer-DOWN top-layer step (`beginPress`).
-    @State private var pressBegan = false
-    /// A modal barrier swallowed the current press: no scroll, no activation below.
-    @State private var pressSwallowed = false
 
     public init(controller: NvSurfaceController, backgroundColor: Color? = nil) {
         self.controller = controller
@@ -399,11 +393,7 @@ public struct NvSceneCanvasView: View {
                 )
             }.accessibilityHidden(true)
             if capturesHits {
-                #if os(tvOS)
-                canvas.contentShape(Rectangle())
-                #else
-                canvas.contentShape(Rectangle()).gesture(sceneDragGesture())
-                #endif
+                canvas.contentShape(Rectangle()).nvScenePointerInput(controller.scenePointers)
             } else {
                 canvas.allowsHitTesting(false)
             }
@@ -429,55 +419,12 @@ public struct NvSceneCanvasView: View {
                 controller.dispatchEvent(NvTvRemoteCommand.select.makeKeyDownEvent(surfaceId: controller.surfaceId))
             }
             #else
-            canvas.gesture(sceneDragGesture())
+            canvas.nvScenePointerInput(controller.scenePointers)
             #endif
         }
     }
 
-    #if !os(tvOS)
-    private func sceneDragGesture() -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                if !pressBegan { beginPress(at: value.startLocation) }
-                guard !pressSwallowed else { return }
-                let dx = value.location.x - value.startLocation.x
-                let dy = value.location.y - value.startLocation.y
-                if activeScroll == nil && dx * dx + dy * dy >= 16 {
-                    activeScroll = store.scrollTarget(at: value.startLocation)
-                    lastDrag = value.startLocation
-                }
-                if let target = activeScroll {
-                    let prev = lastDrag ?? value.startLocation
-                    lastDrag = value.location
-                    scroll(target, by: CGVector(dx: prev.x - value.location.x, dy: prev.y - value.location.y))
-                }
-            }
-            .onEnded { value in
-                if !pressBegan { beginPress(at: value.startLocation) }
-                defer {
-                    activeScroll = nil
-                    lastDrag = nil
-                    pressBegan = false
-                    pressSwallowed = false
-                }
-                guard activeScroll == nil, !pressSwallowed else { return }
-                guard let hit = store.hitTest(at: value.location) else { return }
-                press(hit, at: value.location)
-            }
-    }
-
-    /// Pointer DOWN against the top layer (`TopLayerPolicy.pressOutcome`): every light-dismissed
-    /// overlay closes in one batch; a modal barrier swallows the whole press, a non-modal dismiss
-    /// lets it through.
-    private func beginPress(at point: CGPoint) {
-        pressBegan = true
-        var dismissed: [NodeId] = []
-        let outcome = store.topLayerPress(at: point) { dismissed.append($0) }
-        pressSwallowed = outcome.modalBarrier
-        if outcome.outcome == .lightDismiss { controller.dispatchClose(nodeIds: dismissed) }
-    }
-    #endif
-
+    /// Digital Crown scrolling (wheel-like input, not a pointer).
     private func scroll(_ node: NodeId, by delta: CGVector) {
         guard let offset = store.scroll(node, by: delta) else { return }
         controller.dispatchEvent(NvEvent(
@@ -485,6 +432,7 @@ public struct NvSceneCanvasView: View {
             payload: .scroll(x: Float(offset.x), y: Float(offset.y), contentWidth: 0, contentHeight: 0)))
     }
 
+    /// VoiceOver activation (not a pointer: no slop, no arena).
     private func press(_ node: NodeId, at location: CGPoint) {
         controller.dispatchEvent(NvEvent(
             surfaceId: controller.surfaceId, nodeId: node.raw, timestampUs: NvEvent.nowUs(), kind: .press,

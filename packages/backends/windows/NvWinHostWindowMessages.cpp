@@ -53,6 +53,7 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
       return 0;
     }
     case WM_SETTINGCHANGE: {
+      report_gesture_settings();  // drag rectangle / double-click time may have changed
       if (on_setting_change_) {
         std::string param_utf8;
         if (lparam != 0) {
@@ -123,38 +124,23 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
     case WM_SYSKEYDOWN: on_key(wparam, lparam, true); return 0;
     case WM_KEYUP:
     case WM_SYSKEYUP: on_key(wparam, lparam, false); return 0;
-    case WM_LBUTTONDOWN: {
-      const auto alive = alive_;
-      const float x = dip(GET_X_LPARAM(lparam)), y = dip(GET_Y_LPARAM(lparam));
-      ::SetFocus(hwnd_);    // clicking the surface blurs a focused text input (may destroy `this`)
-      if (!alive->load(std::memory_order_acquire)) return 0;
-      ::SetCapture(hwnd_);  // the release arrives here even outside the window
-      const uint32_t focus_id = host_->focus_target(x, y);
-      const bool focus_changed = host_->set_focused_node(focus_id);
-      if (!alive->load(std::memory_order_acquire)) return 0;
-      if (focus_changed) sync_a11y_now();
-      (void)host_->pointer_down(x, y);
-      return 0;
-    }
-    case WM_LBUTTONUP: {
-      const auto alive = alive_;
-      ::ReleaseCapture();
-      (void)host_->pointer_up(dip(GET_X_LPARAM(lparam)), dip(GET_Y_LPARAM(lparam)));
-      return 0;
-    }
+    case WM_LBUTTONDOWN:
+    case WM_LBUTTONUP:
+    case WM_RBUTTONDOWN:
+    case WM_RBUTTONUP:
+    case WM_MBUTTONDOWN:
+    case WM_MBUTTONUP:
+    case WM_MOUSEMOVE:
+    case WM_MOUSELEAVE: return on_mouse(msg, wparam, lparam);
+    case WM_POINTERDOWN:
+    case WM_POINTERUPDATE:
+    case WM_POINTERUP:
+    case WM_POINTERLEAVE:
+    case WM_POINTERCAPTURECHANGED:
+      if (on_pointer(msg, wparam)) return 0;
+      break;  // the mouse: DefWindowProc promotes it to WM_MOUSE*
     case WM_MOUSEWHEEL: on_wheel(wparam, lparam, false); return 0;
     case WM_MOUSEHWHEEL: on_wheel(wparam, lparam, true); return 0;
-    case WM_MOUSEMOVE:
-      if (!tracking_leave_) {
-        TRACKMOUSEEVENT tme{sizeof(TRACKMOUSEEVENT), TME_LEAVE, hwnd_, 0};
-        tracking_leave_ = ::TrackMouseEvent(&tme) != FALSE;
-      }
-      host_->pointer_move(dip(GET_X_LPARAM(lparam)), dip(GET_Y_LPARAM(lparam)));
-      return 0;
-    case WM_MOUSELEAVE:
-      tracking_leave_ = false;
-      host_->pointer_leave();
-      return 0;
     case WM_SETCURSOR:
       if (reinterpret_cast<HWND>(wparam) == hwnd_ && LOWORD(lparam) == HTCLIENT) {
         POINT pt{};  // where the cursor is now (not the last WM_MOUSEMOVE)
@@ -192,6 +178,11 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
       break;
     }
     case WM_ACTIVATE:
+      if (LOWORD(wparam) == WA_INACTIVE) {
+        const auto alive = alive_;
+        cancel_pointers();
+        if (!alive->load(std::memory_order_acquire)) return 0;
+      }
       if (LOWORD(wparam) == WA_INACTIVE && on_deactivate_) {
         const auto alive = alive_;
         const auto cb = on_deactivate_;
@@ -221,6 +212,7 @@ LRESULT NvWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPAR
       host_->set_on_scene_sync({});  // no UIA sync during teardown
       host_->set_on_post_sync({});
       revoke_drop_target();          // revoke OLE IDropTarget before destroying HWND
+      (void)::RemovePropW(hwnd_, L"MicrosoftTabletPenServiceProperty");
       destroy_a11y();                // detach UIA action callbacks before destroying HWND
       message_hook_ = {};
       on_hwnd_ready_ = {};

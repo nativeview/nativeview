@@ -105,21 +105,22 @@ void test_pointer_hover_links_and_picking() {
   q.press(q.center(kUnder) - QPointF(10, 0));
   q.release(QPointF(590.0, 190.0));
   NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kUnder) == 0u);
-  // Pointer down / up carry node-local points.
+  // Pointer down / up resolved by the core pointer stage carry surface points (W3C clientX / Y).
   const QRectF hover = item.nodeRect(kHover);
-  q.click(hover.topLeft() + QPointF(5, 6));
+  const QPointF down_at = hover.topLeft() + QPointF(5, 6);
+  q.click(down_at);
   NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_DOWN, kHover) == 1u &&
             app.count(NV_INTERACTION_EVENT_POINTER_UP, kHover) == 1u);
-  NV_CHECK(h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_DOWN)->ev, 0u) == 5.0f &&
-            h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_UP)->ev, 1u) == 6.0f);
+  NV_CHECK(h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_DOWN)->ev, 0u) == float(down_at.x()) &&
+            h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_UP)->ev, 1u) == float(down_at.y()));
 
-  // Hover: enter once, move with local points, leave when moving off; cursors follow.
+  // Hover: enter once, move, leave when moving off; cursors follow.
   q.move(hover.topLeft() + QPointF(3, 4));
   q.move(hover.topLeft() + QPointF(7, 8));
   NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_ENTER, kHover) == 1u &&
             app.count(NV_INTERACTION_EVENT_POINTER_MOVE, kHover) >= 2u);
-  NV_CHECK(h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_ENTER)->ev, 0u) == 3.0f &&
-            h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_MOVE)->ev, 1u) == 8.0f);
+  NV_CHECK(h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_ENTER)->ev, 0u) == float(hover.left() + 3.0) &&
+            h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_MOVE)->ev, 1u) == float(hover.top() + 8.0));
   NV_CHECK(item.cursor().shape() == Qt::OpenHandCursor);
   q.move(q.center(kLink));
   NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_LEAVE, kHover) == 1u &&

@@ -149,9 +149,15 @@ class NvQtQuickItem::Impl final : public QtHost {
   [[nodiscard]] QuickNodeView* pick(QPointF item_pos);
 
   // --- Input (NvQtQuickInput.cpp) -----------------------------------------------------------
-  void press(QPointF pos);
-  void release(QPointF pos);
-  void hover(QPointF pos, bool inside);
+  /// Forwards one OS sample to the core pointer stage as an untargeted raw sample; returns the
+  /// `NV_POINTER_OUTCOME_*` bits.
+  uint32_t pointer(NvInteractionEvent kind, QPointF pos, uint32_t id, uint8_t type, uint8_t button,
+                   uint16_t buttons);
+  /// Press focus of a primary press the core did not stop at a modal.
+  void press_focus(QPointF pos);
+  /// Cancels every active touch in the core (the OS cancelled or another item took the grab).
+  void cancel_touches();
+  void update_cursor(QPointF pos, bool inside);
   bool wheel(QPointF pos, QPointF delta);
   bool key(QKeyEvent& event);
   bool key_release(QKeyEvent& event);
@@ -222,8 +228,8 @@ class NvQtQuickItem::Impl final : public QtHost {
 
   // Input state.
   uint32_t focused_ = 0u;
-  uint32_t pressed_ = 0u;                // press target (activation on release over it)
-  std::vector<uint32_t> hovered_;        // hovered path, root-most first
+  std::vector<uint32_t> touches_;        // active touch point ids (cancelled on an ungrab)
+  bool mouse_pressed_ = false;           // a mouse button is down (an ungrab then cancels it)
   std::vector<uint8_t> focusable_facts_;  // live `SceneFact::Focusable` per slot
 
   [[nodiscard]] bool is_node_focusable(const QuickNodeView& v) const noexcept {

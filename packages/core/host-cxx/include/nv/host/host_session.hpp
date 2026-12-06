@@ -382,6 +382,25 @@ class HostSession {
     return dispatch(NvEventBatch{&ev, len != 0u ? reinterpret_cast<const uint8_t*>(text.data()) : nullptr, 1u, len});
   }
 
+  /// Dispatches one untargeted OS pointer sample (`push_pointer_raw`) to the core pointer stage,
+  /// which runs the top-layer press, hit testing, W3C capture, `:hover` / `:active`, `Press` and
+  /// the gesture arena (tap vs touch scroll drag vs long press), and pumps. Returns the
+  /// `NV_POINTER_OUTCOME_*` bits (`0` on failure): `CLAIMED | CONSUMED` means the scene keeps the
+  /// stream (stop native interception). Allocation-free once warm.
+  uint32_t dispatch_pointer_raw(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
+                                uint8_t button = 0u, uint16_t buttons = 0u, const NvPointerExt* ext = nullptr) {
+    raw_.clear();
+    const uint32_t flags = (static_cast<uint32_t>(button & 7u) << NV_EVENT_FLAG_BUTTON_SHIFT) & NV_EVENT_FLAG_BUTTON_MASK;
+    if (!raw_.push_pointer_raw(events_.surface_id, EventFactory::now_us(), kind, x, y, pointer_id, flags, buttons,
+                               pointer_type, ext)) {
+      return 0u;
+    }
+    uint32_t outcome = 0u;
+    if (runtime_.dispatch_events_ex(raw_.batch(), nullptr, nullptr, &outcome) != NV_RUNTIME_OK) return 0u;
+    (void)pump();
+    return outcome;
+  }
+
   /// Primary pointer DOWN against the top layer (`top_layer_press`): dispatches every
   /// light-dismissed overlay's `close` as one batch and pumps. The caller resyncs after a
   /// `LightDismiss` and swallows the press on `modal_barrier`. Allocation-free once warm.
@@ -517,6 +536,7 @@ class HostSession {
   std::shared_ptr<const EventSink> sink_;
   std::unique_ptr<OwnedEvents> drained_;
   OwnedEvents closes_;  // `press_top_layer`'s reused light-dismiss batch
+  OwnedEvents raw_;     // `dispatch_pointer_raw`'s reused sample batch
   EventFactory events_;
   FrameClock frame_clock_;
   NvTickOutcome last_tick_outcome_{};

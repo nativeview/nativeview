@@ -150,7 +150,8 @@ void test_scroll_containers() {
   const auto [cw, ch] = tree.content_size(node(host, kScroll));
   NV_CHECK(approx(cw, 320.0, 0.5) && approx(ch, 300.0, 0.5));
   // The button is below the fold: clipped out, not hit.
-  NV_CHECK(host.press_at(50.0f, 160.0f).node_id == 0u);
+  (void)click(host, 50.0f, 160.0f);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kButton) == 0u);
 
   // Wheel -> the runtime offset, the painted shift, a Scroll event with the content size.
   const int before = changes;
@@ -166,8 +167,9 @@ void test_scroll_containers() {
   NV_CHECK(approx(ry, 120.0, 0.5) && approx(rx, 0.0, 0.01));
   // The scrolled button is now on screen at its shifted position.
   NV_CHECK(approx(abs_rect(host, kButton).y, 150.0 - 120.0, 0.5));
-  NV_CHECK(host.press_at(50.0f, 45.0f).node_id == kButton);
-  NV_CHECK(approx(h::event_payload_f32(app.last(NV_INTERACTION_EVENT_PRESS)->ev, 1u), 15.0, 0.5));
+  (void)click(host, 50.0f, 45.0f);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kButton) == 1u);
+  NV_CHECK(approx(h::event_payload_f32(app.last(NV_INTERACTION_EVENT_PRESS)->ev, 1u), 45.0, 0.5));  // surface y
 
   // Clamped at the end of the content (max 200); past it, the wheel chains to the outer container.
   NV_CHECK(host.wheel_at(50.0f, 50.0f, 0.0f, 500.0f));

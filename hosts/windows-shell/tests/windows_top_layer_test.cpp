@@ -69,7 +69,7 @@ void test_top_layer_contract() {
 
   // Backdrop press: light dismiss, swallowed.
   app.events.clear();
-  NV_CHECK(host.pointer_down(630.0f, 410.0f) == 0u);
+  NV_CHECK((click(host, 630.0f, 410.0f) & NV_POINTER_OUTCOME_MODAL_BARRIER) != 0u);
   NV_CHECK(app.close_count(S::kModal) == 1u && app.count(NV_INTERACTION_EVENT_PRESS) == 0u);
 
   // Close: kept alive, background live again, focus back to the opener.
@@ -85,9 +85,9 @@ void test_top_layer_contract() {
   flush(host);
   NV_CHECK(host.visual_tree().top_layer().overlays().size() == 1u && !host.has_open_modal_overlay());
   app.events.clear();
-  NV_CHECK(host.press_at(10.0f, 10.0f).node_id == S::kTrigger);  // its anchor
+  (void)click(host, 10.0f, 10.0f);  // its anchor
   NV_CHECK(app.close_count() == 0u && app.count(NV_INTERACTION_EVENT_PRESS, S::kTrigger) == 1u);
-  (void)host.press_at(95.0f, 55.0f);
+  (void)click(host, 95.0f, 55.0f);
   NV_CHECK(app.close_count(S::kPopover) == 1u);
 }
 

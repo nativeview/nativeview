@@ -32,9 +32,22 @@ struct EmittedEvent {
 struct NvRnwComponentUserData : winrt::implements<NvRnwComponentUserData, winrt::Windows::Foundation::IInspectable> {
   std::shared_ptr<NvWinHost> host;
   rnw::EventEmitter event_emitter{nullptr};
+  rnw::ComponentView::PointerPressed_revoker pointer_pressed_revoker{};
+  rnw::ComponentView::PointerMoved_revoker pointer_moved_revoker{};
   rnw::ComponentView::PointerReleased_revoker pointer_released_revoker{};
+  rnw::ComponentView::PointerCanceled_revoker pointer_canceled_revoker{};
+  rnw::ComponentView::PointerExited_revoker pointer_exited_revoker{};
   rnw::ComponentView::Destroying_revoker destroying_revoker{};
 };
+
+/// `NV_POINTER_TYPE_*` of an RNW pointer device.
+uint8_t pointer_type(rnw_input::PointerDeviceType t) {
+  switch (t) {
+    case rnw_input::PointerDeviceType::Touch: return NV_POINTER_TYPE_TOUCH;
+    case rnw_input::PointerDeviceType::Pen: return NV_POINTER_TYPE_PEN;
+    default: return NV_POINTER_TYPE_MOUSE;
+  }
+}
 
 void write_event(rnw::IJSValueWriter const& writer, const EmittedEvent& e) {
   writer.WriteObjectBegin();
@@ -162,17 +175,38 @@ winrt::com_ptr<NvRnwComponentUserData> initialize_view_host(rnw_comp::ViewCompon
     (void)user_data->host->attach_interface(config.default_interface);
   }
 
-  user_data->pointer_released_revoker = view.PointerReleased(
-      winrt::auto_revoke, [weak](winrt::Windows::Foundation::IInspectable const& sender,
-                                 rnw_input::PointerRoutedEventArgs const& args) {
-        auto strong = weak.get();
-        auto comp_view = sender.try_as<rnw::ComponentView>();
-        // A strong host copy: the press may make JS destroy the view (`Destroying` resets `host`).
-        const std::shared_ptr<NvWinHost> host = strong ? strong->host : nullptr;
-        if (!host || !comp_view) return;
-        const auto pos = args.GetCurrentPoint(comp_view.Tag()).Position();
-        if (host->press_at(pos.X, pos.Y).dispatched) args.Handled(true);
-      });
+  // Every pointer sample goes to the core pointer stage untargeted (`NvWinHost::pointer`): it runs
+  // the top-layer press, hit testing, capture, `:hover` / `:active`, `Press` and the gesture
+  // arena. A stream the scene keeps (claimed / consumed) is handled, so RN's responders skip it.
+  const auto forward = [weak](NvInteractionEvent kind) {
+    return [weak, kind](winrt::Windows::Foundation::IInspectable const& sender,
+                        rnw_input::PointerRoutedEventArgs const& args) {
+      auto strong = weak.get();
+      auto comp_view = sender.try_as<rnw::ComponentView>();
+      // A strong host copy: the press may make JS destroy the view (`Destroying` resets `host`).
+      const std::shared_ptr<NvWinHost> host = strong ? strong->host : nullptr;
+      if (!host || !comp_view) return;
+      const auto point = args.GetCurrentPoint(comp_view.Tag());
+      const auto props = point.Properties();
+      const uint8_t type = pointer_type(args.Pointer().PointerDeviceType());
+      const uint32_t id = type == NV_POINTER_TYPE_MOUSE ? 1u : args.Pointer().PointerId();
+      const uint16_t buttons = static_cast<uint16_t>((props.IsLeftButtonPressed() ? 1u : 0u) |
+                                                     (props.IsRightButtonPressed() ? 2u : 0u) |
+                                                     (props.IsMiddleButtonPressed() ? 4u : 0u));
+      const uint8_t button = props.IsRightButtonPressed() && !props.IsLeftButtonPressed() ? 2u : 0u;
+      const auto pos = point.Position();
+      const uint32_t outcome = host->pointer(kind, pos.X, pos.Y, id, type, button, buttons);
+      if ((outcome & (NV_POINTER_OUTCOME_TARGETED | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED)) != 0u) {
+        args.Handled(true);
+      }
+    };
+  };
+  user_data->pointer_pressed_revoker = view.PointerPressed(winrt::auto_revoke, forward(NV_INTERACTION_EVENT_POINTER_DOWN));
+  user_data->pointer_moved_revoker = view.PointerMoved(winrt::auto_revoke, forward(NV_INTERACTION_EVENT_POINTER_MOVE));
+  user_data->pointer_released_revoker = view.PointerReleased(winrt::auto_revoke, forward(NV_INTERACTION_EVENT_POINTER_UP));
+  user_data->pointer_canceled_revoker =
+      view.PointerCanceled(winrt::auto_revoke, forward(NV_INTERACTION_EVENT_POINTER_CANCEL));
+  user_data->pointer_exited_revoker = view.PointerExited(winrt::auto_revoke, forward(NV_INTERACTION_EVENT_POINTER_LEAVE));
   user_data->destroying_revoker = view.Destroying(
       winrt::auto_revoke, [weak](winrt::Windows::Foundation::IInspectable const&, rnw::ComponentView const&) {
         if (auto strong = weak.get()) {

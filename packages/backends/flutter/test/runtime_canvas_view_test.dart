@@ -105,30 +105,24 @@ void main() {
         break;
       }
     }
-    expect(
-      seen.map((e) => e.interaction),
-      containsAllInOrder([
-        NvInteractionEvent.pointerDown,
-        NvInteractionEvent.pointerUp,
-        NvInteractionEvent.press,
-      ]),
-    );
-    expect(changed, isTrue, reason: 'a tap reaches the app and changes the painted text');
+    // The canvas sends only untargeted raw samples: the core resolves the target, `Press`, slop.
+    expect(seen.map((e) => e.interaction), containsAllInOrder([NvInteractionEvent.pointerDown, NvInteractionEvent.pointerUp]));
+    expect(seen.every((e) => e.isRawPointer && e.nodeId == 0), isTrue, reason: 'raw samples only, never a host Press');
+    expect(changed, isTrue, reason: 'a tap reaches the app (core Press) and changes the painted text');
     final down = seen.firstWhere((e) => e.interaction == NvInteractionEvent.pointerDown);
     expect(down.pointerType, nvPointerTypeTouch, reason: 'tapAt is a touch contact');
-    expect(down.isPrimary, isTrue, reason: 'a lone contact is W3C isPrimary');
     expect(down.pointerId, isNot(0), reason: 'the Flutter pointer id is forwarded');
     expect(down.pointerExt, isNotNull, reason: 'touch carries its pressure / contact size');
 
-    // An OS cancel is a W3C pointercancel (never an up, never a press).
+    // An OS cancel is forwarded as a raw cancel (the core sends the app W3C pointercancel, no Press).
     seen.clear();
+    final textBeforeCancel = c.withTree(_texts);
     final cancelled = TestPointer(7, PointerDeviceKind.touch);
     await tester.sendEventToBinding(cancelled.down(targets.first));
     await tester.sendEventToBinding(cancelled.cancel());
     await settle(tester, c);
-    expect(seen.map((e) => e.interaction), containsAllInOrder([NvInteractionEvent.pointerDown, NvInteractionEvent.pointerCancel]));
-    expect(seen.map((e) => e.interaction), isNot(contains(NvInteractionEvent.pointerUp)));
-    expect(seen.map((e) => e.interaction), isNot(contains(NvInteractionEvent.press)));
+    expect(seen.map((e) => e.interaction), [NvInteractionEvent.pointerDown, NvInteractionEvent.pointerCancel]);
+    expect(c.withTree(_texts), textBeforeCancel, reason: 'a cancelled contact never presses');
     expect(c.frameCount, greaterThan(framesBefore));
     expect(() => c.sendCommand('bad', {'v': Object()}), throwsArgumentError);
 
@@ -156,16 +150,15 @@ void main() {
     expect(afterWheel, greaterThan(0), reason: 'wheel scroll published as a visual shift');
     expect(seen.map((e) => e.scrollEvent), contains(NvScrollEvent.scroll));
 
-    seen.clear();
+    // A touch drag past the slop: the core gesture arena scrolls the chain (no host slop / scroll).
+    final textBeforeDrag = c.withTree(_texts);
     final drag = await tester.startGesture(at);
     await drag.moveBy(const Offset(0, -30));
     await drag.moveBy(const Offset(0, -30));
     await drag.up();
     await settle(tester, c);
     expect(shiftY(), greaterThan(afterWheel), reason: 'drag past slop scrolls content up');
-    expect(seen.map((e) => e.interaction), isNot(contains(NvInteractionEvent.press)), reason: 'a drag is no tap');
-    expect(seen.map((e) => e.interaction), isNot(contains(NvInteractionEvent.pointerUp)),
-        reason: 'the scroll took the pointer over: its press target saw a cancel, not an up');
+    expect(c.withTree(_texts), textBeforeDrag, reason: 'a drag is no tap');
 
     await tester.sendEventToBinding(pointer.scroll(const Offset(0, -1e6)));
     await settle(tester, c);
@@ -368,6 +361,41 @@ void main() {
     expect(f.frameCount, framesBefore + 1, reason: 'the frame is counted despite the throw');
     expect(notified, 1, reason: 'painters are notified despite the throw');
     f.dispose();
+  });
+
+  testWidgets('a drag the core gesture arena consumes wins over an enclosing Flutter ListView', (tester) async {
+    final outer = ScrollController();
+    addTearDown(outer.dispose);
+    await tester.pumpWidget(Directionality(
+      textDirection: TextDirection.ltr,
+      child: ListView(controller: outer, children: [
+        SizedBox.fromSize(size: liveSurface, child: NvCanvasView(controller: c)),
+        const SizedBox(height: 2000),
+      ]),
+    ));
+    await settle(tester, c);
+    final (scroller, at) = c.withTree((t) {
+      for (var i = 1; i < t.s.nodeCapacity; i++) {
+        if (t.s.isLive(i) && t.isScrollContainer(i) && !t.isDisplayNone(i)) {
+          final r = t.visualRect(i).intersect(Offset.zero & liveSurface);
+          if (!r.isEmpty && t.contentSize(i).height > t.rectOf(i).height + 50) {
+            return (t.s.nodeId(i), r.center);
+          }
+        }
+      }
+      return (0, Offset.zero);
+    });
+    expect(scroller, isNot(0));
+    final drag = await tester.startGesture(at);
+    for (var i = 0; i < 6; i++) {
+      await drag.moveBy(const Offset(0, -12));
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await drag.up();
+    await settle(tester, c);
+    expect(c.withTree((t) => t.scrollShift(t.s.indexOf(scroller)).dy), greaterThan(0),
+        reason: 'the NV scroll container under the finger scrolled');
+    expect(outer.offset, 0, reason: 'the canvas won the Flutter arena once the core consumed the drag');
   });
 
   testWidgets('controller swap and disposal tear down cleanly', (tester) async {

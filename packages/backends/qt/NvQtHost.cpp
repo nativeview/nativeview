@@ -507,6 +507,15 @@ bool QtHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, f
   return dispatch(session_->events().scroll(node_id, offset_x, offset_y, content_width, content_height));
 }
 
+uint32_t QtHost::dispatch_pointer_raw(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
+                                      uint8_t pointer_type, uint8_t button, uint16_t buttons) {
+  if (syncing_) return 0u;
+  const auto alive = alive_;
+  const uint32_t outcome = session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons);
+  if (alive->load(std::memory_order_acquire)) (void)sync();
+  return outcome;
+}
+
 bool QtHost::dispatch_pointer(uint32_t node_id, NvInteractionEvent kind, float x, float y) {
   return dispatch(session_->events().pointer(node_id, kind, x, y));
 }

@@ -82,21 +82,6 @@ struct NvLayeredSceneKey: Equatable {
 }
 
 public extension NvSceneStore {
-    /// Primary pointer-DOWN outcome at `point` against the open overlays (`TopLayerPolicy`):
-    /// `dismiss` receives every overlay to close (front to back; the caller sends them `"close"`
-    /// in one batch once this returns) and the caller swallows the press on a modal barrier.
-    func topLayerPress(at point: CGPoint, dismiss: (NodeId) -> Void = { _ in }) -> TopLayerPress {
-        // The press hit is the deepest painted node (the `nativeview_layout::top_layer_press` contract).
-        // When the runtime cannot answer, the hit is unknown, never "nothing hit": the policy is
-        // skipped instead of light-dismissing every overlay.
-        guard let painted = try? session.hitTestPainted(point) else { return .none }
-        let hit = painted.isNull ? nil : painted
-        return withTables { t in
-            t.scene.topLayer.pressOutcome(
-                x: Float(point.x), y: Float(point.y), hit: hit, tree: SceneTopLayerTree(t.scene), dismiss: dismiss)
-        } ?? .none
-    }
-
     /// The overlay the runtime closes for an unconsumed close-request key (the published
     /// `close_target` fact; `nil`: none).
     var closeRequestTarget: NodeId? { withTables { $0.scene.topLayer.closeTarget } ?? nil }

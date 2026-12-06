@@ -25,13 +25,6 @@ struct WinHostConfig {
   float scale_factor = 1.0f;
 };
 
-/// Outcome of a primary-button release at a surface point.
-struct PressResult {
-  uint32_t node_id = 0u;  // the pressed node (0: nothing pressable there)
-  bool dispatched = false;
-  bool changed = false;   // the press re-rendered the scene
-};
-
 /// Outcome of surface-level keyboard handling (`handle_key`).
 struct KeyResult {
   bool handled = false;
@@ -124,18 +117,14 @@ class NvWinHost {
   // --- Input (surface DIPs) -----------------------------------------------------------------
   bool simulate_press(uint32_t node_id, float x = 0.0f, float y = 0.0f);
   bool dispatch_custom(uint32_t node_id, std::string_view name, uint32_t flags = NV_EVENT_FLAG_NO_BUBBLE);
-  /// Primary button went down at `(x, y)` (the window captures the pointer); returns the press
-  /// target there (0: none).
-  uint32_t pointer_down(float x, float y);
-  /// Primary button released at `(x, y)`: presses the target only when it is the one the button
-  /// went down on (a drag off a button cancels), else reports nothing.
-  PressResult pointer_up(float x, float y);
-  /// `pointer_down` + `pointer_up` at one point (a tap).
-  PressResult press_at(float x, float y);
-  /// Press target at `(x, y)`: the nearest ancestor-or-self of the topmost node that takes
-  /// presses or is an openable link; 0 when none, or when any node on its ancestor chain is
-  /// disabled (a disabled container disables its contents).
-  [[nodiscard]] uint32_t press_target(float x, float y) const;
+  /// One untargeted OS pointer sample at surface `(x, y)` through the core pointer stage
+  /// (`HostSession::dispatch_pointer_raw`): the core runs the top-layer press, hit testing, W3C
+  /// capture, `:hover` / `:active`, `Press` and the gesture arena (tap vs touch scroll drag vs
+  /// long press). `pointer_id` is 1 for the mouse, the `WM_POINTER` id for touch / pen. Returns
+  /// the `NV_POINTER_OUTCOME_*` bits.
+  uint32_t pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id = 1u,
+                   uint8_t pointer_type = NV_POINTER_TYPE_MOUSE, uint8_t button = 0u, uint16_t buttons = 0u,
+                   const NvPointerExt* ext = nullptr);
   /// Focus target at `(x, y)`: the nearest non-disabled focusable ancestor-or-self, or 0.
   [[nodiscard]] uint32_t focus_target(float x, float y) const;
   /// True when `node_id` or any of its ancestors is disabled.
@@ -145,10 +134,6 @@ class NvWinHost {
   /// Scrolls the innermost scroll container under `(x, y)` that can still move by `(dx, dy)`
   /// (chaining outwards at its edges); `true` when one moved.
   bool wheel_at(float x, float y, float dx, float dy);
-  /// Pointer moved to `(x, y)`: `PointerLeave` / `PointerEnter` on hover-target changes and
-  /// `PointerMove` to subscribers.
-  void pointer_move(float x, float y);
-  void pointer_leave();
   /// `NV_CURSOR_KIND_*` at `(x, y)`: the nearest explicit cursor, `POINTER` over links, else `AUTO`.
   [[nodiscard]] uint8_t cursor_at(float x, float y) const;
   /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.
@@ -192,7 +177,6 @@ class NvWinHost {
   [[nodiscard]] bool is_loaded() const noexcept { return session_->has_app(); }
   /// The runtime's message for the last failed call on this thread.
   [[nodiscard]] std::string last_error() const { return session_->last_error(); }
-  [[nodiscard]] uint32_t hovered_node() const noexcept { return hovered_; }
   [[nodiscard]] uint32_t focused_node() const noexcept { return focused_; }
   [[nodiscard]] bool has_open_modal_overlay() const noexcept;
   [[nodiscard]] uint32_t active_drop_node() const noexcept { return active_drop_node_; }
@@ -211,11 +195,6 @@ class NvWinHost {
   void notify_if_changed(uint64_t before);
   /// Shows `node` scrolled to `(x, y)` and reports it (`Scroll` to subscribers).
   bool scrolled(const WinNodeVisual& node, float x, float y);
-  /// `kind` at surface `(x, y)` to `node`, in its local coordinates.
-  bool dispatch_pointer(uint32_t node, NvInteractionEvent kind, float x, float y);
-  /// Primary pointer DOWN light dismiss (`host::TopLayerPolicy::press_outcome`); `true` when the
-  /// press is swallowed (a modal barrier, or this host died in the `close` handler).
-  bool press_top_layer(float x, float y);
   /// After the outermost sync: the shared `host::settle_overlay_focus` (opener restore, modal trap,
   /// blur out of a closed modal).
   void settle_overlay_focus();
@@ -231,8 +210,6 @@ class NvWinHost {
   ChangeCallback on_change_;
   SceneSyncCallback on_scene_sync_;
   ChangeCallback on_post_sync_;
-  uint32_t hovered_ = 0u;
-  uint32_t pressed_ = 0u;  // `pointer_down` target
   uint32_t focused_ = 0u;  // logical keyboard / UIA focus target
   host::OverlayFocusRestore modal_focus_;
   bool settling_focus_ = false;  // `settle_overlay_focus` re-entrancy guard

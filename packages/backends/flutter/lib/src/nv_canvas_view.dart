@@ -16,6 +16,8 @@ import 'scene_painter.dart';
 import 'scene_tree.dart';
 import 'table_overlay.dart';
 
+part 'nv_canvas_arena.dart';
+
 class NvCanvasView extends StatefulWidget {
   const NvCanvasView({super.key, required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.overlays, this.autofocus = false})
       : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.');
@@ -259,23 +261,8 @@ class _NvCanvasSurface extends LeafRenderObjectWidget {
   }
 }
 
-final class _Gesture {
-  _Gesture(this.target, this.scroller, this.start, {this.primary = false, this.isPrimary = false, this.mouse = false});
 
-  final int? target;
-  final int? scroller;
-  final Offset start;
-
-  /// W3C `isPrimary`: a mouse, or the first contact of a multi-touch / pen interaction.
-  final bool isPrimary;
-  final bool mouse;
-
-  /// Started as a primary press: only it ends in a `Press` (a click is button 0 only).
-  final bool primary;
-  bool dragging = false;
-}
-
-class RenderNvCanvas extends RenderBox {
+class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
   RenderNvCanvas({required NvCanvasController controller, double devicePixelRatio = 1, double? touchSlop, Color? backgroundColor, NvScenePainter? painter, List<NvTablePainter>? tablePainters, List<NvTableLayerPainter>? layerPainters, Set<int>? suppressedOverlayNodes, this.focusNode})
       : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.'),
         _controller = controller, _dpr = devicePixelRatio, _background = backgroundColor,
@@ -286,8 +273,8 @@ class RenderNvCanvas extends RenderBox {
 
   NvCanvasController _controller;
 
-  /// Drag distance before a touch / pen press turns into a scroll (the device touch slop; a
-  /// mouse uses `NvGesturePolicy.mouseDragSlopPx`). Reported to the core pointer stage too.
+  /// The device touch slop, reported to the core gesture arena (which alone decides tap vs
+  /// drag).
   double _touchSlop;
   set touchSlop(double value) {
     if (value != _touchSlop) {
@@ -313,11 +300,10 @@ class RenderNvCanvas extends RenderBox {
   NvScenePainter _painter;
   bool _ownsPainter;
   final NvCanvasSemanticsAssembler _semantics = NvCanvasSemanticsAssembler();
-  final Map<int, _Gesture> _gestures = <int, _Gesture>{};
+  late final _NvArenaMember _arena = _NvArenaMember(this);
 
-  /// Scratch for the overlays one press light-dismisses, and its sink (both reused per press).
-  final List<int> _dismissed = <int>[];
-  late final void Function(int) _dismiss = _dismissed.add;
+  /// Trackpad pan-zoom pointers and the scroll container each one scrolls.
+  final Map<int, int> _panZoom = <int, int>{};
 
   NvCanvasController get controller => _controller;
   set controller(NvCanvasController value) {
@@ -328,8 +314,9 @@ class RenderNvCanvas extends RenderBox {
       _controller.removeListener(_onFrame);
       value.addListener(_onFrame);
     }
+    _arena.cancelAll();
+    _panZoom.clear();
     _controller = value;
-    _gestures.clear();
     _reportGestureSettings();
     markNeedsLayout();
     markNeedsSemanticsUpdate();
@@ -427,12 +414,14 @@ class RenderNvCanvas extends RenderBox {
   void detach() {
     _bindRepaints(false);
     _controller.removeListener(_onFrame);
-    _gestures.clear();
+    _arena.cancelAll();
+    _panZoom.clear();
     super.detach();
   }
 
   @override
   void dispose() {
+    _arena.dispose();
     _semantics.clear();
     if (_ownsPainter) {
       _painter.dispose();
@@ -472,7 +461,6 @@ class RenderNvCanvas extends RenderBox {
       return;
     }
     final p = event.localPosition;
-    final ts = event.timeStamp.inMicroseconds;
     switch (event) {
       case PointerScrollEvent(:final scrollDelta):
         // Through the signal resolver: only the innermost scrollable (this canvas or an
@@ -486,97 +474,74 @@ class RenderNvCanvas extends RenderBox {
         }
       case PointerPanZoomStartEvent(:final pointer):
         // Trackpad two-finger scroll (desktop): pan deltas scroll the container under the start.
-        _gestures[pointer] = _Gesture(null, c.scrollableAt(p), p)..dragging = true;
+        if (c.scrollableAt(p) case final scroller?) {
+          _panZoom[pointer] = scroller;
+        }
       case PointerPanZoomUpdateEvent(:final pointer, :final localPanDelta):
-        if (_gestures[pointer]?.scroller case final scroller?) {
+        if (_panZoom[pointer] case final scroller?) {
           c.scrollBy(scroller, -localPanDelta);
         }
       case PointerPanZoomEndEvent(:final pointer):
-        _gestures.remove(pointer);
-      case PointerDownEvent(:final pointer, :final buttons, :final kind):
-        // The core `PointerTable` bound: a contact beyond it is ignored, as the core refuses it.
-        if (_gestures.length >= NvGesturePolicy.maxActivePointers) {
-          return;
-        }
+        _panZoom.remove(pointer);
+      case PointerDownEvent():
         focusNode?.requestFocus();
-        // Light dismiss and focus move only on a primary press (W3C `isPrimary` with button 0, the
-        // Skia / Web rule): the first pointer of a gesture with the primary button alone. One
-        // deepest-painted hit feeds the top-layer policy and press focus. Like every host (the
-        // `nativeview_layout::top_layer_press` contract): the closes go first, then the press continues
-        // (focus, `pointerDown`) unless a modal stopped it, so a dismissing press is not swallowed.
-        // An unknown hit (the runtime could not answer) skips the policy and press focus rather
-        // than reading as "outside every overlay".
-        final mouse = kind == PointerDeviceKind.mouse;
-        final isPrimary = mouse || _gestures.isEmpty;
-        final primary = buttons == kPrimaryButton && _gestures.isEmpty;
-        if (c.pressHit(p) case final pressHit?) {
-          _dismissed.clear();
-          final press = c.topLayerPress(p, pressHit, _dismiss);
-          if (primary && press.outcome == OverlayPress.lightDismiss) {
-            c.dispatchClose(_dismissed);
-          }
-          if (press.modalBarrier) {
-            return;
-          }
-          if (primary) {
-            c.focusOnPress(pressHit);
-          }
-        }
-        final g = _gestures[pointer] =
-            _Gesture(c.hitTest(p), c.scrollableAt(p), p, primary: primary, isPrimary: isPrimary, mouse: mouse);
-        if (g.target case final target?) {
-          c.dispatch([_pointer(NvInteractionEvent.pointerDown, target, event, g, button: _button(buttons))]);
-        }
-      case PointerMoveEvent(:final pointer, :final delta):
-        final g = _gestures[pointer];
-        if (g == null) {
-          return;
-        }
-        final slop = g.mouse ? NvGesturePolicy.mouseDragSlopPx.toDouble() : _touchSlop;
-        if (!g.dragging && g.scroller != null && (p - g.start).distance >= slop) {
-          g.dragging = true;
-          // The scroll takes the pointer over: the press target sees a cancel, not an up.
-          if (g.target case final target?) {
-            c.dispatch([_pointer(NvInteractionEvent.pointerCancel, target, event, g)]);
-          }
-        }
-        if (g.dragging) {
-          c.scrollBy(g.scroller!, -delta);
-        } else if (g.target case final target?) {
-          c.dispatch([_pointer(NvInteractionEvent.pointerMove, target, event, g)]);
-        }
-      case PointerUpEvent(:final pointer):
-        final g = _gestures.remove(pointer);
-        final target = g?.target;
-        if (g == null || target == null || g.dragging) {
-          return;
-        }
-        c.dispatch([
-          _pointer(NvInteractionEvent.pointerUp, target, event, g),
-          if (g.primary && c.hitTest(p) == target) RuntimeEvent.press(target, p.dx, p.dy, timestampUs: ts),
-        ]);
-      case PointerCancelEvent(:final pointer):
-        final g = _gestures.remove(pointer);
-        if (g != null && !g.dragging && g.target != null) {
-          c.dispatch([_pointer(NvInteractionEvent.pointerCancel, g.target!, event, g)]);
-        }
+        _arena.addPointer(event);
+      case PointerHoverEvent():
+        // Hover-capable pointers move `:hover` in the core without a press.
+        _forward(event, NvInteractionEvent.pointerMove, 0);
       default:
     }
   }
 
-  /// One targeted pointer event with the OS pointer id, kind, W3C `isPrimary` and, for touch /
-  /// stylus, the normalized pressure and contact size.
-  static RuntimeEvent _pointer(NvInteractionEvent kind, int target, PointerEvent e, _Gesture g, {int button = 0}) {
+  /// Forwards OS sample [e] to the core pointer stage as an untargeted raw sample (the core
+  /// runs the top-layer press, hit test, capture, pseudo-states and the gesture arena),
+  /// returning the `NV_POINTER_OUTCOME_*` bits. The mouse is W3C pointer 1; touch / pen keep
+  /// Flutter's contact id.
+  int _forward(PointerEvent e, NvInteractionEvent kind, int button) {
+    final c = _controller;
+    if (c.isDisposed) {
+      return 0;
+    }
+    final mouse = e.kind == PointerDeviceKind.mouse;
     final p = e.localPosition;
-    return RuntimeEvent.pointer(kind, target, p.dx, p.dy,
-        pointerId: e.pointer,
+    return c.dispatchPointer(RuntimeEvent.pointerRaw(kind, p.dx, p.dy,
+        pointerId: mouse ? 1 : e.pointer,
         button: button,
         pointerButtons: e.buttons,
         pointerType: _pointerType(e.kind),
-        isPrimary: g.isPrimary,
-        pointerExt: g.mouse ? null : _ext(e),
-        timestampUs: e.timeStamp.inMicroseconds);
+        pointerExt: mouse ? null : _ext(e),
+        timestampUs: e.timeStamp.inMicroseconds));
   }
+
+  /// Cancels contact [pointer] in the core: an enclosing Flutter recognizer took it.
+  void _cancel(int pointer, PointerDeviceKind kind) {
+    if (!_controller.isDisposed) {
+      _controller.dispatchPointer(RuntimeEvent.pointerRaw(NvInteractionEvent.pointerCancel, 0, 0,
+          pointerId: kind == PointerDeviceKind.mouse ? 1 : pointer, pointerType: _pointerType(kind)));
+    }
+  }
+
+  /// Press focus for a primary press the core did not stop at a modal: the engine's press-focus
+  /// rule over the deepest painted node ([NvCanvasController.pressHit]).
+  void _focusOnPress(Offset p) {
+    if (_controller.pressHit(p) case final hit?) {
+      _controller.focusOnPress(hit);
+    }
+  }
+
+  @override
+  MouseCursor get cursor => MouseCursor.defer;
+
+  @override
+  PointerEnterEventListener? get onEnter => null;
+
+  /// The mouse left the canvas: the core drops `:hover` (a captured drag keeps its capture).
+  @override
+  PointerExitEventListener? get onExit => _onExit;
+  late final PointerExitEventListener _onExit = (e) => _forward(e, NvInteractionEvent.pointerLeave, 0);
+
+  @override
+  bool get validForMouseTracker => attached;
 
   static int _pointerType(PointerDeviceKind kind) => switch (kind) {
         PointerDeviceKind.touch => nvPointerTypeTouch,

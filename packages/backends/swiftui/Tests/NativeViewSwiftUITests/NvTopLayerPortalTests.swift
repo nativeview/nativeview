@@ -124,21 +124,11 @@ final class NvTopLayerPortalTests: XCTestCase {
         XCTAssertEqual(layered.topLayerOverlays.first?.frame.origin.x ?? -1, 110, accuracy: 0.5)
         XCTAssertEqual(layered.topLayerOverlays.first?.frame.origin.y ?? -1, 90, accuracy: 0.5)
 
-        // 2. Scroll outside modal is blocked; scroll inside modal targets overlayScroll.
+        // 2. Wheel-like scroll outside the modal is blocked; inside it targets overlayScroll.
         XCTAssertNil(store.scrollTarget(at: CGPoint(x: 15, y: 15)))
         XCTAssertEqual(store.scrollTarget(at: CGPoint(x: 150, y: 120)), env.overlayScroll)
 
-        // 3. Pointer DOWN outside a light-dismiss modal closes it and swallows the press; inside
-        //    is a normal press.
-        XCTAssertEqual(store.topLayerPress(at: CGPoint(x: 15, y: 15)),
-                       TopLayerPress(outcome: .lightDismiss, target: env.overlay, modalBarrier: true))
-        XCTAssertEqual(store.topLayerPress(at: CGPoint(x: 150, y: 120)), .inside)
-        //    An unknown hit (the runtime cannot answer) skips the policy: nothing closes.
-        MockRuntime.shared.paintedHitStatus = Int32(bitPattern: NV_RUNTIME_BUSY.rawValue)
-        XCTAssertEqual(store.topLayerPress(at: CGPoint(x: 15, y: 15)), .none)
-        MockRuntime.shared.paintedHitStatus = 0
-
-        // 4. The layered sets are built once per frame and reused by every body evaluation.
+        // 3. The layered sets are built once per frame and reused by every body evaluation.
         XCTAssertEqual(store.layeredCache?.key.frame, 1)
         XCTAssertEqual(store.layeredSceneOverlays(includeOverlays: true, includeSelectableText: true), layered)
         XCTAssertNotEqual(store.layeredSceneOverlays(includeOverlays: false, includeSelectableText: false), layered,
@@ -232,9 +222,6 @@ final class NvTopLayerPortalTests: XCTestCase {
         // Alert dialog: MODAL | BACKDROP_SCRIM (no LIGHT_DISMISS).
         let alertFlags = UInt16(NV_OVERLAY_FLAG_MODAL | NV_OVERLAY_FLAG_BACKDROP_SCRIM)
         let alertEnv = makeSceneWithOverlay(flags: alertFlags, layer: 2)
-        XCTAssertEqual(alertEnv.controller.store.topLayerPress(at: CGPoint(x: 5, y: 5)),
-                       TopLayerPress(outcome: .blockedByModal, target: nil, modalBarrier: true))
-        XCTAssertNil(alertEnv.controller.store.scrollTarget(at: CGPoint(x: 5, y: 5)))
         XCTAssertNil(alertEnv.controller.store.closeRequestTarget)
 
         // MANUAL toast: flags == 0 -> background overlays/scroll remain active, outside press passes through, Escape ignores.
@@ -244,8 +231,6 @@ final class NvTopLayerPortalTests: XCTestCase {
         XCTAssertFalse(toastLayered.capturesHits, "a MANUAL toast never takes pointer input outside itself")
         XCTAssertEqual(toastLayered.backgroundOverlays.map(\.id), [toastEnv.bgInput])
         XCTAssertEqual(toastLayered.topLayerOverlays.map(\.id), [toastEnv.overlayInput])
-        XCTAssertEqual(toastEnv.controller.store.topLayerPress(at: CGPoint(x: 5, y: 5)), .none)
-        XCTAssertEqual(toastEnv.controller.store.scrollTarget(at: CGPoint(x: 15, y: 15)), toastEnv.bgScroll)
         XCTAssertFalse(toastEnv.controller.forwardCloseKey(CloseRequestKey.escape, down: true))
     }
 

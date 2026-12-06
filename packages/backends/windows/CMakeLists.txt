@@ -26,6 +26,7 @@ if(NOT TARGET nv_backend_windows)
       NvWinHostWindow.cpp
       NvWinHostWindowA11y.cpp
       NvWinHostWindowMessages.cpp
+      NvWinHostWindowPointer.cpp
       NvWinD2DRenderer.cpp
       NvWinD2DShadow.cpp
     )

@@ -44,6 +44,13 @@ inline std::unique_ptr<NvWinHost> make_host(WinHostConfig config = {}) {
   return host;
 }
 
+/// A primary mouse click at surface `(x, y)` (raw down + up through the core pointer stage);
+/// returns the OR of both samples' `NV_POINTER_OUTCOME_*` bits.
+inline uint32_t click(NvWinHost& host, float x, float y) {
+  const uint32_t down = host.pointer(NV_INTERACTION_EVENT_POINTER_DOWN, x, y, 1u, NV_POINTER_TYPE_MOUSE, 0u, 1u);
+  return down | host.pointer(NV_INTERACTION_EVENT_POINTER_UP, x, y, 1u, NV_POINTER_TYPE_MOUSE, 0u, 0u);
+}
+
 /// Renders the `ScriptedApp`'s pending ops and mirrors them into the visual tree.
 inline void flush(NvWinHost& host) {
   (void)host.session().dispatch(ScriptedApp::flush_event(host.surface_id()));

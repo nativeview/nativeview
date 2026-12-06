@@ -134,6 +134,10 @@ class QtHost {
   bool dispatch(const NvEvent& ev);
   bool dispatch(NvEventBatch batch);
   bool simulate_press(uint32_t node_id, float x = 0.0f, float y = 0.0f);
+  /// One untargeted OS pointer sample through the core pointer stage
+  /// (`HostSession::dispatch_pointer_raw`), re-syncing views; returns `NV_POINTER_OUTCOME_*`.
+  uint32_t dispatch_pointer_raw(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
+                                uint8_t button = 0u, uint16_t buttons = 0u);
   bool dispatch_custom(uint32_t node_id, std::string_view name, uint32_t flags = NV_EVENT_FLAG_NO_BUBBLE);
   /// Primary pointer DOWN against the top layer (`HostSession::press_top_layer`: every
   /// light-dismissed overlay closes in one batch), resynced after a dismiss.

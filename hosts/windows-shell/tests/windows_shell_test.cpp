@@ -71,15 +71,15 @@ void test_counter_model_and_events() {
   const uint64_t before = tree.updated_count();
   const int changes_before = changes;
   const auto [ix, iy] = center(host, CounterApp::kIncrement);
-  const PressResult pressed = host.press_at(ix, iy);
-  NV_CHECK(pressed.node_id == CounterApp::kIncrement && pressed.dispatched && pressed.changed);
+  NV_CHECK((click(host, ix, iy) & NV_POINTER_OUTCOME_TARGETED) != 0u);
   NV_CHECK(text_of(host, CounterApp::kCount) == "Count: 1" && tree.find(CounterApp::kCount) == count_view);
   const uint64_t delta = tree.updated_count() - before;
   NV_CHECK(delta >= 1u && delta <= 3u && changes > changes_before);
   const auto [tx, ty] = center(host, CounterApp::kTitle);
-  NV_CHECK(host.press_at(tx, ty).node_id == 0u);    // not pressable
-  NV_CHECK(host.press_at(479.0f, 359.0f).node_id == 0u);  // column background
-  NV_CHECK(host.press_at(-5.0f, -5.0f).node_id == 0u);
+  (void)click(host, tx, ty);              // not pressable
+  (void)click(host, 479.0f, 359.0f);      // column background
+  (void)click(host, -5.0f, -5.0f);        // outside the surface
+  NV_CHECK(text_of(host, CounterApp::kCount) == "Count: 1");
   NV_CHECK(host.simulate_press(CounterApp::kIncrement));
   NV_CHECK(!host.simulate_press(CounterApp::kTitle));
   NV_CHECK(text_of(host, CounterApp::kCount) == "Count: 2");
@@ -235,7 +235,7 @@ void test_live_kitchen_sink_if_configured() {
   NV_CHECK(inc != 0u && reset != 0u && inc != reset);
   const auto tap = [&host](uint32_t id) {
     const auto [x, y] = center(host, id);
-    return host.press_at(x, y).dispatched;
+    return (click(host, x, y) & NV_POINTER_OUTCOME_TARGETED) != 0u;
   };
   NV_CHECK(tap(inc) && find_text("Count: 1") != nullptr);
   NV_CHECK(tap(inc) && find_text("Count: 2") != nullptr);

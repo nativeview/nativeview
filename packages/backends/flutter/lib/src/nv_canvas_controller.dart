@@ -237,6 +237,25 @@ class NvCanvasController extends ChangeNotifier {
     scheduleTick();
   }
 
+  /// Dispatches one untargeted raw pointer sample ([RuntimeEvent.pointerRaw]) to the core pointer
+  /// stage and schedules the follow-up tick, returning the `NV_POINTER_OUTCOME_*` bits (`0` when
+  /// disposed or failed) so the canvas can keep a stream the core claimed or consumed.
+  int dispatchPointer(RuntimeEvent sample) {
+    if (isDisposed) {
+      return 0;
+    }
+    final int outcome;
+    try {
+      outcome = session.dispatchEventsEx([sample]).pointerOutcome;
+    } on Exception catch (e, st) {
+      _report(e, st);
+      return 0;
+    }
+    onEvent?.call(sample);
+    scheduleTick();
+    return outcome;
+  }
+
   /// Scrolls container [nodeId] by [delta]; returns the clamped offset, reports it to the app as
   /// a `Scroll` event, and schedules the tick that publishes it.
   Offset? scrollBy(int nodeId, Offset delta) {
@@ -263,13 +282,6 @@ class NvCanvasController extends ChangeNotifier {
         final i = t.deepestAt(point, t.isScrollContainer, walk: _walk);
         return i == null ? null : t.s.nodeId(i);
       });
-
-  /// Dispatches a non-bubbling `"close"` custom event to every overlay of [nodeIds] (front to
-  /// back), in one batch.
-  void dispatchClose(List<int> nodeIds) {
-    final ts = _nowUs();
-    dispatch([for (final id in nodeIds) RuntimeEvent.custom(id, 'close', flags: nvEventFlagNoBubble, timestampUs: ts)]);
-  }
 
   /// The runtime's `close_target` scene fact of the latest published frame: the overlay an
   /// unconsumed `Escape` / `GoBack` key down closes (`0`: none). Drives the synchronous "consume
@@ -404,9 +416,9 @@ class NvCanvasController extends ChangeNotifier {
 
   /// The press hit at [point]: the runtime's deepest painted node (raw `NodeId`, `0`: nothing
   /// painted; `hit_test_painted`, which honors `pointer-events`, `visibility`, transforms, clips
-  /// and paragraph runs), hit-tested once per press and fed to both [topLayerPress] and
-  /// [focusOnPress]. `null` when unknown (disposed, or the runtime could not answer): the caller
-  /// skips the press policy instead of treating the press as outside every overlay.
+  /// and paragraph runs), hit-tested once per primary press for [focusOnPress] (the core pointer
+  /// stage runs the top-layer press itself). `null` when unknown (disposed, or the runtime could
+  /// not answer): the press then keeps focus where it is.
   int? pressHit(Offset point) {
     if (isDisposed) {
       return null;
@@ -417,12 +429,6 @@ class NvCanvasController extends ChangeNotifier {
       return null;
     }
   }
-
-  /// Outcome of a primary pointer DOWN at [point] on press hit [hit] against the open top-layer
-  /// overlays; [dismiss] receives every overlay a light dismiss closes, front to back.
-  TopLayerPress topLayerPress(Offset point, int hit, [void Function(int nodeId)? dismiss]) => isDisposed
-      ? (outcome: OverlayPress.none, target: 0, modalBarrier: false)
-      : withTree((t) => t.topLayerPress(point, hit, dismiss));
 
   /// `true` when [point] lands on a modal or scrim backdrop that blocks background scrolling.
   bool isBlockedByModalBackdrop(Offset point) => !isDisposed && withTree((t) => t.isBlockedByModalBackdrop(point, walk: _walk));

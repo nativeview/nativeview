@@ -251,34 +251,41 @@ void test_scene_inputs_and_pointer() {
   const std::vector<uint32_t> order = paint_order(host);
   const auto pos = [&order](uint32_t id) { return std::find(order.begin(), order.end(), id) - order.begin(); };
   NV_CHECK(pos(kBelow) < pos(kAbove) && pos(kColumn) < pos(kBelow));
-  NV_CHECK(host.press_at(330.0f, 30.0f).node_id == kAbove);
-  NV_CHECK(host.press_at(360.0f, 65.0f).node_id == kBelow);
+  (void)click(host, 330.0f, 30.0f);
+  (void)click(host, 360.0f, 65.0f);
   NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kAbove) == 1u &&
             app.count(NV_INTERACTION_EVENT_PRESS, kBelow) == 1u);
   const auto* press = app.last(NV_INTERACTION_EVENT_PRESS);
-  NV_CHECK(approx(h::event_payload_f32(press->ev, 0u), 40.0, 0.5) &&
-            approx(h::event_payload_f32(press->ev, 1u), 45.0, 0.5));  // node-local
+  NV_CHECK(approx(h::event_payload_f32(press->ev, 0u), 360.0, 0.5) &&
+            approx(h::event_payload_f32(press->ev, 1u), 65.0, 0.5));  // surface coordinates (W3C click)
 
-  // A press needs the same target under the button's down and up: dragging off cancels it.
+  // A press needs its release on the press chain: dragging off cancels it (core tracker).
   const size_t above_presses = app.count(NV_INTERACTION_EVENT_PRESS, kAbove);
-  NV_CHECK(host.pointer_down(330.0f, 30.0f) == kAbove);
-  NV_CHECK(host.pointer_up(5.0f, 5.0f).node_id == 0u &&
-            app.count(NV_INTERACTION_EVENT_PRESS, kAbove) == above_presses);
-  NV_CHECK(host.pointer_down(330.0f, 30.0f) == kAbove && host.pointer_up(335.0f, 35.0f).dispatched);
-  NV_CHECK(host.pointer_up(330.0f, 30.0f).node_id == 0u);  // no matching down
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_DOWN, 330.0f, 30.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 1u);
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_MOVE, 5.0f, 5.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 1u);
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_UP, 5.0f, 5.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 0u);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kAbove) == above_presses);
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_DOWN, 330.0f, 30.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 1u);
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_UP, 335.0f, 35.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 0u);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kAbove) == above_presses + 1u);
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_UP, 330.0f, 30.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 0u);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kAbove) == above_presses + 1u);  // no matching down
 
   // Disabled nodes, and everything inside them, take no press.
   const auto [dx, dy] = center(host, kDisabled);
-  NV_CHECK(host.press_at(dx, dy).node_id == 0u);
+  (void)click(host, dx, dy);
   const auto [ix, iy] = center(host, kInsideDisabled);
-  NV_CHECK(host.press_target(ix, iy) == 0u && host.press_at(ix, iy).node_id == 0u);
-  NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kInsideDisabled) == 0u);
+  (void)click(host, ix, iy);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kDisabled) == 0u &&
+            app.count(NV_INTERACTION_EVENT_PRESS, kInsideDisabled) == 0u);
   // Pressable link dispatches Press; inert node takes no press.
   const auto [lx, ly] = center(host, kLinkText);
-  const PressResult link = host.press_at(lx, ly);
-  NV_CHECK(link.node_id == kLink && link.dispatched);
+  (void)click(host, lx, ly);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS, kLink) == 1u);
   const auto [bx, by] = center(host, kBadLink);
-  NV_CHECK(host.press_at(bx, by).node_id == 0u);
+  const size_t presses = app.count(NV_INTERACTION_EVENT_PRESS);
+  (void)click(host, bx, by);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_PRESS) == presses);
   NV_CHECK(host.cursor_at(bx, by) == NV_CURSOR_KIND_AUTO);
 
   // Cursors: explicit kind, POINTER over links, AUTO elsewhere.
@@ -289,15 +296,18 @@ void test_scene_inputs_and_pointer() {
 
   // Hover: enter once, move while inside, leave on exit / window leave.
   const auto [vx, vy] = center(host, kHover);
-  host.pointer_move(vx, vy);
-  host.pointer_move(vx + 1.0f, vy);
-  NV_CHECK(host.hovered_node() == kHover && app.count(NV_INTERACTION_EVENT_POINTER_ENTER, kHover) == 1u);
+  const auto move = [&host](float x, float y) {
+    (void)host.pointer(NV_INTERACTION_EVENT_POINTER_MOVE, x, y, 1u, NV_POINTER_TYPE_MOUSE);
+  };
+  move(vx, vy);
+  move(vx + 1.0f, vy);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_ENTER, kHover) == 1u);
   NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_MOVE, kHover) == 2u &&
-            approx(h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_MOVE)->ev, 0u), 26.0, 0.5));
-  host.pointer_move(gx, gy);
-  NV_CHECK(host.hovered_node() == 0u && app.count(NV_INTERACTION_EVENT_POINTER_LEAVE, kHover) == 1u);
-  host.pointer_move(vx, vy);
-  host.pointer_leave();
+            approx(h::event_payload_f32(app.last(NV_INTERACTION_EVENT_POINTER_MOVE)->ev, 0u), vx + 1.0f, 0.5));
+  move(gx, gy);
+  NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_LEAVE, kHover) == 1u);
+  move(vx, vy);
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_LEAVE, vx, vy, 1u, NV_POINTER_TYPE_MOUSE);
   NV_CHECK(app.count(NV_INTERACTION_EVENT_POINTER_ENTER, kHover) == 2u &&
             app.count(NV_INTERACTION_EVENT_POINTER_LEAVE, kHover) == 2u);
 
@@ -318,7 +328,7 @@ void test_scene_inputs_and_pointer() {
   // Damage: an idle frame or a hover with no app change repaints nothing; a change repaints the
   // view's old and new bounds (shadows included), not the surface.
   (void)host.take_damage();
-  host.pointer_move(5.0f, 5.0f);
+  (void)host.pointer(NV_INTERACTION_EVENT_POINTER_MOVE, 5.0f, 5.0f, 1u, NV_POINTER_TYPE_MOUSE);
   (void)host.pump();
   NV_CHECK(host.take_damage().empty());
   const Rect card_rect = abs_rect(host, kCard);

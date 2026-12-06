@@ -370,6 +370,26 @@ void test_steady_state_pump_allocates_nothing() {
   CHECK(all_ok && delivered == 204u);
 }
 
+/// `HostSession::dispatch_pointer_raw` (every scene host's pointer path) reuses its sample batch:
+/// mouse hovers and touch contacts with an `NvPointerExt` make zero C++ allocations once warm.
+void test_dispatch_pointer_raw_allocates_nothing() {
+  auto host = HostSession::create(RuntimeSession::default_config());
+  CHECK(host != nullptr);
+  if (!host) return;
+  CHECK(host->attach(&Emitter::get_interface));
+  NvPointerExt ext{};
+  ext.pressure = 0.5f;
+  const auto cycle = [&](float x) {
+    (void)host->dispatch_pointer_raw(NV_INTERACTION_EVENT_POINTER_MOVE, x, 4.0f, 1u, NV_POINTER_TYPE_MOUSE);
+    (void)host->dispatch_pointer_raw(NV_INTERACTION_EVENT_POINTER_DOWN, x, 4.0f, 7u, NV_POINTER_TYPE_TOUCH, 0u, 1u, &ext);
+    (void)host->dispatch_pointer_raw(NV_INTERACTION_EVENT_POINTER_UP, x, 4.0f, 7u, NV_POINTER_TYPE_TOUCH, 0u, 0u, &ext);
+  };
+  for (int i = 0; i < 4; ++i) cycle(static_cast<float>(i));
+  CHECK(allocations([&] {
+          for (int i = 0; i < 100; ++i) cycle(static_cast<float>(i));
+        }) == 0u);
+}
+
 /// A sink may destroy its session: `pump` (and the `dispatch` that called it) never touch the
 /// destroyed members afterwards (ASan proves it), and the sink still reads its whole batch.
 void test_sink_destroying_the_session() {
@@ -663,6 +683,7 @@ int main() {
   test_raw_pointer_samples();
   test_owned_events_reuse_allocates_nothing();
   test_steady_state_pump_allocates_nothing();
+  test_dispatch_pointer_raw_allocates_nothing();
   test_sink_destroying_the_session();
   test_host_session_dispatch_custom_flags();
   test_drag_events_codec_and_zero_alloc();

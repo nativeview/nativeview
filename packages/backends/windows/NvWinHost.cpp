@@ -13,10 +13,6 @@ namespace {
 
 float positive_or(float v, float fallback) noexcept { return std::isfinite(v) && v > 0.0f ? v : fallback; }
 
-bool hover_target(const WinNodeVisual& v) noexcept {
-  return v.wants(NV_INTERACTION_EVENT_POINTER_ENTER) || v.wants(NV_INTERACTION_EVENT_POINTER_LEAVE);
-}
-
 bool is_click_focusable(const NvWinVisualTree& tree, const WinNodeVisual& v) noexcept {
   if (v.interaction.disabled) return false;
   return tree.is_scene_focusable(v.id) || tree.captures_text_keys(v) || v.interaction.focusable ||
@@ -69,7 +65,7 @@ NvWinHost::~NvWinHost() {
 // --- App sources -------------------------------------------------------------------------------
 
 void NvWinHost::source_changed() {
-  hovered_ = pressed_ = focused_ = 0u;  // hover / press / focus targets belong to the previous source's nodes
+  focused_ = 0u;  // the focus target belongs to the previous source's nodes
   active_drop_node_ = active_drag_session_ = 0u;
   active_drag_files_.clear();
   active_drag_text_.clear();
@@ -141,7 +137,7 @@ bool NvWinHost::save_frame0_file(std::string_view path, uint64_t app_build_id, u
 
 bool NvWinHost::boot_frame0_file(std::string_view path, uint64_t app_build_id, uint64_t env_hash) {
   if (!session_->boot_frame0_file(path, app_build_id, env_hash)) return false;
-  hovered_ = pressed_ = focused_ = 0u;
+  focused_ = 0u;
   active_drop_node_ = active_drag_session_ = 0u;
   active_drag_files_.clear();
   active_drag_text_.clear();
@@ -151,7 +147,7 @@ bool NvWinHost::boot_frame0_file(std::string_view path, uint64_t app_build_id, u
 
 bool NvWinHost::boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id, uint64_t env_hash) {
   if (!session_->boot_frame0_bytes(envelope, app_build_id, env_hash)) return false;
-  hovered_ = pressed_ = focused_ = 0u;
+  focused_ = 0u;
   active_drop_node_ = active_drag_session_ = 0u;
   active_drag_files_.clear();
   active_drag_text_.clear();
@@ -245,23 +241,17 @@ bool NvWinHost::dispatch_table_event_text(uint64_t table, uint32_t node_id, uint
   return changed;
 }
 
-bool NvWinHost::dispatch_pointer(uint32_t node, NvInteractionEvent kind, float x, float y) {
-  const auto frame = tree_.frame_of(node);
-  const float lx = frame ? x - frame->rect.x : x, ly = frame ? y - frame->rect.y : y;
-  return dispatch(session_->events().pointer(node, kind, lx, ly));
+uint32_t NvWinHost::pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
+                            uint8_t button, uint16_t buttons, const NvPointerExt* ext) {
+  if (syncing_) return 0u;
+  const auto alive = alive_;  // the event sink may destroy this host during the dispatch
+  const uint32_t outcome = session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, ext);
+  if (alive->load(std::memory_order_acquire)) sync_views();
+  return outcome;
 }
 
 bool NvWinHost::simulate_press(uint32_t node_id, float x, float y) {
   return dispatch(session_->events().press(node_id, x, y));
-}
-
-uint32_t NvWinHost::press_target(float x, float y) const {
-  uint32_t target = 0u;
-  for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.parent_in_layer(v)) {
-    if (v->interaction.disabled) return 0u;  // disables itself and everything inside it
-    if (target == 0u && v->wants(NV_INTERACTION_EVENT_PRESS)) target = v->id;
-  }
-  return target;
 }
 
 uint32_t NvWinHost::focus_target(float x, float y) const {
@@ -315,33 +305,6 @@ bool NvWinHost::scroll_into_view(uint32_t node_id) {
     }
   }
   return any_scrolled;
-}
-
-uint32_t NvWinHost::pointer_down(float x, float y) {
-  if (press_top_layer(x, y)) {
-    pressed_ = 0u;
-    return 0u;
-  }
-  pressed_ = press_target(x, y);  // a non-modal light dismiss lets the press through
-  return pressed_;
-}
-
-PressResult NvWinHost::pointer_up(float x, float y) {
-  PressResult r;
-  const uint32_t down = std::exchange(pressed_, 0u);
-  const uint32_t id = press_target(x, y);
-  const WinNodeVisual* target = id != 0u && id == down ? tree_.find(id) : nullptr;
-  if (target == nullptr || syncing_) return r;
-  r.node_id = id;
-  if (!target->wants(NV_INTERACTION_EVENT_PRESS)) return r;
-  r.dispatched = true;
-  r.changed = dispatch_pointer(id, NV_INTERACTION_EVENT_PRESS, x, y);  // may destroy `target`
-  return r;
-}
-
-PressResult NvWinHost::press_at(float x, float y) {
-  (void)pointer_down(x, y);
-  return pointer_up(x, y);
 }
 
 bool NvWinHost::scrolled(const WinNodeVisual& node, float x, float y) {
@@ -541,42 +504,6 @@ uint8_t NvWinHost::external_drop(float x, float y, std::span<const std::string> 
   const bool ok = session_->dispatch_ok(evs.batch());
   if (alive->load(std::memory_order_acquire)) sync_views();
   return ok ? effect : static_cast<uint8_t>(NV_DROP_EFFECT_NONE);
-}
-
-void NvWinHost::pointer_move(float x, float y) {
-  if (syncing_) return;
-  const WinNodeVisual* hit = tree_.hit_test(x, y);
-  const WinNodeVisual* target = tree_.nearest(hit, hover_target);
-  const uint32_t next = target != nullptr ? target->id : 0u;
-  const auto wants = [this](uint32_t id, NvInteractionEvent k) {
-    const WinNodeVisual* v = tree_.find(id);
-    return v != nullptr && v->wants(k);
-  };
-  const uint32_t mover = [&] {
-    const WinNodeVisual* m =
-        tree_.nearest(hit, [](const WinNodeVisual& v) { return v.wants(NV_INTERACTION_EVENT_POINTER_MOVE); });
-    return m != nullptr ? m->id : 0u;
-  }();
-  if (next != hovered_) {
-    const uint32_t prev = std::exchange(hovered_, next);
-    if (prev != 0u && wants(prev, NV_INTERACTION_EVENT_POINTER_LEAVE)) {
-      (void)dispatch_pointer(prev, NV_INTERACTION_EVENT_POINTER_LEAVE, x, y);
-    }
-    if (next != 0u && wants(next, NV_INTERACTION_EVENT_POINTER_ENTER)) {
-      (void)dispatch_pointer(next, NV_INTERACTION_EVENT_POINTER_ENTER, x, y);
-    }
-  }
-  if (mover != 0u && wants(mover, NV_INTERACTION_EVENT_POINTER_MOVE)) {
-    (void)dispatch_pointer(mover, NV_INTERACTION_EVENT_POINTER_MOVE, x, y);
-  }
-}
-
-void NvWinHost::pointer_leave() {
-  const uint32_t prev = std::exchange(hovered_, 0u);
-  const WinNodeVisual* v = tree_.find(prev);
-  if (v != nullptr && v->wants(NV_INTERACTION_EVENT_POINTER_LEAVE)) {
-    (void)dispatch(session_->events().pointer(prev, NV_INTERACTION_EVENT_POINTER_LEAVE, -1.0f, -1.0f));
-  }
 }
 
 uint8_t NvWinHost::cursor_at(float x, float y) const {

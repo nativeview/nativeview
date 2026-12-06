@@ -144,9 +144,8 @@ void NvQtQuickItem::Impl::clear_views() {
   top_layers_.clear();
   top_layers_dirty_ = true;
   scrollers_.clear();
-  focused_ = pressed_ = 0u;
+  focused_ = 0u;
   modal_focus_.clear();
-  hovered_.clear();
   focusable_facts_.clear();
   mark_dirty(root_);
 }
@@ -273,8 +272,6 @@ void NvQtQuickItem::Impl::Adapter::destroy(uint32_t id, QuickNodeView*& v) {
     host->mark_dirty(*parent);
   }
   if (host->focused_ == id) host->focused_ = 0u;
-  if (host->pressed_ == id) host->pressed_ = 0u;
-  std::erase(host->hovered_, id);
   delete v;
   v = nullptr;
   if (!host->tearing_down_) host->owner_->update();
@@ -409,8 +406,6 @@ void NvQtQuickItem::Impl::update_native_semantics(uint32_t node_id, const std::f
 
 void NvQtQuickItem::Impl::on_frame0_booted() {
   focused_ = 0u;
-  pressed_ = 0u;
-  hovered_.clear();
   top_layers_.clear();
   top_layers_dirty_ = true;
   root_.synced = false;
@@ -423,8 +418,9 @@ NvQtQuickItem::NvQtQuickItem(QQuickItem* parent)
   setFlag(ItemHasContents, true);
   setFlag(ItemIsFocusScope, true);
   setFlag(ItemAcceptsInputMethod, true);
-  setAcceptedMouseButtons(Qt::LeftButton);
+  setAcceptedMouseButtons(Qt::LeftButton | Qt::RightButton | Qt::MiddleButton);
   setAcceptHoverEvents(true);
+  setAcceptTouchEvents(true);
   setActiveFocusOnTab(true);
   install_quick_accessible_factory();
 }
