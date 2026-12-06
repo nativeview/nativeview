@@ -1,0 +1,73 @@
+[package]
+name = "nativeview-native-component"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Host-native components by name: the nv.native_component table (component name + NvBinValue props) realized by per-host factory registries, and its view! node for React Native Fabric imports."
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "react-native", "cross-platform"]
+categories = ["gui"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
+
+[features]
+default = []
+# `NativeComponentView` (the `view!` node `nv codegen import-rn` components mount).
+view = ["dep:nativeview-view", "dep:nativeview-reactive"]
+
+# `nv codegen abi` and `packages/tools/cli/build.rs` discover specs, tables, and catalog metadata.
+[package.metadata.nativeview]
+java_package = "io.github.nativeview.modules.nativecomponent"
+tables = ["NativeComponent"]
+
+[package.metadata.nativeview.component]
+optional = true
+
+[package.metadata.nativeview.component.apple]
+subdir = "native-component/apple"
+target = "nv::native_component_apple"
+raw_targets = ["nv_native_component_apple"]
+header = "\"NvAppleNativeComponent.h\""
+objc = true
+factory = "nv::native_component::apple::make_native_component_view_component"
+
+[package.metadata.nativeview.component.gtk]
+subdir = "native-component/gtk"
+target = "nv::native_component_gtk"
+raw_targets = ["nv_native_component_gtk"]
+header = "<nv/native_component/gtk/native_component.hpp>"
+factory = "nv::native_component_gtk::make_native_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "native-component/qt"
+target = "nv::native_component_qt"
+raw_targets = ["nv_native_component_qt"]
+header = "<nv/native_component/qt/native_component.hpp>"
+factory = "nv::native_component_qt::make_native_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "native-component/windows"
+target = "nv::native_component_windows"
+raw_targets = ["nv_native_component_windows"]
+header = "<nv/native_component/windows/native_component.hpp>"
+factory = "nv::native_component_windows::make_native_component"
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-reactive = { workspace = true, optional = true }
+nativeview-store = { workspace = true }
+nativeview-view = { workspace = true, optional = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "native_component_bench"
+harness = false
+
+[lints]
+workspace = true

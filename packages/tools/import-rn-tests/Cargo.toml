@@ -1,0 +1,29 @@
+[package]
+name = "nativeview-import-rn-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Compile + runtime tests of the `nv codegen import-rn` view! components generated (build.rs) from fixture React Native Fabric specs."
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-native-component = { workspace = true, features = ["view"] }
+nativeview-view = { workspace = true }
+
+[dev-dependencies]
+nativeview-store = { workspace = true }
+nativeview-reactive = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[build-dependencies]
+nativeview-codegen = { workspace = true }
+
+[[bench]]
+name = "import_rn_bench"
+harness = false
+
+[lints]
+workspace = true

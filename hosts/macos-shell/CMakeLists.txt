@@ -175,6 +175,13 @@ target_include_directories(nv_apple_text_input_plugin_test PRIVATE "${CMAKE_CURR
 target_link_libraries(nv_apple_text_input_plugin_test PRIVATE nv::text_input_apple nv_test_macos_shell)
 add_test(NAME apple_text_input_plugin_test COMMAND nv_apple_text_input_plugin_test)
 
+add_executable(nv_apple_native_component_test
+  "${NV_MODULES_DIR}/native-component/apple/Tests/apple_native_component_test.mm")
+target_compile_options(nv_apple_native_component_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_include_directories(nv_apple_native_component_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_link_libraries(nv_apple_native_component_test PRIVATE nv::native_component_apple nv_test_macos_shell)
+add_test(NAME apple_native_component_test COMMAND nv_apple_native_component_test)
+
 nv_host_sanitize(
   nv_backend_apple
   nv_test_macos_shell
@@ -215,4 +222,6 @@ nv_host_sanitize(
   nv_apple_image_cache_test
   nv_apple_image_plugin_test
   nv_apple_text_input_plugin_test
+  nv_native_component_apple
+  nv_apple_native_component_test
 )

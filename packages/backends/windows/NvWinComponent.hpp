@@ -43,6 +43,7 @@ using WinPaintComponent = host::PaintComponent<WinPaintContext>;
 /// Native view handle and sync context for Windows `NativeViewComponent` plugins.
 struct WinNativeViewHandle {
   void* hwnd = nullptr;
+  friend constexpr bool operator==(WinNativeViewHandle, WinNativeViewHandle) noexcept = default;
 };
 
 /// Portable UIA/assistive action forwarded generically to the `WinNativeViewComponent` owning a node.

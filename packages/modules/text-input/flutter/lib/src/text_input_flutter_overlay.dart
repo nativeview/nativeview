@@ -115,6 +115,7 @@ final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlayS
     required bool disabled,
     required int zOrder,
     Rect? clipRect,
+    NvSceneResources? resources,
   }) {
     final s = tree.s;
     return NvTextInputOverlaySnapshot(

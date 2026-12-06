@@ -129,7 +129,7 @@ impl EventSinks {
             };
             for sweep in &sweeps.sweeps {
                 sweep(root, &mut |el, name, bubbles| {
-                    queued |= self.queue_bridged(el, name, bubbles);
+                    queued |= self.queue_bridged(el, name, &[], bubbles);
                 });
             }
         }
@@ -138,10 +138,10 @@ impl EventSinks {
         }
     }
 
-    /// Queues the bridged custom event `name` at `el`'s own node (target-only unless
-    /// `bubbles`), when `el` IS an NV node: a non-NV element's change never reaches an
+    /// Queues the bridged custom event `name` (payload `data`) at `el`'s own node (target-only
+    /// unless `bubbles`), when `el` IS an NV node: a non-NV element's change never reaches an
     /// ancestor. Returns whether it queued.
-    pub(crate) fn queue_bridged(&self, el: &web_sys::Element, name: &str, bubbles: bool) -> bool {
+    pub(crate) fn queue_bridged(&self, el: &web_sys::Element, name: &str, data: &[u8], bubbles: bool) -> bool {
         let Some(node) = el
             .get_attribute("data-nv-id")
             .and_then(|raw| parse_dom_node_id(&raw))
@@ -151,7 +151,7 @@ impl EventSinks {
         let (surface, flags) = (self.surface_id.get(), EventFlags::EMPTY.with_bubbles(bubbles));
         self.events
             .borrow_mut()
-            .push_custom_with_flags(surface, node, now_us(), name, &[], flags);
+            .push_custom_with_flags(surface, node, now_us(), name, data, flags);
         true
     }
 

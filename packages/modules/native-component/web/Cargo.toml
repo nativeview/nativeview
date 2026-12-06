@@ -1,0 +1,31 @@
+[package]
+name = "nativeview-native-component-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Web leaf of nativeview-native-component: renders the nv.native_component table through WebTableSystem"
+
+[dependencies]
+nativeview-backend-web = { workspace = true }
+nativeview-native-component = { workspace = true }
+nativeview-store = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["console", "CustomEvent", "Element", "Event"] }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "native_component_web_bench"
+harness = false
+
+[lints]
+workspace = true

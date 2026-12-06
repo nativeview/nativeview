@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'nv_canvas_controller.dart';
+import 'scene_painter.dart' show NvSceneResources;
 import 'scene_style.dart';
 import 'scene_tree.dart';
 
@@ -57,7 +58,8 @@ abstract class NvTableOverlay<S extends NvOverlayNodeSnapshot> {
   bool get suppressesTablePainter => true;
 
   /// Captures a frame-independent snapshot for node [index] while [tree] is borrowed.
-  /// Return `null` to omit an overlay widget for this node on this frame.
+  /// [resources] exposes published resource payloads (valid only during this call: copy what the
+  /// snapshot keeps). Return `null` to omit an overlay widget for this node on this frame.
   S? capture(
     NvSceneTree tree,
     TableReader table,
@@ -69,6 +71,7 @@ abstract class NvTableOverlay<S extends NvOverlayNodeSnapshot> {
     required bool disabled,
     required int zOrder,
     Rect? clipRect,
+    NvSceneResources? resources,
   });
 
   /// Builds the positioned interactive widget for [snapshot].
@@ -128,6 +131,7 @@ NvOverlayCapture captureTableOverlays(
   List<NvTableOverlay<NvOverlayNodeSnapshot>> overlays, {
   String? defaultFontFamily,
   NvTreeWalk? walk,
+  NvSceneResources? resources,
 }) {
   if (overlays.isEmpty) return NvOverlayCapture.empty;
   final s = tree.s;
@@ -170,7 +174,7 @@ NvOverlayCapture captureTableOverlays(
         final row = s.rowOf(table, index);
         if (row < 0) continue;
         final snap = overlay.capture(tree, table, row, index, rect, style,
-            visible: !hidden, disabled: disabled, zOrder: zOrder++, clipRect: clip);
+            visible: !hidden, disabled: disabled, zOrder: zOrder++, clipRect: clip, resources: resources);
         if (snap != null) {
           entries.add(NvCapturedOverlay(overlay, snap));
           if (overlay.suppressesTablePainter) suppressed.add(snap.nodeId);

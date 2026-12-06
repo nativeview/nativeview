@@ -48,7 +48,21 @@ cargo nv codegen import-rn path/to/MapViewNativeComponent.ts --out generated/imp
 The parser handles both TypeScript and Flow syntax, resolves re-export wrapper files automatically, and emits:
 
 - A typed Rust props struct with a binary `NvBinValue` encoder and a typed event decoder.
-- For TurboModules, a std-only C++20 pure-virtual host interface (`<module>_turbomodule_host.generated.hpp`) that a native host implements. Components get Rust bindings only: there is no Fabric adapter.
+- For Fabric components, a typed `view!` component (`#[component]`) that mounts one `nv.native_component` node (module `nativeview-native-component`, feature `view`): RN props become `Prop`/`OptProp`/`TextProp`/`OptTextProp` parameters (`WithDefault<T, v>` defaults to `v`, default-less required props go through the typestate builder), events become typed `Callback<Payload>` handlers (`on_change`), and components spreading `ViewProps` accept children; the others are compile-time leaves. Keyword names are escaped (`r#type`, `crate_`), names the component itself owns get a `_prop` suffix (`with_prop`, `children_prop`).
+- For TurboModules, a std-only C++20 pure-virtual host interface (`<module>_turbomodule_host.generated.hpp`) that a native host implements.
+
+```rust title="Using an imported Fabric component"
+// build.rs or `nv codegen import-rn` wrote switch.generated.rs
+include!(concat!(env!("OUT_DIR"), "/switch.generated.rs"));
+
+view! {
+    switch::Switch(value: is_on, on_change: move |e: switch::SwitchChangeEvent| is_on.set(e.value)) {
+        Text("label")
+    }
+}
+```
+
+Each host realizes `nv.native_component` through a factory registry keyed by the component name; host events come back as custom named events (name = the RN event prop, e.g. `onChange`; data = the `NvBinValue` payload).
 
 ## 6-Target Export (`export`)
 

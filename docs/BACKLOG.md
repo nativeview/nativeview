@@ -77,6 +77,10 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P1 — UI & OS Capability Maturity (from [progress.json](./progress.json))
 
+- [ ] **`nv.native_component` runtime verification on unrun hosts**
+  - Run the native-component leaves end to end where this Mac could not: iOS Simulator (UIKit path compiled only), Android Views / Compose on an emulator, Windows (mingw-compiled only: `WinNativeChildHook` HWND placement, `STATIC` placeholder, `DestroyWindow` on unmount), GTK4 / Qt live hosts with a registered factory.
+  - Add a dogfood example that imports a real RN component (`nv codegen import-rn`) and registers a factory on each host.
+
 - [ ] **Layout-neutral `outline` focus-ring primitive (removes the focus exemption in the border-width guard)**
   - Today every focus ring is drawn as a border (`ControlColors::focused` → 2px, `on_focus_visible_with(|p| p.border(2.0, …))` in `interactive.rs`, `tooltip.rs`, `bottom_sheet.rs`, `split_pane.rs`), so focusing a control shifts layout by 1–2px. `packages/tools/arch-invariants/src/state_border_guard.rs` temporarily exempts `focus` conditions and `on_focus*_with` patches.
   - Add an `outline { width, color, offset }` style that never affects layout across `TypedStyle` / `PendingStylePatch` state rules, `nativeview-tables` visual table + codegen ABI (6 host languages), web CSS `outline`/`outline-offset`, Skia raster (stroke outside/inside the border box, damage rect inflated by width+offset), and native hosts (Apple/Android/GTK/Qt/Win32 scene readers).
@@ -89,7 +93,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 - [ ] **Post-Dioxus-removal (M5) follow-ups**
   - Re-record `benchmarks/baseline.json` with `cargo xtask bench record` so the `reactive_view/*` suite (`initial_frame_render`, `incremental_state_update_diff`, `tier1_hot_patch_apply`) replaces the deleted `dioxus/*` metrics; the docs-site hot-path chart reads `rust::reactive_view/incremental_state_update_diff`.
-  - `nativeview-codegen` `import_rn` now emits only framework-neutral props/event codecs: add typed `view!` component bindings for imported Fabric components.
 
 - [ ] **Tier-1 Core Controls Follow-Ups (Slice C landed)**
   - `Tabs` (`TabsContext::register_tab`) keeps the render-order roster that broke `RadioGroup` on keyed reorders (moved children re-run in pre-move order; never unregisters): make it data-driven like `RadioGroup` or derive order from the live tree.

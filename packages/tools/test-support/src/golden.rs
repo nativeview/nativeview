@@ -1,0 +1,35 @@
+//! Checked-in text snapshots (`<crate>/tests/golden/*`; `tests/goldens/` holds only PNG references
+//! [INV:golden-artifacts-out-of-tree]): compare, or bless with `NV_UPDATE_GOLDENS=1` (refused under
+//! `CI`, like the PNG goldens of `nativeview-golden`).
+
+use std::path::Path;
+
+/// Upper bound of one checked-in golden reference.
+pub const MAX_GOLDEN_BYTES: usize = 16 * 1024;
+
+/// Asserts `actual` equals the reference at `path` (line endings normalized). With
+/// `NV_UPDATE_GOLDENS=1` outside CI it (re)writes the reference instead.
+pub fn assert_text_golden(path: &Path, actual: &str) {
+    assert!(
+        actual.len() <= MAX_GOLDEN_BYTES,
+        "golden {} is {} bytes (> {MAX_GOLDEN_BYTES}): shrink the fixture",
+        path.display(),
+        actual.len()
+    );
+    if std::env::var_os("NV_UPDATE_GOLDENS").is_some_and(|v| v == "1") {
+        let in_ci = std::env::var_os("CI").is_some_and(|v| !v.is_empty() && v != "0" && v != "false");
+        assert!(!in_ci, "NV_UPDATE_GOLDENS=1 is refused under CI; bless goldens locally");
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).expect("create goldens dir");
+        }
+        std::fs::write(path, actual).expect("write golden");
+    }
+    let golden = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        panic!("read golden {} ({e}); bless it with NV_UPDATE_GOLDENS=1", path.display())
+    });
+    assert!(
+        actual == golden.replace("\r\n", "\n"),
+        "output drifted from {} (bless with NV_UPDATE_GOLDENS=1 after a deliberate change)\n--- actual ---\n{actual}",
+        path.display()
+    );
+}

@@ -116,7 +116,9 @@ class NvWinHost {
 
   // --- Input (surface DIPs) -----------------------------------------------------------------
   bool simulate_press(uint32_t node_id, float x = 0.0f, float y = 0.0f);
-  bool dispatch_custom(uint32_t node_id, std::string_view name, uint32_t flags = NV_EVENT_FLAG_NO_BUBBLE);
+  /// Dispatches custom event `name` with payload `data` (e.g. `nv.native_component` events) and re-syncs views.
+  bool dispatch_custom(uint32_t node_id, std::string_view name, std::span<const uint8_t> data = {},
+                       uint32_t flags = NV_EVENT_FLAG_NO_BUBBLE);
   /// One untargeted OS pointer sample at surface `(x, y)` through the core pointer stage
   /// (`HostSession::dispatch_pointer_raw`): the core runs the top-layer press, hit testing, W3C
   /// capture, `:hover` / `:active`, `Press` and the gesture arena (tap vs touch scroll drag vs

@@ -291,6 +291,8 @@ jobs:
           ./packages/backends/compose/gradlew -p packages/modules/charts/compose testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/text-input/android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/text-input/compose testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/native-component/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/native-component/compose testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/packs/standard-android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/linking/android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/widgets/android testDebugUnitTest --no-daemon --console=plain
@@ -467,10 +469,10 @@ jobs:
           rm -rf "$FLUTTER_GENERATED"
           NV_OS_MODULES_LIB="$PWD/build/os-modules/libnv_os_modules.dylib" \
             bash -c 'cd packages/packs/standard-flutter && flutter pub get && flutter analyze --fatal-infos && flutter test'
-          for cap in blur camera canvas charts date-text gauge image media-fit progress svg text-input toggle; do
+          for cap in blur camera canvas charts date-text gauge image media-fit native-component progress svg text-input toggle; do
             (cd "packages/modules/$cap/dart" && dart pub get && dart analyze --fatal-infos && dart test)
           done
-          for fcap in blur camera canvas charts date-text gauge image progress svg text-input toggle; do
+          for fcap in blur camera canvas charts date-text gauge image native-component progress svg text-input toggle; do
             (cd "packages/modules/$fcap/flutter" && flutter pub get && flutter analyze --fatal-infos && flutter test)
           done
 

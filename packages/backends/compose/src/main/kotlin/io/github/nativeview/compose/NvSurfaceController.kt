@@ -489,9 +489,12 @@ class NvSurfaceController(
         host.send { if (focused) it.focus(nodeId, now()) else it.blur(nodeId, now()) }
     }
 
-    /** Sends a named `nv.custom` event (e.g. imperative exported commands) to the runtime. */
-    fun dispatchCustom(name: String, payload: ByteArray? = null, nodeId: Int = 0): Int =
-        host.send { it.custom(nodeId, now(), name, payload) }
+    /**
+     * Sends a named `nv.custom` event (e.g. imperative exported commands, `nv.native_component`
+     * events) to the runtime with caller [flags] (e.g. `NvAbi.EVENT_FLAG_NO_BUBBLE`).
+     */
+    fun dispatchCustom(name: String, payload: ByteArray? = null, nodeId: Int = 0, flags: Int = 0): Int =
+        host.send { it.custom(nodeId, now(), name, payload, flags) }
 
     /**
      * Forwards Android key [code] (`KEYCODE_BACK` / `KEYCODE_ESCAPE`) as its plain W3C key event

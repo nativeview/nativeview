@@ -108,7 +108,7 @@ pub use key_events::{
     WebKeyContext, WebKeyDispatcher, WebKeyDown, ARROW_OWNER_SELECTOR,
 };
 #[cfg(target_arch = "wasm32")]
-pub use native_events::{NativeEventBridge, NativeEventMap, NativeEventSweep};
+pub use native_events::{BridgedEvent, NativeEventBridge, NativeEventMap, NativeEventSweep};
 #[cfg(all(feature = "ssr", target_arch = "wasm32"))]
 pub use snapshot::BrowserLocalStorage;
 #[cfg(feature = "ssr")]

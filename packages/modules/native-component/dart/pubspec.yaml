@@ -1,0 +1,16 @@
+name: nativeview_native_component_dart
+description: >-
+  Pure-Dart NativeView nv.native_component table mirror (NativeComponentTable), its policy, and
+  the generic name-to-factory registry every Dart host leaf resolves component names through.
+version: 0.1.0-rc.1
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+resolution: workspace
+
+dependencies:
+  nativeview_host: ^0.1.0-rc.1
+
+dev_dependencies:
+  test: ^1.25.0

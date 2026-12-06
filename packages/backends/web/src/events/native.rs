@@ -46,21 +46,37 @@ pub(crate) fn group_native_bridges<M: Copy>(
 }
 
 /// Evaluates grouped `(map, bubbles)` entries in priority order, returning the first matched
-/// `(custom_name, bubbles)` pair.
+/// `(event, bubbles)` pair.
 #[inline]
-pub(crate) fn match_bridge_entry<M: Copy>(
+pub(crate) fn match_bridge_entry<M: Copy, T>(
     entries: &[(M, bool)],
-    mut eval: impl FnMut(M) -> Option<&'static str>,
-) -> Option<(&'static str, bool)> {
+    mut eval: impl FnMut(M) -> Option<T>,
+) -> Option<(T, bool)> {
     entries
         .iter()
         .find_map(|&(map, bubbles)| eval(map).map(|name| (name, bubbles)))
 }
 
-/// Maps a native DOM event on `target` (the event target element inside the mount) to a custom
-/// event name, or `None` to ignore it (e.g. a `close` superseded by a programmatic reopen).
+/// A bridged custom event: its name and payload bytes (empty for a plain signal such as `close`).
 #[cfg(target_arch = "wasm32")]
-pub type NativeEventMap = fn(&web_sys::Event, &web_sys::Element) -> Option<&'static str>;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BridgedEvent {
+    pub name: std::borrow::Cow<'static, str>,
+    pub data: Vec<u8>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl From<&'static str> for BridgedEvent {
+    #[inline]
+    fn from(name: &'static str) -> Self {
+        Self { name: std::borrow::Cow::Borrowed(name), data: Vec::new() }
+    }
+}
+
+/// Maps a native DOM event on `target` (the event target element inside the mount) to a custom
+/// event, or `None` to ignore it (e.g. a `close` superseded by a programmatic reopen).
+#[cfg(target_arch = "wasm32")]
+pub type NativeEventMap = fn(&web_sys::Event, &web_sys::Element) -> Option<BridgedEvent>;
 
 /// Reports, through `report(element, custom_name, bubbles)`, native state changes the browser
 /// already applied to elements inside `root` whose bridged DOM event is still queued (Chromium
@@ -159,8 +175,8 @@ fn bridge_listener(
         else {
             return;
         };
-        if let Some((name, bubbles)) = match_bridge_entry(&entries, |map| map(&ev, &el))
-            && sinks.queue_bridged(&el, name, bubbles)
+        if let Some((bridged, bubbles)) = match_bridge_entry(&entries, |map| map(&ev, &el))
+            && sinks.queue_bridged(&el, &bridged.name, &bridged.data, bubbles)
         {
             notify_event(&sinks.on_event);
         }

@@ -61,6 +61,7 @@ members = [
     "packages/tools/bench",
     "packages/tools/bench-schema",
     "packages/tools/golden",
+    "packages/tools/import-rn-tests",
     "packages/tools/progress-schema",
     "packages/tools/test-support",
     "packages/tools/scaffold",
@@ -110,6 +111,9 @@ members = [
     "packages/modules/motion",
     "packages/modules/motion/skia",
     "packages/modules/motion/web",
+    "packages/modules/native-component",
+    "packages/modules/native-component/skia",
+    "packages/modules/native-component/web",
     "packages/modules/progress",
     "packages/modules/progress/skia",
     "packages/modules/progress/web",
@@ -283,6 +287,9 @@ nativeview-media-fit = { version = "0.1.0-rc.1", path = "packages/modules/media-
 nativeview-motion = { version = "0.1.0-rc.1", path = "packages/modules/motion" }
 nativeview-motion-skia = { path = "packages/modules/motion/skia" }
 nativeview-motion-web = { path = "packages/modules/motion/web" }
+nativeview-native-component = { version = "0.1.0-rc.1", path = "packages/modules/native-component" }
+nativeview-native-component-skia = { version = "0.1.0-rc.1", path = "packages/modules/native-component/skia" }
+nativeview-native-component-web = { version = "0.1.0-rc.1", path = "packages/modules/native-component/web" }
 nativeview-progress = { version = "0.1.0-rc.1", path = "packages/modules/progress" }
 nativeview-progress-skia = { path = "packages/modules/progress/skia" }
 nativeview-progress-web = { path = "packages/modules/progress/web" }

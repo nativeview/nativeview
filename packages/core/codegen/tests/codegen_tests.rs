@@ -395,3 +395,98 @@ fn export_rn_generates_valid_five_file_package_and_roundtrips_through_import_rn(
     assert_eq!(rt.events[0].name, "onCountChange");
     assert_eq!(rt.events[0].payload.len(), 2);
 }
+
+/// The full generated module (codecs + typed `view!` component) of the embedded Switch spec,
+/// pinned. Bless with `NV_UPDATE_GOLDENS=1` after a deliberate emitter change.
+#[test]
+fn import_rn_switch_module_matches_its_golden() {
+    let out = import_rn_source(EMBEDDED_SWITCH_SPEC).expect("import Switch");
+    assert_eq!(out.rust_module.relative_path, "switch.generated.rs");
+    nativeview_test_support::golden::assert_text_golden(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/import_rn_switch.generated.rs.txt"),
+        &out.rust_module.content,
+    );
+}
+
+#[test]
+fn import_rn_view_component_maps_props_events_children_and_names() {
+    let leaf = r#"
+    import type { DirectEventHandler, Float, Int32, WithDefault } from 'react-native/Libraries/Types/CodegenTypes';
+    import codegenNativeComponent from 'react-native/Libraries/Utilities/codegenNativeComponent';
+    export interface NativeProps {
+      value: Float;
+      label: string;
+      ratio?: WithDefault<Float, 1.5>;
+      type?: WithDefault<'a' | 'self', 'self'>;
+      with?: Int32;
+      children?: string;
+      onDone?: DirectEventHandler<null>;
+      onTick?: DirectEventHandler<Readonly<{ self: string }>>;
+    }
+    export default codegenNativeComponent<NativeProps>('match');
+    "#;
+    let out = import_rn_source(leaf).expect("import match");
+    let rs = &out.rust_module.content;
+    assert_eq!(out.rust_module.relative_path, "match.generated.rs");
+    for needle in [
+        "pub mod r#match {",
+        "#[::nativeview_view::component]",
+        "pub fn Match(",
+        // Required props have no `#[prop]` (typestate builder); strings are `TextProp`s.
+        "        value: ::nativeview_view::Prop<f32>,",
+        "        label: ::nativeview_view::TextProp,",
+        "#[prop(default = 1.5_f32)] ratio: ::nativeview_view::Prop<f32>,",
+        "#[prop(default)] r#type: ::nativeview_view::Prop<MatchType>,",
+        "ratio: Some(ratio.get()),",
+        "Self_,",
+        "#[prop(default)] with_prop: ::nativeview_view::OptProp<i32>,",
+        "#[prop(default)] children_prop: ::nativeview_view::OptTextProp,",
+        "on_done: Option<::nativeview_native_component::Callback<()>>",
+        "on_tick: Option<::nativeview_native_component::Callback<MatchTickEvent>>",
+        "pub self_: String,",
+        ".on_unit(\"onDone\", on_done)",
+        ".on_payload(\"onTick\", on_tick, MatchTickEvent::decode_bin)",
+        "with: with_prop.get(),",
+        "children: children_prop.get().map(::std::borrow::Cow::into_owned),",
+    ] {
+        assert!(rs.contains(needle), "missing `{needle}` in:\n{rs}");
+    }
+    assert!(!rs.contains("children: ::nativeview_view::ChildrenFn"), "no ViewProps: leaf component");
+    assert!(!rs.contains("#!["), "generated modules must be `include!`-able (no inner attributes)");
+
+    let container = import_rn_source(EMBEDDED_SWITCH_SPEC).expect("import Switch");
+    let rs = &container.rust_module.content;
+    assert!(rs.contains("        children: ::nativeview_view::ChildrenFn,"), "ViewProps components take children");
+    assert!(rs.contains(".children(children)"));
+    assert!(rs.contains("#[prop(default = false)] value: ::nativeview_view::Prop<bool>,"));
+    assert!(rs.contains("#[prop(default)] tint_color: ::nativeview_view::OptProp<ColorRgba>,"));
+}
+
+#[test]
+fn import_rn_non_optional_with_default_props_become_typed_default_literals() {
+    let spec = r#"
+    import type { Double, Float, Int32, WithDefault } from 'react-native/Libraries/Types/CodegenTypes';
+    import codegenNativeComponent from 'react-native/Libraries/Utilities/codegenNativeComponent';
+    type NativeProps = Readonly<{
+      count: WithDefault<Int32, -2>,
+      scale: WithDefault<Float, 2>,
+      ratio: WithDefault<Double, 0.5>,
+      on: WithDefault<boolean, true>,
+      title: WithDefault<string, 'a "quoted" title'>,
+      kind: WithDefault<'x' | 'y', 'y'>,
+    }>;
+    export default codegenNativeComponent<NativeProps>('Defaults');
+    "#;
+    let out = import_rn_source(spec).expect("import Defaults");
+    let rs = &out.rust_module.content;
+    for needle in [
+            "#[prop(default = -2_i32)] count:",
+            "#[prop(default = 2.0_f32)] scale:",
+            "#[prop(default = 0.5_f64)] ratio:",
+            "#[prop(default = true)] on:",
+            "#[prop(default = \"a \\\"quoted\\\" title\")] title:",
+            "#[prop(default)] kind:",
+    ] {
+        assert!(rs.contains(needle), "missing `{needle}` in:\n{rs}");
+    }
+}

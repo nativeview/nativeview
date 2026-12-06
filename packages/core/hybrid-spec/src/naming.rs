@@ -164,13 +164,14 @@ pub fn rust_ident(raw: &str) -> String {
         ident.insert(0, '_');
     }
     match ident.as_str() {
-        "as" | "async" | "await" | "break" | "const" | "continue" | "crate" | "dyn" | "else"
+        "as" | "async" | "await" | "break" | "const" | "continue" | "dyn" | "else"
         | "enum" | "extern" | "false" | "fn" | "for" | "if" | "impl" | "in" | "let" | "loop"
         | "match" | "mod" | "move" | "mut" | "pub" | "ref" | "return" | "static" | "struct"
         | "trait" | "true" | "type" | "unsafe" | "use" | "where" | "while" | "abstract"
         | "become" | "box" | "do" | "final" | "macro" | "override" | "priv" | "try" | "typeof"
-        | "unsized" | "virtual" | "yield" => format!("r#{ident}"),
-        "self" | "Self" | "super" => format!("{ident}_"),
+        | "unsized" | "virtual" | "yield" | "gen" => format!("r#{ident}"),
+        // Not valid as raw identifiers.
+        "self" | "Self" | "super" | "crate" | "_" => format!("{ident}_"),
         _ => ident,
     }
 }

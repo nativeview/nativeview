@@ -15,7 +15,7 @@ pub mod typescript;
 use std::path::{Path, PathBuf};
 
 use crate::error::CodegenError;
-use crate::naming::to_snake_case;
+use crate::naming::{rust_ident, to_snake_case};
 use crate::schema::export::{
     write_generated_files, ExportRnOutput, GeneratedFile, ImportRnOutput, ParsedRnSpec,
     RnComponentSpec, TurboModuleSpec,
@@ -94,13 +94,13 @@ pub fn generate_import_rn(spec: &ParsedRnSpec) -> Result<ImportRnOutput, Codegen
 }
 
 fn generate_component_import(spec: &RnComponentSpec) -> Result<ImportRnOutput, CodegenError> {
-    let mod_name = to_snake_case(&spec.component_name);
-    let rust_source = rust::import_rn::emit_component_rust(spec, &mod_name);
+    let stem = to_snake_case(&spec.component_name);
+    let rust_source = rust::import_rn::emit_component_rust(spec, &rust_ident(&spec.component_name));
 
     Ok(ImportRnOutput {
         spec: ParsedRnSpec::Component(spec.clone()),
         rust_module: GeneratedFile {
-            relative_path: format!("{mod_name}.generated.rs"),
+            relative_path: format!("{stem}.generated.rs"),
             content: rust_source,
         },
         cpp_turbomodule_host: None,
@@ -109,7 +109,7 @@ fn generate_component_import(spec: &RnComponentSpec) -> Result<ImportRnOutput, C
 
 fn generate_turbomodule_import(spec: &TurboModuleSpec) -> Result<ImportRnOutput, CodegenError> {
     let mod_name = to_snake_case(&spec.module_name);
-    let rust_source = rust::import_rn::emit_turbomodule_rust(spec, &mod_name);
+    let rust_source = rust::import_rn::emit_turbomodule_rust(spec, &rust_ident(&spec.module_name));
     let cpp_source = c_cpp::import_rn::emit_turbomodule_cpp(spec);
 
     Ok(ImportRnOutput {

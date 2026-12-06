@@ -1,6 +1,7 @@
 //! Binary Rust `nativeview-abi` props/event emitter for `import_rn`.
 
 mod types;
+mod view;
 
 use crate::writer::CodeWriter;
 
@@ -22,11 +23,10 @@ pub(crate) fn emit_component_rust(spec: &RnComponentSpec, mod_name: &str) -> Str
     );
     writeln!(
         out,
-        "// Zero-JS, binary FFI typed Rust `nativeview-abi` binary prop builders and event decoders."
+        "// Typed `view!` component over `nv.native_component` plus binary `NvBinValue` prop builders and event decoders."
     );
     writeln!(out);
-    writeln!(out, "#![allow(dead_code, clippy::all)]");
-    writeln!(out);
+    writeln!(out, "#[allow(dead_code, unused_imports, non_camel_case_types, clippy::all)]");
     writeln!(out, "pub mod {mod_name} {{");
     writeln!(
         out,
@@ -91,9 +91,8 @@ pub(crate) fn emit_component_rust(spec: &RnComponentSpec, mod_name: &str) -> Str
             out,
             "    pub fn decode_event(event: ValidatedEvent<'_>) -> Option<{pascal}Event> {{"
         );
-        writeln!(out, "        let name = event.custom_name()?;");
-        writeln!(out, "        let data = event.custom_data()?;");
-        writeln!(out, "        match name {{");
+        writeln!(out, "        let data = event.custom_data();");
+        writeln!(out, "        match event.custom_name() {{");
         for ev in &spec.events {
             let variant = to_pascal_case(&strip_on_prefix(&ev.name));
             let short_name = strip_on_prefix(&ev.name);
@@ -273,6 +272,8 @@ pub(crate) fn emit_component_rust(spec: &RnComponentSpec, mod_name: &str) -> Str
         }
         writeln!(out, "    }}");
     }
+
+    view::emit_view_component(&mut out, spec, &pascal);
 
     writeln!(out, "}}");
     out.into_string()

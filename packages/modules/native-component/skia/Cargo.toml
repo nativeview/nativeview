@@ -1,0 +1,27 @@
+[package]
+name = "nativeview-native-component-skia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Skia leaf of nativeview-native-component: renders the nv.native_component table through SkiaTableSystem"
+
+[dependencies]
+nativeview-backend-skia = { workspace = true }
+nativeview-native-component = { workspace = true }
+nativeview-store = { workspace = true }
+skia-safe = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "native_component_skia_bench"
+harness = false
+
+[lints]
+workspace = true

@@ -1,0 +1,4 @@
+.gradle/
+build/
+local.properties
+src/main/java/io/github/nativeview/modules/nativecomponent/generated/

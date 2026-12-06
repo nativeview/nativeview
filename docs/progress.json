@@ -883,6 +883,21 @@
         ]
       },
       {
+        "id": "native-component",
+        "category": "ui-primitive",
+        "level": "L0",
+        "direct_spec": false,
+        "leaves": {
+          "skia": "stub",
+          "web": "stub"
+        },
+        "disposition": "implement",
+        "summary": "Host-native components by name (React Native Fabric imports): nv.native_component table, typed view! bindings, per-host factory registries. Scaffolded by `nv new module`: leaf registration stubs, no capability logic yet.",
+        "gaps": [
+          "Scaffolded L0 stub; implement capability logic and real-target verification."
+        ]
+      },
+      {
         "id": "nitro-bridge",
         "category": "system",
         "level": "L1",

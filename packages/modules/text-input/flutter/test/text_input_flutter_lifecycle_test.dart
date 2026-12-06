@@ -62,6 +62,8 @@ final class _FakeController extends ChangeNotifier implements NvCanvasController
   @override
   void setViewport(Size size, double devicePixelRatio) {}
   @override
+  void setGestureSettings({required double touchSlop}) {}
+  @override
   int? pressHit(Offset point) => 0;
   @override
   TopLayerPress topLayerPress(Offset point, int hit, [void Function(int nodeId)? dismiss]) =>
@@ -418,9 +420,10 @@ final class _CountingOverlay extends NvTableOverlay<NvTextInputOverlaySnapshot> 
     required bool disabled,
     required int zOrder,
     Rect? clipRect,
+    NvSceneResources? resources,
   }) =>
       _inner.capture(tree, table, row, index, visualRect, textStyle,
-          visible: visible, disabled: disabled, zOrder: zOrder, clipRect: clipRect);
+          visible: visible, disabled: disabled, zOrder: zOrder, clipRect: clipRect, resources: resources);
 
   @override
   Widget buildOverlay(BuildContext context, NvCanvasController controller, NvTextInputOverlaySnapshot snapshot) {

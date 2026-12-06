@@ -3852,6 +3852,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-import-rn-tests"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-codegen",
+ "nativeview-native-component",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-view",
+]
+
+[[package]]
 name = "nativeview-inspector"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -4056,6 +4069,44 @@ dependencies = [
  "nativeview-engine",
  "nativeview-motion",
  "nativeview-store",
+]
+
+[[package]]
+name = "nativeview-native-component"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-reactive",
+ "nativeview-store",
+ "nativeview-test-support",
+ "nativeview-view",
+]
+
+[[package]]
+name = "nativeview-native-component-skia"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-backend-skia",
+ "nativeview-native-component",
+ "nativeview-store",
+ "nativeview-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-native-component-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nativeview-backend-web",
+ "nativeview-native-component",
+ "nativeview-store",
+ "nativeview-test-support",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -5235,6 +5286,7 @@ dependencies = [
  "nativeview-layout",
  "nativeview-linking",
  "nativeview-media-fit",
+ "nativeview-native-component",
  "nativeview-progress",
  "nativeview-progress-schema",
  "nativeview-reactive",

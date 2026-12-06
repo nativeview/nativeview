@@ -115,7 +115,8 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
       return;
     }
     _captured = widget.controller.withTree(
-      (tree) => captureTableOverlays(tree, overlays, defaultFontFamily: widget.controller.defaultFontFamily, walk: _overlayWalk),
+      (tree) => captureTableOverlays(tree, overlays,
+          defaultFontFamily: widget.controller.defaultFontFamily, walk: _overlayWalk, resources: widget.controller.resources),
     );
   }
 

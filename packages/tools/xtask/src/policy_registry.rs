@@ -16,6 +16,7 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_webview::policy::WEBVIEW_POLICY,
     &nativeview_video::policy::VIDEO_POLICY,
     &nativeview_camera::policy::CAMERA_POLICY,
+    &nativeview_native_component::policy::NATIVE_COMPONENT_POLICY,
 ];
 
 /// The registered families `nv codegen abi` renders beyond the core ABI files: the module-homed

@@ -270,25 +270,16 @@ fn reports_parse_errors_at_their_source_location() {
     );
 }
 
-/// `EVERY_FORM` as parsed, pinned. Regenerate with `NV_UPDATE_GOLDEN=1` after a deliberate change.
+/// `EVERY_FORM` as parsed, pinned. Regenerate with `NV_UPDATE_GOLDENS=1` after a deliberate change.
 #[test]
 fn every_form_matches_its_golden_snapshot() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/golden/hybrid_spec_every_form.txt");
     let actual = format!(
         "{:#?}\n",
         parse_hybrid_rust_spec(EVERY_FORM).expect("every form parses")
     );
-    if std::env::var_os("NV_UPDATE_GOLDEN").is_some() {
-        std::fs::write(&path, &actual).expect("write golden snapshot");
-    }
-    let golden = std::fs::read_to_string(&path)
-        .expect("read golden snapshot (NV_UPDATE_GOLDEN=1 writes it)");
-    assert_eq!(
-        actual,
-        golden.replace("\r\n", "\n"),
-        "parser output drifted from {}",
-        path.display()
+    nativeview_test_support::golden::assert_text_golden(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/hybrid_spec_every_form.txt"),
+        &actual,
     );
 }
 

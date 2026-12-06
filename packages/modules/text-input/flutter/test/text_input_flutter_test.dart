@@ -74,6 +74,8 @@ final class _FakeCanvasController extends ChangeNotifier implements NvCanvasCont
 
   @override
   void setViewport(Size size, double devicePixelRatio) {}
+  @override
+  void setGestureSettings({required double touchSlop}) {}
 
   @override
   int? pressHit(Offset point) => 0;

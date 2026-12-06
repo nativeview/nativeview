@@ -7,6 +7,12 @@ use crate::naming::{
     escape_c_like_string, int_enum_variant_pascal, rust_ident, strip_on_prefix, to_pascal_case,
 };
 
+/// A `PascalCase` string-enum variant that is never the `Self` keyword (`'self'` → `Self_`).
+fn variant_ident(raw: &str) -> String {
+    let pascal = to_pascal_case(raw);
+    if pascal == "Self" { "Self_".to_owned() } else { pascal }
+}
+
 pub(super) fn emit_rust_bin_map_payload(
     out: &mut CodeWriter,
     params: &[ParamSpec],
@@ -42,7 +48,7 @@ pub(super) fn rust_nv_value_expr(var: &str, ty: &PropType, is_ref: bool) -> Stri
         PropType::Int32 | PropType::IntEnum { .. } => format!("NvValue::i64({deref} as i64)"),
         PropType::Float => format!("NvValue::f64({deref} as f64)"),
         PropType::Double => format!("NvValue::f64({deref})"),
-        PropType::Color => format!("NvValue::i64({deref}.to_u32() as i64)"),
+        PropType::Color => format!("NvValue::i64(({deref}).to_u32() as i64)"),
         PropType::String
         | PropType::ImageSource
         | PropType::Dimension
@@ -67,7 +73,7 @@ pub(super) fn emit_rust_aux_types(
             writeln!(out, "    #[derive(Debug, Clone, Copy, PartialEq, Eq)]");
             writeln!(out, "    pub enum {enum_name} {{");
             for v in variants {
-                writeln!(out, "        {},", to_pascal_case(v));
+                writeln!(out, "        {},", variant_ident(v));
             }
             writeln!(out, "    }}");
             writeln!(out);
@@ -78,7 +84,7 @@ pub(super) fn emit_rust_aux_types(
                 writeln!(
                     out,
                     "                Self::{} => \"{}\",",
-                    to_pascal_case(v),
+                    variant_ident(v),
                     escape_c_like_string(v)
                 );
             }
@@ -88,8 +94,8 @@ pub(super) fn emit_rust_aux_types(
             writeln!(out);
             if let Some(first) = variants.first() {
                 let def_variant = match default_val {
-                    Some(DefaultValue::String(s)) if variants.contains(s) => to_pascal_case(s),
-                    _ => to_pascal_case(first),
+                    Some(DefaultValue::String(s)) if variants.contains(s) => variant_ident(s),
+                    _ => variant_ident(first),
                 };
                 writeln!(out, "    impl Default for {enum_name} {{");
                 writeln!(out, "        fn default() -> Self {{ Self::{def_variant} }}");
@@ -350,7 +356,7 @@ pub(super) fn rust_prop_to_nv_value_expr(
         PropType::String | PropType::ImageSource | PropType::Dimension | PropType::Mixed => {
             format!("NvValue::from_str({var}.as_str())")
         }
-        PropType::Color => format!("NvValue::i64({deref}.to_u32() as i64)"),
+        PropType::Color => format!("NvValue::i64(({deref}).to_u32() as i64)"),
         PropType::StringEnum { .. } | PropType::IntEnum { .. } => {
             format!("NvValue::from({deref})")
         }

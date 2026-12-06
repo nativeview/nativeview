@@ -47,3 +47,5 @@ workspace:
   - packages/modules/blur/flutter
   - packages/modules/canvas/dart
   - packages/modules/canvas/flutter
+  - packages/modules/native-component/dart
+  - packages/modules/native-component/flutter

@@ -1,0 +1,223 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
+import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
+import 'package:nativeview_native_component_flutter/nativeview_native_component_flutter.dart';
+
+final _shape = TableShape(
+  NativeComponentTable.key,
+  NativeComponentTable.words,
+  !NativeComponentTable.dense,
+  NativeComponentTable.defaults,
+);
+
+final class _FakeController extends ChangeNotifier implements NvCanvasController {
+  _FakeController(this._scene);
+
+  SceneReader _scene;
+  final Map<int, (Key64, Uint8List)> payloads = <int, (Key64, Uint8List)>{};
+  final List<RuntimeEvent> dispatched = <RuntimeEvent>[];
+  final ValueNotifier<int> _closeTarget = ValueNotifier<int>(0);
+  bool _disposed = false;
+
+  void publish(SceneReader next) {
+    _scene = next;
+    notifyListeners();
+  }
+
+  @override
+  bool get isDisposed => _disposed;
+  @override
+  bool get isPairConnected => false;
+  @override
+  bool get dispatchIsSynchronous => true;
+  @override
+  ValueListenable<int> get closeRequestTarget => _closeTarget;
+  @override
+  int get focusedNodeId => 0;
+  @override
+  String? get defaultFontFamily => null;
+  @override
+  NvSceneResources get resources => InMemorySceneResources(payloads);
+  @override
+  T withTree<T>(T Function(NvSceneTree tree) read) => read(NvSceneTree(_scene));
+  @override
+  void dispatch(List<RuntimeEvent> events) => dispatched.addAll(events);
+  @override
+  void reportFocus(int nodeId, {required bool focused}) {}
+  @override
+  void setViewport(Size size, double devicePixelRatio) {}
+  @override
+  void setGestureSettings({required double touchSlop}) {}
+  @override
+  int? pressHit(Offset point) => 0;
+  @override
+  TopLayerPress topLayerPress(Offset point, int hit, [void Function(int nodeId)? dismiss]) =>
+      (outcome: OverlayPress.none, target: 0, modalBarrier: false);
+  @override
+  void dispatchClose(List<int> nodeIds) {}
+  @override
+  void focusOnPress(int hit) {}
+  @override
+  int? hitTest(Offset point) => null;
+  @override
+  int? scrollableAt(Offset point) => null;
+  @override
+  Offset? scrollBy(int nodeId, Offset delta) => null;
+  @override
+  bool isBlockedByModalBackdrop(Offset point) => false;
+  @override
+  bool forwardCloseKey(String key, {String code = '', required bool down, bool repeat = false}) => false;
+  @override
+  bool forwardCloseKeyPress(String key, {String code = ''}) => false;
+  @override
+  void dispose() {
+    _disposed = true;
+    _closeTarget.dispose();
+    super.dispose();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+SceneReader _scene(String name, int props, {int frameId = 1}) {
+  final b = SceneBuilder();
+  final root = b.node(const Rect.fromLTWH(0, 0, 300, 160));
+  final n = b.node(const Rect.fromLTWH(10, 10, 200, 60), parent: root);
+  b
+    ..str(_shape, n, NativeComponentTable.component, name)
+    ..bits(_shape, n, NativeComponentTable.props, props);
+  return b.build(frameId: Key64(frameId, 0));
+}
+
+/// Records builds; the built widget's emit is captured for the test to call.
+final class _Recorder {
+  final List<List<int>> builds = <List<int>>[];
+  final List<String> disposed = <String>[];
+  NvNativeComponentEmit? emit;
+
+  NvNativeComponentBuilder builder(String tag) => (context, props, emit) {
+        builds.add(props.toList());
+        this.emit = emit;
+        return _Probe(tag: tag, onDispose: disposed.add);
+      };
+}
+
+class _Probe extends StatefulWidget {
+  const _Probe({required this.tag, required this.onDispose});
+  final String tag;
+  final void Function(String) onDispose;
+  @override
+  State<_Probe> createState() => _ProbeState();
+}
+
+class _ProbeState extends State<_Probe> {
+  @override
+  void dispose() {
+    widget.onDispose(widget.tag);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Text(widget.tag, textDirection: TextDirection.ltr);
+}
+
+Widget _canvas(_FakeController c, NvNativeComponentRegistry<NvNativeComponentBuilder> r) => Directionality(
+      textDirection: TextDirection.ltr,
+      child: SizedBox(
+        width: 300,
+        height: 160,
+        child: NvCanvasView(controller: c, overlays: <NvTableOverlay<NvOverlayNodeSnapshot>>[
+          NvNativeComponentFlutterOverlay(registry: r),
+        ]),
+      ),
+    );
+
+Uint8List _bytes(List<int> b) => Uint8List.fromList(b);
+
+void main() {
+  testWidgets('registered builder gets props, rebuilds on change, recreates on rename', (tester) async {
+    final rec = _Recorder();
+    final r = NvNativeComponentRegistry<NvNativeComponentBuilder>()
+      ..register('RNGauge', rec.builder('gauge'))
+      ..register('Other', rec.builder('other'));
+    final c = _FakeController(_scene('RNGauge', 7));
+    addTearDown(c.dispose);
+    c.payloads[7] = (NativeComponentTable.propsResourceKind, _bytes([1, 2]));
+
+    await tester.pumpWidget(_canvas(c, r));
+    await tester.pump();
+    expect(find.text('gauge'), findsOneWidget);
+    expect(rec.builds.last, [1, 2]);
+    expect(tester.getTopLeft(find.text('gauge')).dx, greaterThanOrEqualTo(10));
+
+    c.payloads[8] = (NativeComponentTable.propsResourceKind, _bytes([3]));
+    c.publish(_scene('RNGauge', 8, frameId: 2));
+    await tester.pump();
+    expect(rec.builds.last, [3]);
+    expect(rec.disposed, isEmpty, reason: 'a props change keeps the widget state');
+
+    c.publish(_scene('Other', 8, frameId: 3));
+    await tester.pump();
+    expect(find.text('other'), findsOneWidget);
+    expect(rec.disposed, ['gauge'], reason: 'a name change recreates the widget');
+  });
+
+  testWidgets('foreign-kind props read as empty', (tester) async {
+    final rec = _Recorder();
+    final r = NvNativeComponentRegistry<NvNativeComponentBuilder>()..register('A', rec.builder('a'));
+    final c = _FakeController(_scene('A', 4));
+    addTearDown(c.dispose);
+    c.payloads[4] = (const Key64(1, 2), _bytes([9]));
+    await tester.pumpWidget(_canvas(c, r));
+    await tester.pump();
+    expect(rec.builds.last, isEmpty);
+  });
+
+  testWidgets('emit sends a non-bubbling custom event with payload and stops after dispose', (tester) async {
+    final rec = _Recorder();
+    final r = NvNativeComponentRegistry<NvNativeComponentBuilder>()..register('RNSwitch', rec.builder('switch'));
+    final c = _FakeController(_scene('RNSwitch', 0));
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_canvas(c, r));
+    await tester.pump();
+
+    final emit = rec.emit!;
+    expect(emit('onChange', _bytes([5, 6])), isTrue);
+    final ev = c.dispatched.single;
+    expect(ev.name, 'onChange');
+    expect(ev.data, [5, 6]);
+    expect(ev.flags & nvEventFlagNoBubble, isNot(0));
+    expect(emit(''), isFalse);
+
+    c.publish(_scene('Gone', 0, frameId: 2));
+    await tester.pump();
+    expect(emit('onChange'), isFalse);
+    expect(c.dispatched, hasLength(1));
+  });
+
+  testWidgets('unregistered and oversized names show the placeholder', (tester) async {
+    final r = NvNativeComponentRegistry<NvNativeComponentBuilder>();
+    final long = 'x' * (NvNativeComponentPolicy.nativeComponentMaxNameBytes + 1);
+    r.register(long, _Recorder().builder('never'));
+    final c = _FakeController(_scene('Missing', 0));
+    addTearDown(c.dispose);
+    await tester.pumpWidget(_canvas(c, r));
+    await tester.pump();
+    expect(find.text('Unregistered native component: Missing'), findsOneWidget);
+    expect(NvNativeComponentPlaceholder.warnOnce('Missing'), isFalse, reason: 'already warned once');
+
+    c.publish(_scene(long, 0, frameId: 2));
+    await tester.pump();
+    expect(find.text('never'), findsNothing);
+    expect(find.byType(NvNativeComponentPlaceholder), findsOneWidget);
+  });
+
+  test('placeholder colors unpack engine RGBA words', () {
+    expect(NvNativeComponentPlaceholder.fill, const Color(0x26D946EF));
+    expect(NvNativeComponentPlaceholder.stroke, const Color(0xFFA21CAF));
+    expect(NvNativeComponentPlaceholder.rgbaColor(0x80010203), const Color(0x80030201));
+  });
+}

@@ -323,6 +323,8 @@ final class _PackFakeController extends ChangeNotifier implements NvCanvasContro
   @override
   void setViewport(Size size, double devicePixelRatio) {}
   @override
+  void setGestureSettings({required double touchSlop}) {}
+  @override
   int? pressHit(Offset point) => 0;
   @override
   TopLayerPress topLayerPress(Offset point, int hit, [void Function(int nodeId)? dismiss]) =>

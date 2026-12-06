@@ -47,7 +47,7 @@ pub(crate) use live::{
 mod live {
     use std::cell::{Cell, RefCell};
 
-    use nativeview_backend_web::NativeEventBridge;
+    use nativeview_backend_web::{BridgedEvent, NativeEventBridge};
     use nativeview_tables::tables::{Accessibility, Overlay, OverlayFlags, OverlayLayer};
     use nativeview_store::{NodeId, NodeStore};
     use nativeview_web_html::{ClosedBy, HtmlSemantics, PopoverMode};
@@ -138,20 +138,22 @@ export function nv_toggle_event_closed(ev) {
 
     /// `close` is queued as a task, so a programmatic `close()` immediately followed by
     /// `show()` / `showModal()` (modality changes) finds the dialog open again: not a close.
-    fn dialog_closed(_ev: &web_sys::Event, el: &web_sys::Element) -> Option<&'static str> {
+    fn dialog_closed(_ev: &web_sys::Event, el: &web_sys::Element) -> Option<BridgedEvent> {
         el.dyn_ref::<web_sys::HtmlDialogElement>()
             .filter(|d| !d.open())
             .and_then(|_| take_unreported_close(el))
+            .map(BridgedEvent::from)
     }
 
     /// `[popover]` `toggle` to `closed` (light dismiss, `Esc`, `popovertargetaction=hide`); a
     /// `<details>` `toggle` or a popover reopened before the task ran is ignored.
-    fn popover_closed(ev: &web_sys::Event, el: &web_sys::Element) -> Option<&'static str> {
+    fn popover_closed(ev: &web_sys::Event, el: &web_sys::Element) -> Option<BridgedEvent> {
         (el.has_attribute("popover")
             && nv_toggle_event_closed(ev)
             && !el.matches(":popover-open").unwrap_or(false))
         .then(|| take_unreported_close(el))
         .flatten()
+        .map(BridgedEvent::from)
     }
 
     /// The bridged close of `el`, unless [`sweep_native_closes`] already reported it; a tracked
