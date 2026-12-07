@@ -4,6 +4,25 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Native OS Widgets for `toggle` & `progress` Across All Platforms (`packages/modules/{toggle,progress}`, `nativeview-ui`)
+
+- **Intrinsic Layout & UI Framework (`packages/modules/{toggle,progress}`, `packages/framework/ui`)**:
+  - Added opt-in `layout` features shipping zero-alloc `ToggleMeasureHook` (`44x24` capsule) and `ProgressMeasureHook` (`120x8` linear default) gated on `!has_visual_children` (`CountingAlloc == 0`), registered in `hosts/skia-shell` and `nativeview::desktop`.
+  - Added public `NativeSwitch` (zero-child `LeafNode` attaching `nv.toggle` with ARIA, `Space`/`Enter` `!ev.repeat()` / `!ev.shift()`, haptics, tooltip, form integration, and direct `nv_style` forwarding) and `NativeProgress` (`Progress` cleaned to avoid forcing custom border-radius/min-height over native OS progress chrome), while keeping `Switch` and `WidgetScenePublisher` pruning intact.
+- **Web & Skia (`packages/modules/{toggle,progress}/{web,skia}`, `packages/backends/web`)**:
+  - Upgraded `ToggleWebSystem` to emit native `<input type="checkbox" role="switch">` (when `!has_visual_children`) with hashed `@layer nv-base` tint rules (`nv-t-`), `ROOT_LISTENERS` click `prevent_default()` for controlled `el.checked` sync, `Enter` form-submit guard, and dynamic child retag attr recomputation.
+  - Upgraded `ProgressWebSystem` to emit native `<progress>` (omitting `value` for indeterminate, hashed `@layer nv-base` tint rules `nv-p-`, and dynamic child retag sync), and audited `ToggleSkiaSystem` / `ProgressSkiaSystem` for padding/border insets, full inset height, explicit `Visual::background`, single-applied `Visual::opacity`, and completed timer caching (`is_time_varying`).
+- **Apple AppKit/UIKit & SwiftUI (`packages/modules/{toggle,progress}/{apple,swiftui}`, `packages/core/abi`, `packages/packs/standard-swift`)**:
+  - Upgraded `packages/modules/toggle/apple` to `NativeViewComponent` mounting real `NSSwitch` (macOS) / `UISwitch` (iOS) with `NV_POINTER_OUTCOME_PRESSED` (`1 << 14`) raw-pointer dedup so thumb swipes never drop, plus `NvToggleOverlayComponent` (`SwiftUI.Toggle` with `.toggleStyle(.switch)` and rejected-toggle `snapRev` reconciliation).
+  - Upgraded `packages/modules/progress/apple` to `NativeViewComponent` mounting real `NSProgressIndicator` (macOS) / `UIProgressView` & `UIActivityIndicatorView` (iOS) with ancestor `display: none` animation pause, snapshot-safe `LiveNodeTicker`, and completed-timer stop, plus `NvProgressOverlayComponent` (`SwiftUI.ProgressView` across determinate, indeterminate, and `timerInterval` + `TimelineView` / `isTimeVarying`). Preserved all WidgetKit Swift views untouched.
+- **C++20, GTK4, Qt6, & Windows (`packages/modules/{toggle,progress}/{cxx,gtk,qt,windows}`)**:
+  - Upgraded to native widget leaves: `GtkSwitch` & `GtkProgressBar` (GTK4, controlled `on_state_set` returning `TRUE` + raw-pointer dedup + visibility/hibernation-gated timers), `QCheckBox` (controlled `nextCheckState()` + `QPalette::Accent` + `QtHost::consume_raw_pointer_release()`) & `QProgressBar` + Qt Quick (Qt6), and Win32 `BS_CHECKBOX` (`WM_CTLCOLORSTATIC` + auto-repeat guard) & `PROGRESS_CLASSW` (`PBM_SETMARQUEE` order + `SetWindowTheme` for `PBM_SETBARCOLOR`) with preserved D2D fallbacks and Windows Adaptive Cards.
+- **Android Views, Jetpack Compose, Dart, & Flutter (`packages/modules/{toggle,progress}/{android,compose,dart,flutter}`)**:
+  - Upgraded to native widget leaves: `android.widget.Switch` (thumb-swipe + fallback `contentDescription` + `FrameLayout` deferral) & `android.widget.ProgressBar` (detach/completion-safe 1 Hz timer) with preserved `RemoteViews`, Material3 `Switch` & `LinearProgressIndicator` (`clickFromNative` single-press dedup, `mergeDescendants`, `pointerEventsNone`, tight-rect clipping), and Flutter `Switch.adaptive` (`Semantics` `onTap` + `IgnorePointer` + full-rect hit handling) & `LinearProgressIndicator` overlays registered in `standard-android` and `standard-flutter`.
+- **Verification**: 4 independent fresh-eyes adversarial review passes (RT1, RT2A, RT2B, RT2C) resolved and landed; verified `cargo xtask codegen abi --check`, `cargo xtask progress check`, Rust/WASM/clippy/`CountingAlloc == 0`/widgets tests, macOS CTest 5/5 (ASan/UBSan + `-Werror`), iOS Simulator `arm64`, `swift test` (6 packages), live `nv_gtk_shell_test` / `nv_qt_shell_test` / `nv_qt_quick_test` / `nv_windows_shell_test`, `javac -Xlint:all -Werror`, Gradle Robolectric + Compose UI tests, and `dart`/`flutter` analyzer & test suites.
+
+---
+
 ## Pure-Rust Document Pagination, Vector PDF 1.4 Export & `PrintPreview` (`nativeview-ui`)
 
 - **Deterministic Document Pagination (`packages/framework/ui/src/components/document/{types,layout}.rs`)**:
