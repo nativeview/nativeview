@@ -110,19 +110,21 @@ pub(crate) fn normalize_rustdoc_markdown(docs: &str) -> String {
         let bytes = line.as_bytes();
         let mut i = 0;
         while i < bytes.len() {
-            if bytes[i] == b'[' && i + 1 < bytes.len() && bytes[i + 1] == b'`' {
-                if let Some(close_rel) = line[i + 2..].find("`]") {
-                    let after = i + 2 + close_rel + 2;
-                    let followed_by_target = after < bytes.len()
-                        && (bytes[after] == b'(' || bytes[after] == b'[');
-                    if !followed_by_target {
-                        let inner = &line[i + 2..i + 2 + close_rel];
-                        out.push('`');
-                        out.push_str(inner);
-                        out.push('`');
-                        i = after;
-                        continue;
-                    }
+            if bytes[i] == b'['
+                && i + 1 < bytes.len()
+                && bytes[i + 1] == b'`'
+                && let Some(close_rel) = line[i + 2..].find("`]")
+            {
+                let after = i + 2 + close_rel + 2;
+                let followed_by_target =
+                    after < bytes.len() && (bytes[after] == b'(' || bytes[after] == b'[');
+                if !followed_by_target {
+                    let inner = &line[i + 2..i + 2 + close_rel];
+                    out.push('`');
+                    out.push_str(inner);
+                    out.push('`');
+                    i = after;
+                    continue;
                 }
             }
             let ch = line[i..].chars().next().unwrap_or(' ');

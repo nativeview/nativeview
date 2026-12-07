@@ -1,6 +1,7 @@
 //! Native zero-WebView [`MarkdownInput`] editor built on `nativeview-ui`'s native `TextInput`,
 //! formatting toolbar, keyboard shortcuts, live `@mention` suggestions, and [`super::MarkdownView`].
 
+pub mod highlight;
 pub mod ops;
 #[cfg(test)]
 mod tests;
@@ -17,6 +18,7 @@ use nativeview_ui::{
 };
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, OptProp, Show, Text, View};
 
+pub use highlight::highlight_markdown_spans;
 pub use ops::{
     active_mention_query, apply_markdown_format, apply_mention_completion, MarkdownEditorHistory,
     MarkdownFormatAction, MarkdownHistorySnapshot, MarkdownSelection, DEFAULT_MAX_HISTORY,
@@ -371,6 +373,11 @@ pub fn MarkdownInput(
                         .multiline(true)
                         .value(move || text_sig.get())
                         .value_gen(move || gen_sig.get())
+                        .spans(move || {
+                            let theme = use_theme();
+                            let spans = text_sig.with(|t| highlight_markdown_spans(t, &theme));
+                            (!spans.is_empty()).then_some(spans)
+                        })
                         .placeholder(ph)
                         .accessibility_label("Markdown editor")
                         .nv_style(move || {
