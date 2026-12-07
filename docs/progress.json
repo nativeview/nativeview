@@ -369,10 +369,9 @@
         "id": "i18n",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Zero-alloc inline BCP-47 + UTS #35 extensions, ICU MessageFormat, CLDR plurals/numbers/dates/times/relative-time, pseudolocalization, zero-dep Apple CoreFoundation native OS ICU backend, cached wasm32 Intl.* inline-JS bridge, CountingAlloc guard, and Criterion bench.",
+        "summary": "Zero-alloc inline BCP-47 + UTS #35 extensions, ICU MessageFormat, CLDR plurals/numbers/dates/times/relative-time, pseudolocalization, zero-dep Apple CoreFoundation native OS ICU backend, cached wasm32 Intl.* inline-JS bridge (verified via live wasm-bindgen-test suite with default and --no-default-features), CountingAlloc guard, and Criterion bench.",
         "gaps": [
-          "Android (android.icu) and Windows (icu.dll) native OS ICU backends still fall back to builtin tables.",
-          "Zero in-crate wasm32 runtime tests (currently compile/clippy-verified on wasm32)."
+          "Android (android.icu) and Windows (icu.dll) native OS ICU backends still fall back to builtin tables."
         ]
       },
       {

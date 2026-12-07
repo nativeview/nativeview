@@ -4,11 +4,13 @@
 //! regional metadata (`CFLocaleCopyCurrent` / `CFLocaleGetValue`), and a
 //! 10,000-iteration cache/eviction stress loop.
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use nativeview_i18n::system_locale;
 use nativeview_i18n::{
     CalendarDate, CalendarTime, Currency, DateStyle, I18nBackend, LocaleId, MeasurementSystem,
     NativeI18nBackend, NumberFormatOptions, NumberStyle, RoundingMode, TimeStyle, Weekday,
     first_day_of_week, format_currency, format_date, format_decimal, format_integer, format_number,
-    format_time, locale_metadata, system_locale,
+    format_time, locale_metadata,
 };
 
 fn loc(tag: &str) -> LocaleId {

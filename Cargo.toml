@@ -405,6 +405,7 @@ softbuffer = "0.4.8"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12", "gles", "webgpu", "webgl"] }
 wasm-bindgen = "0.2.130"
+wasm-bindgen-test = "0.3.80"
 wasip2 = "2.0.1"
 js-sys = "0.3.107"
 web-sys = { version = "0.3.107", features = ["Document", "Element", "HtmlElement", "CssStyleDeclaration", "Window", "Text", "Node", "MouseEvent", "EventTarget", "Event", "WebSocket", "MessageEvent", "console"] }
