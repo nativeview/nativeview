@@ -14,7 +14,7 @@ import java.util.function.IntConsumer;
  */
 public final class NvAndroidComponentRegistry {
     private final SlotRegistry<NvAndroidComponent> slots = new SlotRegistry<>();
-    private boolean hasPaint, hasNativeView, hasNativeTypoWatcher;
+    private boolean hasPaint, hasNativeView, hasNativeTypoWatcher, hasNativeChildWatcher;
 
     /** Registers {@code component} for its {@link NvAndroidComponent#tableKey()}; returns {@code this}. */
     public NvAndroidComponentRegistry register(NvAndroidComponent component) {
@@ -34,13 +34,15 @@ public final class NvAndroidComponentRegistry {
 
     boolean bind(SceneReader scene) {
         if (!slots.bind(scene)) return false;
-        hasPaint = hasNativeView = hasNativeTypoWatcher = false;
+        hasPaint = hasNativeView = hasNativeTypoWatcher = hasNativeChildWatcher = false;
         for (int k = 0; k < slots.activeCount(); k++) {
             final NvAndroidComponent comp = slots.atSlot(slots.activeSlot(k));
             if (comp instanceof NvAndroidPaintComponent) hasPaint = true;
             if (comp instanceof NvAndroidNativeViewComponent) {
                 hasNativeView = true;
-                if (((NvAndroidNativeViewComponent) comp).watchesTypography()) hasNativeTypoWatcher = true;
+                final NvAndroidNativeViewComponent nv = (NvAndroidNativeViewComponent) comp;
+                if (nv.watchesTypography()) hasNativeTypoWatcher = true;
+                if (nv.watchesChildren()) hasNativeChildWatcher = true;
             }
         }
         return true;
@@ -52,6 +54,7 @@ public final class NvAndroidComponentRegistry {
     int activeSlot(int k) { return slots.activeSlot(k); }
     boolean hasActiveComponents() { return slots.activeCount() > 0; }
     boolean hasNativeTypoWatcher() { return hasNativeTypoWatcher; }
+    boolean hasNativeChildWatcher() { return hasNativeChildWatcher; }
 
     /** Drives table-major {@link NvAndroidPaintComponent#prepareBatch} for every active paint table. */
     void preparePaintBatches(SceneReader scene, FrameHost host, float density, boolean fullSync, IntConsumer invalidateNode) {

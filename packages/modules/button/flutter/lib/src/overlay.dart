@@ -1,8 +1,14 @@
-/// Pluggable interactive Flutter [NvTableOverlay] for `nv.button` ([ButtonTable]): mounts
-/// Material [FilledButton] (`Primary`/`Destructive`), [FilledButton.tonal] (`Secondary`),
-/// [OutlinedButton] (`Outline`), or [TextButton] (`Ghost`), forwards `Visual`/`Typography`
-/// overrides via [ButtonStyle], renders [CircularProgressIndicator] when loading, and dispatches
-/// [RuntimeEvent.press] on tap.
+/// Pluggable interactive Flutter [NvTableOverlay] leaves for `nv.button` ([ButtonTable]) and
+/// `nv.pressable` ([PressableTable]):
+/// - [NvButtonFlutterOverlay]: mounts Material [FilledButton] (`Primary`/`Destructive`),
+///   [FilledButton.tonal] (`Secondary`), [OutlinedButton] (`Outline`), or [TextButton] (`Ghost`),
+///   owns box chrome so `NvScenePainter` never paints duplicate background/borders beneath it,
+///   forwards `Visual`/`Typography` overrides via [ButtonStyle], renders [CircularProgressIndicator]
+///   when loading, absorbs disabled/loading hits, preserves `nv.accessibility` metadata, and
+///   dispatches [RuntimeEvent.press] on tap.
+/// - [NvPressableFlutterOverlay]: unstyled interactive pressable overlay preserving arbitrary
+///   canvas-painted children while enforcing `Pressable.disabled || loading || Interaction.disabled`,
+///   button/loading semantics, hit absorption when disabled, and `RuntimeEvent.press` dispatch.
 library;
 
 import 'dart:math' as math;
@@ -29,6 +35,8 @@ final class NvButtonOverlaySnapshot extends NvOverlayNodeSnapshot {
     required this.size,
     required this.role,
     required this.loading,
+    required this.a11yLabel,
+    required this.a11yHint,
     required this.style,
   });
 
@@ -37,6 +45,8 @@ final class NvButtonOverlaySnapshot extends NvOverlayNodeSnapshot {
   final int size;
   final int role;
   final bool loading;
+  final String a11yLabel;
+  final String a11yHint;
   final NvResolvedButtonStyle style;
 
   @override
@@ -55,6 +65,8 @@ final class NvButtonOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.size == size &&
       other.role == role &&
       other.loading == loading &&
+      other.a11yLabel == a11yLabel &&
+      other.a11yHint == a11yHint &&
       other.style == style;
 
   @override
@@ -72,6 +84,8 @@ final class NvButtonOverlaySnapshot extends NvOverlayNodeSnapshot {
         size,
         role,
         loading,
+        a11yLabel,
+        a11yHint,
         style,
       );
 }
@@ -82,6 +96,9 @@ final class NvButtonFlutterOverlay extends NvTableOverlay<NvButtonOverlaySnapsho
 
   @override
   Key64 get tableKey => ButtonTable.key;
+
+  @override
+  bool get ownsBoxChrome => true;
 
   @override
   NvButtonOverlaySnapshot? capture(
@@ -116,6 +133,8 @@ final class NvButtonFlutterOverlay extends NvTableOverlay<NvButtonOverlaySnapsho
       size: decoded.size,
       role: decoded.role,
       loading: decoded.loading,
+      a11yLabel: decoded.a11yLabel,
+      a11yHint: decoded.a11yHint,
       style: decoded.style,
     );
   }
@@ -135,6 +154,9 @@ final class NvButtonFlutterOverlay extends NvTableOverlay<NvButtonOverlaySnapsho
         hasBorder ? BorderSide(color: nvColor(st.borderRgba), width: st.borderWidth) : BorderSide.none;
     final maxR = math.min(snapshot.rect.width, snapshot.rect.height) * 0.5;
     final effRadius = maxR > 0.0 ? math.min(st.radius, maxR) : st.radius;
+    final hPad = snapshot.rect.width > 0.0
+        ? math.min(st.padX, math.max(0.0, snapshot.rect.width * 0.25))
+        : st.padX;
     final vPad = snapshot.rect.height > 0.0
         ? math.min(st.padY, math.max(0.0, (snapshot.rect.height - st.fontSize) * 0.25))
         : st.padY;
@@ -152,10 +174,11 @@ final class NvButtonFlutterOverlay extends NvTableOverlay<NvButtonOverlaySnapsho
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(effRadius)),
       ),
       padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(
-        EdgeInsets.symmetric(horizontal: st.padX, vertical: vPad),
+        EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
       ),
       minimumSize: const WidgetStatePropertyAll<Size>(Size.zero),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
       elevation: const WidgetStatePropertyAll<double>(0.0),
       shadowColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
       textStyle: WidgetStatePropertyAll<TextStyle>(labelStyle),
@@ -177,8 +200,10 @@ final class NvButtonFlutterOverlay extends NvTableOverlay<NvButtonOverlaySnapsho
 
     final Widget child;
     if (snapshot.loading) {
-      final spinnerSize = (st.fontSize * 1.15).clamp(12.0, 24.0);
-      final spinner = SizedBox(
+      final availW = snapshot.rect.width > 0.0 ? math.max(8.0, snapshot.rect.width - 2.0 * hPad) : 24.0;
+      final availH = snapshot.rect.height > 0.0 ? math.max(8.0, snapshot.rect.height - 2.0 * vPad) : 24.0;
+      final spinnerSize = math.min(st.fontSize * 1.15, math.min(availW, availH)).clamp(8.0, 24.0);
+      child = SizedBox(
         width: spinnerSize,
         height: spinnerSize,
         child: CircularProgressIndicator(
@@ -186,9 +211,6 @@ final class NvButtonFlutterOverlay extends NvTableOverlay<NvButtonOverlaySnapsho
           valueColor: AlwaysStoppedAnimation<Color>(fgColor),
         ),
       );
-      child = snapshot.label.isNotEmpty
-          ? Semantics(label: snapshot.label, child: spinner)
-          : spinner;
     } else {
       child = Text(
         snapshot.label,
@@ -221,10 +243,173 @@ final class NvButtonFlutterOverlay extends NvTableOverlay<NvButtonOverlaySnapsho
         ),
     };
 
-    Widget wrapped = SizedBox.expand(child: button);
+    // AbsorbPointer keeps disabled/loading button hits from falling through to `RenderNvCanvas`.
+    Widget wrapped = SizedBox.expand(
+      child: AbsorbPointer(
+        absorbing: !enabled,
+        child: button,
+      ),
+    );
+    final semanticLabel = snapshot.a11yLabel.isNotEmpty
+        ? snapshot.a11yLabel
+        : (snapshot.loading && snapshot.label.isNotEmpty ? snapshot.label : null);
+    final semanticHint = snapshot.a11yHint.isNotEmpty ? snapshot.a11yHint : null;
+    if (semanticLabel != null || semanticHint != null || snapshot.loading) {
+      wrapped = Semantics(
+        container: true,
+        button: true,
+        enabled: enabled,
+        label: semanticLabel,
+        hint: semanticHint,
+        value: snapshot.loading ? 'Loading' : null,
+        excludeSemantics: snapshot.a11yLabel.isNotEmpty || snapshot.loading,
+        child: wrapped,
+      );
+    }
     if (st.opacity < 1.0) {
       wrapped = Opacity(opacity: st.opacity.clamp(0.0, 1.0), child: wrapped);
     }
     return wrapped;
+  }
+}
+
+/// Frame-independent snapshot of one live `nv.pressable` node captured by [NvPressableFlutterOverlay].
+final class NvPressableOverlaySnapshot extends NvOverlayNodeSnapshot {
+  const NvPressableOverlaySnapshot({
+    required super.nodeId,
+    required super.rect,
+    required super.textStyle,
+    required super.visible,
+    required super.disabled,
+    required super.zOrder,
+    super.clipRect,
+    super.transform,
+    required this.role,
+    required this.loading,
+    required this.a11yLabel,
+    required this.a11yHint,
+  });
+
+  final int role;
+  final bool loading;
+  final String a11yLabel;
+  final String a11yHint;
+
+  @override
+  bool operator ==(Object other) =>
+      other is NvPressableOverlaySnapshot &&
+      other.nodeId == nodeId &&
+      other.rect == rect &&
+      other.textStyle == textStyle &&
+      other.visible == visible &&
+      other.disabled == disabled &&
+      other.zOrder == zOrder &&
+      other.clipRect == clipRect &&
+      other.transform == transform &&
+      other.role == role &&
+      other.loading == loading &&
+      other.a11yLabel == a11yLabel &&
+      other.a11yHint == a11yHint;
+
+  @override
+  int get hashCode => Object.hash(
+        nodeId,
+        rect,
+        textStyle,
+        visible,
+        disabled,
+        zOrder,
+        clipRect,
+        transform,
+        role,
+        loading,
+        a11yLabel,
+        a11yHint,
+      );
+}
+
+/// Interactive Flutter overlay for `nv.pressable` (`PressableTable`): preserves arbitrary
+/// canvas-painted children while enforcing `Pressable.disabled || loading || Interaction.disabled`,
+/// exposing button/loading semantics, absorbing blocked taps, and dispatching [RuntimeEvent.press].
+final class NvPressableFlutterOverlay extends NvTableOverlay<NvPressableOverlaySnapshot> {
+  const NvPressableFlutterOverlay();
+
+  @override
+  Key64 get tableKey => PressableTable.key;
+
+  @override
+  bool get suppressesTablePainter => false;
+
+  @override
+  bool get ownsBoxChrome => false;
+
+  @override
+  NvPressableOverlaySnapshot? capture(
+    NvSceneTree tree,
+    TableReader table,
+    int row,
+    int index,
+    Rect visualRect,
+    NvTextStyle textStyle, {
+    required bool visible,
+    required bool disabled,
+    required int zOrder,
+    Rect? clipRect,
+    NvAffine2D? transform,
+    NvSceneResources? resources,
+  }) {
+    final decoded = decodePressableNode(tree, table, row, index, coreDisabledOverride: disabled);
+    return NvPressableOverlaySnapshot(
+      nodeId: tree.s.nodeId(index),
+      rect: visualRect,
+      textStyle: textStyle,
+      visible: visible,
+      disabled: decoded.effectiveDisabled,
+      zOrder: zOrder,
+      clipRect: clipRect,
+      transform: transform,
+      role: decoded.role,
+      loading: decoded.loading,
+      a11yLabel: decoded.a11yLabel,
+      a11yHint: decoded.a11yHint,
+    );
+  }
+
+  @override
+  Widget buildOverlay(
+    BuildContext context,
+    NvCanvasController controller,
+    NvPressableOverlaySnapshot snapshot,
+  ) {
+    final enabled = snapshot.visible && !snapshot.disabled;
+    void dispatchPress() {
+      final center = snapshot.rect.center;
+      controller.dispatch(<RuntimeEvent>[
+        RuntimeEvent.press(
+          snapshot.nodeId,
+          center.dx,
+          center.dy,
+          timestampUs: DateTime.now().microsecondsSinceEpoch,
+        ),
+      ]);
+    }
+
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: enabled,
+      label: snapshot.a11yLabel.isNotEmpty ? snapshot.a11yLabel : null,
+      hint: snapshot.a11yHint.isNotEmpty ? snapshot.a11yHint : null,
+      value: snapshot.loading ? 'Loading' : null,
+      onTap: enabled ? dispatchPress : null,
+      child: AbsorbPointer(
+        absorbing: !enabled,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: enabled ? dispatchPress : null,
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
   }
 }

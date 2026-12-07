@@ -101,8 +101,8 @@ fn renders_core_java_with_table_accessor() {
         pub const LIMIT: u64 = 3_000_000_000;
         /// Steps.
         pub const STEPS: [u8; 2] = [1, 2];
-        /// Small, but a `u64`.
-        pub const WIDE_STEPS: [u64; 2] = [3, 4];
+        /// Small and `> i32::MAX` `u64` values.
+        pub const WIDE_STEPS: [u64; 2] = [3, 0xFFEB_6325];
         /// A size.
         pub const BYTES_CAP: usize = 7;
     }
@@ -115,7 +115,7 @@ fn renders_core_java_with_table_accessor() {
     assert!(java.contains("     * Cap {@code <= 3e9}.\n     */\n    public static final long LIMIT = 3000000000L;\n"));
     assert!(java.contains("    private static final int[] STEPS = {1, 2};\n    /** Number of entries of {@link #steps(int)}. */\n    public static final int STEPS_COUNT = 2;\n"));
     assert!(java.contains("    public static int steps(int index) {\n        return STEPS[index];\n    }\n"));
-    assert!(java.contains("    private static final long[] WIDE_STEPS = {3L, 4L};\n"), "the Rust type, not the value, picks `long` with `L` literals");
+    assert!(java.contains("    private static final long[] WIDE_STEPS = {3L, 4293616421L};\n"), "the Rust type, not the value, picks `long` with `L` literals");
     assert!(java.contains("    public static long wideSteps(int index) {\n        return WIDE_STEPS[index];\n    }\n"));
     assert!(java.contains("    public static final int BYTES_CAP = 7;\n"));
     let symbols = policy_read_symbols(&CORE, PolicyLang::Java);

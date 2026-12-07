@@ -112,7 +112,7 @@ interface NvComposeNativeViewComponent : NvComposeComponent {
         snapshot: NvComponentSnapshot,
         modifier: Modifier,
         children: @Composable () -> Unit,
-    )
+    ) {}
 
     @Composable
     fun Content(

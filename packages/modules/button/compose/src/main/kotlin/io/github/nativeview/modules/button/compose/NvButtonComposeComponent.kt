@@ -1,6 +1,9 @@
 package io.github.nativeview.modules.button.compose
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
@@ -18,13 +21,21 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.nativeview.compose.NvBox
 import io.github.nativeview.compose.NvComponentSnapshot
 import io.github.nativeview.compose.NvComposeNativeViewComponent
 import io.github.nativeview.compose.NvNode
@@ -63,12 +74,25 @@ data class NvButtonSnapshot(
     val hasVisualChildren: Boolean = false,
 ) : NvComponentSnapshot
 
+internal fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
+    val fill = (box.background ushr 24) != 0
+    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
+    if (!fill && !stroke && box.radius <= 0f) return this
+    val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
+    var m = this
+    if (fill) m = m.background(Color(Rgba.toArgb(box.background)), shape)
+    if (stroke) m = m.border(box.borderWidth.dp, Color(Rgba.toArgb(box.borderColor)), shape)
+    if (box.radius > 0f) m = m.clip(shape)
+    return m
+}
+
 /**
  * Pluggable Jetpack Compose [NvComposeNativeViewComponent] for `nv.button`: mounts Material3
  * [Button] (`Primary`/`Destructive`), [FilledTonalButton] (`Secondary`), [OutlinedButton]
- * (`Outline`), or [TextButton] (`Ghost`), resolves single-source `NvButtonPolicy` defaults
- * merged with `nv.visual`/`nv.typography` overrides, shows [CircularProgressIndicator] when
- * loading, and dispatches presses via [NvSurfaceController.press].
+ * (`Outline`), or [TextButton] (`Ghost`), defers to an unstyled Taffy-exact [Box] when visual
+ * children exist, resolves single-source `NvButtonPolicy` defaults merged with `nv.visual` /
+ * `nv.typography` overrides, shows [CircularProgressIndicator] when loading, and dispatches
+ * presses via [NvSurfaceController.clickFromNative] so live raw-pointer taps never double-fire.
  */
 @Stable
 class NvButtonComposeComponent : NvComposeNativeViewComponent {
@@ -154,16 +178,6 @@ class NvButtonComposeComponent : NvComposeNativeViewComponent {
         node: NvNode,
         snapshot: NvComponentSnapshot,
         modifier: Modifier,
-        children: @Composable () -> Unit,
-    ) {
-        Box(modifier)
-    }
-
-    @Composable
-    override fun Content(
-        node: NvNode,
-        snapshot: NvComponentSnapshot,
-        modifier: Modifier,
         controller: NvSurfaceController,
         visible: Boolean,
         children: @Composable () -> Unit,
@@ -193,6 +207,35 @@ class NvButtonComposeComponent : NvComposeNativeViewComponent {
         )
 
         val enabled = visible && !style.effectiveDisabled
+        val alphaMod = if (!snap.hasExplicitOpacity && style.effectiveDisabled) {
+            modifier.alpha(style.opacity)
+        } else {
+            modifier
+        }
+        val stateMod = alphaMod.semantics {
+            if (snap.loading) stateDescription = "Loading"
+        }
+
+        // Visual-children deferral: render an unstyled Taffy-exact Box with zero Row/padding so
+        // child offsets remain pixel-accurate while preserving disabled/loading/press semantics.
+        if (snap.hasVisualChildren) {
+            val boxMod = stateMod
+                .applyNvVisualBox(node.box)
+                .semantics {
+                    role = Role.Button
+                    if (style.effectiveDisabled) disabled()
+                }
+                .then(
+                    if (enabled) {
+                        Modifier.clickable { controller.clickFromNative(node.id, node.width * 0.5f, node.height * 0.5f) }
+                    } else {
+                        Modifier
+                    },
+                )
+            Box(boxMod) { children() }
+            return
+        }
+
         val containerColor = Color(Rgba.toArgb(style.fillRgba))
         val contentColor = Color(Rgba.toArgb(style.fgRgba))
         val shape = RoundedCornerShape(style.radiusDp.dp)
@@ -201,40 +244,40 @@ class NvButtonComposeComponent : NvComposeNativeViewComponent {
         } else {
             null
         }
+        val hPad = if (node.width > 0f) minOf(style.padXDp, maxOf(0f, node.width * 0.25f)) else style.padXDp
         val vPad = if (node.height > 0f) {
             minOf(style.padYDp, maxOf(0f, (node.height - style.fontSizeDp) * 0.25f))
         } else {
             style.padYDp
         }
-        val contentPadding = PaddingValues(horizontal = style.padXDp.dp, vertical = vPad.dp)
-        // `NvSurface` already applies explicit `node.box.opacity`; add disabled alpha when no explicit opacity was set.
-        val effectiveModifier = if (!snap.hasExplicitOpacity && style.effectiveDisabled) {
-            modifier.alpha(style.opacity)
-        } else {
-            modifier
-        }
+        val contentPadding = PaddingValues(horizontal = hPad.dp, vertical = vPad.dp)
         val onClick: () -> Unit = {
             if (enabled) {
-                controller.press(node.id, node.width * 0.5f, node.height * 0.5f)
+                controller.clickFromNative(node.id, node.width * 0.5f, node.height * 0.5f)
             }
         }
 
         val density = LocalDensity.current
         val fontSizeSp = with(density) { style.fontSizeDp.dp.toSp() }
         val fontWeight = FontWeight(style.fontWeight.coerceIn(1, 1000))
+        val availW = if (node.width > 0f) maxOf(8f, node.width - 2f * hPad) else style.fontSizeDp * 1.15f
+        val availH = if (node.height > 0f) maxOf(8f, node.height - 2f * vPad) else style.fontSizeDp * 1.15f
+        val spinnerDp = minOf(style.fontSizeDp * 1.15f, minOf(availW, availH))
         val content: @Composable RowScope.() -> Unit = {
-            when {
-                snap.hasVisualChildren -> children()
-                snap.loading -> CircularProgressIndicator(
+            if (snap.loading) {
+                CircularProgressIndicator(
                     modifier = Modifier
-                        .size((style.fontSizeDp * 1.15f).dp)
+                        .size(spinnerDp.dp)
                         .semantics {
-                            if (snap.label.isNotEmpty()) contentDescription = snap.label
+                            if (node.semantics.label.isEmpty() && snap.label.isNotEmpty()) {
+                                contentDescription = snap.label
+                            }
                         },
                     strokeWidth = 2.dp,
                     color = contentColor,
                 )
-                else -> Text(
+            } else {
+                Text(
                     text = snap.label,
                     color = contentColor,
                     fontSize = fontSizeSp,
@@ -248,7 +291,7 @@ class NvButtonComposeComponent : NvComposeNativeViewComponent {
         when (NvButtonStyle.clampVariant(snap.variant)) {
             ButtonVariant.SECONDARY -> FilledTonalButton(
                 onClick = onClick,
-                modifier = effectiveModifier,
+                modifier = stateMod,
                 enabled = enabled,
                 shape = shape,
                 colors = ButtonDefaults.filledTonalButtonColors(
@@ -263,7 +306,7 @@ class NvButtonComposeComponent : NvComposeNativeViewComponent {
             )
             ButtonVariant.OUTLINE -> OutlinedButton(
                 onClick = onClick,
-                modifier = effectiveModifier,
+                modifier = stateMod,
                 enabled = enabled,
                 shape = shape,
                 colors = ButtonDefaults.outlinedButtonColors(
@@ -278,7 +321,7 @@ class NvButtonComposeComponent : NvComposeNativeViewComponent {
             )
             ButtonVariant.GHOST -> TextButton(
                 onClick = onClick,
-                modifier = effectiveModifier,
+                modifier = stateMod,
                 enabled = enabled,
                 shape = shape,
                 colors = ButtonDefaults.textButtonColors(
@@ -293,7 +336,7 @@ class NvButtonComposeComponent : NvComposeNativeViewComponent {
             )
             else -> Button(
                 onClick = onClick,
-                modifier = effectiveModifier,
+                modifier = stateMod,
                 enabled = enabled,
                 shape = shape,
                 colors = ButtonDefaults.buttonColors(

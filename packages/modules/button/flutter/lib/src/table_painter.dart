@@ -23,13 +23,17 @@ final class NvButtonTablePainter extends NvTablePainter {
     ..style = PaintingStyle.stroke
     ..isAntiAlias = true;
 
-  final Map<(String, int, double, int, String?, double), TextPainter> _cache =
-      <(String, int, double, int, String?, double), TextPainter>{};
-  final Set<(String, int, double, int, String?, double)> _used =
-      <(String, int, double, int, String?, double)>{};
+  final Map<(String, int, double, int, String?, double, TextDirection), TextPainter> _cache =
+      <(String, int, double, int, String?, double, TextDirection), TextPainter>{};
+  final Set<(String, int, double, int, String?, double, TextDirection)> _used =
+      <(String, int, double, int, String?, double, TextDirection)>{};
 
   @override
   Key64 get tableKey => ButtonTable.key;
+
+  @override
+  bool ownsBoxChrome(NvSceneTree tree, TableReader table, int row, int index) =>
+      !buttonHasVisualChildren(tree, index);
 
   @override
   void onFrame(NvSceneTree tree, NvSceneResources? resources) {
@@ -65,13 +69,19 @@ final class NvButtonTablePainter extends NvTablePainter {
     final effRadius = math.min(st.radius, math.min(w * 0.5, h * 0.5));
     final canvas = ctx.canvas;
 
-    final fillEff = buttonScaleAlpha(st.fillRgba, st.opacity);
+    // `NvScenePainter._node` already wraps explicit `Visual.opacity < 1.0` in `pushOpacity`/`saveLayer`;
+    // only modulate alpha here for implicit disabled/loading dimming so opacity is never double-applied.
+    final alphaFactor = (!decoded.hasExplicitOpacity && st.effectiveDisabled)
+        ? nvButtonDisabledOpacity
+        : 1.0;
+
+    final fillEff = buttonScaleAlpha(st.fillRgba, alphaFactor);
     if (((fillEff >>> 24) & 0xFF) > 0) {
       _fill.color = nvColor(fillEff);
       canvas.drawRRect(RRect.fromRectAndRadius(rect, Radius.circular(effRadius)), _fill);
     }
 
-    final borderEff = buttonScaleAlpha(st.borderRgba, st.opacity);
+    final borderEff = buttonScaleAlpha(st.borderRgba, alphaFactor);
     if (st.borderWidth > 0.0 && ((borderEff >>> 24) & 0xFF) > 0) {
       final half = st.borderWidth * 0.5;
       final bw = math.max(0.0, w - st.borderWidth);
@@ -89,7 +99,7 @@ final class NvButtonTablePainter extends NvTablePainter {
       );
     }
 
-    final fgEff = buttonScaleAlpha(st.fgRgba, st.opacity);
+    final fgEff = buttonScaleAlpha(st.fgRgba, alphaFactor);
     if (decoded.loading) {
       if (((fgEff >>> 24) & 0xFF) > 0) {
         final dotR = (h * 0.08).clamp(2.0, 4.0);
@@ -109,9 +119,13 @@ final class NvButtonTablePainter extends NvTablePainter {
       return;
     }
 
-    final availW = math.max(0.0, w - st.padX);
+    final hPad = math.min(st.padX, math.max(0.0, w * 0.25));
+    final availW = math.max(0.0, w - 2.0 * hPad);
     final family = ctx.textStyle.fontFamily;
-    final key = (label, fgEff, st.fontSize, st.fontWeight, family, availW);
+    final dir = ctx.tree.s.facts.layoutDirectionAt(index) == nvLayoutDirRtl
+        ? TextDirection.rtl
+        : TextDirection.ltr;
+    final key = (label, fgEff, st.fontSize, st.fontWeight, family, availW, dir);
     _used.add(key);
     final weight = FontWeight.values[((st.fontWeight.clamp(100, 900) + 50) ~/ 100) - 1];
     final tp = _cache[key] ??= TextPainter(
@@ -125,7 +139,7 @@ final class NvButtonTablePainter extends NvTablePainter {
         ),
       ),
       textAlign: TextAlign.center,
-      textDirection: TextDirection.ltr,
+      textDirection: dir,
       maxLines: 1,
       ellipsis: '…',
     )..layout(maxWidth: availW + 0.5);

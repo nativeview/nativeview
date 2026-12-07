@@ -64,6 +64,10 @@ abstract class NvTableOverlay<S extends NvOverlayNodeSnapshot> {
   /// synthesizing duplicate semantics for nodes actively mounted by this overlay.
   bool get suppressesTablePainter => true;
 
+  /// When `true`, [NvScenePainter] also skips painting the node's `nv.visual` background and
+  /// border underneath the overlay (e.g. a native button that renders its own rounded chrome).
+  bool get ownsBoxChrome => false;
+
   /// Captures a frame-independent snapshot for node [index] while [tree] is borrowed.
   /// [resources] exposes published resource payloads (valid only during this call: copy what the
   /// snapshot keeps). Return `null` to omit an overlay widget for this node on this frame.
@@ -100,19 +104,20 @@ final class NvCapturedOverlay {
 
 /// Frame snapshot of all active [NvTableOverlay] instances for one [NvCanvasView].
 final class NvOverlayCapture {
-  const NvOverlayCapture(this.sceneEpoch, this.entries, this.suppressedNodeIds);
+  const NvOverlayCapture(this.sceneEpoch, this.entries, this.suppressedNodeIds, [this.chromeOwnedNodeIds = const <int>{}]);
 
-  static const NvOverlayCapture empty = NvOverlayCapture(0, <NvCapturedOverlay>[], <int>{});
+  static const NvOverlayCapture empty = NvOverlayCapture(0, <NvCapturedOverlay>[], <int>{}, <int>{});
 
   final int sceneEpoch;
   final List<NvCapturedOverlay> entries;
   final Set<int> suppressedNodeIds;
+  final Set<int> chromeOwnedNodeIds;
 
   /// `true` when [other] mounts identical overlays with equal snapshots and suppression sets.
   bool sameAs(NvOverlayCapture other) {
     if (identical(this, other)) return true;
-    if (entries.isEmpty && other.entries.isEmpty && suppressedNodeIds.isEmpty && other.suppressedNodeIds.isEmpty) return true;
-    if (sceneEpoch != other.sceneEpoch || entries.length != other.entries.length || !sameIntSet(suppressedNodeIds, other.suppressedNodeIds)) return false;
+    if (entries.isEmpty && other.entries.isEmpty && suppressedNodeIds.isEmpty && other.suppressedNodeIds.isEmpty && chromeOwnedNodeIds.isEmpty && other.chromeOwnedNodeIds.isEmpty) return true;
+    if (sceneEpoch != other.sceneEpoch || entries.length != other.entries.length || !sameIntSet(suppressedNodeIds, other.suppressedNodeIds) || !sameIntSet(chromeOwnedNodeIds, other.chromeOwnedNodeIds)) return false;
     for (var i = 0; i < entries.length; i++) {
       if (!identical(entries[i].overlay, other.entries[i].overlay) || entries[i].snapshot != other.entries[i].snapshot) return false;
     }
@@ -158,9 +163,10 @@ NvOverlayCapture captureTableOverlays(
   final w = tree.walk(walk);
   final entries = <NvCapturedOverlay>[];
   final suppressed = <int>{};
+  final chromeOwned = <int>{};
   var zOrder = 0;
 
-  void visit(int index, Offset shift, bool parentHidden, NvTextStyle inherited, Rect? clip, NvAffine2D? parentTf) {
+  void visit(int index, Offset shift, bool parentHidden, bool parentDisabled, NvTextStyle inherited, Rect? clip, NvAffine2D? parentTf) {
     if (!w.enter(index) || tree.isDisplayNone(index)) return;
     final v = tree.visual;
     final vr = s.rowOf(v, index);
@@ -173,6 +179,8 @@ NvOverlayCapture captureTableOverlays(
           };
     if (vr >= 0 && v!.f32(vr, VisualTable.opacity).clamp(0.0, 1.0) <= 0.001) return;
 
+    final ir = s.rowOf(tree.interaction, index);
+    final disabled = parentDisabled || (ir >= 0 && tree.interaction!.boolean(ir, InteractionTable.disabled));
     final localRect = tree.rectOf(index).shift(-shift);
     final tr = s.rowOf(tree.transform, index);
     final effTf = tr >= 0
@@ -190,8 +198,6 @@ NvOverlayCapture captureTableOverlays(
     final overlayTf = (effTf == null || pureTranslate) ? null : effTf;
     final style = inherited.resolve(s, typo, index);
     if (!hidden && bounds.width > 0 && bounds.height > 0 && (clip == null || !bounds.intersect(clip).isEmpty)) {
-      final ir = s.rowOf(tree.interaction, index);
-      final disabled = ir >= 0 && tree.interaction!.boolean(ir, InteractionTable.disabled);
       for (final (overlay, table) in bound!) {
         final row = s.rowOf(table, index);
         if (row < 0) continue;
@@ -200,6 +206,7 @@ NvOverlayCapture captureTableOverlays(
         if (snap != null) {
           entries.add(NvCapturedOverlay(overlay, snap));
           if (overlay.suppressesTablePainter) suppressed.add(snap.nodeId);
+          if (overlay.ownsBoxChrome) chromeOwned.add(snap.nodeId);
         }
       }
     }
@@ -207,20 +214,22 @@ NvOverlayCapture captureTableOverlays(
     final childClip = tree.clipsChildren(index) ? (clip == null ? bounds : clip.intersect(bounds)) : clip;
     final childShift = shift + tree.scrollShift(index);
     for (final kid in tree.paintOrder(index)) {
-      visit(kid, childShift, hidden, style, childClip, effTf);
+      visit(kid, childShift, hidden, disabled, style, childClip, effTf);
     }
   }
 
   final baseStyle = NvTextStyle(fontFamily: defaultFontFamily);
   final ov = s.overlays;
   final modal = ov.find(s.facts.topmostModal);
-  if (modal < 0) visit(root, Offset.zero, false, baseStyle, null, null);
+  if (modal < 0) visit(root, Offset.zero, false, false, baseStyle, null, null);
   for (var k = modal < 0 ? 0 : modal; k < ov.count; k++) {
     final ovIdx = s.indexOf(ov.nodeId(k));
     if (ovIdx < 0) continue;
-    visit(ovIdx, Offset(s.x(ovIdx) - ov.x(k), s.y(ovIdx) - ov.y(k)), false, baseStyle, null, null);
+    visit(ovIdx, Offset(s.x(ovIdx) - ov.x(k), s.y(ovIdx) - ov.y(k)), false, false, baseStyle, null, null);
   }
-  return entries.isEmpty && suppressed.isEmpty ? NvOverlayCapture.empty : NvOverlayCapture(s.sceneEpoch, entries, suppressed);
+  return entries.isEmpty && suppressed.isEmpty && chromeOwned.isEmpty
+      ? NvOverlayCapture.empty
+      : NvOverlayCapture(s.sceneEpoch, entries, suppressed, chromeOwned);
 }
 
 /// Maps a Flutter [PlatformException] (`NV_<status>` or symbolic code) back to [DirectException].

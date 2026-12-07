@@ -1,6 +1,7 @@
-/// Shared `nv.button` scene-row reader used by both [NvButtonFlutterOverlay] and
-/// [NvButtonTablePainter] so visual-child deferral and `Visual`/`Typography` override resolution
-/// stay identical across live widget overlays and headless canvas painting.
+/// Shared `nv.button` and `nv.pressable` scene-row readers used by [NvButtonFlutterOverlay],
+/// [NvPressableFlutterOverlay], and [NvButtonTablePainter] so visual-child deferral, ancestor
+/// `Interaction.disabled` inheritance, accessibility metadata, and `Visual`/`Typography` override
+/// resolution stay identical across live widget overlays and headless canvas painting.
 library;
 
 import 'package:nativeview_button_dart/nativeview_button_dart.dart';
@@ -23,7 +24,36 @@ bool buttonHasVisualChildren(NvSceneTree tree, int index) {
   return false;
 }
 
-/// Decoded `nv.button` row + resolved [NvResolvedButtonStyle].
+/// Returns `true` when [index] or any ancestor sets `Interaction.disabled`, bounded by capacity.
+bool isSubtreeInteractionDisabled(NvSceneTree tree, int index) {
+  final inter = tree.interaction;
+  if (inter == null || index <= 0) return false;
+  final s = tree.s;
+  final cap = s.nodeCapacity;
+  for (var cur = index, steps = 0; cur > 0 && steps < cap; steps++) {
+    final ir = s.rowOf(inter, cur);
+    if (ir >= 0 && inter.boolean(ir, InteractionTable.disabled)) {
+      return true;
+    }
+    final parentId = s.parentId(cur);
+    cur = parentId == 0 ? 0 : s.indexOf(parentId);
+  }
+  return false;
+}
+
+/// Reads optional `Accessibility.label` and `Accessibility.hint` for node [index].
+({String label, String hint}) readButtonAccessibility(NvSceneTree tree, int index) {
+  final s = tree.s;
+  final a11y = s.findTable(AccessibilityTable.key);
+  final ar = s.rowOf(a11y, index);
+  if (ar < 0) return (label: '', hint: '');
+  return (
+    label: s.str(a11y!, ar, AccessibilityTable.label),
+    hint: s.str(a11y, ar, AccessibilityTable.hint),
+  );
+}
+
+/// Decoded `nv.button` row + resolved [NvResolvedButtonStyle] and accessibility metadata.
 final class NvButtonDecodedNode {
   const NvButtonDecodedNode({
     required this.label,
@@ -33,6 +63,9 @@ final class NvButtonDecodedNode {
     required this.disabled,
     required this.loading,
     required this.tintRgba,
+    required this.hasExplicitOpacity,
+    required this.a11yLabel,
+    required this.a11yHint,
     required this.style,
   });
 
@@ -43,10 +76,14 @@ final class NvButtonDecodedNode {
   final bool disabled;
   final bool loading;
   final int? tintRgba;
+  final bool hasExplicitOpacity;
+  final String a11yLabel;
+  final String a11yHint;
   final NvResolvedButtonStyle style;
 }
 
-/// Reads `nv.button` together with node-own `nv.visual`, `nv.typography`, and `nv.interaction`.
+/// Reads `nv.button` together with node-own `nv.visual`, `nv.typography`, `nv.accessibility`, and
+/// ancestor-inherited `nv.interaction.disabled`.
 NvButtonDecodedNode decodeButtonNode(
   NvSceneTree tree,
   TableReader table,
@@ -63,13 +100,7 @@ NvButtonDecodedNode decodeButtonNode(
   final loading = table.boolean(row, ButtonTable.loading);
   final tintRgba = table.optColor(row, ButtonTable.tint)?.packed;
 
-  bool coreDisabled;
-  if (coreDisabledOverride != null) {
-    coreDisabled = coreDisabledOverride;
-  } else {
-    final ir = s.rowOf(tree.interaction, index);
-    coreDisabled = ir >= 0 && tree.interaction!.boolean(ir, InteractionTable.disabled);
-  }
+  final coreDisabled = coreDisabledOverride ?? isSubtreeInteractionDisabled(tree, index);
 
   var visBg = 0;
   var visBorderColor = 0;
@@ -107,6 +138,8 @@ NvButtonDecodedNode decodeButtonNode(
     }
   }
 
+  final a11y = readButtonAccessibility(tree, index);
+
   final style = resolveButtonStyle(
     variant: variant,
     size: size,
@@ -132,6 +165,55 @@ NvButtonDecodedNode decodeButtonNode(
     disabled: disabled,
     loading: loading,
     tintRgba: tintRgba,
+    hasExplicitOpacity: explicitOpacity != null,
+    a11yLabel: a11y.label,
+    a11yHint: a11y.hint,
     style: style,
+  );
+}
+
+/// Decoded `nv.pressable` row with inherited disabled state and accessibility metadata.
+final class NvPressableDecodedNode {
+  const NvPressableDecodedNode({
+    required this.role,
+    required this.disabled,
+    required this.loading,
+    required this.effectiveDisabled,
+    required this.a11yLabel,
+    required this.a11yHint,
+  });
+
+  final int role;
+  final bool disabled;
+  final bool loading;
+  final bool effectiveDisabled;
+  final String a11yLabel;
+  final String a11yHint;
+}
+
+/// Reads `nv.pressable` together with ancestor-inherited `nv.interaction.disabled` and a11y.
+NvPressableDecodedNode decodePressableNode(
+  NvSceneTree tree,
+  TableReader table,
+  int row,
+  int index, {
+  bool? coreDisabledOverride,
+}) {
+  final role = table.enumValue(row, PressableTable.role);
+  final disabled = table.boolean(row, PressableTable.disabled);
+  final loading = table.boolean(row, PressableTable.loading);
+  final coreDisabled = coreDisabledOverride ?? isSubtreeInteractionDisabled(tree, index);
+  final a11y = readButtonAccessibility(tree, index);
+  return NvPressableDecodedNode(
+    role: role,
+    disabled: disabled,
+    loading: loading,
+    effectiveDisabled: isButtonEffectivelyDisabled(
+      disabled: disabled,
+      loading: loading,
+      coreDisabled: coreDisabled,
+    ),
+    a11yLabel: a11y.label,
+    a11yHint: a11y.hint,
   );
 }

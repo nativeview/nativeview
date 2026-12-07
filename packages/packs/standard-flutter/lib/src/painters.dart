@@ -41,11 +41,12 @@ void registerStandardFlutterLayerPainters(List<NvTableLayerPainter> target) {
   // are supplied via `extra` on [standardFlutterLayerPainters].
 }
 
-/// Appends the standard interactive [NvTableOverlay]s (`nv.text_input`, `nv.button`) onto [target].
+/// Appends the standard interactive [NvTableOverlay]s (`nv.text_input`, `nv.button`, `nv.pressable`) onto [target].
 void registerStandardFlutterOverlays(List<NvTableOverlay<NvOverlayNodeSnapshot>> target) {
   target.addAll(const <NvTableOverlay<NvOverlayNodeSnapshot>>[
     NvTextInputFlutterOverlay(),
     NvButtonFlutterOverlay(),
+    NvPressableFlutterOverlay(),
   ]);
 }
 

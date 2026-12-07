@@ -2,14 +2,18 @@ package io.github.nativeview.modules.button.compose
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.android.TestScene
 import io.github.nativeview.android.isEvent
@@ -27,6 +31,7 @@ import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.button.generated.NvButtonTables
 import io.github.nativeview.modules.button.generated.NvButtonValues.ButtonRole
@@ -42,7 +47,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.nio.ByteBuffer
 
-/** Full Robolectric Compose UI tests for [NvButtonComposeComponent]. */
+/** Full Robolectric Compose UI tests for [NvButtonComposeComponent] and [NvPressableComposeComponent]. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -50,9 +55,14 @@ class NvButtonComposeComponentTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
+    private class FakeRuntimeHost(
+        var scene: TestScene,
+        override val handlesRawPointer: Boolean = false,
+        var rawPointerOutcome: Int = 0,
+    ) : NvRuntimeHost {
         private var listener: ((SceneReader, NvResourceLookup) -> Unit)? = null
         val presses = ArrayList<Triple<Int, Float, Float>>()
+        val rawPointerUpCount = IntArray(1)
         var nextFrame = 1L
 
         override fun setFrameListener(listener: (SceneReader, NvResourceLookup) -> Unit) {
@@ -70,12 +80,21 @@ class NvButtonComposeComponentTest {
             return true
         }
 
-        override fun send(write: FrameHost.EventWriter): Int {
+        override fun send(write: FrameHost.EventWriter): Int = sendEx(write, null)
+
+        override fun sendEx(write: FrameHost.EventWriter, outDisposition: IntArray?): Int {
             val w = EventRingWriter(ByteBuffer.allocate(1024), 1)
             write.write(w)
             val reader = EventRingReader().attach(w.buffer().array().copyOf(w.length()))
             for (i in 0 until reader.count()) {
-                if (reader.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PRESS, i)) {
+                if (reader.isRawPointer(i)) {
+                    if (reader.event(i) == NvAbi.INTERACTION_EVENT_POINTER_UP) {
+                        rawPointerUpCount[0]++
+                        if (outDisposition != null && outDisposition.size > 1) {
+                            outDisposition[1] = rawPointerOutcome
+                        }
+                    }
+                } else if (reader.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PRESS, i)) {
                     presses.add(Triple(reader.node(i), reader.payloadF32(i, 0), reader.payloadF32(i, 1)))
                 }
             }
@@ -108,6 +127,10 @@ class NvButtonComposeComponentTest {
 
     private fun packRgba(r: Int, g: Int, b: Int, a: Int = 255): Int =
         (r and 0xFF) or ((g and 0xFF) shl 8) or ((b and 0xFF) shl 16) or ((a and 0xFF) shl 24)
+
+    private fun registry() = NvComposeComponentRegistry()
+        .register(NvButtonComposeComponent())
+        .register(NvPressableComposeComponent())
 
     @Test
     fun mountsAllFiveVariantsDispatchesPressAndHonorsDisabledAndLoading() {
@@ -157,8 +180,7 @@ class NvButtonComposeComponentTest {
             .set(2, NvTables.Typography.FONT_WEIGHT, 700)
 
         val host = FakeRuntimeHost(scene)
-        val registry = NvComposeComponentRegistry().register(NvButtonComposeComponent())
-        val controller = NvSurfaceController(host, registry)
+        val controller = NvSurfaceController(host, registry())
         controller.start(NvSource.App("/libnv_app.so"))
 
         compose.setContent {
@@ -172,7 +194,10 @@ class NvButtonComposeComponentTest {
         compose.onNodeWithText("Ghost").assertIsDisplayed()
         compose.onNodeWithTag("btn-disabled").assertIsNotEnabled()
         compose.onNodeWithTag("btn-loading").assertIsNotEnabled()
-        // Loading button renders CircularProgressIndicator with contentDescription = label.
+        assertEquals(
+            "Loading",
+            compose.onNodeWithTag("btn-loading").fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription),
+        )
         compose.onNodeWithContentDescription("Saving").assertIsDisplayed()
 
         compose.onNodeWithTag("btn-primary").assertIsEnabled().performClick()
@@ -187,10 +212,87 @@ class NvButtonComposeComponentTest {
         assertEquals(scene.id(4), host.presses[2].first)
         assertEquals(scene.id(5), host.presses[3].first)
 
-        // Verify snapshot captured explicit visual/typography overrides accurately.
         val primarySnap = controller.scene[scene.id(2)]?.component as? NvButtonSnapshot
         assertTrue(primarySnap != null && primarySnap.hasExplicitColor && primarySnap.hasExplicitFontSize && primarySnap.hasExplicitFontWeight)
         assertEquals(18f, primarySnap!!.explicitFontSizeDp, 0.001f)
         assertEquals(700, primarySnap.explicitFontWeight)
+    }
+
+    @Test
+    fun liveRawPointerTargetedSuppressesDuplicateComposePress() {
+        val scene = TestScene(capacity = 8, frameId = 1L)
+            .node(2, 1, 0f, 0f, 140f, 38f)
+        scene.table(NvButtonTables.Button.KEY, NvButtonTables.Button.WORDS)
+            .set(2, NvButtonTables.Button.LABEL, "LiveTap")
+        scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(2, NvTables.DebugId.TEST_ID, "btn-live")
+
+        val host = FakeRuntimeHost(
+            scene = scene,
+            handlesRawPointer = true,
+            rawPointerOutcome = NvRuntimeAbi.POINTER_OUTCOME_TARGETED,
+        )
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.App("/libnv_app.so"))
+
+        compose.setContent {
+            NvSurface(controller, Modifier.size(200.dp, 100.dp))
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithTag("btn-live").performTouchInput { click() }
+        compose.waitForIdle()
+
+        assertEquals("raw pointer UP dispatched once", 1, host.rawPointerUpCount[0])
+        assertEquals("clickFromNative suppressed duplicate native Press", 0, host.presses.size)
+    }
+
+    @Test
+    fun defersVisualChildrenToUnstyledBoxAndSupportsPressable() {
+        val scene = TestScene(capacity = 12, frameId = 1L)
+            .node(2, 1, 0f, 0f, 160f, 44f) // composite button
+            .node(3, 2, 12f, 6f, 100f, 24f) // visual child
+            .node(4, 1, 0f, 60f, 160f, 44f) // enabled pressable
+            .node(5, 4, 8f, 8f, 100f, 24f) // pressable child
+            .node(6, 1, 0f, 120f, 160f, 44f) // loading pressable
+
+        scene.table(NvButtonTables.Button.KEY, NvButtonTables.Button.WORDS)
+            .set(2, NvButtonTables.Button.LABEL, "HiddenFallback")
+        scene.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+            .set(3, NvTables.Text.TEXT, "ChildLabel")
+            .set(5, NvTables.Text.TEXT, "PressChild")
+        scene.table(NvButtonTables.Pressable.KEY, NvButtonTables.Pressable.WORDS)
+            .set(4, NvButtonTables.Pressable.ROLE, ButtonRole.BUTTON)
+            .set(6, NvButtonTables.Pressable.LOADING, true)
+        scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(2, NvTables.DebugId.TEST_ID, "btn-composite")
+            .set(4, NvTables.DebugId.TEST_ID, "press-enabled")
+            .set(6, NvTables.DebugId.TEST_ID, "press-loading")
+
+        val host = FakeRuntimeHost(scene)
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.App("/libnv_app.so"))
+
+        compose.setContent {
+            NvSurface(controller, Modifier.size(200.dp, 200.dp))
+        }
+        compose.waitForIdle()
+
+        // Composite button renders its visual child directly without drawing fallback label.
+        compose.onNodeWithText("ChildLabel").assertIsDisplayed()
+        compose.onNodeWithText("HiddenFallback").assertDoesNotExist()
+        compose.onNodeWithTag("btn-composite").performClick()
+
+        // Pressable renders its child, dispatches press when enabled, and blocks when loading.
+        compose.onNodeWithText("PressChild").assertIsDisplayed()
+        compose.onNodeWithTag("press-enabled").assertIsEnabled().performClick()
+        compose.onNodeWithTag("press-loading").assertIsNotEnabled()
+        assertEquals(
+            "Loading",
+            compose.onNodeWithTag("press-loading").fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription),
+        )
+        compose.waitForIdle()
+
+        assertEquals(listOf(scene.id(2), scene.id(4)), host.presses.map { it.first })
     }
 }

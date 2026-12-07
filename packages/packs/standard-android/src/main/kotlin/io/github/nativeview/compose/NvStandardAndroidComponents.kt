@@ -2,7 +2,9 @@ package io.github.nativeview.compose
 
 import io.github.nativeview.android.NvAndroidComponentRegistry
 import io.github.nativeview.modules.button.NvButtonAndroidComponent
+import io.github.nativeview.modules.button.NvPressableAndroidComponent
 import io.github.nativeview.modules.button.compose.NvButtonComposeComponent
+import io.github.nativeview.modules.button.compose.NvPressableComposeComponent
 import io.github.nativeview.modules.charts.NvChartsAndroidComponent
 import io.github.nativeview.modules.charts.compose.NvChartsComposeComponent
 import io.github.nativeview.modules.datetext.NvDateTextAndroidComponent
@@ -28,13 +30,13 @@ import io.github.nativeview.modules.toggle.compose.NvToggleComposeComponent
 object NvStandardAndroidComponents {
     /** Creates a Compose component registry with all standard component leaves. */
     fun composeRegistry(): NvComposeComponentRegistry = NvComposeComponentRegistry()
-        .register(NvImageComposeComponent()).register(NvSvgComposeComponent()).register(NvToggleComposeComponent())
-        .register(NvGaugeComposeComponent()).register(NvProgressComposeComponent()).register(NvDateTextComposeComponent())
-        .register(NvChartsComposeComponent()).register(NvTextInputComposeComponent()).register(NvButtonComposeComponent())
+        .register(NvImageComposeComponent()).register(NvSvgComposeComponent()).register(NvToggleComposeComponent()).register(NvGaugeComposeComponent())
+        .register(NvProgressComposeComponent()).register(NvDateTextComposeComponent()).register(NvChartsComposeComponent())
+        .register(NvTextInputComposeComponent()).register(NvButtonComposeComponent()).register(NvPressableComposeComponent())
 
     /** Creates an Android Views component registry with all standard component leaves. */
     fun androidRegistry(): NvAndroidComponentRegistry = NvAndroidComponentRegistry()
-        .register(NvImageAndroidComponent()).register(NvSvgAndroidComponent()).register(NvToggleAndroidComponent())
-        .register(NvGaugeAndroidComponent()).register(NvProgressAndroidComponent()).register(NvDateTextAndroidComponent())
-        .register(NvChartsAndroidComponent()).register(NvTextInputAndroidComponent()).register(NvButtonAndroidComponent())
+        .register(NvImageAndroidComponent()).register(NvSvgAndroidComponent()).register(NvToggleAndroidComponent()).register(NvGaugeAndroidComponent())
+        .register(NvProgressAndroidComponent()).register(NvDateTextAndroidComponent()).register(NvChartsAndroidComponent())
+        .register(NvTextInputAndroidComponent()).register(NvButtonAndroidComponent()).register(NvPressableAndroidComponent())
 }

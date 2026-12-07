@@ -8,7 +8,9 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.FrameLayout;
 
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.host.FrameHost;
@@ -25,19 +27,35 @@ import java.util.Map;
 
 /**
  * Pluggable Android Views {@link NvAndroidNativeViewComponent} for {@code nv.button}: mounts a
- * real {@link android.widget.Button}, resolves variant/size/tint chrome from generated
- * {@code NvButtonPolicy} merged with explicit {@code nv.visual} and {@code nv.typography}
- * overrides via a reused {@link GradientDrawable}, honors {@code disabled || loading}, and wires
- * clicks to press dispatch.
+ * real {@link android.widget.Button} (subtag {@code 0}) when standalone or a child-hosting
+ * {@link FrameLayout} (subtag {@code 1}) when visual children exist, resolves variant/size/tint
+ * chrome from generated {@code NvButtonPolicy} merged with {@code nv.visual} and
+ * {@code nv.typography} overrides via a reused {@link GradientDrawable}, honors
+ * {@code disabled || loading || coreDisabled}, tracks focus/resize, and routes clicks through
+ * {@code NvSceneRenderer.bindPress}.
  */
 public final class NvButtonAndroidComponent implements NvAndroidNativeViewComponent {
+    static final int SUBTAG_BUTTON = 0;
+    static final int SUBTAG_CONTAINER = 1;
+
     private final Map<Integer, NodeState> states = new HashMap<>();
     private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
     private final NvButtonStyle resolved = new NvButtonStyle();
+    private int reconcileDepth;
 
     @Override
     public Key64 tableKey() {
         return NvButtonTables.Button.KEY;
+    }
+
+    @Override
+    public int subtag(SceneReader scene, TableReader table, int nodeIndex) {
+        return NvButtonStyle.hasVisualChildren(scene, nodeIndex) ? SUBTAG_CONTAINER : SUBTAG_BUTTON;
+    }
+
+    @Override
+    public ViewGroup childContainer(View view) {
+        return view instanceof FrameLayout ? (FrameLayout) view : null;
     }
 
     @Override
@@ -46,8 +64,33 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
     }
 
     @Override
+    public boolean watchesChildren() {
+        return true;
+    }
+
+    @Override
     public boolean ownsVisualStyle() {
         return true;
+    }
+
+    @Override
+    public boolean ownsVisualStyle(int subtag) {
+        return subtag == SUBTAG_BUTTON;
+    }
+
+    @Override
+    public boolean handlesPress() {
+        return true;
+    }
+
+    @Override
+    public void onReconcileStart() {
+        reconcileDepth++;
+    }
+
+    @Override
+    public void onReconcileEnd() {
+        if (reconcileDepth > 0) reconcileDepth--;
     }
 
     @Override
@@ -59,32 +102,55 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
             TableReader table,
             FrameHost host,
             float density) {
-        final Button button = new Button(context);
-        button.setAllCaps(false);
-        button.setIncludeFontPadding(false);
-        button.setStateListAnimator(null);
-        button.setGravity(Gravity.CENTER);
-        button.setMaxLines(1);
-        button.setEllipsize(TextUtils.TruncateAt.END);
-        button.setMinWidth(0);
-        button.setMinimumWidth(0);
-        button.setMinHeight(0);
-        button.setMinimumHeight(0);
+        final float d = sanitizeDensity(density);
+        final View view;
+        final Button button;
+        if (subtag == SUBTAG_CONTAINER) {
+            view = new FrameLayout(context);
+            button = null;
+        } else {
+            button = new Button(context);
+            button.setAllCaps(false);
+            button.setIncludeFontPadding(false);
+            button.setStateListAnimator(null);
+            button.setGravity(Gravity.CENTER);
+            button.setMaxLines(1);
+            button.setEllipsize(TextUtils.TruncateAt.END);
+            button.setMinWidth(0);
+            button.setMinimumWidth(0);
+            button.setMinHeight(0);
+            button.setMinimumHeight(0);
+            view = button;
+        }
 
-        final NodeState state = new NodeState(button, host, sanitizeDensity(density));
+        final NodeState state = new NodeState(view, button, subtag, host, d);
         states.put(nodeId, state);
 
-        // Fallback press listener when `nv.interaction` does not carry PRESS (`NvSceneRenderer.bindPress`
-        // replaces this with its overlay-aware press listener whenever `pressable` is true).
-        button.setOnClickListener(v -> {
-            if (!v.isEnabled() || state.effectiveDisabled || state.host == null) return;
-            final float cx = state.widthDp > 0f ? state.widthDp * 0.5f : v.getWidth() / (2f * state.density);
-            final float cy = state.heightDp > 0f ? state.heightDp * 0.5f : v.getHeight() / (2f * state.density);
-            state.host.send(r -> r.press(nodeId, nowUs(), cx, cy));
+        view.setOnFocusChangeListener((v, hasFocus) -> {
+            if (reconcileDepth != 0 || state.host == null) return;
+            if (hasFocus && v.isEnabled() && !state.effectiveDisabled) {
+                state.host.send(r -> r.focus(nodeId, nowUs()));
+            } else if (!hasFocus) {
+                state.host.send(r -> r.blur(nodeId, nowUs()));
+            }
         });
 
-        applyRow(state, nodeId, scene, table, host, state.density);
-        return button;
+        if (button != null) {
+            state.layoutListener = (v, left, top, right, bottom, ol, ot, or, ob) -> {
+                final int wPx = right - left;
+                final int hPx = bottom - top;
+                if (wPx == (or - ol) && hPx == (ob - ot)) return;
+                if (wPx > 0 && hPx > 0 && state.density > 0f) {
+                    state.widthDp = wPx / state.density;
+                    state.heightDp = hPx / state.density;
+                    applyGeometryClamp(state);
+                }
+            };
+            button.addOnLayoutChangeListener(state.layoutListener);
+        }
+
+        applyRow(state, nodeId, scene, table, host, d);
+        return view;
     }
 
     @Override
@@ -97,7 +163,7 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
             float density,
             boolean full) {
         final NodeState state = states.get(nodeId);
-        if (state == null || state.button != view) return;
+        if (state == null || state.view != view) return;
         applyRow(state, nodeId, scene, table, host, sanitizeDensity(density));
     }
 
@@ -105,16 +171,17 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
     public void unmount(View view, int nodeId) {
         final NodeState state = states.remove(nodeId);
         if (state != null) {
-            state.button.setOnClickListener(null);
+            state.detach();
         } else if (view != null) {
             view.setOnClickListener(null);
+            view.setOnFocusChangeListener(null);
         }
     }
 
     @Override
     public void clear() {
         for (NodeState state : states.values()) {
-            state.button.setOnClickListener(null);
+            state.detach();
         }
         states.clear();
     }
@@ -208,20 +275,47 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
                 hasExplicitFontWeight,
                 explicitFontWeight);
 
-        final Button button = st.button;
+        final View view = st.view;
         st.effectiveDisabled = resolved.effectiveDisabled;
-
-        final CharSequence currentText = button.getText();
-        if (!label.contentEquals(currentText == null ? "" : currentText)) {
-            button.setText(label);
-        }
-
         final boolean enabled = !resolved.effectiveDisabled;
-        if (button.isEnabled() != enabled) {
-            button.setEnabled(enabled);
+        if (view.isEnabled() != enabled) view.setEnabled(enabled);
+        if (view.isClickable() != enabled) view.setClickable(enabled);
+
+        final boolean focusable = enabled && scene.facts().focusableAt(nodeIndex) != 0;
+        applyFocusable(view, focusable);
+        if (Build.VERSION.SDK_INT >= 30) {
+            final CharSequence targetState = loading ? "Loading" : null;
+            if (loading != st.lastLoadingState) {
+                view.setStateDescription(targetState);
+                st.lastLoadingState = loading;
+            }
         }
-        if (button.isClickable() != enabled) {
-            button.setClickable(enabled);
+
+        if (st.subtag == SUBTAG_CONTAINER || st.button == null) {
+            // `NvViewStyle.applyBox` already painted visual box chrome; modulate disabled alpha when no explicit opacity.
+            if (!hasExplicitOpacity) {
+                final float containerAlpha = enabled ? 1f : NvButtonStyle.DISABLED_OPACITY;
+                if (view.getAlpha() != containerAlpha) view.setAlpha(containerAlpha);
+            }
+            return;
+        }
+
+        final Button button = st.button;
+        final String shownText = loading ? "\u2026" : label;
+        final CharSequence currentText = button.getText();
+        if (!shownText.contentEquals(currentText == null ? "" : currentText)) {
+            button.setText(shownText);
+        }
+        final boolean hasA11yLabel = tables.accessibility != null
+                && scene.rowOf(tables.accessibility, nodeIndex) >= 0
+                && !scene.text(tables.accessibility, scene.rowOf(tables.accessibility, nodeIndex), NvTables.Accessibility.LABEL).isEmpty();
+        if (!hasA11yLabel) {
+            final String nextDesc = loading && !label.isEmpty() ? label : null;
+            if ((nextDesc == null && st.setLoadingContentDesc)
+                    || (nextDesc != null && !nextDesc.contentEquals(button.getContentDescription() == null ? "" : button.getContentDescription()))) {
+                button.setContentDescription(nextDesc);
+                st.setLoadingContentDesc = nextDesc != null;
+            }
         }
 
         final int fillArgb = Rgba.toArgb(resolved.fillRgba);
@@ -229,21 +323,16 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
         final int strokePx = (resolved.borderWidthDp > 0f && Rgba.a(resolved.borderRgba) > 0)
                 ? Math.max(1, Math.round(resolved.borderWidthDp * density))
                 : 0;
-        final float maxRadiusDp = (st.widthDp > 0f && st.heightDp > 0f)
-                ? Math.min(st.widthDp, st.heightDp) * 0.5f
-                : resolved.radiusDp;
-        final float radiusPx = Math.min(resolved.radiusDp, maxRadiusDp) * density;
-        final int radiusBits = Float.floatToRawIntBits(radiusPx);
+        st.resolvedRadiusDp = resolved.radiusDp;
+        st.resolvedPadXDp = resolved.padXDp;
+        st.resolvedPadYDp = resolved.padYDp;
+        st.resolvedFontSizeDp = resolved.fontSizeDp;
 
         final GradientDrawable bg = st.background;
         final boolean styled = st.bgStyled && button.getBackground() == bg;
         if (!styled || st.lastFillArgb != fillArgb) {
             bg.setColor(fillArgb);
             st.lastFillArgb = fillArgb;
-        }
-        if (!styled || st.lastRadiusBits != radiusBits) {
-            bg.setCornerRadius(radiusPx);
-            st.lastRadiusBits = radiusBits;
         }
         if (!styled || st.lastStrokePx != strokePx || st.lastBorderArgb != borderArgb) {
             bg.setStroke(strokePx, borderArgb);
@@ -277,15 +366,47 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
             st.lastFontWeight = resolved.fontWeight;
         }
 
-        final int padXPx = Math.round(resolved.padXDp * density);
+        applyGeometryClamp(st);
+    }
+
+    private static void applyGeometryClamp(NodeState st) {
+        final Button button = st.button;
+        if (button == null) return;
+        final float d = st.density;
+        final float maxRadiusDp = (st.widthDp > 0f && st.heightDp > 0f)
+                ? Math.min(st.widthDp, st.heightDp) * 0.5f
+                : st.resolvedRadiusDp;
+        final float radiusPx = Math.min(st.resolvedRadiusDp, maxRadiusDp) * d;
+        final int radiusBits = Float.floatToRawIntBits(radiusPx);
+        if (st.lastRadiusBits != radiusBits) {
+            st.background.setCornerRadius(radiusPx);
+            st.lastRadiusBits = radiusBits;
+        }
+
+        final float effPadXDp = st.widthDp > 0f
+                ? Math.min(st.resolvedPadXDp, Math.max(0f, st.widthDp * 0.25f))
+                : st.resolvedPadXDp;
         final float effPadYDp = st.heightDp > 0f
-                ? Math.min(resolved.padYDp, Math.max(0f, (st.heightDp - resolved.fontSizeDp) * 0.25f))
-                : resolved.padYDp;
-        final int padYPx = Math.round(effPadYDp * density);
+                ? Math.min(st.resolvedPadYDp, Math.max(0f, (st.heightDp - st.resolvedFontSizeDp) * 0.25f))
+                : st.resolvedPadYDp;
+        final int padXPx = Math.round(effPadXDp * d);
+        final int padYPx = Math.round(effPadYDp * d);
         if (st.lastPadXPx != padXPx || st.lastPadYPx != padYPx) {
             button.setPadding(padXPx, padYPx, padXPx, padYPx);
             st.lastPadXPx = padXPx;
             st.lastPadYPx = padYPx;
+        }
+    }
+
+    static void applyFocusable(View view, boolean focusable) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            final int mode = focusable ? View.FOCUSABLE : View.NOT_FOCUSABLE;
+            if (view.getFocusable() != mode) view.setFocusable(mode);
+        } else if (view.isFocusable() != focusable) {
+            view.setFocusable(focusable);
+        }
+        if (view.isFocusableInTouchMode() != focusable) {
+            view.setFocusableInTouchMode(focusable);
         }
     }
 
@@ -306,29 +427,49 @@ public final class NvButtonAndroidComponent implements NvAndroidNativeViewCompon
     }
 
     private static final class NodeState {
+        final View view;
         final Button button;
+        final int subtag;
         final GradientDrawable background = new GradientDrawable();
+        View.OnLayoutChangeListener layoutListener;
         FrameHost host;
         float density;
         float widthDp;
         float heightDp;
+        float resolvedRadiusDp;
+        float resolvedPadXDp;
+        float resolvedPadYDp;
+        float resolvedFontSizeDp;
         boolean effectiveDisabled;
+        boolean lastLoadingState;
+        boolean setLoadingContentDesc;
         boolean bgStyled;
         boolean fgStyled;
         int lastFillArgb;
         int lastBorderArgb;
         int lastStrokePx;
-        int lastRadiusBits;
+        int lastRadiusBits = -1;
         int lastFgArgb;
         int lastFontSizeBits;
         int lastFontWeight = -1;
         int lastPadXPx = -1;
         int lastPadYPx = -1;
 
-        NodeState(Button button, FrameHost host, float density) {
+        NodeState(View view, Button button, int subtag, FrameHost host, float density) {
+            this.view = view;
             this.button = button;
+            this.subtag = subtag;
             this.host = host;
             this.density = density;
+        }
+
+        void detach() {
+            view.setOnClickListener(null);
+            view.setOnFocusChangeListener(null);
+            if (button != null && layoutListener != null) {
+                button.removeOnLayoutChangeListener(layoutListener);
+                layoutListener = null;
+            }
         }
     }
 }

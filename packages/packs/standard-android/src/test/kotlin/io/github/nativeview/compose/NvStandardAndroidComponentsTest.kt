@@ -137,8 +137,8 @@ class NvStandardAndroidComponentsTest {
     fun standardPackRegistersResolvesAndPaintsAllEightComponentsInOneScene() {
         val compose = NvStandardAndroidComponents.composeRegistry()
         val android = NvStandardAndroidComponents.androidRegistry()
-        assertEquals(9, compose.size)
-        assertEquals(9, android.size())
+        assertEquals(10, compose.size)
+        assertEquals(10, android.size())
 
         val svgBytes = SvgFixture.picture
         val chartSpecBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR)

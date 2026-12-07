@@ -418,8 +418,8 @@ class NvSurfaceController(
         rawPointerHandledRelease = false
     }
 
-    /** Called from `Modifier.clickable`: skips duplicate `Press` when raw pointer release already resolved it. */
-    internal fun clickFromNative(nodeId: Int, xDp: Float, yDp: Float) {
+    /** Called from `Modifier.clickable` or native button components: skips duplicate `Press` when raw pointer release already resolved it. */
+    fun clickFromNative(nodeId: Int, xDp: Float, yDp: Float) {
         if (rawPointerHandledRelease) {
             rawPointerHandledRelease = false
             return

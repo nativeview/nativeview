@@ -1,8 +1,10 @@
 package io.github.nativeview.modules.button
 
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.TextView
 import io.github.nativeview.android.NvSceneRenderer
 import io.github.nativeview.android.TestScene
 import io.github.nativeview.android.isEvent
@@ -12,6 +14,7 @@ import io.github.nativeview.host.FrameHost
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.button.generated.NvButtonPolicy
 import io.github.nativeview.modules.button.generated.NvButtonTables
@@ -30,7 +33,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.nio.ByteBuffer
 
-/** Full Robolectric verification of [NvButtonAndroidComponent] and [NvButtonStyle]. */
+/** Full Robolectric verification of [NvButtonAndroidComponent], [NvPressableAndroidComponent], and [NvButtonStyle]. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class NvButtonAndroidComponentTest {
@@ -42,16 +45,25 @@ class NvButtonAndroidComponentTest {
         val pressNodeIds = ArrayList<Int>()
         val pressXs = ArrayList<Float>()
         val pressYs = ArrayList<Float>()
+        val focusEvents = ArrayList<Pair<Int, Boolean>>()
 
         override fun send(writer: FrameHost.EventWriter): Int {
             val ring = EventRingWriter(ByteBuffer.allocate(1024), 1)
             writer.write(ring)
             val reader = EventRingReader().attach(ring.buffer().array().copyOf(ring.length()))
             for (i in 0 until reader.count()) {
-                if (reader.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PRESS, i)) {
-                    pressNodeIds.add(reader.node(i))
-                    pressXs.add(reader.payloadF32(i, 0))
-                    pressYs.add(reader.payloadF32(i, 1))
+                when {
+                    reader.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PRESS, i) -> {
+                        pressNodeIds.add(reader.node(i))
+                        pressXs.add(reader.payloadF32(i, 0))
+                        pressYs.add(reader.payloadF32(i, 1))
+                    }
+                    reader.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_FOCUS, i) -> {
+                        focusEvents.add(reader.node(i) to true)
+                    }
+                    reader.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_BLUR, i) -> {
+                        focusEvents.add(reader.node(i) to false)
+                    }
                 }
             }
             return 0
@@ -73,6 +85,7 @@ class NvButtonAndroidComponentTest {
         root = FrameLayout(context)
         renderer = NvSceneRenderer(context, root, 2f)
         renderer.registerComponent(NvButtonAndroidComponent())
+        renderer.registerComponent(NvPressableAndroidComponent())
         host = RecordingHost()
     }
 
@@ -81,6 +94,7 @@ class NvButtonAndroidComponentTest {
         val scene = TestScene(frameId = 1L)
             .node(2, 1, 0f, 0f, 300f, 200f)
             .node(4, 2, 10f, 20f, 120f, 38f)
+            .focusable(4)
         scene.table(NvButtonTables.Button.KEY, NvButtonTables.Button.WORDS)
             .set(4, NvButtonTables.Button.LABEL, "Save")
             .set(4, NvButtonTables.Button.VARIANT, ButtonVariant.PRIMARY)
@@ -96,6 +110,7 @@ class NvButtonAndroidComponentTest {
         val button = view as Button
         assertEquals("Save", button.text.toString())
         assertTrue(button.isEnabled)
+        assertTrue(button.isFocusable)
         assertEquals(1f, button.alpha, 0.001f)
         assertEquals(Rgba.toArgb(NvButtonPolicy.buttonVariantFgRgba(ButtonVariant.PRIMARY).toInt()), button.currentTextColor)
         assertTrue(button.background is GradientDrawable)
@@ -118,10 +133,11 @@ class NvButtonAndroidComponentTest {
 
         val button = renderer.viewOf(s1.id(4)) as Button
         assertTrue(button.isEnabled)
+        assertFalse("unfocusable fact respected", button.isFocusable)
         assertTrue(button.performClick())
         assertEquals(1, host.pressNodeIds.size)
 
-        // Frame 2: loading=true disables view, sets alpha 0.5, and blocks clicks.
+        // Frame 2: loading=true disables view, sets alpha 0.5, stateDescription="Loading", and blocks clicks.
         val s2 = TestScene(frameId = 2L)
             .node(2, 1, 0f, 0f, 300f, 200f)
             .node(4, 2, 0f, 0f, 100f, 40f)
@@ -134,28 +150,111 @@ class NvButtonAndroidComponentTest {
         assertSame("reuses native Button across delta frames", button, renderer.viewOf(s2.id(4)))
         assertFalse("loading disables Button", button.isEnabled)
         assertEquals(0.5f, button.alpha, 0.001f)
+        assertEquals("\u2026", button.text.toString())
+        assertEquals("Saving", button.contentDescription?.toString())
+        if (Build.VERSION.SDK_INT >= 30) {
+            assertEquals("Loading", button.stateDescription?.toString())
+        }
         button.performClick()
         assertEquals("loading blocks press dispatch", 1, host.pressNodeIds.size)
 
-        // Frame 3: disabled=true also blocks clicks even when loading clears.
+        // Frame 3: ancestor Interaction.disabled also blocks clicks even when loading clears.
         val s3 = TestScene(frameId = 3L)
             .node(2, 1, 0f, 0f, 300f, 200f)
             .node(4, 2, 0f, 0f, 100f, 40f)
         s3.table(NvButtonTables.Button.KEY, NvButtonTables.Button.WORDS)
-            .set(4, NvButtonTables.Button.LABEL, "Disabled")
-            .set(4, NvButtonTables.Button.DISABLED, true)
+            .set(4, NvButtonTables.Button.LABEL, "Active")
+            .set(4, NvButtonTables.Button.DISABLED, false)
             .set(4, NvButtonTables.Button.LOADING, false)
-        s3.dirty = intArrayOf(4)
+        s3.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+            .set(2, NvTables.Interaction.DISABLED, true)
+        s3.dirty = intArrayOf(2, 4)
         renderer.apply(s3.reader(), host)
 
-        assertFalse("disabled disables Button", button.isEnabled)
+        assertFalse("ancestor Interaction.disabled disables Button", button.isEnabled)
         assertEquals(0.5f, button.alpha, 0.001f)
         button.performClick()
         assertEquals(1, host.pressNodeIds.size)
     }
 
     @Test
-    fun honorsTintAndVisualTypographyOverridesAndSizeTokens() {
+    fun defersToChildHostingFrameLayoutWhenVisualChildrenExistAndResyncsOnDisplayNoneToggle() {
+        val s1 = TestScene(frameId = 1L)
+            .node(2, 1, 0f, 0f, 300f, 200f)
+            .node(4, 2, 0f, 0f, 140f, 44f)
+            .node(5, 4, 8f, 8f, 100f, 24f)
+        s1.table(NvButtonTables.Button.KEY, NvButtonTables.Button.WORDS)
+            .set(4, NvButtonTables.Button.LABEL, "Fallback")
+        s1.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+            .set(5, NvTables.Text.TEXT, "Custom Child")
+        renderer.apply(s1.reader(), host)
+
+        val container = renderer.viewOf(s1.id(4))
+        assertTrue("visual children switch subtag to FrameLayout container", container is FrameLayout)
+        val frame = container as FrameLayout
+        assertEquals(1, frame.childCount)
+        assertTrue(frame.getChildAt(0) is TextView)
+        assertEquals("Custom Child", (frame.getChildAt(0) as TextView).text.toString())
+        assertTrue(frame.performClick())
+        assertEquals(listOf(s1.id(4)), host.pressNodeIds)
+
+        // Frame 2 (delta): toggling only child 5 to display:none re-syncs parent 4 via watchesChildren() back to Button.
+        val s2 = TestScene(frameId = 2L)
+            .node(2, 1, 0f, 0f, 300f, 200f)
+            .node(4, 2, 0f, 0f, 140f, 44f)
+            .node(5, 4, 8f, 8f, 100f, 24f)
+            .boxKind(5, NvRuntimeAbi.BOX_KIND_NONE)
+        s2.table(NvButtonTables.Button.KEY, NvButtonTables.Button.WORDS)
+            .set(4, NvButtonTables.Button.LABEL, "Fallback")
+        s2.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+            .set(5, NvTables.Text.TEXT, "Custom Child")
+        s2.dirty = intArrayOf(5)
+        renderer.apply(s2.reader(), host)
+
+        val rebuilt = renderer.viewOf(s2.id(4))
+        assertTrue("hiding visual child switches parent back to native Button", rebuilt is Button)
+        assertEquals("Fallback", (rebuilt as Button).text.toString())
+    }
+
+    @Test
+    fun pressableMountsUnstyledFrameLayoutAndBlocksWhenDisabledOrLoading() {
+        val s1 = TestScene(frameId = 1L)
+            .node(2, 1, 0f, 0f, 300f, 200f)
+            .node(4, 2, 0f, 0f, 120f, 44f)
+            .node(5, 4, 4f, 4f, 80f, 24f)
+        s1.table(NvButtonTables.Pressable.KEY, NvButtonTables.Pressable.WORDS)
+            .set(4, NvButtonTables.Pressable.ROLE, ButtonRole.BUTTON)
+        s1.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+            .set(5, NvTables.Text.TEXT, "Press Child")
+        renderer.apply(s1.reader(), host)
+
+        val pressable = renderer.viewOf(s1.id(4)) as FrameLayout
+        assertEquals(1, pressable.childCount)
+        assertTrue(pressable.isEnabled)
+        assertTrue(pressable.performClick())
+        assertEquals(listOf(s1.id(4)), host.pressNodeIds)
+
+        val s2 = TestScene(frameId = 2L)
+            .node(2, 1, 0f, 0f, 300f, 200f)
+            .node(4, 2, 0f, 0f, 120f, 44f)
+            .node(5, 4, 4f, 4f, 80f, 24f)
+        s2.table(NvButtonTables.Pressable.KEY, NvButtonTables.Pressable.WORDS)
+            .set(4, NvButtonTables.Pressable.LOADING, true)
+        s2.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+            .set(5, NvTables.Text.TEXT, "Press Child")
+        s2.dirty = intArrayOf(4)
+        renderer.apply(s2.reader(), host)
+
+        assertFalse(pressable.isEnabled)
+        if (Build.VERSION.SDK_INT >= 30) {
+            assertEquals("Loading", pressable.stateDescription?.toString())
+        }
+        pressable.performClick()
+        assertEquals(1, host.pressNodeIds.size)
+    }
+
+    @Test
+    fun honorsTintVisualTypographyOverridesAndResizeClamping() {
         val customBg = packRgba(124, 58, 237)
         val customBorder = packRgba(234, 179, 8)
         val customFg = packRgba(254, 240, 138)
@@ -196,7 +295,11 @@ class NvButtonAndroidComponentTest {
         assertEquals(32f, drawable.cornerRadius, 0.1f)
         assertEquals(Rgba.toArgb(customBg), drawable.color?.defaultColor)
 
-        // Ghost with tint uses tint as foreground color and SM font size (13dp).
+        // Shrinking view via layout triggers OnLayoutChangeListener and re-clamps radius + padding.
+        styled.layout(0, 0, 40, 20)
+        assertEquals("radius clamped to half of 20px height", 10f, drawable.cornerRadius, 0.1f)
+        assertTrue("padX clamped to <= 25% of 40px width", styled.paddingLeft <= 10)
+
         val ghost = renderer.viewOf(scene.id(5)) as Button
         assertEquals(Rgba.toArgb(packRgba(16, 185, 129)), ghost.currentTextColor)
         assertEquals(NvButtonPolicy.buttonFontSizePx(ButtonSize.SM) * dmDensity, ghost.textSize, 0.1f)

@@ -38,15 +38,16 @@ final class NvComponentSync {
         } else {
             return false;
         }
-        NvViewStyle.applyBox(n.view, n.style, r.tables(), s, i, r.density(), isNative);
-        final boolean pressable = SceneSemantics.hasPressEvent(s, r.tables(), i);
+        final NvAndroidNativeViewComponent nvComp = isNative ? (NvAndroidNativeViewComponent) comp : null;
+        final boolean skipBgAlpha = nvComp != null && nvComp.ownsVisualStyle(n.componentSubtag);
+        NvViewStyle.applyBox(n.view, n.style, r.tables(), s, i, r.density(), isNative, skipBgAlpha);
+        final boolean pressable = SceneSemantics.hasPressEvent(s, r.tables(), i) || (nvComp != null && nvComp.handlesPress());
         final boolean focusable = !isNative && s.facts().focusableAt(i) != 0;
         NvViewA11y.apply(n.view, n.style, r.tables(), s, i, id, surface, pressable, focusable, isNative);
         r.bindPress(n, pressable, surface);
         if (!isNative) r.bindFocus(n, focusable, surface);
-        if (isNative) {
-            final NvAndroidNativeViewComponent nv = (NvAndroidNativeViewComponent) comp;
-            if (!created || nv.ownsVisualStyle()) nv.sync(n.view, id, s, s.tableAtSlot(compSlot), surface, r.density(), full);
+        if (nvComp != null) {
+            if (!created || skipBgAlpha || nvComp.handlesPress()) nvComp.sync(n.view, id, s, s.tableAtSlot(compSlot), surface, r.density(), full);
             n.boundPass = r.pass();
         }
         return created;
@@ -64,6 +65,15 @@ final class NvComponentSync {
     static void syncDirtyTableComponents(NvSceneRenderer r, SceneReader s, FrameHost surface) {
         final NvAndroidComponentRegistry components = r.components();
         final int pass = r.pass();
+        if (components.hasNativeChildWatcher()) {
+            for (int d = 0; d < s.dirtyCount(); d++) resyncChildWatcherParent(r, s, surface, s.dirtyIndex(d), pass);
+            for (int ts = 0; ts < s.tableCount(); ts++) {
+                final TableReader wt = s.tableAtSlot(ts);
+                if (wt == null || (wt.dirtyCount() == 0 && wt.detachedCount() == 0)) continue;
+                for (int d = 0; d < wt.dirtyCount(); d++) resyncChildWatcherParent(r, s, surface, s.resolve(wt.dirtyOwner(d)), pass);
+                for (int d = 0; d < wt.detachedCount(); d++) resyncChildWatcherParent(r, s, surface, s.resolve(wt.detachedOwner(d)), pass);
+            }
+        }
         final boolean typoChanged = components.hasNativeTypoWatcher() && typographyChanged(s, r.tables().typography);
         for (int k = 0; k < components.activeCount(); k++) {
             final int slot = components.activeSlot(k);
@@ -83,6 +93,20 @@ final class NvComponentSync {
                     if (id != 0) resyncIfNeeded(r, s, surface, comp, id, true, pass);
                 }
             }
+        }
+    }
+
+    private static void resyncChildWatcherParent(NvSceneRenderer r, SceneReader s, FrameHost surface, int childIdx, int pass) {
+        if (childIdx <= SceneSemantics.ROOT_INDEX) return;
+        final int parentId = s.parent(childIdx);
+        if (parentId == 0) return;
+        final int parentIdx = s.resolve(parentId);
+        if (parentIdx <= SceneSemantics.ROOT_INDEX || s.isInline(parentIdx)) return;
+        final int slot = r.components().resolveSlot(s, parentIdx);
+        if (slot < 0) return;
+        final NvAndroidComponent comp = r.components().componentAtSlot(slot);
+        if (comp instanceof NvAndroidNativeViewComponent && ((NvAndroidNativeViewComponent) comp).watchesChildren()) {
+            resyncIfNeeded(r, s, surface, comp, parentId, true, pass);
         }
     }
 

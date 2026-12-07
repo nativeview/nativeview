@@ -61,6 +61,8 @@ abstract class NvTablePainter {
   bool isSemanticImage(SceneReader scene, TableReader table, int row, int index) => false;
   /// Whether nodes carrying [tableKey] expose the Flutter `isTextField` semantics flag by default.
   bool isSemanticTextField(SceneReader scene, TableReader table, int row, int index) => false;
+  /// When `true`, [NvScenePainter] skips `nv.visual` background/border so this painter owns chrome.
+  bool ownsBoxChrome(NvSceneTree tree, TableReader table, int row, int index) => false;
   void paint(NvPaintContext ctx, TableReader table, int row, int index, Rect rect, double radius);
   /// Trims non-essential cached resources in response to OS memory pressure.
   void onMemoryPressure(NvMemoryPressureLevel level) {}
@@ -141,7 +143,7 @@ final class NvScenePainter {
   bool _painting = false;
   NvSceneResources? _resources;
   String? _defaultFontFamily;
-  Set<int>? _suppressedNodes;
+  Set<int>? _suppressedNodes, _chromeOwnedNodes;
   TableReader? _typo, _textTable, _transform;
   late NvSlotDispatch<NvTablePainter> _painterDispatch;
   late NvSlotDispatch<NvTableLayerPainter> _layerDispatch;
@@ -166,19 +168,19 @@ final class NvScenePainter {
 
   /// Paints [tree] with the surface origin at [origin] onto a raw [Canvas].
   void paint(Canvas canvas, NvSceneTree tree, Offset origin,
-          {NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes}) =>
-      _runPaint(canvas, null, tree, origin, resources, defaultFontFamily, suppressedNodes);
+          {NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes}) =>
+      _runPaint(canvas, null, tree, origin, resources, defaultFontFamily, suppressedNodes, chromeOwnedNodes);
 
   /// Paints [tree] with a composited [PaintingContext] so [layerPainters] can emit `Layer`s
   /// (e.g. `TextureLayer`) in exact scene Z-order; falls back to the zero-layer [paint] path when
   /// the frame carries no active layer-painter tables.
   void paintWithContext(PaintingContext context, NvSceneTree tree, Offset origin,
-      {NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes}) {
+      {NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes}) {
     final s = tree.s;
     _ensureSlots(s);
     final active = _layerDispatch.hasAnyLiveRows(s);
     _runPaint(active ? null : context.canvas, active ? context : null, tree, origin, resources, defaultFontFamily,
-        suppressedNodes);
+        suppressedNodes, chromeOwnedNodes);
   }
 
   static void _pruneCache<K>(Map<K, TextPainter> cache, Set<K> used) => cache.removeWhere((k, p) {
@@ -188,7 +190,7 @@ final class NvScenePainter {
       });
 
   void _runPaint(Canvas? canvas, PaintingContext? pc, NvSceneTree tree, Offset origin,
-      NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes) {
+      NvSceneResources? resources, String? defaultFontFamily, Set<int>? suppressedNodes, Set<int>? chromeOwnedNodes) {
     final root = tree.root;
     if (root < 0 || _painting) return;
     final saveCount = canvas?.getSaveCount();
@@ -196,7 +198,8 @@ final class NvScenePainter {
     try {
       final s = tree.s;
       _rawCanvas = canvas; _paintingContext = pc; _tree = tree; _origin = origin;
-      _resources = resources; _defaultFontFamily = defaultFontFamily; _suppressedNodes = suppressedNodes;
+      _resources = resources; _defaultFontFamily = defaultFontFamily;
+      _suppressedNodes = suppressedNodes; _chromeOwnedNodes = chromeOwnedNodes;
       _ctx = NvPaintContext._(canvas, tree, resources, paintingContext: pc, defaultFontFamily: defaultFontFamily);
       tree.walk(_walk);
       _ensureSlots(s);
@@ -224,7 +227,7 @@ final class NvScenePainter {
       _painterDispatch.clearFrame();
       _layerDispatch.clearFrame();
       _rawCanvas = _paintingContext = null; _typo = _textTable = _transform = null;
-      _resources = null; _defaultFontFamily = null; _suppressedNodes = null; _painting = false;
+      _resources = null; _defaultFontFamily = null; _suppressedNodes = _chromeOwnedNodes = null; _painting = false;
     }
   }
 
@@ -266,14 +269,15 @@ final class NvScenePainter {
         if (shadows != null) {
           _effects.paintOuterShadows(_canvas, rect, rrect, radius, shadows);
         }
-        if (vr >= 0) {
+        final skipBoxChrome = _nodeOwnsBoxChrome(s, index);
+        if (vr >= 0 && !skipBoxChrome) {
           _paintBackground(v!, vr, rect, rrect);
         }
         if (shadows != null) {
           _effects.paintInsetShadows(_canvas, rect, radius, v!.f32(vr, VisualTable.borderWidth), shadows);
         }
         _leaf(index, rect, rrect, radius, style);
-        if (vr >= 0) {
+        if (vr >= 0 && !skipBoxChrome) {
           _boxBorder(v!, vr, rect, radius);
         }
       }
@@ -422,6 +426,26 @@ final class NvScenePainter {
         }
       }
     }
+  }
+
+  bool _nodeOwnsBoxChrome(SceneReader s, int index) {
+    final id = s.nodeId(index);
+    if (_chromeOwnedNodes?.contains(id) ?? false) return true;
+    if (!_painterDispatch.isActive || (_suppressedNodes?.contains(id) ?? false)) return false;
+    final match = _painterDispatch.matchSlot(s, index);
+    if (match >= 0) {
+      final row = _painterDispatch.rowAtSlot(s, index, match);
+      return row >= 0 && _painterDispatch.itemAt(match).ownsBoxChrome(_tree, _painterDispatch.tableAt(match)!, row, index);
+    }
+    if (match == NvSlotDispatch.matchMultiple) {
+      for (var i = 0; i < _painterDispatch.activeSlotCount; i++) {
+        final slot = _painterDispatch.activeSlotAt(i);
+        if (!s.hasTable(index, slot)) continue;
+        final row = _painterDispatch.rowAtSlot(s, index, slot);
+        if (row >= 0 && _painterDispatch.itemAt(slot).ownsBoxChrome(_tree, _painterDispatch.tableAt(slot)!, row, index)) return true;
+      }
+    }
+    return false;
   }
 
   void _paintTableSlot(SceneReader s, int index, int slot, Rect rect, double radius) {

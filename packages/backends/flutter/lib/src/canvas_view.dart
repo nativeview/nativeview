@@ -196,6 +196,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
       tablePainters: widget.tablePainters,
       layerPainters: widget.layerPainters,
       suppressedOverlayNodes: _captured.suppressedNodeIds.isEmpty ? null : _captured.suppressedNodeIds,
+      chromeOwnedOverlayNodes: _captured.chromeOwnedNodeIds.isEmpty ? null : _captured.chromeOwnedNodeIds,
       focusNode: _focus,
     );
     if (!_hasOverlays) return surface;
@@ -260,14 +261,14 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
 }
 
 class _NvCanvasSurface extends LeafRenderObjectWidget {
-  const _NvCanvasSurface({super.key, required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.suppressedOverlayNodes, required this.focusNode});
+  const _NvCanvasSurface({super.key, required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.suppressedOverlayNodes, this.chromeOwnedOverlayNodes, required this.focusNode});
 
   final NvCanvasController controller;
   final Color? backgroundColor;
   final NvScenePainter? painter;
   final List<NvTablePainter>? tablePainters;
   final List<NvTableLayerPainter>? layerPainters;
-  final Set<int>? suppressedOverlayNodes;
+  final Set<int>? suppressedOverlayNodes, chromeOwnedOverlayNodes;
   final FocusNode focusNode;
 
   /// The device touch slop Flutter reports, else the shared policy default.
@@ -281,7 +282,7 @@ class _NvCanvasSurface extends LeafRenderObjectWidget {
       controller: controller, devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
       touchSlop: _touchSlop(context), backgroundColor: backgroundColor, painter: painter,
       tablePainters: tablePainters, layerPainters: layerPainters,
-      suppressedOverlayNodes: suppressedOverlayNodes, focusNode: focusNode,
+      suppressedOverlayNodes: suppressedOverlayNodes, chromeOwnedOverlayNodes: chromeOwnedOverlayNodes, focusNode: focusNode,
     );
   }
 
@@ -294,18 +295,18 @@ class _NvCanvasSurface extends LeafRenderObjectWidget {
       ..touchSlop = _touchSlop(context)
       ..backgroundColor = backgroundColor
       ..suppressedOverlayNodes = suppressedOverlayNodes
+      ..chromeOwnedOverlayNodes = chromeOwnedOverlayNodes
       ..configurePainter(painter: painter, tablePainters: tablePainters, layerPainters: layerPainters)
       ..focusNode = focusNode;
   }
 }
 
-
 class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
-  RenderNvCanvas({required NvCanvasController controller, double devicePixelRatio = 1, double? touchSlop, Color? backgroundColor, NvScenePainter? painter, List<NvTablePainter>? tablePainters, List<NvTableLayerPainter>? layerPainters, Set<int>? suppressedOverlayNodes, this.focusNode})
+  RenderNvCanvas({required NvCanvasController controller, double devicePixelRatio = 1, double? touchSlop, Color? backgroundColor, NvScenePainter? painter, List<NvTablePainter>? tablePainters, List<NvTableLayerPainter>? layerPainters, Set<int>? suppressedOverlayNodes, Set<int>? chromeOwnedOverlayNodes, this.focusNode})
       : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.'),
         _controller = controller, _dpr = devicePixelRatio, _background = backgroundColor,
         _touchSlop = touchSlop ?? NvGesturePolicy.touchSlopDp.toDouble(),
-        _suppressedOverlayNodes = suppressedOverlayNodes,
+        _suppressedOverlayNodes = suppressedOverlayNodes, _chromeOwnedOverlayNodes = chromeOwnedOverlayNodes,
         _painter = painter ?? NvScenePainter(tablePainters: tablePainters, layerPainters: layerPainters),
         _ownsPainter = painter == null;
 
@@ -328,7 +329,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
   }
   double _dpr;
   Color? _background;
-  Set<int>? _suppressedOverlayNodes;
+  Set<int>? _suppressedOverlayNodes, _chromeOwnedOverlayNodes;
 
   /// Takes keyboard focus on every pointer down so `Escape` reaches the canvas.
   FocusNode? focusNode;
@@ -439,6 +440,7 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
     markNeedsPaint();
     markNeedsSemanticsUpdate();
   }
+  set chromeOwnedOverlayNodes(Set<int>? value) { if (!sameIntSet(_chromeOwnedOverlayNodes, value)) { _chromeOwnedOverlayNodes = value; markNeedsPaint(); } }
 
   @override
   void attach(PipelineOwner owner) {
@@ -611,14 +613,8 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
         return;
       }
       _controller.withTree((tree) => useLayers
-          ? _painter.paintWithContext(ctx, tree, off,
-              resources: _controller.resources,
-              defaultFontFamily: _controller.defaultFontFamily,
-              suppressedNodes: _suppressedOverlayNodes)
-          : _painter.paint(ctx.canvas, tree, off,
-              resources: _controller.resources,
-              defaultFontFamily: _controller.defaultFontFamily,
-              suppressedNodes: _suppressedOverlayNodes));
+          ? _painter.paintWithContext(ctx, tree, off, resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, suppressedNodes: _suppressedOverlayNodes, chromeOwnedNodes: _chromeOwnedOverlayNodes)
+          : _painter.paint(ctx.canvas, tree, off, resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, suppressedNodes: _suppressedOverlayNodes, chromeOwnedNodes: _chromeOwnedOverlayNodes));
     });
   }
 

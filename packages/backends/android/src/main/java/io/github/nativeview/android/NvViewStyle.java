@@ -61,18 +61,21 @@ final class NvViewStyle {
      * When {@code preserveDefaultBackground} is {@code true} (native view components), never clears
      * a view's platform-default background unless NV previously attached {@link ViewState#background}.
      */
+    static void applyBox(View view, ViewState st, Tables t, SceneReader s, int index, float density, boolean preserveDefaultBackground) {
+        applyBox(view, st, t, s, index, density, preserveDefaultBackground, false);
+    }
+
     static void applyBox(
             View view, ViewState st, Tables t, SceneReader s, int index, float density,
-            boolean preserveDefaultBackground) {
+            boolean preserveDefaultBackground, boolean skipBackgroundAndAlpha) {
         final boolean displayNone = SceneSemantics.displayNone(s, index);
         final int row = s.rowOf(t.visual, index);
         final boolean paintView = view instanceof NvAndroidPaintView, boxView = view instanceof NvBoxViews.BoxFrameLayout;
         if (row < 0) {
             if (boxView) { final NvBoxViews.BoxFrameLayout bf = (NvBoxViews.BoxFrameLayout) view; bf.setClipOverflow(false, 0f, 0f); bf.setPointerEventsNone(SceneSemantics.pointerEventsNone(s, t, index)); }
-            clearBoxBackground(view, st, paintView, preserveDefaultBackground);
+            if (!skipBackgroundAndAlpha) { clearBoxBackground(view, st, paintView, preserveDefaultBackground); if (view.getAlpha() != 1f) view.setAlpha(1f); }
             st.lastRadiusBits = 0;
             clearBoxOutline(view, st);
-            if (view.getAlpha() != 1f) view.setAlpha(1f);
             if (view.getTranslationZ() != 0f) view.setTranslationZ(0f);
             final int vis = displayNone ? View.GONE : View.VISIBLE;
             if (view.getVisibility() != vis) view.setVisibility(vis);
@@ -91,7 +94,9 @@ final class NvViewStyle {
         final float outlineWidth = Math.max(0f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OUTLINE_WIDTH), 0f));
         final float outlineOffset = SceneSemantics.finite(v.f32(row, NvTables.Visual.OUTLINE_OFFSET), 0f);
         final boolean stroke = Rgba.a(border) != 0 && borderWidth > 0f;
-        if (Rgba.a(bg) != 0 || stroke || radius > 0f) {
+        if (skipBackgroundAndAlpha) {
+            st.lastRadiusBits = Float.floatToRawIntBits(radiusPx);
+        } else if (Rgba.a(bg) != 0 || stroke || radius > 0f) {
             final int bgArgb = Rgba.toArgb(bg);
             final int borderArgb = Rgba.toArgb(border);
             final int radiusBits = Float.floatToRawIntBits(radiusPx);
@@ -136,8 +141,10 @@ final class NvViewStyle {
             bf.setClipOverflow(clipsOverflow, radiusPx, stroke ? Math.max(1, Math.round(borderWidth * density)) : 0f);
             bf.setPointerEventsNone(SceneSemantics.pointerEventsNone(s, t, index));
         }
-        final float alpha = Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f)));
-        if (view.getAlpha() != alpha) view.setAlpha(alpha);
+        if (!skipBackgroundAndAlpha) {
+            final float alpha = Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f)));
+            if (view.getAlpha() != alpha) view.setAlpha(alpha);
+        }
         final float z = v.i32(row, NvTables.Visual.Z_INDEX) * density;
         if (view.getTranslationZ() != z) view.setTranslationZ(z);
         final int vis = displayNone ? View.GONE : (v.u32(row, NvTables.Visual.VISIBILITY) == NvTables.Values.Visibility.HIDDEN ? View.INVISIBLE : View.VISIBLE);
