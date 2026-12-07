@@ -227,10 +227,10 @@ impl YogaLayoutEngine {
         _interaction: Option<&InteractionTracker>,
         scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
         fixed_visual_rects: &[(NodeId, LayoutRect)],
-    ) {
+    ) -> bool {
         if !self.has_live_in_tree_anchors(store) {
             self.has_in_tree_anchors = false;
-            return;
+            return false;
         }
         self.has_in_tree_anchors = true;
         let mut list = Vec::new();
@@ -245,13 +245,14 @@ impl YogaLayoutEngine {
             }
         }
         if list.is_empty() {
-            return;
+            return false;
         }
         let mut index = core::mem::take(&mut self.anchor_index);
         index.rebuild_named(store);
         let mut marks = vec![0u8; store.capacity()];
+        let mut any_updated = false;
         for &id in &list {
-            self.resolve_one_yoga_anchor(
+            any_updated |= self.resolve_one_yoga_anchor(
                 store,
                 viewport,
                 scroll_offset,
@@ -263,6 +264,7 @@ impl YogaLayoutEngine {
             );
         }
         self.anchor_index = index;
+        any_updated
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -276,30 +278,31 @@ impl YogaLayoutEngine {
         marks: &mut [u8],
         id: NodeId,
         depth: usize,
-    ) {
+    ) -> bool {
         let idx = id.index();
         if idx >= marks.len()
             || marks[idx] != 0
             || depth >= MAX_ANCHOR_CHAIN_DEPTH
             || !self.is_eligible_in_tree_anchor(store, id)
         {
-            return;
+            return false;
         }
         marks[idx] = 1; // visiting
         let Some(resp) = store.try_row::<Responsive>(id) else {
             marks[idx] = 2;
-            return;
+            return false;
         };
         let Some(anchor_id) = index.lookup_scoped(store, id, resp.anchor_target(), true) else {
             marks[idx] = 2;
-            return;
+            return false;
         };
         if anchor_id == id || is_ancestor_of(store, id, anchor_id) {
             marks[idx] = 2;
-            return;
+            return false;
         }
+        let mut updated = false;
         if self.is_eligible_in_tree_anchor(store, anchor_id) {
-            self.resolve_one_yoga_anchor(
+            updated |= self.resolve_one_yoga_anchor(
                 store,
                 viewport,
                 scroll_offset,
@@ -312,7 +315,7 @@ impl YogaLayoutEngine {
         }
         if !self.is_anchor_visible(store, anchor_id) {
             marks[idx] = 2;
-            return;
+            return updated;
         }
         let is_fixed = store
             .try_row::<NvLayout>(id)
@@ -391,6 +394,11 @@ impl YogaLayoutEngine {
         };
         let dx = new_x - cur.x;
         let dy = new_y - cur.y;
+        let rect_changed = dx.abs() > 1e-3
+            || dy.abs() > 1e-3
+            || (final_w - cur.width).abs() > 1e-3
+            || (final_h - cur.height).abs() > 1e-3
+            || did_relayout;
         self.computed_rects.insert(
             id,
             LayoutRect {
@@ -406,5 +414,6 @@ impl YogaLayoutEngine {
             // Subtree rects already placed at `(cur.x, cur.y)`; if origin didn't move, done.
         }
         marks[idx] = 2;
+        updated || rect_changed
     }
 }

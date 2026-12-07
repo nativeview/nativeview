@@ -232,7 +232,8 @@ pub trait StoreLayoutEngine: Send {
     }
 
     /// Re-resolves in-tree anchored nodes using live scene scroll offsets and pre-resolved
-    /// transform-aware visual rects for `position: fixed` anchors.
+    /// transform-aware visual rects for `position: fixed` anchors. Returns `true` when any
+    /// in-tree anchor rect (or descendant rect) actually updated.
     fn reconcile_in_tree_anchors_with_scene(
         &mut self,
         _store: &NodeStore,
@@ -241,7 +242,8 @@ pub trait StoreLayoutEngine: Send {
         _interaction: Option<&InteractionTracker>,
         _scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
         _fixed_visual_rects: &[(NodeId, LayoutRect)],
-    ) {
+    ) -> bool {
+        false
     }
 }
 
@@ -414,7 +416,7 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
         interaction: Option<&InteractionTracker>,
         scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
         fixed_visual_rects: &[(NodeId, LayoutRect)],
-    ) {
+    ) -> bool {
         (**self).reconcile_in_tree_anchors_with_scene(
             store,
             root,
@@ -422,6 +424,6 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
             interaction,
             scroll_offset,
             fixed_visual_rects,
-        );
+        )
     }
 }

@@ -240,16 +240,7 @@ impl StackingPlan {
         // bottom-up extent pass completely in O(#scopes).
         let mut any_candidate = false;
         for s in 0..n_scopes {
-            let sc = self.scopes[s];
-            if sc.clips()
-                && sc.neg_end == 0
-                && sc.items_len.as_usize() >= min_items
-                && self
-                    .scope_child_cs
-                    .get(s)
-                    .copied()
-                    .is_some_and(|cs| cs.is_some() && self.clips[cs.index()].clips())
-            {
+            if self.band_candidate_cs(s, min_items).is_some() {
                 any_candidate = true;
                 break;
             }
@@ -269,18 +260,10 @@ impl StackingPlan {
         }
 
         for s in 0..n_scopes {
+            let Some(child_cs) = self.band_candidate_cs(s, min_items) else {
+                continue;
+            };
             let sc = self.scopes[s];
-            if !sc.clips() || sc.neg_end != 0 || sc.items_len.as_usize() < min_items {
-                continue;
-            }
-            let child_cs = self
-                .scope_child_cs
-                .get(s)
-                .copied()
-                .unwrap_or(ClipScrollIdx::NONE);
-            if child_cs.is_none() || !self.clips[child_cs.index()].clips() {
-                continue;
-            }
             let start = sc.items_start as usize;
             let end = start + sc.items_len.as_usize();
             self.scope_bands[s] = classify_span_band(
@@ -291,6 +274,23 @@ impl StackingPlan {
                 &outset_of,
             );
         }
+    }
+
+    /// Returns the scope's clipping `child_cs` when scope `s` satisfies all structural
+    /// prerequisites for viewport-banded culling (`clips`, `all_descendants_clipped_by_self`,
+    /// `neg_end == 0`, `items_len >= min_items`, and a clipping `child_cs`).
+    #[inline]
+    fn band_candidate_cs(&self, s: usize, min_items: usize) -> Option<ClipScrollIdx> {
+        let sc = self.scopes[s];
+        if !sc.clips()
+            || !sc.all_descendants_clipped_by_self()
+            || sc.neg_end != 0
+            || sc.items_len.as_usize() < min_items
+        {
+            return None;
+        }
+        let child_cs = self.scope_child_cs.get(s).copied()?;
+        (child_cs.is_some() && self.clips[child_cs.index()].clips()).then_some(child_cs)
     }
 
     /// Recomputes the [`ScopeBand`] for a single scope `scope_idx` (used by incremental layout
@@ -309,20 +309,11 @@ impl StackingPlan {
         if self.scope_bands.len() < self.scopes.len() {
             self.scope_bands.resize(self.scopes.len(), ScopeBand::NONE);
         }
+        let Some(child_cs) = self.band_candidate_cs(s, min_items) else {
+            self.scope_bands[s] = ScopeBand::NONE;
+            return;
+        };
         let sc = self.scopes[s];
-        if !sc.clips() || sc.neg_end != 0 || sc.items_len.as_usize() < min_items {
-            self.scope_bands[s] = ScopeBand::NONE;
-            return;
-        }
-        let child_cs = self
-            .scope_child_cs
-            .get(s)
-            .copied()
-            .unwrap_or(ClipScrollIdx::NONE);
-        if child_cs.is_none() || !self.clips[child_cs.index()].clips() {
-            self.scope_bands[s] = ScopeBand::NONE;
-            return;
-        }
         // Recompute extents only for scopes within `scope_idx`'s span.
         if self.scope_extents.len() < self.scopes.len() {
             self.scope_extents
@@ -527,29 +518,34 @@ fn classify_span_band(
         }
     }
 
-    // Choose the axis that actually spans space (preferring the axis with greater progression; a
-    // vertical column has constant `x` so `h_span == 0`, while a horizontal row has `v_span == 0`).
-    let v_span = if v_ok { (last_v.1 - first_v.0).abs() } else { -1.0 };
-    let h_asc_span = if h_asc_ok {
-        (last_h.1 - first_h.0).abs()
+    // Choose the axis with actual item-to-item progression (ignoring cross-axis item width/height:
+    // a wide compact vertical list has `h_asc_prog == 0` even when `width > total_height`).
+    let v_prog = if v_ok {
+        (last_v.0 - first_v.0).abs().max((last_v.1 - first_v.1).abs())
     } else {
         -1.0
     };
-    let h_desc_span = if h_desc_ok {
-        (first_h.1 - last_h.0).abs()
+    let h_asc_prog = if h_asc_ok {
+        (last_h.0 - first_h.0).abs().max((last_h.1 - first_h.1).abs())
+    } else {
+        -1.0
+    };
+    let h_desc_prog = if h_desc_ok {
+        (first_h.0 - last_h.0).abs().max((first_h.1 - last_h.1).abs())
     } else {
         -1.0
     };
 
-    let (axis, pad_before, pad_after) = if v_ok && v_span >= h_asc_span && v_span >= h_desc_span && v_span > 0.0 {
-        (BandAxis::VerticalAsc, pad_top, pad_bottom)
-    } else if h_asc_ok && h_asc_span >= h_desc_span && h_asc_span > 0.0 {
-        (BandAxis::HorizontalAsc, pad_left, pad_right)
-    } else if h_desc_ok && h_desc_span > 0.0 {
-        (BandAxis::HorizontalDesc, pad_right, pad_left)
-    } else {
-        return ScopeBand::NONE;
-    };
+    let (axis, pad_before, pad_after) =
+        if v_ok && v_prog >= h_asc_prog && v_prog >= h_desc_prog && v_prog > 0.0 {
+            (BandAxis::VerticalAsc, pad_top, pad_bottom)
+        } else if h_asc_ok && h_asc_prog >= h_desc_prog && h_asc_prog > 0.0 {
+            (BandAxis::HorizontalAsc, pad_left, pad_right)
+        } else if h_desc_ok && h_desc_prog > 0.0 {
+            (BandAxis::HorizontalDesc, pad_right, pad_left)
+        } else {
+            return ScopeBand::NONE;
+        };
 
     ScopeBand {
         axis,

@@ -534,7 +534,7 @@ impl CompositorScene {
             }
             self.chunks[cidx.index()] = meta;
             if !is_layout && node_needs_emit {
-                self.expand_enclosing_bands_for_paint(env.store, id);
+                self.expand_enclosing_bands_for_paint(id);
             }
             self.mark_dirty_done(id);
 

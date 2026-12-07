@@ -369,7 +369,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.overlays.anchor_index = anchor_index;
         let scroll = &self.scroll;
         let interaction = &self.interaction;
-        self.layout.reconcile_in_tree_anchors_with_scene(
+        let updated = self.layout.reconcile_in_tree_anchors_with_scene(
             store,
             NodeId::ROOT,
             self.viewport,
@@ -378,6 +378,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             &fixed_rects,
         );
         self.overlays.fixed_anchor_rects = fixed_rects;
+        if updated {
+            self.layout_epoch = self.layout_epoch.wrapping_add(1);
+            self.scroll_bounds_cache.get_mut().invalidate_all();
+        }
     }
 
     /// Pushes open anchored overlays' [`ResolvedAnchorFallback`] state into the layout engine so

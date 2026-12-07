@@ -218,10 +218,11 @@ impl TaffyStoreLayout {
         interaction: Option<&InteractionTracker>,
         scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
         fixed_visual_rects: &[(NodeId, LayoutRect)],
-    ) {
+    ) -> bool {
         if self.anchored_node_count == 0 && self.active_in_tree_anchors.is_empty() {
-            return;
+            return false;
         }
+        let prev_changed_len = self.changed_rects.len();
         let mut index = core::mem::take(&mut self.anchor_index);
         index.anchored_list.clear();
         index.re_resolve_list.clear();
@@ -331,6 +332,7 @@ impl TaffyStoreLayout {
 
         self.prev_active_in_tree_anchors = prev_active;
         self.anchor_index = index;
+        self.changed_rects.len() > prev_changed_len
     }
 
     #[allow(clippy::too_many_arguments)]

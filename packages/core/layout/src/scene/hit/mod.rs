@@ -8,7 +8,7 @@ use nativeview_engine::LayoutRect;
 use nativeview_store::{Length, NodeId, NodeStore};
 use nativeview_tables::layout_ext::compute_sticky_offset;
 use nativeview_tables::semantics::SemanticStyleOracle;
-use nativeview_tables::tables::{Interaction, Layout as NvLayout, Position};
+use nativeview_tables::tables::{Interaction, Layout as NvLayout, Overlay, Position};
 use nativeview_tables::transform::Transform2D;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
@@ -20,7 +20,8 @@ use helpers::bubble_dom_ancestors;
 use walk::PlanHitWalk;
 use super::scroll::extent::intersects_clip;
 use super::stacking::{
-    BAND_CULL_MIN_ITEMS, ItemOutsetPads, SceneStackingStyleSource, StackingPlan, visible_item_band,
+    BAND_CULL_MIN_ITEMS, ItemOutsetPads, ItemPaintPhase, SceneStackingStyleSource, StackingPlan,
+    visible_item_band,
 };
 use super::LaidOutScene;
 
@@ -270,13 +271,26 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             let mut inline = [NodeId::NULL; 64];
             let mut len = 0usize;
             let mut overflow: Vec<NodeId> = Vec::new();
-            for &cid in store.children(root).iter().rev() {
-                if len < inline.len() {
-                    inline[len] = cid;
-                    len += 1;
-                } else {
-                    overflow.push(cid);
+            #[inline(always)]
+            fn push_clip_child(
+                inline: &mut [NodeId; 64],
+                len: &mut usize,
+                overflow: &mut Vec<NodeId>,
+                store: &NodeStore,
+                plan: &StackingPlan,
+                cid: NodeId,
+            ) {
+                if !store.has::<Overlay>(cid) && plan.subtree_has_clip(cid) {
+                    if *len < inline.len() && overflow.is_empty() {
+                        inline[*len] = cid;
+                        *len += 1;
+                    } else {
+                        overflow.push(cid);
+                    }
                 }
+            }
+            for &cid in store.children(root).iter().rev() {
+                push_clip_child(&mut inline, &mut len, &mut overflow, store, plan, cid);
             }
             while len > 0 || !overflow.is_empty() {
                 let id = if let Some(ov) = overflow.pop() {
@@ -285,23 +299,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     len -= 1;
                     inline[len]
                 };
-                if !plan.subtree_has_clip(id) {
-                    continue;
-                }
                 if plan.node_clips(id) {
                     visit(id);
                     visited += 1;
                 }
                 if plan.has_clipping_descendant(id) {
                     for &cid in store.children(id).iter().rev() {
-                        if plan.subtree_has_clip(cid) {
-                            if len < inline.len() && overflow.is_empty() {
-                                inline[len] = cid;
-                                len += 1;
-                            } else {
-                                overflow.push(cid);
-                            }
-                        }
+                        push_clip_child(&mut inline, &mut len, &mut overflow, store, plan, cid);
                     }
                 }
             }
@@ -348,32 +352,49 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 let (lo, hi) = visible_item_band(band, items, vp_rect, child_offset, buf, |id| {
                     self.layout.layout_of(id)
                 });
+                let mut count = 0usize;
                 for it in &items[lo..hi] {
+                    if it.paint_phase == ItemPaintPhase::FgOnly {
+                        continue;
+                    }
                     visit(it.node_id);
+                    count += 1;
                 }
-                return hi.saturating_sub(lo);
+                return count;
             }
+            let own_cs = plan.scope_child_cs(scope_idx);
             let mut count = 0usize;
             for it in items {
+                if it.paint_phase == ItemPaintPhase::FgOnly {
+                    continue;
+                }
                 let Some(r) = self.layout.layout_of(it.node_id) else {
                     continue;
                 };
-                let (stx, sty) = if it.child_scope.is_some()
-                    && plan.scopes[it.child_scope.index()].is_sticky()
-                {
+                let (is_sticky, has_tf, has_escaping_desc) = if it.child_scope.is_some() {
+                    let cs = plan.scopes[it.child_scope.index()];
+                    (
+                        cs.is_sticky(),
+                        cs.has_transform,
+                        !plan.is_clip_descendant(cs.min_descendant_clip, own_cs),
+                    )
+                } else {
+                    (false, false, false)
+                };
+                let scrolled = plan.is_clip_descendant(it.clip_scroll, own_cs);
+                let off = if scrolled { child_offset } else { (0.0, 0.0) };
+                let (stx, sty) = if is_sticky {
                     self.sticky_delta_of_box(store, it.node_id)
                 } else {
                     (0.0, 0.0)
                 };
                 let shifted = LayoutRect {
-                    x: r.x + child_offset.0 + stx,
-                    y: r.y + child_offset.1 + sty,
+                    x: r.x + off.0 + stx,
+                    y: r.y + off.1 + sty,
                     width: r.width,
                     height: r.height,
                 };
-                let has_tf = it.child_scope.is_some()
-                    && plan.scopes[it.child_scope.index()].has_transform;
-                if has_tf || intersects_clip(vp_rect, shifted, buf) {
+                if has_tf || has_escaping_desc || intersects_clip(vp_rect, shifted, buf) {
                     visit(it.node_id);
                     count += 1;
                 }

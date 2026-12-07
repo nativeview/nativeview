@@ -16,6 +16,7 @@ mod boundary_inherit_zero_alloc;
 mod cascade_consumers;
 mod changed_rects_parity;
 mod clip_band_and_bounds_cache;
+mod clip_band_review_regressions;
 mod container_query;
 mod container_query_named_units;
 mod container_query_spec;

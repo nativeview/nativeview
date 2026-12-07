@@ -525,13 +525,13 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         interaction: Option<&InteractionTracker>,
         scroll_offset: &dyn Fn(NodeId) -> (f32, f32),
         fixed_visual_rects: &[(NodeId, LayoutRect)],
-    ) {
+    ) -> bool {
         self.resolve_in_tree_anchors_with_scene(
             store,
             viewport,
             interaction,
             scroll_offset,
             fixed_visual_rects,
-        );
+        )
     }
 }

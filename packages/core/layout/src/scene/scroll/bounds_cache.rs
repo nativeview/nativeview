@@ -174,7 +174,16 @@ impl ScrollBoundsCache {
             return;
         }
         if let Some(tc) = changes.table(Interaction::slot()) {
-            for &id in tc.nodes.iter().chain(&tc.detached) {
+            if !tc.detached.is_empty()
+                || tc
+                    .nodes
+                    .iter()
+                    .any(|&id| super::super::state_rules_patch_direction(store, id))
+            {
+                self.invalidate_all();
+                return;
+            }
+            for &id in &tc.nodes {
                 self.invalidate_node_and_box_parent(store, id, &display_of);
             }
         }

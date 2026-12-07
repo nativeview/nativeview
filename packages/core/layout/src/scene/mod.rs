@@ -22,7 +22,9 @@ pub mod stacking;
 mod style_cascade;
 #[cfg(test)]
 mod style_cascade_tests;
-pub(crate) use style_cascade::{state_rules_of, state_rules_patch_transform};
+pub(crate) use style_cascade::{
+    state_rules_of, state_rules_patch_direction, state_rules_patch_transform,
+};
 pub use style_cascade::{
     EffectiveBox, NoResponsivePatches, ResponsivePatches, StyleCascade, state_rules_patch_box,
 };

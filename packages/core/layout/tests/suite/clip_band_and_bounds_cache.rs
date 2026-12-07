@@ -667,6 +667,12 @@ fn steady_state_2500_row_scroll_tick_and_band_queries_allocate_zero_bytes() {
     let _ = scene.for_each_clipping_descendant(&store, NodeId::ROOT, |_| {});
     let _ = scene.apply_scroll_chain(&store, rows[0], 0.0, 25.0, ScrollInputKind::Instant);
 
+    // Positive control: verify CountingAlloc is active in this test binary.
+    assert!(
+        measure_allocs(|| std::hint::black_box(vec![1u8; 64])).1.allocs > 0,
+        "CountingAlloc positive control must observe heap allocation"
+    );
+
     let (_, stats) = measure_allocs(|| {
         for _ in 0..64 {
             let out = scene.apply_scroll_chain(&store, rows[0], 0.0, 35.0, ScrollInputKind::Instant);

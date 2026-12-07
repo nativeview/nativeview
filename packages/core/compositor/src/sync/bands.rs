@@ -128,7 +128,10 @@ impl CompositorScene {
                 self.live_epoch_marks[nidx] = mark_epoch;
                 if let Some(scope_idx) = self.stacking.scope_for_node(nid) {
                     let sc = self.stacking.scopes[scope_idx.index()];
-                    if sc.clips() && sc.items_len.as_usize() >= BAND_CULL_MIN_ITEMS {
+                    if sc.clips()
+                        && sc.all_descendants_clipped_by_self()
+                        && sc.items_len.as_usize() >= BAND_CULL_MIN_ITEMS
+                    {
                         let node_to_chunk = &self.node_to_chunk;
                         let chunks = &self.chunks;
                         let props = &self.props;
@@ -151,7 +154,7 @@ impl CompositorScene {
 
     /// Monotonically widens enclosing scroll scope band pads in O(depth) when a paint-only edit
     /// increases `id`'s `outline` or outer `box-shadow` extent.
-    pub(crate) fn expand_enclosing_bands_for_paint(&mut self, store: &NodeStore, id: NodeId) {
+    pub(crate) fn expand_enclosing_bands_for_paint(&mut self, id: NodeId) {
         if !self.stacking.has_any_clip() {
             return;
         }
@@ -166,34 +169,36 @@ impl CompositorScene {
         let eff_x1 = id_rect.x + id_rect.width + id_pads.right;
         let eff_y1 = id_rect.y + id_rect.height + id_pads.bottom;
 
-        // Track the direct child box of each ancestor scope so nested `overflow: visible` children
-        // expand the band relative to the scroll container's direct item rect.
+        // Walk `StackingPlan` scope ownership so `child_box` is always the exact `StackingItem`
+        // rect binary-searched by `visible_item_band` in each enclosing scope (never overwritten
+        // by non-scope `display: block` DOM parents or bypassed `PseudoStackingContext` parents).
         let mut child_box = id_rect;
-        let mut cur = store.parent(id);
+        let mut cur_scope = self.stacking.owner_scope_for_node(id);
         for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
-            let Some(nid) = cur else {
+            let Some(scope_idx) = cur_scope else {
                 break;
             };
-            if let Some(scope_idx) = self.stacking.scope_for_node(nid) {
-                let band = self.stacking.scope_band(scope_idx);
-                if band.is_active() {
-                    let rel = ItemOutsetPads {
-                        left: (child_box.x - eff_x0).max(0.0),
-                        top: (child_box.y - eff_y0).max(0.0),
-                        right: (eff_x1 - (child_box.x + child_box.width)).max(0.0),
-                        bottom: (eff_y1 - (child_box.y + child_box.height)).max(0.0),
-                    };
-                    self.stacking.expand_scope_band_pad(scope_idx, rel);
-                }
-                let sc = self.stacking.scopes[scope_idx.index()];
-                if sc.clips() && sc.all_descendants_clipped_by_self() {
-                    break;
-                }
+            let band = self.stacking.scope_band(scope_idx);
+            if band.is_active() {
+                let rel = ItemOutsetPads {
+                    left: (child_box.x - eff_x0).max(0.0),
+                    top: (child_box.y - eff_y0).max(0.0),
+                    right: (eff_x1 - (child_box.x + child_box.width)).max(0.0),
+                    bottom: (eff_y1 - (child_box.y + child_box.height)).max(0.0),
+                };
+                self.stacking.expand_scope_band_pad(scope_idx, rel);
             }
-            if let Some(r) = chunk_rect_raw(&self.node_to_chunk, &self.chunks, &self.props, nid) {
-                child_box = r;
+            let sc = self.stacking.scopes[scope_idx.index()];
+            if sc.clips() && sc.all_descendants_clipped_by_self() {
+                break;
             }
-            cur = store.parent(nid).filter(|&p| p != nid);
+            let Some(r) =
+                chunk_rect_raw(&self.node_to_chunk, &self.chunks, &self.props, sc.node_id)
+            else {
+                break;
+            };
+            child_box = r;
+            cur_scope = sc.parent_scope.is_some().then_some(sc.parent_scope);
         }
     }
 }
@@ -204,7 +209,8 @@ mod tests {
     use nativeview_layout::{LaidOutScene, ScopeBand, TaffyStoreLayout};
     use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
     use nativeview_tables::tables::{
-        BoxShadow, BoxShadows, Direction, FlexDirection, Layout, Scroll, ScrollAxes, Visual,
+        BoxShadow, BoxShadows, Direction, Display, FlexDirection, Isolation, Layout, Position,
+        Scroll, ScrollAxes, Visual,
     };
 
     use crate::{
@@ -338,5 +344,213 @@ mod tests {
             assert!(comp.update_scroll(&env, rtl_sc, rx_c, ry));
             assert_banded_equals_unculled(&comp, &format!("vy={vy}, rx={rx}"));
         }
+    }
+
+    #[test]
+    fn paint_only_shadow_on_block_child_and_hoisted_abs_matches_unculled() {
+        let vp = Viewport {
+            width: 300.0,
+            height: 200.0,
+            scale_factor: 1.0,
+        };
+        // Case 1: non-atomic `display: block` child at bottom of tall block row (`2080..2100` inside `2000..2100`).
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (sc, inner_block) = {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .display(Display::Block)
+                .flex_direction(FlexDirection::Column)
+                .width(Length::points(300.0))
+                .height(Length::points(200.0));
+            let sc = tx.create();
+            tx.edit::<Layout>(sc)
+                .display(Display::Block)
+                .flex_direction(FlexDirection::Column)
+                .width(Length::points(300.0))
+                .height(Length::points(200.0))
+                .flex_shrink(0.0);
+            tx.edit::<Scroll>(sc).axes(ScrollAxes::Vertical);
+
+            let mut rows = Vec::with_capacity(48);
+            let mut inner_block = NodeId::NULL;
+            for i in 0..48 {
+                let r = tx.create();
+                tx.edit::<Layout>(r)
+                    .display(Display::Block)
+                    .flex_direction(FlexDirection::Column)
+                    .width(Length::points(300.0))
+                    .height(Length::points(100.0))
+                    .flex_shrink(0.0);
+                tx.edit::<Visual>(r).background(Rgba::rgb(20, 30, 40));
+                if i == 20 {
+                    tx.edit::<Layout>(r).padding_top(Length::points(80.0));
+                    let c = tx.create();
+                    tx.edit::<Layout>(c)
+                        .display(Display::Block)
+                        .width(Length::points(200.0))
+                        .height(Length::points(20.0))
+                        .flex_shrink(0.0);
+                    tx.edit::<Visual>(c).background(Rgba::rgb(59, 130, 246));
+                    tx.set_children(r, &[c]);
+                    inner_block = c;
+                }
+                rows.push(r);
+            }
+            tx.set_children(sc, &rows);
+            tx.set_children(NodeId::ROOT, &[sc]);
+            tx.commit_into(&mut changes);
+            (sc, inner_block)
+        };
+
+        let mut layout_scene = LaidOutScene::new(TaffyStoreLayout::new());
+        layout_scene.set_viewport(vp);
+        let out = layout_scene.commit_frame(&store, &changes);
+        let mut comp = CompositorScene::new();
+        let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
+        comp.sync_commit(
+            &env,
+            SyncCommitParams {
+                changes: &changes,
+                viewport: vp,
+                viewport_dirty: true,
+                layout_ran: out.layout_ran,
+                plugin_dirty_nodes: &[],
+                plugin_base_epoch_changed: false,
+            },
+            None,
+        );
+        let sc_scope = comp.stacking.scope_for_node(sc).unwrap();
+        assert!(comp.stacking.scope_band(sc_scope).is_active());
+        assert_eq!(comp.stacking.owner_scope_for_node(inner_block), Some(sc_scope));
+
+        let shadow = BoxShadows::new(vec![BoxShadow {
+            offset_x: 0.0,
+            offset_y: -25.0,
+            blur_radius: 10.0,
+            spread_radius: 2.0,
+            color: Rgba::new(255, 0, 0, 200),
+            inset: false,
+        }]);
+        {
+            let mut tx = store.tx();
+            tx.set_resource(inner_block, Visual::BOX_SHADOWS, Some(&shadow));
+            tx.commit_into(&mut changes);
+        }
+        let out = layout_scene.commit_frame(&store, &changes);
+        assert!(!out.layout_ran);
+        let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
+        comp.sync_commit(
+            &env,
+            SyncCommitParams {
+                changes: &changes,
+                viewport: vp,
+                viewport_dirty: false,
+                layout_ran: out.layout_ran,
+                plugin_dirty_nodes: &[],
+                plugin_base_epoch_changed: false,
+            },
+            None,
+        );
+        let (vx, vy_c, _) = layout_scene.set_scroll_offset_clamped(&store, sc, 0.0, 1870.0);
+        let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
+        assert!(comp.update_scroll(&env, sc, vx, vy_c));
+        assert_banded_equals_unculled(&comp, "non-atomic block child upward shadow at vy=1870");
+
+        // Case 2: `position: absolute` descendant hoisted past a `PseudoStackingContext` flex row
+        // directly into a `RealStackingContext` banded scroller (`4780..4800` right after row 47 `4700..4800`).
+        let mut h_store = NodeStore::new();
+        let mut h_changes = ChangeSet::default();
+        let (h_sc, hoisted_abs) = {
+            let mut tx = h_store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .width(Length::points(300.0))
+                .height(Length::points(200.0))
+                .flex_direction(FlexDirection::Column);
+            let sc = tx.create();
+            tx.edit::<Layout>(sc)
+                .position(Position::Relative)
+                .width(Length::points(300.0))
+                .height(Length::points(200.0))
+                .flex_direction(FlexDirection::Column)
+                .flex_shrink(0.0);
+            tx.edit::<Visual>(sc).isolation(Isolation::Isolate);
+            tx.edit::<Scroll>(sc).axes(ScrollAxes::Vertical);
+
+            let mut rows = Vec::with_capacity(48);
+            let mut hoisted_abs = NodeId::NULL;
+            for i in 0..48 {
+                let r = tx.create();
+                tx.edit::<Layout>(r)
+                    .width(Length::points(300.0))
+                    .height(Length::points(100.0))
+                    .flex_shrink(0.0);
+                tx.edit::<Visual>(r).background(Rgba::rgb(20, 30, 40));
+                if i == 47 {
+                    let abs = tx.create();
+                    tx.edit::<Layout>(abs)
+                        .position(Position::Absolute)
+                        .inset_left(Length::points(10.0))
+                        .inset_top(Length::points(4780.0))
+                        .width(Length::points(120.0))
+                        .height(Length::points(20.0));
+                    tx.edit::<Visual>(abs).background(Rgba::rgb(16, 185, 129));
+                    tx.set_children(r, &[abs]);
+                    hoisted_abs = abs;
+                }
+                rows.push(r);
+            }
+            tx.set_children(sc, &rows);
+            tx.set_children(NodeId::ROOT, &[sc]);
+            tx.commit_into(&mut h_changes);
+            (sc, hoisted_abs)
+        };
+        let mut h_layout = LaidOutScene::new(TaffyStoreLayout::new());
+        h_layout.set_viewport(vp);
+        let out = h_layout.commit_frame(&h_store, &h_changes);
+        let mut h_comp = CompositorScene::new();
+        let env = SceneSyncEnv::minimal(&h_store, &h_layout, None);
+        h_comp.sync_commit(
+            &env,
+            SyncCommitParams {
+                changes: &h_changes,
+                viewport: vp,
+                viewport_dirty: true,
+                layout_ran: out.layout_ran,
+                plugin_dirty_nodes: &[],
+                plugin_base_epoch_changed: false,
+            },
+            None,
+        );
+        let h_scope = h_comp.stacking.scope_for_node(h_sc).unwrap();
+        assert!(h_comp.stacking.scope_band(h_scope).is_active());
+        assert_eq!(h_comp.stacking.owner_scope_for_node(hoisted_abs), Some(h_scope));
+
+        {
+            let mut tx = h_store.tx();
+            tx.set_resource(hoisted_abs, Visual::BOX_SHADOWS, Some(&shadow));
+            tx.commit_into(&mut h_changes);
+        }
+        let out = h_layout.commit_frame(&h_store, &h_changes);
+        assert!(!out.layout_ran);
+        let env = SceneSyncEnv::minimal(&h_store, &h_layout, None);
+        h_comp.sync_commit(
+            &env,
+            SyncCommitParams {
+                changes: &h_changes,
+                viewport: vp,
+                viewport_dirty: false,
+                layout_ran: out.layout_ran,
+                plugin_dirty_nodes: &[],
+                plugin_base_epoch_changed: false,
+            },
+            None,
+        );
+        // Viewport = 4570..4770: `hoisted_abs` (4780..4800) is below viewport, while its upward
+        // shadow reaches 4737 (inside viewport, STILL inside row 47's 4700..4800 rect).
+        let (vx, vy_c, _) = h_layout.set_scroll_offset_clamped(&h_store, h_sc, 0.0, 4570.0);
+        let env = SceneSyncEnv::minimal(&h_store, &h_layout, None);
+        assert!(h_comp.update_scroll(&env, h_sc, vx, vy_c));
+        assert_banded_equals_unculled(&h_comp, "hoisted abs upward shadow at vy=4570");
     }
 }

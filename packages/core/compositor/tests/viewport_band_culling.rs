@@ -12,7 +12,8 @@ use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{
-    BoxShadow, BoxShadows, Direction, FlexDirection, Layout, Overflow, Scroll, ScrollAxes, Visual,
+    BoxShadow, BoxShadows, Direction, Display, FlexDirection, Isolation, Layout, Overflow, Position,
+    Scroll, ScrollAxes, Visual,
 };
 use nativeview_test_support::{install_counting_allocator, measure_allocs};
 
@@ -216,6 +217,12 @@ fn viewport_banded_replay_2500_rows_shadow_outline_rtl_and_zero_alloc() {
         "paint-only upward shadow on row 1260 must widen band pad and paint"
     );
 
+    // Positive control: verify CountingAlloc is active in this test binary.
+    assert!(
+        measure_allocs(|| std::hint::black_box(vec![1u8; 64])).1.allocs > 0,
+        "CountingAlloc positive control must observe heap allocation"
+    );
+
     // Steady-state scroll + replay on 2,500 rows must allocate 0 bytes!
     let (_, stats) = measure_allocs(|| {
         for step in 0..32u32 {
@@ -342,4 +349,264 @@ fn rtl_horizontal_2000_columns_and_offscreen_clip_subtree_skip() {
         "expected <= 10 fills (6 RTL cols + scrollbar), got {fill_count}"
     );
     let _ = offscreen_panel;
+}
+
+#[test]
+fn fixed_descendant_in_child_stacking_context_disables_scope_band_and_paints() {
+    let viewport = Viewport {
+        width: 300.0,
+        height: 200.0,
+        scale_factor: 1.0,
+    };
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (scroller, fixed_badge) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(300.0))
+            .height(Length::points(200.0))
+            .flex_direction(FlexDirection::Column);
+
+        let sc = tx.create();
+        tx.edit::<Layout>(sc)
+            .width(Length::points(300.0))
+            .height(Length::points(200.0))
+            .flex_direction(FlexDirection::Column)
+            .flex_shrink(0.0);
+        tx.edit::<Visual>(sc).isolation(Isolation::Isolate);
+        tx.edit::<Scroll>(sc).axes(ScrollAxes::Vertical);
+
+        let mut rows = Vec::with_capacity(48);
+        let mut fixed_badge = NodeId::NULL;
+        for i in 0..48 {
+            let r = tx.create();
+            tx.edit::<Layout>(r)
+                .width(Length::points(300.0))
+                .height(Length::points(40.0))
+                .flex_shrink(0.0);
+            tx.edit::<Visual>(r).background(Rgba::rgb(30, 41, 59));
+            if i == 2 {
+                // Real child stacking context (no transform) holding a `position: fixed` badge
+                // that escapes `sc`'s clip and scroll shift.
+                tx.edit::<Visual>(r).isolation(Isolation::Isolate);
+                let badge = tx.create();
+                tx.edit::<Layout>(badge)
+                    .position(Position::Fixed)
+                    .inset_left(Length::points(20.0))
+                    .inset_top(Length::points(20.0))
+                    .width(Length::points(60.0))
+                    .height(Length::points(30.0));
+                tx.edit::<Visual>(badge).background(Rgba::rgb(239, 68, 68));
+                tx.set_children(r, &[badge]);
+                fixed_badge = badge;
+            }
+            rows.push(r);
+        }
+        tx.set_children(sc, &rows);
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.commit_into(&mut changes);
+        (sc, fixed_badge)
+    };
+
+    let mut layout_scene = LaidOutScene::new(TaffyStoreLayout::new());
+    layout_scene.set_viewport(viewport);
+    let out = layout_scene.commit_frame(&store, &changes);
+
+    let mut comp = CompositorScene::new();
+    let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
+    comp.sync_commit(
+        &env,
+        SyncCommitParams {
+            changes: &changes,
+            viewport,
+            viewport_dirty: true,
+            layout_ran: out.layout_ran,
+            plugin_dirty_nodes: &[],
+            plugin_base_epoch_changed: false,
+        },
+        None,
+    );
+
+    let sc_scope = comp.stacking_plan().scope_for_node(scroller).unwrap();
+    assert!(
+        !comp.stacking_plan().scope_band(sc_scope).is_active(),
+        "clipping scroller with escaping position:fixed descendant must not activate ScopeBand"
+    );
+
+    // Scroll far past row 2 (y = 1200) so row 2 itself is far offscreen, while `fixed_badge` stays
+    // pinned at viewport (20, 20, 60, 30) and must still paint.
+    let (sx, sy, _) = layout_scene.set_scroll_offset_clamped(&store, scroller, 0.0, 1200.0);
+    let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
+    assert!(comp.update_scroll(&env, scroller, sx, sy));
+
+    let mut dl = DisplayList::default();
+    materialize_scene_display_list(&comp, 1.0, &mut dl);
+    let has_badge = dl.ops.iter().any(|op| {
+        matches!(
+            op,
+            PaintOp::FillRoundedRect { rect, color, .. }
+                if (rect.x - 20.0).abs() < 0.5
+                    && (rect.y - 20.0).abs() < 0.5
+                    && *color == ColorRgba::from(Rgba::rgb(239, 68, 68))
+        )
+    });
+    assert!(
+        has_badge,
+        "position:fixed badge inside scrolled-off child stacking context must still paint ({fixed_badge:?})"
+    );
+}
+
+#[test]
+fn paint_only_shadow_on_non_atomic_block_child_and_hoisted_abs_widens_band() {
+    let viewport = Viewport {
+        width: 300.0,
+        height: 200.0,
+        scale_factor: 1.0,
+    };
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (scroller, inner_child) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .display(Display::Block)
+            .flex_direction(FlexDirection::Column)
+            .width(Length::points(300.0))
+            .height(Length::points(200.0));
+
+        let sc = tx.create();
+        tx.edit::<Layout>(sc)
+            .display(Display::Block)
+            .flex_direction(FlexDirection::Column)
+            .width(Length::points(300.0))
+            .height(Length::points(200.0))
+            .flex_shrink(0.0);
+        tx.edit::<Scroll>(sc).axes(ScrollAxes::Vertical);
+
+        // 48 non-atomic `display: block` rows (height 100px each). Row 20 (y = 2000..2100) holds a
+        // compact 20px `display: block` child at its bottom (y = 2080..2100), so `inner_child` is
+        // monotonic right after row 20 (`2000<=2080`, `2100<=2100`) and is its own direct
+        // `StackingItem` in `sc`'s span (row 20 owns NO StackingScope).
+        let mut rows = Vec::with_capacity(48);
+        let mut inner_child = NodeId::NULL;
+        for i in 0..48 {
+            let r = tx.create();
+            tx.edit::<Layout>(r)
+                .display(Display::Block)
+                .flex_direction(FlexDirection::Column)
+                .width(Length::points(300.0))
+                .height(Length::points(100.0))
+                .flex_shrink(0.0);
+            tx.edit::<Visual>(r).background(Rgba::rgb(30, 41, 59));
+            if i == 20 {
+                tx.edit::<Layout>(r).padding_top(Length::points(80.0));
+                let c = tx.create();
+                tx.edit::<Layout>(c)
+                    .display(Display::Block)
+                    .width(Length::points(200.0))
+                    .height(Length::points(20.0))
+                    .flex_shrink(0.0);
+                tx.edit::<Visual>(c).background(Rgba::rgb(59, 130, 246));
+                tx.set_children(r, &[c]);
+                inner_child = c;
+            }
+            rows.push(r);
+        }
+        tx.set_children(sc, &rows);
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.commit_into(&mut changes);
+        (sc, inner_child)
+    };
+
+    let mut layout_scene = LaidOutScene::new(TaffyStoreLayout::new());
+    layout_scene.set_viewport(viewport);
+    let out = layout_scene.commit_frame(&store, &changes);
+
+    let mut comp = CompositorScene::new();
+    let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
+    comp.sync_commit(
+        &env,
+        SyncCommitParams {
+            changes: &changes,
+            viewport,
+            viewport_dirty: true,
+            layout_ran: out.layout_ran,
+            plugin_dirty_nodes: &[],
+            plugin_base_epoch_changed: false,
+        },
+        None,
+    );
+
+    let sc_scope = comp.stacking_plan().scope_for_node(scroller).unwrap();
+    assert!(
+        comp.stacking_plan().scope_band(sc_scope).is_active(),
+        "48-row block scroller must activate ScopeBand"
+    );
+
+    // Scroll to y = 1870 (viewport = 1870..2070): `inner_child` starts at y = 2080 (below
+    // viewport), while row 20 starts at y = 2000 (inside viewport). Adding a 43px upward shadow on
+    // `inner_child` bleeds up to y = 2037 (inside viewport, STILL inside row 20's box). Walking
+    // DOM parents and overwriting `child_box` with row 20 would compute `rel.top == 0` and cull!
+    let (sx, sy, _) = layout_scene.set_scroll_offset_clamped(&store, scroller, 0.0, 1870.0);
+    let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
+    assert!(comp.update_scroll(&env, scroller, sx, sy));
+
+    {
+        let mut tx = store.tx();
+        tx.set_resource(
+            inner_child,
+            Visual::BOX_SHADOWS,
+            Some(&BoxShadows::new(vec![BoxShadow {
+                offset_x: 0.0,
+                offset_y: -25.0,
+                blur_radius: 10.0,
+                spread_radius: 2.0,
+                color: Rgba::new(255, 0, 0, 200),
+                inset: false,
+            }])),
+        );
+        tx.commit_into(&mut changes);
+    }
+    let out = layout_scene.commit_frame(&store, &changes);
+    assert!(!out.layout_ran, "box-shadow edit must stay paint-only");
+    let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
+    comp.sync_commit(
+        &env,
+        SyncCommitParams {
+            changes: &changes,
+            viewport,
+            viewport_dirty: false,
+            layout_ran: out.layout_ran,
+            plugin_dirty_nodes: &[],
+            plugin_base_epoch_changed: false,
+        },
+        None,
+    );
+
+    let mut sink = OpCounterSink::default();
+    replay_scene_into(&comp, &mut sink);
+    assert_eq!(
+        sink.shadow_ops, 1,
+        "paint-only shadow on non-atomic block child must widen scroller band relative to child item rect"
+    );
+
+    // Bit-exact DisplayList parity vs a fresh full-rebuild scene.
+    let mut banded = DisplayList::default();
+    materialize_scene_display_list(&comp, 1.0, &mut banded);
+    let mut fresh = CompositorScene::new();
+    let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
+    fresh.sync_commit(
+        &env,
+        SyncCommitParams {
+            changes: &ChangeSet::default(),
+            viewport,
+            viewport_dirty: true,
+            layout_ran: true,
+            plugin_dirty_nodes: &[],
+            plugin_base_epoch_changed: false,
+        },
+        None,
+    );
+    let mut expected = DisplayList::default();
+    materialize_scene_display_list(&fresh, 1.0, &mut expected);
+    assert_eq!(banded.ops, expected.ops);
 }

@@ -5,8 +5,8 @@ use nativeview_abi::table::effect;
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{
-    DebugId, Direction as NvDirection, Interaction, Layout as NvLayout, Overlay, Responsive,
-    Transform as TransformTable, Typography,
+    DebugId, Interaction, Layout as NvLayout, Overlay, Responsive, Transform as TransformTable,
+    Typography,
 };
 use taffy::tree::ClearState;
 
@@ -15,7 +15,7 @@ use crate::{InheritedText, ResolvedBoxEdges, ResolvedTextStyle};
 use super::container::scope::committed_container_scope;
 use super::responsive::text::ResponsiveTextEnv;
 use super::transform_cb::{has_effective_transform, subtree_has_out_of_flow};
-use crate::scene::state_rules_patch_box;
+use crate::scene::{state_rules_patch_box, state_rules_patch_direction};
 use super::responsive::sync::NodeStyleFlags;
 use super::{TaffyStoreLayout, UnroundedBox};
 
@@ -514,6 +514,13 @@ impl TaffyStoreLayout {
                 }
                 self.dry.invalidate();
             }
+            if state_rules_patch_direction(store, id)
+                && self.direction_changed(store, id, Some(interaction))
+            {
+                self.enqueue_inherit_root(store, id, false, Some(interaction));
+                self.mark_dirty(store, id);
+                self.dry.invalidate();
+            }
             let idx = id.index();
             if self.style_flags.get(idx).is_some_and(|f| f.contains(NodeStyleFlags::HAS_STATE_TRANSFORM)) {
                 let env = display_env!(self, Some(interaction));
@@ -542,36 +549,6 @@ impl TaffyStoreLayout {
             self.paragraphs.dirty_layout_paragraphs(),
             self.paragraphs.dirty_paint_paragraphs(),
         )
-    }
-
-    fn direction_changed(
-        &self,
-        store: &NodeStore,
-        id: NodeId,
-        interaction: Option<&InteractionTracker>,
-    ) -> bool {
-        let parent_rtl = store
-            .parent(id)
-            .is_some_and(|p| self.resolved_rtl.get(p.index()).copied().unwrap_or(false));
-        let rtl = match display_env!(self, interaction).own_direction(store, id) {
-            NvDirection::Ltr => false,
-            NvDirection::Rtl => true,
-            NvDirection::Inherit => parent_rtl,
-        };
-        self.resolved_rtl.get(id.index()).copied() != Some(rtl)
-    }
-
-
-    /// A `display` / hidden-input / pseudo-state change on `id` reshapes box children only when
-    /// it flips whether `id` is `display: contents`.
-    pub(super) fn display_change_reshapes_boxes(
-        &self,
-        store: &NodeStore,
-        id: NodeId,
-        interaction: Option<&InteractionTracker>,
-    ) -> bool {
-        display_env!(self, interaction).is_display_contents(store, id)
-            != self.was_contents.get(id.index()).copied().unwrap_or(false)
     }
 
     #[inline]

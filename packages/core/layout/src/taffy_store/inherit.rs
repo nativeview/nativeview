@@ -22,6 +22,8 @@ use super::transform_cb::has_effective_transform;
 /// Cap on distinct localized inheritance roots per frame; overflowing falls back to a full walk.
 pub(super) const MAX_INHERIT_DIRTY_ROOTS: usize = 16;
 
+const _: () = assert!(MAX_INHERIT_DIRTY_ROOTS <= u16::BITS as usize);
+
 impl TaffyStoreLayout {
     /// Schedules a full-tree inheritance walk from `root`.
     #[inline]
@@ -173,7 +175,8 @@ impl TaffyStoreLayout {
             self.inherit_must_visit_epoch = 1;
         }
         let mark_epoch = self.inherit_must_visit_epoch;
-        let mut write = 0usize;
+        debug_assert!(len <= MAX_INHERIT_DIRTY_ROOTS);
+        let mut keep_mask = 0u16;
         for read in 0..len {
             let r = self.inherit_dirty_roots[read];
             if !store.is_live(r) || store.is_inline(r) {
@@ -186,7 +189,8 @@ impl TaffyStoreLayout {
                 // Detached orphan outside `root`: unreachable from `root`.
                 continue;
             };
-            // Verify `r` reaches `root` and is not already covered by a dirty ancestor.
+            // Verify `r` reaches `root` and track the nearest live dirty ancestor without
+            // mutating `self.inherit_dirty_roots` during the scan.
             let mut cur = Some(parent);
             let mut reached_root = false;
             let mut covered_by: Option<NodeId> = None;
@@ -197,10 +201,8 @@ impl TaffyStoreLayout {
                 if !store.is_live(p) {
                     break;
                 }
-                if self.inherit_dirty_roots[..len].contains(&p) {
+                if covered_by.is_none() && self.inherit_dirty_roots[..len].contains(&p) {
                     covered_by = Some(p);
-                    reached_root = true;
-                    break;
                 }
                 if p == root {
                     reached_root = true;
@@ -232,11 +234,46 @@ impl TaffyStoreLayout {
             if pidx >= self.node_gens.len() || self.node_gens[pidx] != gen_tag(parent) {
                 return true;
             }
-            self.inherit_dirty_roots[write] = r;
-            write += 1;
+            keep_mask |= 1u16 << read;
+        }
+        let mut write = 0usize;
+        for read in 0..len {
+            if (keep_mask & (1u16 << read)) != 0 {
+                self.inherit_dirty_roots[write] = self.inherit_dirty_roots[read];
+                write += 1;
+            }
         }
         self.inherit_dirty_roots.truncate(write);
         false
+    }
+
+    pub(super) fn direction_changed(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+    ) -> bool {
+        let parent_rtl = store
+            .parent(id)
+            .is_some_and(|p| self.resolved_rtl.get(p.index()).copied().unwrap_or(false));
+        let rtl = match display_env!(self, interaction).own_direction(store, id) {
+            NvDirection::Ltr => false,
+            NvDirection::Rtl => true,
+            NvDirection::Inherit => parent_rtl,
+        };
+        self.resolved_rtl.get(id.index()).copied() != Some(rtl)
+    }
+
+    /// A `display` / hidden-input / pseudo-state change on `id` reshapes box children only when
+    /// it flips whether `id` is `display: contents`.
+    pub(super) fn display_change_reshapes_boxes(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+    ) -> bool {
+        display_env!(self, interaction).is_display_contents(store, id)
+            != self.was_contents.get(id.index()).copied().unwrap_or(false)
     }
 
     pub(super) fn propagate_inheritance(

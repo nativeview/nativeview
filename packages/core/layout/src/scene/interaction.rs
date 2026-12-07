@@ -47,6 +47,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .layout
             .sync_interaction_paragraphs(store, &self.interaction, dirty);
         let relayout = self.recompute_layout(store);
+        let dirty = self.interaction.last_dirty();
+        if dirty
+            .iter()
+            .any(|&id| super::state_rules_patch_direction(store, id))
+        {
+            self.scroll_bounds_cache.get_mut().invalidate_all();
+        } else {
+            let cascade = super::cascade_of(&self.layout, &self.interaction);
+            let cache = self.scroll_bounds_cache.get_mut();
+            for &id in dirty {
+                if super::state_rules_patch_box(store, id) {
+                    cache.invalidate_node_and_box_parent(store, id, |nid| {
+                        cascade.display(store, nid)
+                    });
+                }
+            }
+        }
         if relayout {
             self.reconcile_overlays_with_transform(store, |_, base| base);
         }

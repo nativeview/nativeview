@@ -154,6 +154,25 @@ impl StackingPlan {
         (self.ordered_items.get(i).is_some_and(|it| it.node_id == id)).then_some(i)
     }
 
+    /// Returns the enclosing [`ScopeIdx`] whose `ordered_items` span owns `id`'s [`StackingItem`],
+    /// or `None` if `id` is a root scope or absent from this plan (O(1) for scope owners,
+    /// O(log #scopes) zero-alloc binary search for leaf items).
+    #[inline]
+    pub fn owner_scope_for_node(&self, id: NodeId) -> Option<ScopeIdx> {
+        if let Some(s) = self.scope_for_node(id) {
+            let parent = self.scopes[s.index()].parent_scope;
+            return parent.is_some().then_some(parent);
+        }
+        let item_idx = self.item_idx_for_node(id)?;
+        let s = self
+            .scopes
+            .partition_point(|sc| (sc.items_start as usize) + sc.items_len.as_usize() <= item_idx);
+        let sc = self.scopes.get(s)?;
+        let start = sc.items_start as usize;
+        let end = start + sc.items_len.as_usize();
+        (item_idx >= start && item_idx < end).then_some(ScopeIdx(s as u32))
+    }
+
     /// Returns the 1-based depth of clip node `idx` (`0` for [`ClipScrollIdx::NONE`]).
     #[inline]
     pub fn clip_depth(&self, idx: ClipScrollIdx) -> u16 {

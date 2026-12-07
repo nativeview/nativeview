@@ -593,6 +593,12 @@ pub fn state_rules_patch_box(store: &NodeStore, id: NodeId) -> bool {
     })
 }
 
+/// Returns `true` if any of `id`'s `StateRules` patches `Layout::direction`.
+pub(crate) fn state_rules_patch_direction(store: &NodeStore, id: NodeId) -> bool {
+    state_rules_of(store, id)
+        .is_some_and(|rules| rules.iter().any(|(_, pv)| pv.get_prop(Layout::DIRECTION).is_some()))
+}
+
 /// Whether any of `id`'s `StateRules` patches `Transform` (containing-block candidacy).
 pub(crate) fn state_rules_patch_transform(store: &NodeStore, id: NodeId) -> bool {
     state_rules_of(store, id)
