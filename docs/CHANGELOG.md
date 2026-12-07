@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Cross-Platform Remote `kache` / R2 Cargo CDN Cache (CI, Warmer & `nv` CLI)
+
+- **GitHub Actions (`.github/actions/setup-kache/action.yml`, `.github/workflows/warm-cache.yml`, `.github/workflows/ci.yml`)**:
+  - Added reusable composite action `.github/actions/setup-kache` installing `kunobi-ninja/kache` v2.5.0 across Linux, macOS, and Windows (prebuilt release archives with SHA-256 verification and `cargo install --locked` fallback), writing platform-native `config.toml` (`remote_readonly`, `[cache.remote]` S3/R2), exporting `RUSTC_WRAPPER=kache` and `KACHE_BUILD_SCRIPT_CACHE=0`, supporting anonymous public CDN reads when credentials are omitted, and skipping cleanly when `KACHE_S3_BUCKET` is unset.
+  - Added auto-updating cross-platform CDN cache warmer `.github/workflows/warm-cache.yml` (push to `main`, daily `03:00 UTC` schedule, and `workflow_dispatch`) across `ubuntu-latest`, `macos-15`, and `windows-latest` covering host workspaces, `nativeview` umbrella features (`default`/`desktop`/`web`/`fullstack`), and cross-targets (`wasm32-unknown-unknown`, `wasm32-wasip2`, Android targets, `aarch64-apple-ios-sim`, `x86_64-pc-windows-gnu`) in both dev (`debug=1`) and CI (`CARGO_PROFILE_DEV_DEBUG=0`) profiles.
+  - Updated `.github/workflows/ci.yml` (`linux`, `macos`, `windows` jobs) to `dtolnay/rust-toolchain@master` (honoring pinned `rust-toolchain.toml`), wired `setup-kache` with write creds on `main`/tags and read-only on PRs, kept `Swatinem/rust-cache@v2` as fallback when inactive, set `CARGO_PROFILE_DEV_DEBUG=0` on Rust steps, and added end-of-job `kache sync --push --allow-partial || true`.
+- **`nv` Developer CLI (`packages/tools/cli`) & Playbook (`docs/iteration-speed.md`)**:
+  - Added `nv cache status|setup|pull` (`packages/tools/cli/src/cache/{mod,inspect,tests}.rs`) with zero hardcoded endpoints/buckets (`NV_CACHE_ENDPOINT` / `NV_CACHE_BUCKET` or CLI flags required), read-only default `.kache.toml`/global config generation, `rust-toolchain.toml` vs active `rustc` parity check, and machine-specific absolute-path `rustflags` detection in `~/.cargo/config.toml`.
+  - Extended `nv doctor` with toolchain parity, remote cache status, and non-portable `rustflags` diagnostics; updated `nv new app` / `nv init` to emit pinned `rust-toolchain.toml` (`1.98.1`, overridable via `NV_PINNED_RUST_CHANNEL`) plus optional read-only `.kache.toml`; added `NV_SDK_CDN_URL` support to `nv sdk install`.
+
+---
+
 ## Incremental Streaming Markdown Parser (`nativeview-mdx`)
 
 - **`packages/framework/mdx/src/stream/` (`StreamingMarkdownParser`, `StreamOptions`, `StreamDelta`)**:

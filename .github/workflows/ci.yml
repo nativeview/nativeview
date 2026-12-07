@@ -32,7 +32,7 @@ jobs:
           fetch-depth: 0
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
         with:
           # i686 / armv7 Android + wasm32: `record_layouts_match_rustc_on_every_data_model` checks every C
           # layout against rustc there (required under CI).
@@ -45,7 +45,19 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Setup kache remote CDN cache
+        id: kache
+        uses: ./.github/actions/setup-kache
+        with:
+          bucket: ${{ vars.KACHE_S3_BUCKET }}
+          endpoint: ${{ vars.KACHE_S3_ENDPOINT }}
+          region: ${{ vars.KACHE_S3_REGION || 'auto' }}
+          read-only: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
+          access-key-id: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_RO_ACCESS_KEY_ID }}
+          secret-access-key: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_RO_SECRET_ACCESS_KEY }}
+
       - name: Cache Rust build artifacts
+        if: steps.kache.outputs.active != 'true'
         uses: Swatinem/rust-cache@v2
 
       - name: Install cargo-deny
@@ -55,6 +67,7 @@ jobs:
         env:
           # Empty outside pull requests: the guard falls back to `git merge-base HEAD origin/main`.
           NV_PLACEMENT_BASE: ${{ github.event.pull_request.base.sha }}
+          CARGO_PROFILE_DEV_DEBUG: 0
         run: |
           cargo test --locked -p nativeview-arch-invariants
           npm install -g @ast-grep/cli@0.51.3
@@ -87,6 +100,8 @@ jobs:
           key: yoga-${{ hashFiles('packages/modules/layout-yoga/rev.txt') }}
 
       - name: Build and test Rust workspace + Skia shell + WASM check
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
         run: |
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
           cargo run --locked -p nativeview-xtask -- codegen abi
@@ -179,6 +194,8 @@ jobs:
           NV_CHROME_BIN="$CHROME_PATH" node hosts/web-shell/e2e/run.mjs --no-screenshot
 
       - name: Verify docs content, static SSR build & headless Chrome E2E
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
         run: |
           cargo run --locked -p nativeview-cli -- docs check
           cargo run --locked -p nativeview-cli -- docs build \
@@ -237,6 +254,13 @@ jobs:
           cmake --build build/android-shell
           ctest --test-dir build/android-shell --output-on-failure
 
+      - name: Push kache remote cache
+        if: always() && steps.kache.outputs.writable == 'true'
+        shell: bash
+        run: |
+          kache sync --push --allow-partial || true
+          kache stats || true
+
   android-compose:
     name: Android Compose Kit (Gradle Unit Tests)
     runs-on: ubuntu-latest
@@ -284,14 +308,26 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
         with:
           # i686 / armv7 Android + wasm32: `record_layouts_match_rustc_on_every_data_model` checks every C
           # layout against rustc there (required under CI); aarch64-apple-ios-sim builds `hosts/ios-shell`.
           targets: wasm32-unknown-unknown, i686-linux-android, armv7-linux-androideabi, aarch64-apple-ios-sim
           components: clippy
 
+      - name: Setup kache remote CDN cache
+        id: kache
+        uses: ./.github/actions/setup-kache
+        with:
+          bucket: ${{ vars.KACHE_S3_BUCKET }}
+          endpoint: ${{ vars.KACHE_S3_ENDPOINT }}
+          region: ${{ vars.KACHE_S3_REGION || 'auto' }}
+          read-only: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
+          access-key-id: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_RO_ACCESS_KEY_ID }}
+          secret-access-key: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_RO_SECRET_ACCESS_KEY }}
+
       - name: Cache Rust build artifacts
+        if: steps.kache.outputs.active != 'true'
         uses: Swatinem/rust-cache@v2
 
       - name: Install Ninja and CMake
@@ -306,6 +342,8 @@ jobs:
           key: yoga-${{ hashFiles('packages/modules/layout-yoga/rev.txt') }}
 
       - name: Build and test Rust workspace + Skia shell
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
         run: |
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
           cargo run --locked -p nativeview-xtask -- codegen abi
@@ -359,6 +397,8 @@ jobs:
           fi
 
       - name: Build iOS Simulator host shell (base + all optional modules)
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
         run: |
           SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)" \
             IPHONEOS_DEPLOYMENT_TARGET=17.0 \
@@ -411,6 +451,8 @@ jobs:
           ctest --test-dir build/modules/camera-apple --output-on-failure
 
       - name: Test Apple Core, SwiftUI backend, visual component modules, and Standard Swift pack
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
         run: |
           cargo build --locked -p nativeview-runtime-cdylib -p nativeview-host-fixtures
           export NV_RUNTIME_LIB="$PWD/target/debug/libnv_runtime.dylib"
@@ -443,6 +485,8 @@ jobs:
           ctest --test-dir build/os-modules --output-on-failure
 
       - name: Analyze and test Flutter backend, standard pack, and module leaves
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
         run: |
           FLUTTER_EXPORT_TMP="$(mktemp -d)"
           FLUTTER_GENERATED="packages/backends/flutter/test/generated"
@@ -462,6 +506,13 @@ jobs:
             (cd "packages/modules/$fcap/flutter" && flutter pub get && flutter analyze --fatal-infos && flutter test)
           done
 
+      - name: Push kache remote cache
+        if: always() && steps.kache.outputs.writable == 'true'
+        shell: bash
+        run: |
+          kache sync --push --allow-partial || true
+          kache stats || true
+
   windows:
     name: Windows (Rust MSVC + Skia + Windows host)
     runs-on: windows-latest
@@ -470,14 +521,26 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
         with:
           # i686 / armv7 Android + wasm32: `record_layouts_match_rustc_on_every_data_model` checks every C
           # layout against rustc there (required under CI).
           targets: wasm32-unknown-unknown, i686-linux-android, armv7-linux-androideabi
           components: clippy
 
+      - name: Setup kache remote CDN cache
+        id: kache
+        uses: ./.github/actions/setup-kache
+        with:
+          bucket: ${{ vars.KACHE_S3_BUCKET }}
+          endpoint: ${{ vars.KACHE_S3_ENDPOINT }}
+          region: ${{ vars.KACHE_S3_REGION || 'auto' }}
+          read-only: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
+          access-key-id: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_RO_ACCESS_KEY_ID }}
+          secret-access-key: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_RO_SECRET_ACCESS_KEY }}
+
       - name: Cache Rust build artifacts
+        if: steps.kache.outputs.active != 'true'
         uses: Swatinem/rust-cache@v2
 
       - name: Setup MSVC developer environment
@@ -485,6 +548,8 @@ jobs:
 
       - name: Build and test Rust workspace + Skia shell
         shell: pwsh
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
         run: |
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
           cargo run --locked -p nativeview-xtask -- codegen abi
@@ -515,3 +580,10 @@ jobs:
           cmake -S hosts/windows-shell -B build/windows-shell-nomod -G Ninja -DNV_MODULES=""
           cmake --build build/windows-shell-nomod
           ctest --test-dir build/windows-shell-nomod --output-on-failure
+
+      - name: Push kache remote cache
+        if: always() && steps.kache.outputs.writable == 'true'
+        shell: bash
+        run: |
+          kache sync --push --allow-partial || true
+          kache stats || true

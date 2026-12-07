@@ -77,6 +77,47 @@ Residual cost after seeding: `nativeview-runtime` is rebuilt once ("info of depe
 
 kache facts (2.5.0, measured from `~/Library/Caches/kache/events.jsonl`, 3.2k events): third-party crates hit 82 % (1,532 hits vs 227 misses); workspace crates hit 38 % (384 vs 601) because different worktrees really have different sources. kache already passes `--remap-path-prefix` for the workspace/target/home, so absolute paths are not why workspace crates miss. Under load kache's own overhead doubles a miss (`elapsed` 13,157 s vs `compile_time` 5,881 s summed), `kache stats`/`doctor` hang for minutes at load > 100, and its rustc wrapper was seen dying without a diagnostic (`could not compile ... process didn't exit successfully`) mid-build. sccache was not evaluated.
 
+## Remote CDN Build Cache (Cloudflare R2 + `kache`)
+
+Shared prebuilt Rust `.rlib`/`.rmeta` artifacts are distributed through an S3-compatible Cloudflare R2 bucket via [`kunobi-ninja/kache`](https://github.com/kunobi-ninja/kache) (`2.5.0`), pinned to `rust-toolchain.toml` (`1.98.1`) and portable `.cargo/config.toml` `rustflags` so cache keys match identically across CI runners, local checkouts, and external downstream apps.
+
+### Bucket, CDN & Token Setup
+
+1. **R2 bucket & lifecycle TTL:** Create an R2 bucket (e.g. `nativeview-cargo-cache`, prefix `nativeview/v1`) and attach an Object Lifecycle rule expiring objects after 30–60 days to bound storage growth automatically as dependencies roll forward.
+2. **Optional public custom CDN domain:** Attach a custom domain to the R2 bucket for zero-egress anonymous public `GET` reads (enabling PRs, forks, and external developers to pull artifacts without AWS credentials).
+3. **Scoped API tokens:** Issue one **Object Read & Write** token for `main` pushes, release tags, and the nightly warmer, and (if the bucket is private) one **Object Read Only** token for PRs and developers.
+
+### GitHub Actions Variables & Secrets
+
+Configure these repository variables and secrets to activate `.github/actions/setup-kache`, `.github/workflows/warm-cache.yml` (runs on `main` pushes, daily `03:00 UTC`, and `workflow_dispatch` across Linux, macOS, and Windows + cross-targets for both dev `debug=1` and CI `CARGO_PROFILE_DEV_DEBUG=0`), and `.github/workflows/ci.yml` (`Swatinem/rust-cache@v2` remains active as a fallback whenever `KACHE_S3_BUCKET` is unset):
+
+| Kind | Name | Purpose |
+| :--- | :--- | :--- |
+| Variable | `KACHE_S3_BUCKET` | R2/S3 bucket name (empty = graceful no-op) |
+| Variable | `KACHE_S3_ENDPOINT` | R2 S3 API or custom CDN endpoint URL (`https://...`) |
+| Variable | `KACHE_S3_REGION` | Region (`auto` for Cloudflare R2) |
+| Secret | `KACHE_S3_ACCESS_KEY_ID` / `KACHE_S3_SECRET_ACCESS_KEY` | Write credentials (`main`, tags, `warm-cache.yml`) |
+| Secret | `KACHE_S3_RO_ACCESS_KEY_ID` / `KACHE_S3_RO_SECRET_ACCESS_KEY` | Optional read-only credentials for PRs (omit for anonymous public CDN reads) |
+
+`setup-kache` exports `RUSTC_WRAPPER=kache` and `KACHE_BUILD_SCRIPT_CACHE=0` (preventing cross-worktree build-script replay per [UPSTREAM.md](UPSTREAM.md)).
+
+### Local Developer & External App Opt-In
+
+```bash
+# Configure a read-only project (.kache.toml) or global (~/.config/kache/config.toml) remote cache
+nv cache setup --endpoint "$NV_CACHE_ENDPOINT" --bucket "$NV_CACHE_BUCKET" --scope project
+nv cache status          # checks kache, RUSTC_WRAPPER, rust-toolchain.toml parity, remote, non-portable rustflags
+nv cache pull            # runs `kache sync --pull --workspace --allow-partial` (add `--all` for full bucket)
+nv doctor                # includes toolchain parity, remote cache status, and ~/.cargo/config.toml rustflags lint
+
+# External apps: `nv new app` / `nv init` emit pinned `rust-toolchain.toml` automatically,
+# and emit a read-only `.kache.toml` when `--cache-endpoint` + `--cache-bucket` (or env vars) are supplied:
+nv new app my-app --cache-endpoint "$NV_CACHE_ENDPOINT" --cache-bucket "$NV_CACHE_BUCKET"
+
+# Serve prebuilt native SDK bundles (`nativeview-sdk-<tag>.tar.gz`) from the R2 CDN:
+NV_SDK_CDN_URL="https://cdn.example.com/sdk" nv sdk install
+```
+
 ## Landing & verification
 
 There is no pre-land gate. Commit, then land and test only what you changed:

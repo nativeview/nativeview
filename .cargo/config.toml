@@ -9,12 +9,8 @@ rustflags = ["-C", "split-debuginfo=unpacked"]
 [target.x86_64-apple-darwin]
 rustflags = ["-C", "split-debuginfo=unpacked"]
 
-[target.x86_64-unknown-linux-gnu]
-# Rust's bundled LLD (`rust-lld`) links 3-5x faster than GNU ld and is portable across CI & local.
-rustflags = ["-C", "linker-features=+lld"]
-
-[target.aarch64-unknown-linux-gnu]
-rustflags = ["-C", "linker-features=+lld"]
+# Note: Rust >= 1.90 uses bundled `rust-lld` by default on `x86_64-unknown-linux-gnu`
+# (passing `-C linker-features=+lld` directly requires `-Z unstable-options` on stable rustc).
 
 [alias]
 nv = "run --package nativeview-cli --"
