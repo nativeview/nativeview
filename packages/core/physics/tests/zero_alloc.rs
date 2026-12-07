@@ -5,9 +5,11 @@ use std::hint::black_box;
 use std::sync::Mutex;
 
 use nativeview_physics::{
-    evaluate_keyframes, CubicBezier, DecaySpec, DecayState, EasingCurve, FlipTransform, HeroFlight,
-    HeroRect, KeyframeStop, RubberBandSpec, ScrollTimeline, SmoothWheelSpec, SpringSpec,
-    SpringState, StepPosition, VelocityTracker, VelocityTrackerConfig, ViewTimeline,
+    evaluate_keyframes, pressure_to_stroke_width, tilt_to_azimuth_altitude, CubicBezier, DecaySpec,
+    DecayState, EasingCurve, FlipTransform, HeroFlight, HeroRect, KeyframeStop,
+    PalmRejectionConfig, PalmRejectionFilter, PredictedStylusSample, RubberBandSpec,
+    ScrollTimeline, SmoothWheelSpec, SpringSpec, SpringState, StepPosition, StylusPredictorConfig,
+    StylusSample, StylusStrokePredictor, VelocityTracker, VelocityTrackerConfig, ViewTimeline,
     ViewTimelineRange,
 };
 use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
@@ -37,6 +39,12 @@ const _: () = {
     assert_copy::<HeroRect>();
     assert_copy::<FlipTransform>();
     assert_copy::<HeroFlight>();
+    assert_copy::<StylusSample>();
+    assert_copy::<PredictedStylusSample>();
+    assert_copy::<StylusPredictorConfig>();
+    assert_copy::<StylusStrokePredictor>();
+    assert_copy::<PalmRejectionConfig>();
+    assert_copy::<PalmRejectionFilter>();
 };
 
 #[test]
@@ -178,6 +186,29 @@ fn all_physics_solvers_are_strictly_zero_alloc() {
             if flight.is_settled() {
                 break;
             }
+        }
+
+        // 9. 240 Hz stylus stroke prediction, W3C tilt geometry, pressure shaping & palm rejection.
+        let mut predictor = StylusStrokePredictor::default();
+        let mut palm = PalmRejectionFilter::default();
+        for i in 0..64u64 {
+            let t = i * 4_167;
+            let x = i as f32 * 3.5;
+            let y = (i as f32 * 0.1).sin() * 20.0;
+            predictor.push(StylusSample::new(t, x, y, 0.4 + (i as f32) * 0.005, 15.0, -25.0));
+            palm.note_pen_active(t, x, y);
+            if let Some(pred) = predictor.predict(black_box(8_333)) {
+                acc += pred.x + pred.y + pred.pressure + pred.confidence;
+            }
+            let (az, alt) = tilt_to_azimuth_altitude(black_box(15.0), black_box(-25.0));
+            acc += az + alt + pressure_to_stroke_width(black_box(0.6), 1.0, 12.0, 1.2);
+            if palm.should_reject_touch(t + 1_000, x + 20.0, y + 10.0, 12.0, 12.0) {
+                acc += 1.0;
+            }
+        }
+        palm.note_pen_inactive(64 * 4_167);
+        if !palm.should_reject_touch(64 * 4_167 + 500_000, 10.0, 10.0, 10.0, 10.0) {
+            acc += 1.0;
         }
 
         acc

@@ -50,6 +50,8 @@
 //!   estimator.
 //! - [`EasingCurve`], [`CubicBezier`], & [`StepPosition`] — CSS timing functions and normalized
 //!   spring curves.
+//! - [`StylusStrokePredictor`] & [`PalmRejectionFilter`] — Zero-allocation 240 Hz stylus ink
+//!   prediction, W3C tilt/azimuth geometry, pressure shaping, and palm rejection.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -63,6 +65,7 @@ mod rubber_band;
 mod scroll_timeline;
 mod smooth_wheel;
 mod spring;
+mod stylus;
 mod velocity;
 
 pub use decay::{
@@ -77,6 +80,10 @@ pub use scroll_timeline::{
 };
 pub use smooth_wheel::{SmoothWheelSpec, DEFAULT_SMOOTH_WHEEL_EPS};
 pub use spring::{SpringSpec, SpringState, DEFAULT_REST_DISPLACEMENT, DEFAULT_REST_VELOCITY};
+pub use stylus::{
+    pressure_to_stroke_width, tilt_to_azimuth_altitude, PalmRejectionConfig, PalmRejectionFilter,
+    PredictedStylusSample, StylusPredictorConfig, StylusSample, StylusStrokePredictor,
+};
 pub use velocity::{VelocityMs, VelocityTracker, VelocityTrackerConfig};
 
 #[inline]

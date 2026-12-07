@@ -390,3 +390,109 @@ fn hero_flight_flip_geometry_mid_flight_reversal_scrub_and_reduced_motion() {
     assert!(rm.is_settled());
     assert!((rm.sample().progress - 0.0).abs() < 1e-6);
 }
+
+#[test]
+fn stylus_tilt_geometry_pressure_curve_prediction_and_palm_rejection_edge_cases() {
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+
+    use nativeview_physics::{
+        pressure_to_stroke_width, tilt_to_azimuth_altitude, PalmRejectionConfig,
+        PalmRejectionFilter, StylusPredictorConfig, StylusSample, StylusStrokePredictor,
+    };
+
+    // 1. W3C Pointer Events Level 3 tilt -> (azimuth, altitude) cardinal checks + sanitization.
+    let (az0, alt0) = tilt_to_azimuth_altitude(0.0, 0.0);
+    assert_eq!(az0, 0.0);
+    assert!((alt0 - FRAC_PI_2).abs() < 1e-5);
+
+    let (az_e, alt_e) = tilt_to_azimuth_altitude(45.0, 0.0);
+    assert!(az_e.abs() < 1e-4 && (alt_e - FRAC_PI_4).abs() < 1e-4);
+
+    let (az_s, alt_s) = tilt_to_azimuth_altitude(0.0, 45.0);
+    assert!((az_s - FRAC_PI_2).abs() < 1e-4 && (alt_s - FRAC_PI_4).abs() < 1e-4);
+
+    let (az_w, alt_w) = tilt_to_azimuth_altitude(-45.0, 0.0);
+    assert!((az_w - PI).abs() < 1e-4 && (alt_w - FRAC_PI_4).abs() < 1e-4);
+
+    let (az_n, alt_n) = tilt_to_azimuth_altitude(0.0, -45.0);
+    assert!((az_n - 1.5 * PI).abs() < 1e-4 && (alt_n - FRAC_PI_4).abs() < 1e-4);
+
+    // Tiny negative tiltY with +tiltX must wrap cleanly into [0, TAU) (never == TAU).
+    let (az_wrap, alt_wrap) = tilt_to_azimuth_altitude(45.0, -1e-20);
+    assert!((0.0..TAU).contains(&az_wrap) && alt_wrap.is_finite());
+    let (az_nan, alt_nan) = tilt_to_azimuth_altitude(f32::NAN, f32::INFINITY);
+    assert!(az_nan.is_finite() && alt_nan.is_finite());
+
+    // 2. Pressure-to-stroke-width shaping + clamping.
+    assert!((pressure_to_stroke_width(0.0, 1.0, 9.0, 1.0) - 1.0).abs() < 1e-6);
+    assert!((pressure_to_stroke_width(1.0, 1.0, 9.0, 2.0) - 9.0).abs() < 1e-6);
+    assert!((pressure_to_stroke_width(0.5, 2.0, 10.0, 1.0) - 6.0).abs() < 1e-6);
+    assert!(pressure_to_stroke_width(0.5, 2.0, 10.0, 0.5) > 6.0);
+    assert!(pressure_to_stroke_width(0.5, 2.0, 10.0, 2.0) < 6.0);
+    // Swapped bounds & NaN inputs remain finite and >= min.
+    let safe_w = pressure_to_stroke_width(f32::NAN, 8.0, 2.0, -1.0);
+    assert!((safe_w - 8.0).abs() < 1e-6);
+
+    // 3. 240 Hz linear stroke prediction accuracy + horizon cap + max_prediction_dp clamp.
+    let mut pred = StylusStrokePredictor::new(StylusPredictorConfig::INK_240HZ);
+    assert!(pred.predict(8_000).is_none());
+    // Constant velocity: 400 dp/s along +X, 240 Hz (~4167 us per step).
+    for i in 0..5u64 {
+        let t = i * 4_000;
+        let x = i as f32 * 1.6; // 1.6 dp / 0.004 s = 400 dp/s
+        pred.push(StylusSample::new(t, x, 10.0, 0.5, 0.0, 0.0));
+    }
+    assert_eq!(pred.sample_count(), 5);
+    // Duplicate/non-monotonic timestamps are ignored.
+    pred.push(StylusSample::new(16_000, 999.0, 999.0, 1.0, 0.0, 0.0));
+    pred.push(StylusSample::new(12_000, 999.0, 999.0, 1.0, 0.0, 0.0));
+    assert_eq!(pred.sample_count(), 5);
+
+    let p8 = pred.predict(8_000).expect("prediction after 5 samples");
+    // 8 ms at 400 dp/s = +3.2 dp ahead of x = 6.4 -> 9.6 dp.
+    assert!((p8.x - 9.6).abs() < 0.05, "expected ~9.6, got {}", p8.x);
+    assert!((p8.y - 10.0).abs() < 1e-3);
+    assert!((p8.confidence - 1.0).abs() < 1e-4);
+
+    // Sharp 180° hairpin reversal attenuates confidence to 0.25 and prevents wild overshoot.
+    pred.push(StylusSample::new(20_000, 4.8, 10.0, 0.5, 0.0, 0.0));
+    let p_rev = pred.predict(8_000).expect("prediction after reversal");
+    assert!((p_rev.confidence - 0.25).abs() < 1e-4, "got {}", p_rev.confidence);
+    assert!(p_rev.x < 4.8 && (4.8 - p_rev.x) < 1.2, "overshot reversal: {}", p_rev.x);
+
+    // Pause > pause_reset_us resets history cleanly so old stroke never contaminates new stroke.
+    pred.push(StylusSample::new(100_000, 200.0, 300.0, 0.7, 0.0, 0.0));
+    assert_eq!(pred.sample_count(), 1);
+    let p_single = pred.predict(8_000).expect("single sample");
+    assert_eq!((p_single.x, p_single.y, p_single.confidence), (200.0, 300.0, 0.0));
+
+    // Extreme displacement hits hard max_prediction_dp clamp without overflow or NaN.
+    pred.push(StylusSample::new(104_000, 200_000.0, 300.0, 0.7, 0.0, 0.0));
+    let p_clamped = pred.predict(12_000).expect("clamped");
+    assert!(p_clamped.x.is_finite() && p_clamped.y.is_finite());
+    assert!(
+        (p_clamped.x - 200_000.0) <= StylusPredictorConfig::INK_240HZ.max_prediction_dp + 1e-2,
+        "exceeded max_prediction_dp: delta={}",
+        p_clamped.x - 200_000.0
+    );
+
+    // 4. Palm rejection: contact size, active pen, post-lift grace window + exclusion radius.
+    let mut palm = PalmRejectionFilter::new(PalmRejectionConfig::TABLET);
+    assert!(!palm.is_pen_active());
+    // Normal finger touch accepted when no pen has been seen.
+    assert!(!palm.should_reject_touch(10_000, 100.0, 100.0, 12.0, 12.0));
+    // Large palm contact rejected even without active pen.
+    assert!(palm.should_reject_touch(10_000, 100.0, 100.0, 32.0, 14.0));
+    // Active pen rejects all touch contacts regardless of distance.
+    palm.note_pen_active(20_000, 300.0, 300.0);
+    assert!(palm.is_pen_active());
+    assert!(palm.should_reject_touch(21_000, 900.0, 900.0, 8.0, 8.0));
+    // After pen lift: within 300 ms grace AND inside 180 dp radius -> rejected.
+    palm.note_pen_inactive(50_000);
+    assert!(!palm.is_pen_active());
+    assert!(palm.should_reject_touch(150_000, 400.0, 350.0, 10.0, 10.0));
+    // Within 300 ms grace BUT far outside 180 dp exclusion radius -> deliberate off-hand touch accepted.
+    assert!(!palm.should_reject_touch(150_000, 700.0, 700.0, 10.0, 10.0));
+    // After 300 ms grace expires -> touch right next to old nib accepted again.
+    assert!(!palm.should_reject_touch(400_000, 305.0, 305.0, 10.0, 10.0));
+}
