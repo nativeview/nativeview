@@ -105,6 +105,7 @@ pub use events::{
 };
 pub use hooks::{use_controlled_signal, use_node_rect, use_node_ref, ControlledSignal, NodeRef};
 pub use nativeview_reactive::with_component_mount;
+pub use nativeview_tables::tables::MaintainVisibleContentPosition;
 pub use modifier::{
     merge_aria_ids, table_cleanup, table_effect, table_fn, table_value, AnyModifier, AriaProps, DragProps,
     Modifier, ModifierList, ScrollProps, TableCleanupModifier, TableEffectModifier,
@@ -148,6 +149,7 @@ pub mod prelude {
         use_controlled_signal, use_node_rect, use_node_ref, ControlledSignal, NodeRef,
     };
     pub use nativeview_reactive::with_component_mount;
+    pub use nativeview_tables::tables::MaintainVisibleContentPosition;
     pub use crate::modifier::{
         merge_aria_ids, table_cleanup, table_effect, table_fn, table_value, AnyModifier, AriaProps, DragProps,
         Modifier, ModifierList, ScrollProps, WhenModifier, WhenTableModifier,

@@ -46,6 +46,8 @@ impl WebBackend {
         self.visual_viewport_tracker = None;
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
+        self.maintain_scroll_nodes.clear();
+        self.captured_maintain_anchors.clear();
         self.pending_events.borrow_mut().clear();
         self.live_elements.clear();
         self.renderer.dom_shadow.clear();
@@ -79,6 +81,8 @@ impl WebBackend {
         self.own_text.clear();
         self.last_requested_scroll_seq.clear();
         self.pending_scroll_sync.clear();
+        self.maintain_scroll_nodes.clear();
+        self.captured_maintain_anchors.clear();
         self.pending_autofocus.clear();
         self.pending_roving_focus.clear();
         self.focus_anchor.clear();
@@ -87,6 +91,8 @@ impl WebBackend {
         self.programmatic_scroll_guard.borrow_mut().clear();
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
+        self.maintain_scroll_nodes.clear();
+        self.captured_maintain_anchors.clear();
         self.dropped_files.borrow_mut().clear();
         if let Some(ref mut delegator) = self.delegated_events {
             delegator.clear_pointer_state();
@@ -121,7 +127,10 @@ impl WebBackend {
 
         // 0. Snapshot pre-removal DOM focus anchor and immediately recover to any pre-existing
         //    surviving target BEFORE Step 1 calls `el.remove()`, preserving native `:focus-visible`.
+        //    Also capture pre-mutation scroll anchors for any `maintainVisibleContentPosition`
+        //    containers (0-cost O(1) skip when none are active).
         let deferred_focus_recovery = self.pre_commit_focus_recovery(&doc, &mount_root, store);
+        self.capture_maintain_scroll_anchors(store);
 
         // 1. Prune removed/invalidated pointer capture & hover state, notify plugins BEFORE
         //    removing destroyed DOM elements so `remove_node` sees `live_element: Some(el)`.
@@ -146,6 +155,7 @@ impl WebBackend {
                 self.clear_scroll_seq(id);
             }
         }
+        self.sync_maintain_scroll_nodes(store, changes);
         if let Some(tc) = changes.table(Overlay::slot()) {
             for &id in &tc.detached {
                 if self.overlay_anchors.remove(id) {
@@ -351,8 +361,8 @@ impl WebBackend {
             deferred_focus_recovery,
             autofocus_moved,
         );
+        let mut scroll_synced = self.restore_maintain_scroll_anchors(store);
         let pending_scroll = std::mem::take(&mut self.pending_scroll_sync);
-        let mut scroll_synced = false;
         for id in pending_scroll {
             if store.is_live(id)
                 && let Some(el) = self.live_elements.get(&id).cloned()

@@ -271,6 +271,10 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_scroll_sync: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
+    pub(crate) maintain_scroll_nodes: Vec<NodeId>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) captured_maintain_anchors: Vec<wasm::scroll_dom::WebCapturedScrollAnchor>,
+    #[cfg(target_arch = "wasm32")]
     pub(crate) pending_autofocus: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_roving_focus: Vec<NodeId>,
@@ -385,6 +389,10 @@ impl WebBackend {
             last_requested_scroll_seq: Vec::new(),
             #[cfg(target_arch = "wasm32")]
             pending_scroll_sync: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            maintain_scroll_nodes: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            captured_maintain_anchors: Vec::new(),
             #[cfg(target_arch = "wasm32")]
             pending_autofocus: Vec::new(),
             #[cfg(target_arch = "wasm32")]

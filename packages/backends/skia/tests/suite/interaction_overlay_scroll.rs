@@ -586,3 +586,109 @@ fn skia_tooltip_caret_restyles_on_flip_block_and_anchor_fill_pill_tracks_active_
         assert_eq!(skia.layout_of(pill), skia.layout_of(tab2));
     }
 }
+
+#[test]
+fn skia_maintain_visible_content_position_keeps_anchored_row_pixels_exact_after_prepend() {
+    use nativeview_tables::tables::{MaintainVisibleContentPosition, ScrollAxes};
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (scroller, mut rows) = {
+        let mut tx = store.tx();
+        let sc = tx.create();
+        tx.edit::<Layout>(sc)
+            .flex_direction(FlexDirection::Column)
+            .width(Length::points(100.0))
+            .height(Length::points(100.0));
+        tx.edit::<Scroll>(sc)
+            .axes(ScrollAxes::Vertical)
+            .set_maintain_visible_content_position(Some(
+                MaintainVisibleContentPosition::new(0).autoscroll_to_top_threshold(10.0),
+            ));
+
+        let colors = [
+            Rgba::rgb(220, 38, 38),  // row 0: red
+            Rgba::rgb(34, 197, 94),  // row 1: green (anchor after scrolling to y=50)
+            Rgba::rgb(59, 130, 246), // row 2: blue
+            Rgba::rgb(234, 179, 8),  // row 3: amber
+        ];
+        let mut rows = Vec::new();
+        for c in colors {
+            let r = tx.create();
+            tx.edit::<Layout>(r)
+                .flex_shrink(0.0)
+                .width(Length::points(100.0))
+                .height(Length::points(50.0));
+            tx.edit::<Visual>(r).background(c);
+            rows.push(r);
+        }
+        tx.set_children(sc, &rows);
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.commit_into(&mut changes);
+        (sc, rows)
+    };
+
+    let mut skia = SkiaBackend::new();
+    skia.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 100.0,
+            height: 100.0,
+            scale_factor: 1.0,
+        },
+    );
+    skia.commit(&store, &changes).unwrap();
+
+    // Scroll to y=50: top half (y=25) is green (row 1), bottom half (y=75) is blue (row 2).
+    skia.set_scroll_offset(&store, scroller, 0.0, 50.0);
+    let mut px = PixelBuffer::new(100, 100);
+    skia.rasterize(&mut px, ColorRgba::BLACK);
+    assert_eq!(px.get_rgb(50, 25), Some((34, 197, 94)));
+    assert_eq!(px.get_rgb(50, 75), Some((59, 130, 246)));
+
+    // Prepend 3 purple rows (150px total) above viewport -> VERY NEXT RASTER keeps green at y=25
+    // and blue at y=75 with ZERO pixel jump, scroll_y advances 50 -> 200!
+    {
+        let mut tx = store.tx();
+        let mut prepended = Vec::new();
+        for _ in 0..3 {
+            let r = tx.create();
+            tx.edit::<Layout>(r)
+                .flex_shrink(0.0)
+                .width(Length::points(100.0))
+                .height(Length::points(50.0));
+            tx.edit::<Visual>(r).background(Rgba::rgb(168, 85, 247));
+            prepended.push(r);
+        }
+        prepended.extend_from_slice(&rows);
+        rows = prepended;
+        tx.set_children(scroller, &rows);
+        tx.commit_into(&mut changes);
+    }
+    skia.commit(&store, &changes).unwrap();
+    assert!((skia.scroll_offset(scroller).1 - 200.0).abs() < 0.5);
+    skia.rasterize(&mut px, ColorRgba::BLACK);
+    assert_eq!(px.get_rgb(50, 25), Some((34, 197, 94)));
+    assert_eq!(px.get_rgb(50, 75), Some((59, 130, 246)));
+
+    // Scroll back within autoscroll_to_top_threshold (y=5 <= 10) and prepend cyan row -> snaps to
+    // top (y=0) so the newly prepended cyan row is visible at y=25!
+    skia.set_scroll_offset(&store, scroller, 0.0, 5.0);
+    {
+        let mut tx = store.tx();
+        let top = tx.create();
+        tx.edit::<Layout>(top)
+            .flex_shrink(0.0)
+            .width(Length::points(100.0))
+            .height(Length::points(50.0));
+        tx.edit::<Visual>(top).background(Rgba::rgb(6, 182, 212));
+        rows.insert(0, top);
+        tx.set_children(scroller, &rows);
+        tx.commit_into(&mut changes);
+    }
+    skia.commit(&store, &changes).unwrap();
+    assert!((skia.scroll_offset(scroller).1 - 0.0).abs() < 0.5);
+    skia.rasterize(&mut px, ColorRgba::BLACK);
+    assert_eq!(px.get_rgb(50, 25), Some((6, 182, 212)));
+}

@@ -497,6 +497,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 self.scroll.remove(id);
                 self.scroll_physics.cancel_node(id);
             }
+            for &id in &tc.nodes {
+                let enabled = store.is_live(id)
+                    && store
+                        .try_row::<Scroll>(id)
+                        .is_some_and(|s| s.maintain_visible_content_position());
+                self.scroll.sync_maintain_node(id, enabled);
+            }
         }
         for &id in changes.created.iter().chain(&changes.touched) {
             if !store.is_live(id) {

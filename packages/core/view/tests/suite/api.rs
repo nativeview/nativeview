@@ -679,3 +679,79 @@ fn reactive_anchor_fast_lane_builders_toggle_active_tab_cleanly() {
     assert_eq!(surface.store().row::<Responsive>(t0).anchor_name(), "");
     assert_eq!(surface.store().row::<Responsive>(t1).anchor_name(), "active-tab");
 }
+
+#[test]
+fn maintain_visible_content_position_builders_on_scroll_props_and_node() {
+    use nativeview_tables::tables::register_core_tables;
+    use nativeview_view::MaintainVisibleContentPosition;
+
+    register_core_tables();
+    let enabled_sig_holder: Rc<RefCell<Option<Signal<bool>>>> = Rc::new(RefCell::new(None));
+    let enabled_sig_mount = Rc::clone(&enabled_sig_holder);
+    let ref_props_holder: Rc<RefCell<Option<NodeRef>>> = Rc::new(RefCell::new(None));
+    let ref_props_mount = Rc::clone(&ref_props_holder);
+    let ref_node_holder: Rc<RefCell<Option<NodeRef>>> = Rc::new(RefCell::new(None));
+    let ref_node_mount = Rc::clone(&ref_node_holder);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::from_raw_or_null(21), move || {
+        let enabled = Signal::new(true);
+        *enabled_sig_mount.borrow_mut() = Some(enabled);
+        let rp = use_node_ref();
+        *ref_props_mount.borrow_mut() = Some(rp);
+        let rn = use_node_ref();
+        *ref_node_mount.borrow_mut() = Some(rn);
+
+        Node::new()
+            .child(
+                Node::new().node_ref(rp).with(
+                    ScrollProps::new()
+                        .axes(ScrollAxes::Vertical)
+                        .maintain_visible_content_position(
+                            MaintainVisibleContentPosition::new(2).autoscroll_to_top_threshold(8.0),
+                        ),
+                ),
+            )
+            .child(Node::new().node_ref(rn).maintain_visible_content_position(
+                move || {
+                    enabled.get().then(|| {
+                        MaintainVisibleContentPosition::new(1).autoscroll_to_top_threshold(12.0)
+                    })
+                },
+            ))
+    });
+
+    surface.reconcile(FrameId(1));
+    let n_props = surface
+        .run_in_runtime(|| ref_props_holder.borrow().expect("rp").get())
+        .expect("mounted props");
+    let n_node = surface
+        .run_in_runtime(|| ref_node_holder.borrow().expect("rn").get())
+        .expect("mounted node");
+
+    assert_eq!(
+        surface
+            .store()
+            .row::<Scroll>(n_props)
+            .maintain_visible_content_position_config(),
+        Some(MaintainVisibleContentPosition::new(2).autoscroll_to_top_threshold(8.0))
+    );
+    assert_eq!(
+        surface
+            .store()
+            .row::<Scroll>(n_node)
+            .maintain_visible_content_position_config(),
+        Some(MaintainVisibleContentPosition::new(1).autoscroll_to_top_threshold(12.0))
+    );
+
+    surface.run_in_runtime(|| {
+        enabled_sig_holder.borrow().expect("sig").set(false);
+    });
+    surface.reconcile(FrameId(2));
+    assert_eq!(
+        surface
+            .store()
+            .row::<Scroll>(n_node)
+            .maintain_visible_content_position_config(),
+        None
+    );
+}

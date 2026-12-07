@@ -4,15 +4,15 @@
 use nativeview_store::NodeId;
 use nativeview_style::{OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X, OVERRIDE_OVERSCROLL_Y};
 use nativeview_tables::tables::{
-    DragAcceptMask, DragDrop, DropEffect, OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes,
-    Scrollbars,
+    DragAcceptMask, DragDrop, DropEffect, MaintainVisibleContentPosition, OverflowAnchor,
+    OverscrollBehavior, Scroll, ScrollAxes, Scrollbars,
 };
 
 use crate::context::MountCx;
 use crate::modifier::Modifier;
-use crate::prop::{IntoOptTextProp, IntoProp, OptTextProp, Prop};
+use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, OptTextProp, Prop};
 
-use super::aria::{bind_opt_text, bind_prop};
+use super::aria::{bind_opt_prop, bind_opt_text, bind_prop};
 
 /// Typed drag-and-drop configuration modifier writing directly to [`DragDrop`].
 #[derive(Default)]
@@ -113,6 +113,8 @@ pub struct ScrollProps {
     pub paging: Option<Prop<bool>>,
     /// Whether rubber-band edge bounce is enabled.
     pub bounce: Option<Prop<bool>>,
+    /// Synchronous pre-paint scroll-anchor preservation configuration (`maintainVisibleContentPosition`).
+    pub maintain_visible_content_position: Option<OptProp<MaintainVisibleContentPosition>>,
 }
 
 impl ScrollProps {
@@ -170,6 +172,16 @@ impl ScrollProps {
         self.bounce = Some(v.into_prop());
         self
     }
+
+    /// Configures or disables synchronous pre-paint `maintainVisibleContentPosition` anchoring.
+    #[inline]
+    pub fn maintain_visible_content_position<M>(
+        mut self,
+        v: impl IntoOptProp<MaintainVisibleContentPosition, M>,
+    ) -> Self {
+        self.maintain_visible_content_position = Some(v.into_opt_prop());
+        self
+    }
 }
 
 impl Modifier for ScrollProps {
@@ -212,6 +224,9 @@ impl Modifier for ScrollProps {
         });
         bind_prop(cx, node, self.bounce, |tx, n, v| {
             tx.edit::<Scroll>(n).bounce(v);
+        });
+        bind_opt_prop(cx, node, self.maintain_visible_content_position, |tx, n, v| {
+            tx.edit::<Scroll>(n).set_maintain_visible_content_position(v);
         });
     }
 }

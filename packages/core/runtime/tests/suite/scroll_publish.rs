@@ -109,3 +109,74 @@ fn scroll_offsets_publish_visual_shift_on_next_tick() {
     assert_eq!(shift(&offsets, plain.raw()), (0.0, 200.0));
     assert_eq!(shift(&offsets, spaced.raw()), (0.0, 0.0), "shift never goes negative inside the spacer");
 }
+
+#[test]
+fn maintain_visible_content_position_publishes_compensated_scroll_offset_pre_paint() {
+    use nativeview_tables::tables::{FlexDirection, MaintainVisibleContentPosition, ScrollAxes};
+
+    let mut rt = RuntimeBuilder::new()
+        .viewport(Viewport {
+            width: 200.0,
+            height: 150.0,
+            scale_factor: 1.0,
+        })
+        .build();
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut enc = WireEncoder::default();
+    let mut wire = Vec::new();
+    let (scroller, mut items) = {
+        let mut tx = store.tx();
+        let sc = tx.create();
+        tx.edit::<Layout>(sc)
+            .flex_direction(FlexDirection::Column)
+            .width(Length::points(200.0))
+            .height(Length::points(150.0));
+        tx.edit::<Scroll>(sc)
+            .axes(ScrollAxes::Vertical)
+            .set_maintain_visible_content_position(Some(MaintainVisibleContentPosition::new(0)));
+        let kids: Vec<NodeId> = (0..6)
+            .map(|_| {
+                let item = tx.create();
+                tx.edit::<Layout>(item)
+                    .width(Length::points(200.0))
+                    .height(Length::points(50.0))
+                    .flex_shrink(0.0);
+                item
+            })
+            .collect();
+        tx.set_children(sc, &kids);
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.commit_into(&mut changes);
+        enc.encode(&store, &changes, &mut wire);
+        (sc, kids)
+    };
+    rt.submit_nv02(&wire).expect("submit frame 0");
+    assert_eq!(rt.scroll_by(scroller, 0.0, 100.0).expect("scroll"), (0.0, 100.0));
+    assert!(rt.tick(0.0).expect("tick"));
+
+    // Prepend 2 items (100px total) -> published NvSceneView::scroll_offsets immediately jumps
+    // from 100.0 to 200.0 on the very same submit_nv02 frame for all native hosts!
+    wire.clear();
+    {
+        let mut tx = store.tx();
+        let mut prepended = Vec::new();
+        for _ in 0..2 {
+            let item = tx.create();
+            tx.edit::<Layout>(item)
+                .width(Length::points(200.0))
+                .height(Length::points(50.0))
+                .flex_shrink(0.0);
+            prepended.push(item);
+        }
+        prepended.extend_from_slice(&items);
+        items = prepended;
+        tx.set_children(scroller, &items);
+        tx.commit_into(&mut changes);
+        enc.encode(&store, &changes, &mut wire);
+    }
+    rt.submit_nv02(&wire).expect("submit prepend frame");
+    let (_, offsets) = published(&rt);
+    assert_eq!(shift(&offsets, scroller.raw()), (0.0, 200.0));
+}

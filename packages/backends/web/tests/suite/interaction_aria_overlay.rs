@@ -668,3 +668,50 @@ fn auto_size_in_tree_anchor_fill_scope_and_anchored_fallback_css_lowering() {
         "expected side fallback selector, got: {r1}"
     );
 }
+
+#[test]
+fn ssr_css_emits_overflow_anchor_auto_for_maintain_visible_content_position() {
+    use nativeview_backend_web::write_store_node_css;
+    use nativeview_tables::tables::{
+        MaintainVisibleContentPosition, OverflowAnchor, Scroll, ScrollAxes,
+    };
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (maintained, disabled) = {
+        let mut tx = store.tx();
+        let m = tx.create();
+        tx.edit::<Scroll>(m)
+            .axes(ScrollAxes::Vertical)
+            .overflow_anchor(OverflowAnchor::None)
+            .set_maintain_visible_content_position(Some(
+                MaintainVisibleContentPosition::new(1).autoscroll_to_top_threshold(10.0),
+            ));
+        let d = tx.create();
+        tx.edit::<Scroll>(d)
+            .axes(ScrollAxes::Vertical)
+            .overflow_anchor(OverflowAnchor::None);
+        tx.set_children(NodeId::ROOT, &[m, d]);
+        tx.commit_into(&mut changes);
+        (m, d)
+    };
+
+    let mut m_css = String::new();
+    write_store_node_css(&store, maintained, true, &mut m_css);
+    assert!(
+        m_css.contains("overflow-anchor:auto;"),
+        "maintainVisibleContentPosition must emit overflow-anchor:auto;: {m_css}"
+    );
+    assert!(
+        !m_css.contains("overflow-anchor:none;"),
+        "maintainVisibleContentPosition must override overflow-anchor:none;: {m_css}"
+    );
+
+    let mut d_css = String::new();
+    write_store_node_css(&store, disabled, true, &mut d_css);
+    assert!(
+        d_css.contains("overflow-anchor:none;"),
+        "disabled container with OverflowAnchor::None must emit overflow-anchor:none;: {d_css}"
+    );
+}

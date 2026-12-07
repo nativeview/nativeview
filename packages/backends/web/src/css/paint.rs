@@ -122,7 +122,9 @@ pub(super) fn write_visual_and_typography_css(
             OverscrollBehavior::Contain => out.push_str("overscroll-behavior-y:contain;"),
             OverscrollBehavior::None => out.push_str("overscroll-behavior-y:none;"),
         }
-        if sc.overflow_anchor() == OverflowAnchor::None {
+        if sc.maintain_visible_content_position() {
+            out.push_str("overflow-anchor:auto;");
+        } else if sc.overflow_anchor() == OverflowAnchor::None {
             out.push_str("overflow-anchor:none;");
         }
     }

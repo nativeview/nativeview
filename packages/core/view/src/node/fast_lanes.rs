@@ -19,8 +19,8 @@ use nativeview_style::{
 };
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
-    DebugId, Display, DragDrop, Interaction, Layout, Responsive, Scroll, Transform, Typography,
-    Visual,
+    DebugId, Display, DragDrop, Interaction, Layout, MaintainVisibleContentPosition, Responsive,
+    Scroll, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -622,3 +622,21 @@ macro_rules! impl_element_builders {
 impl_element_builders!(Node);
 impl_element_builders!(LeafNode);
 impl_element_builders!(TextView);
+
+impl Node {
+    /// Configures or disables synchronous pre-paint `maintainVisibleContentPosition` scroll-anchor
+    /// preservation directly on this container node.
+    #[inline]
+    pub fn maintain_visible_content_position<M>(
+        mut self,
+        value: impl IntoOptProp<MaintainVisibleContentPosition, M>,
+    ) -> Self {
+        self.core.modifiers.push(FastOptScalarMod(
+            value.into_opt_prop(),
+            |tx, n, v| {
+                tx.edit::<Scroll>(n).set_maintain_visible_content_position(v);
+            },
+        ));
+        self
+    }
+}

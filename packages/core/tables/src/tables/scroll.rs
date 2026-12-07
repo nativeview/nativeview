@@ -110,6 +110,37 @@ impl OverflowAnchor {
     }
 }
 
+/// Configuration for [`Scroll`]'s `maintainVisibleContentPosition` pre-paint scroll-anchor
+/// preservation.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct MaintainVisibleContentPosition {
+    /// Minimum child index eligible to serve as the scroll anchor (e.g. `1` skips a leading
+    /// header or pull-to-refresh slot at index `0`).
+    pub min_index_for_visible: u16,
+    /// Optional leading-edge threshold in logical pixels: when the pre-update scroll offset is
+    /// `<= threshold` and content shifts forward (e.g. prepended items), keep or snap scroll to
+    /// `0.0` instead of drifting away from the leading edge.
+    pub autoscroll_to_top_threshold: Option<f32>,
+}
+
+impl MaintainVisibleContentPosition {
+    /// Creates a configuration with the given `min_index_for_visible` and no autoscroll threshold.
+    #[inline]
+    pub const fn new(min_index_for_visible: u16) -> Self {
+        Self {
+            min_index_for_visible,
+            autoscroll_to_top_threshold: None,
+        }
+    }
+
+    /// Sets `autoscroll_to_top_threshold` in logical pixels.
+    #[inline]
+    pub const fn autoscroll_to_top_threshold(mut self, threshold_px: f32) -> Self {
+        self.autoscroll_to_top_threshold = Some(threshold_px);
+        self
+    }
+}
+
 /// Scroll container configuration and virtualization hints.
 /// Presence replaces `ComponentKind::ScrollView`.
 #[derive(NvTable)]
@@ -141,6 +172,15 @@ pub struct Scroll {
     /// Whether elastic boundary overscroll bounce is enabled.
     #[effect(composite)]
     pub bounce: bool,
+    /// Enables synchronous pre-paint `maintainVisibleContentPosition` anchor preservation.
+    #[effect(composite)]
+    pub maintain_visible_content_position: bool,
+    /// Minimum child index eligible for `maintainVisibleContentPosition` anchoring.
+    #[effect(composite)]
+    pub maintain_min_index: u16,
+    /// Optional leading-edge threshold in px for `maintainVisibleContentPosition` auto-pin to 0.
+    #[effect(composite)]
+    pub autoscroll_to_top_threshold: Option<f32>,
     /// Optional virtualized top spacer offset in px (`None` = none).
     #[effect(layout, composite)]
     pub virtual_top_spacer: Option<f32>,
@@ -162,4 +202,39 @@ pub struct Scroll {
     pub requested_scroll_seq: u32,
 }
 
-const _: () = assert!(Scroll::DESC.defaults.len() == 11);
+impl ScrollRef<'_> {
+    /// Returns the active [`MaintainVisibleContentPosition`] configuration, or `None` if disabled.
+    #[inline]
+    pub fn maintain_visible_content_position_config(&self) -> Option<MaintainVisibleContentPosition> {
+        self.maintain_visible_content_position().then(|| MaintainVisibleContentPosition {
+            min_index_for_visible: self.maintain_min_index(),
+            autoscroll_to_top_threshold: self.autoscroll_to_top_threshold(),
+        })
+    }
+}
+
+impl ScrollMut<'_> {
+    /// Configures or disables [`MaintainVisibleContentPosition`] in one call.
+    #[inline]
+    pub fn set_maintain_visible_content_position(
+        self,
+        config: Option<MaintainVisibleContentPosition>,
+    ) -> Self {
+        match config {
+            Some(cfg) => {
+                let threshold = cfg
+                    .autoscroll_to_top_threshold
+                    .filter(|v| v.is_finite() && *v >= 0.0);
+                self.maintain_visible_content_position(true)
+                    .maintain_min_index(cfg.min_index_for_visible)
+                    .autoscroll_to_top_threshold(threshold)
+            }
+            None => self
+                .maintain_visible_content_position(false)
+                .maintain_min_index(0)
+                .autoscroll_to_top_threshold(None),
+        }
+    }
+}
+
+const _: () = assert!(Scroll::DESC.defaults.len() == 12);

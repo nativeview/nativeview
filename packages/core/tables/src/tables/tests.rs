@@ -50,7 +50,7 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
     assert_eq!(Layout::CONTAINER_TYPE.word(), 24);
     assert_eq!(Responsive::DESC.defaults.len(), 12);
     assert_eq!(Overlay::DESC.words(), 9);
-    assert_eq!(Scroll::DESC.defaults.len(), 11);
+    assert_eq!(Scroll::DESC.defaults.len(), 12);
     let sb_word = Scroll::DESC
         .fields
         .iter()
@@ -68,6 +68,24 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
         assert_eq!(
             Scroll::DESC.word_effects[f.word as usize],
             nativeview_abi::table::effect::PAINT
+        );
+    }
+    let paging_word = Scroll::DESC
+        .fields
+        .iter()
+        .find(|f| f.name == "paging")
+        .unwrap()
+        .word;
+    for name in [
+        "maintain_visible_content_position",
+        "maintain_min_index",
+    ] {
+        let f = Scroll::DESC.fields.iter().find(|f| f.name == name).unwrap();
+        assert_eq!(f.word, paging_word, "{name} must share Word 3 with paging");
+        assert_eq!(f.effects, nativeview_abi::table::effect::COMPOSITE);
+        assert_eq!(
+            Scroll::DESC.word_effects[f.word as usize],
+            nativeview_abi::table::effect::COMPOSITE
         );
     }
 }
@@ -155,6 +173,9 @@ fn core_tables_roundtrip_through_nv02_wire() {
         .overscroll_behavior_x(OverscrollBehavior::Contain)
         .overscroll_behavior_y(OverscrollBehavior::None)
         .overflow_anchor(OverflowAnchor::None)
+        .set_maintain_visible_content_position(Some(
+            MaintainVisibleContentPosition::new(2).autoscroll_to_top_threshold(12.0),
+        ))
         .virtual_total_height(Some(4000.0));
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
@@ -284,6 +305,10 @@ fn core_tables_roundtrip_through_nv02_wire() {
     assert_eq!(sc.overscroll_behavior_x(), OverscrollBehavior::Contain);
     assert_eq!(sc.overscroll_behavior_y(), OverscrollBehavior::None);
     assert_eq!(sc.overflow_anchor(), OverflowAnchor::None);
+    assert_eq!(
+        sc.maintain_visible_content_position_config(),
+        Some(MaintainVisibleContentPosition::new(2).autoscroll_to_top_threshold(12.0))
+    );
 
     // Primary slot derived uniformly from RealizationOrder (TextContent beats non-realizing modifiers).
     assert_eq!(dst.primary_slot(n), TextContent::slot());

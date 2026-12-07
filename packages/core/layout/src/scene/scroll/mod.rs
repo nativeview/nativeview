@@ -59,6 +59,7 @@ pub struct ScrollOffsets {
     /// `changed_scratch` of a commit's first scroll pass, unioned back after its second pass.
     pub(crate) commit_changed: Vec<NodeId>,
     pub(crate) captured_anchors: Vec<CapturedScrollAnchor>,
+    pub(crate) maintain_nodes: Vec<NodeId>,
     pub(crate) chain_changed_scratch: Vec<NodeId>,
     pub(crate) chain_clamped_scratch: Vec<NodeId>,
     pub(crate) step_visual_scratch: Vec<NodeId>,
@@ -143,6 +144,7 @@ impl ScrollOffsets {
     #[inline]
     pub fn remove(&mut self, id: NodeId) {
         self.offsets.remove(&id);
+        self.remove_maintain_node(id);
         if let Some(slot) = self.last_requested_seq.get_mut(id.index())
             && slot.node == id
         {
@@ -158,6 +160,7 @@ impl ScrollOffsets {
         self.reconcile_scratch.clear();
         self.changed_scratch.clear();
         self.captured_anchors.clear();
+        self.maintain_nodes.clear();
         self.chain_changed_scratch.clear();
         self.chain_clamped_scratch.clear();
         self.step_visual_scratch.clear();
@@ -506,6 +509,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.scroll.step_visual_scratch = drop_ids;
         }
         self.scroll_physics.prune_missing(store);
+        if !self.scroll.maintain_nodes.is_empty() {
+            self.scroll.prune_maintain_nodes(store);
+        }
 
         if let Some(nativeview_store::TableStorage {
             owners, row_count, ..
@@ -594,12 +600,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
             }
         } else if !self.scroll.captured_anchors.is_empty() {
-            let (dx, dy) = self.scroll_anchor_delta(store, id, rect, allow_x, allow_y);
-            if dx != 0.0 || dy != 0.0 {
-                sx += dx;
-                sy += dy;
-                anchor_dx = dx;
-                anchor_dy = dy;
+            let adj = self.scroll_anchor_adjustment(store, id, rect, allow_x, allow_y);
+            if adj.snap_to_start_x {
+                anchor_dx = -sx;
+                sx = 0.0;
+            } else if adj.dx != 0.0 {
+                sx += adj.dx;
+                anchor_dx = adj.dx;
+            }
+            if adj.snap_to_start_y {
+                anchor_dy = -sy;
+                sy = 0.0;
+            } else if adj.dy != 0.0 {
+                sy += adj.dy;
+                anchor_dy = adj.dy;
             }
         }
 

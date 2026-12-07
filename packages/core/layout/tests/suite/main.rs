@@ -32,6 +32,7 @@ mod paragraph_invariants;
 mod pointer_resolve;
 mod scroll;
 mod scroll_and_overlay;
+mod scroll_maintain_position;
 mod scroll_zero_alloc;
 mod scrollbar_drag;
 mod slot_registry_seams;

@@ -1,37 +1,56 @@
-//! Layer-1 Engine CSS Scroll Anchoring (`overflow-anchor: auto`) for [`super::LaidOutScene`].
+//! Layer-1 Engine Scroll Anchoring (`overflow-anchor: auto` and `maintainVisibleContentPosition`)
+//! for [`super::LaidOutScene`].
 //!
-//! Captures one pre-layout live visible in-flow anchor child per scrolled container right before
-//! `compute_layout`, descending through partially-clipped in-flow wrapper boxes (such as
-//! `scrollview > view.column > [msg...]`) and skipping newly inserted nodes, `Overlay` nodes,
-//! `display: none`, and `Position::{Absolute, Fixed, Sticky}`.
+//! Captures one pre-layout live visible in-flow anchor child per eligible scroll container right
+//! before `compute_layout`, skipping newly inserted nodes, `Overlay` nodes, `display: none`,
+//! `Position::{Absolute, Fixed, Sticky}`, zero-size/clipped boxes (RN #55545, #58187), and
+//! leading indices `< maintain_min_index` when `maintainVisibleContentPosition` is enabled.
 //!
-//! Immediately after layout, `reconcile_scroll_offsets` compensates `(sx, sy)` by the anchor's
-//! container-relative position delta before clamping whenever `requested_scroll_seq` did not seek
-//! this frame, keeping visible content pinned with zero 1-frame jump and zero steady-state allocs.
+//! Immediately after layout, `reconcile_scroll_offsets` compensates `(sx, sy)` synchronously
+//! BEFORE scene publication / paint (including partially-above anchor size changes per RN #58912
+//! and `autoscroll_to_top_threshold` leading-edge pinning) whenever `requested_scroll_seq` did
+//! not seek this frame, giving every native host zero-jump pre-paint anchor preservation with
+//! zero steady-state heap allocations.
 
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::semantics::{is_subtree_closed_overlay, SemanticStyleOracle};
 use nativeview_tables::tables::{Display, Overflow, OverflowAnchor, Overlay, Position, Scroll};
-use nativeview_tables::semantics::SemanticStyleOracle;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
-use super::super::LaidOutScene;
 use super::super::style_cascade::StackingStyle;
+use super::super::LaidOutScene;
 use super::ScrollOffsets;
-use nativeview_tables::semantics::is_subtree_closed_overlay;
 
 const ANCHOR_AXIS_X: u8 = 1 << 0;
 const ANCHOR_AXIS_Y: u8 = 1 << 1;
+const ANCHOR_MAINTAIN_MODE: u8 = 1 << 2;
+const ANCHOR_PARTIAL_X: u8 = 1 << 3;
+const ANCHOR_PARTIAL_Y: u8 = 1 << 4;
 
-/// Pre-layout container-relative anchor snapshot (`Copy`, 20 B, stored in reusable `Vec`).
+/// Pre-layout container-relative anchor snapshot (`Copy`, stored in reusable `Vec`).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct CapturedScrollAnchor {
     pub container: NodeId,
     pub anchor: NodeId,
     pub pre_rel_x: f32,
     pub pre_rel_y: f32,
-    pub scrolled_axes: u8,
+    pub pre_w: f32,
+    pub pre_h: f32,
+    pub prev_scroll_x: f32,
+    pub prev_scroll_y: f32,
+    pub autoscroll_threshold: f32,
+    pub flags: u8,
+}
+
+/// Post-layout scroll offset compensation returned by [`LaidOutScene::scroll_anchor_adjustment`].
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct ScrollAnchorAdjustment {
+    pub dx: f32,
+    pub dy: f32,
+    pub snap_to_start_x: bool,
+    pub snap_to_start_y: bool,
 }
 
 /// A scroll container or a box whose cascaded overflow clips (anchoring stops descending).
@@ -39,6 +58,11 @@ pub(crate) struct CapturedScrollAnchor {
 fn is_clip_box(store: &NodeStore, id: NodeId, style: &StackingStyle) -> bool {
     let clips = |o: Option<Overflow>| o.is_some_and(|o| o != Overflow::Visible);
     store.has::<Scroll>(id) || clips(style.overflow_x) || clips(style.overflow_y)
+}
+
+#[inline]
+fn rect_is_finite(r: LayoutRect) -> bool {
+    r.x.is_finite() && r.y.is_finite() && r.width.is_finite() && r.height.is_finite()
 }
 
 /// Returns `true` when `candidate` is still a live descendant of `ancestor` in `store`.
@@ -80,6 +104,20 @@ impl AnchorSearchViewport {
         let in_x = !self.allow_x || (r.x >= self.left - 0.5 && r.x + r.width <= self.right + 0.5);
         in_x && in_y
     }
+
+    #[inline]
+    fn has_active_extent(&self, r: LayoutRect) -> bool {
+        if r.width <= 0.0 && r.height <= 0.0 {
+            return false;
+        }
+        if self.allow_y && !self.allow_x && r.height <= 0.0 {
+            return false;
+        }
+        if self.allow_x && !self.allow_y && r.width <= 0.0 {
+            return false;
+        }
+        true
+    }
 }
 
 fn find_first_visible_anchor<L: StoreLayoutEngine>(
@@ -117,7 +155,7 @@ fn find_first_visible_anchor<L: StoreLayoutEngine>(
             // Newly inserted nodes lack a pre-layout rect and must be skipped.
             continue;
         };
-        if (r.width <= 0.0 && r.height <= 0.0) || !vp.intersects(r) {
+        if !rect_is_finite(r) || !vp.has_active_extent(r) || !vp.intersects(r) {
             continue;
         }
         // CSS Scroll Anchoring Level 1 §2.2: descend through partially-visible unclipped in-flow
@@ -134,108 +172,323 @@ fn find_first_visible_anchor<L: StoreLayoutEngine>(
     None
 }
 
+/// Resolves the item-list parent for `maintainVisibleContentPosition`: if `container` has a single
+/// unclipped in-flow wrapper child with children (e.g. `ScrollView > ContentColumn > [items...]`),
+/// descends into that wrapper so `min_index` and item selection apply to the list items even when
+/// the wrapper fits inside the viewport.
+fn resolve_maintain_list_parent<L: StoreLayoutEngine>(
+    scene: &LaidOutScene<L>,
+    store: &NodeStore,
+    container: NodeId,
+) -> NodeId {
+    let cascade = scene.style_cascade();
+    let mut single: Option<NodeId> = None;
+    for &cid in store.children(container) {
+        if !store.is_live(cid)
+            || store.is_inline(cid)
+            || store.has::<Overlay>(cid)
+            || scene.layout.layout_of(cid).is_none()
+        {
+            continue;
+        }
+        if single.is_some() {
+            return container;
+        }
+        single = Some(cid);
+    }
+    let Some(only) = single else {
+        return container;
+    };
+    let style = cascade.stacking_style(store, only);
+    if !matches!(style.display, Display::None | Display::Contents)
+        && !matches!(style.position, Position::Absolute | Position::Fixed | Position::Sticky)
+        && !is_clip_box(store, only, &style)
+        && !store.children(only).is_empty()
+    {
+        only
+    } else {
+        container
+    }
+}
+
+fn find_maintain_visible_anchor<L: StoreLayoutEngine>(
+    scene: &LaidOutScene<L>,
+    store: &NodeStore,
+    parent: NodeId,
+    vp: AnchorSearchViewport,
+    min_index: usize,
+    child_index: &mut usize,
+    depth: usize,
+) -> Option<(NodeId, LayoutRect)> {
+    if depth > MAX_TREE_DEPTH {
+        return None;
+    }
+    let cascade = scene.style_cascade();
+    for &cid in store.children(parent) {
+        if !store.is_live(cid) || store.is_inline(cid) || store.has::<Overlay>(cid) {
+            continue;
+        }
+        let style = cascade.stacking_style(store, cid);
+        if style.display == Display::Contents {
+            if let Some(found) = find_maintain_visible_anchor(
+                scene,
+                store,
+                cid,
+                vp,
+                min_index,
+                child_index,
+                depth + 1,
+            ) {
+                return Some(found);
+            }
+            continue;
+        }
+        let Some(r) = scene.layout.layout_of(cid) else {
+            // Newly inserted nodes were absent on the previous frame and must not shift `min_index`.
+            continue;
+        };
+        let idx = *child_index;
+        *child_index += 1;
+        if idx < min_index {
+            continue;
+        }
+        if style.display == Display::None
+            || matches!(style.position, Position::Absolute | Position::Fixed | Position::Sticky)
+        {
+            continue;
+        }
+        if !rect_is_finite(r) || !vp.has_active_extent(r) || !vp.intersects(r) {
+            continue;
+        }
+        return Some((cid, r));
+    }
+    None
+}
+
+impl ScrollOffsets {
+    #[inline]
+    pub(crate) fn sync_maintain_node(&mut self, id: NodeId, enabled: bool) {
+        let pos = self.maintain_nodes.iter().position(|&n| n == id);
+        match (enabled, pos) {
+            (true, None) => self.maintain_nodes.push(id),
+            (false, Some(i)) => {
+                self.maintain_nodes.swap_remove(i);
+            }
+            _ => {}
+        }
+    }
+
+    #[inline]
+    pub(crate) fn remove_maintain_node(&mut self, id: NodeId) {
+        if let Some(i) = self.maintain_nodes.iter().position(|&n| n == id) {
+            self.maintain_nodes.swap_remove(i);
+        }
+        self.captured_anchors.retain(|c| c.container != id);
+    }
+
+    pub(crate) fn prune_maintain_nodes(&mut self, store: &NodeStore) {
+        self.maintain_nodes.retain(|&id| {
+            store.is_live(id)
+                && store
+                    .try_row::<Scroll>(id)
+                    .is_some_and(|sc| sc.maintain_visible_content_position())
+        });
+    }
+}
+
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
-    /// Captures pre-layout scroll anchors for every live scrolled container with
-    /// `Scroll::overflow_anchor == OverflowAnchor::Auto` right before `compute_layout`.
-    /// O(1) no-op when no container is currently scrolled; 0 steady-state heap allocations.
+    fn capture_anchor_for_container(
+        &self,
+        store: &NodeStore,
+        container: NodeId,
+        raw_scroll: (f32, f32),
+        captured: &mut Vec<CapturedScrollAnchor>,
+    ) {
+        if !store.is_live(container)
+            || self.style_cascade().is_subtree_display_none(store, container)
+            || is_subtree_closed_overlay(store, container)
+        {
+            return;
+        }
+        let Some(sc) = store.try_row::<Scroll>(container) else {
+            return;
+        };
+        let maintain = sc.maintain_visible_content_position();
+        if !maintain && sc.overflow_anchor() == OverflowAnchor::None {
+            return;
+        }
+        let (allow_x, allow_y) = self.scroll_axes_allow(store, container);
+        let sx = if raw_scroll.0.is_finite() { raw_scroll.0.max(0.0) } else { 0.0 };
+        let sy = if raw_scroll.1.is_finite() { raw_scroll.1.max(0.0) } else { 0.0 };
+        let active_x = allow_x && (maintain || sx > 0.5);
+        let active_y = allow_y && (maintain || sy > 0.5);
+        if !active_x && !active_y {
+            return;
+        }
+        let Some(vp_rect) = self.layout.layout_of(container) else {
+            return;
+        };
+        if !rect_is_finite(vp_rect) || vp_rect.width <= 0.0 || vp_rect.height <= 0.0 {
+            return;
+        }
+        let (shift_x, shift_y) = ScrollOffsets::visual_shift_with(store, container, sx, sy);
+        let search_vp = AnchorSearchViewport {
+            left: vp_rect.x + shift_x,
+            right: vp_rect.x + shift_x + vp_rect.width,
+            top: vp_rect.y + shift_y,
+            bottom: vp_rect.y + shift_y + vp_rect.height,
+            allow_x: active_x,
+            allow_y: active_y,
+        };
+        let found = if maintain {
+            let list_parent = resolve_maintain_list_parent(self, store, container);
+            let mut idx = 0usize;
+            find_maintain_visible_anchor(
+                self,
+                store,
+                list_parent,
+                search_vp,
+                sc.maintain_min_index() as usize,
+                &mut idx,
+                0,
+            )
+        } else {
+            find_first_visible_anchor(self, store, container, search_vp, 0)
+        };
+        let Some((anchor, r)) = found else {
+            return;
+        };
+        // RN #58912: when the anchor's leading edge is scrolled above/left of the viewport while
+        // its trailing edge stays inside the viewport, pin the trailing edge so anchor growth or
+        // shrinkage compensates without shifting visible content below it.
+        let partial_x = maintain
+            && active_x
+            && r.x < search_vp.left - 0.5
+            && r.x + r.width <= search_vp.right + 0.5;
+        let partial_y = maintain
+            && active_y
+            && r.y < search_vp.top - 0.5
+            && r.y + r.height <= search_vp.bottom + 0.5;
+        let flags = (if active_x { ANCHOR_AXIS_X } else { 0 })
+            | (if active_y { ANCHOR_AXIS_Y } else { 0 })
+            | (if maintain { ANCHOR_MAINTAIN_MODE } else { 0 })
+            | (if partial_x { ANCHOR_PARTIAL_X } else { 0 })
+            | (if partial_y { ANCHOR_PARTIAL_Y } else { 0 });
+        let autoscroll_threshold = if maintain {
+            sc.autoscroll_to_top_threshold()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .unwrap_or(f32::NAN)
+        } else {
+            f32::NAN
+        };
+        captured.push(CapturedScrollAnchor {
+            container,
+            anchor,
+            pre_rel_x: r.x - vp_rect.x,
+            pre_rel_y: r.y - vp_rect.y,
+            pre_w: r.width,
+            pre_h: r.height,
+            prev_scroll_x: sx,
+            prev_scroll_y: sy,
+            autoscroll_threshold,
+            flags,
+        });
+    }
+
+    /// Captures pre-layout scroll anchors for every live scrolled container (`overflow-anchor: auto`)
+    /// and every `maintainVisibleContentPosition` container right before `compute_layout`.
+    /// O(1) no-op when no container is scrolled or configured; 0 steady-state heap allocations.
     pub fn capture_scroll_anchors(&mut self, store: &NodeStore) {
         self.scroll.captured_anchors.clear();
-        if self.scroll.offsets_is_empty() {
+        if self.scroll.offsets_is_empty() && self.scroll.maintain_nodes.is_empty() {
             return;
         }
         let mut captured = std::mem::take(&mut self.scroll.captured_anchors);
         for (container, (sx, sy)) in self.scroll.iter() {
-            if !store.is_live(container)
-                || self.style_cascade().is_subtree_display_none(store, container)
-                || is_subtree_closed_overlay(store, container)
-            {
+            self.capture_anchor_for_container(store, container, (sx, sy), &mut captured);
+        }
+        for &container in &self.scroll.maintain_nodes {
+            if self.scroll.contains(container) {
                 continue;
             }
-            let Some(sc) = store.try_row::<Scroll>(container) else {
-                continue;
-            };
-            if sc.overflow_anchor() == OverflowAnchor::None {
-                continue;
-            }
-            let (allow_x, allow_y) = self.scroll_axes_allow(store, container);
-            let scrolled_x = allow_x && sx > 0.5;
-            let scrolled_y = allow_y && sy > 0.5;
-            if !scrolled_x && !scrolled_y {
-                continue;
-            }
-            let Some(vp_rect) = self.layout.layout_of(container) else {
-                continue;
-            };
-            let (shift_x, shift_y) = ScrollOffsets::visual_shift_with(store, container, sx, sy);
-            let search_vp = AnchorSearchViewport {
-                left: vp_rect.x + shift_x,
-                right: vp_rect.x + shift_x + vp_rect.width,
-                top: vp_rect.y + shift_y,
-                bottom: vp_rect.y + shift_y + vp_rect.height,
-                allow_x: scrolled_x,
-                allow_y: scrolled_y,
-            };
-            if let Some((anchor, r)) =
-                find_first_visible_anchor(self, store, container, search_vp, 0)
-            {
-                let scrolled_axes = (if scrolled_x { ANCHOR_AXIS_X } else { 0 })
-                    | (if scrolled_y { ANCHOR_AXIS_Y } else { 0 });
-                captured.push(CapturedScrollAnchor {
-                    container,
-                    anchor,
-                    pre_rel_x: r.x - vp_rect.x,
-                    pre_rel_y: r.y - vp_rect.y,
-                    scrolled_axes,
-                });
-            }
+            self.capture_anchor_for_container(store, container, (0.0, 0.0), &mut captured);
         }
         self.scroll.captured_anchors = captured;
     }
 
-    /// Computes post-layout scroll anchor compensation `(dx, dy)` for `container` from its
-    /// pre-layout anchor snapshot (if captured and still a live descendant).
+    /// Computes post-layout scroll anchor compensation for `container` from its pre-layout anchor
+    /// snapshot (if captured and still a live visible descendant).
     #[inline]
-    pub(crate) fn scroll_anchor_delta(
+    pub(crate) fn scroll_anchor_adjustment(
         &self,
         store: &NodeStore,
         container: NodeId,
         new_vp_rect: LayoutRect,
         allow_x: bool,
         allow_y: bool,
-    ) -> (f32, f32) {
+    ) -> ScrollAnchorAdjustment {
         let Some(cap) = self
             .scroll
             .captured_anchors
             .iter()
             .find(|c| c.container == container)
         else {
-            return (0.0, 0.0);
+            return ScrollAnchorAdjustment::default();
         };
+        if !rect_is_finite(new_vp_rect) || new_vp_rect.width <= 0.0 || new_vp_rect.height <= 0.0 {
+            return ScrollAnchorAdjustment::default();
+        }
         if !store.is_live(cap.anchor)
             || self.style_cascade().is_subtree_display_none(store, cap.anchor)
             || is_subtree_closed_overlay(store, cap.anchor)
             || !is_descendant_of(store, cap.anchor, container)
         {
-            return (0.0, 0.0);
+            return ScrollAnchorAdjustment::default();
         }
         let Some(new_r) = self.layout.layout_of(cap.anchor) else {
-            return (0.0, 0.0);
+            return ScrollAnchorAdjustment::default();
         };
-        let dx = (new_r.x - new_vp_rect.x) - cap.pre_rel_x;
-        let dy = (new_r.y - new_vp_rect.y) - cap.pre_rel_y;
-        let active_x = allow_x && (cap.scrolled_axes & ANCHOR_AXIS_X) != 0;
-        let active_y = allow_y && (cap.scrolled_axes & ANCHOR_AXIS_Y) != 0;
-        (
-            if active_x && dx.is_finite() && dx.abs() > 0.5 {
-                dx
+        if !rect_is_finite(new_r) || (new_r.width <= 0.0 && new_r.height <= 0.0) {
+            return ScrollAnchorAdjustment::default();
+        }
+
+        let maintain = (cap.flags & ANCHOR_MAINTAIN_MODE) != 0;
+        let has_threshold =
+            maintain && cap.autoscroll_threshold.is_finite() && cap.autoscroll_threshold >= 0.0;
+        let active_x = allow_x && (cap.flags & ANCHOR_AXIS_X) != 0;
+        let active_y = allow_y && (cap.flags & ANCHOR_AXIS_Y) != 0;
+
+        let mut adj = ScrollAnchorAdjustment::default();
+        if active_x {
+            let new_rel_x = new_r.x - new_vp_rect.x;
+            let raw_dx = if (cap.flags & ANCHOR_PARTIAL_X) != 0 {
+                (new_rel_x + new_r.width) - (cap.pre_rel_x + cap.pre_w)
             } else {
-                0.0
-            },
-            if active_y && dy.is_finite() && dy.abs() > 0.5 {
-                dy
+                new_rel_x - cap.pre_rel_x
+            };
+            if raw_dx.is_finite() && raw_dx.abs() > 0.5 {
+                if has_threshold && cap.prev_scroll_x <= cap.autoscroll_threshold && raw_dx > 0.5 {
+                    adj.snap_to_start_x = true;
+                } else {
+                    adj.dx = raw_dx;
+                }
+            }
+        }
+        if active_y {
+            let new_rel_y = new_r.y - new_vp_rect.y;
+            let raw_dy = if (cap.flags & ANCHOR_PARTIAL_Y) != 0 {
+                (new_rel_y + new_r.height) - (cap.pre_rel_y + cap.pre_h)
             } else {
-                0.0
-            },
-        )
+                new_rel_y - cap.pre_rel_y
+            };
+            if raw_dy.is_finite() && raw_dy.abs() > 0.5 {
+                if has_threshold && cap.prev_scroll_y <= cap.autoscroll_threshold && raw_dy > 0.5 {
+                    adj.snap_to_start_y = true;
+                } else {
+                    adj.dy = raw_dy;
+                }
+            }
+        }
+        adj
     }
 }

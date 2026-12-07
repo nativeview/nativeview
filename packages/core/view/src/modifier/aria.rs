@@ -283,7 +283,7 @@ impl AriaProps {
     }
 }
 
-fn bind_opt_prop<T: Copy + 'static>(
+pub(super) fn bind_opt_prop<T: Copy + 'static>(
     cx: &mut MountCx<'_>,
     node: NodeId,
     prop: Option<OptProp<T>>,
