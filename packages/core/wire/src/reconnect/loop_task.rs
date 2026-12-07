@@ -290,8 +290,8 @@ pub(crate) async fn reconnect_loop(
     shared.close_rpc_lane();
 }
 
-async fn recv_client_rpc(rx: &mut Option<mpsc::Receiver<RpcLaneEvent>>) -> Option<RpcLaneEvent> {
-    match rx.as_mut() {
+async fn recv_opt<T>(rx: Option<&mut mpsc::Receiver<T>>) -> Option<T> {
+    match rx {
         Some(ch) => ch.recv().await,
         None => std::future::pending().await,
     }
@@ -329,15 +329,6 @@ async fn drain_buffered_client_rpc(
     false
 }
 
-async fn recv_rpc_outbound(
-    rx: &mut Option<&mut mpsc::Receiver<RpcOutbound>>,
-) -> Option<RpcOutbound> {
-    match rx.as_mut() {
-        Some(ch) => ch.recv().await,
-        None => std::future::pending().await,
-    }
-}
-
 /// Drives one active session fairly across inbound frames, lossless `Rpc | Push` frames,
 /// outbound events, and shutdown. Returns `true` when stopped by shutdown/receiver drop (as
 /// opposed to transport disconnect).
@@ -367,7 +358,7 @@ async fn drive_session(
         // on one direction cannot starve the others or disconnect detection.
         tokio::select! {
             _ = &mut stop_fut => return true,
-            rpc_ev = recv_client_rpc(&mut client_rpc_rx) => {
+            rpc_ev = recv_opt(client_rpc_rx.as_mut()) => {
                 match rpc_ev {
                     Some(RpcLaneEvent::Frame(frame)) => {
                         if let Some(tx) = shared.rpc_lane_tx() {
@@ -383,7 +374,7 @@ async fn drive_session(
                     Some(RpcLaneEvent::Disconnected { .. }) | None => return false,
                 }
             }
-            rpc_out = recv_rpc_outbound(&mut rpc_out_rx) => {
+            rpc_out = recv_opt(rpc_out_rx.as_deref_mut()) => {
                 match rpc_out {
                     Some(RpcOutbound { epoch, frame }) => {
                         if epoch != session_id {

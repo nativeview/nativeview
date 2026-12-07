@@ -44,8 +44,7 @@ pub struct HybridGenerateOutput {
 impl HybridGenerateOutput {
     /// Writes all generated files for this target into `out_dir`.
     pub fn write_to_dir(&self, out_dir: &Path) -> Result<Vec<PathBuf>, CodegenError> {
-        let refs: Vec<&GeneratedFile> = self.files.iter().collect();
-        write_generated_files(out_dir, &refs)
+        write_generated_files(out_dir, &self.files)
     }
 }
 

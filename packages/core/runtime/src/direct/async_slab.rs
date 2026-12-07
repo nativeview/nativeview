@@ -13,7 +13,10 @@
 use core::ffi::c_void;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use nativeview_abi::{BytesSinkError, HostOpsKeepAlive, NvDirectCancelFn, NvModStatus, SurfaceToken};
+use nativeview_abi::{
+    sink::{decode_gen_slot_id, encode_gen_slot_id},
+    BytesSinkError, HostOpsKeepAlive, NvDirectCancelFn, NvModStatus, SurfaceToken,
+};
 
 use crate::direct::event_hub::{DirectCompletion, DirectSurfaceQueue};
 use crate::direct::small_bytes::SmallBytes;
@@ -22,21 +25,6 @@ const SLOT_BITS: u32 = 20;
 const SLOT_MASK: u64 = (1u64 << SLOT_BITS) - 1;
 const MAX_SLOTS: usize = SLOT_MASK as usize;
 const MAX_GEN: u64 = (1u64 << (64 - SLOT_BITS)) - 1;
-
-#[inline]
-const fn encode_request_id(slot_idx: usize, generation: u64) -> u64 {
-    ((generation & MAX_GEN) << SLOT_BITS) | ((slot_idx as u64 + 1) & SLOT_MASK)
-}
-
-#[inline]
-const fn decode_request_id(request_id: u64) -> Option<(usize, u64)> {
-    let raw_slot = request_id & SLOT_MASK;
-    let generation = request_id >> SLOT_BITS;
-    if raw_slot == 0 || generation == 0 {
-        return None;
-    }
-    Some(((raw_slot - 1) as usize, generation))
-}
 
 #[derive(Clone, Copy)]
 struct SendCancelCtx(*mut c_void);
@@ -131,7 +119,7 @@ impl SlabInner {
             idx
         };
         self.live_count += 1;
-        encode_request_id(slot_idx, generation)
+        encode_gen_slot_id::<SLOT_BITS>(slot_idx, generation)
     }
 
     fn free_slot(&mut self, slot_idx: usize) -> Option<HostOpsKeepAlive> {
@@ -259,7 +247,7 @@ impl DirectAsyncSlab {
         status: i32,
         payload: Result<&[u8], BytesSinkError>,
     ) -> bool {
-        let Some((slot_idx, generation)) = decode_request_id(request_id) else {
+        let Some((slot_idx, generation)) = decode_gen_slot_id::<SLOT_BITS>(request_id) else {
             return false;
         };
         let (target, keep_alive) = {
@@ -323,7 +311,7 @@ impl DirectAsyncSlab {
     }
 
     fn cancel_inner(&self, required_owner: Option<SurfaceToken>, request_id: u64) -> bool {
-        let Some((slot_idx, generation)) = decode_request_id(request_id) else {
+        let Some((slot_idx, generation)) = decode_gen_slot_id::<SLOT_BITS>(request_id) else {
             return false;
         };
         let (pending, dropped_target, dropped_ka) = {
@@ -405,7 +393,7 @@ impl DirectAsyncSlab {
                 let (req_id, cancel_fn, cancel_ctx, target) = {
                     let slot = &mut guard.slots[*idx];
                     (
-                        encode_request_id(*idx, slot.generation),
+                        encode_gen_slot_id::<SLOT_BITS>(*idx, slot.generation),
                         slot.cancel_fn,
                         slot.cancel_ctx,
                         slot.target.take(),

@@ -140,15 +140,22 @@ const SLOT_MASK: u64 = (1u64 << SLOT_BITS) - 1;
 const MAX_SLOTS: usize = SLOT_MASK as usize;
 const MAX_GEN: u64 = (1u64 << (64 - SLOT_BITS)) - 1;
 
+/// Packs a zero-based `slot_idx` and nonzero `generation` into a nonzero generation-tagged
+/// request ID (`(generation << BITS) | (slot_idx + 1)`).
 #[inline]
-const fn encode_id(slot_idx: usize, generation: u64) -> u64 {
-    ((generation & MAX_GEN) << SLOT_BITS) | ((slot_idx as u64 + 1) & SLOT_MASK)
+pub const fn encode_gen_slot_id<const BITS: u32>(slot_idx: usize, generation: u64) -> u64 {
+    let slot_mask = (1u64 << BITS) - 1;
+    let max_gen = (1u64 << (64 - BITS)) - 1;
+    ((generation & max_gen) << BITS) | ((slot_idx as u64 + 1) & slot_mask)
 }
 
+/// Unpacks a generation-tagged request ID produced by [`encode_gen_slot_id`], rejecting
+/// zero slot or zero generation.
 #[inline]
-const fn decode_id(request_id: u64) -> Option<(usize, u64)> {
-    let raw_slot = request_id & SLOT_MASK;
-    let generation = request_id >> SLOT_BITS;
+pub const fn decode_gen_slot_id<const BITS: u32>(request_id: u64) -> Option<(usize, u64)> {
+    let slot_mask = (1u64 << BITS) - 1;
+    let raw_slot = request_id & slot_mask;
+    let generation = request_id >> BITS;
     if raw_slot == 0 || generation == 0 {
         return None;
     }
@@ -238,7 +245,7 @@ impl DirectStaticAsyncHub {
             });
             idx
         };
-        Ok(encode_id(idx, generation))
+        Ok(encode_gen_slot_id::<SLOT_BITS>(idx, generation))
     }
 
     /// Completes `request_id` at most once strictly outside the hub lock.
@@ -248,7 +255,7 @@ impl DirectStaticAsyncHub {
         status: i32,
         payload: Result<&[u8], BytesSinkError>,
     ) -> bool {
-        let Some((idx, generation)) = decode_id(request_id) else {
+        let Some((idx, generation)) = decode_gen_slot_id::<SLOT_BITS>(request_id) else {
             return false;
         };
         let cb = {
@@ -277,7 +284,7 @@ impl DirectStaticAsyncHub {
 
     /// Cancels `request_id`, immediately dropping its pending closure strictly outside the lock.
     pub fn cancel(&self, request_id: u64) -> bool {
-        let Some((idx, generation)) = decode_id(request_id) else {
+        let Some((idx, generation)) = decode_gen_slot_id::<SLOT_BITS>(request_id) else {
             return false;
         };
         let cb = {

@@ -10,6 +10,7 @@ use crate::error::I18nError;
 use crate::format::Weekday;
 
 pub use unicode_ext::{UnicodeExtensions, UnicodeHourCycle};
+pub(crate) use unicode_ext::is_valid_u_type_segment;
 
 use unicode_ext::{InlineSubtag, parse_unicode_extensions};
 

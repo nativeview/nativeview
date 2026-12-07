@@ -63,10 +63,15 @@ pub struct SsrDocumentOptions {
 impl SsrDocumentOptions {
     /// Sets an opt-in per-request CSP `nonce` stamped onto emitted `<style>` elements.
     pub fn with_style_nonce(mut self, nonce: impl Into<String>) -> Self {
-        let n = nonce.into();
-        self.style_nonce = (!n.is_empty()).then_some(n);
+        self.style_nonce = non_empty_string(nonce);
         self
     }
+}
+
+#[inline]
+pub(crate) fn non_empty_string(value: impl Into<String>) -> Option<String> {
+    let s = value.into();
+    (!s.is_empty()).then_some(s)
 }
 
 /// Appends `hashes` comma-joined and attribute-escaped (`data-nv-hashes="..."` payload).

@@ -356,7 +356,7 @@ fn parse_u_key(subtag: &str, input: &str) -> Result<UKey, I18nError> {
 }
 
 #[inline]
-fn is_valid_u_type_segment(s: &str) -> bool {
+pub(crate) fn is_valid_u_type_segment(s: &str) -> bool {
     let bytes = s.as_bytes();
     (3..=8).contains(&bytes.len())
         && bytes[0].is_ascii_alphabetic()

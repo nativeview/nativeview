@@ -9,8 +9,7 @@ use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::layout_ext::compute_sticky_offset;
 use nativeview_tables::snapshots::transform_from_patch_view;
 use nativeview_tables::tables::{
-    Interaction, Layout as NvLayout, Overflow, Position, Scroll, Transform as TransformTable,
-    generates_box,
+    Interaction, Layout as NvLayout, Overflow, Position, Scroll, generates_box,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -126,27 +125,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if !generates_box(store, id) {
             return None;
         }
-        let mut base = Self::transform_of_box(store, id);
+        let mut base = crate::scene::style_cascade::transform_of_row(store, id);
         self.visit_effective_patches(store, id, |pv| {
             if let Some(tf) = transform_from_patch_view(pv) {
                 base = (!tf.is_identity()).then_some(tf);
             }
         });
         base
-    }
-
-    fn transform_of_box(store: &NodeStore, id: NodeId) -> Option<Transform2D> {
-        let t = store.try_row::<TransformTable>(id)?;
-        let tf = Transform2D {
-            translate_x: t.translate_x(),
-            translate_y: t.translate_y(),
-            scale_x: t.scale_x(),
-            scale_y: t.scale_y(),
-            rotate_deg: t.rotate_deg(),
-            origin_x: t.origin_x(),
-            origin_y: t.origin_y(),
-        };
-        (!tf.is_identity()).then_some(tf)
     }
 
     /// Returns `true` when `id` subscribes to any UI event via its `Interaction` table.

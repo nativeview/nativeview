@@ -45,11 +45,17 @@ fn generated_c_headers_compile_on_every_data_model() {
             .expect("tables header");
         let sub = dir.join(name).join("nv/generated");
         std::fs::create_dir_all(&sub).expect("degenerate dir");
-        // The header includes the runtime relative to itself (`../host/table_word.h`).
+        // The header includes the runtime relative to itself (`../host/table_word.h`), which
+        // in turn includes `../generated/nv_abi.generated.h`.
         common::copy_tree(
             &common::workspace_root().join("packages/core/host-cxx/include/nv/host"),
             &dir.join(name).join("nv/host"),
         );
+        std::fs::copy(
+            dir.join("nv/generated/nv_abi.generated.h"),
+            sub.join("nv_abi.generated.h"),
+        )
+        .expect("copy nv_abi.generated.h");
         std::fs::write(sub.join("nv_tables.generated.h"), &header.content)
             .expect("degenerate header");
         std::fs::write(

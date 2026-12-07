@@ -34,8 +34,8 @@ use std::sync::Arc;
 
 use nativeview_abi::{EventBatchBuf, EventEnum, EventFlags, Key64, NodeId, SurfaceId, TimestampUs, ValidatedEvent};
 use nativeview_store::{
-    read_str_words_unchecked, validate_str_words, write_str_words, FlatResource, NvTable, Res,
-    Str, ValidatedWords, WordEnum,
+    sort_dedup_str_pairs, validate_str_pairs_words, write_str_pairs_words, FlatResource, NvTable,
+    Res, Str, StrPairsIter, ValidatedWords, WordEnum,
 };
 
 /// Trusted HTML fragment node table (`nv.web_html`).
@@ -387,10 +387,8 @@ pub struct HtmlFormControl {
 pub struct DataAttrList(pub Arc<[(String, String)]>);
 
 impl DataAttrList {
-    pub fn from_pairs(mut pairs: Vec<(String, String)>) -> Self {
-        pairs.sort_by(|a, b| a.0.cmp(&b.0));
-        pairs.dedup_by(|a, b| a.0 == b.0);
-        Self(Arc::from(pairs))
+    pub fn from_pairs(pairs: Vec<(String, String)>) -> Self {
+        Self(sort_dedup_str_pairs(pairs))
     }
 }
 
@@ -414,77 +412,23 @@ impl<'a> DataAttrListView<'a> {
 
     #[inline]
     pub fn iter(self) -> DataAttrListIter<'a> {
-        DataAttrListIter {
-            words: self.0,
-            pos: 1,
-            remaining: self.len(),
-        }
+        // SAFETY: `DataAttrListView` is only constructible from `ValidatedWords<DataAttrList>`.
+        unsafe { StrPairsIter::new_unchecked(self.0, self.len()) }
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct DataAttrListIter<'a> {
-    words: &'a [u32],
-    pos: usize,
-    remaining: usize,
-}
-
-impl<'a> Iterator for DataAttrListIter<'a> {
-    type Item = (&'a str, &'a str);
-
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.remaining == 0 {
-            return None;
-        }
-        // SAFETY: `DataAttrListView` is only constructible from `ValidatedWords<DataAttrList>`,
-        // whose `validate` checked every key/value span via `validate_str_words`.
-        let k = unsafe { read_str_words_unchecked(self.words, &mut self.pos) }?;
-        // SAFETY: Same validated invariant as `k`.
-        let v = unsafe { read_str_words_unchecked(self.words, &mut self.pos) }?;
-        self.remaining -= 1;
-        Some((k, v))
-    }
-}
+pub type DataAttrListIter<'a> = StrPairsIter<'a>;
 
 impl FlatResource for DataAttrList {
     const KIND: Key64 = Key64::of("nv.res.data_attrs");
     type View<'a> = DataAttrListView<'a>;
 
     fn write_words(&self, out: &mut Vec<u32>) -> bool {
-        if self.0.len() > MAX_DATA_ATTRS {
-            return false;
-        }
-        let start = out.len();
-        out.push(self.0.len() as u32);
-        for (k, v) in self.0.iter() {
-            if !write_str_words(out, k, MAX_DATA_ATTR_STR_BYTES)
-                || !write_str_words(out, v, MAX_DATA_ATTR_STR_BYTES)
-            {
-                out.truncate(start);
-                return false;
-            }
-        }
-        true
+        write_str_pairs_words(out, &self.0, MAX_DATA_ATTRS, MAX_DATA_ATTR_STR_BYTES)
     }
 
     fn validate(words: &[u32]) -> bool {
-        let Some(&count_u32) = words.first() else {
-            return false;
-        };
-        let count = count_u32 as usize;
-        if count > MAX_DATA_ATTRS {
-            return false;
-        }
-        let mut pos = 1usize;
-        for _ in 0..count {
-            if !validate_str_words(words, &mut pos, MAX_DATA_ATTR_STR_BYTES)
-                || !validate_str_words(words, &mut pos, MAX_DATA_ATTR_STR_BYTES)
-            {
-                return false;
-            }
-        }
-        pos == words.len()
+        validate_str_pairs_words(words, MAX_DATA_ATTRS, MAX_DATA_ATTR_STR_BYTES)
     }
 
     #[inline(always)]

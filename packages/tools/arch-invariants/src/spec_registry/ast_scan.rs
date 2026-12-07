@@ -151,7 +151,7 @@ fn classify_test_block(block: &syn::Block) -> BodyGuardKind {
         }
 
         fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
-            if let syn::Expr::Path(ep) = strip_parens(&node.func)
+            if let syn::Expr::Path(ep) = crate::guards::dynamic_type::unwrap_expr(&node.func)
                 && let Some(seg) = ep.path.segments.last()
             {
                 match seg.ident.to_string().as_str() {
@@ -401,18 +401,8 @@ fn line_col_to_byte(src: &str, line_starts: &[usize], lc: proc_macro2::LineColum
     }
 }
 
-fn strip_parens(mut expr: &syn::Expr) -> &syn::Expr {
-    loop {
-        match expr {
-            syn::Expr::Paren(p) => expr = &p.expr,
-            syn::Expr::Group(g) => expr = &g.expr,
-            _ => return expr,
-        }
-    }
-}
-
 fn const_bool_expr(expr: &syn::Expr) -> Option<bool> {
-    match strip_parens(expr) {
+    match crate::guards::dynamic_type::unwrap_expr(expr) {
         syn::Expr::Lit(el) => match &el.lit {
             syn::Lit::Bool(b) => Some(b.value),
             _ => None,
@@ -440,7 +430,10 @@ fn const_bool_expr(expr: &syn::Expr) -> Option<bool> {
 }
 
 fn compare_const_exprs(lhs: &syn::Expr, rhs: &syn::Expr) -> Option<bool> {
-    let (l, r) = (strip_parens(lhs), strip_parens(rhs));
+    let (l, r) = (
+        crate::guards::dynamic_type::unwrap_expr(lhs),
+        crate::guards::dynamic_type::unwrap_expr(rhs),
+    );
     if let (syn::Expr::Lit(la), syn::Expr::Lit(lb)) = (l, r) {
         return Some(lit_eq(&la.lit, &lb.lit));
     }
@@ -488,7 +481,10 @@ fn lit_eq(a: &syn::Lit, b: &syn::Lit) -> bool {
 }
 
 fn same_simple_path(a: &syn::Expr, b: &syn::Expr) -> bool {
-    let (syn::Expr::Path(pa), syn::Expr::Path(pb)) = (strip_parens(a), strip_parens(b)) else {
+    let (syn::Expr::Path(pa), syn::Expr::Path(pb)) = (
+        crate::guards::dynamic_type::unwrap_expr(a),
+        crate::guards::dynamic_type::unwrap_expr(b),
+    ) else {
         return false;
     };
     pa.qself.is_none()
@@ -501,7 +497,7 @@ fn same_simple_path(a: &syn::Expr, b: &syn::Expr) -> bool {
 }
 
 fn is_trivially_empty_slice(expr: &syn::Expr) -> bool {
-    match strip_parens(expr) {
+    match crate::guards::dynamic_type::unwrap_expr(expr) {
         syn::Expr::Reference(r) => is_trivially_empty_slice(&r.expr),
         syn::Expr::Cast(c) => is_trivially_empty_slice(&c.expr),
         syn::Expr::Array(a) => a.elems.is_empty(),
@@ -513,7 +509,7 @@ fn is_trivially_empty_slice(expr: &syn::Expr) -> bool {
         syn::Expr::Call(c) => {
             c.args.is_empty()
                 && matches!(
-                    strip_parens(&c.func),
+                    crate::guards::dynamic_type::unwrap_expr(&c.func),
                     syn::Expr::Path(ep)
                         if path_is_any(&ep.path, &[&["Vec", "new"], &["std", "vec", "Vec", "new"], &["alloc", "vec", "Vec", "new"]])
                 )

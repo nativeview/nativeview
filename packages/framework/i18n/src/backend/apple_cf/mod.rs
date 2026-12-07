@@ -272,13 +272,6 @@ pub(crate) fn first_day_of_week(locale: &LocaleId) -> Option<Weekday> {
     get_or_insert_first_weekday(locale, query_first_weekday)
 }
 
-fn is_valid_bcp47_u_segment(seg: &str) -> bool {
-    let bytes = seg.as_bytes();
-    (3..=8).contains(&bytes.len())
-        && bytes[0].is_ascii_alphabetic()
-        && bytes.iter().all(|b| b.is_ascii_alphanumeric())
-}
-
 fn normalize_icu_calendar_value(raw: &str) -> Option<&str> {
     if raw.eq_ignore_ascii_case("gregorian") {
         return Some("gregory");
@@ -292,7 +285,7 @@ fn normalize_icu_calendar_value(raw: &str) -> Option<&str> {
     let mut seg_count = 0usize;
     for seg in raw.split('-') {
         seg_count += 1;
-        if seg_count > 3 || !is_valid_bcp47_u_segment(seg) {
+        if seg_count > 3 || !crate::locale::is_valid_u_type_segment(seg) {
             return None;
         }
     }
@@ -345,7 +338,7 @@ pub(crate) fn parse_icu_locale_identifier(raw: &str) -> Option<LocaleId> {
             }
         } else if (k.eq_ignore_ascii_case("numbers") || k.eq_ignore_ascii_case("nu"))
             && numbering_system.is_none()
-            && is_valid_bcp47_u_segment(v)
+            && crate::locale::is_valid_u_type_segment(v)
         {
             numbering_system = Some(v);
         }

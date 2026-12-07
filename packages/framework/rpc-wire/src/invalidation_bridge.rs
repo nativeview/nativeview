@@ -35,11 +35,9 @@ impl InvalidationBridgeGuard {
     }
 
     /// Explicitly detaches the bridge before drop.
-    pub fn detach(mut self) {
-        self.abort.abort();
-        if let Some(cleanup) = self.cleanup.take() {
-            cleanup();
-        }
+    #[inline]
+    pub fn detach(self) {
+        drop(self);
     }
 }
 

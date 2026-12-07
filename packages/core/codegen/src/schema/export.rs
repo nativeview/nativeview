@@ -198,7 +198,7 @@ impl ImportRnOutput {
     }
 
     pub fn write_to_dir(&self, out_dir: &Path) -> Result<Vec<PathBuf>, CodegenError> {
-        write_generated_files(out_dir, &self.files())
+        write_generated_files(out_dir, self.files())
     }
 }
 
@@ -301,7 +301,7 @@ impl ExportRnOutput {
     }
 
     pub fn write_to_dir(&self, out_dir: &Path) -> Result<Vec<PathBuf>, CodegenError> {
-        write_generated_files(out_dir, &self.files())
+        write_generated_files(out_dir, self.files())
     }
 }
 
@@ -328,7 +328,7 @@ impl ExportNitroUiOutput {
     }
 
     pub fn write_to_dir(&self, out_dir: &Path) -> Result<Vec<PathBuf>, CodegenError> {
-        write_generated_files(out_dir, &self.files())
+        write_generated_files(out_dir, self.files())
     }
 }
 
@@ -346,7 +346,7 @@ impl ExportFlutterOutput {
     }
 
     pub fn write_to_dir(&self, out_dir: &Path) -> Result<Vec<PathBuf>, CodegenError> {
-        write_generated_files(out_dir, &self.files())
+        write_generated_files(out_dir, self.files())
     }
 }
 
@@ -363,7 +363,7 @@ impl ExportSwiftUiOutput {
     }
 
     pub fn write_to_dir(&self, out_dir: &Path) -> Result<Vec<PathBuf>, CodegenError> {
-        write_generated_files(out_dir, &self.files())
+        write_generated_files(out_dir, self.files())
     }
 }
 
@@ -380,7 +380,7 @@ impl ExportComposeOutput {
     }
 
     pub fn write_to_dir(&self, out_dir: &Path) -> Result<Vec<PathBuf>, CodegenError> {
-        write_generated_files(out_dir, &self.files())
+        write_generated_files(out_dir, self.files())
     }
 }
 
@@ -400,7 +400,7 @@ impl ExportWebComponentOutput {
     }
 
     pub fn write_to_dir(&self, out_dir: &Path) -> Result<Vec<PathBuf>, CodegenError> {
-        write_generated_files(out_dir, &self.files())
+        write_generated_files(out_dir, self.files())
     }
 }
 
@@ -413,17 +413,17 @@ pub struct MultiTargetExportOutput {
 
 impl MultiTargetExportOutput {
     pub fn write_to_dir(&self, out_dir: &Path) -> Result<Vec<PathBuf>, CodegenError> {
-        let refs: Vec<&GeneratedFile> = self.files.iter().collect();
-        write_generated_files(out_dir, &refs)
+        write_generated_files(out_dir, &self.files)
     }
 }
 
-pub(crate) fn write_generated_files(
+pub(crate) fn write_generated_files<'a>(
     out_dir: &Path,
-    files: &[&GeneratedFile],
+    files: impl IntoIterator<Item = &'a GeneratedFile>,
 ) -> Result<Vec<PathBuf>, CodegenError> {
-    let mut written = Vec::with_capacity(files.len());
-    for file in files {
+    let iter = files.into_iter();
+    let mut written = Vec::with_capacity(iter.size_hint().0);
+    for file in iter {
         let dest = out_dir.join(&file.relative_path);
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)

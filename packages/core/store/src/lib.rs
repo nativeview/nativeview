@@ -57,9 +57,10 @@ pub use nativeview_abi_macros::{NvTable, ReprEnum, WordEnum};
 pub use resource::{words_as_le_bytes, FlatResource, ResourceStore, MAX_RESOURCE_WORDS};
 pub use resource::ingress::{
     padded_word_len, read_bytes_words, read_fixed_str_pack, read_fixed_str_pack_unchecked,
-    read_str_words, read_str_words_unchecked, validate_bytes_words, validate_fixed_str_pack,
-    validate_str_words, write_bytes_words, write_fixed_str_pack, write_str_words,
-    PrevalidatedWords, ValidatedWords,
+    read_str_words, read_str_words_unchecked, sort_dedup_str_pairs, validate_bytes_words,
+    validate_fixed_str_pack, validate_str_pairs_words, validate_str_words, write_bytes_words,
+    write_fixed_str_pack, write_str_pairs_words, write_str_words, PrevalidatedWords, StrPairsIter,
+    ValidatedWords,
 };
 pub use row::{DirtyList, RowRef, RowWriter};
 pub use slot_table::NodeSlotTable;

@@ -394,3 +394,90 @@ pub fn write_fixed_str_pack<const N: usize>(
     }
     true
 }
+
+/// Sorts and deduplicates `(key, value)` string pairs by key into a shared slice.
+pub fn sort_dedup_str_pairs(mut pairs: Vec<(String, String)>) -> std::sync::Arc<[(String, String)]> {
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    pairs.dedup_by(|a, b| a.0 == b.0);
+    std::sync::Arc::from(pairs)
+}
+
+/// Encodes `(key, value)` string pairs as `[count, (key_str, val_str)*]`, rolling back on overflow.
+pub fn write_str_pairs_words(
+    out: &mut Vec<u32>,
+    pairs: &[(String, String)],
+    max_pairs: usize,
+    max_str_bytes: usize,
+) -> bool {
+    if pairs.len() > max_pairs {
+        return false;
+    }
+    let start = out.len();
+    out.push(pairs.len() as u32);
+    for (k, v) in pairs {
+        if !write_str_words(out, k, max_str_bytes) || !write_str_words(out, v, max_str_bytes) {
+            out.truncate(start);
+            return false;
+        }
+    }
+    true
+}
+
+/// Validates a `[count, (key_str, val_str)*]` word buffer against `max_pairs` and `max_str_bytes`.
+pub fn validate_str_pairs_words(words: &[u32], max_pairs: usize, max_str_bytes: usize) -> bool {
+    let Some(&count_u32) = words.first() else {
+        return false;
+    };
+    let count = count_u32 as usize;
+    if count > max_pairs {
+        return false;
+    }
+    let mut pos = 1usize;
+    for _ in 0..count {
+        if !validate_str_words(words, &mut pos, max_str_bytes)
+            || !validate_str_words(words, &mut pos, max_str_bytes)
+        {
+            return false;
+        }
+    }
+    pos == words.len()
+}
+
+/// Zero-copy iterator over a validated `[count, (key_str, val_str)*]` flat resource buffer.
+#[derive(Debug, Clone)]
+pub struct StrPairsIter<'a> {
+    words: &'a [u32],
+    pos: usize,
+    remaining: usize,
+}
+
+impl<'a> StrPairsIter<'a> {
+    /// Creates an iterator over a word buffer previously validated by [`validate_str_pairs_words`].
+    ///
+    /// # Safety
+    ///
+    /// `words` must have passed [`validate_str_pairs_words`] with `count == words[0] as usize`
+    /// (typically guaranteed by [`ValidatedWords`]).
+    #[inline]
+    pub unsafe fn new_unchecked(words: &'a [u32], count: usize) -> Self {
+        Self { words, pos: 1, remaining: count }
+    }
+}
+
+impl<'a> Iterator for StrPairsIter<'a> {
+    type Item = (&'a str, &'a str);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining == 0 {
+            return None;
+        }
+        // SAFETY: `StrPairsIter::new_unchecked` requires every key/value span passed
+        // `validate_str_pairs_words`.
+        let k = unsafe { read_str_words_unchecked(self.words, &mut self.pos) }?;
+        // SAFETY: Same validated invariant as `k`.
+        let v = unsafe { read_str_words_unchecked(self.words, &mut self.pos) }?;
+        self.remaining -= 1;
+        Some((k, v))
+    }
+}

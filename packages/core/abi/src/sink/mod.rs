@@ -74,8 +74,8 @@ pub use direct::{
     NV_DIRECT_EVENT_FLAG_RETAINED, NV_DIRECT_OPS_FLAG_SURFACE_SCOPED, NV_IFACE_DIRECT_HOST,
 };
 pub use direct::async_call::{
-    direct_static_async_done, DirectAsyncSender, DirectAsyncStartScope, DirectStaticAsyncHub,
-    StaticAsyncCallback,
+    decode_gen_slot_id, direct_static_async_done, encode_gen_slot_id, DirectAsyncSender,
+    DirectAsyncStartScope, DirectStaticAsyncHub, StaticAsyncCallback,
 };
 pub use direct::client::{
     decode_async_opt_string_err_payload, decode_async_string_err_payload,

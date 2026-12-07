@@ -229,15 +229,13 @@ impl StreamingDocumentOptions {
 
     /// Sets an opt-in per-request CSP `nonce` stamped onto every emitted `<style>` element.
     pub fn with_style_nonce(mut self, nonce: impl Into<String>) -> Self {
-        let n = nonce.into();
-        self.style_nonce = (!n.is_empty()).then_some(n);
+        self.style_nonce = super::non_empty_string(nonce);
         self
     }
 
     /// Sets extra raw HTML appended inside `<head>` (e.g. `<link rel="modulepreload" ...>`).
     pub fn with_head_extra(mut self, extra: impl Into<String>) -> Self {
-        let e = extra.into();
-        self.head_extra = (!e.is_empty()).then_some(e);
+        self.head_extra = super::non_empty_string(extra);
         self
     }
 }
