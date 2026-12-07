@@ -26,4 +26,6 @@ assert!(!cmd_bytes.is_empty());
 ```bash
 cargo test -p nativeview-bench
 cargo bench -p nativeview-bench --no-run
+# Hardware GPU Skia benchmark driver (Metal on macOS; also supports `skia-vulkan` and `skia-d3d`):
+cargo bench -p nativeview-bench --features skia-metal --bench skia_gpu
 ```

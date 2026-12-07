@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `tools/bench` (`L2` → `L3`): Automated Hardware GPU Skia Benchmark Driver (`skia_gpu`)
+
+- **Shared CPU/GPU Skia benchmark fixtures & `skia_gpu` driver (`packages/tools/bench`)**:
+  - Extracted shared `SkiaBenchSurface`, `Fixture<S>`, `CountingAlloc` reporting, and retained UI + plugin workloads into `packages/tools/bench/benches/skia/scenes.rs` (zero duplication across `benches/skia/plugins.rs` and `benches/skia/gpu.rs`, keeping `benches/` under the `<= 16` files/dir cap).
+  - Added optional `skia-metal`, `skia-vulkan`, and `skia-d3d` features on `nativeview-bench` and the `skia_gpu` Criterion driver running strict hardware `GpuSurface` (`allow_cpu_fallback: false`, `SyncCpu::Yes`) across `ui_cards/1k_cards`, `canvas_recorded/{chart_256,stress5k_1024}`, `svg_icons64/24`, and `svg_complex/1024`.
+  - Live Apple Silicon Metal run (`--features skia-metal`): `ui_cards/1k_cards` warm `4.00 ms`, `svg_icons64/24` warm `512.5 µs`, `svg_complex/1024` warm `1.32 ms` (8× faster than `10.75 ms` cold), `canvas_recorded/stress5k_1024` warm `7.81 ms` — all `0.0` Rust heap allocs/frame and under the `8.33 ms` 120 Hz budget; promoted `tools/bench` to `L3` in `docs/progress.json`.
+
+---
+
 ## `nv.native_component` Mount-Time Resource Fix & Live GTK4 / Qt6 (Widgets + Quick) Host Verification
 
 - **Root-cause C++ `NativeViewComponent::mount_batch` resource lookup fix**:

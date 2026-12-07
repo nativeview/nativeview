@@ -1210,12 +1210,9 @@
       },
       {
         "id": "bench",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep-and-harden",
-        "summary": "Criterion benchmark suites (abi, reactive_view, backends, interop) and WASM/Brotli bundle-size budget verifier.",
-        "gaps": [
-          "No automated GPU Skia benchmark driver yet (live browser DOM sync: `web-dom-bench`)."
-        ]
+        "summary": "Criterion benchmark suites (abi, reactive_view, backends, interop, skia_plugins, skia_gpu hardware Metal/Vulkan/D3D12 driver with SyncCpu::Yes & CountingAlloc 0-alloc steady-state verification), live browser DOM sync bench (`web-dom-bench`), and WASM/Brotli bundle-size budget verifier."
       },
       {
         "id": "bench-schema",

@@ -8,6 +8,12 @@ publish = false
 [lib]
 bench = false
 
+[features]
+default = []
+skia-metal = ["nativeview-backend-skia/skia-metal"]
+skia-vulkan = ["nativeview-backend-skia/skia-vulkan"]
+skia-d3d = ["nativeview-backend-skia/skia-d3d"]
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-hash = { workspace = true }
@@ -79,6 +85,12 @@ harness = false
 
 [[bench]]
 name = "skia_plugins"
+path = "benches/skia/plugins.rs"
+harness = false
+
+[[bench]]
+name = "skia_gpu"
+path = "benches/skia/gpu.rs"
 harness = false
 
 [[bench]]

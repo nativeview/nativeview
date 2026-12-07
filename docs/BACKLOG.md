@@ -47,7 +47,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - Run the Direct2D `nv.svg` pixel suite (`d2d_svg.cpp`) live on Windows (`samuel-pc`).
 
 - [ ] **Skia renderer: promote hot plugin pictures to GPU textures only if replay is the bottleneck ([INV:plugins-native-skia])**
-  - The picture cache is verified and finished (see CHANGELOG); `skia_plugins` shows warm SVG complex 1024 / canvas stress5k 1024 frames dominated by picture replay. Cache a texture per hot node only if a GPU (`skia-metal`) profile confirms replay, not upload or layout, dominates.
+  - The picture cache is verified and finished (see CHANGELOG). Automated Apple Silicon Metal GPU runs (`cargo bench -p nativeview-bench --features skia-metal --bench skia_gpu`, `SyncCpu::Yes`, `0.0` Rust allocs/frame warm) measure `svg_complex/1024` warm at `1.32 ms` (vs `10.75 ms` cold), `svg_icons64/24` warm at `512.5 µs`, `ui_cards/1k_cards` warm at `4.00 ms`, and `canvas_recorded/stress5k_1024` warm at `7.81 ms` (all under the `8.33 ms` 120 Hz frame budget). Cache a texture per hot node only if a heavier GPU workload confirms replay, not upload or layout, dominates.
 
 - [ ] **Direct-First Hybrid FFI, Generic `ByteTransport`, Lock-Free `ServiceSlots` & Host-Service Decoupling (Windows MSVC Verification; Phases 1–5 landed)**
   - **Live Windows MSVC verification**: run live MSVC `/W4 /WX` verification of `packages/modules/*/windows` + `hosts/windows-shell` on `samuel-pc`.
