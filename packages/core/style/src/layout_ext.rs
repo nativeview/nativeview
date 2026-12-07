@@ -150,6 +150,13 @@ impl TypedStyle {
         self.container_type(ContainerType::Size)
     }
 
+    /// CSS `container-name`: names this query container for `@container <name> (...)` rules.
+    #[inline]
+    pub fn container_name(mut self, name: impl Into<std::borrow::Cow<'static, str>>) -> Self {
+        self.container_name = Some(name.into());
+        self
+    }
+
     // --- CSS Grid ---
 
     #[inline]

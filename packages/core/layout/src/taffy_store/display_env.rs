@@ -6,8 +6,10 @@ macro_rules! display_env {
     ($layout:expr, $interaction:expr) => {
         crate::DisplayEnv {
             media: ($layout.responsive_node_count > 0).then_some(&$layout.media_env),
-            container_envs: ($layout.container_node_count > 0)
-                .then_some(&$layout.resolved_container_env),
+            container_scopes: ($layout.container_node_count > 0)
+                .then_some(&$layout.resolved_container_scope),
+            container_records: ($layout.container_node_count > 0)
+                .then_some(&$layout.container_records),
             interaction: $interaction,
         }
     };

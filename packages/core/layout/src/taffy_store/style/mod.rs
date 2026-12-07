@@ -4,7 +4,7 @@
 use std::cell::Ref;
 
 use nativeview_abi::define_bitflags;
-use nativeview_store::{Length, NodeId, NodeStore, NvTable, Word};
+use nativeview_store::{ContainerUnit, Length, NodeId, NodeStore, NvTable, Word};
 use nativeview_tables::tables::{
     AlignContent as NvAlignContent, AlignItems as NvAlignItems, AlignSelf as NvAlignSelf,
     BoxSizing as NvBoxSizing, ContainerType, Display as NvDisplay,
@@ -56,7 +56,9 @@ pub(crate) enum LayoutSource<'a> {
 pub(crate) struct StyleView<'a> {
     pub(crate) store: &'a NodeStore,
     pub(crate) source: LayoutSource<'a>,
-    pub(crate) viewport: (f32, f32),
+    /// Container-query length basis `(cq_w, cq_h)`: enclosing container's content-box axes,
+    /// falling back to viewport `(vw, vh)` per CSS Containment 3 §6 (on root, equals viewport).
+    pub(crate) cq_basis: (f32, f32),
     pub(crate) id: NodeId,
     /// The shared effective-box cascade (`responsive` + live pseudo-state) for this node.
     pub(crate) effective: EffectiveBox,
@@ -135,33 +137,49 @@ impl<'a> StyleView<'a> {
     }
 
     #[inline(always)]
-    pub(crate) fn dim(l: Length) -> Dimension {
+    fn resolve_cq(&self, l: Length) -> Option<f32> {
+        let unit = l.container_unit()?;
+        let basis = match unit {
+            ContainerUnit::Cqw | ContainerUnit::Cqi => self.cq_basis.0,
+            ContainerUnit::Cqh | ContainerUnit::Cqb => self.cq_basis.1,
+        };
+        Some(l.value() * basis / 100.0)
+    }
+
+    #[inline(always)]
+    pub(crate) fn dim(&self, l: Length) -> Dimension {
         if l.is_points() {
             Dimension::length(l.value())
         } else if l.is_percent() {
             Dimension::percent(l.value() / 100.0)
+        } else if let Some(px) = self.resolve_cq(l) {
+            Dimension::length(px)
         } else {
             Dimension::auto()
         }
     }
 
     #[inline(always)]
-    pub(crate) fn lpa(l: Length) -> LengthPercentageAuto {
+    pub(crate) fn lpa(&self, l: Length) -> LengthPercentageAuto {
         if l.is_points() {
             LengthPercentageAuto::length(l.value())
         } else if l.is_percent() {
             LengthPercentageAuto::percent(l.value() / 100.0)
+        } else if let Some(px) = self.resolve_cq(l) {
+            LengthPercentageAuto::length(px)
         } else {
             LengthPercentageAuto::auto()
         }
     }
 
     #[inline(always)]
-    pub(crate) fn lp(l: Length) -> LengthPercentage {
+    pub(crate) fn lp(&self, l: Length) -> LengthPercentage {
         if l.is_percent() {
             LengthPercentage::percent(l.value() / 100.0)
         } else if l.is_points() {
             LengthPercentage::length(l.value())
+        } else if let Some(px) = self.resolve_cq(l) {
+            LengthPercentage::length(px)
         } else {
             LengthPercentage::length(0.0)
         }
@@ -277,10 +295,10 @@ impl CoreStyle for StyleView<'_> {
             return Rect::auto();
         }
         Rect {
-            top: Self::lpa(l.inset_top()),
-            right: Self::lpa(l.inset_right()),
-            bottom: Self::lpa(l.inset_bottom()),
-            left: Self::lpa(l.inset_left()),
+            top: self.lpa(l.inset_top()),
+            right: self.lpa(l.inset_right()),
+            bottom: self.lpa(l.inset_bottom()),
+            left: self.lpa(l.inset_left()),
         }
     }
 
@@ -288,14 +306,14 @@ impl CoreStyle for StyleView<'_> {
     fn size(&self) -> Size<Dimension> {
         if self.is_root() && self.flags.contains(StyleViewFlags::ROOT_FILLS_VIEWPORT) {
             return Size {
-                width: Dimension::length(self.viewport.0),
-                height: Dimension::length(self.viewport.1),
+                width: Dimension::length(self.cq_basis.0),
+                height: Dimension::length(self.cq_basis.1),
             };
         }
         let l = self.layout();
         Size {
-            width: Self::dim(l.width()),
-            height: Self::dim(l.height()),
+            width: self.dim(l.width()),
+            height: self.dim(l.height()),
         }
     }
 
@@ -303,8 +321,8 @@ impl CoreStyle for StyleView<'_> {
     fn min_size(&self) -> Size<LengthPercentageAuto> {
         let l = self.layout();
         Size {
-            width: Self::lpa(l.min_width()),
-            height: Self::lpa(l.min_height()),
+            width: self.lpa(l.min_width()),
+            height: self.lpa(l.min_height()),
         }
     }
 
@@ -312,8 +330,8 @@ impl CoreStyle for StyleView<'_> {
     fn max_size(&self) -> Size<LengthPercentageAuto> {
         let l = self.layout();
         Size {
-            width: Self::lpa(l.max_width()),
-            height: Self::lpa(l.max_height()),
+            width: self.lpa(l.max_width()),
+            height: self.lpa(l.max_height()),
         }
     }
 
@@ -333,10 +351,10 @@ impl CoreStyle for StyleView<'_> {
             (l.margin_left(), l.margin_right())
         };
         Rect {
-            top: Self::lpa(l.margin_top()),
-            right: Self::lpa(right),
-            bottom: Self::lpa(l.margin_bottom()),
-            left: Self::lpa(left),
+            top: self.lpa(l.margin_top()),
+            right: self.lpa(right),
+            bottom: self.lpa(l.margin_bottom()),
+            left: self.lpa(left),
         }
     }
 
@@ -349,10 +367,10 @@ impl CoreStyle for StyleView<'_> {
             (l.padding_left(), l.padding_right())
         };
         Rect {
-            top: Self::lp(l.padding_top()),
-            right: Self::lp(right),
-            bottom: Self::lp(l.padding_bottom()),
-            left: Self::lp(left),
+            top: self.lp(l.padding_top()),
+            right: self.lp(right),
+            bottom: self.lp(l.padding_bottom()),
+            left: self.lp(left),
         }
     }
 
@@ -391,8 +409,8 @@ impl FlexboxContainerStyle for StyleView<'_> {
     fn gap(&self) -> Size<LengthPercentage> {
         let l = self.layout();
         Size {
-            width: Self::lp(l.column_gap()),
-            height: Self::lp(l.row_gap()),
+            width: self.lp(l.column_gap()),
+            height: self.lp(l.row_gap()),
         }
     }
 
@@ -436,7 +454,7 @@ impl FlexboxContainerStyle for StyleView<'_> {
 impl FlexboxItemStyle for StyleView<'_> {
     #[inline]
     fn flex_basis(&self) -> Dimension {
-        Self::dim(self.layout().flex_basis())
+        self.dim(self.layout().flex_basis())
     }
 
     #[inline]

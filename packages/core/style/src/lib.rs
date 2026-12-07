@@ -119,6 +119,7 @@ pub struct TypedStyle {
     pub transform: Option<Transform2D>,
     pub background_fill: Option<BackgroundFill>,
     pub show_on: Option<MediaQuery>,
+    pub container_name: Option<Cow<'static, str>>,
     pub(crate) responsive: Option<Arc<Vec<PendingResponsiveRule>>>,
     pub(crate) container_rules: Option<Arc<Vec<PendingContainerRule>>>,
     pub cursor: Option<CursorKind>,
@@ -169,6 +170,7 @@ impl TypedStyle {
             transform: None,
             background_fill: None,
             show_on: None,
+            container_name: None,
             responsive: None,
             container_rules: None,
             cursor: None,
@@ -284,6 +286,10 @@ impl TypedStyle {
             Dimension::Auto => Dimension::Auto,
             Dimension::Points(v) => Dimension::Points(Self::sanitize(v)),
             Dimension::Percent(v) => Dimension::Percent(Self::sanitize(v)),
+            Dimension::Cqw(v) => Dimension::Cqw(Self::sanitize(v)),
+            Dimension::Cqh(v) => Dimension::Cqh(Self::sanitize(v)),
+            Dimension::Cqi(v) => Dimension::Cqi(Self::sanitize(v)),
+            Dimension::Cqb(v) => Dimension::Cqb(Self::sanitize(v)),
         }
     }
 

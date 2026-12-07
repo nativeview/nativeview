@@ -510,6 +510,11 @@ impl TypedStyle {
                 },
             );
         }
+        if let Some(ref cname) = self.container_name
+            && !prev.is_some_and(|p| p.container_name.as_deref() == Some(cname.as_ref()))
+        {
+            tx.edit::<Responsive>(node).container_name(cname.as_ref());
+        }
         if (ov_extra & OVERRIDE_CONTAINER_RULES == 0)
             && let Some(ref rules) = self.container_rules
             && !rules.is_empty()
@@ -518,8 +523,11 @@ impl TypedStyle {
         {
             commit_staged_rules(
                 tx,
-                rules.iter().map(|r| (r.query, &r.patch)),
-                ContainerRule::new,
+                rules.iter().map(|r| ((r.query, r.name.as_ref()), &r.patch)),
+                |(query, name), patch| match name {
+                    Some(n) => ContainerRule::named(Arc::clone(n), query, patch),
+                    None => ContainerRule::new(query, patch),
+                },
                 |tx, lowered| {
                     tx.edit::<Responsive>(node)
                         .container_rules(Some(&ContainerRules(lowered)));

@@ -43,7 +43,7 @@ impl ParagraphStore {
             None => resolve_inherited_text(store, pid, parent_text),
         };
         // Inline runs resolve `@container` against the paragraph root's nearest container.
-        let run_cenv = responsive.map(|env| (env.container_env_of)(pid));
+        let run_scope = responsive.map(|env| (env.container_scope_of)(pid));
         let mut root_bg = Rgba::TRANSPARENT;
         let mut root_hidden = false;
         apply_interaction_state_rules(
@@ -165,16 +165,23 @@ impl ParagraphStore {
                 if is_inline_node_interactive(store, nid) {
                     frame.is_interactive = true;
                 }
-                if let (Some(env), Some(cenv)) = (responsive, run_cenv) {
-                    visit_node_responsive_patches(store, nid, env.media, cenv, |_, pv| {
-                        apply_patch_to_resolved_text_style(pv, &mut frame.style);
-                        if let Some(bg) = pv.get_prop(Visual::BACKGROUND) {
-                            frame.background = bg;
-                        }
-                        if let Some(vis) = pv.get_prop(Visual::VISIBILITY) {
-                            frame.hidden = vis.resolve(frame.hidden);
-                        }
-                    });
+                if let (Some(env), Some(scope)) = (responsive, run_scope) {
+                    visit_node_responsive_patches(
+                        store,
+                        nid,
+                        env.media,
+                        scope,
+                        env.container_records,
+                        |_, pv| {
+                            apply_patch_to_resolved_text_style(pv, &mut frame.style);
+                            if let Some(bg) = pv.get_prop(Visual::BACKGROUND) {
+                                frame.background = bg;
+                            }
+                            if let Some(vis) = pv.get_prop(Visual::VISIBILITY) {
+                                frame.hidden = vis.resolve(frame.hidden);
+                            }
+                        },
+                    );
                 }
                 apply_interaction_state_rules(
                     store,

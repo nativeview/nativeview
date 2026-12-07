@@ -88,7 +88,7 @@ impl TaffyStoreLayout {
 
     #[inline]
     pub fn resolved_container_env(&self, id: NodeId) -> ContainerEnv {
-        committed_container_env(&self.resolved_container_env, id)
+        committed_container_env(&self.resolved_container_scope, id)
     }
 
     /// Whether per-node container scope buffers are currently allocated.

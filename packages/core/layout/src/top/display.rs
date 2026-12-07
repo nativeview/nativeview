@@ -5,13 +5,14 @@
 
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
-use nativeview_tables::container::ContainerEnv;
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
 use nativeview_tables::semantics::SemanticStyleOracle;
 use nativeview_tables::tables::Display;
 
 use crate::scene::{EffectiveBox, ResponsivePatches, StyleCascade};
-use crate::taffy_store::container::scope::{GenSlots, committed_container_env};
+use crate::taffy_store::container::scope::{
+    ContainerRecord, ContainerScope, GenSlots, committed_container_scope,
+};
 use crate::taffy_store::responsive::{is_node_show_on_hidden, visit_node_responsive_patches};
 
 /// Committed cascade inputs. `Default` resolves the static rows only (engines without
@@ -20,8 +21,10 @@ use crate::taffy_store::responsive::{is_node_show_on_hidden, visit_node_responsi
 pub struct DisplayEnv<'a> {
     /// `@media` / `show_on` environment; `None` ignores `Responsive` rows.
     pub media: Option<&'a MediaEnv>,
-    /// Committed per-node `@container` envs of the last pass (engine-internal).
-    pub(crate) container_envs: Option<&'a GenSlots<ContainerEnv>>,
+    /// Committed per-node `@container` scopes of the last pass (engine-internal).
+    pub(crate) container_scopes: Option<&'a GenSlots<ContainerScope>>,
+    /// Committed per-container records of the last pass (for named `@container <name>` queries).
+    pub(crate) container_records: Option<&'a GenSlots<ContainerRecord>>,
     /// Live pseudo-state for `StateRules` patches.
     pub interaction: Option<&'a InteractionTracker>,
 }
@@ -78,10 +81,12 @@ impl ResponsivePatches for DisplayEnv<'_> {
         f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
     ) {
         let Some(media) = self.media else { return };
-        let cenv = self
-            .container_envs
-            .map_or(ContainerEnv::NONE, |envs| committed_container_env(envs, id));
-        visit_node_responsive_patches(store, id, media, cenv, f);
+        let scope = self
+            .container_scopes
+            .map_or(ContainerScope::default(), |scopes| {
+                committed_container_scope(scopes, id)
+            });
+        visit_node_responsive_patches(store, id, media, scope, self.container_records, f);
     }
 
     #[inline]

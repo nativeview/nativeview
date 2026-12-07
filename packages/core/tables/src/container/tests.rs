@@ -86,7 +86,8 @@ fn container_rules_validation_rejects_corrupt_and_empty_queries() {
         v
     };
     assert!(!ContainerRules::validate(&make_raw(0, 0, 0))); // empty query
-    assert!(!ContainerRules::validate(&make_raw(0, 0, 1 << 4))); // unknown flag bit
+    assert!(!ContainerRules::validate(&make_raw(0, 0, 1 << 4))); // HAS_NAME with empty query + no name words
+    assert!(!ContainerRules::validate(&make_raw(400, 0, u32::from(CONTAINER_FLAG_HAS_MIN_WIDTH) | (1 << 5)))); // unknown flag bit
     assert!(!ContainerRules::validate(&make_raw(
         400,
         0,
@@ -142,4 +143,88 @@ fn container_rules_validation_rejects_corrupt_and_empty_queries() {
     let mut visited = Vec::new();
     ContainerRules::child_resources(&buf, &mut |id| visited.push(id));
     assert_eq!(visited, vec![child_id]);
+}
+
+#[test]
+fn container_name_validation_and_named_rule_wire_roundtrip() {
+    for valid in ["sidebar", "card-1", "_panel", "-webkit-box", "A_Z-09"] {
+        assert!(is_valid_container_name(valid), "{valid:?} should be valid");
+        assert_ne!(container_name_key(valid).0, 0);
+    }
+    for invalid in [
+        "",
+        "none",
+        "NONE",
+        "and",
+        "Not",
+        "OR",
+        "1card",
+        "-1card",
+        "--custom",
+        "-",
+        "foo bar",
+        "foo;color:red",
+        "foo{x}",
+        "foo(1)",
+        "card\nbody",
+        &"a".repeat(MAX_CONTAINER_NAME_BYTES + 1),
+    ] {
+        assert!(!is_valid_container_name(invalid), "{invalid:?} must be rejected");
+        assert_eq!(container_name_key(invalid), Key64(0));
+    }
+
+    // Producer rejects invalid names without mutating `out`.
+    let mut bad_buf = Vec::new();
+    let bad = ContainerRules::new(vec![ContainerRule::named(
+        "foo;color:red",
+        ContainerQuery::min_width(400),
+        RowPatch::new().opacity(0.5),
+    )]);
+    assert!(!bad.write_words(&mut bad_buf));
+    assert_eq!(bad_buf.capacity(), 0);
+
+    // Mixed named + unnamed roundtrip through flat words.
+    let child_id = ResourceId::new(88, 2);
+    let rules = ContainerRules::new(vec![
+        ContainerRule::named(
+            "sidebar",
+            ContainerQuery::min_width(480),
+            RowPatch::new().opacity(0.6).grid_cols_id(child_id),
+        ),
+        ContainerRule::new(ContainerQuery::max_width(300), RowPatch::new().opacity(0.4)),
+    ]);
+    let mut buf = Vec::new();
+    assert!(rules.write_words(&mut buf));
+    assert!(ContainerRules::validate(&buf));
+    let vw = ValidatedWords::<ContainerRules>::try_new(&buf).unwrap();
+    let view = ContainerRules::view(vw);
+    assert_eq!(view.len(), 2);
+    let items: Vec<_> = view.iter_named().collect();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].name.as_ref().map(ContainerNameBuf::as_str), Some("sidebar"));
+    assert_eq!(items[0].name_key, container_name_key("sidebar"));
+    assert!(items[0].query.has_name());
+    assert_eq!(items[0].patch.get_prop(Visual::OPACITY), Some(0.6));
+    assert_eq!(items[1].name, None);
+    assert_eq!(items[1].name_key, Key64(0));
+    assert!(!items[1].query.has_name());
+    assert_eq!(items[1].patch.get_prop(Visual::OPACITY), Some(0.4));
+
+    let mut visited = Vec::new();
+    ContainerRules::child_resources(&buf, &mut |id| visited.push(id));
+    assert_eq!(visited, vec![child_id]);
+
+    // Corrupting hash, pad byte, or name byte fails wire validation.
+    let mut bad_hash = buf.clone();
+    bad_hash[4] ^= 1;
+    assert!(!ContainerRules::validate(&bad_hash));
+
+    let mut bad_pad = buf.clone();
+    // "sidebar" is 7 bytes -> 2 words at indices 7, 8; top byte of word 8 is a pad byte.
+    bad_pad[8] |= 0xFF00_0000;
+    assert!(!ContainerRules::validate(&bad_pad));
+
+    let mut truncated = buf[..6].to_vec();
+    assert!(!ContainerRules::validate(&truncated));
+    truncated.clear();
 }

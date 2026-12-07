@@ -7,13 +7,14 @@
 //! cap). Ancestors and out-of-flow boxes find their scope through one flat-tree walk over the
 //! per-container [`ContainerRecord`]s ([`nearest_container_record`]).
 
+use nativeview_abi::Key64;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::container::ContainerEnv;
-use nativeview_tables::tables::ContainerType;
+use nativeview_tables::container::{ContainerEnv, container_name_key};
+use nativeview_tables::tables::{ContainerType, Responsive};
 
 use crate::MAX_TREE_DEPTH;
 
-use super::super::responsive::container_env_hash;
+use super::super::responsive::{container_env_hash, mix64};
 
 /// Occupancy tag of a [`GenSlots`] slot: `EMPTY`, or the writing node's generation + 1 (node
 /// generations start at 0, so the generation alone cannot double as the empty marker).
@@ -120,36 +121,106 @@ pub(crate) struct PaddingBorder {
 }
 
 /// What descendants of a point in the tree resolve `@container` rules against, plus a chain hash
-/// folding every enclosing container's env (the O(1) cache key of responsive subtrees).
+/// folding every enclosing container's env and name (the O(1) cache key of responsive subtrees)
+/// and the nearest enclosing container node id (head of the `ContainerRecord::parent_container`
+/// chain for named `@container <name>` queries).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct ContainerScope {
     pub(crate) env: ContainerEnv,
     pub(crate) chain: u64,
+    pub(crate) nearest: NodeId,
 }
 
 impl ContainerScope {
-    /// The scope inside a `ct` container with border box `(w, h)` sitting in `self`.
+    /// The scope inside a `ct` container `owner` (with optional `name_key`) whose border box is
+    /// `(w, h)` sitting in `self`.
     #[inline]
-    pub(crate) fn nested(self, ct: ContainerType, w: f32, h: f32, pb: PaddingBorder) -> Self {
+    pub(crate) fn nested(
+        self,
+        owner: NodeId,
+        ct: ContainerType,
+        w: f32,
+        h: f32,
+        pb: PaddingBorder,
+        name_key: Key64,
+    ) -> Self {
         if ct == ContainerType::Normal {
             return self;
         }
-        let env = self
-            .env
-            .nested(ct, (w - pb.x).max(0.0), (h - pb.y).max(0.0));
+        let cw = (w - pb.x).max(0.0);
+        let ch = (h - pb.y).max(0.0);
+        let env = self.env.nested(ct, cw, ch);
+        let mut chain = container_env_hash(self.chain, env);
+        if name_key.0 != 0 {
+            let cw_bits = u64::from(if cw == 0.0 { 0.0f32.to_bits() } else { cw.to_bits() });
+            let ch_bits = u64::from(if ch == 0.0 { 0.0f32.to_bits() } else { ch.to_bits() });
+            chain = mix64(mix64(chain, name_key.0), cw_bits | (ch_bits << 32));
+        }
         Self {
             env,
-            chain: container_env_hash(self.chain, env),
+            chain,
+            nearest: owner,
         }
     }
 }
 
-/// Per box-generating container: the scope its descendants see and the padding+border its own
-/// layout resolved (exact under percentage padding, which resolves against the containing block).
+/// Per box-generating container: the scope its descendants see, its own type/content-box/name,
+/// the previous enclosing container id (for O(nesting) named-container lookups), and the
+/// padding+border its own layout resolved.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct ContainerRecord {
     pub(crate) inner: ContainerScope,
     pub(crate) padding_border: PaddingBorder,
+    pub(crate) self_type: ContainerType,
+    pub(crate) self_size: (f32, f32),
+    pub(crate) name_key: Key64,
+    pub(crate) parent_container: NodeId,
+}
+
+/// Reads `id`'s validated `Responsive::container_name` hash (`Key64(0)` when unnamed/invalid).
+#[inline]
+pub(crate) fn container_name_key_of(store: &NodeStore, id: NodeId) -> Key64 {
+    store
+        .try_row::<Responsive>(id)
+        .map_or(Key64(0), |r| container_name_key(r.container_name()))
+}
+
+/// Walks the `ContainerRecord::parent_container` chain starting at `nearest` (zero heap allocs)
+/// to find the nearest ancestor container whose `name_key` matches and whose `self_type` supports
+/// `queries_height`, returning `(width_pt, Some(height_pt) if Size else None)`.
+#[inline]
+pub(crate) fn resolve_named_container(
+    records: &GenSlots<ContainerRecord>,
+    nearest: NodeId,
+    name_key: Key64,
+    queries_height: bool,
+) -> Option<(f32, Option<f32>)> {
+    if name_key.0 == 0 || nearest.is_null() {
+        return None;
+    }
+    let mut cur = nearest;
+    for _ in 0..MAX_TREE_DEPTH {
+        if cur.is_null() {
+            return None;
+        }
+        let rec = records.get(cur)?;
+        if rec.name_key == name_key {
+            let ok = if queries_height {
+                rec.self_type == ContainerType::Size
+            } else {
+                rec.self_type != ContainerType::Normal
+            };
+            if ok {
+                let h = (rec.self_type == ContainerType::Size).then_some(rec.self_size.1);
+                return Some((rec.self_size.0, h));
+            }
+        }
+        if rec.parent_container == cur {
+            return None;
+        }
+        cur = rec.parent_container;
+    }
+    None
 }
 
 /// The innermost container whose children are being laid out, and the scope it itself sees
@@ -167,10 +238,12 @@ impl ActiveContainer {
         inner: ContainerScope {
             env: ContainerEnv::NONE,
             chain: 0,
+            nearest: NodeId::NULL,
         },
         enclosing: ContainerScope {
             env: ContainerEnv::NONE,
             chain: 0,
+            nearest: NodeId::NULL,
         },
     };
 
@@ -231,8 +304,20 @@ pub(crate) fn scope_of(
     nearest_container_record(store, records, id).map_or(ContainerScope::default(), |r| r.inner)
 }
 
+/// Committed scope a node resolved its `@container` rules against (`default` when stale/unset).
+#[inline]
+pub(crate) fn committed_container_scope(
+    scopes: &GenSlots<ContainerScope>,
+    id: NodeId,
+) -> ContainerScope {
+    scopes.get(id).unwrap_or_default()
+}
+
 /// Committed env a node resolved its `@container` rules against (`NONE` when stale/unset).
 #[inline]
-pub(crate) fn committed_container_env(envs: &GenSlots<ContainerEnv>, id: NodeId) -> ContainerEnv {
-    envs.get(id).unwrap_or(ContainerEnv::NONE)
+pub(crate) fn committed_container_env(
+    scopes: &GenSlots<ContainerScope>,
+    id: NodeId,
+) -> ContainerEnv {
+    committed_container_scope(scopes, id).env
 }

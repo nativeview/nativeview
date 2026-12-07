@@ -25,7 +25,6 @@ use std::sync::Arc;
 
 use nativeview_engine::ext::slot_registry::SlotRegistry;
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
-use nativeview_tables::container::ContainerEnv;
 use nativeview_tables::media::MediaEnv;
 
 use crate::{
@@ -40,7 +39,7 @@ use taffy::style::AvailableSpace;
 use taffy::tree::Cache;
 
 use boundary::BoundaryRecord;
-use container::scope::{ActiveContainer, ContainerRecord, GenSlots};
+use container::scope::{ActiveContainer, ContainerRecord, ContainerScope, GenSlots};
 use contents::BoxChildren;
 use dry_run::DryRunScratch;
 use view::LayoutView;
@@ -146,7 +145,7 @@ pub struct TaffyStoreLayout {
     resp_memo_len: RespMemoLen,
     resp_pass_gen: u64,
     /// Lazy buffers allocated ONLY when `responsive_node_count > 0` / `container_node_count > 0`.
-    subtree_has_responsive: Vec<bool>,
+    subtree_has_responsive: Vec<u8>,
     has_responsive_typo: Vec<bool>,
     cached_env_hash: Vec<u64>,
     /// Per container: the scope its descendants see and its padding+border.
@@ -159,8 +158,8 @@ pub struct TaffyStoreLayout {
     full_layout_needed: bool,
     /// Completed boundary-scoped layout passes (diagnostics & test guard).
     boundary_passes: u64,
-    /// Per box: the env its own `@container` rules resolved against in the committed pass.
-    resolved_container_env: GenSlots<ContainerEnv>,
+    /// Per box: the scope its own `@container` rules resolved against in the committed pass.
+    resolved_container_scope: GenSlots<ContainerScope>,
     para_last_env_hash: Vec<u64>,
     /// Scratch paragraphs compiled under the live `@container` env while measuring responsive
     /// typography (the committed store holds the runs of the last committed env).
@@ -253,7 +252,7 @@ impl TaffyStoreLayout {
             dirty_boundaries: Vec::new(),
             full_layout_needed: true,
             boundary_passes: 0,
-            resolved_container_env: GenSlots::default(),
+            resolved_container_scope: GenSlots::default(),
             para_last_env_hash: Vec::new(),
             measure_paragraphs: MeasureParagraphs::default(),
             resp_order_scratch: Vec::new(),
@@ -298,7 +297,7 @@ impl TaffyStoreLayout {
         self.container_records.release();
         self.boundary_records.release();
         self.dirty_boundaries.clear();
-        self.resolved_container_env.release();
+        self.resolved_container_scope.release();
         self.para_last_env_hash.clear();
         self.measure_paragraphs.reset();
         self.resp_order_scratch.clear();

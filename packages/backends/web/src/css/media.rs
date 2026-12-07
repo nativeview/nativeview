@@ -6,7 +6,9 @@ use std::fmt::Write as _;
 use nativeview_abi::ColorScheme;
 use nativeview_tables::media::{MediaPointer, MediaQuery};
 pub use nativeview_tables::media::ConditionalTier;
-use nativeview_tables::container::{ContainerQuery, ContainerRulesView};
+use nativeview_tables::container::{
+    ContainerQuery, ContainerRulesView, is_valid_container_name,
+};
 use nativeview_tables::tables::ResponsiveRulesView;
 use nativeview_store::{NodeStore, RowPatchView};
 
@@ -295,12 +297,22 @@ fn push_show_on_rules(
     }
 }
 
-/// Writes a deterministic CSS `@container` size condition for `query` in range syntax,
-/// `({min} <= width < {max + 1}px)`: exactly the native half-open `ContainerQuery::matches` for
-/// every real width (no `.98px` gap between `max` and `max + 1`).
-pub fn write_container_css_condition(query: &ContainerQuery, out: &mut String) -> bool {
+/// Writes a deterministic CSS `@container` condition with an optional validated container name
+/// (`{name} ({min} <= width < {max + 1}px)`).
+pub fn write_named_container_css_condition(
+    name: Option<&str>,
+    query: &ContainerQuery,
+    out: &mut String,
+) -> bool {
     if !query.is_valid() {
         return false;
+    }
+    if let Some(n) = name {
+        if !is_valid_container_name(n) {
+            return false;
+        }
+        out.push_str(n);
+        out.push(' ');
     }
     let mut first = true;
     for (feature, min, max) in [
@@ -317,6 +329,13 @@ pub fn write_container_css_condition(query: &ContainerQuery, out: &mut String) -
         write_range_clause(out, feature, min.map(u32::from), max.map(|m| u32::from(m) + 1));
     }
     !first
+}
+
+/// Writes a deterministic CSS `@container` size condition for `query` in range syntax,
+/// `({min} <= width < {max + 1}px)`: exactly the native half-open `ContainerQuery::matches` for
+/// every real width (no `.98px` gap between `max` and `max + 1`).
+pub fn write_container_css_condition(query: &ContainerQuery, out: &mut String) -> bool {
+    write_named_container_css_condition(None, query, out)
 }
 
 /// Compiles conditional `(query, patch)` rules into content-addressed rules of `Q`'s tier.
@@ -357,7 +376,25 @@ pub fn compile_node_container_rules_view_with(
     naming: CssClassNaming,
     out: &mut Vec<CompiledConditionalRule>,
 ) {
-    compile_conditional_rules(rules.iter(), store, node_is_contents, naming, out);
+    for rule in rules.iter_named() {
+        if rule.patch.is_empty() {
+            continue;
+        }
+        let mut condition = String::new();
+        let name = rule.name.as_ref().map(|b| b.as_str());
+        if !write_named_container_css_condition(name, &rule.query, &mut condition) {
+            continue;
+        }
+        let mut decls = String::new();
+        write_container_rule_decls(rule.patch, store, node_is_contents, &mut decls);
+        if decls.is_empty() {
+            continue;
+        }
+        push_unique_media(
+            out,
+            CompiledConditionalRule::new_with(naming, ConditionalTier::Container, condition, decls),
+        );
+    }
 }
 
 /// Compiles a zero-copy [`ContainerRulesView`] into content-addressed `@container` rules using

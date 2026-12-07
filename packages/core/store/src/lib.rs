@@ -76,7 +76,7 @@ pub use table::{
     ScalarField, Str, StrProp, TableField, TableSlot, TableValue, MAX_STATIC_TABLE_SLOTS,
 };
 pub use tx::{Transaction, TxCore};
-pub use value::{GridLine, Length, OptWord, Rgba, WordValue};
+pub use value::{ContainerUnit, GridLine, Length, OptWord, Rgba, WordValue};
 
 #[doc(hidden)]
 pub mod __private {

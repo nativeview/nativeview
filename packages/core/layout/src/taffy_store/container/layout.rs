@@ -4,7 +4,6 @@
 use std::cell::Ref;
 
 use nativeview_store::NodeId;
-use nativeview_tables::container::ContainerEnv;
 use nativeview_tables::tables::{ContainerType, Display as NvDisplay};
 use taffy::geometry::Size;
 use taffy::style::Contain;
@@ -17,33 +16,50 @@ use taffy::{
 
 use super::super::boundary::BoundaryLayoutInfo;
 use super::scope::{
-    ActiveContainer, ContainerRecord, ContainerScope, PaddingBorder, scope_of,
+    ActiveContainer, ContainerRecord, ContainerScope, PaddingBorder, container_name_key_of,
+    scope_of,
 };
 use super::super::view::{LayoutView, ix};
 use super::super::responsive::{
-    ResolvedResponsiveStyle, container_env_hash, env_hash, resolve_responsive_style,
+    ResolvedResponsiveStyle, env_hash, mix64, resolve_responsive_style,
 };
-use super::super::responsive::sync::NodeStyleFlags;
+use super::super::responsive::sync::{NodeStyleFlags, SUBTREE_CQ_UNIT};
 
 impl<'s> LayoutView<'s> {
-    /// `id`'s responsive overlay under its active env, resolved once per env and pass and
+    /// Container-query length basis `(cq_w, cq_h)` for `id`, falling back to viewport axes.
+    #[inline(always)]
+    pub(crate) fn cq_basis_of(&self, id: NodeId, is_root: bool) -> (f32, f32) {
+        if is_root {
+            return self.viewport;
+        }
+        let env = self.scope_for(id).env;
+        (
+            env.inline_pt.unwrap_or(self.viewport.0),
+            env.size_pt.map_or(self.viewport.1, |(_, h)| h),
+        )
+    }
+
+    /// `id`'s responsive overlay under its active scope, resolved once per scope and pass and
     /// returned as a shared `Ref` borrow from `id`'s dedicated `RefCell<RespMemo>` slot.
     pub(crate) fn resolved_responsive(&self, id: NodeId) -> Option<Ref<'s, ResolvedResponsiveStyle>> {
-        let cenv = self.scope_for(id).env;
+        let scope = self.scope_for(id);
         let slot = self.resp_memo_slot.get(id.index()).and_then(|s| s.index())?;
         let cell = self.resp_memo.get(slot)?;
-        let key = env_hash(
-            self.media_signature,
-            container_env_hash(self.resp_pass_gen, cenv),
-        );
-        // Fast path: repeated reads of the same node under the same env take only a shared borrow.
+        let key = env_hash(self.media_signature, mix64(self.resp_pass_gen, scope.chain));
+        // Fast path: repeated reads of the same node under the same scope take only a shared borrow.
         {
             let r = cell.borrow();
             if r.0 == key {
                 return Ref::filter_map(r, |m| m.1.as_ref()).ok();
             }
         }
-        let resolved = resolve_responsive_style(self.store, id, &self.media_env, cenv);
+        let resolved = resolve_responsive_style(
+            self.store,
+            id,
+            &self.media_env,
+            scope,
+            Some(self.container_records),
+        );
         *cell.borrow_mut() = (key, resolved);
         Ref::filter_map(cell.borrow(), |m| m.1.as_ref()).ok()
     }
@@ -74,20 +90,31 @@ impl<'s> LayoutView<'s> {
                 .is_some_and(|f| f.contains(NodeStyleFlags::OUT_OF_FLOW))
     }
 
-    /// The env `id`'s `@container` rules resolve against while `id` is an ancestor of the node
+    /// The scope `id`'s `@container` rules resolve against while `id` is an ancestor of the node
     /// being measured: its nearest container ancestor recorded its scope when it was entered in
     /// this very descent (O(depth), no stack scan).
-    pub(crate) fn env_seen_by(&self, id: NodeId) -> ContainerEnv {
+    pub(crate) fn scope_seen_by(&self, id: NodeId) -> ContainerScope {
         if self.container_node_count == 0 {
-            return ContainerEnv::NONE;
+            return ContainerScope::default();
         }
-        scope_of(self.store, self.container_records, id).env
+        scope_of(self.store, self.container_records, id)
     }
 
-    /// O(1) cache key of a responsive subtree rooted at `id`: media signature + container chain.
+    /// O(1) cache key of a responsive subtree rooted at `id`: media signature + container chain
+    /// (plus viewport fallback bits when container-relative units sit outside a container).
     #[inline]
     pub(crate) fn responsive_cache_key(&self, id: NodeId) -> u64 {
-        env_hash(self.media_signature, self.scope_for(id).chain)
+        let scope = self.scope_for(id);
+        let mut chain = scope.chain;
+        if (self.subtree_has_responsive.get(id.index()).copied().unwrap_or(0) & SUBTREE_CQ_UNIT)
+            != 0
+            && (scope.env.inline_pt.is_none() || scope.env.size_pt.is_none())
+        {
+            let vw = u64::from(self.viewport.0.to_bits());
+            let vh = u64::from(self.viewport.1.to_bits());
+            chain = mix64(chain, vw | (vh << 32));
+        }
+        env_hash(self.media_signature, chain)
     }
 
     /// Lays out an out-of-flow box under its flat-tree ancestor container's full scope (env and
@@ -164,11 +191,17 @@ impl<'s> LayoutView<'s> {
                     x: pb.width,
                     y: pb.height,
                 };
-                let inner = tree.scope_for(id).nested(
+                let enclosing = tree.scope_for(id);
+                let name_key = container_name_key_of(tree.store, id);
+                let cw = (contained.size.width - padding_border.x).max(0.0);
+                let ch = (contained.size.height - padding_border.y).max(0.0);
+                let inner = enclosing.nested(
+                    id,
                     p_ct,
                     contained.size.width,
                     contained.size.height,
                     padding_border,
+                    name_key,
                 );
                 inputs.known_dimensions.width = Some(contained.size.width);
                 inputs.known_dimensions_are_definite.width = true;
@@ -176,13 +209,17 @@ impl<'s> LayoutView<'s> {
                     inputs.known_dimensions.height = Some(contained.size.height);
                     inputs.known_dimensions_are_definite.height = true;
                 }
-                // Recorded on every entry so ancestor lookups (`env_seen_by`, out-of-flow
-                // descendants) read the scope of this very descent.
+                // Recorded on every entry so ancestor lookups (`scope_seen_by`, out-of-flow
+                // descendants, named `@container <name>`) read the scope of this very descent.
                 tree.container_records.set(
                     id,
                     ContainerRecord {
                         inner,
                         padding_border,
+                        self_type: p_ct,
+                        self_size: (cw, ch),
+                        name_key,
+                        parent_container: enclosing.nearest,
                     },
                 );
                 if has_children {

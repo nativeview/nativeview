@@ -4,9 +4,41 @@ use nativeview_abi::table::{FieldKind, OptEncoding};
 
 use super::{OptWord, WordValue};
 
-/// CSS / Flexbox length packed in one word: `f32` bits with the 2-bit unit tag in the low mantissa
-/// bits (`00` points, `01` percent, `10` auto). Quantization is `< 2^-21` relative — sub-micro-pixel
-/// for UI magnitudes, exact for integers and halves.
+/// Container-query-relative CSS length unit (CSS Containment Level 3 §6).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ContainerUnit {
+    /// 1% of a query container's width (`cqw`).
+    Cqw = 1,
+    /// 1% of a query container's height (`cqh`).
+    Cqh = 2,
+    /// 1% of a query container's inline size (`cqi`).
+    Cqi = 3,
+    /// 1% of a query container's block size (`cqb`).
+    Cqb = 4,
+}
+
+impl ContainerUnit {
+    #[inline(always)]
+    pub const fn css_suffix(self) -> &'static str {
+        match self {
+            Self::Cqw => "cqw",
+            Self::Cqh => "cqh",
+            Self::Cqi => "cqi",
+            Self::Cqb => "cqb",
+        }
+    }
+
+    #[inline(always)]
+    pub const fn is_block_axis(self) -> bool {
+        matches!(self, Self::Cqh | Self::Cqb)
+    }
+}
+
+/// CSS / Flexbox length packed in one word: `f32` bits with a 2-bit primary tag in the low
+/// mantissa bits (`00` points, `01` percent, `10` auto / container-query unit, `11` `Option`
+/// niche). Primary tag `10` sub-tags bits `2..=4` (`000` auto, `001` cqw, `010` cqh, `011` cqi,
+/// `100` cqb), keeping `Option<Length>`'s `TagXor` niche and 1-word ABI unchanged.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Length(pub u32);
@@ -15,9 +47,16 @@ impl Length {
     const TAG_MASK: u32 = 0b11;
     const TAG_POINTS: u32 = 0b00;
     const TAG_PERCENT: u32 = 0b01;
-    const TAG_AUTO: u32 = 0b10;
+    const TAG_EXT: u32 = 0b10;
 
-    pub const AUTO: Self = Self(Self::TAG_AUTO);
+    const EXT_MASK: u32 = 0b1_1111;
+    const EXT_AUTO: u32 = 0b0_0010;
+    const EXT_CQW: u32 = 0b0_0110;
+    const EXT_CQH: u32 = 0b0_1010;
+    const EXT_CQI: u32 = 0b0_1110;
+    const EXT_CQB: u32 = 0b1_0010;
+
+    pub const AUTO: Self = Self(Self::EXT_AUTO);
     pub const ZERO: Self = Self(0);
 
     #[inline(always)]
@@ -30,8 +69,22 @@ impl Length {
         if (bits & 0x7FFF_FFFF) >= 0x7F7F_FFFE {
             return bits & !Self::TAG_MASK;
         }
-        // Round to nearest multiple of 4 ulps so the tag bits are free.
+        // Round to nearest multiple of 4 ulps so the 2 tag bits are free.
         (bits.wrapping_add(2)) & !Self::TAG_MASK
+    }
+
+    #[inline(always)]
+    const fn quantize_ext(v: f32) -> u32 {
+        if !v.is_finite() || v == 0.0 {
+            return 0;
+        }
+        let bits = v.to_bits();
+        // Avoid exponent overflow into +/-Inf when adding 16 ulps near f32::MAX.
+        if (bits & 0x7FFF_FFFF) >= 0x7F7F_FFF0 {
+            return bits & !Self::EXT_MASK;
+        }
+        // Round to nearest multiple of 32 ulps (18-bit mantissa: exact integers <= 262,144).
+        (bits.wrapping_add(16)) & !Self::EXT_MASK
     }
 
     #[inline(always)]
@@ -45,14 +98,46 @@ impl Length {
         Self(Self::quantize(v) | Self::TAG_PERCENT)
     }
 
+    /// `cqw(50.0)` is `50cqw` (50% of the enclosing query container's width).
+    #[inline(always)]
+    pub const fn cqw(v: f32) -> Self {
+        Self(Self::quantize_ext(v) | Self::EXT_CQW)
+    }
+
+    /// `cqh(50.0)` is `50cqh` (50% of the enclosing `size` query container's height).
+    #[inline(always)]
+    pub const fn cqh(v: f32) -> Self {
+        Self(Self::quantize_ext(v) | Self::EXT_CQH)
+    }
+
+    /// `cqi(50.0)` is `50cqi` (50% of the enclosing query container's inline size).
+    #[inline(always)]
+    pub const fn cqi(v: f32) -> Self {
+        Self(Self::quantize_ext(v) | Self::EXT_CQI)
+    }
+
+    /// `cqb(50.0)` is `50cqb` (50% of the enclosing `size` query container's block size).
+    #[inline(always)]
+    pub const fn cqb(v: f32) -> Self {
+        Self(Self::quantize_ext(v) | Self::EXT_CQB)
+    }
+
     #[inline(always)]
     pub const fn value(self) -> f32 {
-        f32::from_bits(self.0 & !Self::TAG_MASK)
+        if self.0 & Self::TAG_MASK == Self::TAG_EXT {
+            if self.0 & Self::EXT_MASK == Self::EXT_AUTO {
+                0.0
+            } else {
+                f32::from_bits(self.0 & !Self::EXT_MASK)
+            }
+        } else {
+            f32::from_bits(self.0 & !Self::TAG_MASK)
+        }
     }
 
     #[inline(always)]
     pub const fn is_auto(self) -> bool {
-        self.0 & Self::TAG_MASK == Self::TAG_AUTO
+        self.0 & Self::EXT_MASK == Self::EXT_AUTO
     }
 
     #[inline(always)]
@@ -66,17 +151,37 @@ impl Length {
     }
 
     #[inline(always)]
+    pub const fn container_unit(self) -> Option<ContainerUnit> {
+        match self.0 & Self::EXT_MASK {
+            Self::EXT_CQW => Some(ContainerUnit::Cqw),
+            Self::EXT_CQH => Some(ContainerUnit::Cqh),
+            Self::EXT_CQI => Some(ContainerUnit::Cqi),
+            Self::EXT_CQB => Some(ContainerUnit::Cqb),
+            _ => None,
+        }
+    }
+
+    #[inline(always)]
+    pub const fn is_container_relative(self) -> bool {
+        self.container_unit().is_some()
+    }
+
+    #[inline(always)]
     pub const fn to_word(self) -> u32 {
         self.0
     }
 
     #[inline(always)]
     pub const fn from_word(bits: u32) -> Self {
-        // Tag `11` is unused: normalize to auto so every pattern is valid.
-        if bits & Self::TAG_MASK == Self::TAG_MASK {
-            Self::AUTO
-        } else {
-            Self(bits)
+        match bits & Self::TAG_MASK {
+            Self::TAG_POINTS | Self::TAG_PERCENT => Self(bits),
+            Self::TAG_EXT => match bits & Self::EXT_MASK {
+                Self::EXT_AUTO => Self::AUTO,
+                Self::EXT_CQW | Self::EXT_CQH | Self::EXT_CQI | Self::EXT_CQB => Self(bits),
+                _ => Self::AUTO,
+            },
+            // Tag `11` is unused: normalize to auto so every pattern is valid.
+            _ => Self::AUTO,
         }
     }
 
@@ -85,7 +190,7 @@ impl Length {
     pub const fn opt_to_word(v: Option<Self>) -> u32 {
         match v {
             None => 0,
-            // Valid tags are {00, 01, 10}; XORing with 0b11 maps them to {11, 10, 01},
+            // Valid low tags are {00, 01, 10}; XORing with 0b11 maps them to {11, 10, 01},
             // guaranteeing non-zero low tag bits so `0` is strictly `None`.
             Some(l) => Self::from_word(l.0).0 ^ Self::TAG_MASK,
         }
@@ -98,17 +203,44 @@ impl Length {
             nativeview_abi::Dimension::Points(self.value())
         } else if self.is_percent() {
             nativeview_abi::Dimension::Percent(self.value())
+        } else if let Some(u) = self.container_unit() {
+            match u {
+                ContainerUnit::Cqw => nativeview_abi::Dimension::Cqw(self.value()),
+                ContainerUnit::Cqh => nativeview_abi::Dimension::Cqh(self.value()),
+                ContainerUnit::Cqi => nativeview_abi::Dimension::Cqi(self.value()),
+                ContainerUnit::Cqb => nativeview_abi::Dimension::Cqb(self.value()),
+            }
         } else {
             nativeview_abi::Dimension::Auto
         }
     }
 
-    /// Resolves against `basis` (percent base); `None` for `auto`.
+    /// Resolves against `basis` (percent base); `None` for `auto` or container-relative units.
     #[inline]
     pub fn resolve(self, basis: f32) -> Option<f32> {
         match self.0 & Self::TAG_MASK {
             Self::TAG_POINTS => Some(self.value()),
             Self::TAG_PERCENT => Some(self.value() * basis / 100.0),
+            _ => None,
+        }
+    }
+
+    /// Resolves against `basis` (percent base) and `(container_w, container_h)` (query container
+    /// content-box size, or small viewport fallback per CSS Containment 3 §6); `None` for `auto`.
+    #[inline]
+    pub fn resolve_with_container(
+        self,
+        basis: f32,
+        container_w: f32,
+        container_h: f32,
+    ) -> Option<f32> {
+        match self.0 & Self::TAG_MASK {
+            Self::TAG_POINTS => Some(self.value()),
+            Self::TAG_PERCENT => Some(self.value() * basis / 100.0),
+            Self::TAG_EXT => match self.container_unit()? {
+                ContainerUnit::Cqw | ContainerUnit::Cqi => Some(self.value() * container_w / 100.0),
+                ContainerUnit::Cqh | ContainerUnit::Cqb => Some(self.value() * container_h / 100.0),
+            },
             _ => None,
         }
     }
@@ -202,5 +334,44 @@ mod tests {
         assert_eq!(Length::percent(75.0).to_dimension(), nativeview_abi::Dimension::Percent(75.0));
         assert_eq!(Length::AUTO.to_dimension(), nativeview_abi::Dimension::Auto);
         assert_eq!(Length(0b11).to_dimension(), nativeview_abi::Dimension::Auto);
+    }
+
+    #[test]
+    fn container_relative_units_roundtrip_and_resolve() {
+        let cases = [
+            (Length::cqw(50.0), ContainerUnit::Cqw, 50.0f32, 200.0f32),
+            (Length::cqh(25.0), ContainerUnit::Cqh, 25.0f32, 50.0f32),
+            (Length::cqi(10.0), ContainerUnit::Cqi, 10.0f32, 40.0f32),
+            (Length::cqb(75.0), ContainerUnit::Cqb, 75.0f32, 150.0f32),
+        ];
+        for (len, unit, val, expected_px) in cases {
+            assert_eq!(len.container_unit(), Some(unit));
+            assert!(len.is_container_relative());
+            assert!(!len.is_auto());
+            assert!(!len.is_points());
+            assert!(!len.is_percent());
+            assert_eq!(len.value(), val);
+            assert_eq!(Length::from_word(len.to_word()), len);
+            // Option<Length> TagXor niche roundtrip.
+            let opt_bits = Some(len).to_bits();
+            assert_ne!(opt_bits, 0);
+            assert_eq!(<Option<Length> as WordValue>::from_bits(opt_bits), Some(len));
+            assert_eq!(
+                len.to_dimension(),
+                match unit {
+                    ContainerUnit::Cqw => nativeview_abi::Dimension::Cqw(val),
+                    ContainerUnit::Cqh => nativeview_abi::Dimension::Cqh(val),
+                    ContainerUnit::Cqi => nativeview_abi::Dimension::Cqi(val),
+                    ContainerUnit::Cqb => nativeview_abi::Dimension::Cqb(val),
+                }
+            );
+            assert_eq!(len.resolve(100.0), None);
+            assert_eq!(len.resolve_with_container(100.0, 400.0, 200.0), Some(expected_px));
+        }
+        // Invalid sub-tags under low tag `10` normalize to AUTO.
+        assert_eq!(Length::from_word(0b1_0110), Length::AUTO);
+        assert_eq!(Length::from_word(0b1_1110), Length::AUTO);
+        assert_eq!(Length::cqw(f32::NAN).value(), 0.0);
+        assert_eq!(Length::cqh(-0.0).value().to_bits(), 0.0f32.to_bits());
     }
 }

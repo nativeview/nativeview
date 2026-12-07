@@ -105,8 +105,7 @@ Ported by hand (no build / test run) from the deleted `t3/web-tv-dpad` (`b3e8d71
 - [ ] **Deep-Link Delivery Follow-Ups**
   - `hosts/skia-shell` has inbound OS deep-link delivery on macOS (opt-in `kAEGetURL` hook via `NativeLinking::install_macos_get_url_guard`), but Windows and Linux `skia-shell` still lack inbound OS deep-link hooks; live Win32, Linux GIO, and Android APK linking paths are not run on macOS (desktop JNI + Robolectric + MinGW/C11 cross-checks only).
 
-- [ ] **CSS `@container` Query Follow-Ups (size queries landed)**
-  - Named containers (`container-name`, `@container <name> (...)`) and container-relative units (`cqw`/`cqh`/`cqi`/`cqb`).
+- [ ] **CSS `@container` Query Follow-Ups (size queries, named containers, & container-relative units landed)**
   - Native OS-widget hosts (UIKit/AppKit/Android Views/GTK/Qt/Compose) read `nv.visual` rows straight from the zero-copy published table slabs, so `@media` / `@container` / state visual overrides never reach them (layout rects already do). Publish resolved responsive overrides once per frame in the scene export (a sparse override table in `NvSceneView`, runtime ABI bump + all five `SceneReader`s), then guard host parity.
   - The opt-in Yoga engine evaluates neither `@media` nor `@container` (debug builds warn once per engine).
   - Taffy-internal base-`display` reads outside the responsive gate: `transform_cb.rs` containing-block walk and inline paragraph compile (`paragraph/compile.rs`, honors `show_on` but not an `@media` / `@container` `display` on an inline span).

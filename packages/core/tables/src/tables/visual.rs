@@ -469,7 +469,7 @@ pub struct Transform {
     pub origin_y: f32,
 }
 
-/// `@media` visibility gate and responsive `@media` / `@container` rule patches.
+/// `@media` visibility gate, responsive `@media` / `@container` rule patches, and `container-name`.
 #[derive(NvTable)]
 #[nv_table(name = "nv.responsive", storage = "sparse", flags = "publish")]
 pub struct Responsive {
@@ -483,10 +483,13 @@ pub struct Responsive {
     pub rules: Res<ResponsiveRules>,
     #[effect(layout, paint, composite)]
     pub container_rules: Res<ContainerRules>,
+    /// CSS `container-name` (`<custom-ident>` validated by `is_valid_container_name`; empty = unnamed).
+    #[effect(layout, paint)]
+    pub container_name: Str,
 }
 
 const _: () = {
-    assert!(Responsive::DESC.defaults.len() == 4);
+    assert!(Responsive::DESC.defaults.len() == 6);
 };
 
 impl Responsive {

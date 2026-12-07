@@ -324,6 +324,7 @@ impl TypedStyle {
             .container_rules
             .get_or_insert_with(|| Arc::new(Vec::new()));
         Arc::make_mut(rules).push(PendingContainerRule {
+            name: None,
             query,
             patch: patch.into(),
         });
@@ -337,6 +338,36 @@ impl TypedStyle {
         build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
     ) -> Self {
         self.at_container(query, build(PendingStylePatch::new()))
+    }
+
+    /// Applies `patch` while the nearest ancestor query container whose `container-name` equals
+    /// `name` matches `query` (`@container <name> (...)`).
+    #[inline]
+    pub fn at_named_container(
+        mut self,
+        name: impl Into<Arc<str>>,
+        query: ContainerQuery,
+        patch: impl Into<PendingStylePatch>,
+    ) -> Self {
+        let rules = self
+            .container_rules
+            .get_or_insert_with(|| Arc::new(Vec::new()));
+        Arc::make_mut(rules).push(PendingContainerRule {
+            name: Some(name.into()),
+            query,
+            patch: patch.into(),
+        });
+        self
+    }
+
+    #[inline]
+    pub fn at_named_container_with(
+        self,
+        name: impl Into<Arc<str>>,
+        query: ContainerQuery,
+        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
+    ) -> Self {
+        self.at_named_container(name, query, build(PendingStylePatch::new()))
     }
 
     #[inline]

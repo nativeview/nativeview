@@ -4,13 +4,14 @@
 
 use nativeview_engine::{InteractionTracker, LayoutRect};
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::container::ContainerEnv;
 use nativeview_tables::tables::{ContainerType, Display as NvDisplay, Layout as NvLayout};
 
 use crate::ResolvedBoxEdges;
 use crate::scene::{EffectiveBox, NoResponsivePatches, StyleCascade};
 
-use super::container::scope::{ContainerRecord, ContainerScope, PaddingBorder, scope_of};
+use super::container::scope::{
+    ContainerRecord, ContainerScope, PaddingBorder, container_name_key_of, scope_of,
+};
 use super::responsive::PassPatches;
 use super::responsive::sync::NodeStyleFlags;
 use super::{TaffyStoreLayout, UnroundedBox, gen_tag};
@@ -46,7 +47,7 @@ impl TaffyStoreLayout {
         &self,
         store: &NodeStore,
         id: NodeId,
-        cenv: ContainerEnv,
+        scope: ContainerScope,
         interaction: Option<&InteractionTracker>,
     ) -> EffectiveBox {
         let flags = self
@@ -68,7 +69,8 @@ impl TaffyStoreLayout {
         }
         let pass = PassPatches {
             media: &self.media_env,
-            container_env: cenv,
+            container_scope: scope,
+            container_records: Some(&self.container_records),
         };
         let responsive: &dyn crate::scene::ResponsivePatches = if needs_resp {
             &pass
@@ -170,12 +172,11 @@ impl TaffyStoreLayout {
             } else {
                 f.scope
             };
-            let cenv = scope.env;
             if any_cont {
-                envs_changed |= self.resolved_container_env.get(id) != Some(cenv);
-                self.resolved_container_env.set(id, cenv);
+                envs_changed |= self.resolved_container_scope.get(id) != Some(scope);
+                self.resolved_container_scope.set(id, scope);
             }
-            let effective = self.box_of(store, id, cenv, interaction);
+            let effective = self.box_of(store, id, scope, interaction);
             let is_contents = id != root && effective.is_contents();
             let is_hidden_self = effective.is_none();
             let ct = if any_cont {
@@ -225,12 +226,19 @@ impl TaffyStoreLayout {
                     .container_records
                     .get(id)
                     .map_or(PaddingBorder::default(), |r| r.padding_border);
-                let inner = scope.nested(ct, b.w, b.h, padding_border);
+                let name_key = container_name_key_of(store, id);
+                let cw = (b.w - padding_border.x).max(0.0);
+                let ch = (b.h - padding_border.y).max(0.0);
+                let inner = scope.nested(id, ct, b.w, b.h, padding_border, name_key);
                 self.container_records.set(
                     id,
                     ContainerRecord {
                         inner,
                         padding_border,
+                        self_type: ct,
+                        self_size: (cw, ch),
+                        name_key,
+                        parent_container: scope.nearest,
                     },
                 );
                 if self.size_container_count > 0 && ct == ContainerType::Size && id != root {
@@ -296,7 +304,7 @@ impl TaffyStoreLayout {
                         || (!hidden
                             && may_oof
                             && self
-                                .box_of(store, child, child_scope.env, interaction)
+                                .box_of(store, child, child_scope, interaction)
                                 .is_out_of_flow())
                     {
                         continue;

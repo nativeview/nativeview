@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.2 Architectural Parity: Repo-Wide `<= 650` LOC Hygiene, `LayoutDirection` SceneFact & SVG RTL Mirroring, Top-Layer Focus Parity, Complete `StyleCascade`, Named `@container` & Container Units
+
+- **Zero `[INV:max-650-lines]` violations repo-wide (`276470c8e3`)**: split the final 2 oversize Rust production files (`packages/core/store/src/resource/mod.rs` and `packages/modules/svg/src/picture.rs`) into focused submodules under `<= 650` lines each.
+- **Resolved per-node `SceneFact::LayoutDirection` & `nv.svg` `mirror_directional` across all native hosts (`34eae13804`)**: published a zero-alloc packed per-node RTL `SceneFact` regenerated across all 6 languages and wired horizontal RTL mirroring for `mirror_directional` SVGs across Skia, AppKit/UIKit, SwiftUI, Android Views, Jetpack Compose, GTK4, Qt 6, and Flutter.
+- **Close-request focus, press-focus, & modal Tab-trap / opener-restore parity (`d14267a62f`)**: implemented `OverlayFocusRestore`, press-focus on primary pointer down, modal-open focus trap, hardware-keyboard Tab trap, and modal-close opener restoration across SwiftUI (`host-swift` + `backends/swiftui`), UIKit (`backends/apple`), and Flutter (`host-dart` + `backends/flutter`).
+- **Complete `[INV:single-style-cascade]` scene coverage (`eb184a05fb`)**: routed all remaining scene base-row style reads (box shadows, paragraph content insets, unanchored overlay layout insets, and scroll-axis overflow) through `StyleCascade`, added `packages/core/compositor/src/` to `SCENE_CONSUMERS`, and deleted all 7 backlog entries from `BASE_STYLE_ROW_READS`.
+- **CSS `@container <name> (...)` named containers & `cqw`/`cqh`/`cqi`/`cqb` units**: packed `ContainerUnit::{Cqw, Cqh, Cqi, Cqb}` into existing 32-bit `Length` via 5-bit sub-tags (preserving 1-word layout and `Option<Length>` `TagXor` niche) and `Dimension`, added validated `<custom-ident>` `container_name: Str` to sparse `Responsive` (keeping `Layout` strictly 26 words) and flat-word `ContainerRule::named` encoding, wired zero-alloc ancestor-chain named resolution and container-relative length resolution (with viewport fallback and exact `SUBTREE_CQ_UNIT` cache invalidation) into `TaffyStoreLayout`, `StyleCascade`, `TypedStyle`, and `WebBackend` CSS emission.
+
+---
+
 ## Rank 5 P5c + P5b Leftovers: W3C Click Count, `ContextMenu` Synthesis & Consumers, `on_pan`, TS/Swift Validation Parity, & Native-Widget Raw Pointer Forwarding
 
 - **P5b leftovers, OS event timestamps, and TS/Swift validation parity (`2755e43053`)**: removed dead arena `eager`/sweep-on-up paths, anchored long-press tick timestamps to the pointer's event clock, added seamless multi-finger touch-scroll handoff and `scroll_chain_can_consume` bounce overflow guard, unified `InteractionEvent::Wheel` through `SurfaceRuntime`, added byte-for-byte `NvPointerExt` / `TARGET_LOCAL_NORM` ingress validation parity in `host-ts` and `host-swift`, deleted dead Dart `OverlaySlab.pressOutcome` / `NvSceneTree.topLayerPress` and its Dart press vectors, migrated `ChartCanvasView.java` to Android `GestureDetector`, and wired OS event timestamps + OS gesture settings across Qt, Windows, SwiftUI, and Flutter.

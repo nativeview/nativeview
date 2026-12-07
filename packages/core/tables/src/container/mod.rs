@@ -10,6 +10,11 @@ use std::sync::Arc;
 use nativeview_abi::Key64;
 use nativeview_store::{FlatResource, ResourceId, RowPatch, RowPatchView, ValidatedWords};
 
+mod name;
+pub use name::{
+    ContainerNameBuf, MAX_CONTAINER_NAME_BYTES, container_name_key, is_valid_container_name,
+};
+
 use crate::media::px_range_matches;
 use crate::tables::resources::MAX_ITEMS;
 use crate::tables::{ContainerType, Display, Layout};
@@ -30,11 +35,16 @@ pub const CONTAINER_FLAG_HAS_MAX_WIDTH: u8 = 1 << 1;
 pub const CONTAINER_FLAG_HAS_MIN_HEIGHT: u8 = 1 << 2;
 /// Bitflag in [`ContainerQuery::flags`] indicating [`ContainerQuery::max_height_px`] is active.
 pub const CONTAINER_FLAG_HAS_MAX_HEIGHT: u8 = 1 << 3;
+/// Bitflag in [`ContainerQuery::flags`] indicating this rule targets a named container
+/// (`@container <name> (...)`).
+pub const CONTAINER_FLAG_HAS_NAME: u8 = 1 << 4;
 
-const VALID_CONTAINER_FLAGS: u8 = CONTAINER_FLAG_HAS_MIN_WIDTH
+const SIZE_CONTAINER_FLAGS: u8 = CONTAINER_FLAG_HAS_MIN_WIDTH
     | CONTAINER_FLAG_HAS_MAX_WIDTH
     | CONTAINER_FLAG_HAS_MIN_HEIGHT
     | CONTAINER_FLAG_HAS_MAX_HEIGHT;
+
+const VALID_CONTAINER_FLAGS: u8 = SIZE_CONTAINER_FLAGS | CONTAINER_FLAG_HAS_NAME;
 
 /// The query containers a node's `@container` rules resolve against (CSS Conditional 5 §5.4:
 /// each query uses the nearest ancestor that is a valid container for *all* its features).
@@ -251,8 +261,13 @@ impl ContainerQuery {
     }
 
     #[inline]
+    pub const fn has_name(&self) -> bool {
+        (self.flags & CONTAINER_FLAG_HAS_NAME) != 0
+    }
+
+    #[inline]
     pub const fn is_empty(&self) -> bool {
-        (self.flags & VALID_CONTAINER_FLAGS) == 0
+        (self.flags & SIZE_CONTAINER_FLAGS) == 0
     }
 
     /// Returns `false` for empty queries, unknown flag bits, non-zero padding, or impossible
@@ -278,6 +293,23 @@ impl ContainerQuery {
         true
     }
 
+    /// Evaluates this size query directly against a container's content-box `(width_pt, height_pt)`
+    /// (`height_pt` is `Some` iff the container has `ContainerType::Size`).
+    #[inline]
+    pub fn matches_container(&self, width_pt: f32, height_pt: Option<f32>) -> bool {
+        if !self.is_valid() {
+            return false;
+        }
+        if self.queries_height() {
+            let Some(h) = height_pt else {
+                return false;
+            };
+            return px_range_matches(width_pt, self.min_width_opt(), self.max_width_opt())
+                && px_range_matches(h, self.min_height_opt(), self.max_height_opt());
+        }
+        px_range_matches(width_pt, self.min_width_opt(), self.max_width_opt())
+    }
+
     /// Evaluates this size query natively against `env` with the half-open `min <= v < max + 1`
     /// integer-px ranges shared with `@media` ([`px_range_matches`]); queries touching height
     /// resolve against the nearest `size` container.
@@ -298,18 +330,35 @@ impl ContainerQuery {
     }
 }
 
-/// One conditional `@container` style rule pairing a [`ContainerQuery`] with a table-generic
-/// [`RowPatch`].
+/// One conditional `@container` style rule pairing an optional container name, a
+/// [`ContainerQuery`], and a table-generic [`RowPatch`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContainerRule {
     pub query: ContainerQuery,
+    pub name: Option<Arc<str>>,
     pub patch: RowPatch,
 }
 
 impl ContainerRule {
     #[inline]
     pub const fn new(query: ContainerQuery, patch: RowPatch) -> Self {
-        Self { query, patch }
+        Self {
+            query,
+            name: None,
+            patch,
+        }
+    }
+
+    /// Creates a named `@container <name> (...)` rule targeting the nearest ancestor container
+    /// whose `Responsive::container_name` equals `name`.
+    #[inline]
+    pub fn named(name: impl Into<Arc<str>>, mut query: ContainerQuery, patch: RowPatch) -> Self {
+        query.flags |= CONTAINER_FLAG_HAS_NAME;
+        Self {
+            query,
+            name: Some(name.into()),
+            patch,
+        }
     }
 }
 
@@ -374,6 +423,14 @@ impl<'a> ContainerRulesView<'a> {
     #[inline]
     pub fn iter(self) -> ContainerRulesIter<'a> {
         ContainerRulesIter {
+            inner: self.iter_named(),
+        }
+    }
+
+    /// Iterates every rule with its optional decoded container name + `Key64` hash (0 heap allocs).
+    #[inline]
+    pub fn iter_named(self) -> NamedContainerRulesIter<'a> {
+        NamedContainerRulesIter {
             words: if self.0.len() > 1 { &self.0[1..] } else { &[] },
             pos: 0,
             remaining: self.len(),
@@ -381,15 +438,25 @@ impl<'a> ContainerRulesView<'a> {
     }
 }
 
+/// One zero-alloc decoded `@container` rule yielded by [`ContainerRulesView::iter_named`].
+#[derive(Debug, Clone, Copy)]
+pub struct NamedContainerRule<'a> {
+    pub query: ContainerQuery,
+    /// `Key64(0)` when unnamed; `Key64::of_bytes(name.as_bytes())` when named.
+    pub name_key: Key64,
+    pub name: Option<ContainerNameBuf>,
+    pub patch: RowPatchView<'a>,
+}
+
 #[derive(Debug, Clone)]
-pub struct ContainerRulesIter<'a> {
+pub struct NamedContainerRulesIter<'a> {
     words: &'a [u32],
     pos: usize,
     remaining: usize,
 }
 
-impl<'a> Iterator for ContainerRulesIter<'a> {
-    type Item = (ContainerQuery, RowPatchView<'a>);
+impl<'a> Iterator for NamedContainerRulesIter<'a> {
+    type Item = NamedContainerRule<'a>;
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
@@ -399,16 +466,41 @@ impl<'a> Iterator for ContainerRulesIter<'a> {
         let w0 = *self.words.get(self.pos)?;
         let w1 = *self.words.get(self.pos + 1)?;
         let w2 = *self.words.get(self.pos + 2)?;
-        let plen = *self.words.get(self.pos + 3)? as usize;
-        let start = self.pos + 4;
+        let query = unpack_container_query(w0, w1, w2);
+        let mut cursor = self.pos + 3;
+        let (name_key, name) = if query.has_name() {
+            let (key, buf, used) = name::decode_name_words(self.words, cursor)?;
+            cursor += used;
+            (key, Some(buf))
+        } else {
+            (Key64(0), None)
+        };
+        let plen = *self.words.get(cursor)? as usize;
+        let start = cursor + 1;
         let end = start.checked_add(plen)?;
         let patch_words = self.words.get(start..end)?;
         self.pos = end;
         self.remaining -= 1;
-        Some((
-            unpack_container_query(w0, w1, w2),
-            RowPatchView::from_validated_words(patch_words),
-        ))
+        Some(NamedContainerRule {
+            query,
+            name_key,
+            name,
+            patch: RowPatchView::from_validated_words(patch_words),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ContainerRulesIter<'a> {
+    inner: NamedContainerRulesIter<'a>,
+}
+
+impl<'a> Iterator for ContainerRulesIter<'a> {
+    type Item = (ContainerQuery, RowPatchView<'a>);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.inner.next().map(|r| (r.query, r.patch))
     }
 }
 
@@ -421,17 +513,38 @@ impl FlatResource for ContainerRules {
             return false;
         }
         for rule in self.0.iter() {
-            if !rule.query.is_valid() {
+            let mut q = rule.query;
+            if rule.name.is_some() {
+                q.flags |= CONTAINER_FLAG_HAS_NAME;
+            } else if q.has_name() {
+                return false;
+            }
+            if !q.is_valid() {
+                return false;
+            }
+            if let Some(ref n) = rule.name
+                && !is_valid_container_name(n)
+            {
                 return false;
             }
         }
         let start = out.len();
         out.push(self.0.len() as u32);
         for rule in self.0.iter() {
-            let (w0, w1, w2) = pack_container_query(rule.query);
+            let mut q = rule.query;
+            if rule.name.is_some() {
+                q.flags |= CONTAINER_FLAG_HAS_NAME;
+            }
+            let (w0, w1, w2) = pack_container_query(q);
             out.push(w0);
             out.push(w1);
             out.push(w2);
+            if let Some(ref n) = rule.name
+                && !name::write_name_words(n, out)
+            {
+                out.truncate(start);
+                return false;
+            }
             let len_idx = out.len();
             out.push(0);
             let patch_start = out.len();
@@ -472,14 +585,21 @@ impl FlatResource for ContainerRules {
             let Some(&w2) = words.get(pos + 2) else {
                 return false;
             };
-            let Some(&plen_u32) = words.get(pos + 3) else {
-                return false;
-            };
             let q = unpack_container_query(w0, w1, w2);
             if !q.is_valid() {
                 return false;
             }
-            pos += 4;
+            pos += 3;
+            if q.has_name() {
+                let Some((_, _, used)) = name::decode_name_words(words, pos) else {
+                    return false;
+                };
+                pos += used;
+            }
+            let Some(&plen_u32) = words.get(pos) else {
+                return false;
+            };
+            pos += 1;
             let Some(end) = pos.checked_add(plen_u32 as usize) else {
                 return false;
             };

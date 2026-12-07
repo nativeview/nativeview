@@ -14,7 +14,7 @@ use nativeview_store::{
 };
 
 use crate::css::{
-    canonical_f32, write_compact_dim, write_compact_edges, write_compact_num,
+    canonical_f32, write_compact_edges, write_compact_length, write_compact_num,
 };
 
 fn write_override_edges(prop: &str, e: EdgeInsets, out: &mut String) {
@@ -115,17 +115,17 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
     let has_cg = prop_written(lm, Layout::COLUMN_GAP);
     if has_rg && has_cg && Layout::ROW_GAP.get(lw) == Layout::COLUMN_GAP.get(lw) {
         out.push_str("gap:");
-        crate::css::write_px(canonical_f32(Layout::ROW_GAP.get(lw).value()).max(0.0), out);
+        write_compact_length(Layout::ROW_GAP.get(lw), out);
         out.push(';');
     } else {
         if has_cg {
             out.push_str("column-gap:");
-            crate::css::write_px(canonical_f32(Layout::COLUMN_GAP.get(lw).value()).max(0.0), out);
+            write_compact_length(Layout::COLUMN_GAP.get(lw), out);
             out.push(';');
         }
         if has_rg {
             out.push_str("row-gap:");
-            crate::css::write_px(canonical_f32(Layout::ROW_GAP.get(lw).value()).max(0.0), out);
+            write_compact_length(Layout::ROW_GAP.get(lw), out);
             out.push(';');
         }
     }
@@ -139,7 +139,7 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
     ] {
         if prop_written(lm, prop) {
             out.push_str(prop_name);
-            write_compact_dim(prop.get(lw).to_dimension(), out);
+            write_compact_length(prop.get(lw), out);
             out.push(';');
         }
     }
@@ -268,7 +268,7 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
     }
     if prop_written(lm, Layout::FLEX_BASIS) {
         out.push_str("flex-basis:");
-        write_compact_dim(Layout::FLEX_BASIS.get(lw).to_dimension(), out);
+        write_compact_length(Layout::FLEX_BASIS.get(lw), out);
         out.push(';');
     }
     if prop_written(lm, Layout::ASPECT_RATIO)
@@ -293,7 +293,7 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
     ] {
         if prop_written(lm, prop) {
             out.push_str(prop_name);
-            write_compact_dim(prop.get(lw).to_dimension(), out);
+            write_compact_length(prop.get(lw), out);
             out.push(';');
         }
     }

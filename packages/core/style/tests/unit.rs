@@ -799,3 +799,49 @@ fn apply_to_tx_with_prev_and_overrides_rewrites_newly_unmasked_fields_even_when_
         "newly unmasked StyleExtension bg channel must be written"
     );
 }
+
+#[test]
+fn typed_style_named_container_apply_merge_and_clear() {
+    use nativeview_tables::container::{ContainerQuery, ContainerRules};
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut merged = TypedStyle::new()
+        .container_inline_size()
+        .container_name("shell")
+        .width(Dimension::Cqw(50.0));
+    let extra = TypedStyle::new()
+        .at_named_container_with("shell", ContainerQuery::min_width(480), |p| p.opacity(0.6));
+    merged.merge(&extra);
+
+    {
+        let mut tx = store.tx();
+        merged.apply_to_tx_with_prev(None, &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    let resp = store.try_row::<Responsive>(node).expect("Responsive attached");
+    assert_eq!(resp.container_name(), "shell");
+    let rules = store.resource::<ContainerRules>(resp.container_rules()).expect("rules");
+    let item = rules.iter_named().next().expect("named rule");
+    assert_eq!(item.name.as_ref().map(|b| b.as_str()), Some("shell"));
+    assert_eq!(store.row::<Layout>(node).width(), Length::cqw(50.0));
+
+    // Clearing removes container_name and container_rules cleanly.
+    {
+        let mut tx = store.tx();
+        merged.clear_diff_from(None, &mut tx, node, None);
+        tx.commit_into(&mut changes);
+    }
+    let resp = store.try_row::<Responsive>(node).expect("Responsive");
+    assert_eq!(resp.container_name(), "");
+    assert!(resp.container_rules().is_none());
+}

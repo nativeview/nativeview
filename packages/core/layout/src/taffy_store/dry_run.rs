@@ -25,7 +25,7 @@ use super::container::scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::contents::BoxChildren;
 use super::view::{LayoutView, tid_from_nv};
 use super::responsive::{MediaBreakpoints, RespMemo, RespMemoSlot, SyncOnlyMut};
-use super::responsive::sync::NodeStyleFlags;
+use super::responsive::sync::{NodeStyleFlags, SUBTREE_CQ_UNIT, SUBTREE_RESPONSIVE};
 use super::responsive::text::{
     MeasureParagraphs, node_has_own_responsive_typo, paragraph_has_inline_responsive_typo,
 };
@@ -44,7 +44,7 @@ pub(super) struct InheritView<'a> {
     pub(super) responsive_node_count: u32,
     pub(super) container_node_count: u32,
     pub(super) media_signature: u64,
-    pub(super) subtree_has_responsive: &'a [bool],
+    pub(super) subtree_has_responsive: &'a [u8],
     pub(super) has_responsive_typo: &'a [bool],
     pub(super) style_flags: &'a [NodeStyleFlags],
     pub(super) resp_memo_slot: &'a [RespMemoSlot],
@@ -106,7 +106,7 @@ pub(super) struct DryRunScratch {
     cached_env_hash: Vec<u64>,
     container_records: GenSlots<ContainerRecord>,
     media_breakpoints: MediaBreakpoints,
-    subtree_has_responsive: Vec<bool>,
+    subtree_has_responsive: Vec<u8>,
     has_responsive_typo: Vec<bool>,
     style_flags: Vec<NodeStyleFlags>,
     resp_order: Vec<NodeId>,
@@ -199,7 +199,10 @@ impl DryRunScratch {
             let idx = id.index();
             let flags = NodeStyleFlags::of(store, id);
             self.style_flags[idx] = flags;
-            self.responsive_node_count += u32::from(flags.contains(NodeStyleFlags::RESPONSIVE));
+            self.responsive_node_count += u32::from(
+                flags.contains(NodeStyleFlags::RESPONSIVE)
+                    || flags.contains(NodeStyleFlags::HAS_CQ_UNIT),
+            );
             self.container_node_count += u32::from(flags.contains(NodeStyleFlags::CONTAINER));
             self.resp_order.push(id);
             let rtl = if let Some(l) = store.try_row::<NvLayout>(id) {
@@ -244,14 +247,14 @@ impl DryRunScratch {
         self.resp_memo_len = 0;
         if self.responsive_node_count > 0 {
             if self.subtree_has_responsive.len() < cap {
-                self.subtree_has_responsive.resize(cap, false);
+                self.subtree_has_responsive.resize(cap, 0);
                 self.has_responsive_typo.resize(cap, false);
             }
             if self.resp_memo_slot.len() < cap {
                 self.resp_memo_slot.resize(cap, RespMemoSlot::NONE);
             }
             self.resp_memo_slot[..cap].fill(RespMemoSlot::NONE);
-            self.subtree_has_responsive[..cap].fill(false);
+            self.subtree_has_responsive[..cap].fill(0);
             self.has_responsive_typo[..cap].fill(false);
             for &id in &self.resp_order {
                 let idx = id.index();
@@ -277,21 +280,27 @@ impl DryRunScratch {
             }
             for &id in self.resp_order.iter().rev() {
                 let idx = id.index();
-                let mut any = store.has::<Responsive>(id) || self.has_responsive_typo[idx];
-                if !any && !store.is_inline_context_root(id) {
+                let mut bits = if store.has::<Responsive>(id) || self.has_responsive_typo[idx] {
+                    SUBTREE_RESPONSIVE
+                } else {
+                    0
+                };
+                if self.style_flags[idx].contains(NodeStyleFlags::HAS_CQ_UNIT) {
+                    bits |= SUBTREE_RESPONSIVE | SUBTREE_CQ_UNIT;
+                }
+                if !store.is_inline_context_root(id) {
                     for &c in store.children(id) {
-                        if self
+                        bits |= self
                             .subtree_has_responsive
                             .get(c.index())
                             .copied()
-                            .unwrap_or(false)
-                        {
-                            any = true;
+                            .unwrap_or(0);
+                        if bits == (SUBTREE_RESPONSIVE | SUBTREE_CQ_UNIT) {
                             break;
                         }
                     }
                 }
-                self.subtree_has_responsive[idx] = any;
+                self.subtree_has_responsive[idx] = bits;
             }
         }
     }

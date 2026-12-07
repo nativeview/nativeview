@@ -123,9 +123,11 @@ pub struct PendingResponsiveRule {
     pub patch: PendingStylePatch,
 }
 
-/// Staged `(ContainerQuery, PendingStylePatch)` `@container` rule attached to [`crate::TypedStyle`].
+/// Staged `(optional name, ContainerQuery, PendingStylePatch)` `@container` rule attached to
+/// [`crate::TypedStyle`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingContainerRule {
+    pub name: Option<std::sync::Arc<str>>,
     pub query: ContainerQuery,
     pub patch: PendingStylePatch,
 }

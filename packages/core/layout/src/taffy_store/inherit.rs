@@ -14,7 +14,7 @@ use nativeview_tables::tables::{Direction as NvDirection, Layout as NvLayout};
 
 use crate::{ResolvedTextStyle, resolve_inherited_text};
 
-use super::container::scope::committed_container_env;
+use super::container::scope::committed_container_scope;
 use super::{TaffyStoreLayout, gen_tag};
 use super::responsive::text::ResponsiveTextEnv;
 use super::transform_cb::has_store_transform;
@@ -267,8 +267,8 @@ impl TaffyStoreLayout {
             self.resolved_text[idx] = text;
 
             if store.is_inline_context_root(id) {
-                let cenvs = &self.resolved_container_env;
-                let lookup = |n: NodeId| committed_container_env(cenvs, n);
+                let scopes = &self.resolved_container_scope;
+                let lookup = |n: NodeId| committed_container_scope(scopes, n);
                 let (para_layout_changed, _) = self.paragraphs.sync_inherited_paragraph(
                     store,
                     id,
@@ -277,7 +277,8 @@ impl TaffyStoreLayout {
                     interaction,
                     (self.responsive_node_count > 0).then_some(ResponsiveTextEnv {
                         media: &self.media_env,
-                        container_env_of: &lookup,
+                        container_scope_of: &lookup,
+                        container_records: Some(&self.container_records),
                     }),
                 );
                 if idx < self.para_last_env_hash.len() {

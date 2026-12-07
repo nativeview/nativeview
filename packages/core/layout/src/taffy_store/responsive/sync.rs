@@ -13,15 +13,19 @@ use nativeview_tables::tables::{Layout as NvLayout, Responsive};
 use crate::scene::state_rules_patch_box;
 
 use super::super::TaffyStoreLayout;
-use super::super::container::scope::committed_container_env;
+use super::super::container::scope::committed_container_scope;
 use super::{
-    RespMemoSlot, RuleLists, node_may_be_container, node_may_be_out_of_flow,
+    RespMemoSlot, RuleLists, node_has_cq_unit, node_may_be_container, node_may_be_out_of_flow,
     node_may_be_size_container, responsive_rules_any,
 };
 use super::text::{
     ResponsiveTextEnv, node_has_own_responsive_typo, paragraph_env_hash,
     paragraph_has_inline_responsive_typo,
 };
+
+/// Subtree flag bits packed into `subtree_has_responsive: Vec<u8>`.
+pub(crate) const SUBTREE_RESPONSIVE: u8 = 1 << 0;
+pub(crate) const SUBTREE_CQ_UNIT: u8 = 1 << 1;
 
 define_bitflags! {
     /// What a node's rows and rules (in force or not) may make it, kept per slot in sync with the
@@ -39,6 +43,8 @@ define_bitflags! {
         const HAS_STATE_BOX_PATCH = 1 << 3;
         /// Is, or through a rule may become, a `ContainerType::Size` container.
         const SIZE_CONTAINER = 1 << 4;
+        /// Uses a container-relative length unit (`cqw`/`cqh`/`cqi`/`cqb`).
+        const HAS_CQ_UNIT = 1 << 5;
     }
 }
 
@@ -55,6 +61,7 @@ impl NodeStyleFlags {
             store.is_live(id) && !store.is_inline(id) && state_rules_patch_box(store, id),
         );
         flags.set(Self::SIZE_CONTAINER, node_may_be_size_container(store, id));
+        flags.set(Self::HAS_CQ_UNIT, node_has_cq_unit(store, id));
         flags
     }
 }
@@ -103,8 +110,15 @@ impl TaffyStoreLayout {
         if self.responsive_node_count == 0 || !store.has::<Responsive>(id) {
             return;
         }
-        let cenv = self.resolved_container_env(id);
-        super::visit_node_responsive_patches(store, id, &self.media_env, cenv, f);
+        let scope = committed_container_scope(&self.resolved_container_scope, id);
+        super::visit_node_responsive_patches(
+            store,
+            id,
+            &self.media_env,
+            scope,
+            Some(&self.container_records),
+            f,
+        );
     }
 
     #[inline]
@@ -120,13 +134,13 @@ impl TaffyStoreLayout {
     pub(crate) fn ensure_responsive_buffers(&mut self, cap: usize) {
         if self.responsive_node_count > 0 && self.cached_env_hash.len() < cap {
             self.cached_env_hash.resize(cap, 0);
-            self.subtree_has_responsive.resize(cap, false);
+            self.subtree_has_responsive.resize(cap, 0);
             self.has_responsive_typo.resize(cap, false);
             self.para_last_env_hash.resize(cap, 0);
         }
         if self.container_node_count > 0 {
             self.container_records.ensure_len(cap);
-            self.resolved_container_env.ensure_len(cap);
+            self.resolved_container_scope.ensure_len(cap);
         }
         if self.size_container_count > 0 {
             self.boundary_records.ensure_len(cap);
@@ -178,8 +192,10 @@ impl TaffyStoreLayout {
     pub(crate) fn set_style_flags(&mut self, idx: usize, now: NodeStyleFlags) {
         let was = std::mem::replace(&mut self.style_flags[idx], now);
         let flipped = |f| was.contains(f) != now.contains(f);
-        if flipped(NodeStyleFlags::RESPONSIVE) {
-            if now.contains(NodeStyleFlags::RESPONSIVE) {
+        let was_resp = was.contains(NodeStyleFlags::RESPONSIVE) || was.contains(NodeStyleFlags::HAS_CQ_UNIT);
+        let now_resp = now.contains(NodeStyleFlags::RESPONSIVE) || now.contains(NodeStyleFlags::HAS_CQ_UNIT);
+        if was_resp != now_resp {
+            if now_resp {
                 self.responsive_node_count += 1;
             } else {
                 self.responsive_node_count = self.responsive_node_count.saturating_sub(1);
@@ -216,13 +232,13 @@ impl TaffyStoreLayout {
         let cap = store.capacity();
         if self.responsive_node_count == 0 {
             if !self.subtree_has_responsive.is_empty() {
-                self.subtree_has_responsive.fill(false);
+                self.subtree_has_responsive.fill(0);
                 self.has_responsive_typo.fill(false);
             }
             return;
         }
         self.ensure_responsive_buffers(cap);
-        self.subtree_has_responsive[..cap].fill(false);
+        self.subtree_has_responsive[..cap].fill(0);
         self.has_responsive_typo[..cap].fill(false);
 
         self.resp_order_scratch.clear();
@@ -277,21 +293,31 @@ impl TaffyStoreLayout {
         for i in (0..self.resp_order_scratch.len()).rev() {
             let id = self.resp_order_scratch[i];
             let idx = id.index();
-            let mut any = store.has::<Responsive>(id) || self.has_responsive_typo[idx];
-            if !any && !store.is_inline_context_root(id) {
+            let mut bits = if store.has::<Responsive>(id) || self.has_responsive_typo[idx] {
+                SUBTREE_RESPONSIVE
+            } else {
+                0
+            };
+            if self
+                .style_flags
+                .get(idx)
+                .is_some_and(|f| f.contains(NodeStyleFlags::HAS_CQ_UNIT))
+            {
+                bits |= SUBTREE_RESPONSIVE | SUBTREE_CQ_UNIT;
+            }
+            if !store.is_inline_context_root(id) {
                 for &c in store.children(id) {
-                    if self
+                    bits |= self
                         .subtree_has_responsive
                         .get(c.index())
                         .copied()
-                        .unwrap_or(false)
-                    {
-                        any = true;
+                        .unwrap_or(0);
+                    if bits == (SUBTREE_RESPONSIVE | SUBTREE_CQ_UNIT) {
                         break;
                     }
                 }
             }
-            self.subtree_has_responsive[idx] = any;
+            self.subtree_has_responsive[idx] = bits;
         }
     }
 
@@ -305,11 +331,12 @@ impl TaffyStoreLayout {
         if self.has_responsive_typo.is_empty() {
             return;
         }
-        let cenvs = &self.resolved_container_env;
-        let lookup = |n: NodeId| committed_container_env(cenvs, n);
+        let scopes = &self.resolved_container_scope;
+        let lookup = |n: NodeId| committed_container_scope(scopes, n);
         let env = ResponsiveTextEnv {
             media: &self.media_env,
-            container_env_of: &lookup,
+            container_scope_of: &lookup,
+            container_records: Some(&self.container_records),
         };
         for si in 0..self.paragraphs.spans().len() {
             let pid = self.paragraphs.spans()[si].owner_node_id;

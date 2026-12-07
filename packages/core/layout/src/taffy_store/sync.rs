@@ -12,7 +12,7 @@ use taffy::tree::ClearState;
 
 use crate::{InheritedText, ResolvedBoxEdges, ResolvedTextStyle};
 
-use super::container::scope::committed_container_env;
+use super::container::scope::committed_container_scope;
 use super::responsive::text::ResponsiveTextEnv;
 use super::transform_cb::{has_store_transform, subtree_has_out_of_flow};
 use crate::scene::state_rules_patch_box;
@@ -56,8 +56,7 @@ impl TaffyStoreLayout {
             // `@media { display: none }` or `show_on` on open overlays/ancestors may flip hoisting.
             self.top_layer.invalidate();
         }
-        let flag_words =
-            (1u32 << NvLayout::CONTAINER_TYPE.word()) | (1u32 << NvLayout::POSITION.word());
+        let flag_words = super::responsive::LAYOUT_FLAG_WORD_MASK;
         if let Some(layout_td) = changes.table(NvLayout::slot()) {
             for (&id, &m) in layout_td.nodes.iter().zip(&layout_td.masks) {
                 if (m & flag_words) != 0 && store.is_live(id) {
@@ -194,8 +193,8 @@ impl TaffyStoreLayout {
         // Sync compiled paragraphs (lifting inline edits to owning paragraph roots). Defer
         // compilation only when a full-tree inheritance walk will visit every paragraph anyway;
         // localized subtree walks leave untouched branches to this pass.
-        let cenvs = &self.resolved_container_env;
-        let lookup = |n: NodeId| committed_container_env(cenvs, n);
+        let scopes = &self.resolved_container_scope;
+        let lookup = |n: NodeId| committed_container_scope(scopes, n);
         self.paragraphs.sync_changes(
             store,
             changes,
@@ -204,7 +203,8 @@ impl TaffyStoreLayout {
                 rtl: &self.resolved_rtl,
                 responsive: (self.responsive_node_count > 0).then_some(ResponsiveTextEnv {
                     media: &self.media_env,
-                    container_env_of: &lookup,
+                    container_scope_of: &lookup,
+                    container_records: Some(&self.container_records),
                 }),
             },
             interaction,
@@ -243,7 +243,7 @@ impl TaffyStoreLayout {
                 }
                 self.container_records.clear_slot(idx);
                 self.boundary_records.clear_slot(idx);
-                self.resolved_container_env.clear_slot(idx);
+                self.resolved_container_scope.clear_slot(idx);
                 self.resolved_text[idx] = ResolvedTextStyle::default();
                 self.hoisted.release(idx);
                 self.box_children.release(idx);
@@ -273,7 +273,7 @@ impl TaffyStoreLayout {
             }
             self.container_records.clear_slot(idx);
             self.boundary_records.clear_slot(idx);
-            self.resolved_container_env.clear_slot(idx);
+            self.resolved_container_scope.clear_slot(idx);
             self.hoisted.release(idx);
             self.box_children.release(idx);
             self.mark_dirty(store, id);
@@ -463,11 +463,12 @@ impl TaffyStoreLayout {
         interaction: &InteractionTracker,
         dirty_nodes: &[NodeId],
     ) -> (&[NodeId], &[NodeId]) {
-        let cenvs = &self.resolved_container_env;
-        let lookup = |n: NodeId| committed_container_env(cenvs, n);
+        let scopes = &self.resolved_container_scope;
+        let lookup = |n: NodeId| committed_container_scope(scopes, n);
         let responsive = (self.responsive_node_count > 0).then_some(ResponsiveTextEnv {
             media: &self.media_env,
-            container_env_of: &lookup,
+            container_scope_of: &lookup,
+            container_records: Some(&self.container_records),
         });
         let layout_count = self
             .paragraphs
@@ -565,7 +566,7 @@ impl TaffyStoreLayout {
         self.container_records.reset_all();
         self.boundary_records.reset_all();
         self.dirty_boundaries.clear();
-        self.resolved_container_env.reset_all();
+        self.resolved_container_scope.reset_all();
         self.pass_root = None;
         self.dry.invalidate();
         self.mark_inherit_full();

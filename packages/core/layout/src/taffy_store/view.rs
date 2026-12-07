@@ -47,7 +47,7 @@ pub(super) struct LayoutView<'s> {
     pub(super) container_node_count: u32,
     pub(super) resolved_rtl: &'s [bool],
     pub(super) resolved_text: &'s [ResolvedTextStyle],
-    pub(super) subtree_has_responsive: &'s [bool],
+    pub(super) subtree_has_responsive: &'s [u8],
     pub(super) has_responsive_typo: &'s [bool],
     /// Per node: [`NodeStyleFlags`] (out-of-flow candidacy for `@container` scope lookup).
     pub(super) style_flags: &'s [NodeStyleFlags],
@@ -153,7 +153,7 @@ impl<'s> LayoutView<'s> {
         StyleView {
             store: self.store,
             source,
-            viewport: self.viewport,
+            cq_basis: self.cq_basis_of(id, is_root),
             id,
             effective,
             flags,
@@ -317,7 +317,7 @@ impl<'s> LayoutView<'s> {
             // The chain hash covers every enclosing container, so it keys ancestors' envs too.
             if scratch.needs_compile(id, self.responsive_cache_key(id)) {
                 let parent = self.store.parent(id);
-                let lookup = |nid: NodeId| self.env_seen_by(nid);
+                let lookup = |nid: NodeId| self.scope_seen_by(nid);
                 scratch.store.recompile_paragraph(
                     self.store,
                     id,
@@ -330,7 +330,8 @@ impl<'s> LayoutView<'s> {
                     None,
                     Some(ResponsiveTextEnv {
                         media: &self.media_env,
-                        container_env_of: &lookup,
+                        container_scope_of: &lookup,
+                        container_records: Some(self.container_records),
                     }),
                 );
             }
@@ -465,7 +466,7 @@ impl CacheTree for LayoutView<'_> {
             return None;
         }
         if self.responsive_node_count > 0
-            && self.subtree_has_responsive.get(i).copied().unwrap_or(false)
+            && self.subtree_has_responsive.get(i).copied().unwrap_or(0) != 0
         {
             let h = self.responsive_cache_key(self.id_of(n));
             if self.cached_env_hash.get(i).copied().unwrap_or(0) != h {
@@ -485,7 +486,7 @@ impl CacheTree for LayoutView<'_> {
             gens[i] = *cur;
         }
         if self.responsive_node_count > 0
-            && self.subtree_has_responsive.get(i).copied().unwrap_or(false)
+            && self.subtree_has_responsive.get(i).copied().unwrap_or(0) != 0
         {
             let h = self.responsive_cache_key(self.id_of(n));
             if let Some(slot) = self.cached_env_hash.get_mut(i)

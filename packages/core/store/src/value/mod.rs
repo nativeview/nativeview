@@ -9,7 +9,7 @@ use nativeview_abi::table::{FieldKind, OptEncoding, ValueSetDesc};
 use nativeview_abi::SurfaceId;
 
 pub use grid_line::GridLine;
-pub use length::Length;
+pub use length::{ContainerUnit, Length};
 pub use opt::{
     opt_bool_to_word, opt_i16_to_word, opt_i8_to_word, opt_node_to_word, opt_nz_u16_to_word,
     opt_nz_u32_to_word, opt_nz_u8_to_word, opt_surf_to_word, opt_u16_to_word, opt_u8_to_word,

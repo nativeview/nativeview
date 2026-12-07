@@ -22,6 +22,10 @@ pub const fn dim_to_length(d: Dimension) -> Length {
         Dimension::Auto => Length::AUTO,
         Dimension::Points(v) => Length::points(v),
         Dimension::Percent(v) => Length::percent(v),
+        Dimension::Cqw(v) => Length::cqw(v),
+        Dimension::Cqh(v) => Length::cqh(v),
+        Dimension::Cqi(v) => Length::cqi(v),
+        Dimension::Cqb(v) => Length::cqb(v),
     }
 }
 
@@ -50,6 +54,10 @@ mod tests {
         assert_eq!(dim_to_length(Dimension::Auto), Length::AUTO);
         assert_eq!(dim_to_length(Dimension::Points(24.0)), Length::points(24.0));
         assert_eq!(dim_to_length(Dimension::Percent(50.0)), Length::percent(50.0));
+        assert_eq!(dim_to_length(Dimension::Cqw(50.0)), Length::cqw(50.0));
+        assert_eq!(dim_to_length(Dimension::Cqh(25.0)), Length::cqh(25.0));
+        assert_eq!(dim_to_length(Dimension::Cqi(10.0)), Length::cqi(10.0));
+        assert_eq!(dim_to_length(Dimension::Cqb(75.0)), Length::cqb(75.0));
     }
 
     #[test]

@@ -1,7 +1,9 @@
 //! CSS `@container` emission: condition parity with the native `ContainerQuery::matches`,
 //! `container-type` emission, and the `nv-m < nv-cq < nv-st*` cascade-layer contract.
 
-use nativeview_backend_web::media_css::write_container_css_condition;
+use nativeview_backend_web::media_css::{
+    write_container_css_condition, write_named_container_css_condition,
+};
 use nativeview_backend_web::patch_css::write_row_patch_view_decls;
 use nativeview_backend_web::{NV_BASE_RESET_CSS, WebBackend};
 use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, RowPatch};
@@ -179,4 +181,64 @@ fn container_rules_never_set_display_on_contents_nodes() {
     let css = WebBackend::new().render_ssr(&store).style_css;
     assert!(css.contains("{display:grid;opacity:0.5;}"), "{css}");
     assert!(css.contains("{opacity:0.5;}"), "contents node keeps non-display decls: {css}");
+}
+
+#[test]
+fn named_containers_and_container_units_emit_valid_injection_free_css() {
+    let mut cond = String::new();
+    assert!(write_named_container_css_condition(
+        Some("sidebar"),
+        &ContainerQuery::min_width(480),
+        &mut cond
+    ));
+    assert_eq!(cond, "sidebar (480px <= width)");
+    cond.clear();
+    assert!(!write_named_container_css_condition(
+        Some("bad;color:red"),
+        &ContainerQuery::min_width(480),
+        &mut cond
+    ));
+    assert!(cond.is_empty());
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let shell = tx.create();
+    let bad_named = tx.create();
+    let card = tx.create();
+    tx.set_children(NodeId::ROOT, &[shell, bad_named]);
+    tx.set_children(shell, &[card]);
+    tx.edit::<Layout>(shell)
+        .container_type(ContainerType::InlineSize)
+        .width(Length::points(600.0));
+    tx.edit::<Responsive>(shell).container_name("sidebar");
+    // Malicious container-name must never be emitted into CSS.
+    tx.edit::<Layout>(bad_named).container_type(ContainerType::Size);
+    tx.edit::<Responsive>(bad_named).container_name("evil{color:red}");
+    tx.edit::<Layout>(card)
+        .width(Length::cqw(50.0))
+        .height(Length::cqh(25.0))
+        .padding_left(Length::cqi(10.0))
+        .padding_top(Length::cqb(5.0));
+    tx.edit::<Responsive>(card).container_rules(Some(&ContainerRules::new(vec![
+        ContainerRule::named(
+            "sidebar",
+            ContainerQuery::min_width(480),
+            RowPatch::new().width(nativeview_abi::Dimension::Cqw(75.0)).opacity(0.8),
+        ),
+    ])));
+    tx.commit_into(&mut ChangeSet::default());
+
+    let ssr = WebBackend::new().render_ssr(&store);
+    let css = &ssr.style_css;
+    assert!(css.contains("container-name:sidebar;"), "{css}");
+    assert!(!css.contains("evil"), "XSS container-name must be stripped: {css}");
+    assert!(css.contains("width:50cqw;"), "{css}");
+    assert!(css.contains("height:25cqh;"), "{css}");
+    assert!(css.contains("padding-top:5cqb;"), "{css}");
+    assert!(css.contains("padding-left:10cqi;"), "{css}");
+    assert!(
+        css.contains("@layer nv-cq{@container sidebar (480px <= width){."),
+        "named @container must emit into nv-cq layer: {css}"
+    );
+    assert!(css.contains("{width:75cqw;opacity:0.8;}"), "{css}");
 }

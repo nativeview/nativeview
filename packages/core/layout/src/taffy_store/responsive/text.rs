@@ -3,20 +3,21 @@
 //! [`ResolvedTextStyle`] under a [`ResponsiveTextEnv`].
 
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
-use nativeview_tables::container::{ContainerEnv, ContainerRules};
+use nativeview_tables::container::ContainerRules;
 use nativeview_tables::media::MediaEnv;
 use nativeview_tables::tables::{Responsive, ResponsiveRules, Typography};
 
 use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
-
-use super::visit_node_responsive_patches;
+use super::super::container::scope::{ContainerRecord, ContainerScope, GenSlots};
+use super::{mix64, visit_node_responsive_patches};
 
 /// Active responsive environment threaded into paragraph compilation: the `@media` environment
-/// plus the `@container` environment each node resolves against.
+/// plus the `@container` scope and container records each node resolves against.
 #[derive(Clone, Copy)]
 pub struct ResponsiveTextEnv<'a> {
-    pub media: &'a MediaEnv,
-    pub container_env_of: &'a dyn Fn(NodeId) -> ContainerEnv,
+    pub(crate) media: &'a MediaEnv,
+    pub(crate) container_scope_of: &'a dyn Fn(NodeId) -> ContainerScope,
+    pub(crate) container_records: Option<&'a GenSlots<ContainerRecord>>,
 }
 
 /// Most `Typography`/`Responsive`-bearing ancestors folded for one paragraph root; deeper chains
@@ -172,28 +173,35 @@ pub(crate) fn responsive_inherited_text(
     for &n in chain[..len].iter().rev() {
         style = resolve_inherited_text(store, n, style);
         if store.has::<Responsive>(n) {
-            visit_node_responsive_patches(store, n, env.media, (env.container_env_of)(n), |_, pv| {
-                apply_patch_to_resolved_text_style(pv, &mut style);
-            });
+            visit_node_responsive_patches(
+                store,
+                n,
+                env.media,
+                (env.container_scope_of)(n),
+                env.container_records,
+                |_, pv| {
+                    apply_patch_to_resolved_text_style(pv, &mut style);
+                },
+            );
         }
     }
     style
 }
 
-/// Recompile key of a responsive paragraph: the `MediaEnv` plus the committed `@container` env of
+/// Recompile key of a responsive paragraph: the `MediaEnv` plus the committed `@container` scope of
 /// `pid` and of every `Responsive` ancestor whose typography it may inherit.
 pub(crate) fn paragraph_env_hash(
     store: &NodeStore,
     pid: NodeId,
     media_signature: u64,
-    container_env_of: &dyn Fn(NodeId) -> ContainerEnv,
+    container_scope_of: &dyn Fn(NodeId) -> ContainerScope,
 ) -> u64 {
-    let mut chain = super::container_env_hash(0, container_env_of(pid));
+    let mut chain = mix64(0, container_scope_of(pid).chain);
     let mut cur = store.parent(pid).filter(|&p| p != pid);
     for _ in 0..crate::MAX_TREE_DEPTH {
         let Some(n) = cur else { break };
         if store.has::<Responsive>(n) {
-            chain = super::container_env_hash(chain, container_env_of(n));
+            chain = mix64(chain, container_scope_of(n).chain);
         }
         cur = store.parent(n).filter(|&p| p != n);
     }

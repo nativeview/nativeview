@@ -281,10 +281,18 @@ pub(crate) fn write_compact_num(v: f32, out: &mut String) {
 
 #[inline]
 pub(crate) fn write_compact_dim(d: Dimension, out: &mut String) {
+    let mut cq = |v, u| {
+        write_f32(out, canonical_f32(v));
+        out.push_str(u);
+    };
     match d {
         Dimension::Auto => out.push_str("auto"),
         Dimension::Points(v) => write_px(v, out),
         Dimension::Percent(v) => write_pct(v, out),
+        Dimension::Cqw(v) => cq(v, "cqw"),
+        Dimension::Cqh(v) => cq(v, "cqh"),
+        Dimension::Cqi(v) => cq(v, "cqi"),
+        Dimension::Cqb(v) => cq(v, "cqb"),
     }
 }
 
@@ -294,6 +302,9 @@ pub(crate) fn write_compact_length(l: Length, out: &mut String) {
         write_px(l.value(), out);
     } else if l.is_percent() {
         write_pct(l.value(), out);
+    } else if let Some(unit) = l.container_unit() {
+        write_f32(out, canonical_f32(l.value()));
+        out.push_str(unit.css_suffix());
     } else {
         out.push_str("auto");
     }
@@ -378,6 +389,14 @@ pub fn write_store_node_css_scoped(
             out.push_str("container-type:");
             out.push_str(l.container_type().keyword());
             out.push(';');
+        }
+        if let Some(resp) = store.try_row::<nativeview_tables::tables::Responsive>(id) {
+            let cname = resp.container_name();
+            if nativeview_tables::container::is_valid_container_name(cname) {
+                out.push_str("container-name:");
+                out.push_str(cname);
+                out.push(';');
+            }
         }
         match l.direction() {
             Direction::Inherit => {}
@@ -507,46 +526,36 @@ pub fn write_store_node_css_scoped(
             write_compact_length(l.column_gap(), out);
             out.push(';');
         }
+        let emit_edge = |prop: &str, len: Length, out: &mut String| {
+            if !len.is_auto() && len.value() != 0.0 {
+                out.push_str(prop);
+                write_compact_length(len, out);
+                out.push(';');
+            }
+        };
         let px = |len: Length| if len.is_points() { len.value() } else { 0.0 };
-        let pad = EdgeInsets {
-            top: px(l.padding_top()),
-            right: px(l.padding_right()),
-            bottom: px(l.padding_bottom()),
-            left: px(l.padding_left()),
-        };
-        if l.padding_inline_logical() {
-            if pad.top != 0.0 {
-                out.push_str("padding-top:");
-                crate::css::write_px(pad.top, out);
+        let pad_lens = [l.padding_top(), l.padding_right(), l.padding_bottom(), l.padding_left()];
+        if l.padding_inline_logical() || pad_lens.iter().any(|x| x.is_container_relative() || x.is_percent()) {
+            emit_edge("padding-top:", pad_lens[0], out);
+            emit_edge("padding-bottom:", pad_lens[2], out);
+            emit_edge(if l.padding_inline_logical() { "padding-inline-start:" } else { "padding-left:" }, pad_lens[3], out);
+            emit_edge(if l.padding_inline_logical() { "padding-inline-end:" } else { "padding-right:" }, pad_lens[1], out);
+        } else {
+            let pad = EdgeInsets { top: px(pad_lens[0]), right: px(pad_lens[1]), bottom: px(pad_lens[2]), left: px(pad_lens[3]) };
+            if pad.top != 0.0 || pad.right != 0.0 || pad.bottom != 0.0 || pad.left != 0.0 {
+                out.push_str("padding:");
+                write_compact_edges(pad, out);
                 out.push(';');
             }
-            if pad.bottom != 0.0 {
-                out.push_str("padding-bottom:");
-                crate::css::write_px(pad.bottom, out);
-                out.push(';');
-            }
-            if pad.left != 0.0 {
-                out.push_str("padding-inline-start:");
-                crate::css::write_px(pad.left, out);
-                out.push(';');
-            }
-            if pad.right != 0.0 {
-                out.push_str("padding-inline-end:");
-                crate::css::write_px(pad.right, out);
-                out.push(';');
-            }
-        } else if pad.top != 0.0 || pad.right != 0.0 || pad.bottom != 0.0 || pad.left != 0.0 {
-            out.push_str("padding:");
-            write_compact_edges(pad, out);
-            out.push(';');
         }
-        let mar = EdgeInsets {
-            top: px(l.margin_top()),
-            right: px(l.margin_right()),
-            bottom: px(l.margin_bottom()),
-            left: px(l.margin_left()),
-        };
-        if l.margin_inline_logical() {
+        let mar_lens = [l.margin_top(), l.margin_right(), l.margin_bottom(), l.margin_left()];
+        let mar = EdgeInsets { top: px(mar_lens[0]), right: px(mar_lens[1]), bottom: px(mar_lens[2]), left: px(mar_lens[3]) };
+        if mar_lens.iter().any(|x| x.is_container_relative() || x.is_percent()) {
+            emit_edge("margin-top:", mar_lens[0], out);
+            emit_edge("margin-bottom:", mar_lens[2], out);
+            emit_edge(if l.margin_inline_logical() { "margin-inline-start:" } else { "margin-left:" }, mar_lens[3], out);
+            emit_edge(if l.margin_inline_logical() { "margin-inline-end:" } else { "margin-right:" }, mar_lens[1], out);
+        } else if l.margin_inline_logical() {
             if mar.top != 0.0 {
                 out.push_str("margin-top:");
                 crate::css::write_px(mar.top, out);

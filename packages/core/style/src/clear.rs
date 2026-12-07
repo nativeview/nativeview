@@ -137,6 +137,12 @@ impl TypedStyle {
         {
             tx.edit::<Responsive>(node).rules(None);
         }
+        if self.container_name.is_some()
+            && next.is_none_or(|n| n.container_name.is_none())
+            && tx.store().has::<Responsive>(node)
+        {
+            tx.edit::<Responsive>(node).container_name("");
+        }
         if (ov_extra & OVERRIDE_CONTAINER_RULES == 0)
             && !self.container_rules().is_empty()
             && next.is_none_or(|n| n.container_rules().is_empty())

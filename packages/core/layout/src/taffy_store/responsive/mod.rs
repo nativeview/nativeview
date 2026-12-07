@@ -5,7 +5,7 @@
 pub(crate) mod sync;
 pub(crate) mod text;
 
-use nativeview_store::{NodeId, NodeStore, NvTable, ResourceId, RowPatchView, Word};
+use nativeview_store::{Length, NodeId, NodeStore, NvTable, ResourceId, RowPatchView, Word};
 use nativeview_tables::container::{ContainerEnv, ContainerRules};
 use nativeview_tables::media::{ConditionalTier, MediaEnv, MediaQuery, cascade_display};
 use nativeview_tables::tables::{
@@ -13,6 +13,10 @@ use nativeview_tables::tables::{
     Overflow as NvOverflow, Responsive, ResponsiveRules, Transform as TransformTable, Visual,
 };
 use nativeview_tables::transform::Transform2D;
+
+use super::container::scope::{
+    ContainerRecord, ContainerScope, GenSlots, resolve_named_container,
+};
 
 #[inline(always)]
 fn canon_f32_bits(v: f32) -> u32 {
@@ -26,7 +30,7 @@ fn canon_f32_bits(v: f32) -> u32 {
 /// Strong 64-bit mix of `seed` and `v` (splitmix64 finalizer): the per-call key mixer of the
 /// layout hot path, where a streaming hasher costs more than the lookup it guards.
 #[inline(always)]
-fn mix64(seed: u64, v: u64) -> u64 {
+pub(crate) fn mix64(seed: u64, v: u64) -> u64 {
     let mut z = seed ^ v.wrapping_add(0x9E37_79B9_7F4A_7C15).rotate_left(29);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -218,14 +222,16 @@ fn transform_words_non_identity(store: &NodeStore, tf_words: &[Word; 7]) -> bool
     .is_identity()
 }
 
-/// Visits every matching `@media` rule followed by every matching `@container` rule on `id`
-/// in deterministic cascade order (`@layer nv-m` then `@layer nv-cq`), zero allocations.
+/// Visits every matching `@media` rule followed by every matching `@container` rule (both
+/// unnamed and named `@container <name> (...)`) on `id` in deterministic cascade order
+/// (`@layer nv-m` then `@layer nv-cq`), zero allocations.
 #[inline]
 pub(crate) fn visit_node_responsive_patches<'a>(
     store: &'a NodeStore,
     id: NodeId,
     media_env: &MediaEnv,
-    container_env: ContainerEnv,
+    container_scope: ContainerScope,
+    container_records: Option<&GenSlots<ContainerRecord>>,
     mut f: impl FnMut(ConditionalTier, RowPatchView<'a>),
 ) {
     let Some(resp) = store.try_row::<Responsive>(id) else {
@@ -238,13 +244,27 @@ pub(crate) fn visit_node_responsive_patches<'a>(
             }
         }
     }
-    if container_env.is_none() {
+    if container_scope.env.is_none() {
         return;
     }
     if let Some(crules) = store.resource::<ContainerRules>(resp.container_rules()) {
-        for (q, pv) in crules.iter() {
-            if q.matches(&container_env) {
-                f(ConditionalTier::Container, pv);
+        for rule in crules.iter_named() {
+            let matched = if rule.name_key.0 != 0 {
+                container_records
+                    .and_then(|recs| {
+                        resolve_named_container(
+                            recs,
+                            container_scope.nearest,
+                            rule.name_key,
+                            rule.query.queries_height(),
+                        )
+                    })
+                    .is_some_and(|(w, h)| rule.query.matches_container(w, h))
+            } else {
+                rule.query.matches(&container_scope.env)
+            };
+            if matched {
+                f(ConditionalTier::Container, rule.patch);
             }
         }
     }
@@ -268,34 +288,43 @@ pub(crate) fn resolve_responsive_style(
     store: &NodeStore,
     id: NodeId,
     media_env: &MediaEnv,
-    container_env: ContainerEnv,
+    container_scope: ContainerScope,
+    container_records: Option<&GenSlots<ContainerRecord>>,
 ) -> Option<ResolvedResponsiveStyle> {
     let resp = store.try_row::<Responsive>(id)?;
     if resp.show_on().is_some_and(|q| !q.matches(media_env)) {
         return Some(ResolvedResponsiveStyle::hidden_only());
     }
     let mut state: Option<(ResolvedResponsiveStyle, [Word; 7])> = None;
-    visit_node_responsive_patches(store, id, media_env, container_env, |tier, pv| {
-        let (r, tf) =
-            state.get_or_insert_with(|| ResolvedResponsiveStyle::from_store_base(store, id));
-        let word = NvLayout::DISPLAY.word() as usize;
-        let saved = r.layout_words[word];
-        let before = NvLayout::DISPLAY.get(&r.layout_words);
-        r.apply_patch(store, pv, tf);
-        let after = NvLayout::DISPLAY.get(&r.layout_words);
-        if cascade_display(store, id, before, Some(tier), after) != after {
-            let bits = NvLayout::DISPLAY.mask();
-            r.layout_words[word] = (r.layout_words[word] & !bits) | (saved & bits);
-        }
-    });
+    visit_node_responsive_patches(
+        store,
+        id,
+        media_env,
+        container_scope,
+        container_records,
+        |tier, pv| {
+            let (r, tf) =
+                state.get_or_insert_with(|| ResolvedResponsiveStyle::from_store_base(store, id));
+            let word = NvLayout::DISPLAY.word() as usize;
+            let saved = r.layout_words[word];
+            let before = NvLayout::DISPLAY.get(&r.layout_words);
+            r.apply_patch(store, pv, tf);
+            let after = NvLayout::DISPLAY.get(&r.layout_words);
+            if cascade_display(store, id, before, Some(tier), after) != after {
+                let bits = NvLayout::DISPLAY.mask();
+                r.layout_words[word] = (r.layout_words[word] & !bits) | (saved & bits);
+            }
+        },
+    );
     state.map(|(r, _)| r)
 }
 
 /// One node's in-pass responsive input of the shared [`crate::StyleCascade`]: the `@media`
-/// env plus the `@container` env that node queries in this layout pass.
+/// env plus the `@container` scope and container records that node queries in this layout pass.
 pub(crate) struct PassPatches<'a> {
     pub(crate) media: &'a MediaEnv,
-    pub(crate) container_env: ContainerEnv,
+    pub(crate) container_scope: ContainerScope,
+    pub(crate) container_records: Option<&'a GenSlots<ContainerRecord>>,
 }
 
 impl crate::scene::ResponsivePatches for PassPatches<'_> {
@@ -306,7 +335,14 @@ impl crate::scene::ResponsivePatches for PassPatches<'_> {
         id: NodeId,
         f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
     ) {
-        visit_node_responsive_patches(store, id, self.media, self.container_env, f);
+        visit_node_responsive_patches(
+            store,
+            id,
+            self.media,
+            self.container_scope,
+            self.container_records,
+            f,
+        );
     }
 
     #[inline]
@@ -418,6 +454,64 @@ pub(crate) fn node_may_be_size_container(store: &NodeStore, id: NodeId) -> bool 
             || responsive_rules_any(store, id, RuleLists::MediaAndContainer, is_size)
             || crate::scene::state_rules_of(store, id)
                 .is_some_and(|r| r.iter().any(|(_, pv)| is_size(pv))))
+}
+
+/// Bitmask of `Layout` words whose edits may flip [`sync::NodeStyleFlags`] (`container_type`,
+/// `position`, or any `Length` field that can hold `cqw`/`cqh`/`cqi`/`cqb`).
+pub(crate) const LAYOUT_FLAG_WORD_MASK: u32 = (1 << NvLayout::CONTAINER_TYPE.word())
+    | (1 << NvLayout::POSITION.word())
+    | (1 << NvLayout::WIDTH.word())
+    | (1 << NvLayout::HEIGHT.word())
+    | (1 << NvLayout::MIN_WIDTH.word())
+    | (1 << NvLayout::MIN_HEIGHT.word())
+    | (1 << NvLayout::MAX_WIDTH.word())
+    | (1 << NvLayout::MAX_HEIGHT.word())
+    | (1 << NvLayout::FLEX_BASIS.word())
+    | (1 << NvLayout::PADDING_TOP.word())
+    | (1 << NvLayout::PADDING_RIGHT.word())
+    | (1 << NvLayout::PADDING_BOTTOM.word())
+    | (1 << NvLayout::PADDING_LEFT.word())
+    | (1 << NvLayout::MARGIN_TOP.word())
+    | (1 << NvLayout::MARGIN_RIGHT.word())
+    | (1 << NvLayout::MARGIN_BOTTOM.word())
+    | (1 << NvLayout::MARGIN_LEFT.word())
+    | (1 << NvLayout::INSET_TOP.word())
+    | (1 << NvLayout::INSET_RIGHT.word())
+    | (1 << NvLayout::INSET_BOTTOM.word())
+    | (1 << NvLayout::INSET_LEFT.word())
+    | (1 << NvLayout::ROW_GAP.word())
+    | (1 << NvLayout::COLUMN_GAP.word());
+
+/// Whether `id`'s base `Layout` row or any conditional/state rule uses a container-relative
+/// length unit (`cqw`/`cqh`/`cqi`/`cqb`).
+pub(crate) fn node_has_cq_unit(store: &NodeStore, id: NodeId) -> bool {
+    const LENGTH_PROPS: &[nativeview_store::Prop<NvLayout, Length>] = &[
+        NvLayout::WIDTH, NvLayout::HEIGHT, NvLayout::MIN_WIDTH, NvLayout::MIN_HEIGHT,
+        NvLayout::MAX_WIDTH, NvLayout::MAX_HEIGHT, NvLayout::FLEX_BASIS,
+        NvLayout::PADDING_TOP, NvLayout::PADDING_RIGHT, NvLayout::PADDING_BOTTOM, NvLayout::PADDING_LEFT,
+        NvLayout::MARGIN_TOP, NvLayout::MARGIN_RIGHT, NvLayout::MARGIN_BOTTOM, NvLayout::MARGIN_LEFT,
+        NvLayout::INSET_TOP, NvLayout::INSET_RIGHT, NvLayout::INSET_BOTTOM, NvLayout::INSET_LEFT,
+        NvLayout::ROW_GAP, NvLayout::COLUMN_GAP,
+    ];
+    if !store.is_live(id) || store.is_inline(id) {
+        return false;
+    }
+    if let Some(words) = store.words(id, NvLayout::slot()) {
+        for &p in LENGTH_PROPS {
+            if p.get(words).is_container_relative() {
+                return true;
+            }
+        }
+    }
+    let patch_has = |pv: RowPatchView<'_>| {
+        pv.has_table::<NvLayout>()
+            && LENGTH_PROPS
+                .iter()
+                .any(|&p| pv.get_prop(p).is_some_and(Length::is_container_relative))
+    };
+    responsive_rules_any(store, id, RuleLists::MediaAndContainer, patch_has)
+        || crate::scene::state_rules_of(store, id)
+            .is_some_and(|r| r.iter().any(|(_, pv)| patch_has(pv)))
 }
 
 /// Whether Taffy may lay `id` out under a containing block instead of its flat-tree parent

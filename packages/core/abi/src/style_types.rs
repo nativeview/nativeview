@@ -13,6 +13,14 @@ pub enum Dimension {
     Auto,
     Points(f32),
     Percent(f32),
+    /// Percentage of the query container's width (`1cqw` = 1%).
+    Cqw(f32),
+    /// Percentage of the query container's height (`1cqh` = 1%).
+    Cqh(f32),
+    /// Percentage of the query container's inline size (`1cqi` = 1%).
+    Cqi(f32),
+    /// Percentage of the query container's block size (`1cqb` = 1%).
+    Cqb(f32),
 }
 
 #[repr(u8)]

@@ -142,6 +142,7 @@ impl TypedStyle {
         if let Some(v) = other.transform { self.transform = Some(v); }
         if let Some(ref v) = other.background_fill { self.background_fill = Some(v.clone()); }
         if let Some(v) = other.show_on { self.show_on = Some(v); }
+        if let Some(ref v) = other.container_name { self.container_name = Some(v.clone()); }
         merge_arc_rules(&mut self.responsive, &other.responsive);
         merge_arc_rules(&mut self.container_rules, &other.container_rules);
         if let Some(v) = other.cursor { self.cursor = Some(v); }
