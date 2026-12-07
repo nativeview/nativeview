@@ -326,9 +326,12 @@ impl<T: Clone> UndoRedoStack<T> {
 
     fn evict_excess(&mut self) {
         let max_entries = self.max_entries();
-        while self.entries.len() > max_entries {
+        while self.cursor > 0 && self.entries.len() > max_entries {
             self.entries.pop_front();
-            self.cursor = self.cursor.saturating_sub(1);
+            self.cursor -= 1;
+        }
+        while self.entries.len() > max_entries {
+            self.entries.pop_back();
         }
     }
 
@@ -349,13 +352,14 @@ impl<T: Clone> UndoRedoStack<T> {
 }
 
 /// `Copy` reactive handle over [`UndoRedoStack<T>`] exposing flat `Signal<u64>` revision and
-/// `Signal<bool>` `can_undo` / `can_redo` signals so toolbar buttons subscribe only to boolean
-/// availability changes.
+/// `Signal<bool>` `can_undo` / `can_redo` / `in_transaction` signals so toolbar buttons and
+/// transaction indicators subscribe only to boolean availability changes.
 pub struct UndoRedoHandle<T: 'static> {
     stack: LocalSignal<UndoRedoStack<T>>,
     rev: Signal<u64>,
     can_undo: Signal<bool>,
     can_redo: Signal<bool>,
+    in_transaction: Signal<bool>,
 }
 
 impl<T: 'static> Clone for UndoRedoHandle<T> {
@@ -371,22 +375,29 @@ impl<T: Clone + 'static> UndoRedoHandle<T> {
     fn from_stack(stack: UndoRedoStack<T>) -> Self {
         let init_undo = stack.can_undo();
         let init_redo = stack.can_redo();
+        let init_in_tx = stack.in_transaction();
         Self {
             stack: LocalSignal::new(stack),
             rev: Signal::new(0u64),
             can_undo: Signal::new(init_undo),
             can_redo: Signal::new(init_redo),
+            in_transaction: Signal::new(init_in_tx),
         }
     }
 
     fn sync_signals(&self, bump_rev: bool) {
-        let (next_undo, next_redo) = self.stack.with_untracked(|s| (s.can_undo(), s.can_redo()));
+        let (next_undo, next_redo, next_in_tx) = self
+            .stack
+            .with_untracked(|s| (s.can_undo(), s.can_redo(), s.in_transaction()));
         batch(|| {
             if self.can_undo.peek() != next_undo {
                 self.can_undo.set(next_undo);
             }
             if self.can_redo.peek() != next_redo {
                 self.can_redo.set(next_redo);
+            }
+            if self.in_transaction.peek() != next_in_tx {
+                self.in_transaction.set(next_in_tx);
             }
             if bump_rev {
                 let next_rev = self.rev.peek().wrapping_add(1);
@@ -505,6 +516,12 @@ impl<T: Clone + 'static> UndoRedoHandle<T> {
         self.can_redo.read_only()
     }
 
+    /// Read-only signal tracking whether a transaction is currently open.
+    #[inline]
+    pub fn in_transaction_signal(&self) -> ReadSignal<bool> {
+        self.in_transaction.read_only()
+    }
+
     /// Monotonic revision signal incremented on state/history mutations.
     #[inline]
     pub fn rev_signal(&self) -> ReadSignal<u64> {
@@ -525,11 +542,10 @@ impl<T: Clone + 'static> UndoRedoHandle<T> {
         self.stack.with_untracked(UndoRedoStack::redo_len)
     }
 
-    /// Reactively returns `true` when inside an open transaction.
+    /// Reactively returns `true` when inside an open transaction without subscribing to `rev`.
     #[inline]
     pub fn in_transaction(&self) -> bool {
-        let _ = self.rev.get();
-        self.stack.with_untracked(UndoRedoStack::in_transaction)
+        self.in_transaction.get()
     }
 }
 

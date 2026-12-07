@@ -27,11 +27,28 @@ fn fuzzy_score_ranking_accuracy_and_zero_alloc_with_positive_control() {
     let (_, probe) = nativeview_test_support::count_allocs(|| black_box(Box::new(1u8)));
     assert!(probe >= 1, "CountingAlloc positive control must observe >= 1 alloc");
 
+    // Populate item and long strings BEFORE count_allocs so the 0-alloc block exercises real
+    // cross-field `fuzzy_score_pair`, `keywords`, UTF-8 codepoints, and long queries.
+    let item = CommandItem::new("save", "Save Document")
+        .with_category("File")
+        .with_shortcut("⌘S")
+        .with_keywords(["write", "persist", "file save archive"]);
+    let long_exact = "a".repeat(200);
+    let long_non_contig = format!("{}x{}", "a".repeat(199), "a");
+    let huge_query = "a".repeat(4_000);
+    let huge_cand = format!("{}x{}", "a".repeat(3_999), "a");
+
     let (_, allocs) = nativeview_test_support::count_allocs(|| {
         assert_eq!(fuzzy_score("", "Anything"), Some(0));
         assert_eq!(fuzzy_score("   ", "Anything"), Some(0));
         assert_eq!(fuzzy_score("zzzz", "View: Board"), None);
         assert_eq!(fuzzy_score("longquery", "short"), None);
+
+        // UTF-8 multi-byte codepoints must NEVER falsely match across byte boundaries
+        // ("é" = [0xC3, 0xA9] vs "ä©" = [0xC3, 0xA4, 0xC2, 0xA9]).
+        assert_eq!(fuzzy_score("é", "ä©"), None);
+        assert!(fuzzy_score("é", "café").is_some());
+        assert!(fuzzy_score("café", "Café Menu").is_some());
 
         // Exact > prefix > mid-string substring > ordered subsequence.
         let exact = fuzzy_score("board", "Board").unwrap();
@@ -41,6 +58,18 @@ fn fuzzy_score_ranking_accuracy_and_zero_alloc_with_positive_control() {
         assert!(exact > prefix);
         assert!(prefix > word_sub);
         assert!(word_sub > subseq);
+
+        // No scoring inversion on long queries: exact/contiguous ALWAYS beats non-contiguous.
+        let long_exact_score = fuzzy_score(&long_exact, &long_exact).unwrap();
+        let long_subseq_score = fuzzy_score(&long_exact, &long_non_contig).unwrap();
+        assert!(
+            long_exact_score > long_subseq_score,
+            "exact ({long_exact_score}) must outrank non-contiguous ({long_subseq_score})"
+        );
+        // Very long queries never overflow i32/u32.
+        let huge_score = fuzzy_score(&huge_query, &huge_cand).unwrap();
+        assert!(huge_score > 0);
+        assert!(fuzzy_score(&huge_query, &huge_query).unwrap() > huge_score);
 
         // Word-boundary / camelCase bonus beats scattered mid-word hit.
         let camel = fuzzy_score("cp", "CommandPalette").unwrap();
@@ -53,18 +82,14 @@ fn fuzzy_score_ranking_accuracy_and_zero_alloc_with_positive_control() {
         assert!(fuzzy_score("isld", "View: Islands").is_some());
         assert!(fuzzy_score("vlt", "Accent: Violet").is_some());
 
-        // Cross-field match_score allocates 0 bytes.
-        let item = CommandItem {
-            id: String::new(),
-            label: String::new(),
-            category: None,
-            shortcut: None,
-            keywords: Vec::new(),
-            disabled: false,
-        };
-        black_box(item.match_score(""));
+        // Cross-field match_score exercises `fuzzy_score_pair` + `keywords` with 0 heap allocs.
+        let pair_score = item.match_score("file save");
+        assert!(pair_score.is_some());
+        let kw_score = item.match_score("persist");
+        assert!(kw_score.is_some());
+        black_box((pair_score, kw_score));
     });
-    assert_eq!(allocs, 0, "fuzzy_score must allocate 0 bytes");
+    assert_eq!(allocs, 0, "fuzzy_score and CommandItem::match_score must allocate 0 bytes");
 }
 
 #[test]
