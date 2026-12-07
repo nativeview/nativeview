@@ -382,7 +382,7 @@
         "summary": "Zero-alloc inline BCP-47 + UTS #35 extensions, ICU MessageFormat, CLDR plurals/numbers/dates/times/relative-time, pseudolocalization, zero-dep Apple CoreFoundation native OS ICU backend, cached wasm32 Intl.* inline-JS bridge, CountingAlloc guard, and Criterion bench.",
         "gaps": [
           "Android (android.icu) and Windows (icu.dll) native OS ICU backends still fall back to builtin tables.",
-          "Zero in-crate wasm32 runtime tests; wasm32 locale_metadata falls back to builtin tables."
+          "Zero in-crate wasm32 runtime tests (currently compile/clippy-verified on wasm32)."
         ]
       },
       {

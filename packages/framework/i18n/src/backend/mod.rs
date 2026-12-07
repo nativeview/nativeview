@@ -541,6 +541,10 @@ impl I18nBackend for NativeI18nBackend {
     }
 
     fn locale_metadata(&self, locale: &LocaleId) -> LocaleMetadata {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(meta) = wasm_intl::locale_metadata(locale) {
+            return meta;
+        }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if let Some(meta) = apple_cf::locale_metadata(locale) {
             return meta;

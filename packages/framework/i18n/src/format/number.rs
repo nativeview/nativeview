@@ -110,25 +110,8 @@ impl NumberSymbols {
 #[cfg(feature = "builtin-fallback")]
 pub(crate) fn builtin_locale_metadata(locale: &LocaleId) -> LocaleMetadata {
     let syms = NumberSymbols::for_locale(locale);
-    let measurement_system = match locale.region() {
-        Some("US" | "LR" | "MM") => MeasurementSystem::Us,
-        Some("GB") => MeasurementSystem::Uk,
-        _ => MeasurementSystem::Metric,
-    };
-    let currency_code = match locale.region() {
-        Some("US") => Some("USD"),
-        Some("GB") => Some("GBP"),
-        Some("JP") => Some("JPY"),
-        Some("CH") => Some("CHF"),
-        Some("IN") => Some("INR"),
-        Some("CN") => Some("CNY"),
-        Some("KR") => Some("KRW"),
-        Some("SE") => Some("SEK"),
-        Some("CZ") => Some("CZK"),
-        Some("PL") => Some("PLN"),
-        Some("DE" | "FR" | "ES" | "IT" | "NL" | "AT" | "BE" | "FI" | "PT" | "IE") => Some("EUR"),
-        _ => None,
-    };
+    let measurement_system = super::number_types::measurement_system_for_region(locale.region());
+    let currency_code = super::number_types::currency_code_for_region(locale.region());
     let currency_symbol = currency_code
         .and_then(Currency::from_code)
         .map(|c| c.symbol().to_owned());

@@ -251,6 +251,56 @@ pub(crate) fn numbering_system_digits(nu: Option<&str>) -> Option<[char; 10]> {
     }
 }
 
+/// Maps an ISO-3166 alpha-2 region code (e.g. `"US"`, `"GB"`, `"DE"`) to its conventional
+/// [`MeasurementSystem`], single-sourced across the builtin and `wasm32` `Intl.*` backends.
+#[inline]
+pub(crate) fn measurement_system_for_region(region: Option<&str>) -> MeasurementSystem {
+    match region {
+        Some("US" | "LR" | "MM") => MeasurementSystem::Us,
+        Some("GB") => MeasurementSystem::Uk,
+        _ => MeasurementSystem::Metric,
+    }
+}
+
+/// Maps an ISO-3166 alpha-2 region code to its primary ISO-4217 currency code, single-sourced
+/// across the builtin and `wasm32` `Intl.*` backends.
+#[inline]
+pub(crate) fn currency_code_for_region(region: Option<&str>) -> Option<&'static str> {
+    match region {
+        Some("US") => Some("USD"),
+        Some("GB") => Some("GBP"),
+        Some("JP") => Some("JPY"),
+        Some("CH") => Some("CHF"),
+        Some("IN") => Some("INR"),
+        Some("CN") => Some("CNY"),
+        Some("KR") => Some("KRW"),
+        Some("SE") => Some("SEK"),
+        Some("CZ") => Some("CZK"),
+        Some("PL") => Some("PLN"),
+        Some("CA") => Some("CAD"),
+        Some("AU") => Some("AUD"),
+        Some("BR") => Some("BRL"),
+        Some("DE" | "FR" | "ES" | "IT" | "NL" | "AT" | "BE" | "FI" | "PT" | "IE") => Some("EUR"),
+        _ => None,
+    }
+}
+
+/// Parses the `\x1f`-delimited `(decimal_separator, grouping_separator, region)` payload emitted
+/// by the `wasm32` `Intl.*` metadata bridge without JSON or allocation.
+#[cfg(any(target_arch = "wasm32", test))]
+#[inline]
+pub(crate) fn parse_intl_metadata_parts(raw: &str) -> Option<(&str, &str, Option<&str>)> {
+    let mut parts = raw.split('\x1f');
+    let decimal = parts.next().filter(|s| !s.is_empty())?;
+    let grouping = parts.next()?;
+    let region_raw = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let region = (!region_raw.is_empty()).then_some(region_raw);
+    Some((decimal, grouping, region))
+}
+
 /// Appends ASCII text into `out`, transliterating `'0'..='9'` when `digits` is `Some`.
 #[cfg(feature = "builtin-fallback")]
 #[inline]
@@ -265,5 +315,30 @@ pub(crate) fn push_digits_mapped(text: &str, digits: Option<[char; 10]>, out: &m
         } else {
             out.push(ch);
         }
+    }
+}
+
+#[cfg(test)]
+mod region_metadata_tests {
+    use super::*;
+
+    #[test]
+    fn region_helpers_and_intl_metadata_parser_cover_edges() {
+        assert_eq!(measurement_system_for_region(Some("US")), MeasurementSystem::Us);
+        assert_eq!(measurement_system_for_region(Some("GB")), MeasurementSystem::Uk);
+        assert_eq!(measurement_system_for_region(Some("DE")), MeasurementSystem::Metric);
+        assert_eq!(measurement_system_for_region(None), MeasurementSystem::Metric);
+
+        assert_eq!(currency_code_for_region(Some("US")), Some("USD"));
+        assert_eq!(currency_code_for_region(Some("DE")), Some("EUR"));
+        assert_eq!(currency_code_for_region(Some("JP")), Some("JPY"));
+        assert_eq!(currency_code_for_region(Some("ZZ")), None);
+
+        assert_eq!(parse_intl_metadata_parts(".\x1f,\x1fUS"), Some((".", ",", Some("US"))));
+        assert_eq!(parse_intl_metadata_parts(",\x1f.\x1fDE"), Some((",", ".", Some("DE"))));
+        assert_eq!(parse_intl_metadata_parts(".\x1f\x1f"), Some((".", "", None)));
+        assert_eq!(parse_intl_metadata_parts("\x1f,\x1fUS"), None);
+        assert_eq!(parse_intl_metadata_parts(".\x1f,"), None);
+        assert_eq!(parse_intl_metadata_parts(".\x1f,\x1fUS\x1fextra"), None);
     }
 }

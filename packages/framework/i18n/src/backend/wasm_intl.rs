@@ -9,7 +9,11 @@
 use wasm_bindgen::prelude::*;
 
 use crate::format::{
-    CalendarDate, CalendarTime, DateStyle, NumberFormatOptions, RelativeUnit, TimeStyle, Weekday,
+    CalendarDate, CalendarTime, Currency, DateStyle, LocaleMetadata, NumberFormatOptions,
+    RelativeUnit, TimeStyle, Weekday,
+};
+use crate::format::number_types::{
+    currency_code_for_region, measurement_system_for_region, parse_intl_metadata_parts,
 };
 use crate::locale::LocaleId;
 use crate::plural::{PluralCategory, PluralKind, PluralOperands};
@@ -157,6 +161,54 @@ export function nv_intl_first_day_of_week(locale) {
     return 0;
   }
 }
+
+export function nv_intl_locale_metadata(locale) {
+  try {
+    if (typeof Intl === "undefined" || typeof Intl.NumberFormat !== "function") return undefined;
+    return _cached("m|" + locale, () => {
+      const nf = new Intl.NumberFormat(locale, { useGrouping: true });
+      const parts = typeof nf.formatToParts === "function" ? nf.formatToParts(1234.5) : [];
+      let decimal = "";
+      let group = "";
+      for (let i = 0; i < parts.length; i++) {
+        const p = parts[i];
+        if (p.type === "decimal" && !decimal) decimal = p.value;
+        else if (p.type === "group" && !group) group = p.value;
+      }
+      if (!decimal) return undefined;
+      let region = "";
+      if (typeof Intl.Locale === "function") {
+        try {
+          const max = new Intl.Locale(locale).maximize();
+          if (max && typeof max.region === "string") region = max.region;
+        } catch {}
+      }
+      return decimal + "\x1f" + group + "\x1f" + region;
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+export function nv_intl_currency_symbol(locale, currency) {
+  try {
+    if (typeof Intl === "undefined" || typeof Intl.NumberFormat !== "function") return undefined;
+    return _cached("cs|" + locale + "|" + currency, () => {
+      const nf = new Intl.NumberFormat(locale, {
+        style: "currency",
+        currency,
+        currencyDisplay: "narrowSymbol",
+      });
+      const parts = typeof nf.formatToParts === "function" ? nf.formatToParts(1) : [];
+      for (let i = 0; i < parts.length; i++) {
+        if (parts[i].type === "currency" && parts[i].value) return parts[i].value;
+      }
+      return undefined;
+    });
+  } catch {
+    return undefined;
+  }
+}
 "#)]
 extern "C" {
     fn nv_intl_plural(locale: &str, is_ordinal: bool, value: f64, frac_digits: i32) -> u8;
@@ -187,6 +239,8 @@ extern "C" {
     ) -> Option<String>;
     fn nv_intl_format_relative(locale: &str, value: i64, unit: &str) -> Option<String>;
     fn nv_intl_first_day_of_week(locale: &str) -> u8;
+    fn nv_intl_locale_metadata(locale: &str) -> Option<String>;
+    fn nv_intl_currency_symbol(locale: &str, currency: &str) -> Option<String>;
 }
 
 pub fn plural_category(
@@ -284,4 +338,24 @@ pub fn first_day_of_week(locale: &LocaleId) -> Option<Weekday> {
     (1..=7)
         .contains(&iso_day)
         .then(|| Weekday::from_sunday_index(usize::from(iso_day)))
+}
+
+pub fn locale_metadata(locale: &LocaleId) -> Option<LocaleMetadata> {
+    let tag = locale.canonical_tag();
+    let raw = nv_intl_locale_metadata(&tag)?;
+    let (decimal, grouping, max_region) = parse_intl_metadata_parts(&raw)?;
+    let region = locale.region().or(max_region);
+    let measurement_system = measurement_system_for_region(region);
+    let currency_code = currency_code_for_region(region);
+    let currency_symbol = currency_code.and_then(|code| {
+        nv_intl_currency_symbol(&tag, code)
+            .or_else(|| Currency::from_code(code).map(|c| c.symbol().to_owned()))
+    });
+    Some(LocaleMetadata {
+        decimal_separator: decimal.to_owned(),
+        grouping_separator: grouping.to_owned(),
+        currency_symbol,
+        currency_code: currency_code.map(str::to_owned),
+        measurement_system,
+    })
 }
