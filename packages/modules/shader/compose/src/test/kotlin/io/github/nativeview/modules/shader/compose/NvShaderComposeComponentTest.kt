@@ -1,0 +1,191 @@
+package io.github.nativeview.modules.shader.compose
+
+import android.graphics.Color
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import io.github.nativeview.android.TestScene
+import io.github.nativeview.compose.NvComposeComponentRegistry
+import io.github.nativeview.compose.NvResource
+import io.github.nativeview.compose.NvSceneCapture
+import io.github.nativeview.compose.NvSceneState
+import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvTables
+import io.github.nativeview.modules.shader.ShaderFlags
+import io.github.nativeview.modules.shader.ShaderPresetEvaluator
+import io.github.nativeview.modules.shader.ShaderRuntimeCache
+import io.github.nativeview.modules.shader.ShaderUniforms
+import io.github.nativeview.modules.shader.generated.NvShaderTables
+import io.github.nativeview.modules.shader.generated.NvShaderTables.Values.ShaderPreset
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.nio.ByteBuffer
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class NvShaderComposeComponentTest {
+    private fun makeScene(
+        frameId: Long,
+        preset: Int,
+        uniformsId: Int = 0,
+        timeS: Float = 0f,
+        flags: Int = ShaderFlags.CLIP_TO_BOUNDS,
+        borderRadius: Float = 0f,
+    ): TestScene {
+        val s = TestScene(capacity = 8, frameId = frameId, epoch = 1)
+        val tbl = s.table(NvShaderTables.Shader.KEY, NvShaderTables.Shader.WORDS)
+        s.node(2, 1, 0f, 0f, 32f, 32f)
+        tbl.set(2, NvShaderTables.Shader.PRESET, preset)
+            .set(2, NvShaderTables.Shader.SOURCE, 0)
+            .set(2, NvShaderTables.Shader.UNIFORMS, uniformsId)
+            .set(2, NvShaderTables.Shader.TIME_S, java.lang.Float.floatToRawIntBits(timeS))
+            .set(2, NvShaderTables.Shader.SHADER_FLAGS, flags)
+        s.primary(2, 0)
+        if (borderRadius > 0f) {
+            val v = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS, true)
+            v.set(2, NvTables.Visual.BORDER_RADIUS, java.lang.Float.floatToRawIntBits(borderRadius))
+        }
+        return s
+    }
+
+    private fun render(painter: NvShaderComposeComponent.ShaderComposePainter, snap: NvShaderSnapshot): ImageBitmap {
+        val img = ImageBitmap(32, 32)
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(img), Size(32f, 32f)) {
+            painter.draw(this, snap)
+        }
+        return img
+    }
+
+    @Test
+    fun capturesReusesUniformsInvalidatesDirtyResourceHonorsClipAndTrimsMemory() {
+        val cache = ShaderRuntimeCache(8, 4, 256, 60f, true)
+        val comp = NvShaderComposeComponent(cache)
+        val registry = NvComposeComponentRegistry().register(comp)
+        val state = NvSceneState()
+
+        var uniformsBytes = ShaderUniforms.Builder()
+            .setColor("uColorA", 255, 0, 0, 255)
+            .setColor("uColorB", 255, 0, 0, 255)
+            .setColor("uColorC", 255, 0, 0, 255)
+            .setColor("uColorD", 255, 0, 0, 255)
+            .encode()
+        var uniformReads = 0
+        val lookup = { id: Int ->
+            if (id == 10) {
+                uniformReads++
+                NvResource(ShaderUniforms.KIND, ByteBuffer.wrap(uniformsBytes))
+            } else {
+                null
+            }
+        }
+
+        val f1 = makeScene(1L, ShaderPreset.MESH_GRADIENT, uniformsId = 10, borderRadius = 12f)
+        NvSceneCapture.capture(f1.reader(), lookup, state, registry)
+        assertEquals(1, uniformReads)
+        val snap1 = state[f1.id(2)]?.component as? NvShaderSnapshot
+        assertNotNull(snap1)
+        assertEquals(10, snap1!!.secondaryResourceId)
+
+        val painter = comp.createPainter() as NvShaderComposeComponent.ShaderComposePainter
+        val img1 = render(painter, snap1)
+        val pm1 = img1.toPixelMap()
+        assertEquals(Color.RED, pm1[16, 16].toArgb())
+        assertEquals(0, Color.alpha(pm1[0, 0].toArgb()))
+        assertEquals(1, painter.uniformsDecodeCount)
+
+        // Frame 2: only timeS changes -> uniformsBytes reused without re-reading or re-decoding.
+        val f2 = makeScene(2L, ShaderPreset.MESH_GRADIENT, uniformsId = 10, timeS = 0.5f, borderRadius = 12f)
+            .also { it.dirty = intArrayOf(2) }
+        NvSceneCapture.capture(f2.reader(), lookup, state, registry)
+        assertEquals(1, uniformReads)
+        val snap2 = state[f2.id(2)]?.component as NvShaderSnapshot
+        assertSame(snap1.uniformsBytes, snap2.uniformsBytes)
+        render(painter, snap2)
+        assertEquals(1, painter.uniformsDecodeCount)
+
+        // Frame 3: dirty secondary resource (uniformsId = 10) with zero dirty nodes -> re-captured to green!
+        uniformsBytes = ShaderUniforms.Builder()
+            .setColor("uColorA", 0, 255, 0, 255)
+            .setColor("uColorB", 0, 255, 0, 255)
+            .setColor("uColorC", 0, 255, 0, 255)
+            .setColor("uColorD", 0, 255, 0, 255)
+            .encode()
+        val f3 = makeScene(3L, ShaderPreset.MESH_GRADIENT, uniformsId = 10, timeS = 0.5f, borderRadius = 12f)
+            .also {
+                it.dirty = intArrayOf()
+                it.dirtyResources.add(10)
+            }
+        NvSceneCapture.capture(f3.reader(), lookup, state, registry)
+        assertEquals(2, uniformReads)
+        val snap3 = state[f3.id(2)]?.component as NvShaderSnapshot
+        assertNotEquals(snap2.uniformsBytes, snap3.uniformsBytes)
+        val img3 = render(painter, snap3)
+        assertEquals(Color.GREEN, img3.toPixelMap()[16, 16].toArgb())
+        assertEquals(2, painter.uniformsDecodeCount)
+
+        // Verify API 34 RuntimeShader compilation and negative-caching through the shared cache.
+        val compiled = cache.prepareRuntimeShader(
+            ShaderPreset.AURORA_GLOW,
+            null,
+            32f,
+            32f,
+            0.5f,
+            1f,
+            ShaderUniforms.View.tryDecode(uniformsBytes),
+        )
+        assertNotNull("API 34 compiles AGSL preset into RuntimeShader", compiled)
+
+        // Memory pressure via registry trims cache cleanly.
+        assertTrue(cache.shaderCacheSize() > 0 && cache.bitmapCacheSize() > 0)
+        registry.notifyMemoryPressure(NvAbi.MEMORY_PRESSURE_CRITICAL)
+        assertEquals(0, cache.shaderCacheSize())
+        assertEquals(0, cache.bitmapCacheSize())
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun api29ComposeFallbackRendersAllBuiltInPresetsAndTrimsMemory() {
+        val cache = ShaderRuntimeCache(8, 3, 256, 60f, true)
+        val comp = NvShaderComposeComponent(cache)
+        val registry = NvComposeComponentRegistry().register(comp)
+        val state = NvSceneState()
+        val painter = comp.createPainter() as NvShaderComposeComponent.ShaderComposePainter
+
+        val presets = intArrayOf(
+            ShaderPreset.MESH_GRADIENT,
+            ShaderPreset.AURORA_GLOW,
+            ShaderPreset.RIPPLE_WAVE,
+            ShaderPreset.NOISE_GRAIN,
+            ShaderPreset.CHROMATIC_GLASS,
+        )
+        presets.forEachIndexed { idx, preset ->
+            val s = makeScene(idx + 1L, preset, timeS = 0.5f).also {
+                if (idx > 0) it.dirty = intArrayOf(2)
+            }
+            NvSceneCapture.capture(s.reader(), { null }, state, registry)
+            val snap = state[s.id(2)]?.component as NvShaderSnapshot
+            val img = render(painter, snap)
+            val expected = ShaderPresetEvaluator.evalArgb(preset, 16.5f / 32f, 16.5f / 32f, 0.5f, null)
+            assertEquals("API 29 Compose fallback parity for preset $preset", expected, img.toPixelMap()[16, 16].toArgb())
+        }
+
+        assertEquals(0, cache.compileAttempts())
+        assertEquals(3, cache.bitmapCacheSize())
+        comp.onMemoryPressure(NvAbi.MEMORY_PRESSURE_CRITICAL)
+        assertEquals(0, cache.bitmapCacheSize())
+    }
+}
