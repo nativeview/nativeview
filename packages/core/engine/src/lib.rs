@@ -131,8 +131,9 @@ pub use ext::frame::{
     OVERRIDE_TRANSFORM, OVERRIDE_VISUAL_MASK,
 };
 pub use ext::vsync::{
-    interval_us_from_millihertz, sanitize_refresh_rate_millihertz, ManualVsyncHandle,
-    ManualVsyncPacer, TimerVsyncPacer, VsyncPacer, DEFAULT_REFRESH_RATE_MILLIHERTZ,
+    interval_us_from_millihertz, sanitize_refresh_rate_millihertz, FrameRateHint,
+    ManualVsyncHandle, ManualVsyncPacer, TimerVsyncPacer, VsyncPacer,
+    DEFAULT_REFRESH_RATE_MILLIHERTZ,
 };
 pub use runtime_app::{AppFrame, CapabilityUnsupported, RuntimeApp};
 pub use store_backend::{StoreBackend, StoreWireReplica};

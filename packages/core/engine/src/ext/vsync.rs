@@ -8,8 +8,10 @@
 //! - `packages/backends/skia-desktop` (`CADisplayLink`/`CVDisplayLink`, `DwmFlush`, Wayland `winit`, timer fallback)
 //! - `packages/backends/web-runtime` (`RafVsyncPacer` over `window.requestAnimationFrame`)
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
+
+use super::frame::TickDemand;
 
 /// Fallback display refresh rate when the OS/monitor does not report one (60 Hz = 60,000 mHz).
 pub const DEFAULT_REFRESH_RATE_MILLIHERTZ: u32 = 60_000;
@@ -44,6 +46,48 @@ pub const fn interval_us_from_millihertz(millihertz: u32) -> u32 {
     if us == 0 { 1 } else { us }
 }
 
+/// Desired display refresh-rate tier for variable-refresh (ProMotion / VRR / ADPF) pacers.
+///
+/// Maps directly onto Apple `CAFrameRateRange` (`CADisplayLink.preferredFrameRateRange`),
+/// Android `View.setRequestedFrameRate` / `Surface.setFrameRate`, and desktop VRR pacers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum FrameRateHint {
+    /// No continuous animation is active; pacer pauses (0% idle CPU / battery).
+    #[default]
+    Idle = 0,
+    /// Low-frequency timed or settled UI updates (`30–60 Hz`, preferring `60 Hz`).
+    Default = 1,
+    /// Continuous gesture, scroll, spring, or animation demand (`80–120 Hz`, preferring `120 Hz`
+    /// on ProMotion / high-refresh displays; OS clamps automatically to panel maximum).
+    High = 2,
+}
+
+impl FrameRateHint {
+    /// Maps a [`TickDemand`] and pause/occlusion flag to the variable-refresh tier.
+    #[inline]
+    pub const fn for_demand(demand: TickDemand, paused: bool) -> Self {
+        if paused {
+            return Self::Idle;
+        }
+        match demand.normalize() {
+            TickDemand::Idle => Self::Idle,
+            TickDemand::NextFrame => Self::High,
+            TickDemand::AfterMs(_) => Self::Default,
+        }
+    }
+
+    /// Returns `(minimum_hz, maximum_hz, preferred_hz)` suitable for `CAFrameRateRange`.
+    #[inline]
+    pub const fn preferred_hz_range(self) -> (f32, f32, f32) {
+        match self {
+            Self::Idle => (0.0, 0.0, 0.0),
+            Self::Default => (30.0, 60.0, 60.0),
+            Self::High => (80.0, 120.0, 120.0),
+        }
+    }
+}
+
 /// Platform-pluggable vsync / frame pacing strategy.
 ///
 /// Push-driven native pacers (`CADisplayLink`, `CVDisplayLink`, `DwmFlush`, browser
@@ -74,6 +118,17 @@ pub trait VsyncPacer: Send {
     fn next_deadline_us(&self, _last_frame_us: Option<u64>, _now_us: u64) -> Option<u64> {
         None
     }
+
+    /// Hints the desired refresh-rate tier for variable-refresh (ProMotion / VRR) displays.
+    ///
+    /// Default is a no-op so fixed-refresh pacers pay zero cost.
+    fn set_frame_rate_hint(&mut self, _hint: FrameRateHint) {}
+
+    /// Reports actual CPU/GPU frame work duration and target frame budget in nanoseconds for
+    /// OS thermal/DVFS schedulers (e.g. Android ADPF `PerformanceHintManager.Session`).
+    ///
+    /// Default is a no-op on platforms without an explicit work-duration hint API.
+    fn report_actual_work_duration_ns(&mut self, _actual_ns: u64, _target_ns: u64) {}
 }
 
 /// Portable, zero-allocation refresh-rate timer pacer computing `next_deadline_us` in
@@ -156,6 +211,10 @@ struct ManualVsyncState {
     ticks_triggered: AtomicU64,
     ticks_received: AtomicU64,
     nominal_interval_us: AtomicU32,
+    frame_rate_hint: AtomicU8,
+    last_work_duration_ns: AtomicU64,
+    last_target_duration_ns: AtomicU64,
+    work_duration_reports: AtomicU64,
     on_trigger: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -253,6 +312,35 @@ impl ManualVsyncHandle {
     pub fn on_tick_received(&self) {
         self.state.ack_tick();
     }
+
+    /// Returns the most recent [`FrameRateHint`] passed to [`VsyncPacer::set_frame_rate_hint`].
+    #[inline]
+    pub fn frame_rate_hint(&self) -> FrameRateHint {
+        match self.state.frame_rate_hint.load(Ordering::Acquire) {
+            1 => FrameRateHint::Default,
+            2 => FrameRateHint::High,
+            _ => FrameRateHint::Idle,
+        }
+    }
+
+    /// Returns `(actual_ns, target_ns)` from the most recent
+    /// [`VsyncPacer::report_actual_work_duration_ns`] call, or `None` if none recorded yet.
+    #[inline]
+    pub fn last_work_duration_ns(&self) -> Option<(u64, u64)> {
+        if self.state.work_duration_reports.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        Some((
+            self.state.last_work_duration_ns.load(Ordering::Acquire),
+            self.state.last_target_duration_ns.load(Ordering::Acquire),
+        ))
+    }
+
+    /// Returns how many times [`VsyncPacer::report_actual_work_duration_ns`] has been called.
+    #[inline]
+    pub fn work_duration_reports(&self) -> u64 {
+        self.state.work_duration_reports.load(Ordering::Acquire)
+    }
 }
 
 /// Deterministic, zero-allocation push-driven [`VsyncPacer`] for unit and integration tests.
@@ -296,6 +384,10 @@ impl ManualVsyncPacer {
             ticks_triggered: AtomicU64::new(0),
             ticks_received: AtomicU64::new(0),
             nominal_interval_us: AtomicU32::new(0),
+            frame_rate_hint: AtomicU8::new(FrameRateHint::Idle as u8),
+            last_work_duration_ns: AtomicU64::new(0),
+            last_target_duration_ns: AtomicU64::new(0),
+            work_duration_reports: AtomicU64::new(0),
             on_trigger,
         });
         (
@@ -339,6 +431,18 @@ impl VsyncPacer for ManualVsyncPacer {
     fn nominal_interval_us(&self) -> Option<u32> {
         let v = self.state.nominal_interval_us.load(Ordering::Acquire);
         (v != 0).then_some(v)
+    }
+
+    #[inline]
+    fn set_frame_rate_hint(&mut self, hint: FrameRateHint) {
+        self.state.frame_rate_hint.store(hint as u8, Ordering::Release);
+    }
+
+    #[inline]
+    fn report_actual_work_duration_ns(&mut self, actual_ns: u64, target_ns: u64) {
+        self.state.last_work_duration_ns.store(actual_ns, Ordering::Release);
+        self.state.last_target_duration_ns.store(target_ns, Ordering::Release);
+        self.state.work_duration_reports.fetch_add(1, Ordering::AcqRel);
     }
 }
 
@@ -419,6 +523,16 @@ mod tests {
         let (_, allocs) = nativeview_test_support::count_allocs(|| {
             pacer.set_active(true);
             pacer.set_active(true); // duplicate no-op
+            assert_eq!(FrameRateHint::for_demand(TickDemand::Idle, false), FrameRateHint::Idle);
+            assert_eq!(FrameRateHint::for_demand(TickDemand::NextFrame, false), FrameRateHint::High);
+            assert_eq!(FrameRateHint::for_demand(TickDemand::NextFrame, true), FrameRateHint::Idle);
+            assert_eq!(FrameRateHint::for_demand(TickDemand::AfterMs(250), false), FrameRateHint::Default);
+            assert_eq!(FrameRateHint::for_demand(TickDemand::AfterMs(0), false), FrameRateHint::High);
+            pacer.set_frame_rate_hint(FrameRateHint::High);
+            assert_eq!(handle.frame_rate_hint(), FrameRateHint::High);
+            assert_eq!(FrameRateHint::High.preferred_hz_range(), (80.0, 120.0, 120.0));
+            assert_eq!(FrameRateHint::Default.preferred_hz_range(), (30.0, 60.0, 60.0));
+            assert_eq!(FrameRateHint::Idle.preferred_hz_range(), (0.0, 0.0, 0.0));
             assert!(handle.is_active());
             assert_eq!(handle.active_transitions(), 1);
 
@@ -428,6 +542,9 @@ mod tests {
             assert_eq!(handle.ticks_triggered(), 1);
 
             pacer.on_tick_received();
+            pacer.report_actual_work_duration_ns(2_400_000, 8_333_000);
+            assert_eq!(handle.work_duration_reports(), 1);
+            assert_eq!(handle.last_work_duration_ns(), Some((2_400_000, 8_333_000)));
             assert!(!handle.is_tick_pending());
             assert_eq!(handle.ticks_received(), 1);
 
@@ -436,6 +553,8 @@ mod tests {
             assert_eq!(handle.ticks_triggered(), 2);
             assert_eq!(handle.ticks_received(), 2);
 
+            pacer.set_frame_rate_hint(FrameRateHint::Idle);
+            assert_eq!(handle.frame_rate_hint(), FrameRateHint::Idle);
             pacer.set_active(false);
             pacer.set_active(false); // duplicate no-op
             assert!(!handle.is_active());

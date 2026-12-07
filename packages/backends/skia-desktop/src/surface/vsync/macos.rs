@@ -6,13 +6,13 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use nativeview_engine::{interval_us_from_millihertz, VsyncPacer};
+use nativeview_engine::{interval_us_from_millihertz, FrameRateHint, VsyncPacer};
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSObject, NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes};
-use objc2_quartz_core::CADisplayLink;
+use objc2_quartz_core::{CADisplayLink, CAFrameRateRange};
 use winit::event_loop::EventLoopProxy;
 use winit::platform::macos::MonitorHandleExtMacOS;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -126,6 +126,7 @@ pub(crate) struct MacOsDisplayLinkPacer {
     tick_pending: Arc<AtomicBool>,
     running: bool,
     nominal_us: Option<u32>,
+    last_hint: FrameRateHint,
 }
 
 impl MacOsDisplayLinkPacer {
@@ -183,6 +184,7 @@ impl MacOsDisplayLinkPacer {
                 tick_pending,
                 running: false,
                 nominal_us,
+                last_hint: FrameRateHint::Idle,
             })
         })
     }
@@ -219,6 +221,7 @@ impl MacOsDisplayLinkPacer {
             tick_pending,
             running: false,
             nominal_us,
+            last_hint: FrameRateHint::Idle,
         })
     }
 
@@ -313,6 +316,18 @@ impl VsyncPacer for MacOsDisplayLinkPacer {
     #[inline]
     fn nominal_interval_us(&self) -> Option<u32> {
         self.nominal_us
+    }
+
+    fn set_frame_rate_hint(&mut self, hint: FrameRateHint) {
+        if hint == self.last_hint { return; }
+        self.last_hint = hint;
+        if hint == FrameRateHint::Idle { return; }
+        if let PacerBackend::CaDisplayLink { display_link, .. } = &self.backend
+            && display_link.respondsToSelector(sel!(setPreferredFrameRateRange:))
+        {
+            let (minimum, maximum, preferred) = hint.preferred_hz_range();
+            display_link.setPreferredFrameRateRange(CAFrameRateRange { minimum, maximum, preferred });
+        }
     }
 }
 

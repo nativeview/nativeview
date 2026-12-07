@@ -15,7 +15,9 @@ mod windows;
 
 use std::time::{Duration, Instant};
 
-use nativeview_engine::{TickDemand, TimerVsyncPacer, VsyncPacer, DEFAULT_REFRESH_RATE_MILLIHERTZ};
+use nativeview_engine::{
+    FrameRateHint, TickDemand, TimerVsyncPacer, VsyncPacer, DEFAULT_REFRESH_RATE_MILLIHERTZ,
+};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::window::{Window, WindowId};
 
@@ -141,61 +143,27 @@ impl WindowVsyncPacer {
     }
 }
 
+macro_rules! dispatch_pacer {
+    ($this:expr, $method:ident ($($arg:expr),*)) => {
+        match $this {
+            #[cfg(target_os = "macos")]
+            Self::MacOs(p) => p.$method($($arg),*),
+            Self::WindowsDwm(p) => p.$method($($arg),*),
+            Self::Wayland(p) => p.$method($($arg),*),
+            Self::Timer(p) => p.$method($($arg),*),
+            Self::Custom(p) => p.$method($($arg),*),
+        }
+    };
+}
+
 impl VsyncPacer for WindowVsyncPacer {
-    fn set_active(&mut self, active: bool) {
-        match self {
-            #[cfg(target_os = "macos")]
-            Self::MacOs(p) => p.set_active(active),
-            Self::WindowsDwm(p) => p.set_active(active),
-            Self::Wayland(p) => p.set_active(active),
-            Self::Timer(p) => p.set_active(active),
-            Self::Custom(p) => p.set_active(active),
-        }
-    }
-
-    fn is_active(&self) -> bool {
-        match self {
-            #[cfg(target_os = "macos")]
-            Self::MacOs(p) => p.is_active(),
-            Self::WindowsDwm(p) => p.is_active(),
-            Self::Wayland(p) => p.is_active(),
-            Self::Timer(p) => p.is_active(),
-            Self::Custom(p) => p.is_active(),
-        }
-    }
-
-    fn on_tick_received(&self) {
-        match self {
-            #[cfg(target_os = "macos")]
-            Self::MacOs(p) => p.on_tick_received(),
-            Self::WindowsDwm(p) => p.on_tick_received(),
-            Self::Wayland(p) => p.on_tick_received(),
-            Self::Timer(p) => p.on_tick_received(),
-            Self::Custom(p) => p.on_tick_received(),
-        }
-    }
-
-    fn nominal_interval_us(&self) -> Option<u32> {
-        match self {
-            #[cfg(target_os = "macos")]
-            Self::MacOs(p) => p.nominal_interval_us(),
-            Self::WindowsDwm(p) => p.nominal_interval_us(),
-            Self::Wayland(p) => p.nominal_interval_us(),
-            Self::Timer(p) => p.nominal_interval_us(),
-            Self::Custom(p) => p.nominal_interval_us(),
-        }
-    }
-
-    fn next_deadline_us(&self, last_frame_us: Option<u64>, now_us: u64) -> Option<u64> {
-        match self {
-            #[cfg(target_os = "macos")]
-            Self::MacOs(p) => p.next_deadline_us(last_frame_us, now_us),
-            Self::WindowsDwm(p) => p.next_deadline_us(last_frame_us, now_us),
-            Self::Wayland(p) => p.next_deadline_us(last_frame_us, now_us),
-            Self::Timer(p) => p.next_deadline_us(last_frame_us, now_us),
-            Self::Custom(p) => p.next_deadline_us(last_frame_us, now_us),
-        }
-    }
+    fn set_active(&mut self, active: bool) { dispatch_pacer!(self, set_active(active)) }
+    fn is_active(&self) -> bool { dispatch_pacer!(self, is_active()) }
+    fn on_tick_received(&self) { dispatch_pacer!(self, on_tick_received()) }
+    fn nominal_interval_us(&self) -> Option<u32> { dispatch_pacer!(self, nominal_interval_us()) }
+    fn next_deadline_us(&self, last: Option<u64>, now: u64) -> Option<u64> { dispatch_pacer!(self, next_deadline_us(last, now)) }
+    fn set_frame_rate_hint(&mut self, hint: FrameRateHint) { dispatch_pacer!(self, set_frame_rate_hint(hint)) }
+    fn report_actual_work_duration_ns(&mut self, actual: u64, target: u64) { dispatch_pacer!(self, report_actual_work_duration_ns(actual, target)) }
 }
 
 /// Pure scheduling decision for one window during `about_to_wait`.
@@ -222,11 +190,13 @@ pub(crate) fn plan_window_pacing(
     now_us: u64,
     after_ms_deadline: &mut Option<Instant>,
 ) -> PacingAction {
+    let norm = demand.normalize();
+    pacer.set_frame_rate_hint(FrameRateHint::for_demand(norm, paused));
     if paused {
         pacer.set_active(false);
         return PacingAction::Sleep;
     }
-    match demand.normalize() {
+    match norm {
         TickDemand::Idle => {
             *after_ms_deadline = None;
             pacer.set_active(false);
@@ -294,13 +264,13 @@ impl<A: DesktopApp> SurfaceWindow<A> {
     /// Syncs this window's vsync pacer with its visibility, suspension, and [`TickDemand`] state
     /// so idle, `AfterMs`, or occluded windows consume 0% vsync CPU.
     pub(crate) fn sync_vsync_pacer(&mut self) {
-        let active = !self.occluded
-            && !self.hibernated
-            && !self.recovery.suspended
-            && self.tick_demand == TickDemand::NextFrame;
+        let paused = self.occluded || self.hibernated || self.recovery.suspended;
+        let active = !paused && self.tick_demand == TickDemand::NextFrame;
         if active && !self.vsync_pacer.is_active() {
             self.vsync_pacer.sync_display(&self.window);
         }
+        self.vsync_pacer
+            .set_frame_rate_hint(FrameRateHint::for_demand(self.tick_demand, paused));
         self.vsync_pacer.set_active(active);
     }
 }
@@ -429,19 +399,23 @@ mod tests {
             PacingAction::Sleep
         );
         assert!(!handle.is_active());
+        assert_eq!(handle.frame_rate_hint(), FrameRateHint::Idle);
 
-        // NextFrame with push-driven ManualVsyncPacer -> active, sleep awaiting VsyncTick.
+        // NextFrame with push-driven ManualVsyncPacer -> active + High ProMotion hint.
         assert_eq!(
             plan_window_pacing(TickDemand::NextFrame, false, false, &mut pacer, None, origin, 0, &mut after_deadline),
             PacingAction::Sleep
         );
         assert!(handle.is_active());
+        assert_eq!(handle.frame_rate_hint(), FrameRateHint::High);
         assert_eq!(handle.active_transitions(), 1);
         assert!(handle.trigger_tick());
         pacer.on_tick_received();
+        pacer.report_actual_work_duration_ns(3_100_000, 8_333_000);
         assert_eq!(handle.ticks_received(), 1);
+        assert_eq!(handle.last_work_duration_ns(), Some((3_100_000, 8_333_000)));
 
-        // AfterMs(500) -> pacer disarmed, WaitUntil anchored at origin + 500ms.
+        // AfterMs(500) -> pacer disarmed, Default hint, WaitUntil anchored at origin + 500ms.
         let action = plan_window_pacing(
             TickDemand::AfterMs(500),
             false,
@@ -453,6 +427,7 @@ mod tests {
             &mut after_deadline,
         );
         assert!(!handle.is_active());
+        assert_eq!(handle.frame_rate_hint(), FrameRateHint::Default);
         assert_eq!(action, PacingAction::WaitUntil(origin + Duration::from_millis(500)));
 
         // Re-evaluating mid-wait preserves original deadline (does NOT postpone).
@@ -484,12 +459,13 @@ mod tests {
         assert_eq!(action_due, PacingAction::RequestRedraw);
         assert!(after_deadline.is_none());
 
-        // Occluded/suspended always pauses pacer and sleeps.
+        // Occluded/suspended always pauses pacer, resets hint to Idle, and sleeps.
         assert_eq!(
             plan_window_pacing(TickDemand::NextFrame, true, false, &mut pacer, None, t_due, 500_000, &mut after_deadline),
             PacingAction::Sleep
         );
         assert!(!handle.is_active());
+        assert_eq!(handle.frame_rate_hint(), FrameRateHint::Idle);
     }
 
     #[test]

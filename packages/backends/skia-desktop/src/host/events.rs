@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use nativeview_backend_skia::gpu::{GpuFramePresenter, MemoryPressureLevel};
+use nativeview_engine::VsyncPacer;
 use nativeview_interop::WindowRect;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
@@ -504,11 +505,11 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 self.reconcile_pending_scale(window_id);
                 let mut ack_ready = false;
                 if let Some(sw) = self.windows.get_mut(&window_id) {
+                    let frame_now = Instant::now();
                     let demand = sw.session.tick_animations_demand_for_a11y(sw.a11y_adapter.is_active());
                     if sw.session.has_pending_a11y_dirty() {
                         sw.sync_a11y_state(false);
                     }
-                    let frame_now = Instant::now();
                     sw.last_frame_time = Some(frame_now);
                     let did_present = sw.present_pixels();
                     ack_ready = did_present
@@ -517,6 +518,11 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                         || matches!(sw.presenter, WindowPresenter::Vacant);
                     if ack_ready {
                         sw.session.app_mut().ack_presented_frame();
+                    }
+                    if did_present {
+                        let actual_ns = frame_now.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+                        let target_us = sw.vsync_pacer.nominal_interval_us().unwrap_or(16_666);
+                        sw.vsync_pacer.report_actual_work_duration_ns(actual_ns, u64::from(target_us) * 1_000);
                     }
                     sw.set_tick_demand(demand, frame_now);
                     sw.sync_vsync_pacer();
