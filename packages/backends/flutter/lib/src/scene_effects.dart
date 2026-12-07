@@ -11,31 +11,74 @@ import 'package:nativeview_host/nativeview_host.dart';
 
 import 'scene_style.dart';
 
+/// 2D affine surface matrix `[a, b, c, d, tx, ty]` (`x' = a*x + c*y + tx`, `y' = b*x + d*y + ty`).
+typedef NvAffine2D = ({double a, double b, double c, double d, double tx, double ty});
+
+double _finVal(double v, double fallback) => v.isFinite ? v : fallback;
+
 /// Computes `M = T(origin) * T(tx, ty) * S(sx, sy) * R(deg) * T(-origin)` for [rect].
-NvAffine2D nvSurfaceTransformMatrix(TableReader tf, int row, Rect rect) => nvAffineFromTransform(
-      translateX: tf.f32(row, TransformTable.translateX),
-      translateY: tf.f32(row, TransformTable.translateY),
-      scaleX: tf.f32(row, TransformTable.scaleX),
-      scaleY: tf.f32(row, TransformTable.scaleY),
-      rotateDeg: tf.f32(row, TransformTable.rotateDeg),
-      originX: tf.f32(row, TransformTable.originX),
-      originY: tf.f32(row, TransformTable.originY),
-      left: rect.left,
-      top: rect.top,
-      width: rect.width,
-      height: rect.height,
+NvAffine2D nvSurfaceTransformMatrix(TableReader tf, int row, Rect rect) {
+  final tx = _finVal(tf.f32(row, TransformTable.translateX), 0.0);
+  final ty = _finVal(tf.f32(row, TransformTable.translateY), 0.0);
+  final sx = _finVal(tf.f32(row, TransformTable.scaleX), 1.0);
+  final sy = _finVal(tf.f32(row, TransformTable.scaleY), 1.0);
+  final deg = _finVal(tf.f32(row, TransformTable.rotateDeg), 0.0);
+  final ox = _finVal(tf.f32(row, TransformTable.originX), 0.5).clamp(0.0, 1.0).toDouble();
+  final oy = _finVal(tf.f32(row, TransformTable.originY), 0.5).clamp(0.0, 1.0).toDouble();
+  final w = math.max(0.0, _finVal(rect.width, 0.0)), h = math.max(0.0, _finVal(rect.height, 0.0));
+  final rx = _finVal(rect.left, 0.0), ry = _finVal(rect.top, 0.0);
+  final double sinR, cosR;
+  if (deg.abs() <= 1e-6) {
+    sinR = 0.0;
+    cosR = 1.0;
+  } else {
+    final rad = deg * math.pi / 180.0;
+    sinR = math.sin(rad);
+    cosR = math.cos(rad);
+  }
+  final a = sx * cosR, b = sy * sinR, c = -sx * sinR, d = sy * cosR;
+  final oxPx = rx + ox * w, oyPx = ry + oy * h;
+  return (a: a, b: b, c: c, d: d, tx: oxPx + tx - (a * oxPx + c * oyPx), ty: oyPx + ty - (b * oxPx + d * oyPx));
+}
+
+/// Column-major 4×4 matrix for `Canvas.transform` / `Matrix4.fromFloat64List`.
+Float64List nvMatrix4FromAffine(NvAffine2D m) => Float64List.fromList(<double>[
+      m.a, m.b, 0, 0, m.c, m.d, 0, 0, 0, 0, 1, 0, m.tx, m.ty, 0, 1,
+    ]);
+
+/// Composes two 2D affine transforms (`outer * inner`).
+NvAffine2D nvComposeAffine(NvAffine2D o, NvAffine2D i) => (
+      a: o.a * i.a + o.c * i.b,
+      b: o.b * i.a + o.d * i.b,
+      c: o.a * i.c + o.c * i.d,
+      d: o.b * i.c + o.d * i.d,
+      tx: o.a * i.tx + o.c * i.ty + o.tx,
+      ty: o.b * i.tx + o.d * i.ty + o.ty,
     );
 
 /// Axis-aligned bounding box of [r] mapped by [m].
 Rect nvTransformRectBounds(NvAffine2D m, Rect r) {
-  final (l, t, rt, b) = nvTransformBounds(m, r.left, r.top, r.right, r.bottom);
-  return Rect.fromLTRB(l, t, rt, b);
+  double x(double px, double py) => m.a * px + m.c * py + m.tx;
+  double y(double px, double py) => m.b * px + m.d * py + m.ty;
+  final x0 = x(r.left, r.top), y0 = y(r.left, r.top), x1 = x(r.right, r.top), y1 = y(r.right, r.top);
+  final x2 = x(r.left, r.bottom), y2 = y(r.left, r.bottom), x3 = x(r.right, r.bottom), y3 = y(r.right, r.bottom);
+  return Rect.fromLTRB(
+    math.min(math.min(x0, x1), math.min(x2, x3)),
+    math.min(math.min(y0, y1), math.min(y2, y3)),
+    math.max(math.max(x0, x1), math.max(x2, x3)),
+    math.max(math.max(y0, y1), math.max(y2, y3)),
+  );
 }
 
 /// Inverse-maps [point] through node [row]'s transform for [rect], or `null` when singular.
 Offset? nvInverseTransformPoint(TableReader tf, int row, Rect rect, Offset point) {
-  final inv = nvInverseAffinePoint(nvSurfaceTransformMatrix(tf, row, rect), point.dx, point.dy);
-  return inv == null ? null : Offset(inv.$1, inv.$2);
+  final m = nvSurfaceTransformMatrix(tf, row, rect);
+  final det = m.a * m.d - m.b * m.c;
+  if (!det.isFinite || det.abs() < 1e-8) return null;
+  final dx = point.dx - m.tx, dy = point.dy - m.ty;
+  final ix = (m.d * dx - m.c * dy) / det;
+  final iy = (-m.b * dx + m.a * dy) / det;
+  return ix.isFinite && iy.isFinite ? Offset(ix, iy) : null;
 }
 
 /// Reusable zero-per-node-`Paint` helper for outer/inset box shadows and gradient fills.

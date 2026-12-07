@@ -13,6 +13,7 @@ import 'package:nativeview_host/nativeview_host.dart';
 import 'canvas_keys.dart';
 import 'canvas_semantics.dart';
 import 'canvas_controller.dart';
+import 'scene_effects.dart';
 import 'scene_painter.dart';
 import 'scene_tree.dart';
 import 'table_overlay.dart';
