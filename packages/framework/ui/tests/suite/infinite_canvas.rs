@@ -346,3 +346,199 @@ fn infinite_canvas_component_culls_items_applies_compositor_transform_and_handle
     }
     assert!(text_nodes <= 12, "expected O(visible) text nodes, got {text_nodes}");
 }
+
+#[test]
+fn canvas_camera_sanitizes_nan_inf_zero_zoom_and_inverted_bounds() {
+    // Public fields mutated to NaN / inverted min_zoom > max_zoom / zero zoom must NEVER panic.
+    let mut cam = CanvasCamera::new(800.0, 600.0);
+    cam.min_zoom = 10.0;
+    cam.max_zoom = 2.0; // inverted!
+    let (lo, hi) = cam.zoom_bounds();
+    assert!(lo <= hi && lo.is_finite() && hi.is_finite());
+    assert!(cam.set_zoom_at(400.0, 300.0, 5.0));
+    assert!(cam.zoom.is_finite() && cam.pan_x.is_finite() && cam.pan_y.is_finite());
+
+    cam.min_zoom = f32::NAN;
+    cam.max_zoom = f32::INFINITY;
+    cam.zoom = 0.0; // zero zoom must not divide by zero!
+    assert!(cam.set_zoom_at(400.0, 300.0, 2.0));
+    assert!(cam.zoom.is_finite() && cam.pan_x.is_finite() && cam.pan_y.is_finite());
+
+    // Huge and tiny positive zoom_at factors clamp cleanly in f64 instead of overflowing/underflowing.
+    let mut c2 = CanvasCamera::new(800.0, 600.0).with_zoom_limits(0.1, 16.0);
+    assert!(c2.zoom_at(400.0, 300.0, 1e38));
+    assert!(approx(c2.zoom, 16.0, 1e-4), "huge factor must clamp to max_zoom, got {}", c2.zoom);
+    assert!(c2.zoom_at(400.0, 300.0, 1e-38));
+    assert!(approx(c2.zoom, 0.1, 1e-4), "tiny positive factor must clamp to min_zoom, got {}", c2.zoom);
+
+    // Reject non-finite pan_by / set_zoom_at / fit_bounds overflow.
+    let mut c3 = CanvasCamera::new(800.0, 600.0);
+    c3.pan_x = f32::MAX;
+    assert!(!c3.pan_by(f32::MAX, 0.0));
+    assert_eq!(c3.pan_x, f32::MAX);
+
+    let mut c4 = CanvasCamera::new(800.0, 600.0);
+    assert!(!c4.fit_bounds(CanvasRect { x: f32::NAN, y: 0.0, width: 100.0, height: 100.0 }, 0.0));
+    assert!(!c4.fit_bounds(CanvasRect { x: 0.0, y: 0.0, width: f32::INFINITY, height: 100.0 }, 0.0));
+    assert!(!c4.fit_bounds(CanvasRect { x: 1e38, y: 0.0, width: 10.0, height: 10.0 }, 0.0));
+
+    // CanvasRect::is_empty, expanded, and frustum culling reject NaN/Inf rects cleanly.
+    let bad = CanvasRect { x: f32::NAN, y: 0.0, width: 100.0, height: 100.0 };
+    assert!(bad.is_empty());
+    let bad_inf = CanvasRect { x: 0.0, y: 0.0, width: f32::INFINITY, height: 10.0 };
+    assert!(bad_inf.is_empty());
+    let mut out = Vec::new();
+    let rects = [CanvasRect::new(10.0, 10.0, 50.0, 50.0), bad, bad_inf];
+    c4.cull_visible_indices(&rects, 10.0, &mut out);
+    assert_eq!(out, vec![0]);
+
+    // Alt+ArrowLeft and Cmd/Ctrl+ArrowLeft must be ignored; plain ArrowLeft and Ctrl+0 work.
+    let mut kc = CanvasCamera::new(800.0, 600.0);
+    assert_eq!(kc.handle_key("ArrowLeft", false, false, true), CanvasKeyAction::None);
+    assert_eq!(kc.handle_key("ArrowLeft", false, true, false), CanvasKeyAction::None);
+    assert_eq!(kc.handle_key("+", false, false, true), CanvasKeyAction::None);
+    assert_eq!(kc.handle_key("ArrowLeft", false, false, false), CanvasKeyAction::Panned);
+    assert_eq!(kc.handle_key("0", false, true, false), CanvasKeyAction::Reset);
+}
+
+#[test]
+fn infinite_canvas_handles_offset_focal_point_pan_end_cancel_pinch_and_controller_preservation() {
+    let items = vec![
+        CanvasItem::new(1u32, CanvasRect::new(0.0, 0.0, 100.0, 100.0)),
+        CanvasItem::new(1u32, CanvasRect::new(50.0, 50.0, 100.0, 100.0)), // duplicate key!
+        CanvasItem::new(2u32, CanvasRect::new(200.0, 100.0, 100.0, 100.0)),
+    ];
+    let camera_events: Rc<RefCell<Vec<CanvasCamera>>> = Rc::new(RefCell::new(Vec::new()));
+    let camera_events_cb = Rc::clone(&camera_events);
+    let handle_slot: Rc<RefCell<Option<InfiniteCanvasHandle>>> = Rc::new(RefCell::new(None));
+    let slot_clone = Rc::clone(&handle_slot);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::new(1, 0), move || {
+        // External controller has a custom 1000x700 viewport; omitting viewport_width/height
+        // props MUST NOT overwrite it with 800x600!
+        let ctrl = use_infinite_canvas(CanvasCamera::new(1000.0, 700.0));
+        *slot_clone.borrow_mut() = Some(ctrl);
+        view! {
+            InfiniteCanvas(
+                test_id: "board2",
+                controller: ctrl,
+                wheel_behavior: CanvasWheelBehavior::PanAndPinchZoom,
+                on_camera_change: move |cam: CanvasCamera| {
+                    camera_events_cb.borrow_mut().push(cam);
+                },
+                items: items,
+                render_item: move |item: CanvasItem<u32>| {
+                    AnyView::new(Node::new().test_id(format!("dup-item-{}", item.key)))
+                },
+            )
+        }
+    });
+
+    let _ = surface.reconcile(FrameId(1));
+    let ctrl = handle_slot.borrow().expect("handle");
+    let init_cam = surface.runtime().run(|| ctrl.camera_untracked());
+    assert_eq!(init_cam.viewport_width, 1000.0);
+    assert_eq!(init_cam.viewport_height, 700.0);
+
+    // Duplicate key `1` must be deduplicated -> only 2 children mounted (keys 1 and 2).
+    let world_node = surface.store().find_by_test_id("board2-world").expect("world");
+    assert_eq!(surface.store().children(world_node).len(), 2);
+
+    // A11y valuetext & hint present in SSR.
+    let ssr = WebBackend::new().render_html(surface.store());
+    assert!(ssr.contains("aria-valuetext=\"Zoom 100%, position (0, 0)\""), "missing aria-valuetext in SSR: {ssr}");
+
+    let board = surface.store().find_by_test_id("board2").expect("board2");
+
+    // Offset canvas origin to (120, 80) with size (600, 400) via Layout event.
+    let mut layout_ev = EventBatchBuf::new();
+    layout_ev.push_layout(SurfaceId::new(1, 0), board, TimestampUs(100), 120.0, 80.0, 600.0, 400.0);
+    surface.dispatch_events(layout_ev.as_validated());
+    let _ = surface.reconcile(FrameId(2));
+
+    // PanAndPinchZoom: plain wheel pans without zooming; Ctrl+wheel zooms around offset-adjusted focal point!
+    let mut wheel_pan = EventBatchBuf::new();
+    wheel_pan.push_wheel(SurfaceId::new(1, 0), board, TimestampUs(200), 30.0, 20.0, EventFlags::EMPTY);
+    surface.dispatch_events(wheel_pan.as_validated());
+    let _ = surface.reconcile(FrameId(3));
+
+    let cam_after_wpan = surface.runtime().run(|| ctrl.camera_untracked());
+    assert!(approx(cam_after_wpan.pan_x, -30.0, 1e-3));
+    assert!(approx(cam_after_wpan.pan_y, -20.0, 1e-3));
+    assert!(approx(cam_after_wpan.zoom, 1.0, 1e-5));
+    assert_eq!(camera_events.borrow().len(), 1);
+
+    // Hover at surface (420, 280) -> viewport-local (300, 200) given origin (120, 80), then Ctrl+Wheel zoom!
+    let expected_focal = CanvasPoint::new(300.0, 200.0);
+    let pinned_world = cam_after_wpan.screen_to_world(expected_focal);
+    let mut pinch_ev = EventBatchBuf::new();
+    pinch_ev.push_pointer_ex(
+        SurfaceId::new(1, 0), board, TimestampUs(300),
+        InteractionEvent::PointerMove, 420.0, 280.0, 1, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
+    );
+    pinch_ev.push_wheel(
+        SurfaceId::new(1, 0), board, TimestampUs(310),
+        0.0, -160.0, EventFlags::MOD_CTRL,
+    );
+    surface.dispatch_events(pinch_ev.as_validated());
+    let _ = surface.reconcile(FrameId(4));
+
+    let cam_after_pinch = surface.runtime().run(|| ctrl.camera_untracked());
+    assert!(cam_after_pinch.zoom > 1.3, "Ctrl+wheel must zoom in, got {}", cam_after_pinch.zoom);
+    let pinned_screen = cam_after_pinch.world_to_screen(pinned_world);
+    assert!(
+        approx(pinned_screen.x, expected_focal.x, 1e-2)
+            && approx(pinned_screen.y, expected_focal.y, 1e-2),
+        "offset canvas focal point drifted: expected {expected_focal:?}, got {pinned_screen:?}"
+    );
+    assert_eq!(camera_events.borrow().len(), 2);
+
+    // PanPhase::End applies final (dx, dy) delta on PointerUp directly (without an intermediate PointerMove).
+    let before_end = cam_after_pinch;
+    let mut end_pan = EventBatchBuf::new();
+    end_pan.push_pointer_ex(
+        SurfaceId::new(1, 0), board, TimestampUs(400),
+        InteractionEvent::PointerDown, 200.0, 200.0, 1, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
+    );
+    end_pan.push_pointer_ex(
+        SurfaceId::new(1, 0), board, TimestampUs(420),
+        InteractionEvent::PointerUp, 245.0, 230.0, 1, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
+    );
+    surface.dispatch_events(end_pan.as_validated());
+    let _ = surface.reconcile(FrameId(5));
+
+    let after_end = surface.runtime().run(|| ctrl.camera_untracked());
+    assert!(approx(after_end.pan_x - before_end.pan_x, 45.0, 1e-3));
+    assert!(approx(after_end.pan_y - before_end.pan_y, 30.0, 1e-3));
+    assert!(!surface.runtime().run(|| ctrl.is_panning()));
+
+    // PanPhase::Cancel clears is_panning cleanly without moving camera.
+    let mut cancel_pan = EventBatchBuf::new();
+    cancel_pan.push_pointer_ex(
+        SurfaceId::new(1, 0), board, TimestampUs(500),
+        InteractionEvent::PointerDown, 200.0, 200.0, 2, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
+    );
+    surface.dispatch_events(cancel_pan.as_validated());
+    assert!(surface.runtime().run(|| ctrl.is_panning()));
+
+    let mut cancel_ev = EventBatchBuf::new();
+    cancel_ev.push_pointer_ex(
+        SurfaceId::new(1, 0), board, TimestampUs(510),
+        InteractionEvent::PointerCancel, 250.0, 250.0, 2, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
+    );
+    surface.dispatch_events(cancel_ev.as_validated());
+    assert!(!surface.runtime().run(|| ctrl.is_panning()));
+    let after_cancel = surface.runtime().run(|| ctrl.camera_untracked());
+    assert_eq!(after_cancel, after_end);
+
+    // Alt+ArrowLeft is ignored by InfiniteCanvas (does not pan or emit camera change).
+    let events_before_alt = camera_events.borrow().len();
+    let mut alt_ev = EventBatchBuf::new();
+    alt_ev.push_key(
+        SurfaceId::new(1, 0), board, TimestampUs(600),
+        InteractionEvent::KeyDown, "ArrowLeft", "ArrowLeft", EventFlags::MOD_ALT, 0,
+    );
+    surface.dispatch_events(alt_ev.as_validated());
+    assert_eq!(camera_events.borrow().len(), events_before_alt);
+    assert_eq!(surface.runtime().run(|| ctrl.camera_untracked()), after_cancel);
+}

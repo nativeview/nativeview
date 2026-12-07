@@ -28,7 +28,7 @@ const FLOAT_EPS: f32 = 1e-6;
 const MIN_POSITIVE_ZOOM: f32 = 1e-4;
 
 #[inline]
-fn finite_or(v: f32, fallback: f32) -> f32 {
+pub(super) fn finite_or(v: f32, fallback: f32) -> f32 {
     if v.is_finite() { v } else { fallback }
 }
 
@@ -106,13 +106,37 @@ impl CanvasRect {
     #[inline] pub fn center(self) -> CanvasPoint {
         CanvasPoint::new(self.x + self.width * 0.5, self.y + self.height * 0.5)
     }
-    /// Returns `true` when either dimension is zero or non-finite.
-    #[inline] pub fn is_empty(self) -> bool { !(self.width > 0.0 && self.height > 0.0) }
+    /// Returns `true` when any coordinate or extent is non-finite or either dimension is `<= 0.0`.
+    #[inline]
+    pub fn is_empty(self) -> bool {
+        !(self.x.is_finite()
+            && self.y.is_finite()
+            && self.width.is_finite()
+            && self.height.is_finite()
+            && self.width > 0.0
+            && self.height > 0.0)
+    }
+
     /// Expands all four sides outward by `margin` (negative or non-finite margins clamp to `0.0`).
     #[inline]
     pub fn expanded(self, margin: f32) -> Self {
+        if !(self.x.is_finite()
+            && self.y.is_finite()
+            && self.width.is_finite()
+            && self.height.is_finite())
+        {
+            return self;
+        }
         let m = finite_or(margin, 0.0).max(0.0);
-        Self { x: self.x - m, y: self.y - m, width: self.width + 2.0 * m, height: self.height + 2.0 * m }
+        let x = self.x - m;
+        let y = self.y - m;
+        let width = self.width.max(0.0) + 2.0 * m;
+        let height = self.height.max(0.0) + 2.0 * m;
+        if x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite() {
+            Self { x, y, width, height }
+        } else {
+            self
+        }
     }
 
     /// Returns `true` if `self` and `other` share any overlapping area or touching boundary.
@@ -240,17 +264,33 @@ impl CanvasCamera {
         self
     }
 
-    /// Sets the initial zoom clamped into `[min_zoom, max_zoom]`.
-    #[inline] pub fn with_zoom(mut self, zoom: f32) -> Self {
-        if zoom.is_finite() && zoom > 0.0 { self.zoom = zoom.clamp(self.min_zoom, self.max_zoom); }
+    /// Returns sanitized `(min_zoom, max_zoom)` guaranteed finite with
+    /// `MIN_POSITIVE_ZOOM <= min <= max`, preventing `.clamp(...)` panics even if public fields
+    /// were mutated directly to `NaN` or `min_zoom > max_zoom`.
+    #[inline]
+    pub fn zoom_bounds(&self) -> (f32, f32) {
+        let min_z = finite_or(self.min_zoom, DEFAULT_MIN_ZOOM).max(MIN_POSITIVE_ZOOM);
+        let max_z = finite_or(self.max_zoom, DEFAULT_MAX_ZOOM).max(min_z);
+        (min_z, max_z)
+    }
+
+    /// Sets the initial zoom clamped into sanitized `[min_zoom, max_zoom]`.
+    #[inline]
+    pub fn with_zoom(mut self, zoom: f32) -> Self {
+        if zoom.is_finite() && zoom > 0.0 {
+            let (min_z, max_z) = self.zoom_bounds();
+            self.zoom = zoom.clamp(min_z, max_z);
+        }
         self
     }
 
     /// Configures `[min_zoom, max_zoom]` bounds (sanitizing invalid inputs) and clamps current zoom.
-    #[inline] pub fn with_zoom_limits(mut self, min_zoom: f32, max_zoom: f32) -> Self {
+    #[inline]
+    pub fn with_zoom_limits(mut self, min_zoom: f32, max_zoom: f32) -> Self {
         self.min_zoom = finite_or(min_zoom, DEFAULT_MIN_ZOOM).max(MIN_POSITIVE_ZOOM);
         self.max_zoom = finite_or(max_zoom, DEFAULT_MAX_ZOOM).max(self.min_zoom);
-        self.zoom = self.zoom.clamp(self.min_zoom, self.max_zoom);
+        let (min_z, max_z) = self.zoom_bounds();
+        self.zoom = finite_or(self.zoom, 1.0).clamp(min_z, max_z);
         self
     }
 
@@ -279,12 +319,18 @@ impl CanvasCamera {
     }
 
     /// Translates the camera by screen-space delta `(dx, dy)`. Returns `true` when changed.
-    #[inline] pub fn pan_by(&mut self, dx: f32, dy: f32) -> bool {
+    #[inline]
+    pub fn pan_by(&mut self, dx: f32, dy: f32) -> bool {
         if !dx.is_finite() || !dy.is_finite() || (dx.abs() <= FLOAT_EPS && dy.abs() <= FLOAT_EPS) {
             return false;
         }
-        self.pan_x += dx;
-        self.pan_y += dy;
+        let next_pan_x = self.pan_x + dx;
+        let next_pan_y = self.pan_y + dy;
+        if !next_pan_x.is_finite() || !next_pan_y.is_finite() {
+            return false;
+        }
+        self.pan_x = next_pan_x;
+        self.pan_y = next_pan_y;
         true
     }
 
@@ -292,22 +338,33 @@ impl CanvasCamera {
     /// currently beneath viewport pixel `(screen_x, screen_y)` pinned at `(screen_x, screen_y)`.
     #[inline]
     pub fn set_zoom_at(&mut self, screen_x: f32, screen_y: f32, target_zoom: f32) -> bool {
-        if !screen_x.is_finite() || !screen_y.is_finite() || !target_zoom.is_finite() || target_zoom <= 0.0 {
+        if !screen_x.is_finite()
+            || !screen_y.is_finite()
+            || !target_zoom.is_finite()
+            || target_zoom <= 0.0
+        {
             return false;
         }
-        let next_zoom = target_zoom.clamp(self.min_zoom, self.max_zoom);
+        let (min_z, max_z) = self.zoom_bounds();
+        let next_zoom = target_zoom.clamp(min_z, max_z);
         if (next_zoom - self.zoom).abs() <= FLOAT_EPS {
             return false;
         }
         let sx = f64::from(screen_x);
         let sy = f64::from(screen_y);
-        let old_z = f64::from(self.zoom);
+        let old_z = f64::from(finite_or(self.zoom, MIN_POSITIVE_ZOOM))
+            .max(f64::from(MIN_POSITIVE_ZOOM));
         let new_z = f64::from(next_zoom);
         let world_x = (sx - f64::from(self.pan_x)) / old_z;
         let world_y = (sy - f64::from(self.pan_y)) / old_z;
+        let next_pan_x = (sx - world_x * new_z) as f32;
+        let next_pan_y = (sy - world_y * new_z) as f32;
+        if !next_pan_x.is_finite() || !next_pan_y.is_finite() {
+            return false;
+        }
         self.zoom = next_zoom;
-        self.pan_x = (sx - world_x * new_z) as f32;
-        self.pan_y = (sy - world_y * new_z) as f32;
+        self.pan_x = next_pan_x;
+        self.pan_y = next_pan_y;
         true
     }
 
@@ -315,10 +372,14 @@ impl CanvasCamera {
     /// `(screen_x, screen_y)` fixed on screen.
     #[inline]
     pub fn zoom_at(&mut self, screen_x: f32, screen_y: f32, factor: f32) -> bool {
-        if !factor.is_finite() || factor <= 0.0 {
+        if !factor.is_finite() || factor <= 0.0 || !self.zoom.is_finite() {
             return false;
         }
-        self.set_zoom_at(screen_x, screen_y, (f64::from(self.zoom) * f64::from(factor)) as f32)
+        let (min_z, max_z) = self.zoom_bounds();
+        let base_z = f64::from(self.zoom).max(f64::from(MIN_POSITIVE_ZOOM));
+        let target = (base_z * f64::from(factor))
+            .clamp(f64::from(min_z), f64::from(max_z)) as f32;
+        self.set_zoom_at(screen_x, screen_y, target)
     }
 
     /// Multiplies zoom by `factor` around the viewport center `(viewport_width / 2, viewport_height / 2)`.
@@ -349,8 +410,12 @@ impl CanvasCamera {
     /// Resets pan to `(0.0, 0.0)` and zoom to `1.0` (clamped into `[min_zoom, max_zoom]`).
     #[inline]
     pub fn reset(&mut self) -> bool {
-        let target_zoom = 1.0f32.clamp(self.min_zoom, self.max_zoom);
-        if self.pan_x.abs() <= FLOAT_EPS
+        let (min_z, max_z) = self.zoom_bounds();
+        let target_zoom = 1.0f32.clamp(min_z, max_z);
+        if self.pan_x.is_finite()
+            && self.pan_y.is_finite()
+            && self.zoom.is_finite()
+            && self.pan_x.abs() <= FLOAT_EPS
             && self.pan_y.abs() <= FLOAT_EPS
             && (self.zoom - target_zoom).abs() <= FLOAT_EPS
         {
@@ -365,22 +430,36 @@ impl CanvasCamera {
     /// Centers and scales the camera so `world_rect` fits within the viewport with `padding` logical
     /// pixels on every edge.
     pub fn fit_bounds(&mut self, world_rect: CanvasRect, padding: f32) -> bool {
-        if self.viewport_width <= 0.0 || self.viewport_height <= 0.0 {
+        if !self.viewport_width.is_finite()
+            || !self.viewport_height.is_finite()
+            || self.viewport_width <= 0.0
+            || self.viewport_height <= 0.0
+            || !world_rect.x.is_finite()
+            || !world_rect.y.is_finite()
+            || !world_rect.width.is_finite()
+            || !world_rect.height.is_finite()
+        {
             return false;
         }
+        let (min_z, max_z) = self.zoom_bounds();
         let pad = finite_or(padding, 0.0).max(0.0);
         let avail_w = (self.viewport_width - 2.0 * pad).max(1.0);
         let avail_h = (self.viewport_height - 2.0 * pad).max(1.0);
         let next_zoom = if world_rect.width <= 0.0 && world_rect.height <= 0.0 {
-            1.0f32.clamp(self.min_zoom, self.max_zoom)
+            1.0f32.clamp(min_z, max_z)
         } else {
             let sx = if world_rect.width > 0.0 { avail_w / world_rect.width } else { f32::INFINITY };
             let sy = if world_rect.height > 0.0 { avail_h / world_rect.height } else { f32::INFINITY };
-            sx.min(sy).clamp(self.min_zoom, self.max_zoom)
+            let scale = sx.min(sy);
+            if scale.is_finite() { scale.clamp(min_z, max_z) } else { max_z }
         };
-        let center = world_rect.center();
-        let next_pan_x = (f64::from(self.viewport_width) * 0.5 - f64::from(center.x) * f64::from(next_zoom)) as f32;
-        let next_pan_y = (f64::from(self.viewport_height) * 0.5 - f64::from(center.y) * f64::from(next_zoom)) as f32;
+        let cx = f64::from(world_rect.x) + f64::from(world_rect.width.max(0.0)) * 0.5;
+        let cy = f64::from(world_rect.y) + f64::from(world_rect.height.max(0.0)) * 0.5;
+        let next_pan_x = (f64::from(self.viewport_width) * 0.5 - cx * f64::from(next_zoom)) as f32;
+        let next_pan_y = (f64::from(self.viewport_height) * 0.5 - cy * f64::from(next_zoom)) as f32;
+        if !next_pan_x.is_finite() || !next_pan_y.is_finite() {
+            return false;
+        }
         if (next_zoom - self.zoom).abs() <= FLOAT_EPS
             && (next_pan_x - self.pan_x).abs() <= FLOAT_EPS
             && (next_pan_y - self.pan_y).abs() <= FLOAT_EPS
@@ -486,17 +565,8 @@ impl CanvasCamera {
     ) {
         out.clear();
         let frustum = self.visible_world_bounds().expanded(margin);
-        let f_min_x = frustum.x;
-        let f_min_y = frustum.y;
-        let f_max_x = frustum.max_x();
-        let f_max_y = frustum.max_y();
         for (idx, item) in items.iter().enumerate() {
-            let r = bounds_of(item);
-            if r.x <= f_max_x
-                && r.x + r.width.max(0.0) >= f_min_x
-                && r.y <= f_max_y
-                && r.y + r.height.max(0.0) >= f_min_y
-            {
+            if frustum.intersects(bounds_of(item)) {
                 out.push(idx);
             }
         }
@@ -523,16 +593,28 @@ impl CanvasCamera {
 
     /// Applies standard keyboard navigation (`+`/`=` zoom in, `-`/`_` zoom out, `0` reset,
     /// `Arrow*` pan with `Shift` 3x multiplier).
-    pub fn handle_key(&mut self, key: &str, shift: bool, _ctrl_or_meta: bool) -> CanvasKeyAction {
+    ///
+    /// Keys with `alt` held are ignored (never hijacking `Alt+ArrowLeft` browser history), and
+    /// `Arrow*` keys with `ctrl_or_meta` held are ignored so OS/browser shortcuts stay intact.
+    pub fn handle_key(
+        &mut self,
+        key: &str,
+        shift: bool,
+        ctrl_or_meta: bool,
+        alt: bool,
+    ) -> CanvasKeyAction {
+        if alt {
+            return CanvasKeyAction::None;
+        }
         let step = DEFAULT_KEYBOARD_PAN_STEP * if shift { 3.0 } else { 1.0 };
         match key {
             "+" | "=" | "Add" => if self.zoom_around_center(DEFAULT_KEYBOARD_ZOOM_FACTOR) { CanvasKeyAction::Zoomed } else { CanvasKeyAction::None },
             "-" | "_" | "Subtract" => if self.zoom_around_center(1.0 / DEFAULT_KEYBOARD_ZOOM_FACTOR) { CanvasKeyAction::Zoomed } else { CanvasKeyAction::None },
             "0" => if self.reset() { CanvasKeyAction::Reset } else { CanvasKeyAction::None },
-            "ArrowLeft" => if self.pan_by(step, 0.0) { CanvasKeyAction::Panned } else { CanvasKeyAction::None },
-            "ArrowRight" => if self.pan_by(-step, 0.0) { CanvasKeyAction::Panned } else { CanvasKeyAction::None },
-            "ArrowUp" => if self.pan_by(0.0, step) { CanvasKeyAction::Panned } else { CanvasKeyAction::None },
-            "ArrowDown" => if self.pan_by(0.0, -step) { CanvasKeyAction::Panned } else { CanvasKeyAction::None },
+            "ArrowLeft" if !ctrl_or_meta => if self.pan_by(step, 0.0) { CanvasKeyAction::Panned } else { CanvasKeyAction::None },
+            "ArrowRight" if !ctrl_or_meta => if self.pan_by(-step, 0.0) { CanvasKeyAction::Panned } else { CanvasKeyAction::None },
+            "ArrowUp" if !ctrl_or_meta => if self.pan_by(0.0, step) { CanvasKeyAction::Panned } else { CanvasKeyAction::None },
+            "ArrowDown" if !ctrl_or_meta => if self.pan_by(0.0, -step) { CanvasKeyAction::Panned } else { CanvasKeyAction::None },
             _ => CanvasKeyAction::None,
         }
     }
