@@ -30,12 +30,16 @@ nativeview-canvas-skia = { workspace = true }
 nativeview-charts-skia = { workspace = true }
 nativeview-checkbox = { workspace = true, features = ["layout"] }
 nativeview-checkbox-skia = { workspace = true }
+nativeview-date-picker = { workspace = true, features = ["layout"] }
+nativeview-date-picker-skia = { workspace = true }
 nativeview-gauge-skia = { workspace = true }
 nativeview-image-skia = { workspace = true }
 nativeview-motion-skia = { workspace = true }
 nativeview-progress = { workspace = true, features = ["layout"] }
 nativeview-progress-skia = { workspace = true }
 nativeview-scroll-physics = { workspace = true }
+nativeview-select = { workspace = true, features = ["layout"] }
+nativeview-select-skia = { workspace = true }
 nativeview-slider = { workspace = true, features = ["layout"] }
 nativeview-slider-skia = { workspace = true }
 nativeview-svg-skia = { workspace = true }

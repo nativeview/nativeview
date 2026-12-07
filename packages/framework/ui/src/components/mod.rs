@@ -31,13 +31,14 @@ pub use inputs::{
     actions, drag_drop, form_view, forms, native_checkbox, native_slider, native_switch, radio,
     range_slider, slider, slider_state, text as text_input,
 };
-pub use selection::listbox;
+pub use selection::{listbox, native_select};
 #[cfg(feature = "overlays")]
 pub use selection::{combobox, combobox_state, select, select_state};
 #[cfg(feature = "overlays")]
 pub use date::{
     calendar as date_picker_calendar, grid as date_picker_grid, input as date_picker_input,
-    picker as date_picker, range_state as date_picker_range_state, state as date_picker_state,
+    native_date_picker, picker as date_picker, range_state as date_picker_range_state,
+    state as date_picker_state,
 };
 #[cfg(feature = "overlays")]
 pub use overlays::{bottom_sheet, bottom_sheet_state, context_menu, dropdown, hover_card, sheet};
@@ -144,6 +145,9 @@ pub use form_view::{
 pub use forms::{Checkbox, CheckboxState, Input, Switch};
 pub use native_checkbox::{CheckboxValue, NativeCheckbox};
 pub use native_slider::{NativeSlider, SliderEvent, SliderValue};
+#[cfg(feature = "overlays")]
+pub use native_date_picker::{DatePickerEvent, DatePickerValue, NativeDatePicker};
+pub use native_select::{NativeSelect, SelectEvent, SelectOptionItem, SelectOptions, SelectValue};
 pub use native_switch::{NativeSwitch, ToggleValue};
 pub use text_input::{
     AutofillHint, InputKind, InputMode, TextInput, TextInputEvent, TextInputValue, TextInputTable,

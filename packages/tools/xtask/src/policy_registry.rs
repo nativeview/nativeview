@@ -23,6 +23,8 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_notifications::contract::NOTIFICATIONS_POLICY,
     &nativeview_button::policy::BUTTON_POLICY,
     &nativeview_checkbox::policy::CHECKBOX_POLICY,
+    &nativeview_date_picker::policy::DATE_PICKER_POLICY,
+    &nativeview_select::policy::SELECT_POLICY,
     &nativeview_slider::policy::SLIDER_POLICY,
 ];
 

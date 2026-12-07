@@ -31,6 +31,7 @@ nativeview-button = { workspace = true }
 nativeview-charts = { workspace = true }
 nativeview-checkbox = { workspace = true }
 nativeview-codec = { workspace = true }
+nativeview-date-picker = { workspace = true }
 nativeview-date-text = { workspace = true }
 nativeview-gauge = { workspace = true }
 nativeview-haptics = { workspace = true, features = ["view"] }
@@ -41,6 +42,7 @@ nativeview-linking = { workspace = true }
 nativeview-physics = { workspace = true }
 nativeview-progress = { workspace = true }
 nativeview-reactive = { workspace = true }
+nativeview-select = { workspace = true }
 nativeview-shortcuts = { workspace = true }
 nativeview-slider = { workspace = true }
 nativeview-style = { workspace = true }
@@ -71,10 +73,14 @@ nativeview-backend-web = { workspace = true }
 nativeview-button-web = { workspace = true }
 nativeview-checkbox = { workspace = true, features = ["layout"] }
 nativeview-checkbox-web = { workspace = true }
+nativeview-date-picker = { workspace = true, features = ["layout"] }
+nativeview-date-picker-web = { workspace = true }
 nativeview-image = { workspace = true }
 nativeview-linking = { workspace = true }
 nativeview-progress = { workspace = true, features = ["layout"] }
 nativeview-progress-web = { workspace = true }
+nativeview-select = { workspace = true, features = ["layout"] }
+nativeview-select-web = { workspace = true }
 nativeview-slider = { workspace = true, features = ["layout"] }
 nativeview-slider-web = { workspace = true }
 nativeview-tables = { workspace = true }
@@ -91,7 +97,9 @@ criterion = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-button-skia = { workspace = true }
 nativeview-checkbox-skia = { workspace = true }
+nativeview-date-picker-skia = { workspace = true }
 nativeview-progress-skia = { workspace = true }
+nativeview-select-skia = { workspace = true }
 nativeview-slider-skia = { workspace = true }
 nativeview-toggle-skia = { workspace = true }
 accesskit = { workspace = true }

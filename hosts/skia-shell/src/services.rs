@@ -66,12 +66,14 @@ pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
         .register_table_system(nativeview_gauge_skia::GaugeSkiaSystem).register_table_system(SvgSkiaSystem)
         .register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new()).register_table_system(nativeview_button_skia::ButtonSkiaSystem)
         .register_table_system(nativeview_checkbox_skia::CheckboxSkiaSystem).register_table_system(nativeview_slider_skia::SliderSkiaSystem)
-        .register_table_system(nativeview_toggle_skia::ToggleSkiaSystem);
+        .register_table_system(nativeview_select_skia::SelectSkiaSystem).register_table_system(nativeview_date_picker_skia::DatePickerSkiaSystem).register_table_system(nativeview_toggle_skia::ToggleSkiaSystem);
     backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
     backend.register_measure_hook(SvgTable::slot(), Arc::new(SvgMeasureHook));
     backend.register_measure_hook(nativeview_button::Button::slot(), Arc::new(nativeview_button::ButtonMeasureHook));
     backend.register_measure_hook(nativeview_checkbox::Checkbox::slot(), Arc::new(nativeview_checkbox::CheckboxMeasureHook));
     backend.register_measure_hook(nativeview_slider::Slider::slot(), Arc::new(nativeview_slider::SliderMeasureHook));
+    backend.register_measure_hook(nativeview_select::Select::slot(), Arc::new(nativeview_select::SelectMeasureHook));
+    backend.register_measure_hook(nativeview_date_picker::DatePicker::slot(), Arc::new(nativeview_date_picker::DatePickerMeasureHook));
     backend.register_measure_hook(nativeview_toggle::Toggle::slot(), Arc::new(nativeview_toggle::ToggleMeasureHook));
     backend.register_measure_hook(nativeview_progress::Progress::slot(), Arc::new(nativeview_progress::ProgressMeasureHook));
     backend.register_hit_test_hook(SvgTable::slot(), Arc::new(SvgHitTestHook));

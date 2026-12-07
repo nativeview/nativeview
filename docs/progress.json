@@ -688,6 +688,21 @@
         ]
       },
       {
+        "id": "date-picker",
+        "category": "ui-primitive",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "skia": "verified",
+          "web": "verified"
+        },
+        "disposition": "implement",
+        "summary": "Native date picker (`nv.date_picker`) schema, packed YYYYMMDD calendar math and zero-alloc ISO-8601 formatting/parsing, `DatePickerEvent` ABI, `DATE_PICKER_POLICY`, zero-alloc `DatePickerMeasureHook`, Web (`DatePickerWebSystem` emitting `<input type=\"date\">` with controlled snapback), Skia (`DatePickerSkiaSystem`), and `nativeview-ui` `NativeDatePicker`.",
+        "gaps": [
+          "Native host widget leaves (Apple/SwiftUI, C++/GTK4/Qt 6/Windows, Android/Compose, Dart/Flutter) remain open for follow-up slices."
+        ]
+      },
+      {
         "id": "date-text",
         "category": "ui-primitive",
         "level": "L3",
@@ -1051,6 +1066,21 @@
         "summary": "Canonical per-OS Direct-FFI secret storage cores with zero plaintext fallback: Apple SecItem* Keychain, Win32 CredMan (2,560 B limit + SecureZeroMemory), Linux pure-GIO org.freedesktop.secrets, Android AndroidKeyStore AES-256-GCM + AAD, and Dart/Flutter dart:ffi.",
         "gaps": [
           "Live Win32 CredMan and Linux Secret Service daemon runs pending off-machine."
+        ]
+      },
+      {
+        "id": "select",
+        "category": "ui-primitive",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "skia": "verified",
+          "web": "verified"
+        },
+        "disposition": "implement",
+        "summary": "Native select (`nv.select`) schema, zero-copy `SelectOptions` FlatResource (`nv.res.select_options`), `SelectEvent` ABI, `SELECT_POLICY`, zero-alloc `SelectMeasureHook`, Web (`SelectWebSystem` emitting `<select>` + `<option>` with controlled snapback), Skia (`SelectSkiaSystem`), and `nativeview-ui` `NativeSelect`.",
+        "gaps": [
+          "Native host widget leaves (Apple/SwiftUI, C++/GTK4/Qt 6/Windows, Android/Compose, Dart/Flutter) remain open for follow-up slices."
         ]
       },
       {

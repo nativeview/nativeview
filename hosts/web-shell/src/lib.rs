@@ -56,14 +56,9 @@ pub use nativeview_example_issues_client::register_web_systems as register_issue
 
 #[cfg(feature = "dev")]
 pub fn register_dev_web_systems(backend: &mut nativeview_backend_web::WebBackend) {
-    nativeview_web_html_web::register_web_html_systems(backend.table_registry_mut());
-    nativeview_accessibility_web::register_accessibility_web_tables(backend.table_registry_mut());
-    nativeview_linking_web::register_linking_web_tables(backend.table_registry_mut());
-    nativeview_button_web::register(backend.table_registry_mut());
-    nativeview_checkbox_web::register(backend.table_registry_mut());
-    nativeview_slider_web::register(backend.table_registry_mut());
-    nativeview_toggle_web::register(backend.table_registry_mut());
-    nativeview_progress_web::register(backend.table_registry_mut());
+    let reg = backend.table_registry_mut();
+    nativeview_web_html_web::register_web_html_systems(reg); nativeview_accessibility_web::register_accessibility_web_tables(reg); nativeview_linking_web::register_linking_web_tables(reg);
+    nativeview_button_web::register(reg); nativeview_checkbox_web::register(reg); nativeview_date_picker_web::register(reg); nativeview_select_web::register(reg); nativeview_slider_web::register(reg); nativeview_toggle_web::register(reg); nativeview_progress_web::register(reg);
     let _ = nativeview_shortcuts_web::install_shortcuts_web(backend);
     backend.register_table_system(nativeview_image_web::ImageWebSystem).register_table_system(nativeview_canvas_web::CanvasWebSystem::new()).register_table_system(nativeview_motion_web::MotionWebSystem::new()).register_table_system(nativeview_svg_web::SvgWebSystem).register_table_system(nativeview_blur_web::BlurWebSystem).register_table_system(nativeview_video_web::VideoWebSystem).register_table_system(nativeview_webview_web::WebViewWebSystem).register_table_system(nativeview_camera_web::CameraWebSystem::new()).register_table_system(nativeview_date_text_web::DateTextWebSystem::new()).register_table_system(nativeview_text_input_web::TextInputWebSystem::new()).register_table_system(nativeview_haptics_web::HapticWebSystem::new());
 }

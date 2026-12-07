@@ -2819,6 +2819,9 @@ dependencies = [
  "nativeview-clipboard",
  "nativeview-codec",
  "nativeview-codegen",
+ "nativeview-date-picker",
+ "nativeview-date-picker-skia",
+ "nativeview-date-picker-web",
  "nativeview-date-text",
  "nativeview-docs",
  "nativeview-engine",
@@ -2856,6 +2859,9 @@ dependencies = [
  "nativeview-rpc-wire",
  "nativeview-runtime",
  "nativeview-scroll-physics",
+ "nativeview-select",
+ "nativeview-select-skia",
+ "nativeview-select-web",
  "nativeview-server",
  "nativeview-shortcuts",
  "nativeview-slider",
@@ -3615,6 +3621,53 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-date-picker"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-date-picker",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-date-picker-skia"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-date-picker",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-date-picker-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-date-picker",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -4971,6 +5024,53 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-select"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-select",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-select-skia"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-engine",
+ "nativeview-select",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-select-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-engine",
+ "nativeview-select",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "nativeview-server"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -5084,6 +5184,8 @@ dependencies = [
  "nativeview-checkbox",
  "nativeview-checkbox-skia",
  "nativeview-clipboard",
+ "nativeview-date-picker",
+ "nativeview-date-picker-skia",
  "nativeview-desktop-menu",
  "nativeview-engine",
  "nativeview-example-kitchen-sink-app",
@@ -5106,6 +5208,8 @@ dependencies = [
  "nativeview-runtime",
  "nativeview-scroll-physics",
  "nativeview-secure-store",
+ "nativeview-select",
+ "nativeview-select-skia",
  "nativeview-slider",
  "nativeview-slider-skia",
  "nativeview-store",
@@ -5694,6 +5798,9 @@ dependencies = [
  "nativeview-checkbox-skia",
  "nativeview-checkbox-web",
  "nativeview-codec",
+ "nativeview-date-picker",
+ "nativeview-date-picker-skia",
+ "nativeview-date-picker-web",
  "nativeview-date-text",
  "nativeview-engine",
  "nativeview-gauge",
@@ -5711,6 +5818,9 @@ dependencies = [
  "nativeview-progress-web",
  "nativeview-reactive",
  "nativeview-rpc",
+ "nativeview-select",
+ "nativeview-select-skia",
+ "nativeview-select-web",
  "nativeview-shortcuts",
  "nativeview-slider",
  "nativeview-slider-skia",
@@ -5933,6 +6043,7 @@ dependencies = [
  "nativeview-checkbox-web",
  "nativeview-clipboard",
  "nativeview-clipboard-web",
+ "nativeview-date-picker-web",
  "nativeview-date-text-web",
  "nativeview-desktop-menu",
  "nativeview-desktop-menu-web",
@@ -5959,6 +6070,7 @@ dependencies = [
  "nativeview-progress-web",
  "nativeview-reactive",
  "nativeview-rpc",
+ "nativeview-select-web",
  "nativeview-shortcuts",
  "nativeview-shortcuts-web",
  "nativeview-slider-web",
@@ -6236,6 +6348,7 @@ dependencies = [
  "nativeview-clipboard",
  "nativeview-codec",
  "nativeview-codegen",
+ "nativeview-date-picker",
  "nativeview-date-text",
  "nativeview-desktop-menu",
  "nativeview-engine",
@@ -6255,6 +6368,7 @@ dependencies = [
  "nativeview-runtime",
  "nativeview-scaffold",
  "nativeview-secure-store",
+ "nativeview-select",
  "nativeview-shader",
  "nativeview-slider",
  "nativeview-store",
