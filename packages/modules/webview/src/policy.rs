@@ -14,6 +14,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::JavaScript,
             path: "packages/modules/webview/web/js/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::Kotlin,
+            path: "packages/modules/webview/android/src/main/kotlin/",
+        },
     ];
     /// Maximum accepted WebView URL byte length (after trimming optional leading ASCII spaces).
     pub const WEBVIEW_MAX_URL_BYTES: usize = 8 * 1024;

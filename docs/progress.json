@@ -1157,14 +1157,15 @@
         "direct_spec": true,
         "interface_id": "0x001B",
         "leaves": {
+          "android": "verified",
           "apple": "verified",
           "cxx": "verified",
           "web": "verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Direct-FFI synchronous-handle WebView control plane (0x001B, surface_scoped, safe URL/message-size policy, MemoryWebView) + slim WebView table with Apple WKWebView ObjC/Swift core and Web <iframe> leaf.",
+        "summary": "Direct-FFI synchronous-handle WebView control plane (0x001B, surface_scoped, safe URL/message-size policy, MemoryWebView) + slim WebView table with Apple WKWebView ObjC/Swift core, Android android.webkit.WebView host + NvWebViewAndroidComponent (Robolectric verified), and Web <iframe> leaf.",
         "gaps": [
-          "Windows WebView2, Linux WebKitGTK, Android WebView, and Flutter leaves are not yet implemented."
+          "Windows WebView2, Linux WebKitGTK, and Flutter leaves are not yet implemented."
         ]
       },
       {

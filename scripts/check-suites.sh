@@ -691,6 +691,9 @@ suite_android_compose_kit() {
     "$gradlew" -p "$REPO_ROOT/packages/modules/linking/android" testDebugUnitTest --no-daemon --console=plain
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
+    "$gradlew" -p "$REPO_ROOT/packages/modules/webview/android" testDebugUnitTest --no-daemon --console=plain
+  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
+    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
     "$gradlew" -p "$REPO_ROOT/packages/modules/widgets/android" testDebugUnitTest --no-daemon --console=plain
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \

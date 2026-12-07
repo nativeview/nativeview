@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Android `android.webkit.WebView` Leaf for `packages/modules/webview/android/`
+
+- **`packages/modules/webview/android/` (`io.github.nativeview.webview`)**:
+  - Wired `java_package = "io.github.nativeview.webview"` in `packages/modules/webview/Cargo.toml` and `PolicyConsumer { lang: PolicyLang::Kotlin, path: "packages/modules/webview/android/src/main/kotlin/" }` in `packages/modules/webview/src/policy.rs`, generating `NvWebviewTables.java` (`nv.web_view`) and `NvWebviewPolicy.generated.kt` (`WEBVIEW_MAX_URL_BYTES`, `WEBVIEW_MAX_MESSAGE_BYTES`) from the single-source Rust spec.
+  - Implemented `UrlPolicy` (`src/main/kotlin/io/github/nativeview/webview/UrlPolicy.kt`, parity with `policy.rs`: allowlist `https://`/`http://`/`about:blank`, control-byte & `//` rejection, UTF-8 code-point-safe `clampMessageBody`, safe JSON literal escaping, and `evaluateJavascript` string unwrapping), `AndroidWebViewHost` (`Host.kt`, implementing generated `HybridWebViewHost` over real `android.webkit.WebView` with `WebViewClient.shouldOverrideUrlLoading` guard, main-frame error & HTTP error reporting, `WebChromeClient` progress reporting, `@JavascriptInterface` `window.nvWebView.postMessage`, race-free `evaluateScript` + `cancel` tombstones, and surface-scoped `onSurfaceTeardown`), and `NvWebViewAndroidComponent` (`Component.kt`, implementing `NvAndroidNativeViewComponent` for `NvWebviewTables.WebView.KEY` with session attach/rebind/scroll sync and unmanaged safe-URL bootstrap).
+  - Verified 5/5 Robolectric tests (`HostTest.kt`) via `./gradlew -p packages/modules/webview/android testDebugUnitTest --no-daemon`, wired into `scripts/check-suites.sh`, verified `cargo test -p nativeview-webview` (7/7) and `cargo xtask codegen abi --check` (276 files), and marked `modules.webview.leaves.android = "verified"` in `docs/progress.json`.
+
+---
+
 ## Standalone `modules/linking` Showcase Example App
 
 - **`packages/modules/linking/example/` (`nativeview-example-linking-showcase`)**:

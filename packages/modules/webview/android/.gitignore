@@ -1,0 +1,5 @@
+.gradle/
+build/
+local.properties
+*.generated.*
+src/main/java/io/github/nativeview/webview/generated/

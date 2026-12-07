@@ -29,6 +29,7 @@ workspace = true
 # `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
 [package.metadata.nativeview]
 swift_target = "NativeViewWebViewApple"
+java_package = "io.github.nativeview.webview"
 host_module = "webview"
 tables = ["WebView"]
 
