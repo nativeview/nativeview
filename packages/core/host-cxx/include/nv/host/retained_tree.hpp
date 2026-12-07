@@ -231,6 +231,7 @@ class RetainedTree {
         for (const uint32_t r : relink_) note_children_watcher_node(scene, adapter, link_target(scene, r));
       }
     }
+    if (!full) batch_.propagate_extra_watchers(scene, tables, adapter);
     batch_.res_dirty.finalize();
     batch_.removed_by_slot.finalize();
     batch_.extra_dirty.finalize();
@@ -446,14 +447,14 @@ class RetainedTree {
       const uint32_t nid = make_node_id(idx, row.generation);
       adapter.for_each_children_watcher(row, [&](uint8_t s) { batch_.extra_dirty.push(s, nid); });
       const uint32_t pidx = node_index(row.parent);
-      if (row.parent != 0u && scene.is_live(pidx) && scene.node_id(pidx) == row.parent) note_children_watcher_node(scene, adapter, pidx);
+      if (row.parent != 0u && scene.is_live(pidx) && scene.node_id(pidx) == row.parent) {
+        note_children_watcher_node(scene, adapter, pidx);
+        if (pidx < entries_.size() && entries_[pidx].live && entries_[pidx].batch_mounted && entries_[pidx].stamp != epoch_) cascade_.push_back(pidx);
+      }
     }
   }
-
   /// Mirrors `display: contents` node `i` (view-less): a node that just lost its box (or appeared)
-  /// hands its children to its box ancestor. Their frames need no extra pass: layout places a
-  /// contents node's zero rect at its box ancestor's origin, so a child's rect relative to its scene
-  /// parent (what `moved_indices` tracks) equals its `local` relative to the box ancestor.
+  /// hands its children to its box ancestor (their local rects match their scene parent's).
   void visit_contents(const SceneReader& scene, Adapter& adapter, uint32_t i,
                       const TextStyle& style) {
     Entry& e = entries_[i];

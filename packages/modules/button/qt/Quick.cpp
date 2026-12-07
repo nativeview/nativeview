@@ -10,9 +10,9 @@
 
 #include <QColor>
 #include <QFont>
-#include <QKeyEvent>
 #include <QPainter>
 #include <QPen>
+#include <QPointer>
 #include <QQuickPaintedItem>
 #include <QString>
 
@@ -33,16 +33,12 @@ using nv::qt::QtQuickSyncContext;
 
 class NvQtQuickButtonItem final : public QQuickPaintedItem {
  public:
-  NvQtQuickButtonItem(QtHost* host, uint32_t id, QQuickItem* parent = nullptr)
-      : QQuickPaintedItem(parent), host_(host), id_(id) {
-    // Parent `NvQtQuickItem` owns unified pointer picking & hit-testing.
+  NvQtQuickButtonItem(uint32_t id, QQuickItem* parent = nullptr) : QQuickPaintedItem(parent) {
+    // Parent `NvQtQuickItem` owns unified pointer picking, hit-testing, and keyboard activation.
     setAcceptedMouseButtons(Qt::NoButton);
     setOpaquePainting(false);
-    setProperty("nvNodeId", QVariant::fromValue<qulonglong>(id_));
+    setProperty("nvNodeId", QVariant::fromValue<qulonglong>(id));
   }
-
-  void detach() noexcept { host_ = nullptr; }
-  void set_host(QtHost* host) noexcept { host_ = host; }
 
   void sync_state(const ButtonResolvedState& next) {
     if (synced_ && state_ == next) return;
@@ -63,39 +59,44 @@ class NvQtQuickButtonItem final : public QQuickPaintedItem {
     p->save();
     p->setRenderHint(QPainter::Antialiasing, true);
 
+    // Host `NvQtQuickItem` already applies `Visual.opacity` via `QQuickItem::setOpacity`.
+    const float dim = state_.disabled_alpha_scale();
     const qreal radius = std::min({static_cast<qreal>(state_.border_radius), w * 0.5, h * 0.5});
-    const host::Rgba fill = nv::button::scale_alpha(state_.background_color, state_.opacity);
-    if (fill.a() > 0u) {
-      p->setPen(Qt::NoPen);
-      p->setBrush(nv::qt::qcolor(fill.packed));
-      p->drawRoundedRect(box, radius, radius);
-    }
 
-    const host::Rgba border = nv::button::scale_alpha(state_.border_color, state_.opacity);
-    if (state_.border_width > 0.0f && border.a() > 0u) {
-      const qreal bw = static_cast<qreal>(state_.border_width);
-      const qreal half = bw * 0.5;
-      const QRectF inset = box.adjusted(half, half, -half, -half);
-      if (inset.width() > 0.0 && inset.height() > 0.0) {
-        const qreal br = std::max<qreal>(0.0, radius - half);
-        QPen pen(nv::qt::qcolor(border.packed), bw);
-        p->setPen(pen);
-        p->setBrush(Qt::NoBrush);
-        p->drawRoundedRect(inset, br, br);
+    if (!state_.overrides.background_color.has_value()) {
+      const host::Rgba fill = nv::button::scale_alpha(state_.background_color, dim);
+      if (fill.a() > 0u) {
+        p->setPen(Qt::NoPen);
+        p->setBrush(nv::qt::qcolor(fill.packed));
+        p->drawRoundedRect(box, radius, radius);
       }
     }
 
-    const host::Rgba fg = nv::button::scale_alpha(state_.foreground_color, state_.opacity);
+    if (!(state_.overrides.border_width.has_value() && state_.overrides.border_color.has_value())) {
+      const host::Rgba border = nv::button::scale_alpha(state_.border_color, dim);
+      if (state_.border_width > 0.0f && border.a() > 0u) {
+        const qreal bw = static_cast<qreal>(state_.border_width);
+        const qreal half = bw * 0.5;
+        const QRectF inset = box.adjusted(half, half, -half, -half);
+        if (inset.width() > 0.0 && inset.height() > 0.0) {
+          const qreal br = std::max<qreal>(0.0, radius - half);
+          QPen pen(nv::qt::qcolor(border.packed), bw);
+          p->setPen(pen);
+          p->setBrush(Qt::NoBrush);
+          p->drawRoundedRect(inset, br, br);
+        }
+      }
+    }
+
+    const host::Rgba fg = nv::button::scale_alpha(state_.foreground_color, dim);
     if (state_.loading) {
       if (fg.a() > 0u) {
-        const qreal dot_r = std::clamp<qreal>(h * 0.08, 2.0, 4.0);
-        const qreal spacing = dot_r * 3.2;
-        const qreal cx = box.center().x();
-        const qreal cy = box.center().y();
+        const auto dots = nv::button::compute_loading_dots(static_cast<float>(box.x()), static_cast<float>(box.y()),
+                                                           static_cast<float>(w), static_cast<float>(h));
         p->setPen(Qt::NoPen);
         p->setBrush(nv::qt::qcolor(fg.packed));
-        for (const qreal dx : {-spacing, 0.0, spacing}) {
-          p->drawEllipse(QPointF(cx + dx, cy), dot_r, dot_r);
+        for (const float dx : {-dots.spacing, 0.0f, dots.spacing}) {
+          p->drawEllipse(QPointF(dots.cx + dx, dots.cy), dots.radius, dots.radius);
         }
       }
     } else if (!state_.label.empty() && fg.a() > 0u) {
@@ -110,22 +111,7 @@ class NvQtQuickButtonItem final : public QQuickPaintedItem {
     p->restore();
   }
 
- protected:
-  void keyPressEvent(QKeyEvent* event) override {
-    if (event == nullptr || host_ == nullptr || state_.effective_disabled()) return;
-    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter || event->key() == Qt::Key_Space) {
-      QtHost* const host = host_;
-      const uint32_t id = id_;
-      event->accept();
-      (void)host->simulate_press(id);
-      return;
-    }
-    event->ignore();
-  }
-
  private:
-  QtHost* host_ = nullptr;
-  uint32_t id_ = 0u;
   bool synced_ = false;
   ButtonResolvedState state_;
 };
@@ -135,6 +121,10 @@ class QtQuickButtonComponent final : public QtQuickNativeViewComponent {
   ~QtQuickButtonComponent() override { clear(); }
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_BUTTON_KEY; }
+  [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
+  [[nodiscard]] bool watches_visual() const noexcept override { return true; }
+  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
 
   [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables&,
                                 uint32_t index) const noexcept override {
@@ -144,7 +134,7 @@ class QtQuickButtonComponent final : public QtQuickNativeViewComponent {
   void mount_batch(QtQuickSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<QQuickItem*>> items, host::ResourceLookup) override {
     for (auto& it : items) {
-      auto* item = new NvQtQuickButtonItem(ctx.host, it.id, ctx.root_item);
+      auto* item = new NvQtQuickButtonItem(it.id, ctx.root_item);
       items_[it.id] = item;
       *it.handle = item;
     }
@@ -158,23 +148,23 @@ class QtQuickButtonComponent final : public QtQuickNativeViewComponent {
     ButtonResolvedState next;
     for (const auto& it : items) {
       const auto iit = items_.find(it.id);
-      if (iit == items_.end() || iit->second == nullptr) continue;
-      NvQtQuickButtonItem* item = iit->second;
-      item->set_host(ctx.host);
+      if (iit == items_.end() || iit->second.isNull()) continue;
       if (!nv::button::resolve_button_state(scene, tables, table, it.index, next)) continue;
-      item->sync_state(next);
+      iit->second->sync_state(next);
 
       if (ctx.host != nullptr) {
         bool has_explicit_role = false;
+        bool has_explicit_label = false;
         if (const NvNodeRow* row = scene.row(it.index)) {
           if (const host::RowRef a = tables.accessibility.at(it.index, *row); a.present()) {
             has_explicit_role = a.opt_bits(NV_TABLE_ACCESSIBILITY_ROLE).has_value();
+            has_explicit_label = !a.str(NV_TABLE_ACCESSIBILITY_LABEL, scene).empty();
           }
         }
         const QString label = nv::qt::scene_string(next.label);
         ctx.host->update_native_semantics(it.id, [&](NodeSemantics& s) {
           if (!has_explicit_role) s.role = QAccessible::Button;
-          if (s.label.isEmpty() && !label.isEmpty()) s.label = label;
+          if (!has_explicit_label) s.label = label;
           s.focusable = !next.effective_disabled();
           s.activatable = !next.effective_disabled();
           s.disabled = next.effective_disabled();
@@ -188,22 +178,12 @@ class QtQuickButtonComponent final : public QtQuickNativeViewComponent {
     for (const auto& it : items) forget(it.id);
   }
 
-  void clear() noexcept override {
-    for (auto& [id, item] : items_) {
-      if (item != nullptr) item->detach();
-    }
-    items_.clear();
-  }
+  void clear() noexcept override { items_.clear(); }
 
  private:
-  void forget(uint32_t id) noexcept {
-    const auto it = items_.find(id);
-    if (it == items_.end()) return;
-    if (it->second != nullptr) it->second->detach();
-    items_.erase(it);
-  }
+  void forget(uint32_t id) noexcept { items_.erase(id); }
 
-  std::unordered_map<uint32_t, NvQtQuickButtonItem*> items_;
+  std::unordered_map<uint32_t, QPointer<NvQtQuickButtonItem>> items_;
 };
 
 }  // namespace

@@ -116,6 +116,12 @@ void test_policy_projection_and_clamping() {
   assert(scale_alpha(c, 0.5f).a() == 100u);
   assert(scale_alpha(c, -1.0f).a() == 0u);
   assert(scale_alpha(c, 2.0f).a() == 200u);
+
+  const auto dots = compute_loading_dots(10.0f, 20.0f, 100.0f, 40.0f);
+  assert(std::fabs(dots.radius - 3.2f) < 1e-4f);
+  assert(std::fabs(dots.cx - 60.0f) < 1e-4f);
+  assert(std::fabs(dots.cy - 40.0f) < 1e-4f);
+  assert(std::fabs(dots.spacing - 3.2f * 3.2f) < 1e-4f);
 }
 
 void test_button_resolution_overrides_and_visual_children() {
@@ -294,6 +300,8 @@ void test_button_resolution_overrides_and_visual_children() {
   assert(s3.border_color.packed == custom_border.packed);
   assert(s3.border_width == 3.0f && s3.border_radius == 20.0f);
   assert(std::fabs(s3.opacity - 0.8f) < 1e-5f);
+  // Explicit Visual.opacity is applied by the host layer -> disabled_alpha_scale stays 1.0.
+  assert(std::fabs(s3.disabled_alpha_scale() - 1.0f) < 1e-5f);
   assert(s3.foreground_color.packed == custom_fg.packed);
   assert(s3.font_size == 22.0f && s3.font_weight == 700u);
   assert(s3.min_height == policy_height_px(NV_BUTTON_SIZE_LG));
@@ -309,6 +317,8 @@ void test_button_resolution_overrides_and_visual_children() {
   assert(s4.foreground_color.packed == tint_green.packed);
   assert(s4.font_size == policy_font_size_px(NV_BUTTON_SIZE_SM));
   assert(std::fabs(s4.opacity - 0.5f) < 1e-5f);
+  // No explicit Visual.opacity + disabled/loading -> disabled_alpha_scale is 0.5.
+  assert(std::fabs(s4.disabled_alpha_scale() - 0.5f) < 1e-5f);
 
   // 4. Visual child deferral: node 5 has live visual child (node 6).
   ButtonResolvedState s5;

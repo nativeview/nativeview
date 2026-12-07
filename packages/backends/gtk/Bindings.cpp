@@ -50,7 +50,9 @@ void NvGtkHost::update_press(GtkNodeView& v, const host::NodeData& node) {
   v.wants_key_down = node.wants(NV_INTERACTION_EVENT_KEY_DOWN);
   v.wants_key_up = node.wants(NV_INTERACTION_EVENT_KEY_UP);
   v.tab_index = node.interaction.tab_index;
-  const bool needs = !node.interaction.disabled && v.wants_press;
+  const bool native_owns_press =
+      v.kind == WidgetKind::NativeComponent && components_.owns_press(v.primary_slot, v.widget);
+  const bool needs = !node.interaction.disabled && v.wants_press && !native_owns_press;
   if (v.kind == WidgetKind::Label) gtk_widget_set_can_target(v.widget, needs ? TRUE : FALSE);  // text buttons
   if (needs && v.click == nullptr) {
     v.click = gtk_gesture_click_new();

@@ -4,6 +4,9 @@
 
 #if defined(_WIN32)
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <windows.h>
 
 #include <algorithm>
@@ -48,8 +51,8 @@ inline void place_hwnd(HWND hwnd, PlacementState& state, float rx, float ry, flo
                        float scale) noexcept {
   const RECT placed{dip_to_px(rx, scale), dip_to_px(ry, scale), dip_to_px(rright, scale), dip_to_px(rbottom, scale)};
   if (visible != state.visible || !::EqualRect(&placed, &state.placed)) {
-    const int pw = std::max<int>(0, static_cast<int>(placed.right - placed.left));
-    const int ph = std::max<int>(0, static_cast<int>(placed.bottom - placed.top));
+    const int pw = (std::max)<int>(0, static_cast<int>(placed.right - placed.left));
+    const int ph = (std::max)<int>(0, static_cast<int>(placed.bottom - placed.top));
     ::SetWindowPos(hwnd, nullptr, placed.left, placed.top, pw, ph,
                    SWP_NOZORDER | SWP_NOACTIVATE | (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     state.placed = placed;
@@ -60,14 +63,22 @@ inline void place_hwnd(HWND hwnd, PlacementState& state, float rx, float ry, flo
                           ? RECT{0, 0, 0, 0}
                           : RECT{dip_to_px(sx, scale) - placed.left, dip_to_px(sy, scale) - placed.top,
                                  dip_to_px(sright, scale) - placed.left, dip_to_px(sbottom, scale) - placed.top};
-  if (clipped && (!state.clipped || !::EqualRect(&region, &state.region))) {
-    HRGN rgn = ::CreateRectRgnIndirect(&region);
-    if (rgn != nullptr && ::SetWindowRgn(hwnd, rgn, TRUE) == 0) ::DeleteObject(rgn);
-    state.region = region;
-  } else if (!clipped && state.clipped) {
+  if (clipped) {
+    if (!state.clipped || !::EqualRect(&region, &state.region)) {
+      HRGN rgn = ::CreateRectRgnIndirect(&region);
+      if (rgn != nullptr) {
+        if (::SetWindowRgn(hwnd, rgn, TRUE) != 0) {
+          state.region = region;
+          state.clipped = true;
+        } else {
+          ::DeleteObject(rgn);
+        }
+      }
+    }
+  } else if (state.clipped) {
     ::SetWindowRgn(hwnd, nullptr, TRUE);
+    state.clipped = false;
   }
-  state.clipped = clipped;
 }
 
 }  // namespace nv::win_child

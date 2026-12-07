@@ -35,7 +35,7 @@ WinButtonComponent::~WinButtonComponent() {
 
 uint16_t WinButtonComponent::subtag(const host::SceneReader& scene, const host::SceneTables&,
                                     uint32_t index) const noexcept {
-  return nv::button::button_subtag(scene, index, true);
+  return nv::button::button_subtag(scene, index, false);
 }
 
 void WinButtonComponent::mount_batch(WinNativeSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
@@ -100,6 +100,8 @@ class WinButtonPaintComponent final : public WinPaintComponent {
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_BUTTON_KEY; }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
+  [[nodiscard]] bool watches_visual() const noexcept override { return true; }
+  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
 
   void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
@@ -146,35 +148,40 @@ class WinButtonPaintComponent final : public WinPaintComponent {
     const float w = content_rect.width;
     const float h = content_rect.height;
     const float radius = std::min({s.border_radius, w * 0.5f, h * 0.5f});
+    // `D2DRenderer` already applies `Visual.opacity` via `ID2D1Layer`; only apply disabled dim here.
+    const float dim = s.disabled_alpha_scale();
 
-    const host::Rgba fill = nv::button::scale_alpha(s.background_color, s.opacity);
-    if (fill.a() > 0u) {
-      ctx.brush->SetColor(to_d2d(fill));
-      ctx.rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), radius, radius), ctx.brush);
+    // Avoid double-painting when `D2DRenderer::enter` already painted explicit `Visual.background`.
+    if (!s.overrides.background_color.has_value()) {
+      const host::Rgba fill = nv::button::scale_alpha(s.background_color, dim);
+      if (fill.a() > 0u) {
+        ctx.brush->SetColor(to_d2d(fill));
+        ctx.rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), radius, radius), ctx.brush);
+      }
     }
 
-    const host::Rgba border = nv::button::scale_alpha(s.border_color, s.opacity);
-    if (s.border_width > 0.0f && border.a() > 0u) {
-      const float half = s.border_width * 0.5f;
-      const float bw = std::max(0.0f, w - s.border_width);
-      const float bh = std::max(0.0f, h - s.border_width);
-      const float br = std::max(0.0f, radius - half);
-      ctx.brush->SetColor(to_d2d(border));
-      ctx.rt->DrawRoundedRectangle(
-          D2D1::RoundedRect(D2D1::RectF(x + half, y + half, x + half + bw, y + half + bh), br, br), ctx.brush,
-          s.border_width);
+    // Avoid double-painting when `D2DRenderer::leave` already paints explicit `Visual` border.
+    if (!(s.overrides.border_width.has_value() && s.overrides.border_color.has_value())) {
+      const host::Rgba border = nv::button::scale_alpha(s.border_color, dim);
+      if (s.border_width > 0.0f && border.a() > 0u) {
+        const float half = s.border_width * 0.5f;
+        const float bw = std::max(0.0f, w - s.border_width);
+        const float bh = std::max(0.0f, h - s.border_width);
+        const float br = std::max(0.0f, radius - half);
+        ctx.brush->SetColor(to_d2d(border));
+        ctx.rt->DrawRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(x + half, y + half, x + half + bw, y + half + bh), br, br), ctx.brush,
+            s.border_width);
+      }
     }
 
-    const host::Rgba fg = nv::button::scale_alpha(s.foreground_color, s.opacity);
+    const host::Rgba fg = nv::button::scale_alpha(s.foreground_color, dim);
     if (s.loading) {
       if (fg.a() > 0u) {
-        const float dot_r = std::clamp(h * 0.08f, 2.0f, 4.0f);
-        const float spacing = dot_r * 3.2f;
-        const float cx = x + w * 0.5f;
-        const float cy = y + h * 0.5f;
+        const auto dots = nv::button::compute_loading_dots(x, y, w, h);
         ctx.brush->SetColor(to_d2d(fg));
-        for (const float dx : {-spacing, 0.0f, spacing}) {
-          ctx.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + dx, cy), dot_r, dot_r), ctx.brush);
+        for (const float dx : {-dots.spacing, 0.0f, dots.spacing}) {
+          ctx.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dots.cx + dx, dots.cy), dots.radius, dots.radius), ctx.brush);
         }
       }
     } else if (!s.label.empty() && fg.a() > 0u && ctx.text != nullptr) {
@@ -182,6 +189,7 @@ class WinButtonPaintComponent final : public WinPaintComponent {
       style.color = fg.packed;
       style.font_size = s.font_size;
       style.font_weight = s.font_weight;
+      style.font_family = s.font_family;
       style.text_align = NV_TEXT_ALIGN_CENTER;
       style.white_space = NV_WHITE_SPACE_NO_WRAP;
       IDWriteTextLayout* layout = ctx.text->create_layout(s.label, style, w, h);

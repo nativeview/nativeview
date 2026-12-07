@@ -41,6 +41,7 @@ add_executable(nv_qt_shell_test
   tests/canvas_pair.cpp
   tests/svg.cpp
   tests/components.cpp
+  tests/button.cpp
   tests/window_manager.cpp
   tests/direct_modules.cpp
   tests/desktop_menu.cpp
@@ -55,10 +56,14 @@ endif()
 if(NOT TARGET nv::text_input_cxx)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/text-input/cxx" "${CMAKE_BINARY_DIR}/nv_text_input_cxx")
 endif()
+if(NOT TARGET nv::button_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/button/cxx" "${CMAKE_BINARY_DIR}/nv_button_cxx")
+endif()
 target_link_libraries(nv_qt_shell_test PRIVATE
   nv::backend_qt
   nv::image_cxx
   nv::text_input_cxx
+  nv::button_cxx
   nv::canvas_cxx
   nv::svg_cxx
   nv::host_test_support

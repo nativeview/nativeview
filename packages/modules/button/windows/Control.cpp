@@ -1,5 +1,5 @@
-// Win32 native `BUTTON` control (`WC_BUTTONW`), DPI font scaling, clipping, and `BN_CLICKED`
-// dispatch for `WinButtonComponent`.
+// Win32 native `BUTTON` control (`L"BUTTON"`), DPI font scaling, clipping, `NM_CUSTOMDRAW`
+// variant/tint styling, and `BN_CLICKED` dispatch for `WinButtonComponent`.
 #include "Internal.hpp"
 
 #if defined(_WIN32)
@@ -29,6 +29,15 @@ using nv::win::WinNativeA11yAction;
 using nv::win::WinNativeSyncContext;
 using nv::win::WinNativeViewHandle;
 using nv::win::WinNodeVisual;
+
+COLORREF to_colorref(host::Rgba c) noexcept { return RGB(c.r(), c.g(), c.b()); }
+
+host::Rgba shade_color(host::Rgba c, float mul) noexcept {
+  const auto ch = [mul](uint8_t v) noexcept -> uint8_t {
+    return static_cast<uint8_t>(std::clamp(std::lround(static_cast<float>(v) * mul), 0L, 255L));
+  };
+  return host::rgba_color(ch(c.r()), ch(c.g()), ch(c.b()), c.a());
+}
 
 struct Busy {
   bool& flag;
@@ -90,8 +99,11 @@ void WinButtonComponent::sync_native_children(WinNativeSyncContext& ctx, NvWinVi
 
     const bool submit = e.state.is_submit();
     if (e.hwnd != nullptr && e.is_submit != submit) {
-      destroy_hwnd(e);
-      tree.set_native_view_handle(id, WinNativeViewHandle{nullptr});
+      const LONG_PTR cur_style = ::GetWindowLongPtrW(e.hwnd, GWL_STYLE);
+      const LONG_PTR next_style = (cur_style & ~static_cast<LONG_PTR>(BS_TYPEMASK)) |
+                                  static_cast<LONG_PTR>(submit ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON);
+      ::SendMessageW(e.hwnd, BM_SETSTYLE, static_cast<WPARAM>(next_style & 0xFFFF), TRUE);
+      e.is_submit = submit;
     }
 
     const auto frame = tree.frame_of(id);
@@ -121,6 +133,10 @@ bool WinButtonComponent::handle_parent_message(WinNativeSyncContext& ctx, uint32
       if (out_result != nullptr) *out_result = 0;
       return true;
     }
+    return false;
+  }
+  if (msg == WM_NOTIFY) {
+    return on_custom_draw(static_cast<LPARAM>(lparam), out_result);
   }
   return false;
 }
@@ -144,7 +160,7 @@ void WinButtonComponent::destroy_hwnd(Entry& e) noexcept {
   const HWND hwnd = std::exchange(e.hwnd, nullptr);
   if (hwnd != nullptr) {
     by_hwnd_.erase(hwnd);
-    ::DestroyWindow(hwnd);
+    if (::IsWindow(hwnd)) ::DestroyWindow(hwnd);
   }
   if (e.font != nullptr) {
     ::DeleteObject(e.font);
@@ -164,9 +180,11 @@ uint32_t WinButtonComponent::node_of(HWND control) const noexcept {
 void WinButtonComponent::create_hwnd(uint32_t node_id, Entry& e, bool is_submit) {
   const DWORD style =
       WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | (is_submit ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON);
+  const uint16_t ctrl_id = next_control_id_;
+  next_control_id_ = (next_control_id_ >= 0x7FFFu) ? 2000u : static_cast<uint16_t>(next_control_id_ + 1u);
   e.hwnd = ::CreateWindowExW(0, L"BUTTON", L"", style, 0, 0, 0, 0, parent_,
-                             reinterpret_cast<HMENU>(static_cast<UINT_PTR>(next_control_id_++)),
-                             ::GetModuleHandleW(nullptr), nullptr);
+                             reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ctrl_id)), ::GetModuleHandleW(nullptr),
+                             nullptr);
   if (e.hwnd == nullptr) return;
   e.is_submit = is_submit;
   by_hwnd_[e.hwnd] = node_id;
@@ -186,15 +204,28 @@ void WinButtonComponent::update_hwnd(Entry& e, const WinNodeVisual& v, const Pai
     ::EnableWindow(e.hwnd, enabled ? TRUE : FALSE);
     e.enabled_sent = enabled;
   }
+
+  const bool style_changed = !e.props_synced || e.style_bg_sent != e.state.background_color.packed ||
+                             e.style_fg_sent != e.state.foreground_color.packed ||
+                             e.style_border_sent != e.state.border_color.packed ||
+                             e.style_border_w_sent != e.state.border_width ||
+                             e.style_radius_sent != e.state.border_radius;
+  e.style_bg_sent = e.state.background_color.packed;
+  e.style_fg_sent = e.state.foreground_color.packed;
+  e.style_border_sent = e.state.border_color.packed;
+  e.style_border_w_sent = e.state.border_width;
+  e.style_radius_sent = e.state.border_radius;
   e.props_synced = true;
 
-  const float safe_font_size =
-      (std::isfinite(e.state.font_size) && e.state.font_size > 0.0f) ? e.state.font_size : 14.0f;
+  const float safe_font_size = (std::isfinite(e.state.font_size) && e.state.font_size > 0.0f)
+                                   ? e.state.font_size
+                                   : nv::button::policy_font_size_px(NV_BUTTON_SIZE_MD);
   const LONG height = -std::clamp<LONG>(nv::win_child::dip_to_px(safe_font_size, scale), 1, 4096);
   const uint16_t weight = e.state.font_weight;
-  const std::string& family_u8 = v.text_style.font_family;
+  const std::string& family_u8 = !e.state.font_family.empty() ? e.state.font_family : v.text_style.font_family;
   const bool font_same = e.font_key.valid && e.font_key.height == height && e.font_key.weight == weight &&
                          e.font_key.family == family_u8;
+  bool restyled = style_changed;
   if (!font_same) {
     const std::wstring family = host_->text_measurer().resolve_family(family_u8);
     HFONT font = ::CreateFontW(height, 0, 0, 0, std::clamp<int>(weight, 1, 1000), FALSE, FALSE, FALSE,
@@ -205,8 +236,10 @@ void WinButtonComponent::update_hwnd(Entry& e, const WinNodeVisual& v, const Pai
       if (e.font != nullptr) ::DeleteObject(e.font);
       e.font = font;
       e.font_key = FontKey{family_u8, height, weight, true};
+      restyled = true;
     }
   }
+  if (restyled) ::InvalidateRect(e.hwnd, nullptr, TRUE);
 
   const Rect& r = frame.rect;
   const Rect shown = frame.clipped ? r.intersect(frame.clip) : r;
@@ -227,6 +260,73 @@ bool WinButtonComponent::on_command(WPARAM wparam, LPARAM lparam) {
   return true;
 }
 
+bool WinButtonComponent::on_custom_draw(LPARAM lparam, intptr_t* out_result) {
+  const auto* hdr = reinterpret_cast<const NMHDR*>(lparam);
+  if (hdr == nullptr || hdr->code != NM_CUSTOMDRAW) return false;
+  const uint32_t id = node_of(hdr->hwndFrom);
+  if (id == 0u) return false;
+  const auto it = entries_.find(id);
+  if (it == entries_.end()) return false;
+  const Entry& e = it->second;
+  const auto* cd = reinterpret_cast<const NMCUSTOMDRAW*>(lparam);
+  if (cd->dwDrawStage != CDDS_PREPAINT) {
+    if (out_result != nullptr) *out_result = CDRF_DODEFAULT;
+    return true;
+  }
+
+  HDC dc = cd->hdc;
+  RECT rc = cd->rc;
+  const bool pressed = (cd->uItemState & CDIS_SELECTED) != 0u;
+  const bool hot = (cd->uItemState & CDIS_HOT) != 0u;
+  const bool disabled = (cd->uItemState & CDIS_DISABLED) != 0u || e.state.effective_disabled();
+  const bool focused = (cd->uItemState & CDIS_FOCUS) != 0u;
+
+  host::Rgba bg = e.state.background_color;
+  if (bg.a() == 0u && e.state.variant == NV_BUTTON_VARIANT_GHOST && (hot || pressed)) {
+    bg = host::rgba_color(226u, 232u, 240u, 255u);
+  }
+  if (bg.a() > 0u) {
+    if (pressed) bg = shade_color(bg, 0.85f);
+    else if (hot) bg = shade_color(bg, 0.93f);
+  }
+
+  const int saved = ::SaveDC(dc);
+  const int radius = std::clamp<int>(static_cast<int>(std::lround(e.state.border_radius * 2.0f)), 0,
+                                     std::min<int>(rc.right - rc.left, rc.bottom - rc.top));
+  HBRUSH fill_brush = bg.a() > 0u ? ::CreateSolidBrush(to_colorref(bg))
+                                  : static_cast<HBRUSH>(::GetStockObject(NULL_BRUSH));
+  HPEN border_pen = (e.state.has_border())
+                        ? ::CreatePen(PS_SOLID, std::max<int>(1, static_cast<int>(std::lround(e.state.border_width))),
+                                      to_colorref(e.state.border_color))
+                        : static_cast<HPEN>(::GetStockObject(NULL_PEN));
+  ::SelectObject(dc, fill_brush);
+  ::SelectObject(dc, border_pen);
+  if (radius > 0) {
+    ::RoundRect(dc, rc.left, rc.top, rc.right, rc.bottom, radius, radius);
+  } else {
+    ::Rectangle(dc, rc.left, rc.top, rc.right, rc.bottom);
+  }
+
+  if (e.font != nullptr) ::SelectObject(dc, e.font);
+  ::SetBkMode(dc, TRANSPARENT);
+  ::SetTextColor(dc, disabled ? ::GetSysColor(COLOR_GRAYTEXT) : to_colorref(e.state.foreground_color));
+  const std::wstring wlabel = host::utf8_to_wstring_lossy(e.state.display_label());
+  if (!wlabel.empty()) {
+    ::DrawTextW(dc, wlabel.c_str(), static_cast<int>(wlabel.size()), &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+  }
+  if (focused) {
+    RECT focus_rc = rc;
+    ::InflateRect(&focus_rc, -3, -3);
+    ::DrawFocusRect(dc, &focus_rc);
+  }
+
+  ::RestoreDC(dc, saved);
+  if (bg.a() > 0u && fill_brush != nullptr) ::DeleteObject(fill_brush);
+  if (e.state.has_border() && border_pen != nullptr) ::DeleteObject(border_pen);
+  if (out_result != nullptr) *out_result = CDRF_SKIPDEFAULT;
+  return true;
+}
+
 LRESULT CALLBACK WinButtonComponent::control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
                                                   UINT_PTR node_id, DWORD_PTR self_ptr) {
   auto* self = reinterpret_cast<WinButtonComponent*>(self_ptr);
@@ -241,10 +341,16 @@ LRESULT CALLBACK WinButtonComponent::control_proc(HWND hwnd, UINT msg, WPARAM wp
 
   switch (msg) {
     case WM_SETFOCUS:
-      if (self->host_ != nullptr) (void)self->host_->dispatch_focus(id, true);
+      if (self->host_ != nullptr) {
+        (void)self->host_->dispatch_focus(id, true);
+        if (!node_alive()) return 0;
+      }
       break;
     case WM_KILLFOCUS:
-      if (self->host_ != nullptr) (void)self->host_->dispatch_focus(id, false);
+      if (self->host_ != nullptr) {
+        (void)self->host_->dispatch_focus(id, false);
+        if (!node_alive()) return 0;
+      }
       break;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
@@ -261,6 +367,13 @@ LRESULT CALLBACK WinButtonComponent::control_proc(HWND hwnd, UINT msg, WPARAM wp
         }
         (void)self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code);
         if (!node_alive()) return 0;
+        if (wparam == VK_RETURN && no_cmd) {
+          if (const auto cur = self->entries_.find(id);
+              cur != self->entries_.end() && !cur->second.state.effective_disabled()) {
+            (void)self->host_->simulate_press(id);
+          }
+          return 0;
+        }
       }
       break;
     }
@@ -272,7 +385,15 @@ LRESULT CALLBACK WinButtonComponent::control_proc(HWND hwnd, UINT msg, WPARAM wp
         if (!node_alive()) return 0;
       }
       break;
-    case WM_NCDESTROY: ::RemoveWindowSubclass(hwnd, &WinButtonComponent::control_proc, node_id); break;
+    case WM_NCDESTROY:
+      ::RemoveWindowSubclass(hwnd, &WinButtonComponent::control_proc, node_id);
+      if (comp_alive->load(std::memory_order_acquire)) {
+        self->by_hwnd_.erase(hwnd);
+        if (const auto cur = self->entries_.find(id); cur != self->entries_.end() && cur->second.hwnd == hwnd) {
+          cur->second.hwnd = nullptr;
+        }
+      }
+      break;
     default: break;
   }
   return ::DefSubclassProc(hwnd, msg, wparam, lparam);

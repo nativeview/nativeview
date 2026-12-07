@@ -5,9 +5,9 @@
 // font size comes directly from generated `nv_button_policy.generated.h` (`BUTTON_POLICY`).
 #pragma once
 
-#include "nv/button/nv_button_policy.generated.h"
-#include "nv/button/nv_button_tables.generated.h"
-#include "nv/button/nv_button_values.generated.h"
+#include <nv/button/nv_button_policy.generated.h>
+#include <nv/button/nv_button_tables.generated.h>
+#include <nv/button/nv_button_values.generated.h>
 
 #include <nv/host/scene_nodes.hpp>
 #include <nv/paint_helpers.hpp>
@@ -75,6 +75,19 @@ namespace nv::button {
 /// Re-exported shared visual-child predicate (`nv/paint_helpers.hpp`).
 using host::has_visual_children;
 
+/// Three-dot centered loading indicator geometry shared by Qt Quick and Windows D2D painters.
+struct LoadingDotsGeometry {
+  float radius = 0.0f;
+  float cx = 0.0f;
+  float cy = 0.0f;
+  float spacing = 0.0f;
+};
+
+[[nodiscard]] inline LoadingDotsGeometry compute_loading_dots(float x, float y, float w, float h) noexcept {
+  const float r = std::clamp(h * 0.08f, 2.0f, 4.0f);
+  return LoadingDotsGeometry{r, x + w * 0.5f, y + h * 0.5f, r * 3.2f};
+}
+
 /// Explicit `nv.visual` and `nv.typography` overrides present on a `nv.button` node.
 struct ButtonStyleOverrides {
   std::optional<host::Rgba> background_color;
@@ -117,6 +130,7 @@ struct ButtonResolvedState {
   float opacity = 1.0f;
   float font_size = 0.0f;
   uint16_t font_weight = 600u;
+  std::string font_family;
   float min_height = 0.0f;
   float padding_x = 0.0f;
   float padding_y = 0.0f;
@@ -126,6 +140,11 @@ struct ButtonResolvedState {
   [[nodiscard]] constexpr bool is_submit() const noexcept { return role == NV_BUTTON_ROLE_SUBMIT; }
   [[nodiscard]] constexpr bool has_border() const noexcept { return border_width > 0.0f && border_color.a() > 0u; }
   [[nodiscard]] constexpr bool has_custom_style() const noexcept { return tint.has_value() || overrides.any(); }
+  /// Alpha dim factor for layered hosts (GTK/Qt/Win D2D) that already apply `Visual.opacity` at
+  /// the widget/layer level: applies `0.5f` only when disabled without an explicit `Visual.opacity`.
+  [[nodiscard]] constexpr float disabled_alpha_scale() const noexcept {
+    return (!overrides.opacity.has_value() && effective_disabled()) ? 0.5f : 1.0f;
+  }
 
   /// Label text displayed by native OS push buttons (`GtkButton`, `QPushButton`, Win32 `BUTTON`).
   /// Returns empty when visual children exist (native button defers to children).
@@ -229,6 +248,7 @@ struct PressableState {
 
   out.font_size = out.overrides.font_size.value_or(policy_font_size_px(out.size));
   out.font_weight = out.overrides.font_weight.value_or(600u);
+  out.font_family.assign(host::resolve_inherited_text_style(scene, tables.typography, node_index).font_family);
   out.opacity = out.overrides.opacity.value_or(out.effective_disabled() ? 0.5f : 1.0f);
   return true;
 }

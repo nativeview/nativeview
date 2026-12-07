@@ -136,6 +136,14 @@ concept TableWatchAdapter = requires(const Adapter& a, const NvNodeRow& row) {
   a.for_each_typography_watcher(row, [](uint8_t) {});
 };
 
+template <class Adapter>
+concept ExtraTableWatchAdapter = requires(const Adapter& a, const NvNodeRow& row) {
+  { a.has_visual_watchers() } -> std::convertible_to<bool>;
+  { a.has_interaction_watchers() } -> std::convertible_to<bool>;
+  a.for_each_visual_watcher(row, [](uint8_t) {});
+  a.for_each_interaction_watcher(row, [](uint8_t) {});
+};
+
 /// Zero-alloc steady-state flat counting-sort bucketer keyed by `primary_slot` (`0..127` or NONE).
 template <class T>
 class SlotBuckets {
@@ -384,6 +392,53 @@ struct BatchSyncState {
               !scene.has_table(idx, slot) || scene.node_id(idx) != entries[idx].id) continue;
           entries[idx].batch_stamp = mark;
           adapter.invalidate_paint(entries[idx].id, entries[idx].handle, slot);
+        }
+      }
+    }
+  }
+
+  template <class Adapter>
+  void propagate_extra_watchers(const SceneReader& scene, const SceneTables& tables, const Adapter& adapter) {
+    if constexpr (ExtraTableWatchAdapter<Adapter>) {
+      if (adapter.has_visual_watchers()) {
+        const auto mark_vis = [&](std::span<const uint32_t> owners) {
+          for (const uint32_t nid : owners) {
+            const uint32_t idx = node_index(nid);
+            if (!scene.is_live(idx) || scene.node_id(idx) != nid) continue;
+            if (const NvNodeRow* r = scene.row(idx)) {
+              adapter.for_each_visual_watcher(*r, [&](uint8_t s) { extra_dirty.push(s, nid); });
+            }
+          }
+        };
+        mark_vis(tables.visual.dirty_owners());
+        mark_vis(tables.visual.detached_owners());
+      }
+      if (adapter.has_interaction_watchers()) {
+        std::vector<uint32_t> stack;
+        const auto push_owners = [&](std::span<const uint32_t> owners) {
+          for (const uint32_t nid : owners) {
+            const uint32_t idx = node_index(nid);
+            if (scene.is_live(idx) && scene.node_id(idx) == nid) stack.push_back(idx);
+          }
+        };
+        push_owners(tables.interaction.dirty_owners());
+        push_owners(tables.interaction.detached_owners());
+        const uint32_t cap = scene.node_capacity();
+        uint32_t visited = 0u;
+        while (!stack.empty() && visited < cap) {
+          const uint32_t cur = stack.back();
+          stack.pop_back();
+          ++visited;
+          const NvNodeRow* r = scene.is_live(cur) ? scene.row(cur) : nullptr;
+          if (r == nullptr) continue;
+          const uint32_t cid = make_node_id(cur, r->generation);
+          adapter.for_each_interaction_watcher(*r, [&](uint8_t s) { extra_dirty.push(s, cid); });
+          if (const auto kids = scene.node_children(cur)) {
+            for (const uint32_t child : *kids) {
+              const uint32_t cidx = node_index(child);
+              if (scene.is_live(cidx) && scene.node_id(cidx) == child) stack.push_back(cidx);
+            }
+          }
         }
       }
     }

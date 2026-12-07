@@ -127,6 +127,10 @@ class PaintComponent {
   [[nodiscard]] virtual bool invalidates_on_children() const noexcept { return false; }
   /// `true` when painted state reads inherited `nv.typography` (node or ancestor).
   [[nodiscard]] virtual bool watches_typography() const noexcept { return false; }
+  /// `true` when painted state reads `nv.visual` (background, border, radius, opacity).
+  [[nodiscard]] virtual bool watches_visual() const noexcept { return false; }
+  /// `true` when painted state reads `nv.interaction` (node or ancestor `disabled`).
+  [[nodiscard]] virtual bool watches_interaction() const noexcept { return false; }
   /// `true` while at least one live node needs periodic 1 Hz repaints.
   [[nodiscard]] virtual bool has_live_paint() const noexcept { return false; }
   /// Invalidates every live time-varying node owned by this component.
@@ -192,6 +196,17 @@ class NativeViewComponent {
 
   [[nodiscard]] virtual bool captures_text_keys(const NativeHandle&) const noexcept { return false; }
   [[nodiscard]] virtual bool is_composing(const NativeHandle&) const noexcept { return false; }
+  /// `true` when the native control handles pointer click/press activation itself so the host
+  /// skips attaching a duplicate click gesture.
+  [[nodiscard]] virtual bool owns_press(const NativeHandle&) const noexcept { return false; }
+  /// `true` when synced native state depends on the owner node's visual children.
+  [[nodiscard]] virtual bool invalidates_on_children() const noexcept { return false; }
+  /// `true` when synced native state reads `nv.typography` (node or ancestor).
+  [[nodiscard]] virtual bool watches_typography() const noexcept { return false; }
+  /// `true` when synced native state reads `nv.visual` (background, border, radius, opacity).
+  [[nodiscard]] virtual bool watches_visual() const noexcept { return false; }
+  /// `true` when synced native state reads `nv.interaction` (node or ancestor `disabled`).
+  [[nodiscard]] virtual bool watches_interaction() const noexcept { return false; }
   virtual void on_before_key(SyncContext&, NativeHandle&) {}
 
   [[nodiscard]] virtual NativeHandle child_container(const NativeHandle&) const noexcept { return NativeHandle{}; }
@@ -245,6 +260,8 @@ class ComponentRegistry {
         (p->paint_layer() == PaintLayer::Foreground ? paint_fg_mask_ : paint_before_mask_).set(s);
         if (p->invalidates_on_children()) children_watch_mask_.set(s);
         if (p->watches_typography()) typo_watch_mask_.set(s);
+        if (p->watches_visual()) visual_watch_mask_.set(s);
+        if (p->watches_interaction()) interaction_watch_mask_.set(s);
       }
     }
     for (const auto& n : native_plugins_) {
@@ -252,6 +269,10 @@ class ComponentRegistry {
         const auto s = static_cast<uint8_t>(t->slot());
         native_by_slot_[s] = n.get();
         native_mask_.set(s);
+        if (n->invalidates_on_children()) children_watch_mask_.set(s);
+        if (n->watches_typography()) typo_watch_mask_.set(s);
+        if (n->watches_visual()) visual_watch_mask_.set(s);
+        if (n->watches_interaction()) interaction_watch_mask_.set(s);
       }
     }
     bound_epoch_ = scene.scene_epoch();
@@ -270,6 +291,8 @@ class ComponentRegistry {
   [[nodiscard]] SlotMask128 native_mask() const noexcept { return native_mask_; }
   [[nodiscard]] SlotMask128 children_watch_mask() const noexcept { return children_watch_mask_; }
   [[nodiscard]] SlotMask128 typo_watch_mask() const noexcept { return typo_watch_mask_; }
+  [[nodiscard]] SlotMask128 visual_watch_mask() const noexcept { return visual_watch_mask_; }
+  [[nodiscard]] SlotMask128 interaction_watch_mask() const noexcept { return interaction_watch_mask_; }
   [[nodiscard]] bool has_live_paint() const noexcept {
     for (const auto& p : paint_plugins_) { if (p->has_live_paint()) return true; }
     return false;
@@ -284,6 +307,7 @@ class ComponentRegistry {
   [[nodiscard]] bool focus_native(uint8_t s, SyncContext& ctx, NativeHandle& h) const { auto* n = native_for_slot(s); return n != nullptr && n->focus(ctx, h); }
   void blur_native(uint8_t s, SyncContext& ctx, NativeHandle& h) const { if (auto* n = native_for_slot(s)) n->blur(ctx, h); }
   [[nodiscard]] bool captures_text_keys(uint8_t s, const NativeHandle& h) const noexcept { auto* n = native_for_slot(s); return n != nullptr && n->captures_text_keys(h); }
+  [[nodiscard]] bool owns_press(uint8_t s, const NativeHandle& h) const noexcept { auto* n = native_for_slot(s); return n != nullptr && n->owns_press(h); }
   [[nodiscard]] bool is_composing(uint8_t s, const NativeHandle& h) const noexcept { auto* n = native_for_slot(s); return n != nullptr && n->is_composing(h); }
   void on_before_key(uint8_t s, SyncContext& ctx, NativeHandle& h) const { if (auto* n = native_for_slot(s)) n->on_before_key(ctx, h); }
   [[nodiscard]] bool has_realizing_paint(uint8_t s) const noexcept { return s < kMaxBatchTableSlots && realizing_paint_mask_.test(s); }
@@ -420,7 +444,7 @@ class ComponentRegistry {
     native_by_slot_.fill(nullptr);
     modifier_count_ = 0u;
     paint_mask_ = realizing_paint_mask_ = modifier_paint_mask_ = paint_before_mask_ = paint_fg_mask_ =
-        native_mask_ = children_watch_mask_ = typo_watch_mask_ = {};
+        native_mask_ = children_watch_mask_ = typo_watch_mask_ = visual_watch_mask_ = interaction_watch_mask_ = {};
   }
 
   std::vector<std::unique_ptr<PaintComp>> paint_plugins_;
@@ -437,6 +461,8 @@ class ComponentRegistry {
   SlotMask128 native_mask_{};
   SlotMask128 children_watch_mask_{};
   SlotMask128 typo_watch_mask_{};
+  SlotMask128 visual_watch_mask_{};
+  SlotMask128 interaction_watch_mask_{};
   uint32_t bound_epoch_ = kNoEpoch;
   uint32_t bound_table_count_ = 0u;
   uint64_t reg_gen_ = 0u;
@@ -474,18 +500,40 @@ struct ComponentBatchAdapterBase {
     return d.paint_registry().wants_table_prepare(slot) || d.native_registry().wants_table_prepare(slot);
   }
   [[nodiscard]] bool has_children_watchers() const noexcept {
-    return derived().paint_registry().children_watch_mask().any();
+    const auto& d = derived();
+    return d.paint_registry().children_watch_mask().any() || d.native_registry().children_watch_mask().any();
   }
   [[nodiscard]] bool has_typography_watchers() const noexcept {
-    return derived().paint_registry().typo_watch_mask().any();
+    const auto& d = derived();
+    return d.paint_registry().typo_watch_mask().any() || d.native_registry().typo_watch_mask().any();
+  }
+  [[nodiscard]] bool has_visual_watchers() const noexcept {
+    const auto& d = derived();
+    return d.paint_registry().visual_watch_mask().any() || d.native_registry().visual_watch_mask().any();
+  }
+  [[nodiscard]] bool has_interaction_watchers() const noexcept {
+    const auto& d = derived();
+    return d.paint_registry().interaction_watch_mask().any() || d.native_registry().interaction_watch_mask().any();
   }
   template <class Fn>
   void for_each_children_watcher(const NvNodeRow& row, Fn&& fn) const {
-    (SlotMask128::from_row(row) & derived().paint_registry().children_watch_mask()).for_each_slot(fn);
+    const auto& d = derived();
+    (SlotMask128::from_row(row) & (d.paint_registry().children_watch_mask() | d.native_registry().children_watch_mask())).for_each_slot(fn);
   }
   template <class Fn>
   void for_each_typography_watcher(const NvNodeRow& row, Fn&& fn) const {
-    (SlotMask128::from_row(row) & derived().paint_registry().typo_watch_mask()).for_each_slot(fn);
+    const auto& d = derived();
+    (SlotMask128::from_row(row) & (d.paint_registry().typo_watch_mask() | d.native_registry().typo_watch_mask())).for_each_slot(fn);
+  }
+  template <class Fn>
+  void for_each_visual_watcher(const NvNodeRow& row, Fn&& fn) const {
+    const auto& d = derived();
+    (SlotMask128::from_row(row) & (d.paint_registry().visual_watch_mask() | d.native_registry().visual_watch_mask())).for_each_slot(fn);
+  }
+  template <class Fn>
+  void for_each_interaction_watcher(const NvNodeRow& row, Fn&& fn) const {
+    const auto& d = derived();
+    (SlotMask128::from_row(row) & (d.paint_registry().interaction_watch_mask() | d.native_registry().interaction_watch_mask())).for_each_slot(fn);
   }
 
   void prepare_batch(const SceneReader& scene, const SceneTables& tables, const TableReader& table,

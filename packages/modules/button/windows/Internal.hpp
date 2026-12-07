@@ -40,6 +40,11 @@ class WinButtonComponent final : public nv::win::WinNativeViewComponent, public 
     bool enabled_sent = true;
     bool is_submit = false;
     bool props_synced = false;
+    uint32_t style_bg_sent = 0u;
+    uint32_t style_fg_sent = 0u;
+    uint32_t style_border_sent = 0u;
+    float style_border_w_sent = 0.0f;
+    float style_radius_sent = 0.0f;
     nv::win_child::PlacementState placement;
 #endif
   };
@@ -47,6 +52,10 @@ class WinButtonComponent final : public nv::win::WinNativeViewComponent, public 
   ~WinButtonComponent() override;
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_BUTTON_KEY; }
+  [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
+  [[nodiscard]] bool watches_visual() const noexcept override { return true; }
+  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
 
   [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables&,
                                 uint32_t index) const noexcept override;
@@ -89,6 +98,7 @@ class WinButtonComponent final : public nv::win::WinNativeViewComponent, public 
   void create_hwnd(uint32_t node_id, Entry& e, bool is_submit);
   void update_hwnd(Entry& e, const nv::win::WinNodeVisual& v, const nv::win::PaintFrame& frame, float scale);
   bool on_command(WPARAM wparam, LPARAM lparam);
+  bool on_custom_draw(LPARAM lparam, intptr_t* out_result);
   static LRESULT CALLBACK control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR node_id,
                                        DWORD_PTR self_ptr);
 

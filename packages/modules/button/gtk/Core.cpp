@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
-#include <cstdio>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -37,18 +36,26 @@ GtkAccessibleRole resolve_role(const host::SceneReader& scene, const host::Scene
   return GTK_ACCESSIBLE_ROLE_BUTTON;
 }
 
-std::string css_rgba(host::Rgba c) {
-  char buf[64];
-  const double alpha = static_cast<double>(c.a()) / 255.0;
-  std::snprintf(buf, sizeof(buf), "rgba(%u, %u, %u, %.4f)", static_cast<unsigned>(c.r()), static_cast<unsigned>(c.g()),
-                static_cast<unsigned>(c.b()), alpha);
+bool has_explicit_a11y_label(const host::SceneReader& scene, const host::SceneTables& tables,
+                             uint32_t index) noexcept {
+  if (const NvNodeRow* row = scene.row(index)) {
+    if (const host::RowRef a = tables.accessibility.at(index, *row); a.present()) {
+      return !a.str(NV_TABLE_ACCESSIBILITY_LABEL, scene).empty();
+    }
+  }
+  return false;
+}
+
+std::string ascii_float(double value, const char* fmt) {
+  char buf[G_ASCII_DTOSTR_BUF_SIZE];
+  g_ascii_formatd(buf, sizeof(buf), fmt, std::isfinite(value) ? value : 0.0);
   return std::string(buf);
 }
 
-std::string css_float(float v) {
-  char buf[32];
-  std::snprintf(buf, sizeof(buf), "%.2f", static_cast<double>(std::isfinite(v) ? v : 0.0f));
-  return std::string(buf);
+std::string css_rgba(host::Rgba c) {
+  const double alpha = static_cast<double>(c.a()) / 255.0;
+  return "rgba(" + std::to_string(c.r()) + ", " + std::to_string(c.g()) + ", " + std::to_string(c.b()) + ", " +
+         ascii_float(alpha, "%.4f") + ")";
 }
 
 void load_css(GtkCssProvider* provider, const std::string& css) {
@@ -60,7 +67,19 @@ void load_css(GtkCssProvider* provider, const std::string& css) {
 #endif
 }
 
-std::string build_button_css_rule(const std::string& selector, const ButtonResolvedState& s) {
+std::string build_button_css_rule(const std::string& selector, const ButtonResolvedState& s,
+                                  bool has_visual_children) {
+  if (has_visual_children) {
+    return "button." + selector +
+           " {\n"
+           "  background-color: transparent;\n"
+           "  background-image: none;\n"
+           "  border: 0px none transparent;\n"
+           "  padding: 0px;\n"
+           "  min-width: 0px;\n"
+           "  min-height: 0px;\n"
+           "}\n";
+  }
   std::string d;
   d.reserve(320u);
   const std::string bg = s.background_color.a() > 0u ? css_rgba(s.background_color) : std::string("transparent");
@@ -68,21 +87,24 @@ std::string build_button_css_rule(const std::string& selector, const ButtonResol
   d += "  background-image: none;\n";
   d += "  color: " + css_rgba(s.foreground_color) + ";\n";
   if (s.has_border()) {
-    d += "  border: " + css_float(s.border_width) + "px solid " + css_rgba(s.border_color) + ";\n";
+    d += "  border: " + ascii_float(std::max(0.0f, s.border_width), "%.2f") + "px solid " +
+         css_rgba(s.border_color) + ";\n";
   } else {
     d += "  border: 0px none transparent;\n";
   }
-  d += "  border-radius: " + css_float(s.border_radius) + "px;\n";
-  d += "  font-size: " + css_float(s.font_size) + "px;\n";
+  d += "  border-radius: " + ascii_float(std::max(0.0f, s.border_radius), "%.2f") + "px;\n";
+  d += "  font-size: " + ascii_float(std::max(1.0f, s.font_size), "%.2f") + "px;\n";
   d += "  font-weight: " + std::to_string(s.font_weight) + ";\n";
-  d += "  opacity: " + css_float(std::clamp(s.opacity, 0.0f, 1.0f)) + ";\n";
+  // Do NOT emit CSS `opacity:` here: `NvGtkHost::apply_chrome` already calls
+  // `gtk_widget_set_opacity`, and GTK natively dims insensitive buttons.
   d += "  min-width: 0px;\n";
-  d += "  min-height: " + css_float(s.min_height) + "px;\n";
-  d += "  padding: " + css_float(s.padding_y) + "px " + css_float(s.padding_x) + "px;\n";
+  d += "  min-height: " + ascii_float(std::max(0.0f, s.min_height), "%.2f") + "px;\n";
+  d += "  padding: " + ascii_float(std::max(0.0f, s.padding_y), "%.2f") + "px " +
+       ascii_float(std::max(0.0f, s.padding_x), "%.2f") + "px;\n";
   return "button." + selector + " {\n" + d + "}\n";
 }
 
-void sync_variant_classes(GtkWidget* widget, uint8_t variant) {
+void sync_variant_classes(GtkWidget* widget, uint8_t variant, bool has_visual_children) {
   const auto set_class = [widget](const char* cls, bool on) {
     if (on) {
       gtk_widget_add_css_class(widget, cls);
@@ -90,9 +112,9 @@ void sync_variant_classes(GtkWidget* widget, uint8_t variant) {
       gtk_widget_remove_css_class(widget, cls);
     }
   };
-  set_class("suggested-action", variant == NV_BUTTON_VARIANT_PRIMARY);
-  set_class("destructive-action", variant == NV_BUTTON_VARIANT_DESTRUCTIVE);
-  set_class("flat", variant == NV_BUTTON_VARIANT_GHOST);
+  set_class("suggested-action", !has_visual_children && variant == NV_BUTTON_VARIANT_PRIMARY);
+  set_class("destructive-action", !has_visual_children && variant == NV_BUTTON_VARIANT_DESTRUCTIVE);
+  set_class("flat", !has_visual_children && variant == NV_BUTTON_VARIANT_GHOST);
 }
 
 class GtkButtonComponent final : public GtkNativeViewComponent {
@@ -113,14 +135,7 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
 
   GtkButtonComponent() : instance_id_(g_next_instance_id.fetch_add(1u, std::memory_order_relaxed)) {
     css_provider_ = gtk_css_provider_new();
-    display_ = gdk_display_get_default();
-    if (display_ != nullptr) {
-      g_object_ref(display_);
-      // Priority +1 sits above `NvGtkHost`'s generic `APPLICATION` transparent background reset
-      // while remaining below `GTK_STYLE_PROVIDER_PRIORITY_USER`.
-      gtk_style_context_add_provider_for_display(display_, GTK_STYLE_PROVIDER(css_provider_),
-                                                 GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
-    }
+    ensure_css_provider();
   }
 
   ~GtkButtonComponent() override {
@@ -137,6 +152,11 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
   }
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_BUTTON_KEY; }
+  [[nodiscard]] bool owns_press(GtkWidget* const& widget) const noexcept override { return widget != nullptr; }
+  [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
+  [[nodiscard]] bool watches_visual() const noexcept override { return true; }
+  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
 
   [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables,
                                 uint32_t index) const noexcept override {
@@ -152,6 +172,7 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
 
   void mount_batch(GtkNativeSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<GtkWidget*>> items, host::ResourceLookup) override {
+    ensure_css_provider();
     for (auto& it : items) {
       const bool visual_kids = (host::tag_subtag(it.tag) & 1u) != 0u;
       const auto role = static_cast<GtkAccessibleRole>((host::tag_subtag(it.tag) >> 8u) & 0xFFu);
@@ -173,6 +194,7 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
         gtk_button_set_child(GTK_BUTTON(btn), entry->child_fixed);
       }
 
+      g_object_add_weak_pointer(G_OBJECT(btn), reinterpret_cast<gpointer*>(&entry->widget));
       entry->clicked_handler = g_signal_connect(btn, "clicked", host::to_gcallback(&on_clicked), entry.get());
       by_widget_[btn] = entry.get();
       entries_[it.id] = std::move(entry);
@@ -183,12 +205,13 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
   void sync_batch(GtkNativeSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
                   const host::TableReader& table, std::span<const host::SyncItem<GtkWidget*>> items,
                   std::span<const uint32_t> detached_owners) override {
+    ensure_css_provider();
     for (const uint32_t id : detached_owners) teardown_entry(id);
 
     ButtonResolvedState next;
     for (const auto& it : items) {
       const auto eit = entries_.find(it.id);
-      if (eit == entries_.end() || !eit->second) continue;
+      if (eit == entries_.end() || !eit->second || eit->second->widget == nullptr) continue;
       Entry& e = *eit->second;
       e.host = ctx.host;
       if (!nv::button::resolve_button_state(scene, tables, table, it.index, next)) continue;
@@ -198,7 +221,7 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
       e.synced = true;
 
       if (changed) {
-        sync_variant_classes(e.widget, e.state.variant);
+        sync_variant_classes(e.widget, e.state.variant, e.has_visual_children);
         gtk_widget_set_sensitive(e.widget, e.state.effective_disabled() ? FALSE : TRUE);
 
         if (!e.has_visual_children) {
@@ -209,14 +232,15 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
           }
         }
 
-        set_css_rule(it.id, build_button_css_rule(e.css_class, e.state));
+        set_css_rule(it.id, build_button_css_rule(e.css_class, e.state, e.has_visual_children));
       }
 
       if (ctx.host != nullptr) {
         const GtkAccessibleRole role = resolve_role(scene, tables, it.index);
+        const bool explicit_label = has_explicit_a11y_label(scene, tables, it.index);
         ctx.host->update_native_semantics(it.id, [&](GtkNodeSemantics& s) {
           s.role = role;
-          if (s.label.empty() && !e.state.label.empty()) s.label = e.state.label;
+          if (!explicit_label) s.label = e.state.label;
           s.disabled = e.state.effective_disabled();
           s.busy = e.state.loading;
         });
@@ -250,9 +274,26 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
   }
 
  private:
+  void ensure_css_provider() noexcept {
+    if (display_ != nullptr || css_provider_ == nullptr) return;
+    GdkDisplay* dpy = gdk_display_get_default();
+    if (dpy == nullptr) return;
+    display_ = GDK_DISPLAY(g_object_ref(dpy));
+    // Priority +1 sits above `NvGtkHost`'s generic `APPLICATION` transparent background reset
+    // while remaining below `GTK_STYLE_PROVIDER_PRIORITY_USER`.
+    gtk_style_context_add_provider_for_display(display_, GTK_STYLE_PROVIDER(css_provider_),
+                                               GTK_STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+  }
+
   static void disconnect_entry(Entry& e) noexcept {
-    if (e.clicked_handler != 0u && e.widget != nullptr) {
-      g_signal_handler_disconnect(e.widget, e.clicked_handler);
+    if (e.widget != nullptr) {
+      if (e.clicked_handler != 0u) {
+        g_signal_handler_disconnect(e.widget, e.clicked_handler);
+        e.clicked_handler = 0u;
+      }
+      g_object_remove_weak_pointer(G_OBJECT(e.widget), reinterpret_cast<gpointer*>(&e.widget));
+      e.widget = nullptr;
+    } else {
       e.clicked_handler = 0u;
     }
   }
@@ -261,7 +302,7 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
     const auto it = entries_.find(id);
     if (it == entries_.end()) return;
     if (it->second) {
-      by_widget_.erase(it->second->widget);
+      if (it->second->widget != nullptr) by_widget_.erase(it->second->widget);
       disconnect_entry(*it->second);
     }
     entries_.erase(it);
@@ -290,6 +331,7 @@ class GtkButtonComponent final : public GtkNativeViewComponent {
   static void on_clicked(GtkButton*, gpointer data) {
     auto* e = static_cast<Entry*>(data);
     if (e == nullptr || e->host == nullptr || e->state.effective_disabled()) return;
+    if (e->host->consume_raw_pointer_release()) return;
     NvGtkHost* const host = e->host;
     const uint32_t id = e->id;
     (void)host->simulate_press(id);
