@@ -137,48 +137,66 @@ fn inline_span_container_display_toggle_is_zero_alloc_steady_state() {
     use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
     use nativeview_tables::tables::{ContainerType, Display, Layout, Responsive, TextContent};
 
-    let mut h = Harness::default();
-    let (cont, para) = h.commit(|tx| {
-        let cont = cq_harness::container(tx, ContainerType::InlineSize, Length::points(500.0));
-        let para = tx.create();
-        tx.edit::<TextContent>(para).text("Lead ");
-        let span = tx.create();
-        tx.edit::<TextContent>(span).text("conditional-inline-span");
-        tx.edit::<Responsive>(span).container_rules(Some(&ContainerRules::new(vec![
-            ContainerRule::new(ContainerQuery::max_width(300), RowPatch::new().display(Display::None)),
-        ])));
-        tx.set_children(para, &[span]);
-        tx.set_children(cont, &[para]);
-        tx.set_children(NodeId::ROOT, &[cont]);
-        (cont, para)
-    });
+    let build = |with_query: bool| -> (Harness, NodeId, NodeId) {
+        let mut h = Harness::default();
+        let (cont, para) = h.commit(|tx| {
+            let cont = cq_harness::container(tx, ContainerType::InlineSize, Length::points(500.0));
+            let para = tx.create();
+            tx.edit::<TextContent>(para).text("Lead ");
+            let span = tx.create();
+            tx.edit::<TextContent>(span).text("conditional-inline-span");
+            if with_query {
+                tx.edit::<Responsive>(span).container_rules(Some(&ContainerRules::new(vec![
+                    ContainerRule::new(ContainerQuery::max_width(300), RowPatch::new().display(Display::None)),
+                ])));
+            }
+            tx.set_children(para, &[span]);
+            tx.set_children(cont, &[para]);
+            tx.set_children(NodeId::ROOT, &[cont]);
+            (cont, para)
+        });
+        for _ in 0..3 {
+            h.commit(|tx| { tx.edit::<Layout>(cont).width(Length::points(250.0)); });
+            h.commit(|tx| { tx.edit::<Layout>(cont).width(Length::points(500.0)); });
+        }
+        (h, cont, para)
+    };
 
-    // Warm up both branches (visible + hidden) so paragraph/Taffy scratch buffers reach steady capacity.
-    for _ in 0..3 {
-        h.commit(|tx| { tx.edit::<Layout>(cont).width(Length::points(250.0)); });
-        h.commit(|tx| { tx.edit::<Layout>(cont).width(Length::points(500.0)); });
-    }
-    assert_eq!(h.layout.paragraphs().paragraph_text_str(&h.store, para), Some("Lead conditional-inline-span"));
+    let (mut hq, cont_q, para_q) = build(true);
+    let (mut ht, cont_t, _) = build(false);
+
+    // Confirm the `@container` rule actually toggles inline span compilation.
+    hq.commit(|tx| { tx.edit::<Layout>(cont_q).width(Length::points(250.0)); });
+    assert_eq!(hq.layout.paragraphs().paragraph_text_str(&hq.store, para_q), Some("Lead "));
+    hq.commit(|tx| { tx.edit::<Layout>(cont_q).width(Length::points(500.0)); });
+    assert_eq!(hq.layout.paragraphs().paragraph_text_str(&hq.store, para_q), Some("Lead conditional-inline-span"));
 
     // Clean frames allocate nothing.
     let (_, clean) = count_allocs(|| {
         for _ in 0..100 {
-            assert!(!h.relayout(VIEWPORT));
+            assert!(!hq.relayout(VIEWPORT));
         }
     });
     assert_eq!(clean, 0, "clean frames after inline @container display toggle allocated {clean} times");
 
-    // Repeated container resizes toggling inline display do not drift in allocations.
-    let toggle_allocs = |h: &mut Harness| -> (usize, usize) {
-        let (_, hide) = count_allocs(|| {
+    // Queried inline display toggling must match its unqueried twin with zero extra heap allocs.
+    let measure_toggle = |h: &mut Harness, cont: NodeId| -> (usize, usize) {
+        let (_, narrow) = count_allocs(|| {
             h.commit(|tx| { tx.edit::<Layout>(cont).width(Length::points(250.0)); });
         });
-        let (_, show) = count_allocs(|| {
+        let (_, wide) = count_allocs(|| {
             h.commit(|tx| { tx.edit::<Layout>(cont).width(Length::points(500.0)); });
         });
-        (hide, show)
+        (narrow, wide)
     };
-    let r1 = toggle_allocs(&mut h);
-    let r2 = toggle_allocs(&mut h);
-    assert_eq!(r1, r2, "inline @container display toggle allocations drifted between rounds");
+    let q1 = measure_toggle(&mut hq, cont_q);
+    let q2 = measure_toggle(&mut hq, cont_q);
+    let t1 = measure_toggle(&mut ht, cont_t);
+    let t2 = measure_toggle(&mut ht, cont_t);
+    assert_eq!(q1, q2, "inline @container display toggle allocations drifted between rounds");
+    assert_eq!(t1, t2, "unqueried inline paragraph twin allocations drifted between rounds");
+    assert_eq!(
+        q1, t1,
+        "inline @container display toggle ({q1:?}) must allocate zero more than its unqueried twin ({t1:?})"
+    );
 }

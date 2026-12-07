@@ -157,12 +157,13 @@ impl ParagraphStore {
                 }
 
                 frame.style = resolve_inherited_text(store, nid, frame.style);
+                let parent_hidden = frame.hidden;
                 if let Some(vis) = store.try_row::<Visual>(nid) {
                     let bg = vis.background();
                     if bg.a() > 0 {
                         frame.background = bg;
                     }
-                    frame.hidden = vis.visibility().resolve(frame.hidden);
+                    frame.hidden = vis.visibility().resolve(parent_hidden);
                 }
                 if is_inline_node_interactive(store, nid) {
                     frame.is_interactive = true;
@@ -173,7 +174,7 @@ impl ParagraphStore {
                         frame.background = bg;
                     }
                     if let Some(vis) = pv.get_prop(Visual::VISIBILITY) {
-                        frame.hidden = vis.resolve(frame.hidden);
+                        frame.hidden = vis.resolve(parent_hidden);
                     }
                 });
                 if effective.is_none() {

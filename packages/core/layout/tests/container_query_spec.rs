@@ -14,7 +14,7 @@ use nativeview_tables::interaction::{InteractionState, StateStyleRule};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{
     ContainerType, Display, FlexDirection, Interaction, Layout, Position, Responsive, StateRules,
-    TextContent, Transform,
+    TextContent, Transform, Visibility, Visual,
 };
 
 fn vp(width: f32) -> Viewport {
@@ -530,4 +530,72 @@ fn transformed_cb_flipping_contents_or_none_and_responsive_transform() {
     });
     assert_eq!(h.width(cb2), 0.0);
     assert_eq!(h.width(fixed2), 0.0);
+}
+
+#[test]
+fn inline_span_responsive_visibility_inherit_resolves_against_parent() {
+    use nativeview_abi::TextRunFlags;
+
+    let mut h = Harness::default();
+    let (cont, para_vis, span_vis, para_hid, span_hid) = h.commit(|tx| {
+        let cont = container(tx, ContainerType::InlineSize, Length::points(500.0));
+
+        // Case 1: visible parent, span base `visibility: hidden`, `@container (max-width: 300)`
+        // overrides with `visibility: inherit` -> must resolve to visible (parent's visibility),
+        // not the span's own base `hidden`!
+        let para_vis = tx.create();
+        tx.edit::<TextContent>(para_vis).text("P1 ");
+        let span_vis = tx.create();
+        tx.edit::<TextContent>(span_vis).text("S1");
+        tx.edit::<Visual>(span_vis).visibility(Visibility::Hidden);
+        let mut inherit_patch = RowPatch::new();
+        inherit_patch.set(Visual::VISIBILITY, Visibility::Inherit);
+        tx.edit::<Responsive>(span_vis)
+            .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
+                ContainerQuery::max_width(300),
+                inherit_patch.clone(),
+            )])));
+        tx.set_children(para_vis, &[span_vis]);
+
+        // Case 2: hidden parent, span base `visibility: visible`, `@container (max-width: 300)`
+        // overrides with `visibility: inherit` -> must resolve to hidden (parent's visibility)!
+        let para_hid = tx.create();
+        tx.edit::<TextContent>(para_hid).text("P2 ");
+        tx.edit::<Visual>(para_hid).visibility(Visibility::Hidden);
+        let span_hid = tx.create();
+        tx.edit::<TextContent>(span_hid).text("S2");
+        tx.edit::<Visual>(span_hid).visibility(Visibility::Visible);
+        tx.edit::<Responsive>(span_hid)
+            .container_rules(Some(&ContainerRules::new(vec![ContainerRule::new(
+                ContainerQuery::max_width(300),
+                inherit_patch,
+            )])));
+        tx.set_children(para_hid, &[span_hid]);
+
+        tx.set_children(cont, &[para_vis, para_hid]);
+        tx.set_children(NodeId::ROOT, &[cont]);
+        (cont, para_vis, span_vis, para_hid, span_hid)
+    });
+
+    let run_hidden = |h: &Harness, para: NodeId, span: NodeId| -> bool {
+        h.layout
+            .paragraphs()
+            .paragraph_runs_slice(para)
+            .iter()
+            .find(|r| r.node_id == span)
+            .expect("span run compiled")
+            .run_flags
+            .contains(TextRunFlags::HIDDEN)
+    };
+
+    // Container at 500px: base visibilities apply.
+    assert!(run_hidden(&h, para_vis, span_vis), "base visibility:hidden hides S1");
+    assert!(!run_hidden(&h, para_hid, span_hid), "base visibility:visible overrides hidden parent on S2");
+
+    // Shrink container to 250px: `@container` `visibility: inherit` resolves against each parent.
+    h.commit(|tx| {
+        tx.edit::<Layout>(cont).width(Length::points(250.0));
+    });
+    assert!(!run_hidden(&h, para_vis, span_vis), "visibility:inherit must resolve against visible parent");
+    assert!(run_hidden(&h, para_hid, span_hid), "visibility:inherit must resolve against hidden parent");
 }

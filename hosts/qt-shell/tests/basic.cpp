@@ -540,20 +540,11 @@ void test_live_kitchen_sink_if_configured() {
 
 }  // namespace
 
-void nv_test_qt_input_and_scroll();
-void nv_test_qt_widget_top_layer();
-void nv_test_qt_shadows();
-void nv_test_qt_a11y_and_media();
-void nv_test_qt_canvas_and_pair();
-void nv_test_qt_svg();
-void nv_test_qt_window_manager();
-void nv_test_qt_desktop_menu();
+void nv_test_qt_input_and_scroll(); void nv_test_qt_widget_top_layer(); void nv_test_qt_shadows();
+void nv_test_qt_a11y_and_media(); void nv_test_qt_canvas_and_pair(); void nv_test_qt_svg();
+void nv_test_qt_window_manager(); void nv_test_qt_desktop_menu();
 
-/// `QObject::children()` is a live list: every walk that unparents children (a container's stale
-/// children, a destroyed container handing its children back) works on a snapshot. Frame 2 drops
-/// all of P's children (alive, detached) and removes Q while its children move to the root; a
-/// skipped child would stay inside P, or die with Q's deferred-deleted widget while its view
-/// lives on (use-after-free under ASan in frame 3).
+/// `QObject::children()` is a live list: walks that unparent children must snapshot it.
 void test_containers_release_every_child() {
   namespace h = nv::host;
   constexpr uint32_t kP = 2u, kQ = 3u;
@@ -579,12 +570,13 @@ void test_containers_release_every_child() {
   QWidget* const p_widget = widget.nativeWidgetForNodeId(kP);
   for (const uint32_t id : p_kids) NV_CHECK(widget.nativeWidgetForNodeId(id)->parentWidget() == p_widget);
 
+  // Frame 2: drop P's children & remove Q while Q's children move to root (must snapshot QObject::children()).
   w.set_children(kP, std::span<const uint32_t>());
   w.remove(kQ);
   const uint32_t moved[] = {kP, 7u, 8u, 9u};
   w.set_children(1u, moved);
   flush(widget.host());
-  spin();  // Q's widget is deleted (`deleteLater`)
+  spin();
   for (const uint32_t id : p_kids) {
     const QWidget* kid = widget.nativeWidgetForNodeId(id);
     NV_CHECK(kid == nullptr || (kid->parentWidget() != p_widget && !kid->isVisible()));
@@ -593,8 +585,7 @@ void test_containers_release_every_child() {
     const QWidget* kid = widget.nativeWidgetForNodeId(id);
     NV_CHECK(kid != nullptr && kid->parentWidget() == widget.contentRootWidget() && kid->isVisible());
   }
-
-  // Frame 3: every child is touched again (a widget deleted under a live view would fault here).
+  // Frame 3: re-attach & touch every child (a widget deleted under a live view would fault under ASan).
   w.set_children(kP, p_kids);
   for (uint32_t id = 4u; id <= 9u; ++id) w.set(id, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 0, 0));
   flush(widget.host());
@@ -608,17 +599,15 @@ void test_shadow_alignment_and_fast_paths() {
   NodePaint np;
   np.visual.shadows = {{300.0f, 300.0f, 100.0f, 40.0f, h::rgba(0, 0, 0, 0), false},
                        {2.0f, 5.0f, 0.0f, 0.0f, h::rgba(0, 0, 0, 255), false}};
-  NV_CHECK(np.paints_only_background());
-  NV_CHECK(outer_shadow_margins(np.visual.shadows) == QMarginsF(0.0, 0.0, 2.0, 5.0));
+  NV_CHECK(np.paints_only_background() && outer_shadow_margins(np.visual.shadows) == QMarginsF(0.0, 0.0, 2.0, 5.0));
   np.visual.shadows.push_back({0.0f, 0.0f, 4.0f, 0.0f, h::rgba(0, 0, 0, 255), true});
   NV_CHECK(!np.paints_only_background());
-
   const ShadowCanvas frac = shadow_canvas(QSizeF(10.1, 10.1), 1.0);
   NV_CHECK(frac.logical_rect(QPointF(2.0, 3.0)) == QRectF(2.0, 3.0, 11.0, 11.0));
   const ShadowCanvas clamped = shadow_canvas(QSizeF(100000.0, 10.0), 1.0);
   const QRectF cr = clamped.logical_rect(QPointF());
   NV_CHECK(std::abs(cr.width() * clamped.scale - clamped.image.width()) < 1e-6 &&
-            std::abs(cr.height() * clamped.scale - clamped.image.height()) < 1e-6);
+           std::abs(cr.height() * clamped.scale - clamped.image.height()) < 1e-6);
 }
 
 void nv_test_qt_direct_modules();
@@ -627,18 +616,14 @@ void nv_test_qt_conformance();
 
 int main(int argc, char** argv) {
   QApplication qapp(argc, argv);
-  if (argc == 3 && std::string_view(argv[1]) == "--only") {
-    const std::string_view only(argv[2]);
-    if (only == "canvas") {
-      nv_test_qt_canvas_and_pair();
-      std::cout << "nv_qt_shell_test (--only canvas): ok\n";
-      return 0;
+  if (argc > 1) {
+    if (argc == 3 && std::string_view(argv[1]) == "--only") {
+      const std::string_view only(argv[2]);
+      if (only == "canvas") { nv_test_qt_canvas_and_pair(); std::cout << "nv_qt_shell_test (--only canvas): ok\n"; return 0; }
+      if (only == "components") { nv_test_qt_components(); std::cout << "nv_qt_shell_test (--only components): ok\n"; return 0; }
     }
-    if (only == "components") {
-      nv_test_qt_components();
-      std::cout << "nv_qt_shell_test (--only components): ok\n";
-      return 0;
-    }
+    std::cerr << "nv_qt_shell_test: unrecognized arguments (expected no args or --only <canvas|components>)\n";
+    return 2;
   }
   test_counter_widgets_measurement_and_events();
   test_measurer_typography_matches_paint();
@@ -648,17 +633,10 @@ int main(int argc, char** argv) {
   test_live_kitchen_sink_if_configured();
   test_containers_release_every_child();
   test_shadow_alignment_and_fast_paths();
-  nv_test_qt_input_and_scroll();
-  nv_test_qt_widget_top_layer();
-  nv_test_qt_shadows();
-  nv_test_qt_a11y_and_media();
-  nv_test_qt_canvas_and_pair();
-  nv_test_qt_svg();
-  nv_test_qt_components();
-  nv_test_qt_window_manager();
-  nv_test_qt_direct_modules();
-  nv_test_qt_desktop_menu();
-  nv_test_qt_conformance();
+  nv_test_qt_input_and_scroll(); nv_test_qt_widget_top_layer(); nv_test_qt_shadows();
+  nv_test_qt_a11y_and_media(); nv_test_qt_canvas_and_pair(); nv_test_qt_svg();
+  nv_test_qt_components(); nv_test_qt_window_manager(); nv_test_qt_direct_modules();
+  nv_test_qt_desktop_menu(); nv_test_qt_conformance();
   std::cout << "nv_qt_shell_test: ok\n";
   return 0;
 }
