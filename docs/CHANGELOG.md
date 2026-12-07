@@ -18,6 +18,24 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Cross-Host Rendering & Text Performance Pass (React Native PR Audit)
+
+- **Skia (`packages/backends/skia`)**:
+  - Added canonical local-space `InsetShadowPathKey` (`src/gpu/shadow_geometry.rs`) and bounded `SlabLru<InsetShadowPathKey, Path>` (`MAX_INSET_SHADOW_PATHS = 256`, `MAX_INSET_SHADOW_PATH_BYTES = 256 KiB`) in `SkiaRendererCaches` (`src/gpu/renderer_cache.rs`) with `MemoryPressureLevel` trimming (`src/gpu/memory_pressure.rs`) and `RendererCacheStats` counters. `draw_inset_shadow_cached` (`src/gpu/skia/primitives.rs`) now draws blurred inset `box-shadow`s with a cached non-volatile `FillType::EvenOdd` `Path` translated to `(inner_rect.x, inner_rect.y)` (bypassing Skia Ganesh's volatile-path lowering on blurred `draw_drrect` so GPU blur masks cache across frames and identical-sized cards; RN #59083), keeping crisp inset shadows on `draw_drrect`.
+  - Added `prefix_at_max_explicit_lines` (CRLF-safe) and `max_lines_shape_height` (`src/text/font_source.rs`) and wired the height cap into `shape_styled_buffer` and `build_paragraph_buffer` (`src/text/paragraph/mod.rs`) so `cosmic_text::Buffer::shape_until_scroll` stops allocating and shaping hidden paragraphs past `max_lines` (RN #59644).
+  - Verified 108/108 `nativeview-backend-skia --lib` tests, 4/4 `cache_zero_alloc` `CountingAlloc` tests (`frame_allocs == 0`, `inset_shadow_path_hits == 20`, `inset_shadow_path_misses == 0`), 0-warning `cargo clippy --all-targets -- -D warnings`, and Criterion benches (`skia_inset_shadow_blur_warm_64_cards` = `3.85 ms`, `skia_text_max_lines_2_over_400_paragraphs_cold` = `54.3 µs`).
+- **Android (`packages/backends/android`)**:
+  - Dirty-gated box paint/geometry fields on `NvViewStyle.ViewState` and `OutlineDrawable` (`NvViewStyle.java`, RN #59189, #59170) so opacity-only and z-index-only updates skip redundant `GradientDrawable` and `OutlineDrawable` invalidations.
+  - Added a bounded 256-entry `LruCache<String, Typeface>` and 1024-entry `LruCache<MeasureKey, float[]>` (bounded to strings `<= 512` chars, keyed on canonical `Float.floatToRawIntBits`) to `NvTextMeasurer.java` (RN #60464, #59153, #60599).
+  - Verified via `./scripts/test-android.sh :nativeview-backend-android:testDebugUnitTest` including `NvSceneRendererTest.opacityOnlyUpdateSkipsDrawableInvalidationAndTextMeasurerCachesExactFloats`.
+- **Apple (`packages/backends/apple`)**:
+  - Dirty-gated `CALayer` background, border, corner radius, mask, and outline `CGPath` updates in `apply_common_layer_style` (`Support.mm`, RN #59170) so opacity-only and z-index-only updates leave layer geometry and `CAShapeLayer.path` untouched while syncing sibling outline opacity/zPosition; cleared cached outline fields in `remove_outline_layer`.
+  - Verified via `nv_macos_shell_test` (`-Wall -Wextra -Werror -fsanitize=address,undefined`, 0 failures) including the opacity-only dirty-gating test.
+- **Backlog (`docs/BACKLOG.md`)**:
+  - Added remaining audited open and historical React Native PR items (`maintainVisibleContentPosition`, Android ADPF + 120 Hz frame-rate hints, viewport-banded clipping / fast clip-walk skip, incremental content bounds, idle view preallocation & text-stack warmup, off-main-thread text layout handoff / live font-scale invalidation / secure-input cache isolation, CSS `overflow: clip` / `border-curve: continuous` / `clip-path` / `fadingEdgeLength`, quantized network HTTP image fetch, and a11y/input traversal polish).
+
+---
+
 ## Incremental Streaming Markdown Parser (`nativeview-mdx`)
 
 - **`packages/framework/mdx/src/stream/` (`StreamingMarkdownParser`, `StreamOptions`, `StreamDelta`)**:

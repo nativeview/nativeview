@@ -431,3 +431,76 @@ fn inset_shadow_rounded_corners_border_width_paint_order_and_hidpi_parity() {
         );
     }
 }
+
+#[test]
+fn blurred_inset_shadow_caches_non_volatile_path_across_positions_and_trims() {
+    use crate::gpu::{CpuSkiaSurface, MemoryPressureLevel};
+    use crate::DisplayList;
+    use nativeview_engine::LayoutRect;
+
+    // Two identical-sized cards at different screen positions share ONE cached EvenOdd Path.
+    let mut surface = CpuSkiaSurface::new(300, 160).expect("cpu surface");
+    let dl = DisplayList {
+        ops: vec![
+            PaintOp::DrawShadow {
+                rect: LayoutRect { x: 16.0, y: 20.0, width: 100.0, height: 80.0 },
+                radius: 12.0,
+                offset_x: 0.0,
+                offset_y: 2.0,
+                blur_radius: 10.0,
+                spread_radius: 0.0,
+                color: ColorRgba::rgba(0, 0, 0, 180),
+                border_width: 0.0,
+                inset: true,
+            },
+            PaintOp::DrawShadow {
+                rect: LayoutRect { x: 160.0, y: 40.0, width: 100.0, height: 80.0 },
+                radius: 12.0,
+                offset_x: 0.0,
+                offset_y: 2.0,
+                blur_radius: 10.0,
+                spread_radius: 0.0,
+                color: ColorRgba::rgba(0, 0, 0, 180),
+                border_width: 0.0,
+                inset: true,
+            },
+        ],
+    };
+    surface.reset_cache_stats();
+    surface.render_cached_with_plugins(&dl, 1.0, BG_CLEAR, None).expect("render blurred inset");
+    let stats1 = surface.cache_stats();
+    assert_eq!(stats1.inset_shadow_path_entries, 1, "both cards must share 1 local-space Path: {stats1:?}");
+    assert_eq!(stats1.inset_shadow_path_misses, 1, "first card builds Path once: {stats1:?}");
+    assert_eq!(stats1.inset_shadow_path_hits, 1, "second card at different (x,y) hits cached Path: {stats1:?}");
+
+    // Warm redraw hits cache for both cards with zero misses.
+    surface.reset_cache_stats();
+    surface.render_cached_with_plugins(&dl, 1.0, BG_CLEAR, None).expect("warm blurred inset");
+    let stats2 = surface.cache_stats();
+    assert_eq!(stats2.inset_shadow_path_misses, 0, "warm frame must have 0 path misses: {stats2:?}");
+    assert_eq!(stats2.inset_shadow_path_hits, 2, "warm frame must hit twice: {stats2:?}");
+
+    // Memory pressure background/critical clears cached paths.
+    surface.trim_memory(MemoryPressureLevel::Background);
+    assert_eq!(surface.cache_stats().inset_shadow_path_entries, 0);
+
+    // Crisp (unblurred) inset shadows stay on draw_drrect and do not allocate Path entries.
+    let crisp_dl = DisplayList {
+        ops: vec![PaintOp::DrawShadow {
+            rect: LayoutRect { x: 20.0, y: 20.0, width: 100.0, height: 100.0 },
+            radius: 8.0,
+            offset_x: 0.0,
+            offset_y: 0.0,
+            blur_radius: 0.0,
+            spread_radius: 4.0,
+            color: ColorRgba::rgba(0, 0, 0, 200),
+            border_width: 0.0,
+            inset: true,
+        }],
+    };
+    surface.reset_cache_stats();
+    surface.render_cached_with_plugins(&crisp_dl, 1.0, BG_CLEAR, None).expect("crisp inset");
+    let crisp_stats = surface.cache_stats();
+    assert_eq!(crisp_stats.inset_shadow_path_entries, 0);
+    assert_eq!(crisp_stats.inset_shadow_path_misses, 0);
+}

@@ -881,6 +881,48 @@ int main() {
       CHECK(v.accessibilitySelected == NO);
     }
 
+    // 11. Apple layer style dirty-gating: opacity-only update keeps outline CGPath & layer colors intact.
+    {
+      CALayer *parent = [CALayer layer];
+      CALayer *layer = [CALayer layer];
+      layer.frame = CGRectMake(10, 10, 100, 50);
+      [parent addSublayer:layer];
+      nv::apple::NodeStyle st{};
+      st.background_rgba = 0xFF336699u;
+      st.border_rgba = 0xFF112233u;
+      st.border_width = 2.0f;
+      st.border_radius = 8.0f;
+      st.outline_rgba = 0xFF0000FFu;
+      st.outline_width = 2.0f;
+      st.outline_offset = 2.0f;
+      st.clips_children = true;
+      st.visible = true;
+      st.opacity = 1.0f;
+      nv::apple::apply_common_layer_style(layer, st, CGSizeMake(100, 50));
+      CAShapeLayer *outline = nil;
+      for (CALayer *sub in parent.sublayers) {
+        if ([sub isKindOfClass:[CAShapeLayer class]]) { outline = static_cast<CAShapeLayer *>(sub); break; }
+      }
+      CHECK(outline != nil);
+      CGPathRef initialPath = outline.path;
+      CGColorRef initialBg = layer.backgroundColor;
+      CHECK(initialPath != nullptr);
+      CHECK(initialBg != nullptr);
+
+      // Opacity-only change must update layer + sibling outline opacity without recreating outline.path or bg color.
+      st.opacity = 0.4f;
+      nv::apple::apply_common_layer_style(layer, st, CGSizeMake(100, 50));
+      CHECK(std::fabs(layer.opacity - 0.4f) < 1e-4f);
+      CHECK(std::fabs(outline.opacity - 0.4f) < 1e-4f);
+      CHECK(outline.path == initialPath);
+      CHECK(layer.backgroundColor == initialBg);
+
+      // Geometry change (box resize) updates outline.path.
+      nv::apple::apply_common_layer_style(layer, st, CGSizeMake(140, 50));
+      CHECK(outline.path != initialPath);
+      nv::apple::remove_outline_layer(layer);
+    }
+
     std::printf("macos_shell_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }
   return g_failures == 0 ? 0 : 1;

@@ -11,6 +11,7 @@ import android.text.TextDirectionHeuristic;
 import android.text.TextDirectionHeuristics;
 import android.text.TextPaint;
 import android.text.style.MetricAffectingSpan;
+import android.util.LruCache;
 
 import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.SceneSemantics;
@@ -25,18 +26,94 @@ import io.github.nativeview.host.generated.NvTables;
 final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
     /** Widest `StaticLayout` wrap width used (an int pixel width; larger means unconstrained). */
     static final float MAX_WRAP = 1 << 20;
+    private static final int MEASURE_CACHE_MAX_ENTRIES = 1024;
+    private static final int TYPEFACE_CACHE_MAX_ENTRIES = 256;
+
+    /** Exact canonical float-bit key for plain text measurement cache (prevents epsilon/NaN drift). */
+    private static final class MeasureKey {
+        final String text;
+        final int fontSizeBits;
+        final int fontWeight;
+        final int maxWidthBits;
+        final int hash;
+
+        MeasureKey(String text, int fontSizeBits, int fontWeight, int maxWidthBits) {
+            this.text = text;
+            this.fontSizeBits = fontSizeBits;
+            this.fontWeight = fontWeight;
+            this.maxWidthBits = maxWidthBits;
+            int h = text.hashCode();
+            h = 31 * h + fontSizeBits;
+            h = 31 * h + fontWeight;
+            h = 31 * h + maxWidthBits;
+            this.hash = h;
+        }
+
+        @Override public int hashCode() { return hash; }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof MeasureKey)) return false;
+            final MeasureKey k = (MeasureKey) o;
+            return hash == k.hash
+                    && fontSizeBits == k.fontSizeBits
+                    && fontWeight == k.fontWeight
+                    && maxWidthBits == k.maxWidthBits
+                    && text.equals(k.text);
+        }
+    }
+
+    private static int canonicalFloatBits(float v) {
+        if (Float.isNaN(v)) return 0x7fc00000;
+        if (v == 0f) return 0;
+        return Float.floatToRawIntBits(v);
+    }
+
+    private static final LruCache<String, Typeface> TYPEFACE_CACHE =
+            new LruCache<>(TYPEFACE_CACHE_MAX_ENTRIES);
 
     private final TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+    private final LruCache<MeasureKey, float[]> measureCache =
+            new LruCache<>(MEASURE_CACHE_MAX_ENTRIES);
+    int measureCacheHits;
+    int measureCacheMisses;
+
+    void clearCache() {
+        measureCache.evictAll();
+    }
 
     @Override
     public void measure(String text, float fontSize, int fontWeight, float maxWidth, float[] out) {
-        paint.setTextSize(Float.isFinite(fontSize) && fontSize > 0f ? fontSize : SceneSemantics.DEFAULT_FONT_SIZE);
-        paint.setTypeface(typeface(fontWeight, false));
+        final float effSize = Float.isFinite(fontSize) && fontSize > 0f ? fontSize : SceneSemantics.DEFAULT_FONT_SIZE;
         if (text.isEmpty()) {
+            paint.setTextSize(effSize);
+            paint.setTypeface(typeface(fontWeight, false));
             out[0] = 0f;
             out[1] = (float) Math.ceil(paint.getFontMetrics(null));  // an empty line still has a line height
             return;
         }
+        final boolean cacheable = text.length() <= 512;
+        final MeasureKey key;
+        if (cacheable) {
+            final float normMaxWidth = Float.isNaN(maxWidth)
+                    ? Float.NaN
+                    : (maxWidth >= MAX_WRAP ? MAX_WRAP : (maxWidth <= 0f ? 0f : maxWidth));
+            key = new MeasureKey(
+                    text, canonicalFloatBits(effSize), fontWeight, canonicalFloatBits(normMaxWidth));
+            final float[] hit = measureCache.get(key);
+            if (hit != null) {
+                measureCacheHits++;
+                out[0] = hit[0];
+                out[1] = hit[1];
+                return;
+            }
+            measureCacheMisses++;
+        } else {
+            key = null;
+        }
+        paint.setTextSize(effSize);
+        paint.setTypeface(typeface(fontWeight, false));
         // max-content when unconstrained (+Inf, NaN, or wider than any layout), min-content when not
         // positive, else wrapped at the given width.
         final float wrapAt;
@@ -55,6 +132,7 @@ final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
         for (int i = 0; i < layout.getLineCount(); i++) widest = Math.max(widest, layout.getLineWidth(i));
         out[0] = (float) Math.ceil(widest);
         out[1] = (float) Math.ceil(layout.getHeight());
+        if (key != null) measureCache.put(key, new float[] {out[0], out[1]});
     }
 
     @Override
@@ -277,12 +355,21 @@ final class NvTextMeasurer implements NativeRuntime.TextMeasurer {
 
     /** CSS {@code font-family} list, weight ({@code 100..900}), and italic as an Android typeface. */
     static Typeface typeface(int weight, boolean italic, String fontFamily) {
+        final int clamped = Math.max(1, Math.min(1000, weight));
+        final String familyKey = fontFamily == null ? "" : fontFamily;
+        final String cacheKey = clamped + (italic ? "|1|" : "|0|") + familyKey;
+        final Typeface cached = TYPEFACE_CACHE.get(cacheKey);
+        if (cached != null) return cached;
         final Typeface base = baseTypeface(fontFamily);
+        final Typeface resolved;
         if (Build.VERSION.SDK_INT >= 28) {
-            return Typeface.create(base, Math.max(1, Math.min(1000, weight)), italic);
+            resolved = Typeface.create(base, clamped, italic);
+        } else {
+            final int style = (clamped >= 600 ? Typeface.BOLD : Typeface.NORMAL) | (italic ? Typeface.ITALIC : 0);
+            resolved = Typeface.create(base, style);
         }
-        final int style = (weight >= 600 ? Typeface.BOLD : Typeface.NORMAL) | (italic ? Typeface.ITALIC : 0);
-        return Typeface.create(base, style);
+        if (resolved != null) TYPEFACE_CACHE.put(cacheKey, resolved);
+        return resolved;
     }
 
     static Typeface baseTypeface(String fontFamily) {
