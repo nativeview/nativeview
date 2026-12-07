@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.9: Cross-Platform Docs Scroll-Spy & Timed Copy-Reset (`L3`), Studio Verification (`L3`), & TV Host Hardening
+
+- **Cross-platform Rust scroll-spy & timed copy-reset (`framework/docs` & `examples/nativeview-docs-site` `L2` → `L3`)**: added `LaidOutScene::push_changed_layout_events` (`packages/core/layout`), wired `LayoutEvent::Layout` delivery in `HeadlessBackend` and `DesktopSession` (`skia-desktop`), added `DocsScrollSpyState` + `use_copy_reset_timer` (`nativeview-timer` cancel-on-drop with `copied_code_seq` generation guard) in `packages/framework/docs` driving declarative `Scroll::requested_scroll_y/seq` and `on_scroll`/`on_layout` identically on Web and native Skia, fixed `docs-body`/`docs-main-scroll` `min_height_px(0.0)` flex clamping for native Skia scrolling, forwarded `NvApp::poll_work` in `DocsSiteModule`, wired zero-`unsafe` `ReactiveSurface::poll_work` in `nativeview-docs-site` WASM while deleting browser-only copy-reset timers and duplicate DOM scroll-spy loops, and verified with Rust/Headless/Skia tests + live Chrome CDP E2E.
+
+---
+
 ## Wave 3.6B: Top-Layer Focus Parity, Expanded Single-Source Host Conformance, & `nv.native_component` Multi-Host Verification (`L2`)
 
 - **Top-layer R2 leftovers & modal focus/opener-restore parity (`09fa0f2837`)**: added `OverlayFocusRestore` across `host-java`, Android Views (`backends/android`), and Jetpack Compose (`backends/compose`), fixed synchronous `NV02` frame focus settlement in Flutter (`NvCanvasController.submitFrame`), and added host tests covering removed openers, nested modals, and popovers inside modals across `host-cxx`, `macos-shell`, `swiftui`, `host-java`, Android Views, Compose, and Flutter (driven by single-source `modal_focus_0..8.nv02` fixtures).

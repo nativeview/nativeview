@@ -3,6 +3,7 @@
 use std::time::Instant;
 
 use nativeview_abi::table::effect;
+use nativeview_abi::TimestampUs;
 use nativeview_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
 use nativeview_layout::{CommitHooks, CommitOutcome, NoCommitHooks, StoreLayoutEngine};
 use nativeview_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, SurfaceId};
@@ -64,6 +65,13 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         let outcome = self.scene.commit_frame_with(store, changes, hooks);
         let laid_out = outcome.layout_ran;
         let layout_us = t_layout.elapsed().as_micros() as u64;
+        self.scene.push_changed_layout_events(
+            store,
+            changes,
+            self.surface_id,
+            TimestampUs::ZERO,
+            &mut self.pending_events,
+        );
 
         let t_diff = Instant::now();
         if self.track_mutations && laid_out {

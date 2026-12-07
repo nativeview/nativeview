@@ -102,6 +102,10 @@ impl NvApp for DocsSiteModule {
         self.app.drain_pointer_capture_requests(sink);
     }
 
+    fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
+        self.app.poll_work(waker)
+    }
+
     fn measure(&mut self, constraints: NvSizeConstraints) -> NvIntrinsicSize {
         let w = if constraints.max_w.is_finite() && constraints.max_w > 0.0 {
             constraints.max_w.max(constraints.min_w)

@@ -1,0 +1,279 @@
+#![cfg(not(target_arch = "wasm32"))]
+//! Native Skia + `DocsSiteModule` integration tests verifying cross-platform scroll-spy,
+//! declarative ToC click-to-scroll, and `nativeview-timer` timed copy-reset without any browser glue.
+
+use std::task::Waker;
+use std::time::{Duration, Instant};
+
+use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
+use nativeview_backend_skia::SkiaBackend;
+use nativeview_docs::DocsViewport;
+use nativeview_docs_site::{DocsHost, DocsSiteModule};
+use nativeview_engine::{NvApp, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_tables::tables::{DebugId, TextContent};
+use nativeview_tables::TestIdExt;
+use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
+
+struct SkiaDocsHarness {
+    module: DocsSiteModule,
+    replica: StoreWireReplica<SkiaBackend>,
+    frame: u64,
+}
+
+impl SkiaDocsHarness {
+    fn mount_at(route: &str, viewport: DocsViewport) -> Self {
+        let mut module = DocsSiteModule::with_host(SurfaceId::ROOT, DocsHost::headless(true));
+        let mut state_bytes = b"NVDS".to_vec();
+        state_bytes.extend_from_slice(route.as_bytes());
+        module.restore_state(&state_bytes);
+
+        let mut skia = SkiaBackend::new();
+        skia.set_viewport(
+            SurfaceId::ROOT,
+            Viewport {
+                width: viewport.width,
+                height: viewport.height,
+                scale_factor: 1.0,
+            },
+        );
+        let replica =
+            StoreWireReplica::new(skia, nativeview_tables::tables::core_realization_order());
+        let mut h = Self {
+            module,
+            replica,
+            frame: 0,
+        };
+        h.commit_and_dispatch_layout();
+        h
+    }
+
+    fn commit_frame(&mut self) {
+        self.frame += 1;
+        let bytes = self.module.render(FrameId(self.frame));
+        if !bytes.is_empty() {
+            self.replica
+                .submit_nv02_frame(bytes)
+                .expect("skia submit_nv02_frame");
+        }
+    }
+
+    fn commit_and_dispatch_layout(&mut self) {
+        self.commit_frame();
+        let mut batch = EventBatchBuf::new();
+        self.replica
+            .backend()
+            .layout_tree()
+            .scene()
+            .push_changed_layout_events(
+                self.replica.store(),
+                self.replica.last_changes(),
+                SurfaceId::ROOT,
+                TimestampUs(self.frame * 16_000),
+                &mut batch,
+            );
+        if !batch.is_empty() && self.module.dispatch_events(batch.as_validated()) {
+            self.commit_frame();
+        }
+    }
+
+    fn find(&self, test_id: &str) -> NodeId {
+        let found = self.module.surface().store().find_by_test_id(test_id);
+        assert!(found.is_some(), "missing node '{test_id}'");
+        found.expect("checked above")
+    }
+
+    fn root_attr(&self, key: &str) -> Option<String> {
+        let store = self.module.surface().store();
+        let id = self.find("docs-root");
+        let list = store.resource::<DataAttrList>(store.try_row::<HtmlDataAttrs>(id)?.entries())?;
+        list.iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.to_owned())
+    }
+
+    fn collect_text(&self, id: NodeId) -> String {
+        let mut out = String::new();
+        self.collect_text_rec(id, &mut out);
+        out
+    }
+
+    fn collect_text_rec(&self, id: NodeId, out: &mut String) {
+        let store = self.module.surface().store();
+        if let Some(tc) = store.try_row::<TextContent>(id) {
+            out.push_str(tc.text());
+        }
+        for &child in store.children(id) {
+            self.collect_text_rec(child, out);
+        }
+    }
+
+    fn press(&mut self, node_id: NodeId) {
+        let mut batch = EventBatchBuf::new();
+        batch.push_press(
+            SurfaceId::ROOT,
+            node_id,
+            TimestampUs(self.frame * 16_000),
+            8.0,
+            8.0,
+        );
+        let _ = self.module.dispatch_events(batch.as_validated());
+        self.commit_and_dispatch_layout();
+        let waker = Waker::noop();
+        let _ = self.module.poll_work(waker);
+    }
+
+    fn scroll_main_to(&mut self, target_y: f32) -> f32 {
+        let main_id = self.find("docs-main-scroll");
+        let (store, backend) = self.replica.store_and_backend_mut();
+        let scene = backend.layout_tree_mut().scene_mut();
+        let _ = scene.set_scroll_offset_clamped(store, main_id, 0.0, target_y);
+        let actual_y = scene.scroll_offset(main_id).1;
+        let mut batch = EventBatchBuf::new();
+        scene.push_scroll_events(
+            store,
+            SurfaceId::ROOT,
+            TimestampUs(self.frame * 16_000),
+            &[main_id],
+            &mut batch,
+        );
+        assert!(
+            !batch.is_empty(),
+            "docs-main-scroll must listen to ScrollEvent::Scroll"
+        );
+        if self.module.dispatch_events(batch.as_validated()) {
+            self.commit_frame();
+        }
+        actual_y
+    }
+
+    fn find_first_with_prefix(&self, prefix: &str) -> NodeId {
+        let store = self.module.surface().store();
+        let mut stack = vec![NodeId::ROOT];
+        let mut found = None;
+        while let Some(id) = stack.pop() {
+            if let Some(dbg) = store.try_row::<DebugId>(id)
+                && dbg.test_id().starts_with(prefix)
+            {
+                found = Some(id);
+                break;
+            }
+            for &c in store.children(id).iter().rev() {
+                stack.push(c);
+            }
+        }
+        assert!(found.is_some(), "no node found with test_id prefix '{prefix}'");
+        found.expect("checked above")
+    }
+
+    fn toc_slugs(&self) -> Vec<String> {
+        let store = self.module.surface().store();
+        let toc_scroll = self.find("docs-toc-scroll");
+        let mut slugs = Vec::new();
+        let mut stack = vec![toc_scroll];
+        while let Some(id) = stack.pop() {
+            if let Some(dbg) = store.try_row::<DebugId>(id)
+                && let Some(slug) = dbg.test_id().strip_prefix("docs-toc-")
+                && slug != "scroll"
+                && slug != "title"
+            {
+                slugs.push(slug.to_owned());
+            }
+            for &c in store.children(id).iter().rev() {
+                stack.push(c);
+            }
+        }
+        slugs
+    }
+}
+
+#[test]
+fn native_skia_docs_site_supports_scroll_spy_toc_jump_and_timed_copy_reset() {
+    let mut h = SkiaDocsHarness::mount_at(
+        "/docs/getting-started/quickstart",
+        DocsViewport::new(1280.0, 520.0),
+    );
+    let slugs = h.toc_slugs();
+    assert!(
+        slugs.len() >= 3,
+        "expected >=3 ToC headings on quickstart, got {slugs:?}"
+    );
+    assert_eq!(h.root_attr("anchor").as_deref(), Some(slugs[0].as_str()));
+
+    let main_id = h.find("docs-main-scroll");
+    let heading_count = h
+        .module
+        .host()
+        .state_handle()
+        .read_with(|s| s.scroll_spy.heading_count())
+        .unwrap_or(0);
+    assert_eq!(
+        heading_count,
+        slugs.len(),
+        "Skia LayoutEvent::Layout must register all ToC headings"
+    );
+
+    // 1. Clicking a ToC heading updates active anchor AND drives SkiaBackend's scroll offset!
+    let target_slug = &slugs[slugs.len() - 1];
+    let toc_target = h.find(&format!("docs-toc-{target_slug}"));
+    h.press(toc_target);
+    assert_eq!(h.root_attr("anchor").as_deref(), Some(target_slug.as_str()));
+    let skia_scroll_after_click = h
+        .replica
+        .backend()
+        .layout_tree()
+        .scene()
+        .scroll_offset(main_id)
+        .1;
+    assert!(
+        skia_scroll_after_click > 0.0,
+        "ToC click must scroll Skia docs-main-scroll (>0), got {skia_scroll_after_click}"
+    );
+
+    // 2. Manual scroll back to 0 in Skia updates active anchor back to first heading via Rust
+    //    scroll-spy without fighting scroll offset.
+    let actual_y = h.scroll_main_to(0.0);
+    assert_eq!(actual_y, 0.0);
+    assert_eq!(h.root_attr("anchor").as_deref(), Some(slugs[0].as_str()));
+    assert_eq!(
+        h.replica
+            .backend()
+            .layout_tree()
+            .scene()
+            .scroll_offset(main_id)
+            .1,
+        0.0,
+        "scroll-spy must never fight manual Skia scroll position"
+    );
+
+    // 3. Scrolling to bottom in Skia activates the final ToC heading.
+    let _ = h.scroll_main_to(100_000.0);
+    assert_eq!(
+        h.root_attr("anchor").as_deref(),
+        Some(slugs.last().unwrap().as_str())
+    );
+
+    // 4. Clicking Copy on a real code block switches to "✓ Copied" and auto-resets via
+    //    `DocsSiteModule::poll_work` after ~2s (nativeview-timer, zero browser glue).
+    let copy_btn = h.find_first_with_prefix("docs-code-copy-");
+    assert_eq!(h.collect_text(copy_btn), "Copy");
+    h.press(copy_btn);
+    assert_eq!(h.collect_text(copy_btn), "✓ Copied");
+
+    let deadline = Instant::now() + Duration::from_millis(2800);
+    let waker = Waker::noop();
+    let mut reset = false;
+    while Instant::now() < deadline {
+        if h.module.poll_work(waker) {
+            h.commit_frame();
+            if h.collect_text(copy_btn) == "Copy" {
+                reset = true;
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        reset,
+        "native DocsSiteModule::poll_work must auto-reset Copy button after ~2s"
+    );
+}

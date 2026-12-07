@@ -5,9 +5,7 @@
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use nativeview_abi::{
-    ColorRgba, EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, SurfaceToken, TimestampUs,
-};
+use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, NodeId, SurfaceId, SurfaceToken};
 use nativeview_backend_skia::gpu::{FrameTelemetry, GpuBackendKind, MemoryPressureLevel};
 use nativeview_backend_skia::{CursorKind, GpuSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
 use nativeview_engine::{LayoutRect, StoreBackend, StoreWireReplica, Viewport};
@@ -529,6 +527,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     pub fn ingest_frame(&mut self) -> Result<(), DesktopHostError> {
         for pass in 0..2u8 {
             let mut saw_queued = false;
+            let mut frame_committed = false;
             while let Some((is_keyframe, bytes)) = self.app.take_queued_wire_frame() {
                 saw_queued = true;
                 if bytes.is_empty() {
@@ -542,6 +541,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 };
                 match res {
                     Ok(_) => {
+                        frame_committed = true;
                         if self.replica.reset_epoch() != prev_reset_epoch {
                             self.store_generation = self.store_generation.wrapping_add(1).max(1);
                             self.a11y_synced_wire_frame = 0;
@@ -567,6 +567,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 if !bytes.is_empty() {
                     let prev_reset_epoch = self.replica.reset_epoch();
                     self.replica.submit_nv02_frame(bytes)?;
+                    frame_committed = true;
                     if self.replica.reset_epoch() != prev_reset_epoch {
                         self.store_generation = self.store_generation.wrapping_add(1).max(1);
                         self.a11y_synced_wire_frame = 0;
@@ -580,37 +581,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                     self.pixel_buffer_dirty = true;
                 }
             }
-            let Some((prev, next, focus_visible)) =
-                self.replica.backend_mut().take_focus_transition()
-            else {
-                break;
-            };
-            if let Some(old_id) = prev {
-                self.mark_a11y_dirty(old_id);
-            }
-            if let Some(new_id) = next {
-                self.mark_a11y_dirty(new_id);
-            }
-            if pass > 0 {
-                break;
-            }
-            let mut batch = std::mem::take(&mut self.event_batch_scratch);
-            batch.clear();
-            let ts = TimestampUs(now_us());
-            if let Some(old_id) = prev {
-                batch.push_blur(self.surface_id, old_id, ts);
-            }
-            if let Some(new_id) = next {
-                let flags = if focus_visible {
-                    EventFlags::FOCUS_VISIBLE
-                } else {
-                    EventFlags::EMPTY
-                };
-                batch.push_focus_with_flags(self.surface_id, new_id, ts, flags);
-            }
-            let handled = !batch.is_empty() && self.dispatch_app_events(batch.as_validated());
-            self.event_batch_scratch = batch;
-            if !handled {
+            if !self.dispatch_post_commit_events(pass, frame_committed) {
                 break;
             }
         }

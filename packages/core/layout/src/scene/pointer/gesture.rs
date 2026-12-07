@@ -22,10 +22,10 @@ use nativeview_abi::runtime::NvGestureSettings;
 use nativeview_abi::{EventBatchBuf, InteractionEvent, NodeId, ScrollEvent, SurfaceId, TimestampUs};
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::gesture::{ArenaDecision, CoreRecognizer, PointerArena};
-use nativeview_engine::ext::input::has_direct_listener;
+use nativeview_engine::ext::input::{has_direct_listener, has_layout_listener};
 use nativeview_engine::tracker::{PointerKey, PointerType};
-use nativeview_store::NodeStore;
-use nativeview_tables::tables::{Interaction, Scroll, TouchAction};
+use nativeview_store::{ChangeSet, NodeStore, NvTable};
+use nativeview_tables::tables::{Interaction, Layout as NvLayout, Scroll, TouchAction};
 
 use super::resolve::Emit;
 use super::{PointerOutcomeFlags, PointerProbe, PointerResolution};
@@ -440,6 +440,81 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 out.push_scroll(surface, id, timestamp, x, y, cw, ch);
             }
         }
+    }
+
+    /// Appends a `LayoutEvent::Layout` (committed absolute pre-scroll rect) for every node
+    /// subscribed to [`LayoutEvent::Layout`] whose rect changed on the latest layout pass or whose
+    /// [`NvLayout`] row was inserted/modified in `changes`. Zero steady-state allocations.
+    pub fn push_changed_layout_events(
+        &self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        surface: SurfaceId,
+        timestamp: TimestampUs,
+        out: &mut EventBatchBuf,
+    ) -> usize {
+        let layout_changes = changes.table(NvLayout::slot());
+        if !self.last_layout_ran && layout_changes.is_none() {
+            return 0;
+        }
+        let mut emitted = 0usize;
+        let mut emit_if_listening = |id: NodeId| {
+            if store.is_live(id)
+                && has_layout_listener(store, id)
+                && let Some(r) = self.layout_of(id)
+            {
+                out.push_layout(surface, id, timestamp, r.x, r.y, r.width, r.height);
+                emitted += 1;
+            }
+        };
+
+        if self.last_layout_ran {
+            match self.changed_rects() {
+                Some(rects) => {
+                    for &id in rects {
+                        emit_if_listening(id);
+                    }
+                    if let Some(td) = layout_changes {
+                        for &id in &td.nodes {
+                            if !rects.contains(&id) {
+                                emit_if_listening(id);
+                            }
+                        }
+                    }
+                }
+                None => {
+                    if store.is_live(NodeId::ROOT) {
+                        let mut stack = [NodeId::NULL; 64];
+                        let mut overflow: Vec<NodeId> = Vec::new();
+                        let mut sp = 0usize;
+                        stack[sp] = NodeId::ROOT;
+                        sp += 1;
+                        while sp > 0 || !overflow.is_empty() {
+                            let id = if let Some(n) = overflow.pop() {
+                                n
+                            } else {
+                                sp -= 1;
+                                stack[sp]
+                            };
+                            emit_if_listening(id);
+                            for &cid in store.children(id).iter().rev() {
+                                if sp < stack.len() {
+                                    stack[sp] = cid;
+                                    sp += 1;
+                                } else {
+                                    overflow.push(cid);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if let Some(td) = layout_changes {
+            for &id in &td.nodes {
+                emit_if_listening(id);
+            }
+        }
+        emitted
     }
 
     #[inline]

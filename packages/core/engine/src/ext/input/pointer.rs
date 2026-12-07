@@ -48,6 +48,13 @@ pub fn has_direct_listener(store: &NodeStore, id: NodeId, ev: InteractionEvent) 
     store.try_row::<Interaction>(id).is_some_and(|i| i.listeners().contains(ev))
 }
 
+/// `id` itself listens for [`LayoutEvent::Layout`] (via `node_events_mask`, zero base-row read).
+#[inline]
+pub fn has_layout_listener(store: &NodeStore, id: NodeId) -> bool {
+    EventSet::<LayoutEvent>::from_raw(store.node_events_mask(Layout::slot(), id))
+        .contains(LayoutEvent::Layout)
+}
+
 /// `start` or an ancestor listens for `ev` (a bubbling event reaches a listener).
 pub fn has_ancestor_listener(store: &NodeStore, start: NodeId, ev: InteractionEvent) -> bool {
     let mut cur = start;
@@ -114,9 +121,7 @@ pub fn annotate_pointer_norms<G: PointerGeometry + ?Sized>(
         };
         let needs_norm = !ev.flags().contains(EventFlags::TARGET_LOCAL_NORM);
         let owner = pointer_norm_owner(store, ev.node());
-        let needs_layout = kind == InteractionEvent::PointerDown
-            && EventSet::<LayoutEvent>::from_raw(store.node_events_mask(Layout::slot(), owner))
-                .contains(LayoutEvent::Layout);
+        let needs_layout = kind == InteractionEvent::PointerDown && has_layout_listener(store, owner);
         if !needs_norm && !needs_layout {
             index += 1;
             continue;

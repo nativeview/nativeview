@@ -13,6 +13,7 @@ pub mod hooks;
 pub mod registry;
 pub mod render;
 pub mod route;
+pub mod scroll_spy;
 pub mod search_helpers;
 pub mod shell;
 pub mod state;
@@ -37,6 +38,10 @@ pub use registry::{
     PlaygroundMeta, PlaygroundRegistry, PlaygroundRenderer,
 };
 pub use route::DocsRoute;
+pub use scroll_spy::{
+    use_copy_reset_timer, DocsScrollSpyState, DEFAULT_COPY_RESET_MS, SCROLL_JUMP_TOP_PADDING_PT,
+    SCROLL_SPY_OFFSET_PT,
+};
 pub use search_helpers::{active_heading_for_scroll, search_match_segments};
 pub use shell::{
     Breadcrumbs, DocsNavbar, DocsShell, DocsSidebar, DocsToc, DocsTocMobile, PageFooter,
@@ -93,6 +98,7 @@ pub fn DocsApp(initial: DocsAppState) -> impl View {
         state_handle.unbind_if_same(bind_token);
     });
     state::use_follow_os_appearance(docs_state);
+    scroll_spy::use_copy_reset_timer(docs_state);
 
     RouterProvider::new(initial_route, |_route: &DocsRoute| ())
         .child((RouterRouteSync::new(docs_state), DocsShell::new()))

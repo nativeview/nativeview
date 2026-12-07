@@ -90,6 +90,7 @@ fn BlockView(block: Block, scope_key: String) -> impl View {
             });
             let sep_view = (clamped == 2).then(Separator::new);
 
+            let layout_heading_id = is_toc_heading.then(|| id.clone());
             let mut container = Node::new()
                 .test_id(tid)
                 .debug_id(id)
@@ -108,6 +109,11 @@ fn BlockView(block: Block, scope_key: String) -> impl View {
                 );
             if let Some(attrs) = heading_attrs {
                 container = container.with(attrs);
+            }
+            if let Some(hid) = layout_heading_id {
+                container = container.on_layout(move |cx| {
+                    state.record_heading_layout(&hid, cx.event().y());
+                });
             }
             AnyView::new(
                 container

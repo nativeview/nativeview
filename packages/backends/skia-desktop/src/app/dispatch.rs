@@ -2,7 +2,9 @@
 //! [`DesktopSession::dispatch_app_events`], which also routes the app's close request
 //! ([INV:close-request-single-path]) to `LaidOutScene::close_request_target`.
 
-use nativeview_abi::{DispatchResult, EventBatchBuf, TimestampUs, ValidatedEvents, ROOT_NODE_ID};
+use nativeview_abi::{
+    DispatchResult, EventBatchBuf, EventFlags, TimestampUs, ValidatedEvents, ROOT_NODE_ID,
+};
 
 use crate::session::{now_us, DesktopSession};
 use crate::DesktopApp;
@@ -55,20 +57,82 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     /// Dispatches the current logical viewport dimensions to the mounted app as a `Layout` event
-    /// so responsive layouts (e.g. mobile portrait vs. desktop) react immediately.
+    /// plus any subscribed non-root node layout changes so responsive layouts and layout observers
+    /// (e.g. scroll-spy / `use_node_rect`) react immediately.
     pub fn notify_viewport_resize(&mut self) -> bool {
         let mut batch = std::mem::take(&mut self.event_batch_scratch);
         batch.clear();
+        let ts = TimestampUs(now_us());
         batch.push_layout(
             self.surface_id,
             ROOT_NODE_ID,
-            TimestampUs(now_us()),
+            ts,
             0.0,
             0.0,
             self.viewport.width,
             self.viewport.height,
         );
+        self.replica
+            .backend()
+            .layout_tree()
+            .scene()
+            .push_changed_layout_events(
+                self.replica.store(),
+                self.replica.last_changes(),
+                self.surface_id,
+                ts,
+                &mut batch,
+            );
         let handled = self.dispatch_app_events(batch.as_validated());
+        self.event_batch_scratch = batch;
+        handled
+    }
+
+    /// Dispatches post-commit unmount focus recovery and changed `LayoutEvent::Layout` observer
+    /// rects after a committed frame. Returns `true` when the app dirtied state and needs pass 2.
+    pub(crate) fn dispatch_post_commit_events(&mut self, pass: u8, frame_committed: bool) -> bool {
+        let focus_transition = self.replica.backend_mut().take_focus_transition();
+        if let Some((prev, next, _)) = focus_transition {
+            if let Some(old_id) = prev {
+                self.mark_a11y_dirty(old_id);
+            }
+            if let Some(new_id) = next {
+                self.mark_a11y_dirty(new_id);
+            }
+        }
+        if pass > 0 {
+            return false;
+        }
+        let mut batch = std::mem::take(&mut self.event_batch_scratch);
+        batch.clear();
+        let ts = TimestampUs(now_us());
+        if let Some((prev, next, focus_visible)) = focus_transition {
+            if let Some(old_id) = prev {
+                batch.push_blur(self.surface_id, old_id, ts);
+            }
+            if let Some(new_id) = next {
+                let flags = if focus_visible {
+                    EventFlags::FOCUS_VISIBLE
+                } else {
+                    EventFlags::EMPTY
+                };
+                batch.push_focus_with_flags(self.surface_id, new_id, ts, flags);
+            }
+        }
+        if frame_committed {
+            self.replica
+                .backend()
+                .layout_tree()
+                .scene()
+                .push_changed_layout_events(
+                    self.replica.store(),
+                    self.replica.last_changes(),
+                    self.surface_id,
+                    ts,
+                    &mut batch,
+                );
+        }
+        let handled = !batch.is_empty() && self.dispatch_app_events(batch.as_validated());
         self.event_batch_scratch = batch;
         handled
     }

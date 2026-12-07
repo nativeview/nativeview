@@ -16,13 +16,13 @@ pub use toc::{DocsToc, DocsTocMobile};
 use nativeview_abi::{EdgeInsets, FlexAlign};
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::AriaRole;
+use nativeview_tables::tables::{AriaRole, Scroll};
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
     use_is_apple_platform, use_shortcut, use_theme, ModFlags, PhysicalKeyCode, Separator,
     ShortcutProvider, ShortcutSpec, ThemeProvider,
 };
-use nativeview_view::{component, AnyView, AriaProps, Match, Node, Show, Text, View};
+use nativeview_view::{component, table_effect, AnyView, AriaProps, Match, Node, Show, Text, View};
 
 use crate::render::{html_data_attrs_reactive, scroll_y, DocsArticle};
 use crate::route::DocsRoute;
@@ -111,6 +111,7 @@ fn DocsShellRoot() -> impl View {
                                 TypedStyle::new()
                                     .flex_grow(1.0)
                                     .flex_shrink(1.0)
+                                    .min_height_px(0.0)
                                     .width_pct(100.0)
                                     .height_pct(100.0)
                                     .flex_col()
@@ -165,18 +166,37 @@ fn DocsShellRoot() -> impl View {
                     },
                 );
 
+                let scroll_request_mod = table_effect(
+                    move || state.requested_scroll(),
+                    |tx, node, &(target_y, seq)| {
+                        tx.edit::<Scroll>(node)
+                            .requested_scroll_y(target_y)
+                            .requested_scroll_seq(seq);
+                    },
+                );
+
                 AnyView::new((
                     DocsSidebar::new(false),
                     Node::new()
                         .test_id("docs-main-scroll")
                         .aria(AriaProps::new().role(AriaRole::Main))
                         .with(scroll_y())
+                        .with(scroll_request_mod)
+                        .on_layout(move |cx| {
+                            let ev = cx.event();
+                            state.record_main_scroll_layout(ev.y(), ev.height());
+                        })
+                        .on_scroll(move |cx| {
+                            let ev = cx.event();
+                            state.on_main_scroll(ev.y(), ev.height());
+                        })
                         .style(move || {
                             let theme = use_theme();
                             TypedStyle::new()
                                 .flex_grow(1.0)
                                 .flex_shrink(1.0)
                                 .min_width_px(0.0)
+                                .min_height_px(0.0)
                                 .height_pct(100.0)
                                 .flex_col()
                                 .bg(theme.surface.canvas)
@@ -220,6 +240,7 @@ fn DocsShellRoot() -> impl View {
                     TypedStyle::new()
                         .flex_grow(1.0)
                         .flex_shrink(1.0)
+                        .min_height_px(0.0)
                         .width_pct(100.0)
                         .flex_row()
                         .bg(theme.surface.canvas)

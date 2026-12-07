@@ -16,6 +16,7 @@ pub use crate::hooks::{
 };
 use crate::registry::{CustomPageRegistry, PlaygroundRegistry};
 use crate::route::DocsRoute;
+use crate::scroll_spy::DocsScrollSpyState;
 use crate::theme::{DocsHostServices, ThemeModeCell, docs_theme_config, system_appearance};
 
 /// Viewport width threshold (pt) below which the sidebar collapses into a slide-over drawer.
@@ -128,6 +129,7 @@ pub struct DocsAppState {
     pub copied_code_seq: u64,
     pub active_anchor: Option<String>,
     pub anchor_nav_seq: u64,
+    pub scroll_spy: DocsScrollSpyState,
 }
 
 impl DocsAppState {
@@ -184,6 +186,9 @@ impl DocsAppState {
             initial_route
         };
         let active_anchor = first_toc_heading(&site, &config, &resolved_route);
+        let scroll_spy = page_toc_for_route(&site, &config, &resolved_route)
+            .map(DocsScrollSpyState::for_page_toc)
+            .unwrap_or_default();
 
         Self {
             site,
@@ -209,6 +214,7 @@ impl DocsAppState {
             copied_code_seq: 0,
             active_anchor,
             anchor_nav_seq: 0,
+            scroll_spy,
         }
     }
 
@@ -282,7 +288,15 @@ impl DocsAppState {
 
     /// Navigate to a new documentation route and reset transient overlays/feedback.
     pub fn navigate(&mut self, route: DocsRoute) {
+        self.navigate_inner(route, true);
+    }
+
+    fn navigate_inner(&mut self, route: DocsRoute, reset_scroll_to_top: bool) {
         self.active_anchor = first_toc_heading(&self.site, &self.config, &route);
+        let toc = page_toc_for_route(&self.site, &self.config, &route)
+            .map(|s| s.to_vec())
+            .unwrap_or_default();
+        self.scroll_spy.reset_for_page(&toc, reset_scroll_to_top);
         self.active_route = route;
         self.mobile_drawer_open = false;
         self.search_open = false;
@@ -294,9 +308,10 @@ impl DocsAppState {
     /// Navigate to an internal route and optional heading anchor (bumping `anchor_nav_seq`).
     pub fn navigate_with_anchor(&mut self, route: Option<DocsRoute>, anchor: Option<String>) {
         if let Some(target) = route {
-            self.navigate(target);
+            self.navigate_inner(target, anchor.is_none());
         }
         if let Some(a) = anchor {
+            let _ = self.scroll_spy.jump_to_anchor(&a);
             self.active_anchor = Some(a);
             self.anchor_nav_seq = self.anchor_nav_seq.wrapping_add(1);
         }
@@ -310,6 +325,39 @@ impl DocsAppState {
         }
         self.active_anchor = anchor;
         true
+    }
+
+    /// Records `docs-main-scroll`'s laid-out top and viewport height (`LayoutEvent::Layout`).
+    pub fn record_main_scroll_layout(&mut self, container_top: f32, viewport_height: f32) -> bool {
+        self.scroll_spy
+            .record_container_layout(container_top, viewport_height)
+    }
+
+    /// Records a ToC heading's laid-out absolute Y coordinate (`LayoutEvent::Layout`).
+    pub fn record_heading_layout(&mut self, heading_id: &str, abs_y: f32) -> bool {
+        self.scroll_spy.record_heading_layout(heading_id, abs_y)
+    }
+
+    /// Installs host-measured content-space heading offsets and container viewport height.
+    pub fn set_scroll_spy_layout(
+        &mut self,
+        viewport_height: f32,
+        headings: Vec<(String, f32)>,
+    ) -> bool {
+        self.scroll_spy
+            .set_layout_metrics(viewport_height, headings)
+    }
+
+    /// Handles a `ScrollEvent::Scroll` on `docs-main-scroll`, updating `active_anchor` via
+    /// [`crate::active_heading_for_scroll`]. Returns `true` when `active_anchor` changed.
+    pub fn on_main_scroll(&mut self, scroll_y: f32, content_height: f32) -> bool {
+        let Some(next) = self
+            .scroll_spy
+            .on_scroll(scroll_y, content_height, self.viewport.height)
+        else {
+            return false;
+        };
+        self.set_scroll_spy_anchor(next)
     }
 
     /// Sets the user's color-scheme preference.
@@ -521,14 +569,22 @@ fn truncate_utf8_prefix(s: &str, max_chars: usize) -> &str {
     }
 }
 
+fn page_toc_for_route<'a>(
+    site: &'a CompiledSite,
+    config: &DocsSiteConfig,
+    route: &DocsRoute,
+) -> Option<&'a [nativeview_mdx::TocHeading]> {
+    let content_route = config.content_route_for(route.as_str())?;
+    let page = site.page(&content_route).or_else(|| site.pages.first())?;
+    Some(&page.toc)
+}
+
 fn first_toc_heading(
     site: &CompiledSite,
     config: &DocsSiteConfig,
     route: &DocsRoute,
 ) -> Option<String> {
-    let content_route = config.content_route_for(route.as_str())?;
-    let page = site.page(&content_route).or_else(|| site.pages.first())?;
-    page.toc
+    page_toc_for_route(site, config, route)?
         .iter()
         .find(|h| h.level == 2 || h.level == 3)
         .map(|h| h.id.clone())

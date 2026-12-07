@@ -1,0 +1,424 @@
+#![cfg(not(target_arch = "wasm32"))]
+//! Cross-platform integration tests for `nativeview-docs` Rust scroll-spy, programmatic ToC jump
+//! suppression, bottom-of-page clamp, and `nativeview-timer` timed copy-reset (including rapid
+//! re-copy generation cancellation, route-change cancellation, and unmount cleanup).
+
+use std::sync::Arc;
+use std::task::Waker;
+use std::time::{Duration, Instant};
+
+use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_clipboard::{ClipboardService, MemoryClipboard};
+use nativeview_docs::{
+    create_docs_surface_with_state, default_component_registry, DocsAppState, DocsHostServices,
+    DocsRoute, DocsSiteConfig, DocsStateHandle, DocsViewport, PlaygroundRegistry,
+};
+use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_host_services::ServiceSlots;
+use nativeview_mdx::{compile_site_with_validation, CompileOptions, SiteSource};
+use nativeview_tables::tables::{Scroll, TextContent};
+use nativeview_tables::TestIdExt;
+use nativeview_view::ReactiveSurface;
+use nativeview_web_html::{DataAttrList, HtmlDataAttrs};
+
+fn multi_heading_source() -> SiteSource {
+    let mut src = SiteSource::new();
+    src.insert(
+        "_meta.toml",
+        r#"
+index = "Long Guide"
+other = "Other Page"
+"#,
+    );
+    src.insert(
+        "index.mdx",
+        r#"---
+title: "Long Guide"
+description: "Multi-section guide with code blocks."
+---
+
+## Overview
+
+Paragraph one explaining the overview in enough detail to give vertical height.
+
+```rust
+fn alpha() -> u32 {
+    42
+}
+```
+
+## Architecture
+
+Paragraph two explaining architecture with multiple lines of text.
+
+Paragraph two continuation with more content so the section spans vertically.
+
+```rust
+fn beta() -> &'static str {
+    "second-block"
+}
+```
+
+## API Reference
+
+Paragraph three detailing the API surface and parameters.
+
+Paragraph three continuation.
+
+## Trailing FAQ
+
+Short final section at the bottom of the document.
+"#,
+    );
+    src.insert(
+        "other.mdx",
+        r#"---
+title: "Other Page"
+description: "Second route for navigation tests."
+---
+
+## Second Route Section
+
+Content on the second page.
+"#,
+    );
+    src
+}
+
+struct DocsHarness {
+    surface: ReactiveSurface,
+    backend: HeadlessBackend,
+    handle: DocsStateHandle,
+    services: DocsHostServices,
+    frame: u64,
+}
+
+impl DocsHarness {
+    fn mount(copy_reset_ms: u32, viewport: DocsViewport) -> Self {
+        let src = multi_heading_source();
+        let registry = default_component_registry();
+        let (site, diags) =
+            compile_site_with_validation(&src, &CompileOptions::default(), &registry);
+        assert!(diags.is_empty(), "unexpected diagnostics: {diags:#?}");
+
+        let handle = DocsStateHandle::new();
+        let slots = ServiceSlots::builder()
+            .set_value(ClipboardService::new(Arc::new(MemoryClipboard::new())))
+            .build();
+        let services = DocsHostServices::from_slots(slots);
+        let config = DocsSiteConfig::new("Test Docs")
+            .with_copy_reset_ms(copy_reset_ms)
+            .with_state_handle(handle.clone());
+        let initial = DocsAppState::new(
+            config,
+            Arc::new(site),
+            Arc::new(PlaygroundRegistry::new()),
+            services.clone(),
+            DocsRoute::new("/"),
+            viewport,
+        );
+        let surface = create_docs_surface_with_state(SurfaceId::ROOT, initial);
+        let mut backend = HeadlessBackend::new();
+        backend.set_viewport(
+            SurfaceId::ROOT,
+            Viewport {
+                width: viewport.width,
+                height: viewport.height,
+                scale_factor: 1.0,
+            },
+        );
+        let mut h = Self {
+            surface,
+            backend,
+            handle,
+            services,
+            frame: 0,
+        };
+        h.commit_and_drain_layout();
+        h
+    }
+
+    fn commit(&mut self) {
+        self.frame += 1;
+        self.surface
+            .commit_to(FrameId(self.frame), &mut self.backend)
+            .expect("headless commit_to");
+    }
+
+    fn commit_and_drain_layout(&mut self) {
+        self.commit();
+        let mut drained = EventBatchBuf::new();
+        self.backend.drain_events(&mut drained);
+        if !drained.is_empty() && self.surface.dispatch_events(drained.as_validated()) {
+            self.commit();
+        }
+    }
+
+    fn find(&self, test_id: &str) -> NodeId {
+        let found = self.surface.store().find_by_test_id(test_id);
+        assert!(found.is_some(), "missing node '{test_id}'");
+        found.expect("checked above")
+    }
+
+    fn collect_text(&self, id: NodeId) -> String {
+        let mut out = String::new();
+        self.collect_text_rec(id, &mut out);
+        out
+    }
+
+    fn collect_text_rec(&self, id: NodeId, out: &mut String) {
+        let store = self.surface.store();
+        if let Some(tc) = store.try_row::<TextContent>(id) {
+            out.push_str(tc.text());
+        }
+        for &child in store.children(id) {
+            self.collect_text_rec(child, out);
+        }
+    }
+
+    fn root_attr(&self, key: &str) -> Option<String> {
+        let store = self.surface.store();
+        let id = self.find("docs-root");
+        let list = store.resource::<DataAttrList>(store.try_row::<HtmlDataAttrs>(id)?.entries())?;
+        list.iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.to_owned())
+    }
+
+    fn press(&mut self, node_id: NodeId) {
+        let mut batch = EventBatchBuf::new();
+        batch.push_press(
+            SurfaceId::ROOT,
+            node_id,
+            TimestampUs(self.frame * 16_000),
+            8.0,
+            8.0,
+        );
+        let _ = self.surface.dispatch_events(batch.as_validated());
+        self.commit_and_drain_layout();
+        self.poll_once();
+    }
+
+    fn scroll_main(&mut self, y: f32, content_h: f32) {
+        let main_id = self.find("docs-main-scroll");
+        let mut batch = EventBatchBuf::new();
+        batch.push_scroll(
+            SurfaceId::ROOT,
+            main_id,
+            TimestampUs(self.frame * 16_000),
+            0.0,
+            y,
+            820.0,
+            content_h,
+        );
+        if self.surface.dispatch_events(batch.as_validated()) {
+            self.commit();
+        }
+    }
+
+    fn poll_once(&mut self) -> bool {
+        let waker = Waker::noop();
+        let mut progressed = false;
+        while self.surface.poll_work(waker) {
+            progressed = true;
+            self.commit();
+        }
+        progressed
+    }
+
+    fn advance_real_time(&mut self, ms: u64) {
+        let deadline = Instant::now() + Duration::from_millis(ms);
+        loop {
+            let _ = self.poll_once();
+            if Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        let _ = self.poll_once();
+    }
+
+    fn all_copy_buttons(&self) -> Vec<NodeId> {
+        let store = self.surface.store();
+        let mut out = Vec::new();
+        let mut stack = vec![NodeId::ROOT];
+        while let Some(id) = stack.pop() {
+            if let Some(dbg) = store.try_row::<nativeview_tables::tables::DebugId>(id)
+                && dbg.test_id().starts_with("docs-code-copy-")
+            {
+                out.push(id);
+            }
+            for &c in store.children(id).iter().rev() {
+                stack.push(c);
+            }
+        }
+        out
+    }
+}
+
+#[test]
+fn timed_copy_reset_cancels_on_rapid_recopy_route_change_and_unmount() {
+    let mut h = DocsHarness::mount(70, DocsViewport::desktop_default());
+    let copy_btns = h.all_copy_buttons();
+    assert_eq!(copy_btns.len(), 2, "expected 2 code-block copy buttons");
+
+    // 1. Click Copy on first code block -> switches to "✓ Copied" and writes clipboard.
+    assert_eq!(h.collect_text(copy_btns[0]), "Copy");
+    h.press(copy_btns[0]);
+    assert_eq!(h.collect_text(copy_btns[0]), "✓ Copied");
+    assert_eq!(h.collect_text(copy_btns[1]), "Copy");
+    let clip = h
+        .services
+        .clipboard()
+        .expect("clipboard")
+        .read_text()
+        .expect("read_text");
+    assert!(clip.as_deref().is_some_and(|t| t.contains("fn alpha()")));
+
+    // 2. Rapid re-copy on second block before first timer expires (at ~35ms):
+    //    first timer MUST NOT prematurely clear the second copy!
+    h.advance_real_time(35);
+    assert_eq!(h.collect_text(copy_btns[0]), "✓ Copied");
+    h.press(copy_btns[1]);
+    assert_eq!(h.collect_text(copy_btns[0]), "Copy");
+    assert_eq!(h.collect_text(copy_btns[1]), "✓ Copied");
+
+    // Wait 45ms (past timer #1's 70ms deadline, before timer #2's 70ms deadline):
+    // block #2 MUST still show "✓ Copied"!
+    h.advance_real_time(45);
+    assert_eq!(
+        h.collect_text(copy_btns[1]),
+        "✓ Copied",
+        "stale timer #1 must not prematurely clear newer copy #2"
+    );
+
+    // Wait another 55ms -> timer #2 expires and resets to "Copy" automatically!
+    h.advance_real_time(55);
+    assert_eq!(
+        h.collect_text(copy_btns[1]),
+        "Copy",
+        "timer #2 must auto-reset label back to Copy"
+    );
+    assert_eq!(
+        h.handle.read_with(|s| s.copied_code_key.clone()),
+        Some(None)
+    );
+
+    // 3. Route change while timer is armed immediately clears copied_code_key and cancels timer.
+    h.press(copy_btns[0]);
+    assert_eq!(h.collect_text(copy_btns[0]), "✓ Copied");
+    let other_nav = h.find("docs-nav-other");
+    h.press(other_nav);
+    assert_eq!(
+        h.handle.read_with(|s| s.copied_code_key.clone()),
+        Some(None)
+    );
+    h.advance_real_time(100);
+    assert_eq!(
+        h.handle.read_with(|s| s.copied_code_key.clone()),
+        Some(None)
+    );
+
+    // 4. Unmounting surface with an armed copy timer drops cleanly with zero panics/leaks.
+    let mut h2 = DocsHarness::mount(50, DocsViewport::desktop_default());
+    let btn = h2.all_copy_buttons()[0];
+    h2.press(btn);
+    assert_eq!(h2.collect_text(btn), "✓ Copied");
+    let handle2 = h2.handle.clone();
+    drop(h2);
+    std::thread::sleep(Duration::from_millis(80));
+    assert!(
+        handle2.read_with(|_| ()).is_none(),
+        "handle must unbind on unmount"
+    );
+}
+
+#[test]
+fn headless_scroll_spy_tracks_headings_programmatic_jump_and_bottom_clamp() {
+    // Use a short viewport (height=360) so our multi-heading page clearly overflows vertically.
+    let mut h = DocsHarness::mount(2000, DocsViewport::new(1280.0, 360.0));
+
+    // LayoutEvent::Layout drained from HeadlessBackend populated heading offsets automatically!
+    let (heading_count, vp_h) = h
+        .handle
+        .read_with(|s| (s.scroll_spy.heading_count(), s.scroll_spy.viewport_height()))
+        .expect("mounted state");
+    assert_eq!(heading_count, 4, "all 4 H2 headings must report layout");
+    assert!(vp_h > 100.0 && vp_h <= 360.0, "main scroll viewport height={vp_h}");
+    assert_eq!(h.root_attr("anchor").as_deref(), Some("overview"));
+
+    // Read actual laid-out content Y positions from HeadlessBackend to verify exact sync.
+    let main_id = h.find("docs-main-scroll");
+    let main_rect = h.backend.layout_of(main_id).expect("main scroll rect");
+    let (_, content_h) = h
+        .backend
+        .scene()
+        .scroll_content_size(h.surface.store(), main_id)
+        .expect("content size");
+    assert!(
+        content_h > main_rect.height,
+        "page should overflow short viewport (content_h={content_h}, vp={})",
+        main_rect.height
+    );
+
+    let arch_rect = h
+        .backend
+        .layout_of(h.find("docs-heading-architecture"))
+        .expect("arch heading rect");
+    let api_rect = h
+        .backend
+        .layout_of(h.find("docs-heading-api-reference"))
+        .expect("api heading rect");
+    let arch_content_y = arch_rect.y - main_rect.y;
+    let api_content_y = api_rect.y - main_rect.y;
+
+    // 1. Scrolling down to Architecture updates active_anchor without bumping anchor_nav_seq
+    //    or requested_scroll_seq (never fights user scroll).
+    let seq_before = h
+        .handle
+        .read_with(|s| (s.anchor_nav_seq, s.scroll_spy.requested_scroll().1))
+        .unwrap();
+    h.scroll_main(arch_content_y - 10.0, content_h);
+    assert_eq!(h.root_attr("anchor").as_deref(), Some("architecture"));
+    let seq_after = h
+        .handle
+        .read_with(|s| (s.anchor_nav_seq, s.scroll_spy.requested_scroll().1))
+        .unwrap();
+    assert_eq!(
+        seq_before, seq_after,
+        "scroll-spy must not bump anchor_nav_seq or requested_scroll_seq"
+    );
+
+    // 2. Scrolling down to API Reference updates active_anchor to api-reference.
+    h.scroll_main(api_content_y - 10.0, content_h);
+    assert_eq!(h.root_attr("anchor").as_deref(), Some("api-reference"));
+
+    // 3. Scrolling to bottom clamps to trailing short section (`trailing-faq`).
+    let max_scroll = (content_h - main_rect.height).max(0.0);
+    h.scroll_main(max_scroll, content_h);
+    assert_eq!(h.root_attr("anchor").as_deref(), Some("trailing-faq"));
+
+    // 4. Programmatic ToC click on `architecture` sets Scroll::requested_scroll_y/seq and
+    //    suppresses immediate post-jump echo within ±2px.
+    let toc_arch = h.find("docs-toc-architecture");
+    h.press(toc_arch);
+    assert_eq!(h.root_attr("anchor").as_deref(), Some("architecture"));
+    let scroll_row = h.surface.store().try_row::<Scroll>(main_id).expect("Scroll row");
+    let req_y = scroll_row
+        .requested_scroll_y()
+        .expect("ToC click must populate requested_scroll_y");
+    assert!(
+        scroll_row.requested_scroll_seq() > 0,
+        "ToC click must bump requested_scroll_seq"
+    );
+    assert!(
+        (req_y - (arch_content_y - 24.0).max(0.0).min(max_scroll)).abs() < 1.0,
+        "unexpected requested_scroll_y={req_y} vs arch_content_y={arch_content_y}"
+    );
+    // Echo scroll at req_y is suppressed; manual scroll back to 0 activates `overview`.
+    h.scroll_main(req_y, content_h);
+    assert_eq!(h.root_attr("anchor").as_deref(), Some("architecture"));
+    h.scroll_main(0.0, content_h);
+    assert_eq!(h.root_attr("anchor").as_deref(), Some("overview"));
+}

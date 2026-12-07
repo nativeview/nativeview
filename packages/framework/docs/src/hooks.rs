@@ -36,6 +36,7 @@ pub struct DocsUiSignals {
     pub mobile_drawer_open: bool,
     pub copied_code_seq: u64,
     pub anchor_nav_seq: u64,
+    pub requested_scroll_seq: u32,
     pub theme_mode_u8: u8,
     pub text_scale: f32,
     pub tabs_rev: u64,
@@ -48,6 +49,8 @@ pub struct DocsUiSignals {
     pub active_anchor: Option<String>,
     #[ephemeral]
     pub copied_code_key: Option<String>,
+    #[ephemeral]
+    pub requested_scroll_y: Option<f32>,
 }
 
 /// `Copy` reactive docs state handle provided to all `nativeview-docs` components.
@@ -64,6 +67,7 @@ pub struct DocsState {
 
 impl DocsState {
     pub(crate) fn mount_from(initial: DocsAppState) -> (Self, SharedSignal<DocsAppState>) {
+        let (requested_scroll_y, requested_scroll_seq) = initial.scroll_spy.requested_scroll();
         let initial_signals = DocsUiSignalsStore::new(DocsUiSignals {
             route: FlatStr::from(initial.active_route.as_str()),
             search_open: initial.search_open,
@@ -72,6 +76,7 @@ impl DocsState {
             mobile_drawer_open: initial.mobile_drawer_open,
             copied_code_seq: initial.copied_code_seq,
             anchor_nav_seq: initial.anchor_nav_seq,
+            requested_scroll_seq,
             theme_mode_u8: initial.theme_mode().as_u8(),
             text_scale: initial.text_scale,
             tabs_rev: 0,
@@ -81,6 +86,7 @@ impl DocsState {
             appearance: initial.appearance,
             active_anchor: initial.active_anchor.clone(),
             copied_code_key: initial.copied_code_key.clone(),
+            requested_scroll_y,
         });
         let shared = SharedSignal::new(initial);
         let handle = use_shared_signal(&shared);
@@ -109,36 +115,19 @@ impl DocsState {
     /// Synchronizes all fine-grained [`DocsUiSignalsStore`] fields (and the root `TextScale`
     /// trait) from the backing [`SharedSignal<DocsAppState>`] inside a single [`batch`].
     pub fn sync_signals_from_shared(&self) {
-        let snap = self.with_untracked(|s| {
+        let (
+            route, search_open, search_query, search_selected, mobile_drawer_open,
+            copied_code_seq, anchor_nav_seq, requested_scroll_seq, theme_mode_u8,
+            text_scale, appearance, active_anchor, copied_code_key, requested_scroll_y,
+        ) = self.with_untracked(|s| {
+            let (req_y, req_seq) = s.scroll_spy.requested_scroll();
             (
-                s.active_route.as_str().to_owned(),
-                s.search_open,
-                s.search_query.clone(),
-                s.search_selected as u32,
-                s.mobile_drawer_open,
-                s.copied_code_seq,
-                s.anchor_nav_seq,
-                s.theme_mode().as_u8(),
-                s.text_scale,
-                s.appearance,
-                s.active_anchor.clone(),
-                s.copied_code_key.clone(),
+                s.active_route.as_str().to_owned(), s.search_open, s.search_query.clone(),
+                s.search_selected as u32, s.mobile_drawer_open, s.copied_code_seq,
+                s.anchor_nav_seq, req_seq, s.theme_mode().as_u8(), s.text_scale,
+                s.appearance, s.active_anchor.clone(), s.copied_code_key.clone(), req_y,
             )
         });
-        let (
-            route,
-            search_open,
-            search_query,
-            search_selected,
-            mobile_drawer_open,
-            copied_code_seq,
-            anchor_nav_seq,
-            theme_mode_u8,
-            text_scale,
-            appearance,
-            active_anchor,
-            copied_code_key,
-        ) = snap;
 
         let sigs = self.signals;
         batch(|| {
@@ -156,6 +145,10 @@ impl DocsState {
             sigs.set_mobile_drawer_open(mobile_drawer_open);
             sigs.set_copied_code_seq(copied_code_seq);
             sigs.set_anchor_nav_seq(anchor_nav_seq);
+            if sigs.requested_scroll_seq().peek() != requested_scroll_seq {
+                sigs.set_requested_scroll_y(requested_scroll_y);
+                sigs.set_requested_scroll_seq(requested_scroll_seq);
+            }
             sigs.set_theme_mode_u8(theme_mode_u8);
             if (sigs.text_scale().peek() - text_scale).abs() > f32::EPSILON {
                 sigs.set_text_scale(text_scale);
@@ -180,26 +173,22 @@ impl DocsState {
 
     #[inline]
     fn bump_tabs_rev(&self) {
-        let next = self.signals.tabs_rev().peek().wrapping_add(1);
-        self.signals.set_tabs_rev(next);
+        self.signals.set_tabs_rev(self.signals.tabs_rev().peek().wrapping_add(1));
     }
 
     #[inline]
     fn bump_folders_rev(&self) {
-        let next = self.signals.folders_rev().peek().wrapping_add(1);
-        self.signals.set_folders_rev(next);
+        self.signals.set_folders_rev(self.signals.folders_rev().peek().wrapping_add(1));
     }
 
     #[inline]
     fn bump_search_index_rev(&self) {
-        let next = self.signals.search_index_rev().peek().wrapping_add(1);
-        self.signals.set_search_index_rev(next);
+        self.signals.set_search_index_rev(self.signals.search_index_rev().peek().wrapping_add(1));
     }
 
     #[inline]
     fn bump_viewport_rev(&self) {
-        let next = self.signals.viewport_rev().peek().wrapping_add(1);
-        self.signals.set_viewport_rev(next);
+        self.signals.set_viewport_rev(self.signals.viewport_rev().peek().wrapping_add(1));
     }
 
     /// Reactive active route (tracks only `route`).
@@ -364,8 +353,69 @@ impl DocsState {
         self.bump_tabs_rev();
     }
 
+    /// Reactive declarative scroll target `(requested_scroll_y, requested_scroll_seq)`.
+    pub fn requested_scroll(&self) -> (Option<f32>, u32) {
+        let seq = self.signals.requested_scroll_seq().get();
+        let y = self.signals.requested_scroll_y().with_untracked(|v| *v);
+        (y, seq)
+    }
+
     pub fn copy_code(&self, block_key: &str, code: &str) -> bool {
         self.update(|s| s.copy_code(block_key, code))
+    }
+
+    /// Clears `copied_code_key` when `copied_code_seq` still matches `seq`. Safe to call from
+    /// async timer callbacks even if the reactive scope has already been disposed.
+    pub fn clear_copied_code_if_seq(&self, seq: u64) -> bool {
+        let Ok(should_clear) = self.shared.try_with(|s| {
+            s.with(|st| st.copied_code_seq == seq && st.copied_code_key.is_some())
+        }) else {
+            return false;
+        };
+        if !should_clear {
+            return false;
+        }
+        let Ok(cleared) = self
+            .handle
+            .try_with(|h| h.with_mut(|s| s.clear_copied_code_if_seq(seq)))
+        else {
+            return false;
+        };
+        if cleared {
+            self.sync_signals_from_shared();
+        }
+        cleared
+    }
+
+    /// Records `docs-main-scroll` layout metrics; syncs signals only when a pending jump resolves.
+    pub fn record_main_scroll_layout(&self, container_top: f32, viewport_height: f32) {
+        let resolved = self
+            .handle
+            .with(|h| h.with_mut(|s| s.record_main_scroll_layout(container_top, viewport_height)));
+        if resolved {
+            self.sync_signals_from_shared();
+        }
+    }
+
+    /// Records a ToC heading's laid-out absolute Y coordinate; syncs signals only when a pending
+    /// anchor jump resolves.
+    pub fn record_heading_layout(&self, heading_id: &str, abs_y: f32) {
+        let resolved = self
+            .handle
+            .with(|h| h.with_mut(|s| s.record_heading_layout(heading_id, abs_y)));
+        if resolved {
+            self.sync_signals_from_shared();
+        }
+    }
+
+    /// Evaluates scroll-spy on `docs-main-scroll`'s `ScrollEvent::Scroll`.
+    pub fn on_main_scroll(&self, scroll_y: f32, content_height: f32) {
+        let changed = self
+            .handle
+            .with(|h| h.with_mut(|s| s.on_main_scroll(scroll_y, content_height)));
+        if changed {
+            self.sync_signals_from_shared();
+        }
     }
 }
 
@@ -452,6 +502,20 @@ impl DocsStateHandle {
         }
         self.write_with(|s| s.set_scroll_spy_anchor(anchor))
             .unwrap_or(false)
+    }
+
+    pub fn set_scroll_spy_layout(
+        &self,
+        viewport_height: f32,
+        headings: Vec<(String, f32)>,
+    ) -> bool {
+        self.write_with(|s| s.set_scroll_spy_layout(viewport_height, headings))
+            .unwrap_or(false)
+    }
+
+    pub fn navigate_to_anchor(&self, anchor: String) -> bool {
+        self.write_with(|s| s.navigate_with_anchor(None, Some(anchor)))
+            .is_some()
     }
 
     pub fn clear_copied_code_if_seq(&self, seq: u64) -> bool {

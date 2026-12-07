@@ -337,12 +337,9 @@
     "framework": [
       {
         "id": "docs",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep-and-harden",
-        "summary": "Complete Fumadocs-inspired documentation shell dogfooded live by nativeview-docs-site: OKLCH Theme, appearance-correct static SSR, declarative pseudo-states, roving-tabindex theme radiogroup and tabs, top-layer Sheet mobile drawer and Dialog search modal with autofocus + return-focus restoration, Unicode case-folding highlights, 0-alloc CountingAlloc guards, Criterion benches, and live Chrome CDP desktop/mobile E2E.",
-        "gaps": [
-          "Scroll-spy and timed copy-reset remain host-driven in the browser glue."
-        ]
+        "summary": "Complete Fumadocs-inspired documentation shell dogfooded live by nativeview-docs-site: OKLCH Theme, appearance-correct static SSR, declarative pseudo-states, roving-tabindex theme radiogroup and tabs, top-layer Sheet mobile drawer and Dialog search modal with autofocus + return-focus restoration, Unicode case-folding highlights, cross-platform Rust scroll-spy (`DocsScrollSpyState` + `on_scroll` + `on_layout` + `Scroll::requested_scroll_y/seq`) and cancel-on-drop `nativeview-timer` timed copy-reset across Web and native Skia, 0-alloc CountingAlloc guards, Criterion benches, and live Chrome CDP desktop/mobile E2E."
       },
       {
         "id": "http-hyper",
@@ -1448,12 +1445,9 @@
       },
       {
         "id": "nativeview-docs-site",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep-and-harden",
-        "summary": "Dogfooded docs site and landing page on OKLCH Theme, appearance-correct static SSR, Direct-First host wiring, async binary search.nv-idx fetch, passive rAF scroll-spy, strict /examples/* bundle checks, and live Chrome CDP desktop/mobile + 4-polarity theme E2E.",
-        "gaps": [
-          "Scroll-spy remains browser-only when embedded in desktop skia-shell."
-        ]
+        "summary": "Dogfooded docs site and landing page on OKLCH Theme, appearance-correct static SSR, Direct-First host wiring, async binary search.nv-idx fetch, cross-platform Rust scroll-spy & `nativeview-timer` timed copy-reset across Web and native `DocsSiteModule` / `SkiaBackend`, strict /examples/* bundle checks, and live Chrome CDP desktop/mobile + 4-polarity theme E2E."
       },
       {
         "id": "studio-workspace",

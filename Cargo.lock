@@ -3535,6 +3535,7 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-text-input",
+ "nativeview-timer",
  "nativeview-ui",
  "nativeview-view",
  "nativeview-web-html",

@@ -1,23 +1,13 @@
 //! Document chrome helpers for hydrated browser docs: persisted [`ThemeMode`], `<html data-theme*>`,
-//! SSR override cleanup, document title, scroll container reset, and timed `"✓ Copied"` auto-reset.
-
-use std::cell::RefCell;
-use std::rc::Weak;
+//! SSR override cleanup, document title, and custom-page scroll reset.
 
 use nativeview_docs::DocsViewport;
 use nativeview_ui::{ColorHex, Theme, ThemeMode};
-use wasm_bindgen::JsCast;
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::JsValue;
 
 use crate::THEME_MODE_STORAGE_KEY;
-use crate::host::DocsHost;
 use crate::site::{custom_route_meta, embedded_compiled_site, nv_docs_site_config};
 use crate::ssr::APPEARANCE_STYLE_ATTR;
-
-use super::{DocsWebSession, schedule_session_repaint};
-
-const COPY_FEEDBACK_RESET_MS: i32 = 2000;
 
 fn document() -> Option<web_sys::Document> {
     web_sys::window()?.document()
@@ -103,16 +93,11 @@ pub(super) fn remove_ssr_appearance_overrides() {
     }
 }
 
-pub(super) fn reset_scroll_containers() {
-    if let Some(doc) = document() {
-        for sel in [
-            "[data-testid=\"docs-custom-scroll\"]",
-            "[data-testid=\"docs-main-scroll\"]",
-        ] {
-            if let Ok(Some(el)) = doc.query_selector(sel) {
-                el.set_scroll_top(0);
-            }
-        }
+pub(super) fn reset_custom_scroll_container() {
+    if let Some(doc) = document()
+        && let Ok(Some(el)) = doc.query_selector("[data-testid=\"docs-custom-scroll\"]")
+    {
+        el.set_scroll_top(0);
     }
 }
 
@@ -130,44 +115,6 @@ pub(super) fn sync_document_title(route: &str, base_path: &str) {
     if let Some(doc) = document() {
         doc.set_title(&title);
     }
-}
-
-/// Cancels any previously scheduled copy-feedback reset timer.
-pub(super) fn cancel_copy_reset(timer: &mut Option<i32>) {
-    if let Some(handle) = timer.take()
-        && let Some(window) = web_sys::window()
-    {
-        window.clear_timeout_with_handle(handle);
-    }
-}
-
-/// Schedules a 2-second auto-reset of the active `"✓ Copied"` button state keyed by `seq`,
-/// capturing `Weak<DocsHost>` and returning the timeout handle so rapid re-copies or session
-/// teardown cancel stale timers cleanly.
-pub(super) fn schedule_copy_reset(
-    session: Weak<RefCell<DocsWebSession>>,
-    host: Weak<DocsHost>,
-    seq: u64,
-) -> Option<i32> {
-    let window = web_sys::window()?;
-    let cb = Closure::once_into_js(move || {
-        if let Some(strong_session) = session.upgrade()
-            && let Ok(mut guard) = strong_session.try_borrow_mut()
-        {
-            guard.copy_reset_timer = None;
-        }
-        if let Some(strong_host) = host.upgrade()
-            && strong_host.state_handle().clear_copied_code_if_seq(seq)
-        {
-            schedule_session_repaint(session);
-        }
-    });
-    window
-        .set_timeout_with_callback_and_timeout_and_arguments_0(
-            cb.unchecked_ref(),
-            COPY_FEEDBACK_RESET_MS,
-        )
-        .ok()
 }
 
 pub(super) fn install_panic_hook() {

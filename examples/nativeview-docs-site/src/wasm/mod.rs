@@ -2,8 +2,9 @@
 //!
 //! Hydrates SSR-rendered HTML in-place via `WebBackend::hydrate_into`, wires real browser host
 //! services (`WebClipboard`, `WebSystemEnv` and its live theme events via `HostServiceRegistry`),
-//! integrates client-side SPA routing, asynchronously fetches binary `search.nv-idx`, drives
-//! deterministic ToC scroll + passive rAF scroll-spy, and resets timed `"✓ Copied"` feedback.
+//! integrates client-side SPA routing, asynchronously fetches binary `search.nv-idx`, feeds DOM
+//! heading geometry into `nativeview-docs`'s cross-platform Rust scroll-spy, and drives
+//! `ReactiveSurface::poll_work` for cross-platform `nativeview-timer` tasks.
 
 mod chrome;
 mod search_index;
@@ -11,6 +12,8 @@ mod toc_scroll;
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::task::{Wake, Waker};
 
 use nativeview_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId};
 use nativeview_backend_web::{HydrationReport, WebBackend};
@@ -30,14 +33,27 @@ use wasm_bindgen::prelude::*;
 use crate::host::DocsHost;
 use crate::site::embedded_compiled_site;
 use chrome::{
-    cancel_copy_reset, device_pixel_ratio, install_panic_hook, measure_browser_viewport,
-    persist_theme_mode, remove_ssr_appearance_overrides, reset_scroll_containers,
-    schedule_copy_reset, stored_theme_mode, sync_document_theme, sync_document_title,
+    device_pixel_ratio, install_panic_hook, measure_browser_viewport, persist_theme_mode,
+    remove_ssr_appearance_overrides, reset_custom_scroll_container, stored_theme_mode,
+    sync_document_theme, sync_document_title,
 };
 use search_index::fetch_and_install_search_index;
-use toc_scroll::{TocScrollSpy, initial_url_hash, scroll_to_heading_and_sync_hash};
+use toc_scroll::{initial_url_hash, measure_dom_scroll_spy_metrics, sync_url_hash};
 
 const DOCS_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
+const MAX_ASYNC_POLL_STEPS: usize = 16;
+
+struct DocsSessionWaker;
+
+impl Wake for DocsSessionWaker {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        REPAINT_SESSION.with(|slot| schedule_session_pump(slot.borrow().clone()));
+    }
+}
 
 pub(super) struct DocsWebSession {
     base_path: String,
@@ -48,21 +64,13 @@ pub(super) struct DocsWebSession {
     viewport: DocsViewport,
     last_route: String,
     last_anchor_seq: u64,
-    last_copied_seq: u64,
-    pub(super) copy_reset_timer: Option<i32>,
     search_fetch_in_flight: Rc<Cell<bool>>,
     persisted_mode: ThemeMode,
     rendered_dark_mode: bool,
     hydration_report: HydrationReport,
     host: Rc<DocsHost>,
-    programmatic_scroll_target: Rc<Cell<Option<i32>>>,
+    waker: Waker,
     self_weak: Weak<RefCell<DocsWebSession>>,
-}
-
-impl Drop for DocsWebSession {
-    fn drop(&mut self) {
-        cancel_copy_reset(&mut self.copy_reset_timer);
-    }
 }
 
 impl DocsWebSession {
@@ -100,10 +108,31 @@ impl DocsWebSession {
                 }
             });
         }
+        let _ = self.pump_async_work();
         if let Err(err) = self.render_next_frame() {
             web_sys::console::error_1(&JsValue::from_str(&format!("[nativeview-docs-site repaint] {err}")));
         }
         self.sync_browser_chrome(false);
+    }
+
+    fn pump_async_work(&mut self) -> bool {
+        let mut any_ready = false;
+        for _ in 0..MAX_ASYNC_POLL_STEPS {
+            if !self.surface.poll_work(&self.waker) {
+                break;
+            }
+            any_ready = true;
+        }
+        any_ready
+    }
+
+    fn sync_dom_scroll_spy_metrics(&mut self) -> Result<(), String> {
+        if let Some((viewport_h, headings)) = measure_dom_scroll_spy_metrics()
+            && self.host.state_handle().set_scroll_spy_layout(viewport_h, headings)
+        {
+            self.render_next_frame()?;
+        }
+        Ok(())
     }
 
     fn sync_browser_chrome(&mut self, push_history: bool) {
@@ -124,47 +153,43 @@ impl DocsWebSession {
             (
                 s.anchor_nav_seq,
                 s.active_anchor.clone(),
-                s.copied_code_seq,
                 s.search_open,
                 s.search_index_source(),
             )
         });
-        let (anchor_seq, active_anchor, copied_seq, search_open, search_source) = snap_state
-            .unwrap_or((
-                self.last_anchor_seq,
-                None,
-                self.last_copied_seq,
-                false,
-                SearchIndexSource::Embedded,
-            ));
+        let (anchor_seq, active_anchor, search_open, search_source) = snap_state.unwrap_or((
+            self.last_anchor_seq,
+            None,
+            false,
+            SearchIndexSource::Embedded,
+        ));
         let anchor_bumped = anchor_seq != self.last_anchor_seq;
 
+        let mut route_changed = false;
         if let Some(route) = self.current_active_route()
             && route != self.last_route
         {
+            route_changed = true;
             self.last_route = route.clone();
             let parsed = DocsRoute::new(&route);
             if push_history {
                 self.history.sync_push(&parsed);
                 if !anchor_bumped {
-                    reset_scroll_containers();
+                    reset_custom_scroll_container();
                 }
             }
             sync_document_title(&route, &self.base_path);
         }
 
+        if route_changed {
+            let _ = self.sync_dom_scroll_spy_metrics();
+        }
+
         if anchor_bumped {
             self.last_anchor_seq = anchor_seq;
             if let Some(anchor) = active_anchor {
-                scroll_to_heading_and_sync_hash(&anchor, true, &self.programmatic_scroll_target);
+                sync_url_hash(&anchor);
             }
-        }
-
-        if copied_seq != self.last_copied_seq {
-            self.last_copied_seq = copied_seq;
-            cancel_copy_reset(&mut self.copy_reset_timer);
-            self.copy_reset_timer =
-                schedule_copy_reset(self.self_weak.clone(), Rc::downgrade(&self.host), copied_seq);
         }
 
         if search_open
@@ -188,9 +213,14 @@ impl DocsWebSession {
         }
         let changed = self.surface.dispatch_events(drained.as_validated());
         self.backend.report_key_unconsumed(self.surface.take_unconsumed_key());
-        if changed {
+        let async_ready = self.pump_async_work();
+        if changed || async_ready {
             self.render_next_frame()?;
             self.sync_browser_chrome(true);
+            if self.pump_async_work() {
+                self.render_next_frame()?;
+                self.sync_browser_chrome(false);
+            }
         }
         Ok(())
     }
@@ -212,7 +242,6 @@ impl DocsWebSession {
             },
         );
         self.last_anchor_seq = 0;
-        self.last_copied_seq = 0;
         self.surface = self.host.mount(
             DOCS_SURFACE_ID,
             embedded_compiled_site(),
@@ -221,6 +250,8 @@ impl DocsWebSession {
             viewport,
         );
         self.render_next_frame()?;
+        let _ = self.pump_async_work();
+        self.sync_dom_scroll_spy_metrics()?;
         let active_theme = self
             .host
             .state_handle()
@@ -233,22 +264,36 @@ impl DocsWebSession {
     }
 }
 
+fn schedule_session_retry(session: Weak<RefCell<DocsWebSession>>, f: fn(Weak<RefCell<DocsWebSession>>)) {
+    if let Some(window) = web_sys::window() {
+        let retry = Closure::once_into_js(move || f(session));
+        let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(retry.unchecked_ref(), 0);
+    }
+}
+
+/// Polls ready async tasks (such as `nativeview-timer` copy-reset timers) and repaints if dirty.
+fn schedule_session_pump(session: Weak<RefCell<DocsWebSession>>) {
+    let Some(strong) = session.upgrade() else { return };
+    if let Ok(mut guard) = strong.try_borrow_mut() {
+        if guard.pump_async_work() {
+            if let Err(err) = guard.render_next_frame() {
+                web_sys::console::error_1(&JsValue::from_str(&format!("[nativeview-docs-site async pump] {err}")));
+            }
+            guard.sync_browser_chrome(false);
+        }
+        return;
+    }
+    schedule_session_retry(session, schedule_session_pump);
+}
+
 /// Repaints `session` immediately when free, or schedules a 0ms retry if it is currently borrowed.
 pub(super) fn schedule_session_repaint(session: Weak<RefCell<DocsWebSession>>) {
-    let Some(strong) = session.upgrade() else {
-        return;
-    };
+    let Some(strong) = session.upgrade() else { return };
     if let Ok(mut guard) = strong.try_borrow_mut() {
         guard.repaint_external();
         return;
     }
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let retry = Closure::once_into_js(move || {
-        schedule_session_repaint(session);
-    });
-    let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(retry.unchecked_ref(), 0);
+    schedule_session_retry(session, schedule_session_repaint);
 }
 
 struct ActiveDocsApp {
@@ -256,7 +301,6 @@ struct ActiveDocsApp {
     container: web_sys::Element,
     link_interceptor: Closure<dyn FnMut(web_sys::MouseEvent)>,
     resize_listener: Closure<dyn FnMut(web_sys::Event)>,
-    _scroll_spy: TocScrollSpy,
 }
 
 impl Drop for ActiveDocsApp {
@@ -415,8 +459,8 @@ pub fn hydrate_docs_app(
         actual_vp,
     );
 
-    let programmatic_scroll_target = Rc::new(Cell::new(None));
     let search_fetch_in_flight = Rc::new(Cell::new(false));
+    let waker = Waker::from(Arc::new(DocsSessionWaker));
     let session = Rc::new(RefCell::new(DocsWebSession {
         base_path: base_path.to_string(),
         surface,
@@ -426,14 +470,12 @@ pub fn hydrate_docs_app(
         viewport: actual_vp,
         last_route: initial_route.as_str().to_string(),
         last_anchor_seq: 0,
-        last_copied_seq: 0,
-        copy_reset_timer: None,
         search_fetch_in_flight: Rc::clone(&search_fetch_in_flight),
         persisted_mode,
         rendered_dark_mode: host.theme().is_dark(),
         hydration_report: HydrationReport::default(),
         host: Rc::clone(&host),
-        programmatic_scroll_target: Rc::clone(&programmatic_scroll_target),
+        waker,
         self_weak: Weak::new(),
     }));
     session.borrow_mut().self_weak = Rc::downgrade(&session);
@@ -467,13 +509,14 @@ pub fn hydrate_docs_app(
         guard.hydration_report = guard.backend.hydration_report().clone();
         remove_ssr_appearance_overrides();
         guard.sync_browser_chrome(false);
+        guard.sync_dom_scroll_spy_metrics().map_err(|e| JsValue::from_str(&e))?;
         guard.pump_events().map_err(|e| JsValue::from_str(&e))?;
+        let _ = guard.pump_async_work();
     }
 
-    // Honor any initial `#hash` fragment on deep-linked docs URLs.
+    // Honor any initial `#hash` fragment on deep-linked docs URLs via Rust's scroll-spy state.
     if let Some(hash) = initial_url_hash() {
-        let _ = host.state_handle().set_scroll_spy_anchor(Some(hash.clone()));
-        scroll_to_heading_and_sync_hash(&hash, false, &programmatic_scroll_target);
+        let _ = host.state_handle().navigate_to_anchor(hash);
         schedule_session_repaint(Rc::downgrade(&session));
     }
 
@@ -575,6 +618,7 @@ pub fn hydrate_docs_app(
                         scale_factor: device_pixel_ratio(),
                     },
                 );
+                let _ = s.sync_dom_scroll_spy_metrics();
             }
         }
     });
@@ -583,20 +627,12 @@ pub fn hydrate_docs_app(
         resize_listener.as_ref().unchecked_ref(),
     );
 
-    let scroll_spy = TocScrollSpy::install(
-        &container,
-        Rc::clone(&host),
-        Rc::downgrade(&session),
-        programmatic_scroll_target,
-    );
-
     ACTIVE_DOCS_APP.with(|slot| {
         *slot.borrow_mut() = Some(ActiveDocsApp {
             _session: Rc::clone(&session),
             container,
             link_interceptor,
             resize_listener,
-            _scroll_spy: scroll_spy,
         });
     });
 

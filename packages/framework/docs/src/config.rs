@@ -1,9 +1,10 @@
 //! Site configuration and top-bar navigation sections for `nativeview-docs`.
 
 use nativeview_mdx::normalize_route;
-use crate::state::DocsStateHandle;
 
 use crate::route::DocsRoute;
+use crate::scroll_spy::DEFAULT_COPY_RESET_MS;
+use crate::state::DocsStateHandle;
 
 /// Top-level documentation section displayed in the sticky navbar tab bar.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,6 +78,8 @@ pub struct DocsSiteConfig {
     /// Fallback scheme when the host's `nativeview-system-env` reports no color scheme (the site
     /// otherwise follows the OS appearance).
     pub default_dark: bool,
+    /// Duration (ms) before `"✓ Copied"` feedback auto-resets to `"Copy"`.
+    pub copy_reset_ms: u32,
     /// Shared host handle bound to the mounted reactive [`DocsState`](crate::DocsState).
     pub state_handle: DocsStateHandle,
     /// Top-bar section switcher tabs (e.g. `Docs`, `Examples`, `Benchmarks`).
@@ -94,6 +97,7 @@ impl Default for DocsSiteConfig {
             base_path: String::new(),
             docs_prefix: String::new(),
             default_dark: true,
+            copy_reset_ms: DEFAULT_COPY_RESET_MS,
             state_handle: DocsStateHandle::default(),
             sections: Vec::new(),
         }
@@ -146,6 +150,11 @@ impl DocsSiteConfig {
 
     pub fn with_default_dark(mut self, default_dark: bool) -> Self {
         self.default_dark = default_dark;
+        self
+    }
+
+    pub fn with_copy_reset_ms(mut self, ms: u32) -> Self {
+        self.copy_reset_ms = ms;
         self
     }
 
