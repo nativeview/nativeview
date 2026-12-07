@@ -28,7 +28,7 @@ pub const FAST_PATH_HTTP_HEADERS: [(&str, &str); 4] = [
     ("X-Content-Type-Options", "nosniff"),
 ];
 
-/// Configuration for [`crate::SsrLocalPool`].
+/// Configuration for the Tokio `LocalSet` SSR worker pool (`SsrLocalPool`, `feature = "hyper"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SsrLocalPoolConfig {
     /// Number of dedicated OS worker threads running single-threaded Tokio `LocalSet` runtimes.
@@ -68,7 +68,7 @@ impl SsrLocalPoolConfig {
     }
 }
 
-/// Streaming timing and backpressure budget for [`crate::SsrLocalPool::render_reactive_streaming`].
+/// Streaming timing and backpressure budget for streaming SSR renders.
 ///
 /// # Examples
 ///
@@ -91,7 +91,7 @@ pub struct StreamPlan {
     /// Interval between `<!-- nv-keepalive -->\n` proxy heartbeats (`Duration::ZERO` disables
     /// keepalive comments).
     pub keepalive_interval: Duration,
-    /// Bounded `mpsc::channel<Bytes>` capacity feeding Hyper's [`nativeview_http_hyper::ChannelBody`].
+    /// Bounded `mpsc::channel<Bytes>` capacity feeding Hyper's `ChannelBody` (`feature = "hyper"`).
     pub channel_capacity: usize,
 }
 
@@ -134,8 +134,7 @@ impl StreamPlan {
     }
 }
 
-/// Per-request HTML document, CSP nonce, asset preloading, and status options for
-/// [`crate::SsrLocalPool::render_reactive_streaming`].
+/// Per-request HTML document, CSP nonce, asset preloading, and status options for SSR renders.
 #[derive(Debug, Clone)]
 pub struct SsrPageOptions {
     /// Builds the per-request [`WebBackend`] on the `LocalSet` worker (where `!Send` backends

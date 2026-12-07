@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `framework/ssr` (`L2` → `L3`): Edge `wasm32-wasip2` Streaming SSR Adapter & Single-Source State Machine
+
+- **`packages/framework/http-wasip2` (`dac4dfb297`)**:
+  - Extended `wasi:io/poll` reactor slots to forward custom nested `Waker`s (e.g., `ReactiveSurface` local task wakers) while preserving 0-alloc steady-state dispatch for top-level reactor wakers.
+  - Extracted reusable `open_streaming_response`, `write_stream_chunk_and_flush`, and `write_stream_chunk_until_deadline` helpers in `src/stream_write.rs` (shared by `emit_response_async` and `nativeview-ssr`).
+- **`packages/framework/ssr` (`L2` → `L3`)**:
+  - Factored a single-source runtime-agnostic streaming SSR state machine (`PreparedSsr` / `SsrStreamState` in `src/reactive/stream_core.rs`) unifying `Reactive` and `<QuerySuspense>` `NV0Q` v2 + `StateSlab` streaming across both Hyper/Tokio (`feature = "hyper"`, default) and WASI Preview 2 (`feature = "wasip2"`).
+  - Added zero-Tokio WASI Preview 2 streaming SSR adapter (`src/wasip2.rs`: `handle_ssr_exchange`, `handle_ssr_query_exchange`, `handle_wasi_ssr_request`, `handle_wasi_ssr_query_request`, `export_nv_wasip2_ssr_handler!`) with single-timer `min(deadline, keepalive)` `wasi:io/poll` scheduling and immediate client-disconnect cancellation.
+  - Verified across 27 native integration tests (20 Hyper/Tokio + 7 `MockWasiExchange` covering Light-DOM fast path, out-of-order DSD streaming over `wait_pollable`, `<QuerySuspense>` + `NV0Q` v2 client hydration, deadline cutoff, keepalives, disconnect cancellation, and pre-headers error hygiene), 3 doctests, and 0-warning native + `wasm32-wasip2` `clippy -D warnings`.
+
+---
+
 ## Wave 3.19: `packages/framework/query` (`L2` → `L3`) — Offline Query Persistence (`NVQP` v1) & Multi-Tab `BroadcastChannel` Sync (`NVQB` v1)
 
 - **`packages/framework/query` (`nativeview-query`, `L2` → `L3`)**:

@@ -3,7 +3,7 @@ name = "nativeview-ssr"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Dedicated LocalSet streaming SSR orchestrator uniting nativeview-view ReactiveSurface, QuerySuspense, Declarative Shadow DOM slot deltas, NV0Q v2 streaming hydration, and Hyper HttpBody."
+description = "Streaming SSR orchestrator uniting nativeview-view ReactiveSurface, QuerySuspense, Declarative Shadow DOM slot deltas, NV0Q v2 streaming hydration, Hyper LocalSet pools, and WASI Preview 2 edge runtimes."
 repository.workspace = true
 homepage.workspace = true
 readme = "README.md"
@@ -14,6 +14,11 @@ categories = ["web-programming", "gui"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = ["hyper"]
+hyper = ["dep:nativeview-http-hyper", "dep:tokio"]
+wasip2 = ["dep:nativeview-http-wasip2"]
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-reactive = { workspace = true }
@@ -23,24 +28,43 @@ nativeview-web-html = { workspace = true }
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-query = { workspace = true }
 nativeview-query-view = { workspace = true }
-nativeview-http-hyper = { workspace = true }
+nativeview-http-hyper = { workspace = true, optional = true }
+nativeview-http-wasip2 = { workspace = true, optional = true }
 base64 = { workspace = true }
 bytes = { workspace = true }
 getrandom = { workspace = true }
 http = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 http-body-util = { workspace = true }
 hyper = { workspace = true }
+nativeview-rpc = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-web-html-web = { workspace = true }
 
+[[test]]
+name = "pool"
+required-features = ["hyper"]
+
+[[test]]
+name = "reactive"
+required-features = ["hyper"]
+
+[[test]]
+name = "reactive_ssr_regression"
+required-features = ["hyper"]
+
+[[test]]
+name = "wasip2_ssr"
+required-features = ["wasip2"]
+
 [[bench]]
 name = "perf"
 harness = false
+required-features = ["hyper"]
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

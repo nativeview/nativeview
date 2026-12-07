@@ -1,0 +1,481 @@
+//! Runtime-agnostic sans-I/O streaming SSR state machine shared by the Tokio/Hyper
+//! `SsrLocalPool` driver (`feature = "hyper"`) and the WASI Preview 2 edge driver
+//! (`feature = "wasip2"`).
+
+use core::time::Duration;
+
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine as _;
+use bytes::Bytes;
+use http::StatusCode;
+use nativeview_abi::FrameId;
+use nativeview_backend_web::{
+    pre_hydration_replay_script_tag, push_async_boot_script, push_modulepreload_link,
+    push_query_payload_tag, push_stylesheet_links, PendingStreamSlot, ReplayScope,
+    SsrDocumentOptions, StreamSlotState, StreamingDocumentOptions, StreamingError,
+    StreamingShellOutput, StreamingSsrSession, WebBackend, PAGE_MOUNT_ID,
+};
+use nativeview_query::{nv0q_entry_count, DehydrateCursor};
+use nativeview_query_view::{ErasedQueryClient, SsrBoundaryRegistry};
+use nativeview_reactive::{provide_context_in_scope, ScopeId, SuspenseRegistry, WaitForWork};
+use nativeview_store::NodeStore;
+use nativeview_view::ReactiveSurface;
+use nativeview_web_html::register_web_html_tables;
+
+use crate::options::SsrPageOptions;
+use crate::reactive::snapshot::{has_state_slots, push_state_snapshot_tag};
+use crate::reactive::ReactiveSsrBoundaryTracker;
+use crate::SsrError;
+
+pub(crate) const FINAL_TRAILER_GRACE: Duration = Duration::from_millis(50);
+pub(crate) const MAX_SSR_SYNC_FOLLOWUP_PASSES: usize = 16;
+
+pub(crate) fn flush_reactive_until_quiescent(
+    surface: &mut ReactiveSurface,
+    backend: &mut WebBackend,
+    frame_id: &mut u64,
+) -> Result<(), SsrError> {
+    if !surface.is_mounted() {
+        surface
+            .commit_to(FrameId(*frame_id), backend)
+            .map_err(|err| SsrError::Render(err.to_string()))?;
+    }
+    let noop = core::task::Waker::noop();
+    for _ in 0..MAX_SSR_SYNC_FOLLOWUP_PASSES {
+        if !surface.poll_work(noop) {
+            break;
+        }
+        *frame_id = frame_id.saturating_add(1);
+        surface
+            .commit_to(FrameId(*frame_id), backend)
+            .map_err(|err| SsrError::Render(err.to_string()))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn render_fast_path_html(
+    page: &SsrPageOptions,
+    backend: &WebBackend,
+    store: &NodeStore,
+    dehydrated_nv0q: Option<&[u8]>,
+    state_snapshot: &[u8],
+) -> String {
+    let mut head_extra = String::new();
+    push_stylesheet_links(&page.stylesheet_links, &mut head_extra);
+    if let Some(extra) = page.head_extra.as_deref().filter(|s| !s.is_empty()) {
+        head_extra.push_str(extra);
+        if !extra.ends_with('\n') {
+            head_extra.push('\n');
+        }
+    }
+    push_modulepreload_link(page.modulepreload_src.as_deref(), &mut head_extra);
+
+    let nv0q_cap = dehydrated_nv0q.map_or(0, |b| b.len().saturating_mul(2));
+    let mut body_scripts =
+        String::with_capacity(nv0q_cap + state_snapshot.len().saturating_mul(2) + 192);
+    if let Some(dehydrated) = dehydrated_nv0q
+        && nv0q_entry_count(dehydrated).unwrap_or(0) > 0
+    {
+        let b64 = BASE64_STANDARD.encode(dehydrated);
+        push_query_payload_tag(0, None, &b64, &mut body_scripts);
+    }
+    if has_state_slots(state_snapshot) {
+        let b64 = BASE64_STANDARD.encode(state_snapshot);
+        push_state_snapshot_tag(&b64, &mut body_scripts);
+    }
+    body_scripts.push_str("<template data-nv-stream-end></template>\n");
+    push_async_boot_script(page.async_boot_src.as_deref(), &mut body_scripts);
+    if let Some(extra) = page.body_scripts.as_deref().filter(|s| !s.is_empty()) {
+        body_scripts.push_str(extra);
+        if !extra.ends_with('\n') {
+            body_scripts.push('\n');
+        }
+    }
+
+    let doc_opts = SsrDocumentOptions {
+        title: page.title.clone(),
+        description: page.description.clone(),
+        lang: page.lang.clone(),
+        head_extra: (!head_extra.is_empty()).then_some(head_extra),
+        body_scripts: Some(body_scripts),
+        enable_event_replay: page.enable_event_replay,
+        style_nonce: page.style_nonce.clone(),
+        ..SsrDocumentOptions::default()
+    };
+
+    backend.render_ssr_document(store, &doc_opts)
+}
+
+fn prepare_streaming_session(
+    page: &SsrPageOptions,
+    shell_out: &StreamingShellOutput,
+    seq0_b64: Option<&str>,
+    initial_state_snapshot: &[u8],
+) -> Result<(StreamingSsrSession, Bytes), SsrError> {
+    let mut doc_opts = StreamingDocumentOptions::from_streaming_shell(&page.title, shell_out);
+    doc_opts.lang = page.lang.clone();
+    doc_opts.description = page.description.clone();
+    doc_opts.stylesheet_links = page.stylesheet_links.clone();
+    doc_opts.head_extra = page.head_extra.clone();
+    doc_opts.body_scripts = page.body_scripts.clone();
+    doc_opts.style_nonce = page.style_nonce.clone();
+
+    let mut head_scripts = String::new();
+    push_modulepreload_link(page.modulepreload_src.as_deref(), &mut head_scripts);
+
+    let expected_slots: Vec<String> = shell_out
+        .pending_slots
+        .iter()
+        .map(|s| s.slot_id.clone())
+        .collect();
+    let mut session = StreamingSsrSession::new(doc_opts, expected_slots);
+
+    let mut initial = session.begin_shell_with_head_scripts(&shell_out.ssr.html, &head_scripts)?;
+    if page.enable_event_replay {
+        initial.push_str(&pre_hydration_replay_script_tag(
+            PAGE_MOUNT_ID,
+            ReplayScope::Page,
+        ));
+        initial.push('\n');
+    }
+
+    if let Some(b64) = seq0_b64 {
+        initial.push_str(&session.emit_query_payload(0, b64)?);
+    }
+
+    if has_state_slots(initial_state_snapshot) {
+        let b64 = BASE64_STANDARD.encode(initial_state_snapshot);
+        push_state_snapshot_tag(&b64, &mut initial);
+    }
+
+    if let Some(src) = page.async_boot_src.as_deref() {
+        initial.push_str(&session.emit_async_boot_script(src)?);
+    }
+
+    Ok((session, Bytes::from(initial)))
+}
+
+fn prepend_snapshot_if_changed(
+    current_snapshot: Vec<u8>,
+    last_emitted_snapshot: &[u8],
+    payload: String,
+) -> (Bytes, Option<Vec<u8>>) {
+    if current_snapshot != last_emitted_snapshot {
+        let mut combined =
+            String::with_capacity(current_snapshot.len().saturating_mul(2) + payload.len() + 128);
+        push_state_snapshot_tag(&BASE64_STANDARD.encode(&current_snapshot), &mut combined);
+        combined.push_str(&payload);
+        (Bytes::from(combined), Some(current_snapshot))
+    } else {
+        (Bytes::from(payload), None)
+    }
+}
+
+struct QueryStreamContext {
+    client: ErasedQueryClient,
+    registry: SsrBoundaryRegistry,
+    cursor: DehydrateCursor,
+    next_seq: u64,
+}
+
+/// One resolved slot chunk ready to stream, paired with the updated `StateSlab` snapshot (when
+/// changed) to commit via [`SsrStreamState::ack_chunk`] once the sink accepts the bytes.
+pub(crate) struct ReadySlotChunk {
+    pub(crate) bytes: Bytes,
+    pub(crate) snapshot: Option<Vec<u8>>,
+}
+
+/// Outcome of the pre-headers Frame-1 SSR pass: either a complete Light-DOM document or a live
+/// streaming session with suspended Declarative Shadow DOM slots.
+pub(crate) enum PreparedSsr {
+    FastPath {
+        status: StatusCode,
+        body: Bytes,
+    },
+    Streaming(Box<SsrStreamState>),
+}
+
+/// Live runtime-agnostic streaming SSR session driving a `!Send` [`ReactiveSurface`] and optional
+/// [`ErasedQueryClient`] `<QuerySuspense>` hydration stream.
+pub(crate) struct SsrStreamState {
+    status: StatusCode,
+    surface: ReactiveSurface,
+    backend: WebBackend,
+    frame_id: u64,
+    shell_out: StreamingShellOutput,
+    session: StreamingSsrSession,
+    pending_slots: Vec<PendingStreamSlot>,
+    scan_cursor: usize,
+    last_emitted_snapshot: Vec<u8>,
+    initial_bytes: Option<Bytes>,
+    query: Option<QueryStreamContext>,
+}
+
+impl PreparedSsr {
+    /// Runs Frame 1, validates DSD slot hygiene, and returns either the buffered Light-DOM fast
+    /// path or a streaming [`SsrStreamState`].
+    pub(crate) fn prepare_reactive<F>(
+        page: &SsrPageOptions,
+        build_surface: F,
+    ) -> Result<Self, SsrError>
+    where
+        F: FnOnce() -> ReactiveSurface,
+    {
+        register_web_html_tables();
+        let mut surface = build_surface();
+        let suspense_registry = SuspenseRegistry::new();
+        let boundary_tracker = ReactiveSsrBoundaryTracker::new();
+        surface.in_root_scope(|| {
+            provide_context_in_scope(ScopeId::ROOT, suspense_registry.clone());
+            provide_context_in_scope(ScopeId::ROOT, boundary_tracker.clone());
+        });
+
+        let mut backend = (page.web_backend)();
+        let mut frame_id: u64 = 1;
+        flush_reactive_until_quiescent(&mut surface, &mut backend, &mut frame_id)?;
+
+        if let Some(err) = boundary_tracker.take_error() {
+            return Err(SsrError::Streaming(err));
+        }
+
+        let mut shell_out = backend.render_ssr_streaming_shell(surface.store())?;
+        let has_unresolved_boundary = surface.run_in_runtime(|| suspense_registry.has_pending());
+        if shell_out.pending_slots.is_empty() {
+            if has_unresolved_boundary {
+                return Err(SsrError::Streaming(StreamingError::InvalidSlotPlacement(
+                    "suspended SuspenseBoundary without an enclosing StreamingSuspense cannot stream"
+                        .into(),
+                )));
+            }
+            let state_snapshot = surface.dump_all_state();
+            let html =
+                render_fast_path_html(page, &backend, surface.store(), None, &state_snapshot);
+            return Ok(Self::FastPath {
+                status: page.status,
+                body: Bytes::from(html),
+            });
+        }
+
+        let initial_snapshot = surface.dump_all_state();
+        let (session, initial_bytes) =
+            prepare_streaming_session(page, &shell_out, None, &initial_snapshot)?;
+        let pending_slots = core::mem::take(&mut shell_out.pending_slots);
+
+        Ok(Self::Streaming(Box::new(SsrStreamState {
+            status: page.status,
+            surface,
+            backend,
+            frame_id,
+            shell_out,
+            session,
+            pending_slots,
+            scan_cursor: 0,
+            last_emitted_snapshot: initial_snapshot,
+            initial_bytes: Some(initial_bytes),
+            query: None,
+        })))
+    }
+
+    /// Runs Frame 1 with a bound [`ErasedQueryClient`] + [`SsrBoundaryRegistry`], dehydrating
+    /// either the Light-DOM fast path or the streaming `seq=0` `NV0Q` v2 shell.
+    pub(crate) fn prepare_reactive_query<F>(
+        page: &SsrPageOptions,
+        client: ErasedQueryClient,
+        build_surface: F,
+    ) -> Result<Self, SsrError>
+    where
+        F: FnOnce(ErasedQueryClient) -> ReactiveSurface,
+    {
+        register_web_html_tables();
+        let registry = SsrBoundaryRegistry::new();
+        let mut surface = build_surface(client.clone());
+        surface.in_root_scope(|| {
+            provide_context_in_scope(ScopeId::ROOT, registry.clone());
+        });
+
+        let mut backend = (page.web_backend)();
+        let mut frame_id: u64 = 1;
+        flush_reactive_until_quiescent(&mut surface, &mut backend, &mut frame_id)?;
+
+        let mut shell_out = backend.render_ssr_streaming_shell(surface.store())?;
+        let has_unresolved_boundary = registry.boundaries().iter().any(|e| e.is_pending());
+        if shell_out.pending_slots.is_empty() && !has_unresolved_boundary {
+            let dehydrated = client.dehydrate_bytes()?;
+            let state_snapshot = surface.dump_all_state();
+            let html = render_fast_path_html(
+                page,
+                &backend,
+                surface.store(),
+                Some(&dehydrated),
+                &state_snapshot,
+            );
+            return Ok(Self::FastPath {
+                status: page.status,
+                body: Bytes::from(html),
+            });
+        }
+
+        let pending_handles = registry.begin_streaming();
+        #[cfg(debug_assertions)]
+        for slot in &shell_out.pending_slots {
+            debug_assert!(
+                registry.entry(&slot.slot_id).is_none_or(|e| e.is_pending()),
+                "streaming shell slot `{}` must remain pending after begin_streaming()",
+                slot.slot_id
+            );
+        }
+
+        let initial_snapshot = surface.dump_all_state();
+        let mut cursor = DehydrateCursor::new();
+        let seq0 = client.dehydrate_initial_stream_chunk(&pending_handles, &mut cursor)?;
+        let seq0_b64 = BASE64_STANDARD.encode(&seq0);
+        let (session, initial_bytes) =
+            prepare_streaming_session(page, &shell_out, Some(&seq0_b64), &initial_snapshot)?;
+        let pending_slots = core::mem::take(&mut shell_out.pending_slots);
+
+        Ok(Self::Streaming(Box::new(SsrStreamState {
+            status: page.status,
+            surface,
+            backend,
+            frame_id,
+            shell_out,
+            session,
+            pending_slots,
+            scan_cursor: 0,
+            last_emitted_snapshot: initial_snapshot,
+            initial_bytes: Some(initial_bytes),
+            query: Some(QueryStreamContext {
+                client,
+                registry,
+                cursor,
+                next_seq: 1,
+            }),
+        })))
+    }
+}
+
+impl SsrStreamState {
+    #[inline]
+    pub(crate) fn status(&self) -> StatusCode {
+        self.status
+    }
+
+    #[inline]
+    pub(crate) fn take_initial_bytes(&mut self) -> Bytes {
+        self.initial_bytes.take().unwrap_or_default()
+    }
+
+    #[inline]
+    pub(crate) fn is_done(&self) -> bool {
+        self.pending_slots.is_empty()
+    }
+
+    #[inline]
+    pub(crate) fn wait_for_work(&self) -> WaitForWork {
+        self.surface.wait_for_work()
+    }
+
+    /// Reconciles newly ready reactive work and resets the pending-slot scan cursor.
+    pub(crate) fn flush_quiescent(&mut self) -> Result<(), SsrError> {
+        self.scan_cursor = 0;
+        flush_reactive_until_quiescent(&mut self.surface, &mut self.backend, &mut self.frame_id)
+    }
+
+    /// Produces the next resolved slot chunk (atomic `NV0Q` delta + `StateSlab` diff + `<div slot>`)
+    /// from the current scan pass, or `Ok(None)` when all remaining slots are still pending.
+    pub(crate) fn next_ready_chunk(&mut self) -> Result<Option<ReadySlotChunk>, SsrError> {
+        while self.scan_cursor < self.pending_slots.len() {
+            let slot = &self.pending_slots[self.scan_cursor];
+            match self.backend.stream_slot_state(
+                self.surface.store(),
+                slot.parent_node_id,
+                &slot.slot_id,
+            ) {
+                StreamSlotState::Unmounted => {
+                    self.pending_slots.remove(self.scan_cursor);
+                    continue;
+                }
+                StreamSlotState::Pending => {
+                    self.scan_cursor += 1;
+                    continue;
+                }
+                StreamSlotState::Resolved => {}
+            }
+
+            if let Some(q) = self.query.as_ref() {
+                let reg_ready = q
+                    .registry
+                    .entry(&slot.slot_id)
+                    .is_none_or(|entry| entry.is_ready_to_flush());
+                if !reg_ready {
+                    self.scan_cursor += 1;
+                    continue;
+                }
+            }
+
+            let slot = self.pending_slots.remove(self.scan_cursor);
+            let slot_chunk = if let Some(q) = self.query.as_mut() {
+                let handles = q
+                    .registry
+                    .entry(&slot.slot_id)
+                    .map(|entry| entry.query_handles())
+                    .unwrap_or_default();
+                q.registry.mark_flushed(&slot.slot_id);
+                let delta_nv0q = q.client.dehydrate_handles_delta(&handles, &mut q.cursor)?;
+                let delta_dom = self.backend.render_ssr_subtree_delta(
+                    self.surface.store(),
+                    slot.parent_node_id,
+                    &mut self.shell_out.style_tracker,
+                );
+                let b64 = (nv0q_entry_count(&delta_nv0q).unwrap_or(0) > 0)
+                    .then(|| BASE64_STANDARD.encode(&delta_nv0q));
+                let payload = b64.as_deref().map(|b| (q.next_seq, b));
+                let chunk = self
+                    .session
+                    .resolve_slot_delta(&slot.slot_id, &delta_dom, payload)?;
+                if payload.is_some() {
+                    q.next_seq = q.next_seq.saturating_add(1);
+                }
+                chunk
+            } else {
+                let delta_dom = self.backend.render_ssr_subtree_delta(
+                    self.surface.store(),
+                    slot.parent_node_id,
+                    &mut self.shell_out.style_tracker,
+                );
+                self.session
+                    .resolve_slot_delta(&slot.slot_id, &delta_dom, None)?
+            };
+
+            let current_snapshot = self.surface.dump_all_state();
+            let (bytes, snapshot) = prepend_snapshot_if_changed(
+                current_snapshot,
+                &self.last_emitted_snapshot,
+                slot_chunk,
+            );
+            return Ok(Some(ReadySlotChunk { bytes, snapshot }));
+        }
+        Ok(None)
+    }
+
+    /// Records that a [`ReadySlotChunk`]'s `StateSlab` snapshot was accepted by the output sink.
+    #[inline]
+    pub(crate) fn ack_chunk(&mut self, snapshot: Option<Vec<u8>>) {
+        if let Some(snap) = snapshot {
+            self.last_emitted_snapshot = snap;
+        }
+    }
+
+    /// Finalizes the streaming session (`<template data-nv-stream-end></template></body></html>`),
+    /// prepending any un-emitted `StateSlab` diff atomically.
+    pub(crate) fn finish_trailer(&mut self) -> Option<Bytes> {
+        let trailer = self.session.finish().ok()?;
+        let final_snapshot = self.surface.dump_all_state();
+        let (bytes, _) = prepend_snapshot_if_changed(
+            final_snapshot,
+            &self.last_emitted_snapshot,
+            trailer,
+        );
+        Some(bytes)
+    }
+}

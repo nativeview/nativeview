@@ -412,12 +412,9 @@
       },
       {
         "id": "ssr",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
-        "summary": "Dedicated !Send LocalSet worker pool driving ReactiveSurface + WebBackend over Hyper HttpBody: adaptive Light-DOM Full fast path, out-of-order DSD streaming with atomic NV0Q v2 + slot deltas, immediate TCP disconnect cancellation, strict zero-inline-JS CSP nonce support, and 9-suite live Chrome CDP E2E.",
-        "gaps": [
-          "Edge wasm32-wasip2 streaming SSR runtime adapter remains deferred."
-        ]
+        "summary": "Single-source sans-I/O streaming SSR state machine (PreparedSsr/SsrStreamState) driving ReactiveSurface + WebBackend across both dedicated !Send Tokio LocalSet Hyper pools (feature = \"hyper\", default) and zero-Tokio WASI Preview 2 edge runtimes (feature = \"wasip2\", handle_ssr_exchange, handle_ssr_query_exchange, export_nv_wasip2_ssr_handler!): adaptive Light-DOM Full fast path, out-of-order DSD streaming with atomic NV0Q v2 + StateSlab + slot deltas, immediate TCP/stream disconnect cancellation, strict zero-inline-JS CSP nonce support, MockWasiExchange + wasm32-wasip2 clippy verification, and 9-suite live Chrome CDP E2E."
       },
       {
         "id": "sync",
