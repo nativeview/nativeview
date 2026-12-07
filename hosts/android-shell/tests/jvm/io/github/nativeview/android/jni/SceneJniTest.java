@@ -525,9 +525,9 @@ public final class SceneJniTest {
             @Override
             public void measureParagraph(
                     String text, int[] runStarts, int[] runEnds, float[] fontSizes, int[] fontWeights,
-                    int[] fontStyles, String[] fontFamilies, float[] letterSpacings, float[] lineHeights,
-                    int[] lineHeightUnits, int textAlign, int baseDirection, int maxLines, int whiteSpace,
-                    int wordBreak, int overflowWrap, float maxWidth, float[] out) {
+                    int[] fontStyles, String[] fontFamilies, String[] fontVariations, float[] letterSpacings,
+                    float[] lineHeights, int[] lineHeightUnits, int textAlign, int baseDirection, int maxLines,
+                    int whiteSpace, int wordBreak, int overflowWrap, float maxWidth, float[] out) {
                 if ("Hello NV".equals(text)) {
                     seenAlign[0] = textAlign;
                     seenDir[0] = baseDirection;

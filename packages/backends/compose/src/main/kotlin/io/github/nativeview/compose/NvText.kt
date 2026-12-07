@@ -54,6 +54,19 @@ internal fun composeFontVariationSettings(fv: FontVariations?): FontVariation.Se
     return FontVariation.Settings(*settings)
 }
 
+private data class VarFontKey(
+    val deviceName: String,
+    val weight: Int,
+    val style: FontStyle,
+    val variationSettings: FontVariation.Settings,
+)
+
+private const val MAX_VAR_FONT_CACHE = 64
+private val varFontFamilyCache = object : LinkedHashMap<VarFontKey, FontFamily>(MAX_VAR_FONT_CACHE, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<VarFontKey, FontFamily>): Boolean =
+        size > MAX_VAR_FONT_CACHE
+}
+
 internal fun composeFontFamily(
     fontFamily: String?,
     weight: FontWeight = FontWeight.Normal,
@@ -62,14 +75,20 @@ internal fun composeFontFamily(
 ): FontFamily? {
     if (variationSettings != null) {
         val deviceName = resolveDeviceFontFamilyName(fontFamily)
-        return FontFamily(
-            Font(
-                familyName = DeviceFontFamilyName(deviceName),
-                weight = weight,
-                style = style,
-                variationSettings = variationSettings,
-            ),
-        )
+        val key = VarFontKey(deviceName, weight.weight, style, variationSettings)
+        synchronized(varFontFamilyCache) {
+            varFontFamilyCache[key]?.let { return it }
+            val created = FontFamily(
+                Font(
+                    familyName = DeviceFontFamilyName(deviceName),
+                    weight = weight,
+                    style = style,
+                    variationSettings = variationSettings,
+                ),
+            )
+            varFontFamilyCache[key] = created
+            return created
+        }
     }
     if (fontFamily.isNullOrBlank()) return null
     var pos = 0
@@ -161,11 +180,22 @@ internal fun NvLeafText(node: NvNode, base: Modifier, visible: Boolean, density:
     val style = node.textStyle.toCompose(density, fontScale)
     if (visible && isTextSelectable(node.textStyle.userSelect)) {
         SelectionContainer(modifier = base) {
-            if (node.runs.isNotEmpty()) BasicText(node.runs.toAnnotatedString(density, fontScale, node.textStyle.fontVariations), Modifier.fillMaxSize(), style = style)
-            else BasicText(node.text, Modifier.fillMaxSize(), style = style)
+            if (node.runs.isNotEmpty()) {
+                BasicText(
+                    node.runs.toAnnotatedString(density, fontScale, node.textStyle.fontFamily, node.textStyle.fontVariations),
+                    Modifier.fillMaxSize(),
+                    style = style,
+                )
+            } else {
+                BasicText(node.text, Modifier.fillMaxSize(), style = style)
+            }
         }
     } else if (node.runs.isNotEmpty()) {
-        BasicText(node.runs.toAnnotatedString(density, fontScale, node.textStyle.fontVariations), base, style = style)
+        BasicText(
+            node.runs.toAnnotatedString(density, fontScale, node.textStyle.fontFamily, node.textStyle.fontVariations),
+            base,
+            style = style,
+        )
     } else {
         BasicText(node.text, base, style = style)
     }
@@ -184,14 +214,15 @@ internal fun NvOwnText(node: NvNode, visible: Boolean, density: Density, fontSca
     }
 }
 
-/** Compiled multi-run paragraph → Compose [AnnotatedString] with per-run colors, backgrounds, fonts, and decorations. */
+/** Compiled multi-run paragraph → Compose [AnnotatedString] with per-run colors, backgrounds, fonts, variations, and decorations. */
 internal fun List<NvTextRun>.toAnnotatedString(
     density: Density,
     fontScale: Float = 1f,
-    fontVariations: FontVariations? = null,
+    rootFontFamily: String = "",
+    rootFontVariations: FontVariations? = null,
 ): AnnotatedString = with(density) {
     val scale = sanitizeFontScale(fontScale)
-    val varSettings = composeFontVariationSettings(fontVariations)
+    val rootHasVars = rootFontVariations != null && !rootFontVariations.isEmpty()
     buildAnnotatedString {
         for (run in this@toAnnotatedString) {
             val start = length
@@ -203,7 +234,14 @@ internal fun List<NvTextRun>.toAnnotatedString(
             if ((run.decoration and NvTables.Values.TextDecoration.LINE_THROUGH) != 0) decos.add(TextDecoration.LineThrough)
             val weight = FontWeight(run.fontWeight.coerceIn(1, 1000))
             val style = if (run.italic) FontStyle.Italic else FontStyle.Normal
-            val fam = if (run.fontFamily.isNotEmpty()) composeFontFamily(run.fontFamily, weight, style, varSettings) else null
+            val runVarSettings = composeFontVariationSettings(run.fontVariations)
+            val effFamily = run.fontFamily.ifEmpty { rootFontFamily }
+            val fam = when {
+                runVarSettings != null -> composeFontFamily(effFamily, weight, style, runVarSettings)
+                rootHasVars -> composeFontFamily(effFamily, weight, style, null) ?: FontFamily.Default
+                run.fontFamily.isNotEmpty() -> composeFontFamily(run.fontFamily, weight, style, null)
+                else -> null
+            }
             addStyle(
                 SpanStyle(
                     color = if (run.hidden) Color.Transparent else argb(run.color),
@@ -264,6 +302,7 @@ class NvComposeTextMeasurer(
         fontWeights: IntArray,
         fontStyles: IntArray,
         fontFamilies: Array<String>,
+        fontVariations: Array<String>,
         letterSpacings: FloatArray,
         lineHeights: FloatArray,
         lineHeightUnits: IntArray,
@@ -281,7 +320,7 @@ class NvComposeTextMeasurer(
             return
         }
         val (annotated, baseStyle) = buildParagraphAnnotated(
-            text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, fontFamilies,
+            text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, fontFamilies, fontVariations,
             letterSpacings, lineHeights, lineHeightUnits, textAlign, baseDirection,
         )
         val noWrap = whiteSpace == NvTables.Values.WhiteSpace.NO_WRAP || whiteSpace == NvTables.Values.WhiteSpace.PRE
@@ -312,6 +351,7 @@ class NvComposeTextMeasurer(
         fontWeights: IntArray,
         fontStyles: IntArray,
         fontFamilies: Array<String>,
+        fontVariations: Array<String>,
         letterSpacings: FloatArray,
         lineHeights: FloatArray,
         lineHeightUnits: IntArray,
@@ -327,7 +367,7 @@ class NvComposeTextMeasurer(
     ): Int {
         if (text.isEmpty() || runStarts.isEmpty() || !x.isFinite() || !y.isFinite() || x < 0f || y < 0f) return 0
         val (annotated, baseStyle) = buildParagraphAnnotated(
-            text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, fontFamilies,
+            text, runStarts, runEnds, fontSizes, fontWeights, fontStyles, fontFamilies, fontVariations,
             letterSpacings, lineHeights, lineHeightUnits, textAlign, baseDirection,
         )
         val noWrap = whiteSpace == NvTables.Values.WhiteSpace.NO_WRAP || whiteSpace == NvTables.Values.WhiteSpace.PRE
@@ -371,6 +411,7 @@ class NvComposeTextMeasurer(
         fontWeights: IntArray,
         fontStyles: IntArray,
         fontFamilies: Array<String>,
+        fontVariations: Array<String>,
         letterSpacings: FloatArray,
         lineHeights: FloatArray,
         lineHeightUnits: IntArray,
@@ -380,11 +421,14 @@ class NvComposeTextMeasurer(
         val scale = fontScale
         val baseSize = (if (fontSizes[0].isFinite() && fontSizes[0] > 0f) fontSizes[0] else SceneSemantics.DEFAULT_FONT_SIZE) * scale
         val baseLh = resolvedLineHeight(baseSize, lineHeights[0], lineHeightUnits[0], scale)
-        val baseFamily = if (fontFamilies.isNotEmpty()) composeFontFamily(fontFamilies[0]) else null
+        val baseWeight = FontWeight(fontWeights[0].coerceIn(1, 1000))
+        val baseFontStyle = if (fontStyles[0] != NvTables.Values.FontStyle.NORMAL) FontStyle.Italic else FontStyle.Normal
+        val baseFv = if (fontVariations.isNotEmpty()) composeFontVariationSettings(FontVariations.parseSettings(fontVariations[0])) else null
+        val baseFamily = composeFontFamily(if (fontFamilies.isNotEmpty()) fontFamilies[0] else null, baseWeight, baseFontStyle, baseFv)
         val baseStyle = TextStyle(
             fontSize = baseSize.dp.toSp(),
-            fontWeight = FontWeight(fontWeights[0].coerceIn(1, 1000)),
-            fontStyle = if (fontStyles[0] != NvTables.Values.FontStyle.NORMAL) FontStyle.Italic else FontStyle.Normal,
+            fontWeight = baseWeight,
+            fontStyle = baseFontStyle,
             fontFamily = baseFamily,
             textAlign = composeTextAlign(textAlign),
             textDirection = composeTextDirection(baseDirection),
@@ -397,13 +441,22 @@ class NvComposeTextMeasurer(
                 val end = runEnds[k].coerceIn(start, text.length)
                 if (end <= start) continue
                 val fs = (if (fontSizes[k].isFinite() && fontSizes[k] > 0f) fontSizes[k] else SceneSemantics.DEFAULT_FONT_SIZE) * scale
-                val fam = if (k < fontFamilies.size) composeFontFamily(fontFamilies[k]) else null
+                val w = FontWeight(fontWeights[k].coerceIn(1, 1000))
+                val st = if (fontStyles[k] != NvTables.Values.FontStyle.NORMAL) FontStyle.Italic else FontStyle.Normal
+                val runFv = if (k < fontVariations.size) composeFontVariationSettings(FontVariations.parseSettings(fontVariations[k])) else null
+                val rawFam = if (k < fontFamilies.size) fontFamilies[k] else ""
+                val fam = when {
+                    runFv != null -> composeFontFamily(rawFam, w, st, runFv)
+                    baseFv != null -> composeFontFamily(rawFam, w, st, null) ?: FontFamily.Default
+                    rawFam.isNotEmpty() -> composeFontFamily(rawFam, w, st, null)
+                    else -> null
+                }
                 val ls = if (letterSpacings[k].isFinite() && letterSpacings[k] != 0f) (letterSpacings[k] * scale).dp.toSp() else TextUnit.Unspecified
                 addStyle(
                     SpanStyle(
                         fontSize = fs.dp.toSp(),
-                        fontWeight = FontWeight(fontWeights[k].coerceIn(1, 1000)),
-                        fontStyle = if (fontStyles[k] != NvTables.Values.FontStyle.NORMAL) FontStyle.Italic else FontStyle.Normal,
+                        fontWeight = w,
+                        fontStyle = st,
                         fontFamily = fam,
                         letterSpacing = ls,
                     ),

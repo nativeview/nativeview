@@ -132,8 +132,9 @@ final class NvViewStyle {
             st.lastBgFillRes = bgFillRes;
         }
         final BackgroundFill fill = st.bgFill;
-        final boolean hasWideBg = fill != null && fill.isWideSolid() && fill.hasVisibleAlpha();
-        final int effBg = fill != null && fill.isSolid() ? fill.solidRgba : bg;
+        final boolean isWideSolid = fill != null && fill.isWideSolid();
+        final boolean hasWideBg = isWideSolid && fill.hasVisibleAlpha();
+        final int effBg = isWideSolid ? 0 : (fill != null && fill.isSolid() ? fill.solidRgba : bg);
         final boolean clipsOverflow = v.u32(row, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
                 || v.u32(row, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE;
         final int outline = v.color(row, NvTables.Visual.OUTLINE_COLOR);
@@ -270,12 +271,19 @@ final class NvViewStyle {
             if (idx <= SceneSemantics.ROOT_INDEX || s.isInline(idx)) continue;
             if ((n.style.lastBgFillRes != 0 && s.isResourceDirty(n.style.lastBgFillRes))
                     || (n.style.lastClipPathRes != 0 && s.isResourceDirty(n.style.lastClipPathRes))) {
-                applyBox(n.view, n.style, t, s, idx, density, false, false, surface);
+                final boolean isNative = n.component instanceof NvAndroidNativeViewComponent;
+                final boolean skipBgAlpha = isNative
+                        && ((NvAndroidNativeViewComponent) n.component).ownsVisualStyle(n.componentSubtag);
+                applyBox(n.view, n.style, t, s, idx, density, isNative, skipBgAlpha, surface);
             }
             if (n.view instanceof NvTextView) {
-                final int fvRes = ((NvTextView) n.view).lastFontVarRes();
+                final NvTextView tv = (NvTextView) n.view;
+                final int fvRes = tv.lastFontVarRes();
                 if (fvRes != 0 && s.isResourceDirty(fvRes)) {
-                    applyText((TextView) n.view, st.resolve(s, t, idx), s.facts().layoutDirectionAt(idx), fontScale, s, surface);
+                    applyText(tv, st.resolve(s, t, idx), s.facts().layoutDirectionAt(idx), fontScale, s, surface);
+                }
+                if (tv.hasDirtyRunFontVar(s)) {
+                    syncLeafText(tv, s, t, idx, density, fontScale, surface);
                 }
             }
             if (n.ownText instanceof NvTextView) {
@@ -419,7 +427,7 @@ final class NvViewStyle {
         }
     }
 
-    static void syncLeafText(TextView tv, SceneReader s, Tables tables, int i, float density, float fontScale) {
+    static void syncLeafText(TextView tv, SceneReader s, Tables tables, int i, float density, float fontScale, FrameHost surface) {
         final int pSlot = s.paragraphSlot(i);
         final NvTextView nvTv = tv instanceof NvTextView ? (NvTextView) tv : null;
         if (pSlot >= 0) {
@@ -427,15 +435,24 @@ final class NvViewStyle {
             applyParagraphLayout(tv, ps.textAlign(pSlot), ps.baseDirection(pSlot));
             final int rOff = ps.runOffset(pSlot), rLen = ps.runCount(pSlot);
             if (rLen > 0) {
-                if (nvTv != null) nvTv.setPlainTextMode(false);
-                tv.setText(NvTextView.buildParagraphSpannable(ps, pSlot, rOff, rLen, density, fontScale));
+                if (nvTv != null) {
+                    nvTv.setPlainTextMode(false);
+                    nvTv.recordRunFontVarRes(ps, rOff, rLen);
+                }
+                tv.setText(NvTextView.buildParagraphSpannable(ps, pSlot, rOff, rLen, density, fontScale, surface));
             } else {
-                if (nvTv != null) nvTv.setPlainTextMode(true);
+                if (nvTv != null) {
+                    nvTv.setPlainTextMode(true);
+                    nvTv.clearRunFontVarRes();
+                }
                 final String text = ps.text(pSlot);
                 if (!text.contentEquals(tv.getText())) tv.setText(text);
             }
         } else {
-            if (nvTv != null) nvTv.setPlainTextMode(true);
+            if (nvTv != null) {
+                nvTv.setPlainTextMode(true);
+                nvTv.clearRunFontVarRes();
+            }
             final String text = s.text(tables.text, s.rowOf(tables.text, i), NvTables.Text.TEXT);
             if (!text.contentEquals(tv.getText())) tv.setText(text);
         }

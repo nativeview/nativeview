@@ -331,6 +331,8 @@ object NvSceneCapture {
                         runs = List(rLen) { k ->
                             val idx = rOff + k
                             val fs = ps.runFontSize(idx)
+                            val runFvResId = ps.runFontVariations(idx)
+                            val runFv = decodeFontVariations(runFvResId, resources)
                             NvTextRun(
                                 text = ps.runText(pSlot, idx),
                                 color = ps.runColor(idx),
@@ -342,6 +344,8 @@ object NvSceneCapture {
                                 decoration = ps.runTextDecoration(idx),
                                 hidden = (ps.runFlags(idx) and NvRuntimeAbi.TEXT_RUN_FLAG_HIDDEN) != 0,
                                 fontFamily = ps.runFontFamily(idx),
+                                fontVariations = runFv,
+                                fontVariationsResId = runFvResId,
                             )
                         }
                     }
@@ -455,10 +459,7 @@ object NvSceneCapture {
         val fv = when {
             fvResId == 0 -> null
             prev != null && prev.fontVariationsResId == fvResId && reusable(fvResId) -> prev.fontVariations
-            else -> resources.resource(fvResId)
-                ?.takeIf { it.kind == FontVariations.KIND }
-                ?.let { FontVariations.decode(it.bytes) }
-                ?.takeIf { !it.isEmpty() }
+            else -> decodeFontVariations(fvResId, resources)
         }
         return NvTextStyle(
             color = st.color, fontSize = st.fontSize, fontWeight = st.fontWeight, italic = st.italic,
@@ -466,6 +467,16 @@ object NvSceneCapture {
             fontVariations = fv, fontVariationsResId = fvResId,
         )
     }
+
+    private fun decodeFontVariations(resId: Int, resources: NvResourceLookup): FontVariations? =
+        if (resId == 0) {
+            null
+        } else {
+            resources.resource(resId)
+                ?.takeIf { it.kind == FontVariations.KIND }
+                ?.let { FontVariations.decode(it.bytes) }
+                ?.takeIf { !it.isEmpty() }
+        }
 
     private fun semantics(s: SceneReader, t: Tables, i: Int, disabled: Boolean): NvSemantics {
         val testRow = s.rowOf(t.debugId, i)

@@ -60,6 +60,7 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
     private int lastBaseDir = Integer.MIN_VALUE;
     private int lastFontVarRes;
     private String lastFontVarSettings;
+    private int[] lastRunFontVarRes;
     private float resolvedFontSizeDp;
     private int resolvedFontWeight = 400;
     private boolean resolvedItalic;
@@ -112,6 +113,7 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
             resolvedFontSizeDp = st.fontSize;
             layoutChanged = true;
         }
+        boolean typefaceChanged = false;
         if (!styleInitialized || lastFontWeight != st.fontWeight || lastItalic != st.italic
                 || !lastFontFamily.equals(family)) {
             setTypeface(NvTextMeasurer.typeface(st.fontWeight, st.italic, family));
@@ -121,6 +123,7 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
             resolvedFontWeight = st.fontWeight;
             resolvedItalic = st.italic;
             resolvedFontFamily = family;
+            typefaceChanged = true;
             layoutChanged = true;
         }
         if (!styleInitialized || lastLetterSpacingBits != lsBits) {
@@ -131,6 +134,8 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
         }
         if (applyFontVariationsIfChanged(st.fontVariations, s, surface)) {
             layoutChanged = true;
+        } else if (typefaceChanged && lastFontVarSettings != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            setFontVariationSettings(lastFontVarSettings);
         }
         if (applyParagraphLayoutIfChanged(st.align, baseDir)) {
             layoutChanged = true;
@@ -221,7 +226,32 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
         lastAlign = Integer.MIN_VALUE;
         lastBaseDir = Integer.MIN_VALUE;
         lastFontVarRes = 0;
+        lastFontVarSettings = null;
+        lastRunFontVarRes = null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setFontVariationSettings(null);
         clearHandedOffLayout();
+    }
+
+    void recordRunFontVarRes(ParagraphSlabs ps, int rOff, int rLen) {
+        boolean any = false;
+        for (int k = 0; k < rLen; k++) {
+            if (ps.runFontVariations(rOff + k) != 0) { any = true; break; }
+        }
+        if (!any) { lastRunFontVarRes = null; return; }
+        final int[] ids = new int[rLen];
+        for (int k = 0; k < rLen; k++) ids[k] = ps.runFontVariations(rOff + k);
+        lastRunFontVarRes = ids;
+    }
+
+    void clearRunFontVarRes() { lastRunFontVarRes = null; }
+
+    boolean hasDirtyRunFontVar(SceneReader s) {
+        final int[] ids = lastRunFontVarRes;
+        if (ids == null) return false;
+        for (int id : ids) {
+            if (id != 0 && s.isResourceDirty(id)) return true;
+        }
+        return false;
     }
 
     boolean hasHandedOffLayout() {
@@ -268,9 +298,9 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
         super.onDraw(canvas);
     }
 
-    /** Multi-run paragraph {@link SpannableStringBuilder} with per-run colors, backgrounds, fonts, and decorations. */
+    /** Multi-run paragraph {@link SpannableStringBuilder} with per-run colors, backgrounds, fonts, variations, and decorations. */
     static SpannableStringBuilder buildParagraphSpannable(
-            ParagraphSlabs ps, int pSlot, int rOff, int rLen, float density, float fontScale) {
+            ParagraphSlabs ps, int pSlot, int rOff, int rLen, float density, float fontScale, FrameHost surface) {
         final SpannableStringBuilder sb = new SpannableStringBuilder();
         for (int k = 0; k < rLen; k++) {
             final int idx = rOff + k;
@@ -286,11 +316,19 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
             if (!hidden && (bg >>> 24) != 0) {
                 sb.setSpan(new BackgroundColorSpan(Rgba.toArgb(bg)), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
+            String fvSettings = null;
+            final int fvRes = ps.runFontVariations(idx);
+            if (fvRes != 0 && surface != null) {
+                final ByteBuffer raw = surface.resource(fvRes);
+                final FontVariations fv = raw != null && FontVariations.KIND.equals(surface.resourceKind())
+                        ? FontVariations.decode(raw) : null;
+                if (fv != null) fvSettings = fv.toAndroidSettings();
+            }
             sb.setSpan(
                     new RunMetricSpan(
                             ps.runFontSize(idx), ps.runFontWeight(idx),
                             ps.runFontStyle(idx) != NvTables.Values.FontStyle.NORMAL,
-                            ps.runFontFamily(idx), ps.runLetterSpacing(idx), density, fontScale),
+                            ps.runFontFamily(idx), fvSettings, ps.runLetterSpacing(idx), density, fontScale),
                     start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             final int deco = ps.runTextDecoration(idx);
             if ((deco & NvTables.Values.TextDecoration.UNDERLINE) != 0) {
@@ -309,14 +347,17 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
         private final int weight;
         private final boolean italic;
         private final String family;
+        final String fontVariations;
         private final float letterSpacingEm;
 
-        RunMetricSpan(float sizeDp, int weight, boolean italic, String family, float letterSpacingDp, float density, float fontScale) {
+        RunMetricSpan(float sizeDp, int weight, boolean italic, String family, String fontVariations,
+                      float letterSpacingDp, float density, float fontScale) {
             final float effSize = Float.isFinite(sizeDp) && sizeDp > 0f ? sizeDp : SceneSemantics.DEFAULT_FONT_SIZE;
             this.sizePx = effSize * density * fontScale;
             this.weight = weight;
             this.italic = italic;
             this.family = family != null ? family : "";
+            this.fontVariations = fontVariations != null && !fontVariations.isEmpty() ? fontVariations : null;
             final float ls = SceneSemantics.finite(letterSpacingDp, 0f);
             this.letterSpacingEm = ls != 0f && effSize > 0f ? ls / effSize : 0f;
         }
@@ -327,13 +368,15 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
         private void apply(TextPaint tp) {
             tp.setTextSize(sizePx);
             tp.setTypeface(NvTextMeasurer.typeface(weight, italic, family));
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) tp.setFontVariationSettings(fontVariations);
             if (letterSpacingEm != 0f) tp.setLetterSpacing(letterSpacingEm);
         }
     }
 
     static SpannableStringBuilder buildMeasureSpannable(
             String text, int[] runStarts, int[] runEnds, float[] fontSizes, int[] fontWeights,
-            int[] fontStyles, String[] fontFamilies, float[] letterSpacings, float density, float fontScale) {
+            int[] fontStyles, String[] fontFamilies, String[] fontVariations, float[] letterSpacings,
+            float density, float fontScale) {
         final SpannableStringBuilder sb = new SpannableStringBuilder(text);
         final int len = text.length();
         for (int k = 0; k < runStarts.length; k++) {
@@ -341,9 +384,10 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
             final int end = Math.max(start, Math.min(runEnds[k], len));
             if (end <= start) continue;
             final String family = fontFamilies != null && k < fontFamilies.length ? fontFamilies[k] : "";
+            final String fv = fontVariations != null && k < fontVariations.length ? fontVariations[k] : null;
             sb.setSpan(
                     new RunMetricSpan(fontSizes[k], fontWeights[k], fontStyles[k] != NvTables.Values.FontStyle.NORMAL,
-                            family, letterSpacings[k], density, fontScale),
+                            family, fv, letterSpacings[k], density, fontScale),
                     start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         return sb;

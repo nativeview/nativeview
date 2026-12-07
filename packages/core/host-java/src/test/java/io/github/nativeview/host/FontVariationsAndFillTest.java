@@ -53,6 +53,10 @@ final class FontVariationsAndFillTest {
         final int trickyAndroid = FontVariations.tag("a'\\z");
         final FontVariations andEsc = FontVariations.of(new int[] {trickyAndroid}, new float[] {2f});
         c.eq(andEsc.toAndroidSettings(), "'a\\'\\\\z' 2", "Android escaping");
+        c.that(fv.equals(FontVariations.parseSettings(fv.toCssString())), "parseSettings round-trips CSS");
+        c.that(fv.equals(FontVariations.parseSettings(fv.toAndroidSettings())), "parseSettings round-trips Android");
+        c.that(FontVariations.EMPTY.equals(FontVariations.parseSettings("")), "parseSettings empty -> EMPTY");
+        c.that(FontVariations.EMPTY.equals(FontVariations.parseSettings("normal")), "parseSettings normal -> EMPTY");
 
         // Cap at MAX_AXES = 32.
         final int[] manyTags = new int[35];
@@ -97,11 +101,25 @@ final class FontVariationsAndFillTest {
             c.that(ws.equals(dec), "WideSolid round-trip " + cs);
         }
 
-        // Vivid Display P3 red maps to strong red in sRGB ARGB fallback.
+        // Out-of-gamut colors use CSS Color 4 OKLab chroma bisection matching Rust/C++ (Finding #14).
         final BackgroundFill p3Red = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.DISPLAY_P3, 1f, 0f, 0f, 1f);
         final int p3Argb = p3Red.toSrgbArgb();
-        c.that(((p3Argb >>> 24) & 0xFF) == 255 && ((p3Argb >>> 16) & 0xFF) == 255
-                && ((p3Argb >>> 8) & 0xFF) == 0 && (p3Argb & 0xFF) == 0, "P3 red fallback ARGB");
+        c.that(((p3Argb >>> 24) & 0xFF) == 255
+                && Math.abs(((p3Argb >>> 16) & 0xFF) - 255) <= 1
+                && Math.abs(((p3Argb >>> 8) & 0xFF) - 52) <= 1
+                && Math.abs((p3Argb & 0xFF) - 40) <= 1, "P3 red OKLab gamut-mapped ARGB");
+        final BackgroundFill recGreen = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.REC2020, 0f, 1f, 0f, 1f);
+        final int recArgb = recGreen.toSrgbArgb();
+        c.that(((recArgb >>> 24) & 0xFF) == 255
+                && Math.abs(((recArgb >>> 16) & 0xFF) - 0) <= 1
+                && Math.abs(((recArgb >>> 8) & 0xFF) - 237) <= 1
+                && Math.abs((recArgb & 0xFF) - 126) <= 1, "Rec.2020 green OKLab gamut-mapped ARGB");
+        final BackgroundFill hdrOrange = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.LINEAR_SRGB, 2f, 0.5f, 0f, 1f);
+        final int hdrArgb = hdrOrange.toSrgbArgb();
+        c.that(((hdrArgb >>> 24) & 0xFF) == 255
+                && Math.abs(((hdrArgb >>> 16) & 0xFF) - 255) <= 1
+                && Math.abs(((hdrArgb >>> 8) & 0xFF) - 230) <= 1
+                && Math.abs((hdrArgb & 0xFF) - 212) <= 1, "HDR linear-sRGB OKLab gamut-mapped ARGB");
         final float[] lin = new float[3];
         p3Red.toLinearSrgb(lin);
         c.that(lin[0] > 1.0f && lin[1] < 0f, "P3 red extends outside sRGB gamut in linear sRGB");
