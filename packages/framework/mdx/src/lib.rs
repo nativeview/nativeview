@@ -86,7 +86,10 @@ pub use ast::{
 };
 pub use codegen::{SiteCodegenOptions, generate_rust_module};
 pub use frontmatter::parse_frontmatter;
-pub use highlight::{HighlightLine, HighlightSpan, Language, MdxTokenKind, highlight_code};
+pub use highlight::{
+    HighlightLine, HighlightSpan, HighlightTokenRef, Language, MdxTokenKind,
+    each_highlight_token, highlight_code, warm_highlighter,
+};
 pub use inline::{inline_plain_text, parse_inlines};
 pub use nav::{
     MetaEntry, NavLink, NavNode, NavTree, PrevNext, SiteSource, build_navigation, parse_meta_toml,

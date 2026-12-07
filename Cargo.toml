@@ -372,6 +372,7 @@ quote = "1"
 syn = { version = "2.0.119", features = ["full"] }
 toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "serde"] }
 rustc-hash = "2.1.1"
+limn-hl = { version = "0.7", default-features = false, features = ["lang-app", "lang-data", "lang-docs", "lang-js", "lang-scripting", "lang-shell", "lang-systems", "lang-web"] }
 roxmltree = "0.20"
 tungstenite = "0.30.0"
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-ring", "bloom"] }

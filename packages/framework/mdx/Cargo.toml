@@ -15,6 +15,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
+limn-hl = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-hash = { workspace = true }
 nativeview-island = { workspace = true }

@@ -2551,6 +2551,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "limn-hl"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c3ca9a662780eb0a3be69dfd1f02d5c87ab8edaefcdac2b536f1846d12224b86"
+
+[[package]]
 name = "linebender_resource_handle"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4308,6 +4314,7 @@ name = "nativeview-mdx"
 version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
+ "limn-hl",
  "nativeview-codec",
  "nativeview-hash",
  "nativeview-island",

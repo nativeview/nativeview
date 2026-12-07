@@ -11,7 +11,7 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nativeview_mdx::{
         CompileOptions, SearchHitRef, SearchIndex, SearchQueryScratch, SiteSource,
-        compile_document, compile_site,
+        compile_document, compile_site, each_highlight_token, highlight_code, warm_highlighter,
     };
 
     const SAMPLE_MDX: &str = r#"---
@@ -112,6 +112,41 @@ Cross FFI boundaries via flat binary scenes only.
                     &mut hits,
                 );
                 black_box(hits.len())
+            });
+        });
+
+        warm_highlighter();
+        let rust_sample = r#"#[inline]
+pub fn submit_frame(buf: &[u8], flags: u32) -> Result<usize, &'static str> {
+    // Batched zero-copy scene submission
+    if buf.is_empty() {
+        return Err("empty scene buffer");
+    }
+    let mut checksum: u64 = 0;
+    for &byte in buf {
+        checksum = checksum.wrapping_mul(31).wrapping_add(u64::from(byte));
+    }
+    println!("submitted {} bytes (flags={:#x}, ck={:#x})", buf.len(), flags, checksum);
+    Ok(buf.len())
+}
+"#
+        .repeat(16);
+
+        g.bench_function("highlight_limn_streaming_rust_8kb", |b| {
+            b.iter(|| {
+                let mut count = 0usize;
+                each_highlight_token(Some("rust"), black_box(&rust_sample), |tok| {
+                    count += tok.text.len();
+                    black_box(tok.kind);
+                });
+                black_box(count)
+            });
+        });
+
+        g.bench_function("highlight_limn_lines_rust_8kb", |b| {
+            b.iter(|| {
+                let lines = highlight_code(Some("rust"), black_box(&rust_sample), &[1, 5, 10]);
+                black_box(lines.len())
             });
         });
 

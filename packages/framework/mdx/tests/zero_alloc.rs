@@ -4,7 +4,8 @@ use std::hint::black_box;
 use std::sync::Mutex;
 
 use nativeview_mdx::{
-    CompileOptions, SearchHitRef, SearchIndex, SearchQueryScratch, SiteSource, compile_site,
+    CompileOptions, MdxTokenKind, SearchHitRef, SearchIndex, SearchQueryScratch, SiteSource,
+    compile_site, each_highlight_token, warm_highlighter,
 };
 
 use nativeview_test_support::count_allocs;
@@ -185,4 +186,80 @@ fn query_refs_into_matches_query_identically_and_preserves_ranking_contract() {
     index.query_refs_into("uantum", 10, &mut scratch, &mut refs);
     assert_eq!(refs[0].route, "/title-hit");
     assert!((refs[0].score - 1.8).abs() < 1e-6);
+}
+
+#[test]
+fn each_highlight_token_is_zero_alloc_across_languages() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+    warm_highlighter();
+
+    let samples: &[(Option<&str>, &str)] = &[
+        (
+            Some("rust"),
+            "#[inline]\npub fn submit(buf: &[u8]) -> usize {\n    println!(\"len={}\", buf.len());\n    /* nested /* comment */ */\n    buf.len()\n}\n",
+        ),
+        (
+            Some("tsx"),
+            "export const App = ({ count }: { count: number }) => <div className=\"card\">{count + 1}</div>;\n",
+        ),
+        (
+            Some("yaml"),
+            "name: nativeview\nversion: 1\ntags:\n  - rust\n  - wasm\n",
+        ),
+        (
+            Some("toml"),
+            "[package]\nname = \"nativeview-mdx\"\nedition = \"2024\"\n",
+        ),
+        (
+            Some("sql"),
+            "SELECT id, name FROM docs WHERE score >= 42 ORDER BY score DESC;\n",
+        ),
+        (
+            Some("diff"),
+            "@@ -1,2 +1,2 @@\n-old_line()\n+new_line()\n",
+        ),
+        (Some("RUST"), "let x = 10;"),
+        (Some("unknown-super-long-language-tag-over-thirty-two-bytes"), "plain text"),
+        (None, "unlabeled plain code block"),
+    ];
+
+    // Warm once so any lazy grammar compilation is complete.
+    for &(lang, code) in samples {
+        each_highlight_token(lang, code, |tok| {
+            black_box(tok);
+        });
+    }
+
+    let ((token_count, semantic_count, total_bytes), allocs) = count_allocs(|| {
+        let mut tokens = 0usize;
+        let mut semantic = 0usize;
+        let mut bytes = 0usize;
+        for &(lang, code) in black_box(samples) {
+            each_highlight_token(black_box(lang), black_box(code), |tok| {
+                tokens += 1;
+                if tok.kind != MdxTokenKind::Plain {
+                    semantic += 1;
+                }
+                bytes += tok.text.len();
+                black_box(tok);
+            });
+        }
+        (tokens, semantic, bytes)
+    });
+
+    assert_eq!(
+        allocs, 0,
+        "Warm each_highlight_token must perform strictly 0 heap allocations, did {allocs}"
+    );
+    let expected_bytes: usize = samples.iter().map(|(_, c)| c.len()).sum();
+    assert_eq!(
+        total_bytes, expected_bytes,
+        "streaming tokens must cover every input byte contiguously without gaps"
+    );
+    assert!(token_count > 30, "expected tokenized stream, got {token_count}");
+    assert!(
+        semantic_count > 15,
+        "expected semantic highlight tokens, got {semantic_count}"
+    );
 }
