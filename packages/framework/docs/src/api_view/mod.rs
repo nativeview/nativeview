@@ -5,25 +5,26 @@ pub mod crate_page;
 pub mod item;
 pub mod popover;
 pub mod sidebar;
+pub mod signature;
 
 use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_mdx::{ApiIndex, ApiItemKind, ApiRouteMatch, highlight_code};
+use nativeview_mdx::{ApiIndex, ApiItemKind, ApiRouteMatch};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, Display, FlexWrap, OverflowWrap, WhiteSpace};
+use nativeview_tables::tables::{AriaRole, FlexWrap};
 use nativeview_ui::{Separator, Theme, link_href_modifier, use_theme, with_pressable_states};
 use nativeview_view::{AnyView, AriaProps, Match, Node, Text, View, component};
 
 use crate::render::{focusable_mod, html_data_attrs};
 use crate::shell::Breadcrumbs;
 use crate::state::{navigate_to, use_docs_state};
-use crate::theme::syntax_color;
 
 pub use crate_page::ApiCrateView;
 pub use item::ApiItemView;
 pub use popover::ApiInlineCodeLink;
 pub use sidebar::ApiSidebarView;
+pub(crate) use signature::ApiSignatureView;
 
 /// Semantic `(background, border, foreground)` theme colors for an [`ApiItemKind`] badge.
 pub(crate) fn api_kind_tone(kind: ApiItemKind, theme: &Theme) -> (ColorRgba, ColorRgba, ColorRgba) {
@@ -84,74 +85,6 @@ pub(crate) fn ApiKindBadge(kind: ApiItemKind) -> impl View {
                 .font_family(theme.typography.code.family.css())
                 .color(fg)
         }))
-}
-
-/// Syntax-highlighted Rust declaration box used for item signatures, members, and hover cards.
-#[component]
-pub(crate) fn ApiSignatureView(
-    signature: String,
-    #[prop(default = false)] compact: bool,
-) -> impl View {
-    let lines = highlight_code(Some("rust"), &signature, &[]);
-    let line_views: Vec<AnyView> = lines
-        .into_iter()
-        .map(|line| {
-            let spans: Vec<AnyView> = line
-                .tokens
-                .into_iter()
-                .map(|span| {
-                    let kind = span.kind;
-                    AnyView::new(Text(span.text).style(move || {
-                        let theme = use_theme();
-                        let fs = if compact {
-                            theme.typography.label.size
-                        } else {
-                            theme.typography.code.size
-                        };
-                        TypedStyle::new()
-                            .display(Display::Inline)
-                            .font_size(fs)
-                            .font_family(theme.typography.code.family.css())
-                            .white_space(WhiteSpace::PreWrap)
-                            .color(syntax_color(&theme.syntax, kind))
-                    }))
-                })
-                .collect();
-            AnyView::new(
-                Node::new()
-                    .style(move || {
-                        let theme = use_theme();
-                        TypedStyle::new()
-                            .display(Display::Block)
-                            .width_pct(100.0)
-                            .min_width_px(0.0)
-                            .overflow_wrap(OverflowWrap::BreakWord)
-                            .line_height_ratio(theme.typography.code.line_height)
-                    })
-                    .children(spans),
-            )
-        })
-        .collect();
-
-    Node::new()
-        .aria(AriaProps::new().role(AriaRole::CodeBlock))
-        .style(move || {
-            let theme = use_theme();
-            let (px, py, radius) = if compact {
-                (10.0, 7.0, 6.0)
-            } else {
-                (14.0, 11.0, 8.0)
-            };
-            TypedStyle::new()
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .flex_col()
-                .padding_xy(px, py)
-                .radius(radius)
-                .bg(theme.surface.sunken)
-                .border(1.0, theme.border.default)
-        })
-        .children(line_views)
 }
 
 /// Convert rustdoc shortcut intra-doc links (``[`Item::method`]``) into plain inline code spans

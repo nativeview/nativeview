@@ -75,10 +75,23 @@ fn sample_api_index() -> ApiIndex {
                 members: vec![ApiMember {
                     kind: ApiMemberKind::Method,
                     name: "take_photo".into(),
-                    signature: "pub fn take_photo(&self, session_id: u32) -> Option<u64>".into(),
+                    signature:
+                        "pub fn take_photo(&self, mode: CameraResizeMode) -> Option<u64>".into(),
                     summary: "Captures a still photo.".into(),
                     docs: "Triggers an asynchronous still capture.".into(),
                 }],
+            },
+            ApiItem {
+                crate_idx: 1,
+                kind: ApiItemKind::Enum,
+                name: "CameraResizeMode".into(),
+                module_path: String::new(),
+                signature: "pub enum CameraResizeMode".into(),
+                summary: "Preview aspect-fit mode.".into(),
+                docs: "Controls preview scaling.".into(),
+                source_file: "packages/modules/camera/src/table.rs".into(),
+                source_line: 10,
+                members: vec![],
             },
         ],
     }
@@ -259,7 +272,7 @@ fn dynamic_api_index_hydration_upgrades_inline_code_to_links() {
         .load_api_index_bytes(&encoded)
         .expect("bound")
         .expect("decode");
-    assert_eq!(loaded, 2);
+    assert_eq!(loaded, 3);
 
     surface
         .commit_to(FrameId(2), &mut backend)
@@ -270,5 +283,77 @@ fn dynamic_api_index_hydration_upgrades_inline_code_to_links() {
             .find_by_test_id("docs-inline-api-link")
             .is_some(),
         "after api.nv-api loads, inline code should upgrade reactively to API links"
+    );
+}
+
+#[test]
+fn signature_type_cross_references_link_workspace_and_std_types() {
+    let handle = DocsStateHandle::new();
+    let api = Arc::new(sample_api_index());
+    let state = DocsAppState::new(
+        sample_config(handle.clone()),
+        sample_site(),
+        Arc::new(PlaygroundRegistry::new()),
+        DocsHostServices::new(),
+        DocsRoute::new("/docs/api/nativeview-camera/struct.DirectCameraClient"),
+        DocsViewport::desktop_default(),
+    )
+    .with_api_index(api);
+
+    let mut surface = create_docs_surface_with_state(SurfaceId::ROOT, state);
+    let mut backend = WebBackend::new();
+    register_web_html_systems(backend.table_registry_mut());
+    surface
+        .commit_to(FrameId(1), &mut backend)
+        .expect("commit DirectCameraClient page");
+
+    // Workspace type inside method signature resolves to its API route.
+    assert!(
+        has_link_href(
+            surface.store(),
+            "/docs/api/nativeview-camera/enum.CameraResizeMode"
+        ),
+        "expected CameraResizeMode in signature to link to enum.CameraResizeMode"
+    );
+    // Rust stdlib types/primitives inside signature resolve to doc.rust-lang.org/std.
+    assert!(
+        has_link_href(
+            surface.store(),
+            "https://doc.rust-lang.org/std/option/enum.Option.html"
+        ),
+        "expected Option in signature to link to std Option docs"
+    );
+    assert!(
+        has_link_href(
+            surface.store(),
+            "https://doc.rust-lang.org/std/primitive.u64.html"
+        ),
+        "expected u64 in signature to link to std u64 docs"
+    );
+    // Clicking the workspace signature type link navigates directly to that type's API page.
+    let sig_link = surface
+        .store()
+        .find_by_test_id("docs-api-sig-link")
+        .expect("signature type link node");
+    let mut ev = EventBatchBuf::new();
+    ev.push_press(SurfaceId::ROOT, sig_link, TimestampUs(2000), 5.0, 5.0);
+    assert!(surface.dispatch_events(ev.as_validated()));
+    surface
+        .commit_to(FrameId(2), &mut backend)
+        .expect("commit navigated CameraResizeMode page");
+
+    let active_route = handle
+        .read_with(|s| s.active_route.as_str().to_owned())
+        .expect("bound state");
+    assert_eq!(
+        active_route,
+        "/docs/api/nativeview-camera/enum.CameraResizeMode"
+    );
+    assert!(
+        surface
+            .store()
+            .find_by_test_id("docs-api-item-enum-CameraResizeMode")
+            .is_some(),
+        "expected CameraResizeMode API page after clicking signature type link"
     );
 }

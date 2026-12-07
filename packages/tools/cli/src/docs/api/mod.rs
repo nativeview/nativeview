@@ -15,6 +15,7 @@ use crate::cargo_env;
 
 /// Curated default crates indexed when running `cargo nv docs api` without `-p` or `--all`.
 const DEFAULT_API_PACKAGES: &[&str] = &[
+    "nativeview-abi",
     "nativeview-view",
     "nativeview-app",
     "nativeview-reactive",

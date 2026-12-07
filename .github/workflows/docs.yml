@@ -8,10 +8,20 @@ on:
       - "docs/progress.json"
       - "docs/progress-history.jsonl"
       - "benchmarks/**"
+      - "packages/core/abi/src/**"
+      - "packages/core/app/src/**"
+      - "packages/core/reactive/src/**"
+      - "packages/core/store/src/**"
+      - "packages/core/style/src/**"
+      - "packages/core/view/src/**"
+      - "packages/core/view-macros/src/**"
       - "packages/framework/mdx/**"
       - "packages/framework/docs/**"
+      - "packages/framework/ui/src/**"
       - "packages/backends/web/**"
       - "packages/framework/router/**"
+      - "packages/modules/*/docs/**"
+      - "packages/modules/camera/src/**"
       - "packages/modules/charts/**"
       - "packages/modules/progress/**"
       - "packages/modules/gauge/**"
@@ -42,8 +52,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup Rust toolchain (wasm32-unknown-unknown)
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Rust toolchain (pinned via rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@master
         with:
           targets: wasm32-unknown-unknown
 
@@ -112,6 +122,9 @@ jobs:
             echo "git ls-remote origin bench-data failed with exit code $rc" >&2
             exit "$rc"
           fi
+
+      - name: Generate Rust API reference index (api.nv-api)
+        run: cargo run --locked -p nativeview-cli -- docs api
 
       - name: Build static SSR Landing, Docs & Examples site
         run: |

@@ -166,6 +166,75 @@ impl ApiIndex {
         }
     }
 
+    /// Resolve an unqualified Rust type or trait identifier inside a rendered signature (strictly
+    /// `Struct`, `Enum`, `Trait`, or `TypeAlias`, scoped to `preferred_crate` first).
+    #[must_use]
+    pub fn resolve_type_reference(
+        &self,
+        ident: &str,
+        preferred_crate: Option<&str>,
+    ) -> Option<ResolvedApiLink<'_>> {
+        if self.is_empty()
+            || ident.len() < 2
+            || !ident.as_bytes()[0].is_ascii_uppercase()
+            || !is_rust_ident(ident)
+            || IGNORED_IDENTIFIERS.contains(&ident)
+        {
+            return None;
+        }
+        let is_type = |kind: ApiItemKind| {
+            matches!(
+                kind,
+                ApiItemKind::Struct
+                    | ApiItemKind::Enum
+                    | ApiItemKind::Trait
+                    | ApiItemKind::TypeAlias
+            )
+        };
+        if let Some(pref) = preferred_crate
+            && let Some((cidx, _)) = self.crate_by_name(pref)
+        {
+            let mut local: Vec<&ApiItem> = self
+                .items
+                .iter()
+                .filter(|it| {
+                    usize::from(it.crate_idx) == cidx && it.name == ident && is_type(it.kind)
+                })
+                .collect();
+            if !local.is_empty() {
+                local.sort_by_key(|it| item_rank(it, false));
+                return Some(self.build_link(local[0], None));
+            }
+        }
+        let mut matches: Vec<&ApiItem> = self
+            .items
+            .iter()
+            .filter(|it| it.name == ident && is_type(it.kind))
+            .collect();
+        if matches.is_empty() {
+            return None;
+        }
+        if matches.len() == 1 {
+            return Some(self.build_link(matches[0], None));
+        }
+        matches.sort_by_key(|it| {
+            let cname = self.crates[usize::from(it.crate_idx)].name.as_str();
+            let prio = CANONICAL_CRATE_PRIORITY
+                .iter()
+                .position(|&p| p == cname)
+                .unwrap_or(usize::MAX);
+            (prio, item_rank(it, false))
+        });
+        let top_cname = self.crates[usize::from(matches[0].crate_idx)].name.as_str();
+        let first_cidx = matches[0].crate_idx;
+        if CANONICAL_CRATE_PRIORITY.contains(&top_cname)
+            || matches.iter().all(|it| it.crate_idx == first_cidx)
+        {
+            return Some(self.build_link(matches[0], None));
+        }
+        None
+    }
+
     /// Infer the preferred crate Cargo name from a docs content route (e.g.
     /// `"/modules/camera/getting-started"` -> `Some("nativeview-camera")`).
     #[must_use]
@@ -509,5 +578,12 @@ mod tests {
 
         assert!(idx.resolve_inline_code("true", None).is_none());
         assert!(idx.resolve_inline_code("client.take_photo", None).is_none());
+
+        let ty = idx
+            .resolve_type_reference("DirectCameraClient", Some("nativeview-camera"))
+            .expect("resolve struct type ref");
+        assert_eq!(ty.route, "/api/nativeview-camera/struct.DirectCameraClient");
+        assert!(idx.resolve_type_reference("Option", None).is_none());
+        assert!(idx.resolve_type_reference("view", None).is_none());
     }
 }
