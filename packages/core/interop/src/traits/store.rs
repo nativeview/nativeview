@@ -99,6 +99,12 @@ impl TraitStore {
         self.env.get::<K>()
     }
 
+    /// Reads trait `K` only if it is a built-in trait or explicitly stored in the custom map.
+    #[inline]
+    pub fn get_explicit<K: TraitKey>(&self) -> Option<K::Value> {
+        self.env.get_explicit::<K>()
+    }
+
     /// Returns the monotonic revision counter for trait `K` (`0` until changed).
     #[inline]
     pub fn revision<K: TraitKey>(&self) -> u64 {

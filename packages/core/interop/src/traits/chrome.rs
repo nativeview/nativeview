@@ -3,6 +3,9 @@
 //! ([`ChromeRect`], [`WindowChromeHit`], [`WindowControlsSide`], [`TitlebarInsets`],
 //! [`TitlebarHitTestInput`], [`classify_window_chrome_hit`]).
 
+use nativeview_abi::NvLayoutRect;
+
+use super::types::f32_changed;
 use super::{PlatformOs, TraitKey};
 
 /// Standard macOS unified titlebar height in logical points.
@@ -25,7 +28,7 @@ fn finite_non_neg(v: f32) -> f32 {
 
 /// Lightweight C-compatible logical rectangle in window coordinates (zero serde/alloc overhead).
 #[repr(C)]
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct ChromeRect {
     /// Left X origin in logical dp.
     pub x: f32,
@@ -37,6 +40,66 @@ pub struct ChromeRect {
     pub height: f32,
 }
 
+impl PartialEq for ChromeRect {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        !f32_changed(self.x, other.x)
+            && !f32_changed(self.y, other.y)
+            && !f32_changed(self.width, other.width)
+            && !f32_changed(self.height, other.height)
+    }
+}
+
+impl From<NvLayoutRect> for ChromeRect {
+    #[inline]
+    fn from(r: NvLayoutRect) -> Self {
+        Self {
+            x: r.x,
+            y: r.y,
+            width: r.width,
+            height: r.height,
+        }
+    }
+}
+
+impl From<ChromeRect> for NvLayoutRect {
+    #[inline]
+    fn from(r: ChromeRect) -> Self {
+        Self {
+            x: r.x,
+            y: r.y,
+            width: r.width,
+            height: r.height,
+        }
+    }
+}
+
+#[cfg(feature = "window")]
+impl From<crate::window::WindowRect> for ChromeRect {
+    #[inline]
+    fn from(r: crate::window::WindowRect) -> Self {
+        Self {
+            x: r.x,
+            y: r.y,
+            width: r.width,
+            height: r.height,
+        }
+    }
+}
+
+#[cfg(feature = "window")]
+impl From<ChromeRect> for crate::window::WindowRect {
+    #[inline]
+    fn from(r: ChromeRect) -> Self {
+        Self {
+            x: r.x,
+            y: r.y,
+            width: r.width,
+            height: r.height,
+        }
+    }
+}
+
 impl ChromeRect {
     /// Creates a [`ChromeRect`] at `(x, y)` with `(width, height)`.
     #[inline]
@@ -44,19 +107,22 @@ impl ChromeRect {
         Self { x, y, width, height }
     }
 
-    /// Returns `true` when finite `(px, py)` lies inside `[x, x + width) × [y, y + height)`.
+    /// Returns `true` when finite `(px, py)` lies inside `[x, x + width) × [y, y + height)`,
+    /// evaluated in `f64` so large coordinates near `f32::MAX` never overflow to `Inf`.
     #[inline]
     pub fn contains(self, px: f32, py: f32) -> bool {
-        self.x.is_finite()
+        px.is_finite()
+            && py.is_finite()
+            && self.x.is_finite()
             && self.y.is_finite()
             && self.width.is_finite()
             && self.height.is_finite()
             && self.width > 0.0
             && self.height > 0.0
-            && px >= self.x
-            && px < self.x + self.width
-            && py >= self.y
-            && py < self.y + self.height
+            && f64::from(px) >= f64::from(self.x)
+            && f64::from(px) < f64::from(self.x) + f64::from(self.width)
+            && f64::from(py) >= f64::from(self.y)
+            && f64::from(py) < f64::from(self.y) + f64::from(self.height)
     }
 }
 
@@ -155,20 +221,35 @@ pub enum WindowControlsSide {
 
 /// Safe inset geometry for a custom frameless titlebar, implementing [`TraitKey`] so native hosts
 /// can publish exact macOS traffic-light or Windows 11 caption rects into `ReactiveTraitStore`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+///
+/// Horizontal control widths (`left_controls_width` and `right_controls_width`) are strictly
+/// **physical** screen-left and screen-right widths in logical dp so hit-testing and CSS padding
+/// never confuse physical vs logical edges under RTL mirroring.
+#[derive(Debug, Clone, Copy)]
 pub struct TitlebarInsets {
     /// Logical height of the titlebar drag region in dp.
     pub height: f32,
-    /// Physical left-edge width reserved for OS controls (e.g. macOS traffic lights in LTR,
-    /// or mirrored Windows Min/Max/Close in RTL).
-    pub leading_controls_width: f32,
-    /// Physical right-edge width reserved for OS controls (e.g. Windows Min/Max/Close in LTR,
-    /// or mirrored macOS traffic lights in RTL).
-    pub trailing_controls_width: f32,
+    /// Physical left-edge width in logical dp reserved for OS controls (e.g. macOS traffic lights
+    /// in LTR, or mirrored Windows/Linux caption controls in RTL).
+    pub left_controls_width: f32,
+    /// Physical right-edge width in logical dp reserved for OS controls (e.g. Windows/Linux
+    /// caption controls in LTR, or mirrored macOS traffic lights in RTL).
+    pub right_controls_width: f32,
     /// Logical thickness of the frameless outer resize border in dp.
     pub resize_border: f32,
-    /// Side occupied by OS window controls.
+    /// Logical side occupied by OS window controls (`Leading` on macOS, `Trailing` on Windows/Linux).
     pub controls_side: WindowControlsSide,
+}
+
+impl PartialEq for TitlebarInsets {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        !f32_changed(self.height, other.height)
+            && !f32_changed(self.left_controls_width, other.left_controls_width)
+            && !f32_changed(self.right_controls_width, other.right_controls_width)
+            && !f32_changed(self.resize_border, other.resize_border)
+            && self.controls_side == other.controls_side
+    }
 }
 
 impl Default for TitlebarInsets {
@@ -182,50 +263,50 @@ impl TitlebarInsets {
     /// Zero-inset frameless preset (fullscreen or embedded surface).
     pub const NONE: Self = Self {
         height: 0.0,
-        leading_controls_width: 0.0,
-        trailing_controls_width: 0.0,
+        left_controls_width: 0.0,
+        right_controls_width: 0.0,
         resize_border: 0.0,
         controls_side: WindowControlsSide::None,
     };
 
-    /// Returns the OS-conventional [`TitlebarInsets`] preset for `os`, mirroring leading/trailing
-    /// insets automatically when `rtl` is `true`.
+    /// Returns the OS-conventional [`TitlebarInsets`] preset for `os`, placing the OS control
+    /// cluster on the appropriate physical left/right edge for `rtl`.
     #[inline]
     pub const fn platform_preset(os: PlatformOs, rtl: bool) -> Self {
         let base = match os {
             PlatformOs::MacOs => Self {
                 height: MACOS_TITLEBAR_HEIGHT_DP,
-                leading_controls_width: MACOS_TRAFFIC_LIGHTS_WIDTH_DP,
-                trailing_controls_width: 0.0,
+                left_controls_width: MACOS_TRAFFIC_LIGHTS_WIDTH_DP,
+                right_controls_width: 0.0,
                 resize_border: DEFAULT_RESIZE_BORDER_DP,
                 controls_side: WindowControlsSide::Leading,
             },
             PlatformOs::Windows => Self {
                 height: WINDOWS_TITLEBAR_HEIGHT_DP,
-                leading_controls_width: 0.0,
-                trailing_controls_width: WINDOWS_CAPTION_CONTROLS_WIDTH_DP,
+                left_controls_width: 0.0,
+                right_controls_width: WINDOWS_CAPTION_CONTROLS_WIDTH_DP,
                 resize_border: DEFAULT_RESIZE_BORDER_DP,
                 controls_side: WindowControlsSide::Trailing,
             },
             PlatformOs::Linux => Self {
                 height: LINUX_TITLEBAR_HEIGHT_DP,
-                leading_controls_width: 0.0,
-                trailing_controls_width: 108.0,
+                left_controls_width: 0.0,
+                right_controls_width: 108.0,
                 resize_border: DEFAULT_RESIZE_BORDER_DP,
                 controls_side: WindowControlsSide::Trailing,
             },
             _ => Self {
                 height: 36.0,
-                leading_controls_width: 0.0,
-                trailing_controls_width: 0.0,
+                left_controls_width: 0.0,
+                right_controls_width: 0.0,
                 resize_border: 0.0,
                 controls_side: WindowControlsSide::None,
             },
         };
         if rtl {
             Self {
-                leading_controls_width: base.trailing_controls_width,
-                trailing_controls_width: base.leading_controls_width,
+                left_controls_width: base.right_controls_width,
+                right_controls_width: base.left_controls_width,
                 ..base
             }
         } else {
@@ -238,11 +319,63 @@ impl TitlebarInsets {
     pub fn sanitized(self) -> Self {
         Self {
             height: finite_non_neg(self.height),
-            leading_controls_width: finite_non_neg(self.leading_controls_width),
-            trailing_controls_width: finite_non_neg(self.trailing_controls_width),
+            left_controls_width: finite_non_neg(self.left_controls_width),
+            right_controls_width: finite_non_neg(self.right_controls_width),
             resize_border: finite_non_neg(self.resize_border),
             controls_side: self.controls_side,
         }
+    }
+
+    /// Returns `true` when window controls belong on the physical left edge.
+    ///
+    /// When asymmetric physical insets are present (`left_controls_width != right_controls_width`),
+    /// the larger physical inset directly identifies the control edge (matching host-published or
+    /// RTL-mirrored presets even if `Locale` differs); otherwise resolves [`Self::controls_side`]
+    /// against `rtl`.
+    #[inline]
+    pub fn controls_on_left(self, rtl: bool) -> bool {
+        let clean = self.sanitized();
+        if clean.left_controls_width > clean.right_controls_width {
+            return true;
+        }
+        if clean.right_controls_width > clean.left_controls_width {
+            return false;
+        }
+        match clean.controls_side {
+            WindowControlsSide::Leading => !rtl,
+            WindowControlsSide::Trailing | WindowControlsSide::None => rtl,
+        }
+    }
+
+    /// Resolves physical `(padding_left, padding_right)` in logical dp for a titlebar container.
+    ///
+    /// When `show_custom_controls` is `true`, custom controls render on the physical edge
+    /// returned by [`Self::controls_on_left`], replacing that edge's OS-reserved inset with
+    /// `controls_edge_pad` (never double-reserving OS + custom controls on Windows RTL or leaving
+    /// macOS traffic-light space while rendering duplicate controls on the opposite edge).
+    #[inline]
+    pub fn resolve_horizontal_padding(
+        self,
+        rtl: bool,
+        show_custom_controls: bool,
+        default_edge_pad: f32,
+        controls_edge_pad: f32,
+    ) -> (f32, f32) {
+        let clean = self.sanitized();
+        let def_pad = finite_non_neg(default_edge_pad);
+        let ctrl_pad = finite_non_neg(controls_edge_pad);
+        let on_left = clean.controls_on_left(rtl);
+        let pad_left = if show_custom_controls && on_left {
+            ctrl_pad
+        } else {
+            clean.left_controls_width.max(def_pad)
+        };
+        let pad_right = if show_custom_controls && !on_left {
+            ctrl_pad
+        } else {
+            clean.right_controls_width.max(def_pad)
+        };
+        (pad_left, pad_right)
     }
 }
 
@@ -282,6 +415,16 @@ pub struct TitlebarHitTestInput<'a> {
 
 /// Classifies a window-local pointer coordinate `(px, py)` into a [`WindowChromeHit`] with zero
 /// heap allocations.
+///
+/// Hit-test precedence (highest to lowest):
+/// 1. Outer resize borders & corners (when `!is_maximized && is_resizable && resize_border > 0`).
+/// 2. [`TitlebarHitTestInput::interactive_exclusions`] -> [`WindowChromeHit::Client`] (ensures
+///    open popovers, menus, tabs, or inputs overlapping the titlebar mask caption buttons and
+///    drag regions underneath).
+/// 3. Explicit custom caption buttons (`CloseButton` > `MaximizeButton` [Windows 11 Snap Layouts
+///    `HTMAXBUTTON`] > `MinimizeButton`).
+/// 4. Draggable titlebar band excluding OS-reserved physical left/right control clusters.
+/// 5. Fallback: [`WindowChromeHit::Client`].
 pub fn classify_window_chrome_hit(
     px: f32,
     py: f32,
@@ -317,7 +460,14 @@ pub fn classify_window_chrome_hit(
         }
     }
 
-    // 2. Explicit custom caption controls (Close > Maximize [Snap Layouts] > Minimize).
+    // 2. Interactive exclusions (popovers/menus/tabs/inputs) win BEFORE caption buttons and drag.
+    for &excl in input.interactive_exclusions {
+        if excl.contains(px, py) {
+            return WindowChromeHit::Client;
+        }
+    }
+
+    // 3. Explicit custom caption controls (Close > Maximize [Snap Layouts] > Minimize).
     if let Some(r) = input.close_rect
         && r.contains(px, py)
     {
@@ -334,18 +484,13 @@ pub fn classify_window_chrome_hit(
         return WindowChromeHit::MinimizeButton;
     }
 
-    // 3. Interactive controls embedded inside the titlebar always win as Client.
-    for &excl in input.interactive_exclusions {
-        if excl.contains(px, py) {
-            return WindowChromeHit::Client;
-        }
-    }
-
-    // 4. Draggable titlebar band excluding OS-reserved system control clusters.
+    // 4. Draggable titlebar band excluding OS-reserved physical left/right control clusters.
     if insets.height > 0.0
         && py < insets.height
-        && px >= insets.leading_controls_width
-        && px < (w - insets.trailing_controls_width).max(insets.leading_controls_width)
+        && f64::from(px) >= f64::from(insets.left_controls_width)
+        && f64::from(px)
+            < (f64::from(w) - f64::from(insets.right_controls_width))
+                .max(f64::from(insets.left_controls_width))
     {
         return WindowChromeHit::Caption;
     }
@@ -356,6 +501,7 @@ pub fn classify_window_chrome_hit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::traits::TraitStore;
 
     #[test]
     fn classify_window_chrome_hit_covers_resize_snap_layouts_exclusions_and_maximized() {
@@ -391,5 +537,99 @@ mod tests {
         assert_eq!(classify_window_chrome_hit(998.0, 2.0, &max_input), WindowChromeHit::CloseButton);
         assert_eq!(classify_window_chrome_hit(120.0, 2.0, &max_input), WindowChromeHit::Caption);
         assert_eq!(classify_window_chrome_hit(f32::NAN, 10.0, &input), WindowChromeHit::Client);
+    }
+
+    #[test]
+    fn chrome_edge_cases_cover_f64_overflow_exclusion_precedence_narrow_window_nan_and_rtl() {
+        // 1. ChromeRect::contains evaluated in f64 avoids f32::MAX overflow to Inf.
+        let huge = ChromeRect::new(f32::MAX * 0.75, 0.0, f32::MAX * 0.75, 10.0);
+        assert!(huge.contains(f32::MAX * 0.9, 5.0));
+        assert!(!huge.contains(f32::INFINITY, 5.0));
+        assert!(!huge.contains(f32::NAN, 5.0));
+
+        // 2. Conversions between ChromeRect, NvLayoutRect, and WindowRect round-trip losslessly.
+        let cr = ChromeRect::new(12.0, 24.0, 120.0, 36.0);
+        let lr: NvLayoutRect = cr.into();
+        assert_eq!(ChromeRect::from(lr), cr);
+        #[cfg(feature = "window")]
+        {
+            let wr: crate::window::WindowRect = cr.into();
+            assert_eq!(ChromeRect::from(wr), cr);
+        }
+
+        // 3. interactive_exclusions mask caption buttons underneath (e.g. open popover/menu).
+        let popover = ChromeRect::new(880.0, 0.0, 120.0, 200.0);
+        let input = TitlebarHitTestInput {
+            window_width: 1000.0,
+            window_height: 700.0,
+            insets: TitlebarInsets::platform_preset(PlatformOs::Windows, false),
+            is_maximized: false,
+            is_resizable: false,
+            minimize_rect: Some(ChromeRect::new(862.0, 0.0, 46.0, 32.0)),
+            maximize_rect: Some(ChromeRect::new(908.0, 0.0, 46.0, 32.0)),
+            close_rect: Some(ChromeRect::new(954.0, 0.0, 46.0, 32.0)),
+            interactive_exclusions: &[popover],
+        };
+        // is_resizable == false disables outer resize borders.
+        assert_eq!(classify_window_chrome_hit(2.0, 2.0, &input), WindowChromeHit::Caption);
+        assert_eq!(classify_window_chrome_hit(2.0, 350.0, &input), WindowChromeHit::Client);
+        // Popover masks Maximize & Close buttons underneath.
+        assert_eq!(classify_window_chrome_hit(920.0, 16.0, &input), WindowChromeHit::Client);
+        assert_eq!(classify_window_chrome_hit(970.0, 16.0, &input), WindowChromeHit::Client);
+        // Unmasked portion of Minimize button still hits MinimizeButton.
+        assert_eq!(classify_window_chrome_hit(870.0, 16.0, &input), WindowChromeHit::MinimizeButton);
+
+        // 4. Narrow window where left + right controls exceed window_width has empty drag band.
+        let narrow = TitlebarHitTestInput {
+            window_width: 100.0,
+            window_height: 60.0,
+            insets: TitlebarInsets {
+                height: 36.0,
+                left_controls_width: 78.0,
+                right_controls_width: 78.0,
+                resize_border: 6.0,
+                controls_side: WindowControlsSide::Leading,
+            },
+            is_maximized: false,
+            is_resizable: true,
+            minimize_rect: None,
+            maximize_rect: None,
+            close_rect: None,
+            interactive_exclusions: &[],
+        };
+        assert_eq!(classify_window_chrome_hit(50.0, 16.0, &narrow), WindowChromeHit::Client);
+        // Resize border clamps to min(w*0.25, h*0.25) on tiny windows.
+        let tiny = TitlebarHitTestInput { window_width: 12.0, window_height: 12.0, ..narrow };
+        assert_eq!(classify_window_chrome_hit(6.0, 6.0, &tiny), WindowChromeHit::Client);
+        assert_eq!(classify_window_chrome_hit(1.0, 1.0, &tiny), WindowChromeHit::ResizeTopLeft);
+
+        // 5. TitlebarInsets NaN idempotency in TraitStore::set.
+        let mut store = TraitStore::default();
+        let nan_insets = TitlebarInsets {
+            height: f32::NAN,
+            left_controls_width: f32::NAN,
+            right_controls_width: 0.0,
+            resize_border: f32::NAN,
+            controls_side: WindowControlsSide::Leading,
+        };
+        assert_eq!(nan_insets, nan_insets);
+        assert!(store.set::<TitlebarInsets>(nan_insets));
+        assert!(!store.set::<TitlebarInsets>(nan_insets));
+
+        // 6. RTL & show_window_controls physical padding resolution (never double-reserves).
+        let mac_ltr = TitlebarInsets::platform_preset(PlatformOs::MacOs, false);
+        assert!(mac_ltr.controls_on_left(false));
+        assert_eq!(mac_ltr.resolve_horizontal_padding(false, false, 8.0, 4.0), (78.0, 8.0));
+        assert_eq!(mac_ltr.resolve_horizontal_padding(false, true, 8.0, 4.0), (4.0, 8.0));
+
+        let win_rtl = TitlebarInsets::platform_preset(PlatformOs::Windows, true);
+        assert!(win_rtl.controls_on_left(true));
+        assert_eq!(win_rtl.resolve_horizontal_padding(true, false, 8.0, 4.0), (138.0, 8.0));
+        assert_eq!(win_rtl.resolve_horizontal_padding(true, true, 8.0, 4.0), (4.0, 8.0));
+
+        let win_ltr = TitlebarInsets::platform_preset(PlatformOs::Windows, false);
+        assert!(!win_ltr.controls_on_left(false));
+        assert_eq!(win_ltr.resolve_horizontal_padding(false, false, 8.0, 4.0), (8.0, 138.0));
+        assert_eq!(win_ltr.resolve_horizontal_padding(false, true, 8.0, 4.0), (8.0, 4.0));
     }
 }

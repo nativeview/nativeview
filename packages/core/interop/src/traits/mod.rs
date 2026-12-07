@@ -33,8 +33,8 @@ pub use display::{
 pub use environment::{TraitEnvironment, TraitOverrides};
 #[cfg(feature = "reactive")]
 pub use reactive::{
-    dispatch_window_inset_events, provide_root_trait_store, use_environment, use_trait,
-    use_trait_store, use_trait_with_source, ReactiveTraitStore, TraitScopeContext,
+    dispatch_window_inset_events, provide_root_trait_store, try_use_trait, use_environment,
+    use_trait, use_trait_store, use_trait_with_source, ReactiveTraitStore, TraitScopeContext,
 };
 pub use resolver::TraitResolver;
 pub use store::{TraitStore, ViewportChangeMask};

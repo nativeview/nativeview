@@ -93,13 +93,14 @@ impl ReactiveTraitStore {
         self.inner.borrow().store.revision::<K>()
     }
 
-    /// Subscribes the currently executing reactive observer strictly to trait `K` and returns its
-    /// current value (0 heap allocations in steady state).
+    /// Subscribes the currently executing reactive observer strictly to trait `K` and returns
+    /// `Some(value)` if `K` is a built-in trait or explicitly set in the root store (`None` when
+    /// a custom key has never been set, while still tracking its trigger for future updates).
     #[track_caller]
-    pub fn read_reactive<K: TraitKey>(&self) -> K::Value {
+    pub fn read_explicit_reactive<K: TraitKey>(&self) -> Option<K::Value> {
         let (trigger, value) = {
             let guard = self.inner.borrow();
-            let val = guard.store.get::<K>();
+            let val = guard.store.get_explicit::<K>();
             let existing = if let Some(slot) = K::BUILTIN_SLOT {
                 guard.builtin_triggers[slot.index()]
             } else {
@@ -122,6 +123,14 @@ impl ReactiveTraitStore {
         };
         trigger.track();
         value
+    }
+
+    /// Subscribes the currently executing reactive observer strictly to trait `K` and returns its
+    /// current value (0 heap allocations in steady state).
+    #[track_caller]
+    pub fn read_reactive<K: TraitKey>(&self) -> K::Value {
+        self.read_explicit_reactive::<K>()
+            .unwrap_or_else(K::default_value)
     }
 
     /// Subscribes the currently executing reactive observer to any environment change and returns
@@ -343,6 +352,24 @@ pub fn use_trait_with_source<K: TraitKey>() -> (K::Value, bool) {
         return (store.read_reactive::<K>(), false);
     }
     (K::default_value(), false)
+}
+
+/// Reads trait `K` reactively only when explicitly provided by an enclosing `TraitScope` or
+/// stored on the root [`ReactiveTraitStore`] (returns `None` for unset custom traits while still
+/// subscribing to future root updates). Zero heap allocations in steady state.
+#[track_caller]
+pub fn try_use_trait<K: TraitKey>() -> Option<K::Value> {
+    let ctx = try_use_context::<TraitScopeContext>()?;
+    if let Some(ref layers) = ctx.layers {
+        for &layer_sig in layers.iter().rev() {
+            if let Ok(Some(val)) = layer_sig.try_with(|layer| layer.get::<K>()) {
+                return Some(val);
+            }
+        }
+    }
+    ctx.root_store
+        .as_ref()
+        .and_then(|store| store.read_explicit_reactive::<K>())
 }
 
 /// Reads trait `K` from the nearest enclosing `TraitScope` or root [`ReactiveTraitStore`].

@@ -20,11 +20,11 @@ impl CustomTraitEntry {
         clippy::disallowed_methods,
         reason = "CustomTraitEntry type-erased trait value equality boundary"
     )]
-    pub(crate) fn new<V: PartialEq + Send + Sync + 'static>(value: V) -> Self {
+    pub(crate) fn new_for_key<K: TraitKey>(value: K::Value) -> Self {
         Self {
             value: Arc::new(value),
-            eq_fn: |a, b| match (a.downcast_ref::<V>(), b.downcast_ref::<V>()) {
-                (Some(x), Some(y)) => x == y,
+            eq_fn: |a, b| match (a.downcast_ref::<K::Value>(), b.downcast_ref::<K::Value>()) {
+                (Some(x), Some(y)) => K::values_eq(x, y),
                 _ => false,
             },
         }
@@ -71,7 +71,8 @@ impl CustomTraitMap {
     /// Inserts or replaces `K`'s entry, returning `true` iff the value actually changed.
     pub(crate) fn insert<K: TraitKey>(&mut self, value: K::Value) -> bool {
         let tid = TypeId::of::<K>();
-        let entry = CustomTraitEntry::new(value);
+        let sanitized = K::sanitize_value(value);
+        let entry = CustomTraitEntry::new_for_key::<K>(sanitized);
         match self.entries.binary_search_by_key(&tid, |(k, _)| *k) {
             Ok(idx) => {
                 if self.entries[idx].1.eq_entry(&entry) {
@@ -182,20 +183,20 @@ impl TraitEnvironment {
         &self.builtins
     }
 
+    /// Reads trait `K` only if it is a built-in trait or explicitly stored in the custom map
+    /// (returns `None` for unset custom traits instead of synthesizing `K::default_value()`).
+    #[inline]
+    pub fn get_explicit<K: TraitKey>(&self) -> Option<K::Value> {
+        if K::BUILTIN_SLOT.is_some() {
+            return K::read_builtin(&self.builtins);
+        }
+        self.custom.as_ref()?.get::<K>().cloned()
+    }
+
     /// Reads trait `K` in O(1). Built-in traits compile down to a direct struct field read.
     #[inline]
     pub fn get<K: TraitKey>(&self) -> K::Value {
-        if K::BUILTIN_SLOT.is_some()
-            && let Some(val) = K::read_builtin(&self.builtins)
-        {
-            return val;
-        }
-        if let Some(ref map) = self.custom
-            && let Some(val) = map.get::<K>()
-        {
-            return val.clone();
-        }
-        K::default_value()
+        self.get_explicit::<K>().unwrap_or_else(K::default_value)
     }
 
     /// Returns a derived [`TraitEnvironment`] with trait `K` overridden to `value`.

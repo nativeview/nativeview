@@ -106,6 +106,21 @@ pub trait TraitKey: 'static {
     /// Returns the default value when no scope or root store has overridden this trait.
     fn default_value() -> Self::Value;
 
+    /// Compares two trait values for reactive change detection (defaults to `a == b`).
+    ///
+    /// Float-valued custom keys override this using `f32_changed` so repeated `NaN` writes are
+    /// idempotent and never trigger infinite reactive invalidation.
+    #[inline]
+    fn values_eq(a: &Self::Value, b: &Self::Value) -> bool {
+        a == b
+    }
+
+    /// Optional sanitization applied when storing a custom trait value (defaults to identity).
+    #[inline]
+    fn sanitize_value(value: Self::Value) -> Self::Value {
+        value
+    }
+
     /// Internal fast-path slot identifier for built-in traits (`None` for custom user keys).
     #[doc(hidden)]
     const BUILTIN_SLOT: Option<BuiltinTraitSlot> = None;
