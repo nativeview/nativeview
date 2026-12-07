@@ -51,14 +51,11 @@ use crate::ui::palette::PaletteHostEffect;
 pub const STUDIO_EXTERNAL_DOCS_URL: &str = "https://github.com/nativeview/nativeview";
 
 /// OS Keychain / Credential Manager namespace for Studio sync credentials.
-#[cfg(feature = "secure-store")]
 pub const STUDIO_KEYCHAIN_SERVICE: &str = "io.github.nativeview.studio";
 /// OS Keychain / Credential Manager account key for the optional sync bearer token.
-#[cfg(feature = "secure-store")]
 pub const STUDIO_KEYCHAIN_ACCOUNT: &str = "sync.bearer_token";
 
 /// Transient Keychain readiness state (never persisted to `WorkspaceSnapshot` or `NodeStore`).
-#[cfg(feature = "secure-store")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum KeychainStatus {
     #[default]
@@ -294,41 +291,69 @@ fn secret_slots<'a>(
 }
 
 /// Probes Keychain presence WITHOUT calling `get(...)` (zero startup `SecItemCopyMatching`).
-#[cfg(feature = "secure-store")]
 pub fn secure_store_available(host: Option<&DirectHostHandle>, slots: Option<&ServiceSlots>) -> bool {
-    direct_client!(host, DirectSecureStoreClient).is_some()
-        || secret_slots(host, slots).is_some_and(|s| s.get::<SecureStoreService>().is_some())
+    #[cfg(feature = "secure-store")]
+    {
+        direct_client!(host, DirectSecureStoreClient).is_some()
+            || secret_slots(host, slots).is_some_and(|s| s.get::<SecureStoreService>().is_some())
+    }
+    #[cfg(not(feature = "secure-store"))]
+    {
+        let _ = (host, slots);
+        false
+    }
 }
 
-#[cfg(feature = "secure-store")]
 pub fn secure_store_get(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Result<Option<Vec<u8>>, ServiceError> {
-    direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => value SecureStoreService, |b| {
-        b.get(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT)
-    })
+    #[cfg(feature = "secure-store")]
+    {
+        direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => value SecureStoreService, |b| {
+            b.get(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT)
+        })
+    }
+    #[cfg(not(feature = "secure-store"))]
+    {
+        let _ = (host, slots);
+        Err(ServiceError::Unsupported)
+    }
 }
 
-#[cfg(feature = "secure-store")]
 pub fn secure_store_set(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
     secret: &[u8],
 ) -> Result<(), ServiceError> {
-    direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => value SecureStoreService, |b| {
-        b.set(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT, secret)
-    })
+    #[cfg(feature = "secure-store")]
+    {
+        direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => value SecureStoreService, |b| {
+            b.set(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT, secret)
+        })
+    }
+    #[cfg(not(feature = "secure-store"))]
+    {
+        let _ = (host, slots, secret);
+        Err(ServiceError::Unsupported)
+    }
 }
 
-#[cfg(feature = "secure-store")]
 pub fn secure_store_delete(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Result<bool, ServiceError> {
-    direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => value SecureStoreService, |b| {
-        b.delete(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT)
-    })
+    #[cfg(feature = "secure-store")]
+    {
+        direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => value SecureStoreService, |b| {
+            b.delete(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT)
+        })
+    }
+    #[cfg(not(feature = "secure-store"))]
+    {
+        let _ = (host, slots);
+        Err(ServiceError::Unsupported)
+    }
 }
 
 // ---- Shared Direct-FFI Event Applier & Zero-Render Root Bridge ----

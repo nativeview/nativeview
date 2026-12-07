@@ -618,3 +618,36 @@ fn layout_fits_cleanly_at_960x640_and_640x420_and_rasterizes_screenshots() {
         write_ppm(&dir.join("07_metrics_640x420.ppm"), &h640.rasterize());
     }
 }
+
+/// Regression guard: `KeychainSyncRow` must render the exact same DOM shape
+/// (`sync-keychain-row` -> `sync-keychain-status` "Keychain: Unavailable") regardless of whether
+/// the `secure-store` Cargo feature is compiled in, guaranteeing 0 cold-SSG hydration mismatches
+/// between native prerender (`secure-store` enabled) and wasm32 client (`secure-store` disabled).
+#[test]
+fn keychain_sync_row_renders_identical_dom_when_capability_is_absent() {
+    let h = MultiBackendHarness::new(1280.0, 800.0);
+    let store = h.surface.surface().store();
+    let row = store
+        .find_by_test_id("sync-keychain-row")
+        .expect("sync-keychain-row container must always mount");
+    let status = store
+        .find_by_test_id("sync-keychain-status")
+        .expect("sync-keychain-status leaf must always mount");
+    assert_eq!(
+        store.parent(status),
+        Some(row),
+        "sync-keychain-status must be a direct child of sync-keychain-row"
+    );
+    assert_eq!(
+        store.children(row),
+        &[status],
+        "no keychain action or editor nodes may mount when secure-store capability is unavailable"
+    );
+    let html = h.html();
+    assert!(
+        html.contains("data-testid=\"sync-keychain-row\"")
+            && html.contains("data-testid=\"sync-keychain-status\"")
+            && html.contains("Keychain: Unavailable"),
+        "SSR HTML must emit unified keychain row markup: {html}"
+    );
+}
