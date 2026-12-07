@@ -10,9 +10,11 @@ use std::sync::Arc;
 
 use nativeview_abi::Xxh64Hasher;
 use skia_safe::font::Edging;
+use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, MAX_FONT_VARIATION_AXES};
 use skia_safe::font_arguments::{variation_position::Coordinate, VariationPosition};
 use skia_safe::{
-    Data, Font, FontArguments, FontHinting, FontMgr, Point, TextBlob, TextBlobBuilder, Typeface,
+    Data, Font, FontArguments, FontHinting, FontMgr, FourByteTag, Point, TextBlob,
+    TextBlobBuilder, Typeface,
 };
 
 use nativeview_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
@@ -54,7 +56,7 @@ pub enum TypefaceBacking {
 pub(crate) struct BaseTypefaceEntry {
     pub(crate) typeface: Option<Typeface>,
     pub(crate) wght_range: Option<(f32, f32)>,
-    pub(crate) variants: Vec<(u32, Typeface)>,
+    pub(crate) variants: Vec<(u64, Typeface)>,
     pub(crate) backing: TypefaceBacking,
     /// `true` when the face contains bitmap color emoji tables (`CBDT`/`sbix`) requiring
     /// `Font::set_embedded_bitmaps(true)` (vector `COLR`/`SVG ` stay unhinted vector outlines).
@@ -160,6 +162,60 @@ fn derive_wght_variant(base_tf: &Typeface, clamped_wght: f32) -> Typeface {
         .unwrap_or_else(|| base_tf.clone())
 }
 
+fn variations_variant_key(weight: u16, axes: &[FontVariationAxis]) -> u64 {
+    let mut h = Xxh64Hasher::new(0x4656_4152);
+    h.update(&weight.to_le_bytes());
+    for ax in axes {
+        h.update_u32(ax.tag.to_be_u32());
+        h.update_u32(ax.value.to_bits());
+    }
+    h.digest() | (1u64 << 63)
+}
+
+fn derive_variation_variant(
+    base_tf: &Typeface,
+    weight: u16,
+    wght_range: Option<(f32, f32)>,
+    axes: &[FontVariationAxis],
+) -> Typeface {
+    let params = base_tf.variation_design_parameters();
+    let mut coords = [Coordinate { axis: Coordinate::wght, value: 0.0 }; MAX_FONT_VARIATION_AXES + 1];
+    let mut len = 0usize;
+    let mut has_wght = false;
+    for ax in axes.iter().take(MAX_FONT_VARIATION_AXES) {
+        if !ax.value.is_finite() {
+            continue;
+        }
+        let tag = FourByteTag::from(ax.tag.to_be_u32());
+        let clamped = params
+            .as_deref()
+            .and_then(|ps| ps.iter().find(|p| p.tag == tag))
+            .map_or(ax.value, |p| ax.value.clamp(p.min, p.max));
+        if ax.tag == FontAxisTag::WGHT {
+            has_wght = true;
+        }
+        coords[len] = Coordinate { axis: tag, value: clamped };
+        len += 1;
+    }
+    if !has_wght
+        && let Some((min_w, max_w)) = wght_range
+    {
+        coords[len] = Coordinate {
+            axis: Coordinate::wght,
+            value: (weight as f32).clamp(min_w, max_w),
+        };
+        len += 1;
+    }
+    if len == 0 {
+        return base_tf.clone();
+    }
+    let pos = VariationPosition { coordinates: &coords[..len] };
+    let args = FontArguments::new().set_variation_design_position(pos);
+    base_tf
+        .clone_with_arguments(&args)
+        .unwrap_or_else(|| base_tf.clone())
+}
+
 fn decode_typeface_source(
     font_mgr: &FontMgr,
     text_engine: &CosmicTextEngine,
@@ -207,12 +263,13 @@ fn decode_typeface_source(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn resolve_typeface(
+pub(crate) fn resolve_typeface_with_variations(
     font_mgr: &FontMgr,
     text_engine: &CosmicTextEngine,
     base_typefaces: &mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
     face_id: cosmic_text::fontdb::ID,
     weight: u16,
+    axes: &[FontVariationAxis],
     hits: &mut u64,
     misses: &mut u64,
 ) -> Option<(Typeface, bool)> {
@@ -222,21 +279,34 @@ pub(crate) fn resolve_typeface(
             return None;
         };
         let embedded_bitmaps = entry.embedded_bitmaps;
-        let Some((min_w, max_w)) = entry.wght_range else {
-            *hits = hits.saturating_add(1);
-            return Some((base_tf.clone(), embedded_bitmaps));
-        };
-        let clamped = (weight as f32).clamp(min_w, max_w);
-        let wght_bits = clamped.to_bits();
-        if let Some(pos) = entry.variants.iter().position(|(b, _)| *b == wght_bits) {
+        if axes.is_empty() {
+            let Some((min_w, max_w)) = entry.wght_range else {
+                *hits = hits.saturating_add(1);
+                return Some((base_tf.clone(), embedded_bitmaps));
+            };
+            let clamped = (weight as f32).clamp(min_w, max_w);
+            let key = u64::from(clamped.to_bits());
+            if let Some(pos) = entry.variants.iter().position(|(k, _)| *k == key) {
+                entry.variants[pos..].rotate_left(1);
+                *hits = hits.saturating_add(1);
+                return entry.variants.last().map(|(_, tf)| (tf.clone(), embedded_bitmaps));
+            }
+            *misses = misses.saturating_add(1);
+            let varied = derive_wght_variant(base_tf, clamped);
+            if entry.variants.len() >= MAX_VARIANTS_PER_FACE { entry.variants.remove(0); }
+            entry.variants.push((key, varied.clone()));
+            return Some((varied, embedded_bitmaps));
+        }
+        let key = variations_variant_key(weight, axes);
+        if let Some(pos) = entry.variants.iter().position(|(k, _)| *k == key) {
             entry.variants[pos..].rotate_left(1);
             *hits = hits.saturating_add(1);
             return entry.variants.last().map(|(_, tf)| (tf.clone(), embedded_bitmaps));
         }
         *misses = misses.saturating_add(1);
-        let varied = derive_wght_variant(base_tf, clamped);
+        let varied = derive_variation_variant(base_tf, weight, entry.wght_range, axes);
         if entry.variants.len() >= MAX_VARIANTS_PER_FACE { entry.variants.remove(0); }
-        entry.variants.push((wght_bits, varied.clone()));
+        entry.variants.push((key, varied.clone()));
         return Some((varied, embedded_bitmaps));
     }
 
@@ -264,10 +334,13 @@ pub(crate) fn resolve_typeface(
             .filter(|p| p.min.is_finite() && p.max.is_finite() && p.min < p.max)
             .map(|p| (p.min, p.max))
     });
-    let (result_tf, variants) = if let Some((min_w, max_w)) = wght_range {
+    let (result_tf, variants) = if !axes.is_empty() {
+        let varied = derive_variation_variant(&base_tf, weight, wght_range, axes);
+        (varied.clone(), vec![(variations_variant_key(weight, axes), varied)])
+    } else if let Some((min_w, max_w)) = wght_range {
         let clamped = (weight as f32).clamp(min_w, max_w);
         let varied = derive_wght_variant(&base_tf, clamped);
-        (varied.clone(), vec![(clamped.to_bits(), varied)])
+        (varied.clone(), vec![(u64::from(clamped.to_bits()), varied)])
     } else {
         (base_tf.clone(), Vec::new())
     };
@@ -301,8 +374,30 @@ pub(crate) fn append_glyph_run<T>(
     typeface_hits: &mut u64,
     typeface_misses: &mut u64,
 ) -> Option<()> {
-    let (tf, embedded_bitmaps) = resolve_typeface(
-        font_mgr, text_engine, base_typefaces, font_id, weight, typeface_hits, typeface_misses,
+    append_glyph_run_with_variations(
+        builder, font_mgr, text_engine, base_typefaces, font_id, font_size, weight, &[],
+        run_slice, glyph_pos, typeface_hits, typeface_misses,
+    )
+}
+
+/// Like [`append_glyph_run`], applying explicit OpenType variable-font `axes` via Skia `VariationPosition`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_glyph_run_with_variations<T>(
+    builder: &mut TextBlobBuilder,
+    font_mgr: &FontMgr,
+    text_engine: &CosmicTextEngine,
+    base_typefaces: &mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
+    font_id: cosmic_text::fontdb::ID,
+    font_size: f32,
+    weight: u16,
+    axes: &[FontVariationAxis],
+    run_slice: &[T],
+    glyph_pos: impl Fn(&T) -> (u16, f32, f32),
+    typeface_hits: &mut u64,
+    typeface_misses: &mut u64,
+) -> Option<()> {
+    let (tf, embedded_bitmaps) = resolve_typeface_with_variations(
+        font_mgr, text_engine, base_typefaces, font_id, weight, axes, typeface_hits, typeface_misses,
     )?;
     let font = configure_skia_font(tf, font_size, embedded_bitmaps);
     let (dst_glyphs, dst_pos) = builder.alloc_run_pos(&font, run_slice.len(), None);
@@ -381,4 +476,49 @@ pub(crate) fn get_or_build_text_blob(
     let est_bytes = 128 + text.len() + shaped_scratch.glyphs.len() * 16;
     text_blobs.insert(key, CachedTextBlob { text: text.to_owned(), blob: blob.clone() }, est_bytes);
     blob
+}
+
+#[cfg(test)]
+mod variable_font_tests {
+    use super::*;
+
+    #[test]
+    fn derive_variation_variant_applies_multi_axis_coordinates_on_variable_font() {
+        let path = "/System/Library/Fonts/Supplemental/Skia.ttf";
+        let Some(data) = Data::from_filename(path) else {
+            return;
+        };
+        let fm = FontMgr::new();
+        let Some(base) = fm.new_from_data(data, Some(0)) else {
+            return;
+        };
+        let Some(params) = base.variation_design_parameters() else {
+            return;
+        };
+        if params.len() < 2 {
+            return;
+        }
+        let narrow = [
+            FontVariationAxis::new(FontAxisTag::WGHT, 1.0).unwrap(),
+            FontVariationAxis::new(FontAxisTag::WDTH, 0.7).unwrap(),
+        ];
+        let wide = [
+            FontVariationAxis::new(FontAxisTag::WGHT, 2.5).unwrap(),
+            FontVariationAxis::new(FontAxisTag::WDTH, 1.25).unwrap(),
+        ];
+        let tf_narrow = derive_variation_variant(&base, 400, None, &narrow);
+        let tf_wide = derive_variation_variant(&base, 400, None, &wide);
+        let f_narrow = configure_skia_font(tf_narrow, 32.0, false);
+        let f_wide = configure_skia_font(tf_wide, 32.0, false);
+        let (w_narrow, _) = f_narrow.measure_str("NativeView", None);
+        let (w_wide, _) = f_wide.measure_str("NativeView", None);
+        assert!(
+            w_wide > w_narrow + 5.0,
+            "variable font 'wdth'/'wght' axes must widen measured glyphs: narrow={w_narrow}, wide={w_wide}"
+        );
+        assert_ne!(
+            variations_variant_key(400, &narrow),
+            variations_variant_key(400, &wide)
+        );
+    }
 }

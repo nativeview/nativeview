@@ -59,6 +59,7 @@ pub use visual::{
     VerticalAlign, Visibility, Visual, VisualMut, VisualRef, WhiteSpace, WordBreak,
     is_translucent_opacity, outline_outset_extent, resolve_inherited_font,
     resolve_inherited_font_explicit, resolve_inherited_font_or_override,
+    resolve_inherited_font_variations,
 };
 
 pub use nativeview_abi::{DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent};

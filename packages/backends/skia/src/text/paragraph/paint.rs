@@ -96,7 +96,8 @@ impl CosmicTextEngine {
                 if gx.is_finite() && gy.is_finite() && glyph.font_size.is_finite() {
                     out.glyphs.push(SkiaParagraphGlyph {
                         font_id: glyph.font_id, glyph_id: glyph.glyph_id, font_size: glyph.font_size,
-                        font_weight: sanitize_font_weight(run.font_weight), color, x: gx, y: gy,
+                        font_weight: sanitize_font_weight(run.font_weight), color,
+                        run_idx: glyph.metadata as u32, x: gx, y: gy,
                     });
                 }
             }

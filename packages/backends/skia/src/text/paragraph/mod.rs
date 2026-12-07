@@ -124,6 +124,8 @@ pub struct SkiaParagraphGlyph {
     pub font_weight: u16,
     /// Foreground RGBA color for this glyph run.
     pub color: ColorRgba,
+    /// Owning run index inside `SceneParagraph::runs` (used to look up per-run `FontVariations`).
+    pub run_idx: u32,
     /// Horizontal glyph baseline origin in logical paragraph-local coordinates.
     pub x: f32,
     /// Vertical glyph baseline origin in logical paragraph-local coordinates.

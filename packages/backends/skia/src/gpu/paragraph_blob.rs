@@ -8,7 +8,7 @@ use skia_safe::{Canvas, ClipOp, FontMgr, Paint, Rect, TextBlob, TextBlobBuilder}
 
 use super::skia_primitives::{draw_bitmap_text_skia, draw_border_rrect, rect_is_valid};
 use super::skia_renderer::to_skia_color;
-use super::text_blob::{append_glyph_run, BaseTypefaceEntry};
+use super::text_blob::{append_glyph_run_with_variations, BaseTypefaceEntry};
 use crate::retained::paragraph_arena::SceneParagraph;
 use nativeview_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
 use crate::text::CosmicTextEngine;
@@ -58,18 +58,20 @@ fn build_cached_paragraph_blobs(
         while i < glyphs.len() {
             if glyphs[i].color != color { i += 1; continue; }
             let (run_font_id, run_fs_bits, run_weight) = (glyphs[i].font_id, glyphs[i].font_size.to_bits(), glyphs[i].font_weight);
+            let run_axes = para.run_variations(glyphs[i].run_idx as usize);
             let mut j = i + 1;
             while j < glyphs.len()
                 && glyphs[j].color == color
                 && glyphs[j].font_id == run_font_id
                 && glyphs[j].font_size.to_bits() == run_fs_bits
                 && glyphs[j].font_weight == run_weight
+                && para.run_variations(glyphs[j].run_idx as usize) == run_axes
             {
                 j += 1;
             }
-            append_glyph_run(
+            append_glyph_run_with_variations(
                 &mut builder, font_mgr, text_engine, base_typefaces, run_font_id, glyphs[i].font_size,
-                run_weight, &glyphs[i..j], |g| (g.glyph_id, g.x, g.y), typeface_hits, typeface_misses,
+                run_weight, run_axes, &glyphs[i..j], |g| (g.glyph_id, g.x, g.y), typeface_hits, typeface_misses,
             )?;
             i = j;
         }

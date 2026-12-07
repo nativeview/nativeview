@@ -523,6 +523,26 @@ pub fn resolve_inherited_font_explicit(
     (font_size, font_weight)
 }
 
+/// Resolves the nearest explicitly set inherited `Typography::font_variations` resource id for
+/// `id` by walking up the ancestor chain (0-alloc; returns `ResourceId::NONE` if unset).
+#[inline]
+pub fn resolve_inherited_font_variations(
+    store: &nativeview_store::NodeStore,
+    id: nativeview_store::NodeId,
+) -> nativeview_store::ResourceId {
+    let mut cur = Some(id);
+    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
+        let Some(n) = cur else { break };
+        if let Some(row) = store.try_row::<Typography>(n)
+            && row.is_font_variations_explicit()
+        {
+            return row.font_variations();
+        }
+        cur = store.parent(n).filter(|&p| p != n);
+    }
+    nativeview_store::ResourceId::NONE
+}
+
 /// Resolves inherited `(font_size, font_weight)` for `id`, falling back to
 /// `(default_font_size, default_font_weight)` when neither `id` nor any ancestor sets them.
 #[inline]
