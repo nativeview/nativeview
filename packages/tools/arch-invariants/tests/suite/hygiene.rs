@@ -343,6 +343,15 @@ fn publish_closure_clean() {
     );
 }
 
+/// Enforces `cargo xtask docs sync --check` parity for migrated publishable crates.
+#[test]
+fn crate_docs_sync_parity() {
+    let ws_root = repo_index().graph.workspace().root().as_std_path();
+    if let Err(err) = nativeview_xtask::docs_sync::run_docs_sync(ws_root, true, false, None) {
+        panic!("Crate README.md parity check failed:\n{err}");
+    }
+}
+
 #[test]
 fn theme_token_and_solid_fill_hygiene() {
     let idx = repo_index();

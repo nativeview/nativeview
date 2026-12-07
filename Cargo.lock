@@ -2791,6 +2791,7 @@ dependencies = [
 name = "nativeview"
 version = "0.1.0-rc.1"
 dependencies = [
+ "minicbor",
  "nativeview-abi",
  "nativeview-accessibility",
  "nativeview-adaptive-paint",

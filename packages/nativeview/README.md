@@ -108,6 +108,7 @@ Run the bundled examples directly from the workspace:
 cargo run -p nativeview --example 01_counter_headless --features headless
 cargo run -p nativeview --example 02_styled_card --features headless
 cargo run -p nativeview --example 03_multiplayer_sync --features sync
+cargo run -p nativeview --example 04_typed_rpc --features rpc
 ```
 
 ## License

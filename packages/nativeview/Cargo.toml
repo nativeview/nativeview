@@ -26,6 +26,10 @@ required-features = ["headless"]
 name = "03_multiplayer_sync"
 required-features = ["sync"]
 
+[[example]]
+name = "04_typed_rpc"
+required-features = ["rpc"]
+
 [features]
 default = ["core", "ui", "router"]
 
@@ -278,6 +282,9 @@ nativeview-toggle = { workspace = true, optional = true }
 nativeview-tv = { workspace = true, optional = true }
 nativeview-web-html = { workspace = true, optional = true }
 nativeview-web-html-web = { workspace = true, optional = true }
+
+[dev-dependencies]
+minicbor = { workspace = true }
 
 [lints]
 workspace = true
