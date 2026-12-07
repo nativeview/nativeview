@@ -60,7 +60,8 @@ pub fn find_ancestor_file(start: &Path, filename: &str) -> Option<PathBuf> {
     None
 }
 
-pub(crate) fn trim_non_empty(raw: Option<&str>) -> Option<String> {
+/// Trims an optional string and returns `Some(owned)` only when non-empty.
+pub fn trim_non_empty(raw: Option<&str>) -> Option<String> {
     raw.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
