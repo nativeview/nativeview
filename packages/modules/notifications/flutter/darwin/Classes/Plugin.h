@@ -27,6 +27,9 @@ NS_ASSUME_NONNULL_BEGIN
                      id:(NSString *)notificationId
             actionIndex:(uint32_t)actionIndex;
 
+/** Tracks a synthetic pending permission result (used by native tests to verify detach cleanup). */
+- (void)registerPendingPermissionForTesting:(FlutterResult)result;
+
 @end
 
 NS_ASSUME_NONNULL_END
