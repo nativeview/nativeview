@@ -4,6 +4,22 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Native Button & Pressable Module (`packages/modules/button`, `nativeview-ui`)
+
+- **Pure-spec `nativeview-button` capability module (`packages/modules/button`)**:
+  - Added published sparse `#[derive(NvTable)]` schemas `Button` (`nv.button`: `label`, `variant`, `size`, `role`, `disabled`, `loading`, `tint`) and `Pressable` (`nv.pressable`: `role`, `disabled`, `loading`), shared `#[derive(WordEnum)]` value sets (`ButtonVariant`, `ButtonSize`, `ButtonRole`), single-source `BUTTON_POLICY` (`nv_policy!` rendered into C/C++, Swift, Java, and Dart), and opt-in `layout` `ButtonMeasureHook: LeafMeasureHook` (zero-alloc intrinsic sizing).
+- **Cross-platform native & rendering leaves (`packages/modules/button/{web,skia,cxx,apple,swiftui,gtk,qt,windows,android,compose,dart,flutter,ts}`)**:
+  - **Web (`nativeview-button-web`)**: `ButtonWebSystem` and `PressableWebSystem` emit native `<button>` with `@layer nv-base` chrome resets/defaults strictly below user `TypedStyle` (`@layer nv-s`), `data-nv-html-hash` hydration sync, `type` tag guarding, and `loading` focus preservation (`aria-busy="true"` + `aria-disabled="true"`).
+  - **Skia (`nativeview-button-skia`)**: Zero-alloc `ButtonSkiaSystem` honoring `Visual` / `Typography` overrides without double-painting compositor chrome, clipping labels to padded content rects, registered alongside `ButtonMeasureHook` in `hosts/skia-shell` and `nativeview::desktop`.
+  - **Apple & SwiftUI (`apple/`, `swiftui/`)**: Real `NSButton` (AppKit) and `UIButton` with `UIButtonConfiguration` (UIKit) plus `SwiftUI.Button` (`NvButtonOverlayComponent` registered in `standard-swift`), forwarding supported `Visual`/`Typography` styles onto the native widget, guarding raw-pointer release dedup, skipping double-painted canvas chrome via `paintsOwnChrome`, and deferring cleanly when visual children exist.
+  - **C++20, GTK4, Qt6, & Windows (`cxx/`, `gtk/`, `qt/`, `windows/`)**: Shared `nv::button_cxx` state/style projection, real `GtkButton` (`nv::button_gtk`), `QPushButton` + Qt Quick (`nv::button_qt`), and Win32 `BUTTON` HWND + Direct2D fallback (`nv::button_windows`), with incremental `Visual`/`Typography`/`Interaction`/child watchers and single-press deduplication.
+  - **Android Views, Compose, Dart, Flutter, & TS (`android/`, `compose/`, `dart/`, `flutter/`, `ts/`)**: Real `android.widget.Button` (`NvButtonAndroidComponent`) + `NvPressableAndroidComponent`, Material3 `Button`/`FilledTonalButton`/`OutlinedButton`/`TextButton` (`NvButtonComposeComponent`) + `NvPressableComposeComponent`, `nativeview_button_dart`, and Flutter `FilledButton`/`OutlinedButton`/`TextButton` overlay + `NvButtonTablePainter` + `NvPressableFlutterOverlay` registered in `standard-android` and `standard-flutter`.
+- **UI Framework (`packages/framework/ui`)**:
+  - Promoted internal `ButtonPressable` to public `Pressable` (emitting `nv.pressable` under the hood so custom pressables inherit full ARIA, focus, keyboard, tooltip, haptic, and HTML invoker ergonomics while rendering identically across all platforms), refactored `Button`, `IconButton`, `TableHeaderCell`, `Dialog`, and `Sheet` onto `Pressable`, and added public `NativeButton` (zero-child `LeafNode` emitting `nv.button` and forwarding caller `nv_style` directly to the native primitive).
+- **Verification**: 4 independent fresh-eyes adversarial review passes (Slices 1, 2A, 2B, 2C) resolved and landed; verified `cargo xtask codegen abi --check` (301 files), `cargo xtask progress check`, Rust/WASM/clippy/zero-alloc tests, macOS AppKit/SwiftUI (`ctest` ASan/UBSan + `swift test`) and iOS Simulator `arm64` `-Werror` builds, live GTK4 `nv_gtk_shell_test` and Qt6 `nv_qt_shell_test` tests, Android Robolectric + Compose UI Gradle tests, and `dart`/`flutter` analyzer & test suites.
+
+---
+
 ## Zero-Alloc Multi-Touch Pinch / Zoom / Rotate Recognizer (`nativeview-engine`)
 
 - **`PinchTransformRecognizer` (`packages/core/engine/src/ext/gesture/pinch.rs`)**:
