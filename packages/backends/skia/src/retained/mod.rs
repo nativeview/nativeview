@@ -5,6 +5,7 @@
 //! `nativeview-compositor`; this module keeps only the `SkiaBackend` bridge, the Skia `Canvas`
 //! `ReplaySink`, and the pixel-oracle test suites.
 
+mod backend_impl;
 mod bridge;
 pub mod replay;
 
@@ -23,4 +24,5 @@ pub use nativeview_compositor::{
     NodeChunkMeta, PropertyTrees, ReplaySink, ResolvedChunkText, SceneDirtyKind, SceneParagraph,
     SceneSyncStats, ScrollPropIdx, ScrollPropertyNode, SyncCommitParams, TransformNode,
 };
+pub(crate) use backend_impl::rasterize_onto;
 pub(crate) use replay::skia::paint_scene_onto_skia_canvas;

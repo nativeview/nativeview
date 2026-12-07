@@ -44,32 +44,55 @@ pub(crate) const MAX_SHADOW_TILE_BYTES: usize = 2 * 1024 * 1024;
 /// Live hit/miss/eviction telemetry snapshot for [`super::SkiaCanvasRenderer`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RendererCacheStats {
+    /// Cached `TextBlob` lookup hits.
     pub text_blob_hits: u64,
+    /// Cached `TextBlob` lookup misses (requiring shaping + blob construction).
     pub text_blob_misses: u64,
+    /// Cached Skia `Typeface` lookup hits.
     pub typeface_hits: u64,
+    /// Cached Skia `Typeface` lookup misses.
     pub typeface_misses: u64,
     /// Plugin pictures replayed from the cache.
     pub plugin_hits: u64,
     /// Plugin pictures recorded (every cache miss records once; replays never record).
     pub plugin_recordings: u64,
+    /// Cached blur `MaskFilter` lookup hits.
     pub mask_filter_hits: u64,
+    /// Cached blur `MaskFilter` lookup misses.
     pub mask_filter_misses: u64,
+    /// Cached 9-slice shadow tile lookup hits.
     pub shadow_tile_hits: u64,
+    /// Cached 9-slice shadow tile lookup misses.
     pub shadow_tile_misses: u64,
+    /// Cumulative LRU evictions across all renderer caches.
     pub evictions: u64,
+    /// Live entries in the `TextBlob` cache.
     pub text_blob_entries: usize,
+    /// Live base entries in the `Typeface` cache.
     pub typeface_entries: usize,
+    /// Live OS memory-mapped `Typeface` entries (zero heap budget).
     pub typeface_mmap_entries: usize,
+    /// Live heap-copied `Typeface` entries.
     pub typeface_copied_entries: usize,
+    /// Live variable-weight axis variant `Typeface` entries.
     pub typeface_variant_entries: usize,
+    /// Live entries in the plugin `Picture` cache.
     pub plugin_entries: usize,
+    /// Live entries in the blur `MaskFilter` cache.
     pub mask_filter_entries: usize,
+    /// Live entries in the 9-slice shadow tile cache.
     pub shadow_tile_entries: usize,
+    /// Estimated heap bytes held by cached typefaces.
     pub typeface_bytes: usize,
+    /// Estimated heap bytes held by cached text blobs.
     pub text_blob_bytes: usize,
+    /// Estimated heap bytes held by cached plugin pictures.
     pub plugin_bytes: usize,
+    /// Estimated heap bytes held by cached blur mask filters.
     pub mask_filter_bytes: usize,
+    /// Estimated heap bytes held by cached shadow tiles.
     pub shadow_tile_bytes: usize,
+    /// Total estimated live heap bytes across all renderer caches.
     pub live_bytes: usize,
 }
 

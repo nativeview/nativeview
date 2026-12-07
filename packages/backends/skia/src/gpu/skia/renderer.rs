@@ -24,6 +24,7 @@ use super::primitives::{
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp};
 
+/// Converts a NativeView [`ColorRgba`] into a Skia [`Color`].
 #[inline]
 pub fn to_skia_color(c: ColorRgba) -> Color {
     Color::from_argb(c.a, c.r, c.g, c.b)
@@ -46,10 +47,12 @@ impl Default for SkiaCanvasRenderer {
 }
 
 impl SkiaCanvasRenderer {
+    /// Creates a new renderer using the process-shared [`CosmicTextEngine`].
     pub fn new() -> Self {
         Self::with_text_engine(CosmicTextEngine::shared())
     }
 
+    /// Creates a new renderer backed by an explicit [`CosmicTextEngine`].
     pub fn with_text_engine(text_engine: Arc<CosmicTextEngine>) -> Self {
         Self {
             font_mgr: FontMgr::new(),
@@ -58,10 +61,12 @@ impl SkiaCanvasRenderer {
         }
     }
 
+    /// Returns the Skia [`FontMgr`] used to build typefaces for shaped runs.
     pub fn font_mgr(&self) -> &FontMgr {
         &self.font_mgr
     }
 
+    /// Returns the [`CosmicTextEngine`] shared by this renderer.
     pub fn text_engine(&self) -> &Arc<CosmicTextEngine> {
         &self.text_engine
     }

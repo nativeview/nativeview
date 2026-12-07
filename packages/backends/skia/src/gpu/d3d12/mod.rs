@@ -6,59 +6,15 @@
 //! `backend_render_targets::make_d3d` with `DXGI_SWAP_EFFECT_FLIP_DISCARD`, occlusion probing
 //! (`DXGI_STATUS_OCCLUDED` / `DXGI_PRESENT_TEST`), and structured TDR/device-removed handling.
 
+pub mod errors;
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
 mod setup;
 
-use super::{GpuContextLossReason, GpuSurfaceConfig, GpuSurfaceError, SwapchainExtent};
-
-/// DXGI / Win32 HRESULT codes mapped to structured GPU context-loss reasons.
-pub const DXGI_ERROR_DEVICE_REMOVED_RAW: i32 = 0x887A_0005_u32 as i32;
-pub const DXGI_ERROR_DEVICE_HUNG_RAW: i32 = 0x887A_0006_u32 as i32;
-pub const DXGI_ERROR_DEVICE_RESET_RAW: i32 = 0x887A_0007_u32 as i32;
-pub const DXGI_ERROR_DRIVER_INTERNAL_ERROR_RAW: i32 = 0x887A_0020_u32 as i32;
-pub const E_OUTOFMEMORY_RAW: i32 = 0x8007_000E_u32 as i32;
-
-/// Classifies a Win32/DXGI `HRESULT` (optionally refined by `ID3D12Device::GetDeviceRemovedReason`)
-/// into a [`GpuContextLossReason`] when the D3D12 device is lost.
-#[inline]
-pub const fn classify_d3d12_hresult_code(
-    hr: i32,
-    removed_reason: Option<i32>,
-) -> Option<GpuContextLossReason> {
-    match hr {
-        DXGI_ERROR_DEVICE_REMOVED_RAW => match removed_reason {
-            Some(DXGI_ERROR_DEVICE_HUNG_RAW) => Some(GpuContextLossReason::DeviceHung),
-            Some(DXGI_ERROR_DEVICE_RESET_RAW) => Some(GpuContextLossReason::DeviceReset),
-            Some(DXGI_ERROR_DRIVER_INTERNAL_ERROR_RAW) => Some(GpuContextLossReason::DeviceLost),
-            Some(E_OUTOFMEMORY_RAW) => Some(GpuContextLossReason::OutOfDeviceMemory),
-            _ => Some(GpuContextLossReason::DeviceRemoved),
-        },
-        DXGI_ERROR_DEVICE_HUNG_RAW => Some(GpuContextLossReason::DeviceHung),
-        DXGI_ERROR_DEVICE_RESET_RAW => Some(GpuContextLossReason::DeviceReset),
-        DXGI_ERROR_DRIVER_INTERNAL_ERROR_RAW => Some(GpuContextLossReason::DeviceLost),
-        E_OUTOFMEMORY_RAW => Some(GpuContextLossReason::OutOfDeviceMemory),
-        _ => None,
-    }
-}
-
-/// Configuration for Direct3D 12 DXGI swapchain creation.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct D3D12SwapchainConfig {
-    pub extent: SwapchainExtent,
-    pub vsync: bool,
-    pub buffer_count: u32,
-}
-
-impl D3D12SwapchainConfig {
-    pub fn from_surface_config(config: GpuSurfaceConfig) -> Result<Self, GpuSurfaceError> {
-        let extent = config.extent()?;
-        Ok(Self {
-            extent,
-            vsync: config.vsync,
-            buffer_count: config.swapchain_image_count.clamp(2, 4),
-        })
-    }
-}
+pub use errors::{
+    classify_d3d12_hresult_code, D3D12SwapchainConfig, DXGI_ERROR_DEVICE_HUNG_RAW,
+    DXGI_ERROR_DEVICE_REMOVED_RAW, DXGI_ERROR_DEVICE_RESET_RAW,
+    DXGI_ERROR_DRIVER_INTERNAL_ERROR_RAW, E_OUTOFMEMORY_RAW,
+};
 
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
 mod imp {

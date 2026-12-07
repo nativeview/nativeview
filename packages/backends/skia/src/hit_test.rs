@@ -47,6 +47,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }
     }
 
+    /// Hit-tests the topmost interactive event target at logical viewport coordinates `(x, y)`.
     pub fn hit_test(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.hit_test_impl(store, x, y, |id| LaidOutScene::<L>::is_event_target(store, id))
     }
@@ -57,24 +58,28 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.hit_test_impl(store, x, y, |_| true)
     }
 
+    /// Hit-tests the topmost node participating in pointer interaction state rules at `(x, y)`.
     pub fn hit_test_interaction(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.hit_test_impl(store, x, y, |id| {
             self.layout_tree.is_interaction_target(store, id)
         })
     }
 
+    /// Hit-tests the topmost scrollable container under `(x, y)`.
     pub fn hit_test_scroll_container(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.hit_test_impl(store, x, y, |id| {
             LaidOutScene::<L>::is_scroll_container(store, id)
         })
     }
 
+    /// Hit-tests the topmost drop-zone target under `(x, y)`.
     pub fn hit_test_drop_zone(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.hit_test_impl(store, x, y, |id| {
             LaidOutScene::<L>::is_drop_target(store, id)
         })
     }
 
+    /// Hit-tests the topmost draggable node under `(x, y)`.
     pub fn hit_test_draggable(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.hit_test_impl(store, x, y, |id| {
             LaidOutScene::<L>::is_draggable_target(store, id)
@@ -102,24 +107,29 @@ impl<L: StoreLayoutEngine> PointerHitTest for SkiaBackend<L> {
 }
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
+    /// Returns the shared pointer/focus interaction state tracker.
     #[inline]
     pub fn interaction_tracker(&self) -> &InteractionTracker {
         self.layout_tree.interaction_tracker()
     }
 
+    /// Returns the active [`InteractionState`] flags for `node_id`.
     #[inline]
     pub fn interaction_state(&self, node_id: NodeId) -> InteractionState {
         self.layout_tree.interaction_state(node_id)
     }
 
+    /// Resolves the active pointer [`CursorKind`] for the currently hovered or captured node.
     pub fn current_cursor(&self, store: &NodeStore) -> CursorKind {
         self.layout_tree.current_cursor(store)
     }
 
+    /// Resolves the effective inherited [`CursorKind`] for `node_id`.
     pub fn effective_cursor(&self, store: &NodeStore, node_id: NodeId) -> CursorKind {
         self.layout_tree.effective_cursor(store, node_id)
     }
 
+    /// Returns the node currently holding pointer capture, if any.
     #[inline]
     pub fn captured_node(&self) -> Option<NodeId> {
         self.layout_tree.interaction_tracker().captured_node()
@@ -201,11 +211,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.layout_tree.scene_mut().request_pointer_capture(store, req)
     }
 
+    /// Updates interaction focus state (`:focus` / `:focus-visible`) on `node_id` and syncs repaints.
     pub fn set_interaction_focus(&mut self, store: &NodeStore, node_id: Option<NodeId>, modality: FocusModality) -> bool {
         let relayout = self.layout_tree.scene_mut().set_focus_in_store(store, node_id, modality).relayout;
         self.apply_interaction_change(store, relayout)
     }
 
+    /// Updates the active drag-over target (`:drag-over`) and syncs affected node repaints.
     pub fn set_drag_over(&mut self, store: &NodeStore, target: Option<NodeId>) -> bool {
         let relayout = self.layout_tree.scene_mut().set_drag_over_in_store(store, target).relayout;
         self.apply_interaction_change(store, relayout)

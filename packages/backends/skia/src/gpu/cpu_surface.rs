@@ -48,9 +48,13 @@ pub(crate) fn read_surface_to_pixel_buffer(
 /// Unified Skia surface abstraction implemented by CPU raster surfaces and native
 /// GPU surface adapters (Metal on macOS, Direct3D 12 on Windows, Vulkan on Linux).
 pub trait GpuSurfaceBackend {
+    /// Returns the active rendering backend kind for this surface.
     fn kind(&self) -> GpuBackendKind;
+    /// Returns the current physical `(width, height)` in pixels.
     fn size(&self) -> (u32, u32);
+    /// Resizes the surface to `(width, height)` physical pixels.
     fn resize(&mut self, width: u32, height: u32) -> Result<(), GpuSurfaceError>;
+    /// Reads back the surface contents into `target`.
     fn copy_to_pixel_buffer(&mut self, target: &mut PixelBuffer) -> Result<(), GpuSurfaceError>;
 }
 
@@ -72,10 +76,12 @@ pub struct CpuSkiaSurface {
 }
 
 impl CpuSkiaSurface {
+    /// Allocates a `width x height` CPU Skia raster surface at scale factor `1.0`.
     pub fn new(width: u32, height: u32) -> Result<Self, GpuSurfaceError> {
         Self::new_with_scale(width, height, 1.0)
     }
 
+    /// Allocates a `width x height` CPU Skia raster surface with the given HiDPI `scale_factor`.
     pub fn new_with_scale(
         width: u32,
         height: u32,
@@ -89,6 +95,7 @@ impl CpuSkiaSurface {
         )
     }
 
+    /// Allocates a CPU Skia raster surface bound to a specific [`crate::text::CosmicTextEngine`].
     pub fn with_text_engine(
         width: u32,
         height: u32,
@@ -121,22 +128,27 @@ impl CpuSkiaSurface {
         })
     }
 
+    /// Returns the internal [`SkiaCanvasRenderer`] holding warm text/shadow/plugin caches.
     pub fn renderer(&self) -> &SkiaCanvasRenderer {
         &self.renderer
     }
 
+    /// Returns cumulative renderer cache hit/miss statistics.
     pub fn cache_stats(&self) -> RendererCacheStats {
         self.renderer.cache_stats()
     }
 
+    /// Resets renderer cache hit/miss counters to zero.
     pub fn reset_cache_stats(&self) {
         self.renderer.reset_cache_stats();
     }
 
+    /// Evicts any GPU-backed cache entries held by the renderer.
     pub fn evict_gpu_caches(&self) {
         self.renderer.evict_gpu_caches();
     }
 
+    /// Inspects a direct-paint plugin's per-presenter cache for `slot`.
     pub fn inspect_direct_cache<T: crate::DirectPluginCache, R>(
         &self,
         slot: nativeview_store::TableSlot,
@@ -145,6 +157,7 @@ impl CpuSkiaSurface {
         self.renderer.inspect_direct_cache(slot, f)
     }
 
+    /// Mutably inspects a direct-paint plugin's per-presenter cache for `slot`.
     pub fn inspect_direct_cache_mut<T: crate::DirectPluginCache, R>(
         &self,
         slot: nativeview_store::TableSlot,
@@ -153,10 +166,12 @@ impl CpuSkiaSurface {
         self.renderer.inspect_direct_cache_mut(slot, f)
     }
 
+    /// Trims cached renderer memory in response to `level`.
     pub fn trim_memory(&self, level: super::MemoryPressureLevel) {
         self.renderer.trim_memory(level);
     }
 
+    /// Clears and renders a flat [`DisplayList`] (with optional plugins) into this raster surface.
     pub fn render_cached_with_plugins(
         &mut self,
         display_list: &DisplayList,
@@ -171,6 +186,7 @@ impl CpuSkiaSurface {
         Ok(())
     }
 
+    /// Clears and renders a retained [`CompositorScene`] (with optional plugins) into this surface.
     pub fn render_scene_cached_with_plugins(
         &mut self,
         scene: &CompositorScene,
@@ -187,6 +203,7 @@ impl CpuSkiaSurface {
         )
     }
 
+    /// Clears and renders a retained [`CompositorScene`] plus post-scene [`crate::FramePaintLayers`].
     pub fn render_scene_cached_with_overlays(
         &mut self,
         scene: &CompositorScene,
@@ -206,14 +223,17 @@ impl CpuSkiaSurface {
         Ok(())
     }
 
+    /// Records the human-readable reason this CPU surface was chosen as a GPU fallback.
     pub fn set_fallback_reason(&mut self, reason: Option<String>) {
         self.fallback_reason = reason;
     }
 
+    /// Returns the recorded GPU fallback reason, if this surface was created as a fallback.
     pub fn fallback_reason(&self) -> Option<&str> {
         self.fallback_reason.as_deref()
     }
 
+    /// Returns the underlying Skia [`Canvas`] for direct drawing.
     pub fn canvas(&mut self) -> &Canvas {
         self.surface.canvas()
     }

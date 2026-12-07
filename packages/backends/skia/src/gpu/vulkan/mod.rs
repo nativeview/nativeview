@@ -24,13 +24,18 @@ use super::{GpuSurfaceConfig, GpuSurfaceError, SwapchainExtent};
 /// Configuration for Vulkan swapchain creation and synchronization.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VulkanSwapchainConfig {
+    /// Physical pixel extent and HiDPI backing scale factor.
     pub extent: SwapchainExtent,
+    /// Whether presentation prefers FIFO/mailbox VSync over immediate mode.
     pub vsync: bool,
+    /// Minimum requested `VkSwapchainKHR` image count (clamped to `2..=4`).
     pub min_image_count: u32,
+    /// Number of concurrent GPU frames-in-flight semaphore/fence slots.
     pub frames_in_flight: usize,
 }
 
 impl VulkanSwapchainConfig {
+    /// Derives a validated [`VulkanSwapchainConfig`] from a generic [`GpuSurfaceConfig`].
     pub fn from_surface_config(config: GpuSurfaceConfig) -> Result<Self, GpuSurfaceError> {
         let extent = config.extent()?;
         let min_image_count = config.swapchain_image_count.clamp(2, 4);

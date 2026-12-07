@@ -24,12 +24,16 @@ use crate::{DisplayList, PixelBuffer};
 /// offscreen hardware GPU render targets when `skia-metal` / `skia-vulkan` / `skia-d3d` are
 /// active, with automatic fallback to [`CpuSkiaSurface`].
 pub enum GpuSurface {
+    /// Apple Metal offscreen GPU surface (`skia-metal` on macOS/iOS).
     #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
     Metal(Box<metal::MetalSwapchain>),
+    /// Vulkan offscreen GPU surface (`skia-vulkan`).
     #[cfg(feature = "skia-vulkan")]
     Vulkan(Box<vulkan::VulkanSwapchain>),
+    /// Direct3D 12 offscreen GPU surface (`skia-d3d` on Windows).
     #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
     Direct3D12(Box<d3d12::D3D12Swapchain>),
+    /// Always-compiled CPU Skia raster surface.
     CpuRaster(Box<CpuSkiaSurface>),
 }
 
@@ -56,6 +60,7 @@ impl GpuSurface {
         )?)))
     }
 
+    /// Returns the reason CPU raster fallback was selected, if applicable.
     pub fn fallback_reason(&self) -> Option<&str> {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -68,6 +73,7 @@ impl GpuSurface {
         }
     }
 
+    /// Returns cumulative Skia renderer cache telemetry for this surface.
     pub fn cache_stats(&self) -> RendererCacheStats {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -80,6 +86,7 @@ impl GpuSurface {
         }
     }
 
+    /// Resets renderer cache hit/miss counters to zero.
     pub fn reset_cache_stats(&self) {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -92,6 +99,7 @@ impl GpuSurface {
         }
     }
 
+    /// Immediately evicts all GPU-backed textures retained by this surface's renderer.
     pub fn evict_gpu_caches(&self) {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -104,6 +112,7 @@ impl GpuSurface {
         }
     }
 
+    /// Inspects a direct-paint plugin's per-surface cache for `slot`.
     pub fn inspect_direct_cache<T: crate::DirectPluginCache, R>(
         &self,
         slot: nativeview_store::TableSlot,
@@ -120,6 +129,7 @@ impl GpuSurface {
         }
     }
 
+    /// Mutably inspects a direct-paint plugin's per-surface cache for `slot`.
     pub fn inspect_direct_cache_mut<T: crate::DirectPluginCache, R>(
         &self,
         slot: nativeview_store::TableSlot,
@@ -136,6 +146,7 @@ impl GpuSurface {
         }
     }
 
+    /// Returns `true` if the underlying hardware GPU device or context has been lost.
     pub fn is_context_lost(&mut self) -> bool {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -148,6 +159,7 @@ impl GpuSurface {
         }
     }
 
+    /// Evicts GPU caches and abandons the Ganesh `DirectContext` before tearing down a lost surface.
     pub fn evict_and_abandon_for_loss(&mut self, reason: GpuContextLossReason) {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -163,6 +175,7 @@ impl GpuSurface {
         }
     }
 
+    /// Trims GPU and CPU renderer caches in response to OS memory pressure `level`.
     pub fn trim_gpu_memory(&mut self, level: MemoryPressureLevel) {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -177,7 +190,7 @@ impl GpuSurface {
         }
     }
 
-    /// Renders `display_list` using the surface's own GPU-cached [`SkiaCanvasRenderer`] and
+    /// Renders `display_list` using the surface's own GPU-cached [`super::SkiaCanvasRenderer`] and
     /// `DirectContext` (preserving strict drop-order soundness).
     pub fn render_cached_with_plugins(
         &mut self,
@@ -206,7 +219,7 @@ impl GpuSurface {
     }
 
     /// Renders retained [`CompositorScene`] directly using the surface's own GPU-cached
-    /// [`SkiaCanvasRenderer`] and `DirectContext` with zero intermediate `DisplayList` allocation.
+    /// [`super::SkiaCanvasRenderer`] and `DirectContext` with zero intermediate `DisplayList` allocation.
     pub fn render_scene_cached_with_plugins(
         &mut self,
         scene: &CompositorScene,

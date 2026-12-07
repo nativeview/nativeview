@@ -10,9 +10,11 @@ mod setup;
 
 use super::{GpuContextLossReason, GpuSurfaceConfig, SwapchainExtent};
 
-/// Apple `MTLCommandBufferError` integer codes mapped to structured context-loss reasons.
+/// Raw `MTLCommandBufferError::Timeout` error code (`NSError.code`).
 pub const MTL_CMD_BUF_ERR_TIMEOUT: isize = 2;
+/// Raw `MTLCommandBufferError::OutOfMemory` error code (`NSError.code`).
 pub const MTL_CMD_BUF_ERR_OUT_OF_MEMORY: isize = 8;
+/// Raw `MTLCommandBufferError::DeviceRemoved` error code (`NSError.code`).
 pub const MTL_CMD_BUF_ERR_DEVICE_REMOVED: isize = 11;
 
 /// Classifies an `MTLCommandBufferError` integer code (`NSError.code`) into a structured
@@ -30,13 +32,18 @@ pub const fn classify_metal_cmd_error_code(code: isize) -> GpuContextLossReason 
 /// Configuration summary for the Apple Metal swapchain.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MetalSwapchainConfig {
+    /// Physical pixel extent and HiDPI backing scale factor.
     pub extent: SwapchainExtent,
+    /// Whether `CAMetalLayer` presentation synchronizes to display VSync.
     pub vsync: bool,
+    /// Maximum number of drawables in the `CAMetalLayer` pool (`2` or `3`).
     pub maximum_drawable_count: u32,
+    /// Whether presentation participates in Core Animation `CATransaction` commits.
     pub presents_with_transaction: bool,
 }
 
 impl MetalSwapchainConfig {
+    /// Derives a validated [`MetalSwapchainConfig`] from a generic [`GpuSurfaceConfig`].
     pub fn from_surface_config(
         config: GpuSurfaceConfig,
     ) -> Result<Self, super::GpuSurfaceError> {

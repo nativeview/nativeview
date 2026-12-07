@@ -9,6 +9,10 @@ use nativeview_store::NodeStore;
 use nativeview_tables::interaction::FocusModality;
 use nativeview_tables::semantics::{is_subtree_closed_overlay, SemanticStyleOracle};
 
+#[cfg(doc)]
+use nativeview_engine::InteractionTracker;
+#[cfg(doc)]
+use crate::text::edit_host::SkiaEditHandler;
 use crate::text::edit_host::{
     A11yEditOp, EditImeEvent, EditKeyInput, EditKeyOutcome, EditOutcome, EditTextExchange,
     SkiaEditCtx,
@@ -21,6 +25,7 @@ pub(crate) struct FocusReconcileOutcome {
 }
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
+    /// Returns the currently focused [`NodeId`], if any.
     #[inline]
     pub fn focused_node(&self) -> Option<NodeId> {
         self.focused_node
@@ -304,6 +309,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         Some(outcome)
     }
 
+    /// Sets keyboard/editing focus to `node_id` using [`FocusModality::Programmatic`].
     pub fn set_focused_node(&mut self, store: &NodeStore, node_id: Option<NodeId>) {
         self.set_focused_node_with_modality(store, node_id, FocusModality::Programmatic);
     }

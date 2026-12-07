@@ -14,7 +14,9 @@ use crate::SkiaBackend;
 /// Resolved (pre-animation) paint targets of a node: what it settles to once animations end.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NodeTargets {
+    /// Target visual snapshot after resolving state rules.
     pub visual: VisualSnapshot,
+    /// Target 2D transform after resolving state rules.
     pub transform: Transform2D,
 }
 
@@ -105,6 +107,7 @@ pub struct SkiaFrameHooks {
 }
 
 impl SkiaFrameHooks {
+    /// Registers or replaces the animation hook for concrete type `H`.
     pub fn register<H: SkiaFrameHook>(&mut self, hook: H) {
         let tid = TypeId::of::<H>();
         if let Some((_, slot)) = self.hooks.iter_mut().find(|(id, _)| *id == tid) {
@@ -114,9 +117,11 @@ impl SkiaFrameHooks {
         }
     }
 
+    /// Returns the number of registered animation hooks.
     #[inline]
     pub fn len(&self) -> usize { self.hooks.len() }
 
+    /// Returns `true` when no animation hooks are registered.
     #[inline]
     pub fn is_empty(&self) -> bool { self.hooks.is_empty() }
 
@@ -182,6 +187,7 @@ impl SkiaFrameHooks {
     #[inline]
     pub(crate) fn overrides_text_color(&self, node: NodeId) -> bool { self.hooks.iter().any(|(_, h)| h.overrides_text_color(node)) }
 
+    /// Resolves `node`'s effective transform by folding all registered frame hooks over `target`.
     #[inline]
     pub fn resolve_transform(&self, node: NodeId, target: Option<Transform2D>) -> Option<Transform2D> {
         self.hooks.iter().fold(target, |tf, (_, h)| h.resolve_transform(node, tf))

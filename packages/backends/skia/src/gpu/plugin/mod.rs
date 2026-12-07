@@ -9,6 +9,7 @@
 //! context loss.
 
 pub(crate) mod direct;
+pub(crate) mod layers;
 
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore, Rgba};

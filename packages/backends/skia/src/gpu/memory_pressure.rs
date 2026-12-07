@@ -37,6 +37,7 @@ pub enum GpuContextLossReason {
 }
 
 impl GpuContextLossReason {
+    /// Returns the stable kebab-case diagnostic label for this context-loss reason.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::DeviceLost => "device-lost",

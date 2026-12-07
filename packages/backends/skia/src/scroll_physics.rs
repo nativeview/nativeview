@@ -9,46 +9,55 @@ use nativeview_store::NodeStore;
 use crate::SkiaBackend;
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
+    /// Replaces the pluggable [`ScrollPhysicsEngine`] driving momentum, smooth-wheel, and rubber-band scrolling.
     #[inline]
     pub fn set_scroll_physics(&mut self, engine: Box<dyn ScrollPhysicsEngine>) {
         self.layout_tree.scene_mut().set_scroll_physics(engine);
     }
 
+    /// Returns the active [`ScrollPhysicsEngine`].
     #[inline]
     pub fn scroll_physics(&self) -> &dyn ScrollPhysicsEngine {
         self.layout_tree.scene().scroll_physics()
     }
 
+    /// Returns mutable access to the active [`ScrollPhysicsEngine`].
     #[inline]
     pub fn scroll_physics_mut(&mut self) -> &mut dyn ScrollPhysicsEngine {
         self.layout_tree.scene_mut().scroll_physics_mut()
     }
 
+    /// Returns the logical pixel distance scrolled per discrete wheel line.
     #[inline]
     pub fn scroll_px_per_line(&self) -> f32 {
         self.layout_tree.scene().scroll_px_per_line()
     }
 
+    /// Enables or disables synthetic momentum scrolling for wheel/trackpad inputs.
     #[inline]
     pub fn set_scroll_synthetic_momentum(&mut self, enabled: bool) {
         self.layout_tree.scene_mut().set_scroll_synthetic_momentum(enabled);
     }
 
+    /// Returns the active rubber-band `(overscroll_x, overscroll_y)` displacement for `node_id`.
     #[inline]
     pub fn scroll_overscroll(&self, node_id: NodeId) -> (f32, f32) {
         self.layout_tree.scene().scroll_overscroll(node_id)
     }
 
+    /// Returns `true` when any scroll container has an in-flight physics animation.
     #[inline]
     pub fn has_active_scroll_physics(&self) -> bool {
         self.layout_tree.scene().has_active_scroll_physics()
     }
 
+    /// Returns containers whose clamped scroll offset changed during the last [`Self::apply_scroll_chain`].
     #[inline]
     pub fn last_scroll_chain_clamped_changed(&self) -> &[NodeId] {
         self.layout_tree.scene().last_scroll_chain_clamped_changed()
     }
 
+    /// Returns containers whose clamped scroll offset changed during the last [`Self::step_scroll_physics`].
     #[inline]
     pub fn last_physics_clamped_changed(&self) -> &[NodeId] {
         self.layout_tree.scene().last_physics_clamped_changed()

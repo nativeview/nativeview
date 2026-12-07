@@ -3,15 +3,21 @@
 //! Covers printable ASCII `0x20..=0x7E` (95 glyphs) plus graceful fallbacks for common Unicode
 //! punctuation (em-dash, curly quotes, ellipsis, bullets).
 
+/// Pixel width of each embedded bitmap glyph before scaling.
 pub const GLYPH_WIDTH: usize = 5;
+/// Pixel height of each embedded bitmap glyph before scaling.
 pub const GLYPH_HEIGHT: usize = 7;
 
 /// Derived pixel metrics for the embedded 5x7 bitmap font at a given logical `font_size`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BitmapFontMetrics {
+    /// Scaled glyph cell width in logical pixels.
     pub glyph_w: f32,
+    /// Scaled glyph cell height in logical pixels.
     pub glyph_h: f32,
+    /// Horizontal advance per character in logical pixels.
     pub advance_x: f32,
+    /// Line height between consecutive rows in logical pixels.
     pub line_height: f32,
 }
 

@@ -1,13 +1,80 @@
-//! Cross-platform Skia [`StoreBackend`] targeting macOS, Windows, Linux, iOS, and Android.
+//! Cross-platform GPU/CPU Skia [`StoreBackend`] for Native View Engine.
 //!
-//! Consumes `(&NodeStore, &ChangeSet)` directly with zero copies, computes layout via any
-//! [`StoreLayoutEngine`] (defaulting to [`TaffyStoreLayout`]), maintains a local-space retained
-//! [`CompositorScene`] with flat `Copy` property trees, draws exclusively through the Skia API
-//! (CPU raster surface, plus optional GPU `skia-metal` / `skia-vulkan` / `skia-d3d`), and
-//! dispatches optional capability modules (`nativeview-svg-skia`, `nativeview-canvas-skia`, 3P plugins) through
-//! [`SkiaTableRegistry`] with zero compile-time module dependencies.
+//! `nativeview-backend-skia` consumes `(&NodeStore, &ChangeSet)` directly with zero intermediate
+//! serialization, computes layout through any [`StoreLayoutEngine`] (defaulting to
+//! [`TaffyStoreLayout`]), maintains a local-space retained [`CompositorScene`] with flat `Copy`
+//! property trees, shapes Unicode/BiDi text via [`CosmicTextEngine`], and paints exclusively
+//! through the Skia API — either onto an always-available CPU raster surface ([`CpuSkiaSurface`])
+//! or hardware GPU swapchains (`skia-metal`, `skia-vulkan`, `skia-d3d`).
+//!
+//! Capability modules (`svg`, `canvas`, `image`, `motion`, 3P plugins) integrate at runtime via
+//! [`SkiaTableSystem`] and [`SkiaFrameHook`] with zero compile-time module dependencies.
+//!
+//! Most desktop apps pair this crate with `nativeview-backend-skia-desktop` or depend on the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
+//!
+//! ![Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//!
+//! ## Quick Start
+//!
+//! Commit a [`NodeStore`] transaction to [`SkiaBackend`] and rasterize a frame into a
+//! [`PixelBuffer`]:
+//!
+//! ```rust
+//! use nativeview_abi::{ColorRgba, SurfaceId};
+//! use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
+//! use nativeview_engine::{StoreBackend, Viewport};
+//! use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+//! use nativeview_tables::tables::{Layout, Visual};
+//!
+//! let mut store = NodeStore::new();
+//! let mut changes = ChangeSet::default();
+//! {
+//!     let mut tx = store.tx();
+//!     let card = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[card]);
+//!     tx.edit::<Layout>(card)
+//!         .width(Length::points(120.0))
+//!         .height(Length::points(60.0));
+//!     tx.edit::<Visual>(card).background(Rgba::rgb(56, 189, 248));
+//!     tx.commit_into(&mut changes);
+//! }
+//!
+//! let mut backend = SkiaBackend::new();
+//! backend.set_viewport(
+//!     SurfaceId::ROOT,
+//!     Viewport { width: 200.0, height: 100.0, scale_factor: 1.0 },
+//! );
+//! backend.commit(&store, &changes).expect("commit");
+//!
+//! let mut pixels = PixelBuffer::new(200, 100);
+//! backend.rasterize(&mut pixels, ColorRgba::rgb(15, 23, 42));
+//! assert_eq!(pixels.get_rgb(20, 20), Some((56, 189, 248)));
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Enables | Platforms |
+//! | :--- | :--- | :--- |
+//! | `skia-metal` | Apple Metal hardware GPU swapchain & offscreen Ganesh context | macOS, iOS |
+//! | `skia-vulkan` | Cross-platform Vulkan (`ash`) hardware GPU swapchain & offscreen context | Linux, Android, Windows, MoltenVK |
+//! | `skia-d3d` | Direct3D 12 + DXGI flip-discard hardware GPU swapchain & offscreen context | Windows |
+//!
+//! ## Key Modules
+//!
+//! - [`gpu`]: Unified [`GpuSwapchain`], [`GpuSurface`], [`CpuSkiaSurface`], [`SkiaCanvasRenderer`],
+//!   and hardware GPU presenters.
+//! - [`retained`]: Skia replay bridge over [`CompositorScene`] and property-tree sync stats.
+//! - [`table_system`]: Zero-dependency capability plugin seam ([`SkiaTableSystem`],
+//!   [`SkiaTableRegistry`], [`PluginCanvas`], [`FramePaintLayers`]).
+//! - [`text`]: HarfBuzz/Unicode [`CosmicTextEngine`], rich paragraph shaping, and [`SkiaEditHandler`].
+//! - [`frame_hook`]: Per-frame animation override hook ([`SkiaFrameHook`], [`SkiaFrameHooks`]).
+//! - [`font`]: Embedded zero-dependency 5×7 ASCII bitmap fallback font.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod font;
 pub mod frame_hook;
@@ -30,13 +97,14 @@ pub use text::paragraph as text_paragraph;
 
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
-use std::time::Instant;
 
-use nativeview_abi::{ColorRgba, EventBatchBuf, NodeId, SurfaceId};
+use nativeview_abi::{ColorRgba, EventBatchBuf, NodeId};
 use nativeview_backend_headless::HeadlessBackend;
-use nativeview_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
+use nativeview_engine::{LayoutRect, Viewport};
+#[cfg(doc)]
+use nativeview_engine::StoreBackend;
 use nativeview_layout::{StoreLayoutEngine, TaffyStoreLayout, TextMeasurer};
-use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_store::NodeStore;
 
 pub use nativeview_engine::InteractionTracker;
 
@@ -107,12 +175,28 @@ pub use nativeview_engine::editing::{
 };
 
 pub(crate) const MAX_HIT_TEST_DEPTH: usize = 256;
+/// Default RGBA stroke color painted for `:focus-visible` focus rings.
 pub const FOCUS_RING_COLOR: ColorRgba = ColorRgba::rgb(56, 189, 248);
+/// Default RGBA highlight fill painted for focused text selections.
 pub const FOCUS_SELECTION_COLOR: ColorRgba = ColorRgba::rgba(56, 189, 248, 88);
+/// Default RGBA underline color painted beneath active IME preedit text.
 pub const IME_PREEDIT_UNDERLINE_COLOR: ColorRgba = ColorRgba::rgb(56, 189, 248);
 pub use nativeview_layout::SCROLLBAR_THUMB_COLOR;
 
-
+/// Cross-platform Skia [`StoreBackend`] combining layout, retained compositing, hit-testing,
+/// scroll physics, text shaping, and extensible capability plugins.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_abi::SurfaceId;
+/// use nativeview_backend_skia::SkiaBackend;
+/// use nativeview_engine::{StoreBackend, Viewport};
+///
+/// let mut backend = SkiaBackend::new();
+/// backend.set_viewport(SurfaceId::ROOT, Viewport { width: 800.0, height: 600.0, scale_factor: 2.0 });
+/// assert_eq!(backend.viewport().width, 800.0);
+/// ```
 pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) layout_tree: HeadlessBackend<L>,
     pub(crate) display_list: DisplayList,
@@ -132,8 +216,8 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) motion_scratch: Vec<NodeId>,
     pub(crate) motion_paint_scratch: Vec<NodeId>,
     pub(crate) plugin_dirty_scratch: Vec<NodeId>,
-    last_commit_dirty_kind: SceneDirtyKind,
-    last_commit_chunks_delta: u32,
+    pub(crate) last_commit_dirty_kind: SceneDirtyKind,
+    pub(crate) last_commit_chunks_delta: u32,
 }
 
 impl Default for SkiaBackend<TaffyStoreLayout> {
@@ -143,16 +227,19 @@ impl Default for SkiaBackend<TaffyStoreLayout> {
 }
 
 impl SkiaBackend<TaffyStoreLayout> {
+    /// Creates a new [`SkiaBackend`] backed by [`TaffyStoreLayout`] and the shared [`CosmicTextEngine`].
     pub fn new() -> Self {
         Self::with_layout(TaffyStoreLayout::new())
     }
 }
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
+    /// Creates a [`SkiaBackend`] with a custom [`StoreLayoutEngine`] and the shared [`CosmicTextEngine`].
     pub fn with_layout(layout: L) -> Self {
         Self::with_layout_and_text_engine(layout, CosmicTextEngine::shared())
     }
 
+    /// Creates a [`SkiaBackend`] with explicit layout and text-shaping engines.
     pub fn with_layout_and_text_engine(layout: L, text_engine: Arc<CosmicTextEngine>) -> Self {
         let mut layout_tree = HeadlessBackend::with_layout(layout).with_mutation_tracking(false);
         layout_tree.set_text_measurer(Arc::clone(&text_engine) as Arc<dyn TextMeasurer>);
@@ -181,6 +268,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }
     }
 
+    /// Registers a [`SkiaTableSystem`] capability plugin and synchronizes its hit-test hook.
     #[inline]
     pub fn register_table_system<S: SkiaTableSystem>(&mut self, system: S) -> &mut Self {
         self.table_registry.register(system);
@@ -214,18 +302,30 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }
     }
 
+    /// Registers a custom [`nativeview_layout::LeafMeasureHook`] for intrinsic layout of `slot`.
     #[inline] pub fn register_measure_hook(&mut self, slot: nativeview_store::TableSlot, hook: Arc<dyn nativeview_layout::LeafMeasureHook>) -> bool { self.layout_tree.scene_mut().register_measure_hook(slot, hook) }
+    /// Registers a [`nativeview_engine::drag::DragPayloadContributor`] for nodes carrying `slot`.
     #[inline] pub fn register_drag_contributor(&mut self, slot: nativeview_store::TableSlot, contributor: Arc<dyn nativeview_engine::drag::DragPayloadContributor>) -> bool { self.layout_tree.scene_mut().register_drag_contributor(slot, contributor) }
+    /// Unregisters the drag payload contributor for `slot`.
     #[inline] pub fn unregister_drag_contributor(&mut self, slot: nativeview_store::TableSlot) -> bool { self.layout_tree.scene_mut().unregister_drag_contributor(slot) }
+    /// Returns the registered drag payload contributor registry.
     #[inline] pub fn drag_contributors(&self) -> &nativeview_engine::drag::DragPayloadRegistry { self.layout_tree.scene().drag_contributors() }
+    /// Resolves the drag payload for `node`, consulting registered contributors before explicit fallbacks.
     #[inline] pub fn resolve_internal_drag_payload(&self, store: &NodeStore, node: NodeId, explicit_mime: &str, explicit_data: &str) -> nativeview_abi::DragPayload { self.layout_tree.scene().resolve_internal_drag_payload(store, node, explicit_mime, explicit_data) }
+    /// Registers a custom [`nativeview_layout::LeafHitTestHook`] for `slot` (takes ownership from auto-synced hooks).
     #[inline] pub fn register_hit_test_hook(&mut self, slot: nativeview_store::TableSlot, hook: Arc<dyn nativeview_layout::LeafHitTestHook>) -> bool { self.user_hit_test_mask |= slot.bit(); self.synced_plugin_fg_mask &= !slot.bit(); self.layout_tree.scene_mut().register_hit_test_hook(slot, hook) }
+    /// Unregisters a custom hit-test hook for `slot`.
     #[inline] pub fn unregister_hit_test_hook(&mut self, slot: nativeview_store::TableSlot) -> bool { self.user_hit_test_mask |= slot.bit(); self.synced_plugin_fg_mask &= !slot.bit(); self.layout_tree.scene_mut().unregister_hit_test_hook(slot) }
 
+    /// Returns the registered [`SkiaTableRegistry`].
     #[inline] pub fn table_registry(&self) -> &SkiaTableRegistry { &self.table_registry }
+    /// Returns mutable access to [`SkiaTableRegistry`] and invalidates cached plugin epochs.
     #[inline] pub fn table_registry_mut(&mut self) -> &mut SkiaTableRegistry { self.base_plugin_epoch = next_plugin_epoch(); self.plugin_base_epoch_dirty = true; &mut self.table_registry }
+    /// Installs or clears the async wake callback forwarded to registered plugins.
     #[inline] pub fn set_plugin_wake_sink(&mut self, sink: Option<Arc<dyn Fn() + Send + Sync>>) { self.table_registry.set_wake_sink(sink); }
+    /// Clears coalesced pending wake flags on registered plugins.
     #[inline] pub fn clear_plugin_wake_pending(&self) { self.table_registry.clear_wake_pending(); }
+    /// Notifies registered plugins that the active Ganesh GPU context was lost.
     #[inline] pub fn on_gpu_context_lost(&self) { self.table_registry.on_gpu_context_lost(); }
     /// Trims registered plugin caches and any private (non-hub-registered) [`CosmicTextEngine`] caches.
     pub fn trim_memory(&self, level: MemoryPressureLevel) {
@@ -234,15 +334,24 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             let _ = self.text_engine.trim_memory(level);
         }
     }
+    /// Returns the shared [`nativeview_resources::external_frame::ExternalFrameRegistry`].
     #[inline] pub fn external_frames(&self) -> &Arc<nativeview_resources::external_frame::ExternalFrameRegistry> { self.table_registry.external_frames() }
+    /// Registers an external frame source (camera/video) with the plugin registry.
     #[inline] pub fn register_external_frame_source(&self, source: Arc<dyn nativeview_resources::external_frame::ExternalFrameSource>) -> nativeview_resources::external_frame::ExternalSourceHandle { self.table_registry.register_external_frame_source(source) }
+    /// Returns the staging [`EventBatchBuf`] holding plugin-emitted events awaiting drain.
     #[inline] pub fn table_events(&self) -> &EventBatchBuf { &self.table_events }
+    /// Returns mutable access to the plugin-emitted [`EventBatchBuf`].
     #[inline] pub fn table_events_mut(&mut self) -> &mut EventBatchBuf { &mut self.table_events }
+    /// Returns the [`CosmicTextEngine`] shared by layout and rendering.
     pub fn text_engine(&self) -> &Arc<CosmicTextEngine> { &self.text_engine }
+    /// Returns the active [`StoreLayoutEngine`].
     pub fn layout_engine(&self) -> &L { self.layout_tree.layout_engine() }
+    /// Returns mutable access to the active [`StoreLayoutEngine`].
     pub fn layout_engine_mut(&mut self) -> &mut L { self.layout_tree.layout_engine_mut() }
+    /// Overrides the [`TextMeasurer`] used by the layout tree.
     pub fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) { self.layout_tree.set_text_measurer(measurer); }
 
+    /// Replaces the [`StoreLayoutEngine`] in place while preserving plugins, hooks, and viewport state.
     pub fn swap_layout_engine<NewL: StoreLayoutEngine>(self, next: NewL) -> SkiaBackend<NewL> {
         let capture_edges = self.layout_tree.layout_engine().capture_box_edges();
         let mut layout_tree = self.layout_tree.swap_layout_engine(next);
@@ -279,18 +388,19 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         &self.frame_hooks
     }
 
-    /// Dirty classification of the most recent [`Backend::commit`] call.
+    /// Dirty classification of the most recent [`StoreBackend::commit`] call.
     #[inline]
     pub fn last_commit_dirty_kind(&self) -> SceneDirtyKind {
         self.last_commit_dirty_kind
     }
 
-    /// Number of retained scene chunks emitted during the most recent [`Backend::commit`] call.
+    /// Number of retained scene chunks emitted during the most recent [`StoreBackend::commit`] call.
     #[inline]
     pub fn last_commit_chunks_delta(&self) -> u32 {
         self.last_commit_chunks_delta
     }
 
+    /// Returns the currently configured logical [`Viewport`].
     #[inline]
     pub fn viewport(&self) -> Viewport {
         self.viewport
@@ -303,11 +413,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         changed
     }
 
+    /// Returns the underlying [`HeadlessBackend`] maintaining layout, interaction, and scroll state.
     #[inline]
     pub fn layout_tree(&self) -> &HeadlessBackend<L> {
         &self.layout_tree
     }
 
+    /// Returns mutable access to the underlying [`HeadlessBackend`].
     #[inline]
     pub fn layout_tree_mut(&mut self) -> &mut HeadlessBackend<L> {
         &mut self.layout_tree
@@ -362,6 +474,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.plugin_epochs[idx] = next_plugin_epoch();
     }
 
+    /// Returns the monotonic plugin cache invalidation epoch for `id`.
     #[inline]
     pub fn plugin_epoch_of(&self, id: NodeId) -> u64 {
         nativeview_compositor::resolve_plugin_epoch(&self.plugin_epochs, self.base_plugin_epoch, id)
@@ -370,7 +483,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     /// Renders the retained [`CompositorScene`] (without plugin dispatch) onto a one-shot Skia
     /// CPU raster surface sized like `buffer` and reads it back into `buffer`.
     pub fn rasterize(&self, buffer: &mut PixelBuffer, clear_color: ColorRgba) {
-        rasterize_onto(
+        retained::rasterize_onto(
             &self.scene,
             &self.text_engine,
             self.viewport.scale_factor,
@@ -389,7 +502,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         buffer: &mut PixelBuffer,
         clear_color: ColorRgba,
     ) {
-        rasterize_onto(
+        retained::rasterize_onto(
             &self.scene,
             &self.text_engine,
             self.viewport.scale_factor,
@@ -397,171 +510,5 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             clear_color,
             Some((store, &self.table_registry)),
         );
-    }
-}
-
-fn rasterize_onto(
-    scene: &CompositorScene,
-    text_engine: &Arc<CosmicTextEngine>,
-    scale_factor: f32,
-    buffer: &mut PixelBuffer,
-    clear_color: ColorRgba,
-    plugins: Option<gpu::SkiaPluginContext<'_>>,
-) {
-    let Ok(mut surface) = CpuSkiaSurface::with_text_engine(
-        buffer.width(),
-        buffer.height(),
-        scale_factor,
-        Arc::clone(text_engine),
-    ) else {
-        return;
-    };
-    if surface
-        .render_scene_cached_with_plugins(scene, scale_factor, clear_color, plugins)
-        .is_ok()
-    {
-        let _ = surface.copy_to_pixel_buffer(buffer);
-    }
-}
-
-impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
-    fn name(&self) -> &'static str {
-        "skia"
-    }
-
-    fn set_viewport(&mut self, surface_id: SurfaceId, viewport: Viewport) {
-        if self.viewport != viewport {
-            self.viewport = viewport;
-            self.viewport_dirty = true;
-        }
-        self.layout_tree.set_viewport(surface_id, viewport);
-    }
-
-    fn commit(
-        &mut self,
-        store: &NodeStore,
-        changes: &ChangeSet,
-    ) -> Result<BackendApplyStats, BackendError> {
-        let vp_dirty = self.viewport_dirty;
-        self.viewport_dirty = false;
-        let t_mount = Instant::now();
-        let (mut stats, outcome) = self.layout_tree.commit_with(
-            store,
-            changes,
-            &mut frame_hook::FrameCommitHooks(&mut self.frame_hooks),
-        );
-        let layout_ran = outcome.layout_ran;
-        let scroll_changed = self.layout_tree.scene().last_reconciled_scroll_nodes().len();
-        let focus_out = self.apply_focus_recovery(store, outcome.focus);
-        let mut plugin_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
-        plugin_dirty.clear();
-        plugin_dirty.extend(focus_out.dirty.into_iter().flatten());
-        if !self.table_registry.is_empty() {
-            for &id in changes.created.iter().chain(changes.removed.iter()) {
-                self.bump_plugin_epoch(id);
-                plugin_dirty.push(id);
-            }
-            for &id in &changes.removed {
-                self.table_registry.remove_node(id);
-            }
-            for tc in changes.tables() {
-                if let Some(sys) = self.table_registry.get(tc.slot).cloned() {
-                    sys.prepare_batch(store, &tc.nodes, &tc.detached);
-                    for &id in tc.nodes.iter().chain(tc.detached.iter()) {
-                        self.bump_plugin_epoch(id);
-                        plugin_dirty.push(id);
-                    }
-                    if (self.table_registry.remove_node_mask() & tc.slot.bit()) != 0 {
-                        for &id in &tc.detached {
-                            sys.remove_node(id);
-                        }
-                    }
-                }
-                let watchers = self.table_registry.watchers_of(tc.slot);
-                if watchers != 0 {
-                    for &id in tc.nodes.iter().chain(tc.detached.iter()) {
-                        if store.is_live(id) && (store.node_tables(id).raw() & watchers) != 0 {
-                            self.bump_plugin_epoch(id);
-                            plugin_dirty.push(id);
-                        }
-                    }
-                }
-            }
-            let order_len = self.table_registry.len();
-            let res_start = plugin_dirty.len();
-            store.for_each_slot_owner_referencing_changed_resources(
-                &self.table_registry.order_slots()[..order_len],
-                changes,
-                |_, owner| plugin_dirty.push(owner),
-            );
-            for &owner in &plugin_dirty[res_start..] {
-                self.bump_plugin_epoch(owner);
-            }
-            let child_inv_mask = self.table_registry.invalidates_on_children_mask();
-            if child_inv_mask != 0 && !changes.children.is_empty() {
-                for &id in &changes.children {
-                    if store.is_live(id) && (store.node_tables(id).raw() & child_inv_mask) != 0 {
-                        self.bump_plugin_epoch(id);
-                        plugin_dirty.push(id);
-                    }
-                }
-            }
-        }
-        let base_dirty = std::mem::replace(&mut self.plugin_base_epoch_dirty, false);
-        if base_dirty {
-            self.sync_table_hit_test_hooks();
-        }
-        let chunks_before = self.scene.stats().chunks_emitted;
-        let dirty_kind = self.sync_scene_for_commit(
-            store,
-            changes,
-            vp_dirty,
-            layout_ran,
-            &plugin_dirty,
-            base_dirty,
-        );
-        let chunks_delta = self
-            .scene
-            .stats()
-            .chunks_emitted
-            .saturating_sub(chunks_before);
-        self.last_commit_dirty_kind = dirty_kind;
-        self.last_commit_chunks_delta = chunks_delta as u32;
-        self.plugin_dirty_scratch = plugin_dirty;
-        stats.mount_us = nativeview_abi::DurationUs(t_mount.elapsed().as_micros() as u64);
-        stats.mutation_count = match dirty_kind {
-            SceneDirtyKind::None => 0,
-            SceneDirtyKind::CompositeOnly => (changes.touched.len().max(scroll_changed)) as u32,
-            SceneDirtyKind::PaintOnly | SceneDirtyKind::LayoutOrTree => {
-                chunks_delta.max(changes.removed.len() as u64) as u32
-            }
-        };
-        Ok(stats)
-    }
-
-    fn drain_events(&mut self, out: &mut EventBatchBuf) {
-        self.layout_tree.drain_events(out);
-        if !self.table_events.is_empty() {
-            out.extend_from_validated(self.table_events.as_validated());
-            self.table_events.clear();
-        }
-    }
-
-    fn layout_of(&self, node_id: NodeId) -> Option<LayoutRect> {
-        self.layout_tree.layout_of(node_id)
-    }
-
-    fn reset(&mut self) {
-        self.layout_tree.reset();
-        self.display_list.ops.clear();
-        self.scene.clear();
-        self.viewport_dirty = true;
-        self.focused_node = None;
-        self.frame_hooks.reset();
-        self.table_registry.reset();
-        self.table_events.clear();
-        self.plugin_epochs.clear();
-        self.base_plugin_epoch = next_plugin_epoch();
-        self.plugin_base_epoch_dirty = false;
     }
 }

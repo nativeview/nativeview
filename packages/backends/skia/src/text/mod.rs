@@ -141,11 +141,13 @@ impl CosmicTextEngine {
         Self::from_font_system(fs)
     }
 
+    /// Returns `true` when at least one system or dynamically loaded font face is available.
     #[inline]
     pub fn has_system_fonts(&self) -> bool {
         self.has_system_fonts.load(Ordering::Acquire)
     }
 
+    /// Returns the total number of loaded faces currently registered in `fontdb`.
     #[inline]
     pub fn loaded_font_count(&self) -> usize {
         self.loaded_font_count.load(Ordering::Acquire)
@@ -158,6 +160,7 @@ impl CosmicTextEngine {
         self.font_epoch.load(Ordering::Acquire)
     }
 
+    /// Clears the cached text-measurement and paragraph hit-test LRU tables.
     pub fn clear_caches(&self) {
         if let Ok(mut guard) = self.measure_cache.lock() {
             guard.clear();

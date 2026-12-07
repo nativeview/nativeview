@@ -242,22 +242,31 @@ impl MeasureCacheEntry {
 /// Single HarfBuzz-shaped glyph in text-box-local logical coordinates for Skia `TextBlob` assembly.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SkiaShapedGlyph {
+    /// `fontdb` face identifier for this glyph.
     pub font_id: cosmic_text::fontdb::ID,
+    /// Font-specific glyph index.
     pub glyph_id: u16,
+    /// Logical font size in points/pixels.
     pub font_size: f32,
+    /// Horizontal glyph baseline origin in logical box-local coordinates.
     pub x: f32,
+    /// Vertical glyph baseline origin in logical box-local coordinates.
     pub y: f32,
 }
 
 /// Reusable scratch buffer of shaped logical glyphs emitted by [`crate::text::CosmicTextEngine::shape_for_skia_runs`].
 #[derive(Debug, Default)]
 pub struct SkiaShapedRuns {
+    /// Shaped glyph positions in logical box-local coordinates.
     pub glyphs: Vec<SkiaShapedGlyph>,
+    /// Widest shaped line width in logical pixels.
     pub max_line_width: f32,
+    /// Total stacked height of all shaped lines in logical pixels.
     pub total_height: f32,
 }
 
 impl SkiaShapedRuns {
+    /// Resets the scratch buffer for reuse on the next shaping call without freeing capacity.
     pub fn clear(&mut self) {
         self.glyphs.clear();
         self.max_line_width = 0.0;
@@ -272,19 +281,26 @@ impl SkiaShapedRuns {
 ///   heap copy, zero TOCTOU path races).
 /// - `File` maps unshared on-disk `Source::File` faces lazily via `SkData::MakeFromFileName`.
 pub enum FontFaceSource {
+    /// Unshared on-disk font file mapped lazily by path.
     File {
+        /// Path to the font file on disk.
         path: std::path::PathBuf,
+        /// Zero-based face index within a TrueType collection (TTC).
         face_index: u32,
     },
+    /// Shared memory-mapped or heap-owned font byte buffer.
     Shared {
+        /// Shared font byte buffer owner.
         data: Arc<dyn AsRef<[u8]> + Send + Sync>,
+        /// Zero-based face index within a TrueType collection (TTC).
         face_index: u32,
+        /// `true` when `data` is an OS memory mapping (zero heap budget).
         is_mmap: bool,
     },
 }
 
 impl crate::text::CosmicTextEngine {
-    /// Resolves the backing [`FontFaceSource`] for `face_id`, releasing the `FontSystem` mutex
+    /// Resolves the backing `FontFaceSource` for `face_id`, releasing the `FontSystem` mutex
     /// BEFORE any Skia typeface decoding occurs.
     pub fn resolve_face_source(&self, face_id: cosmic_text::fontdb::ID) -> Option<FontFaceSource> {
         #[cfg(test)]

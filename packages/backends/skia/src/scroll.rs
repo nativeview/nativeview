@@ -11,11 +11,13 @@ use nativeview_compositor::is_subtree_display_none_effective;
 use crate::{SkiaBackend, MAX_HIT_TEST_DEPTH};
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
+    /// Returns the current clamped `(scroll_x, scroll_y)` offset of `node_id`.
     #[inline]
     pub fn scroll_offset(&self, node_id: NodeId) -> (f32, f32) {
         self.layout_tree.scene().scroll_offset(node_id)
     }
 
+    /// Returns the scrollable `(content_width, content_height)` of `node_id`, if it is a scroll container.
     pub fn scroll_content_size(&self, store: &NodeStore, node_id: NodeId) -> Option<(f32, f32)> {
         if let Some((_, _, cw, ch)) = self.scene.cached_scroll_bounds(node_id) {
             return Some((cw, ch));
@@ -50,6 +52,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         (clamped_x, clamped_y)
     }
 
+    /// Applies a relative `(dx, dy)` scroll delta to `node_id` and returns the new clamped offset.
     pub fn apply_scroll_delta(
         &mut self,
         store: &NodeStore,
@@ -162,11 +165,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         changed
     }
 
+    /// Returns the cumulative visual scroll shift applied to `id` (including overscroll).
     #[inline]
     pub fn visual_scroll_shift(&self, store: &NodeStore, id: NodeId) -> (f32, f32) {
         self.layout_tree.scene().visual_scroll_shift(store, id)
     }
 
+    /// Returns the compositor-space scroll shift applied to `id`.
     #[inline]
     pub fn compositor_scroll_shift(&self, store: &NodeStore, id: NodeId) -> (f32, f32) {
         self.layout_tree.scene().compositor_scroll_shift(store, id)

@@ -25,13 +25,27 @@ pub use crate::gpu::plugin::direct::{
     DirectPaintCtx, DirectPaintGpu, DirectPluginCache, ExternalMirrorMode, ExternalTextureBinding,
     ExternalTextureQuery, TextureFilter, TextureRects,
 };
+pub use crate::gpu::plugin::layers::{
+    FramePaintLayers, PaintLayer, RemovedNodeCursor, RemovedNodeLog,
+};
+#[cfg(test)]
+pub(crate) use crate::gpu::plugin::layers::REMOVED_NODE_LOG_CAP;
 use crate::gpu::skia_primitives::draw_bitmap_text_skia;
 use crate::gpu::text_blob::{build_transient_text_blob, BaseTypefaceEntry};
 use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
 
 /// Text styling parameters for [`PluginCanvas::measure_text`] and [`PluginCanvas::draw_text`].
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PluginTextStyle { pub font_size: f32, pub font_weight: u16, pub color: Rgba, pub monospace: bool }
+pub struct PluginTextStyle {
+    /// Logical font size in pixels.
+    pub font_size: f32,
+    /// CSS font weight (`100..=900`).
+    pub font_weight: u16,
+    /// Foreground RGBA text color.
+    pub color: Rgba,
+    /// When `true`, shapes with the monospace font family instead of sans-serif.
+    pub monospace: bool,
+}
 
 impl Default for PluginTextStyle {
     #[inline]
@@ -102,6 +116,7 @@ impl<'a> PluginCanvas<'a> {
         Self::with_text_driver(canvas, width, height, inherited_text_color, false, None)
     }
 
+    /// Configures whether the node's resolved layout direction is right-to-left.
     #[inline]
     pub fn with_rtl(mut self, is_rtl: bool) -> Self { self.is_rtl = is_rtl; self }
 
@@ -113,9 +128,13 @@ impl<'a> PluginCanvas<'a> {
         Self { canvas, width, height, inherited_text_color, is_rtl, isolated: Cell::new(false), path_bytes: Cell::new(0), text_driver }
     }
 
+    /// Underlying Skia [`Canvas`] in node-local logical coordinates.
     #[inline] pub fn canvas(&self) -> &'a Canvas { self.canvas }
+    /// Node logical width in points/pixels.
     #[inline] pub fn width(&self) -> f32 { self.width }
+    /// Node logical height in points/pixels.
     #[inline] pub fn height(&self) -> f32 { self.height }
+    /// Resolved inherited text color (`currentColor`) for this node.
     #[inline] pub fn inherited_text_color(&self) -> Rgba { self.inherited_text_color }
     /// Resolved inherited layout direction of the node (`true` = RTL, `false` = LTR).
     #[inline] pub fn is_rtl(&self) -> bool { self.is_rtl }
@@ -129,6 +148,7 @@ impl<'a> PluginCanvas<'a> {
         self.isolated.set(true);
     }
 
+    /// Returns `true` if [`Self::isolate`] was requested while recording this plugin.
     #[inline]
     pub fn is_isolated(&self) -> bool {
         self.isolated.get()
@@ -320,67 +340,6 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
     fn edit_handler(&self) -> Option<&dyn crate::text::edit_host::SkiaEditHandler> { None }
 }
 
-/// Most removed nodes a [`RemovedNodeLog`] keeps; a presenter that falls further behind clears its
-/// plugin pictures instead of forgetting them one by one.
-pub(crate) const REMOVED_NODE_LOG_CAP: usize = 4096;
-
-/// Position of a presenter in a [`RemovedNodeLog`]: which log (a registry and backend reset start a
-/// new one) and how many removals it has already applied.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct RemovedNodeCursor {
-    log: u64,
-    seq: u64,
-}
-
-/// Bounded log of nodes removed from the store, so every presenter-owned plugin picture cache
-/// drops the pictures of removed nodes on its next frame instead of keeping them until LRU
-/// eviction or slot reuse.
-#[derive(Debug)]
-pub struct RemovedNodeLog {
-    id: u64,
-    /// Sequence number of `nodes[0]`.
-    start: u64,
-    nodes: Vec<NodeId>,
-}
-
-impl RemovedNodeLog {
-    fn new() -> Self {
-        Self {
-            id: crate::next_plugin_epoch(),
-            start: 0,
-            nodes: Vec::new(),
-        }
-    }
-
-    fn push(&mut self, node: NodeId) {
-        if self.nodes.len() == REMOVED_NODE_LOG_CAP {
-            let dropped = REMOVED_NODE_LOG_CAP / 2;
-            self.nodes.drain(..dropped);
-            self.start += dropped as u64;
-        }
-        self.nodes.push(node);
-    }
-
-    /// The cursor after every logged removal.
-    #[inline]
-    pub fn end(&self) -> RemovedNodeCursor {
-        RemovedNodeCursor {
-            log: self.id,
-            seq: self.start + self.nodes.len() as u64,
-        }
-    }
-
-    /// Nodes removed after `cursor`, or `None` when `cursor` belongs to another log or the log
-    /// already dropped part of the range (the caller must then forget everything).
-    #[inline]
-    pub fn since(&self, cursor: RemovedNodeCursor) -> Option<&[NodeId]> {
-        if cursor.log != self.id || cursor.seq < self.start {
-            return None;
-        }
-        self.nodes.get((cursor.seq - self.start) as usize..)
-    }
-}
-
 /// Zero-allocation iterator over registered [`SkiaTableSystem`]s in registration (paint) order.
 pub type SkiaTableSystemsIter<'a> = SlotRegistryIter<'a, Arc<dyn SkiaTableSystem>>;
 
@@ -409,6 +368,7 @@ impl Default for SkiaTableRegistry {
 }
 
 impl SkiaTableRegistry {
+    /// Creates an empty [`SkiaTableRegistry`] with a fresh [`ExternalFrameRegistry`].
     pub fn new() -> Self {
         Self {
             slots: SlotRegistry::new(),
@@ -427,10 +387,14 @@ impl SkiaTableRegistry {
         }
     }
 
+    /// Returns the shared [`ExternalFrameRegistry`] for live camera/video textures.
     #[inline] pub fn external_frames(&self) -> &Arc<ExternalFrameRegistry> { &self.external_frames }
+    /// Replaces the shared [`ExternalFrameRegistry`] used by external-texture plugins.
     pub fn set_external_frames(&mut self, registry: Arc<ExternalFrameRegistry>) -> &mut Self { self.external_frames = registry; self }
+    /// Registers an [`ExternalFrameSource`] in this registry's [`ExternalFrameRegistry`].
     pub fn register_external_frame_source(&self, source: Arc<dyn ExternalFrameSource>) -> ExternalSourceHandle { self.external_frames.register(source) }
 
+    /// Registers a [`SkiaTableSystem`] plugin for its [`SkiaTableSystem::slot`] and refreshes dispatch bitmasks.
     pub fn register<S: SkiaTableSystem>(&mut self, system: S) -> &mut Self {
         let slot = system.slot();
         let watched = system.watched_slots();
@@ -459,17 +423,29 @@ impl SkiaTableRegistry {
         self
     }
 
+    /// Returns `true` when no [`SkiaTableSystem`] plugins are registered.
     #[inline] pub fn is_empty(&self) -> bool { self.slots.is_empty() }
+    /// Returns the number of registered plugins.
     #[inline] pub fn len(&self) -> usize { self.slots.len() }
+    /// Bitmask of all registered table slots.
     #[inline] pub fn registered_mask(&self) -> u128 { self.slots.registered_mask() }
+    /// Bitmask of slots whose plugins may be time-varying.
     #[inline] pub fn may_be_time_varying_mask(&self) -> u128 { self.may_be_time_varying }
+    /// Bitmask of slots supplying live external textures.
     #[inline] pub fn external_texture_mask(&self) -> u128 { self.external_texture }
+    /// Bitmask of slots painting directly onto the live Skia canvas.
     #[inline] pub fn paints_directly_mask(&self) -> u128 { self.paints_directly }
+    /// Bitmask of slots painting in [`SkiaPaintPhase::BeforeBorders`].
     #[inline] pub fn before_borders_mask(&self) -> u128 { self.before_borders }
+    /// Bitmask of slots painting in [`SkiaPaintPhase::Foreground`].
     #[inline] pub fn foreground_mask(&self) -> u128 { self.slots.registered_mask() & !self.before_borders }
+    /// Bitmask of slots invalidated when a node's child list changes.
     #[inline] pub fn invalidates_on_children_mask(&self) -> u128 { self.invalidates_on_children }
+    /// Bitmask of slots handling per-node removal cleanup.
     #[inline] pub fn remove_node_mask(&self) -> u128 { self.remove_node }
+    /// Bitmask of slots suppressing default `TextContent` painting.
     #[inline] pub fn suppresses_text_mask(&self) -> u128 { self.suppresses_text }
+    /// Finds the registered plugin owning editable control `node`, if any.
     #[inline]
     pub fn edit_system_for(&self, store: &NodeStore, node: NodeId) -> Option<&Arc<dyn SkiaTableSystem>> {
         let mask = if self.edit_handlers == 0 { 0 } else { store.node_tables(node).raw() & self.edit_handlers };
@@ -478,10 +454,12 @@ impl SkiaTableRegistry {
             .iter_masked(mask)
             .find(|sys| sys.edit_handler().is_some_and(|h| h.handles_node(store, node)))
     }
+    /// Finds the [`crate::text::edit_host::SkiaEditHandler`] owning `node`, if any.
     #[inline]
     pub fn edit_handler_for(&self, store: &NodeStore, node: NodeId) -> Option<&dyn crate::text::edit_host::SkiaEditHandler> {
         self.edit_system_for(store, node).and_then(|s| s.edit_handler())
     }
+    /// Visits every registered [`crate::text::edit_host::SkiaEditHandler`] in registration order.
     #[inline]
     pub fn for_each_edit_handler(&self, mut f: impl FnMut(&dyn crate::text::edit_host::SkiaEditHandler)) {
         if self.edit_handlers != 0 {
@@ -490,10 +468,12 @@ impl SkiaTableRegistry {
             });
         }
     }
+    /// Returns `true` if `f` returns `true` for any registered [`crate::text::edit_host::SkiaEditHandler`].
     #[inline]
     pub fn any_edit_handler(&self, mut f: impl FnMut(&dyn crate::text::edit_host::SkiaEditHandler) -> bool) -> bool {
         self.edit_handlers != 0 && self.slots.any_in_mask(self.edit_handlers, |sys| sys.edit_handler().is_some_and(&mut f))
     }
+    /// Returns the first `Some(R)` produced by `f` across registered [`crate::text::edit_host::SkiaEditHandler`]s.
     #[inline]
     pub fn find_edit_handler<R>(&self, mut f: impl FnMut(&dyn crate::text::edit_host::SkiaEditHandler) -> Option<R>) -> Option<R> {
         if self.edit_handlers == 0 { return None; }
@@ -503,23 +483,34 @@ impl SkiaTableRegistry {
         });
         out
     }
+    /// Bitmask of registered plugin slots watching mutations to `slot`.
     #[inline] pub fn watchers_of(&self, slot: TableSlot) -> u128 { self.slots.watchers_of(slot) }
+    /// Registered slots in deterministic registration/paint order.
     #[inline] pub fn order_slots(&self) -> &[TableSlot] { self.slots.order_slots() }
+    /// Returns `true` if any registered plugin supplies live external textures.
     #[inline] pub fn has_external_texture_systems(&self) -> bool { self.external_texture != 0 }
+    /// Monotonic generation bumped whenever a plugin is registered.
     #[inline] pub fn generation(&self) -> u64 { self.generation }
+    /// Looks up the plugin registered for `slot`.
     #[inline] pub fn get(&self, slot: TableSlot) -> Option<&Arc<dyn SkiaTableSystem>> { self.slots.get(slot) }
+    /// Iterates over all registered plugins in paint order.
     #[inline] pub fn iter(&self) -> SkiaTableSystemsIter<'_> { self.slots.iter() }
+    /// Bitmask of registered plugin slots currently attached to `node`.
     #[inline] pub fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128 {
         self.slots.active_mask(store, node)
     }
 
+    /// Bitmask of registered plugin slots attached to `node` for `phase`.
     #[inline]
     pub fn active_phase_mask(&self, store: &NodeStore, node: NodeId, phase: SkiaPaintPhase) -> u128 {
         let bits = match phase { SkiaPaintPhase::BeforeBorders => self.before_borders, SkiaPaintPhase::Foreground => self.foreground_mask() };
         if bits == 0 { 0 } else { store.node_tables(node).raw() & bits }
     }
+    /// Returns `true` if `node` carries any registered plugin table.
     #[inline] pub fn has_any_on(&self, store: &NodeStore, node: NodeId) -> bool { self.active_mask(store, node) != 0 }
+    /// Returns `true` if `node` carries any foreground plugin table.
     #[inline] pub fn has_foreground_on(&self, store: &NodeStore, node: NodeId) -> bool { self.active_phase_mask(store, node, SkiaPaintPhase::Foreground) != 0 }
+    /// Returns `true` if `node` carries any `BeforeBorders` plugin table.
     #[inline] pub fn has_before_borders_on(&self, store: &NodeStore, node: NodeId) -> bool { self.active_phase_mask(store, node, SkiaPaintPhase::BeforeBorders) != 0 }
 
     /// Invokes `f` for each plugin in `mask` in registration order (0/1-bit fast path).
@@ -540,6 +531,7 @@ impl SkiaTableRegistry {
         self.slots.iter_masked(self.active_mask(store, node))
     }
 
+    /// Notifies opting-in plugins of `node`'s removal and appends `node` to the removed-node log.
     pub fn remove_node(&mut self, node: NodeId) {
         if self.remove_node != 0 {
             self.slots.for_each_in_mask(self.remove_node, |sys| sys.remove_node(node));
@@ -547,6 +539,7 @@ impl SkiaTableRegistry {
         self.removed.push(node);
     }
     #[inline] pub(crate) fn removed_nodes(&self) -> &RemovedNodeLog { &self.removed }
+    /// Resets all registered plugins, edit handlers, and starts a fresh removed-node log.
     pub fn reset(&mut self) {
         for sys in self.slots.iter() {
             sys.reset();
@@ -554,22 +547,27 @@ impl SkiaTableRegistry {
         }
         self.removed = RemovedNodeLog::new();
     }
+    /// Forwards OS memory pressure `level` to every registered plugin.
     pub fn trim_memory(&self, level: crate::gpu::MemoryPressureLevel) {
         for sys in self.slots.iter() { sys.trim_memory(level); }
     }
+    /// Invokes [`SkiaTableSystem::begin_frame`] on all direct-painting plugins once per frame.
     #[inline]
     pub fn begin_frame(&self) {
         if self.paints_directly != 0 {
             self.slots.for_each_in_mask(self.paints_directly, |sys| sys.begin_frame());
         }
     }
+    /// Notifies all registered plugins that the active Ganesh GPU context was lost.
     pub fn on_gpu_context_lost(&self) {
         for sys in self.slots.iter() { sys.on_gpu_context_lost(); }
     }
+    /// Installs or clears the async plugin wake callback on all current and future plugins.
     pub fn set_wake_sink(&mut self, sink: Option<Arc<dyn Fn() + Send + Sync>>) {
         self.wake_sink = sink.clone();
         for sys in self.slots.iter() { sys.set_wake_sink(sink.clone()); }
     }
+    /// Clears coalesced wake flags on all registered plugins.
     pub fn clear_wake_pending(&self) {
         for sys in self.slots.iter() { sys.clear_wake_pending(); }
     }
@@ -582,40 +580,6 @@ impl nativeview_compositor::CompositorPlugins for SkiaTableRegistry {
     #[inline] fn before_borders_mask(&self) -> u128 { SkiaTableRegistry::before_borders_mask(self) }
     #[inline] fn foreground_mask(&self) -> u128 { SkiaTableRegistry::foreground_mask(self) }
     #[inline] fn suppresses_text_mask(&self) -> u128 { SkiaTableRegistry::suppresses_text_mask(self) }
-}
-
-/// Post-scene Skia canvas overlay hook (e.g. layout inspector, drag ghost, HUD banner).
-///
-/// Hosts hold optional overlay state behind an `Option<Box<...>>` (8 B, 1 branch when idle) and
-/// pass active layers to GPU/CPU presenters via [`FramePaintLayers`].
-pub trait PaintLayer: Send + Sync {
-    /// Paints this overlay onto `canvas` in physical pixel coordinates; `scale_factor` is the
-    /// sanitized display scale factor.
-    fn paint(&self, canvas: &skia_safe::Canvas, scale_factor: f32);
-}
-
-impl PaintLayer for () {
-    #[inline]
-    fn paint(&self, _canvas: &skia_safe::Canvas, _scale_factor: f32) {}
-}
-
-/// Borrowed post-scene overlay layers painted on top of a frame (`hud_banner` + [`PaintLayer`]s).
-#[derive(Default, Clone, Copy)]
-pub struct FramePaintLayers<'a> {
-    pub hud_banner: Option<&'a str>,
-    pub layers: &'a [&'a dyn PaintLayer],
-}
-
-impl<'a> FramePaintLayers<'a> {
-    #[inline]
-    pub const fn new(hud_banner: Option<&'a str>, layers: &'a [&'a dyn PaintLayer]) -> Self {
-        Self { hud_banner, layers }
-    }
-
-    #[inline]
-    pub const fn hud(hud_banner: Option<&'a str>) -> Self {
-        Self { hud_banner, layers: &[] }
-    }
 }
 
 /// Test plugins: fills `(x, y, w, h)` (node-local logical units) with `color`.

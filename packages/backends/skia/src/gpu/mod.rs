@@ -30,6 +30,8 @@ pub(crate) use external::vulkan as external_texture_vulkan;
 pub mod ganesh;
 pub mod memory_pressure;
 pub mod metal;
+#[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+mod native_swapchain;
 pub(crate) mod paragraph_blob;
 pub(crate) mod plugin;
 pub(crate) use plugin as plugin_pictures;
@@ -141,6 +143,7 @@ impl GpuBackendKind {
         order
     }
 
+    /// Returns the stable kebab-case name of this backend (`"metal"`, `"d3d12"`, `"vulkan"`, `"cpu-raster"`).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Metal => "metal",
@@ -160,8 +163,11 @@ impl fmt::Display for GpuBackendKind {
 /// Validated physical pixel extent and HiDPI backing scale factor for a swapchain.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SwapchainExtent {
+    /// Physical surface width in pixels (`> 0`).
     pub width: u32,
+    /// Physical surface height in pixels (`> 0`).
     pub height: u32,
+    /// Sanitized HiDPI backing scale factor (`>= 0.25`).
     pub scale_factor: f32,
 }
 
@@ -192,9 +198,13 @@ pub use nativeview_compositor::sanitize_scale as sanitize_scale_factor;
 /// Configuration for creating a Skia GPU swapchain or rendering surface.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GpuSurfaceConfig {
+    /// Initial physical surface width in pixels.
     pub width: u32,
+    /// Initial physical surface height in pixels.
     pub height: u32,
+    /// Display HiDPI scale factor.
     pub scale_factor: f32,
+    /// Preferred rendering backend to try first.
     pub preferred_backend: GpuBackendKind,
     /// When `true`, automatically falls back to `CpuRaster` if a hardware GPU
     /// device or swapchain cannot be initialized on the current display/headless environment.
@@ -220,6 +230,7 @@ impl Default for GpuSurfaceConfig {
 }
 
 impl GpuSurfaceConfig {
+    /// Validates and returns the [`SwapchainExtent`] encoded by this configuration.
     pub fn extent(&self) -> Result<SwapchainExtent, GpuSurfaceError> {
         SwapchainExtent::new(self.width, self.height, self.scale_factor)
     }
@@ -228,30 +239,47 @@ impl GpuSurfaceConfig {
 /// Per-frame timing and diagnostic telemetry emitted by [`GpuFramePresenter`] / [`GpuSwapchain`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameTelemetry {
+    /// Active backend that rendered and presented this frame.
     pub backend: GpuBackendKind,
+    /// Monotonic 1-based frame counter for this presenter.
     pub frame_index: u64,
+    /// Physical surface width in pixels for this frame.
     pub width: u32,
+    /// Physical surface height in pixels for this frame.
     pub height: u32,
+    /// HiDPI backing scale factor applied during this frame.
     pub scale_factor: f32,
+    /// Time spent acquiring the swapchain drawable in microseconds.
     pub acquire_us: u64,
+    /// Time spent recording Skia draw commands in microseconds.
     pub record_us: u64,
+    /// Time spent flushing and submitting GPU work in microseconds.
     pub submit_us: u64,
+    /// Time spent presenting the swapchain image in microseconds.
     pub present_us: u64,
+    /// Total end-to-end frame duration in microseconds.
     pub total_us: u64,
+    /// Cumulative number of swapchain recreations since creation.
     pub swapchain_recreations: u64,
+    /// Optional reason CPU raster fallback was chosen instead of a hardware GPU backend.
     pub fallback_reason: Option<String>,
 }
 
 /// Explicit state machine enforcing the `begin_frame -> render -> submit -> present` frame contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameLifecycleState {
+    /// No frame is in flight; `resize` and `begin_frame` are valid.
     Idle,
+    /// Drawable acquired; `render_*` is valid.
     Begun,
+    /// Scene recorded into the surface; `submit_frame` is valid.
     Rendered,
+    /// Commands submitted to the GPU/queue; `present_frame` is valid.
     Submitted,
 }
 
 impl FrameLifecycleState {
+    /// Returns the lowercase diagnostic label for this lifecycle state.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Idle => "idle",
@@ -265,26 +293,48 @@ impl FrameLifecycleState {
 /// Errors returned while creating, resizing, rendering, submitting, or presenting a surface.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GpuSurfaceError {
-    InvalidDimensions { width: u32, height: u32 },
+    /// Requested surface or swapchain dimensions were zero or overflowed bounds.
+    InvalidDimensions {
+        /// Requested width in pixels.
+        width: u32,
+        /// Requested height in pixels.
+        height: u32,
+    },
+    /// Requested backend is not compiled or unsupported on this target.
     UnsupportedBackend(GpuBackendKind),
+    /// No suitable hardware GPU adapter/device could be initialized.
     DeviceUnavailable(String),
+    /// Skia failed to allocate or wrap a GPU/CPU render target surface.
     SurfaceCreationFailed(String),
+    /// Native swapchain is out of date and must be resized or recreated.
     SwapchainOutOfDate(String),
+    /// Native swapchain returned no drawable for this frame (transient timeout/occlusion).
     DrawableUnavailable,
+    /// Flushing or submitting recorded commands to Skia/GPU failed.
     FlushFailed(String),
+    /// Presenting the rendered swapchain image failed.
     PresentFailed(String),
+    /// Reading back pixels from the surface into CPU memory failed.
     ReadbackFailed(String),
+    /// Failed to extract a valid native `raw-window-handle` from the host window.
     WindowHandleError(String),
+    /// Frame lifecycle method was called out of order.
     InvalidFrameState {
+        /// Lifecycle state required by the called method.
         expected: &'static str,
+        /// Actual lifecycle state at the time of the call.
         actual: &'static str,
     },
     /// Hardware GPU device, native surface, or Ganesh `DirectContext` was lost and must be
     /// evicted, torn down, and recreated cleanly.
     ContextLost {
+        /// Backend whose GPU context was lost.
         backend: GpuBackendKind,
+        /// Structured cause of the context loss.
         reason: GpuContextLossReason,
+        /// Raw platform/driver error code (e.g. `VkResult`, `HRESULT`, `NSError.code`).
         code: i32,
+        /// Human-readable diagnostic detail.
         detail: String,
     },
 }
@@ -380,13 +430,20 @@ impl std::error::Error for GpuSurfaceError {}
 /// Uniform frame presentation trait implemented by every hardware GPU swapchain
 /// (Metal, Vulkan, Direct3D 12) and the CPU raster `CpuSkiaSurface`.
 pub trait GpuFramePresenter {
+    /// Returns the active rendering backend kind for this presenter.
     fn kind(&self) -> GpuBackendKind;
+    /// Returns the current physical extent and HiDPI scale factor.
     fn extent(&self) -> SwapchainExtent;
+    /// Returns the current stage in the frame lifecycle state machine.
     fn lifecycle_state(&self) -> FrameLifecycleState;
+    /// Returns the cumulative number of swapchain recreations performed.
     fn swapchain_recreations(&self) -> u64;
+    /// Returns telemetry from the most recently presented frame, if any.
     fn last_telemetry(&self) -> Option<&FrameTelemetry>;
+    /// Returns the fallback explanation if CPU raster fallback was selected.
     fn fallback_reason(&self) -> Option<&str>;
 
+    /// Resizes the presenter to physical `(width, height)` and `scale_factor` while [`FrameLifecycleState::Idle`].
     fn resize(
         &mut self,
         width: u32,
@@ -394,8 +451,10 @@ pub trait GpuFramePresenter {
         scale_factor: f32,
     ) -> Result<(), GpuSurfaceError>;
 
+    /// Acquires the next drawable and transitions `Idle -> Begun`.
     fn begin_frame(&mut self) -> Result<(), GpuSurfaceError>;
 
+    /// Records a flat [`DisplayList`] (plus optional HUD banner) and transitions `Begun -> Rendered`.
     fn render_display_list(
         &mut self,
         display_list: &DisplayList,
@@ -404,6 +463,7 @@ pub trait GpuFramePresenter {
         hud_banner: Option<&str>,
     ) -> Result<(), GpuSurfaceError>;
 
+    /// Records a flat [`DisplayList`] with optional capability plugins and transitions `Begun -> Rendered`.
     fn render_display_list_with_plugins(
         &mut self,
         display_list: &DisplayList,
@@ -415,6 +475,7 @@ pub trait GpuFramePresenter {
         self.render_display_list(display_list, scale_factor, clear_color, hud_banner)
     }
 
+    /// Records a retained [`CompositorScene`] plus post-scene [`FramePaintLayers`] and optional plugins (`Begun -> Rendered`).
     fn render_scene_with_debug_overlays(
         &mut self,
         scene: &CompositorScene,
@@ -424,6 +485,7 @@ pub trait GpuFramePresenter {
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError>;
 
+    /// Records a retained [`CompositorScene`] with an optional HUD banner and capability plugins (`Begun -> Rendered`).
     fn render_scene_with_plugins(
         &mut self,
         scene: &CompositorScene,
@@ -441,10 +503,13 @@ pub trait GpuFramePresenter {
         )
     }
 
+    /// Flushes and submits recorded Skia draw commands (`Rendered -> Submitted`).
     fn submit_frame(&mut self) -> Result<(), GpuSurfaceError>;
 
+    /// Presents the submitted drawable and returns per-frame [`FrameTelemetry`] (`Submitted -> Idle`).
     fn present_frame(&mut self) -> Result<FrameTelemetry, GpuSurfaceError>;
 
+    /// Aborts any in-progress frame and resets the lifecycle back to [`FrameLifecycleState::Idle`].
     fn abort_frame(&mut self);
 
     /// Returns `true` when the underlying GPU context, device, or surface is lost.
@@ -459,6 +524,7 @@ pub trait GpuFramePresenter {
     /// Releases deferred or all GPU-resident resources in response to OS memory pressure or occlusion.
     fn trim_gpu_memory(&mut self, _level: MemoryPressureLevel) {}
 
+    /// Executes a complete `begin -> render_display_list -> submit -> present` frame without plugins.
     fn execute_frame(
         &mut self,
         display_list: &DisplayList,
@@ -469,6 +535,7 @@ pub trait GpuFramePresenter {
         self.execute_frame_with_plugins(display_list, scale_factor, clear_color, hud_banner, None)
     }
 
+    /// Executes a complete `begin -> render_display_list_with_plugins -> submit -> present` frame.
     fn execute_frame_with_plugins(
         &mut self,
         display_list: &DisplayList,
@@ -501,6 +568,7 @@ pub trait GpuFramePresenter {
         }
     }
 
+    /// Executes a complete `begin -> render_scene_with_debug_overlays -> submit -> present` frame.
     fn execute_scene_with_debug_overlays(
         &mut self,
         scene: &CompositorScene,
@@ -533,6 +601,7 @@ pub trait GpuFramePresenter {
         }
     }
 
+    /// Executes a complete `begin -> render_scene_with_plugins -> submit -> present` frame.
     fn execute_scene_with_plugins(
         &mut self,
         scene: &CompositorScene,

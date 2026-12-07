@@ -11,36 +11,56 @@ use crate::text::CosmicTextEngine;
 /// Platform-neutral IME update routed to the active [`SkiaEditHandler`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditImeEvent<'a> {
+    /// Platform IME composition became active.
     Enabled,
+    /// In-progress IME preedit composition string and optional byte-offset cursor range.
     Preedit {
+        /// Current uncommitted composition text.
         text: &'a str,
+        /// Optional `(start_byte, end_byte)` selection range within `text`.
         cursor: Option<(usize, usize)>,
     },
+    /// Finalized text committed by the IME.
     Commit(&'a str),
+    /// Platform IME composition ended or was disabled.
     Disabled,
 }
 
 /// Platform-neutral keyboard input routed to the active [`SkiaEditHandler`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EditKeyInput<'a> {
+    /// Logical key name (W3C `KeyboardEvent.key`).
     pub key: &'a str,
+    /// Physical key code name (W3C `KeyboardEvent.code`).
     pub code: &'a str,
+    /// Optional printable character payload produced by the key press.
     pub text: Option<&'a str>,
+    /// Modifier and repeat flags for the key press.
     pub flags: EventFlags,
 }
 
 /// Plain-text clipboard seam passed into [`SkiaEditHandler::handle_key`].
 pub trait EditTextExchange {
+    /// Reads plain UTF-8 text from the clipboard, if available.
     fn get_text(&mut self) -> Option<String>;
+    /// Writes plain UTF-8 `text` to the clipboard, returning `true` on success.
     fn set_text(&mut self, text: &str) -> bool;
 }
 
 /// Accessibility editing command routed to the active [`SkiaEditHandler`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum A11yEditOp<'a> {
+    /// Replaces the entire control value with the given string.
     SetValue(&'a str),
+    /// Replaces the currently selected range with the given string.
     ReplaceSelectedText(&'a str),
-    SetSelectionChars { anchor_char: usize, focus_char: usize },
+    /// Updates the text selection by Unicode scalar-value indices.
+    SetSelectionChars {
+        /// Anchor character index (selection start).
+        anchor_char: usize,
+        /// Focus/caret character index (selection end).
+        focus_char: usize,
+    },
 }
 
 /// Result of an IME or accessibility edit operation.
@@ -56,10 +76,18 @@ pub struct EditOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditKeyOutcome {
     /// Control consumed the key (state updated and/or events pushed into `ctx.events`).
-    Consumed { visual_changed: bool },
+    Consumed {
+        /// Whether the control's visual or accessibility representation changed.
+        visual_changed: bool,
+    },
     /// Control pushed a primary action event (e.g. submit) into `ctx.events`; if the app does not
     /// consume those events, the host falls back to forwarding a regular `KeyDown` for `key`.
-    EmitOrFallbackKeydown { key: &'static str, visual_changed: bool },
+    EmitOrFallbackKeydown {
+        /// Logical key name to emit on fallback `KeyDown`.
+        key: &'static str,
+        /// Whether the control's visual representation changed.
+        visual_changed: bool,
+    },
     /// Control did not handle the key itself; host should forward a regular `KeyDown` with
     /// `in_text_input = true`.
     ForwardKeydown,
@@ -69,11 +97,17 @@ pub enum EditKeyOutcome {
 
 /// Borrowed context passed into [`SkiaEditHandler`] mutating callbacks.
 pub struct SkiaEditCtx<'a> {
+    /// Read-only reference to the active [`NodeStore`].
     pub store: &'a NodeStore,
+    /// Text shaping engine used for caret hit-testing and line layout.
     pub text_engine: &'a CosmicTextEngine,
+    /// Owning surface identifier for emitted events.
     pub surface_id: SurfaceId,
+    /// Monotonic event timestamp in microseconds.
     pub timestamp: TimestampUs,
+    /// Sanitized HiDPI scale factor of the surface.
     pub scale_factor: f32,
+    /// Output event batch receiving emitted input/change/submit events.
     pub events: &'a mut EventBatchBuf,
 }
 

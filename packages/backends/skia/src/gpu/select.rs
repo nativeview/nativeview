@@ -1,5 +1,5 @@
 //! Unified GPU backend selection & fallback ladder plus zero-dynamic-allocation enum dispatch
-//! for [`GpuSwapchain`] and [`GpuSurface`].
+//! for [`GpuSwapchain`] and [`super::GpuSurface`].
 //!
 //! Eliminates duplication across offscreen swapchain, window-attached swapchain, and Skia
 //! `GpuSurface` initialization by running one shared candidate-selection ladder.
@@ -180,12 +180,16 @@ impl raw_window_handle::HasDisplayHandle for NoWindow {
 /// Zero-dynamic-allocation enum dispatch across all compiled hardware GPU swapchains and the
 /// CPU Skia raster surface.
 pub enum GpuSwapchain {
+    /// Apple Metal hardware swapchain (`skia-metal` on macOS/iOS).
     #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
     Metal(Box<metal::MetalSwapchain>),
+    /// Vulkan hardware swapchain (`skia-vulkan`).
     #[cfg(feature = "skia-vulkan")]
     Vulkan(Box<vulkan::VulkanSwapchain>),
+    /// Direct3D 12 hardware swapchain (`skia-d3d` on Windows).
     #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
     Direct3D12(Box<d3d12::D3D12Swapchain>),
+    /// Always-compiled CPU Skia raster fallback swapchain.
     CpuSkia(Box<CpuSkiaSurface>),
 }
 
@@ -250,6 +254,7 @@ impl GpuSwapchain {
         }
     }
 
+    /// Resets renderer cache hit/miss counters to zero.
     pub fn reset_cache_stats(&self) {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -262,6 +267,7 @@ impl GpuSwapchain {
         }
     }
 
+    /// Immediately evicts all GPU-backed textures retained by this swapchain's renderer.
     pub fn evict_gpu_caches(&self) {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -274,6 +280,7 @@ impl GpuSwapchain {
         }
     }
 
+    /// Inspects a direct-paint plugin's per-swapchain cache for `slot`.
     pub fn inspect_direct_cache<T: crate::DirectPluginCache, R>(
         &self,
         slot: nativeview_store::TableSlot,
@@ -331,6 +338,7 @@ macro_rules! dispatch_swapchain_ref {
 }
 
 impl GpuSwapchain {
+    /// Returns the underlying [`crate::SkiaCanvasRenderer`] holding warm text and plugin caches.
     pub fn renderer(&self) -> &crate::SkiaCanvasRenderer {
         dispatch_swapchain_ref!(self, sw => sw.renderer())
     }

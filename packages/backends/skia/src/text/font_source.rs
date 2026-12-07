@@ -26,11 +26,14 @@ pub struct CosmicFontSource {
 }
 
 impl CosmicFontSource {
+    /// Registered name of this [`FontSource`] implementation (`"cosmic-text"`).
     pub const SOURCE_NAME: &'static str = "cosmic-text";
 
+    /// Wraps an explicit [`CosmicTextEngine`] as a [`FontSource`].
     #[inline]
     pub fn new(engine: Arc<CosmicTextEngine>) -> Self { Self { engine } }
 
+    /// Creates a [`CosmicFontSource`] backed by [`CosmicTextEngine::shared`].
     #[inline]
     pub fn shared() -> Self { Self::new(CosmicTextEngine::shared()) }
 }

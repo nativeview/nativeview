@@ -2,9 +2,11 @@
 
 use crate::gpu::{GpuBackendKind, GpuContextLossReason, GpuSurfaceError};
 
-/// Standard `VkResult` integer codes for fatal context/device/surface loss.
+/// Raw `VkResult` integer code for `VK_ERROR_OUT_OF_DEVICE_MEMORY`.
 pub const VK_ERROR_OUT_OF_DEVICE_MEMORY_RAW: i32 = -2;
+/// Raw `VkResult` integer code for `VK_ERROR_DEVICE_LOST`.
 pub const VK_ERROR_DEVICE_LOST_RAW: i32 = -4;
+/// Raw `VkResult` integer code for `VK_ERROR_SURFACE_LOST_KHR`.
 pub const VK_ERROR_SURFACE_LOST_KHR_RAW: i32 = -1_000_000_000;
 
 /// Maps a raw Vulkan `VkResult` integer code to a [`GpuContextLossReason`] if fatal.

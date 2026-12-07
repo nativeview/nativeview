@@ -14,6 +14,7 @@ pub struct PixelBuffer {
 }
 
 impl PixelBuffer {
+    /// Allocates an opaque `width x height` pixel buffer zero-initialized to black.
     pub fn new(width: u32, height: u32) -> Self {
         let len = (width as usize).saturating_mul(height as usize);
         Self {
@@ -37,6 +38,7 @@ impl PixelBuffer {
         }
     }
 
+    /// Resizes the backing pixel (and optional alpha) storage to `width x height`.
     pub fn resize(&mut self, width: u32, height: u32) {
         if self.width == width && self.height == height {
             return;
@@ -50,21 +52,25 @@ impl PixelBuffer {
         }
     }
 
+    /// Buffer width in pixels.
     #[inline]
     pub fn width(&self) -> u32 {
         self.width
     }
 
+    /// Buffer height in pixels.
     #[inline]
     pub fn height(&self) -> u32 {
         self.height
     }
 
+    /// Packed `0x00RRGGBB` pixel slice in row-major order.
     #[inline]
     pub fn pixels(&self) -> &[u32] {
         &self.pixels
     }
 
+    /// Mutable packed `0x00RRGGBB` pixel slice in row-major order.
     #[inline]
     pub fn pixels_mut(&mut self) -> &mut [u32] {
         &mut self.pixels
@@ -136,11 +142,13 @@ impl PixelBuffer {
         self.has_alpha
     }
 
+    /// Packs `(r, g, b)` into a `0x00RRGGBB` word.
     #[inline]
     pub const fn pack_rgb(r: u8, g: u8, b: u8) -> u32 {
         ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
     }
 
+    /// Unpacks a `0x00RRGGBB` word into `(r, g, b)`.
     #[inline]
     pub const fn unpack_rgb(pixel: u32) -> (u8, u8, u8) {
         (
@@ -150,6 +158,7 @@ impl PixelBuffer {
         )
     }
 
+    /// Fills the entire buffer (and optional alpha plane) with `color`.
     pub fn clear(&mut self, color: ColorRgba) {
         let packed = Self::pack_rgb(color.r, color.g, color.b);
         self.pixels.fill(packed);
@@ -179,6 +188,7 @@ impl PixelBuffer {
         }
     }
 
+    /// Returns the `(r, g, b)` channels at `(x, y)`, or `None` if out of bounds.
     #[inline]
     pub fn get_rgb(&self, x: u32, y: u32) -> Option<(u8, u8, u8)> {
         if x >= self.width || y >= self.height {
@@ -188,6 +198,7 @@ impl PixelBuffer {
         self.pixels.get(idx).copied().map(Self::unpack_rgb)
     }
 
+    /// Returns the alpha byte at `(x, y)` (`255` for opaque buffers), or `None` if out of bounds.
     #[inline]
     pub fn get_alpha(&self, x: u32, y: u32) -> Option<u8> {
         if x >= self.width || y >= self.height {
@@ -200,6 +211,7 @@ impl PixelBuffer {
         self.alpha.get(idx).copied()
     }
 
+    /// Sets the pixel at `(x, y)` to `(r, g, b, a)` if in bounds.
     #[inline]
     pub fn set_rgba(&mut self, x: u32, y: u32, r: u8, g: u8, b: u8, a: u8) {
         if x < self.width && y < self.height {

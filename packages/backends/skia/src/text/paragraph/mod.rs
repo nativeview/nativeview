@@ -1,6 +1,6 @@
 //! Multi-run rich paragraph measurement, strict visual-bounds BiDi hit-testing (zero trailing
 //! whitespace clamping), and inline bounding-box queries backed by `cosmic-text`
-//! (`Buffer::set_rich_text`). Skia shaping lives in [`paint`].
+//! (`Buffer::set_rich_text`). Skia shaping lives in the internal `paint` submodule.
 
 mod focus;
 mod paint;
@@ -114,25 +114,37 @@ fn hash_paragraph_hit_layout(view: &NvTextParagraphView, width_bits: u32) -> (u6
 /// Shaped glyph belonging to one colored/styled run inside a multi-run paragraph (used by Skia).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SkiaParagraphGlyph {
+    /// `fontdb` face identifier for this glyph.
     pub font_id: cosmic_text::fontdb::ID,
+    /// Font-specific glyph index.
     pub glyph_id: u16,
+    /// Logical font size in points/pixels.
     pub font_size: f32,
+    /// Resolved CSS font weight (`100..=900`).
     pub font_weight: u16,
+    /// Foreground RGBA color for this glyph run.
     pub color: ColorRgba,
+    /// Horizontal glyph baseline origin in logical paragraph-local coordinates.
     pub x: f32,
+    /// Vertical glyph baseline origin in logical paragraph-local coordinates.
     pub y: f32,
 }
 
 /// Shaped multi-run paragraph geometry ready for Skia `TextBlob` batching and decoration painting.
 #[derive(Debug, Default)]
 pub struct SkiaShapedParagraph {
+    /// Shaped glyphs across all visible runs in the paragraph.
     pub glyphs: Vec<SkiaParagraphGlyph>,
+    /// Inline background highlight rectangles and their fill colors.
     pub bg_rects: Vec<(LayoutRect, ColorRgba)>,
+    /// Text decoration rectangles (underlines / strikethroughs) and their fill colors.
     pub decor_rects: Vec<(LayoutRect, ColorRgba)>,
+    /// Focus ring rectangles around focused inline elements.
     pub focus_rects: Vec<LayoutRect>,
 }
 
 impl SkiaShapedParagraph {
+    /// Clears all shaped vectors while retaining allocated capacity for reuse.
     pub fn clear(&mut self) {
         self.glyphs.clear();
         self.bg_rects.clear();

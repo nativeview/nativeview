@@ -58,9 +58,13 @@ pub enum TextureFilter {
 /// Declarative live external-texture binding returned by [`crate::SkiaTableSystem::external_texture`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ExternalTextureBinding {
+    /// Live external texture identifier registered in [`ExternalFrameRegistry`].
     pub texture_id: ExternalTextureId,
+    /// Source crop and destination layout rectangles.
     pub rects: TextureRects,
+    /// Resampling filter policy for GPU/CPU blitting.
     pub filter: TextureFilter,
+    /// Mirroring mode applied when sampling the external frame.
     pub mirror: ExternalMirrorMode,
     /// Explicit clockwise quarter-turn override (`0..=3`), or `None` to follow `frame.rotation_deg`.
     pub quarter_turns: Option<u8>,
@@ -76,6 +80,7 @@ pub struct ExternalTextureQuery<'a> {
 }
 
 impl<'a> ExternalTextureQuery<'a> {
+    /// Creates a live query backed by `registry`.
     #[inline]
     pub fn new(registry: &'a ExternalFrameRegistry) -> Self {
         Self { registry: Some(registry), fixed_size: None, acquired: None, missed: None }
@@ -257,7 +262,7 @@ impl DirectPaintGpu<'_> {
 ///
 /// Exposes the live Skia [`Canvas`], node [`LayoutRect`], rounded corner radius, sanitized display
 /// scale factor, GPU context tag, node plugin epoch, shared image paint, per-presenter
-/// [`DirectPluginCache`] slot, and optional Ganesh [`DirectContext`].
+/// [`DirectPluginCache`] slot, and optional Ganesh `DirectContext`.
 pub struct DirectPaintCtx<'a> {
     canvas: &'a Canvas,
     rect: LayoutRect,
@@ -278,41 +283,49 @@ pub struct DirectPaintCtx<'a> {
 }
 
 impl<'a> DirectPaintCtx<'a> {
+    /// Returns the live Skia [`Canvas`] being painted into.
     #[inline]
     pub fn target(&self) -> &'a Canvas {
         self.canvas
     }
 
+    /// Returns the node's logical layout rectangle in canvas coordinates.
     #[inline]
     pub fn rect(&self) -> LayoutRect {
         self.rect
     }
 
+    /// Returns the node's resolved uniform corner radius in logical pixels.
     #[inline]
     pub fn radius(&self) -> f32 {
         self.radius
     }
 
+    /// Returns the sanitized display HiDPI scale factor.
     #[inline]
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
     }
 
+    /// Returns the node's resolved inherited text color (`currentColor`).
     #[inline]
     pub fn inherited_text_color(&self) -> Rgba {
         self.inherited_text_color
     }
 
+    /// Returns the node's resolved logical font size in pixels.
     #[inline]
     pub fn font_size(&self) -> f32 {
         self.font_size
     }
 
+    /// Returns the node's resolved CSS font weight (`100..=900`).
     #[inline]
     pub fn font_weight(&self) -> u16 {
         self.font_weight
     }
 
+    /// Returns the shared [`CosmicTextEngine`] used for shaping and measurement.
     #[inline]
     pub fn text_engine(&self) -> &'a CosmicTextEngine {
         self.text_engine
@@ -385,6 +398,7 @@ impl<'a> DirectPaintCtx<'a> {
         self.plugin_epoch
     }
 
+    /// Returns the shared image [`Paint`] configured for high-quality drawing.
     #[inline]
     pub fn draw_paint(&self) -> &'a Paint {
         self.image_paint
