@@ -2,27 +2,27 @@
 //! cursor, and plugin-contributed (`WebTableSystem::resolve_style`) stylesheet cache directly over
 //! `NodeStore` word tables.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_abi::hash::HashSet;
+use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
     Interaction, Responsive, ResponsiveRules, ResponsiveRulesView, Scroll, ScrollAxes, StateRules,
 };
-use nativeview_store::{NodeId, NodeStore};
 
-use crate::css::{
-    format_content_class_with, format_plugin_class, write_store_node_css_scoped, CssClassNaming,
-};
+use crate::css::{CssClassNaming, format_content_class_with, write_store_node_css_scoped};
+pub use super::resolved_style::ResolvedNodeStyle;
 use crate::media_css::{
-    compile_node_container_rules_view_with, compile_node_media_rules_view_with,
     CompiledConditionalRule, ConditionalTier, ConditionalTierCss,
+    compile_node_container_rules_view_with, compile_node_media_rules_view_with,
 };
-use nativeview_tables::container::ContainerRules;
-use nativeview_tables::media::container_display_allowed;
 use crate::state_css::{
-    compile_node_state_rules_view_with, format_cursor_rule_with, CompiledStateRule,
+    CompiledStateRule, compile_node_state_rules_view_with, format_cursor_rule_with,
 };
 use crate::table_system::WebTableRegistry;
+use nativeview_tables::container::ContainerRules;
+use nativeview_tables::media::container_display_allowed;
 
 /// Maximum number of deduplicated dynamic CSS rules emitted before falling back to inline styles.
 pub const MAX_DYNAMIC_RULES: usize = 8192;
@@ -38,114 +38,6 @@ pub struct CssWatermark {
     structural: usize,
     media: usize,
     state: [usize; STATE_TIER_COUNT],
-}
-
-/// Resolved class list + newly generated rules for a single `NodeStore` node. Through
-/// [`StyleSheetCache::resolve_node`] the rule fields come back empty: the cache moves them in.
-#[derive(Debug, Clone, Default)]
-pub struct ResolvedNodeStyle {
-    /// Space-separated CSS class list attached to the element.
-    pub classes: String,
-    /// Inline CSS declarations used when the dynamic rule cache hits [`MAX_DYNAMIC_RULES`].
-    pub inline_fallback: String,
-    /// Optional `(class_name, decls)` structural base rule for this node.
-    pub structural_rule: Option<(String, String)>,
-    /// Optional `(class_name, cursor_keyword)` base cursor rule.
-    pub cursor_rule: Option<(&'static str, &'static str)>,
-    /// Plugin base-layer rules (`class`, `decls`) emitted into `@layer nv-base` (always overridden by `@layer nv-s`).
-    pub base_class_rules: Vec<(String, String)>,
-    /// Plugin class rules (`class`, `decls`) contributed via `WebTableSystem::resolve_style`.
-    pub class_rules: Vec<(String, String)>,
-    /// Compiled `@media` and `@container` conditional rules attached to this node.
-    pub media_rules: Vec<CompiledConditionalRule>,
-    /// Compiled interactive pseudo-state rules (`:hover`, `:focus`, etc.) attached to this node.
-    pub state_rules: Vec<CompiledStateRule>,
-    naming: CssClassNaming,
-}
-
-impl ResolvedNodeStyle {
-    /// Active [`CssClassNaming`] mode for this style resolution pass.
-    #[inline]
-    pub fn class_naming(&self) -> CssClassNaming {
-        self.naming
-    }
-
-    /// Applies a base-layer class (`@layer nv-base`), always overridden by `@layer nv-s`.
-    pub fn push_base_class_rule(&mut self, class: String, decls: String) { self.push_class(&class); self.base_class_rules.push((class, decls)); }
-    /// Formats a plugin content-addressed base-layer class under [`Self::class_naming`] and applies it.
-    pub fn push_hashed_base_class_rule(&mut self, readable_prefix: &str, decls: String) { let c = format_plugin_class(self.naming, readable_prefix, &[decls.as_bytes()]); self.push_base_class_rule(c, decls); }
-
-    /// Applies the content-addressed class `class` (rule body `decls`) to this node.
-    pub fn push_class_rule(&mut self, class: String, decls: String) {
-        self.push_class(&class);
-        self.class_rules.push((class, decls));
-    }
-
-    /// Formats a plugin content-addressed class under [`Self::class_naming`] and applies it.
-    pub fn push_hashed_class_rule(&mut self, readable_prefix: &str, decls: String) {
-        let class = format_plugin_class(self.naming, readable_prefix, &[decls.as_bytes()]);
-        self.push_class_rule(class, decls);
-    }
-
-    /// Applies the `@media`-gated rule `rule` to this node.
-    pub fn push_media_rule(&mut self, rule: CompiledConditionalRule) {
-        self.push_class(&rule.class_name);
-        self.media_rules.push(rule);
-    }
-
-    /// Formats a conditional rule under [`Self::class_naming`] and applies it.
-    pub fn push_hashed_media_rule(
-        &mut self,
-        tier: ConditionalTier,
-        condition: String,
-        decls: String,
-    ) {
-        self.push_media_rule(CompiledConditionalRule::new_with(
-            self.naming,
-            tier,
-            condition,
-            decls,
-        ));
-    }
-
-    fn push_class(&mut self, class: &str) {
-        if !self.classes.is_empty() {
-            self.classes.push(' ');
-        }
-        self.classes.push_str(class);
-    }
-
-    fn remove_class(&mut self, class: &str) {
-        let kept: Vec<&str> = self.classes.split(' ').filter(|c| *c != class).collect();
-        self.classes = kept.join(" ");
-    }
-
-    /// Once the dynamic rule budget is exhausted, drops plugin rules pushed since the
-    /// `(class_rules, media_rules)` lengths `since`: class rules not already in the sheet and all
-    /// new `@media` rules.
-    fn enforce_rule_budget(
-        &mut self,
-        since: (usize, usize, usize),
-        allow_new: bool,
-        has_rule: &impl Fn(&str) -> bool,
-    ) {
-        if allow_new {
-            return;
-        }
-        let rejected: Vec<String> = self.base_class_rules[since.0..]
-            .iter()
-            .chain(&self.class_rules[since.1..])
-            .filter(|(cls, _)| !has_rule(cls))
-            .map(|(cls, _)| cls.clone())
-            .chain(self.media_rules[since.2..].iter().map(|m| m.class_name.clone()))
-            .collect();
-        for cls in &rejected {
-            self.remove_class(cls);
-        }
-        self.base_class_rules.retain(|(cls, _)| !rejected.contains(cls));
-        self.class_rules.retain(|(cls, _)| !rejected.contains(cls));
-        self.media_rules.truncate(since.2);
-    }
 }
 
 /// Content-addressed CSS stylesheet cache shared between SSR and live `wasm32` DOM.
@@ -307,38 +199,68 @@ impl StyleSheetCache {
             naming,
             |cls| self.knows_structural(cls),
         );
-        if let Some((cls, decls)) = resolved.structural_rule.take() { self.register_layered(false, &cls, decls); }
+        if let Some((cls, decls)) = resolved.structural_rule.take() {
+            self.register_layered(false, &cls, Cow::Owned(decls));
+        }
         // Cursor classes are a tiny closed set: known hits must not allocate the declarations.
-        if let Some((cls, decls)) = resolved.cursor_rule.take() && !self.knows_structural(cls) { self.register_layered(false, cls, decls.to_owned()); }
-        for (cls, decls) in std::mem::take(&mut resolved.base_class_rules) { self.register_layered(true, &cls, decls); }
-        for (cls, decls) in std::mem::take(&mut resolved.class_rules) { self.register_layered(false, &cls, decls); }
+        if let Some((cls, decls)) = resolved.cursor_rule.take() {
+            self.register_layered(false, cls, Cow::Borrowed(decls));
+        }
+        for (cls, decls) in std::mem::take(&mut resolved.base_class_rules) {
+            self.register_layered(true, &cls, decls);
+        }
+        for (cls, decls) in std::mem::take(&mut resolved.class_rules) {
+            self.register_layered(false, &cls, Cow::Owned(decls));
+        }
         for mr in std::mem::take(&mut resolved.media_rules) {
             if self.media_seen.insert(mr.class_name.clone()) {
                 #[cfg(target_arch = "wasm32")]
-                self.pending_media
-                    .push(format!("@layer {}{{{}}}", mr.tier.layer(), mr.to_css_rule()));
+                self.pending_media.push(format!(
+                    "@layer {}{{{}}}",
+                    mr.tier.layer(),
+                    mr.to_css_rule()
+                ));
                 self.media.push(mr);
             }
         }
         for sr in std::mem::take(&mut resolved.state_rules) {
             if self.state_seen.insert(sr.class_name.clone()) {
-                let tier = sr.state.cascade_tier().unwrap_or(0).min(STATE_TIER_COUNT - 1);
+                let tier = sr
+                    .state
+                    .cascade_tier()
+                    .unwrap_or(0)
+                    .min(STATE_TIER_COUNT - 1);
                 #[cfg(target_arch = "wasm32")]
-                self.pending_state[tier].push(format!("@layer nv-st{tier}{{{}}}", sr.to_css_rule()));
+                self.pending_state[tier]
+                    .push(format!("@layer nv-st{tier}{{{}}}", sr.to_css_rule()));
                 self.state[tier].push(sr);
             }
         }
         resolved
     }
 
-    fn register_layered(&mut self, is_base: bool, cls: &str, decls: String) {
-        if self.structural_known.contains(cls) { return; }
+    fn register_layered(&mut self, is_base: bool, cls: &str, decls: Cow<'static, str>) {
+        if self.structural_known.contains(cls) {
+            return;
+        }
         let cls: Rc<str> = Rc::from(cls);
         self.structural_known.insert(Rc::clone(&cls));
-        if decls.is_empty() { return; }
+        if decls.is_empty() {
+            return;
+        }
+        let decls = decls.into_owned();
         #[cfg(target_arch = "wasm32")]
-        self.pending_structural.push(format!("@layer {}{{.{cls}{{{decls}}}}}", if is_base { "nv-base" } else { "nv-s" }));
-        if is_base { &mut self.base } else { &mut self.structural }.push((cls, decls));
+        {
+            let layer = if is_base { "nv-base" } else { "nv-s" };
+            self.pending_structural
+                .push(format!("@layer {layer}{{.{cls}{{{decls}}}}}"));
+        }
+        let target = if is_base {
+            &mut self.base
+        } else {
+            &mut self.structural
+        };
+        target.push((cls, decls));
     }
 
     /// Position after every rule registered so far (see [`Self::serialize_css_since`]).
@@ -364,10 +286,21 @@ impl StyleSheetCache {
         use core::fmt::Write as _;
         let mut css = String::new();
         let mut hashes = Vec::new();
-        for (layer, rules) in [("nv-base", self.base.get(mark.base..).unwrap_or_default()), ("nv-s", self.structural.get(mark.structural..).unwrap_or_default())] {
-            if rules.is_empty() { continue; }
+        for (layer, rules) in [
+            ("nv-base", self.base.get(mark.base..).unwrap_or_default()),
+            (
+                "nv-s",
+                self.structural.get(mark.structural..).unwrap_or_default(),
+            ),
+        ] {
+            if rules.is_empty() {
+                continue;
+            }
             let _ = write!(css, "@layer {layer}{{");
-            for (cls, decls) in rules { let _ = write!(css, ".{cls}{{{decls}}}"); hashes.push(String::from(&**cls)); }
+            for (cls, decls) in rules {
+                let _ = write!(css, ".{cls}{{{decls}}}");
+                hashes.push(String::from(&**cls));
+            }
             css.push('}');
         }
         let conditional = self.media.get(mark.media..).unwrap_or_default();
@@ -468,10 +401,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     naming: CssClassNaming,
     has_rule: impl Fn(&str) -> bool,
 ) -> ResolvedNodeStyle {
-    let mut out = ResolvedNodeStyle {
-        naming,
-        ..ResolvedNodeStyle::default()
-    };
+    let mut out = ResolvedNodeStyle::with_naming(naming);
     if id == NodeId::ROOT {
         out.classes.push_str("nv nv-r");
     } else {
@@ -502,7 +432,8 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         if !has_sy
             && matches!(
                 vis.overflow_y(),
-                nativeview_tables::tables::Overflow::Auto | nativeview_tables::tables::Overflow::Scroll
+                nativeview_tables::tables::Overflow::Auto
+                    | nativeview_tables::tables::Overflow::Scroll
             )
         {
             out.classes.push_str(" nv-sy");
@@ -510,7 +441,8 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
         if !has_sx
             && matches!(
                 vis.overflow_x(),
-                nativeview_tables::tables::Overflow::Auto | nativeview_tables::tables::Overflow::Scroll
+                nativeview_tables::tables::Overflow::Auto
+                    | nativeview_tables::tables::Overflow::Scroll
             )
         {
             out.classes.push_str(" nv-sx");
@@ -595,7 +527,11 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
 
     let style_mask = active & systems.style_providers_mask();
     if style_mask != 0 {
-        let since = (out.base_class_rules.len(), out.class_rules.len(), out.media_rules.len());
+        let since = (
+            out.base_class_rules.len(),
+            out.class_rules.len(),
+            out.media_rules.len(),
+        );
         systems.for_each_in_mask(style_mask, |sys| {
             sys.resolve_style(store, id, id_scope, &mut out);
         });

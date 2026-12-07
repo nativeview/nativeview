@@ -41,6 +41,7 @@ fn render_surface<V: View + 'static>(
 
     let mut web = WebBackend::new();
     register_web_html_systems(web.table_registry_mut());
+    nativeview_button_web::register(web.table_registry_mut());
     register_accessibility_web_tables(web.table_registry_mut());
     web.commit(surface.store(), surface.last_changes())
         .expect("web commit");
@@ -363,6 +364,7 @@ fn table_sort_and_row_dispatch_press_and_keyboard_and_clear_aria_sort() {
     });
     let mut web = WebBackend::new();
     register_web_html_systems(web.table_registry_mut());
+    nativeview_button_web::register(web.table_registry_mut());
     register_accessibility_web_tables(web.table_registry_mut());
 
     let sort_btn_id = |h: &UiHarness| -> NodeId {

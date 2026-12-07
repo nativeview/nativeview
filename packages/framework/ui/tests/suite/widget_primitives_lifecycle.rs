@@ -30,7 +30,7 @@ use nativeview_view::{
     WhenTableModifier,
 };
 #[cfg(feature = "web-html")]
-use nativeview_web_html::{ButtonType, HtmlFormControl, HtmlInvoker, HtmlSemantics, PopoverAction};
+use nativeview_web_html::{HtmlFormControl, HtmlInvoker, HtmlSemantics, PopoverAction};
 
 fn link_mod(href: &'static str) -> impl Modifier + 'static {
     table_fn(move |tx: &mut Transaction<'_>, node: NodeId| {
@@ -173,12 +173,18 @@ fn dynamic_some_to_none_detaches_html_invoker_action_and_with_modifier_rows() {
             .try_row::<HtmlSemantics>(btn_id)
             .expect("HtmlSemantics attached");
         assert_eq!(sem.popover_action(), Some(PopoverAction::Show));
+        let press = h
+            .surface
+            .store()
+            .try_row::<nativeview_button::Pressable>(btn_id)
+            .expect("Pressable attached");
+        assert_eq!(press.role(), nativeview_button::ButtonRole::Submit);
         let fc = h
             .surface
             .store()
             .try_row::<HtmlFormControl>(btn_id)
             .expect("HtmlFormControl attached");
-        assert_eq!(fc.button_type(), Some(ButtonType::Submit));
+        assert_eq!(fc.button_type(), None, "button_type lives solely on Pressable::role");
         assert_eq!(fc.name(), "act");
         assert_eq!(fc.value(), "go");
         assert_eq!(
@@ -229,14 +235,16 @@ fn dynamic_some_to_none_detaches_html_invoker_action_and_with_modifier_rows() {
             h.surface.store().try_row::<HtmlSemantics>(btn_id).is_none(),
             "cleared popovertargetaction must detach HtmlSemantics"
         );
-        let fc = h
+        let press = h
             .surface
             .store()
-            .try_row::<HtmlFormControl>(btn_id)
-            .expect("HtmlFormControl retained");
-        assert_eq!(fc.button_type(), Some(ButtonType::Button));
-        assert_eq!(fc.name(), "", "cleared name must reset to empty string");
-        assert_eq!(fc.value(), "", "cleared value must reset to empty string");
+            .try_row::<nativeview_button::Pressable>(btn_id)
+            .expect("Pressable retained");
+        assert_eq!(press.role(), nativeview_button::ButtonRole::Button);
+        assert!(
+            h.surface.store().try_row::<HtmlFormControl>(btn_id).is_none(),
+            "cleared name/value must detach HtmlFormControl (button_type lives on Pressable::role)"
+        );
     }
 
     // Full Some -> None: all attached capability tables must be detached.

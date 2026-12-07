@@ -134,6 +134,7 @@ fn native_overlays_disclosure_accordion_and_form_emit_exact_html5_and_hydrate_ze
 
     let mut web = WebBackend::new();
     register_web_html_systems(web.table_registry_mut());
+    nativeview_button_web::register(web.table_registry_mut());
     web.table_registry_mut()
         .register(nativeview_text_input_web::TextInputWebSystem::new());
     surface.commit_to(FrameId(1), &mut web).unwrap();
@@ -481,6 +482,7 @@ fn form_does_not_attach_text_input_hydrates_children_and_dispatches_html_form_su
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, replay_form_app);
     let mut server = WebBackend::new();
     register_web_html_systems(server.table_registry_mut());
+    nativeview_button_web::register(server.table_registry_mut());
     server.register_table_system(nativeview_text_input_web::TextInputWebSystem::new());
     surface.commit_to(FrameId(1), &mut server).unwrap();
 

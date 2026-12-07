@@ -23,9 +23,7 @@ use crate::html::{
 use crate::ssr_stream::{AncestorTag, StreamShellState};
 use crate::streaming::StreamingError;
 use crate::stylesheet::StyleSheetCache;
-use crate::table_system::{
-    ssr_attrs_has_non_empty_href, write_core_ssr_attrs, write_plugin_ssr_attrs,
-};
+use crate::table_system::write_plugin_and_core_ssr_attrs;
 use crate::WebBackend;
 
 /// Output produced by [`WebBackend::render_ssr`].
@@ -274,28 +272,10 @@ impl WebBackend {
             write_attr("style", &inline, out);
         }
 
-        // Plugin attributes (`WebTableRegistry`), emitted before core attrs so `effective_tab_index`
-        // sees plugin-supplied `href="..."` on `<a>` with zero module coupling.
+        // Plugin attributes (`WebTableRegistry`) + deduplicated core attributes (`DebugId`,
+        // `Accessibility`, `Interaction`), matching live DOM ownership.
         let id_scope = self.id_scope.as_deref();
-        let plugin_attrs_start = out.len();
-        write_plugin_ssr_attrs(registry, store, id, active, id_scope, out);
-        let has_href = tag.eq_ignore_ascii_case("a")
-            && ssr_attrs_has_non_empty_href(&out[plugin_attrs_start..]);
-
-        // Core table attributes: DebugId, Accessibility, Interaction. A name a plugin emitted is
-        // the plugin's (the live sync skips it the same way), so the core copy is dropped.
-        if out.len() == plugin_attrs_start {
-            write_core_ssr_attrs(store, id, tag, has_href, id_scope, out);
-        } else {
-            let mut core = String::new();
-            write_core_ssr_attrs(store, id, tag, has_href, id_scope, &mut core);
-            let plugin = out.split_off(plugin_attrs_start);
-            let owned = |name: &str| {
-                crate::html::serialized_attrs(&plugin).any(|(p, _)| p.eq_ignore_ascii_case(name))
-            };
-            out.push_str(&plugin);
-            crate::html::push_attrs_where(&core, |name| !owned(name), out);
-        }
+        write_plugin_and_core_ssr_attrs(registry, store, id, tag, active, id_scope, out);
         // Buffer plugin inner HTML before closing `>` so SSR stamps `data-nv-html-hash="<xxh64>"`.
         let void_tag = is_void_html_tag(tag);
         let mut plugin_inner = String::new();

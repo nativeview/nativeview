@@ -14,9 +14,9 @@ use nativeview_view::{
     TextProp, TypedEventModifier, View,
 };
 
-use super::pressable::{fire_press, resolve_button_role, resolve_tab_index};
 #[cfg(not(target_arch = "wasm32"))]
 use super::pressable::is_activation_key;
+use super::pressable::{fire_press, resolve_button_role};
 use super::types::PressAction;
 use crate::components::interactive::InteractionProps;
 use crate::components::tooltip::{
@@ -100,13 +100,10 @@ pub fn NativeButton(
     }));
     mods.push(table_value::<ButtonValue, _>(button_row));
 
-    let button_type_prop = if button_type_copy.is_reactive() {
-        OptTextProp::Derived(Box::new(move || button_type_copy.get()))
-    } else {
-        OptTextProp::Static(button_type_copy.get())
-    };
+    // Resolve `button_type` solely into `Button::role` so `HtmlFormControl` never writes a
+    // conflicting `type="..."` attribute.
     let invoker_mods = crate::components::html_tables::html_invoker_mod(
-        button_type_prop,
+        OptTextProp::default(),
         name,
         value,
         command,
@@ -160,9 +157,9 @@ pub fn NativeButton(
         )
         .with(
             InteractionProps::new()
-                .disabled(blocked)
+                .disabled(disabled)
                 .focusable(focusable)
-                .tab_index(move || resolve_tab_index(tab_index.get(), focusable.get(), blocked.get())),
+                .tab_index(move || tab_index.get()),
         );
 
     if nv_style.is_reactive() || nv_style.get().is_some() || tip_ctx.is_some() {

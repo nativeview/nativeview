@@ -10,8 +10,9 @@ use taffy::style::Contain;
 use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode};
 use taffy::util::ResolveOrZero;
 use taffy::{
-    CoreStyle, LayoutContainingBlock, compute_cached_layout, compute_flexbox_layout,
-    compute_grid_layout, compute_hidden_layout, compute_leaf_layout, compute_oof_layout,
+    CoreStyle, LayoutContainingBlock, TraversePartialTree, compute_cached_layout,
+    compute_flexbox_layout, compute_grid_layout, compute_hidden_layout, compute_leaf_layout,
+    compute_oof_layout,
 };
 
 use super::super::boundary::BoundaryLayoutInfo;
@@ -169,7 +170,12 @@ impl<'s> LayoutView<'s> {
             let display = p_style.effective_display();
             let p_ct = p_style.effective_container_type();
             let is_contents = ix(n) as u32 != tree.root_index && display == NvDisplay::Contents;
-            let has_children = !tree.box_children(n).is_empty();
+            let raw_has_children = !tree.box_children(n).is_empty();
+            let leaf_hook_hidden_only = raw_has_children
+                && !tree.measure_hooks.is_empty()
+                && (tree.store.node_tables(id).raw() & tree.measure_hooks.registered_mask()) != 0
+                && !nativeview_tables::tables::has_visual_children(tree.store, id);
+            let has_children = raw_has_children && !leaf_hook_hidden_only;
             let boundary_definite = if p_ct == ContainerType::Size
                 && !is_contents
                 && ix(n) as u32 != tree.root_index
@@ -319,6 +325,14 @@ impl<'s> LayoutView<'s> {
                     }
                 }
                 (_, false) => {
+                    if leaf_hook_hidden_only && inputs.run_mode == RunMode::PerformLayout {
+                        // Zero layout boxes of Display::None children before running the leaf hook.
+                        let count = tree.child_count(n);
+                        for i in 0..count {
+                            let cid = tree.get_child_id(n, i);
+                            let _ = compute_hidden_layout(tree, cid);
+                        }
+                    }
                     tree.clear_hoisted_children(n);
                     let ro: &Self = tree;
                     compute_leaf_layout(

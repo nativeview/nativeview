@@ -34,7 +34,8 @@ pub(crate) fn fire_press(on_press: Option<Callback<()>>, action_invoke: Option<C
 
 #[inline]
 pub(crate) fn is_activation_key(ev: &ValidatedEvent<'_>) -> bool {
-    !ev.is_composing()
+    !ev.repeat()
+        && !ev.is_composing()
         && !ev.meta()
         && !ev.ctrl()
         && !ev.alt()
@@ -49,21 +50,6 @@ pub(crate) fn resolve_button_role(
     explicit
         .or_else(|| button_type.and_then(ButtonRole::parse))
         .unwrap_or(ButtonRole::Button)
-}
-
-#[inline]
-pub(crate) fn resolve_tab_index(
-    explicit: Option<i16>,
-    focusable: bool,
-    blocked: bool,
-) -> Option<i16> {
-    if explicit.is_some() {
-        return explicit;
-    }
-    if !focusable {
-        return None;
-    }
-    Some(if blocked { -1i16 } else { 0i16 })
 }
 
 /// Unstyled interactive pressable primitive (`nv.pressable`).
@@ -136,13 +122,10 @@ pub fn Pressable(
     }));
     mods.push(table_value::<PressableValue, _>(pressable_row));
 
-    let button_type_prop = if button_type_copy.is_reactive() {
-        OptTextProp::Derived(Box::new(move || button_type_copy.get()))
-    } else {
-        OptTextProp::Static(button_type_copy.get())
-    };
+    // Resolve `button_type` solely into `Pressable::role` (single source of `type="..."`) so
+    // `HtmlFormControl` never writes a conflicting button type.
     let invoker_mods = crate::components::html_tables::html_invoker_mod(
-        button_type_prop,
+        OptTextProp::default(),
         name,
         value,
         command,
@@ -188,17 +171,25 @@ pub fn Pressable(
                 .controls(aria_controls)
                 .described_by(merged_desc),
         )
+        // Only `disabled` marks `Interaction::disabled` (native HTML `disabled`); `loading`
+        // preserves keyboard/screen-reader focus with `aria-busy` + `aria-disabled` while Rust
+        // blocks activation. Pass explicit `tab_index` straight through so `<button>` never emits
+        // redundant `tabindex="0"` and non-native roles receive `tabindex="0"` via `focusable`.
         .with(
             InteractionProps::new()
-                .disabled(blocked)
+                .disabled(disabled)
                 .focusable(focusable)
-                .tab_index(move || resolve_tab_index(tab_index.get(), focusable.get(), blocked.get())),
-        )
-        .style(move || {
+                .tab_index(move || tab_index.get()),
+        );
+
+    if nv_style.is_reactive() || nv_style.get().is_some() || tip_ctx.is_some() {
+        node = node.style(move || {
             let base = nv_style.get().unwrap_or_default();
             apply_tooltip_disabled_pointer_events(base, blocked.get(), tip_ctx)
-        })
-        .with(mods);
+        });
+    }
+
+    node = node.with(mods);
 
     if reactive_haptic {
         node = node.when(
@@ -253,7 +244,28 @@ pub fn Pressable(
             }
             #[cfg(target_arch = "wasm32")]
             {
-                press_mod
+                // Native `<button>` fires `click` on Enter/Space, so skip `KeyDown` when
+                // `aria_role` is `AriaRole::Button`; keep the fallback for non-button roles that
+                // render as `<div>` / `<a>` etc.
+                let needs_key_fallback =
+                    aria_role.is_reactive() || aria_role.get() != AriaRole::Button;
+                let mut list = ModifierList::new();
+                list.push(press_mod);
+                if needs_key_fallback {
+                    list.push(TypedEventModifier::<Interaction> {
+                        event: InteractionEvent::KeyDown,
+                        listener: Rc::new(move |cx| {
+                            if untrack(|| aria_role.get()) != AriaRole::Button
+                                && !untrack(|| blocked.get())
+                                && is_activation_key(cx.event())
+                            {
+                                cx.stop_propagation();
+                                fire_press(on_press, action_invoke);
+                            }
+                        }),
+                    });
+                }
+                list
             }
         });
     }

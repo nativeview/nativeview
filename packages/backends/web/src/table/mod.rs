@@ -30,6 +30,7 @@ mod registry;
 pub(crate) mod shadow;
 mod slot_store;
 mod ssr;
+use ssr::write_transform_css;
 
 #[cfg(any(feature = "ssr", test))]
 pub(crate) use ctx::INNER_HTML_HASH_ATTR;
@@ -47,7 +48,7 @@ pub(crate) use ssr::direction_attr;
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) use ssr::effective_tab_index;
 #[cfg(feature = "ssr")]
-pub(crate) use ssr::{ssr_attrs_has_non_empty_href, write_core_ssr_attrs, write_plugin_ssr_attrs};
+pub(crate) use ssr::write_plugin_and_core_ssr_attrs;
 pub use overlay::{DomOverlayCommitCtx, DomOverlayLayer};
 pub(crate) use overlay::OverlaySlot;
 pub use registry::{WebTableCaps, WebTableRegistry, WebTableSystem, DECORATION_ATTR};
@@ -203,19 +204,6 @@ impl WebStoreRenderer {
     /// Drains any pending `(slot, node)` connected-sync requests queued during commits.
     pub fn drain_connected_sync_requests(&mut self) -> Vec<(TableSlot, NodeId)> {
         std::mem::take(&mut self.connected_sync)
-    }
-}
-
-pub(crate) fn write_transform_css(tf: nativeview_tables::tables::TransformRef<'_>, out: &mut String) {
-    use core::fmt::Write as _;
-    let (tx, ty) = (tf.translate_x(), tf.translate_y());
-    let (sx, sy) = (tf.scale_x(), tf.scale_y());
-    let rot = tf.rotate_deg();
-    if tx != 0.0 || ty != 0.0 || sx != 1.0 || sy != 1.0 || rot != 0.0 {
-        let _ = write!(
-            out,
-            "transform:translate({tx}px,{ty}px) scale({sx},{sy}) rotate({rot}deg);"
-        );
     }
 }
 
@@ -481,6 +469,36 @@ impl WebStoreRenderer {
             }
         }
         mutations += self.commit_resource_changed_plugins(store, changes, id_scope, #[cfg(any(target_arch = "wasm32", test))] retagged, #[cfg(target_arch = "wasm32")] live_elements);
+        // Re-commit `SSR_INNER` plugins when a node's child list changes so plugins that synthesize
+        // inner text/HTML only in the absence of visual children (e.g. `ButtonWebSystem`) clear or
+        // restore `plugin_inner_html` before Step 5 reconciles child elements.
+        let inner_mask = self.registry.ssr_inner_mask();
+        if inner_mask != 0 && !changes.children.is_empty() {
+            for &nid in &changes.children {
+                if !store.is_live(nid) {
+                    continue;
+                }
+                let active_inner = store.node_tables(nid).raw() & inner_mask;
+                if active_inner == 0 {
+                    continue;
+                }
+                self.for_each_slot_in_mask(active_inner, |this, slot, sys| {
+                    this.commit_one_plugin_node(
+                        store,
+                        sys.as_ref(),
+                        slot,
+                        nid,
+                        u32::MAX,
+                        id_scope,
+                        #[cfg(any(target_arch = "wasm32", test))]
+                        retagged,
+                        #[cfg(target_arch = "wasm32")]
+                        live_elements,
+                    );
+                    mutations += 1;
+                });
+            }
+        }
         mutations
     }
 

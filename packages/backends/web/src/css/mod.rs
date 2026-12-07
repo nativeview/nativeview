@@ -16,6 +16,7 @@ pub mod layout_ext;
 pub mod media;
 mod paint;
 pub mod patch;
+mod resolved_style;
 pub mod state;
 pub mod stylesheet;
 #[cfg(target_arch = "wasm32")] pub(crate) mod stylesheet_wasm;
@@ -169,8 +170,18 @@ impl CssClassNaming {
         ) {
             return Some(Self::Compact);
         }
-        if cls.starts_with("nv-") && cls != "nv-ch" {
-            return Some(Self::Readable);
+        if cls.starts_with("nv-") {
+            // Static naming-agnostic base classes (`nv-ch`, `nv-pressable`, etc.) are identical in
+            // both `Compact` and `Readable` builds; only cursor utilities (`nv-c-*`) and hashed
+            // readable classes (`nv-*-<8hex>`) identify `Readable`.
+            if cls.starts_with("nv-c-")
+                || (bytes.len() >= 12
+                    && bytes[bytes.len() - 9] == b'-'
+                    && bytes[bytes.len() - 8..].iter().all(u8::is_ascii_hexdigit))
+            {
+                return Some(Self::Readable);
+            }
+            return None;
         }
         if bytes.len() == 9
             && bytes[0] == b'n'

@@ -17,7 +17,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 # Opt-in intrinsic layout hook (`ButtonMeasureHook`) for `LaidOutScene` / Taffy / Yoga.
-layout = ["dep:nativeview-layout"]
+layout = ["dep:nativeview-layout", "dep:nativeview-tables"]
 
 # `nv codegen abi` and `packages/tools/xtask/build.rs` discover tables, value sets, and policies.
 [package.metadata.nativeview]
@@ -62,6 +62,7 @@ factory = "nv::button_windows::make_button_component"
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true, optional = true }
 
 [dev-dependencies]
 nativeview-button = { path = ".", features = ["layout"] }

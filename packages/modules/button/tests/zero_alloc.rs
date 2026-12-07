@@ -20,6 +20,7 @@ nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn button_and_pressable_steady_state_are_zero_alloc() {
+    nativeview_tables::tables::register_core_tables();
     let (_, probe) = count_allocs(|| black_box(Box::new(1u8)));
     assert!(probe >= 1, "CountingAlloc positive control must observe >= 1 allocation");
 

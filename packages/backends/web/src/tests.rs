@@ -1644,3 +1644,36 @@ fn typography_emits_letter_spacing_and_font_style_for_base_and_state_rules() {
         "Web CSS must emit hover letter-spacing: {css}"
     );
 }
+
+#[test]
+fn compact_naming_inference_ignores_static_nv_pressable_base_class() {
+    use crate::StyleSheetCache;
+    use crate::css::CssClassNaming;
+
+    assert_eq!(CssClassNaming::infer_from_class("nv-pressable"), None);
+    assert_eq!(CssClassNaming::infer_from_class("nv-ch"), None);
+    assert_eq!(
+        CssClassNaming::infer_from_class("nv-btn-0123abcd"),
+        Some(CssClassNaming::Readable)
+    );
+    assert_eq!(
+        CssClassNaming::infer_from_class("nv-c-pointer"),
+        Some(CssClassNaming::Readable)
+    );
+    assert_eq!(
+        CssClassNaming::infer_from_class("_p1K9p2a"),
+        Some(CssClassNaming::Compact)
+    );
+
+    // Simulate a release WASM build (`class_naming = Compact`, `naming_explicit = false`)
+    // hydrating a Compact SSR page whose only stylesheet rule is static `nv-pressable`.
+    let mut sheet = StyleSheetCache::new();
+    sheet.class_naming = CssClassNaming::Compact;
+    sheet.naming_explicit = false;
+    sheet.seed_ssr_hashes(["nv-pressable"]);
+    assert_eq!(
+        sheet.class_naming(),
+        CssClassNaming::Compact,
+        "static nv-pressable must never flip Compact hydration to Readable"
+    );
+}

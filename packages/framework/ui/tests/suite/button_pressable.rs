@@ -88,19 +88,40 @@ fn pressable_emits_table_handles_press_keys_loading_disabled_and_haptic() {
         );
         assert_eq!(
             store.try_row::<Interaction>(id).and_then(|i| i.tab_index()),
-            Some(0)
+            None,
+            "default Pressable must not write redundant explicit tab_index(Some(0))"
+        );
+        assert!(
+            store.try_row::<Interaction>(id).is_some_and(|i| i.focusable()),
+            "default Pressable must be focusable"
         );
     }
 
-    // Press and keyboard activation (`Enter` + `Space`) fire both `on_press` and `action`.
+    // Press and keyboard activation (`Enter` + `Space`) fire both `on_press` and `action`, while
+    // key-repeat (`repeat == true`) is ignored so holding Enter/Space never spams `on_press`.
     h.press("p-main");
     assert_eq!((presses.get(), action_hits.get()), (1, 1));
     h.keydown("p-main", "Enter", false);
     assert_eq!((presses.get(), action_hits.get()), (2, 2));
     h.keydown("p-main", " ", false);
     assert_eq!((presses.get(), action_hits.get()), (3, 3));
+    let mut rep_batch = EventBatchBuf::new();
+    for key in ["Enter", " "] {
+        rep_batch.push_key_down(
+            nativeview_abi::SurfaceId::ROOT,
+            id,
+            nativeview_abi::TimestampUs(999_999),
+            key,
+            "",
+            nativeview_abi::EventFlags::from_modifiers(false, false, false, false, true),
+            0,
+        );
+    }
+    let _ = h.dispatch_events(rep_batch.as_validated());
+    assert_eq!((presses.get(), action_hits.get()), (3, 3), "repeat keydown must not fire on_press");
 
-    // Web SSR: `<button data-nv-pressable="" type="submit">` + `@layer nv-base` reset beaten by `@layer nv-s`.
+    // Web SSR: `<button data-nv-pressable="" type="submit">` without redundant `tabindex="0"`,
+    // plus `@layer nv-base` reset beaten by `@layer nv-s`.
     let mut web = WebBackend::new();
     nativeview_web_html_web::register_web_html_systems(web.table_registry_mut());
     nativeview_button_web::register(web.table_registry_mut());
@@ -108,6 +129,7 @@ fn pressable_emits_table_handles_press_keys_loading_disabled_and_haptic() {
     assert!(ssr.html.contains("<button"), "{}", ssr.html);
     assert!(ssr.html.contains("data-nv-pressable=\"\""), "{}", ssr.html);
     assert!(ssr.html.contains("type=\"submit\""), "{}", ssr.html);
+    assert!(!ssr.html.contains("tabindex=\"0\""), "native <button> must not emit redundant tabindex=0: {}", ssr.html);
     let base_pos = ssr
         .style_css
         .find("@layer nv-base{.nv-pressable{")
@@ -124,15 +146,12 @@ fn pressable_emits_table_handles_press_keys_loading_disabled_and_haptic() {
     assert!(user_css.contains("color:#ffffff;"), "{user_css}");
     assert!(user_css.contains("font-size:17px;"), "{user_css}");
 
-    // Disabled blocks press/key and sets tab_index = -1.
+    // Disabled sets Interaction::disabled (native HTML `disabled`) and blocks press/key.
     h.press("toggle-disabled");
     {
         let store = h.surface.store();
         assert!(store.try_row::<PressableTable>(id).unwrap().disabled());
-        assert_eq!(
-            store.try_row::<Interaction>(id).and_then(|i| i.tab_index()),
-            Some(-1)
-        );
+        assert!(store.try_row::<Interaction>(id).unwrap().disabled());
     }
     let mut batch = EventBatchBuf::new();
     h.push_press(&mut batch, "p-main");
@@ -140,12 +159,17 @@ fn pressable_emits_table_handles_press_keys_loading_disabled_and_haptic() {
     assert!(!h.dispatch_events(batch.as_validated()), "disabled Pressable must not handle press/key");
     assert_eq!((presses.get(), action_hits.get()), (3, 3));
 
-    // Re-enable, then toggle loading: loading also blocks press and emits `aria-busy="true"`.
+    // Re-enable, then toggle loading: loading blocks press and emits `aria-busy="true"` +
+    // `aria-disabled="true"` WITHOUT native HTML `disabled` (preserving keyboard focus).
     h.press("toggle-disabled");
     h.press("toggle-loading");
     {
         let store = h.surface.store();
         assert!(store.try_row::<PressableTable>(id).unwrap().loading());
+        assert!(
+            !store.try_row::<Interaction>(id).unwrap().disabled(),
+            "loading must keep Interaction::disabled false so focus is preserved"
+        );
     }
     let mut batch2 = EventBatchBuf::new();
     h.push_press(&mut batch2, "p-main");
@@ -156,6 +180,21 @@ fn pressable_emits_table_handles_press_keys_loading_disabled_and_haptic() {
         ssr_loading.html.contains("aria-busy=\"true\""),
         "{}",
         ssr_loading.html
+    );
+    assert!(
+        ssr_loading.html.contains("aria-disabled=\"true\""),
+        "{}",
+        ssr_loading.html
+    );
+    let p_main_open = ssr_loading
+        .html
+        .split_once("<button ")
+        .and_then(|(_, rest)| rest.split_once('>'))
+        .map(|(attrs, _)| attrs)
+        .expect("p-main opening button tag");
+    assert!(
+        !p_main_open.contains(" disabled"),
+        "loading Pressable must not set native HTML disabled: {p_main_open}"
     );
 }
 
@@ -180,9 +219,11 @@ fn native_button_emits_zero_child_leaf_forwards_nv_style_and_renders_web_and_ski
                     haptic: PressHaptic::Selection,
                     on_press: move |()| c.set(c.get() + 1),
                     nv_style: TypedStyle::new()
+                        .width_px(160.0)
+                        .height_px(48.0)
                         .bg(ColorRgba::rgb(124, 58, 237))
                         .radius(14.0)
-                        .color(ColorRgba::rgb(255, 255, 255))
+                        .color(ColorRgba::WHITE)
                         .font_size(18.0),
                 )
                 NativeButton(
@@ -256,23 +297,43 @@ fn native_button_emits_zero_child_leaf_forwards_nv_style_and_renders_web_and_ski
         ssr.style_css
     );
 
-    // Skia paint check.
+    // Full-scene Skia check (compositor paints forwarded `Visual::background` purple +
+    // `ButtonSkiaSystem` paints white label ink on top without double-painting the background).
     #[cfg(not(target_arch = "wasm32"))]
     {
+        use nativeview_abi::SurfaceId;
         use nativeview_backend_skia::{
-            CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, PluginCanvas, SkiaTableSystem,
+            CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend,
         };
-        use nativeview_button_skia::ButtonSkiaSystem;
+        use nativeview_engine::{StoreBackend, Viewport};
 
-        let mut surf = CpuSkiaSurface::new_with_scale(160, 48, 1.0).expect("cpu surface");
-        let target = PluginCanvas::new(surf.canvas(), 160.0, 48.0, Rgba::WHITE);
-        assert!(ButtonSkiaSystem.paint(h.surface.store(), save_id, &target));
-        let mut buf = PixelBuffer::new(160, 48);
+        let mut skia = SkiaBackend::new();
+        nativeview_button_skia::register(skia.table_registry_mut());
+        skia.set_viewport(
+            SurfaceId::ROOT,
+            Viewport {
+                width: 320.0,
+                height: 160.0,
+                scale_factor: 1.0,
+            },
+        );
+        skia.commit(h.surface.store(), h.surface.last_changes())
+            .expect("skia commit");
+        let mut surf = CpuSkiaSurface::new_with_scale(320, 160, 1.0).expect("cpu surface");
+        let (scene, registry) = skia.scene_paint_parts();
+        surf.render_scene_cached_with_plugins(
+            scene,
+            1.0,
+            ColorRgba::BLACK,
+            Some((h.surface.store(), registry)),
+        )
+        .expect("skia render");
+        let mut buf = PixelBuffer::new(320, 160);
         surf.copy_to_pixel_buffer(&mut buf).expect("readback");
-        let px = buf.get_rgb(12, 24).expect("pixel");
+        let px = buf.get_rgb(8, 24).expect("pixel");
         assert!(
             px.0 > 100 && px.2 > 200,
-            "Skia honors Visual::background purple: {px:?}"
+            "Skia compositor honors forwarded Visual::background purple: {px:?}"
         );
     }
 

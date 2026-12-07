@@ -2,16 +2,14 @@
 
 use core::fmt::Write as _;
 
+use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
     DebugId, Direction, DragDrop, Interaction, Layout, Overlay, PointerCaptureMode, Scroll,
     TextContent, Transform, Typography, Visibility, Visual,
 };
-use nativeview_store::{NodeId, NodeStore};
 
-use super::{write_transform_css, WebStoreRenderer};
-use crate::html::{
-    close_html_element, is_void_html_tag, push_text_escaped, write_attr,
-};
+use super::WebStoreRenderer;
+use crate::html::{close_html_element, is_void_html_tag, push_text_escaped, write_attr};
 
 /// Resolves the HTML `tabindex` emitted for a node with an [`Interaction`] row: explicit
 /// `tab_index` always wins; otherwise a non-disabled `focusable(true)` node on a non-natively-
@@ -63,21 +61,95 @@ pub(crate) const fn direction_attr(dir: Direction) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn write_plugin_ssr_attrs(registry: &crate::table_system::WebTableRegistry, store: &NodeStore, id: NodeId, active: u128, id_scope: Option<&str>, out: &mut String) {
+pub(crate) fn write_transform_css(
+    tf: nativeview_tables::tables::TransformRef<'_>,
+    out: &mut String,
+) {
+    let (tx, ty) = (tf.translate_x(), tf.translate_y());
+    let (sx, sy) = (tf.scale_x(), tf.scale_y());
+    let rot = tf.rotate_deg();
+    if tx != 0.0 || ty != 0.0 || sx != 1.0 || sy != 1.0 || rot != 0.0 {
+        let _ = write!(
+            out,
+            "transform:translate({tx}px,{ty}px) scale({sx},{sy}) rotate({rot}deg);"
+        );
+    }
+}
+
+/// Emits plugin SSR attributes in priority order, deduplicating attribute names across multiple
+/// active plugins so the highest-priority plugin wins each name.
+pub(crate) fn write_plugin_ssr_attrs(
+    registry: &crate::table_system::WebTableRegistry,
+    store: &NodeStore,
+    id: NodeId,
+    tag: &str,
+    active: u128,
+    id_scope: Option<&str>,
+    out: &mut String,
+) {
     let attrs_mask = active & registry.ssr_attrs_mask();
-    if attrs_mask == 0 { return; }
-    if attrs_mask.is_power_of_two() { registry.for_each_in_mask(attrs_mask, |s| s.write_ssr_attrs(store, id, id_scope, out)); return; }
-    let (start, mut buf, mut filtered) = (out.len(), String::new(), String::new());
+    if attrs_mask == 0 {
+        return;
+    }
+    if attrs_mask.is_power_of_two() {
+        registry.for_each_in_mask(attrs_mask, |sys| {
+            sys.write_ssr_attrs_for_tag(store, id, tag, id_scope, out);
+        });
+        return;
+    }
+    let start = out.len();
+    let mut buf = String::new();
+    let mut filtered = String::new();
     registry.for_each_in_mask(attrs_mask, |sys| {
         buf.clear();
-        sys.write_ssr_attrs(store, id, id_scope, &mut buf);
-        if buf.is_empty() { return; }
-        if out.len() == start { out.push_str(&buf); return; }
+        sys.write_ssr_attrs_for_tag(store, id, tag, id_scope, &mut buf);
+        if buf.is_empty() {
+            return;
+        }
+        if out.len() == start {
+            out.push_str(&buf);
+            return;
+        }
         let existing = &out[start..];
         filtered.clear();
-        crate::html::push_attrs_where(&buf, |name| !crate::html::serialized_attrs(existing).any(|(p, _)| p.eq_ignore_ascii_case(name)), &mut filtered);
+        crate::html::push_attrs_where(
+            &buf,
+            |name| {
+                !crate::html::serialized_attrs(existing).any(|(p, _)| p.eq_ignore_ascii_case(name))
+            },
+            &mut filtered,
+        );
         out.push_str(&filtered);
     });
+}
+
+/// Emits plugin SSR attributes followed by core table SSR attributes, dropping any core attribute
+/// name already owned by a plugin (matching live DOM ownership in [`WebStoreRenderer`]).
+pub(crate) fn write_plugin_and_core_ssr_attrs(
+    registry: &crate::table_system::WebTableRegistry,
+    store: &NodeStore,
+    id: NodeId,
+    tag: &str,
+    active: u128,
+    id_scope: Option<&str>,
+    out: &mut String,
+) {
+    let plugin_attrs_start = out.len();
+    write_plugin_ssr_attrs(registry, store, id, tag, active, id_scope, out);
+    let has_href =
+        tag.eq_ignore_ascii_case("a") && ssr_attrs_has_non_empty_href(&out[plugin_attrs_start..]);
+    if out.len() == plugin_attrs_start {
+        write_core_ssr_attrs(store, id, tag, has_href, id_scope, out);
+    } else {
+        let mut core = String::new();
+        write_core_ssr_attrs(store, id, tag, has_href, id_scope, &mut core);
+        let plugin = out.split_off(plugin_attrs_start);
+        let owned = |name: &str| {
+            crate::html::serialized_attrs(&plugin).any(|(p, _)| p.eq_ignore_ascii_case(name))
+        };
+        out.push_str(&plugin);
+        crate::html::push_attrs_where(&core, |name| !owned(name), out);
+    }
 }
 
 /// Emits shared core HTML attributes (`DebugId`, `Interaction`, `Accessibility`) for a
@@ -129,14 +201,21 @@ pub(crate) fn write_core_ssr_attrs(
             write_attr("data-nv-keep-focus", "", out);
         }
     }
-    let node_disabled = store.try_row::<Interaction>(id).is_some_and(|i| i.disabled());
+    let node_disabled = store
+        .try_row::<Interaction>(id)
+        .is_some_and(|i| i.disabled());
     if !node_disabled && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable()) {
         write_attr("draggable", "true", out);
     }
-    if let Some(dir) = store.try_row::<Layout>(id).and_then(|l| direction_attr(l.direction())) {
+    if let Some(dir) = store
+        .try_row::<Layout>(id)
+        .and_then(|l| direction_attr(l.direction()))
+    {
         write_attr("dir", dir, out);
     }
-    if let Some(state) = crate::overlay_anchor::overlay_state_attr(store.try_row::<Overlay>(id).as_ref()) {
+    if let Some(state) =
+        crate::overlay_anchor::overlay_state_attr(store.try_row::<Overlay>(id).as_ref())
+    {
         write_attr("data-nv-overlay", state, out);
     }
     if let Some(resp) = store.try_row::<nativeview_tables::tables::Responsive>(id) {
@@ -161,13 +240,24 @@ impl WebStoreRenderer {
     }
 
     /// Scoped variant of [`Self::render_ssr`] forwarding `id_scope` to core and plugin SSR hooks.
-    pub fn render_ssr_scoped(&self, store: &NodeStore, root: NodeId, id_scope: Option<&str>) -> String {
+    pub fn render_ssr_scoped(
+        &self,
+        store: &NodeStore,
+        root: NodeId,
+        id_scope: Option<&str>,
+    ) -> String {
         let mut out = String::with_capacity(1024);
         self.write_ssr_node(store, root, id_scope, &mut out);
         out
     }
 
-    fn write_ssr_node(&self, store: &NodeStore, node: NodeId, id_scope: Option<&str>, out: &mut String) {
+    fn write_ssr_node(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        id_scope: Option<&str>,
+        out: &mut String,
+    ) {
         if !store.is_live(node) {
             return;
         }
@@ -177,14 +267,9 @@ impl WebStoreRenderer {
         out.push_str(tag);
         let _ = write!(out, " data-nv-id=\"{}\"", node.raw());
 
-        // Uniform plugin SSR attributes (emitted before core attrs so `effective_tab_index` sees
-        // plugin-supplied `href="..."` on `<a>` with zero module coupling).
-        let plugin_attrs_start = out.len();
-        write_plugin_ssr_attrs(&self.registry, store, node, active, id_scope, out);
-        let has_href = tag.eq_ignore_ascii_case("a")
-            && ssr_attrs_has_non_empty_href(&out[plugin_attrs_start..]);
-
-        write_core_ssr_attrs(store, node, tag, has_href, id_scope, out);
+        // Uniform plugin SSR attributes + deduplicated core attrs (`effective_tab_index` sees
+        // plugin-supplied `href="..."` on `<a>` and plugin-owned names supersede core copies).
+        write_plugin_and_core_ssr_attrs(&self.registry, store, node, tag, active, id_scope, out);
 
         // Inline style (core Visual/Transform + plugin inline CSS)
         let mut style = String::new();
@@ -237,7 +322,9 @@ impl WebStoreRenderer {
         let owned_inner = inner_mask != 0
             && self
                 .registry
-                .find_map_in_mask(inner_mask, |sys| sys.write_ssr_inner(store, node, out).then_some(()))
+                .find_map_in_mask(inner_mask, |sys| {
+                    sys.write_ssr_inner(store, node, out).then_some(())
+                })
                 .is_some();
 
         let text_mask = active & self.registry.ssr_text_mask();
@@ -245,7 +332,9 @@ impl WebStoreRenderer {
             && text_mask != 0
             && self
                 .registry
-                .find_map_in_mask(text_mask, |sys| sys.write_ssr_text(store, node, out).then_some(()))
+                .find_map_in_mask(text_mask, |sys| {
+                    sys.write_ssr_text(store, node, out).then_some(())
+                })
                 .is_some();
 
         if !owned_inner && !owned_text {

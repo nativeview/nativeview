@@ -3279,8 +3279,10 @@ name = "nativeview-button-skia"
 version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
+ "nativeview-abi",
  "nativeview-backend-skia",
  "nativeview-button",
+ "nativeview-engine",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",

@@ -1,0 +1,149 @@
+//! Per-node resolved CSS class list and rule payload ([`ResolvedNodeStyle`]) shared between
+//! `StyleSheetCache`, SSR, and `WebTableSystem::resolve_style` plugins.
+
+use std::borrow::Cow;
+
+use crate::css::{CssClassNaming, format_plugin_class};
+use crate::media_css::{CompiledConditionalRule, ConditionalTier};
+use crate::state_css::CompiledStateRule;
+
+/// Resolved class list + newly generated rules for a single `NodeStore` node. Through
+/// [`super::stylesheet::StyleSheetCache::resolve_node`] the rule fields come back empty: the cache
+/// moves them in.
+#[derive(Debug, Clone, Default)]
+pub struct ResolvedNodeStyle {
+    /// Space-separated CSS class list attached to the element.
+    pub classes: String,
+    /// Inline CSS declarations used when the dynamic rule cache hits `MAX_DYNAMIC_RULES`.
+    pub inline_fallback: String,
+    /// Optional `(class_name, decls)` structural base rule for this node.
+    pub structural_rule: Option<(String, String)>,
+    /// Optional `(class_name, cursor_keyword)` base cursor rule.
+    pub cursor_rule: Option<(&'static str, &'static str)>,
+    /// Plugin base-layer rules (`class`, `decls`) emitted into `@layer nv-base` (always overridden
+    /// by `@layer nv-s`). Uses `Cow<'static, str>` so static resets allocate zero bytes per node.
+    pub base_class_rules: Vec<(Cow<'static, str>, Cow<'static, str>)>,
+    /// Plugin class rules (`class`, `decls`) contributed via `WebTableSystem::resolve_style`.
+    pub class_rules: Vec<(String, String)>,
+    /// Compiled `@media` and `@container` conditional rules attached to this node.
+    pub media_rules: Vec<CompiledConditionalRule>,
+    /// Compiled interactive pseudo-state rules (`:hover`, `:focus`, etc.) attached to this node.
+    pub state_rules: Vec<CompiledStateRule>,
+    naming: CssClassNaming,
+}
+
+impl ResolvedNodeStyle {
+    #[inline]
+    pub(crate) fn with_naming(naming: CssClassNaming) -> Self {
+        Self {
+            naming,
+            ..Self::default()
+        }
+    }
+
+    /// Active [`CssClassNaming`] mode for this style resolution pass.
+    #[inline]
+    pub fn class_naming(&self) -> CssClassNaming {
+        self.naming
+    }
+
+    /// Applies a base-layer class (`@layer nv-base`), always overridden by `@layer nv-s`.
+    pub fn push_base_class_rule(
+        &mut self,
+        class: impl Into<Cow<'static, str>>,
+        decls: impl Into<Cow<'static, str>>,
+    ) {
+        let class = class.into();
+        self.push_class(&class);
+        self.base_class_rules.push((class, decls.into()));
+    }
+
+    /// Formats a plugin content-addressed base-layer class under [`Self::class_naming`] and applies
+    /// it.
+    pub fn push_hashed_base_class_rule(&mut self, readable_prefix: &str, decls: String) {
+        let class = format_plugin_class(self.naming, readable_prefix, &[decls.as_bytes()]);
+        self.push_base_class_rule(class, decls);
+    }
+
+    /// Applies the content-addressed class `class` (rule body `decls`) to this node.
+    pub fn push_class_rule(&mut self, class: String, decls: String) {
+        self.push_class(&class);
+        self.class_rules.push((class, decls));
+    }
+
+    /// Formats a plugin content-addressed class under [`Self::class_naming`] and applies it.
+    pub fn push_hashed_class_rule(&mut self, readable_prefix: &str, decls: String) {
+        let class = format_plugin_class(self.naming, readable_prefix, &[decls.as_bytes()]);
+        self.push_class_rule(class, decls);
+    }
+
+    /// Applies the `@media`-gated rule `rule` to this node.
+    pub fn push_media_rule(&mut self, rule: CompiledConditionalRule) {
+        self.push_class(&rule.class_name);
+        self.media_rules.push(rule);
+    }
+
+    /// Formats a conditional rule under [`Self::class_naming`] and applies it.
+    pub fn push_hashed_media_rule(
+        &mut self,
+        tier: ConditionalTier,
+        condition: String,
+        decls: String,
+    ) {
+        self.push_media_rule(CompiledConditionalRule::new_with(
+            self.naming,
+            tier,
+            condition,
+            decls,
+        ));
+    }
+
+    fn push_class(&mut self, class: &str) {
+        if !self.classes.is_empty() {
+            self.classes.push(' ');
+        }
+        self.classes.push_str(class);
+    }
+
+    fn remove_class(&mut self, class: &str) {
+        let kept: Vec<&str> = self.classes.split(' ').filter(|c| *c != class).collect();
+        self.classes = kept.join(" ");
+    }
+
+    /// Once the dynamic rule budget is exhausted, drops plugin rules pushed since the
+    /// `(base_class_rules, class_rules, media_rules)` lengths `since`: class rules not already in
+    /// the sheet and all new `@media` rules.
+    pub(crate) fn enforce_rule_budget(
+        &mut self,
+        since: (usize, usize, usize),
+        allow_new: bool,
+        has_rule: &impl Fn(&str) -> bool,
+    ) {
+        if allow_new {
+            return;
+        }
+        let rejected: Vec<String> = self.base_class_rules[since.0..]
+            .iter()
+            .filter(|(cls, _)| !has_rule(cls))
+            .map(|(cls, _)| cls.as_ref().to_owned())
+            .chain(
+                self.class_rules[since.1..]
+                    .iter()
+                    .filter(|(cls, _)| !has_rule(cls))
+                    .map(|(cls, _)| cls.clone()),
+            )
+            .chain(
+                self.media_rules[since.2..]
+                    .iter()
+                    .map(|m| m.class_name.clone()),
+            )
+            .collect();
+        for cls in &rejected {
+            self.remove_class(cls);
+        }
+        self.base_class_rules
+            .retain(|(cls, _)| !rejected.iter().any(|r| r == cls.as_ref()));
+        self.class_rules.retain(|(cls, _)| !rejected.contains(cls));
+        self.media_rules.truncate(since.2);
+    }
+}

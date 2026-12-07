@@ -103,6 +103,20 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// the surface's optional `id_scope`.
     fn write_ssr_attrs(&self, _store: &NodeStore, _node: NodeId, _id_scope: Option<&str>, _out: &mut String) {}
 
+    /// Same as [`Self::write_ssr_attrs`], also receiving the element's resolved HTML/SVG `tag`
+    /// (so plugins like `PressableWebSystem` can gate tag-specific attributes such as `type="..."`
+    /// on `tag == "button"`). Defaults to forwarding to [`Self::write_ssr_attrs`].
+    fn write_ssr_attrs_for_tag(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        _tag: &str,
+        id_scope: Option<&str>,
+        out: &mut String,
+    ) {
+        self.write_ssr_attrs(store, node, id_scope, out);
+    }
+
     /// Whether this plugin owns the DOM children of every node carrying its table (e.g. a nested
     /// island's mount root): hydration neither pairs nor removes them, live commits never
     /// reconcile them. Such nodes must have no store children.
