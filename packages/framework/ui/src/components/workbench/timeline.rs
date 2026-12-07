@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 
 use nativeview_codec::{ByteReader, ByteWriter, CodecError};
 use nativeview_reactive::{
-    diff_state_snapshots, inspect_state_snapshot, HydrationReport, ReactiveRuntime, SlotChange,
+    diff_state_snapshots, HydrationReport, ParsedStateSnapshot, ReactiveRuntime, SlotChange,
     SnapshotDiff, SnapshotError, SnapshotSummary, SNAPSHOT_HEADER_BYTES,
 };
 
@@ -21,10 +21,10 @@ pub const DEFAULT_MAX_TIMELINE_FRAMES: usize = 256;
 pub const MAX_DECODE_TIMELINE_FRAMES: usize = 4096;
 /// Minimum encoded byte size of one frame: `id(8) + ts(8) + label_len(4) + snap_len(4) + header(28)`.
 const MIN_ENCODED_FRAME_BYTES: usize = 8 + 8 + 4 + 4 + SNAPSHOT_HEADER_BYTES;
-/// Maximum decoded label byte length per frame.
-const MAX_FRAME_LABEL_BYTES: usize = 1024;
-/// Maximum decoded snapshot byte length per frame (16 MiB).
-const MAX_FRAME_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum encoded/decoded label byte length per frame.
+pub const MAX_FRAME_LABEL_BYTES: usize = 1024;
+/// Maximum encoded/decoded snapshot byte length per frame (16 MiB).
+pub const MAX_FRAME_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 
 /// One captured `StateSlab` snapshot frame on a [`TimeTravelTimeline`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,15 +61,21 @@ impl Default for TimeTravelTimeline {
 }
 
 impl TimeTravelTimeline {
-    /// Creates an empty timeline retaining at most `max_frames.max(1)` frames.
+    /// Creates an empty timeline retaining at most `max_frames.clamp(1, MAX_DECODE_TIMELINE_FRAMES)` frames.
     #[inline]
     pub fn new(max_frames: usize) -> Self {
         Self {
             frames: VecDeque::new(),
             cursor: None,
-            max_frames: max_frames.max(1),
+            max_frames: max_frames.clamp(1, MAX_DECODE_TIMELINE_FRAMES),
             next_id: 1,
         }
+    }
+
+    /// Next monotonic frame identifier that will be assigned by [`Self::record_snapshot`].
+    #[inline]
+    pub fn next_id(&self) -> u64 {
+        self.next_id
     }
 
     /// Configured maximum retained frame capacity.
@@ -133,24 +139,34 @@ impl TimeTravelTimeline {
         self.cursor = None;
     }
 
-    /// Validates `snapshot` (`NVSS` header + `XXH64` checksum), truncates any future redo branch
-    /// past `cursor`, computes its slot diff against the previous frame, and appends it.
+    /// Validates `snapshot` (`NVSS` header + `XXH64` checksum), computes its slot diff against the
+    /// active cursor frame before mutating history, truncates any future redo branch past `cursor`,
+    /// and appends the new frame.
     pub fn record_snapshot(
         &mut self,
         label: impl Into<String>,
         timestamp_ms: u64,
         snapshot: Vec<u8>,
     ) -> Result<usize, SnapshotError> {
-        let summary = inspect_state_snapshot(&snapshot)?;
+        if self.next_id == u64::MAX {
+            return Err(SnapshotError::BoundsOutOfRange);
+        }
+        let parsed = ParsedStateSnapshot::parse(&snapshot)?;
+        let summary = parsed.summary();
+        let prev_frame = match self.cursor {
+            Some(cur) => self.frames.get(cur),
+            None => self.frames.back(),
+        };
+        let diff_from_prev = match prev_frame {
+            Some(prev) => ParsedStateSnapshot::parse(&prev.snapshot)?.diff_to(&parsed).changes,
+            None => Vec::new(),
+        };
+        // Truncate redo branch strictly after parsing and diffing succeed.
         if let Some(cur) = self.cursor {
             self.frames.truncate(cur.saturating_add(1));
         }
-        let diff_from_prev = match self.frames.back() {
-            Some(prev) => diff_state_snapshots(&prev.snapshot, &snapshot)?.changes,
-            None => Vec::new(),
-        };
         let id = self.next_id;
-        self.next_id = self.next_id.saturating_add(1);
+        self.next_id += 1;
         self.frames.push_back(TimeTravelFrame {
             id,
             label: label.into(),
@@ -266,12 +282,21 @@ impl TimeTravelTimeline {
     }
 
     /// Encodes the entire timeline into a compact binary `NVTT` archive using `nativeview-codec`
-    /// (zero `serde_json`).
+    /// (zero `serde_json`), enforcing the same bounds verified by [`Self::decode_binary`].
     pub fn encode_binary(&self) -> Result<Vec<u8>, CodecError> {
+        if self.frames.len() > MAX_DECODE_TIMELINE_FRAMES {
+            return Err(CodecError::LenOverflow {
+                len: self.frames.len(),
+                max: MAX_DECODE_TIMELINE_FRAMES,
+            });
+        }
         let mut w = ByteWriter::new();
         w.write_raw(&TIMELINE_MAGIC);
         w.write_u8(TIMELINE_VERSION);
-        w.write_u32(u32::try_from(self.max_frames).unwrap_or(u32::MAX));
+        w.write_u32(
+            u32::try_from(self.max_frames.clamp(1, MAX_DECODE_TIMELINE_FRAMES))
+                .unwrap_or(MAX_DECODE_TIMELINE_FRAMES as u32),
+        );
         w.write_u64(self.next_id);
         w.write_bool(self.cursor.is_some());
         if let Some(cur) = self.cursor {
@@ -283,10 +308,22 @@ impl TimeTravelTimeline {
         w.write_u32(
             u32::try_from(self.frames.len()).map_err(|_| CodecError::LenOverflow {
                 len: self.frames.len(),
-                max: u32::MAX as usize,
+                max: MAX_DECODE_TIMELINE_FRAMES,
             })?,
         );
         for frame in &self.frames {
+            if frame.label.len() > MAX_FRAME_LABEL_BYTES {
+                return Err(CodecError::LenOverflow {
+                    len: frame.label.len(),
+                    max: MAX_FRAME_LABEL_BYTES,
+                });
+            }
+            if frame.snapshot.len() > MAX_FRAME_SNAPSHOT_BYTES {
+                return Err(CodecError::LenOverflow {
+                    len: frame.snapshot.len(),
+                    max: MAX_FRAME_SNAPSHOT_BYTES,
+                });
+            }
             w.write_u64(frame.id);
             w.write_u64(frame.timestamp_ms);
             w.write_str(&frame.label)?;
@@ -295,8 +332,9 @@ impl TimeTravelTimeline {
         Ok(w.into_bytes())
     }
 
-    /// Decodes and validates a binary `NVTT` timeline archive, re-verifying every embedded `NVSS`
-    /// snapshot checksum and recomputing per-frame slot diffs deterministically.
+    /// Decodes and validates a binary `NVTT` timeline archive, verifying strictly increasing frame
+    /// IDs (`0 < id < u64::MAX`), validating each embedded `NVSS` snapshot once, and recomputing
+    /// per-frame slot diffs deterministically.
     pub fn decode_binary(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut r = ByteReader::new(bytes);
         r.expect_magic(&TIMELINE_MAGIC)?;
@@ -323,24 +361,28 @@ impl TimeTravelTimeline {
             });
         }
         let mut frames: VecDeque<TimeTravelFrame> = VecDeque::with_capacity(count);
-        let mut max_seen_id = 0u64;
+        let mut prev_id = 0u64;
+        let mut prev_parsed: Option<ParsedStateSnapshot> = None;
         for _ in 0..count {
             let id = r.read_u64()?;
-            if id == 0 {
-                return Err(CodecError::BadEnum { ty: "TimeTravelFrameId", raw: 0 });
+            if id <= prev_id || id == u64::MAX {
+                return Err(CodecError::BadEnum {
+                    ty: "TimeTravelFrameId",
+                    raw: i64::try_from(id).unwrap_or(i64::MAX),
+                });
             }
-            max_seen_id = max_seen_id.max(id);
+            prev_id = id;
             let timestamp_ms = r.read_u64()?;
             let label = r.read_str(MAX_FRAME_LABEL_BYTES)?.to_owned();
             let snapshot = r.read_bytes(MAX_FRAME_SNAPSHOT_BYTES)?.to_vec();
-            let summary = inspect_state_snapshot(&snapshot)
+            let parsed = ParsedStateSnapshot::parse(&snapshot)
                 .map_err(|_| CodecError::BadEnum { ty: "StateSlabSnapshot", raw: -1 })?;
-            let diff_from_prev = match frames.back() {
-                Some(prev) => diff_state_snapshots(&prev.snapshot, &snapshot)
-                    .map_err(|_| CodecError::BadEnum { ty: "StateSlabSnapshot", raw: -2 })?
-                    .changes,
+            let summary = parsed.summary();
+            let diff_from_prev = match prev_parsed.as_ref() {
+                Some(prev) => prev.diff_to(&parsed).changes,
                 None => Vec::new(),
             };
+            prev_parsed = Some(parsed);
             frames.push_back(TimeTravelFrame {
                 id,
                 label,
@@ -352,7 +394,7 @@ impl TimeTravelTimeline {
         }
         r.finish()?;
         let safe_max = max_frames.max(frames.len().max(1));
-        let safe_next = next_id.max(max_seen_id.saturating_add(1)).max(1);
+        let safe_next = next_id.max(prev_id + 1).max(1);
         Ok(Self {
             frames,
             cursor,

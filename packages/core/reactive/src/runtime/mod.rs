@@ -5,7 +5,7 @@ mod core;
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::panic::Location;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 #[cfg(debug_assertions)]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -139,6 +139,76 @@ pub fn has_current_runtime() -> bool {
     CURRENT_RUNTIME.with(|cell| cell.borrow().is_some())
 }
 
+/// Non-owning weak handle to a [`ReactiveRuntime`] that never disposes `ScopeId::ROOT` on drop
+/// and cannot form an `Rc` reference cycle when stored inside scope-owned cells.
+#[derive(Clone, Default)]
+pub struct RuntimeHandle {
+    inner: Weak<RuntimeInner>,
+}
+
+impl RuntimeHandle {
+    /// Returns `true` while the owning [`ReactiveRuntime`] is still alive.
+    #[inline]
+    pub fn is_alive(&self) -> bool {
+        self.inner.strong_count() > 0
+    }
+
+    /// Dumps every live flat signal slot verbatim, or returns `None` if the runtime has dropped.
+    #[inline]
+    pub fn dump_all_state(&self) -> Option<Vec<u8>> {
+        let inner = self.inner.upgrade()?;
+        let mut slab = inner.state_slab.borrow_mut();
+        Some(slab.dump_all())
+    }
+
+    /// Dumps all non-volatile flat signal slots, or returns `None` if the runtime has dropped.
+    #[inline]
+    pub fn dump_persisted_state(&self) -> Option<Vec<u8>> {
+        let inner = self.inner.upgrade()?;
+        let mut slab = inner.state_slab.borrow_mut();
+        Some(slab.dump_persisted())
+    }
+
+    /// Validates `raw` and hydrates matching live `StateSlab` slots in place, returning `Ok(None)`
+    /// if the owning [`ReactiveRuntime`] has already been dropped.
+    pub fn hydrate_live_state_snapshot(
+        &self,
+        raw: &[u8],
+    ) -> Result<Option<HydrationReport>, SnapshotError> {
+        let Some(inner) = self.inner.upgrade() else {
+            return Ok(None);
+        };
+        hydrate_live_state_snapshot_inner(&inner, raw).map(Some)
+    }
+}
+
+fn enter_inner(inner: &Rc<RuntimeInner>) -> EnterGuard {
+    let prev = CURRENT_RUNTIME.with(|cell| cell.borrow_mut().replace(Rc::clone(inner)));
+    EnterGuard { prev }
+}
+
+fn hydrate_live_state_snapshot_inner(
+    inner: &Rc<RuntimeInner>,
+    raw: &[u8],
+) -> Result<HydrationReport, SnapshotError> {
+    let mut changed = Vec::new();
+    let report = inner
+        .state_slab
+        .borrow_mut()
+        .hydrate_live_snapshot(raw, &mut changed)?;
+    if !changed.is_empty() {
+        {
+            let mut core = inner.core.borrow_mut();
+            for slot_id in changed {
+                core.bump_flat_dep_and_push(slot_id);
+            }
+        }
+        let _guard = enter_inner(inner);
+        inner.maybe_auto_flush();
+    }
+    Ok(report)
+}
+
 /// Per-surface `!Send` Push-Pull reactive runtime.
 pub struct ReactiveRuntime {
     pub(crate) inner: Rc<RuntimeInner>,
@@ -181,21 +251,29 @@ impl ReactiveRuntime {
         }
     }
 
-    /// Returns a cloned handle to the currently entered [`ReactiveRuntime`] on this thread, if any.
+    /// Returns a non-owning weak [`RuntimeHandle`] to the currently entered [`ReactiveRuntime`] on
+    /// this thread, if any.
     #[inline]
-    pub fn current() -> Option<Self> {
+    pub fn current_handle() -> Option<RuntimeHandle> {
         CURRENT_RUNTIME.with(|cell| {
-            cell.borrow()
-                .as_ref()
-                .map(|inner| Self { inner: Rc::clone(inner) })
+            cell.borrow().as_ref().map(|inner| RuntimeHandle {
+                inner: Rc::downgrade(inner),
+            })
         })
+    }
+
+    /// Returns a non-owning weak [`RuntimeHandle`] referencing this runtime.
+    #[inline]
+    pub fn handle(&self) -> RuntimeHandle {
+        RuntimeHandle {
+            inner: Rc::downgrade(&self.inner),
+        }
     }
 
     /// Enters this runtime on the current thread via an RAII [`EnterGuard`].
     #[inline]
     pub fn enter(&self) -> EnterGuard {
-        let prev = CURRENT_RUNTIME.with(|cell| cell.borrow_mut().replace(Rc::clone(&self.inner)));
-        EnterGuard { prev }
+        enter_inner(&self.inner)
     }
 
     /// Runs `f` with this runtime entered on the current thread.
@@ -346,23 +424,7 @@ impl ReactiveRuntime {
     /// Validates `raw` and hydrates matching already-mounted live `StateSlab` slots in place by
     /// `(key, type_tag)`, notifying reactive subscribers for every slot whose payload changed.
     pub fn hydrate_live_state_snapshot(&self, raw: &[u8]) -> Result<HydrationReport, SnapshotError> {
-        let mut changed = Vec::new();
-        let report = self
-            .inner
-            .state_slab
-            .borrow_mut()
-            .hydrate_live_snapshot(raw, &mut changed)?;
-        if !changed.is_empty() {
-            {
-                let mut core = self.inner.core.borrow_mut();
-                for slot_id in changed {
-                    core.bump_flat_dep_and_push(slot_id);
-                }
-            }
-            let _guard = self.enter();
-            self.inner.maybe_auto_flush();
-        }
-        Ok(report)
+        hydrate_live_state_snapshot_inner(&self.inner, raw)
     }
 
     /// Stages a pre-mount 3-way hot-reload merge (cleared strictly after Frame-0 `flush()`).

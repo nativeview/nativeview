@@ -103,8 +103,8 @@ pub use local_slab::{use_local_from, use_rehydrated, ReadGuard, Rehydrate, CHUNK
 pub use memo::{Memo, MemoState};
 pub use runtime::{
     current_surface_waker, has_current_runtime, in_scope, on_post_mount, with_component_mount,
-    BatchGuard, ComponentMountGuard, EnterGuard, FlushMode, ReactiveRuntime, ScopeGuard,
-    UntrackGuard, UntrackedReadWarning,
+    BatchGuard, ComponentMountGuard, EnterGuard, FlushMode, ReactiveRuntime, RuntimeHandle,
+    ScopeGuard, UntrackGuard, UntrackedReadWarning,
 };
 pub use scope::{
     create_child_scope, current_scope_id, current_scope_is_faulted, dispose_scope,
@@ -123,9 +123,9 @@ pub use slot_triggers::{notify_triggers, SlotTriggerTable};
 pub use state_slab::{
     callsite_slot_key, combine_type_tag, diff_state_snapshots, inspect_state_snapshot,
     merge_three_way, slot_key, FlatRes, FlatSlice, FlatSliceIter, FlatState, FlatStateOwned,
-    FlatStr, FlatVec, HydrationReport, MergeOutcome, SlabConflictPolicy, SlabData, SlotChange,
-    SlotChangeKind, SlotHeader, SnapshotDiff, SnapshotError, SnapshotSummary, StateSlab,
-    MAX_ZST_VEC_LEN, SLOT_HEADER_BYTES, SLOT_LIVE, SLOT_PERSIST, SLOT_STORAGE_BYTES,
-    SLOT_VOLATILE, SNAPSHOT_HEADER_BYTES, SNAPSHOT_MAGIC, SNAPSHOT_VERSION,
+    FlatStr, FlatVec, HydrationReport, MergeOutcome, ParsedStateSnapshot, SlabConflictPolicy,
+    SlabData, SlotChange, SlotChangeKind, SlotHeader, SnapshotDiff, SnapshotError,
+    SnapshotSummary, StateSlab, MAX_ZST_VEC_LEN, SLOT_HEADER_BYTES, SLOT_LIVE, SLOT_PERSIST,
+    SLOT_STORAGE_BYTES, SLOT_VOLATILE, SNAPSHOT_HEADER_BYTES, SNAPSHOT_MAGIC, SNAPSHOT_VERSION,
 };
 pub use store::{FieldSignal, ReactiveStore};

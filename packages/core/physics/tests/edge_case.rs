@@ -454,17 +454,20 @@ fn stylus_tilt_geometry_pressure_curve_prediction_and_palm_rejection_edge_cases(
     // 3. 240 Hz linear stroke prediction accuracy + horizon cap + max_prediction_dp clamp.
     let mut pred = StylusStrokePredictor::new(StylusPredictorConfig::INK_240HZ);
     assert!(pred.predict(8_000).is_none());
-    // Constant velocity: 400 dp/s along +X, 240 Hz (~4167 us per step).
+    // Constant velocity: 400 dp/s along +X, 240 Hz (~4000 us per step).
     for i in 0..5u64 {
         let t = i * 4_000;
         let x = i as f32 * 1.6; // 1.6 dp / 0.004 s = 400 dp/s
-        pred.push(StylusSample::new(t, x, 10.0, 0.5, 0.0, 0.0));
+        assert!(pred.push(StylusSample::new(t, x, 10.0, 0.5, 0.0, 0.0)));
     }
-    assert_eq!(pred.sample_count(), 5);
-    // Duplicate/non-monotonic timestamps are ignored.
-    pred.push(StylusSample::new(16_000, 999.0, 999.0, 1.0, 0.0, 0.0));
-    pred.push(StylusSample::new(12_000, 999.0, 999.0, 1.0, 0.0, 0.0));
-    assert_eq!(pred.sample_count(), 5);
+    assert_eq!(pred.sample_count(), 4);
+    // Duplicate/non-monotonic timestamps are rejected and return false.
+    assert!(!pred.push(StylusSample::new(16_000, 999.0, 999.0, 1.0, 0.0, 0.0)));
+    assert!(!pred.push(StylusSample::new(12_000, 999.0, 999.0, 1.0, 0.0, 0.0)));
+    assert_eq!(pred.sample_count(), 4);
+    // Horizon 0 still reports live instantaneous speed.
+    let p0 = pred.predict(0).expect("predict(0)");
+    assert!((p0.speed_dp_per_s - 400.0).abs() < 1.0 && p0.confidence == 1.0);
 
     let p8 = pred.predict(8_000).expect("prediction after 5 samples");
     // 8 ms at 400 dp/s = +3.2 dp ahead of x = 6.4 -> 9.6 dp.
@@ -513,4 +516,16 @@ fn stylus_tilt_geometry_pressure_curve_prediction_and_palm_rejection_edge_cases(
     assert!(!palm.should_reject_touch(150_000, 700.0, 700.0, 10.0, 10.0));
     // After 300 ms grace expires -> touch right next to old nib accepted again.
     assert!(!palm.should_reject_touch(400_000, 305.0, 305.0, 10.0, 10.0));
+    // Out-of-order touch older than last_pen_us is NOT rejected as elapsed == 0.
+    assert!(!palm.should_reject_touch(10_000, 300.0, 300.0, 10.0, 10.0));
+    // Non-finite touch coordinates during grace do not spuriously reject.
+    assert!(!palm.should_reject_touch(150_000, f32::NAN, 300.0, 10.0, 10.0));
+    // Zero/negative exclusion radius disables spatial post-lift rejection (never rejects whole screen).
+    let mut zero_r = PalmRejectionFilter::new(PalmRejectionConfig {
+        pen_exclusion_radius_dp: 0.0,
+        ..PalmRejectionConfig::TABLET
+    });
+    zero_r.note_pen_active(20_000, 300.0, 300.0);
+    zero_r.note_pen_inactive(50_000);
+    assert!(!zero_r.should_reject_touch(100_000, 300.0, 300.0, 10.0, 10.0));
 }

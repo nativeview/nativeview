@@ -3,19 +3,17 @@
 //! `TraitScope` + `ThemeProvider` overrides (Light/Dark, High Contrast, Dynamic Type `TextScale`,
 //! `UiDensity`, and `@container` viewport sizing).
 
-use std::rc::Rc;
-
-use nativeview_abi::{ColorRgba, ColorScheme};
+use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel};
 use nativeview_interop::traits::{HighContrast, TextScale, TraitOverrides, UiDensity};
 use nativeview_reactive::{untrack, LocalSignal};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
+use nativeview_tables::tables::AriaRole;
 use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Text, TextProp,
     TraitScope, View,
 };
 
-use crate::components::interactive::{with_pressable_states, InteractionProps};
+use crate::components::control_chrome::compact_toggle_chip;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::{use_theme, AppBrand, ThemeConfig, ThemeMode, ThemeProvider};
 
@@ -32,7 +30,7 @@ pub struct WorkbenchPreset {
     pub viewport_width: f32,
     /// Preview container height in logical dp (`>= 200.0`).
     pub viewport_height: f32,
-    /// Interactive control density (`Compact`, `Comfortable`, `Touch`).
+    /// Interactive control density (`Compact`, `Comfortable`, `Spacious`).
     pub density: UiDensity,
     /// Design-system brand preset resolved by `ThemeProvider`.
     pub brand: AppBrand,
@@ -61,7 +59,7 @@ impl WorkbenchPreset {
         brand: AppBrand::Default,
     };
 
-    /// Compact mobile preset (`390 × 844`, `1.0×` text, touch density).
+    /// Compact mobile preset (`390 × 844`, `1.0×` text, spacious density).
     pub const MOBILE_COMPACT: Self = Self {
         color_scheme: ColorScheme::Light,
         high_contrast: false,
@@ -124,6 +122,11 @@ impl WorkbenchPreset {
             ColorScheme::Dark => ThemeMode::Dark,
             _ => ThemeMode::Light,
         };
+        cfg.contrast = Some(if self.high_contrast {
+            ContrastLevel::High
+        } else {
+            ContrastLevel::Standard
+        });
         cfg.density = self.density;
         cfg
     }
@@ -209,70 +212,6 @@ impl WorkbenchHandle {
     }
 }
 
-fn workbench_toggle_chip(
-    id: Option<String>,
-    label: &'static str,
-    pressed: impl Fn() -> bool + 'static,
-    on_press: impl Fn() + 'static,
-) -> AnyView {
-    let pressed = Rc::new(pressed);
-    let pressed_aria = Rc::clone(&pressed);
-    let pressed_style = Rc::clone(&pressed);
-
-    let mut btn = Node::new()
-        .aria(AriaProps::new().role(AriaRole::Button).pressed(move || {
-            Some(if pressed_aria() {
-                AriaTriState::True
-            } else {
-                AriaTriState::False
-            })
-        }))
-        .with(InteractionProps::new().focusable(true).tab_index(0i16))
-        .on_press(move |_| on_press())
-        .style(move || {
-            let theme = use_theme();
-            let active = pressed_style();
-            let bg = if active {
-                theme.status.accent.subtle
-            } else {
-                theme.surface.subtle
-            };
-            let fg = if active {
-                theme.text.primary
-            } else {
-                theme.text.secondary
-            };
-            with_pressable_states(
-                TypedStyle::new()
-                    .padding_xy(theme.spacing.sm, theme.spacing.xs)
-                    .cursor(CursorKind::Pointer)
-                    .surface(TypedSurfaceStyle {
-                        background: bg,
-                        border_width: 1.0,
-                        border_color: if active {
-                            theme.border.strong
-                        } else {
-                            theme.border.subtle
-                        },
-                        border_radius: theme.radius.sm,
-                        opacity: 1.0,
-                        box_shadow: None,
-                    })
-                    .color(fg)
-                    .font_size(theme.typography.label.size)
-                    .font_weight(theme.typography.label.weight),
-                &theme,
-                bg,
-                false,
-            )
-        })
-        .child(Text(label));
-    if let Some(tid) = id {
-        btn = btn.test_id(tid);
-    }
-    AnyView::new(btn)
-}
-
 /// Interactive component workbench hosting a live story inside reactive [`TraitScope`] and
 /// [`ThemeProvider`] presets (Light/Dark, High Contrast, Dynamic Type, and Viewport framing) with
 /// **zero story remounts** across preset changes.
@@ -321,19 +260,19 @@ pub fn ComponentWorkbench(
                 })
                 .child(Text(move || title.get())),
         )
-        .child(workbench_toggle_chip(
+        .child(compact_toggle_chip(
             chip_id("dark"),
             "Dark",
             move || matches!(workbench.preset().color_scheme, ColorScheme::Dark),
             move || workbench.toggle_color_scheme(),
         ))
-        .child(workbench_toggle_chip(
+        .child(compact_toggle_chip(
             chip_id("hc"),
             "High Contrast",
             move || workbench.preset().high_contrast,
             move || workbench.toggle_high_contrast(),
         ))
-        .child(workbench_toggle_chip(
+        .child(compact_toggle_chip(
             chip_id("scale-150"),
             "1.5x Text",
             move || workbench.preset().text_scale >= 1.5,
@@ -342,7 +281,7 @@ pub fn ComponentWorkbench(
                 workbench.set_text_scale(next);
             },
         ))
-        .child(workbench_toggle_chip(
+        .child(compact_toggle_chip(
             chip_id("mobile"),
             "Mobile 390",
             move || workbench.preset().viewport_width <= 420.0,
@@ -362,7 +301,7 @@ pub fn ComponentWorkbench(
             TypedStyle::new()
                 .flex_col()
                 .width_px(preset.viewport_width)
-                .min_height_px(200.0)
+                .min_height_px(preset.viewport_height)
                 .container_inline_size()
                 .padding(theme.spacing.md)
                 .surface(TypedSurfaceStyle {

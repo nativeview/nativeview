@@ -6,7 +6,7 @@
 
 use super::flat::SlabData;
 use super::snapshot::ParsedSnapshot;
-use super::{SnapshotError, SLOT_LIVE};
+use super::SnapshotError;
 
 /// Compact metadata summary decoded from a validated `NVSS` binary `StateSlab` snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -73,69 +73,94 @@ fn slab_data_eq(a: SlabData<'_>, b: SlabData<'_>) -> bool {
     }
 }
 
-/// Validates an `NVSS` binary snapshot and returns its [`SnapshotSummary`].
-pub fn inspect_state_snapshot(raw: &[u8]) -> Result<SnapshotSummary, SnapshotError> {
-    let parsed = ParsedSnapshot::parse(raw)?;
-    Ok(parsed.summary())
+/// Validated, pre-parsed `NVSS` binary `StateSlab` snapshot reusable across both summary
+/// inspection and multiple diff computations without re-verifying `XXH64` checksums.
+pub struct ParsedStateSnapshot {
+    inner: ParsedSnapshot,
 }
 
-/// Validates two `NVSS` binary snapshots and computes their deterministic slot-level
-/// [`SnapshotDiff`], sorted by slot key.
-pub fn diff_state_snapshots(before: &[u8], after: &[u8]) -> Result<SnapshotDiff, SnapshotError> {
-    let a = ParsedSnapshot::parse(before)?;
-    let b = ParsedSnapshot::parse(after)?;
+impl ParsedStateSnapshot {
+    /// Parses and checksum-validates `raw` (`NVSS`) once.
+    #[inline]
+    pub fn parse(raw: &[u8]) -> Result<Self, SnapshotError> {
+        ParsedSnapshot::parse(raw).map(|inner| Self { inner })
+    }
+
+    /// Returns the compact metadata [`SnapshotSummary`] for this snapshot.
+    #[inline]
+    pub fn summary(&self) -> SnapshotSummary {
+        self.inner.summary()
+    }
+
+    /// Computes a deterministic key-sorted [`SnapshotDiff`] from `self` (`before`) to `after`.
+    pub fn diff_to(&self, after: &Self) -> SnapshotDiff {
+        diff_parsed(&self.inner, &after.inner)
+    }
+}
+
+fn diff_parsed(a: &ParsedSnapshot, b: &ParsedSnapshot) -> SnapshotDiff {
     let a_sum = a.summary();
     let b_sum = b.summary();
 
     let mut changes = Vec::new();
-    for hdr in b.headers() {
-        if (hdr.flags & SLOT_LIVE) == 0 {
+    for key in b.live_keys() {
+        let Some((_, next_hdr, next_data)) = b.get_by_key(key) else {
             continue;
-        }
-        match a.get_by_key(hdr.key) {
+        };
+        match a.get_by_key(key) {
             None => changes.push(SlotChange {
-                key: hdr.key,
-                type_tag: hdr.type_tag,
+                key,
+                type_tag: next_hdr.type_tag,
                 kind: SlotChangeKind::Added,
             }),
             Some((_, prev_hdr, prev_data)) => {
-                if prev_hdr.type_tag != hdr.type_tag {
+                if prev_hdr.type_tag != next_hdr.type_tag {
                     changes.push(SlotChange {
-                        key: hdr.key,
-                        type_tag: hdr.type_tag,
+                        key,
+                        type_tag: next_hdr.type_tag,
                         kind: SlotChangeKind::TypeChanged,
                     });
-                } else if let Some((_, _, next_data)) = b.get_by_key(hdr.key)
-                    && !slab_data_eq(prev_data, next_data)
-                {
+                } else if !slab_data_eq(prev_data, next_data) {
                     changes.push(SlotChange {
-                        key: hdr.key,
-                        type_tag: hdr.type_tag,
+                        key,
+                        type_tag: next_hdr.type_tag,
                         kind: SlotChangeKind::Modified,
                     });
                 }
             }
         }
     }
-    for hdr in a.headers() {
-        if (hdr.flags & SLOT_LIVE) == 0 {
-            continue;
-        }
-        if b.get_by_key(hdr.key).is_none() {
+    for key in a.live_keys() {
+        if b.get_by_key(key).is_none()
+            && let Some((_, prev_hdr, _)) = a.get_by_key(key)
+        {
             changes.push(SlotChange {
-                key: hdr.key,
-                type_tag: hdr.type_tag,
+                key,
+                type_tag: prev_hdr.type_tag,
                 kind: SlotChangeKind::Removed,
             });
         }
     }
     changes.sort_unstable_by_key(|c| c.key);
 
-    Ok(SnapshotDiff {
+    SnapshotDiff {
         before_slots: a_sum.slot_count,
         after_slots: b_sum.slot_count,
         changes,
-    })
+    }
+}
+
+/// Validates an `NVSS` binary snapshot and returns its [`SnapshotSummary`].
+pub fn inspect_state_snapshot(raw: &[u8]) -> Result<SnapshotSummary, SnapshotError> {
+    ParsedStateSnapshot::parse(raw).map(|parsed| parsed.summary())
+}
+
+/// Validates two `NVSS` binary snapshots and computes their deterministic slot-level
+/// [`SnapshotDiff`], sorted by slot key.
+pub fn diff_state_snapshots(before: &[u8], after: &[u8]) -> Result<SnapshotDiff, SnapshotError> {
+    let a = ParsedStateSnapshot::parse(before)?;
+    let b = ParsedStateSnapshot::parse(after)?;
+    Ok(a.diff_to(&b))
 }
 
 #[cfg(test)]
@@ -190,19 +215,58 @@ mod tests {
     }
 
     #[test]
-    fn current_runtime_captures_active_runtime_and_replays_live_state() {
-        assert!(ReactiveRuntime::current().is_none());
+    fn current_handle_captures_non_owning_weak_ref_and_never_disposes_root_on_drop() {
+        assert!(ReactiveRuntime::current_handle().is_none());
         let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
-        rt.run(|| {
-            let cur = ReactiveRuntime::current().expect("current runtime inside run()");
+        let leaked_handle = rt.run(|| {
+            let cur = ReactiveRuntime::current_handle().expect("handle inside run()");
+            assert!(cur.is_alive());
             let score = Signal::persisted("score", 10i32);
-            let s0 = cur.dump_all_state();
+            let s0 = cur.dump_all_state().expect("live dump");
             score.set(99);
             assert_eq!(score.get(), 99);
-            let report = cur.hydrate_live_state_snapshot(&s0).expect("hydrate live");
-            assert_eq!(report.adopted, 1);
+            // Dropping a cloned RuntimeHandle MUST NOT dispose ScopeId::ROOT!
+            {
+                let temp = cur.clone();
+                let report = temp
+                    .hydrate_live_state_snapshot(&s0)
+                    .expect("hydrate live")
+                    .expect("live runtime");
+                assert_eq!(report.adopted, 1);
+            }
+            // Signal & root scope must still be 100% alive after `temp` dropped!
             assert_eq!(score.get(), 10);
+            score.set(42);
+            assert_eq!(score.get(), 42);
+            cur
         });
-        assert!(ReactiveRuntime::current().is_none());
+        assert!(ReactiveRuntime::current_handle().is_none());
+        assert!(leaked_handle.is_alive());
+        drop(rt);
+        // Once the owning runtime drops, Weak handle reports dead cleanly (zero Rc cycle).
+        assert!(!leaked_handle.is_alive());
+        assert!(leaked_handle.dump_all_state().is_none());
+    }
+
+    #[test]
+    fn duplicate_live_keys_and_type_changes_deduplicate_without_contradictions() {
+        let rt_a = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+        let snap_a = rt_a.run(|| {
+            let _a1 = Signal::persisted("dup", 1i32);
+            let _a2 = Signal::persisted("dup", 2i32);
+            rt_a.dump_all_state()
+        });
+        let rt_b = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+        let snap_b = rt_b.run(|| {
+            let _b1 = Signal::persisted("dup", String::from("str-value"));
+            rt_b.dump_all_state()
+        });
+        let pa = ParsedStateSnapshot::parse(&snap_a).expect("parse a");
+        let pb = ParsedStateSnapshot::parse(&snap_b).expect("parse b");
+        assert_eq!(pa.summary().slot_count, 1, "duplicate live keys collapse to unique key count");
+        let diff = pa.diff_to(&pb);
+        assert_eq!(diff.changes.len(), 1);
+        assert_eq!(diff.changes[0].key, slot_key("dup"));
+        assert_eq!(diff.changes[0].kind, SlotChangeKind::TypeChanged);
     }
 }

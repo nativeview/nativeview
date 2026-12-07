@@ -9,7 +9,7 @@
 use crate::{finite_or, non_negative_or, positive_or};
 
 /// Fixed ring capacity for recent coalesced stylus samples (power-of-two, zero heap allocations).
-const SAMPLE_HISTORY: usize = 8;
+const SAMPLE_HISTORY: usize = 4;
 
 /// A single timestamped stylus/pen sample in logical surface coordinates (dp).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -206,11 +206,11 @@ impl StylusStrokePredictor {
         }
     }
 
-    /// Ingests one raw or coalesced [`StylusSample`].
+    /// Ingests one raw or coalesced [`StylusSample`], returning `true` if accepted.
     ///
-    /// Ignores non-monotonic duplicate timestamps (`<= latest.timestamp_us`) and automatically
-    /// resets stroke history after a pause exceeding `pause_reset_us`.
-    pub fn push(&mut self, sample: StylusSample) {
+    /// Returns `false` and ignores non-monotonic duplicate timestamps (`<= latest.timestamp_us`),
+    /// and automatically resets stroke history after a pause exceeding `pause_reset_us`.
+    pub fn push(&mut self, sample: StylusSample) -> bool {
         let s = StylusSample::new(
             sample.timestamp_us,
             sample.x,
@@ -221,7 +221,7 @@ impl StylusStrokePredictor {
         );
         if let Some(prev) = self.latest() {
             if s.timestamp_us <= prev.timestamp_us {
-                return;
+                return false;
             }
             if s.timestamp_us - prev.timestamp_us > self.config.pause_reset_us {
                 self.reset();
@@ -232,6 +232,7 @@ impl StylusStrokePredictor {
         if (self.len as usize) < SAMPLE_HISTORY {
             self.len += 1;
         }
+        true
     }
 
     /// Predicts stylus position and pressure `horizon_us` microseconds ahead of the latest sample.
@@ -243,22 +244,13 @@ impl StylusStrokePredictor {
         let s0 = self.sample_back(0)?;
         let capped_us = horizon_us.min(self.config.max_horizon_us);
         let dt_pred = capped_us as f64 * 1e-6;
-        if dt_pred <= 0.0 {
-            return Some(PredictedStylusSample {
-                x: s0.x,
-                y: s0.y,
-                pressure: s0.pressure,
-                speed_dp_per_s: 0.0,
-                confidence: 1.0,
-            });
-        }
         let Some(s1) = self.sample_back(1) else {
             return Some(PredictedStylusSample {
                 x: s0.x,
                 y: s0.y,
                 pressure: s0.pressure,
                 speed_dp_per_s: 0.0,
-                confidence: 0.0,
+                confidence: if dt_pred <= 0.0 { 1.0 } else { 0.0 },
             });
         };
 
@@ -269,7 +261,7 @@ impl StylusStrokePredictor {
                 y: s0.y,
                 pressure: s0.pressure,
                 speed_dp_per_s: 0.0,
-                confidence: 0.0,
+                confidence: if dt_pred <= 0.0 { 1.0 } else { 0.0 },
             });
         }
 
@@ -277,6 +269,16 @@ impl StylusStrokePredictor {
         let vy1 = (f64::from(s0.y) - f64::from(s1.y)) / dt1;
         let vp1 = (f64::from(s0.pressure) - f64::from(s1.pressure)) / dt1;
         let speed1 = vx1.hypot(vy1);
+
+        if dt_pred <= 0.0 {
+            return Some(PredictedStylusSample {
+                x: s0.x,
+                y: s0.y,
+                pressure: s0.pressure,
+                speed_dp_per_s: finite_or(speed1 as f32, 0.0),
+                confidence: 1.0,
+            });
+        }
 
         if !speed1.is_finite()
             || speed1 < f64::from(non_negative_or(self.config.min_predict_speed, 0.0))
@@ -348,8 +350,9 @@ pub struct PalmRejectionConfig {
     /// Contact major-axis width/height threshold (dp) above which a touch contact is classified as
     /// an accidental palm rest even without an active pen (default `28.0 dp`).
     pub palm_contact_size_dp: f32,
-    /// Radius (dp) around the last known pen nib within which simultaneous touch contacts are
-    /// rejected even if their reported contact size is small (default `180.0 dp`).
+    /// Radius (dp) around the last known pen nib within which post-lift grace-window touch
+    /// contacts are rejected even if their reported contact size is small (default `180.0 dp`;
+    /// `<= 0.0` disables post-lift proximity rejection).
     pub pen_exclusion_radius_dp: f32,
 }
 
@@ -416,14 +419,16 @@ impl PalmRejectionFilter {
         self.has_pen_seen = false;
     }
 
-    /// Records a stylus hover/down/move sample (marks pen active).
+    /// Records a stylus hover/down/move sample (marks pen active, preserving monotonic timestamps).
     #[inline]
     pub fn note_pen_active(&mut self, timestamp_us: u64, x: f32, y: f32) {
         self.pen_active = true;
+        if !self.has_pen_seen || timestamp_us >= self.last_pen_us {
+            self.last_pen_us = timestamp_us;
+            self.last_pen_x = finite_or(x, 0.0);
+            self.last_pen_y = finite_or(y, 0.0);
+        }
         self.has_pen_seen = true;
-        self.last_pen_us = timestamp_us;
-        self.last_pen_x = finite_or(x, 0.0);
-        self.last_pen_y = finite_or(y, 0.0);
     }
 
     /// Records a stylus lift/hover-leave event, starting the `post_pen_grace_us` window.
@@ -455,17 +460,17 @@ impl PalmRejectionFilter {
         if self.pen_active {
             return true;
         }
-        if !self.has_pen_seen {
+        if !self.has_pen_seen || timestamp_us < self.last_pen_us {
             return false;
         }
-        let elapsed = timestamp_us.saturating_sub(self.last_pen_us);
+        let elapsed = timestamp_us - self.last_pen_us;
         if elapsed <= self.config.post_pen_grace_us {
             let r = non_negative_or(self.config.pen_exclusion_radius_dp, 0.0);
-            if r <= 0.0 {
-                return true;
+            if r <= 0.0 || !x.is_finite() || !y.is_finite() {
+                return false;
             }
-            let dx = f64::from(finite_or(x, 0.0)) - f64::from(self.last_pen_x);
-            let dy = f64::from(finite_or(y, 0.0)) - f64::from(self.last_pen_y);
+            let dx = f64::from(x) - f64::from(self.last_pen_x);
+            let dy = f64::from(y) - f64::from(self.last_pen_y);
             if dx.hypot(dy) <= f64::from(r) {
                 return true;
             }

@@ -6,12 +6,16 @@
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexJustify};
+#[cfg(not(target_arch = "wasm32"))]
+use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{use_trait, Locale};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, CursorKind, TextAlign};
+use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, TextAlign};
 use nativeview_tables::LayoutDirection;
 use nativeview_view::{AnyView, AriaProps, Node, Text};
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::actions::is_activation_key;
 use crate::components::interactive::{with_pressable_states, InteractionProps};
 use crate::components::roles::{error_text, slider_colors};
 use crate::components::tooltip::{apply_tooltip_disabled_pointer_events, TooltipTriggerContext};
@@ -221,8 +225,8 @@ pub(crate) fn slider_thumb_style(
     )
 }
 
-/// Shared accessible compact toolbar button with reactive disabled state, used by
-/// `TimeTravelInspector` and `PrintPreview`.
+/// Shared accessible compact toolbar button with reactive disabled state and cross-platform
+/// `Enter`/`Space` keyboard activation, used by `TimeTravelInspector` and `PrintPreview`.
 pub(crate) fn compact_toolbar_button(
     id: Option<String>,
     label: &'static str,
@@ -231,21 +235,18 @@ pub(crate) fn compact_toolbar_button(
     on_press: impl Fn() + 'static,
 ) -> AnyView {
     let enabled = Rc::new(enabled);
+    let on_press = Rc::new(on_press);
     let en_inter = Rc::clone(&enabled);
     let en_style = Rc::clone(&enabled);
     let en_press = Rc::clone(&enabled);
+    let press_cb = Rc::clone(&on_press);
 
     let mut btn = Node::new()
         .aria(AriaProps::new().role(AriaRole::Button).label(aria_label))
-        .with(
-            InteractionProps::new()
-                .focusable(true)
-                .tab_index(0i16)
-                .disabled(move || !en_inter()),
-        )
+        .with(InteractionProps::new().focusable(true).disabled(move || !en_inter()))
         .on_press(move |_| {
             if en_press() {
-                on_press();
+                press_cb();
             }
         })
         .style(move || {
@@ -255,11 +256,6 @@ pub(crate) fn compact_toolbar_button(
             with_pressable_states(
                 TypedStyle::new()
                     .padding_xy(theme.spacing.sm, theme.spacing.xs)
-                    .cursor(if active {
-                        CursorKind::Pointer
-                    } else {
-                        CursorKind::Default
-                    })
                     .surface(TypedSurfaceStyle {
                         background: bg,
                         border_width: 1.0,
@@ -281,6 +277,94 @@ pub(crate) fn compact_toolbar_button(
             )
         })
         .child(Text(label));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let en_key = Rc::clone(&enabled);
+        let key_cb = Rc::clone(&on_press);
+        btn = btn.on_key(InteractionEvent::KeyDown, move |ev_cx| {
+            if en_key() && is_activation_key(ev_cx.event()) {
+                ev_cx.stop_propagation();
+                key_cb();
+            }
+        });
+    }
+    if let Some(tid) = id {
+        btn = btn.test_id(tid);
+    }
+    AnyView::new(btn)
+}
+
+/// Shared accessible compact toggle chip (`aria-pressed`) with cross-platform `Enter`/`Space`
+/// keyboard activation, used by `ComponentWorkbench`.
+pub(crate) fn compact_toggle_chip(
+    id: Option<String>,
+    label: &'static str,
+    pressed: impl Fn() -> bool + 'static,
+    on_press: impl Fn() + 'static,
+) -> AnyView {
+    let pressed = Rc::new(pressed);
+    let on_press = Rc::new(on_press);
+    let pressed_aria = Rc::clone(&pressed);
+    let pressed_style = Rc::clone(&pressed);
+    let press_cb = Rc::clone(&on_press);
+
+    let mut btn = Node::new()
+        .aria(AriaProps::new().role(AriaRole::Button).pressed(move || {
+            Some(if pressed_aria() {
+                AriaTriState::True
+            } else {
+                AriaTriState::False
+            })
+        }))
+        .with(InteractionProps::new().focusable(true))
+        .on_press(move |_| press_cb())
+        .style(move || {
+            let theme = use_theme();
+            let active = pressed_style();
+            let bg = if active {
+                theme.status.accent.subtle
+            } else {
+                theme.surface.subtle
+            };
+            let fg = if active {
+                theme.text.primary
+            } else {
+                theme.text.secondary
+            };
+            with_pressable_states(
+                TypedStyle::new()
+                    .padding_xy(theme.spacing.sm, theme.spacing.xs)
+                    .surface(TypedSurfaceStyle {
+                        background: bg,
+                        border_width: 1.0,
+                        border_color: if active {
+                            theme.border.strong
+                        } else {
+                            theme.border.subtle
+                        },
+                        border_radius: theme.radius.sm,
+                        opacity: 1.0,
+                        box_shadow: None,
+                    })
+                    .color(fg)
+                    .font_size(theme.typography.label.size)
+                    .font_weight(theme.typography.label.weight),
+                &theme,
+                bg,
+                false,
+            )
+        })
+        .child(Text(label));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let key_cb = Rc::clone(&on_press);
+        btn = btn.on_key(InteractionEvent::KeyDown, move |ev_cx| {
+            if is_activation_key(ev_cx.event()) {
+                ev_cx.stop_propagation();
+                key_cb();
+            }
+        });
+    }
     if let Some(tid) = id {
         btn = btn.test_id(tid);
     }

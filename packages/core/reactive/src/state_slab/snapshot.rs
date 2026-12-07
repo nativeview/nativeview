@@ -103,19 +103,14 @@ impl ParsedSnapshot {
     }
 
     #[inline]
-    pub(super) fn headers(&self) -> &[SlotHeader] {
-        &self.headers
+    pub(super) fn live_keys(&self) -> impl Iterator<Item = u64> + '_ {
+        self.by_key.keys().copied()
     }
 
     #[inline]
     pub(super) fn summary(&self) -> super::diff::SnapshotSummary {
-        let live = self
-            .headers
-            .iter()
-            .filter(|h| (h.flags & SLOT_LIVE) != 0)
-            .count();
         super::diff::SnapshotSummary {
-            slot_count: live as u32,
+            slot_count: self.by_key.len() as u32,
             words_len: self.words.len() as u32,
             bytes_len: self.bytes.len() as u32,
             checksum: self.checksum,
@@ -136,10 +131,9 @@ impl ParsedSnapshot {
     }
 
     pub(crate) fn unclaimed_count(&self) -> usize {
-        self.headers
-            .iter()
-            .zip(self.claimed.iter())
-            .filter(|(h, c)| (h.flags & SLOT_LIVE) != 0 && !**c)
+        self.by_key
+            .values()
+            .filter(|&&idx| !self.claimed[idx])
             .count()
     }
 }

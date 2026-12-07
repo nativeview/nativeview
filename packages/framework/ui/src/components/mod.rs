@@ -61,8 +61,9 @@ pub use stylus::{
 };
 pub use workbench::{
     use_default_time_travel, use_time_travel, use_workbench_state, ComponentWorkbench,
-    TimeTravelFrame, TimeTravelHandle, TimeTravelInspector, TimeTravelTimeline, WorkbenchHandle,
-    WorkbenchPreset, DEFAULT_MAX_TIMELINE_FRAMES, MAX_DECODE_TIMELINE_FRAMES, TIMELINE_MAGIC,
+    TimeTravelFrame, TimeTravelHandle, TimeTravelInspector, TimeTravelLoadError,
+    TimeTravelTimeline, WorkbenchHandle, WorkbenchPreset, DEFAULT_MAX_TIMELINE_FRAMES,
+    MAX_DECODE_TIMELINE_FRAMES, MAX_FRAME_LABEL_BYTES, MAX_FRAME_SNAPSHOT_BYTES, TIMELINE_MAGIC,
     TIMELINE_VERSION,
 };
 pub use dock::{

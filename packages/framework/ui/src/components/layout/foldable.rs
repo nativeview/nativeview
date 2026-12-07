@@ -9,6 +9,7 @@
 
 use nativeview_abi::{ColorRgba, FlexDirection};
 use nativeview_interop::traits::{use_trait, ContainerSize, TraitKey};
+use nativeview_reactive::Memo;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Display;
 use nativeview_view::{
@@ -95,6 +96,10 @@ pub struct DisplayFeature {
     pub posture: FoldPosture,
     /// Whether the feature physically obscures pixels beneath its bounds.
     pub occluding: bool,
+    /// Optional explicit hinge orientation (preserved by [`Self::vertical_hinge`] /
+    /// [`Self::horizontal_hinge`] even in short multi-window strips where aspect ratio alone
+    /// would flip). When `None`, derived from bounding-box aspect ratio.
+    pub orientation: Option<FoldOrientation>,
 }
 
 impl Default for DisplayFeature {
@@ -123,6 +128,7 @@ impl DisplayFeature {
         kind: FoldKind::Fold,
         posture: FoldPosture::Flat,
         occluding: false,
+        orientation: None,
     };
 
     /// Creates a sanitized [`DisplayFeature`].
@@ -144,13 +150,16 @@ impl DisplayFeature {
             kind,
             posture,
             occluding: occluding || matches!(kind, FoldKind::Hinge),
+            orientation: None,
         }
     }
 
     /// Convenience constructor for a full-height vertical physical hinge (book mode / dual-screen).
     #[inline]
     pub fn vertical_hinge(x: f32, width: f32, viewport_height: f32, posture: FoldPosture) -> Self {
-        Self::new(x, 0.0, width, viewport_height, FoldKind::Hinge, posture, true)
+        let mut f = Self::new(x, 0.0, width, viewport_height, FoldKind::Hinge, posture, true);
+        f.orientation = Some(FoldOrientation::Vertical);
+        f
     }
 
     /// Convenience constructor for a full-width horizontal physical hinge (tabletop mode).
@@ -161,7 +170,9 @@ impl DisplayFeature {
         viewport_width: f32,
         posture: FoldPosture,
     ) -> Self {
-        Self::new(0.0, y, viewport_width, height, FoldKind::Hinge, posture, true)
+        let mut f = Self::new(0.0, y, viewport_width, height, FoldKind::Hinge, posture, true);
+        f.orientation = Some(FoldOrientation::Horizontal);
+        f
     }
 
     /// Convenience constructor for a non-occluding flexible OLED fold crease.
@@ -172,10 +183,12 @@ impl DisplayFeature {
 
     /// Returns `true` when this feature splits the display into two logical panes (always true for
     /// a physical [`FoldKind::Hinge`] or occluding feature, and true for a [`FoldKind::Fold`] when
-    /// [`FoldPosture::HalfOpened`]).
+    /// [`FoldPosture::HalfOpened`]). Rejects empty or non-finite bounds.
     #[inline]
     pub const fn is_separating(&self) -> bool {
-        if self.bounds_w <= 0.0 && self.bounds_h <= 0.0 {
+        let has_w = self.bounds_w.is_finite() && self.bounds_w > 0.0;
+        let has_h = self.bounds_h.is_finite() && self.bounds_h > 0.0;
+        if !has_w && !has_h {
             return false;
         }
         matches!(self.kind, FoldKind::Hinge)
@@ -183,12 +196,21 @@ impl DisplayFeature {
             || matches!(self.posture, FoldPosture::HalfOpened)
     }
 
-    /// Derives the fold's primary axis from its bounding-box aspect ratio (`None` for empty bounds).
+    /// Returns the fold's primary axis (explicit [`Self::orientation`] if set, otherwise derived
+    /// from its finite bounding-box aspect ratio; `None` for empty or non-finite bounds).
     #[inline]
     pub const fn orientation(&self) -> Option<FoldOrientation> {
-        if self.bounds_w <= 0.0 && self.bounds_h <= 0.0 {
-            None
-        } else if self.bounds_h >= self.bounds_w {
+        let has_w = self.bounds_w.is_finite() && self.bounds_w > 0.0;
+        let has_h = self.bounds_h.is_finite() && self.bounds_h > 0.0;
+        if !has_w && !has_h {
+            return None;
+        }
+        if let Some(explicit) = self.orientation {
+            return Some(explicit);
+        }
+        let w = if has_w { self.bounds_w } else { 0.0 };
+        let h = if has_h { self.bounds_h } else { 0.0 };
+        if h >= w {
             Some(FoldOrientation::Vertical)
         } else {
             Some(FoldOrientation::Horizontal)
@@ -335,7 +357,7 @@ pub fn compute_safe_panes(
             let h_right = (fx + fw).clamp(h_left, vw);
             let primary_w = h_left;
             let secondary_w = (vw - h_right).max(0.0);
-            if primary_w < min_pane || secondary_w < min_pane {
+            if primary_w <= 0.0 || secondary_w <= 0.0 || primary_w < min_pane || secondary_w < min_pane {
                 return FoldablePanes::Single(full);
             }
             FoldablePanes::Dual {
@@ -353,7 +375,7 @@ pub fn compute_safe_panes(
             let h_bottom = (fy + fh).clamp(h_top, vh);
             let primary_h = h_top;
             let secondary_h = (vh - h_bottom).max(0.0);
-            if primary_h < min_pane || secondary_h < min_pane {
+            if primary_h <= 0.0 || secondary_h <= 0.0 || primary_h < min_pane || secondary_h < min_pane {
                 return FoldablePanes::Single(full);
             }
             FoldablePanes::Dual {
@@ -413,7 +435,10 @@ pub fn TwoPaneFoldable(
     let show_hinge_divider = show_hinge_divider.into_copy();
     let nv_style = nv_style.into_copy();
 
-    let resolve = move || {
+    // Memoize safe-pane resolution once per posture/viewport/divider update so all 4 layout
+    // style closures read one cached result and zero-width creases with `show_hinge_divider`
+    // reserve the 1 dp hairline symmetrically from both panes without overflowing the container.
+    let panes = Memo::new(move || {
         let feat = feature.get().unwrap_or_else(use_display_feature);
         let (vw, vh) = match (viewport_width.get(), viewport_height.get()) {
             (Some(w), Some(h)) => (w, h),
@@ -422,11 +447,53 @@ pub fn TwoPaneFoldable(
                 (w_opt.unwrap_or(cs.width), h_opt.unwrap_or(cs.height))
             }
         };
-        compute_safe_panes(vw, vh, feat, min_pane_size.get())
-    };
+        let resolved = compute_safe_panes(vw, vh, feat, min_pane_size.get());
+        if !show_hinge_divider.get() {
+            return resolved;
+        }
+        match resolved {
+            FoldablePanes::Dual {
+                orientation: FoldOrientation::Vertical,
+                mut primary,
+                mut secondary,
+                mut hinge,
+            } if hinge.width < 1.0 => {
+                let extra = 1.0 - hinge.width;
+                let half = extra * 0.5;
+                primary.width = (primary.width - half).max(0.0);
+                secondary.width = (secondary.width - half).max(0.0);
+                hinge.width = 1.0;
+                FoldablePanes::Dual {
+                    orientation: FoldOrientation::Vertical,
+                    primary,
+                    secondary,
+                    hinge,
+                }
+            }
+            FoldablePanes::Dual {
+                orientation: FoldOrientation::Horizontal,
+                mut primary,
+                mut secondary,
+                mut hinge,
+            } if hinge.height < 1.0 => {
+                let extra = 1.0 - hinge.height;
+                let half = extra * 0.5;
+                primary.height = (primary.height - half).max(0.0);
+                secondary.height = (secondary.height - half).max(0.0);
+                hinge.height = 1.0;
+                FoldablePanes::Dual {
+                    orientation: FoldOrientation::Horizontal,
+                    primary,
+                    secondary,
+                    hinge,
+                }
+            }
+            other => other,
+        }
+    });
 
     let primary_node = Node::new()
-        .style(move || match resolve() {
+        .style(move || match panes.get() {
             FoldablePanes::Single(_) => TypedStyle::new()
                 .flex_grow(1.0)
                 .min_width_px(0.0)
@@ -456,51 +523,44 @@ pub fn TwoPaneFoldable(
     let hinge_node = Node::new()
         .aria(AriaProps::new().hidden(true))
         .style(move || {
-            let panes = resolve();
+            let resolved = panes.get();
             let base = TypedStyle::new().pointer_events_none().flex_shrink(0.0);
-            let show_div = show_hinge_divider.get();
-            let surface_bg = if show_div {
+            let surface_bg = if show_hinge_divider.get() {
                 use_theme().border.subtle
             } else {
                 ColorRgba::TRANSPARENT
             };
-            match panes {
+            match resolved {
                 FoldablePanes::Single(_) => base.display(Display::None),
                 FoldablePanes::Dual {
                     orientation: FoldOrientation::Vertical,
                     hinge,
                     ..
-                } => {
-                    let w = if show_div { hinge.width.max(1.0) } else { hinge.width };
-                    base.width_px(w).height_pct(100.0).surface(TypedSurfaceStyle {
-                        background: surface_bg,
-                        border_width: 0.0,
-                        border_color: ColorRgba::TRANSPARENT,
-                        border_radius: 0.0,
-                        opacity: 1.0,
-                        box_shadow: None,
-                    })
-                }
+                } => base.width_px(hinge.width).height_pct(100.0).surface(TypedSurfaceStyle {
+                    background: surface_bg,
+                    border_width: 0.0,
+                    border_color: ColorRgba::TRANSPARENT,
+                    border_radius: 0.0,
+                    opacity: 1.0,
+                    box_shadow: None,
+                }),
                 FoldablePanes::Dual {
                     orientation: FoldOrientation::Horizontal,
                     hinge,
                     ..
-                } => {
-                    let h = if show_div { hinge.height.max(1.0) } else { hinge.height };
-                    base.width_pct(100.0).height_px(h).surface(TypedSurfaceStyle {
-                        background: surface_bg,
-                        border_width: 0.0,
-                        border_color: ColorRgba::TRANSPARENT,
-                        border_radius: 0.0,
-                        opacity: 1.0,
-                        box_shadow: None,
-                    })
-                }
+                } => base.width_pct(100.0).height_px(hinge.height).surface(TypedSurfaceStyle {
+                    background: surface_bg,
+                    border_width: 0.0,
+                    border_color: ColorRgba::TRANSPARENT,
+                    border_radius: 0.0,
+                    opacity: 1.0,
+                    box_shadow: None,
+                }),
             }
         });
 
     let secondary_node = Node::new()
-        .style(move || match resolve() {
+        .style(move || match panes.get() {
             FoldablePanes::Single(_) => match single_pane_mode.get() {
                 SinglePaneMode::PrimaryOnly => TypedStyle::new().display(Display::None),
                 SinglePaneMode::StackVertical => TypedStyle::new()
@@ -534,7 +594,7 @@ pub fn TwoPaneFoldable(
         .test_id(test_id)
         .with(with)
         .style(move || {
-            let dir = match resolve() {
+            let dir = match panes.get() {
                 FoldablePanes::Dual {
                     orientation: FoldOrientation::Vertical,
                     ..

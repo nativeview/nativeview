@@ -1,237 +1,26 @@
-//! Reactive [`TimeTravelHandle`] (`use_time_travel`) and accessible [`TimeTravelInspector`]
-//! component for live `StateSlab` snapshot recording, timeline scrubbing, and deterministic binary
-//! slot-diff inspection.
+//! Accessible [`TimeTravelInspector`] component for live `StateSlab` snapshot recording,
+//! keyboard-navigable timeline scrubbing, and binary slot-level diff inspection.
 
 use std::borrow::Cow;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use nativeview_abi::{ColorRgba, InteractionEvent};
-use nativeview_codec::CodecError;
-use nativeview_reactive::{
-    untrack, HydrationReport, LocalSignal, ReactiveRuntime, SlotChangeKind, SnapshotDiff,
-    SnapshotError, StoredValue,
-};
+use nativeview_reactive::{untrack, Memo, SlotChangeKind};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
     component, AriaProps, ForKeyed, ModifierList, Node, OptProp, OptTextProp, Text, TextProp, View,
 };
 
-use super::timeline::{TimeTravelFrame, TimeTravelTimeline, DEFAULT_MAX_TIMELINE_FRAMES};
+use super::handle::TimeTravelHandle;
+use super::timeline::TimeTravelFrame;
 use crate::components::control_chrome::compact_toolbar_button;
-use crate::components::interactive::InteractionProps;
+use crate::components::interactive::{with_subtle_nav_states, InteractionProps};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
 
-/// `Copy` reactive handle wrapping a [`TimeTravelTimeline`] bound to the active [`ReactiveRuntime`].
-#[derive(Clone, Copy)]
-pub struct TimeTravelHandle {
-    timeline: StoredValue<TimeTravelTimeline>,
-    runtime: StoredValue<Option<ReactiveRuntime>>,
-    rev: LocalSignal<u64>,
-    auto_clock: StoredValue<u64>,
-}
-
-impl PartialEq for TimeTravelHandle {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.rev == other.rev
-    }
-}
-
-impl Eq for TimeTravelHandle {}
-
-/// Creates a [`TimeTravelHandle`] bound to the currently entered [`ReactiveRuntime`] (if any),
-/// retaining up to `max_frames` snapshots.
-#[inline]
-pub fn use_time_travel(max_frames: usize) -> TimeTravelHandle {
-    TimeTravelHandle {
-        timeline: StoredValue::new(TimeTravelTimeline::new(max_frames)),
-        runtime: StoredValue::new(ReactiveRuntime::current()),
-        rev: LocalSignal::new(0),
-        auto_clock: StoredValue::new(0),
-    }
-}
-
-/// Creates a [`TimeTravelHandle`] with the default [`DEFAULT_MAX_TIMELINE_FRAMES`] capacity.
-#[inline]
-pub fn use_default_time_travel() -> TimeTravelHandle {
-    use_time_travel(DEFAULT_MAX_TIMELINE_FRAMES)
-}
-
-impl TimeTravelHandle {
-    #[inline]
-    fn bump(&self) {
-        let next = self.rev.with_untracked(|v| v.wrapping_add(1));
-        let _ = self.rev.try_set(next);
-    }
-
-    fn with_runtime<R>(&self, f: impl FnOnce(&ReactiveRuntime) -> R) -> Option<R> {
-        let mut f = Some(f);
-        if let Some(res) = self
-            .runtime
-            .with(|opt| opt.as_ref().and_then(|rt| f.take().map(|cb| cb(rt))))
-        {
-            return Some(res);
-        }
-        let rt = ReactiveRuntime::current()?;
-        f.take().map(|cb| cb(&rt))
-    }
-
-    /// Subscribes to timeline mutations and runs `f` with an immutable borrow of the timeline.
-    #[inline]
-    pub fn with_timeline<R>(&self, f: impl FnOnce(&TimeTravelTimeline) -> R) -> R {
-        let _ = self.rev.get();
-        self.timeline.with(f)
-    }
-
-    /// Number of recorded frames (reactive).
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.with_timeline(TimeTravelTimeline::len)
-    }
-
-    /// Returns `true` when no frames are recorded (reactive).
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.with_timeline(TimeTravelTimeline::is_empty)
-    }
-
-    /// Active replay cursor index (reactive).
-    #[inline]
-    pub fn cursor(&self) -> Option<usize> {
-        self.with_timeline(TimeTravelTimeline::cursor)
-    }
-
-    /// Whether stepping backward is currently enabled (reactive).
-    #[inline]
-    pub fn can_step_back(&self) -> bool {
-        self.with_timeline(TimeTravelTimeline::can_step_back)
-    }
-
-    /// Whether stepping forward is currently enabled (reactive).
-    #[inline]
-    pub fn can_step_forward(&self) -> bool {
-        self.with_timeline(TimeTravelTimeline::can_step_forward)
-    }
-
-    /// Captures the live `StateSlab` state of the bound runtime and appends a frame.
-    pub fn record(
-        &self,
-        label: impl Into<String>,
-        timestamp_ms: u64,
-    ) -> Result<Option<usize>, SnapshotError> {
-        let Some(raw) = self.with_runtime(ReactiveRuntime::dump_all_state) else {
-            return Ok(None);
-        };
-        let idx = self
-            .timeline
-            .with_mut(|tl| tl.record_snapshot(label, timestamp_ms, raw))?;
-        self.bump();
-        Ok(Some(idx))
-    }
-
-    /// Records a checkpoint using an internal monotonic step counter when no wall clock is needed.
-    pub fn record_checkpoint(
-        &self,
-        label: impl Into<String>,
-    ) -> Result<Option<usize>, SnapshotError> {
-        let ts = self.auto_clock.with_mut(|c| {
-            *c = c.saturating_add(1);
-            *c
-        });
-        self.record(label, ts)
-    }
-
-    /// Hydrates the live runtime to frame `index` in place.
-    pub fn jump_to(&self, index: usize) -> Result<Option<HydrationReport>, SnapshotError> {
-        let snap = self
-            .timeline
-            .with(|tl| tl.get(index).map(|f| f.snapshot.clone()));
-        let Some(bytes) = snap else {
-            return Ok(None);
-        };
-        let Some(res) = self.with_runtime(|rt| rt.hydrate_live_state_snapshot(&bytes)) else {
-            return Ok(None);
-        };
-        let report = res?;
-        // Sync cursor strictly after hydration succeeds.
-        self.timeline.with_mut(|tl| {
-            let _ = tl.set_cursor(index);
-        });
-        self.bump();
-        Ok(Some(report))
-    }
-
-    /// Steps one frame backward and hydrates live signals in place.
-    pub fn step_back(&self) -> Result<Option<HydrationReport>, SnapshotError> {
-        let prev = self
-            .timeline
-            .with(|tl| tl.cursor().and_then(|c| c.checked_sub(1)));
-        match prev {
-            Some(idx) => self.jump_to(idx),
-            None => Ok(None),
-        }
-    }
-
-    /// Steps one frame forward and hydrates live signals in place.
-    pub fn step_forward(&self) -> Result<Option<HydrationReport>, SnapshotError> {
-        let next = self.timeline.with(|tl| {
-            tl.cursor().and_then(|c| {
-                let n = c.saturating_add(1);
-                (n < tl.len()).then_some(n)
-            })
-        });
-        match next {
-            Some(idx) => self.jump_to(idx),
-            None => Ok(None),
-        }
-    }
-
-    /// Jumps to the newest frame and hydrates live signals in place.
-    pub fn jump_to_latest(&self) -> Result<Option<HydrationReport>, SnapshotError> {
-        let last = self.timeline.with(|tl| tl.len().checked_sub(1));
-        match last {
-            Some(idx) => self.jump_to(idx),
-            None => Ok(None),
-        }
-    }
-
-    /// Clears all recorded frames.
-    pub fn clear(&self) {
-        self.timeline.with_mut(TimeTravelTimeline::clear);
-        self.bump();
-    }
-
-    /// Computes a deterministic binary slot diff between frames `from_index` and `to_index`.
-    pub fn diff_between(
-        &self,
-        from_index: usize,
-        to_index: usize,
-    ) -> Result<Option<SnapshotDiff>, SnapshotError> {
-        self.timeline
-            .with(|tl| tl.diff_between(from_index, to_index))
-    }
-
-    /// Encodes the recorded timeline into binary `NVTT` bytes.
-    pub fn encode_binary(&self) -> Result<Vec<u8>, CodecError> {
-        self.timeline.with(TimeTravelTimeline::encode_binary)
-    }
-
-    /// Replaces the timeline from decoded binary `NVTT` bytes and optionally hydrates the active
-    /// cursor frame onto the bound runtime.
-    pub fn load_binary(&self, bytes: &[u8], hydrate_current: bool) -> Result<(), CodecError> {
-        let decoded = TimeTravelTimeline::decode_binary(bytes)?;
-        let active_snap = hydrate_current
-            .then(|| decoded.current().map(|f| f.snapshot.clone()))
-            .flatten();
-        self.timeline.with_mut(|tl| *tl = decoded);
-        if let Some(snap) = active_snap {
-            let _ = self.with_runtime(|rt| rt.hydrate_live_state_snapshot(&snap));
-        }
-        self.bump();
-        Ok(())
-    }
-}
+static NEXT_INSPECTOR_ID: AtomicU64 = AtomicU64::new(1);
 
 #[inline]
 fn change_prefix(kind: SlotChangeKind) -> &'static str {
@@ -258,14 +47,34 @@ pub fn TimeTravelInspector(
     let nv_style = nv_style.into_copy();
     let test_id = test_id.into_copy();
     let base_id = untrack(|| {
-        test_id
-            .get()
-            .map_or_else(|| "nv-time-travel".to_owned(), |t| t.as_ref().to_owned())
+        test_id.get().map_or_else(
+            || {
+                let n = NEXT_INSPECTOR_ID.fetch_add(1, Ordering::Relaxed);
+                format!("nv-time-travel-{n}")
+            },
+            |t| t.as_ref().to_owned(),
+        )
     });
 
     let btn_id = |suffix: &str| format!("{base_id}-{suffix}");
     let list_base = base_id.clone();
     let active_desc_base = base_id.clone();
+
+    // Build one sorted `(frame_id, formatted_row_label)` index per timeline mutation so row
+    // rendering runs O(log N) per row instead of O(N²) linear scans.
+    let row_index: Memo<Rc<Vec<(u64, String)>>> = Memo::new(move || {
+        let entries = timeline
+            .try_with_timeline(|tl| {
+                tl.iter()
+                    .enumerate()
+                    .map(|(idx, f): (usize, &TimeTravelFrame)| {
+                        (f.id, format!("#{idx} {} ({} Δ)", f.label, f.diff_from_prev.len()))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        Rc::new(entries)
+    });
 
     let header = Node::new()
         .aria(AriaProps::new().role(AriaRole::Group).label("Time-travel replay controls"))
@@ -289,9 +98,9 @@ pub fn TimeTravelInspector(
                 .child(Text(move || {
                     let total = timeline.len();
                     let cur = timeline.cursor().map_or(0, |c| c + 1);
-                    let slots = timeline.with_timeline(|tl| {
-                        tl.current().map_or(0, |f| f.summary.slot_count)
-                    });
+                    let slots = timeline
+                        .try_with_timeline(|tl| tl.current().map_or(0, |f| f.summary.slot_count))
+                        .unwrap_or(0);
                     format!("{} ({cur}/{total} • {slots} slots)", title.get())
                 })),
         )
@@ -301,8 +110,8 @@ pub fn TimeTravelInspector(
             "Record state snapshot",
             || true,
             move || {
-                let n = timeline.len() + 1;
-                let _ = timeline.record_checkpoint(format!("Checkpoint #{n}"));
+                let next_id = timeline.next_frame_id();
+                let _ = timeline.record_checkpoint(format!("Checkpoint #{next_id}"));
             },
         ))
         .child(compact_toolbar_button(
@@ -340,31 +149,47 @@ pub fn TimeTravelInspector(
                 .role(AriaRole::ListBox)
                 .label("Recorded state snapshots")
                 .active_descendant(OptTextProp::Derived(Box::new(move || {
-                    timeline.with_timeline(|tl| {
-                        tl.current()
-                            .map(|f| Cow::Owned(format!("{active_desc_base}-frame-{}", f.id)))
-                    })
+                    timeline
+                        .try_with_timeline(|tl| {
+                            tl.current()
+                                .map(|f| Cow::Owned(format!("{active_desc_base}-frame-{}", f.id)))
+                        })
+                        .flatten()
                 }))),
         )
         .with(InteractionProps::new().focusable(true).tab_index(0i16))
-        .on_key(InteractionEvent::KeyDown, move |ev_cx| match ev_cx.event().key() {
-            "ArrowUp" | "ArrowLeft" if timeline.can_step_back() => {
-                ev_cx.prevent_default();
-                let _ = timeline.step_back();
+        .on_key(InteractionEvent::KeyDown, move |ev_cx| {
+            let ev = ev_cx.event();
+            if ev.alt() || ev.ctrl() || ev.meta() || ev.is_composing() {
+                return;
             }
-            "ArrowDown" | "ArrowRight" if timeline.can_step_forward() => {
-                ev_cx.prevent_default();
-                let _ = timeline.step_forward();
+            match ev.key() {
+                "ArrowUp" | "ArrowLeft" => {
+                    ev_cx.prevent_default();
+                    if timeline.can_step_back() {
+                        let _ = timeline.step_back();
+                    }
+                }
+                "ArrowDown" | "ArrowRight" => {
+                    ev_cx.prevent_default();
+                    if timeline.can_step_forward() {
+                        let _ = timeline.step_forward();
+                    }
+                }
+                "Home" => {
+                    ev_cx.prevent_default();
+                    if !timeline.is_empty() {
+                        let _ = timeline.jump_to(0);
+                    }
+                }
+                "End" => {
+                    ev_cx.prevent_default();
+                    if !timeline.is_empty() {
+                        let _ = timeline.jump_to_latest();
+                    }
+                }
+                _ => {}
             }
-            "Home" if !timeline.is_empty() => {
-                ev_cx.prevent_default();
-                let _ = timeline.jump_to(0);
-            }
-            "End" if !timeline.is_empty() => {
-                ev_cx.prevent_default();
-                let _ = timeline.jump_to_latest();
-            }
-            _ => {}
         })
         .style(move || {
             let theme = use_theme();
@@ -372,14 +197,18 @@ pub fn TimeTravelInspector(
         })
         .child(ForKeyed::new(
             move || {
-                timeline.with_timeline(|tl| {
-                    tl.iter().map(|f: &TimeTravelFrame| f.id).collect::<Vec<u64>>()
-                })
+                row_index
+                    .get()
+                    .iter()
+                    .map(|(id, _)| *id)
+                    .collect::<Vec<u64>>()
             },
             move |id: u64| {
                 let row_id = format!("{list_base}-frame-{id}");
                 let is_selected = move || {
-                    timeline.with_timeline(|tl| tl.current().is_some_and(|f| f.id == id))
+                    timeline
+                        .try_with_timeline(|tl| tl.current().is_some_and(|f| f.id == id))
+                        .unwrap_or(false)
                 };
                 Node::new()
                     .debug_id(row_id.clone())
@@ -392,8 +221,11 @@ pub fn TimeTravelInspector(
                         })
                     }))
                     .on_press(move |_| {
-                        let found_idx = timeline.with_timeline(|tl| {
-                            tl.iter().position(|f| f.id == id)
+                        let found_idx = untrack(|| {
+                            row_index
+                                .get()
+                                .binary_search_by_key(&id, |(fid, _)| *fid)
+                                .ok()
                         });
                         if let Some(idx) = found_idx {
                             let _ = timeline.jump_to(idx);
@@ -407,40 +239,45 @@ pub fn TimeTravelInspector(
                         } else {
                             ColorRgba::TRANSPARENT
                         };
-                        TypedStyle::new()
-                            .flex_row()
-                            .padding_xy(theme.spacing.sm, theme.spacing.xs)
-                            .surface(TypedSurfaceStyle {
-                                background: bg,
-                                border_width: 0.0,
-                                border_color: ColorRgba::TRANSPARENT,
-                                border_radius: theme.radius.sm,
-                                opacity: 1.0,
-                                box_shadow: None,
-                            })
-                            .color(if active {
-                                theme.text.primary
-                            } else {
-                                theme.text.secondary
-                            })
-                            .font_size(theme.typography.caption.size)
-                            .font_weight(theme.typography.caption.weight)
+                        with_subtle_nav_states(
+                            TypedStyle::new()
+                                .flex_row()
+                                .padding_xy(theme.spacing.sm, theme.spacing.xs)
+                                .surface(TypedSurfaceStyle {
+                                    background: bg,
+                                    border_width: 0.0,
+                                    border_color: ColorRgba::TRANSPARENT,
+                                    border_radius: theme.radius.sm,
+                                    opacity: 1.0,
+                                    box_shadow: None,
+                                })
+                                .color(if active {
+                                    theme.text.primary
+                                } else {
+                                    theme.text.secondary
+                                })
+                                .font_size(theme.typography.caption.size)
+                                .font_weight(theme.typography.caption.weight),
+                            &theme,
+                            active,
+                        )
                     })
                     .child(Text(move || {
-                        timeline.with_timeline(|tl| {
-                            tl.iter()
-                                .enumerate()
-                                .find(|(_, f)| f.id == id)
-                                .map_or_else(String::new, |(idx, f)| {
-                                    format!("#{idx} {} ({} Δ)", f.label, f.diff_from_prev.len())
-                                })
-                        })
+                        let rows = row_index.get();
+                        rows.binary_search_by_key(&id, |(fid, _)| *fid)
+                            .ok()
+                            .map_or_else(String::new, |idx| rows[idx].1.clone())
                     }))
             },
         ));
 
     let diff_panel = Node::new()
         .test_id(format!("{base_id}-diff"))
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Status)
+                .label("Selected snapshot diff"),
+        )
         .style(move || {
             let theme = use_theme();
             TypedStyle::new()
@@ -459,23 +296,25 @@ pub fn TimeTravelInspector(
                 .font_weight(theme.typography.caption.weight)
         })
         .child(Text(move || {
-            timeline.with_timeline(|tl| match tl.current() {
-                None => "No snapshots recorded".to_owned(),
-                Some(frame) if frame.diff_from_prev.is_empty() => {
-                    format!("Baseline snapshot ({} live slots)", frame.summary.slot_count)
-                }
-                Some(frame) => {
-                    let mut out = String::new();
-                    for (i, ch) in frame.diff_from_prev.iter().enumerate() {
-                        if i > 0 {
-                            out.push_str(", ");
-                        }
-                        out.push_str(change_prefix(ch.kind));
-                        out.push_str(&format!("0x{:016x}", ch.key));
+            timeline
+                .try_with_timeline(|tl| match tl.current() {
+                    None => "No snapshots recorded".to_owned(),
+                    Some(frame) if frame.diff_from_prev.is_empty() => {
+                        format!("Baseline snapshot ({} live slots)", frame.summary.slot_count)
                     }
-                    out
-                }
-            })
+                    Some(frame) => {
+                        let mut out = String::new();
+                        for (i, ch) in frame.diff_from_prev.iter().enumerate() {
+                            if i > 0 {
+                                out.push_str(", ");
+                            }
+                            out.push_str(change_prefix(ch.kind));
+                            out.push_str(&format!("0x{:016x}", ch.key));
+                        }
+                        out
+                    }
+                })
+                .unwrap_or_else(|| "No snapshots recorded".to_owned())
         }));
 
     Node::new()
