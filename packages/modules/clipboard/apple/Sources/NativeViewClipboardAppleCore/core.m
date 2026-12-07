@@ -151,9 +151,7 @@ int32_t nv_clip_apple_read_text(
     return emit_nsstring_utf8(str, on_bytes, ctx);
   }
 #else
-  (void)pb_name;
-  (void)pb_name_len;
-  (void)ctx;
+  (void)pb_name; (void)pb_name_len; (void)ctx;
   return NV_CLIP_APPLE_UNSUPPORTED;
 #endif
 }
@@ -172,10 +170,7 @@ int32_t nv_clip_apple_write_text(
     NSPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
     if (err != NV_CLIP_APPLE_OK) return err;
     [pb clearContents];
-    if (![pb setString:ns forType:NSPasteboardTypeString]) {
-      return NV_CLIP_APPLE_IO_ERROR;
-    }
-    return NV_CLIP_APPLE_OK;
+    return [pb setString:ns forType:NSPasteboardTypeString] ? NV_CLIP_APPLE_OK : NV_CLIP_APPLE_IO_ERROR;
 #else
     UIPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
     if (err != NV_CLIP_APPLE_OK) return err;
@@ -184,10 +179,7 @@ int32_t nv_clip_apple_write_text(
 #endif
   }
 #else
-  (void)pb_name;
-  (void)pb_name_len;
-  (void)text;
-  (void)text_len;
+  (void)pb_name; (void)pb_name_len; (void)text; (void)text_len;
   return NV_CLIP_APPLE_UNSUPPORTED;
 #endif
 }
@@ -216,8 +208,7 @@ int32_t nv_clip_apple_has_text(
 #endif
   }
 #else
-  (void)pb_name;
-  (void)pb_name_len;
+  (void)pb_name; (void)pb_name_len;
   return NV_CLIP_APPLE_UNSUPPORTED;
 #endif
 }
@@ -239,8 +230,7 @@ int32_t nv_clip_apple_clear(const uint8_t *pb_name, size_t pb_name_len) {
 #endif
   }
 #else
-  (void)pb_name;
-  (void)pb_name_len;
+  (void)pb_name; (void)pb_name_len;
   return NV_CLIP_APPLE_UNSUPPORTED;
 #endif
 }
@@ -251,13 +241,10 @@ void nv_clip_apple_release_named(const uint8_t *pb_name, size_t pb_name_len) {
   @autoreleasepool {
     int32_t err = NV_CLIP_APPLE_OK;
     NSPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
-    if (err == NV_CLIP_APPLE_OK && pb != nil) {
-      [pb releaseGlobally];
-    }
+    if (err == NV_CLIP_APPLE_OK && pb != nil) [pb releaseGlobally];
   }
 #else
-  (void)pb_name;
-  (void)pb_name_len;
+  (void)pb_name; (void)pb_name_len;
 #endif
 }
 
@@ -283,9 +270,39 @@ static NSString * _Nullable uti_for_format(uint8_t format) {
 #else
       return @"public.rtf";
 #endif
+    case NV_CLIP_APPLE_FMT_IMAGE_PNG:
+#if TARGET_OS_OSX
+      return NSPasteboardTypePNG;
+#else
+      return @"public.png";
+#endif
+    case NV_CLIP_APPLE_FMT_FILE_LIST:
+#if TARGET_OS_OSX
+      return NSPasteboardTypeFileURL;
+#else
+      return @"public.file-url";
+#endif
     default:
       return nil;
   }
+}
+
+static int is_valid_png_bytes(const uint8_t * _Nullable bytes, size_t len) {
+  static const uint8_t kPngSig[8] = {0x89u, 'P', 'N', 'G', '\r', '\n', 0x1Au, '\n'};
+  return bytes != NULL && len >= 8u && len <= NV_CLIP_APPLE_MAX_IMAGE_PNG_BYTES &&
+         memcmp(bytes, kPngSig, 8u) == 0;
+}
+
+static int32_t append_file_url_path(NSURL * _Nullable url, NSMutableData * _Nonnull buf, NSUInteger * _Nonnull count) {
+  NSString *path = (url != nil && url.isFileURL) ? [url.path precomposedStringWithCanonicalMapping] : nil;
+  if (path == nil || path.length == 0u) return NV_CLIP_APPLE_OK;
+  if (++(*count) > NV_CLIP_APPLE_MAX_FILE_LIST_COUNT) return NV_CLIP_APPLE_CODEC;
+  NSData *utf8 = [path dataUsingEncoding:NSUTF8StringEncoding];
+  if (utf8 == nil || utf8.length == 0u) return NV_CLIP_APPLE_CODEC;
+  [buf appendData:utf8];
+  const uint8_t nul = 0u;
+  [buf appendBytes:&nul length:1u];
+  return NV_CLIP_APPLE_OK;
 }
 
 static int32_t emit_nsdata_bytes(
@@ -342,69 +359,40 @@ int32_t nv_clip_apple_read_format(
 #endif
   }
 #else
-  (void)pb_name;
-  (void)pb_name_len;
-  (void)format;
-  (void)ctx;
+  (void)pb_name; (void)pb_name_len; (void)format; (void)ctx;
   return NV_CLIP_APPLE_UNSUPPORTED;
 #endif
 }
 
 int32_t nv_clip_apple_write_rich(
-    const uint8_t *pb_name,
-    size_t pb_name_len,
-    const uint8_t *plain,
-    size_t plain_len,
-    uint8_t has_plain,
-    const uint8_t *html,
-    size_t html_len,
-    uint8_t has_html,
-    const uint8_t *rtf,
-    size_t rtf_len,
-    uint8_t has_rtf) {
+    const uint8_t *pb_name, size_t pb_name_len,
+    const uint8_t *plain, size_t plain_len, uint8_t has_plain,
+    const uint8_t *html, size_t html_len, uint8_t has_html,
+    const uint8_t *rtf, size_t rtf_len, uint8_t has_rtf) {
   if (!has_plain && !has_html && !has_rtf) return NV_CLIP_APPLE_INVALID_ARG;
 #if TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD)
   @autoreleasepool {
     int32_t err = NV_CLIP_APPLE_OK;
-    NSString *ns_plain = nil;
-    NSString *ns_html = nil;
-    NSString *ns_rtf = nil;
-    if (has_plain) {
-      ns_plain = nsstring_from_utf8_no_nul(plain, plain_len, &err);
-      if (err != NV_CLIP_APPLE_OK) return err;
-    }
-    if (has_html) {
-      ns_html = nsstring_from_utf8_no_nul(html, html_len, &err);
-      if (err != NV_CLIP_APPLE_OK) return err;
-    }
-    if (has_rtf) {
-      ns_rtf = nsstring_from_utf8_no_nul(rtf, rtf_len, &err);
-      if (err != NV_CLIP_APPLE_OK) return err;
-      (void)ns_rtf;
-    }
+    NSString *ns_plain = has_plain ? nsstring_from_utf8_no_nul(plain, plain_len, &err) : nil;
+    if (err != NV_CLIP_APPLE_OK) return err;
+    NSString *ns_html = has_html ? nsstring_from_utf8_no_nul(html, html_len, &err) : nil;
+    if (err != NV_CLIP_APPLE_OK) return err;
+    NSString *ns_rtf = has_rtf ? nsstring_from_utf8_no_nul(rtf, rtf_len, &err) : nil;
+    if (err != NV_CLIP_APPLE_OK) return err;
+    (void)ns_rtf;
 #if TARGET_OS_OSX
     NSPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
     if (err != NV_CLIP_APPLE_OK) return err;
     NSPasteboardItem *item = [[NSPasteboardItem alloc] init];
-    if (has_plain && ![item setString:ns_plain forType:NSPasteboardTypeString]) {
-      return NV_CLIP_APPLE_IO_ERROR;
-    }
-    if (has_html && ![item setString:ns_html forType:NSPasteboardTypeHTML]) {
-      return NV_CLIP_APPLE_IO_ERROR;
-    }
+    if (has_plain && ![item setString:ns_plain forType:NSPasteboardTypeString]) return NV_CLIP_APPLE_IO_ERROR;
+    if (has_html && ![item setString:ns_html forType:NSPasteboardTypeHTML]) return NV_CLIP_APPLE_IO_ERROR;
     if (has_rtf) {
       NSData *rtf_data = (rtf_len > 0u && rtf != NULL)
-          ? [NSData dataWithBytes:rtf length:(NSUInteger)rtf_len]
-          : [NSData data];
-      if (![item setData:rtf_data forType:NSPasteboardTypeRTF]) {
-        return NV_CLIP_APPLE_IO_ERROR;
-      }
+          ? [NSData dataWithBytes:rtf length:(NSUInteger)rtf_len] : [NSData data];
+      if (![item setData:rtf_data forType:NSPasteboardTypeRTF]) return NV_CLIP_APPLE_IO_ERROR;
     }
     [pb clearContents];
-    if (![pb writeObjects:@[ item ]]) {
-      return NV_CLIP_APPLE_IO_ERROR;
-    }
-    return NV_CLIP_APPLE_OK;
+    return [pb writeObjects:@[ item ]] ? NV_CLIP_APPLE_OK : NV_CLIP_APPLE_IO_ERROR;
 #else
     UIPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
     if (err != NV_CLIP_APPLE_OK) return err;
@@ -412,29 +400,20 @@ int32_t nv_clip_apple_write_rich(
     if (has_plain) dict[@"public.utf8-plain-text"] = ns_plain;
     if (has_html) {
       dict[@"public.html"] = (html_len > 0u && html != NULL)
-          ? [NSData dataWithBytes:html length:(NSUInteger)html_len]
-          : [NSData data];
+          ? [NSData dataWithBytes:html length:(NSUInteger)html_len] : [NSData data];
     }
     if (has_rtf) {
       dict[@"public.rtf"] = (rtf_len > 0u && rtf != NULL)
-          ? [NSData dataWithBytes:rtf length:(NSUInteger)rtf_len]
-          : [NSData data];
+          ? [NSData dataWithBytes:rtf length:(NSUInteger)rtf_len] : [NSData data];
     }
     (void)ns_html;
-    (void)ns_rtf;
     pb.items = @[ dict ];
     return NV_CLIP_APPLE_OK;
 #endif
   }
 #else
-  (void)pb_name;
-  (void)pb_name_len;
-  (void)plain;
-  (void)plain_len;
-  (void)html;
-  (void)html_len;
-  (void)rtf;
-  (void)rtf_len;
+  (void)pb_name; (void)pb_name_len; (void)plain; (void)plain_len;
+  (void)html; (void)html_len; (void)rtf; (void)rtf_len;
   return NV_CLIP_APPLE_UNSUPPORTED;
 #endif
 }
@@ -457,20 +436,191 @@ int32_t nv_clip_apple_has_format(
 #if TARGET_OS_OSX
     NSPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
     if (err != NV_CLIP_APPLE_OK) return err;
+    if (format == NV_CLIP_APPLE_FMT_IMAGE_PNG) {
+      *out_has = ([pb availableTypeFromArray:@[ NSPasteboardTypePNG ]] != nil) ? 1u : 0u;
+      return NV_CLIP_APPLE_OK;
+    }
+    if (format == NV_CLIP_APPLE_FMT_FILE_LIST) {
+      *out_has = [pb canReadObjectForClasses:@[ [NSURL class] ]
+                                     options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}]
+          ? 1u : 0u;
+      return NV_CLIP_APPLE_OK;
+    }
     NSData *data = [pb dataForType:uti];
     *out_has = (data != nil && data.length > 0u) ? 1u : 0u;
     return NV_CLIP_APPLE_OK;
 #else
     UIPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
     if (err != NV_CLIP_APPLE_OK) return err;
+    if (format == NV_CLIP_APPLE_FMT_IMAGE_PNG) {
+      *out_has = (pb.hasImages || [pb containsPasteboardTypes:@[ @"public.png" ]]) ? 1u : 0u;
+      return NV_CLIP_APPLE_OK;
+    }
     *out_has = [pb containsPasteboardTypes:@[ uti ]] ? 1u : 0u;
     return NV_CLIP_APPLE_OK;
 #endif
   }
 #else
-  (void)pb_name;
-  (void)pb_name_len;
-  (void)format;
+  (void)pb_name; (void)pb_name_len; (void)format;
+  return NV_CLIP_APPLE_UNSUPPORTED;
+#endif
+}
+
+int32_t nv_clip_apple_read_image_png(
+    const uint8_t *pb_name,
+    size_t pb_name_len,
+    nv_clip_apple_bytes_cb on_bytes,
+    void *ctx) {
+  if (on_bytes == NULL) return NV_CLIP_APPLE_INVALID_ARG;
+#if TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD)
+  @autoreleasepool {
+    int32_t err = NV_CLIP_APPLE_OK;
+#if TARGET_OS_OSX
+    NSPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
+    if (err != NV_CLIP_APPLE_OK) return err;
+    NSData *data = [pb dataForType:NSPasteboardTypePNG];
+#else
+    UIPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
+    if (err != NV_CLIP_APPLE_OK) return err;
+    NSData *data = [pb dataForPasteboardType:@"public.png"];
+    if (data == nil && pb.image != nil) data = UIImagePNGRepresentation(pb.image);
+#endif
+    if (data == nil) return NV_CLIP_APPLE_OK_NONE;
+    if (!is_valid_png_bytes((const uint8_t *)data.bytes, (size_t)data.length)) {
+      return NV_CLIP_APPLE_CODEC;
+    }
+    return emit_nsdata_bytes(data, on_bytes, ctx);
+  }
+#else
+  (void)pb_name; (void)pb_name_len; (void)ctx;
+  return NV_CLIP_APPLE_UNSUPPORTED;
+#endif
+}
+
+int32_t nv_clip_apple_write_image_png(
+    const uint8_t *pb_name,
+    size_t pb_name_len,
+    const uint8_t *png,
+    size_t png_len) {
+#if TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD)
+  if (!is_valid_png_bytes(png, png_len)) return NV_CLIP_APPLE_INVALID_ARG;
+  @autoreleasepool {
+    int32_t err = NV_CLIP_APPLE_OK;
+    NSData *data = [NSData dataWithBytes:png length:(NSUInteger)png_len];
+#if TARGET_OS_OSX
+    NSPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
+    if (err != NV_CLIP_APPLE_OK) return err;
+    [pb clearContents];
+    return [pb setData:data forType:NSPasteboardTypePNG] ? NV_CLIP_APPLE_OK : NV_CLIP_APPLE_IO_ERROR;
+#else
+    UIPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
+    if (err != NV_CLIP_APPLE_OK) return err;
+    pb.items = @[ @{@"public.png" : data} ];
+    return NV_CLIP_APPLE_OK;
+#endif
+  }
+#else
+  (void)pb_name; (void)pb_name_len; (void)png; (void)png_len;
+  return NV_CLIP_APPLE_UNSUPPORTED;
+#endif
+}
+
+int32_t nv_clip_apple_read_files(
+    const uint8_t *pb_name,
+    size_t pb_name_len,
+    nv_clip_apple_bytes_cb on_bytes,
+    void *ctx) {
+  if (on_bytes == NULL) return NV_CLIP_APPLE_INVALID_ARG;
+#if TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD)
+  @autoreleasepool {
+    int32_t err = NV_CLIP_APPLE_OK;
+    NSMutableData *buf = [NSMutableData data];
+    NSUInteger count = 0u;
+#if TARGET_OS_OSX
+    NSPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
+    if (err != NV_CLIP_APPLE_OK) return err;
+    NSArray *objs = [pb readObjectsForClasses:@[ [NSURL class] ]
+                                      options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
+    for (id obj in objs) {
+      if (![obj isKindOfClass:[NSURL class]]) continue;
+      int32_t st = append_file_url_path((NSURL *)obj, buf, &count);
+      if (st != NV_CLIP_APPLE_OK) return st;
+    }
+#else
+    UIPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
+    if (err != NV_CLIP_APPLE_OK) return err;
+    for (NSDictionary<NSString *, id> *item in pb.items) {
+      id val = item[@"public.file-url"];
+      NSURL *url = nil;
+      if ([val isKindOfClass:[NSURL class]]) {
+        url = (NSURL *)val;
+      } else if ([val isKindOfClass:[NSData class]]) {
+        NSString *s = [[NSString alloc] initWithData:(NSData *)val encoding:NSUTF8StringEncoding];
+        if (s != nil) url = [NSURL URLWithString:s];
+      } else if ([val isKindOfClass:[NSString class]]) {
+        url = [NSURL URLWithString:(NSString *)val];
+      }
+      int32_t st = append_file_url_path(url, buf, &count);
+      if (st != NV_CLIP_APPLE_OK) return st;
+    }
+#endif
+    if (count == 0u) return NV_CLIP_APPLE_OK_NONE;
+    return emit_nsdata_bytes(buf, on_bytes, ctx);
+  }
+#else
+  (void)pb_name; (void)pb_name_len; (void)ctx;
+  return NV_CLIP_APPLE_UNSUPPORTED;
+#endif
+}
+
+int32_t nv_clip_apple_write_files(
+    const uint8_t *pb_name,
+    size_t pb_name_len,
+    const uint8_t *nul_paths,
+    size_t total_len) {
+  if (nul_paths == NULL || total_len == 0u) return NV_CLIP_APPLE_INVALID_ARG;
+#if TARGET_OS_OSX || defined(NV_CLIP_HAS_UIPASTEBOARD)
+  @autoreleasepool {
+    NSMutableArray<NSURL *> *urls = [NSMutableArray array];
+    size_t i = 0u;
+    while (i < total_len) {
+      const uint8_t *nul = (const uint8_t *)memchr(nul_paths + i, 0, total_len - i);
+      const size_t end = (nul != NULL) ? (size_t)(nul - nul_paths) : total_len;
+      const size_t seg_len = end - i;
+      if (seg_len == 0u || urls.count >= NV_CLIP_APPLE_MAX_FILE_LIST_COUNT) {
+        return NV_CLIP_APPLE_INVALID_ARG;
+      }
+      int32_t err = NV_CLIP_APPLE_OK;
+      NSString *entry = nsstring_from_utf8_no_nul(nul_paths + i, seg_len, &err);
+      if (err != NV_CLIP_APPLE_OK || entry == nil) return NV_CLIP_APPLE_INVALID_ARG;
+      NSURL *url = ([entry hasPrefix:@"file://"]) ? [NSURL URLWithString:entry] : nil;
+      if (url == nil || !url.isFileURL) url = [NSURL fileURLWithPath:entry];
+      if (url == nil) return NV_CLIP_APPLE_INVALID_ARG;
+      [urls addObject:url];
+      i = (end < total_len) ? (end + 1u) : total_len;
+    }
+    if (urls.count == 0u) return NV_CLIP_APPLE_INVALID_ARG;
+    int32_t err = NV_CLIP_APPLE_OK;
+#if TARGET_OS_OSX
+    NSPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
+    if (err != NV_CLIP_APPLE_OK) return err;
+    [pb clearContents];
+    return [pb writeObjects:urls] ? NV_CLIP_APPLE_OK : NV_CLIP_APPLE_IO_ERROR;
+#else
+    UIPasteboard *pb = resolve_pasteboard(pb_name, pb_name_len, &err);
+    if (err != NV_CLIP_APPLE_OK) return err;
+    NSMutableArray<NSDictionary<NSString *, id> *> *items =
+        [NSMutableArray arrayWithCapacity:urls.count];
+    for (NSURL *url in urls) {
+      NSData *d = [url.absoluteString dataUsingEncoding:NSUTF8StringEncoding];
+      if (d != nil) [items addObject:@{@"public.file-url" : d}];
+    }
+    pb.items = items;
+    return NV_CLIP_APPLE_OK;
+#endif
+  }
+#else
+  (void)pb_name; (void)pb_name_len;
   return NV_CLIP_APPLE_UNSUPPORTED;
 #endif
 }

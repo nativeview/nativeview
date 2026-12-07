@@ -50,6 +50,39 @@ std::string decode_cf_unicodetext(std::span<const char16_t> wide) {
   return out;
 }
 
+std::vector<uint8_t> encode_cf_hdrop(const std::vector<std::string>& paths) {
+  const auto nul_buf = nv::clipboard_detail::encode_nul_paths(paths);
+  size_t needed = 0u;
+  int32_t rc = nv_clip_win_encode_hdrop(nul_buf.data(), nul_buf.size(), nullptr, 0u, &needed);
+  throw_if_status_error(rc, "Win32 CF_HDROP encode sizing failed");
+  std::vector<uint8_t> out(needed);
+  size_t written = 0u;
+  rc = nv_clip_win_encode_hdrop(nul_buf.data(), nul_buf.size(), out.data(), out.size(), &written);
+  throw_if_status_error(rc, "Win32 CF_HDROP encode failed");
+  out.resize(written);
+  return out;
+}
+
+std::vector<std::string> decode_cf_hdrop(std::span<const uint8_t> hdrop) {
+  const uint8_t* ptr = hdrop.empty() ? nullptr : hdrop.data();
+  size_t needed = 0u;
+  int32_t rc = nv_clip_win_decode_hdrop(ptr, hdrop.size(), nullptr, 0u, &needed);
+  throw_if_status_error(rc, "Win32 CF_HDROP decode sizing failed");
+  if (needed == 0u) return {};
+  std::vector<uint8_t> raw(needed);
+  size_t written = 0u;
+  rc = nv_clip_win_decode_hdrop(ptr, hdrop.size(), raw.data(), raw.size(), &written);
+  throw_if_status_error(rc, "Win32 CF_HDROP decode failed");
+  raw.resize(written);
+  auto decoded = nv::clipboard_detail::decode_nul_paths(raw);
+  return decoded.has_value() ? std::move(*decoded) : std::vector<std::string>{};
+}
+
+void validate_png_bytes(std::span<const uint8_t> png) {
+  const int32_t rc = nv_clip_win_validate_png(png.empty() ? nullptr : png.data(), png.size());
+  throw_if_status_error(rc, "Win32 clipboard PNG validation failed");
+}
+
 std::optional<std::string> WinClipboardHost::readText(NvSurfaceToken /*surface*/) {
   std::string out;
   const int32_t rc = nv_clip_win_read_text(
@@ -153,6 +186,69 @@ void WinClipboardHost::writeRichAsync(
     std::function<void(int32_t)> on_done) {
   nv::clipboard_detail::run_sync_write_rich_async(
       *this, tombstones_, surface, request_id, payload, on_done);
+}
+
+std::optional<std::vector<uint8_t>> WinClipboardHost::readImagePng(NvSurfaceToken /*surface*/) {
+  std::vector<uint8_t> out;
+  const int32_t rc = nv_clip_win_read_image_png(
+      owner_hwnd_.load(std::memory_order_acquire), &nv::clipboard_detail::collect_raw_bytes, &out);
+  if (rc == NV_CLIP_WIN_OK_NONE) return std::nullopt;
+  throw_if_status_error(rc, "Win32 clipboard read_image_png failed");
+  return out;
+}
+
+void WinClipboardHost::writeImagePng(NvSurfaceToken /*surface*/, std::span<const uint8_t> png) {
+  const int32_t rc = nv_clip_win_write_image_png(
+      owner_hwnd_.load(std::memory_order_acquire), png.empty() ? nullptr : png.data(), png.size());
+  throw_if_status_error(rc, "Win32 clipboard write_image_png failed");
+}
+
+void WinClipboardHost::readImagePngAsync(
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    std::function<void(int32_t, std::optional<std::vector<uint8_t>>)> on_done) {
+  nv::clipboard_detail::run_sync_read_png_async(*this, tombstones_, surface, request_id, on_done);
+}
+
+void WinClipboardHost::writeImagePngAsync(
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    std::span<const uint8_t> png,
+    std::function<void(int32_t)> on_done) {
+  nv::clipboard_detail::run_sync_write_png_async(*this, tombstones_, surface, request_id, png, on_done);
+}
+
+std::optional<std::vector<std::string>> WinClipboardHost::readFiles(NvSurfaceToken /*surface*/) {
+  std::vector<uint8_t> raw;
+  const int32_t rc = nv_clip_win_read_files(
+      owner_hwnd_.load(std::memory_order_acquire), &nv::clipboard_detail::collect_raw_bytes, &raw);
+  if (rc == NV_CLIP_WIN_OK_NONE) return std::nullopt;
+  throw_if_status_error(rc, "Win32 clipboard read_files failed");
+  return nv::clipboard_detail::decode_nul_paths(raw);
+}
+
+void WinClipboardHost::writeFiles(
+    NvSurfaceToken /*surface*/, const std::vector<std::string>& paths) {
+  const auto nul_buf = nv::clipboard_detail::encode_nul_paths(paths);
+  const int32_t rc = nv_clip_win_write_files(
+      owner_hwnd_.load(std::memory_order_acquire), nul_buf.data(), nul_buf.size());
+  throw_if_status_error(rc, "Win32 clipboard write_files failed");
+}
+
+void WinClipboardHost::readFilesAsync(
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    std::function<void(int32_t, std::optional<std::vector<std::string>>)> on_done) {
+  nv::clipboard_detail::run_sync_read_files_async(*this, tombstones_, surface, request_id, on_done);
+}
+
+void WinClipboardHost::writeFilesAsync(
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    const std::vector<std::string>& paths,
+    std::function<void(int32_t)> on_done) {
+  nv::clipboard_detail::run_sync_write_files_async(
+      *this, tombstones_, surface, request_id, paths, on_done);
 }
 
 void WinClipboardHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {

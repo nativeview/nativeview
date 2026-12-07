@@ -173,6 +173,50 @@ impl NativeClipboard {
             platform::has_format(format)
         }
     }
+
+    fn os_read_image_png(&self) -> Result<Option<Vec<u8>>, ServiceError> {
+        #[cfg(target_os = "linux")]
+        {
+            self.linux.read_image_png()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            platform::read_image_png()
+        }
+    }
+
+    fn os_write_image_png(&self, png: &[u8]) -> Result<(), ServiceError> {
+        #[cfg(target_os = "linux")]
+        {
+            self.linux.write_image_png(png)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            platform::write_image_png(png)
+        }
+    }
+
+    fn os_read_files(&self) -> Result<Option<Vec<String>>, ServiceError> {
+        #[cfg(target_os = "linux")]
+        {
+            self.linux.read_files()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            platform::read_files()
+        }
+    }
+
+    fn os_write_files(&self, paths: Vec<String>) -> Result<(), ServiceError> {
+        #[cfg(target_os = "linux")]
+        {
+            self.linux.write_files(paths)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            platform::write_files(&paths)
+        }
+    }
 }
 
 impl ClipboardBackend for NativeClipboard {
@@ -202,6 +246,22 @@ impl ClipboardBackend for NativeClipboard {
 
     fn has_format(&self, format: ClipboardFormat) -> Result<bool, NvModStatus> {
         self.os_has_format(format).map_err(NvModStatus::from)
+    }
+
+    fn read_image_png(&self) -> Result<Option<Vec<u8>>, NvModStatus> {
+        self.os_read_image_png().map_err(NvModStatus::from)
+    }
+
+    fn write_image_png(&self, png: &[u8]) -> Result<(), NvModStatus> {
+        self.os_write_image_png(png).map_err(NvModStatus::from)
+    }
+
+    fn read_files(&self) -> Result<Option<Vec<String>>, NvModStatus> {
+        self.os_read_files().map_err(NvModStatus::from)
+    }
+
+    fn write_files(&self, paths: Vec<String>) -> Result<(), NvModStatus> {
+        self.os_write_files(paths).map_err(NvModStatus::from)
     }
 }
 
@@ -240,6 +300,60 @@ pub(crate) unsafe extern "C" fn collect_utf8_callback(ctx: *mut c_void, ptr: *co
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
+pub(crate) fn opt_slice(s: Option<&str>) -> (*const u8, usize, u8) {
+    match s {
+        Some(v) if !v.is_empty() => (v.as_ptr(), v.len(), 1u8),
+        Some(_) => (core::ptr::null(), 0usize, 1u8),
+        None => (core::ptr::null(), 0usize, 0u8),
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
+pub(crate) unsafe extern "C" fn collect_bytes_callback(ctx: *mut c_void, ptr: *const u8, len: usize) {
+    // SAFETY: `ctx` is either null or points to a local `Option<Vec<u8>>` owned by `read_*`.
+    let Some(out) = (unsafe { ctx.cast::<Option<Vec<u8>>>().as_mut() }) else {
+        return;
+    };
+    let slice = if len == 0 || ptr.is_null() {
+        &[]
+    } else {
+        // SAFETY: Core guarantees `(ptr, len)` is valid for the duration of the callback.
+        unsafe { core::slice::from_raw_parts(ptr, len) }
+    };
+    *out = Some(slice.to_vec());
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
+pub(crate) fn encode_nul_paths(paths: &[String]) -> Result<Vec<u8>, ServiceError> {
+    crate::contract::validate_clipboard_files(paths)?;
+    let total: usize = paths.iter().map(|p| p.len() + 1).sum();
+    let mut out = Vec::with_capacity(total);
+    for p in paths {
+        out.extend_from_slice(p.as_bytes());
+        out.push(0);
+    }
+    Ok(out)
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
+pub(crate) fn decode_nul_paths(raw: &[u8]) -> Result<Option<Vec<String>>, ServiceError> {
+    let mut out = Vec::new();
+    for part in raw.split(|&b| b == 0) {
+        if part.is_empty() {
+            continue;
+        }
+        let s = core::str::from_utf8(part)
+            .map_err(|_| ServiceError::Codec("clipboard file path is not valid UTF-8".to_owned()))?;
+        out.push(s.to_owned());
+    }
+    if out.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(out))
+    }
+}
+
 #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")))]
 mod platform {
     use nativeview_host_services::ServiceError;
@@ -265,6 +379,18 @@ mod platform {
         Err(ServiceError::Unsupported)
     }
     pub fn has_format(_format: ClipboardFormat) -> Result<bool, ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    pub fn read_image_png() -> Result<Option<Vec<u8>>, ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    pub fn write_image_png(_png: &[u8]) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    pub fn read_files() -> Result<Option<Vec<String>>, ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    pub fn write_files(_paths: &[String]) -> Result<(), ServiceError> {
         Err(ServiceError::Unsupported)
     }
 }
@@ -364,5 +490,54 @@ mod apple_core_tests {
 
         platform::clear_named(Some(&name)).unwrap();
         assert_eq!(platform::read_rich_named(Some(&name)).unwrap(), None);
+    }
+
+    #[test]
+    fn rust_apple_core_image_png_and_file_list_roundtrip() {
+        let name = format!("io.github.nativeview.test.clipboard.media.{}", std::process::id());
+        let _guard = NamedPasteboardGuard(name.clone());
+
+        platform::clear_named(Some(&name)).unwrap();
+        assert!(!platform::has_format_named(Some(&name), ClipboardFormat::ImagePng).unwrap());
+        assert!(!platform::has_format_named(Some(&name), ClipboardFormat::FileList).unwrap());
+        assert_eq!(platform::read_image_png_named(Some(&name)).unwrap(), None);
+        assert_eq!(platform::read_files_named(Some(&name)).unwrap(), None);
+
+        // 1x1 valid PNG (8-byte signature + IHDR + IDAT + IEND).
+        let png: Vec<u8> = vec![
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE,
+        ];
+        assert!(matches!(
+            platform::write_image_png_named(Some(&name), b"not-png"),
+            Err(ServiceError::InvalidArg(_))
+        ));
+        platform::write_image_png_named(Some(&name), &png).unwrap();
+        assert!(platform::has_format_named(Some(&name), ClipboardFormat::ImagePng).unwrap());
+        assert!(!platform::has_format_named(Some(&name), ClipboardFormat::FileList).unwrap());
+        assert_eq!(
+            platform::read_image_png_named(Some(&name)).unwrap().as_deref(),
+            Some(png.as_slice())
+        );
+
+        // Multi-file URL round-trip (spaces + Unicode).
+        let paths = vec![
+            "/tmp/nv hello world.txt".to_owned(),
+            "/tmp/nv caf\u{00e9} file.png".to_owned(),
+        ];
+        assert!(matches!(
+            platform::write_files_named(Some(&name), &[]),
+            Err(ServiceError::InvalidArg(_))
+        ));
+        platform::write_files_named(Some(&name), &paths).unwrap();
+        assert!(platform::has_format_named(Some(&name), ClipboardFormat::FileList).unwrap());
+        assert!(!platform::has_format_named(Some(&name), ClipboardFormat::ImagePng).unwrap());
+        assert_eq!(platform::read_files_named(Some(&name)).unwrap(), Some(paths));
+
+        platform::clear_named(Some(&name)).unwrap();
+        assert!(!platform::has_format_named(Some(&name), ClipboardFormat::FileList).unwrap());
+        assert_eq!(platform::read_files_named(Some(&name)).unwrap(), None);
     }
 }

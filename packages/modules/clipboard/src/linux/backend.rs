@@ -212,4 +212,36 @@ impl LinuxClipboard {
             LinuxBackend::Unbound | LinuxBackend::Unavailable => Err(ServiceError::Unsupported),
         })
     }
+
+    pub(crate) fn read_image_png(&self) -> Result<Option<Vec<u8>>, ServiceError> {
+        self.with_backend(|b| match b {
+            LinuxBackend::Wayland(wl) => wl.read_image_png(),
+            LinuxBackend::X11(x11) => x11.read_image_png(),
+            LinuxBackend::Unbound | LinuxBackend::Unavailable => Err(ServiceError::Unsupported),
+        })
+    }
+
+    pub(crate) fn write_image_png(&self, png: &[u8]) -> Result<(), ServiceError> {
+        self.with_backend(|b| match b {
+            LinuxBackend::Wayland(wl) => wl.write_image_png(png),
+            LinuxBackend::X11(x11) => x11.write_image_png(png),
+            LinuxBackend::Unbound | LinuxBackend::Unavailable => Err(ServiceError::Unsupported),
+        })
+    }
+
+    pub(crate) fn read_files(&self) -> Result<Option<Vec<String>>, ServiceError> {
+        self.with_backend(|b| match b {
+            LinuxBackend::Wayland(wl) => wl.read_files(),
+            LinuxBackend::X11(x11) => x11.read_files(),
+            LinuxBackend::Unbound | LinuxBackend::Unavailable => Err(ServiceError::Unsupported),
+        })
+    }
+
+    pub(crate) fn write_files(&self, paths: Vec<String>) -> Result<(), ServiceError> {
+        self.with_backend(|b| match b {
+            LinuxBackend::Wayland(wl) => wl.write_files(paths),
+            LinuxBackend::X11(x11) => x11.write_files(paths),
+            LinuxBackend::Unbound | LinuxBackend::Unavailable => Err(ServiceError::Unsupported),
+        })
+    }
 }

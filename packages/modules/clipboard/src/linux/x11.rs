@@ -20,15 +20,20 @@ use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-use super::x11_io::{get_clipboard_owner, read_deleted_property, wait_x11_event_until, x11_io};
+use super::uri_list::decode_uri_list;
+use super::x11_io::{
+    get_clipboard_owner, read_deleted_property, wait_x11_event_until, x11_io, Atoms,
+};
 
-use crate::contract::{payload_has_format, validate_clipboard_text, validate_rich_payload};
+use crate::contract::{
+    validate_clipboard_files, validate_clipboard_png, validate_rich_payload,
+};
 use crate::linux::{
     complete_reply, create_nonblocking_pipe, drain_pipe, wait_reply, ReplySlot,
 };
 use crate::linux_proto::{
     decode_remote_text, x11_incr_chunks, x11_max_direct_property_bytes, IncrAssembler,
-    MAX_REMOTE_CLIPBOARD_BYTES,
+    LinuxClipboardData, MAX_REMOTE_CLIPBOARD_BYTES,
 };
 use crate::spec::{ClipboardFormat, RichClipboardPayload};
 
@@ -36,65 +41,11 @@ const X11_IO_TIMEOUT: Duration = Duration::from_secs(2);
 const X11_MASK_NO_EVENT: u32 = 0;
 const X11_MASK_PROPERTY_CHANGE: u32 = 1 << 22;
 
-struct Atoms {
-    clipboard: Atom,
-    utf8_string: Atom,
-    text_plain_utf8: Atom,
-    text_plain: Atom,
-    string: Atom,
-    text_html: Atom,
-    text_rtf: Atom,
-    app_rtf: Atom,
-    targets: Atom,
-    incr: Atom,
-    property: Atom,
-}
-
-impl Atoms {
-    fn intern(conn: &RustConnection) -> Result<Self, ServiceError> {
-        let intern_one = |name: &[u8]| -> Result<Atom, ServiceError> {
-            Ok(conn
-                .intern_atom(false, name)
-                .map_err(|e| x11_io("intern_atom", e))?
-                .reply()
-                .map_err(|e| x11_io("intern_atom reply", e))?
-                .atom)
-        };
-        Ok(Self {
-            clipboard: intern_one(b"CLIPBOARD")?,
-            utf8_string: intern_one(b"UTF8_STRING")?,
-            text_plain_utf8: intern_one(b"text/plain;charset=utf-8")?,
-            text_plain: intern_one(b"text/plain")?,
-            string: Atom::from(AtomEnum::STRING),
-            text_html: intern_one(b"text/html")?,
-            text_rtf: intern_one(b"text/rtf")?,
-            app_rtf: intern_one(b"application/rtf")?,
-            targets: intern_one(b"TARGETS")?,
-            incr: intern_one(b"INCR")?,
-            property: intern_one(b"NV_CLIPBOARD_DATA")?,
-        })
-    }
-
-    fn format_for_atom(&self, atom: Atom) -> Option<ClipboardFormat> {
-        if atom == self.utf8_string
-            || atom == self.text_plain_utf8
-            || atom == self.text_plain
-            || atom == self.string
-        {
-            Some(ClipboardFormat::PlainText)
-        } else if atom == self.text_html {
-            Some(ClipboardFormat::Html)
-        } else if atom == self.text_rtf || atom == self.app_rtf {
-            Some(ClipboardFormat::Rtf)
-        } else {
-            None
-        }
-    }
-}
-
 enum X11Reply {
     Read(Result<Option<String>, ServiceError>),
     ReadRich(Result<Option<RichClipboardPayload>, ServiceError>),
+    ReadBytes(Result<Option<Vec<u8>>, ServiceError>),
+    ReadFiles(Result<Option<Vec<String>>, ServiceError>),
     Unit(Result<(), ServiceError>),
     Bool(Result<bool, ServiceError>),
 }
@@ -102,7 +53,9 @@ enum X11Reply {
 enum X11Command {
     Read(ReplySlot<X11Reply>),
     ReadRich(ReplySlot<X11Reply>),
-    WriteRich(RichClipboardPayload, ReplySlot<X11Reply>),
+    ReadImagePng(ReplySlot<X11Reply>),
+    ReadFiles(ReplySlot<X11Reply>),
+    Write(LinuxClipboardData, ReplySlot<X11Reply>),
     HasFormat(ClipboardFormat, ReplySlot<X11Reply>),
     Clear(ReplySlot<X11Reply>),
     Shutdown,
@@ -122,7 +75,7 @@ struct X11WorkerState {
     window: Window,
     atoms: Atoms,
     max_direct: usize,
-    owned_payload: Option<RichClipboardPayload>,
+    owned_data: Option<LinuxClipboardData>,
     outgoing_incr: HashMap<(Window, Atom), OutgoingIncr>,
 }
 
@@ -183,7 +136,7 @@ impl X11Clipboard {
                     window,
                     atoms,
                     max_direct,
-                    owned_payload: None,
+                    owned_data: None,
                     outgoing_incr: HashMap::new(),
                 };
                 run_x11_worker(conn, wake_read, worker_queue, state);
@@ -206,6 +159,16 @@ impl X11Clipboard {
         wait_reply(&slot, X11_IO_TIMEOUT, "X11 clipboard")
     }
 
+    fn call_unit(
+        &self,
+        build: impl FnOnce(ReplySlot<X11Reply>) -> X11Command,
+    ) -> Result<(), ServiceError> {
+        match self.call(build)? {
+            X11Reply::Unit(r) => r,
+            _ => Err(ServiceError::IoError("unexpected X11 reply".to_owned())),
+        }
+    }
+
     pub(crate) fn read_text(&self) -> Result<Option<String>, ServiceError> {
         match self.call(X11Command::Read)? {
             X11Reply::Read(r) => r,
@@ -214,12 +177,7 @@ impl X11Clipboard {
     }
 
     pub(crate) fn write_text(&self, text: &str) -> Result<(), ServiceError> {
-        let valid = validate_clipboard_text(text)?;
-        self.write_rich(RichClipboardPayload {
-            plain_text: Some(valid.to_owned()),
-            html: None,
-            rtf: None,
-        })
+        self.write_rich(super::proto::plain_text_payload(text)?)
     }
 
     pub(crate) fn has_text(&self) -> Result<bool, ServiceError> {
@@ -235,10 +193,7 @@ impl X11Clipboard {
 
     pub(crate) fn write_rich(&self, payload: RichClipboardPayload) -> Result<(), ServiceError> {
         validate_rich_payload(&payload)?;
-        match self.call(|s| X11Command::WriteRich(payload, s))? {
-            X11Reply::Unit(r) => r,
-            _ => Err(ServiceError::IoError("unexpected X11 reply".to_owned())),
-        }
+        self.call_unit(|s| X11Command::Write(LinuxClipboardData::Rich(payload), s))
     }
 
     pub(crate) fn has_format(&self, format: ClipboardFormat) -> Result<bool, ServiceError> {
@@ -248,11 +203,32 @@ impl X11Clipboard {
         }
     }
 
-    pub(crate) fn clear(&self) -> Result<(), ServiceError> {
-        match self.call(X11Command::Clear)? {
-            X11Reply::Unit(r) => r,
+    pub(crate) fn read_image_png(&self) -> Result<Option<Vec<u8>>, ServiceError> {
+        match self.call(X11Command::ReadImagePng)? {
+            X11Reply::ReadBytes(r) => r,
             _ => Err(ServiceError::IoError("unexpected X11 reply".to_owned())),
         }
+    }
+
+    pub(crate) fn write_image_png(&self, png: &[u8]) -> Result<(), ServiceError> {
+        validate_clipboard_png(png)?;
+        self.call_unit(|s| X11Command::Write(LinuxClipboardData::ImagePng(png.to_vec()), s))
+    }
+
+    pub(crate) fn read_files(&self) -> Result<Option<Vec<String>>, ServiceError> {
+        match self.call(X11Command::ReadFiles)? {
+            X11Reply::ReadFiles(r) => r,
+            _ => Err(ServiceError::IoError("unexpected X11 reply".to_owned())),
+        }
+    }
+
+    pub(crate) fn write_files(&self, paths: Vec<String>) -> Result<(), ServiceError> {
+        validate_clipboard_files(&paths)?;
+        self.call_unit(|s| X11Command::Write(LinuxClipboardData::file_list(paths), s))
+    }
+
+    pub(crate) fn clear(&self) -> Result<(), ServiceError> {
+        self.call_unit(X11Command::Clear)
     }
 }
 
@@ -289,26 +265,13 @@ fn run_x11_worker(
         {
             match cmd {
                 X11Command::Shutdown => break 'worker,
-                X11Command::Read(slot) => {
-                    let res = x11_read_text(&conn, &mut state);
-                    complete_reply(slot, X11Reply::Read(res));
-                }
-                X11Command::ReadRich(slot) => {
-                    let res = x11_read_rich(&conn, &mut state);
-                    complete_reply(slot, X11Reply::ReadRich(res));
-                }
-                X11Command::WriteRich(payload, slot) => {
-                    let res = x11_write_rich(&conn, &mut state, payload);
-                    complete_reply(slot, X11Reply::Unit(res));
-                }
-                X11Command::HasFormat(format, slot) => {
-                    let res = x11_has_format(&conn, &mut state, format);
-                    complete_reply(slot, X11Reply::Bool(res));
-                }
-                X11Command::Clear(slot) => {
-                    let res = x11_clear(&conn, &mut state);
-                    complete_reply(slot, X11Reply::Unit(res));
-                }
+                X11Command::Read(slot) => complete_reply(slot, X11Reply::Read(x11_read_text(&conn, &mut state))),
+                X11Command::ReadRich(slot) => complete_reply(slot, X11Reply::ReadRich(x11_read_rich(&conn, &mut state))),
+                X11Command::ReadImagePng(slot) => complete_reply(slot, X11Reply::ReadBytes(x11_read_image_png(&conn, &mut state))),
+                X11Command::ReadFiles(slot) => complete_reply(slot, X11Reply::ReadFiles(x11_read_files(&conn, &mut state))),
+                X11Command::Write(data, slot) => complete_reply(slot, X11Reply::Unit(x11_write(&conn, &mut state, data))),
+                X11Command::HasFormat(fmt, slot) => complete_reply(slot, X11Reply::Bool(x11_has_format(&conn, &mut state, fmt))),
+                X11Command::Clear(slot) => complete_reply(slot, X11Reply::Unit(x11_clear(&conn, &mut state))),
             }
         }
 
@@ -340,7 +303,7 @@ fn handle_x11_background_event(conn: &RustConnection, state: &mut X11WorkerState
         Event::SelectionRequest(req) => serve_selection_request(conn, state, req),
         Event::SelectionClear(clr) => {
             if clr.selection == state.atoms.clipboard {
-                state.owned_payload = None;
+                state.owned_data = None;
             }
         }
         Event::PropertyNotify(prop) => serve_outgoing_incr_notify(conn, state, prop),
@@ -361,24 +324,30 @@ fn serve_selection_request(
     let mut response_prop = x11rb::NONE;
 
     if req.selection == state.atoms.clipboard
-        && let Some(payload) = state.owned_payload.as_ref()
+        && let Some(data) = state.owned_data.as_ref()
     {
         if req.target == state.atoms.targets {
             let mut offered = Vec::with_capacity(8);
             offered.push(state.atoms.targets);
-            if payload.plain_text.is_some() {
-                offered.extend_from_slice(&[
-                    state.atoms.utf8_string,
-                    state.atoms.text_plain_utf8,
-                    state.atoms.text_plain,
-                    state.atoms.string,
-                ]);
-            }
-            if payload.html.is_some() {
-                offered.push(state.atoms.text_html);
-            }
-            if payload.rtf.is_some() {
-                offered.extend_from_slice(&[state.atoms.text_rtf, state.atoms.app_rtf]);
+            match data {
+                LinuxClipboardData::Rich(payload) => {
+                    if payload.plain_text.is_some() {
+                        offered.extend_from_slice(&[
+                            state.atoms.utf8_string,
+                            state.atoms.text_plain_utf8,
+                            state.atoms.text_plain,
+                            state.atoms.string,
+                        ]);
+                    }
+                    if payload.html.is_some() {
+                        offered.push(state.atoms.text_html);
+                    }
+                    if payload.rtf.is_some() {
+                        offered.extend_from_slice(&[state.atoms.text_rtf, state.atoms.app_rtf]);
+                    }
+                }
+                LinuxClipboardData::ImagePng(_) => offered.push(state.atoms.image_png),
+                LinuxClipboardData::FileList { .. } => offered.push(state.atoms.text_uri_list),
             }
             if conn
                 .change_property32(PropMode::REPLACE, req.requestor, property, AtomEnum::ATOM, &offered)
@@ -386,12 +355,11 @@ fn serve_selection_request(
             {
                 response_prop = property;
             }
-        } else if let Some(text) = state.atoms.format_for_atom(req.target).and_then(|fmt| match fmt {
-            ClipboardFormat::PlainText => payload.plain_text.as_deref(),
-            ClipboardFormat::Html => payload.html.as_deref(),
-            ClipboardFormat::Rtf => payload.rtf.as_deref(),
-        }) {
-            let bytes = text.as_bytes();
+        } else if let Some(bytes) = state
+            .atoms
+            .format_for_atom(req.target)
+            .and_then(|fmt| data.bytes_for_format(fmt))
+        {
             if bytes.len() <= state.max_direct {
                 if conn
                     .change_property8(PropMode::REPLACE, req.requestor, property, req.target, bytes)
@@ -470,17 +438,17 @@ fn serve_outgoing_incr_notify(
     }
 }
 
-fn x11_write_rich(
+fn x11_write(
     conn: &RustConnection,
     state: &mut X11WorkerState,
-    payload: RichClipboardPayload,
+    data: LinuxClipboardData,
 ) -> Result<(), ServiceError> {
-    state.owned_payload = Some(payload);
+    state.owned_data = Some(data);
     conn.set_selection_owner(state.window, state.atoms.clipboard, x11rb::CURRENT_TIME)
         .map_err(|e| x11_io("set_selection_owner", e))?;
     conn.flush().map_err(|e| x11_io("flush", e))?;
     if get_clipboard_owner(conn, state.atoms.clipboard)? != state.window {
-        state.owned_payload = None;
+        state.owned_data = None;
         return Err(ServiceError::IoError(
             "X11 failed to acquire CLIPBOARD selection ownership".to_owned(),
         ));
@@ -489,7 +457,7 @@ fn x11_write_rich(
 }
 
 fn x11_clear(conn: &RustConnection, state: &mut X11WorkerState) -> Result<(), ServiceError> {
-    if state.owned_payload.take().is_some() {
+    if state.owned_data.take().is_some() {
         conn.set_selection_owner(x11rb::NONE, state.atoms.clipboard, x11rb::CURRENT_TIME)
             .map_err(|e| x11_io("clear set_selection_owner", e))?;
         conn.flush().map_err(|e| x11_io("flush", e))?;
@@ -502,8 +470,8 @@ fn x11_has_format(
     state: &mut X11WorkerState,
     format: ClipboardFormat,
 ) -> Result<bool, ServiceError> {
-    if state.owned_payload.is_some() {
-        return Ok(payload_has_format(state.owned_payload.as_ref(), format));
+    if let Some(owned) = state.owned_data.as_ref() {
+        return Ok(owned.has_format(format));
     }
     if get_clipboard_owner(conn, state.atoms.clipboard)? == x11rb::NONE {
         return Ok(false);
@@ -524,8 +492,11 @@ fn x11_read_text(
     conn: &RustConnection,
     state: &mut X11WorkerState,
 ) -> Result<Option<String>, ServiceError> {
-    if let Some(owned) = state.owned_payload.as_ref() {
-        return Ok(owned.plain_text.clone());
+    if let Some(owned) = state.owned_data.as_ref() {
+        return Ok(match owned {
+            LinuxClipboardData::Rich(p) => p.plain_text.clone(),
+            _ => None,
+        });
     }
     if get_clipboard_owner(conn, state.atoms.clipboard)? == x11rb::NONE {
         return Ok(None);
@@ -543,8 +514,11 @@ fn x11_read_rich(
     conn: &RustConnection,
     state: &mut X11WorkerState,
 ) -> Result<Option<RichClipboardPayload>, ServiceError> {
-    if let Some(owned) = state.owned_payload.clone() {
-        return Ok(Some(owned));
+    if let Some(owned) = state.owned_data.as_ref() {
+        return Ok(match owned {
+            LinuxClipboardData::Rich(p) => Some(p.clone()),
+            _ => None,
+        });
     }
     if get_clipboard_owner(conn, state.atoms.clipboard)? == x11rb::NONE {
         return Ok(None);
@@ -565,6 +539,46 @@ fn x11_read_rich(
         return Ok(None);
     }
     Ok(Some(RichClipboardPayload { plain_text, html, rtf }))
+}
+
+fn x11_read_image_png(
+    conn: &RustConnection,
+    state: &mut X11WorkerState,
+) -> Result<Option<Vec<u8>>, ServiceError> {
+    if let Some(owned) = state.owned_data.as_ref() {
+        return Ok(match owned {
+            LinuxClipboardData::ImagePng(b) => Some(b.clone()),
+            _ => None,
+        });
+    }
+    if get_clipboard_owner(conn, state.atoms.clipboard)? == x11rb::NONE {
+        return Ok(None);
+    }
+    let Some((bytes, _)) = request_selection_bytes(conn, state, state.atoms.image_png)? else {
+        return Ok(None);
+    };
+    validate_clipboard_png(&bytes).map_err(|_| ServiceError::Codec("invalid remote PNG".to_owned()))?;
+    Ok(Some(bytes))
+}
+
+fn x11_read_files(
+    conn: &RustConnection,
+    state: &mut X11WorkerState,
+) -> Result<Option<Vec<String>>, ServiceError> {
+    if let Some(owned) = state.owned_data.as_ref() {
+        return Ok(match owned {
+            LinuxClipboardData::FileList { paths, .. } => Some(paths.clone()),
+            _ => None,
+        });
+    }
+    if get_clipboard_owner(conn, state.atoms.clipboard)? == x11rb::NONE {
+        return Ok(None);
+    }
+    let Some((bytes, _)) = request_selection_bytes(conn, state, state.atoms.text_uri_list)? else {
+        return Ok(None);
+    };
+    let files = decode_uri_list(&bytes)?;
+    Ok(if files.is_empty() { None } else { Some(files) })
 }
 
 fn request_selection_bytes(

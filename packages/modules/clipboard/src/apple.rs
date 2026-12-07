@@ -5,7 +5,10 @@ use core::ffi::c_void;
 use nativeview_abi::NvModStatus;
 use nativeview_host_services::ServiceError;
 
-use crate::native::{collect_utf8_callback, map_c_core_status};
+use crate::native::{
+    collect_bytes_callback, collect_utf8_callback, decode_nul_paths, encode_nul_paths,
+    map_c_core_status, opt_slice,
+};
 use crate::{ClipboardFormat, RichClipboardPayload};
 
 const STATUS_OK: i32 = 0;
@@ -63,6 +66,30 @@ unsafe extern "C" {
         format: u8,
         out_has: *mut u8,
     ) -> i32;
+    fn nv_clip_apple_rs_read_image_png(
+        pb_name: *const u8,
+        pb_name_len: usize,
+        on_bytes: BytesCb,
+        ctx: *mut c_void,
+    ) -> i32;
+    fn nv_clip_apple_rs_write_image_png(
+        pb_name: *const u8,
+        pb_name_len: usize,
+        png: *const u8,
+        png_len: usize,
+    ) -> i32;
+    fn nv_clip_apple_rs_read_files(
+        pb_name: *const u8,
+        pb_name_len: usize,
+        on_bytes: BytesCb,
+        ctx: *mut c_void,
+    ) -> i32;
+    fn nv_clip_apple_rs_write_files(
+        pb_name: *const u8,
+        pb_name_len: usize,
+        nul_paths: *const u8,
+        total_len: usize,
+    ) -> i32;
     #[cfg(test)]
     fn nv_clip_apple_rs_release_named(pb_name: *const u8, pb_name_len: usize);
 }
@@ -71,14 +98,6 @@ fn name_slice(pb_name: Option<&str>) -> (*const u8, usize) {
     pb_name
         .filter(|s| !s.is_empty())
         .map_or((core::ptr::null(), 0), |s| (s.as_ptr(), s.len()))
-}
-
-fn opt_slice(s: Option<&str>) -> (*const u8, usize, u8) {
-    match s {
-        Some(v) if !v.is_empty() => (v.as_ptr(), v.len(), 1u8),
-        Some(_) => (core::ptr::null(), 0usize, 1u8),
-        None => (core::ptr::null(), 0usize, 0u8),
-    }
 }
 
 pub(crate) fn read_text_named(pb_name: Option<&str>) -> Result<Option<String>, ServiceError> {
@@ -204,6 +223,73 @@ pub(crate) fn has_format_named(
     }
 }
 
+pub(crate) fn read_image_png_named(pb_name: Option<&str>) -> Result<Option<Vec<u8>>, ServiceError> {
+    let (name_ptr, name_len) = name_slice(pb_name);
+    let mut out: Option<Vec<u8>> = None;
+    // SAFETY: `out` stays alive for the synchronous callback invocation.
+    let rc = unsafe {
+        nv_clip_apple_rs_read_image_png(
+            name_ptr,
+            name_len,
+            collect_bytes_callback,
+            (&raw mut out).cast::<c_void>(),
+        )
+    };
+    match rc {
+        STATUS_OK => Ok(out),
+        STATUS_OK_NONE => Ok(None),
+        _ => Err(map_c_core_status(rc, "Apple clipboard read_image_png")),
+    }
+}
+
+pub(crate) fn write_image_png_named(pb_name: Option<&str>, png: &[u8]) -> Result<(), ServiceError> {
+    let (name_ptr, name_len) = name_slice(pb_name);
+    let ptr = if png.is_empty() { core::ptr::null() } else { png.as_ptr() };
+    // SAFETY: Both slices remain valid for the duration of the FFI call.
+    let rc = unsafe { nv_clip_apple_rs_write_image_png(name_ptr, name_len, ptr, png.len()) };
+    if rc == STATUS_OK {
+        Ok(())
+    } else {
+        Err(map_c_core_status(rc, "Apple clipboard write_image_png"))
+    }
+}
+
+pub(crate) fn read_files_named(pb_name: Option<&str>) -> Result<Option<Vec<String>>, ServiceError> {
+    let (name_ptr, name_len) = name_slice(pb_name);
+    let mut raw: Option<Vec<u8>> = None;
+    // SAFETY: `raw` stays alive for the synchronous callback invocation.
+    let rc = unsafe {
+        nv_clip_apple_rs_read_files(
+            name_ptr,
+            name_len,
+            collect_bytes_callback,
+            (&raw mut raw).cast::<c_void>(),
+        )
+    };
+    match rc {
+        STATUS_OK => match raw {
+            Some(buf) => decode_nul_paths(&buf),
+            None => Ok(None),
+        },
+        STATUS_OK_NONE => Ok(None),
+        _ => Err(map_c_core_status(rc, "Apple clipboard read_files")),
+    }
+}
+
+pub(crate) fn write_files_named(pb_name: Option<&str>, paths: &[String]) -> Result<(), ServiceError> {
+    let nul_buf = encode_nul_paths(paths)?;
+    let (name_ptr, name_len) = name_slice(pb_name);
+    // SAFETY: Both slices remain valid for the duration of the FFI call.
+    let rc = unsafe {
+        nv_clip_apple_rs_write_files(name_ptr, name_len, nul_buf.as_ptr(), nul_buf.len())
+    };
+    if rc == STATUS_OK {
+        Ok(())
+    } else {
+        Err(map_c_core_status(rc, "Apple clipboard write_files"))
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn release_named(pb_name: &str) {
     if !pb_name.is_empty() {
@@ -238,4 +324,20 @@ pub fn write_rich(payload: RichClipboardPayload) -> Result<(), ServiceError> {
 
 pub fn has_format(format: ClipboardFormat) -> Result<bool, ServiceError> {
     has_format_named(None, format)
+}
+
+pub fn read_image_png() -> Result<Option<Vec<u8>>, ServiceError> {
+    read_image_png_named(None)
+}
+
+pub fn write_image_png(png: &[u8]) -> Result<(), ServiceError> {
+    write_image_png_named(None, png)
+}
+
+pub fn read_files() -> Result<Option<Vec<String>>, ServiceError> {
+    read_files_named(None)
+}
+
+pub fn write_files(paths: &[String]) -> Result<(), ServiceError> {
+    write_files_named(None, paths)
 }

@@ -47,6 +47,28 @@ class QtClipboardHost final : public nv::hybrid::HybridClipboardHost {
       uint64_t request_id,
       const nv::hybrid::RichClipboardPayload& payload,
       std::function<void(int32_t)> on_done) override;
+  std::optional<std::vector<uint8_t>> readImagePng(NvSurfaceToken surface) override;
+  void writeImagePng(NvSurfaceToken surface, std::span<const uint8_t> png) override;
+  void readImagePngAsync(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      std::function<void(int32_t, std::optional<std::vector<uint8_t>>)> on_done) override;
+  void writeImagePngAsync(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      std::span<const uint8_t> png,
+      std::function<void(int32_t)> on_done) override;
+  std::optional<std::vector<std::string>> readFiles(NvSurfaceToken surface) override;
+  void writeFiles(NvSurfaceToken surface, const std::vector<std::string>& paths) override;
+  void readFilesAsync(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      std::function<void(int32_t, std::optional<std::vector<std::string>>)> on_done) override;
+  void writeFilesAsync(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      const std::vector<std::string>& paths,
+      std::function<void(int32_t)> on_done) override;
   void cancel(NvSurfaceToken surface, uint64_t request_id) override;
 
   struct State;  // Opaque; defined in Core.cpp.

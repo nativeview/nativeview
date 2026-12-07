@@ -4,10 +4,23 @@
 
 use nativeview_host_services::ServiceError;
 
+use crate::contract::{payload_has_format, MAX_IMAGE_PNG_BYTES};
+use crate::linux::uri_list::encode_uri_list;
 use crate::spec::{ClipboardFormat, RichClipboardPayload};
 
 /// Maximum clipboard payload accepted from a remote Wayland/X11 peer (64 MiB).
-pub const MAX_REMOTE_CLIPBOARD_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_REMOTE_CLIPBOARD_BYTES: usize = MAX_IMAGE_PNG_BYTES;
+
+/// Build a validated plain-text-only `RichClipboardPayload` for Wayland/X11 `write_text`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) fn plain_text_payload(text: &str) -> Result<RichClipboardPayload, ServiceError> {
+    let valid = crate::contract::validate_clipboard_text(text)?;
+    Ok(RichClipboardPayload {
+        plain_text: Some(valid.to_owned()),
+        html: None,
+        rtf: None,
+    })
+}
 
 /// Preferred plain-text MIME types in priority order (shared by Wayland and X11).
 pub const PREFERRED_TEXT_MIMES: &[&str] = &[
@@ -22,6 +35,12 @@ pub const PREFERRED_HTML_MIMES: &[&str] = &["text/html;charset=utf-8", "text/htm
 /// Preferred RTF MIME types in priority order (shared by Wayland and X11).
 pub const PREFERRED_RTF_MIMES: &[&str] = &["text/rtf", "application/rtf"];
 
+/// Preferred PNG image MIME types in priority order (shared by Wayland and X11).
+pub const PREFERRED_PNG_MIMES: &[&str] = &["image/png"];
+
+/// Preferred file-list MIME types in priority order (shared by Wayland and X11).
+pub const PREFERRED_URI_LIST_MIMES: &[&str] = &["text/uri-list"];
+
 /// Returns the preferred MIME list for a [`ClipboardFormat`].
 #[must_use]
 pub const fn preferred_mimes_for_format(format: ClipboardFormat) -> &'static [&'static str] {
@@ -29,6 +48,8 @@ pub const fn preferred_mimes_for_format(format: ClipboardFormat) -> &'static [&'
         ClipboardFormat::PlainText => PREFERRED_TEXT_MIMES,
         ClipboardFormat::Html => PREFERRED_HTML_MIMES,
         ClipboardFormat::Rtf => PREFERRED_RTF_MIMES,
+        ClipboardFormat::ImagePng => PREFERRED_PNG_MIMES,
+        ClipboardFormat::FileList => PREFERRED_URI_LIST_MIMES,
     }
 }
 
@@ -56,6 +77,10 @@ pub fn format_for_mime(mime: &str) -> Option<ClipboardFormat> {
         Some(ClipboardFormat::Html)
     } else if PREFERRED_RTF_MIMES.iter().any(|&m| m.eq_ignore_ascii_case(mime)) {
         Some(ClipboardFormat::Rtf)
+    } else if PREFERRED_PNG_MIMES.iter().any(|&m| m.eq_ignore_ascii_case(mime)) {
+        Some(ClipboardFormat::ImagePng)
+    } else if PREFERRED_URI_LIST_MIMES.iter().any(|&m| m.eq_ignore_ascii_case(mime)) {
+        Some(ClipboardFormat::FileList)
     } else {
         None
     }
@@ -89,6 +114,58 @@ pub fn payload_for_mime<'a>(payload: &'a RichClipboardPayload, mime: &str) -> Op
         ClipboardFormat::PlainText => payload.plain_text.as_deref(),
         ClipboardFormat::Html => payload.html.as_deref(),
         ClipboardFormat::Rtf => payload.rtf.as_deref(),
+        ClipboardFormat::ImagePng | ClipboardFormat::FileList => None,
+    }
+}
+
+/// Unified locally-owned Linux clipboard payload shared by both Wayland and X11 workers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinuxClipboardData {
+    Rich(RichClipboardPayload),
+    ImagePng(Vec<u8>),
+    FileList { paths: Vec<String>, uri_list: Vec<u8> },
+}
+
+impl LinuxClipboardData {
+    #[must_use]
+    pub fn file_list(paths: Vec<String>) -> Self {
+        let uri_list = encode_uri_list(&paths);
+        Self::FileList { paths, uri_list }
+    }
+
+    #[must_use]
+    pub fn offered_mimes(&self) -> Vec<&'static str> {
+        match self {
+            Self::Rich(p) => offered_mimes_for_payload(p),
+            Self::ImagePng(_) => PREFERRED_PNG_MIMES.to_vec(),
+            Self::FileList { .. } => PREFERRED_URI_LIST_MIMES.to_vec(),
+        }
+    }
+
+    #[must_use]
+    pub fn has_format(&self, format: ClipboardFormat) -> bool {
+        match self {
+            Self::Rich(p) => payload_has_format(Some(p), format),
+            Self::ImagePng(png) => format == ClipboardFormat::ImagePng && !png.is_empty(),
+            Self::FileList { paths, .. } => format == ClipboardFormat::FileList && !paths.is_empty(),
+        }
+    }
+
+    #[must_use]
+    pub fn bytes_for_format(&self, format: ClipboardFormat) -> Option<&[u8]> {
+        match (self, format) {
+            (Self::Rich(p), ClipboardFormat::PlainText) => p.plain_text.as_deref().map(str::as_bytes),
+            (Self::Rich(p), ClipboardFormat::Html) => p.html.as_deref().map(str::as_bytes),
+            (Self::Rich(p), ClipboardFormat::Rtf) => p.rtf.as_deref().map(str::as_bytes),
+            (Self::ImagePng(png), ClipboardFormat::ImagePng) => Some(png.as_slice()),
+            (Self::FileList { uri_list, .. }, ClipboardFormat::FileList) => Some(uri_list.as_slice()),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn bytes_for_mime(&self, mime: &str) -> Option<&[u8]> {
+        self.bytes_for_format(format_for_mime(mime)?)
     }
 }
 

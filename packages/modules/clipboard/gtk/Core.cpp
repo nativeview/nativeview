@@ -1,172 +1,17 @@
 #include <nv/clipboard/gtk/host.hpp>
 
-#include <nv/clipboard/host_helpers.hpp>
-#include <nv/os_modules/ui_dispatch_gtk.hpp>
-
-#include <atomic>
-#include <mutex>
-#include <unordered_map>
-#include <utility>
-#include <vector>
+#include "async_io.hpp"
 
 namespace nv::clipboard_gtk {
 
-namespace {
-
-bool formats_have_text(GdkContentFormats* formats) noexcept {
-  if (formats == nullptr) return false;
-  return gdk_content_formats_contain_gtype(formats, G_TYPE_STRING) != FALSE ||
-         gdk_content_formats_contain_mime_type(formats, "text/plain;charset=utf-8") != FALSE ||
-         gdk_content_formats_contain_mime_type(formats, "text/plain") != FALSE;
-}
-
-bool formats_have_format(GdkContentFormats* formats, nv::hybrid::ClipboardFormat fmt) noexcept {
-  if (formats == nullptr) return false;
-  switch (fmt) {
-    case nv::hybrid::ClipboardFormat::PlainText:
-      return formats_have_text(formats);
-    case nv::hybrid::ClipboardFormat::Html:
-      return gdk_content_formats_contain_mime_type(formats, "text/html") != FALSE ||
-             gdk_content_formats_contain_mime_type(formats, "text/html;charset=utf-8") != FALSE;
-    case nv::hybrid::ClipboardFormat::Rtf:
-      return gdk_content_formats_contain_mime_type(formats, "text/rtf") != FALSE ||
-             gdk_content_formats_contain_mime_type(formats, "application/rtf") != FALSE;
-  }
-  return false;
-}
-
-void validate_rich_no_nul(const nv::hybrid::RichClipboardPayload& payload) {
-  if (!payload.plainText.has_value() && !payload.html.has_value() && !payload.rtf.has_value()) {
-    throw nv::host::DirectError(
-        NV_MOD_INVALID_ARG, "GTK4 rich clipboard payload must have at least one representation");
-  }
-  auto check = [](const std::optional<std::string>& opt) {
-    if (opt.has_value() && opt->find('\0') != std::string::npos) {
-      throw nv::host::DirectError(
-          NV_MOD_INVALID_ARG, "GTK4 clipboard text must not contain NUL bytes");
-    }
-  };
-  check(payload.plainText);
-  check(payload.html);
-  check(payload.rtf);
-}
-
-void set_gdk_rich_content(GdkClipboard* cb, const nv::hybrid::RichClipboardPayload& payload) {
-  std::vector<GdkContentProvider*> providers;
-  providers.reserve(4u);
-  if (payload.plainText.has_value()) {
-    GValue val = G_VALUE_INIT;
-    g_value_init(&val, G_TYPE_STRING);
-    g_value_set_string(&val, payload.plainText->c_str());
-    providers.push_back(gdk_content_provider_new_for_value(&val));
-    g_value_unset(&val);
-  }
-  if (payload.html.has_value()) {
-    GBytes* bytes = g_bytes_new(payload.html->data(), payload.html->size());
-    providers.push_back(gdk_content_provider_new_for_bytes("text/html", bytes));
-    g_bytes_unref(bytes);
-  }
-  if (payload.rtf.has_value()) {
-    GBytes* bytes = g_bytes_new(payload.rtf->data(), payload.rtf->size());
-    providers.push_back(gdk_content_provider_new_for_bytes("text/rtf", bytes));
-    g_bytes_unref(bytes);
-  }
-  if (providers.size() == 1u) {
-    gdk_clipboard_set_content(cb, providers[0]);
-    g_object_unref(providers[0]);
-  } else if (!providers.empty()) {
-    // `gdk_content_provider_new_union` takes ownership of each element in the array.
-    GdkContentProvider* uni = gdk_content_provider_new_union(providers.data(), providers.size());
-    gdk_clipboard_set_content(cb, uni);
-    g_object_unref(uni);
-  }
-}
-
-}  // namespace
-
-struct GtkClipboardHost::State {
-  struct PendingOp {
-    GCancellable* cancellable = nullptr;
-    std::function<void(int32_t, std::optional<std::string>)> on_read_done;
-    std::function<void(int32_t)> on_write_done;
-    std::atomic<bool> cancelled{false};
-    std::atomic<bool> completed{false};
-
-    ~PendingOp() {
-      if (cancellable != nullptr) g_object_unref(cancellable);
-    }
-
-    void complete_cancelled() { nv::clipboard_detail::complete_pending_cancelled(*this); }
-  };
-
-  std::mutex mu;
-  std::unordered_map<uint64_t, std::shared_ptr<PendingOp>> pending;
-  nv::clipboard_detail::CancelTombstones tombstones;
-  std::optional<nv::hybrid::RichClipboardPayload> local_rich;
-
-  void erase_if_match(uint64_t request_id, const std::shared_ptr<PendingOp>& entry) {
-    nv::clipboard_detail::erase_pending_if_match(mu, pending, request_id, entry);
-  }
-};
-
-namespace {
-
-struct AsyncReadCtx {
-  uint64_t request_id = 0u;
-  std::shared_ptr<GtkClipboardHost::State> state;
-  std::shared_ptr<GtkClipboardHost::State::PendingOp> entry;
-};
-
-void on_gdk_read_text_ready(GObject* source, GAsyncResult* res, gpointer user_data) {
-  std::unique_ptr<AsyncReadCtx> ctx(static_cast<AsyncReadCtx*>(user_data));
-  ctx->state->erase_if_match(ctx->request_id, ctx->entry);
-
-  GError* err = nullptr;
-  char* text = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(source), res, &err);
-
-  if (ctx->entry->completed.exchange(true, std::memory_order_acq_rel)) {
-    if (text != nullptr) g_free(text);
-    if (err != nullptr) g_error_free(err);
-    return;
-  }
-
-  auto cb = std::move(ctx->entry->on_read_done);
-  if (!cb) {
-    if (text != nullptr) g_free(text);
-    if (err != nullptr) g_error_free(err);
-    return;
-  }
-
-  if (err != nullptr) {
-    const bool cancelled =
-        ctx->entry->cancelled.load(std::memory_order_acquire) ||
-        g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED) != FALSE;
-    const bool no_text =
-        g_error_matches(err, G_IO_ERROR, G_IO_ERROR_NOT_FOUND) != FALSE ||
-        !formats_have_text(gdk_clipboard_get_formats(GDK_CLIPBOARD(source)));
-    g_error_free(err);
-    if (text != nullptr) g_free(text);
-    if (cancelled) {
-      cb(NV_MOD_CANCELLED, std::nullopt);
-    } else if (no_text) {
-      cb(NV_MOD_OK, std::nullopt);
-    } else {
-      cb(NV_MOD_IO_ERROR, std::nullopt);
-    }
-    return;
-  }
-
-  if (text == nullptr) {
-    cb(NV_MOD_OK, std::nullopt);
-    return;
-  }
-
-  std::string out(text);
-  g_free(text);
-  cb(NV_MOD_OK, std::move(out));
-}
-
-}  // namespace
+using detail::AsyncReadCtx;
+using detail::dispatch_mime_read_async;
+using detail::formats_have_format;
+using detail::formats_have_text;
+using detail::on_gdk_read_text_ready;
+using detail::register_pending_op;
+using detail::set_gdk_rich_content;
+using detail::validate_rich_no_nul;
 
 GtkClipboardHost::GtkClipboardHost(
     GdkDisplay* display, std::shared_ptr<nv::os_modules::UiDispatchGate> gate)
@@ -259,6 +104,7 @@ void GtkClipboardHost::writeText(NvSurfaceToken /*surface*/, std::string_view te
     }
     gdk_clipboard_set_text(cb, owned.c_str());
     std::lock_guard<std::mutex> lock(state_->mu);
+    state_->clear_local_unlocked();
     state_->local_rich = nv::hybrid::RichClipboardPayload{owned, std::nullopt, std::nullopt};
   });
 }
@@ -295,7 +141,7 @@ void GtkClipboardHost::clear(NvSurfaceToken /*surface*/) {
     }
     gdk_clipboard_set_content(cb, nullptr);
     std::lock_guard<std::mutex> lock(state_->mu);
-    state_->local_rich = std::nullopt;
+    state_->clear_local_unlocked();
   });
 }
 
@@ -306,28 +152,7 @@ void GtkClipboardHost::readTextAsync(
   auto entry = std::make_shared<State::PendingOp>();
   entry->cancellable = g_cancellable_new();
   entry->on_read_done = std::move(on_done);
-  std::shared_ptr<State::PendingOp> displaced;
-  {
-    std::lock_guard<std::mutex> lock(state_->mu);
-    if (state_->tombstones.consume_unlocked(request_id)) {
-      entry->complete_cancelled();
-      return;
-    }
-    auto it = state_->pending.find(request_id);
-    if (it != state_->pending.end()) {
-      displaced = std::move(it->second);
-      it->second = entry;
-    } else {
-      state_->pending.emplace(request_id, entry);
-    }
-  }
-  if (displaced != nullptr) {
-    displaced->cancelled.store(true, std::memory_order_release);
-    if (displaced->cancellable != nullptr) {
-      nv::os_modules::cancel_g_cancellable_on_gtk_main(gate_, displaced->cancellable);
-    }
-    displaced->complete_cancelled();
-  }
+  if (!register_pending_op(state_, gate_, request_id, entry)) return;
 
   const auto state = state_;
   GdkDisplay* disp = display_;
@@ -377,32 +202,16 @@ void GtkClipboardHost::writeTextAsync(
     std::function<void(int32_t)> on_done) {
   auto entry = std::make_shared<State::PendingOp>();
   entry->on_write_done = std::move(on_done);
-  std::shared_ptr<State::PendingOp> displaced;
-  {
+  if (text.find('\0') != std::string_view::npos) {
     std::lock_guard<std::mutex> lock(state_->mu);
     if (state_->tombstones.consume_unlocked(request_id)) {
       entry->complete_cancelled();
-      return;
+    } else if (auto cb = std::move(entry->on_write_done)) {
+      cb(NV_MOD_INVALID_ARG);
     }
-    if (text.find('\0') != std::string_view::npos) {
-      if (auto cb = std::move(entry->on_write_done)) cb(NV_MOD_INVALID_ARG);
-      return;
-    }
-    auto it = state_->pending.find(request_id);
-    if (it != state_->pending.end()) {
-      displaced = std::move(it->second);
-      it->second = entry;
-    } else {
-      state_->pending.emplace(request_id, entry);
-    }
+    return;
   }
-  if (displaced != nullptr) {
-    displaced->cancelled.store(true, std::memory_order_release);
-    if (displaced->cancellable != nullptr) {
-      nv::os_modules::cancel_g_cancellable_on_gtk_main(gate_, displaced->cancellable);
-    }
-    displaced->complete_cancelled();
-  }
+  if (!register_pending_op(state_, gate_, request_id, entry)) return;
 
   const auto state = state_;
   GdkDisplay* disp = display_;
@@ -442,6 +251,7 @@ void GtkClipboardHost::writeTextAsync(
         gdk_clipboard_set_text(cb, owned.c_str());
         {
           std::lock_guard<std::mutex> lock(state->mu);
+          state->clear_local_unlocked();
           state->local_rich = nv::hybrid::RichClipboardPayload{owned, std::nullopt, std::nullopt};
         }
         if (!entry->completed.exchange(true, std::memory_order_acq_rel)) {
@@ -481,6 +291,7 @@ void GtkClipboardHost::writeRich(
     }
     set_gdk_rich_content(cb, owned);
     std::lock_guard<std::mutex> lock(state_->mu);
+    state_->clear_local_unlocked();
     state_->local_rich = owned;
   });
 }
@@ -579,65 +390,173 @@ void GtkClipboardHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
   }
 }
 
-bool formats_have_format(GdkContentFormats* formats, nv::hybrid::ClipboardFormat fmt) noexcept {
-  if (formats == nullptr) return false;
-  switch (fmt) {
-    case nv::hybrid::ClipboardFormat::PlainText:
-      return formats_have_text(formats);
-    case nv::hybrid::ClipboardFormat::Html:
-      return gdk_content_formats_contain_mime_type(formats, "text/html") != FALSE ||
-             gdk_content_formats_contain_mime_type(formats, "text/html;charset=utf-8") != FALSE;
-    case nv::hybrid::ClipboardFormat::Rtf:
-      return gdk_content_formats_contain_mime_type(formats, "text/rtf") != FALSE ||
-             gdk_content_formats_contain_mime_type(formats, "application/rtf") != FALSE;
-  }
-  return false;
-}
-
-void validate_rich_no_nul(const nv::hybrid::RichClipboardPayload& payload) {
-  if (!payload.plainText.has_value() && !payload.html.has_value() && !payload.rtf.has_value()) {
-    throw nv::host::DirectError(
-        NV_MOD_INVALID_ARG, "GTK4 rich clipboard payload must have at least one representation");
-  }
-  auto check = [](const std::optional<std::string>& opt) {
-    if (opt.has_value() && opt->find('\0') != std::string::npos) {
-      throw nv::host::DirectError(
-          NV_MOD_INVALID_ARG, "GTK4 clipboard text must not contain NUL bytes");
+std::optional<std::vector<uint8_t>> GtkClipboardHost::readImagePng(NvSurfaceToken /*surface*/) {
+  return nv::os_modules::run_sync_on_gtk_main(gate_, [this]() -> std::optional<std::vector<uint8_t>> {
+    GdkClipboard* cb = clipboard();
+    if (cb == nullptr) {
+      throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "GDK clipboard unavailable (no display)");
     }
-  };
-  check(payload.plainText);
-  check(payload.html);
-  check(payload.rtf);
+    if (gdk_clipboard_is_local(cb) != FALSE) {
+      std::lock_guard<std::mutex> lock(state_->mu);
+      if (state_->local_png.has_value()) return state_->local_png;
+    }
+    if (!formats_have_format(gdk_clipboard_get_formats(cb), nv::hybrid::ClipboardFormat::ImagePng)) {
+      return std::nullopt;
+    }
+    throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "remote GDK PNG clipboard requires read_image_png_async");
+  });
 }
 
-void set_gdk_rich_content(GdkClipboard* cb, const nv::hybrid::RichClipboardPayload& payload) {
-  std::vector<GdkContentProvider*> providers;
-  providers.reserve(4u);
-  if (payload.plainText.has_value()) {
-    GValue val = G_VALUE_INIT;
-    g_value_init(&val, G_TYPE_STRING);
-    g_value_set_string(&val, payload.plainText->c_str());
-    providers.push_back(gdk_content_provider_new_for_value(&val));
-    g_value_unset(&val);
-  }
-  if (payload.html.has_value()) {
-    GBytes* bytes = g_bytes_new(payload.html->data(), payload.html->size());
-    providers.push_back(gdk_content_provider_new_for_bytes("text/html", bytes));
+void GtkClipboardHost::writeImagePng(NvSurfaceToken /*surface*/, std::span<const uint8_t> png) {
+  nv::clipboard_detail::validate_png_bytes(png);
+  std::vector<uint8_t> owned(png.begin(), png.end());
+  nv::os_modules::run_sync_on_gtk_main(gate_, [this, owned = std::move(owned)]() mutable {
+    GdkClipboard* cb = clipboard();
+    if (cb == nullptr) {
+      throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "GDK clipboard unavailable (no display)");
+    }
+    GBytes* bytes = g_bytes_new(owned.data(), owned.size());
+    GdkContentProvider* provider = gdk_content_provider_new_for_bytes("image/png", bytes);
     g_bytes_unref(bytes);
+    gdk_clipboard_set_content(cb, provider);
+    g_object_unref(provider);
+    std::lock_guard<std::mutex> lock(state_->mu);
+    state_->clear_local_unlocked();
+    state_->local_png = std::move(owned);
+  });
+}
+
+void GtkClipboardHost::readImagePngAsync(
+    NvSurfaceToken /*surface*/,
+    uint64_t request_id,
+    std::function<void(int32_t, std::optional<std::vector<uint8_t>>)> on_done) {
+  static const char* const kPngMimes[] = {"image/png", nullptr};
+  dispatch_mime_read_async(
+      state_, gate_, display_, request_id, nv::hybrid::ClipboardFormat::ImagePng, kPngMimes,
+      nv::clipboard_detail::kMaxImagePngBytes,
+      [](State& s) { return s.local_png; },
+      [on_done = std::move(on_done)](int32_t status, std::optional<std::vector<uint8_t>> data) {
+        if (!on_done) return;
+        if (status != NV_MOD_OK || !data.has_value()) {
+          on_done(status, std::nullopt);
+          return;
+        }
+        try {
+          nv::clipboard_detail::validate_png_bytes(*data);
+          on_done(NV_MOD_OK, std::move(data));
+        } catch (...) {
+          on_done(NV_MOD_CODEC, std::nullopt);
+        }
+      });
+}
+
+void GtkClipboardHost::writeImagePngAsync(
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    std::span<const uint8_t> png,
+    std::function<void(int32_t)> on_done) {
+  {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    if (state_->tombstones.consume_unlocked(request_id)) {
+      if (on_done) on_done(NV_MOD_CANCELLED);
+      return;
+    }
   }
-  if (payload.rtf.has_value()) {
-    GBytes* bytes = g_bytes_new(payload.rtf->data(), payload.rtf->size());
-    providers.push_back(gdk_content_provider_new_for_bytes("text/rtf", bytes));
-    g_bytes_unref(bytes);
+  try {
+    writeImagePng(surface, png);
+    if (on_done) on_done(NV_MOD_OK);
+  } catch (const nv::host::DirectError& e) {
+    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
+  } catch (...) {
+    if (on_done) on_done(NV_MOD_INTERNAL_ERROR);
   }
-  if (providers.size() == 1u) {
-    gdk_clipboard_set_content(cb, providers[0]);
-    g_object_unref(providers[0]);
-  } else if (!providers.empty()) {
-    // `gdk_content_provider_new_union` takes ownership of each element in the array.
-    GdkContentProvider* uni = gdk_content_provider_new_union(providers.data(), providers.size());
-    gdk_clipboard_set_content(cb, uni);
-    g_object_unref(uni);
+}
+
+std::optional<std::vector<std::string>> GtkClipboardHost::readFiles(NvSurfaceToken /*surface*/) {
+  return nv::os_modules::run_sync_on_gtk_main(gate_, [this]() -> std::optional<std::vector<std::string>> {
+    GdkClipboard* cb = clipboard();
+    if (cb == nullptr) {
+      throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "GDK clipboard unavailable (no display)");
+    }
+    if (gdk_clipboard_is_local(cb) != FALSE) {
+      std::lock_guard<std::mutex> lock(state_->mu);
+      if (state_->local_files.has_value()) return state_->local_files;
+    }
+    if (!formats_have_format(gdk_clipboard_get_formats(cb), nv::hybrid::ClipboardFormat::FileList)) {
+      return std::nullopt;
+    }
+    throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "remote GDK file-list clipboard requires read_files_async");
+  });
+}
+
+void GtkClipboardHost::writeFiles(NvSurfaceToken /*surface*/, const std::vector<std::string>& paths) {
+  std::string uri_list = nv::clipboard_detail::encode_uri_list_utf8(paths);
+  std::vector<std::string> owned = paths;
+  nv::os_modules::run_sync_on_gtk_main(
+      gate_, [this, uri_list = std::move(uri_list), owned = std::move(owned)]() mutable {
+        GdkClipboard* cb = clipboard();
+        if (cb == nullptr) {
+          throw nv::host::DirectError(NV_MOD_UNSUPPORTED, "GDK clipboard unavailable (no display)");
+        }
+        GBytes* bytes = g_bytes_new(uri_list.data(), uri_list.size());
+        GdkContentProvider* provider = gdk_content_provider_new_for_bytes("text/uri-list", bytes);
+        g_bytes_unref(bytes);
+        gdk_clipboard_set_content(cb, provider);
+        g_object_unref(provider);
+        std::lock_guard<std::mutex> lock(state_->mu);
+        state_->clear_local_unlocked();
+        state_->local_files = std::move(owned);
+      });
+}
+
+void GtkClipboardHost::readFilesAsync(
+    NvSurfaceToken /*surface*/,
+    uint64_t request_id,
+    std::function<void(int32_t, std::optional<std::vector<std::string>>)> on_done) {
+  static const char* const kUriMimes[] = {"text/uri-list", nullptr};
+  dispatch_mime_read_async(
+      state_, gate_, display_, request_id, nv::hybrid::ClipboardFormat::FileList, kUriMimes,
+      4u * 1024u * 1024u,
+      [](State& s) -> std::optional<std::vector<uint8_t>> {
+        if (!s.local_files.has_value()) return std::nullopt;
+        const std::string encoded = nv::clipboard_detail::encode_uri_list_utf8(*s.local_files);
+        return std::vector<uint8_t>(encoded.begin(), encoded.end());
+      },
+      [on_done = std::move(on_done)](int32_t status, std::optional<std::vector<uint8_t>> data) {
+        if (!on_done) return;
+        if (status != NV_MOD_OK || !data.has_value()) {
+          on_done(status, std::nullopt);
+          return;
+        }
+        try {
+          on_done(NV_MOD_OK, nv::clipboard_detail::decode_uri_list_utf8(*data));
+        } catch (const nv::host::DirectError& e) {
+          on_done(e.code() < 0 ? e.code() : NV_MOD_CODEC, std::nullopt);
+        } catch (...) {
+          on_done(NV_MOD_CODEC, std::nullopt);
+        }
+      });
+}
+
+void GtkClipboardHost::writeFilesAsync(
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    const std::vector<std::string>& paths,
+    std::function<void(int32_t)> on_done) {
+  {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    if (state_->tombstones.consume_unlocked(request_id)) {
+      if (on_done) on_done(NV_MOD_CANCELLED);
+      return;
+    }
+  }
+  try {
+    writeFiles(surface, paths);
+    if (on_done) on_done(NV_MOD_OK);
+  } catch (const nv::host::DirectError& e) {
+    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
+  } catch (...) {
+    if (on_done) on_done(NV_MOD_INTERNAL_ERROR);
   }
 }
 

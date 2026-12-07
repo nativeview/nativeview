@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/ffi.dart' show NvSurfaceToken;
@@ -42,6 +43,70 @@ abstract interface class ClipboardPlatformAdapter {
 
   /// Asynchronously writes multiple rich representations simultaneously.
   Future<void> writeRichAsync(RichClipboardPayload payload);
+
+  /// Synchronously reads raw PNG bytes (`null` when clipboard has no image).
+  Uint8List? readImagePngSync();
+
+  /// Synchronously writes validated PNG bytes to the clipboard.
+  void writeImagePngSync(Uint8List png);
+
+  /// Asynchronously reads raw PNG bytes (`null` when clipboard has no image).
+  Future<Uint8List?> readImagePngAsync();
+
+  /// Asynchronously writes validated PNG bytes to the clipboard.
+  Future<void> writeImagePngAsync(Uint8List png);
+
+  /// Synchronously reads clipboard file paths (`null` when clipboard has no files).
+  List<String>? readFilesSync();
+
+  /// Synchronously writes clipboard file paths.
+  void writeFilesSync(List<String> paths);
+
+  /// Asynchronously reads clipboard file paths (`null` when clipboard has no files).
+  Future<List<String>?> readFilesAsync();
+
+  /// Asynchronously writes clipboard file paths.
+  Future<void> writeFilesAsync(List<String> paths);
+}
+
+const int _maxImagePngBytes = 64 * 1024 * 1024;
+const int _maxFileListCount = 4096;
+const List<int> _pngSignature = <int>[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+/// Validates PNG bytes per the shared NV clipboard contract (8-byte PNG signature & <= 64 MiB).
+void validateClipboardPng(Uint8List png) {
+  if (png.length < _pngSignature.length || png.length > _maxImagePngBytes) {
+    throw DirectException(
+      ModStatus.invalidArg.code,
+      'clipboard PNG must be between 8 bytes and 64 MiB',
+    );
+  }
+  for (var i = 0; i < _pngSignature.length; i++) {
+    if (png[i] != _pngSignature[i]) {
+      throw DirectException(
+        ModStatus.invalidArg.code,
+        'clipboard PNG does not start with valid PNG signature',
+      );
+    }
+  }
+}
+
+/// Validates a file-path list per the shared NV clipboard contract (1..=4096 non-empty, no NULs).
+void validateClipboardFiles(List<String> paths) {
+  if (paths.isEmpty || paths.length > _maxFileListCount) {
+    throw DirectException(
+      ModStatus.invalidArg.code,
+      'clipboard file list must contain 1..=$_maxFileListCount entries',
+    );
+  }
+  for (final p in paths) {
+    if (p.isEmpty || p.contains('\u0000')) {
+      throw DirectException(
+        ModStatus.invalidArg.code,
+        'clipboard file path must be non-empty and contain no NUL bytes',
+      );
+    }
+  }
 }
 
 /// Validates clipboard UTF-8 text per the shared NV clipboard contract (rejects embedded NULs).
@@ -116,6 +181,102 @@ final class UnsupportedClipboardAdapter implements ClipboardPlatformAdapter {
   Future<void> writeRichAsync(RichClipboardPayload payload) => Future<void>.error(
         DirectException(ModStatus.unsupported.code, 'no OS clipboard adapter bound'),
       );
+
+  @override
+  Uint8List? readImagePngSync() => _unsupported();
+
+  @override
+  void writeImagePngSync(Uint8List png) => _unsupported();
+
+  @override
+  Future<Uint8List?> readImagePngAsync() => Future<Uint8List?>.error(
+        DirectException(ModStatus.unsupported.code, 'no OS clipboard adapter bound'),
+      );
+
+  @override
+  Future<void> writeImagePngAsync(Uint8List png) => Future<void>.error(
+        DirectException(ModStatus.unsupported.code, 'no OS clipboard adapter bound'),
+      );
+
+  @override
+  List<String>? readFilesSync() => _unsupported();
+
+  @override
+  void writeFilesSync(List<String> paths) => _unsupported();
+
+  @override
+  Future<List<String>?> readFilesAsync() => Future<List<String>?>.error(
+        DirectException(ModStatus.unsupported.code, 'no OS clipboard adapter bound'),
+      );
+
+  @override
+  Future<void> writeFilesAsync(List<String> paths) => Future<void>.error(
+        DirectException(ModStatus.unsupported.code, 'no OS clipboard adapter bound'),
+      );
+}
+
+/// Reusable mixin for adapters backed by text-only OS/framework APIs (e.g. Flutter `services.Clipboard`).
+mixin UnsupportedBinaryClipboardMixin implements ClipboardPlatformAdapter {
+  Never _unsupportedBinary(String op) => throw DirectException(
+        ModStatus.unsupported.code,
+        'clipboard adapter only supports text formats ($op unavailable)',
+      );
+
+  @override
+  Uint8List? readImagePngSync() => _unsupportedBinary('read_image_png');
+
+  @override
+  void writeImagePngSync(Uint8List png) {
+    validateClipboardPng(png);
+    _unsupportedBinary('write_image_png');
+  }
+
+  @override
+  Future<Uint8List?> readImagePngAsync() => Future<Uint8List?>.error(
+        DirectException(
+          ModStatus.unsupported.code,
+          'clipboard adapter only supports text formats (read_image_png_async unavailable)',
+        ),
+      );
+
+  @override
+  Future<void> writeImagePngAsync(Uint8List png) {
+    validateClipboardPng(png);
+    return Future<void>.error(
+      DirectException(
+        ModStatus.unsupported.code,
+        'clipboard adapter only supports text formats (write_image_png_async unavailable)',
+      ),
+    );
+  }
+
+  @override
+  List<String>? readFilesSync() => _unsupportedBinary('read_files');
+
+  @override
+  void writeFilesSync(List<String> paths) {
+    validateClipboardFiles(paths);
+    _unsupportedBinary('write_files');
+  }
+
+  @override
+  Future<List<String>?> readFilesAsync() => Future<List<String>?>.error(
+        DirectException(
+          ModStatus.unsupported.code,
+          'clipboard adapter only supports text formats (read_files_async unavailable)',
+        ),
+      );
+
+  @override
+  Future<void> writeFilesAsync(List<String> paths) {
+    validateClipboardFiles(paths);
+    return Future<void>.error(
+      DirectException(
+        ModStatus.unsupported.code,
+        'clipboard adapter only supports text formats (write_files_async unavailable)',
+      ),
+    );
+  }
 }
 
 /// Opt-in in-memory clipboard adapter for deterministic headless VM tests (never a default fallback).
@@ -129,6 +290,8 @@ final class InMemoryClipboardAdapter implements ClipboardPlatformAdapter {
             : RichClipboardPayload(plainText: initialText, html: null, rtf: null);
 
   RichClipboardPayload? _payload;
+  Uint8List? _png;
+  List<String>? _files;
 
   /// Optional test hook overriding [readTextAsync] (e.g. to inject latency for cancellation tests).
   Future<String?> Function(String? currentText)? asyncReadHook;
@@ -143,6 +306,8 @@ final class InMemoryClipboardAdapter implements ClipboardPlatformAdapter {
   void writeTextSync(String text) {
     validateClipboardText(text);
     _payload = RichClipboardPayload(plainText: text, html: null, rtf: null);
+    _png = null;
+    _files = null;
   }
 
   @override
@@ -151,6 +316,8 @@ final class InMemoryClipboardAdapter implements ClipboardPlatformAdapter {
   @override
   void clearSync() {
     _payload = null;
+    _png = null;
+    _files = null;
   }
 
   @override
@@ -170,6 +337,8 @@ final class InMemoryClipboardAdapter implements ClipboardPlatformAdapter {
       return hook(text);
     }
     _payload = RichClipboardPayload(plainText: text, html: null, rtf: null);
+    _png = null;
+    _files = null;
     return Future<void>.value();
   }
 
@@ -180,18 +349,19 @@ final class InMemoryClipboardAdapter implements ClipboardPlatformAdapter {
   void writeRichSync(RichClipboardPayload payload) {
     validateRichClipboardPayload(payload);
     _payload = payload;
+    _png = null;
+    _files = null;
   }
 
   @override
-  bool hasFormatSync(ClipboardFormat format) {
-    final p = _payload;
-    if (p == null) return false;
-    return switch (format) {
-      ClipboardFormat.plainText => p.plainText != null && p.plainText!.isNotEmpty,
-      ClipboardFormat.html => p.html != null && p.html!.isNotEmpty,
-      ClipboardFormat.rtf => p.rtf != null && p.rtf!.isNotEmpty,
-    };
-  }
+  bool hasFormatSync(ClipboardFormat format) => switch (format) {
+        ClipboardFormat.plainText =>
+          _payload?.plainText != null && _payload!.plainText!.isNotEmpty,
+        ClipboardFormat.html => _payload?.html != null && _payload!.html!.isNotEmpty,
+        ClipboardFormat.rtf => _payload?.rtf != null && _payload!.rtf!.isNotEmpty,
+        ClipboardFormat.imagePng => _png != null && _png!.length >= _pngSignature.length,
+        ClipboardFormat.fileList => _files != null && _files!.isNotEmpty,
+      };
 
   @override
   Future<RichClipboardPayload?> readRichAsync() => Future<RichClipboardPayload?>.value(_payload);
@@ -200,6 +370,48 @@ final class InMemoryClipboardAdapter implements ClipboardPlatformAdapter {
   Future<void> writeRichAsync(RichClipboardPayload payload) {
     validateRichClipboardPayload(payload);
     _payload = payload;
+    _png = null;
+    _files = null;
+    return Future<void>.value();
+  }
+
+  @override
+  Uint8List? readImagePngSync() => _png == null ? null : Uint8List.fromList(_png!);
+
+  @override
+  void writeImagePngSync(Uint8List png) {
+    validateClipboardPng(png);
+    _payload = null;
+    _files = null;
+    _png = Uint8List.fromList(png);
+  }
+
+  @override
+  Future<Uint8List?> readImagePngAsync() => Future<Uint8List?>.value(readImagePngSync());
+
+  @override
+  Future<void> writeImagePngAsync(Uint8List png) {
+    writeImagePngSync(png);
+    return Future<void>.value();
+  }
+
+  @override
+  List<String>? readFilesSync() => _files == null ? null : List<String>.of(_files!);
+
+  @override
+  void writeFilesSync(List<String> paths) {
+    validateClipboardFiles(paths);
+    _payload = null;
+    _png = null;
+    _files = List<String>.of(paths);
+  }
+
+  @override
+  Future<List<String>?> readFilesAsync() => Future<List<String>?>.value(readFilesSync());
+
+  @override
+  Future<void> writeFilesAsync(List<String> paths) {
+    writeFilesSync(paths);
     return Future<void>.value();
   }
 }
@@ -327,6 +539,54 @@ final class DartClipboardHost extends HybridClipboardHost {
       _runCancellable<void>(requestId, () {
         validateRichClipboardPayload(payload);
         return _adapter.writeRichAsync(payload);
+      });
+
+  @override
+  Uint8List? readImagePng(NvSurfaceToken surface) => _adapter.readImagePngSync();
+
+  @override
+  void writeImagePng(NvSurfaceToken surface, Uint8List png) {
+    validateClipboardPng(png);
+    _adapter.writeImagePngSync(png);
+  }
+
+  @override
+  Future<Uint8List?> readImagePngAsync(NvSurfaceToken surface, {int requestId = 0}) =>
+      _runCancellable<Uint8List?>(requestId, _adapter.readImagePngAsync);
+
+  @override
+  Future<void> writeImagePngAsync(
+    NvSurfaceToken surface,
+    Uint8List png, {
+    int requestId = 0,
+  }) =>
+      _runCancellable<void>(requestId, () {
+        validateClipboardPng(png);
+        return _adapter.writeImagePngAsync(png);
+      });
+
+  @override
+  List<String>? readFiles(NvSurfaceToken surface) => _adapter.readFilesSync();
+
+  @override
+  void writeFiles(NvSurfaceToken surface, List<String> paths) {
+    validateClipboardFiles(paths);
+    _adapter.writeFilesSync(paths);
+  }
+
+  @override
+  Future<List<String>?> readFilesAsync(NvSurfaceToken surface, {int requestId = 0}) =>
+      _runCancellable<List<String>?>(requestId, _adapter.readFilesAsync);
+
+  @override
+  Future<void> writeFilesAsync(
+    NvSurfaceToken surface,
+    List<String> paths, {
+    int requestId = 0,
+  }) =>
+      _runCancellable<void>(requestId, () {
+        validateClipboardFiles(paths);
+        return _adapter.writeFilesAsync(paths);
       });
 
   @override

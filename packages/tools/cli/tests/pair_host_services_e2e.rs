@@ -93,6 +93,22 @@ impl DirectClipboardOps for PendingCancelClipboard {
     fn has_format(&self, format: nativeview_clipboard::ClipboardFormat) -> Result<bool, NvModStatus> {
         self.mem.has_format(format)
     }
+
+    fn read_image_png(&self) -> Result<Option<Vec<u8>>, NvModStatus> {
+        self.mem.read_image_png()
+    }
+
+    fn write_image_png(&self, png: &[u8]) -> Result<(), NvModStatus> {
+        self.mem.write_image_png(png)
+    }
+
+    fn read_files(&self) -> Result<Option<Vec<String>>, NvModStatus> {
+        self.mem.read_files()
+    }
+
+    fn write_files(&self, paths: Vec<String>) -> Result<(), NvModStatus> {
+        self.mem.write_files(paths)
+    }
 }
 
 impl ClipboardAsyncBackend for PendingCancelClipboard {

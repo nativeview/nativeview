@@ -653,7 +653,7 @@
       {
         "id": "clipboard",
         "category": "os-service",
-        "level": "L1",
+        "level": "L2",
         "direct_spec": true,
         "interface_id": "0x0010",
         "leaves": {
@@ -667,9 +667,8 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Direct-FFI plain-text and multi-format rich clipboard (UTF-8 plain text, HTML with Windows CF_HTML framing, and RTF) across Apple NSPasteboard/UIPasteboard, Android ClipboardManager, Dart/Flutter, Win32 CF_UNICODETEXT/HTML Format/RTF, Linux Wayland/X11, GTK4 GdkClipboard, Qt 6 QClipboard, and browser navigator.clipboard.",
+        "summary": "Direct-FFI plain-text, multi-format rich (UTF-8 plain text, HTML with Windows CF_HTML framing, RTF), PNG image (`ImagePng`), and file-list (`FileList`) clipboard across Apple NSPasteboard/UIPasteboard, Android ClipboardManager, Dart/Flutter, Win32 CF_UNICODETEXT/HTML Format/RTF/PNG/CF_HDROP, Linux Wayland/X11, GTK4 GdkClipboard, Qt 6 QClipboard, and browser navigator.clipboard.",
         "gaps": [
-          "Image and file-list clipboard formats remain open.",
           "Live Windows MSVC Win32 clipboard verification pending off-machine."
         ]
       },

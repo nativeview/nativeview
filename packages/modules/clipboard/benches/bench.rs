@@ -63,6 +63,24 @@ mod native {
         fn has_format(&self, _format: nativeview_clipboard::ClipboardFormat) -> Result<bool, NvModStatus> {
             Ok(self.has.load(Ordering::Relaxed))
         }
+
+        fn read_image_png(&self) -> Result<Option<Vec<u8>>, NvModStatus> {
+            Ok(None)
+        }
+
+        fn write_image_png(&self, png: &[u8]) -> Result<(), NvModStatus> {
+            self.has.store(!png.is_empty(), Ordering::Relaxed);
+            Ok(())
+        }
+
+        fn read_files(&self) -> Result<Option<Vec<String>>, NvModStatus> {
+            Ok(None)
+        }
+
+        fn write_files(&self, paths: Vec<String>) -> Result<(), NvModStatus> {
+            self.has.store(!paths.is_empty(), Ordering::Relaxed);
+            Ok(())
+        }
     }
 
     impl ClipboardAsyncBackend for BenchClipboard {}

@@ -10,6 +10,71 @@ use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
 
 use crate::linux_proto::MAX_REMOTE_CLIPBOARD_BYTES;
+use crate::spec::ClipboardFormat;
+
+pub(crate) struct Atoms {
+    pub(crate) clipboard: Atom,
+    pub(crate) utf8_string: Atom,
+    pub(crate) text_plain_utf8: Atom,
+    pub(crate) text_plain: Atom,
+    pub(crate) string: Atom,
+    pub(crate) text_html: Atom,
+    pub(crate) text_rtf: Atom,
+    pub(crate) app_rtf: Atom,
+    pub(crate) image_png: Atom,
+    pub(crate) text_uri_list: Atom,
+    pub(crate) targets: Atom,
+    pub(crate) incr: Atom,
+    pub(crate) property: Atom,
+}
+
+impl Atoms {
+    pub(crate) fn intern(conn: &RustConnection) -> Result<Self, ServiceError> {
+        let intern_one = |name: &[u8]| -> Result<Atom, ServiceError> {
+            Ok(conn
+                .intern_atom(false, name)
+                .map_err(|e| x11_io("intern_atom", e))?
+                .reply()
+                .map_err(|e| x11_io("intern_atom reply", e))?
+                .atom)
+        };
+        Ok(Self {
+            clipboard: intern_one(b"CLIPBOARD")?,
+            utf8_string: intern_one(b"UTF8_STRING")?,
+            text_plain_utf8: intern_one(b"text/plain;charset=utf-8")?,
+            text_plain: intern_one(b"text/plain")?,
+            string: Atom::from(AtomEnum::STRING),
+            text_html: intern_one(b"text/html")?,
+            text_rtf: intern_one(b"text/rtf")?,
+            app_rtf: intern_one(b"application/rtf")?,
+            image_png: intern_one(b"image/png")?,
+            text_uri_list: intern_one(b"text/uri-list")?,
+            targets: intern_one(b"TARGETS")?,
+            incr: intern_one(b"INCR")?,
+            property: intern_one(b"NV_CLIPBOARD_DATA")?,
+        })
+    }
+
+    pub(crate) fn format_for_atom(&self, atom: Atom) -> Option<ClipboardFormat> {
+        if atom == self.utf8_string
+            || atom == self.text_plain_utf8
+            || atom == self.text_plain
+            || atom == self.string
+        {
+            Some(ClipboardFormat::PlainText)
+        } else if atom == self.text_html {
+            Some(ClipboardFormat::Html)
+        } else if atom == self.text_rtf || atom == self.app_rtf {
+            Some(ClipboardFormat::Rtf)
+        } else if atom == self.image_png {
+            Some(ClipboardFormat::ImagePng)
+        } else if atom == self.text_uri_list {
+            Some(ClipboardFormat::FileList)
+        } else {
+            None
+        }
+    }
+}
 
 pub(crate) fn x11_io<E: core::fmt::Display>(ctx: &str, err: E) -> ServiceError {
     ServiceError::IoError(format!("X11 {ctx}: {err}"))

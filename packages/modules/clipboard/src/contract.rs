@@ -15,6 +15,15 @@ use nativeview_host_services::ServiceError;
 
 use crate::spec::{ClipboardContract, ClipboardFormat, RichClipboardPayload};
 
+/// Standard 8-byte PNG file signature (`\x89PNG\r\n\x1a\n`).
+pub const PNG_SIGNATURE: [u8; 8] = *b"\x89PNG\r\n\x1a\n";
+
+/// Maximum PNG image clipboard payload size in bytes (64 MiB).
+pub const MAX_IMAGE_PNG_BYTES: usize = 64 * 1024 * 1024;
+
+/// Maximum number of file entries accepted in a single clipboard file list.
+pub const MAX_FILE_LIST_COUNT: usize = 4_096;
+
 /// Clipboard's spec contract (`contract = "crate::ClipboardRules"`): every write is validated once,
 /// in Rust, for every platform leaf and every in-process caller.
 #[derive(Debug, Clone, Copy, Default)]
@@ -62,6 +71,103 @@ impl ClipboardContract for ClipboardRules {
             }
         }
     }
+
+    #[inline]
+    fn write_image_png(
+        png: &[u8],
+        mut next: impl FnMut(&[u8]) -> Result<(), NvModStatus>,
+    ) -> Result<(), NvModStatus> {
+        next(validate_clipboard_png(png)?)
+    }
+
+    #[inline]
+    fn write_image_png_async(
+        png: &[u8],
+        on_done: Done,
+        next: impl FnOnce(&[u8], Done) -> Option<u64>,
+    ) -> Option<u64> {
+        match validate_clipboard_png(png) {
+            Ok(png) => next(png, on_done),
+            Err(e) => {
+                on_done(Err(e.into()));
+                None
+            }
+        }
+    }
+
+    #[inline]
+    fn write_files(
+        paths: Vec<String>,
+        mut next: impl FnMut(Vec<String>) -> Result<(), NvModStatus>,
+    ) -> Result<(), NvModStatus> {
+        validate_clipboard_files(&paths)?;
+        next(paths)
+    }
+
+    #[inline]
+    fn write_files_async(
+        paths: Vec<String>,
+        on_done: Done,
+        next: impl FnOnce(Vec<String>, Done) -> Option<u64>,
+    ) -> Option<u64> {
+        match validate_clipboard_files(&paths) {
+            Ok(_) => next(paths, on_done),
+            Err(e) => {
+                on_done(Err(e.into()));
+                None
+            }
+        }
+    }
+}
+
+/// Validates PNG image bytes before writing to an OS or shadow clipboard.
+///
+/// Requires the standard 8-byte PNG signature (`\x89PNG\r\n\x1a\n`) and enforces
+/// [`MAX_IMAGE_PNG_BYTES`]. Zero-allocation on the valid fast path.
+#[inline]
+pub fn validate_clipboard_png(png: &[u8]) -> Result<&[u8], ServiceError> {
+    if png.len() < PNG_SIGNATURE.len() || !png.starts_with(&PNG_SIGNATURE) {
+        return Err(ServiceError::InvalidArg(
+            "clipboard PNG image must start with the 8-byte PNG signature".to_owned(),
+        ));
+    }
+    if png.len() > MAX_IMAGE_PNG_BYTES {
+        return Err(ServiceError::InvalidArg(
+            "clipboard PNG image exceeds maximum allowed byte size".to_owned(),
+        ));
+    }
+    Ok(png)
+}
+
+/// Validates a file-path / `file://` URI list before writing to an OS or shadow clipboard.
+///
+/// Requires a non-empty list with at most [`MAX_FILE_LIST_COUNT`] entries, each non-empty and
+/// containing zero embedded NUL bytes. Zero-allocation on the valid fast path.
+#[inline]
+pub fn validate_clipboard_files(paths: &[String]) -> Result<&[String], ServiceError> {
+    if paths.is_empty() {
+        return Err(ServiceError::InvalidArg(
+            "clipboard file list must not be empty".to_owned(),
+        ));
+    }
+    if paths.len() > MAX_FILE_LIST_COUNT {
+        return Err(ServiceError::InvalidArg(
+            "clipboard file list exceeds maximum entry count".to_owned(),
+        ));
+    }
+    for path in paths {
+        if path.is_empty() {
+            return Err(ServiceError::InvalidArg(
+                "clipboard file path must not be empty".to_owned(),
+            ));
+        }
+        if path.as_bytes().contains(&0) {
+            return Err(ServiceError::InvalidArg(
+                "clipboard file path must not contain NUL bytes".to_owned(),
+            ));
+        }
+    }
+    Ok(paths)
 }
 
 /// Validates plain-text clipboard input before writing to an OS or shadow clipboard.
@@ -119,6 +225,7 @@ pub fn payload_has_format(payload: Option<&RichClipboardPayload>, format: Clipbo
         ClipboardFormat::PlainText => has_non_empty_text(p.plain_text.as_deref()),
         ClipboardFormat::Html => p.html.as_deref().is_some_and(|s| !s.is_empty()),
         ClipboardFormat::Rtf => p.rtf.as_deref().is_some_and(|s| !s.is_empty()),
+        ClipboardFormat::ImagePng | ClipboardFormat::FileList => false,
     }
 }
 
@@ -167,5 +274,40 @@ mod tests {
         assert!(!has_non_empty_text(Some("")));
         assert!(has_non_empty_text(Some(" ")));
         assert!(has_non_empty_text(Some("🚀")));
+    }
+
+    #[test]
+    fn png_and_file_list_validation_rules() {
+        let mut valid_png = PNG_SIGNATURE.to_vec();
+        valid_png.extend_from_slice(&[0u8; 16]);
+        assert!(validate_clipboard_png(&valid_png).is_ok());
+        assert!(matches!(validate_clipboard_png(&[]), Err(ServiceError::InvalidArg(_))));
+        assert!(matches!(
+            validate_clipboard_png(b"\x89PNG\r\n\x1a"),
+            Err(ServiceError::InvalidArg(_))
+        ));
+        assert!(matches!(
+            validate_clipboard_png(b"GIF89a\x00\x00\x01\x00"),
+            Err(ServiceError::InvalidArg(_))
+        ));
+
+        let files = vec!["/tmp/a.png".to_owned(), "file:///tmp/b%20c.txt".to_owned()];
+        assert!(validate_clipboard_files(&files).is_ok());
+        assert!(matches!(validate_clipboard_files(&[]), Err(ServiceError::InvalidArg(_))));
+        assert!(matches!(
+            validate_clipboard_files(&[String::new()]),
+            Err(ServiceError::InvalidArg(_))
+        ));
+        assert!(matches!(
+            validate_clipboard_files(&["/tmp/bad\0path".to_owned()]),
+            Err(ServiceError::InvalidArg(_))
+        ));
+        let too_many: Vec<String> = (0..=MAX_FILE_LIST_COUNT)
+            .map(|i| format!("/tmp/f{i}"))
+            .collect();
+        assert!(matches!(
+            validate_clipboard_files(&too_many),
+            Err(ServiceError::InvalidArg(_))
+        ));
     }
 }

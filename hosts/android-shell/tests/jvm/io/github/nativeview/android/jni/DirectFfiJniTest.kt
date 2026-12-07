@@ -90,10 +90,12 @@ fun main(args: Array<String>) {
 
     val clipImpl = object : HybridClipboardHost {
         private var current: String? = null
+        private var currentPng: ByteArray? = null
+        private var currentFiles: List<String>? = null
         override fun readText(surfaceToken: Long): String? = current
         override fun writeText(surfaceToken: Long, text: String) { current = text }
         override fun hasText(surfaceToken: Long): Boolean = current != null
-        override fun clear(surfaceToken: Long) { current = null }
+        override fun clear(surfaceToken: Long) { current = null; currentPng = null; currentFiles = null }
         override fun readTextAsync(surfaceToken: Long, requestId: Long, onDone: (Int, String?) -> Unit) {
             onDone(WireCodec.ModStatus.OK.code, current)
         }
@@ -106,13 +108,35 @@ fun main(args: Array<String>) {
         override fun writeRich(surfaceToken: Long, payload: RichClipboardPayload) {
             current = payload.plainText ?: payload.html ?: payload.rtf
         }
-        override fun hasFormat(surfaceToken: Long, format: ClipboardFormat): Boolean =
-            format == ClipboardFormat.PlainText && !current.isNullOrEmpty()
+        override fun hasFormat(surfaceToken: Long, format: ClipboardFormat): Boolean = when (format) {
+            ClipboardFormat.PlainText -> !current.isNullOrEmpty()
+            ClipboardFormat.ImagePng -> currentPng != null
+            ClipboardFormat.FileList -> !currentFiles.isNullOrEmpty()
+            else -> false
+        }
         override fun readRichAsync(surfaceToken: Long, requestId: Long, onDone: (Int, RichClipboardPayload?) -> Unit) {
             onDone(WireCodec.ModStatus.OK.code, readRich(surfaceToken))
         }
         override fun writeRichAsync(surfaceToken: Long, requestId: Long, payload: RichClipboardPayload, onDone: (Int) -> Unit) {
             writeRich(surfaceToken, payload)
+            onDone(WireCodec.ModStatus.OK.code)
+        }
+        override fun readImagePng(surfaceToken: Long): ByteArray? = currentPng?.copyOf()
+        override fun writeImagePng(surfaceToken: Long, png: ByteArray) { currentPng = png.copyOf() }
+        override fun readImagePngAsync(surfaceToken: Long, requestId: Long, onDone: (Int, ByteArray?) -> Unit) {
+            onDone(WireCodec.ModStatus.OK.code, currentPng?.copyOf())
+        }
+        override fun writeImagePngAsync(surfaceToken: Long, requestId: Long, png: ByteArray, onDone: (Int) -> Unit) {
+            currentPng = png.copyOf()
+            onDone(WireCodec.ModStatus.OK.code)
+        }
+        override fun readFiles(surfaceToken: Long): List<String>? = currentFiles?.toList()
+        override fun writeFiles(surfaceToken: Long, paths: List<String>) { currentFiles = paths.toList() }
+        override fun readFilesAsync(surfaceToken: Long, requestId: Long, onDone: (Int, List<String>?) -> Unit) {
+            onDone(WireCodec.ModStatus.OK.code, currentFiles?.toList())
+        }
+        override fun writeFilesAsync(surfaceToken: Long, requestId: Long, paths: List<String>, onDone: (Int) -> Unit) {
+            currentFiles = paths.toList()
             onDone(WireCodec.ModStatus.OK.code)
         }
         override fun cancel(surfaceToken: Long, requestId: Long) {

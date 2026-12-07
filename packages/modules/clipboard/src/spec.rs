@@ -7,6 +7,8 @@ pub mod ffi {
         PlainText = 1,
         Html = 2,
         Rtf = 3,
+        ImagePng = 4,
+        FileList = 5,
     }
 
     /// Multi-format rich clipboard payload (plain UTF-8 text + optional HTML and RTF).
@@ -55,6 +57,22 @@ pub mod ffi {
         async fn read_rich_async(&self) -> Result<Option<RichClipboardPayload>, NvModStatus>;
         /// Asynchronously writes multiple rich representations simultaneously.
         async fn write_rich_async(&self, payload: RichClipboardPayload) -> Result<(), NvModStatus>;
+        /// Reads raw PNG image bytes from the system clipboard (`Ok(None)` when absent).
+        fn read_image_png(&self) -> Result<Option<Vec<u8>>, NvModStatus>;
+        /// Writes raw PNG image bytes into the system clipboard.
+        fn write_image_png(&self, png: Vec<u8>) -> Result<(), NvModStatus>;
+        /// Asynchronously reads raw PNG image bytes from the system clipboard (`Ok(None)` when absent).
+        async fn read_image_png_async(&self) -> Result<Option<Vec<u8>>, NvModStatus>;
+        /// Asynchronously writes raw PNG image bytes into the system clipboard.
+        async fn write_image_png_async(&self, png: Vec<u8>) -> Result<(), NvModStatus>;
+        /// Reads copied file paths or `file://` URIs from the system clipboard (`Ok(None)` when absent).
+        fn read_files(&self) -> Result<Option<Vec<String>>, NvModStatus>;
+        /// Writes file paths or `file://` URIs into the system clipboard.
+        fn write_files(&self, paths: Vec<String>) -> Result<(), NvModStatus>;
+        /// Asynchronously reads copied file paths or `file://` URIs from the system clipboard.
+        async fn read_files_async(&self) -> Result<Option<Vec<String>>, NvModStatus>;
+        /// Asynchronously writes file paths or `file://` URIs into the system clipboard.
+        async fn write_files_async(&self, paths: Vec<String>) -> Result<(), NvModStatus>;
     }
 }
 pub use ffi::*;

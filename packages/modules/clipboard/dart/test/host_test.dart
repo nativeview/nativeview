@@ -169,6 +169,51 @@ void main() {
     );
     host.clear(nvSurfaceToken());
     expect(host.readRich(nvSurfaceToken()), isNull);
+
+    // ImagePng round-trip + validation + async + pre-cancel.
+    final samplePng = Uint8List.fromList(<int>[
+      0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+      0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    ]);
+    expect(
+      () => host.writeImagePng(nvSurfaceToken(), Uint8List.fromList(<int>[1, 2, 3, 4])),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+    host.writeImagePng(nvSurfaceToken(), samplePng);
+    expect(host.hasFormat(nvSurfaceToken(), ClipboardFormat.imagePng), isTrue);
+    expect(host.hasFormat(nvSurfaceToken(), ClipboardFormat.fileList), isFalse);
+    expect(host.readImagePng(nvSurfaceToken()), samplePng);
+    expect(await host.readImagePngAsync(nvSurfaceToken(), requestId: 20), samplePng);
+    host.cancel(21);
+    await expectLater(
+      host.readImagePngAsync(nvSurfaceToken(), requestId: 21),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.cancelled.code)),
+    );
+
+    // FileList round-trip + validation + async + pre-cancel.
+    const files = <String>['/tmp/hello world.txt', '/tmp/café/report.pdf'];
+    expect(
+      () => host.writeFiles(nvSurfaceToken(), const <String>[]),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+    expect(
+      () => host.writeFiles(nvSurfaceToken(), const <String>['/tmp/bad\u0000name']),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+    host.writeFiles(nvSurfaceToken(), files);
+    expect(host.hasFormat(nvSurfaceToken(), ClipboardFormat.fileList), isTrue);
+    expect(host.hasFormat(nvSurfaceToken(), ClipboardFormat.imagePng), isFalse);
+    expect(host.readFiles(nvSurfaceToken()), files);
+    expect(await host.readFilesAsync(nvSurfaceToken(), requestId: 22), files);
+    host.cancel(23);
+    await expectLater(
+      host.writeFilesAsync(nvSurfaceToken(), files, requestId: 23),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.cancelled.code)),
+    );
+
+    host.clear(nvSurfaceToken());
+    expect(host.hasFormat(nvSurfaceToken(), ClipboardFormat.fileList), isFalse);
+    expect(host.readFiles(nvSurfaceToken()), isNull);
   });
 
   test('ClipboardHostRegistration FFI thunks, async completion, and post-close suppression', () async {

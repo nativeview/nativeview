@@ -8,9 +8,12 @@ use nativeview_clipboard::spec::wire::{
 use nativeview_clipboard::{
     box_clipboard_host_ops, ClipboardAsyncBackend, ClipboardBackend, ClipboardFormat,
     ClipboardService, DirectClipboardClient, MemoryClipboard, RichClipboardPayload, METHOD_CLEAR,
-    METHOD_HAS_FORMAT, METHOD_HAS_TEXT, METHOD_READ_RICH, METHOD_READ_RICH_ASYNC, METHOD_READ_TEXT,
-    METHOD_READ_TEXT_ASYNC, METHOD_WRITE_RICH, METHOD_WRITE_RICH_ASYNC, METHOD_WRITE_TEXT,
-    METHOD_WRITE_TEXT_ASYNC, NV_MOD_CLIPBOARD_SERVICE_ID,
+    METHOD_HAS_FORMAT, METHOD_HAS_TEXT, METHOD_READ_FILES, METHOD_READ_FILES_ASYNC,
+    METHOD_READ_IMAGE_PNG, METHOD_READ_IMAGE_PNG_ASYNC, METHOD_READ_RICH, METHOD_READ_RICH_ASYNC,
+    METHOD_READ_TEXT, METHOD_READ_TEXT_ASYNC, METHOD_WRITE_FILES, METHOD_WRITE_FILES_ASYNC,
+    METHOD_WRITE_IMAGE_PNG, METHOD_WRITE_IMAGE_PNG_ASYNC, METHOD_WRITE_RICH,
+    METHOD_WRITE_RICH_ASYNC, METHOD_WRITE_TEXT, METHOD_WRITE_TEXT_ASYNC,
+    NV_MOD_CLIPBOARD_SERVICE_ID,
 };
 use nativeview_host_services::ServiceSlotsBuilder;
 
@@ -166,6 +169,18 @@ fn clipboard_wire_roundtrip_async_and_adversarial_fuzz() {
         fn has_format(&self, _: ClipboardFormat) -> Result<bool, NvModStatus> {
             Err(NvModStatus::PermissionDenied)
         }
+        fn read_image_png(&self) -> Result<Option<Vec<u8>>, NvModStatus> {
+            Err(NvModStatus::PermissionDenied)
+        }
+        fn write_image_png(&self, _: &[u8]) -> Result<(), NvModStatus> {
+            Err(NvModStatus::PermissionDenied)
+        }
+        fn read_files(&self) -> Result<Option<Vec<String>>, NvModStatus> {
+            Err(NvModStatus::PermissionDenied)
+        }
+        fn write_files(&self, _: Vec<String>) -> Result<(), NvModStatus> {
+            Err(NvModStatus::PermissionDenied)
+        }
     }
     impl ClipboardAsyncBackend for DeniedClipboard {}
     let denied_ops = box_clipboard_host_ops(Arc::new(DeniedClipboard));
@@ -213,6 +228,10 @@ fn clipboard_wire_roundtrip_async_and_adversarial_fuzz() {
             METHOD_READ_RICH,
             METHOD_WRITE_RICH,
             METHOD_HAS_FORMAT,
+            METHOD_READ_IMAGE_PNG,
+            METHOD_WRITE_IMAGE_PNG,
+            METHOD_READ_FILES,
+            METHOD_WRITE_FILES,
             99,
         ] {
             let _ = dispatch_clipboard_wire(&adapter, method, &buf, |_| {});
@@ -222,6 +241,10 @@ fn clipboard_wire_roundtrip_async_and_adversarial_fuzz() {
             METHOD_WRITE_TEXT_ASYNC,
             METHOD_READ_RICH_ASYNC,
             METHOD_WRITE_RICH_ASYNC,
+            METHOD_READ_IMAGE_PNG_ASYNC,
+            METHOD_WRITE_IMAGE_PNG_ASYNC,
+            METHOD_READ_FILES_ASYNC,
+            METHOD_WRITE_FILES_ASYNC,
             99,
         ] {
             dispatch_clipboard_wire_async(&adapter, async_method, &buf, Box::new(|_| {}));
@@ -304,4 +327,90 @@ fn clipboard_rich_multiformat_direct_slots_and_wire() {
 
     svc.clear().unwrap();
     assert_eq!(direct.read_rich().unwrap(), None);
+}
+
+#[test]
+fn clipboard_image_png_and_file_list_direct_slots_and_wire() {
+    let backend = Arc::new(MemoryClipboard::new());
+    let slots = ServiceSlotsBuilder::new()
+        .set_value(ClipboardService::new(backend.clone()))
+        .build();
+    let svc = slots.get::<ClipboardService>().expect("clipboard slot");
+    let owned_ops = svc.host_ops();
+    let direct = DirectClipboardClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+        .expect("valid host ops");
+    let wire = WireClipboardClient::new(DirectWireLoopback(backend));
+
+    let sample_png: Vec<u8> = vec![
+        0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, b'I', b'H', b'D', b'R',
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    ];
+
+    // Invalid PNG signature / truncated buffer rejected across all layers.
+    assert_eq!(svc.write_image_png(b"not-a-png"), Err(NvModStatus::InvalidArg));
+    assert_eq!(direct.write_image_png(b"\x89PNG"), Err(NvModStatus::InvalidArg));
+    assert_eq!(wire.write_image_png(&[]), Err(NvModStatus::InvalidArg));
+
+    // Sync PNG round-trip across Direct -> Wire -> ServiceSlots.
+    direct.write_image_png(&sample_png).unwrap();
+    assert!(wire.has_format(ClipboardFormat::ImagePng).unwrap());
+    assert!(!wire.has_format(ClipboardFormat::FileList).unwrap());
+    assert!(!wire.has_format(ClipboardFormat::PlainText).unwrap());
+    assert_eq!(wire.read_image_png().unwrap().as_deref(), Some(sample_png.as_slice()));
+    assert_eq!(svc.read_image_png().unwrap().as_deref(), Some(sample_png.as_slice()));
+
+    // Async PNG write & read.
+    let mut png2 = sample_png.clone();
+    png2.extend_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD]);
+    let w_done = Arc::new(Mutex::new(None));
+    let w_done_c = Arc::clone(&w_done);
+    let _ = wire.write_image_png_async(&png2, Box::new(move |r| {
+        *w_done_c.lock().unwrap() = Some(r);
+    }));
+    assert_eq!(w_done.lock().unwrap().take(), Some(Ok(())));
+    let r_done = Arc::new(Mutex::new(None));
+    let r_done_c = Arc::clone(&r_done);
+    let _ = direct.read_image_png_async(Box::new(move |r| {
+        *r_done_c.lock().unwrap() = Some(r);
+    }));
+    assert_eq!(r_done.lock().unwrap().take(), Some(Ok(Some(png2))));
+
+    // File list validation edge cases: empty list, empty path, embedded NUL, >4096 entries.
+    assert_eq!(svc.write_files(vec![]), Err(NvModStatus::InvalidArg));
+    assert_eq!(direct.write_files(vec![String::new()]), Err(NvModStatus::InvalidArg));
+    assert_eq!(wire.write_files(vec!["/tmp/a\0b".to_owned()]), Err(NvModStatus::InvalidArg));
+    let too_many: Vec<String> = (0..4097).map(|i| format!("/tmp/f_{i}.txt")).collect();
+    assert_eq!(svc.write_files(too_many), Err(NvModStatus::InvalidArg));
+
+    // Sync & async file-list round-trip (spaces + Unicode).
+    let files = vec![
+        "/tmp/hello world.txt".to_owned(),
+        "/tmp/café/report 🚀.pdf".to_owned(),
+    ];
+    direct.write_files(files.clone()).unwrap();
+    assert!(wire.has_format(ClipboardFormat::FileList).unwrap());
+    assert!(!wire.has_format(ClipboardFormat::ImagePng).unwrap());
+    assert_eq!(wire.read_files().unwrap(), Some(files.clone()));
+    assert_eq!(svc.read_files().unwrap(), Some(files));
+
+    let files2 = vec!["/var/tmp/one.png".to_owned(), "/var/tmp/two.png".to_owned()];
+    let fw_done = Arc::new(Mutex::new(None));
+    let fw_done_c = Arc::clone(&fw_done);
+    let _ = wire.write_files_async(files2.clone(), Box::new(move |r| {
+        *fw_done_c.lock().unwrap() = Some(r);
+    }));
+    assert_eq!(fw_done.lock().unwrap().take(), Some(Ok(())));
+    let fr_done = Arc::new(Mutex::new(None));
+    let fr_done_c = Arc::clone(&fr_done);
+    let _ = direct.read_files_async(Box::new(move |r| {
+        *fr_done_c.lock().unwrap() = Some(r);
+    }));
+    assert_eq!(fr_done.lock().unwrap().take(), Some(Ok(Some(files2))));
+
+    svc.clear().unwrap();
+    assert!(!direct.has_format(ClipboardFormat::ImagePng).unwrap());
+    assert!(!direct.has_format(ClipboardFormat::FileList).unwrap());
+    assert_eq!(direct.read_image_png().unwrap(), None);
+    assert_eq!(direct.read_files().unwrap(), None);
 }

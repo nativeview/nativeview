@@ -3,11 +3,15 @@
 #include <nv/clipboard/host_helpers.hpp>
 #include <nv/os_modules/ui_dispatch_qt.hpp>
 
+#include <QBuffer>
 #include <QByteArray>
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QImage>
+#include <QList>
 #include <QMimeData>
 #include <QString>
+#include <QUrl>
 
 #include <atomic>
 #include <mutex>
@@ -92,6 +96,91 @@ void validate_qt_rich(const nv::hybrid::RichClipboardPayload& payload) {
   check(payload.plainText);
   check(payload.html);
   check(payload.rtf);
+}
+
+std::optional<std::vector<uint8_t>> read_mime_png(QClipboard* cb) {
+  const QMimeData* mime = cb->mimeData();
+  if (mime == nullptr) return std::nullopt;
+  if (mime->hasFormat(QStringLiteral("image/png"))) {
+    const QByteArray raw = mime->data(QStringLiteral("image/png"));
+    if (raw.isEmpty()) return std::nullopt;
+    std::vector<uint8_t> out(
+        reinterpret_cast<const uint8_t*>(raw.constData()),
+        reinterpret_cast<const uint8_t*>(raw.constData()) + static_cast<size_t>(raw.size()));
+    try {
+      nv::clipboard_detail::validate_png_bytes(out);
+    } catch (const nv::host::DirectError&) {
+      throw nv::host::DirectError(NV_MOD_CODEC, "Qt clipboard image/png bytes are invalid");
+    }
+    return out;
+  }
+  if (mime->hasImage()) {
+    const QImage img = qvariant_cast<QImage>(mime->imageData());
+    if (!img.isNull()) {
+      QByteArray encoded;
+      QBuffer buf(&encoded);
+      buf.open(QIODevice::WriteOnly);
+      if (img.save(&buf, "PNG") && !encoded.isEmpty()) {
+        std::vector<uint8_t> out(
+            reinterpret_cast<const uint8_t*>(encoded.constData()),
+            reinterpret_cast<const uint8_t*>(encoded.constData()) + static_cast<size_t>(encoded.size()));
+        nv::clipboard_detail::validate_png_bytes(out);
+        return out;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+void write_mime_png(QClipboard* cb, std::span<const uint8_t> png) {
+  nv::clipboard_detail::validate_png_bytes(png);
+  auto* mime = new QMimeData();
+  const QByteArray bytes(
+      reinterpret_cast<const char*>(png.data()), static_cast<qsizetype>(png.size()));
+  mime->setData(QStringLiteral("image/png"), bytes);
+  QImage img;
+  if (img.loadFromData(bytes, "PNG")) mime->setImageData(img);
+  cb->setMimeData(mime);
+}
+
+std::optional<std::vector<std::string>> read_mime_files(QClipboard* cb) {
+  const QMimeData* mime = cb->mimeData();
+  if (mime == nullptr) return std::nullopt;
+  if (mime->hasUrls()) {
+    const QList<QUrl> urls = mime->urls();
+    std::vector<std::string> out;
+    out.reserve(static_cast<size_t>(urls.size()));
+    for (const QUrl& url : urls) {
+      if (out.size() >= nv::clipboard_detail::kMaxFileListCount) {
+        throw nv::host::DirectError(NV_MOD_CODEC, "Qt clipboard file list exceeded 4096 entries");
+      }
+      const QString s = url.isLocalFile() ? url.toLocalFile() : url.toString();
+      const QByteArray utf8 = s.toUtf8();
+      if (!utf8.isEmpty()) {
+        out.emplace_back(utf8.constData(), static_cast<size_t>(utf8.size()));
+      }
+    }
+    if (!out.empty()) return out;
+  }
+  if (mime->hasFormat(QStringLiteral("text/uri-list"))) {
+    const QByteArray raw = mime->data(QStringLiteral("text/uri-list"));
+    return nv::clipboard_detail::decode_uri_list_utf8(std::span<const uint8_t>(
+        reinterpret_cast<const uint8_t*>(raw.constData()), static_cast<size_t>(raw.size())));
+  }
+  return std::nullopt;
+}
+
+void write_mime_files(QClipboard* cb, const std::vector<std::string>& paths) {
+  nv::clipboard_detail::validate_file_list(paths);
+  QList<QUrl> urls;
+  urls.reserve(static_cast<qsizetype>(paths.size()));
+  for (const auto& p : paths) {
+    const QString qs = QString::fromUtf8(p.data(), static_cast<qsizetype>(p.size()));
+    urls.push_back(p.rfind("file://", 0u) == 0u ? QUrl(qs) : QUrl::fromLocalFile(qs));
+  }
+  auto* mime = new QMimeData();
+  mime->setUrls(urls);
+  cb->setMimeData(mime);
 }
 
 }  // namespace
@@ -333,28 +422,41 @@ bool QtClipboardHost::hasFormat(
                 !mime->data(QStringLiteral("text/rtf")).isEmpty()) ||
                (mime->hasFormat(QStringLiteral("application/rtf")) &&
                 !mime->data(QStringLiteral("application/rtf")).isEmpty());
+      case nv::hybrid::ClipboardFormat::ImagePng:
+        return (mime->hasFormat(QStringLiteral("image/png")) &&
+                !mime->data(QStringLiteral("image/png")).isEmpty()) ||
+               mime->hasImage();
+      case nv::hybrid::ClipboardFormat::FileList:
+        return (mime->hasUrls() && !mime->urls().isEmpty()) ||
+               (mime->hasFormat(QStringLiteral("text/uri-list")) &&
+                !mime->data(QStringLiteral("text/uri-list")).isEmpty());
     }
     return false;
   });
 }
 
-void QtClipboardHost::readRichAsync(
-    NvSurfaceToken /*surface*/,
+namespace {
+
+template <typename Result, typename Fn>
+void post_qt_opt_async(
+    const std::shared_ptr<QtClipboardHost::State>& state,
+    const std::shared_ptr<nv::os_modules::UiDispatchGate>& gate,
     uint64_t request_id,
-    std::function<void(int32_t, std::optional<nv::hybrid::RichClipboardPayload>)> on_done) {
+    Fn&& fn,
+    std::function<void(int32_t, std::optional<Result>)> on_done) {
   {
-    std::lock_guard<std::mutex> lock(state_->mu);
-    if (state_->tombstones.consume_unlocked(request_id)) {
+    std::lock_guard<std::mutex> lock(state->mu);
+    if (state->tombstones.consume_unlocked(request_id)) {
       if (on_done) on_done(NV_MOD_CANCELLED, std::nullopt);
       return;
     }
   }
   nv::os_modules::post_to_qt_main(
-      gate_,
-      [on_done]() {
+      gate,
+      [on_done, fn = std::forward<Fn>(fn)]() mutable {
         if (!on_done) return;
         try {
-          on_done(NV_MOD_OK, read_mime_rich(require_clipboard()));
+          on_done(NV_MOD_OK, fn());
         } catch (const nv::host::DirectError& e) {
           on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR, std::nullopt);
         } catch (...) {
@@ -366,31 +468,26 @@ void QtClipboardHost::readRichAsync(
       });
 }
 
-void QtClipboardHost::writeRichAsync(
-    NvSurfaceToken /*surface*/,
+template <typename Fn>
+void post_qt_void_async(
+    const std::shared_ptr<QtClipboardHost::State>& state,
+    const std::shared_ptr<nv::os_modules::UiDispatchGate>& gate,
     uint64_t request_id,
-    const nv::hybrid::RichClipboardPayload& payload,
+    Fn&& fn,
     std::function<void(int32_t)> on_done) {
   {
-    std::lock_guard<std::mutex> lock(state_->mu);
-    if (state_->tombstones.consume_unlocked(request_id)) {
+    std::lock_guard<std::mutex> lock(state->mu);
+    if (state->tombstones.consume_unlocked(request_id)) {
       if (on_done) on_done(NV_MOD_CANCELLED);
       return;
     }
   }
-  try {
-    validate_qt_rich(payload);
-  } catch (const nv::host::DirectError& e) {
-    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INVALID_ARG);
-    return;
-  }
-  nv::hybrid::RichClipboardPayload owned = payload;
   nv::os_modules::post_to_qt_main(
-      gate_,
-      [on_done, owned = std::move(owned)]() {
+      gate,
+      [on_done, fn = std::forward<Fn>(fn)]() mutable {
         if (!on_done) return;
         try {
-          write_mime_rich(require_clipboard(), owned);
+          fn();
           on_done(NV_MOD_OK);
         } catch (const nv::host::DirectError& e) {
           on_done(e.code() < 0 ? e.code() : NV_MOD_INTERNAL_ERROR);
@@ -401,6 +498,110 @@ void QtClipboardHost::writeRichAsync(
       [on_done]() {
         if (on_done) on_done(NV_MOD_CANCELLED);
       });
+}
+
+}  // namespace
+
+void QtClipboardHost::readRichAsync(
+    NvSurfaceToken /*surface*/,
+    uint64_t request_id,
+    std::function<void(int32_t, std::optional<nv::hybrid::RichClipboardPayload>)> on_done) {
+  post_qt_opt_async<nv::hybrid::RichClipboardPayload>(
+      state_, gate_, request_id, []() { return read_mime_rich(require_clipboard()); }, std::move(on_done));
+}
+
+void QtClipboardHost::writeRichAsync(
+    NvSurfaceToken /*surface*/,
+    uint64_t request_id,
+    const nv::hybrid::RichClipboardPayload& payload,
+    std::function<void(int32_t)> on_done) {
+  try {
+    validate_qt_rich(payload);
+  } catch (const nv::host::DirectError& e) {
+    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INVALID_ARG);
+    return;
+  }
+  nv::hybrid::RichClipboardPayload owned = payload;
+  post_qt_void_async(
+      state_, gate_, request_id,
+      [owned = std::move(owned)]() { write_mime_rich(require_clipboard(), owned); },
+      std::move(on_done));
+}
+
+std::optional<std::vector<uint8_t>> QtClipboardHost::readImagePng(NvSurfaceToken /*surface*/) {
+  return nv::os_modules::run_sync_on_qt_main(
+      gate_, []() -> std::optional<std::vector<uint8_t>> { return read_mime_png(require_clipboard()); });
+}
+
+void QtClipboardHost::writeImagePng(NvSurfaceToken /*surface*/, std::span<const uint8_t> png) {
+  nv::clipboard_detail::validate_png_bytes(png);
+  std::vector<uint8_t> owned(png.begin(), png.end());
+  nv::os_modules::run_sync_on_qt_main(
+      gate_, [owned = std::move(owned)]() { write_mime_png(require_clipboard(), owned); });
+}
+
+void QtClipboardHost::readImagePngAsync(
+    NvSurfaceToken /*surface*/,
+    uint64_t request_id,
+    std::function<void(int32_t, std::optional<std::vector<uint8_t>>)> on_done) {
+  post_qt_opt_async<std::vector<uint8_t>>(
+      state_, gate_, request_id, []() { return read_mime_png(require_clipboard()); }, std::move(on_done));
+}
+
+void QtClipboardHost::writeImagePngAsync(
+    NvSurfaceToken /*surface*/,
+    uint64_t request_id,
+    std::span<const uint8_t> png,
+    std::function<void(int32_t)> on_done) {
+  try {
+    nv::clipboard_detail::validate_png_bytes(png);
+  } catch (const nv::host::DirectError& e) {
+    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INVALID_ARG);
+    return;
+  }
+  std::vector<uint8_t> owned(png.begin(), png.end());
+  post_qt_void_async(
+      state_, gate_, request_id,
+      [owned = std::move(owned)]() { write_mime_png(require_clipboard(), owned); },
+      std::move(on_done));
+}
+
+std::optional<std::vector<std::string>> QtClipboardHost::readFiles(NvSurfaceToken /*surface*/) {
+  return nv::os_modules::run_sync_on_qt_main(
+      gate_, []() -> std::optional<std::vector<std::string>> { return read_mime_files(require_clipboard()); });
+}
+
+void QtClipboardHost::writeFiles(NvSurfaceToken /*surface*/, const std::vector<std::string>& paths) {
+  nv::clipboard_detail::validate_file_list(paths);
+  std::vector<std::string> owned = paths;
+  nv::os_modules::run_sync_on_qt_main(
+      gate_, [owned = std::move(owned)]() { write_mime_files(require_clipboard(), owned); });
+}
+
+void QtClipboardHost::readFilesAsync(
+    NvSurfaceToken /*surface*/,
+    uint64_t request_id,
+    std::function<void(int32_t, std::optional<std::vector<std::string>>)> on_done) {
+  post_qt_opt_async<std::vector<std::string>>(
+      state_, gate_, request_id, []() { return read_mime_files(require_clipboard()); }, std::move(on_done));
+}
+
+void QtClipboardHost::writeFilesAsync(
+    NvSurfaceToken /*surface*/,
+    uint64_t request_id,
+    const std::vector<std::string>& paths,
+    std::function<void(int32_t)> on_done) {
+  try {
+    nv::clipboard_detail::validate_file_list(paths);
+  } catch (const nv::host::DirectError& e) {
+    if (on_done) on_done(e.code() < 0 ? e.code() : NV_MOD_INVALID_ARG);
+    return;
+  }
+  std::vector<std::string> owned = paths;
+  post_qt_void_async(
+      state_, gate_, request_id,
+      [owned = std::move(owned)]() { write_mime_files(require_clipboard(), owned); },
+      std::move(on_done));
 }
 
 }  // namespace nv::clipboard_qt

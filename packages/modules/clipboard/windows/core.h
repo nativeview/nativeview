@@ -24,6 +24,12 @@ extern "C" {
 #define NV_CLIP_WIN_FMT_PLAIN_TEXT 1u
 #define NV_CLIP_WIN_FMT_HTML 2u
 #define NV_CLIP_WIN_FMT_RTF 3u
+#define NV_CLIP_WIN_FMT_IMAGE_PNG 4u
+#define NV_CLIP_WIN_FMT_FILE_LIST 5u
+
+/* Payload bounds matching `ClipboardRules` in `src/contract.rs`. */
+#define NV_CLIP_WIN_MAX_IMAGE_PNG_BYTES (64u * 1024u * 1024u)
+#define NV_CLIP_WIN_MAX_FILE_LIST_COUNT 4096u
 
 /* Cargo builds rename symbols so static Rust + C++ host linkage can never collide. */
 #ifdef NV_CLIP_WIN_RUST_BUILD
@@ -31,6 +37,10 @@ extern "C" {
 #define nv_clip_win_decode_utf16 nv_clip_win_rs_decode_utf16
 #define nv_clip_win_encode_cf_html nv_clip_win_rs_encode_cf_html
 #define nv_clip_win_decode_cf_html nv_clip_win_rs_decode_cf_html
+#define nv_clip_win_validate_png nv_clip_win_rs_validate_png
+#define nv_clip_win_encode_hdrop nv_clip_win_rs_encode_hdrop
+#define nv_clip_win_decode_hdrop nv_clip_win_rs_decode_hdrop
+#define nv_clip_win_validate_utf8_no_nul nv_clip_win_rs_validate_utf8_no_nul
 #define nv_clip_win_read_text nv_clip_win_rs_read_text
 #define nv_clip_win_write_text nv_clip_win_rs_write_text
 #define nv_clip_win_has_text nv_clip_win_rs_has_text
@@ -38,6 +48,10 @@ extern "C" {
 #define nv_clip_win_read_format nv_clip_win_rs_read_format
 #define nv_clip_win_write_rich nv_clip_win_rs_write_rich
 #define nv_clip_win_has_format nv_clip_win_rs_has_format
+#define nv_clip_win_read_image_png nv_clip_win_rs_read_image_png
+#define nv_clip_win_write_image_png nv_clip_win_rs_write_image_png
+#define nv_clip_win_read_files nv_clip_win_rs_read_files
+#define nv_clip_win_write_files nv_clip_win_rs_write_files
 #endif
 
 /* Invoked synchronously while decoded UTF-8 bytes remain valid (outside OpenClipboard lock). */
@@ -77,6 +91,32 @@ int32_t nv_clip_win_encode_cf_html(
 int32_t nv_clip_win_decode_cf_html(
     const uint8_t* cf_html,
     size_t cf_html_len,
+    uint8_t* out_buf,
+    size_t out_cap,
+    size_t* out_len);
+
+/* Validates strict UTF-8 without embedded NUL bytes. */
+int32_t nv_clip_win_validate_utf8_no_nul(const uint8_t* utf8, size_t utf8_len);
+
+/* Validates an 8-byte PNG signature and <= 64 MiB length portably. */
+int32_t nv_clip_win_validate_png(const uint8_t* png, size_t png_len);
+
+/* Encodes NUL-terminated UTF-8 paths (`path1\0path2\0`) into a Win32 `DROPFILES` (`CF_HDROP`)
+ * payload with `fWide = 1` (UTF-16LE double-NUL terminated). When `out_buf == NULL`, writes
+ * required byte count to `*out_len`. */
+int32_t nv_clip_win_encode_hdrop(
+    const uint8_t* nul_paths,
+    size_t total_len,
+    uint8_t* out_buf,
+    size_t out_cap,
+    size_t* out_len);
+
+/* Decodes a Win32 `DROPFILES` (`CF_HDROP`) payload (both `fWide != 0` UTF-16LE and `fWide == 0`
+ * narrow UTF-8) into NUL-terminated UTF-8 paths (`path1\0path2\0`). When `out_buf == NULL`,
+ * writes required byte count to `*out_len`. */
+int32_t nv_clip_win_decode_hdrop(
+    const uint8_t* hdrop,
+    size_t hdrop_len,
     uint8_t* out_buf,
     size_t out_cap,
     size_t* out_len);
@@ -125,6 +165,30 @@ int32_t nv_clip_win_write_rich(
 
 /* Reports whether Win32 clipboard holds the requested format (`*out_has = 0` or `1`). */
 int32_t nv_clip_win_has_format(void* owner_hwnd, uint8_t format, uint8_t* out_has);
+
+/* Reads PNG bytes from Win32 registered `"PNG"` clipboard format. */
+int32_t nv_clip_win_read_image_png(
+    void* owner_hwnd,
+    nv_clip_win_bytes_cb on_bytes,
+    void* ctx);
+
+/* Writes validated PNG bytes to Win32 registered `"PNG"` clipboard format. */
+int32_t nv_clip_win_write_image_png(
+    void* owner_hwnd,
+    const uint8_t* png,
+    size_t png_len);
+
+/* Reads file paths from Win32 `CF_HDROP` as NUL-terminated UTF-8 entries (`path1\0path2\0`). */
+int32_t nv_clip_win_read_files(
+    void* owner_hwnd,
+    nv_clip_win_bytes_cb on_bytes,
+    void* ctx);
+
+/* Writes NUL-terminated UTF-8 paths (`path1\0path2\0`) to Win32 `CF_HDROP` (`DROPFILES`). */
+int32_t nv_clip_win_write_files(
+    void* owner_hwnd,
+    const uint8_t* nul_paths,
+    size_t total_len);
 
 #ifdef __cplusplus
 }

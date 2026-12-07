@@ -7,6 +7,10 @@ private final class AppleReadBox {
     var text: String?
 }
 
+private final class AppleBytesBox {
+    var bytes: [UInt8]?
+}
+
 private func appleClipboardReadCallback(
     ctx: UnsafeMutableRawPointer?,
     ptr: UnsafePointer<UInt8>?,
@@ -18,6 +22,20 @@ private func appleClipboardReadCallback(
         box.text = ""
     } else {
         box.text = String(decoding: UnsafeBufferPointer(start: ptr!, count: len), as: UTF8.self)
+    }
+}
+
+private func appleClipboardBytesCallback(
+    ctx: UnsafeMutableRawPointer?,
+    ptr: UnsafePointer<UInt8>?,
+    len: Int
+) {
+    guard let ctx else { return }
+    let box = Unmanaged<AppleBytesBox>.fromOpaque(ctx).takeUnretainedValue()
+    if len == 0 || ptr == nil {
+        box.bytes = []
+    } else {
+        box.bytes = Array(UnsafeBufferPointer(start: ptr!, count: len))
     }
 }
 
@@ -236,6 +254,147 @@ public final class AppleClipboardHost: HybridClipboardHost, @unchecked Sendable 
         if consumeCancelled(requestId) { return }
         do {
             try writeRich(surface: surface, payload: payload)
+            completion(.success(()))
+        } catch let err as DirectError {
+            completion(.failure(err))
+        } catch {
+            completion(.failure(.status(ModStatus.internalError.rawValue)))
+        }
+    }
+
+    public func readImagePng(surface: NvSurfaceToken) throws -> [UInt8]? {
+        _ = surface
+        let box = AppleBytesBox()
+        let ctx = Unmanaged.passUnretained(box).toOpaque()
+        let rc = withPasteboardName { ptr, len in
+            nv_clip_apple_read_image_png(ptr, len, appleClipboardBytesCallback, ctx)
+        }
+        if rc == NV_CLIP_APPLE_OK_NONE { return nil }
+        if rc != NV_CLIP_APPLE_OK { throw DirectError.status(rc) }
+        return box.bytes
+    }
+
+    public func writeImagePng(surface: NvSurfaceToken, png: [UInt8]) throws {
+        _ = surface
+        let rc: Int32 = png.withUnsafeBufferPointer { buf in
+            withPasteboardName { namePtr, nameLen in
+                nv_clip_apple_write_image_png(
+                    namePtr, nameLen, buf.isEmpty ? nil : buf.baseAddress, buf.count
+                )
+            }
+        }
+        if rc != NV_CLIP_APPLE_OK { throw DirectError.status(rc) }
+    }
+
+    public func readImagePngAsync(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        completion: @escaping @Sendable (Result<[UInt8]?, DirectError>) -> Void
+    ) {
+        if consumeCancelled(requestId) { return }
+        do {
+            completion(.success(try readImagePng(surface: surface)))
+        } catch let err as DirectError {
+            completion(.failure(err))
+        } catch {
+            completion(.failure(.status(ModStatus.internalError.rawValue)))
+        }
+    }
+
+    public func writeImagePngAsync(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        png: [UInt8],
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        if consumeCancelled(requestId) { return }
+        do {
+            try writeImagePng(surface: surface, png: png)
+            completion(.success(()))
+        } catch let err as DirectError {
+            completion(.failure(err))
+        } catch {
+            completion(.failure(.status(ModStatus.internalError.rawValue)))
+        }
+    }
+
+    public func readFiles(surface: NvSurfaceToken) throws -> [String]? {
+        _ = surface
+        let box = AppleBytesBox()
+        let ctx = Unmanaged.passUnretained(box).toOpaque()
+        let rc = withPasteboardName { ptr, len in
+            nv_clip_apple_read_files(ptr, len, appleClipboardBytesCallback, ctx)
+        }
+        if rc == NV_CLIP_APPLE_OK_NONE { return nil }
+        if rc != NV_CLIP_APPLE_OK { throw DirectError.status(rc) }
+        guard let raw = box.bytes else { return nil }
+        var out: [String] = []
+        var start = 0
+        for i in 0..<raw.count where raw[i] == 0 {
+            if i > start {
+                let slice = Array(raw[start..<i])
+                guard Utf8.isValid(slice) else {
+                    throw DirectError.status(ModStatus.codec.rawValue)
+                }
+                out.append(String(decoding: slice, as: UTF8.self))
+            }
+            start = i + 1
+        }
+        if start < raw.count {
+            let slice = Array(raw[start..<raw.count])
+            guard Utf8.isValid(slice) else {
+                throw DirectError.status(ModStatus.codec.rawValue)
+            }
+            out.append(String(decoding: slice, as: UTF8.self))
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    public func writeFiles(surface: NvSurfaceToken, paths: [String]) throws {
+        _ = surface
+        guard !paths.isEmpty && paths.count <= Int(NV_CLIP_APPLE_MAX_FILE_LIST_COUNT) else {
+            throw DirectError.status(ModStatus.invalidArg.rawValue)
+        }
+        var nulBuf: [UInt8] = []
+        for p in paths {
+            guard !p.isEmpty && !p.utf8.contains(0) else {
+                throw DirectError.status(ModStatus.invalidArg.rawValue)
+            }
+            nulBuf.append(contentsOf: p.utf8)
+            nulBuf.append(0)
+        }
+        let rc: Int32 = nulBuf.withUnsafeBufferPointer { buf in
+            withPasteboardName { namePtr, nameLen in
+                nv_clip_apple_write_files(namePtr, nameLen, buf.baseAddress, buf.count)
+            }
+        }
+        if rc != NV_CLIP_APPLE_OK { throw DirectError.status(rc) }
+    }
+
+    public func readFilesAsync(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        completion: @escaping @Sendable (Result<[String]?, DirectError>) -> Void
+    ) {
+        if consumeCancelled(requestId) { return }
+        do {
+            completion(.success(try readFiles(surface: surface)))
+        } catch let err as DirectError {
+            completion(.failure(err))
+        } catch {
+            completion(.failure(.status(ModStatus.internalError.rawValue)))
+        }
+    }
+
+    public func writeFilesAsync(
+        surface: NvSurfaceToken,
+        requestId: UInt64,
+        paths: [String],
+        completion: @escaping @Sendable (Result<Void, DirectError>) -> Void
+    ) {
+        if consumeCancelled(requestId) { return }
+        do {
+            try writeFiles(surface: surface, paths: paths)
             completion(.success(()))
         } catch let err as DirectError {
             completion(.failure(err))

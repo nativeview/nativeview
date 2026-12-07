@@ -152,6 +152,73 @@ void AppleClipboardHost::writeRichAsync(
       *this, tombstones_, surface, request_id, payload, on_done);
 }
 
+std::optional<std::vector<uint8_t>> AppleClipboardHost::readImagePng(NvSurfaceToken /*surface*/) {
+  const PasteboardSlice pb = name_slice(pasteboard_name_);
+  std::vector<uint8_t> out;
+  const int32_t rc = nv_clip_apple_read_image_png(
+      pb.ptr, pb.len, &nv::clipboard_detail::collect_raw_bytes, &out);
+  if (rc == NV_CLIP_APPLE_OK_NONE) return std::nullopt;
+  throw_if_status_error(rc, "Apple clipboard read_image_png failed");
+  return out;
+}
+
+void AppleClipboardHost::writeImagePng(NvSurfaceToken /*surface*/, std::span<const uint8_t> png) {
+  const PasteboardSlice pb = name_slice(pasteboard_name_);
+  const int32_t rc = nv_clip_apple_write_image_png(
+      pb.ptr, pb.len, png.empty() ? nullptr : png.data(), png.size());
+  throw_if_status_error(rc, "Apple clipboard write_image_png failed");
+}
+
+void AppleClipboardHost::readImagePngAsync(
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    std::function<void(int32_t, std::optional<std::vector<uint8_t>>)> on_done) {
+  nv::clipboard_detail::run_sync_read_png_async(*this, tombstones_, surface, request_id, on_done);
+}
+
+void AppleClipboardHost::writeImagePngAsync(
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    std::span<const uint8_t> png,
+    std::function<void(int32_t)> on_done) {
+  nv::clipboard_detail::run_sync_write_png_async(*this, tombstones_, surface, request_id, png, on_done);
+}
+
+std::optional<std::vector<std::string>> AppleClipboardHost::readFiles(NvSurfaceToken /*surface*/) {
+  const PasteboardSlice pb = name_slice(pasteboard_name_);
+  std::vector<uint8_t> raw;
+  const int32_t rc = nv_clip_apple_read_files(
+      pb.ptr, pb.len, &nv::clipboard_detail::collect_raw_bytes, &raw);
+  if (rc == NV_CLIP_APPLE_OK_NONE) return std::nullopt;
+  throw_if_status_error(rc, "Apple clipboard read_files failed");
+  return nv::clipboard_detail::decode_nul_paths(raw);
+}
+
+void AppleClipboardHost::writeFiles(
+    NvSurfaceToken /*surface*/, const std::vector<std::string>& paths) {
+  const auto nul_buf = nv::clipboard_detail::encode_nul_paths(paths);
+  const PasteboardSlice pb = name_slice(pasteboard_name_);
+  const int32_t rc =
+      nv_clip_apple_write_files(pb.ptr, pb.len, nul_buf.data(), nul_buf.size());
+  throw_if_status_error(rc, "Apple clipboard write_files failed");
+}
+
+void AppleClipboardHost::readFilesAsync(
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    std::function<void(int32_t, std::optional<std::vector<std::string>>)> on_done) {
+  nv::clipboard_detail::run_sync_read_files_async(*this, tombstones_, surface, request_id, on_done);
+}
+
+void AppleClipboardHost::writeFilesAsync(
+    NvSurfaceToken surface,
+    uint64_t request_id,
+    const std::vector<std::string>& paths,
+    std::function<void(int32_t)> on_done) {
+  nv::clipboard_detail::run_sync_write_files_async(
+      *this, tombstones_, surface, request_id, paths, on_done);
+}
+
 void AppleClipboardHost::cancel(NvSurfaceToken /*surface*/, uint64_t request_id) {
   tombstones_.record(request_id);
 }

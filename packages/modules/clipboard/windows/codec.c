@@ -152,7 +152,7 @@ int32_t nv_clip_win_decode_utf16(
   return NV_CLIP_WIN_OK;
 }
 
-static int32_t validate_utf8_no_nul(const uint8_t* utf8, size_t utf8_len) {
+int32_t nv_clip_win_validate_utf8_no_nul(const uint8_t* utf8, size_t utf8_len) {
   size_t needed = 0u;
   return nv_clip_win_encode_utf16(utf8, utf8_len, NULL, 0u, &needed);
 }
@@ -178,7 +178,7 @@ int32_t nv_clip_win_encode_cf_html(
   if (out_len == NULL || (html == NULL && html_len > 0u)) {
     return NV_CLIP_WIN_INVALID_ARG;
   }
-  const int32_t valid = validate_utf8_no_nul(html, html_len);
+  const int32_t valid = nv_clip_win_validate_utf8_no_nul(html, html_len);
   if (valid != NV_CLIP_WIN_OK) return valid;
 
   static const char kStartMarker[] = "<!--StartFragment-->";
@@ -301,7 +301,7 @@ int32_t nv_clip_win_decode_cf_html(
     *out_len = 0u;
     return NV_CLIP_WIN_OK;
   }
-  if (validate_utf8_no_nul(cf_html, len) != NV_CLIP_WIN_OK) {
+  if (nv_clip_win_validate_utf8_no_nul(cf_html, len) != NV_CLIP_WIN_OK) {
     return NV_CLIP_WIN_CODEC;
   }
 
@@ -335,7 +335,7 @@ int32_t nv_clip_win_decode_cf_html(
   }
 
   const size_t frag_len = slice_end - slice_start;
-  if (validate_utf8_no_nul(cf_html + slice_start, frag_len) != NV_CLIP_WIN_OK) {
+  if (nv_clip_win_validate_utf8_no_nul(cf_html + slice_start, frag_len) != NV_CLIP_WIN_OK) {
     return NV_CLIP_WIN_CODEC;
   }
   if (out_buf != NULL) {
@@ -343,5 +343,198 @@ int32_t nv_clip_win_decode_cf_html(
     if (frag_len > 0u) memcpy(out_buf, cf_html + slice_start, frag_len);
   }
   *out_len = frag_len;
+  return NV_CLIP_WIN_OK;
+}
+
+int32_t nv_clip_win_validate_png(const uint8_t* png, size_t png_len) {
+  static const uint8_t kPngSig[8] = {0x89u, 'P', 'N', 'G', '\r', '\n', 0x1Au, '\n'};
+  if (png == NULL || png_len < 8u || png_len > NV_CLIP_WIN_MAX_IMAGE_PNG_BYTES) {
+    return NV_CLIP_WIN_INVALID_ARG;
+  }
+  return memcmp(png, kPngSig, 8u) == 0 ? NV_CLIP_WIN_OK : NV_CLIP_WIN_INVALID_ARG;
+}
+
+static uint32_t read_le32(const uint8_t* src) {
+  return (uint32_t)src[0] | ((uint32_t)src[1] << 8u) | ((uint32_t)src[2] << 16u) |
+         ((uint32_t)src[3] << 24u);
+}
+
+static uint16_t read_le16(const uint8_t* src) {
+  return (uint16_t)((uint16_t)src[0] | ((uint16_t)src[1] << 8u));
+}
+
+int32_t nv_clip_win_encode_hdrop(
+    const uint8_t* nul_paths,
+    size_t total_len,
+    uint8_t* out_buf,
+    size_t out_cap,
+    size_t* out_len) {
+  enum { kDropFilesHeaderBytes = 20u };
+  if (out_len == NULL || nul_paths == NULL || total_len == 0u) {
+    return NV_CLIP_WIN_INVALID_ARG;
+  }
+
+  size_t total_units = 0u;
+  size_t count = 0u;
+  size_t i = 0u;
+  while (i < total_len) {
+    const uint8_t* nul = (const uint8_t*)memchr(nul_paths + i, 0, total_len - i);
+    const size_t end = (nul != NULL) ? (size_t)(nul - nul_paths) : total_len;
+    const size_t seg_len = end - i;
+    if (seg_len == 0u || count >= NV_CLIP_WIN_MAX_FILE_LIST_COUNT) {
+      return NV_CLIP_WIN_INVALID_ARG;
+    }
+    size_t seg_units = 0u;
+    const int32_t st = nv_clip_win_encode_utf16(nul_paths + i, seg_len, NULL, 0u, &seg_units);
+    if (st != NV_CLIP_WIN_OK) return st;
+    if (seg_units > (SIZE_MAX / 2u) - total_units - 1u) return NV_CLIP_WIN_INVALID_ARG;
+    total_units += seg_units;
+    ++count;
+    i = (end < total_len) ? (end + 1u) : total_len;
+  }
+  if (count == 0u) return NV_CLIP_WIN_INVALID_ARG;
+
+  /* 20-byte DROPFILES header + UTF-16LE NUL-terminated entries + trailing extra NUL unit. */
+  const size_t needed_bytes = kDropFilesHeaderBytes + (total_units + 1u) * 2u;
+  if (out_buf == NULL) {
+    *out_len = needed_bytes;
+    return NV_CLIP_WIN_OK;
+  }
+  if (out_cap < needed_bytes) {
+    return NV_CLIP_WIN_INVALID_ARG;
+  }
+
+  memset(out_buf, 0, kDropFilesHeaderBytes);
+  out_buf[0] = (uint8_t)kDropFilesHeaderBytes; /* pFiles = 20 (little-endian u32) */
+  out_buf[16] = 1u;                            /* fWide = TRUE (little-endian u32) */
+
+  size_t byte_pos = kDropFilesHeaderBytes;
+  uint16_t stack_wide[512];
+  i = 0u;
+  while (i < total_len) {
+    const uint8_t* nul = (const uint8_t*)memchr(nul_paths + i, 0, total_len - i);
+    const size_t end = (nul != NULL) ? (size_t)(nul - nul_paths) : total_len;
+    const size_t seg_len = end - i;
+    size_t seg_units = 0u;
+    int32_t st = nv_clip_win_encode_utf16(nul_paths + i, seg_len, NULL, 0u, &seg_units);
+    if (st != NV_CLIP_WIN_OK) return st;
+
+    uint16_t* wide = stack_wide;
+    uint16_t* heap_wide = NULL;
+    if (seg_units > (sizeof(stack_wide) / sizeof(stack_wide[0]))) {
+      heap_wide = (uint16_t*)malloc(seg_units * sizeof(uint16_t));
+      if (heap_wide == NULL) return NV_CLIP_WIN_INTERNAL_ERROR;
+      wide = heap_wide;
+    }
+    size_t written = 0u;
+    st = nv_clip_win_encode_utf16(nul_paths + i, seg_len, wide, seg_units, &written);
+    if (st != NV_CLIP_WIN_OK) {
+      free(heap_wide);
+      return st;
+    }
+    for (size_t u = 0u; u < written; ++u) {
+      out_buf[byte_pos] = (uint8_t)(wide[u] & 0xFFu);
+      out_buf[byte_pos + 1u] = (uint8_t)((wide[u] >> 8u) & 0xFFu);
+      byte_pos += 2u;
+    }
+    free(heap_wide);
+    i = (end < total_len) ? (end + 1u) : total_len;
+  }
+  out_buf[byte_pos] = 0u;
+  out_buf[byte_pos + 1u] = 0u;
+  byte_pos += 2u;
+  *out_len = byte_pos;
+  return NV_CLIP_WIN_OK;
+}
+
+int32_t nv_clip_win_decode_hdrop(
+    const uint8_t* hdrop,
+    size_t hdrop_len,
+    uint8_t* out_buf,
+    size_t out_cap,
+    size_t* out_len) {
+  enum { kDropFilesHeaderBytes = 20u };
+  if (out_len == NULL || (hdrop == NULL && hdrop_len > 0u)) {
+    return NV_CLIP_WIN_INVALID_ARG;
+  }
+  if (hdrop_len < kDropFilesHeaderBytes) {
+    return NV_CLIP_WIN_CODEC;
+  }
+  const uint32_t p_files = read_le32(hdrop + 0u);
+  const uint32_t f_wide = read_le32(hdrop + 16u);
+  if (p_files < kDropFilesHeaderBytes || (size_t)p_files > hdrop_len) {
+    return NV_CLIP_WIN_CODEC;
+  }
+
+  size_t total_out = 0u;
+  size_t count = 0u;
+  if (f_wide != 0u) {
+    const size_t avail_units = (hdrop_len - (size_t)p_files) / 2u;
+    size_t u = 0u;
+    uint16_t stack_wide[512];
+    while (u < avail_units) {
+      size_t end_u = u;
+      while (end_u < avail_units && read_le16(hdrop + (size_t)p_files + end_u * 2u) != 0u) {
+        ++end_u;
+      }
+      const size_t seg_units = end_u - u;
+      if (seg_units == 0u) break; /* Double-NUL terminator */
+      if (++count > NV_CLIP_WIN_MAX_FILE_LIST_COUNT) return NV_CLIP_WIN_CODEC;
+
+      uint16_t* wide = stack_wide;
+      uint16_t* heap_wide = NULL;
+      if (seg_units > (sizeof(stack_wide) / sizeof(stack_wide[0]))) {
+        heap_wide = (uint16_t*)malloc(seg_units * sizeof(uint16_t));
+        if (heap_wide == NULL) return NV_CLIP_WIN_INTERNAL_ERROR;
+        wide = heap_wide;
+      }
+      for (size_t k = 0u; k < seg_units; ++k) {
+        wide[k] = read_le16(hdrop + (size_t)p_files + (u + k) * 2u);
+      }
+      size_t utf8_len = 0u;
+      int32_t st = nv_clip_win_decode_utf16(wide, seg_units, NULL, 0u, &utf8_len);
+      if (st != NV_CLIP_WIN_OK) {
+        free(heap_wide);
+        return NV_CLIP_WIN_CODEC;
+      }
+      if (out_buf != NULL) {
+        if (total_out + utf8_len + 1u > out_cap) {
+          free(heap_wide);
+          return NV_CLIP_WIN_INVALID_ARG;
+        }
+        size_t written = 0u;
+        st = nv_clip_win_decode_utf16(wide, seg_units, out_buf + total_out, utf8_len, &written);
+        if (st != NV_CLIP_WIN_OK) {
+          free(heap_wide);
+          return NV_CLIP_WIN_CODEC;
+        }
+        out_buf[total_out + written] = 0u;
+      }
+      free(heap_wide);
+      total_out += utf8_len + 1u;
+      u = (end_u < avail_units) ? (end_u + 1u) : avail_units;
+    }
+  } else {
+    size_t pos = (size_t)p_files;
+    while (pos < hdrop_len) {
+      size_t end = pos;
+      while (end < hdrop_len && hdrop[end] != 0u) ++end;
+      const size_t seg_len = end - pos;
+      if (seg_len == 0u) break;
+      if (++count > NV_CLIP_WIN_MAX_FILE_LIST_COUNT) return NV_CLIP_WIN_CODEC;
+      if (nv_clip_win_validate_utf8_no_nul(hdrop + pos, seg_len) != NV_CLIP_WIN_OK) {
+        return NV_CLIP_WIN_CODEC;
+      }
+      if (out_buf != NULL) {
+        if (total_out + seg_len + 1u > out_cap) return NV_CLIP_WIN_INVALID_ARG;
+        memcpy(out_buf + total_out, hdrop + pos, seg_len);
+        out_buf[total_out + seg_len] = 0u;
+      }
+      total_out += seg_len + 1u;
+      pos = (end < hdrop_len) ? (end + 1u) : hdrop_len;
+    }
+  }
+
+  *out_len = total_out;
   return NV_CLIP_WIN_OK;
 }

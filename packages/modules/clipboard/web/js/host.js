@@ -18,6 +18,19 @@
 const FMT_PLAIN_TEXT = 1;
 const FMT_HTML = 2;
 const FMT_RTF = 3;
+const FMT_IMAGE_PNG = 4;
+const FMT_FILE_LIST = 5;
+
+/**
+ * Copy a byte slice into an ArrayBuffer-backed Uint8Array (valid BlobPart in strict TS).
+ * @param {Uint8Array} src
+ * @returns {Uint8Array<ArrayBuffer>}
+ */
+function copyBytes(src) {
+  const out = new Uint8Array(new ArrayBuffer(src.byteLength));
+  out.set(src);
+  return out;
+}
 
 /** @implements {HybridClipboardHost} */
 class WebClipboardHost {
@@ -26,6 +39,10 @@ class WebClipboardHost {
     this.rt = rt;
     /** @type {RichClipboardPayload | null} */
     this.shadow = null;
+    /** @type {Uint8Array<ArrayBuffer> | null} */
+    this.shadowPng = null;
+    /** @type {Array<string> | null} */
+    this.shadowFiles = null;
     /** @param {Event} e */
     this.copyListener = (e) => this.onCopyOrCut(/** @type {ClipboardEvent} */ (e));
     /** @param {Event} e */
@@ -48,6 +65,7 @@ class WebClipboardHost {
   /** @param {DataTransfer | null} dt */
   captureDataTransfer(dt) {
     if (!dt) return false;
+    let captured = false;
     const plain = dt.getData('text/plain');
     const html = dt.getData('text/html');
     const rtf = dt.getData('text/rtf');
@@ -57,9 +75,16 @@ class WebClipboardHost {
         html: html || null,
         rtf: rtf || null,
       };
-      return true;
+      captured = true;
     }
-    return false;
+    if (dt.files && dt.files.length > 0) {
+      const names = Array.from(dt.files).map((f) => f.name).filter((n) => n.length > 0);
+      if (names.length > 0) {
+        this.shadowFiles = names;
+        captured = true;
+      }
+    }
+    return captured;
   }
 
   /** @param {ClipboardEvent} e */
@@ -103,6 +128,8 @@ class WebClipboardHost {
   /** @param {string} text */
   writeText(text) {
     this.shadow = { plainText: text, html: null, rtf: null };
+    this.shadowPng = null;
+    this.shadowFiles = null;
     this.api()?.writeText(text).catch(() => {});
   }
 
@@ -112,6 +139,8 @@ class WebClipboardHost {
 
   clear() {
     this.shadow = null;
+    this.shadowPng = null;
+    this.shadowFiles = null;
     this.api()?.writeText('').catch(() => {});
   }
 
@@ -142,11 +171,15 @@ class WebClipboardHost {
     const api = this.api();
     if (api === null || typeof api.writeText !== 'function') {
       this.shadow = { plainText: text, html: null, rtf: null };
+      this.shadowPng = null;
+      this.shadowFiles = null;
       return;
     }
     try {
       await api.writeText(text);
       this.shadow = { plainText: text, html: null, rtf: null };
+      this.shadowPng = null;
+      this.shadowFiles = null;
     } catch (err) {
       throw this.rt.fromDomError(err, this.rt.IoError);
     }
@@ -163,11 +196,19 @@ class WebClipboardHost {
       html: payload.html ?? null,
       rtf: payload.rtf ?? null,
     };
+    this.shadowPng = null;
+    this.shadowFiles = null;
     void this.writeRichToApi(this.shadow).catch(() => {});
   }
 
   /** @param {ClipboardFormat} format */
   hasFormat(format) {
+    if (format === FMT_IMAGE_PNG) {
+      return this.shadowPng !== null && this.shadowPng.byteLength >= 8;
+    }
+    if (format === FMT_FILE_LIST) {
+      return this.shadowFiles !== null && this.shadowFiles.length > 0;
+    }
     if (this.shadow === null) return false;
     if (format === FMT_PLAIN_TEXT) {
       return this.shadow.plainText !== null && this.shadow.plainText.length > 0;
@@ -263,14 +304,106 @@ class WebClipboardHost {
     const api = this.api();
     if (api === null) {
       this.shadow = normalized;
+      this.shadowPng = null;
+      this.shadowFiles = null;
       return;
     }
     try {
       await this.writeRichToApi(normalized);
       this.shadow = normalized;
+      this.shadowPng = null;
+      this.shadowFiles = null;
     } catch (err) {
       throw this.rt.fromDomError(err, this.rt.IoError);
     }
+  }
+
+  readImagePng() {
+    return this.shadowPng !== null ? copyBytes(this.shadowPng) : null;
+  }
+
+  /** @param {Uint8Array} png */
+  writeImagePng(png) {
+    const copy = copyBytes(png);
+    this.shadow = null;
+    this.shadowFiles = null;
+    this.shadowPng = copy;
+    const api = this.api();
+    if (api !== null && typeof api.write === 'function' && typeof ClipboardItem === 'function' && typeof Blob === 'function') {
+      const blob = new Blob([copy], { type: 'image/png' });
+      void api.write([new ClipboardItem({ 'image/png': blob })]).catch(() => {});
+    }
+  }
+
+  /** @param {number} _requestId */
+  async readImagePngAsync(_requestId) {
+    const api = this.api();
+    if (api !== null && typeof api.read === 'function') {
+      try {
+        const items = await api.read();
+        for (const item of items) {
+          if (item.types.includes('image/png')) {
+            const blob = await item.getType('image/png');
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            this.shadowPng = bytes;
+            return copyBytes(bytes);
+          }
+        }
+        return null;
+      } catch (err) {
+        const e = this.rt.fromDomError(err, this.rt.Unsupported);
+        if (e.code === this.rt.PermissionDenied) throw e;
+        if (this.shadowPng !== null) return copyBytes(this.shadowPng);
+        throw e;
+      }
+    }
+    return this.readImagePng();
+  }
+
+  /**
+   * @param {Uint8Array} png
+   * @param {number} _requestId
+   */
+  async writeImagePngAsync(png, _requestId) {
+    const copy = copyBytes(png);
+    const api = this.api();
+    if (api === null || typeof api.write !== 'function' || typeof ClipboardItem !== 'function' || typeof Blob !== 'function') {
+      this.shadow = null;
+      this.shadowFiles = null;
+      this.shadowPng = copy;
+      return;
+    }
+    try {
+      const blob = new Blob([copy], { type: 'image/png' });
+      await api.write([new ClipboardItem({ 'image/png': blob })]);
+      this.shadow = null;
+      this.shadowFiles = null;
+      this.shadowPng = copy;
+    } catch (err) {
+      throw this.rt.fromDomError(err, this.rt.IoError);
+    }
+  }
+
+  readFiles() {
+    return this.shadowFiles !== null ? [...this.shadowFiles] : null;
+  }
+
+  /** @param {Array<string>} _paths */
+  writeFiles(_paths) {
+    throw this.rt.fail(this.rt.Unsupported, 'browser Clipboard API cannot write OS file lists');
+  }
+
+  /** @param {number} _requestId */
+  async readFilesAsync(_requestId) {
+    return this.readFiles();
+  }
+
+  /**
+   * @param {Array<string>} _paths
+   * @param {number} _requestId
+   */
+  async writeFilesAsync(_paths, _requestId) {
+    throw this.rt.fail(this.rt.Unsupported, 'browser Clipboard API cannot write OS file lists');
   }
 }
 

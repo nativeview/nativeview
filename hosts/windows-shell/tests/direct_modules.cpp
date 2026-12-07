@@ -83,6 +83,27 @@ void test_win_clipboard_utf16_codec_parity() {
   host.cancel(kSurf, 502u);
   host.writeTextAsync(kSurf, 502u, "ignored", [&](int32_t) { cancelled_fired = true; });
   NV_CHECK(!cancelled_fired);
+
+  // Portable CF_HDROP (DROPFILES + UTF-16LE double-NUL) & PNG signature codec parity.
+  const std::vector<std::string> sample_files = {
+      "C:\\Users\\Alice\\hello world.txt",
+      "C:\\Data\\caf\xC3\xA9\\\xF0\x9F\x9A\x80.png",
+  };
+  const std::vector<uint8_t> hdrop = nv::clipboard_win::encode_cf_hdrop(sample_files);
+  NV_CHECK(hdrop.size() > 20u);
+  NV_CHECK(nv::clipboard_win::decode_cf_hdrop(hdrop) == sample_files);
+
+  const std::vector<uint8_t> valid_png = {
+      0x89u, 'P', 'N', 'G', '\r', '\n', 0x1Au, '\n', 0x00u, 0x00u, 0x00u, 0x0Du};
+  nv::clipboard_win::validate_png_bytes(valid_png);
+  int32_t bad_png_code = 0;
+  try {
+    const std::vector<uint8_t> bad_png = {1u, 2u, 3u, 4u};
+    nv::clipboard_win::validate_png_bytes(bad_png);
+  } catch (const h::DirectError& e) {
+    bad_png_code = e.code();
+  }
+  NV_CHECK(bad_png_code == NV_MOD_INVALID_ARG);
 }
 
 void test_win_validation_and_helpers_parity(NvWinDirectModules& mods) {

@@ -23,6 +23,15 @@ namespace nv::clipboard_win {
 /// Throws `DirectError(NV_MOD_CODEC, ...)` on unpaired surrogates.
 [[nodiscard]] std::string decode_cf_unicodetext(std::span<const char16_t> wide);
 
+/// Encodes non-empty UTF-8 file paths into a portable Win32 `DROPFILES` (`CF_HDROP`) buffer.
+[[nodiscard]] std::vector<uint8_t> encode_cf_hdrop(const std::vector<std::string>& paths);
+
+/// Decodes a Win32 `DROPFILES` (`CF_HDROP`) buffer (UTF-16LE or narrow) into UTF-8 file paths.
+[[nodiscard]] std::vector<std::string> decode_cf_hdrop(std::span<const uint8_t> hdrop);
+
+/// Validates an 8-byte PNG signature and <= 64 MiB payload bound portably.
+void validate_png_bytes(std::span<const uint8_t> png);
+
 /// Win32 `HybridClipboardHost` backed by the canonical hardened `nv_clipboard_win_core` C core.
 class WinClipboardHost final : public nv::hybrid::HybridClipboardHost {
  public:
@@ -55,6 +64,28 @@ class WinClipboardHost final : public nv::hybrid::HybridClipboardHost {
       NvSurfaceToken surface,
       uint64_t request_id,
       const nv::hybrid::RichClipboardPayload& payload,
+      std::function<void(int32_t)> on_done) override;
+  std::optional<std::vector<uint8_t>> readImagePng(NvSurfaceToken surface) override;
+  void writeImagePng(NvSurfaceToken surface, std::span<const uint8_t> png) override;
+  void readImagePngAsync(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      std::function<void(int32_t, std::optional<std::vector<uint8_t>>)> on_done) override;
+  void writeImagePngAsync(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      std::span<const uint8_t> png,
+      std::function<void(int32_t)> on_done) override;
+  std::optional<std::vector<std::string>> readFiles(NvSurfaceToken surface) override;
+  void writeFiles(NvSurfaceToken surface, const std::vector<std::string>& paths) override;
+  void readFilesAsync(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      std::function<void(int32_t, std::optional<std::vector<std::string>>)> on_done) override;
+  void writeFilesAsync(
+      NvSurfaceToken surface,
+      uint64_t request_id,
+      const std::vector<std::string>& paths,
       std::function<void(int32_t)> on_done) override;
   void cancel(NvSurfaceToken surface, uint64_t request_id) override;
 

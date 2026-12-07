@@ -20,7 +20,7 @@ import 'common.dart';
 ///   `services.Clipboard.setData(...)` over `SystemChannels.platform`.
 /// - `readTextSync()` / `hasTextSync()` return the synced mirror once written or primed via
 ///   [primeCache]; otherwise they honestly throw [ModStatus.unsupported] instead of faking data.
-final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
+final class FlutterClipboardAdapter with UnsupportedBinaryClipboardMixin implements ClipboardPlatformAdapter {
   FlutterClipboardAdapter({
     this.syncReader,
     this.syncHasText,
@@ -48,17 +48,16 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
     }
   }
 
-  void _setMirror(String? text, {bool cleared = false}) {
-    _cachedRich = text == null ? null : RichClipboardPayload(plainText: text, html: null, rtf: null);
-    _cacheValid = true;
-    _cleared = cleared;
-  }
-
   void _setRichMirror(RichClipboardPayload? payload, {bool cleared = false}) {
     _cachedRich = payload;
     _cacheValid = true;
     _cleared = cleared;
   }
+
+  void _setMirror(String? text, {bool cleared = false}) => _setRichMirror(
+        text == null ? null : RichClipboardPayload(plainText: text, html: null, rtf: null),
+        cleared: cleared,
+      );
 
   Future<T> _runPlatform<T>(Future<T> Function() op) async {
     try {
@@ -166,6 +165,7 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
       ClipboardFormat.plainText => p.plainText != null && p.plainText!.isNotEmpty,
       ClipboardFormat.html => p.html != null && p.html!.isNotEmpty,
       ClipboardFormat.rtf => p.rtf != null && p.rtf!.isNotEmpty,
+      ClipboardFormat.imagePng || ClipboardFormat.fileList => false,
     };
   }
 
@@ -182,9 +182,7 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
       return null;
     }
     final existing = _cachedRich;
-    final merged = (existing != null && existing.plainText == normalized)
-        ? existing
-        : RichClipboardPayload(plainText: normalized, html: null, rtf: null);
+    final merged = existing?.plainText == normalized ? existing! : RichClipboardPayload(plainText: normalized, html: null, rtf: null);
     _setRichMirror(merged, cleared: false);
     return merged;
   }

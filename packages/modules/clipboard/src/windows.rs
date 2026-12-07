@@ -5,7 +5,10 @@ use core::ffi::c_void;
 use nativeview_abi::NvModStatus;
 use nativeview_host_services::ServiceError;
 
-use crate::native::{collect_utf8_callback, map_c_core_status};
+use crate::native::{
+    collect_bytes_callback, collect_utf8_callback, decode_nul_paths, encode_nul_paths,
+    map_c_core_status, opt_slice,
+};
 use crate::{ClipboardFormat, RichClipboardPayload};
 
 const STATUS_OK: i32 = 0;
@@ -40,14 +43,26 @@ unsafe extern "C" {
         has_rtf: u8,
     ) -> i32;
     fn nv_clip_win_rs_has_format(owner_hwnd: *mut c_void, format: u8, out_has: *mut u8) -> i32;
-}
-
-fn opt_slice(s: Option<&str>) -> (*const u8, usize, u8) {
-    match s {
-        Some(v) if !v.is_empty() => (v.as_ptr(), v.len(), 1u8),
-        Some(_) => (core::ptr::null(), 0usize, 1u8),
-        None => (core::ptr::null(), 0usize, 0u8),
-    }
+    fn nv_clip_win_rs_read_image_png(
+        owner_hwnd: *mut c_void,
+        on_bytes: BytesCb,
+        ctx: *mut c_void,
+    ) -> i32;
+    fn nv_clip_win_rs_write_image_png(
+        owner_hwnd: *mut c_void,
+        png: *const u8,
+        png_len: usize,
+    ) -> i32;
+    fn nv_clip_win_rs_read_files(
+        owner_hwnd: *mut c_void,
+        on_bytes: BytesCb,
+        ctx: *mut c_void,
+    ) -> i32;
+    fn nv_clip_win_rs_write_files(
+        owner_hwnd: *mut c_void,
+        nul_paths: *const u8,
+        total_len: usize,
+    ) -> i32;
 }
 
 fn read_format(format: ClipboardFormat) -> Result<Option<String>, ServiceError> {
@@ -142,5 +157,66 @@ pub fn has_format(format: ClipboardFormat) -> Result<bool, ServiceError> {
         Ok(has != 0)
     } else {
         Err(map_c_core_status(rc, "Win32 clipboard has_format"))
+    }
+}
+
+pub fn read_image_png() -> Result<Option<Vec<u8>>, ServiceError> {
+    let mut out: Option<Vec<u8>> = None;
+    // SAFETY: `out` stays alive for the synchronous callback invocation.
+    let rc = unsafe {
+        nv_clip_win_rs_read_image_png(
+            core::ptr::null_mut(),
+            collect_bytes_callback,
+            (&raw mut out).cast::<c_void>(),
+        )
+    };
+    match rc {
+        STATUS_OK => Ok(out),
+        STATUS_OK_NONE => Ok(None),
+        _ => Err(map_c_core_status(rc, "Win32 clipboard read_image_png")),
+    }
+}
+
+pub fn write_image_png(png: &[u8]) -> Result<(), ServiceError> {
+    let ptr = if png.is_empty() { core::ptr::null() } else { png.as_ptr() };
+    // SAFETY: `png` remains valid for the duration of the FFI call.
+    let rc = unsafe { nv_clip_win_rs_write_image_png(core::ptr::null_mut(), ptr, png.len()) };
+    if rc == STATUS_OK {
+        Ok(())
+    } else {
+        Err(map_c_core_status(rc, "Win32 clipboard write_image_png"))
+    }
+}
+
+pub fn read_files() -> Result<Option<Vec<String>>, ServiceError> {
+    let mut raw: Option<Vec<u8>> = None;
+    // SAFETY: `raw` stays alive for the synchronous callback invocation.
+    let rc = unsafe {
+        nv_clip_win_rs_read_files(
+            core::ptr::null_mut(),
+            collect_bytes_callback,
+            (&raw mut raw).cast::<c_void>(),
+        )
+    };
+    match rc {
+        STATUS_OK => match raw {
+            Some(buf) => decode_nul_paths(&buf),
+            None => Ok(None),
+        },
+        STATUS_OK_NONE => Ok(None),
+        _ => Err(map_c_core_status(rc, "Win32 clipboard read_files")),
+    }
+}
+
+pub fn write_files(paths: &[String]) -> Result<(), ServiceError> {
+    let nul_buf = encode_nul_paths(paths)?;
+    // SAFETY: `nul_buf` remains valid for the duration of the FFI call.
+    let rc = unsafe {
+        nv_clip_win_rs_write_files(core::ptr::null_mut(), nul_buf.as_ptr(), nul_buf.len())
+    };
+    if rc == STATUS_OK {
+        Ok(())
+    } else {
+        Err(map_c_core_status(rc, "Win32 clipboard write_files"))
     }
 }

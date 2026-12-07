@@ -116,5 +116,70 @@ final class AppleClipboardHostTests: XCTestCase {
 
         try host.clear(surface: surface)
         XCTAssertNil(try host.readRich(surface: surface))
+
+        // ImagePng round-trip + invalid PNG rejection + async.
+        let samplePng: [UInt8] = [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE,
+        ]
+        XCTAssertThrowsError(try host.writeImagePng(surface: surface, png: [1, 2, 3])) { err in
+            guard case DirectError.status(let code) = err else {
+                XCTFail("Expected DirectError.status, got \(err)")
+                return
+            }
+            XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
+        }
+        try host.writeImagePng(surface: surface, png: samplePng)
+        XCTAssertTrue(try host.hasFormat(surface: surface, format: .imagePng))
+        XCTAssertFalse(try host.hasFormat(surface: surface, format: .fileList))
+        XCTAssertEqual(try host.readImagePng(surface: surface), samplePng)
+
+        final class PngBox: @unchecked Sendable { var result: Result<[UInt8]?, DirectError>? }
+        let pngBox = PngBox()
+        let pngExp = expectation(description: "readImagePngAsync")
+        host.readImagePngAsync(surface: surface, requestId: 30) { res in
+            pngBox.result = res
+            pngExp.fulfill()
+        }
+        wait(for: [pngExp], timeout: 2.0)
+        if case .success(let got) = pngBox.result {
+            XCTAssertEqual(got, samplePng)
+        } else {
+            XCTFail("readImagePngAsync failed: \(String(describing: pngBox.result))")
+        }
+
+        // FileList round-trip (spaces + Unicode) + empty list rejection + async.
+        let files = ["/tmp/hello world.txt", "/tmp/caf\u{00E9}/doc.pdf"]
+        XCTAssertThrowsError(try host.writeFiles(surface: surface, paths: [])) { err in
+            guard case DirectError.status(let code) = err else {
+                XCTFail("Expected DirectError.status, got \(err)")
+                return
+            }
+            XCTAssertEqual(code, ModStatus.invalidArg.rawValue)
+        }
+        try host.writeFiles(surface: surface, paths: files)
+        XCTAssertTrue(try host.hasFormat(surface: surface, format: .fileList))
+        XCTAssertFalse(try host.hasFormat(surface: surface, format: .imagePng))
+        XCTAssertEqual(try host.readFiles(surface: surface), files)
+
+        final class FilesBox: @unchecked Sendable { var result: Result<[String]?, DirectError>? }
+        let filesBox = FilesBox()
+        let filesExp = expectation(description: "readFilesAsync")
+        host.readFilesAsync(surface: surface, requestId: 31) { res in
+            filesBox.result = res
+            filesExp.fulfill()
+        }
+        wait(for: [filesExp], timeout: 2.0)
+        if case .success(let got) = filesBox.result {
+            XCTAssertEqual(got, files)
+        } else {
+            XCTFail("readFilesAsync failed: \(String(describing: filesBox.result))")
+        }
+
+        try host.clear(surface: surface)
+        XCTAssertFalse(try host.hasFormat(surface: surface, format: .fileList))
+        XCTAssertNil(try host.readFiles(surface: surface))
     }
 }
