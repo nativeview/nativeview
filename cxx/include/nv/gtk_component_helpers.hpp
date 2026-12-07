@@ -48,6 +48,61 @@ namespace nv::gtk_util {
          ascii_float(alpha, "%.4f") + ")";
 }
 
+[[nodiscard]] inline std::string deferred_container_css(const std::string& selector) {
+  return "." + selector +
+         " {\n"
+         "  background-color: transparent;\n"
+         "  background-image: none;\n"
+         "  border: 0px none transparent;\n"
+         "  padding: 0px;\n"
+         "  min-width: 0px;\n"
+         "  min-height: 0px;\n"
+         "}\n";
+}
+
+[[nodiscard]] inline std::string visual_box_css_props(const std::optional<host::Rgba>& bg, bool has_border,
+                                                      const std::optional<float>& border_w,
+                                                      const std::optional<host::Rgba>& border_c,
+                                                      const std::optional<float>& radius) {
+  std::string out;
+  if (bg.has_value()) {
+    out += "  background-color: " + css_rgba(*bg) + ";\n  background-image: none;\n";
+  }
+  if (has_border && border_w.has_value() && border_c.has_value()) {
+    out += "  border: " + ascii_float(std::max(0.0f, *border_w), "%.2f") + "px solid " + css_rgba(*border_c) + ";\n";
+  }
+  if (radius.has_value()) {
+    out += "  border-radius: " + ascii_float(std::max(0.0f, *radius), "%.2f") + "px;\n";
+  }
+  return out;
+}
+
+[[nodiscard]] inline std::string typography_css_props(const std::optional<host::Rgba>& text_color,
+                                                      const std::optional<float>& font_size,
+                                                      const std::optional<uint16_t>& font_weight,
+                                                      const std::string& font_family) {
+  std::string out;
+  if (text_color.has_value()) {
+    out += "  color: " + css_rgba(*text_color) + ";\n";
+  }
+  if (font_size.has_value()) {
+    out += "  font-size: " + ascii_float(std::max(1.0f, *font_size), "%.2f") + "px;\n";
+  }
+  if (font_weight.has_value()) {
+    out += "  font-weight: " + std::to_string(std::clamp<int>(*font_weight, 100, 900)) + ";\n";
+  }
+  if (!font_family.empty()) {
+    std::string escaped;
+    escaped.reserve(font_family.size());
+    for (const char ch : font_family) {
+      if (ch == '"' || ch == '\\') escaped.push_back('\\');
+      if (ch != '\n' && ch != '\r') escaped.push_back(ch);
+    }
+    out += "  font-family: \"" + escaped + "\";\n";
+  }
+  return out;
+}
+
 inline void load_css(GtkCssProvider* provider, const std::string& css) {
   if (provider == nullptr) return;
 #if GTK_CHECK_VERSION(4, 12, 0)

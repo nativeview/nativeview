@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.21)
+project(nv_slider_cxx LANGUAGES C CXX)
+
+# Header-only C/C++20 `nv.slider` leaf: generated table and policy mirrors
+# (`nv_slider_tables.generated.h`, `nv_slider_policy.generated.h`) plus `nv/slider/state.hpp`.
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NvModuleCxx.cmake")
+nv_define_cxx_abi_target(NAME slider INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
+if(PROJECT_IS_TOP_LEVEL)
+  option(NV_SLIDER_CXX_SANITIZERS "Enable ASan/UBSan on nv_slider_cxx_test" OFF)
+  set(CMAKE_CXX_STANDARD 20)
+  set(CMAKE_CXX_STANDARD_REQUIRED ON)
+  enable_testing()
+  add_executable(nv_slider_cxx_test tests/behavior.cpp)
+  if(MSVC)
+    target_compile_options(nv_slider_cxx_test PRIVATE /Zc:__cplusplus /utf-8 /W4 /WX)
+  else()
+    target_compile_options(nv_slider_cxx_test PRIVATE -Wall -Wextra -Werror)
+    if(NV_SLIDER_CXX_SANITIZERS)
+      target_compile_options(nv_slider_cxx_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+      target_link_options(nv_slider_cxx_test PRIVATE -fsanitize=address,undefined)
+    endif()
+  endif()
+  target_link_libraries(nv_slider_cxx_test PRIVATE nv::slider_cxx)
+  add_test(NAME slider_cxx_test COMMAND nv_slider_cxx_test)
+endif()

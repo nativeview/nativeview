@@ -13,6 +13,12 @@
 #if NV_MOD_PROGRESS
 #include <nv/progress/nv_progress_tables.generated.h>
 #endif
+#if NV_MOD_CHECKBOX
+#include <nv/checkbox/nv_checkbox_tables.generated.h>
+#endif
+#if NV_MOD_SLIDER
+#include <nv/slider/nv_slider_tables.generated.h>
+#endif
 #if NV_MOD_TEXT_INPUT
 #include <nv/text_input/qt/component.hpp>
 #endif
@@ -250,6 +256,64 @@ void test_quick_text_input_chrome_only_updates() {
 }
 #endif
 
+#if NV_MOD_CHECKBOX && NV_MOD_SLIDER
+void test_quick_checkbox_and_slider() {
+  constexpr uint32_t kCb = 2u, kSl = 3u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN);
+
+  w.create(kCb);
+  size_node(w, kCb, 32.0f, 32.0f);
+  w.set(kCb, NV_TABLE_CHECKBOX_DESC, NV_TABLE_CHECKBOX_STATE, NV_CHECKBOX_STATE_CHECKED);
+  (void)w.set_str(kCb, NV_TABLE_CHECKBOX_DESC, NV_TABLE_CHECKBOX_LABEL, "Agree");
+  w.set(kCb, NV_TABLE_CHECKBOX_DESC, NV_TABLE_CHECKBOX_TINT, h::rgba(16, 185, 129));
+
+  w.create(kSl);
+  size_node(w, kSl, 160.0f, 28.0f);
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_VALUE, 60.0f);
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MIN, 0.0f);
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MAX, 100.0f);
+  (void)w.set_str(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_LABEL, "Level");
+  w.set(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_TINT, h::rgba(220, 38, 38));
+
+  const uint32_t kids[] = {kCb, kSl};
+  w.set_children(1u, kids);
+
+  QuickHarness q(QSize(180, 80));
+  ProbeItem& item = *q.item;
+  nv::host_modules::register_component_plugins(item.host());
+  NV_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
+  const QImage img = q.grab();
+
+  // Checkbox green box fill inside [0..32, 0..32] and Slider red active rail at (30, 32+14=46).
+  size_t green_cb_px = 0u;
+  for (int y = 4; y < 28; ++y) {
+    for (int x = 4; x < 28; ++x) {
+      const QColor c = img.pixelColor(x, y);
+      if (c.green() > 160 && c.red() < 60) ++green_cb_px;
+    }
+  }
+  NV_CHECK(green_cb_px > 100u);
+  const QColor rail_px = img.pixelColor(30, 46);
+  NV_CHECK(rail_px.red() > 180 && rail_px.green() < 90);
+
+  // Verify accessible semantics on Qt Quick items (including tri-state mixed update).
+  const auto cb_a11y = item.accessibilityInfoForNodeId(kCb);
+  NV_CHECK(cb_a11y.has_value() && cb_a11y->role == QAccessible::CheckBox && cb_a11y->label == "Agree" &&
+           cb_a11y->checked == static_cast<uint8_t>(NV_ARIA_TRI_STATE_TRUE));
+  const auto sl_a11y = item.accessibilityInfoForNodeId(kSl);
+  NV_CHECK(sl_a11y.has_value() && sl_a11y->role == QAccessible::Slider && sl_a11y->label == "Level" &&
+           std::fabs(sl_a11y->value_now - 60.0f) < 1e-4f);
+
+  w.set(kCb, NV_TABLE_CHECKBOX_DESC, NV_TABLE_CHECKBOX_STATE, NV_CHECKBOX_STATE_INDETERMINATE);
+  flush(item.host());
+  NV_CHECK(item.accessibilityInfoForNodeId(kCb)->checked == static_cast<uint8_t>(NV_ARIA_TRI_STATE_MIXED));
+}
+#endif
+
 }  // namespace
 
 void nv_test_qt_quick_components() {
@@ -258,5 +322,8 @@ void nv_test_qt_quick_components() {
 #endif
 #if NV_MOD_TEXT_INPUT
   test_quick_text_input_chrome_only_updates();
+#endif
+#if NV_MOD_CHECKBOX && NV_MOD_SLIDER
+  test_quick_checkbox_and_slider();
 #endif
 }

@@ -4,6 +4,7 @@
 
 #include <nv/host/session.hpp>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <atomic>
@@ -138,6 +139,15 @@ class NvWinHost {
   bool wheel_at(float x, float y, float dx, float dy, uint64_t timestamp_us = 0u);
   /// `NV_CURSOR_KIND_*` at `(x, y)`: the nearest explicit cursor, `POINTER` over links, else `AUTO`.
   [[nodiscard]] uint8_t cursor_at(float x, float y) const;
+  /// Dispatches one arbitrary table event carrying inline `words` payload and re-syncs views.
+  bool dispatch_table_event(uint64_t table, uint32_t node_id, uint32_t event_id,
+                            std::array<uint32_t, 6> words = {}, uint32_t flags = 0u) {
+    if (syncing_) return false;
+    const auto alive = alive_;
+    const bool changed = session_->dispatch_table_event(table, node_id, event_id, flags, words);
+    if (alive->load(std::memory_order_acquire)) sync_views();
+    return changed;
+  }
   /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.
   bool dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id, std::string_view text,
                                  uint32_t flags = 0u);

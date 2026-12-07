@@ -36,6 +36,27 @@ header = "<nv/slider/apple/plugin.h>"
 objc = true
 factory = "nv::slider::apple::make_slider_view_component"
 
+[package.metadata.nativeview.component.gtk]
+subdir = "slider/gtk"
+target = "nv::slider_gtk"
+raw_targets = ["nv_slider_gtk"]
+header = "<nv/slider/gtk/component.hpp>"
+factory = "nv::slider_gtk::make_slider_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "slider/qt"
+target = "nv::slider_qt"
+raw_targets = ["nv_slider_qt"]
+header = "<nv/slider/qt/component.hpp>"
+factory = "nv::slider_qt::make_slider_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "slider/windows"
+target = "nv::slider_windows"
+raw_targets = ["nv_slider_windows"]
+header = "<nv/slider/windows/component.hpp>"
+factory = "nv::slider_windows::make_slider_component"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }

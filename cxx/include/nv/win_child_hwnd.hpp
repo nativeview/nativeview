@@ -15,9 +15,13 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <commctrl.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -166,8 +170,8 @@ inline void place_hwnd(HWND hwnd, PlacementState& state, float rx, float ry, flo
                        float scale) noexcept {
   const RECT placed{dip_to_px(rx, scale), dip_to_px(ry, scale), dip_to_px(rright, scale), dip_to_px(rbottom, scale)};
   if (visible != state.visible || !::EqualRect(&placed, &state.placed)) {
-    const int pw = (std::max)<int>(0, static_cast<int>(placed.right - placed.left));
-    const int ph = (std::max)<int>(0, static_cast<int>(placed.bottom - placed.top));
+    const int pw = (std::max)(0, static_cast<int>(placed.right - placed.left));
+    const int ph = (std::max)(0, static_cast<int>(placed.bottom - placed.top));
     ::SetWindowPos(hwnd, nullptr, placed.left, placed.top, pw, ph,
                    SWP_NOZORDER | SWP_NOACTIVATE | (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
     state.placed = placed;
@@ -194,6 +198,167 @@ inline void place_hwnd(HWND hwnd, PlacementState& state, float rx, float ry, flo
     ::SetWindowRgn(hwnd, nullptr, TRUE);
     state.clipped = false;
   }
+}
+
+/// Applies optional text color and solid background brush for `WM_CTLCOLORSTATIC` / `WM_CTLCOLORBTN`.
+inline HBRUSH apply_ctl_color(HDC hdc, const std::optional<host::Rgba>& text_color,
+                              const std::optional<host::Rgba>& visual_bg, HBRUSH& bg_brush,
+                              uint32_t& bg_brush_rgba) noexcept {
+  if (!text_color.has_value() && !visual_bg.has_value()) return nullptr;
+  if (text_color.has_value()) {
+    ::SetTextColor(hdc, to_colorref(*text_color));
+  }
+  if (visual_bg.has_value()) {
+    const COLORREF bg = to_colorref(*visual_bg);
+    ::SetBkMode(hdc, OPAQUE);
+    ::SetBkColor(hdc, bg);
+    if (bg_brush == nullptr || bg_brush_rgba != visual_bg->packed) {
+      if (bg_brush != nullptr) ::DeleteObject(bg_brush);
+      bg_brush = ::CreateSolidBrush(bg);
+      bg_brush_rgba = visual_bg->packed;
+    }
+    return bg_brush != nullptr ? bg_brush : static_cast<HBRUSH>(::GetStockObject(HOLLOW_BRUSH));
+  }
+  ::SetBkMode(hdc, TRANSPARENT);
+  return static_cast<HBRUSH>(::GetStockObject(HOLLOW_BRUSH));
+}
+
+/// Creates/updates a cached `HFONT` for a Win32 child control when family/height/weight changes.
+template <class ResolveFamilyFn>
+inline void apply_child_font(HWND hwnd, float base_font_dip, uint16_t weight, const std::string& family_u8,
+                             float scale, HFONT& font_slot, FontKey& font_key, ResolveFamilyFn&& resolve_family) {
+  const float safe_size = (std::isfinite(base_font_dip) && base_font_dip > 0.0f) ? base_font_dip : 14.0f;
+  const LONG height = -std::clamp<LONG>(dip_to_px(safe_size, scale), 1, 4096);
+  const bool same = font_key.valid && font_key.height == height && font_key.weight == weight &&
+                    font_key.family == family_u8;
+  if (same) return;
+  const std::wstring family = resolve_family(family_u8);
+  HFONT next = ::CreateFontW(height, 0, 0, 0, std::clamp<int>(weight, 1, 1000), FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE,
+                             family.c_str());
+  if (next != nullptr) {
+    ::SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(next), TRUE);
+    if (font_slot != nullptr) ::DeleteObject(font_slot);
+    font_slot = next;
+    font_key = FontKey{family_u8, height, weight, true};
+  }
+}
+
+/// Destroys a child HWND and releases its cached GDI brush/placement state.
+template <class HwndMap>
+inline void destroy_child_hwnd(HWND& hwnd_slot, HwndMap& by_hwnd, HBRUSH& bg_brush, uint32_t& bg_brush_rgba,
+                               PlacementState& placement) noexcept {
+  const HWND hwnd = std::exchange(hwnd_slot, nullptr);
+  if (hwnd != nullptr) {
+    by_hwnd.erase(hwnd);
+    if (::IsWindow(hwnd)) ::DestroyWindow(hwnd);
+  }
+  if (bg_brush != nullptr) {
+    ::DeleteObject(bg_brush);
+    bg_brush = nullptr;
+  }
+  bg_brush_rgba = 0u;
+  placement.reset();
+}
+
+/// Removes entries from `entries` that are no longer present in `tree`.
+template <class Tree, class Map, class Owner>
+inline void prune_missing_entries(const Tree& tree, Map& entries, Owner& owner) {
+  for (auto it = entries.begin(); it != entries.end();) {
+    if (tree.find(it->first) == nullptr) {
+      owner.destroy_hwnd(it->second);
+      it = entries.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+/// Handles `WM_NCDESTROY` bookkeeping for a subclassed child HWND.
+template <class HwndMap, class Map>
+inline void on_ncdestroy_cleanup(HWND hwnd, UINT_PTR node_id, const std::shared_ptr<std::atomic<bool>>& comp_alive,
+                                 HwndMap& by_hwnd, Map& entries) noexcept {
+  if (comp_alive->load(std::memory_order_acquire)) {
+    by_hwnd.erase(hwnd);
+    const auto id = static_cast<uint32_t>(node_id);
+    if (const auto cur = entries.find(id); cur != entries.end() && cur->second.hwnd == hwnd) {
+      cur->second.hwnd = nullptr;
+    }
+  }
+}
+
+/// Shared Win32 subclass `WNDPROC` dispatcher for focus, Tab traversal, keyboard forwarding,
+/// optional Space/Enter activation (with auto-repeat guard), and `WM_NCDESTROY` cleanup.
+template <class Host, class HwndMap, class Map, class MapKeyFn>
+inline LRESULT handle_child_control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR node_id,
+                                         SUBCLASSPROC proc, const std::shared_ptr<std::atomic<bool>>& comp_alive,
+                                         Host* host, void (*on_tab)(void*, bool), void* window_user, HwndMap& by_hwnd,
+                                         Map& entries, bool press_on_enter_space, MapKeyFn&& map_key) {
+  const auto id = static_cast<uint32_t>(node_id);
+  const auto host_alive = host != nullptr ? host->alive_token() : nullptr;
+  const auto node_alive = [&] {
+    return comp_alive->load(std::memory_order_acquire) &&
+           (host_alive == nullptr || host_alive->load(std::memory_order_acquire)) && host != nullptr &&
+           entries.find(id) != entries.end() && ::IsWindow(hwnd);
+  };
+
+  switch (msg) {
+    case WM_SETFOCUS:
+      if (host != nullptr) {
+        (void)host->dispatch_focus(id, true);
+        if (!node_alive()) return 0;
+      }
+      break;
+    case WM_KILLFOCUS:
+      if (host != nullptr) {
+        (void)host->dispatch_focus(id, false);
+        if (!node_alive()) return 0;
+      }
+      break;
+    case WM_KEYDOWN:
+    case WM_SYSKEYDOWN: {
+      if (host != nullptr) {
+        const auto mk = map_key(wparam, lparam, true);
+        const bool no_cmd =
+            (mk.flags & (NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_META)) == 0u;
+        if (wparam == VK_TAB && no_cmd && on_tab != nullptr) {
+          (void)host->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code);
+          if (node_alive() && on_tab != nullptr) {
+            on_tab(window_user, (mk.flags & NV_EVENT_FLAG_MOD_SHIFT) != 0u);
+          }
+          return 0;
+        }
+        (void)host->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code);
+        if (!node_alive()) return 0;
+        if (press_on_enter_space && (wparam == VK_RETURN || wparam == VK_SPACE) && no_cmd) {
+          const bool is_repeat = (static_cast<uint64_t>(lparam) & (1ULL << 30u)) != 0u;
+          if (!is_repeat) {
+            if (const auto cur = entries.find(id); cur != entries.end() && !cur->second.state.effective_disabled()) {
+              (void)host->simulate_press(id);
+              if (!node_alive()) return 0;
+            }
+          }
+          return 0;
+        }
+      }
+      break;
+    }
+    case WM_KEYUP:
+    case WM_SYSKEYUP:
+      if (host != nullptr) {
+        const auto mk = map_key(wparam, lparam, false);
+        (void)host->dispatch_key(id, NV_INTERACTION_EVENT_KEY_UP, mk.key, mk.code, mk.flags, mk.key_code);
+        if (!node_alive()) return 0;
+        if (press_on_enter_space && wparam == VK_SPACE) return 0;
+      }
+      break;
+    case WM_NCDESTROY:
+      ::RemoveWindowSubclass(hwnd, proc, node_id);
+      on_ncdestroy_cleanup(hwnd, node_id, comp_alive, by_hwnd, entries);
+      break;
+    default: break;
+  }
+  return ::DefSubclassProc(hwnd, msg, wparam, lparam);
 }
 
 #endif  // defined(_WIN32)

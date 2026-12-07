@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNV_MODULES="" for zero-plugin builds).
-set(NV_MODULES "image;text-input;button;svg;canvas;toggle;gauge;progress;date-text;charts" CACHE STRING "Semicolon-separated NV modules linked into nv-windows-shell")
+set(NV_MODULES "image;text-input;button;svg;canvas;toggle;checkbox;slider;gauge;progress;date-text;charts" CACHE STRING "Semicolon-separated NV modules linked into nv-windows-shell")
 
 option(NV_WITH_RNW_FABRIC "Build the react-native-windows 0.83+ Composition Fabric component (nv_rnw_component)" OFF)
 set(RNW_GENERATED_DIR "" CACHE PATH "react-native-windows C++/WinRT generated headers (winrt/Microsoft.ReactNative.Composition.h)")
@@ -177,6 +177,7 @@ add_executable(nv_windows_shell_test
   tests/svg.cpp
   tests/components.cpp
   tests/toggle_progress.cpp
+  tests/checkbox_slider.cpp
   tests/parity.cpp
   tests/top_layer.cpp
   tests/direct_modules.cpp
@@ -219,12 +220,20 @@ endif()
 if(NOT TARGET nv::progress_cxx)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/progress/cxx" "${CMAKE_BINARY_DIR}/nv_progress_cxx")
 endif()
+if(NOT TARGET nv::checkbox_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/checkbox/cxx" "${CMAKE_BINARY_DIR}/nv_checkbox_cxx")
+endif()
+if(NOT TARGET nv::slider_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/slider/cxx" "${CMAKE_BINARY_DIR}/nv_slider_cxx")
+endif()
 target_link_libraries(nv_windows_shell_test PRIVATE
   nv::backend_windows
   nv::image_cxx
   nv::text_input_cxx
   nv::toggle_cxx
   nv::progress_cxx
+  nv::checkbox_cxx
+  nv::slider_cxx
   nv::canvas_cxx
   nv::svg_cxx
   nv::host_test_support

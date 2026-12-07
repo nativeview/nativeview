@@ -37,6 +37,27 @@ header = "<nv/checkbox/apple/plugin.h>"
 objc = true
 factory = "nv::checkbox::apple::make_checkbox_view_component"
 
+[package.metadata.nativeview.component.gtk]
+subdir = "checkbox/gtk"
+target = "nv::checkbox_gtk"
+raw_targets = ["nv_checkbox_gtk"]
+header = "<nv/checkbox/gtk/component.hpp>"
+factory = "nv::checkbox_gtk::make_checkbox_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "checkbox/qt"
+target = "nv::checkbox_qt"
+raw_targets = ["nv_checkbox_qt"]
+header = "<nv/checkbox/qt/component.hpp>"
+factory = "nv::checkbox_qt::make_checkbox_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "checkbox/windows"
+target = "nv::checkbox_windows"
+raw_targets = ["nv_checkbox_windows"]
+header = "<nv/checkbox/windows/component.hpp>"
+factory = "nv::checkbox_windows::make_checkbox_component"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }

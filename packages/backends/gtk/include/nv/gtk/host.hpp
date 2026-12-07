@@ -10,6 +10,7 @@
 #include <nv/host/retained_tree.hpp>
 #include <nv/host/glib_helpers.hpp>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -146,6 +147,16 @@ class NvGtkHost {
   /// Dispatches custom event `name` with payload `data` (e.g. `nv.native_component` events) and re-syncs views.
   bool dispatch_custom(uint32_t node_id, std::string_view name, std::span<const uint8_t> data = {},
                        uint32_t flags = NV_EVENT_FLAG_NO_BUBBLE);
+  /// Dispatches one arbitrary table event carrying inline `words` payload and re-syncs views.
+  bool dispatch_table_event(uint64_t table, uint32_t node_id, uint32_t event_id,
+                            std::array<uint32_t, 6> words = {}, uint32_t flags = 0u) {
+    if (syncing_) return false;
+    const auto alive = alive_;
+    const bool changed = session_->dispatch_table_event(table, node_id, event_id, flags, words);
+    if (!alive->load(std::memory_order_acquire)) return changed;
+    sync_views();
+    return changed;
+  }
   /// Dispatches one arbitrary table event carrying validated UTF-8 `text` and re-syncs views.
   bool dispatch_table_event_text(uint64_t table, uint32_t node_id, uint32_t event_id, std::string_view text,
                                  uint32_t flags = 0u);

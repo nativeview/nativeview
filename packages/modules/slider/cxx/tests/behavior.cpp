@@ -1,0 +1,208 @@
+// C++20 unit tests for `nv::slider`: generated policy/tables/events, pure range math
+// (`quantize_slider_value`, `slider_fraction`, `encode_f32_bits`), integer track mapping,
+// horizontal/vertical fallback geometry, scene resolution, and visual-child deferral.
+#include <nv/generated/nv_abi.generated.h>
+#include <nv/generated/nv_tables.generated.h>
+#include <nv/slider/nv_slider_policy.generated.h>
+#include <nv/slider/nv_slider_tables.generated.h>
+#include <nv/slider/state.hpp>
+#include <nv/testing/synthetic_scene.hpp>
+
+#include <array>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <limits>
+#include <string>
+
+namespace {
+
+using namespace nv::slider;
+using nv::testing::SyntheticTable;
+using nv::testing::write_field_bits;
+using nv::testing::write_field_f32;
+using nv::testing::write_field_str;
+
+void test_policy_codec_and_range_math() {
+  assert(policy_default_length_px() == static_cast<float>(NV_SLIDER_DEFAULT_LENGTH_PX));
+  assert(policy_thickness_px() == static_cast<float>(NV_SLIDER_THICKNESS_PX));
+  assert(policy_rail_thickness_px() == static_cast<float>(NV_SLIDER_RAIL_THICKNESS_PX));
+  assert(policy_thumb_diameter_px() == static_cast<float>(NV_SLIDER_THUMB_DIAMETER_PX));
+  assert(policy_fill_color().packed == static_cast<uint32_t>(NV_SLIDER_FILL_RGBA));
+  assert(policy_track_color().packed == static_cast<uint32_t>(NV_SLIDER_TRACK_RGBA));
+  assert(policy_thumb_color().packed == static_cast<uint32_t>(NV_SLIDER_THUMB_RGBA));
+  assert(policy_thumb_border_color().packed == static_cast<uint32_t>(NV_SLIDER_THUMB_BORDER_RGBA));
+  assert(policy_disabled_color().packed == static_cast<uint32_t>(NV_SLIDER_DISABLED_RGBA));
+  assert(NV_SLIDER_EVENT_CHANGE == 0 && NV_SLIDER_EVENT_COMMIT == 1);
+
+  // IEEE-754 f32 payload codec.
+  const auto dec = decode_f32_bits(encode_f32_bits(37.25f));
+  assert(dec.has_value() && *dec == 37.25f);
+  assert(!decode_f32_bits(encode_f32_bits(std::numeric_limits<float>::quiet_NaN())).has_value());
+  assert(!decode_f32_bits(encode_f32_bits(std::numeric_limits<float>::infinity())).has_value());
+  assert(!decode_f32_bits(encode_f32_bits(-std::numeric_limits<float>::infinity())).has_value());
+
+  // Stepped quantization & non-dividing max reachability (matching Rust `quantize_slider_value`).
+  assert(quantize_slider_value(23.0f, 0.0f, 100.0f, 5.0f) == 25.0f);
+  assert(quantize_slider_value(10.0f, 0.0f, 10.0f, 3.0f) == 10.0f);
+  assert(quantize_slider_value(150.0f, 0.0f, 100.0f, 5.0f) == 100.0f);
+  assert(quantize_slider_value(-10.0f, 0.0f, 100.0f, 5.0f) == 0.0f);
+  assert(quantize_slider_value(12.34f, 0.0f, 100.0f, 0.0f) == 12.34f);
+  assert(quantize_slider_value(12.34f, 0.0f, 100.0f, std::numeric_limits<float>::quiet_NaN()) == 12.34f);
+  assert(quantize_slider_value(23.0f, 100.0f, 0.0f, 5.0f) == 25.0f);
+  assert(quantize_slider_value(std::numeric_limits<float>::quiet_NaN(), 10.0f, 50.0f, 5.0f) == 10.0f);
+  assert(quantize_slider_value(25.0f, std::numeric_limits<float>::quiet_NaN(), 50.0f, 5.0f) == 0.0f);
+
+  // Fraction edge cases including inverted bounds and overflowing f32 span.
+  assert(std::fabs(slider_fraction(50.0f, 0.0f, 100.0f) - 0.5f) < 1e-6f);
+  assert(std::fabs(slider_fraction(50.0f, 100.0f, 0.0f) - 0.5f) < 1e-6f);
+  assert(slider_fraction(std::numeric_limits<float>::quiet_NaN(), 0.0f, 100.0f) == 0.0f);
+  assert(slider_fraction(50.0f, 10.0f, 10.0f) == 0.0f);
+  assert(slider_fraction(200.0f, 0.0f, 100.0f) == 1.0f);
+  assert(slider_fraction(-50.0f, 0.0f, 100.0f) == 0.0f);
+  const float fmax = std::numeric_limits<float>::max();
+  assert(std::fabs(slider_fraction(0.0f, -fmax, fmax) - 0.5f) < 1e-5f);
+
+  // Integer range mapping round-trip with step quantization.
+  assert(slider_value_to_int(50.0f, 0.0f, 100.0f) == 5000);
+  assert(slider_value_to_int(0.0f, 0.0f, 100.0f) == 0);
+  assert(slider_value_to_int(100.0f, 0.0f, 100.0f) == 10000);
+  assert(slider_int_to_value(2340, 0.0f, 100.0f, 5.0f) == 25.0f);
+  assert(slider_int_to_value(10000, 0.0f, 10.0f, 3.0f) == 10.0f);
+}
+
+void test_geometry_and_scene_resolution() {
+  // Horizontal & vertical fallback geometry.
+  SliderEntry h_entry{};
+  h_entry.value = 50.0f;
+  h_entry.min = 0.0f;
+  h_entry.max = 100.0f;
+  const auto gh = compute_slider_geometry(h_entry, 160.0f, 28.0f);
+  assert(gh.has_value() && gh->draw_inactive && gh->draw_fill && gh->draw_thumb_border);
+  assert(std::fabs(gh->thumb_cx - 80.0f) < 1e-4f && std::fabs(gh->thumb_cy - 14.0f) < 1e-4f);
+
+  SliderEntry v_entry = h_entry;
+  v_entry.vertical = true;
+  v_entry.value = 100.0f;  // top of vertical slider
+  v_entry.disabled = true;
+  const auto gv = compute_slider_geometry(v_entry, 28.0f, 160.0f);
+  assert(gv.has_value() && std::fabs(gv->thumb_cx - 14.0f) < 1e-4f);
+  assert(gv->thumb_cy < 20.0f);
+  assert(gv->fill_color.a() == 128u);
+
+  v_entry.defer_to_children = true;
+  assert(!compute_slider_geometry(v_entry, 28.0f, 160.0f).has_value());
+
+  // Synthetic scene decoding.
+  const std::string slab = "VolumeGainCustom";
+  constexpr uint32_t kCap = 10u;
+  std::array<NvNodeRow, kCap> rows{};
+  std::array<NvLayoutRect, kCap> rects{};
+  for (uint32_t i = 1u; i <= 7u; ++i) {
+    rows[i].flags = NV_NODE_ROW_FLAG_LIVE;
+    rows[i].primary_slot = NV_PRIMARY_SLOT_NONE;
+    rows[i].parent = (i == 1u) ? 0u : 1u;
+  }
+  rows[3].parent = 2u;  // under disabled parent 2
+  rows[5].parent = 4u;  // live visual child of node 4
+  rows[7].parent = 6u;  // display:none child of node 6
+  const uint32_t children_slab[3] = {3u, 5u, 7u};
+  rows[2].child_off = 0u;
+  rows[2].child_len = 1u;
+  rows[4].child_off = 1u;
+  rows[4].child_len = 1u;
+  rows[6].child_off = 2u;
+  rows[6].child_len = 1u;
+
+  SyntheticTable sl_tbl, visual_tbl, typo_tbl, inter_tbl;
+  sl_tbl.init(NV_TABLE_SLIDER_DESC, 0u);
+  visual_tbl.init(NV_TABLE_VISUAL_DESC, 1u);
+  typo_tbl.init(NV_TABLE_TYPOGRAPHY_DESC, 2u);
+  inter_tbl.init(NV_TABLE_INTERACTION_DESC, 3u);
+
+  {
+    uint32_t* ir = inter_tbl.add_row(NV_TABLE_INTERACTION_DESC, 2u, rows.data());
+    write_field_bits(ir, NV_TABLE_INTERACTION_DISABLED, 1u);
+  }
+  const auto custom_tint = nv::host::rgba_color(239u, 68u, 68u, 255u);
+  {
+    uint32_t* r = sl_tbl.add_row(NV_TABLE_SLIDER_DESC, 3u, rows.data());
+    write_field_f32(r, NV_TABLE_SLIDER_VALUE, 42.5f);
+    write_field_f32(r, NV_TABLE_SLIDER_MIN, 10.0f);
+    write_field_f32(r, NV_TABLE_SLIDER_MAX, 90.0f);
+    write_field_f32(r, NV_TABLE_SLIDER_STEP, 2.5f);
+    write_field_bits(r, NV_TABLE_SLIDER_VERTICAL, 1u);
+    write_field_str(r, NV_TABLE_SLIDER_LABEL, 6u, 4u);  // "Gain"
+    write_field_bits(r, NV_TABLE_SLIDER_TINT, custom_tint.packed);
+  }
+  {
+    uint32_t* r = sl_tbl.add_row(NV_TABLE_SLIDER_DESC, 4u, rows.data());
+    write_field_str(r, NV_TABLE_SLIDER_LABEL, 10u, 6u);  // "Custom"
+  }
+  {
+    uint32_t* r = sl_tbl.add_row(NV_TABLE_SLIDER_DESC, 6u, rows.data());
+    write_field_f32(r, NV_TABLE_SLIDER_VALUE, 25.0f);
+    write_field_str(r, NV_TABLE_SLIDER_LABEL, 0u, 6u);  // "Volume"
+  }
+
+  const NvTableView views[4] = {sl_tbl.view(), visual_tbl.view(), typo_tbl.view(), inter_tbl.view()};
+  NvSceneView sv{};
+  sv.schema_hash = NV_RUNTIME_SCHEMA_HASH;
+  sv.node_capacity = kCap;
+  sv.rows = rows.data();
+  sv.rects = rects.data();
+  sv.children_slab = children_slab;
+  sv.children_slab_len = 3u;
+  sv.text_slab = reinterpret_cast<const uint8_t*>(slab.data());
+  sv.text_slab_len = static_cast<uint32_t>(slab.size());
+  sv.tables = views;
+  sv.table_count = 4u;
+
+  nv::host::SceneFactsTable facts{};
+  facts.top_layer_states.assign(kCap, 0u);
+  facts.box_kinds.assign(kCap, NV_BOX_KIND_BOX);
+  facts.box_kinds[7u] = NV_BOX_KIND_NONE;
+  facts.bind(sv);
+
+  const auto reader = nv::host::SceneReader::open(&sv);
+  assert(reader.has_value());
+  nv::host::SceneTables tables;
+  tables.bind(*reader);
+  const auto tbl = reader->find_table(nv::host::Key64{NV_TABLE_SLIDER_KEY});
+  assert(tbl.has_value());
+
+  SliderResolvedState s3;
+  assert(resolve_slider_state(*reader, tables, *tbl, 3u, s3));
+  assert(s3.vertical && s3.core_disabled && s3.effective_disabled());
+  assert(s3.label == "Gain");
+  assert(std::fabs(s3.quantized_value() - 42.5f) < 1e-4f);
+  assert(s3.tint.has_value() && s3.tint->packed == custom_tint.packed);
+  assert(slider_subtag(*reader, 3u) == 0u);
+
+  SliderResolvedState s4;
+  assert(resolve_slider_state(*reader, tables, *tbl, 4u, s4));
+  assert(s4.defer_to_children() && slider_subtag(*reader, 4u) == 1u);
+
+  SliderResolvedState s6;
+  assert(resolve_slider_state(*reader, tables, *tbl, 6u, s6));
+  assert(!s6.defer_to_children() && slider_subtag(*reader, 6u) == 0u);
+  assert(s6.to_int_pos() == 2500);
+
+  SliderPaintState paint_state;
+  const uint32_t dirty[] = {3u, 4u, 6u};
+  size_t invalidations = 0u;
+  nv::host::PaintInvalidator inv{[](void* u, uint32_t) noexcept { ++(*static_cast<size_t*>(u)); }, &invalidations};
+  paint_state.prepare_batch(*reader, tables, *tbl, dirty, {}, inv, true);
+  assert(paint_state.size() == 3u && invalidations == 3u);
+  assert(paint_state.find(6u) != nullptr && std::fabs(paint_state.find(6u)->value - 25.0f) < 1e-4f);
+}
+
+}  // namespace
+
+int main() {
+  test_policy_codec_and_range_math();
+  test_geometry_and_scene_resolution();
+  std::puts("nv_slider_cxx_test: ok");
+  return 0;
+}

@@ -1,0 +1,306 @@
+// Shared C++20 `nv.slider` state decoder, pure range math (`quantize_slider_value`,
+// `slider_fraction`, `encode_f32_bits`), policy projection, and fallback paint geometry for desktop
+// native leaves (GTK4 `GtkScale`, Qt Widgets `QSlider` / Quick `QQuickPaintedItem`, Windows Win32
+// `TRACKBAR_CLASSW` / Direct2D fallback).
+//
+// Zero hand-copied constants: every default dimension and color comes directly from generated
+// `nv_slider_policy.generated.h` (`SLIDER_POLICY`).
+#pragma once
+
+#include <nv/slider/nv_slider_policy.generated.h>
+#include <nv/slider/nv_slider_tables.generated.h>
+
+#include <nv/host/component_registry.hpp>
+#include <nv/host/scene_nodes.hpp>
+#include <nv/paint_helpers.hpp>
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <unordered_map>
+#include <utility>
+
+namespace nv::slider {
+
+/// Integer range resolution shared by integer-stepped native slider widgets (`QSlider`, Win32 Trackbar).
+inline constexpr int kSliderIntRange = 10000;
+
+[[nodiscard]] constexpr float policy_default_length_px() noexcept {
+  return static_cast<float>(NV_SLIDER_DEFAULT_LENGTH_PX);
+}
+[[nodiscard]] constexpr float policy_thickness_px() noexcept { return static_cast<float>(NV_SLIDER_THICKNESS_PX); }
+[[nodiscard]] constexpr float policy_rail_thickness_px() noexcept {
+  return static_cast<float>(NV_SLIDER_RAIL_THICKNESS_PX);
+}
+[[nodiscard]] constexpr float policy_thumb_diameter_px() noexcept {
+  return static_cast<float>(NV_SLIDER_THUMB_DIAMETER_PX);
+}
+
+[[nodiscard]] constexpr host::Rgba policy_fill_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_SLIDER_FILL_RGBA)};
+}
+[[nodiscard]] constexpr host::Rgba policy_track_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_SLIDER_TRACK_RGBA)};
+}
+[[nodiscard]] constexpr host::Rgba policy_thumb_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_SLIDER_THUMB_RGBA)};
+}
+[[nodiscard]] constexpr host::Rgba policy_thumb_border_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_SLIDER_THUMB_BORDER_RGBA)};
+}
+[[nodiscard]] constexpr host::Rgba policy_disabled_color() noexcept {
+  return host::Rgba{static_cast<uint32_t>(NV_SLIDER_DISABLED_RGBA)};
+}
+
+/// Encodes a slider `f32` value into a `u32` inline event payload word (`v.to_bits()`).
+[[nodiscard]] constexpr uint32_t encode_f32_bits(float v) noexcept { return std::bit_cast<uint32_t>(v); }
+
+/// Decodes a finite `f32` slider value from an inline event payload word, rejecting `NaN`/`inf`.
+[[nodiscard]] inline std::optional<float> decode_f32_bits(uint32_t word) noexcept {
+  const float v = std::bit_cast<float>(word);
+  return std::isfinite(v) ? std::optional<float>(v) : std::nullopt;
+}
+
+/// Normalizes `(min, max)` into a finite ordered pair `(lo, hi)` matching `nativeview_slider::normalize_slider_bounds`.
+[[nodiscard]] inline std::pair<float, float> normalize_slider_bounds(float min, float max) noexcept {
+  if (!std::isfinite(min) || !std::isfinite(max)) return {0.0f, 0.0f};
+  const float lo = std::min(min, max);
+  const float hi = std::max(min, max);
+  return {lo == 0.0f ? 0.0f : lo, hi == 0.0f ? 0.0f : hi};
+}
+
+/// Clamps `value` into `[min, max]` and snaps to the `step` grid anchored at `min` (`max` is always reachable).
+/// Matches `nativeview_slider::quantize_slider_value` exactly.
+[[nodiscard]] inline float quantize_slider_value(float value, float min, float max, float step) noexcept {
+  const auto [lo, hi] = normalize_slider_bounds(min, max);
+  if (!std::isfinite(value) || hi <= lo) return lo;
+  const float clamped = std::clamp(value, lo, hi);
+  if (!std::isfinite(step) || step <= 0.0f || clamped >= hi) {
+    return clamped == 0.0f ? 0.0f : clamped;
+  }
+  const double lo64 = static_cast<double>(lo);
+  const double hi64 = static_cast<double>(hi);
+  const double step64 = static_cast<double>(step);
+  const double span64 = hi64 - lo64;
+  if (!std::isfinite(span64) || step64 < span64 * 1e-7) {
+    return clamped == 0.0f ? 0.0f : clamped;
+  }
+  const double steps = std::round((static_cast<double>(clamped) - lo64) / step64);
+  const float snapped = static_cast<float>(std::clamp(lo64 + steps * step64, lo64, hi64));
+  return snapped == 0.0f ? 0.0f : snapped;
+}
+
+/// Computes normalized `[0.0, 1.0]` progress fraction of `value` within `[min, max]`.
+/// Matches `nativeview_slider::slider_fraction` exactly.
+[[nodiscard]] inline float slider_fraction(float value, float min, float max) noexcept {
+  if (!std::isfinite(value)) return 0.0f;
+  const auto [lo, hi] = normalize_slider_bounds(min, max);
+  if (hi <= lo) return 0.0f;
+  const double lo64 = static_cast<double>(lo);
+  const double hi64 = static_cast<double>(hi);
+  const double span = hi64 - lo64;
+  const double frac = (std::isfinite(span) && span > 0.0)
+                          ? ((static_cast<double>(value) - lo64) / span)
+                          : ((static_cast<double>(value) * 0.5 - lo64 * 0.5) / (hi64 * 0.5 - lo64 * 0.5));
+  const float clamped = static_cast<float>(std::clamp(frac, 0.0, 1.0));
+  return clamped == 0.0f ? 0.0f : clamped;
+}
+
+/// Maps a continuous slider value into an integer track position in `[0, range]`.
+[[nodiscard]] inline int slider_value_to_int(float value, float min, float max, int range = kSliderIntRange) noexcept {
+  if (range <= 0) return 0;
+  const float frac = slider_fraction(value, min, max);
+  const long pos = std::lround(static_cast<double>(frac) * static_cast<double>(range));
+  return static_cast<int>(std::clamp<long>(pos, 0L, static_cast<long>(range)));
+}
+
+/// Maps an integer track position in `[0, range]` back into a quantized `f32` value in `[min, max]`.
+[[nodiscard]] inline float slider_int_to_value(int pos, float min, float max, float step,
+                                               int range = kSliderIntRange) noexcept {
+  const auto [lo, hi] = normalize_slider_bounds(min, max);
+  if (range <= 0 || hi <= lo) return lo;
+  const double frac = std::clamp(static_cast<double>(pos) / static_cast<double>(range), 0.0, 1.0);
+  const double lo64 = static_cast<double>(lo);
+  const double hi64 = static_cast<double>(hi);
+  const double span = hi64 - lo64;
+  const double raw = std::isfinite(span) ? (lo64 + frac * span) : (lo64 * (1.0 - frac) + hi64 * frac);
+  return quantize_slider_value(static_cast<float>(raw), lo, hi, step);
+}
+
+/// Lightweight per-node paint snapshot for Qt Quick and Windows Direct2D fallback painters.
+struct SliderEntry {
+  float value = 0.0f;
+  float min = 0.0f;
+  float max = 100.0f;
+  bool disabled = false;
+  bool vertical = false;
+  std::optional<host::Rgba> tint;
+  bool has_explicit_bg = false;
+  bool has_explicit_opacity = false;
+  bool defer_to_children = false;
+
+  friend bool operator==(const SliderEntry&, const SliderEntry&) = default;
+};
+
+/// Resolved fallback paint geometry matching `nativeview-slider-skia`.
+struct SliderGeometry {
+  bool draw_inactive = false;
+  float inactive_x = 0.0f, inactive_y = 0.0f, inactive_w = 0.0f, inactive_h = 0.0f;
+  bool draw_fill = false;
+  float fill_x = 0.0f, fill_y = 0.0f, fill_w = 0.0f, fill_h = 0.0f;
+  float rail_radius = 0.0f;
+  float thumb_cx = 0.0f, thumb_cy = 0.0f, thumb_r = 0.0f;
+  bool draw_thumb_border = false;
+  host::Rgba track_color{};
+  host::Rgba fill_color{};
+  host::Rgba thumb_color{};
+  host::Rgba thumb_border_color{};
+};
+
+[[nodiscard]] inline std::optional<SliderGeometry> compute_slider_geometry(const SliderEntry& entry, float w,
+                                                                           float h) noexcept {
+  if (entry.defer_to_children || !std::isfinite(w) || !std::isfinite(h) || w <= 0.0f || h <= 0.0f) {
+    return std::nullopt;
+  }
+  const float alpha_scale = (entry.disabled && !entry.has_explicit_opacity) ? 0.5f : 1.0f;
+  const float frac = slider_fraction(entry.value, entry.min, entry.max);
+  const float thumb_d = std::min({policy_thumb_diameter_px(), w, h});
+  const float thumb_r = std::max(thumb_d * 0.5f, 1.0f);
+  const float rail_thick = std::max(std::min(policy_rail_thickness_px(), thumb_d), 1.0f);
+
+  SliderGeometry g{};
+  g.rail_radius = rail_thick * 0.5f;
+  g.thumb_r = thumb_r;
+  g.draw_thumb_border = thumb_r > 2.0f;
+  g.track_color = host::scale_rgba_alpha(policy_track_color(), alpha_scale);
+  g.fill_color = host::scale_rgba_alpha(entry.tint.value_or(policy_fill_color()), alpha_scale);
+  g.thumb_color = host::scale_rgba_alpha(policy_thumb_color(), alpha_scale);
+  g.thumb_border_color = host::scale_rgba_alpha(policy_thumb_border_color(), alpha_scale);
+
+  if (entry.vertical) {
+    const float cx = w * 0.5f;
+    const float rail_x = cx - rail_thick * 0.5f;
+    const float travel = std::max(h - thumb_d, 0.0f);
+    const float cy = thumb_r + travel * (1.0f - frac);
+    const float inactive_h = std::clamp(cy, 0.0f, h);
+    g.draw_inactive = !entry.has_explicit_bg && inactive_h > 0.0f;
+    g.inactive_x = rail_x;
+    g.inactive_y = 0.0f;
+    g.inactive_w = rail_thick;
+    g.inactive_h = inactive_h;
+
+    const float fill_h = std::clamp(h - cy, 0.0f, h);
+    g.draw_fill = fill_h > 0.0f;
+    g.fill_x = rail_x;
+    g.fill_y = cy;
+    g.fill_w = rail_thick;
+    g.fill_h = fill_h;
+    g.thumb_cx = cx;
+    g.thumb_cy = cy;
+  } else {
+    const float cy = h * 0.5f;
+    const float rail_y = cy - rail_thick * 0.5f;
+    const float travel = std::max(w - thumb_d, 0.0f);
+    const float cx = thumb_r + travel * frac;
+    const float inactive_w = std::clamp(w - cx, 0.0f, w);
+    g.draw_inactive = !entry.has_explicit_bg && inactive_w > 0.0f;
+    g.inactive_x = cx;
+    g.inactive_y = rail_y;
+    g.inactive_w = inactive_w;
+    g.inactive_h = rail_thick;
+
+    const float fill_w = std::clamp(cx, 0.0f, w);
+    g.draw_fill = fill_w > 0.0f;
+    g.fill_x = 0.0f;
+    g.fill_y = rail_y;
+    g.fill_w = fill_w;
+    g.fill_h = rail_thick;
+    g.thumb_cx = cx;
+    g.thumb_cy = cy;
+  }
+  return g;
+}
+
+/// Fully resolved state and style overrides for one `nv.slider` node.
+struct SliderResolvedState {
+  float value = 0.0f;
+  float min = 0.0f;
+  float max = 100.0f;
+  float step = 0.0f;
+  bool disabled = false;
+  bool core_disabled = false;
+  bool vertical = false;
+  std::string label;
+  std::optional<host::Rgba> tint;
+  bool has_visual_children = false;
+  host::ControlStyleOverrides style;
+
+  [[nodiscard]] constexpr bool effective_disabled() const noexcept { return disabled || core_disabled; }
+  [[nodiscard]] constexpr bool defer_to_children() const noexcept { return has_visual_children; }
+  [[nodiscard]] std::pair<float, float> normalized_bounds() const noexcept {
+    return normalize_slider_bounds(min, max);
+  }
+  [[nodiscard]] float quantized_value() const noexcept { return quantize_slider_value(value, min, max, step); }
+  [[nodiscard]] float fraction() const noexcept { return slider_fraction(quantized_value(), min, max); }
+  [[nodiscard]] int to_int_pos(int range = kSliderIntRange) const noexcept {
+    return slider_value_to_int(quantized_value(), min, max, range);
+  }
+  [[nodiscard]] float from_int_pos(int pos, int range = kSliderIntRange) const noexcept {
+    return slider_int_to_value(pos, min, max, step, range);
+  }
+
+  [[nodiscard]] constexpr SliderEntry to_paint_entry() const noexcept {
+    return SliderEntry{
+        value,
+        min,
+        max,
+        effective_disabled(),
+        vertical,
+        tint,
+        style.visual_background.has_value(),
+        style.has_explicit_opacity,
+        has_visual_children,
+    };
+  }
+
+  friend bool operator==(const SliderResolvedState&, const SliderResolvedState&) = default;
+};
+
+/// Resolves one `nv.slider` node's fields, ancestor disabled state, `Visual`/`Typography`
+/// overrides, and `has_visual_children` deferral flag into `out`.
+[[nodiscard]] inline bool resolve_slider_state(const host::SceneReader& scene, const host::SceneTables& tables,
+                                               const host::TableReader& slider_table, uint32_t node_index,
+                                               SliderResolvedState& out) {
+  const std::optional<uint32_t> row_idx = slider_table.row_of_node(node_index);
+  if (!row_idx) return false;
+
+  const host::RowRef r(&slider_table, *row_idx, &NV_TABLE_SLIDER_DESC);
+  out = SliderResolvedState{};
+  out.value = r.f32(NV_TABLE_SLIDER_VALUE);
+  out.min = r.f32(NV_TABLE_SLIDER_MIN);
+  out.max = r.f32(NV_TABLE_SLIDER_MAX);
+  out.step = r.f32(NV_TABLE_SLIDER_STEP);
+  out.disabled = r.boolean(NV_TABLE_SLIDER_DISABLED);
+  out.vertical = r.boolean(NV_TABLE_SLIDER_VERTICAL);
+  out.label.assign(r.str(NV_TABLE_SLIDER_LABEL, scene));
+  out.tint = r.opt_color(NV_TABLE_SLIDER_TINT);
+  out.has_visual_children = host::has_visual_children(scene, node_index);
+  out.core_disabled = host::is_subtree_disabled(scene, tables.interaction, node_index);
+  host::read_control_style_overrides(scene, tables, node_index, out.style);
+  return true;
+}
+
+/// Computes `NativeViewComponent::subtag` for a node carrying `nv.slider`:
+///   bit 0 = `has_visual_children` (`0` = native slider control, `1` = child-deferral container).
+[[nodiscard]] inline uint16_t slider_subtag(const host::SceneReader& scene, uint32_t node_index) noexcept {
+  return host::has_visual_children(scene, node_index) ? 1u : 0u;
+}
+
+/// Per-node snapshot cache for `nv.slider` fallback `PaintComponent` adapters (Windows D2D).
+using SliderPaintState = host::ResolvedPaintState<SliderResolvedState, SliderEntry, resolve_slider_state>;
+
+}  // namespace nv::slider
