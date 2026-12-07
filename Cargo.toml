@@ -276,7 +276,7 @@ nativeview-gauge = { version = "0.1.0-rc.1", path = "packages/modules/gauge" }
 nativeview-gauge-skia = { path = "packages/modules/gauge/skia" }
 nativeview-gauge-web = { path = "packages/modules/gauge/web" }
 nativeview-graph-layout = { version = "0.1.0-rc.1", path = "packages/modules/graph-layout" }
-nativeview-haptics = { path = "packages/modules/haptics" }
+nativeview-haptics = { version = "0.1.0-rc.1", path = "packages/modules/haptics" }
 nativeview-haptics-web = { path = "packages/modules/haptics/web" }
 nativeview-image = { version = "0.1.0-rc.1", path = "packages/modules/image" }
 nativeview-image-skia = { path = "packages/modules/image/skia" }

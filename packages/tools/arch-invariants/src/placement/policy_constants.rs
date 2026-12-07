@@ -186,10 +186,31 @@ fn multi_decl_clauses(line: &str) -> Vec<&str> {
     }
 }
 
+/// Length of the longest common subsequence of non-common elements between `haystack` and `table`
+/// (with distinct values so repeated elements cannot inflate the count).
+fn ordered_table_overlap(haystack: &[u64], table: &[u64]) -> usize {
+    let mut best = 0usize;
+    let mut dp = vec![0usize; table.len() + 1];
+    let mut prev = vec![0usize; table.len() + 1];
+    let mut seen = BTreeSet::new();
+    for &h in haystack {
+        if COMMON_VALUES.contains(&h) || !seen.insert(h) {
+            continue;
+        }
+        prev.copy_from_slice(&dp);
+        for (j, &t) in table.iter().enumerate() {
+            dp[j + 1] = if h == t { prev[j] + 1 } else { dp[j].max(prev[j + 1]) };
+            best = best.max(dp[j + 1]);
+        }
+    }
+    best
+}
+
 struct DeclClause {
     stems: BTreeSet<String>,
     ints: Vec<u64>,
-    decl: Option<(BTreeSet<String>, BTreeSet<String>)>,
+    rhs_ints: Vec<u64>,
+    decl: Option<(BTreeSet<String>, BTreeSet<String>, bool)>,
 }
 
 /// `(manifest name, line)` of every suspected copy in one stripped file, best match per line.
@@ -214,14 +235,18 @@ pub fn constant_hits(policies: &[&Policy], stripped: &str) -> Vec<(&'static str,
             .map(|seg| {
                 let (idents, ints) = lex_line(seg);
                 let seg_stems: BTreeSet<String> = idents.iter().flat_map(|id| stems(id)).collect();
+                let mut rhs_ints_out = None;
                 let decl = definition(seg).and_then(|(name, rhs)| {
                     let (rhs_idents, rhs_ints) = lex_line(rhs);
                     let has_policy_literal = rhs_ints.iter().any(|&v| v > 1);
+                    let rhs_is_table = rhs_ints.len() >= 2 || rhs.contains('[') || rhs.contains('{');
                     let rhs_stems: BTreeSet<String> =
                         rhs_idents.iter().flat_map(|id| stems(id)).collect();
-                    has_policy_literal.then(|| (stems(name), rhs_stems))
+                    rhs_ints_out = Some(rhs_ints);
+                    has_policy_literal.then(|| (stems(name), rhs_stems, rhs_is_table))
                 });
-                DeclClause { stems: seg_stems, ints, decl }
+                let rhs_ints = rhs_ints_out.unwrap_or_else(|| ints.clone());
+                DeclClause { stems: seg_stems, ints, rhs_ints, decl }
             })
             .collect();
         let mut best: Option<(&'static str, usize)> = None;
@@ -236,7 +261,7 @@ pub fn constant_hits(policies: &[&Policy], stripped: &str) -> Vec<(&'static str,
                                 && covers_distinctive(&cl.stems, dist),
                         );
                         let definition_score =
-                            cl.decl.as_ref().map_or(0, |(name_stems, rhs_stems)| {
+                            cl.decl.as_ref().map_or(0, |(name_stems, rhs_stems, _)| {
                                 if rhs_stems.is_disjoint(dist) {
                                     name_match(name_stems, all, dist)
                                 } else {
@@ -248,16 +273,14 @@ pub fn constant_hits(policies: &[&Policy], stripped: &str) -> Vec<(&'static str,
                     .max()
                     .unwrap_or(0),
                 PolicyValue::Table { values: t, .. } => {
-                    let distinct: BTreeSet<_> = line_ints
-                        .iter()
-                        .filter(|v| t.contains(v) && !COMMON_VALUES.contains(v))
-                        .collect();
-                    let value_score = usize::from(distinct.len() >= 3);
+                    let value_score = usize::from(
+                        clauses.iter().any(|cl| ordered_table_overlap(&cl.rhs_ints, t) >= 3),
+                    );
                     let definition_score = clauses
                         .iter()
                         .filter_map(|cl| cl.decl.as_ref())
-                        .map(|(name_stems, rhs_stems)| {
-                            if rhs_stems.is_disjoint(dist) {
+                        .map(|(name_stems, rhs_stems, rhs_is_table)| {
+                            if *rhs_is_table && rhs_stems.is_disjoint(dist) {
                                 name_match(name_stems, all, dist)
                             } else {
                                 0

@@ -14,6 +14,8 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant is pulled transitively via accesskit_unix/zbus 5.19 with no safe upstream upgrade available" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names is pulled transitively via accesskit_unix/zbus 5.19 with no safe upstream upgrade available" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is pulled transitively via accesskit_unix/zbus 5.19 with no safe upstream upgrade available" },
+    # Dev-only via serde_yaml_ng in publish=false nativeview-repo-tools (tests/release_workflow.rs).
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml is dev-only in publish=false nativeview-repo-tools via serde_yaml_ng for workflow YAML tests" },
 ]
 
 [licenses]

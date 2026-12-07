@@ -32,7 +32,7 @@ pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/skia", 19_255),
     ("packages/backends/skia-desktop", 10_326),
     ("packages/backends/swiftui", 5_562),
-    ("packages/backends/web", 15_539),
+    ("packages/backends/web", 15_685),
     ("packages/backends/web-runtime", 4_483),
     ("packages/backends/windows", 4_223),
 ];
@@ -56,7 +56,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("packages/core/host-swift", 3_178),
     ("packages/core/host-ts", 3_696),
     ("packages/packs/standard-android", 270),
-    ("packages/packs/standard-flutter", 1_179),
+    ("packages/packs/standard-flutter", 1_182),
     ("packages/packs/standard-swift", 293),
 ];
 

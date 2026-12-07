@@ -378,6 +378,35 @@ impl GrowthInputs {
     }
 }
 
+/// Verifies every [`RATCHET_TABLES`] entry exists in today's source and every array element
+/// parses into a row (zero silent skips if a row parser breaks or an element uses an unsupported
+/// expression shape).
+pub fn check_ratchet_tables_parse(root: &Path) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    for t in RATCHET_TABLES {
+        let Ok(src) = std::fs::read_to_string(root.join(t.file)) else {
+            violations.push(Violation::new(t.file, 0, t.constant, "ratcheted table file is missing"));
+            continue;
+        };
+        let Some(parsed) = parse_table(&src, t) else {
+            violations.push(Violation::new(t.file, 0, t.constant, format!("{} not found in {}", t.constant, t.file)));
+            continue;
+        };
+        if !parsed.unparsed_indices.is_empty() || parsed.parsed_elems != parsed.total_elems {
+            violations.push(Violation::new(
+                t.file,
+                0,
+                t.constant,
+                format!(
+                    "{} has {} array elements but only parsed {} (unparsed indices: {:?})",
+                    t.constant, parsed.total_elems, parsed.parsed_elems, parsed.unparsed_indices
+                ),
+            ));
+        }
+    }
+    violations
+}
+
 /// The guard's verdict on [`scan_growth`]: the invariant title and its violations. A skip is a
 /// violation when the inputs require the check, else a note on stderr.
 pub fn growth_violations(root: &Path, inputs: GrowthInputs) -> (String, Vec<Violation>) {

@@ -330,6 +330,19 @@ fn host_policy_rejects_copies() {
     assert_eq!(hits("let kMaxPendingUrls: Int = 16\n"), [("MAX_PENDING_URLS", 1)]);
     assert_eq!(hits("let failedDecodeRetryMs = 2000\n"), [("FAILED_DECODE_RETRY_MS", 1)]);
     assert_eq!(hits("let buckets = [96, 192, 384, 768]\n"), [("IMAGE_DECODE_BUCKETS", 1)]);
+    assert!(
+        hits("static const uint8_t kDcVals[12] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};\n").is_empty(),
+        "unrelated tables with non-contiguous element overlap must not match an array policy"
+    );
+    assert!(
+        hits("const val HAPTIC_TOGGLE_ON = 21\n").is_empty(),
+        "scalar SDK enum constants must not match multi-element array policies"
+    );
+    assert_eq!(
+        hits("const toggleOnMs = [5, 10, 15];\n"),
+        [("INTERACTION_TOGGLE_ON_MS", 1)],
+        "drifted array policy copies are still caught"
+    );
     assert!(hits("let retry = NvImageCachePolicy.failedDecodeRetryMs / 1000\n").is_empty());
     assert!(hits("// maxUrlBytes = 8192\nlet s = \"maxUrlBytes = 8192\"\n").is_empty());
     assert!(hits("let kClipboardRetryDelayMs = 5\nlet pendingJobs = 0\nlet maxShadow = 4096\n").is_empty());

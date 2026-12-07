@@ -4,7 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NV tactile haptic feedback capability module (NV_MOD_HAPTICS_SERVICE_ID = 0x0016)"
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "haptics", "cross-platform"]
+categories = ["gui"]
+include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewHapticsAppleCore/**", "windows/core.c", "windows/core.h"]
 
 [features]
 default = ["spec"]
@@ -41,7 +46,7 @@ name = "bench"
 harness = false
 
 [dev-dependencies]
-nativeview-haptics = { workspace = true, features = ["native", "runtime", "view"] }
+nativeview-haptics = { path = ".", features = ["native", "runtime", "view"] }
 nativeview-layout = { workspace = true }
 nativeview-reactive = { workspace = true }
 nativeview-test-support = { workspace = true }

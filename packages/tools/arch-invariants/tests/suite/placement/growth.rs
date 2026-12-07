@@ -4,8 +4,8 @@ use std::path::Path;
 use std::process::Command;
 
 use nativeview_arch_invariants::placement::growth::{
-    check_growth, growth_violations, parse_table, scan_growth, table_growth, table_rows,
-    trailer_justifications, GrowthInputs, GrowthScan, RATCHET_TABLES,
+    check_growth, check_ratchet_tables_parse, growth_violations, parse_table, scan_growth,
+    table_growth, table_rows, trailer_justifications, GrowthInputs, GrowthScan, RATCHET_TABLES,
 };
 use nativeview_arch_invariants::{assert_no_violations, repo_index};
 
@@ -32,19 +32,10 @@ fn placement_tables_only_shrink() {
 /// uses an unsupported expression shape).
 #[test]
 fn every_ratcheted_table_parses() {
-    for t in RATCHET_TABLES {
-        let src = std::fs::read_to_string(repo_index().root.join(t.file)).expect("table file");
-        let parsed = parse_table(&src, t).unwrap_or_else(|| panic!("{} not found in {}", t.constant, t.file));
-        assert!(
-            parsed.unparsed_indices.is_empty() && parsed.parsed_elems == parsed.total_elems,
-            "{} in {} has {} array elements but only parsed {} (unparsed indices: {:?})",
-            t.constant,
-            t.file,
-            parsed.total_elems,
-            parsed.parsed_elems,
-            parsed.unparsed_indices
-        );
-    }
+    assert_no_violations(
+        "ratcheted placement tables parse completely",
+        &check_ratchet_tables_parse(&repo_index().root),
+    );
 }
 
 /// Mutation: a new Pending row, a reclassified row, a raised Pending `loc`, a raised LOC ceiling,

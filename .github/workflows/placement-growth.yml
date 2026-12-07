@@ -29,11 +29,6 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
 
-      # `RepoIndex` loads workspace metadata through guppy with `--offline`, which needs every
-      # workspace dependency in the registry cache, not only arch-invariants' own build graph.
-      - name: Fetch workspace dependencies
-        run: cargo fetch --locked
-
       - name: Compare the pushed range
         env:
           BEFORE: ${{ github.event.before }}
@@ -56,4 +51,4 @@ jobs:
             BEFORE="$BASE"
           fi
           NV_PLACEMENT_BASE="$BEFORE" NV_PLACEMENT_HEAD="$GITHUB_SHA" \
-            cargo test --locked -p nativeview-arch-invariants --test suite -- placement::growth::
+            cargo run --locked -p nativeview-arch-invariants --bin placement-growth
