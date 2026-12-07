@@ -409,6 +409,19 @@ pub fn resolve_pointerdown_dispatch(
     Some((target_id, extra))
 }
 
+/// Resolves the target [`NodeId`] for a non-bubbling W3C `focus` / `blur` event from an
+/// innermost-first `data-nv-id` chain. Only the owning target node (`chain.first()`) receives
+/// `Focus` / `Blur`, matching `ReactiveSurface` and every native host.
+#[inline]
+pub fn resolve_focus_dispatch(
+    st: &WebEventState,
+    mut chain_ids: impl Iterator<Item = NodeId>,
+    event: InteractionEvent,
+) -> Option<NodeId> {
+    let target_id = chain_ids.next()?;
+    st.listens::<Interaction>(target_id, event).then_some(target_id)
+}
+
 /// Returns `true` when an `<a href="...">` explicitly opts out of client-side SPA interception
 /// via `data-nv-hard-nav="true"`.
 #[inline]

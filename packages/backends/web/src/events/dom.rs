@@ -513,9 +513,12 @@ impl RootEventDelegator {
             // Before the listener lookup below: a swept close may unmount listeners.
             sinks.flush_native_changes();
             let chain = collect_ancestors(&el, &r);
-            if let Some(&(id, _)) =
-                sinks.find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::Focus))
-            {
+            let focus_id = crate::events::resolve_focus_dispatch(
+                &sinks.state.borrow(),
+                chain.iter().map(|&(id, _)| id),
+                InteractionEvent::Focus,
+            );
+            if let Some(id) = focus_id {
                 let fv = el.matches(":focus-visible").unwrap_or(false);
                 let flags = if fv {
                     nativeview_abi::EventFlags::FOCUS_VISIBLE
@@ -538,9 +541,11 @@ impl RootEventDelegator {
             }
             sinks.flush_native_changes();
             let chain = collect_ancestors(&el, &r);
-            let blur_id = sinks
-                .find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::Blur))
-                .map(|&(id, _)| id);
+            let blur_id = crate::events::resolve_focus_dispatch(
+                &sinks.state.borrow(),
+                chain.iter().map(|&(id, _)| id),
+                InteractionEvent::Blur,
+            );
             let any_composing = controls.borrow().iter().any(|s| s.is_composing());
             let composing = chain.first().map(|&(id, _)| id).filter(|_| any_composing);
             if composing.is_none() && blur_id.is_none() {

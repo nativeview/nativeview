@@ -397,3 +397,127 @@ fn web_prevent_default_guard_bans_legacy_hacks_and_preserves_native_browser_keys
         "[INV:web-prevent-default-guard] unmodified ArrowRight inside radiogroup must be prevented"
     );
 }
+
+/// Cross-host parity & structural guard: `Focus` and `Blur` follow W3C target-only semantics
+/// (non-bubbling) identically across Web (`focusin`/`focusout` root delegation) and native hosts
+/// (`ReactiveSurface`, `skia-shell`, `SurfaceRuntime`).
+#[test]
+fn focus_and_blur_delivery_is_target_only_across_web_and_native_hosts() {
+    use nativeview_abi::InteractionEvent;
+    use nativeview_backend_web::events::{resolve_focus_dispatch, WebEventState};
+    use nativeview_tables::TestIdExt;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let parent_focus = Rc::new(Cell::new(0u32));
+    let parent_blur = Rc::new(Cell::new(0u32));
+    let child_focus = Rc::new(Cell::new(0u32));
+    let child_blur = Rc::new(Cell::new(0u32));
+
+    let (pf, pb, cf, cb) = (
+        Rc::clone(&parent_focus),
+        Rc::clone(&parent_blur),
+        Rc::clone(&child_focus),
+        Rc::clone(&child_blur),
+    );
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        Node::new()
+            .test_id("focus-parent")
+            .on_focus(move |_| pf.set(pf.get() + 1))
+            .on_blur(move |_| pb.set(pb.get() + 1))
+            .child(Node::new().test_id("focus-child-plain"))
+            .child(
+                Node::new()
+                    .test_id("focus-child-listening")
+                    .on_focus(move |_| cf.set(cf.get() + 1))
+                    .on_blur(move |_| cb.set(cb.get() + 1)),
+            )
+    });
+    let _ = surface.reconcile(FrameId(1));
+
+    let parent_id = surface.store().find_by_test_id("focus-parent").expect("parent");
+    let plain_id = surface
+        .store()
+        .find_by_test_id("focus-child-plain")
+        .expect("plain child");
+    let listening_id = surface
+        .store()
+        .find_by_test_id("focus-child-listening")
+        .expect("listening child");
+
+    // 1. Native / ReactiveSurface dispatch: focusing/blurring a child without Focus/Blur listeners
+    //    must NEVER bubble to an ancestor listener.
+    let mut batch = EventBatchBuf::new();
+    batch.push_focus(SurfaceId::ROOT, plain_id, TimestampUs(1));
+    batch.push_blur(SurfaceId::ROOT, plain_id, TimestampUs(2));
+    assert!(!surface.dispatch_events(batch.as_validated()));
+    assert_eq!((parent_focus.get(), parent_blur.get()), (0, 0));
+
+    // Focusing/blurring a listening child fires ONLY the child, never the parent.
+    batch.clear();
+    batch.push_focus(SurfaceId::ROOT, listening_id, TimestampUs(3));
+    batch.push_blur(SurfaceId::ROOT, listening_id, TimestampUs(4));
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!((child_focus.get(), child_blur.get()), (1, 1));
+    assert_eq!((parent_focus.get(), parent_blur.get()), (0, 0));
+
+    // Direct focus/blur on parent fires parent.
+    batch.clear();
+    batch.push_focus(SurfaceId::ROOT, parent_id, TimestampUs(5));
+    batch.push_blur(SurfaceId::ROOT, parent_id, TimestampUs(6));
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!((parent_focus.get(), parent_blur.get()), (1, 1));
+
+    // 2. Web root-delegated `focusin` / `focusout` target resolution on the exact same NodeStore:
+    let mut web_state = WebEventState::new();
+    web_state.sync(surface.store(), surface.last_changes(), |_, _, _| {});
+    for ev in [InteractionEvent::Focus, InteractionEvent::Blur] {
+        assert_eq!(
+            resolve_focus_dispatch(&web_state, [plain_id, parent_id].into_iter(), ev),
+            None,
+            "Web {ev:?} on plain child must not retarget ancestor listener"
+        );
+        assert_eq!(
+            resolve_focus_dispatch(&web_state, [listening_id, parent_id].into_iter(), ev),
+            Some(listening_id),
+            "Web {ev:?} on listening child must target child"
+        );
+        assert_eq!(
+            resolve_focus_dispatch(&web_state, [parent_id].into_iter(), ev),
+            Some(parent_id),
+            "Web {ev:?} directly on parent must target parent"
+        );
+    }
+
+    // 3. Structural guard: Web `attach_focusin`/`attach_focusout` must resolve target-only via
+    //    `resolve_focus_dispatch` (never `sinks.find(&chain, ...)`), matching `dispatch.rs`.
+    let idx = repo_index();
+    let dispatch_src = idx
+        .read_text("packages/core/view/src/events/dispatch.rs")
+        .expect("read dispatch.rs");
+    assert!(
+        dispatch_src.contains("InteractionEvent::Focus")
+            && dispatch_src.contains("InteractionEvent::Blur"),
+        "dispatch.rs must explicitly declare Focus/Blur non-bubbling"
+    );
+
+    let web_dom_src = idx
+        .read_text("packages/backends/web/src/events/dom.rs")
+        .expect("read web events/dom.rs");
+    for (fn_name, ev_name) in [
+        ("fn attach_focusin", "InteractionEvent::Focus"),
+        ("fn attach_focusout", "InteractionEvent::Blur"),
+    ] {
+        let start = web_dom_src.find(fn_name).expect(fn_name);
+        let tail = &web_dom_src[start..];
+        let body = &tail[..tail.find("\n    fn ").unwrap_or(tail.len())];
+        assert!(
+            body.contains("resolve_focus_dispatch"),
+            "{fn_name} must route through target-only resolve_focus_dispatch"
+        );
+        assert!(
+            !body.contains("sinks.find(&chain"),
+            "{fn_name} must not walk ancestor chain via sinks.find for {ev_name}"
+        );
+    }
+}
