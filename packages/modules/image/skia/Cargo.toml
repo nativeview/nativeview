@@ -3,8 +3,15 @@ name = "nativeview-image-skia"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
 description = "Skia direct-paint leaf adapter for nv.image: per-presenter GPU SlabLru image cache, lock-free handle fast path, Skia Codec registration, and quantized async decode."
-publish = false
+keywords = ["nativeview", "skia", "image", "gui"]
+categories = ["rendering", "gui"]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []

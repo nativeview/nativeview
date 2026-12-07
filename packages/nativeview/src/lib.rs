@@ -272,6 +272,12 @@ pub mod modules {
     /// Adaptive system paint colors and semantic tones across platforms.
     #[cfg(feature = "ui")]
     pub use nativeview_adaptive_paint as adaptive_paint;
+    /// Declarative 2D Canvas table (`nv.canvas`), `CanvasPainter`, and `DrawList`.
+    #[cfg(feature = "desktop")]
+    pub use nativeview_canvas as canvas;
+    /// Skia leaf adapter painting `nv.canvas` nodes (`CanvasSkiaSystem`).
+    #[cfg(feature = "desktop")]
+    pub use nativeview_canvas_skia as canvas_skia;
     /// Pure-Rust data-visualization module (line, bar, area, heatmap, squarified treemap).
     #[cfg(feature = "ui")]
     pub use nativeview_charts as charts;
@@ -284,9 +290,18 @@ pub mod modules {
     /// Radial, arc, and linear gauge indicator module.
     #[cfg(feature = "ui")]
     pub use nativeview_gauge as gauge;
+    /// Generic retained instanced 2D GPU canvas (`GpuScene2D`, `Camera2D`, `GlyphAtlas`).
+    #[cfg(feature = "gpu-canvas-skia")]
+    pub use nativeview_gpu_canvas as gpu_canvas;
+    /// Skia external-texture GPU surface bridge (`GpuSurfaceSkiaSystem`, `CosmicGlyphRasterizer`).
+    #[cfg(feature = "gpu-canvas-skia")]
+    pub use nativeview_gpu_canvas_skia as gpu_canvas_skia;
     /// Async image decoding, fit/sampling modes, and `ImageSrc` table module.
-    #[cfg(feature = "ui")]
+    #[cfg(any(feature = "ui", feature = "desktop"))]
     pub use nativeview_image as image;
+    /// Skia direct-paint leaf adapter for `nv.image` (`ImageSkiaSystem`).
+    #[cfg(feature = "desktop")]
+    pub use nativeview_image_skia as image_skia;
     /// Interactive Web island hydration boundary module.
     #[cfg(any(feature = "web", feature = "docs"))]
     pub use nativeview_island as island;
@@ -300,8 +315,11 @@ pub mod modules {
     #[cfg(feature = "ui")]
     pub use nativeview_motion as motion;
     /// Determinate and indeterminate progress indicator module.
-    #[cfg(feature = "ui")]
+    #[cfg(any(feature = "ui", feature = "desktop"))]
     pub use nativeview_progress as progress;
+    /// Skia leaf adapter painting `nv.progress` bars (`ProgressSkiaSystem`).
+    #[cfg(feature = "desktop")]
+    pub use nativeview_progress_skia as progress_skia;
     /// Configurable deceleration, rubber-band, and snap scroll-physics module.
     #[cfg(any(feature = "ui", feature = "desktop"))]
     pub use nativeview_scroll_physics as scroll_physics;
@@ -331,101 +349,11 @@ pub mod modules {
     pub use nativeview_web_html_web as web_html_web;
 }
 
-/// Batteries-included Skia desktop helpers registering standard Skia capability systems
-/// (`TextInputSkiaSystem`) onto [`backends::skia::SkiaBackend`] and [`backends::skia_desktop`].
+/// Batteries-included Skia desktop helpers and composable [`desktop::SkiaDesktopBridgeBuilder`]
+/// registering standard Skia capability systems onto [`backends::skia::SkiaBackend`] and
+/// [`backends::skia_desktop`].
 #[cfg(feature = "desktop")]
-pub mod desktop {
-    use std::path::PathBuf;
-    use std::sync::Arc;
-
-    use nativeview_abi::SurfaceId;
-    use nativeview_backend_skia::SkiaBackend;
-    use nativeview_backend_skia_desktop::{
-        render_reactive_headless_screenshot_with_bridge, run_reactive_app_with_bridge,
-        CoreHostServices, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions,
-        MinimalDesktopHostBridge, ShellSkiaBackend,
-    };
-    use nativeview_interop::{AppPresence, SurfacePresentation};
-    use nativeview_layout::StoreLayoutEngine;
-    use nativeview_text_input_skia::TextInputSkiaSystem;
-    use nativeview_view::View;
-
-    /// Registers standard Skia capability table systems (`TextInputSkiaSystem`) on `backend` so
-    /// controls such as `TextInput` / `Input` paint their value and placeholder on frame 1.
-    pub fn register_standard_skia_systems<L: StoreLayoutEngine>(backend: &mut SkiaBackend<L>) {
-        backend.register_table_system(TextInputSkiaSystem::new());
-    }
-
-    /// Standard desktop host bridge wrapping [`MinimalDesktopHostBridge`] and automatically
-    /// registering [`TextInputSkiaSystem`] onto every created [`ShellSkiaBackend`].
-    pub struct StandardSkiaDesktopBridge {
-        inner: Arc<MinimalDesktopHostBridge>,
-    }
-
-    impl StandardSkiaDesktopBridge {
-        /// Creates a new [`StandardSkiaDesktopBridge`].
-        #[must_use]
-        pub fn new() -> Arc<Self> {
-            Arc::new(Self {
-                inner: MinimalDesktopHostBridge::new(),
-            })
-        }
-    }
-
-    impl DesktopHostBridge for StandardSkiaDesktopBridge {
-        fn core_services(&self) -> &Arc<CoreHostServices> {
-            self.inner.core_services()
-        }
-
-        fn configure_backend(&self, backend: &mut ShellSkiaBackend) {
-            register_standard_skia_systems(backend);
-        }
-
-        fn register_initial_surface(
-            &self,
-            surface_id: SurfaceId,
-            surface_key: &str,
-            presentation: SurfacePresentation,
-            presence: AppPresence,
-        ) {
-            self.inner
-                .register_initial_surface(surface_id, surface_key, presentation, presence);
-        }
-
-        fn on_os_surface_closed(&self, surface_id: SurfaceId) {
-            self.inner.on_os_surface_closed(surface_id);
-        }
-
-        fn active_modal_blocker(&self, surface_id: SurfaceId) -> Option<SurfaceId> {
-            self.inner.active_modal_blocker(surface_id)
-        }
-    }
-
-    /// Runs an in-process reactive [`View`] in a live Skia desktop window with
-    /// [`StandardSkiaDesktopBridge`] (`TextInputSkiaSystem` registered and live OS Light/Dark
-    /// theme switching active).
-    pub fn run_app<V: View + 'static>(
-        options: DesktopPreviewOptions,
-        root: impl FnOnce() -> V + 'static,
-    ) -> Result<(), DesktopHostError> {
-        run_reactive_app_with_bridge(options, StandardSkiaDesktopBridge::new(), root)
-    }
-
-    /// Headlessly renders one frame of an in-process reactive [`View`] with
-    /// [`StandardSkiaDesktopBridge`] and writes a PNG or `P6` PPM screenshot.
-    pub fn render_headless_screenshot<V: View + 'static>(
-        options: DesktopPreviewOptions,
-        screenshot_path: PathBuf,
-        root: impl FnOnce() -> V + 'static,
-    ) -> Result<(), DesktopHostError> {
-        render_reactive_headless_screenshot_with_bridge(
-            options,
-            screenshot_path,
-            StandardSkiaDesktopBridge::new(),
-            root,
-        )
-    }
-}
+pub mod desktop;
 
 /// Third-party capability module authoring and 6-language codegen kit (`feature = "codegen"`).
 #[cfg(feature = "codegen")]

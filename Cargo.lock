@@ -2807,6 +2807,8 @@ dependencies = [
  "nativeview-backend-skia-desktop",
  "nativeview-backend-web",
  "nativeview-backend-web-runtime",
+ "nativeview-canvas",
+ "nativeview-canvas-skia",
  "nativeview-charts",
  "nativeview-clipboard",
  "nativeview-codec",
@@ -2815,6 +2817,8 @@ dependencies = [
  "nativeview-docs",
  "nativeview-engine",
  "nativeview-gauge",
+ "nativeview-gpu-canvas",
+ "nativeview-gpu-canvas-skia",
  "nativeview-hash",
  "nativeview-host-services",
  "nativeview-http-hyper",
@@ -2824,6 +2828,7 @@ dependencies = [
  "nativeview-hybrid-spec",
  "nativeview-i18n",
  "nativeview-image",
+ "nativeview-image-skia",
  "nativeview-interop",
  "nativeview-island",
  "nativeview-layout",
@@ -2834,6 +2839,7 @@ dependencies = [
  "nativeview-motion",
  "nativeview-physics",
  "nativeview-progress",
+ "nativeview-progress-skia",
  "nativeview-query",
  "nativeview-query-view",
  "nativeview-reactive",
@@ -3875,13 +3881,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-gpu-canvas-skia"
+version = "0.1.0-rc.1"
+dependencies = [
+ "cosmic-text",
+ "nativeview-abi",
+ "nativeview-backend-skia",
+ "nativeview-engine",
+ "nativeview-gpu-canvas",
+ "nativeview-media-fit",
+ "nativeview-resources",
+ "nativeview-store",
+ "nativeview-style",
+ "nativeview-tables",
+ "nativeview-view",
+]
+
+[[package]]
 name = "nativeview-gpu-canvas-wgpu"
 version = "0.1.0-rc.1"
 dependencies = [
  "bytemuck",
  "criterion",
  "futures-lite",
+ "nativeview-abi",
  "nativeview-gpu-canvas",
+ "nativeview-resources",
+ "objc2-io-surface",
+ "objc2-metal 0.3.2",
  "wgpu",
 ]
 
@@ -4011,7 +4038,11 @@ dependencies = [
  "nativeview-rpc",
  "nativeview-server",
  "nativeview-test-support",
+ "rcgen",
+ "rustls",
+ "rustls-native-certs",
  "tokio",
+ "tokio-rustls",
  "tower-service",
 ]
 
@@ -6058,6 +6089,7 @@ dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
+ "objc2-io-surface",
 ]
 
 [[package]]

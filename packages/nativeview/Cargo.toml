@@ -91,6 +91,18 @@ desktop = [
     "dep:nativeview-backend-skia-desktop",
     "dep:nativeview-scroll-physics",
     "dep:nativeview-text-input-skia",
+    "dep:nativeview-image",
+    "dep:nativeview-image-skia",
+    "dep:nativeview-canvas",
+    "dep:nativeview-canvas-skia",
+    "dep:nativeview-progress",
+    "dep:nativeview-progress-skia",
+]
+
+gpu-canvas-skia = [
+    "desktop",
+    "dep:nativeview-gpu-canvas",
+    "dep:nativeview-gpu-canvas-skia",
 ]
 
 web = [
@@ -199,6 +211,7 @@ full = [
     "fullstack",
     "headless",
     "desktop",
+    "gpu-canvas-skia",
     "docs",
     "tv",
     "rpc-wire",
@@ -265,16 +278,22 @@ nativeview-ui = { workspace = true, optional = true }
 # Wave 1 capability modules
 nativeview-accessibility = { workspace = true, optional = true }
 nativeview-adaptive-paint = { workspace = true, optional = true }
+nativeview-canvas = { workspace = true, optional = true }
+nativeview-canvas-skia = { workspace = true, optional = true }
 nativeview-charts = { workspace = true, optional = true }
 nativeview-clipboard = { workspace = true, optional = true }
 nativeview-date-text = { workspace = true, optional = true }
 nativeview-gauge = { workspace = true, optional = true }
+nativeview-gpu-canvas = { workspace = true, optional = true }
+nativeview-gpu-canvas-skia = { workspace = true, optional = true }
 nativeview-image = { workspace = true, optional = true }
+nativeview-image-skia = { workspace = true, optional = true }
 nativeview-island = { workspace = true, optional = true }
 nativeview-linking = { workspace = true, optional = true }
 nativeview-media-fit = { workspace = true, optional = true }
 nativeview-motion = { workspace = true, optional = true }
 nativeview-progress = { workspace = true, optional = true }
+nativeview-progress-skia = { workspace = true, optional = true }
 nativeview-scroll-physics = { workspace = true, optional = true }
 nativeview-shortcuts = { workspace = true, optional = true }
 nativeview-system-env = { workspace = true, optional = true }

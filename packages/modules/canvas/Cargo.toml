@@ -3,7 +3,15 @@ name = "nativeview-canvas"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Pure-spec declarative 2D Canvas table (nv.canvas), object-safe CanvasPainter/GuardedPainter, DirectCanvasRegistry, and flat-word DrawList for Native View Engine."
+keywords = ["nativeview", "canvas", "2d", "graphics", "gui"]
+categories = ["graphics", "rendering", "gui"]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

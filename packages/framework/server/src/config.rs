@@ -13,6 +13,9 @@ use crate::csrf::validate_same_origin_redirect;
 /// invalidations: receives `(explicit_tags, invalidate_all)`.
 pub type InvalidationHook = Arc<dyn Fn(&[Tag64], bool) + Send + Sync>;
 
+/// Optional egress sanitizer rewriting protocol/codec error messages before JSON serialization.
+pub type ErrorSanitizer = Arc<dyn Fn(nativeview_rpc::RpcStatus, &str) -> String + Send + Sync>;
+
 /// Server-configured progressive HTML `<form method="post">` route bound to a registered
 /// [`Action`] procedure and a validated same-origin `303 See Other` redirect target.
 ///
@@ -86,6 +89,9 @@ pub struct ServerConfig {
     /// Optional callback invoked when an HTTP, Form, or `DirectTransport` [`Action`] commits with
     /// invalidated cache tags (used by server-push bridges such as `nativeview-rpc-wire`).
     pub invalidation_hook: Option<InvalidationHook>,
+    /// Optional egress hook rewriting protocol/codec error messages (`BadInput`, `EncodeFailure`,
+    /// preflight/internal protocol errors) before JSON serialization.
+    pub error_sanitizer: Option<ErrorSanitizer>,
 }
 
 impl fmt::Debug for ServerConfig {
@@ -97,6 +103,7 @@ impl fmt::Debug for ServerConfig {
             .field("form_routes", &self.form_routes)
             .field("cors", &self.cors)
             .field("has_invalidation_hook", &self.invalidation_hook.is_some())
+            .field("has_error_sanitizer", &self.error_sanitizer.is_some())
             .finish()
     }
 }
@@ -124,6 +131,16 @@ impl ServerConfig {
         self.invalidation_hook = Some(hook);
         self
     }
+
+    /// Installs an egress sanitizer rewriting protocol/codec error messages before JSON
+    /// serialization.
+    pub fn with_error_sanitizer(
+        mut self,
+        sanitizer: impl Fn(nativeview_rpc::RpcStatus, &str) -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.error_sanitizer = Some(Arc::new(sanitizer));
+        self
+    }
 }
 
 impl Default for ServerConfig {
@@ -135,6 +152,7 @@ impl Default for ServerConfig {
             form_routes: Vec::new(),
             cors: None,
             invalidation_hook: None,
+            error_sanitizer: None,
         }
     }
 }

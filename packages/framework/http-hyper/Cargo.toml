@@ -37,6 +37,13 @@ client = [
     "hyper-util/http2",
     "hyper-util/tokio",
 ]
+client-tls = [
+    "client",
+    "dep:rustls",
+    "dep:tokio-rustls",
+    "dep:rustls-native-certs",
+    "dep:tower-service",
+]
 
 [dependencies]
 nativeview-rpc = { workspace = true }
@@ -48,11 +55,19 @@ hyper-util = { workspace = true }
 http-body-util = { workspace = true }
 tokio = { workspace = true }
 tower-service = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+tokio-rustls = { workspace = true, optional = true }
+rustls-native-certs = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 axum = { workspace = true, features = ["http1", "tokio"] }
 criterion = { workspace = true }
 minicbor = { workspace = true }
+rcgen = { workspace = true }
+
+[[test]]
+name = "panic_and_tls"
+required-features = ["server", "client"]
 
 [[test]]
 name = "axum_adapter"

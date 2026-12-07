@@ -80,7 +80,7 @@ pub use auth::{
     extract_bearer_token_strict, extract_cookie_value, extract_credential, make_bearer_header,
     AnonymousAuth, AuthCredential, AuthError, AuthResolver,
 };
-pub use config::{FormRoute, InvalidationHook, ServerConfig};
+pub use config::{ErrorSanitizer, FormRoute, InvalidationHook, ServerConfig};
 pub use cors::CorsPolicy;
 pub use csrf::{
     build_session_cookie, validate_same_origin_redirect, CsrfPolicy, CsrfVerdict, PolicyRejection,

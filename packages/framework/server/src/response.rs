@@ -13,6 +13,7 @@ use nativeview_rpc::{
     HEADER_ERROR_KIND, HEADER_INVALIDATE,
 };
 
+use crate::config::ErrorSanitizer;
 use crate::registry::RpcHandlerOutcome;
 
 const HDR_ERROR_KIND: HeaderName = HeaderName::from_static(HEADER_ERROR_KIND);
@@ -92,16 +93,24 @@ impl PreflightError {
 
     /// Converts this preflight rejection into a standard JSON protocol error HTTP response.
     pub fn into_response(self) -> Response<Bytes> {
+        self.into_response_with_sanitizer(None)
+    }
+
+    pub(crate) fn into_response_with_sanitizer(
+        self,
+        sanitizer: Option<&ErrorSanitizer>,
+    ) -> Response<Bytes> {
         if self.method_not_allowed {
-            method_not_allowed_response(&self.message, self.allow_options)
+            method_not_allowed_response(&self.message, self.allow_options, sanitizer)
         } else {
-            protocol_error_response(self.status, &self.message)
+            protocol_error_response_sanitized(self.status, &self.message, sanitizer)
         }
     }
 }
 
 pub(crate) fn outcome_to_rpc_response<C: CodecFormat>(
     outcome: RpcHandlerOutcome,
+    sanitizer: Option<&ErrorSanitizer>,
 ) -> Response<Bytes> {
     match outcome {
         RpcHandlerOutcome::Ok { body, invalidated } => {
@@ -113,20 +122,32 @@ pub(crate) fn outcome_to_rpc_response<C: CodecFormat>(
                 builder = builder.header(&HDR_INVALIDATE, hdr);
             }
             builder.body(body).unwrap_or_else(|_| {
-                protocol_error_response(RpcStatus::Internal, "failed to build RPC response")
+                protocol_error_response_sanitized(
+                    RpcStatus::Internal,
+                    "failed to build RPC response",
+                    sanitizer,
+                )
             })
         }
         RpcHandlerOutcome::DomainErr { status, body } => {
-            typed_error_response(status, C::CONTENT_TYPE, ERROR_KIND_DOMAIN, body)
+            typed_error_response(status, C::CONTENT_TYPE, ERROR_KIND_DOMAIN, body, sanitizer)
         }
         RpcHandlerOutcome::BadInput(err @ CodecError::MaxBytesExceeded(_)) => {
-            protocol_error_response(RpcStatus::PayloadTooLarge, &err.to_string())
+            protocol_error_response_sanitized(
+                RpcStatus::PayloadTooLarge,
+                &err.to_string(),
+                sanitizer,
+            )
         }
         RpcHandlerOutcome::BadInput(err) => {
-            protocol_error_response(RpcStatus::InvalidArgument, &err.to_string())
+            protocol_error_response_sanitized(
+                RpcStatus::InvalidArgument,
+                &err.to_string(),
+                sanitizer,
+            )
         }
         RpcHandlerOutcome::EncodeFailure(err) => {
-            protocol_error_response(RpcStatus::Internal, &err.to_string())
+            protocol_error_response_sanitized(RpcStatus::Internal, &err.to_string(), sanitizer)
         }
     }
 }
@@ -180,6 +201,7 @@ fn typed_error_response(
     content_type: &'static str,
     error_kind: &'static str,
     body: Bytes,
+    sanitizer: Option<&ErrorSanitizer>,
 ) -> Response<Bytes> {
     let http_status = clamp_error_http_status(status);
     Response::builder()
@@ -189,12 +211,20 @@ fn typed_error_response(
         .header(CACHE_CONTROL, "no-store")
         .body(body)
         .unwrap_or_else(|_| {
-            protocol_error_response(RpcStatus::Internal, "failed to build domain error response")
+            protocol_error_response_sanitized(
+                RpcStatus::Internal,
+                "failed to build domain error response",
+                sanitizer,
+            )
         })
 }
 
-fn method_not_allowed_response(message: &str, allow_options: bool) -> Response<Bytes> {
-    let mut resp = protocol_error_response(RpcStatus::InvalidArgument, message);
+fn method_not_allowed_response(
+    message: &str,
+    allow_options: bool,
+    sanitizer: Option<&ErrorSanitizer>,
+) -> Response<Bytes> {
+    let mut resp = protocol_error_response_sanitized(RpcStatus::InvalidArgument, message, sanitizer);
     *resp.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
     let allow_val = if allow_options {
         HeaderValue::from_static("POST, OPTIONS")
@@ -205,18 +235,40 @@ fn method_not_allowed_response(message: &str, allow_options: bool) -> Response<B
     resp
 }
 
+#[inline]
+fn sanitize_error_message<'a>(
+    sanitizer: Option<&ErrorSanitizer>,
+    status: RpcStatus,
+    message: &'a str,
+) -> Cow<'a, str> {
+    match sanitizer {
+        Some(f) => Cow::Owned(f(status, message)),
+        None => Cow::Borrowed(message),
+    }
+}
+
 /// Builds a Connect-compatible JSON protocol error HTTP response without `serde_json`.
 /// Clamps [`RpcStatus::Ok`] to [`RpcStatus::Internal`] (`500`) so protocol errors can never
 /// emit HTTP `200 OK`.
 pub fn protocol_error_response(status: RpcStatus, message: &str) -> Response<Bytes> {
+    protocol_error_response_sanitized(status, message, None)
+}
+
+/// Builds a Connect-compatible JSON protocol error HTTP response, applying `sanitizer` if present.
+pub(crate) fn protocol_error_response_sanitized(
+    status: RpcStatus,
+    message: &str,
+    sanitizer: Option<&ErrorSanitizer>,
+) -> Response<Bytes> {
     let safe_status = if status == RpcStatus::Ok {
         RpcStatus::Internal
     } else {
         status
     };
+    let sanitized = sanitize_error_message(sanitizer, safe_status, message);
     let http_status =
         StatusCode::from_u16(safe_status.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    let body = Bytes::from(encode_protocol_error_json(safe_status, message));
+    let body = Bytes::from(encode_protocol_error_json(safe_status, &sanitized));
     Response::builder()
         .status(http_status)
         .header(CONTENT_TYPE, CONTENT_TYPE_ERROR_JSON)
@@ -228,18 +280,23 @@ pub fn protocol_error_response(status: RpcStatus, message: &str) -> Response<Byt
 
 /// Builds a Connect-compatible JSON protocol error [`RawReply`] directly without allocating an
 /// `http::Response`. Clamps [`RpcStatus::Ok`] to [`RpcStatus::Internal`] (`500`).
-pub(crate) fn protocol_error_raw_reply(status: RpcStatus, message: &str) -> RawReply {
+pub(crate) fn protocol_error_raw_reply(
+    status: RpcStatus,
+    message: &str,
+    sanitizer: Option<&ErrorSanitizer>,
+) -> RawReply {
     let safe_status = if status == RpcStatus::Ok {
         RpcStatus::Internal
     } else {
         status
     };
+    let sanitized = sanitize_error_message(sanitizer, safe_status, message);
     RawReply {
         http_status: safe_status.http_status(),
         kind: ReplyKind::Protocol,
         invalidated_tags: Vec::new(),
         invalidate_all: false,
-        body: Bytes::from(encode_protocol_error_json(safe_status, message)),
+        body: Bytes::from(encode_protocol_error_json(safe_status, &sanitized)),
     }
 }
 
@@ -248,6 +305,7 @@ pub(crate) fn protocol_error_raw_reply(status: RpcStatus, message: &str) -> RawR
 pub(crate) fn outcome_to_raw_reply(
     effect: Effect,
     outcome: RpcHandlerOutcome,
+    sanitizer: Option<&ErrorSanitizer>,
 ) -> (RawReply, Option<TagSink>) {
     match outcome {
         RpcHandlerOutcome::Ok { body, invalidated } => {
@@ -280,15 +338,15 @@ pub(crate) fn outcome_to_raw_reply(
             None,
         ),
         RpcHandlerOutcome::BadInput(err @ CodecError::MaxBytesExceeded(_)) => (
-            protocol_error_raw_reply(RpcStatus::PayloadTooLarge, &err.to_string()),
+            protocol_error_raw_reply(RpcStatus::PayloadTooLarge, &err.to_string(), sanitizer),
             None,
         ),
         RpcHandlerOutcome::BadInput(err) => (
-            protocol_error_raw_reply(RpcStatus::InvalidArgument, &err.to_string()),
+            protocol_error_raw_reply(RpcStatus::InvalidArgument, &err.to_string(), sanitizer),
             None,
         ),
         RpcHandlerOutcome::EncodeFailure(err) => (
-            protocol_error_raw_reply(RpcStatus::Internal, &err.to_string()),
+            protocol_error_raw_reply(RpcStatus::Internal, &err.to_string(), sanitizer),
             None,
         ),
     }

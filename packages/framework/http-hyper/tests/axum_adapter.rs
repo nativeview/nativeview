@@ -231,9 +231,12 @@ async fn loopback_hyper_server_client_roundtrip_caps_and_wildcard_invalidation()
     .unwrap_err();
     assert!(matches!(cap_err, RpcError::Transport(_)));
 
-    let https_transport = HyperTransport::new("https://example.com");
-    let https_err = call::<Bump>(&https_transport, &1).await.unwrap_err();
-    assert!(matches!(https_err, RpcError::Transport(_)));
+    #[cfg(not(feature = "client-tls"))]
+    {
+        let https_transport = HyperTransport::new("https://example.com");
+        let https_err = call::<Bump>(&https_transport, &1).await.unwrap_err();
+        assert!(matches!(https_err, RpcError::Transport(_)));
+    }
 
     // Non-ASCII multi-byte host at byte index 8 MUST NOT panic on UTF-8 boundary slicing.
     let utf8_transport = HyperTransport::new("http://ü.example");

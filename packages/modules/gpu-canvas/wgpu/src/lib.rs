@@ -50,6 +50,11 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[cfg(all(feature = "iosurface", target_os = "macos"))]
+pub mod metal_iosurface;
+#[cfg(all(feature = "iosurface", target_os = "macos"))]
+pub use metal_iosurface::MetalIoSurfaceTarget;
+
 use core::mem::size_of;
 
 use wgpu::util::DeviceExt as _;

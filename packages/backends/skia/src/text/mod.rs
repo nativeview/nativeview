@@ -232,6 +232,15 @@ impl CosmicTextEngine {
             .unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Runs `f` with exclusive access to the underlying `cosmic_text::FontSystem`.
+    ///
+    /// Allows downstream Skia capability leaves (such as `nativeview-gpu-canvas-skia`) to share
+    /// the already-discovered OS `fontdb` without running a duplicate `FontSystem::new()` scan.
+    pub fn with_font_system<R>(&self, f: impl FnOnce(&mut FontSystem) -> R) -> R {
+        let mut guard = self.lock_font_system();
+        f(&mut guard)
+    }
+
     /// Measures `text` at logical `font_size` under an optional `max_width` wrapping bound.
     pub fn measure_text(&self, text: &str, font_size: f32, max_width: Option<f32>) -> (f32, f32) {
         self.measure_text_with_weight(text, font_size, DEFAULT_FONT_WEIGHT, max_width)

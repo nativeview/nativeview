@@ -277,10 +277,13 @@ async fn h2c_single_connection_multiplexes_16_concurrent_rpcs_and_preserves_rpc_
     .unwrap_err();
     assert!(matches!(cap_err, RpcError::Transport(_)));
 
-    let https_h2 = HyperTransport::new("https://example.com").with_http2_prior_knowledge();
-    assert_eq!(https_h2.protocol(), HttpProtocol::Http2PriorKnowledge);
-    let https_err = call::<Bump>(&https_h2, &1).await.unwrap_err();
-    assert!(matches!(https_err, RpcError::Transport(_)));
+    #[cfg(not(feature = "client-tls"))]
+    {
+        let https_h2 = HyperTransport::new("https://example.com").with_http2_prior_knowledge();
+        assert_eq!(https_h2.protocol(), HttpProtocol::Http2PriorKnowledge);
+        let https_err = call::<Bump>(&https_h2, &1).await.unwrap_err();
+        assert!(matches!(https_err, RpcError::Transport(_)));
+    }
 
     // 5. Graceful HTTP/2 GOAWAY drain: start a gated RPC, trigger server shutdown while it is
     //    in-flight, then release the handler and verify the RPC completes cleanly before exit.

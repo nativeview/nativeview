@@ -204,24 +204,31 @@ where
     where
         C: CodecFormat,
     {
+        let sanitizer = self.inner.config.error_sanitizer.as_ref();
         if body.len() > self.inner.config.max_body_bytes {
             return (
                 protocol_error_raw_reply(
                     RpcStatus::PayloadTooLarge,
                     "request body exceeds configured max_body_bytes",
+                    sanitizer,
                 ),
                 None,
             );
         }
         let Some(entry_idx) = self.inner.registry.lookup_index_by_id(proc_id) else {
             return (
-                protocol_error_raw_reply(RpcStatus::NotFound, "unknown RPC procedure"),
+                protocol_error_raw_reply(RpcStatus::NotFound, "unknown RPC procedure", sanitizer),
                 None,
             );
         };
         let principal = match self.resolve_principal(&headers).await {
             Ok(p) => p,
-            Err(err) => return (protocol_error_raw_reply(err.status, &err.message), None),
+            Err(err) => {
+                return (
+                    protocol_error_raw_reply(err.status, &err.message, sanitizer),
+                    None,
+                );
+            }
         };
         self.execute_rpc_entry_raw(entry_idx, principal, headers, body)
             .await
@@ -234,9 +241,14 @@ where
         headers: HeaderMap,
         body: Bytes,
     ) -> (RawReply, Option<TagSink>) {
+        let sanitizer = self.inner.config.error_sanitizer.as_ref();
         let Some(entry) = self.inner.registry.entry_get(entry_idx) else {
             return (
-                protocol_error_raw_reply(RpcStatus::Internal, "invalid prepared RPC entry index"),
+                protocol_error_raw_reply(
+                    RpcStatus::Internal,
+                    "invalid prepared RPC entry index",
+                    sanitizer,
+                ),
                 None,
             );
         };
@@ -246,7 +258,7 @@ where
         };
         let cx = Cx::new(self.state().clone(), principal, headers, tags);
         let outcome = entry.call_rpc(cx, body).await;
-        outcome_to_raw_reply(entry.effect, outcome)
+        outcome_to_raw_reply(entry.effect, outcome, sanitizer)
     }
 
     pub(crate) async fn execute_trusted_direct(
@@ -261,22 +273,26 @@ where
     where
         C: CodecFormat,
     {
+        let sanitizer = self.inner.config.error_sanitizer.as_ref();
         if !content_type.eq_ignore_ascii_case(C::CONTENT_TYPE) {
             return Ok(protocol_error_raw_reply(
                 RpcStatus::UnsupportedMediaType,
                 "unsupported RPC Content-Type",
+                sanitizer,
             ));
         }
         if body.len() > self.inner.config.max_body_bytes {
             return Ok(protocol_error_raw_reply(
                 RpcStatus::PayloadTooLarge,
                 "request body exceeds configured max_body_bytes",
+                sanitizer,
             ));
         }
         let Some(entry_idx) = self.inner.registry.lookup_index(proc_name) else {
             return Ok(protocol_error_raw_reply(
                 RpcStatus::NotFound,
                 "unknown RPC procedure",
+                sanitizer,
             ));
         };
         // Enforce Action guard against the registry's authoritative metadata rather than
@@ -290,7 +306,13 @@ where
             Some(p) => p,
             None => match self.resolve_principal(&headers).await {
                 Ok(p) => p,
-                Err(err) => return Ok(protocol_error_raw_reply(err.status, &err.message)),
+                Err(err) => {
+                    return Ok(protocol_error_raw_reply(
+                        err.status,
+                        &err.message,
+                        sanitizer,
+                    ));
+                }
             },
         };
         let (reply, sink) = self

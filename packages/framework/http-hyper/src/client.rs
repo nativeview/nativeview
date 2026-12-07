@@ -108,12 +108,50 @@ pub enum HttpProtocol {
     Http2PriorKnowledge,
 }
 
+#[cfg(not(feature = "client-tls"))]
+type HyperClient = Client<HttpConnector, Full<Bytes>>;
+#[cfg(feature = "client-tls")]
+type HyperClient = Client<crate::tls::HttpsConnector, Full<Bytes>>;
+
+/// Validates that `base_url` uses a supported URL scheme (`http://`, or `https://` when the
+/// `client-tls` Cargo feature is enabled).
+pub fn validate_base_url_scheme(base_url: &str) -> Result<(), TransportError> {
+    let trimmed = base_url.trim();
+    if trimmed
+        .as_bytes()
+        .get(..7)
+        .is_some_and(|head| head.eq_ignore_ascii_case(b"http://"))
+    {
+        return Ok(());
+    }
+    if trimmed
+        .as_bytes()
+        .get(..8)
+        .is_some_and(|head| head.eq_ignore_ascii_case(b"https://"))
+    {
+        #[cfg(feature = "client-tls")]
+        {
+            return Ok(());
+        }
+        #[cfg(not(feature = "client-tls"))]
+        {
+            return Err(TransportError::config(
+                "HyperTransport requires the `client-tls` feature for https:// URLs; enable `nativeview-http-hyper/client-tls` or terminate TLS at a proxy",
+            ));
+        }
+    }
+    Err(TransportError::config(
+        "HyperTransport base_url must start with `http://` (or `https://` with `client-tls`)",
+    ))
+}
+
 fn build_hyper_client(
     protocol: HttpProtocol,
     connect_timeout: Duration,
     http2_keep_alive_interval: Option<Duration>,
     http2_keep_alive_timeout: Duration,
-) -> Client<HttpConnector, Full<Bytes>> {
+    #[cfg(feature = "client-tls")] tls_config: Option<&Arc<rustls::ClientConfig>>,
+) -> HyperClient {
     let mut connector = HttpConnector::new();
     connector.set_nodelay(true);
     connector.set_connect_timeout(Some(connect_timeout));
@@ -131,7 +169,17 @@ fn build_hyper_client(
             .http2_keep_alive_timeout(http2_keep_alive_timeout)
             .http2_keep_alive_while_idle(true);
     }
-    builder.build(connector)
+    #[cfg(feature = "client-tls")]
+    {
+        let tls = tls_config
+            .map(Arc::clone)
+            .unwrap_or_else(|| crate::tls::default_tls_client_config(protocol));
+        builder.build(crate::tls::HttpsConnector::new(connector, tls))
+    }
+    #[cfg(not(feature = "client-tls"))]
+    {
+        builder.build(connector)
+    }
 }
 
 /// Native Hyper plain HTTP/1.1 & prior-knowledge HTTP/2 (`h2c`) (`http://`) client implementing
@@ -160,7 +208,7 @@ fn build_hyper_client(
 /// ```
 #[derive(Clone)]
 pub struct HyperTransport {
-    client: Client<HttpConnector, Full<Bytes>>,
+    client: HyperClient,
     base_url: String,
     rpc_prefix: String,
     default_headers: HeaderMap,
@@ -170,6 +218,8 @@ pub struct HyperTransport {
     protocol: HttpProtocol,
     http2_keep_alive_interval: Option<Duration>,
     http2_keep_alive_timeout: Duration,
+    #[cfg(feature = "client-tls")]
+    tls_config: Option<Arc<rustls::ClientConfig>>,
     runtime: Option<HyperRuntime>,
 }
 
@@ -200,6 +250,8 @@ impl HyperTransport {
             connect_timeout,
             http2_keep_alive_interval,
             http2_keep_alive_timeout,
+            #[cfg(feature = "client-tls")]
+            None,
         );
         Self {
             client,
@@ -212,6 +264,8 @@ impl HyperTransport {
             protocol,
             http2_keep_alive_interval,
             http2_keep_alive_timeout,
+            #[cfg(feature = "client-tls")]
+            tls_config: None,
             runtime: None,
         }
     }
@@ -222,7 +276,18 @@ impl HyperTransport {
             self.connect_timeout,
             self.http2_keep_alive_interval,
             self.http2_keep_alive_timeout,
+            #[cfg(feature = "client-tls")]
+            self.tls_config.as_ref(),
         );
+    }
+
+    /// Configures a custom `rustls::ClientConfig` (e.g. custom CA roots or mTLS client certs)
+    /// when the `client-tls` feature is enabled.
+    #[cfg(feature = "client-tls")]
+    pub fn with_tls_config(mut self, config: Arc<rustls::ClientConfig>) -> Self {
+        self.tls_config = Some(config);
+        self.rebuild_client();
+        self
     }
 
     /// Selects the HTTP wire protocol ([`HttpProtocol::Http1`] or
@@ -349,16 +414,7 @@ impl HyperTransport {
 impl Transport for HyperTransport {
     fn call_raw<'a>(&'a self, req: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
         Box::pin(async move {
-            if self
-                .base_url
-                .as_bytes()
-                .get(..8)
-                .is_some_and(|head| head.eq_ignore_ascii_case(b"https://"))
-            {
-                return Err(TransportError::config(
-                    "HyperTransport uses plain http://; terminate TLS at a proxy or use a TLS/nativeview-wire transport",
-                ));
-            }
+            validate_base_url_scheme(&self.base_url)?;
 
             let mut url = String::with_capacity(
                 self.base_url.len() + self.rpc_prefix.len() + req.name.len() + 2,
@@ -419,7 +475,7 @@ impl Transport for HyperTransport {
 }
 
 async fn execute_hyper_exchange(
-    client: Client<HttpConnector, Full<Bytes>>,
+    client: HyperClient,
     http_req: Request<Full<Bytes>>,
     max_response_bytes: usize,
     request_timeout: Duration,
@@ -460,5 +516,31 @@ async fn execute_hyper_exchange(
             "HTTP request timed out after {}ms",
             request_timeout.as_millis()
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn url_scheme_validation_respects_client_tls_feature() {
+        assert!(validate_base_url_scheme("http://127.0.0.1:8080").is_ok());
+        assert!(validate_base_url_scheme("HTTP://example.com").is_ok());
+        assert!(validate_base_url_scheme("ftp://example.com").is_err());
+        assert!(validate_base_url_scheme("localhost:8080").is_err());
+
+        let https = validate_base_url_scheme("https://example.com");
+        let https_upper = validate_base_url_scheme("HTTPS://example.com:8443");
+        #[cfg(feature = "client-tls")]
+        {
+            assert!(https.is_ok(), "https:// must be accepted with client-tls");
+            assert!(https_upper.is_ok());
+        }
+        #[cfg(not(feature = "client-tls"))]
+        {
+            assert!(https.is_err(), "https:// must be rejected without client-tls");
+            assert!(https_upper.is_err());
+        }
     }
 }

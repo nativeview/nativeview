@@ -3,7 +3,15 @@ name = "nativeview-canvas-skia"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Skia SkiaTableSystem leaf adapter for nv.canvas drawing direct DirectCanvasRegistry callbacks and recorded DrawList streams onto PluginCanvas."
+keywords = ["nativeview", "skia", "canvas", "graphics", "gui"]
+categories = ["graphics", "rendering", "gui"]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-abi = { workspace = true }

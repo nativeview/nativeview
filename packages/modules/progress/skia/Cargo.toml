@@ -3,7 +3,15 @@ name = "nativeview-progress-skia"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Skia SkiaTableSystem leaf adapter painting determinate and indeterminate nv.progress bars natively with zero hot-path allocations."
+keywords = ["nativeview", "skia", "progress", "gui"]
+categories = ["rendering", "gui"]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-backend-skia = { workspace = true }

@@ -15,10 +15,31 @@ include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+default = []
+# Zero-copy macOS Metal `IOSurface` render target bridging `wgpu` -> Skia Metal (`ExternalFrameLease`).
+iosurface = [
+    "dep:nativeview-abi",
+    "dep:nativeview-resources",
+    "dep:objc2-io-surface",
+    "dep:objc2-metal",
+]
+
 [dependencies]
 bytemuck = { workspace = true }
+nativeview-abi = { workspace = true, optional = true }
 nativeview-gpu-canvas = { workspace = true }
+nativeview-resources = { workspace = true, optional = true }
 wgpu = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-io-surface = { version = "0.3.2", default-features = false, optional = true }
+objc2-metal = { version = "0.3.2", default-features = false, optional = true, features = [
+    "MTLDevice",
+    "MTLPixelFormat",
+    "MTLTexture",
+    "objc2-io-surface",
+] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

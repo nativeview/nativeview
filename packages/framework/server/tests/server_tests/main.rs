@@ -5,6 +5,7 @@
 mod cors_regression;
 mod csrf_auth;
 mod dispatch;
+mod error_sanitizer;
 mod raw_rpc_hook;
 
 use core::future::Future;

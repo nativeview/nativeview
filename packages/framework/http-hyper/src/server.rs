@@ -16,7 +16,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
 use hyper_util::server::graceful::GracefulShutdown;
 use nativeview_rpc::{CborCodec, CodecFormat, RpcStatus};
-use nativeview_server::{protocol_error_response, AuthResolver, Server};
+use nativeview_server::{AuthResolver, Server};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
@@ -168,17 +168,66 @@ where
     C: Clone + Send + Sync + 'static,
 {
     let mut resp = match err {
-        BodyReadError::TooLarge { .. } => protocol_error_response(
+        BodyReadError::TooLarge { .. } => server.protocol_error_response(
             RpcStatus::PayloadTooLarge,
             "request body exceeds configured max_body_bytes",
         ),
-        BodyReadError::Timeout { .. } => {
-            protocol_error_response(RpcStatus::RequestTimeout, "request body read timed out")
+        BodyReadError::Timeout { .. } => server.protocol_error_response(
+            RpcStatus::RequestTimeout,
+            "request body read timed out",
+        ),
+        BodyReadError::Stream(msg) => {
+            server.protocol_error_response(RpcStatus::InvalidArgument, &msg)
         }
-        BodyReadError::Stream(msg) => protocol_error_response(RpcStatus::InvalidArgument, &msg),
     };
     server.apply_prepared_cors_token(cors, &mut resp);
     resp
+}
+
+/// Zero-`unsafe` panic-isolation wrapper around an `Unpin` future (e.g. `Pin<Box<...>>`).
+struct CatchUnwindFuture<F>(F);
+
+impl<F: Future + Unpin> Future for CatchUnwindFuture<F> {
+    type Output = Result<F::Output, Box<dyn std::any::Any + Send>>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Pin::new(&mut self.0).poll(cx)
+        })) {
+            Ok(Poll::Pending) => Poll::Pending,
+            Ok(Poll::Ready(val)) => Poll::Ready(Ok(val)),
+            Err(payload) => Poll::Ready(Err(payload)),
+        }
+    }
+}
+
+async fn dispatch_streaming_request_isolated<S, U, A, C, B>(
+    server: Server<S, U, A, C>,
+    nested_rpc: bool,
+    body_read_timeout: Duration,
+    req: Request<B>,
+) -> Result<Response<Full<Bytes>>, Infallible>
+where
+    S: Clone + Send + Sync + 'static,
+    U: Clone + Send + Sync + 'static,
+    A: AuthResolver<S, U>,
+    C: CodecFormat,
+    B: Body<Data = Bytes> + Unpin + Send + 'static,
+    B::Error: core::fmt::Display,
+{
+    let server_for_panic = server.clone();
+    let inner = Box::pin(dispatch_streaming_request(
+        server,
+        nested_rpc,
+        body_read_timeout,
+        req,
+    ));
+    match CatchUnwindFuture(inner).await {
+        Ok(res) => res,
+        Err(_panic_payload) => Ok(server_for_panic
+            .protocol_error_response(RpcStatus::Internal, "internal server error")
+            .map(Full::new)),
+    }
 }
 
 async fn dispatch_streaming_request<S, U, A, C, B>(
@@ -237,7 +286,7 @@ where
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
 
     fn call(&self, req: Request<B>) -> Self::Future {
-        Box::pin(dispatch_streaming_request(
+        Box::pin(dispatch_streaming_request_isolated(
             self.server.clone(),
             self.nested_rpc,
             self.body_read_timeout,
@@ -265,7 +314,7 @@ where
     }
 
     fn call(&mut self, req: Request<B>) -> Self::Future {
-        Box::pin(dispatch_streaming_request(
+        Box::pin(dispatch_streaming_request_isolated(
             self.server.clone(),
             self.nested_rpc,
             self.body_read_timeout,

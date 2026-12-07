@@ -41,6 +41,7 @@
 //! | :--- | :---: | :--- |
 //! | `server` | yes | `NvHyperService`, `ServeConfig`, `serve_service_with_config`, `serve_rpc_with_shutdown`, and `tower_service::Service` support |
 //! | `client` | yes | `HyperTransport` & `HttpProtocol` implementing [`nativeview_rpc::Transport`] over HTTP/1.1 or prior-knowledge HTTP/2 (`h2c`) |
+//! | `client-tls` | no | Enables `https://` TLS client support in `HyperTransport` via `rustls` + `tokio-rustls` + OS native root certificates |
 //!
 //! ## Key Types & Architecture
 //!
@@ -73,14 +74,17 @@ pub mod body;
 pub mod client;
 #[cfg(feature = "server")]
 pub mod server;
+#[cfg(feature = "client-tls")]
+mod tls;
 
 pub use body::{
     collect_body_limited, collect_body_limited_timeout, BodyReadError, ChannelBody, HttpBody,
 };
 #[cfg(feature = "client")]
 pub use client::{
-    HttpProtocol, HyperTransport, DEFAULT_CONNECT_TIMEOUT, DEFAULT_MAX_RESPONSE_BYTES,
-    DEFAULT_POOL_IDLE_TIMEOUT, DEFAULT_POOL_MAX_IDLE_PER_HOST, DEFAULT_REQUEST_TIMEOUT,
+    validate_base_url_scheme, HttpProtocol, HyperTransport, DEFAULT_CONNECT_TIMEOUT,
+    DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_POOL_IDLE_TIMEOUT, DEFAULT_POOL_MAX_IDLE_PER_HOST,
+    DEFAULT_REQUEST_TIMEOUT,
 };
 #[cfg(feature = "server")]
 pub use server::{
