@@ -25,17 +25,19 @@ mod cache;
 mod ffi;
 
 use std::ffi::c_void;
-use std::fmt::Write as _;
 
 use crate::format::{
     CalendarDate, CalendarTime, DateStyle, LocaleMetadata, MeasurementSystem, NumberFormatOptions,
     NumberStyle, RoundingMode, TimeStyle, Weekday,
 };
-use crate::locale::{LocaleId, UnicodeHourCycle};
+use crate::locale::LocaleId;
 
+use super::icu_common::{
+    IcuLocaleKey, InlineKey, clamp_fraction_digits, parse_icu_locale_identifier,
+};
 use cache::{
-    IcuLocaleKey, InlineKey, NumFmtKey, get_or_insert_first_weekday, with_date_formatter,
-    with_locale, with_number_formatter, with_time_formatter,
+    NumFmtKey, get_or_insert_first_weekday, with_date_formatter, with_locale,
+    with_number_formatter, with_time_formatter,
 };
 use ffi::{
     CF_DATE_STYLE_LONG, CF_DATE_STYLE_MEDIUM, CF_DATE_STYLE_SHORT, CF_NUMBER_FLOAT64_TYPE,
@@ -126,21 +128,7 @@ pub(crate) fn format_number_into(
     opts: NumberFormatOptions,
     out: &mut String,
 ) -> bool {
-    let min_frac = opts
-        .min_fraction_digits
-        .map(|v| v.min(20) as i8)
-        .unwrap_or(-1);
-    let max_frac = opts
-        .max_fraction_digits
-        .map(|v| {
-            let clamped = v.min(20) as i8;
-            if min_frac >= 0 {
-                clamped.max(min_frac)
-            } else {
-                clamped
-            }
-        })
-        .unwrap_or(-1);
+    let (min_frac, max_frac) = clamp_fraction_digits(opts);
 
     let key_base = NumFmtKey {
         style: cf_number_style(opts.style),
@@ -272,108 +260,6 @@ pub(crate) fn first_day_of_week(locale: &LocaleId) -> Option<Weekday> {
     get_or_insert_first_weekday(locale, query_first_weekday)
 }
 
-fn normalize_icu_calendar_value(raw: &str) -> Option<&str> {
-    if raw.eq_ignore_ascii_case("gregorian") {
-        return Some("gregory");
-    }
-    if raw.eq_ignore_ascii_case("ethiopic-amete-alem") {
-        return Some("ethioaa");
-    }
-    if raw.len() > 24 {
-        return None;
-    }
-    let mut seg_count = 0usize;
-    for seg in raw.split('-') {
-        seg_count += 1;
-        if seg_count > 3 || !crate::locale::is_valid_u_type_segment(seg) {
-            return None;
-        }
-    }
-    (seg_count > 0).then_some(raw)
-}
-
-/// Parses a macOS/iOS `CFLocaleGetIdentifier` string (e.g.
-/// `"en_US@calendar=japanese;fw=mon;hours=h23;numbers=latn;rg=uszzzz"` or
-/// `"en_US_POSIX"`) into a canonical [`LocaleId`], preserving known ICU `@`
-/// keywords (`calendar`, `fw`, `hours`, `numbers`) as BCP-47 `-u-` extensions
-/// while ignoring unsupported ICU keywords (such as `rg` or `currency`).
-pub(crate) fn parse_icu_locale_identifier(raw: &str) -> Option<LocaleId> {
-    if !raw.contains('@') {
-        let trimmed = raw
-            .strip_suffix("_POSIX")
-            .or_else(|| raw.strip_suffix("-POSIX"))
-            .unwrap_or(raw);
-        return LocaleId::parse(trimmed).ok();
-    }
-
-    let (base_raw, kw_str) = raw.split_once('@')?;
-    let base_trimmed = base_raw
-        .strip_suffix("_POSIX")
-        .or_else(|| base_raw.strip_suffix("-POSIX"))
-        .unwrap_or(base_raw);
-    let base_loc = LocaleId::parse(base_trimmed).ok()?;
-
-    let mut calendar: Option<&str> = None;
-    let mut first_weekday: Option<Weekday> = None;
-    let mut hour_cycle: Option<UnicodeHourCycle> = None;
-    let mut numbering_system: Option<&str> = None;
-
-    for entry in kw_str.split(';') {
-        let Some((k, v)) = entry.split_once('=') else {
-            continue;
-        };
-        let k = k.trim();
-        let v = v.trim();
-        if k.eq_ignore_ascii_case("calendar") || k.eq_ignore_ascii_case("ca") {
-            if calendar.is_none() {
-                calendar = normalize_icu_calendar_value(v);
-            }
-        } else if k.eq_ignore_ascii_case("fw") {
-            if first_weekday.is_none() {
-                first_weekday = Weekday::parse_bcp47(v);
-            }
-        } else if k.eq_ignore_ascii_case("hours") || k.eq_ignore_ascii_case("hc") {
-            if hour_cycle.is_none() {
-                hour_cycle = UnicodeHourCycle::parse_bcp47(v);
-            }
-        } else if (k.eq_ignore_ascii_case("numbers") || k.eq_ignore_ascii_case("nu"))
-            && numbering_system.is_none()
-            && crate::locale::is_valid_u_type_segment(v)
-        {
-            numbering_system = Some(v);
-        }
-    }
-
-    if calendar.is_none()
-        && first_weekday.is_none()
-        && hour_cycle.is_none()
-        && numbering_system.is_none()
-    {
-        return Some(base_loc);
-    }
-
-    let mut tag = String::with_capacity(base_trimmed.len() + 32);
-    let _ = base_loc.write_canonical_tag(&mut tag);
-    // Avoid duplicating `-u-` if `base_loc` somehow already carried extensions.
-    if base_loc.has_extensions() {
-        return Some(base_loc);
-    }
-    tag.push_str("-u");
-    if let Some(ca) = calendar {
-        let _ = write!(&mut tag, "-ca-{ca}");
-    }
-    if let Some(fw) = first_weekday {
-        let _ = write!(&mut tag, "-fw-{}", fw.as_bcp47_str());
-    }
-    if let Some(hc) = hour_cycle {
-        let _ = write!(&mut tag, "-hc-{}", hc.as_bcp47_str());
-    }
-    if let Some(nu) = numbering_system {
-        let _ = write!(&mut tag, "-nu-{nu}");
-    }
-    LocaleId::parse(&tag).ok().or(Some(base_loc))
-}
-
 /// Queries the active macOS/iOS user locale via `CFLocaleCopyCurrent`.
 pub(crate) fn system_locale() -> Option<LocaleId> {
     // SAFETY: `CFLocaleCopyCurrent` returns an owned `+1` `CFLocaleRef` per the Copy rule.
@@ -438,55 +324,4 @@ pub(crate) fn locale_metadata(locale: &LocaleId) -> Option<LocaleMetadata> {
             measurement_system,
         })
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse_icu_locale_identifier;
-    use crate::format::Weekday;
-    use crate::locale::UnicodeHourCycle;
-
-    #[test]
-    fn parse_icu_identifier_extracts_known_keywords_and_ignores_unknown() {
-        let loc = parse_icu_locale_identifier(
-            "en_US@calendar=japanese;fw=mon;hours=h23;numbers=latn;rg=uszzzz",
-        )
-        .expect("parses ICU identifier with mixed keywords");
-        assert_eq!(loc.canonical_tag(), "en-US-u-ca-japanese-fw-mon-hc-h23-nu-latn");
-        assert_eq!(loc.calendar(), Some("japanese"));
-        assert_eq!(loc.first_day_of_week_override(), Some(Weekday::Monday));
-        assert_eq!(loc.hour_cycle(), Some(UnicodeHourCycle::H23));
-        assert_eq!(loc.numbering_system(), Some("latn"));
-
-        let greg = parse_icu_locale_identifier("de_DE@calendar=gregorian;currency=EUR;hours=h12")
-            .expect("maps ICU gregorian -> BCP-47 gregory");
-        assert_eq!(greg.canonical_tag(), "de-DE-u-ca-gregory-hc-h12");
-
-        let posix = parse_icu_locale_identifier("en_US_POSIX@fw=sun;numbers=arab")
-            .expect("strips _POSIX and keeps ICU keywords");
-        assert_eq!(posix.canonical_tag(), "en-US-u-fw-sun-nu-arab");
-
-        let only_unknown = parse_icu_locale_identifier("en_GB@rg=gbzzzz;measure=uksystem")
-            .expect("keeps base locale when only unsupported ICU keywords exist");
-        assert_eq!(only_unknown.canonical_tag(), "en-GB");
-
-        let compound_cal =
-            parse_icu_locale_identifier("ar_SA@calendar=islamic-umalqura;numbers=arab")
-                .expect("supports hyphenated ICU calendars");
-        assert_eq!(compound_cal.canonical_tag(), "ar-SA-u-ca-islamic-umalqura-nu-arab");
-
-        let partial_invalid =
-            parse_icu_locale_identifier("fr_FR@calendar=bad_cal_value;hours=invalid;fw=fri;fw=mon")
-                .expect("skips invalid keyword values and keeps first valid value");
-        assert_eq!(partial_invalid.canonical_tag(), "fr-FR-u-fw-fri");
-
-        assert_eq!(
-            parse_icu_locale_identifier("en_US_POSIX")
-                .expect("plain POSIX locale")
-                .canonical_tag(),
-            "en-US"
-        );
-        assert!(parse_icu_locale_identifier("").is_none());
-        assert!(parse_icu_locale_identifier("12345@hours=h23").is_none());
-    }
 }

@@ -1,10 +1,12 @@
 //! Platform-first, `wasm32`-ready CLDR internationalization and localization for Native View Engine.
 //!
-//! `nativeview-i18n` delegates number, currency, date, time, and calendar formatting to native OS
-//! and browser APIs first — Apple `CoreFoundation` on macOS/iOS and browser `Intl.*` on `wasm32`
-//! — while providing a pure-Rust CLDR v45+ fallback ([`BuiltinI18nBackend`]) for Linux, Windows,
-//! Android, SSR, and deterministic headless tests. Re-exported from the
-//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate as `nativeview::i18n`.
+//! `nativeview-i18n` delegates number, currency, date, time, relative-time, plural, and calendar
+//! formatting to native OS and browser APIs first — Apple `CoreFoundation` on macOS/iOS, Windows
+//! system `icu.dll` (Windows 10 1903+/11) on Windows, Android NDK `libicu.so` locale discovery on
+//! Android API 31+, and browser `Intl.*` on `wasm32` — while providing a pure-Rust CLDR v45+
+//! fallback ([`BuiltinI18nBackend`]) for Linux, Android formatting, older Windows builds, SSR, and
+//! deterministic headless tests. Re-exported from the [`nativeview`](https://crates.io/crates/nativeview)
+//! umbrella crate as `nativeview::i18n`.
 //!
 //! ![Native View UI & Localization Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
 //!
@@ -64,8 +66,9 @@
 //! - **Platform-first [`I18nBackend`]**: [`Translator<B = NativeI18nBackend>`] uses static generic
 //!   dispatch (zero vtable by default). On `wasm32`, [`NativeI18nBackend`] calls browser `Intl.*`
 //!   APIs directly; on Apple targets it calls `CoreFoundation.framework` (`CFLocale`,
-//!   `CFNumberFormatter`, `CFDateFormatter`, `CFCalendar`); elsewhere it uses the built-in CLDR
-//!   backend.
+//!   `CFNumberFormatter`, `CFDateFormatter`, `CFCalendar`); on Windows it dynamically loads system
+//!   `icu.dll` (`unum_*`, `udat_*`, `ucal_*`, `uplrules_*`, `ureldatefmt_*`, `uloc_*`, `ulocdata_*`)
+//!   with bounded thread-local caching; elsewhere it uses the built-in CLDR backend.
 //! - **BCP-47 Locales & RTL** ([`locale`]): zero-alloc inline [`LocaleId`] parsing with `-u-ca-*`,
 //!   `-u-fw-*`, `-u-hc-*`, and `-u-nu-*` [`UnicodeExtensions`], [`LocaleDirection`], and selective
 //!   [`IconMirrorPolicy`] mirroring.

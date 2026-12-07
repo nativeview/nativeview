@@ -24,18 +24,35 @@ use crate::plural::{PluralCategory, PluralKind, PluralOperands};
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple_cf;
 mod fallback;
+#[cfg(any(target_os = "windows", all(test, target_os = "macos")))]
+mod icu_capi;
+mod icu_common;
 #[cfg(target_arch = "wasm32")]
 mod wasm_intl;
 
 /// Queries the active OS user locale when supported by the native platform
-/// (`CFLocaleCopyCurrent` on macOS/iOS), returning `None` on platforms without
-/// a native query implementation.
+/// (`CFLocaleCopyCurrent` on macOS/iOS, `uloc_getDefault` via `icu.dll` on
+/// Windows 10 1903+/11, and `uloc_getDefault` via NDK `libicu.so` on Android
+/// API 31+), returning `None` on platforms without a native query implementation.
 pub fn system_locale() -> Option<LocaleId> {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
         apple_cf::system_locale()
     }
-    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    #[cfg(target_os = "windows")]
+    {
+        icu_capi::system_locale()
+    }
+    #[cfg(target_os = "android")]
+    {
+        icu_common::android_system_locale()
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "windows",
+        target_os = "android"
+    )))]
     {
         None
     }
@@ -383,6 +400,10 @@ impl I18nBackend for NativeI18nBackend {
         if let Some(cat) = wasm_intl::plural_category(locale, kind, operands) {
             return cat;
         }
+        #[cfg(target_os = "windows")]
+        if let Some(cat) = icu_capi::plural_category(locale, kind, operands) {
+            return cat;
+        }
         // CoreFoundation does not expose `CFPluralRules`; use pure-Rust CLDR v45+ rules.
         fallback::plural_category(locale, kind, operands)
     }
@@ -414,6 +435,10 @@ impl I18nBackend for NativeI18nBackend {
         if apple_cf::format_number_into(locale, value, opts, out) {
             return;
         }
+        #[cfg(target_os = "windows")]
+        if icu_capi::format_number_into(locale, value, opts, out) {
+            return;
+        }
         fallback::format_number_into(locale, value, opts, out);
     }
 
@@ -431,6 +456,10 @@ impl I18nBackend for NativeI18nBackend {
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if apple_cf::format_integer_into(locale, value, out) {
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        if icu_capi::format_integer_into(locale, value, out) {
             return;
         }
         fallback::format_integer_into(locale, value, out);
@@ -458,6 +487,10 @@ impl I18nBackend for NativeI18nBackend {
         if apple_cf::format_currency_into(locale, amount, currency, out) {
             return;
         }
+        #[cfg(target_os = "windows")]
+        if icu_capi::format_currency_into(locale, amount, currency, out) {
+            return;
+        }
         out.push_str(&fallback::format_currency(locale, amount, currency));
     }
 
@@ -481,6 +514,10 @@ impl I18nBackend for NativeI18nBackend {
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if apple_cf::format_date_into(locale, date, style, out) {
+            return;
+        }
+        #[cfg(target_os = "windows")]
+        if icu_capi::format_date_into(locale, date, style, out) {
             return;
         }
         out.push_str(&fallback::format_date(locale, date, style));
@@ -508,6 +545,10 @@ impl I18nBackend for NativeI18nBackend {
         if apple_cf::format_time_into(locale, time, style, out) {
             return;
         }
+        #[cfg(target_os = "windows")]
+        if icu_capi::format_time_into(locale, time, style, out) {
+            return;
+        }
         out.push_str(&fallback::format_time(locale, time, style));
     }
 
@@ -520,6 +561,13 @@ impl I18nBackend for NativeI18nBackend {
         #[cfg(target_arch = "wasm32")]
         if let Some(formatted) = wasm_intl::format_relative_time(locale, value, unit) {
             return formatted;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let mut out = String::with_capacity(28);
+            if icu_capi::format_relative_time_into(locale, value, unit, &mut out) {
+                return out;
+            }
         }
         // CoreFoundation does not expose `CFRelativeDateTimeFormatter`; fall back cleanly.
         fallback::format_relative_time(locale, value, unit)
@@ -537,6 +585,10 @@ impl I18nBackend for NativeI18nBackend {
         if let Some(day) = apple_cf::first_day_of_week(locale) {
             return day;
         }
+        #[cfg(target_os = "windows")]
+        if let Some(day) = icu_capi::first_day_of_week(locale) {
+            return day;
+        }
         fallback::first_day_of_week(locale)
     }
 
@@ -547,6 +599,10 @@ impl I18nBackend for NativeI18nBackend {
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if let Some(meta) = apple_cf::locale_metadata(locale) {
+            return meta;
+        }
+        #[cfg(target_os = "windows")]
+        if let Some(meta) = icu_capi::locale_metadata(locale) {
             return meta;
         }
         fallback::locale_metadata(locale)

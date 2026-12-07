@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `framework/i18n`: Zero-Dependency Windows `icu.dll` Native OS ICU Backend & Shared `icu_common`
+
+- **`packages/framework/i18n`**:
+  - Extracted shared zero-allocation `InlineKey<N>` (NUL-terminated stack C-string key), `IcuLocaleKey`, `BoundedCache<K, V>`, `clamp_fraction_digits`, `effective_max_fraction_digits`, `is_proleptic_gregorian`, `append_utf16_into`, and `parse_icu_locale_identifier` into `packages/framework/i18n/src/backend/icu_common.rs`, deduplicating `apple_cf` (`-317` lines).
+  - Added zero-dependency dynamic Windows `icu.dll` ICU4C backend (`packages/framework/i18n/src/backend/icu_capi/{ffi,cache,mod}.rs`) loading all 24 stable unversioned ICU4C symbols (`uloc_getDefault`, `unum_*`, `udat_*`, `ucal_*`, `uplrules_*`, `ureldatefmt_*`, `ulocdata_getMeasurementSystem`) via `LoadLibraryW`/`GetProcAddress` with bounded thread-local caching, `[u16; 128]` stack formatting buffers, proleptic Gregorian cutover, and graceful fallback on older Windows builds; also wired `system_locale()` on Android API 31+ via NDK `libicu.so` `uloc_getDefault`.
+  - Verified all 47 `nativeview-i18n` tests (including live execution of all 24 `icu_capi` symbols + 200-iteration cache eviction against `/usr/lib/libicucore.dylib`), plus zero-warning `clippy -D warnings` across `macos`, `x86_64-pc-windows-gnu`, `aarch64-linux-android`, `x86_64-unknown-linux-gnu`, and `wasm32-unknown-unknown --no-default-features`.
+
+---
+
 ## Wave 3.15: Live Android Emulator (`Pixel_10`) & iOS Simulator Instrumentation (`hosts/android-shell`, `backends/compose`, `examples/embed-card` `L3` + `modules/native-component` UIKit/Android/Compose)
 
 - **`hosts/android-shell` (`L2` → `L3`) — mixed text container fix & live `Pixel_10` JNI E2E**:

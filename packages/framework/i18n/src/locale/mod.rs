@@ -10,7 +10,7 @@ use crate::error::I18nError;
 use crate::format::Weekday;
 
 pub use unicode_ext::{UnicodeExtensions, UnicodeHourCycle};
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[allow(unused_imports)]
 pub(crate) use unicode_ext::is_valid_u_type_segment;
 
 use unicode_ext::{InlineSubtag, parse_unicode_extensions};
@@ -312,8 +312,8 @@ impl LocaleId {
     }
 
     /// Writes the ICU identifier (`lang[_Script][_REGION][_VAR][@calendar=...;fw=...;hours=...;numbers=...]`)
-    /// for Apple `CoreFoundation` `CFLocaleCreate`.
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    /// for native ICU4C / Apple `CoreFoundation` APIs.
+    #[allow(dead_code)]
     pub(crate) fn write_icu_identifier(&self, out: &mut impl fmt::Write) -> fmt::Result {
         out.write_str(self.language.as_str())?;
         if let Some(script) = &self.script {

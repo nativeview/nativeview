@@ -357,9 +357,9 @@
         "id": "i18n",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Zero-alloc inline BCP-47 + UTS #35 extensions, ICU MessageFormat, CLDR plurals/numbers/dates/times/relative-time, pseudolocalization, zero-dep Apple CoreFoundation native OS ICU backend, cached wasm32 Intl.* inline-JS bridge (verified via live wasm-bindgen-test suite with default and --no-default-features), CountingAlloc guard, and Criterion bench.",
+        "summary": "Zero-alloc inline BCP-47 + UTS #35 extensions, ICU MessageFormat, CLDR plurals/numbers/dates/times/relative-time, pseudolocalization, zero-dep Apple CoreFoundation native OS ICU backend, zero-dep dynamic Windows icu.dll ICU4C backend (shared icu_common cache/key/parser, x86_64-pc-windows-gnu clippy-verified + all 24 symbols live-verified against libicucore), Android NDK libicu.so system_locale, cached wasm32 Intl.* inline-JS bridge (verified via live wasm-bindgen-test suite with default and --no-default-features), CountingAlloc guard, and Criterion bench.",
         "gaps": [
-          "Android (android.icu) and Windows (icu.dll) native OS ICU backends still fall back to builtin tables."
+          "Live Windows execution of icu.dll backend pending off-machine (samuel-pc); Android android.icu formatting bridge remains open (uloc_getDefault system_locale wired via NDK libicu.so)."
         ]
       },
       {

@@ -6,11 +6,14 @@
 //! evicted [`CfRef`] entries immediately (`CFRelease`).
 
 use std::cell::RefCell;
-use std::fmt;
 
 use crate::format::Weekday;
 use crate::locale::LocaleId;
 
+use super::super::icu_common::{
+    BoundedCache, IcuLocaleKey, InlineKey, effective_max_fraction_digits, icu_locale_key,
+    is_proleptic_gregorian,
+};
 use super::ffi::{
     CF_DATE_STYLE_NONE, CF_NUMBER_STYLE_CURRENCY, CF_NUMBER_STYLE_PERCENT, CFDateFormatterCreate,
     CFDateFormatterSetProperty, CFLocaleCreate, CFNumberFormatterCreate,
@@ -22,83 +25,10 @@ use super::ffi::{
     kCFNumberFormatterUseGroupingSeparator,
 };
 
-const CACHE_CAPACITY: usize = 32;
-
 /// Distant-past `CFAbsoluteTime` (`-1e17` s ≈ `-3.17e9` years, covering the full `i32`
 /// year range while staying finite in ICU's millisecond `UDate`) used to configure
 /// `kCFDateFormatterGregorianStartDate` for proleptic Gregorian formatting.
 const PROLEPTIC_GREGORIAN_START_AT: f64 = -1.0e17;
-
-/// Fixed-capacity stack buffer implementing `fmt::Write` for zero-alloc ICU
-/// locale-identifier keys (`lang[_Script][_REGION][@calendar=...;fw=...;hours=...;numbers=...]`).
-#[derive(Clone, Copy, Eq)]
-pub(super) struct InlineKey<const N: usize> {
-    buf: [u8; N],
-    pub(super) len: u8,
-}
-
-impl<const N: usize> InlineKey<N> {
-    pub(super) const fn empty() -> Self {
-        const { assert!(N <= u8::MAX as usize) };
-        Self {
-            buf: [0u8; N],
-            len: 0,
-        }
-    }
-
-    #[inline]
-    pub(super) fn as_bytes(&self) -> &[u8] {
-        &self.buf[..usize::from(self.len)]
-    }
-
-    pub(super) fn from_bytes_upper(src: &[u8]) -> Option<Self> {
-        const { assert!(N <= u8::MAX as usize) };
-        if src.len() > N {
-            return None;
-        }
-        let mut buf = [0u8; N];
-        for (i, &b) in src.iter().enumerate() {
-            buf[i] = b.to_ascii_uppercase();
-        }
-        Some(Self {
-            buf,
-            len: src.len() as u8,
-        })
-    }
-}
-
-impl<const N: usize> PartialEq for InlineKey<N> {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.len == other.len && self.as_bytes() == other.as_bytes()
-    }
-}
-
-impl<const N: usize> fmt::Write for InlineKey<N> {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        const { assert!(N <= u8::MAX as usize) };
-        let cur = usize::from(self.len);
-        let bytes = s.as_bytes();
-        if cur + bytes.len() > N {
-            return Err(fmt::Error);
-        }
-        self.buf[cur..cur + bytes.len()].copy_from_slice(bytes);
-        self.len = (cur + bytes.len()) as u8;
-        Ok(())
-    }
-}
-
-pub(super) type IcuLocaleKey = InlineKey<96>;
-
-/// Formats `locale` as an ICU identifier (`@calendar=...;fw=...;hours=...;numbers=...`)
-/// into a stack buffer. Using ICU `@key=value` syntax avoids a macOS CoreFoundation
-/// quirk where BCP-47 `-u-nu-arab` on `ar-EG` strips the default value and causes
-/// `CFNumberFormatterCreate` to return `NULL`.
-pub(super) fn icu_locale_key(locale: &LocaleId) -> Option<IcuLocaleKey> {
-    let mut key = IcuLocaleKey::empty();
-    locale.write_icu_identifier(&mut key).ok()?;
-    Some(key)
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct NumFmtKey {
@@ -117,50 +47,6 @@ pub(super) struct DateFmtKey {
     pub(super) time_style: CfIndex,
     pub(super) proleptic_gregorian: bool,
     pub(super) locale: IcuLocaleKey,
-}
-
-/// Fixed-capacity FIFO cache with zero allocations after warmup.
-pub(super) struct BoundedCache<K, V> {
-    entries: Vec<(K, V)>,
-    next_evict: usize,
-}
-
-impl<K: Eq, V> BoundedCache<K, V> {
-    fn new() -> Self {
-        Self {
-            entries: Vec::new(),
-            next_evict: 0,
-        }
-    }
-
-    #[inline]
-    fn position(&self, key: &K) -> Option<usize> {
-        self.entries.iter().position(|(k, _)| k == key)
-    }
-
-    #[inline]
-    pub(super) fn get(&self, key: &K) -> Option<&V> {
-        self.position(key).map(|idx| &self.entries[idx].1)
-    }
-
-    pub(super) fn insert(&mut self, key: K, value: V) -> &V {
-        if let Some(pos) = self.position(&key) {
-            self.entries[pos].1 = value;
-            return &self.entries[pos].1;
-        }
-        if self.entries.len() < CACHE_CAPACITY {
-            if self.entries.capacity() == 0 {
-                self.entries.reserve_exact(CACHE_CAPACITY);
-            }
-            self.entries.push((key, value));
-            let last = self.entries.len() - 1;
-            return &self.entries[last].1;
-        }
-        let slot = self.next_evict % CACHE_CAPACITY;
-        self.next_evict = self.next_evict.wrapping_add(1);
-        self.entries[slot] = (key, value);
-        &self.entries[slot].1
-    }
 }
 
 fn create_utc_timezone() -> Option<CfRef> {
@@ -187,7 +73,7 @@ fn get_or_create_locale_in(
     key: IcuLocaleKey,
 ) -> Option<&CfRef> {
     if let Some(pos) = locales.position(&key) {
-        return Some(&locales.entries[pos].1);
+        return Some(locales.get_at(pos));
     }
     let cf_id = cf_string_from_bytes(key.as_bytes())?;
     // SAFETY: `cf_id` is a valid non-null `CFStringRef` containing an ICU locale identifier;
@@ -220,7 +106,7 @@ impl AppleCfCache {
 
     fn get_or_create_number_formatter(&mut self, key: NumFmtKey) -> Option<&CfRef> {
         if let Some(pos) = self.num_formatters.position(&key) {
-            return Some(&self.num_formatters.entries[pos].1);
+            return Some(self.num_formatters.get_at(pos));
         }
         let cf_loc = get_or_create_locale_in(&mut self.locales, key.locale)?;
         let nf = create_number_formatter(cf_loc, key)?;
@@ -229,7 +115,7 @@ impl AppleCfCache {
 
     fn get_or_create_date_formatter(&mut self, key: DateFmtKey) -> Option<&CfRef> {
         if let Some(pos) = self.date_formatters.position(&key) {
-            return Some(&self.date_formatters.entries[pos].1);
+            return Some(self.date_formatters.get_at(pos));
         }
         let cf_loc = get_or_create_locale_in(&mut self.locales, key.locale)?;
         let utc_tz = get_or_create_utc_tz(&mut self.utc_tz)?;
@@ -338,10 +224,13 @@ pub(super) fn with_date_formatter(
     date_style: CfIndex,
     f: impl FnOnce(&CfRef) -> bool,
 ) -> bool {
-    let proleptic_gregorian = locale
-        .calendar()
-        .is_none_or(|c| matches!(c, "gregory" | "gregorian" | "iso8601"));
-    with_date_time_formatter(locale, date_style, CF_DATE_STYLE_NONE, proleptic_gregorian, f)
+    with_date_time_formatter(
+        locale,
+        date_style,
+        CF_DATE_STYLE_NONE,
+        is_proleptic_gregorian(locale),
+        f,
+    )
 }
 
 /// Runs `f` with a borrowed cached (or uncached fallback) time-only `CFDateFormatterRef`.
@@ -424,26 +313,10 @@ fn create_number_formatter(cf_loc: &CfRef, key: NumFmtKey) -> Option<CfRef> {
         CFNumberFormatterSetProperty(nf.as_ptr(), kCFNumberFormatterUseGroupingSeparator, grp_bool);
     }
 
-    let default_max: i8 = if key.style == CF_NUMBER_STYLE_PERCENT {
-        0
-    } else {
-        3
-    };
-    let eff_max = if key.max_frac >= 0 {
-        let clamped = if key.min_frac >= 0 {
-            key.max_frac.max(key.min_frac)
-        } else {
-            key.max_frac
-        };
-        Some(clamped)
-    } else if key.min_frac > default_max {
-        Some(key.min_frac)
-    } else {
-        None
-    };
-
     // Set MaxFractionDigits before MinFractionDigits so `min <= max` holds at every step.
-    if let Some(max_f) = eff_max {
+    if let Some(max_f) =
+        effective_max_fraction_digits(key.min_frac, key.max_frac, key.style == CF_NUMBER_STYLE_PERCENT)
+    {
         let n = cf_number_i32(i32::from(max_f))?;
         // SAFETY: `nf` is valid and `n` is a valid `CFNumberRef`.
         unsafe {
