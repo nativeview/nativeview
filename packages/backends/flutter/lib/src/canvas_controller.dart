@@ -286,6 +286,66 @@ class NvCanvasController extends ChangeNotifier {
   /// closed drops it (keys then go to the root).
   int get focusedNodeId => _focused;
   int _focused = 0;
+  final OverlayFocusRestore _overlayFocus = OverlayFocusRestore();
+  int _focusModal = 0;
+  bool _settlingFocus = false;
+
+  void _setFocusedNode(int next) {
+    final prev = _focused;
+    if (next == prev || isDisposed) {
+      return;
+    }
+    _focused = next;
+    final ts = _nowUs();
+    dispatch([
+      if (prev != 0) RuntimeEvent.focus(prev, focused: false, timestampUs: ts),
+      if (next != 0) RuntimeEvent.focus(next, timestampUs: ts),
+    ]);
+  }
+
+  void _settleOverlayFocus(int focusedBefore) {
+    if (_settlingFocus || isDisposed) {
+      return;
+    }
+    _settlingFocus = true;
+    try {
+      final (:step, :modal) = withTree((t) {
+        _overlayFocus.update(t.s.overlays, focusedBefore);
+        return (step: _overlayFocus.settle(t.s, _focused), modal: t.s.facts.topmostModal);
+      });
+      final modalChanged = modal != _focusModal;
+      _focusModal = modal;
+      switch (step.action) {
+        case OverlayFocusAction.keep:
+          return;
+        case OverlayFocusAction.restore:
+          _setFocusedNode(step.node);
+        case OverlayFocusAction.blur:
+          _setFocusedNode(0);
+        case OverlayFocusAction.trap:
+          if (!modalChanged && _focused == 0) {
+            return;
+          }
+          final ({int target, int flags}) outcome;
+          try {
+            outcome = session.focusTraverse(0, nvFocusDirFirst, flags: nvFocusTraverseScrollIntoView);
+          } on RuntimeException catch (e, st) {
+            _report(e, st);
+            return;
+          }
+          if ((outcome.flags & nvFocusTraverseOutScrolled) != 0) {
+            tick();
+          }
+          if (outcome.target != 0) {
+            _setFocusedNode(outcome.target);
+          } else if (_focused != 0 && !withTree((t) => t.s.overlays.inActiveLayer(_focused))) {
+            _setFocusedNode(0);
+          }
+      }
+    } finally {
+      _settlingFocus = false;
+    }
+  }
 
   /// Reports an interactive overlay widget's focus transition to the runtime (`Focus` / `Blur`)
   /// and keeps [focusedNodeId] synchronized so close-request keys target it.
@@ -309,15 +369,7 @@ class NvCanvasController extends ChangeNotifier {
     }
     final current = focusedNodeId;
     final next = hit == 0 ? 0 : withTree((t) => t.s.pressFocusTarget(hit, current));
-    if (next == current) {
-      return;
-    }
-    _focused = next;
-    final ts = _nowUs();
-    dispatch([
-      if (current != 0) RuntimeEvent.focus(current, focused: false, timestampUs: ts),
-      if (next != 0) RuntimeEvent.focus(next, timestampUs: ts),
-    ]);
+    _setFocusedNode(next);
   }
 
   final CloseKeyPress _closeKeys = CloseKeyPress();
@@ -386,22 +438,13 @@ class NvCanvasController extends ChangeNotifier {
     }
     final next = outcome.target;
     final trapped = (outcome.flags & nvFocusTraverseOutTrapped) != 0;
-    final prev = focusedNodeId;
     if (next == 0) {
-      if (!trapped && prev != 0) {
-        _focused = 0;
-        dispatch([RuntimeEvent.focus(prev, focused: false, timestampUs: _nowUs())]);
+      if (!trapped) {
+        _setFocusedNode(0);
       }
       return trapped;
     }
-    if (next != prev) {
-      _focused = next;
-      final ts = _nowUs();
-      dispatch([
-        if (prev != 0) RuntimeEvent.focus(prev, focused: false, timestampUs: ts),
-        RuntimeEvent.focus(next, timestampUs: ts),
-      ]);
-    }
+    _setFocusedNode(next);
     return true;
   }
 
@@ -513,11 +556,13 @@ class NvCanvasController extends ChangeNotifier {
     } finally {
       // A throwing app-event listener must not hide the published frame from painting.
       if (outcome.changed && !isDisposed) {
+        final focusedBefore = _focused;
         _frames++;
         _closeRequestTarget.value = withTree((t) => t.s.facts.closeTarget);
         if (_focused != 0 && !withTree((t) => t.s.isFocusable(_focused))) {
           _focused = 0;
         }
+        _settleOverlayFocus(focusedBefore);
         notifyListeners();
       }
     }

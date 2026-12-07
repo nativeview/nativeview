@@ -94,8 +94,7 @@ Ported by hand (no build / test run) from the deleted `t3/web-tv-dpad` (`b3e8d71
   - Run the native-component leaves end to end where this Mac could not: iOS Simulator (UIKit path compiled only), Android Views / Compose on an emulator, Windows (mingw-compiled only: `WinNativeChildHook` HWND placement, `STATIC` placeholder, `DestroyWindow` on unmount), GTK4 / Qt live hosts with a registered factory.
   - Add a dogfood example that imports a real RN component (`nv codegen import-rn`) and registers a factory on each host.
 
-- [ ] **Close-Request Host Follow-Ups ([INV:close-request-single-path] landed across all 9 native hosts + Web)**
-  - Focus in SwiftUI, UIKit and Flutter: SwiftUI tracks focus only from its native text inputs' `focus` / `blur` (other controls never take focus; inert content is unmounted, no Tab trap / opener restore), UIKit restores only focused text inputs and has no hardware-keyboard Tab trap, and Flutter moves focus only on a primary press (`PressFocus.pressFocusTarget`): no Tab traversal, modal trap or opener restore when an overlay closes.
+- [ ] **Close-Request Host Follow-Ups ([INV:close-request-single-path] landed across all 9 native hosts + Web; SwiftUI/UIKit/Flutter focus, Tab-trap & modal opener restore parity landed)**
   - Win32 / Direct2D top-layer paths (`Overlay.cpp` focus, D2D scrim) are tested only through the portable core on macOS: run `nv_windows_shell_test` on `samuel-pc`.
   - Native `nv pair` client: the pair server never routes close requests (the paired host owns the scene; the Web client's browser close watchers close natively). A future native pair client needs a wire message carrying the app's `DispatchResult::CLOSE_REQUEST` for the dispatched `EventBatch`, routed client-side through `LaidOutScene::dispatch_routing_close_request`.
 

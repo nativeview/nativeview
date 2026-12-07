@@ -126,6 +126,43 @@ final class OverlaySlab {
     return -1;
   }
 
+  /// Whether live [node] is [ancestor] or a scene descendant of it (generation-checked, bounded).
+  bool isWithin(int node, int ancestor) {
+    if (node == 0 || ancestor == 0) return false;
+    var id = node;
+    final cap = _scene.nodeCapacity;
+    for (var hops = 0; id != 0 && hops <= cap; hops++) {
+      final idx = _scene.indexOf(id);
+      if (idx <= 0) return false;
+      if (id == ancestor) return true;
+      if (idx == 1) return false;
+      id = _scene.parentId(idx);
+    }
+    return false;
+  }
+
+  /// Paint index of the published `topmost_modal` overlay, or [count] when none is open.
+  int get topmostModalIndex {
+    final modal = _scene.facts.topmostModal;
+    if (modal == 0) return count;
+    for (var i = count - 1; i >= 0; i--) {
+      if (_items[i * overlayItemWords + _wNode] == modal) return i;
+    }
+    return count;
+  }
+
+  /// Whether [node] takes focus and input: everything without a modal, else only the topmost modal
+  /// and overlays painted above it (matching `nv::host::TopLayerPolicy::in_active_layer`).
+  bool inActiveLayer(int node) {
+    final modal = topmostModalIndex;
+    if (modal == count) return true;
+    if (node == 0) return false;
+    for (var i = modal; i < count; i++) {
+      if (isWithin(node, _items[i * overlayItemWords + _wNode])) return true;
+    }
+    return false;
+  }
+
   /// O(1) `NV_TOP_LAYER_STATE_*` of packed [nodeId]: `HOISTED` for an open top-layer root,
   /// `HIDDEN` for a closed overlay root (its subtree stays alive but hidden), `NONE` otherwise and
   /// for stale or out-of-range ids. Hosts never walk ancestors.

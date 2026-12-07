@@ -1,6 +1,8 @@
 #import "ComponentHostInternal.h"
+#import <nv/apple/component_view_base.h>
 #import <nv/apple/top_layer.h>
 
+#include <nv/generated/nv_tables.generated.h>
 #include <nv/host/bound_table.hpp>
 #include <nv/host/owned_events.hpp>
 #include <nv/host/top_layer_scene.hpp>
@@ -34,7 +36,6 @@ bool visit_key_views(NvPlatformView *view, F &&f) {
   return false;
 }
 
-#if TARGET_OS_OSX
 NvPlatformView *first_key_view(NvPlatformView *view) {
   NvPlatformView *found = nil;
   visit_key_views(view, [&](NvPlatformView *v) {
@@ -42,6 +43,29 @@ NvPlatformView *first_key_view(NvPlatformView *view) {
     return true;
   });
   return found;
+}
+
+#if !TARGET_OS_OSX
+/// Nearest focusable ancestor-or-self of `hit` (or `current` if `keep_focus_on_press` hits first),
+/// mirroring `nativeview_engine::press_focus_target`.
+uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, uint32_t current) noexcept {
+  const auto inter = scene.find_table(nv::host::Key64{NV_TABLE_INTERACTION_KEY});
+  uint32_t cur = hit;
+  for (uint32_t depth = 0u; cur != 0u && depth < scene.node_capacity(); ++depth) {
+    const uint32_t idx = nv::host::node_index(cur);
+    const NvNodeRow *row = scene.is_live(idx) ? scene.row(idx) : nullptr;
+    if (row == nullptr || row->generation != nv::host::node_generation(cur)) return 0u;
+    if (scene.facts().focusable_at(idx) != 0u) return cur;
+    if (inter) {
+      if (const auto r = inter->row_of_node(idx);
+          r && inter->bits(*r, NV_TABLE_INTERACTION_KEEP_FOCUS_ON_PRESS).value_or(0u) != 0u) {
+        return current;
+      }
+    }
+    if (idx == nv::host::kRootIndex || row->parent == cur) return 0u;
+    cur = row->parent;
+  }
+  return 0u;
 }
 #endif
 
@@ -102,11 +126,32 @@ NvPlatformView *first_key_view(NvPlatformView *view) {
 #endif
 }
 
+#if !TARGET_OS_OSX
+- (void)_setTrackedFocusNodeId:(uint32_t)nodeId {
+  const uint32_t prev = _trackedFocusedNodeId;
+  if (nodeId == prev) return;
+  _trackedFocusedNodeId = nodeId;
+  _keyEvents.clear();
+  const uint64_t ts = nv::host::EventFactory::now_us();
+  if (prev != 0u) (void)_keyEvents.push_blur(_surfaceId, prev, ts);
+  if (nodeId != 0u) (void)_keyEvents.push_focus(_surfaceId, nodeId, ts);
+  if (!_keyEvents.empty()) [self _dispatchBatch:_keyEvents.batch()];
+}
+#endif
+
 - (BOOL)_focusView:(nullable NvPlatformView *)view {
   if (view != nil) {
     const uint32_t nodeId = [_reconciler nodeIdForNativeView:view];
     if (nodeId != 0u && [_reconciler focusNodeId:nodeId]) {
 #if !TARGET_OS_OSX
+      const uint32_t prev = _trackedFocusedNodeId;
+      _trackedFocusedNodeId = nodeId;
+      if (prev != 0u && prev != nodeId) {
+        _keyEvents.clear();
+        if (_keyEvents.push_blur(_surfaceId, prev, nv::host::EventFactory::now_us())) {
+          [self _dispatchBatch:_keyEvents.batch()];
+        }
+      }
       UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, view);
 #endif
       return YES;
@@ -119,24 +164,39 @@ NvPlatformView *first_key_view(NvPlatformView *view) {
   return window != nil && [window makeFirstResponder:view];  // nil: the window itself, off inert content
 #else
   if (view != nil) {
-    const BOOL ok = [view becomeFirstResponder];
-    if (ok) UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, view);
-    return ok;
+    const uint32_t nodeId = [_reconciler nodeIdForNativeView:view];
+    if (!view.canBecomeFirstResponder && !view.canBecomeFocused) return NO;
+    if ([_reconciler focusedPluginNodeId] != 0u) [[_adapter nvHostRootView] endEditing:YES];
+    (void)[view becomeFirstResponder];
+    if (nodeId != 0u) [self _setTrackedFocusNodeId:nodeId];
+    UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, view);
+    return YES;
   }
   [[_adapter nvHostRootView] endEditing:YES];
+  [self _setTrackedFocusNodeId:0u];
   return YES;
 #endif
 }
 
 /// `host::settle_overlay_focus`'s trap: focus moves into the topmost modal `modal`. Only when it
-/// changed or a node holds focus: VoiceOver focus is not observable, so iOS announces the modal
-/// once, and AppKit leaves a window-level first responder alone.
+/// changed or a node holds focus: leaves an unfocused window alone once settled.
 - (void)_trapFocusInModal:(uint32_t)modal changed:(BOOL)changed {
   NvPlatformView *modalView = [_reconciler nativeViewForNodeId:modal];
   if (modalView == nil || (!changed && [self _focusedNodeId] == 0u)) return;
 #if TARGET_OS_OSX
   [self _focusView:first_key_view(modalView)];
 #else
+  uint32_t targetId = 0u, outFlags = 0u;
+  if (_session.focus_traverse(0u, NV_FOCUS_DIR_FIRST, NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW, &targetId, &outFlags) ==
+      NV_RUNTIME_OK) {
+    if ((outFlags & NV_FOCUS_TRAVERSE_OUT_SCROLLED) != 0u) [self renderFrame];
+    if (targetId != 0u) {
+      if (NvPlatformView *mapped = [_reconciler nativeViewForNodeId:targetId]; mapped != nil && [self _focusView:mapped]) {
+        return;
+      }
+    }
+  }
+  if (NvPlatformView *first = first_key_view(modalView); first != nil && [self _focusView:first]) return;
   UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, modalView);
 #endif
 }
@@ -201,12 +261,49 @@ NvPlatformView *first_key_view(NvPlatformView *view) {
 }
 
 - (BOOL)pressTopLayerAtPoint:(CGPoint)point hitView:(nullable NvPlatformView *)hitView {
-  if (_reconciling || [_reconciler topLayer].empty()) return NO;
-  const nv::host::PressResult r =
-      nv::host::top_layer_press(_session, static_cast<float>(point.x), static_cast<float>(point.y),
-                                 [self _nodeIdAtOrAbove:hitView], _pressCloses, _surfaceId, nv::host::EventFactory::now_us());
-  if (!_pressCloses.empty()) [self _dispatchBatch:_pressCloses.batch()];  // every light-dismissed overlay, one batch
-  return r.modal_barrier ? YES : NO;
+  if (_reconciling) return NO;
+  const uint32_t hitNode = [self _nodeIdAtOrAbove:hitView];
+  BOOL blocked = NO;
+  if (![_reconciler topLayer].empty()) {
+    const nv::host::PressResult r =
+        nv::host::top_layer_press(_session, static_cast<float>(point.x), static_cast<float>(point.y),
+                                   hitNode, _pressCloses, _surfaceId, nv::host::EventFactory::now_us());
+    if (!_pressCloses.empty()) [self _dispatchBatch:_pressCloses.batch()];  // every light-dismissed overlay, one batch
+    blocked = r.modal_barrier ? YES : NO;
+  }
+#if !TARGET_OS_OSX
+  if (!blocked && hitNode != 0u) {
+    uint32_t target = 0u;
+    const uint32_t cur = [self _focusedNodeId];
+    if (auto guard = _session.acquire_scene()) target = press_focus_target(guard->reader(), hitNode, cur);
+    if (target != cur) {
+      if (target == 0u) {
+        [self _focusView:nil];
+      } else if (NvPlatformView *v = [_reconciler nativeViewForNodeId:target]; v != nil && [v isKindOfClass:[NvAppleContainerView class]]) {
+        [self _focusView:v];
+      }
+    }
+  }
+#endif
+  return blocked;
+}
+
+- (BOOL)handleTabKeyReverse:(BOOL)reverse {
+  const BOOL hasModal = [_reconciler topLayer].topmost_modal() != 0u ? YES : NO;
+  const uint8_t dir = reverse ? NV_FOCUS_DIR_PREV : NV_FOCUS_DIR_NEXT;
+  const uint32_t flags = hasModal ? NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW
+                                  : (NV_FOCUS_TRAVERSE_NO_WRAP | NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW);
+  uint32_t targetId = 0u, outFlags = 0u;
+  if (_session.focus_traverse([self _focusedNodeId], dir, flags, &targetId, &outFlags) != NV_RUNTIME_OK) return NO;
+  if ((outFlags & NV_FOCUS_TRAVERSE_OUT_SCROLLED) != 0u) [self renderFrame];
+  const BOOL trapped = (outFlags & NV_FOCUS_TRAVERSE_OUT_TRAPPED) != 0u ? YES : NO;
+  if (targetId == 0u) {
+    if (!trapped) [self _focusView:nil];
+    return trapped;
+  }
+  NvPlatformView *mapped = [_reconciler nativeViewForNodeId:targetId];
+  if (mapped != nil) (void)[self _focusView:mapped];
+  return YES;
 }
 
 #if TARGET_OS_OSX

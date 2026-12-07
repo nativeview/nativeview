@@ -284,4 +284,70 @@ final class NvTopLayerPortalTests: XCTestCase {
         }
         XCTAssertTrue(ctrl.handleTabKey(reverse: false))
     }
+
+    func testPrimaryPressFocusesNonTextControlAndModalOpenTrapAndCloseRestoresOpener() {
+        // Scene with background button (non-text focusable), keep-focus toolbar, and a modal overlay.
+        var b = SceneBuilder()
+        let root = b.node(rect: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let opener = b.node(parent: root, rect: CGRect(x: 10, y: 10, width: 80, height: 30))
+        let openerChild = b.node(parent: opener, rect: CGRect(x: 12, y: 12, width: 40, height: 20))
+        let keepFocus = b.node(parent: root, rect: CGRect(x: 100, y: 10, width: 60, height: 30))
+        b.sparse(NvTables.Interaction.key, words: NvTables.Interaction.words, defaults: NvTables.Interaction.defaults, keepFocus) {
+            SceneBuilder.put(&$0, NvTables.Interaction.keepFocusOnPress, UInt32(1))
+        }
+        let modal = b.node(parent: root, rect: CGRect(x: 60, y: 60, width: 200, height: 120))
+        let modalBtn = b.node(parent: modal, rect: CGRect(x: 70, y: 70, width: 100, height: 30))
+        b.setChildren(root, [opener, keepFocus, modal])
+        b.setChildren(opener, [openerChild])
+        b.setChildren(modal, [modalBtn])
+        b.focusable = [opener.raw, modalBtn.raw]
+        MockRuntime.shared.scene = b
+        let ctrl = try! NvSurfaceController(getInterface: nil, runtimeApi: MockRuntime.api, textMeasurer: nil)
+        ctrl.pump()
+
+        // 1. Primary press on a child of a non-text focusable control focuses the ancestor control.
+        MockRuntime.shared.hitResult = openerChild.raw
+        ctrl.scenePointers.sample(0, kind: .mouse, at: CGPoint(x: 20, y: 20), button: 0)
+        ctrl.scenePointers.sample(0, kind: .mouse, at: CGPoint(x: 20, y: 20), ended: true, button: 0)
+        XCTAssertEqual(ctrl.focusedNodeId, opener.raw)
+
+        // 2. Pressing a `keep_focus_on_press` node leaves focus on `opener`.
+        MockRuntime.shared.hitResult = keepFocus.raw
+        ctrl.scenePointers.sample(0, kind: .mouse, at: CGPoint(x: 120, y: 20), button: 0)
+        ctrl.scenePointers.sample(0, kind: .mouse, at: CGPoint(x: 120, y: 20), ended: true, button: 0)
+        XCTAssertEqual(ctrl.focusedNodeId, opener.raw)
+
+        // 3. Secondary press on non-focusable background never blurs or moves focus.
+        MockRuntime.shared.hitResult = root.raw
+        ctrl.scenePointers.sample(0, kind: .mouse, at: CGPoint(x: 350, y: 250), button: 2)
+        ctrl.scenePointers.sample(0, kind: .mouse, at: CGPoint(x: 350, y: 250), ended: true, button: 2)
+        XCTAssertEqual(ctrl.focusedNodeId, opener.raw)
+
+        // 4. Opening a modal traps focus into the modal's first focusable (`NV_FOCUS_DIR_FIRST`).
+        b.addOverlay(modal, rect: CGRect(x: 60, y: 60, width: 200, height: 120), flags: modalFlags, layer: 2)
+        MockRuntime.shared.scene = b
+        MockRuntime.shared.frameId += 1
+        MockRuntime.shared.focusTraverseHandler = { _, dir, _ in
+            dir == UInt8(NV_FOCUS_DIR_FIRST) ? (modalBtn.raw, 0) : (0, UInt32(NV_FOCUS_TRAVERSE_OUT_TRAPPED))
+        }
+        ctrl.pump()
+        XCTAssertEqual(ctrl.focusedNodeId, modalBtn.raw, "opening a modal traps focus into its first focusable")
+
+        // 5. Closing the modal restores focus to `opener` and dispatches Blur + Focus.
+        b.overlays = []
+        MockRuntime.shared.scene = b
+        MockRuntime.shared.frameId += 1
+        let mark = MockRuntime.shared.dispatched.count
+        ctrl.pump()
+        XCTAssertEqual(ctrl.focusedNodeId, opener.raw, "closing modal restores focus to its opener")
+        let restored = MockRuntime.shared.dispatched[mark...].flatMap { $0 }
+        XCTAssertEqual(restored.map(\.kind), [.blur, .focus])
+        XCTAssertEqual(restored.map(\.nodeId), [modalBtn.raw, opener.raw])
+
+        // 6. Primary press on non-focusable background blurs `opener`.
+        MockRuntime.shared.hitResult = root.raw
+        ctrl.scenePointers.sample(0, kind: .mouse, at: CGPoint(x: 350, y: 250), button: 0)
+        ctrl.scenePointers.sample(0, kind: .mouse, at: CGPoint(x: 350, y: 250), ended: true, button: 0)
+        XCTAssertEqual(ctrl.focusedNodeId, 0)
+    }
 }

@@ -47,9 +47,13 @@ final class NvScenePointerForwarder {
         } else { event = cancelled ? .pointerCancel : (ended ? .pointerUp : .pointerMove) }
         if ended || cancelled { active[key] = nil }
         let mask: UInt16 = event == .pointerUp || event == .pointerCancel ? 0 : (buttons ?? Self.w3cButtons(for: button))
+        let isPrimaryDown = event == .pointerDown && button == 0 && (kind == .mouse || active.count == 1)
         let outcome = send(event, at: p, id: id, kind: kind, button: button, buttons: mask, pressure: pressure,
                            timestampUs: timestampUs)
         if active.isEmpty { isClaimingStream = false } else if (outcome & Self.keepStreamMask) != 0 { isClaimingStream = true }
+        if isPrimaryDown && (outcome & UInt32(NV_POINTER_OUTCOME_MODAL_BARRIER)) == 0 {
+            controller?.focusOnPress(at: p)
+        }
         return outcome
     }
 

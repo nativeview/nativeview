@@ -63,8 +63,12 @@ static NSString *NvEscapeCode() {
   return inside ? self : nil;
 }
 
-/// Hardware-keyboard / tvOS focus engine (UIKit's counterpart of the key-view loop).
+/// Hardware-keyboard / tvOS focus engine and programmatic non-text focus restoration.
 - (BOOL)canBecomeFocused {
+  return self.nvFocusable;
+}
+
+- (BOOL)canBecomeFirstResponder {
   return self.nvFocusable;
 }
 #endif
@@ -278,29 +282,66 @@ static uint32_t NvKeyFlags(NSEvent *event) {
   [self propagateBoundsToNvHost];
 }
 
-/// Hardware Escape: DOWN on `pressesBegan`, UP on `pressesEnded` / `pressesCancelled`, forwarded as
-/// plain keys to the focused node; consumed iff an open overlay owned the close request at the DOWN.
-- (BOOL)_nvForwardEscapeIn:(NSSet<UIPress *> *)presses down:(BOOL)down {
+/// Hardware Escape & Tab: Escape DOWN/UP routes to the runtime close-request path; Tab / Shift+Tab
+/// traverses focus through `FocusTraversalPolicy` and traps inside an open modal.
+- (BOOL)_nvHandleHardwarePresses:(NSSet<UIPress *> *)presses down:(BOOL)down {
   if (@available(iOS 13.4, *)) {
     for (UIPress *press in presses) {
-      if (press.key != nil && press.key.keyCode == UIKeyboardHIDUsageKeyboardEscape) {
+      UIKey *key = press.key;
+      if (key == nil) continue;
+      if (key.keyCode == UIKeyboardHIDUsageKeyboardEscape) {
         return [_nvHost forwardKey:NvEscapeKey() code:NvEscapeCode() keyCode:0u flags:0u down:down];
+      }
+      if (down && key.keyCode == UIKeyboardHIDUsageKeyboardTab) {
+        const UIKeyModifierFlags blocked = UIKeyModifierCommand | UIKeyModifierControl | UIKeyModifierAlternate;
+        if ((key.modifierFlags & blocked) == 0) {
+          return [_nvHost handleTabKeyReverse:(key.modifierFlags & UIKeyModifierShift) != 0];
+        }
       }
     }
   }
   return NO;
 }
 
+- (NSArray<UIKeyCommand *> *)keyCommands {
+  NSMutableArray<UIKeyCommand *> *cmds = [NSMutableArray arrayWithArray:[super keyCommands] ?: @[]];
+  if ([_nvHost hasOpenModalOverlay]) {
+    UIKeyCommand *tab = [UIKeyCommand keyCommandWithInput:@"\t"
+                                            modifierFlags:0
+                                                   action:@selector(_nvHandleTabKeyCommand:)];
+    UIKeyCommand *shiftTab = [UIKeyCommand keyCommandWithInput:@"\t"
+                                                 modifierFlags:UIKeyModifierShift
+                                                        action:@selector(_nvHandleShiftTabKeyCommand:)];
+    if (@available(iOS 15.0, *)) {
+      tab.wantsPriorityOverSystemBehavior = YES;
+      shiftTab.wantsPriorityOverSystemBehavior = YES;
+    }
+    [cmds addObject:tab];
+    [cmds addObject:shiftTab];
+  }
+  return cmds;
+}
+
+- (void)_nvHandleTabKeyCommand:(UIKeyCommand *)sender {
+  (void)sender;
+  (void)[_nvHost handleTabKeyReverse:NO];
+}
+
+- (void)_nvHandleShiftTabKeyCommand:(UIKeyCommand *)sender {
+  (void)sender;
+  (void)[_nvHost handleTabKeyReverse:YES];
+}
+
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-  if (![self _nvForwardEscapeIn:presses down:YES]) [super pressesBegan:presses withEvent:event];
+  if (![self _nvHandleHardwarePresses:presses down:YES]) [super pressesBegan:presses withEvent:event];
 }
 
 - (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-  if (![self _nvForwardEscapeIn:presses down:NO]) [super pressesEnded:presses withEvent:event];
+  if (![self _nvHandleHardwarePresses:presses down:NO]) [super pressesEnded:presses withEvent:event];
 }
 
 - (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
-  if (![self _nvForwardEscapeIn:presses down:NO]) [super pressesCancelled:presses withEvent:event];
+  if (![self _nvHandleHardwarePresses:presses down:NO]) [super pressesCancelled:presses withEvent:event];
 }
 #endif
 

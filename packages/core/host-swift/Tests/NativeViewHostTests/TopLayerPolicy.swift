@@ -143,4 +143,73 @@ final class TopLayerPolicyTests: XCTestCase {
             }
         }
     }
+
+    func testOverlayFocusRestoreMatchesCxxReference() {
+        struct FocusTree: TopLayerFocusTree {
+            var dead: UInt32 = 0
+            func parent(_ n: UInt32) -> UInt32 {
+                switch n {
+                case 11, 20, 30: return 10
+                case 21: return 20
+                case 31: return 30
+                case 41: return 40
+                default: return 0
+                }
+            }
+            func isLive(_ node: NodeId) -> Bool { !node.isNull && node.raw != dead }
+            func isWithin(_ node: NodeId, _ ancestor: NodeId) -> Bool {
+                var n = node.raw
+                while n != 0 && n != dead {
+                    if n == ancestor.raw { return true }
+                    n = parent(n)
+                }
+                return false
+            }
+        }
+        func sync(_ m: inout OverlayFocusRestore, _ items: [NvTestOverlayItem], before: UInt32, after: UInt32,
+                  tree: FocusTree = FocusTree()) -> OverlayFocusStep {
+            with(items) { p in
+                m.update(p, focusedBefore: id(before))
+                return m.settle(p, focused: id(after), tree: tree)
+            }
+        }
+        let a = item(10, x: 0, y: 0, flags: modal)
+        let b = item(20, x: 0, y: 0, flags: modal)
+        let c = item(40, x: 0, y: 0, flags: modal)
+        let pop = item(30, x: 0, y: 0, flags: light)
+        var m = OverlayFocusRestore()
+        XCTAssertEqual(sync(&m, [], before: 5, after: 5), .keep)
+        XCTAssertEqual(sync(&m, [], before: 0, after: 0), .keep)
+        XCTAssertEqual(sync(&m, [pop], before: 5, after: 31), .keep)
+        XCTAssertEqual(m.opener, id(5))
+        // Modal opens while popover closes: traps into modal, preserves opener.
+        XCTAssertEqual(sync(&m, [a], before: 5, after: 5), .trap)
+        XCTAssertEqual(m.opener, id(5))
+        XCTAssertEqual(sync(&m, [a], before: 11, after: 11), .keep)
+        // Popover inside modal: closing with focus inside restores opener in A.
+        XCTAssertEqual(sync(&m, [a, pop], before: 11, after: 31), .keep)
+        XCTAssertEqual(sync(&m, [a], before: 31, after: 31), OverlayFocusStep(action: .restore, node: id(11)))
+        // Nested modal B: traps, then closing B restores opener in A, closing A restores 5.
+        XCTAssertEqual(sync(&m, [a, b], before: 11, after: 11), .trap)
+        XCTAssertEqual(m.opener, id(11))
+        XCTAssertEqual(sync(&m, [a], before: 21, after: 21), OverlayFocusStep(action: .restore, node: id(11)))
+        XCTAssertEqual(sync(&m, [], before: 11, after: 0), OverlayFocusStep(action: .restore, node: id(5)))
+        XCTAssertEqual(m.opener, .null)
+        // Removed opener blurs when no modal remains, or traps into remaining modal.
+        XCTAssertEqual(sync(&m, [a], before: 5, after: 11), .keep)
+        XCTAssertEqual(sync(&m, [], before: 11, after: 11, tree: FocusTree(dead: 5)), .blur)
+        m.clear()
+        XCTAssertEqual(sync(&m, [a], before: 5, after: 11), .keep)
+        XCTAssertEqual(sync(&m, [a, b], before: 11, after: 21), .keep)
+        XCTAssertEqual(sync(&m, [a], before: 21, after: 21, tree: FocusTree(dead: 11)), .trap)
+        // Modal C replacing closed A inherits A's opener; closing both nested modals restores outer opener.
+        m.clear()
+        XCTAssertEqual(sync(&m, [a], before: 5, after: 11), .keep)
+        XCTAssertEqual(sync(&m, [c], before: 11, after: 11), .trap)
+        XCTAssertEqual(m.opener, id(5))
+        XCTAssertEqual(sync(&m, [], before: 41, after: 41), OverlayFocusStep(action: .restore, node: id(5)))
+        XCTAssertEqual(sync(&m, [a], before: 5, after: 11), .keep)
+        XCTAssertEqual(sync(&m, [a, b], before: 11, after: 21), .keep)
+        XCTAssertEqual(sync(&m, [], before: 21, after: 21), OverlayFocusStep(action: .restore, node: id(5)))
+    }
 }

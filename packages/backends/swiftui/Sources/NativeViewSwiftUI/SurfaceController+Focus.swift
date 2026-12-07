@@ -1,0 +1,142 @@
+import CNvAbi
+import CoreGraphics
+import Foundation
+import NativeViewHost
+
+// MARK: - Focus, Close-Request Forwarding & Top-Layer Focus Restore
+
+extension NvSurfaceController {
+    func trackFocus(_ event: NvEvent) {
+        switch event.kind {
+        case .focus: focusedNodeId = event.nodeId
+        case .blur where event.nodeId == focusedNodeId: focusedNodeId = 0
+        default: break
+        }
+    }
+
+    /// Moves focus to `next` (`0` blurs), dispatching `Blur` / `Focus` in one batch when changed.
+    func setFocusedNode(_ next: UInt32) {
+        let prev = focusedNodeId
+        guard next != prev else { return }
+        focusedNodeId = next
+        let ts = NvEvent.nowUs()
+        var evs: [NvEvent] = []
+        if prev != 0 { evs.append(NvEvent(surfaceId: surfaceId, nodeId: prev, timestampUs: ts, kind: .blur)) }
+        if next != 0 { evs.append(NvEvent(surfaceId: surfaceId, nodeId: next, timestampUs: ts, kind: .focus)) }
+        dispatchEvents(evs)
+    }
+
+    /// Moves focus for a primary press at canvas-local `point` via `hit_test_painted` and
+    /// `SceneReader.pressFocusTarget` (matching Flutter / Skia / Web press-focus semantics).
+    public func focusOnPress(at point: CGPoint) {
+        guard let hit = try? session.hitTestPainted(point) else { return }
+        let current = NodeId(raw: focusedNodeId)
+        let next: NodeId = hit.isNull
+            ? .null
+            : ((try? session.withScene { $0.pressFocusTarget(hit: hit, current: current) }) ?? current)
+        setFocusedNode(next.raw)
+    }
+
+    /// After a scene sync: restores focus to a closed overlay's opener, traps focus into an opened
+    /// modal, or blurs focus left inside a closed overlay (`OverlayFocusRestore`).
+    func settleOverlayFocus(focusedBefore: UInt32) {
+        guard !settlingFocus else { return }
+        settlingFocus = true
+        defer { settlingFocus = false }
+        let settled: (step: OverlayFocusStep, modal: UInt32)? = try? session.withScene { scene in
+            let policy = scene.topLayer
+            overlayFocus.update(policy, focusedBefore: NodeId(raw: focusedBefore))
+            let step = overlayFocus.settle(policy, focused: NodeId(raw: focusedNodeId), tree: SceneTopLayerTree(scene))
+            return (step, policy.topmostModal?.raw ?? 0)
+        }
+        guard let settled else { return }
+        let modalChanged = settled.modal != focusModal
+        focusModal = settled.modal
+        switch settled.step.action {
+        case .keep: return
+        case .restore: setFocusedNode(settled.step.node.raw)
+        case .blur: setFocusedNode(0)
+        case .trap:
+            guard modalChanged || focusedNodeId != 0 else { return }
+            _ = traverseFocus(direction: UInt8(NV_FOCUS_DIR_FIRST), flags: UInt32(NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW))
+            if focusedNodeId != 0 {
+                let inActive = (try? session.withScene {
+                    $0.topLayer.inActiveLayer(NodeId(raw: focusedNodeId), tree: SceneTopLayerTree($0))
+                }) ?? false
+                if !inActive { setFocusedNode(0) }
+            }
+        }
+    }
+
+    /// Forwards a DOWN (`down`; `isRepeat` for auto-repeat) or UP of key `key` as a plain key event
+    /// to the focused node, else the root, so a focused control that handles it sees it first; the
+    /// runtime closes the topmost escapable overlay when no node consumes a close-request key's
+    /// first DOWN ([INV:close-request-single-path]); the host never sends `close` for it. Returns
+    /// whether the event is consumed: decided on a close-request key's first DOWN from the
+    /// `close_target` fact and kept for its repeats and UP (`CloseKeyPress`).
+    @discardableResult
+    public func forwardCloseKey(_ key: String, down: Bool, repeat isRepeat: Bool = false) -> Bool {
+        let consumed: Bool
+        if down {
+            consumed = closeKeyPress.down(key, repeat: isRepeat, closeTarget: store.closeRequestTarget?.raw ?? 0)
+        } else {
+            let up = closeKeyPress.up(key)
+            guard up.forward else { return false }  // an UP without a recorded DOWN is dropped
+            consumed = up.consumed
+        }
+        let target = focusedNodeId != 0 ? focusedNodeId : NodeId.root.raw
+        let modifiers = isRepeat ? UInt8(truncatingIfNeeded: EventFlags.modRepeat.rawValue) : 0
+        dispatchEvent(NvEvent(
+            surfaceId: surfaceId, nodeId: target, timestampUs: NvEvent.nowUs(),
+            kind: down ? .keyDown : .keyUp, payload: .key(key: key, modifiers: modifiers)))
+        return consumed
+    }
+
+    /// One whole press of `key` (DOWN then UP) for platform actions without key events (tvOS
+    /// Menu); returns whether it is consumed.
+    @discardableResult
+    public func forwardCloseKeyPress(_ key: String) -> Bool {
+        let consumed = forwardCloseKey(key, down: true)
+        forwardCloseKey(key, down: false)
+        return consumed
+    }
+
+    /// Advances focus in `direction` (`NV_FOCUS_DIR_*`) through the runtime's unified
+    /// `FocusTraversalPolicy`, dispatching `Blur`/`Focus` events and pumping when scroll-into-view
+    /// moved a scroll container. Defaults to `NO_WRAP | SCROLL_INTO_VIEW` so embedded surfaces
+    /// yield Tab at the boundary (blurring any previously focused node on exit) while modals still
+    /// trap unconditionally. Returns `true` when focus moved or an active modal trapped Tab.
+    @discardableResult
+    public func traverseFocus(
+        direction: UInt8,
+        flags: UInt32 = UInt32(NV_FOCUS_TRAVERSE_NO_WRAP | NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW)
+    ) -> Bool {
+        guard let outcome = try? session.focusTraverse(
+            current: NodeId(raw: focusedNodeId),
+            direction: direction,
+            flags: flags
+        ) else {
+            return false
+        }
+        if outcome.didScroll {
+            pump()
+        }
+        let next = outcome.target.raw
+        if next == 0 {
+            if !outcome.isTrapped { setFocusedNode(0) }
+            return outcome.isTrapped
+        }
+        setFocusedNode(next)
+        return true
+    }
+
+    /// Handles a hardware `Tab` / `Shift+Tab` press via `traverseFocus` (`NO_WRAP` outside modals).
+    @discardableResult
+    public func handleTabKey(
+        reverse: Bool,
+        flags: UInt32 = UInt32(NV_FOCUS_TRAVERSE_NO_WRAP | NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW)
+    ) -> Bool {
+        let dir = UInt8(reverse ? NV_FOCUS_DIR_PREV : NV_FOCUS_DIR_NEXT)
+        return traverseFocus(direction: dir, flags: flags)
+    }
+}

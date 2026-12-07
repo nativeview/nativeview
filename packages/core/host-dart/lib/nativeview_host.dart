@@ -14,6 +14,7 @@ export 'src/generated/nv_tables.generated.dart';
 export 'src/generated/scene_facts.generated.dart';
 export 'src/hybrid_runtime.dart';
 export 'src/key64.dart' show Key64;
+export 'src/overlay_focus_restore.dart';
 export 'src/press_focus.dart';
 export 'src/scene_reader.dart';
 export 'src/table_reader.dart';

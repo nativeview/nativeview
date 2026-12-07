@@ -144,6 +144,9 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 /// Primary pointer DOWN at viewport `point` (root-view space) over `hitView`: light-dismisses per
 /// the shared top-layer policy; returns YES when a modal barrier swallows the press.
 - (BOOL)pressTopLayerAtPoint:(CGPoint)point hitView:(nullable NvPlatformView *)hitView;
+/// Hardware `Tab` / `Shift+Tab` traversal through the runtime's `FocusTraversalPolicy` (traps
+/// inside the topmost modal when one is open, yields with `NO_WRAP` otherwise).
+- (BOOL)handleTabKeyReverse:(BOOL)reverse;
 - (nullable NvPlatformView *)contentContainerView;
 - (nullable NvPlatformView *)overlayContainerView;
 @end

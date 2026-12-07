@@ -86,6 +86,11 @@ public protocol TopLayerTree {
     func isWithin(_ node: NodeId, _ ancestor: NodeId) -> Bool
 }
 
+/// A `TopLayerTree` that also knows which node ids are live (modal focus settling).
+public protocol TopLayerFocusTree: TopLayerTree {
+    func isLive(_ node: NodeId) -> Bool
+}
+
 /// Read-only policy view over open overlays in back-to-front order (see the file docs).
 public struct TopLayerPolicy<Item: OverlayItemABI> {
     public let overlays: UnsafeBufferPointer<Item>
@@ -194,10 +199,12 @@ public extension SceneReader {
 }
 
 /// Scene-tree containment over a validated scene (generation-checked, bounded parent walks).
-public struct SceneTopLayerTree<View: SceneViewABI>: TopLayerTree {
+public struct SceneTopLayerTree<View: SceneViewABI>: TopLayerFocusTree {
     public let scene: SceneReader<View>
 
     public init(_ scene: SceneReader<View>) { self.scene = scene }
+
+    public func isLive(_ node: NodeId) -> Bool { !node.isNull && scene.index(of: node) != nil }
 
     public func isWithin(_ node: NodeId, _ ancestor: NodeId) -> Bool {
         var id = node
@@ -209,5 +216,136 @@ public struct SceneTopLayerTree<View: SceneViewABI>: TopLayerTree {
             hops += 1
         }
         return false
+    }
+}
+
+/// What a host does with focus after a sync (`OverlayFocusRestore.settle`), matching
+/// `nv::host::OverlayFocusAction`.
+public enum OverlayFocusAction: Equatable, Sendable {
+    case keep
+    case restore
+    case trap
+    case blur
+}
+
+public struct OverlayFocusStep: Equatable, Sendable {
+    public let action: OverlayFocusAction
+    public let node: NodeId
+
+    public init(action: OverlayFocusAction = .keep, node: NodeId = .null) {
+        self.action = action
+        self.node = node
+    }
+
+    public static let keep = OverlayFocusStep(action: .keep, node: .null)
+    public static let trap = OverlayFocusStep(action: .trap, node: .null)
+    public static let blur = OverlayFocusStep(action: .blur, node: .null)
+}
+
+/// Top-layer focus bookkeeping: remembers the element focused when each overlay opened (its opener)
+/// and hands focus back to it when that overlay closes with focus inside (HTML dialog / popover
+/// focus restore), nested overlays included; traps focus in the topmost modal. Mirrors
+/// `nv::host::OverlayFocusRestore` identically.
+public struct OverlayFocusRestore: Sendable {
+    private struct Entry: Sendable {
+        var overlay: NodeId
+        var opener: NodeId
+    }
+
+    private var open: [Entry] = []
+    private var closed: [Entry] = []
+    private var focusedBefore: NodeId = .null
+    private var pending = false
+
+    public init() {}
+
+    /// The opener focus returns to when the topmost tracked overlay closes (`.null`: none).
+    public var opener: NodeId { open.last?.opener ?? .null }
+
+    public mutating func clear() {
+        open.removeAll(keepingCapacity: true)
+        closed.removeAll(keepingCapacity: true)
+        focusedBefore = .null
+        pending = false
+    }
+
+    public mutating func update<Item: OverlayItemABI>(_ policy: TopLayerPolicy<Item>, focusedBefore before: NodeId) {
+        if !pending { focusedBefore = before }
+        pending = true
+        for i in open.indices.reversed() where policy.find(open[i].overlay) == nil {
+            closed.append(open[i])
+            open.remove(at: i)
+        }
+        for ov in policy.overlays where !open.contains(where: { $0.overlay == ov.nodeId }) {
+            open.append(Entry(overlay: ov.nodeId, opener: focusedBefore))
+        }
+    }
+
+    public mutating func settle<Item: OverlayItemABI, Tree: TopLayerFocusTree>(
+        _ policy: TopLayerPolicy<Item>, focused: NodeId, tree: Tree
+    ) -> OverlayFocusStep {
+        func closedHolding(_ node: NodeId) -> Entry? {
+            guard !node.isNull else { return nil }
+            return closed.first { tree.isWithin(node, $0.overlay) }
+        }
+        func resolve(_ rawOpener: NodeId) -> NodeId {
+            var opener = rawOpener
+            for _ in 0...closed.count {
+                guard let c = closedHolding(opener) else { break }
+                opener = c.opener
+            }
+            return opener
+        }
+        for i in open.indices { open[i].opener = resolve(open[i].opener) }
+        func usable(_ node: NodeId) -> Bool {
+            !node.isNull && tree.isLive(node) && closedHolding(node) == nil && policy.inActiveLayer(node, tree: tree)
+        }
+        let before = focusedBefore
+        let held = closedHolding(before)
+        let lost = held != nil || before.isNull || !tree.isLive(before)
+        let opener = held.map { resolve($0.opener) } ?? closed.last.map { resolve($0.opener) } ?? .null
+        let step: OverlayFocusStep
+        if !closed.isEmpty && lost && usable(opener) {
+            step = OverlayFocusStep(action: .restore, node: opener)
+        } else if !usable(focused) {
+            step = policy.topmostModal != nil ? .trap : (!focused.isNull ? .blur : .keep)
+        } else {
+            step = .keep
+        }
+        pending = false
+        focusedBefore = .null
+        closed.removeAll(keepingCapacity: true)
+        return step
+    }
+}
+
+public extension SceneReader {
+    /// Whether `node` is live (current generation) and focusable per the runtime's `focusable` fact.
+    func isFocusable(_ node: NodeId) -> Bool {
+        guard !node.isNull, let idx = index(of: node), idx > 0 else { return false }
+        return facts.focusableAt(UInt32(idx)) != 0
+    }
+
+    /// Focus target (`.null` blurs) of a primary press on `hit` (the deepest painted node),
+    /// matching `nativeview_engine::press_focus_target`: nearest focusable ancestor-or-self, or
+    /// `current` unchanged when the walk meets `Interaction.keep_focus_on_press` first.
+    func pressFocusTarget(hit: NodeId, current: NodeId) -> NodeId {
+        let interaction = table(key: NvTables.Interaction.key)
+        var cur = index(of: hit)
+        var depth = 0
+        while let idx = cur, idx > 0, depth < nodeCapacity {
+            if facts.focusableAt(UInt32(idx)) != 0, let id = nodeId(at: idx) { return id }
+            if let interaction, let row = tableRow(interaction, forNode: idx),
+               interaction.bool(row, NvTables.Interaction.keepFocusOnPress) == true
+            {
+                return current
+            }
+            guard let nodeRow = row(idx), let next = index(of: NodeId(raw: nodeRow.parent)), next != idx else {
+                return .null
+            }
+            cur = next
+            depth += 1
+        }
+        return .null
     }
 }

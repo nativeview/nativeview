@@ -105,22 +105,30 @@ void main() {
   testWidgets('a primary press focuses its node, which then gets the close keys first', (tester) async {
     await tester.pumpWidget(liveHost(c, autofocus: true));
     await settle(tester, c);
-    await openModal(tester);
-    final button = _byTestId(c, 'ks-shortcut-modal-close');
-    expect(button, isNot(0), reason: 'the modal mounts its close button');
-    final at = c.withTree((t) => t.visualRect(t.s.indexOf(button))).center;
+    final opener = _byTestId(c, 'ks-shortcut-modal-open');
+    expect(opener, isNot(0));
+    final openerAt = c.withTree((t) => t.visualRect(t.s.indexOf(opener))).center;
 
-    // A secondary press neither focuses nor dismisses.
+    // A secondary press neither focuses nor activates.
     seen.clear();
-    final secondary = await tester.startGesture(at, kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+    final secondary = await tester.startGesture(openerAt, kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
     await secondary.up();
     await settle(tester, c);
     expect(c.focusedNodeId, 0, reason: 'only a primary press moves focus');
     expect(seen.where((e) => e.interaction == NvInteractionEvent.focus), isEmpty);
     expect(seen.where((e) => e.interaction == NvInteractionEvent.press), isEmpty, reason: 'a click is button 0 only');
-    expect(c.closeRequestTarget.value, isNot(0), reason: 'the modal stays open');
 
-    // A primary DOWN focuses the button (cancelled: no press, the modal stays open).
+    // Open the modal without a prior focused opener -> modal open traps focus into its first focusable.
+    await openModal(tester);
+    final button = _byTestId(c, 'ks-shortcut-modal-close');
+    expect(button, isNot(0), reason: 'the modal mounts its close button');
+    expect(c.focusedNodeId, isNot(0), reason: 'opening a modal traps focus inside it');
+    final at = c.withTree((t) => t.visualRect(t.s.indexOf(button))).center;
+
+    // Clear focus, then verify a primary DOWN focuses the button (cancelled: no press, modal stays open).
+    c.reportFocus(c.focusedNodeId, focused: false);
+    await settle(tester, c);
+    seen.clear();
     final press = await tester.startGesture(at);
     await press.cancel();
     await settle(tester, c);
@@ -138,8 +146,38 @@ void main() {
     expect(keyDowns(), ['Escape']);
     expect(keyUps(), ['Escape']);
     expect(keyTargets(), [button, rootNodeId]);
-    expect(c.focusedNodeId, 0, reason: 'a node in a closed overlay cannot hold focus');
+    expect(c.focusedNodeId, 0, reason: 'a node in a closed overlay with no focused opener drops focus');
     expect(sentClose(), isFalse);
+  });
+
+  testWidgets('opening a modal traps focus into it and closing via Escape restores its opener', (tester) async {
+    await tester.pumpWidget(liveHost(c, autofocus: true));
+    await settle(tester, c);
+    final opener = _byTestId(c, 'ks-shortcut-modal-open');
+    expect(opener, isNot(0));
+
+    // Focus the opener before opening the modal.
+    c.reportFocus(opener, focused: true);
+    await settle(tester, c);
+    expect(c.focusedNodeId, opener);
+
+    // Opening the modal traps focus into the modal's first focusable control.
+    seen.clear();
+    c.dispatch([RuntimeEvent.press(opener, 1, 1)]);
+    await settle(tester, c);
+    expect(c.closeRequestTarget.value, isNot(0));
+    final modalFocus = c.focusedNodeId;
+    expect(modalFocus, isNot(0));
+    expect(modalFocus, isNot(opener), reason: 'focus trapped inside modal, off the inert opener');
+    expect(c.withTree((t) => t.s.overlays.inActiveLayer(modalFocus)), isTrue);
+
+    // Closing the modal via Escape restores focus to the opener and dispatches Focus on it.
+    seen.clear();
+    expect(await tester.sendKeyEvent(LogicalKeyboardKey.escape), isTrue);
+    await settle(tester, c);
+    expect(c.closeRequestTarget.value, 0);
+    expect(c.focusedNodeId, opener, reason: 'closing modal restores focus to its opener');
+    expect(seen.any((e) => e.interaction == NvInteractionEvent.focus && e.nodeId == opener), isTrue);
   });
 
   testWidgets('Tab traverses focus with NO_WRAP exit blur and traps inside an open modal', (tester) async {
