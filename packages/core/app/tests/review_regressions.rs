@@ -409,3 +409,56 @@ fn multi_surface_insert_surface_drops_old_before_binding_replacement() {
     let _ = ms.reconcile_all(FrameId(2));
     assert_eq!(log.borrow().as_slice(), &["old_dropped", "new_mounted"]);
 }
+
+// ---------------------------------------------------------------------------
+// #14: ReactiveRuntimeApp root LayoutEvent::Layout updates SizeClass & survives inherit_host_state_from
+// ---------------------------------------------------------------------------
+
+#[test]
+fn root_layout_event_updates_reactive_size_class_and_preserves_across_inherit() {
+    use nativeview_abi::{EventBatchBuf, TimestampUs, ROOT_NODE_ID};
+    use nativeview_interop::traits::{use_trait, SizeClass};
+    use nativeview_view::Text;
+
+    let observed = Rc::new(RefCell::new(Vec::<SizeClass>::new()));
+    let obs = Rc::clone(&observed);
+    let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+        let obs = Rc::clone(&obs);
+        Text(move || {
+            let sc = use_trait::<SizeClass>();
+            obs.borrow_mut().push(sc);
+            format!("{sc:?}")
+        })
+    });
+
+    // Pre-mount initial viewport (desktop 1280x840) sets SizeClass::Expanded before Frame 0.
+    let mut ev = EventBatchBuf::with_capacity(1, 0);
+    ev.push_layout(SurfaceId::ROOT, ROOT_NODE_ID, TimestampUs::ZERO, 0.0, 0.0, 1280.0, 840.0);
+    let _ = app.dispatch_events(ev.as_validated());
+    let _ = app.render_frame(FrameId(1));
+    assert_eq!(observed.borrow().as_slice(), &[SizeClass::Expanded]);
+
+    // 1px resize within Expanded does NOT dirty a SizeClass-only observer.
+    ev.clear();
+    ev.push_layout(SurfaceId::ROOT, ROOT_NODE_ID, TimestampUs::ZERO, 0.0, 0.0, 1281.0, 840.0);
+    assert!(!app.dispatch_events(ev.as_validated()));
+
+    // Crossing Expanded -> Compact -> Expanded dirties and updates reactively both ways.
+    ev.clear();
+    ev.push_layout(SurfaceId::ROOT, ROOT_NODE_ID, TimestampUs::ZERO, 0.0, 0.0, 390.0, 844.0);
+    assert!(app.dispatch_events(ev.as_validated()));
+    let _ = app.render_frame(FrameId(2));
+    ev.clear();
+    ev.push_layout(SurfaceId::ROOT, ROOT_NODE_ID, TimestampUs::ZERO, 0.0, 0.0, 1280.0, 840.0);
+    assert!(app.dispatch_events(ev.as_validated()));
+    let _ = app.render_frame(FrameId(3));
+    assert_eq!(
+        observed.borrow().as_slice(),
+        &[SizeClass::Expanded, SizeClass::Compact, SizeClass::Expanded]
+    );
+
+    // State-restore rebuild preserves viewport SizeClass via inherit_host_state_from.
+    let mut rebuilt = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, Node::new);
+    rebuilt.inherit_host_state_from(&app);
+    assert_eq!(rebuilt.traits().peek::<SizeClass>(), SizeClass::Expanded);
+}

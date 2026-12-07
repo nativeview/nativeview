@@ -140,10 +140,20 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
         .max_width_px(1080.0)
         .flex_col()
         .padding(20.0)
+        // Reserve clearance below the final card so bottom actions always scroll above the fixed
+        // `ToastViewport` (`bottom: 16px`).
+        .padding_bottom(104.0)
         .gap(18.0)
         .at(
             MediaQuery::max_width(639),
-            RowPatch::new().padding(12.0).gap(14.0),
+            RowPatch::new()
+                .padding_insets(EdgeInsets {
+                    top: 12.0,
+                    right: 12.0,
+                    bottom: 104.0,
+                    left: 12.0,
+                })
+                .gap(14.0),
         );
 
     view! {

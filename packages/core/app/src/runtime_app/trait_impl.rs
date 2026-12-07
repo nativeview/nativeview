@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use nativeview_abi::{
-    FrameId, HostServiceId, NvBufferSlice, NvDirectHostEnv, NvHostCallbacks, NvPropsRef,
-    ValidatedEvents, METHOD_WINDOW_REQUEST_FRAME, SERVICE_WINDOW,
+    FrameId, HostServiceId, LayoutEvent, NvBufferSlice, NvDirectHostEnv, NvHostCallbacks,
+    NvPropsRef, ValidatedEvents, METHOD_WINDOW_REQUEST_FRAME, ROOT_NODE_ID, SERVICE_WINDOW,
 };
 use nativeview_engine::{AppFrame, CapabilityUnsupported, HotPatchMsg, RuntimeApp, WakeBridge};
 use nativeview_interop::traits::reactive::dispatch_window_inset_events;
@@ -60,6 +60,7 @@ impl RuntimeApp for ReactiveRuntimeApp {
             return false;
         }
         let mut command_dirty = false;
+        let mut traits_dirty = false;
         for ev in events.iter() {
             if ev.is_custom() && ev.node().raw() == 0 {
                 let cmds = &self.host_commands;
@@ -67,10 +68,20 @@ impl RuntimeApp for ReactiveRuntimeApp {
                 let data = ev.custom_data();
                 self.surface.run_in_runtime(|| cmds.push(name, data));
                 command_dirty = true;
+            } else if ev.node() == ROOT_NODE_ID && ev.layout_event() == Some(LayoutEvent::Layout) {
+                let (w, h) = (ev.width(), ev.height());
+                if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 {
+                    let traits = &self.traits;
+                    let rt = self.surface.runtime();
+                    traits_dirty |= self.surface.run_in_runtime(|| {
+                        let mask = traits.update_viewport(w, h);
+                        mask.any_changed() && rt.has_dirty_work()
+                    });
+                }
             }
         }
         let surface_dirty = self.surface.dispatch_events(events);
-        command_dirty || surface_dirty
+        command_dirty || traits_dirty || surface_dirty
     }
 
     fn take_close_request(&mut self) -> bool {

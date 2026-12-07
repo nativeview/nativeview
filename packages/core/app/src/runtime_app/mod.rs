@@ -18,7 +18,9 @@ use nativeview_engine::{
 use nativeview_interop::traits::reactive::{
     dispatch_window_inset_events, provide_root_trait_store_in_scope, ReactiveTraitStore,
 };
-use nativeview_interop::traits::{KeyboardInsets, SafeAreaInsets, TextScale, TraitStore};
+use nativeview_interop::traits::{
+    ContainerSize, KeyboardInsets, SafeAreaInsets, TextScale, TraitStore,
+};
 use nativeview_reactive::{
     in_scope, provide_context_in_scope, HydrationReport, ScopeId, SlabConflictPolicy, SnapshotError,
     WaitForWork,
@@ -232,11 +234,15 @@ impl ReactiveRuntimeApp {
         let kb = prev.traits.peek::<KeyboardInsets>();
         let sa = prev.traits.peek::<SafeAreaInsets>();
         let ts = prev.traits.peek::<TextScale>();
+        let cs = prev.traits.peek::<ContainerSize>();
         let traits = &self.traits;
         self.surface.run_in_runtime(|| {
             traits.set::<KeyboardInsets>(kb);
             traits.set::<SafeAreaInsets>(sa);
             traits.set::<TextScale>(ts);
+            if cs.width > 0.0 && cs.height > 0.0 {
+                let _ = traits.update_viewport(cs.width, cs.height);
+            }
         });
         self.direct_host.inherit_env_from(&prev.direct_host);
         self.direct_events.copy_retained_from(&prev.direct_events);

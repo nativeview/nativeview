@@ -45,7 +45,6 @@ use nativeview_desktop_menu::{
 };
 use nativeview_engine::{HotPatchMsg, NvApp, RuntimeApp};
 use nativeview_host_services::{FfiHostServices, HostChannelEvent, HostPushEvent};
-use nativeview_interop::traits::{KeyboardInsets, SafeAreaInsets, TextScale};
 use nativeview_reactive::{try_use_context, LocalSignal};
 use nativeview_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nativeview_system_env::{
@@ -168,25 +167,8 @@ impl KitchenSinkModule {
     }
 
     fn rebuild_app_preserving_host_state(&mut self) {
-        let prev_env = self.app.direct_host().peek_env();
-        let (safe_area, kb_insets, text_scale) = self.app.surface().run_in_runtime(|| {
-            let t = self.app.traits();
-            (
-                t.peek::<SafeAreaInsets>(),
-                t.peek::<KeyboardInsets>(),
-                t.peek::<TextScale>(),
-            )
-        });
         let mut next = create_surface(self.surface_id);
-        next.surface().run_in_runtime(|| {
-            let t = next.traits();
-            let _ = t.set::<SafeAreaInsets>(safe_area);
-            let _ = t.set::<KeyboardInsets>(kb_insets);
-            let _ = t.set::<TextScale>(text_scale);
-        });
-        if prev_env.is_some() {
-            let _ = next.bind_direct_host_sync(prev_env);
-        }
+        next.inherit_host_state_from(&self.app);
         self.app = next;
         self.mounted = false;
     }

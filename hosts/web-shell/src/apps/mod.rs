@@ -10,6 +10,19 @@ pub mod studio;
 use crate::registry::WebAppDescriptor;
 
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
+pub(crate) fn dispatch_viewport_layout<A: nativeview_engine::NvApp>(
+    surface_id: nativeview_abi::SurfaceId,
+    app: &mut A,
+    vp: nativeview_engine::Viewport,
+) {
+    if vp.width.is_finite() && vp.height.is_finite() && vp.width > 0.0 && vp.height > 0.0 {
+        let mut ev = nativeview_abi::EventBatchBuf::with_capacity(1, 0);
+        ev.push_layout(surface_id, nativeview_abi::ROOT_NODE_ID, nativeview_abi::TimestampUs::ZERO, 0.0, 0.0, vp.width, vp.height);
+        let _ = app.dispatch_events(ev.as_validated());
+    }
+}
+
+#[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
 macro_rules! impl_module_web_app {
     (
         $ty:ident, $slug:literal, $ver:expr, $reg:path,

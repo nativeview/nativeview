@@ -6,7 +6,7 @@ use nativeview_backend_web_runtime::{WebAppSession, WebSessionApp};
 use nativeview_engine::{NvApp, Viewport};
 use nativeview_example_kitchen_sink_app::{KitchenSinkModule, KITCHEN_SINK_STATE_VERSION};
 
-use crate::apps::impl_module_web_app;
+use crate::apps::{dispatch_viewport_layout, impl_module_web_app};
 use crate::registry::WebAppDescriptor;
 
 pub(crate) struct KitchenSinkWebApp(pub(crate) KitchenSinkModule);
@@ -14,16 +14,19 @@ pub(crate) struct KitchenSinkWebApp(pub(crate) KitchenSinkModule);
 impl_module_web_app!(
     KitchenSinkWebApp, "kitchen-sink", KITCHEN_SINK_STATE_VERSION, nativeview_example_kitchen_sink_app::register_web_systems,
     bind_host = |this, cbs| { this.0.bind_host(cbs); false },
-    viewport = |_this, _sid, _vp| {},
-    canonical = |sid, _vp, bytes| {
+    viewport = |this, sid, vp| dispatch_viewport_layout(sid, &mut this.0, vp),
+    canonical = |sid, vp, bytes| {
         let mut m = KitchenSinkModule::create(sid);
-        m.try_restore_state(bytes).then(|| Box::new(KitchenSinkWebApp(m)) as Box<dyn WebSessionApp>)
+        if !m.try_restore_state(bytes) { return None; }
+        dispatch_viewport_layout(sid, &mut m, vp);
+        Some(Box::new(KitchenSinkWebApp(m)) as Box<dyn WebSessionApp>)
     }
 );
 
 pub fn new_session_with_state(sid: SurfaceId, backend: WebBackend, vp: Viewport, state: Option<&[u8]>) -> (WebAppSession, bool) {
     let mut m = KitchenSinkModule::create(sid);
     let restored = state.is_some_and(|b| m.try_restore_state(b));
+    dispatch_viewport_layout(sid, &mut m, vp);
     (WebAppSession::with_app(sid, Box::new(KitchenSinkWebApp(m)), backend, vp), restored)
 }
 

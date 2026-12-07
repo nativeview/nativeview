@@ -181,7 +181,8 @@ impl WebSessionApp for ReactiveWebApp {
     fn schema_version(&self) -> u32 { self.schema_version }
     fn apply_initial_viewport(&mut self, sid: SurfaceId, vp: Viewport) {
         let Some(batch) = crate::session::viewport_layout_batch(sid, vp) else { return; };
-        if self.app.surface().is_mounted() { let _ = self.app.dispatch_events(batch.as_validated()); } else { self.pending_initial_viewport = Some((sid, vp)); }
+        let _ = self.app.dispatch_events(batch.as_validated());
+        if !self.app.surface().is_mounted() { self.pending_initial_viewport = Some((sid, vp)); }
     }
     fn commit_to_timed(&mut self, frame_id: FrameId, backend: &mut WebBackend) -> Result<(u64, BackendApplyStats), BackendError> {
         let Some((sid, vp)) = self.pending_initial_viewport.take() else { return self.app.commit_to_timed(frame_id, backend); };
