@@ -258,11 +258,62 @@ mod native {
         }
     }
 
+    fn bench_inset_shadow_path_cache_and_max_lines_shaping(c: &mut Criterion) {
+        use nativeview_abi::ColorRgba;
+        use nativeview_backend_skia::text::CosmicTextEngine;
+        use nativeview_backend_skia::{CpuSkiaSurface, DisplayList, PaintOp};
+        use nativeview_engine::LayoutRect;
+        use nativeview_layout::{TextMeasurer, TextStyle};
+
+        let mut ops = Vec::with_capacity(64);
+        for i in 0..64u32 {
+            let x = ((i % 8) as f32) * 90.0 + 8.0;
+            let y = ((i / 8) as f32) * 70.0 + 8.0;
+            ops.push(PaintOp::DrawShadow {
+                rect: LayoutRect { x, y, width: 76.0, height: 54.0 },
+                radius: 10.0,
+                offset_x: 0.0,
+                offset_y: 2.0,
+                blur_radius: 8.0,
+                spread_radius: 0.0,
+                color: ColorRgba::rgba(15, 23, 42, 160),
+                border_width: 0.0,
+                inset: true,
+            });
+        }
+        let dl = DisplayList { ops };
+        let mut cpu = CpuSkiaSurface::new(740, 580).expect("inset shadow bench surface");
+        cpu.render_cached_with_plugins(&dl, 1.0, ColorRgba::WHITE, None)
+            .expect("warm inset shadow");
+        c.bench_function("skia_inset_shadow_blur_warm_64_cards", |b| {
+            b.iter(|| {
+                cpu.render_cached_with_plugins(black_box(&dl), 1.0, ColorRgba::WHITE, None)
+                    .expect("bench inset shadow");
+                black_box(cpu.cache_stats().inset_shadow_path_hits)
+            });
+        });
+
+        let engine = CosmicTextEngine::shared();
+        let mut long_text = String::from("First visible preview line\nSecond visible preview line");
+        for i in 0..400 {
+            long_text.push_str("\nHidden overflow paragraph line number ");
+            long_text.push_str(&i.to_string());
+        }
+        let style_clamped = TextStyle { font_size: 16.0, max_lines: 2, ..TextStyle::default() };
+        c.bench_function("skia_text_max_lines_2_over_400_paragraphs_cold", |b| {
+            b.iter(|| {
+                engine.clear_caches();
+                black_box(engine.measure_metrics(black_box(&long_text), &style_clamped, Some(300.0)))
+            });
+        });
+    }
+
     criterion_group!(
         benches,
         bench_skia_backend,
         bench_hit_test_drop_zone_1000_nodes,
-        bench_hover_state_patch_500_nodes
+        bench_hover_state_patch_500_nodes,
+        bench_inset_shadow_path_cache_and_max_lines_shaping
     );
 }
 
