@@ -4,10 +4,16 @@
 
 pub mod solid_sinks;
 
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
+use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
-use syn::Item;
+use syn::{
+    Attribute, Expr, ExprCall, ExprLit, ExprMethodCall, ExprStruct, Ident, ImplItem, Item, Lit,
+    LitStr, Macro, Token,
+};
 
+use super::contains_ascii_ci;
 use crate::{RepoIndex, Violation};
 
 /// Source roots whose colors must all come from `nativeview_ui::Theme`.
@@ -37,6 +43,11 @@ const SOLID_EXEMPT: &[&str] = &[
 
 const STALE_THEME_NAMES: &[&str] = &["DocsTheme", "UiTheme", "UiPalette"];
 
+const MSG_CSS_LITERAL: &str = "CSS color literal; use a `Theme` token";
+const MSG_RGBA_LITERAL: &str = "hardcoded `ColorRgba`; use a `Theme` token";
+const MSG_HEX_ALLOC: &str = "per-render hex allocation; pass the `ColorRgba` or `Hex` itself";
+const MSG_STALE_TYPE: &str = "stale pre-unification theme type";
+
 /// Production `.rs` sources under [`THEMED_SOURCE_DIRS`] as `(path, text)`.
 fn themed_sources(idx: &RepoIndex) -> Vec<(String, String)> {
     THEMED_SOURCE_DIRS
@@ -47,117 +58,9 @@ fn themed_sources(idx: &RepoIndex) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `line` without a trailing `//` comment (a `//` inside a string literal is kept).
-pub fn strip_line_comment(line: &str) -> &str {
-    let bytes = line.as_bytes();
-    let mut in_str = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'\\' if in_str => i += 1,
-            b'"' => in_str = !in_str,
-            b'/' if !in_str && bytes.get(i + 1) == Some(&b'/') => return &line[..i],
-            _ => {}
-        }
-        i += 1;
-    }
-    line
-}
-
-/// 1-based inclusive `(start, end)` line ranges of every `#[cfg(test)]` item in `text`.
-pub fn cfg_test_line_ranges(text: &str) -> Vec<(usize, usize)> {
-    struct CfgTestCollector(Vec<(usize, usize)>);
-    impl<'ast> Visit<'ast> for CfgTestCollector {
-        fn visit_item(&mut self, item: &'ast Item) {
-            if solid_sinks::item_has_cfg_test(item) {
-                let sp = item.span();
-                self.0.push((sp.start().line, sp.end().line));
-                return;
-            }
-            visit::visit_item(self, item);
-        }
-    }
-    let Ok(file) = syn::parse_file(text) else {
-        return Vec::new();
-    };
-    let mut collector = CfgTestCollector(Vec::new());
-    collector.visit_file(&file);
-    collector.0
-}
-
-fn in_ranges(line: usize, ranges: &[(usize, usize)]) -> bool {
-    ranges.iter().any(|&(start, end)| line >= start && line <= end)
-}
-
-/// Code lines with 1-based numbers outside `#[cfg(test)]` items: comment-only lines skipped,
-/// trailing `//` comments removed.
-fn code_lines(text: &str) -> Vec<(usize, &str)> {
-    let skip = cfg_test_line_ranges(text);
-    text.lines()
-        .enumerate()
-        .map(|(i, l)| (i + 1, strip_line_comment(l)))
-        .filter(|(n, l)| !in_ranges(*n, &skip) && !l.trim().is_empty())
-        .collect()
-}
-
-/// Joins non-test code lines into `;` / `{` / `}`-delimited statements, keeping each statement's
-/// 1-based starting line number.
-fn code_statements(text: &str) -> Vec<(usize, String)> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut start_line = 0usize;
-    let mut in_str = false;
-    let mut escaped = false;
-    for (line_no, line) in code_lines(text) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        for ch in trimmed.chars() {
-            if start_line == 0 && !ch.is_whitespace() {
-                start_line = line_no;
-            }
-            if in_str {
-                cur.push(ch);
-                if escaped {
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == '"' {
-                    in_str = false;
-                }
-                continue;
-            }
-            match ch {
-                '"' => {
-                    in_str = true;
-                    cur.push(ch);
-                }
-                ';' | '{' | '}' => {
-                    cur.push(ch);
-                    if !cur.trim().is_empty() {
-                        out.push((start_line, std::mem::take(&mut cur)));
-                    } else {
-                        cur.clear();
-                    }
-                    start_line = 0;
-                }
-                _ => cur.push(ch),
-            }
-        }
-        if !cur.is_empty() && !cur.ends_with(' ') {
-            cur.push(' ');
-        }
-    }
-    if !cur.trim().is_empty() {
-        out.push((start_line, cur));
-    }
-    out
-}
-
 /// `#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa` followed by a non-identifier character.
-pub fn has_css_hex(line: &str) -> bool {
-    let bytes = line.as_bytes();
+pub fn has_css_hex(text: &str) -> bool {
+    let bytes = text.as_bytes();
     bytes.iter().enumerate().any(|(i, &b)| {
         if b != b'#' {
             return false;
@@ -172,82 +75,205 @@ pub fn has_css_hex(line: &str) -> bool {
 
 /// A standalone CSS color function call (`rgb(`, `rgba(`, `hsl(`, `hsla(`, `oklch(`): the name
 /// is not the tail of a longer identifier or path (`accent_rgba(`, `ColorRgba::rgb(`).
-pub fn has_css_color_fn(line: &str) -> bool {
+pub fn has_css_color_fn(text: &str) -> bool {
     ["rgb(", "rgba(", "hsl(", "hsla(", "oklch("].iter().any(|f| {
-        line.match_indices(f).any(|(i, _)| {
-            line.as_bytes()[..i]
+        text.match_indices(f).any(|(i, _)| {
+            text.as_bytes()[..i]
                 .last()
                 .is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_' && *c != b':')
         })
     })
 }
 
-fn ends_with_keyword(s: &str, kw: &str) -> bool {
-    s.strip_suffix(kw).is_some_and(|before| {
-        before
-            .as_bytes()
+fn is_rgba_type_name(name: &str) -> bool {
+    matches!(name, "ColorRgba" | "Rgba")
+}
+
+fn is_hex_int_expr(expr: &Expr) -> bool {
+    if let Expr::Lit(ExprLit {
+        lit: Lit::Int(li), ..
+    }) = expr
+    {
+        let raw = li.to_string();
+        return raw.starts_with("0x") || raw.starts_with("0X");
+    }
+    false
+}
+
+#[derive(Default)]
+struct TokenHygieneVisitor {
+    hits: Vec<(usize, &'static str)>,
+}
+
+impl TokenHygieneVisitor {
+    fn visit_macro_tokens(&mut self, tokens: TokenStream) {
+        let parser = Punctuated::<Expr, Token![,]>::parse_terminated;
+        if let Ok(exprs) = syn::parse::Parser::parse2(parser, tokens.clone()) {
+            for expr in &exprs {
+                self.visit_expr(expr);
+            }
+            return;
+        }
+        if let Ok(stmts) = syn::parse::Parser::parse2(syn::Block::parse_within, tokens.clone()) {
+            for stmt in &stmts {
+                self.visit_stmt(stmt);
+            }
+            return;
+        }
+        let tts: Vec<TokenTree> = tokens.into_iter().collect();
+        self.visit_fallback_tokens(&tts);
+    }
+
+    fn visit_fallback_tokens(&mut self, tts: &[TokenTree]) {
+        let mut i = 0usize;
+        while i < tts.len() {
+            match &tts[i] {
+                TokenTree::Literal(lit) => {
+                    if let Ok(s) = syn::parse2::<LitStr>(TokenStream::from(tts[i].clone())) {
+                        self.visit_lit_str(&s);
+                    } else {
+                        let _ = lit;
+                    }
+                }
+                TokenTree::Ident(id) => {
+                    self.visit_ident(id);
+                    let name = id.to_string();
+                    // Catch `ColorRgba::rgb(...)` / `Rgba::rgba(...)` / `ColorRgba::from_u32(0x...)`
+                    // inside custom DSL macros like `view! { ... }`.
+                    if is_rgba_type_name(&name) {
+                        if matches!(tts.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == ':')
+                            && matches!(tts.get(i + 2), Some(TokenTree::Punct(p)) if p.as_char() == ':')
+                            && let Some(TokenTree::Ident(fn_id)) = tts.get(i + 3)
+                            && let Some(TokenTree::Group(g)) = tts.get(i + 4)
+                            && g.delimiter() == Delimiter::Parenthesis
+                        {
+                            let fn_name = fn_id.to_string();
+                            let is_bad = matches!(fn_name.as_str(), "rgb" | "rgba")
+                                || (fn_name == "from_u32" && {
+                                    let first = g.stream().into_iter().next();
+                                    first.is_some_and(|t| {
+                                        let s = t.to_string();
+                                        s.starts_with("0x") || s.starts_with("0X")
+                                    })
+                                });
+                            if is_bad {
+                                self.hits.push((id.span().start().line, MSG_RGBA_LITERAL));
+                            }
+                        } else if let Some(TokenTree::Group(g)) = tts.get(i + 1)
+                            && g.delimiter() == Delimiter::Brace
+                            && !matches!(
+                                i.checked_sub(1).and_then(|k| tts.get(k)),
+                                Some(TokenTree::Punct(p)) if p.as_char() == '>'
+                            )
+                        {
+                            self.hits.push((id.span().start().line, MSG_RGBA_LITERAL));
+                        }
+                    }
+                }
+                TokenTree::Group(g) => {
+                    if g.delimiter() == Delimiter::Brace
+                        && let Ok(expr) = syn::parse2::<Expr>(TokenStream::from(tts[i].clone()))
+                    {
+                        self.visit_expr(&expr);
+                    } else {
+                        self.visit_macro_tokens(g.stream());
+                    }
+                }
+                TokenTree::Punct(_) => {}
+            }
+            i += 1;
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for TokenHygieneVisitor {
+    fn visit_attribute(&mut self, _attr: &'ast Attribute) {}
+
+    fn visit_item(&mut self, item: &'ast Item) {
+        if solid_sinks::item_has_cfg_test(item) {
+            return;
+        }
+        visit::visit_item(self, item);
+    }
+
+    fn visit_impl_item(&mut self, item: &'ast ImplItem) {
+        if solid_sinks::impl_item_has_cfg_test(item) {
+            return;
+        }
+        visit::visit_impl_item(self, item);
+    }
+
+    fn visit_ident(&mut self, ident: &'ast Ident) {
+        if STALE_THEME_NAMES.contains(&ident.to_string().as_str()) {
+            self.hits.push((ident.span().start().line, MSG_STALE_TYPE));
+        }
+    }
+
+    fn visit_lit_str(&mut self, lit: &'ast LitStr) {
+        let value = lit.value();
+        if has_css_hex(&value) || has_css_color_fn(&value) {
+            self.hits.push((lit.span().start().line, MSG_CSS_LITERAL));
+        }
+    }
+
+    fn visit_expr_struct(&mut self, es: &'ast ExprStruct) {
+        if es
+            .path
+            .segments
             .last()
-            .is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_')
-    })
+            .is_some_and(|seg| is_rgba_type_name(&seg.ident.to_string()))
+        {
+            self.hits.push((es.path.span().start().line, MSG_RGBA_LITERAL));
+        }
+        visit::visit_expr_struct(self, es);
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast ExprCall) {
+        if let Expr::Path(ep) = &*call.func {
+            let mut rev = ep.path.segments.iter().rev();
+            let last = rev.next().map(|s| s.ident.to_string());
+            let prev = rev.next().map(|s| s.ident.to_string());
+            let is_rgba_ctor = matches!(
+                (prev.as_deref(), last.as_deref()),
+                (Some("ColorRgba" | "Rgba"), Some("rgb" | "rgba"))
+            );
+            let is_hex_from_u32 = last.as_deref() == Some("from_u32")
+                && call.args.first().is_some_and(is_hex_int_expr);
+            if is_rgba_ctor || is_hex_from_u32 {
+                self.hits.push((call.func.span().start().line, MSG_RGBA_LITERAL));
+            }
+        }
+        visit::visit_expr_call(self, call);
+    }
+
+    fn visit_expr_method_call(&mut self, mc: &'ast ExprMethodCall) {
+        let method = mc.method.to_string();
+        if matches!(method.as_str(), "to_string" | "to_owned")
+            && let Expr::MethodCall(inner) = &*mc.receiver
+            && inner.method == "hex"
+        {
+            self.hits.push((mc.method.span().start().line, MSG_HEX_ALLOC));
+        }
+        visit::visit_expr_method_call(self, mc);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast Macro) {
+        self.visit_macro_tokens(mac.tokens.clone());
+    }
 }
 
-/// Hand-built `ColorRgba` / `Rgba` constructor or struct literal (`ColorRgba::rgb(`, `Rgba::rgb(`,
-/// `from_u32(0x`, `ColorRgba { .. }`, `Rgba { .. }`), excluding return types (`-> ColorRgba {`)
-/// and type declarations (`struct ColorRgba {`, `impl ColorRgba {`).
-pub fn has_rgba_literal(line: &str) -> bool {
-    let has_ctor = ["ColorRgba::rgb(", "ColorRgba::rgba(", "Rgba::rgb(", "Rgba::rgba("]
-        .iter()
-        .any(|pat| {
-            line.match_indices(pat).any(|(i, _)| {
-                line.as_bytes()[..i]
-                    .last()
-                    .is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_')
-            })
-        })
-        || line.contains("from_u32(0x");
-    if has_ctor {
-        return true;
+/// Scans `src` via `syn::File` for theme token hygiene violations, skipping comments, char
+/// literals, `Pat::Struct` destructuring, and test-only `#[cfg(...)]` items/methods.
+pub fn token_hygiene_violations(src: &str) -> Result<Vec<(usize, &'static str)>, syn::Error> {
+    let file = syn::parse_file(src)?;
+    if crate::is_cfg_test_attr(&file.attrs) {
+        return Ok(Vec::new());
     }
-    ["ColorRgba", "Rgba"].iter().any(|ty| {
-        line.match_indices(ty).any(|(i, _)| {
-            let before_ident = line.as_bytes()[..i]
-                .last()
-                .is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_');
-            if !before_ident {
-                return false;
-            }
-            let after = line[i + ty.len()..].trim_start();
-            if !after.starts_with('{') {
-                return false;
-            }
-            // Walk back past any `path::` qualifier preceding the type name.
-            let mut prefix = &line[..i];
-            while let Some(no_colons) = prefix.strip_suffix("::") {
-                prefix = no_colons.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_');
-            }
-            let trimmed = prefix.trim_end();
-            !(trimmed.ends_with("->")
-                || ends_with_keyword(trimmed, "struct")
-                || ends_with_keyword(trimmed, "impl")
-                || ends_with_keyword(trimmed, "trait")
-                || ends_with_keyword(trimmed, "for"))
-        })
-    })
-}
-
-/// What a line does wrong with colors, if anything.
-pub fn color_literal_problem(line: &str) -> Option<&'static str> {
-    if has_css_hex(line) || has_css_color_fn(line) {
-        Some("CSS color literal; use a `Theme` token")
-    } else if has_rgba_literal(line) {
-        Some("hardcoded `ColorRgba`; use a `Theme` token")
-    } else if line.contains(".hex().to_string()") || line.contains(".hex().to_owned()") {
-        Some("per-render hex allocation; pass the `ColorRgba` or `Hex` itself")
-    } else if STALE_THEME_NAMES.iter().any(|s| line.contains(s)) {
-        Some("stale pre-unification theme type")
-    } else {
-        None
-    }
+    let mut visitor = TokenHygieneVisitor::default();
+    visitor.visit_file(&file);
+    visitor.hits.sort_unstable();
+    visitor.hits.dedup();
+    Ok(visitor.hits)
 }
 
 /// Themed sources use `Theme` tokens only: no CSS or `ColorRgba` literals, no per-render hex
@@ -258,9 +284,23 @@ pub fn check_theme_token_hygiene(idx: &RepoIndex) -> Vec<Violation> {
         if LITERAL_EXEMPT.iter().any(|p| rel.starts_with(p)) {
             continue;
         }
-        for (n, line) in code_lines(&text) {
-            if let Some(why) = color_literal_problem(line) {
-                out.push(Violation::new(&rel, n, line.trim(), why));
+        let lines: Vec<&str> = text.lines().collect();
+        match token_hygiene_violations(&text) {
+            Ok(hits) => {
+                for (line_no, why) in hits {
+                    let snippet = lines.get(line_no.saturating_sub(1)).copied().unwrap_or("").trim();
+                    out.push(Violation::new(&rel, line_no, snippet, why));
+                }
+            }
+            Err(err) => {
+                let line_no = err.span().start().line;
+                let snippet = lines.get(line_no.saturating_sub(1)).copied().unwrap_or("").trim();
+                out.push(Violation::new(
+                    &rel,
+                    line_no,
+                    snippet,
+                    format!("failed to parse themed source for theme token hygiene check: {err}"),
+                ));
             }
         }
     }
@@ -305,29 +345,142 @@ pub fn check_solid_only_as_fill(idx: &RepoIndex) -> Vec<Violation> {
     out
 }
 
-fn contains_ascii_ci(haystack: &str, needle: &[u8]) -> bool {
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .any(|w| w.eq_ignore_ascii_case(needle))
+fn tokens_mention_theme(tokens: TokenStream) -> bool {
+    for tt in tokens {
+        match tt {
+            TokenTree::Ident(id) if contains_ascii_ci(&id.to_string(), "theme") => return true,
+            TokenTree::Literal(_) => {
+                if let Ok(s) = syn::parse2::<LitStr>(TokenStream::from(tt))
+                    && contains_ascii_ci(&s.value(), "theme")
+                {
+                    return true;
+                }
+            }
+            TokenTree::Group(g) if tokens_mention_theme(g.stream()) => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
-/// A rendered-tree attribute read of a theme value (`data_attr_of(.., "data-theme-mode")`),
-/// matched case-insensitively across single- or multi-line statements without allocating.
-pub fn is_theme_tree_scrape(stmt: &str) -> bool {
-    const CALL: &[u8] = b"data_attr_of";
-    let bytes = stmt.as_bytes();
-    let has_call = bytes.windows(CALL.len()).enumerate().any(|(i, w)| {
-        if !w.eq_ignore_ascii_case(CALL) {
-            return false;
+fn expr_mentions_theme(expr: &Expr) -> bool {
+    struct ThemeMention(bool);
+    impl<'ast> Visit<'ast> for ThemeMention {
+        fn visit_lit_str(&mut self, lit: &'ast LitStr) {
+            if contains_ascii_ci(&lit.value(), "theme") {
+                self.0 = true;
+            }
         }
-        let before_ok = bytes[..i]
-            .last()
-            .is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_');
-        let after = stmt[i + CALL.len()..].trim_start();
-        before_ok && after.starts_with('(')
-    });
-    has_call && contains_ascii_ci(stmt, b"theme")
+        fn visit_ident(&mut self, ident: &'ast Ident) {
+            if contains_ascii_ci(&ident.to_string(), "theme") {
+                self.0 = true;
+            }
+        }
+        fn visit_macro(&mut self, mac: &'ast Macro) {
+            if tokens_mention_theme(mac.tokens.clone()) {
+                self.0 = true;
+            }
+        }
+    }
+    let mut m = ThemeMention(false);
+    m.visit_expr(expr);
+    m.0
+}
+
+#[derive(Default)]
+struct TreeScrapeVisitor {
+    lines: Vec<usize>,
+}
+
+impl TreeScrapeVisitor {
+    fn visit_macro_tokens(&mut self, tokens: TokenStream) {
+        let parser = Punctuated::<Expr, Token![,]>::parse_terminated;
+        if let Ok(exprs) = syn::parse::Parser::parse2(parser, tokens.clone()) {
+            for expr in &exprs {
+                self.visit_expr(expr);
+            }
+            return;
+        }
+        if let Ok(stmts) = syn::parse::Parser::parse2(syn::Block::parse_within, tokens.clone()) {
+            for stmt in &stmts {
+                self.visit_stmt(stmt);
+            }
+            return;
+        }
+        let tts: Vec<TokenTree> = tokens.into_iter().collect();
+        for i in 0..tts.len() {
+            if let TokenTree::Ident(id) = &tts[i]
+                && id.to_string().eq_ignore_ascii_case("data_attr_of")
+                && let Some(TokenTree::Group(g)) = tts.get(i + 1)
+                && g.delimiter() == Delimiter::Parenthesis
+                && tokens_mention_theme(g.stream())
+            {
+                self.lines.push(id.span().start().line);
+            }
+            if let TokenTree::Group(g) = &tts[i] {
+                self.visit_macro_tokens(g.stream());
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for TreeScrapeVisitor {
+    fn visit_attribute(&mut self, _attr: &'ast Attribute) {}
+
+    fn visit_item(&mut self, item: &'ast Item) {
+        if solid_sinks::item_has_cfg_test(item) {
+            return;
+        }
+        visit::visit_item(self, item);
+    }
+
+    fn visit_impl_item(&mut self, item: &'ast ImplItem) {
+        if solid_sinks::impl_item_has_cfg_test(item) {
+            return;
+        }
+        visit::visit_impl_item(self, item);
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast ExprCall) {
+        if let Expr::Path(ep) = &*call.func
+            && ep
+                .path
+                .segments
+                .last()
+                .is_some_and(|s| s.ident.to_string().eq_ignore_ascii_case("data_attr_of"))
+            && call.args.iter().any(expr_mentions_theme)
+        {
+            self.lines.push(call.func.span().start().line);
+        }
+        visit::visit_expr_call(self, call);
+    }
+
+    fn visit_expr_method_call(&mut self, mc: &'ast ExprMethodCall) {
+        if mc.method.to_string().eq_ignore_ascii_case("data_attr_of")
+            && mc.args.iter().any(expr_mentions_theme)
+        {
+            self.lines.push(mc.method.span().start().line);
+        }
+        visit::visit_expr_method_call(self, mc);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast Macro) {
+        self.visit_macro_tokens(mac.tokens.clone());
+    }
+}
+
+/// 1-based line numbers of `data_attr_of(...)` calls whose arguments reference a theme attribute
+/// (case-insensitive, multi-line, raw-string and char-literal safe), skipping test-only items.
+pub fn theme_tree_scrape_lines(src: &str) -> Result<Vec<usize>, syn::Error> {
+    let file = syn::parse_file(src)?;
+    if crate::is_cfg_test_attr(&file.attrs) {
+        return Ok(Vec::new());
+    }
+    let mut visitor = TreeScrapeVisitor::default();
+    visitor.visit_file(&file);
+    visitor.lines.sort_unstable();
+    visitor.lines.dedup();
+    Ok(visitor.lines)
 }
 
 /// Hosts and examples read the mounted docs theme mode from its shared state, never by walking
@@ -339,13 +492,27 @@ pub fn check_no_theme_tree_scraping(idx: &RepoIndex) -> Vec<Violation> {
     files.extend(idx.rs_files_under("packages/framework"));
     for rel in files {
         let Some(text) = idx.read_text(&rel) else { continue };
-        for (n, stmt) in code_statements(&text) {
-            if is_theme_tree_scrape(&stmt) {
+        let lines: Vec<&str> = text.lines().collect();
+        match theme_tree_scrape_lines(&text) {
+            Ok(bad_lines) => {
+                for line_no in bad_lines {
+                    let snippet = lines.get(line_no.saturating_sub(1)).copied().unwrap_or("").trim();
+                    out.push(Violation::new(
+                        &rel,
+                        line_no,
+                        snippet,
+                        "theme mode scraped from the tree; read the mounted theme state",
+                    ));
+                }
+            }
+            Err(err) => {
+                let line_no = err.span().start().line;
+                let snippet = lines.get(line_no.saturating_sub(1)).copied().unwrap_or("").trim();
                 out.push(Violation::new(
                     &rel,
-                    n,
-                    stmt.trim(),
-                    "theme mode scraped from the tree; read the mounted theme state",
+                    line_no,
+                    snippet,
+                    format!("failed to parse source for theme tree-scrape check: {err}"),
                 ));
             }
         }
@@ -354,109 +521,4 @@ pub fn check_no_theme_tree_scraping(idx: &RepoIndex) -> Vec<Violation> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn color_literals_are_classified_by_kind() {
-        let css = Some("CSS color literal; use a `Theme` token");
-        let rgba = Some("hardcoded `ColorRgba`; use a `Theme` token");
-        let alloc = Some("per-render hex allocation; pass the `ColorRgba` or `Hex` itself");
-        assert_eq!(color_literal_problem(r#"style: "color: #0f172a;""#), css);
-        assert_eq!(color_literal_problem(r#"style: "color: #0f18;""#), css, "4-digit #rgba");
-        assert_eq!(color_literal_problem(r#"style: "color: rgba(0, 0, 0, 0.5);""#), css);
-        assert_eq!(color_literal_problem(r#"style: "fill: oklch(0.7 0.1 200);""#), css);
-        assert_eq!(color_literal_problem("let c = ColorRgba::rgb(1, 2, 3);"), rgba);
-        assert_eq!(color_literal_problem("let c = Rgba::rgb(1, 2, 3);"), rgba);
-        assert_eq!(color_literal_problem("let c = Rgba::rgba(1, 2, 3, 255);"), rgba);
-        assert_eq!(color_literal_problem("let c = ColorRgba::from_u32(0x0f172aff);"), rgba);
-        assert_eq!(color_literal_problem("let c = ColorRgba { r: 1, g: 2, b: 3, a: 255 };"), rgba);
-        assert_eq!(color_literal_problem("let c = nativeview_abi::ColorRgba { a: 28, ..t };"), rgba);
-        assert_eq!(color_literal_problem("let c = Rgba { r: 1, g: 2, b: 3, a: 255 };"), rgba);
-        assert_eq!(color_literal_problem("let s = t.text.hex().to_string();"), alloc);
-        assert_eq!(color_literal_problem("let s = t.text.hex().to_owned();"), alloc);
-        assert_eq!(color_literal_problem("struct DocsTheme;"), Some("stale pre-unification theme type"));
-    }
-
-    #[test]
-    fn identifiers_and_return_types_are_not_color_literals() {
-        for line in [
-            "accent_rgba: accent_rgba(AccentTheme::Cyan),",
-            "let x = to_rgb(v);",
-            "#[derive(Debug)]",
-            "let id = \"#abcdefg\";",
-            "let anchor = \"#install\";",
-            "pub fn bg() -> ColorRgba {",
-            "pub fn bg() -> nativeview_abi::ColorRgba {",
-            "pub struct ColorRgba {",
-            "impl ColorRgba {",
-            "impl From<u32> for Rgba {",
-        ] {
-            assert_eq!(color_literal_problem(line), None, "{line}");
-        }
-    }
-
-    #[test]
-    fn trailing_comments_are_stripped_outside_string_literals() {
-        assert_eq!(strip_line_comment("let c = t.bg; // was #fff"), "let c = t.bg; ");
-        assert_eq!(strip_line_comment(r#"let u = "https://x.dev"; // c"#), r#"let u = "https://x.dev"; "#);
-        assert_eq!(strip_line_comment(r#"let s = "a \" // b";"#), r#"let s = "a \" // b";"#);
-        let code = code_lines("// only\nlet a = 1; // note #fff\n\nlet b = 2;");
-        assert_eq!(code, vec![(2, "let a = 1; "), (4, "let b = 2;")]);
-    }
-
-    #[test]
-    fn cfg_test_items_are_skipped_while_production_code_is_kept() {
-        let src = r#"
-fn prod_before() {
-    let ok = 1;
-}
-
-#[cfg(test)]
-mod tests {
-    fn helper() {
-        let c = Rgba::rgb(1, 2, 3);
-        let _ = data_attr_of(store, root, "data-theme-mode");
-    }
-}
-
-#[cfg(all(test, feature = "extra"))]
-fn test_only_helper() {
-    let c = ColorRgba { r: 0, g: 0, b: 0, a: 255 };
-}
-
-fn prod_after() {
-    let bad = Rgba::rgb(9, 9, 11);
-}
-"#;
-        let lines = code_lines(src);
-        assert!(lines.iter().any(|(_, l)| l.contains("let ok = 1;")));
-        assert!(lines.iter().any(|(_, l)| l.contains("Rgba::rgb(9, 9, 11)")));
-        assert!(!lines.iter().any(|(_, l)| l.contains("Rgba::rgb(1, 2, 3)")));
-        assert!(!lines.iter().any(|(_, l)| l.contains("ColorRgba {")));
-        assert!(code_statements(src).iter().all(|(_, s)| !is_theme_tree_scrape(s)));
-    }
-
-    #[test]
-    fn theme_tree_scrapes_are_detected_multiline_and_case_insensitively() {
-        assert!(is_theme_tree_scrape(r#"let mode = data_attr_of(store, root, "data-theme-mode");"#));
-        assert!(!is_theme_tree_scrape(r#"let id = data_attr_of(store, root, "data-nv-id");"#));
-        assert!(!is_theme_tree_scrape("let mode = site.theme_mode.get();"));
-
-        let multiline = r#"
-fn scrape() {
-    let mode = data_attr_of(
-        store,
-        root,
-        "DATA-THEME-MODE",
-    );
-}
-"#;
-        let hits: Vec<_> = code_statements(multiline)
-            .into_iter()
-            .filter(|(_, s)| is_theme_tree_scrape(s))
-            .collect();
-        assert_eq!(hits.len(), 1, "expected 1 multiline scrape hit: {hits:?}");
-        assert_eq!(hits[0].0, 3, "start line should point at statement start");
-    }
-}
+mod tests;

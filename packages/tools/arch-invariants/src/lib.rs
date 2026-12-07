@@ -180,6 +180,11 @@ fn cfg_meta_is_test_only(meta: &syn::Meta) -> bool {
                 syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
             )
             .is_ok_and(|items| items.iter().any(cfg_meta_is_test_only)),
+        syn::Meta::List(list) if list.path.is_ident("any") => list
+            .parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            )
+            .is_ok_and(|items| !items.is_empty() && items.iter().all(cfg_meta_is_test_only)),
         _ => false,
     }
 }

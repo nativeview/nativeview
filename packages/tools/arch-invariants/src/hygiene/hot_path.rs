@@ -457,13 +457,6 @@ pub fn check_zero_overhead_component_dispatch(idx: &RepoIndex) -> Vec<Violation>
     violations
 }
 
-fn contains_ascii_ci(haystack: &str, needle: &[u8]) -> bool {
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .any(|w| w.eq_ignore_ascii_case(needle))
-}
-
 fn is_plugin_registry_ident(name: &str) -> bool {
     const EXACT: &[&str] = &[
         "plugins",
@@ -477,8 +470,8 @@ fn is_plugin_registry_ident(name: &str) -> bool {
         "plugin_systems",
     ];
     EXACT.iter().any(|&kw| name.eq_ignore_ascii_case(kw))
-        || ((contains_ascii_ci(name, b"table") || contains_ascii_ci(name, b"plugin"))
-            && contains_ascii_ci(name, b"registry"))
+        || ((super::contains_ascii_ci(name, "table") || super::contains_ascii_ci(name, "plugin"))
+            && super::contains_ascii_ci(name, "registry"))
 }
 
 fn expr_mentions_plugin_registry(expr: &syn::Expr) -> bool {

@@ -539,7 +539,7 @@ pub fn hex_literal_digit_counts(line: &str) -> impl Iterator<Item = usize> + '_ 
     })
 }
 
-fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
+pub(crate) fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
     let nb = needle.as_bytes();
     !nb.is_empty()
         && haystack

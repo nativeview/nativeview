@@ -29,6 +29,9 @@ pub enum Sink {
 /// bypass the guard.
 pub fn non_fill_solid_lines(src: &str) -> Result<Vec<usize>, syn::Error> {
     let file = syn::parse_file(src)?;
+    if crate::is_cfg_test_attr(&file.attrs) {
+        return Ok(Vec::new());
+    }
     let mut visitor = SolidVisitor::default();
     visitor.visit_file(&file);
     visitor.bad_lines.sort_unstable();
@@ -103,51 +106,19 @@ fn is_transparent_wrapper(name: &str) -> bool {
     )
 }
 
-fn cfg_meta_mentions_test(meta: &syn::meta::ParseNestedMeta<'_>) -> bool {
-    if meta.path.is_ident("test") {
-        return true;
-    }
-    if meta.path.is_ident("all") || meta.path.is_ident("any") {
-        let mut found = false;
-        let _ = meta.parse_nested_meta(|inner| {
-            if cfg_meta_mentions_test(&inner) {
-                found = true;
-            }
-            Ok(())
-        });
-        return found;
-    }
-    false
+pub(super) fn item_has_cfg_test(item: &Item) -> bool {
+    crate::source_files::item_attrs(item).is_some_and(crate::is_cfg_test_attr)
 }
 
-pub(super) fn item_has_cfg_test(item: &Item) -> bool {
+pub(super) fn impl_item_has_cfg_test(item: &syn::ImplItem) -> bool {
     let attrs: &[Attribute] = match item {
-        Item::Const(i) => &i.attrs,
-        Item::Enum(i) => &i.attrs,
-        Item::Fn(i) => &i.attrs,
-        Item::Impl(i) => &i.attrs,
-        Item::Macro(i) => &i.attrs,
-        Item::Mod(i) => &i.attrs,
-        Item::Static(i) => &i.attrs,
-        Item::Struct(i) => &i.attrs,
-        Item::Trait(i) => &i.attrs,
-        Item::Type(i) => &i.attrs,
-        Item::Use(i) => &i.attrs,
+        syn::ImplItem::Const(i) => &i.attrs,
+        syn::ImplItem::Fn(i) => &i.attrs,
+        syn::ImplItem::Macro(i) => &i.attrs,
+        syn::ImplItem::Type(i) => &i.attrs,
         _ => &[],
     };
-    attrs.iter().any(|a| {
-        if !a.path().is_ident("cfg") {
-            return false;
-        }
-        let mut found = false;
-        let _ = a.parse_nested_meta(|meta| {
-            if cfg_meta_mentions_test(&meta) {
-                found = true;
-            }
-            Ok(())
-        });
-        found
-    })
+    crate::is_cfg_test_attr(attrs)
 }
 
 fn pat_ident(pat: &Pat) -> Option<String> {
@@ -455,6 +426,13 @@ impl<'ast> Visit<'ast> for SolidVisitor {
             return;
         }
         visit::visit_item(self, item);
+    }
+
+    fn visit_impl_item(&mut self, item: &'ast syn::ImplItem) {
+        if impl_item_has_cfg_test(item) {
+            return;
+        }
+        visit::visit_impl_item(self, item);
     }
 
     fn visit_expr_field(&mut self, ef: &'ast ExprField) {
