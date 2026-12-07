@@ -19,10 +19,12 @@ pub struct DocsHostServices {
 }
 
 impl DocsHostServices {
+    /// Creates an empty host-services bundle with no registered platform backends.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Wraps `slots` with a fresh [`TypedEventBus`].
     pub fn from_slots(slots: ServiceSlots) -> Self {
         Self {
             slots,
@@ -30,6 +32,7 @@ impl DocsHostServices {
         }
     }
 
+    /// Combines an existing [`ServiceSlots`] registry and shared [`TypedEventBus`].
     pub fn from_parts(slots: ServiceSlots, typed_events: Arc<TypedEventBus>) -> Self {
         Self {
             slots,
@@ -37,21 +40,25 @@ impl DocsHostServices {
         }
     }
 
+    /// Shared reference to the underlying [`ServiceSlots`].
     #[inline]
     pub fn slots(&self) -> &ServiceSlots {
         &self.slots
     }
 
+    /// Shared reference to the underlying [`TypedEventBus`].
     #[inline]
     pub fn typed_events(&self) -> &TypedEventBus {
         &self.typed_events
     }
 
+    /// Returns the registered [`ClipboardService`], if available on this host.
     #[inline]
     pub fn clipboard(&self) -> Option<&ClipboardService> {
         self.slots.get::<ClipboardService>()
     }
 
+    /// Returns the registered [`SystemEnvService`], if available on this host.
     #[inline]
     pub fn system_env(&self) -> Option<&SystemEnvService> {
         self.slots.get::<SystemEnvService>()
@@ -66,14 +73,17 @@ impl DocsHostServices {
 pub struct ThemeModeCell(Arc<AtomicU8>);
 
 impl ThemeModeCell {
+    /// Creates a new cell initialized to `mode`.
     pub fn new(mode: ThemeMode) -> Self {
         Self(Arc::new(AtomicU8::new(mode.as_u8())))
     }
 
+    /// Reads the stored [`ThemeMode`].
     pub fn get(&self) -> ThemeMode {
         ThemeMode::from_u8(self.0.load(Ordering::Relaxed))
     }
 
+    /// Stores a new [`ThemeMode`].
     pub fn set(&self, mode: ThemeMode) {
         self.0.store(mode.as_u8(), Ordering::Relaxed);
     }
@@ -138,11 +148,15 @@ pub const fn syntax_color(syntax: &Syntax, kind: MdxTokenKind) -> ColorRgba {
 /// Semantic tone plus badge label and glyph for a `:::callout` / `<Callout>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CalloutTone {
+    /// Semantic surface, border, and foreground color bundle.
     pub colors: Tone,
+    /// Uppercase badge text (e.g. `"TIP"`, `"WARNING"`).
     pub label: &'static str,
+    /// Leading indicator glyph.
     pub icon: &'static str,
 }
 
+/// Resolves the semantic [`CalloutTone`] for `kind` from `theme`.
 pub const fn callout_tone(theme: &Theme, kind: CalloutKind) -> CalloutTone {
     let s = &theme.status;
     let (colors, label, icon) = match kind {

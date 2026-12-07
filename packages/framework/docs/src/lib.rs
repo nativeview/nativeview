@@ -1,11 +1,70 @@
-//! Reusable Fumadocs × Linear documentation framework (`nativeview-docs`) built 100% on
-//! `nativeview-view`, `nativeview-ui`, `nativeview-router`, `nativeview-host-services`,
-//! `nativeview-clipboard`, `nativeview-system-env`, and `nativeview-mdx`.
+//! Fumadocs-inspired documentation site framework built natively on Native View Engine.
 //!
-//! The exact same compiled docs application renders cleanly for Web SSR + Progressive Hydration
-//! as well as Native Desktop/Mobile hosts (`nativeview-skia-shell`, macOS, Windows, iOS, Android).
+//! `nativeview-docs` renders a responsive 3-column documentation shell — sticky navbar,
+//! collapsible sidebar, article renderer, scroll-spy "On This Page" table of contents, `⌘K`
+//! full-text search modal, clipboard copy buttons with timed reset, and interactive live
+//! playgrounds — identically across Web SSR + progressive hydration and native Desktop/Mobile
+//! hosts. Re-exported from the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate
+//! as `nativeview::docs` (behind the `docs` feature).
+//!
+//! ![Native View Docs & OKLCH Theme Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//!
+//! ## Quick Start
+//!
+//! Add `nativeview-docs` directly or enable `features = ["docs"]` on `nativeview`:
+//!
+//! ```toml
+//! [dependencies]
+//! nativeview-docs = "0.1"
+//! ```
+//!
+//! Compile a site with `nativeview-mdx`, configure [`DocsSiteConfig`], register interactive
+//! playgrounds via [`PlaygroundRegistry`], and mount a [`ReactiveSurface`] with
+//! [`create_docs_surface`]:
+//!
+//! ```rust
+//! use std::sync::Arc;
+//! use nativeview_abi::SurfaceId;
+//! use nativeview_docs::{
+//!     DocsHostServices, DocsRoute, DocsSiteConfig, PlaygroundRegistry, create_docs_surface,
+//! };
+//! use nativeview_mdx::{CompileOptions, SiteSource, compile_site};
+//!
+//! let mut source = SiteSource::new();
+//! source.insert("index.mdx", "---\ntitle: Welcome\n---\n\n# Welcome\n\nHello docs!");
+//! let site = Arc::new(compile_site(&source, &CompileOptions::default()));
+//!
+//! let config = DocsSiteConfig::new("My Docs")
+//!     .with_tagline("Fast cross-platform docs");
+//! let route = DocsRoute::new("/getting-started/");
+//! assert_eq!(route.as_str(), "/getting-started");
+//!
+//! let _surface = create_docs_surface(
+//!     SurfaceId::ROOT,
+//!     config,
+//!     site,
+//!     Arc::new(PlaygroundRegistry::new()),
+//!     DocsHostServices::new(),
+//! );
+//! ```
+//!
+//! ## Architecture & Key Modules
+//!
+//! - **Entrypoints**: [`DocsApp`], [`create_docs_surface`], [`create_docs_surface_at_route`],
+//!   [`create_docs_surface_with_viewport`], and [`create_docs_surface_with_pages`].
+//! - **Configuration & Routes** ([`config`], [`route`]): [`DocsSiteConfig`], [`DocsNavSection`],
+//!   and normalized [`DocsRoute`].
+//! - **Application State & Hooks** ([`state`], [`hooks`], [`scroll_spy`], [`search_helpers`]):
+//!   [`DocsAppState`], fine-grained [`DocsState`], host-thread-safe [`DocsStateHandle`], and
+//!   cross-platform [`DocsScrollSpyState`].
+//! - **Shell & AST Rendering** ([`shell`], [`render`], [`registry`], [`theme`]): [`DocsShell`],
+//!   [`DocsNavbar`], [`DocsSidebar`], [`DocsToc`], [`SearchModal`], [`PlaygroundRegistry`],
+//!   [`CustomPageRegistry`], and [`DocsHostServices`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod config;

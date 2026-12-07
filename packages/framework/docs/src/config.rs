@@ -113,28 +113,33 @@ impl DocsSiteConfig {
         }
     }
 
+    /// Sets the short site tagline.
     pub fn with_tagline(mut self, tagline: impl Into<String>) -> Self {
         self.site_tagline = tagline.into();
         self
     }
 
+    /// Sets the compact brand monogram or glyph shown beside the site title.
     pub fn with_brand_mark(mut self, mark: impl Into<String>) -> Self {
         self.brand_mark = mark.into();
         self
     }
 
+    /// Sets the optional GitHub repository URL shown in the navbar.
     pub fn with_github_repo(mut self, url: impl Into<String>) -> Self {
         let s = url.into();
         self.github_repo_url = (!s.trim().is_empty()).then_some(s);
         self
     }
 
+    /// Sets the optional base URL for "Edit this page" footer links.
     pub fn with_edit_base_url(mut self, url: impl Into<String>) -> Self {
         let s = url.into();
         self.edit_base_url = (!s.trim().is_empty()).then_some(s);
         self
     }
 
+    /// Sets the deployment base path prefix (e.g. `"/nativeview"`).
     pub fn with_base_path(mut self, base_path: impl Into<String>) -> Self {
         self.base_path = normalize_base_path(&base_path.into());
         self
@@ -148,26 +153,31 @@ impl DocsSiteConfig {
         self
     }
 
+    /// Sets the fallback scheme when the host reports no OS color scheme.
     pub fn with_default_dark(mut self, default_dark: bool) -> Self {
         self.default_dark = default_dark;
         self
     }
 
+    /// Sets the delay in milliseconds before `"Copied"` button feedback resets.
     pub fn with_copy_reset_ms(mut self, ms: u32) -> Self {
         self.copy_reset_ms = ms;
         self
     }
 
+    /// Attaches a caller-owned [`DocsStateHandle`] to bind when mounted.
     pub fn with_state_handle(mut self, state_handle: DocsStateHandle) -> Self {
         self.state_handle = state_handle;
         self
     }
 
+    /// Replaces the top-bar navigation sections list.
     pub fn with_sections(mut self, sections: Vec<DocsNavSection>) -> Self {
         self.sections = sections;
         self
     }
 
+    /// Appends a single top-bar navigation section.
     pub fn add_section(mut self, section: DocsNavSection) -> Self {
         self.sections.push(section);
         self

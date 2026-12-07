@@ -1,5 +1,7 @@
 //! Reactive documentation application state, zero-alloc search scratch, and responsive breakpoints.
 
+mod viewport;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
@@ -19,97 +21,26 @@ use crate::route::DocsRoute;
 use crate::scroll_spy::DocsScrollSpyState;
 use crate::theme::{DocsHostServices, ThemeModeCell, docs_theme_config, system_appearance};
 
-/// Viewport width threshold (pt) below which the sidebar collapses into a slide-over drawer.
-pub const MOBILE_BREAKPOINT_PT: f32 = 960.0;
-
-/// Viewport width threshold (pt) below which the sticky right "On This Page" TOC hides.
-pub const TOC_BREAKPOINT_PT: f32 = 1200.0;
-
-/// Provenance of the active [`SearchIndex`] backing `⌘K` search.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SearchIndexSource {
-    #[default]
-    Embedded,
-    BinaryFetched,
-    Custom,
-}
-
-impl SearchIndexSource {
-    #[inline]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Embedded => "embedded",
-            Self::BinaryFetched => "binary-fetched",
-            Self::Custom => "custom",
-        }
-    }
-}
-
-/// Logical viewport dimensions driving the responsive 3-column Fumadocs shell.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DocsViewport {
-    pub width: f32,
-    pub height: f32,
-}
-
-impl Default for DocsViewport {
-    fn default() -> Self {
-        Self::desktop_default()
-    }
-}
-
-impl DocsViewport {
-    pub const fn new(width: f32, height: f32) -> Self {
-        Self { width, height }
-    }
-
-    pub const fn desktop_default() -> Self {
-        Self {
-            width: 1280.0,
-            height: 800.0,
-        }
-    }
-
-    pub const fn mobile_default() -> Self {
-        Self {
-            width: 390.0,
-            height: 844.0,
-        }
-    }
-
-    /// True when the viewport collapses the left sidebar into a mobile drawer (`< 960pt`).
-    pub fn is_mobile(&self) -> bool {
-        self.width < MOBILE_BREAKPOINT_PT
-    }
-
-    /// True when the sticky right "On This Page" TOC should render (`>= 1200pt`).
-    pub fn show_toc(&self) -> bool {
-        self.width >= TOC_BREAKPOINT_PT
-    }
-
-    /// Diagnostic label emitted on the root node as `"viewport-mode"`.
-    pub fn mode_label(&self) -> &'static str {
-        if self.is_mobile() {
-            "mobile"
-        } else if self.show_toc() {
-            "desktop"
-        } else {
-            "tablet"
-        }
-    }
-}
+pub use viewport::{DocsViewport, MOBILE_BREAKPOINT_PT, SearchIndexSource, TOC_BREAKPOINT_PT};
 
 /// Complete reactive state for a mounted `nativeview-docs` application surface.
 #[derive(Clone)]
 pub struct DocsAppState {
+    /// Compiled MDX documentation site (pages, sidebar navigation, and pagination).
     pub site: Arc<CompiledSite>,
+    /// Active full-text search index queried by the `⌘K` search modal.
     pub search_index: Arc<SearchIndex>,
     search_index_source: SearchIndexSource,
     search_scratch: Arc<Mutex<SearchQueryScratch>>,
+    /// Site title, prefixes, navigation sections, and host handle configuration.
     pub config: DocsSiteConfig,
+    /// Registry of live interactive playgrounds referenced by `:::demo` / `<LiveDemo>`.
     pub playgrounds: Arc<PlaygroundRegistry>,
+    /// Registry of full-bleed custom routes sharing the global navbar and search modal.
     pub custom_pages: Arc<CustomPageRegistry>,
+    /// Host clipboard, linking, and system-env service bundle.
     pub host_services: DocsHostServices,
+    /// Currently active normalized documentation route.
     pub active_route: DocsRoute,
     /// The user's color-scheme preference (`ThemeMode::System` follows the OS), shared with the
     /// host across surface rebuilds via [`Self::with_theme_mode`].
@@ -118,17 +49,29 @@ pub struct DocsAppState {
     pub appearance: Appearance,
     /// Last known sanitized host Dynamic Type multiplier (`nativeview-system-env`).
     pub text_scale: f32,
+    /// Current logical viewport dimensions.
     pub viewport: DocsViewport,
+    /// Whether the mobile slide-over sidebar drawer is currently open.
     pub mobile_drawer_open: bool,
+    /// Slugs of sidebar folders currently collapsed by the user.
     pub collapsed_folders: BTreeSet<String>,
+    /// Whether the global `⌘K` search modal is currently open.
     pub search_open: bool,
+    /// Current query text in the search modal input.
     pub search_query: String,
+    /// Zero-based index of the highlighted result in the search modal.
     pub search_selected: usize,
+    /// Active tab label per `:::tabs` / `<Tabs>` group key.
     pub active_tabs: BTreeMap<String, String>,
+    /// Key of the code block currently showing `"Copied"` feedback.
     pub copied_code_key: Option<String>,
+    /// Monotonic sequence number bumped on every code copy action.
     pub copied_code_seq: u64,
+    /// Currently active ToC heading anchor slug.
     pub active_anchor: Option<String>,
+    /// Monotonic sequence number bumped on explicit anchor navigation.
     pub anchor_nav_seq: u64,
+    /// Cross-platform scroll-spy and declarative jump state.
     pub scroll_spy: DocsScrollSpyState,
 }
 
@@ -395,6 +338,7 @@ impl DocsAppState {
         }
     }
 
+    /// Returns `true` if the sidebar folder identified by `slug` is currently collapsed.
     pub fn is_folder_collapsed(&self, slug: &str) -> bool {
         self.collapsed_folders.contains(slug)
     }
@@ -640,4 +584,3 @@ fn find_breadcrumbs(
     }
     false
 }
-

@@ -41,16 +41,19 @@ impl PlaygroundMeta {
         }
     }
 
+    /// Sets the optional playground subtitle or caption.
     pub fn with_description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(description.into());
         self
     }
 
+    /// Overrides the syntax highlighting language tag for the `Code` tab.
     pub fn with_language(mut self, language: impl Into<String>) -> Self {
         self.language = language.into();
         self
     }
 
+    /// Sets the default preview height in logical points.
     pub fn with_default_height(mut self, height: u32) -> Self {
         self.default_height = Some(height);
         self
@@ -63,7 +66,9 @@ pub type PlaygroundRenderer = Arc<dyn Fn() -> AnyView + Send + Sync>;
 /// Registered interactive playground entry combining metadata and its view renderer.
 #[derive(Clone)]
 pub struct PlaygroundEntry {
+    /// Display and source-code metadata for this playground.
     pub meta: PlaygroundMeta,
+    /// View factory rendering the live interactive preview.
     pub render: PlaygroundRenderer,
 }
 
@@ -93,6 +98,7 @@ impl fmt::Debug for PlaygroundRegistry {
 }
 
 impl PlaygroundRegistry {
+    /// Creates an empty playground registry.
     pub fn new() -> Self {
         Self::default()
     }
@@ -134,18 +140,22 @@ impl PlaygroundRegistry {
         self.entries.get(id)
     }
 
+    /// Returns `true` if a playground with `id` is registered.
     pub fn contains(&self, id: &str) -> bool {
         self.entries.contains_key(id)
     }
 
+    /// Number of registered playgrounds.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Returns `true` if no playgrounds are registered.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    /// Sorted list of all registered playground IDs.
     pub fn ids(&self) -> Vec<&str> {
         self.entries.keys().map(String::as_str).collect()
     }
@@ -171,6 +181,7 @@ impl fmt::Debug for CustomPageRegistry {
 }
 
 impl CustomPageRegistry {
+    /// Creates an empty custom-page registry.
     pub fn new() -> Self {
         Self::default()
     }
@@ -198,14 +209,17 @@ impl CustomPageRegistry {
         self.entries.contains_key(&normalize_route(route))
     }
 
+    /// Number of registered custom page routes.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Returns `true` if no custom page routes are registered.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    /// Sorted list of all registered normalized routes.
     pub fn routes(&self) -> Vec<&str> {
         self.entries.keys().map(String::as_str).collect()
     }

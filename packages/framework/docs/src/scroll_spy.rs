@@ -250,21 +250,25 @@ impl DocsScrollSpyState {
         (self.requested_scroll_y, self.requested_scroll_seq)
     }
 
+    /// Current vertical scroll offset in logical points.
     #[inline]
     pub const fn scroll_y(&self) -> f32 {
         self.scroll_y
     }
 
+    /// Last measured scrollable content height in logical points.
     #[inline]
     pub const fn content_height(&self) -> f32 {
         self.content_height
     }
 
+    /// Last measured scroll container viewport height in logical points.
     #[inline]
     pub const fn viewport_height(&self) -> f32 {
         self.viewport_height
     }
 
+    /// Number of measured ToC headings currently tracked for scroll-spy.
     #[inline]
     pub fn heading_count(&self) -> usize {
         self.heading_content_y.len()

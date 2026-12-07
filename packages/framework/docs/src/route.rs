@@ -11,6 +11,16 @@ use crate::config::normalize_base_path;
 ///
 /// Paths are normalized via [`nativeview_mdx::normalize_route`], stripping query parameters,
 /// `#fragment` anchors, and trailing slashes while guaranteeing a leading `'/'`.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_docs::DocsRoute;
+///
+/// let route = DocsRoute::new("/guides/routing/#anchors");
+/// assert_eq!(route.as_str(), "/guides/routing");
+/// assert_eq!(route.href("/docs"), "/docs/guides/routing");
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DocsRoute(pub String);
 

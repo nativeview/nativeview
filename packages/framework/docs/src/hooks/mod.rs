@@ -1,13 +1,11 @@
 //! Reactive hooks, fine-grained [`ReactiveStore`] signals, router bridge helpers, and
 //! thread-safe host handle for [`DocsState`].
 
-use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+mod handle;
 
 use nativeview_interop::traits::reactive::use_trait_store;
 use nativeview_interop::traits::TextScale;
-use nativeview_mdx::{CompiledPage, PrevNext, SearchHit, SearchIndex, SearchIndexError};
+use nativeview_mdx::{CompiledPage, PrevNext, SearchHit};
 use nativeview_reactive::{
     batch, create_effect, on_cleanup, try_use_context, untrack, use_shared_signal, FlatStr,
     SharedSignal, SharedSignalHandle, StoredValue,
@@ -23,32 +21,52 @@ use crate::route::DocsRoute;
 use crate::state::{DocsAppState, DocsViewport, SearchIndexSource};
 use crate::theme::{docs_theme_config, snapshot_appearance};
 
+pub use handle::DocsStateHandle;
+
 /// Fine-grained reactive UI projection of [`DocsAppState`] via `#[derive(ReactiveStore)]`.
 ///
 /// Each field has its own reactive signal/trigger so updating `search_query`, `active_anchor`,
 /// `copied_code_key`, or `mobile_drawer_open` notifies strictly its dependent views.
 #[derive(ReactiveStore)]
 pub struct DocsUiSignals {
+    /// Active normalized route path.
     pub route: FlatStr,
+    /// Whether the `⌘K` search modal is open.
     pub search_open: bool,
+    /// Current text entered in the search input.
     pub search_query: FlatStr,
+    /// Zero-based selected search hit index.
     pub search_selected: u32,
+    /// Whether the mobile slide-over sidebar drawer is open.
     pub mobile_drawer_open: bool,
+    /// Monotonic counter bumped whenever a code block is copied.
     pub copied_code_seq: u64,
+    /// Monotonic counter bumped whenever an anchor jump is triggered.
     pub anchor_nav_seq: u64,
+    /// Monotonic sequence number for declarative scroll requests.
     pub requested_scroll_seq: u32,
+    /// Encoded [`ThemeMode`] preference byte.
     pub theme_mode_u8: u8,
+    /// Sanitized host Dynamic Type text scale multiplier.
     pub text_scale: f32,
+    /// Revision counter bumped when an active tab changes.
     pub tabs_rev: u64,
+    /// Revision counter bumped when a sidebar folder toggles.
     pub folders_rev: u64,
+    /// Revision counter bumped when the search index is replaced.
     pub search_index_rev: u64,
+    /// Revision counter bumped when viewport dimensions change.
     pub viewport_rev: u64,
+    /// Last known host color scheme and contrast appearance.
     #[ephemeral]
     pub appearance: Appearance,
+    /// Currently active ToC heading anchor slug.
     #[ephemeral]
     pub active_anchor: Option<String>,
+    /// Key of the code block currently displaying `"Copied"` feedback.
     #[ephemeral]
     pub copied_code_key: Option<String>,
+    /// Target vertical scroll offset for the latest scroll request.
     #[ephemeral]
     pub requested_scroll_y: Option<f32>,
 }
@@ -62,6 +80,7 @@ pub struct DocsUiSignals {
 pub struct DocsState {
     shared: StoredValue<SharedSignal<DocsAppState>>,
     handle: StoredValue<SharedSignalHandle<DocsAppState>>,
+    /// Fine-grained reactive field signals synchronized from the backing [`DocsAppState`].
     pub signals: DocsUiSignalsStore,
 }
 
@@ -315,39 +334,48 @@ impl DocsState {
         self.with_untracked(|s| s.playgrounds.get(id).cloned())
     }
 
+    /// Sets the user's preferred [`ThemeMode`].
     pub fn set_theme_mode(&self, mode: ThemeMode) {
         self.update(|s| s.set_theme_mode(mode));
     }
 
+    /// Toggles the mobile sidebar drawer open or closed.
     pub fn toggle_mobile_drawer(&self) {
         self.update(DocsAppState::toggle_mobile_drawer);
     }
 
+    /// Explicitly opens or closes the mobile sidebar drawer.
     pub fn set_mobile_drawer(&self, open: bool) {
         self.update(|s| s.set_mobile_drawer(open));
     }
 
+    /// Toggles the collapsed state of a sidebar folder by slug.
     pub fn toggle_folder(&self, slug: &str) {
         self.update(|s| s.toggle_folder(slug));
         self.bump_folders_rev();
     }
 
+    /// Opens the global `⌘K` search modal.
     pub fn open_search(&self) {
         self.update(DocsAppState::open_search);
     }
 
+    /// Closes the global `⌘K` search modal.
     pub fn close_search(&self) {
         self.update(DocsAppState::close_search);
     }
 
+    /// Updates the search modal query string and resets hit selection to `0`.
     pub fn set_search_query(&self, query: String) {
         self.update(|s| s.set_search_query(query));
     }
 
+    /// Moves the highlighted search result cursor by `delta` with wrap-around.
     pub fn move_search_selection(&self, delta: isize, result_count: usize) {
         self.update(|s| s.move_search_selection(delta, result_count));
     }
 
+    /// Sets the active tab value for `group_key` and notifies tab subscribers.
     pub fn set_active_tab(&self, group_key: impl Into<String>, value: impl Into<String>) {
         self.update(|s| s.set_active_tab(group_key, value));
         self.bump_tabs_rev();
@@ -360,6 +388,7 @@ impl DocsState {
         (y, seq)
     }
 
+    /// Copies `code` to the host clipboard and marks `block_key` as copied.
     pub fn copy_code(&self, block_key: &str, code: &str) -> bool {
         self.update(|s| s.copy_code(block_key, code))
     }
@@ -419,117 +448,6 @@ impl DocsState {
     }
 }
 
-static NEXT_BIND_TOKEN: AtomicU64 = AtomicU64::new(1);
-
-type BoundDocsSignal = (u64, SharedSignal<DocsAppState>);
-
-/// Thread-safe handle bound to the mounted [`DocsState`] so hosts can inject fetched binary
-/// `search.nv-idx` buffers, update scroll-spy active headings, or clear timed copy indicators.
-#[derive(Clone, Default)]
-pub struct DocsStateHandle(Arc<Mutex<Option<BoundDocsSignal>>>);
-
-impl fmt::Debug for DocsStateHandle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("DocsStateHandle").finish_non_exhaustive()
-    }
-}
-
-impl PartialEq for DocsStateHandle {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for DocsStateHandle {}
-
-impl DocsStateHandle {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub(crate) fn bind(&self, state: SharedSignal<DocsAppState>) -> u64 {
-        let token = NEXT_BIND_TOKEN.fetch_add(1, Ordering::Relaxed);
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((token, state));
-        token
-    }
-
-    pub(crate) fn unbind_if_same(&self, token: u64) {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.as_ref().is_some_and(|(t, _)| *t == token) {
-            *slot = None;
-        }
-    }
-
-    pub fn read_with<R>(&self, f: impl FnOnce(&DocsAppState) -> R) -> Option<R> {
-        let sig = self
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .map(|(_, s)| s.clone())?;
-        Some(sig.with(f))
-    }
-
-    pub fn write_with<R>(&self, f: impl FnOnce(&mut DocsAppState) -> R) -> Option<R> {
-        let sig = self
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-            .map(|(_, s)| s.clone())?;
-        Some(sig.with_mut(f))
-    }
-
-    pub fn load_search_index_bytes(&self, bytes: &[u8]) -> Option<Result<usize, SearchIndexError>> {
-        self.write_with(|s| s.load_search_index_bytes(bytes))
-    }
-
-    pub fn replace_search_index(
-        &self,
-        index: Arc<SearchIndex>,
-        source: SearchIndexSource,
-    ) -> bool {
-        self.write_with(|s| s.replace_search_index(index, source))
-            .is_some()
-    }
-
-    pub fn set_scroll_spy_anchor(&self, anchor: Option<String>) -> bool {
-        let changed = self
-            .read_with(|s| s.active_anchor != anchor)
-            .unwrap_or(false);
-        if !changed {
-            return false;
-        }
-        self.write_with(|s| s.set_scroll_spy_anchor(anchor))
-            .unwrap_or(false)
-    }
-
-    pub fn set_scroll_spy_layout(
-        &self,
-        viewport_height: f32,
-        headings: Vec<(String, f32)>,
-    ) -> bool {
-        self.write_with(|s| s.set_scroll_spy_layout(viewport_height, headings))
-            .unwrap_or(false)
-    }
-
-    pub fn navigate_to_anchor(&self, anchor: String) -> bool {
-        self.write_with(|s| s.navigate_with_anchor(None, Some(anchor)))
-            .is_some()
-    }
-
-    pub fn clear_copied_code_if_seq(&self, seq: u64) -> bool {
-        let should_clear = self
-            .read_with(|s| s.copied_code_seq == seq && s.copied_code_key.is_some())
-            .unwrap_or(false);
-        if !should_clear {
-            return false;
-        }
-        self.write_with(|s| s.clear_copied_code_if_seq(seq))
-            .unwrap_or(false)
-    }
-}
-
 /// Fallible lookup of the enclosing [`DocsState`].
 #[inline]
 pub fn try_use_docs_state() -> Option<DocsState> {
@@ -558,8 +476,6 @@ pub fn use_follow_os_appearance(state: DocsState) {
         let _ = store.set::<TextScale>(initial_scale);
     }
 
-    // Track external writes through `SharedSignal` (from `DocsStateHandle` or `SystemEnvBridge`)
-    // and fan them out into the fine-grained `DocsUiSignalsStore` fields + `TextScale` trait.
     let last_search_src = std::cell::Cell::new(state.with_untracked(DocsAppState::search_index_source));
     let last_viewport = std::cell::Cell::new(state.with_untracked(|s| s.viewport));
     create_effect(move || {
