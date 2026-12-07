@@ -52,19 +52,21 @@ pub const fn interval_us_from_millihertz(millihertz: u32) -> u32 {
 ///
 /// Maps directly onto Apple `CAFrameRateRange` (`CADisplayLink.preferredFrameRateRange`),
 /// Android `View.setRequestedFrameRate` / `Surface.setFrameRate`, and desktop VRR pacers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 #[repr(u8)]
 pub enum FrameRateHint {
     /// No continuous animation is active; pacer pauses (0% idle CPU / battery).
     #[default]
     Idle = 0,
+    /// Low-energy ambient animation or hysteresis-stepped-down VRR cadence (`24–30 Hz`).
+    Low = 1,
     /// Low-frequency timed or settled UI updates (`30–60 Hz`, preferring `60 Hz`).
-    Default = 1,
+    Default = 2,
     /// Continuous gesture, scroll, spring, or animation demand (`80–120 Hz`, preferring `120 Hz`
     /// on ProMotion / high-refresh displays; OS clamps automatically to panel maximum).
-    High = 2,
-    /// Low-energy ambient animation or hysteresis-stepped-down VRR cadence (`24–30 Hz`).
-    Low = 3,
+    High = 3,
+    /// Ultra-high-refresh desktop / gaming / 240 Hz stylus displays (`120–240 Hz`).
+    Ultra = 4,
 }
 
 impl FrameRateHint {
@@ -74,7 +76,8 @@ impl FrameRateHint {
         match tier {
             VrrTier::Idle24Hz | VrrTier::LowPower30Hz => Self::Low,
             VrrTier::Standard60Hz => Self::Default,
-            VrrTier::Smooth90Hz | VrrTier::ProMotion120Hz | VrrTier::Ultra240Hz => Self::High,
+            VrrTier::Smooth90Hz | VrrTier::ProMotion120Hz => Self::High,
+            VrrTier::Ultra240Hz => Self::Ultra,
         }
     }
 
@@ -99,6 +102,7 @@ impl FrameRateHint {
             Self::Low => (24.0, 30.0, 30.0),
             Self::Default => (30.0, 60.0, 60.0),
             Self::High => (80.0, 120.0, 120.0),
+            Self::Ultra => (120.0, 240.0, 240.0),
         }
     }
 }
@@ -332,9 +336,10 @@ impl ManualVsyncHandle {
     #[inline]
     pub fn frame_rate_hint(&self) -> FrameRateHint {
         match self.state.frame_rate_hint.load(Ordering::Acquire) {
-            1 => FrameRateHint::Default,
-            2 => FrameRateHint::High,
-            3 => FrameRateHint::Low,
+            1 => FrameRateHint::Low,
+            2 => FrameRateHint::Default,
+            3 => FrameRateHint::High,
+            4 => FrameRateHint::Ultra,
             _ => FrameRateHint::Idle,
         }
     }

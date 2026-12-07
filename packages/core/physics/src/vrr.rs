@@ -6,7 +6,40 @@
 //! All types are small `Copy` structs evaluated internally in `f64` for exact step-size and
 //! microsecond-clock precision with zero heap allocations.
 
-use crate::{non_negative_or, positive_or};
+use crate::{finite_or, non_negative_or, positive_or};
+
+/// Minimum accepted inter-sample delta (µs) for touch velocity estimation (4 kHz ceiling).
+const MIN_TOUCH_DT_US: u64 = 250;
+/// Maximum finite instantaneous touch speed ceiling (dp/s) preventing `f32` overflow/Inf.
+const MAX_TOUCH_SPEED_DP_PER_S: f64 = 50_000.0;
+
+#[inline]
+const fn clamp_f32(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo {
+        lo
+    } else if v > hi {
+        hi
+    } else {
+        v
+    }
+}
+
+/// Sanitizes display refresh bounds by validating `max_hz` first, then clamping `min_hz <= max_hz`
+/// so an invalid or oversized `min_hz` can never inflate a 60 Hz panel to 120 Hz.
+#[inline]
+const fn sanitize_display_hz_bounds(min_hz: f32, max_hz: f32) -> (f32, f32) {
+    let hi = if max_hz.is_finite() && max_hz > 0.0 {
+        clamp_f32(max_hz, 1.0, 480.0)
+    } else {
+        60.0
+    };
+    let lo = if min_hz.is_finite() && min_hz > 0.0 {
+        clamp_f32(min_hz, 1.0, hi)
+    } else {
+        clamp_f32(24.0, 1.0, hi)
+    };
+    (lo, hi)
+}
 
 /// Discrete variable refresh rate (VRR) pacing tier matching Apple ProMotion (`CAFrameRateRange`),
 /// Android `FrameRateCategory` / `Surface.setFrameRate`, and desktop VRR displays.
@@ -55,16 +88,52 @@ impl VrrTier {
         }
     }
 
+    /// Returns the highest [`VrrTier`] supported by a panel with peak refresh `max_display_hz`.
+    #[inline]
+    pub const fn max_for_display_hz(max_display_hz: f32) -> Self {
+        let (_, hi) = sanitize_display_hz_bounds(24.0, max_display_hz);
+        if hi >= 200.0 {
+            Self::Ultra240Hz
+        } else if hi >= 110.0 {
+            Self::ProMotion120Hz
+        } else if hi >= 85.0 {
+            Self::Smooth90Hz
+        } else if hi >= 55.0 {
+            Self::Standard60Hz
+        } else if hi >= 28.0 {
+            Self::LowPower30Hz
+        } else {
+            Self::Idle24Hz
+        }
+    }
+
+    /// Steps down by exactly one discrete tier, clamping at [`Self::Idle24Hz`].
+    #[inline]
+    pub const fn step_down(self) -> Self {
+        match self {
+            Self::Ultra240Hz => Self::ProMotion120Hz,
+            Self::ProMotion120Hz => Self::Smooth90Hz,
+            Self::Smooth90Hz => Self::Standard60Hz,
+            Self::Standard60Hz => Self::LowPower30Hz,
+            Self::LowPower30Hz | Self::Idle24Hz => Self::Idle24Hz,
+        }
+    }
+
     /// Converts this tier into a physical display-clamped [`VrrFrameRateRange`].
     #[inline]
-    pub fn to_frame_rate_range(self, min_display_hz: f32, max_display_hz: f32) -> VrrFrameRateRange {
-        let lo = positive_or(min_display_hz, 24.0).clamp(1.0, 480.0);
-        let hi = positive_or(max_display_hz, 60.0).clamp(lo, 480.0);
-        let pref = self.hz().clamp(lo, hi);
+    pub const fn to_frame_rate_range(
+        self,
+        min_display_hz: f32,
+        max_display_hz: f32,
+    ) -> VrrFrameRateRange {
+        let (lo, hi) = sanitize_display_hz_bounds(min_display_hz, max_display_hz);
+        let pref = clamp_f32(self.hz(), lo, hi);
         let range_min = match self {
             Self::Idle24Hz | Self::LowPower30Hz => lo,
-            Self::Standard60Hz => (pref * 0.5).clamp(lo, pref),
-            Self::Smooth90Hz | Self::ProMotion120Hz | Self::Ultra240Hz => (pref * 0.67).clamp(lo, pref),
+            Self::Standard60Hz => clamp_f32(pref * 0.5, lo, pref),
+            Self::Smooth90Hz | Self::ProMotion120Hz | Self::Ultra240Hz => {
+                clamp_f32(pref * 0.67, lo, pref)
+            }
         };
         VrrFrameRateRange {
             min_hz: range_min,
@@ -154,7 +223,7 @@ pub struct VrrFramePacer {
     config: VrrFramePacerConfig,
     current_tier: VrrTier,
     last_update_us: Option<u64>,
-    last_high_demand_us: u64,
+    last_high_demand_us: Option<u64>,
 }
 
 impl Default for VrrFramePacer {
@@ -165,14 +234,26 @@ impl Default for VrrFramePacer {
 }
 
 impl VrrFramePacer {
-    /// Creates a new [`VrrFramePacer`] initialized at [`VrrTier::Standard60Hz`].
+    /// Creates a new [`VrrFramePacer`] initialized at [`VrrTier::Standard60Hz`] (clamped to the
+    /// configured panel maximum).
     #[inline]
     pub const fn new(config: VrrFramePacerConfig) -> Self {
+        let (lo, hi) = sanitize_display_hz_bounds(config.min_display_hz, config.max_display_hz);
+        let max_tier = VrrTier::max_for_display_hz(hi);
+        let initial = match max_tier {
+            VrrTier::Idle24Hz => VrrTier::Idle24Hz,
+            VrrTier::LowPower30Hz => VrrTier::LowPower30Hz,
+            _ => VrrTier::Standard60Hz,
+        };
         Self {
-            config,
-            current_tier: VrrTier::Standard60Hz,
+            config: VrrFramePacerConfig {
+                min_display_hz: lo,
+                max_display_hz: hi,
+                ..config
+            },
+            current_tier: initial,
             last_update_us: None,
-            last_high_demand_us: 0,
+            last_high_demand_us: None,
         }
     }
 
@@ -182,14 +263,40 @@ impl VrrFramePacer {
         self.current_tier
     }
 
+    /// Returns the display-clamped [`VrrFrameRateRange`] for [`Self::current_tier`].
+    #[inline]
+    pub const fn current_range(&self) -> VrrFrameRateRange {
+        self.current_tier
+            .to_frame_rate_range(self.config.min_display_hz, self.config.max_display_hz)
+    }
+
+    /// Resets the pacer immediately to [`VrrTier::Idle24Hz`] at `now_us` (used when a surface
+    /// pauses or becomes quiescent so resuming within the hysteresis window does not inherit stale
+    /// high-refresh demand).
+    #[inline]
+    pub fn reset_idle(&mut self, now_us: u64) {
+        self.current_tier = VrrTier::Idle24Hz;
+        let effective_now = match self.last_update_us {
+            Some(prev) if now_us < prev => prev,
+            _ => {
+                self.last_update_us = Some(now_us);
+                now_us
+            }
+        };
+        self.last_high_demand_us = Some(effective_now);
+    }
+
     /// Updates panel capabilities (e.g. when moving a window between a 60 Hz external monitor and
-    /// a 120 Hz ProMotion internal display).
+    /// a 120 Hz ProMotion internal display), clamping [`Self::current_tier`] to the new ceiling.
     #[inline]
     pub fn set_display_hz_bounds(&mut self, min_hz: f32, max_hz: f32) {
-        let lo = positive_or(min_hz, 24.0).clamp(1.0, 480.0);
-        let hi = positive_or(max_hz, 60.0).clamp(lo, 480.0);
+        let (lo, hi) = sanitize_display_hz_bounds(min_hz, max_hz);
         self.config.min_display_hz = lo;
         self.config.max_display_hz = hi;
+        let max_tier = VrrTier::max_for_display_hz(hi);
+        if self.current_tier > max_tier {
+            self.current_tier = max_tier;
+        }
     }
 
     /// Evaluates the requested [`VrrFrameRateRange`] at monotonic timestamp `now_us` given current
@@ -201,43 +308,78 @@ impl VrrFramePacer {
         active_gesture: bool,
         active_animation: bool,
     ) -> VrrFrameRateRange {
+        let (lo, hi) = sanitize_display_hz_bounds(
+            self.config.min_display_hz,
+            self.config.max_display_hz,
+        );
+        let max_tier = VrrTier::max_for_display_hz(hi);
+        if self.current_tier > max_tier {
+            self.current_tier = max_tier;
+        }
         if let Some(prev) = self.last_update_us
             && now_us < prev
         {
-            return self
-                .current_tier
-                .to_frame_rate_range(self.config.min_display_hz, self.config.max_display_hz);
+            return self.current_tier.to_frame_rate_range(lo, hi);
         }
         self.last_update_us = Some(now_us);
 
         let speed = non_negative_or(motion_speed_dp_per_s.abs(), 0.0);
         let med_th = positive_or(self.config.medium_speed_dp_per_s, 120.0);
         let high_th = positive_or(self.config.high_speed_dp_per_s, 450.0).max(med_th);
-        let max_hz = positive_or(self.config.max_display_hz, 60.0);
+        let low_th = (med_th * 0.125).clamp(1.0_f32.min(med_th), med_th);
+        let ambient_th = 1.0_f32.min(low_th * 0.5);
 
-        let demanded = if active_gesture || speed >= high_th {
-            if max_hz >= 200.0 && (active_gesture || speed >= high_th * 2.0) {
+        let raw_demanded = if active_gesture || speed >= high_th {
+            if hi >= 200.0 && (active_gesture || speed >= high_th * 2.0) {
                 VrrTier::Ultra240Hz
             } else {
                 VrrTier::ProMotion120Hz
             }
         } else if speed >= med_th {
             VrrTier::Smooth90Hz
-        } else if active_animation || speed > 1.0 {
+        } else if active_animation || speed >= low_th {
             VrrTier::Standard60Hz
+        } else if speed > ambient_th {
+            VrrTier::LowPower30Hz
         } else {
             VrrTier::Idle24Hz
         };
+        let demanded = if raw_demanded > max_tier {
+            max_tier
+        } else {
+            raw_demanded
+        };
 
-        if demanded >= self.current_tier
-            || now_us.saturating_sub(self.last_high_demand_us) >= self.config.step_down_cooldown_us
-        {
+        let anchor = *self.last_high_demand_us.get_or_insert(now_us);
+        if demanded >= self.current_tier {
             self.current_tier = demanded;
-            self.last_high_demand_us = now_us;
+            self.last_high_demand_us = Some(now_us);
+        } else {
+            match now_us
+                .saturating_sub(anchor)
+                .checked_div(self.config.step_down_cooldown_us)
+            {
+                None => {
+                    self.current_tier = demanded;
+                    self.last_high_demand_us = Some(now_us);
+                }
+                Some(0) => {}
+                Some(steps) => {
+                    let mut tier = self.current_tier;
+                    for _ in 0..steps.min(5) {
+                        let next = tier.step_down();
+                        tier = if next < demanded { demanded } else { next };
+                        if tier == demanded {
+                            break;
+                        }
+                    }
+                    self.current_tier = tier;
+                    self.last_high_demand_us = Some(now_us);
+                }
+            }
         }
 
-        self.current_tier
-            .to_frame_rate_range(self.config.min_display_hz, self.config.max_display_hz)
+        self.current_tier.to_frame_rate_range(lo, hi)
     }
 }
 
@@ -295,6 +437,7 @@ pub struct TouchInputPredictor {
     config: TouchInputPredictorConfig,
     has_sample: bool,
     has_velocity: bool,
+    just_reversed: bool,
     last_ts_us: u64,
     last_x: f32,
     last_y: f32,
@@ -317,6 +460,7 @@ impl TouchInputPredictor {
             config,
             has_sample: false,
             has_velocity: false,
+            just_reversed: false,
             last_ts_us: 0,
             last_x: 0.0,
             last_y: 0.0,
@@ -330,6 +474,7 @@ impl TouchInputPredictor {
     pub fn reset(&mut self) {
         self.has_sample = false;
         self.has_velocity = false;
+        self.just_reversed = false;
         self.last_ts_us = 0;
         self.vx = 0.0;
         self.vy = 0.0;
@@ -344,6 +489,7 @@ impl TouchInputPredictor {
         if !self.has_sample {
             self.has_sample = true;
             self.has_velocity = false;
+            self.just_reversed = false;
             self.last_ts_us = timestamp_us;
             self.last_x = x;
             self.last_y = y;
@@ -355,8 +501,9 @@ impl TouchInputPredictor {
             return false;
         }
         let dt_us = timestamp_us - self.last_ts_us;
-        if dt_us > self.config.pause_reset_us {
+        if self.config.pause_reset_us > 0 && dt_us > self.config.pause_reset_us {
             self.has_velocity = false;
+            self.just_reversed = false;
             self.vx = 0.0;
             self.vy = 0.0;
             self.last_ts_us = timestamp_us;
@@ -364,25 +511,47 @@ impl TouchInputPredictor {
             self.last_y = y;
             return true;
         }
-        let dt_s = dt_us as f64 * 1e-6;
-        let inst_vx = (f64::from(x) - f64::from(self.last_x)) / dt_s;
-        let inst_vy = (f64::from(y) - f64::from(self.last_y)) / dt_s;
+        let dt_s = dt_us.max(MIN_TOUCH_DT_US) as f64 * 1e-6;
+        let mut inst_vx = (f64::from(x) - f64::from(self.last_x)) / dt_s;
+        let mut inst_vy = (f64::from(y) - f64::from(self.last_y)) / dt_s;
+        let inst_speed = inst_vx.hypot(inst_vy);
+        if !inst_speed.is_finite() {
+            inst_vx = 0.0;
+            inst_vy = 0.0;
+        } else if inst_speed > MAX_TOUCH_SPEED_DP_PER_S {
+            let scale = MAX_TOUCH_SPEED_DP_PER_S / inst_speed;
+            inst_vx *= scale;
+            inst_vy *= scale;
+        }
         let alpha = f64::from(positive_or(self.config.velocity_ema_alpha, 0.45).clamp(0.01, 1.0));
 
         if !self.has_velocity {
             self.vx = inst_vx;
             self.vy = inst_vy;
             self.has_velocity = true;
+            self.just_reversed = false;
+        } else if inst_vx == 0.0 && inst_vy == 0.0 {
+            // Stationary sample: decay residual velocity quickly toward zero.
+            let decay = (1.0 - alpha) * 0.5;
+            self.vx *= decay;
+            self.vy *= decay;
+            if self.vx.hypot(self.vy) < 1e-3 {
+                self.vx = 0.0;
+                self.vy = 0.0;
+            }
+            self.just_reversed = false;
         } else {
-            // Reversal damping: if user reverses direction sharply (`dot < 0`), reset velocity to
-            // the new direction with zero residual momentum so UI never snaps backwards.
+            // Reversal damping: if user reverses direction sharply (`dot < 0`), damp velocity
+            // immediately and suppress confidence (`0.0`) so UI never snaps backwards.
             let dot = self.vx * inst_vx + self.vy * inst_vy;
             if dot < 0.0 {
                 self.vx = inst_vx * 0.25;
                 self.vy = inst_vy * 0.25;
+                self.just_reversed = true;
             } else {
                 self.vx = self.vx * (1.0 - alpha) + inst_vx * alpha;
                 self.vy = self.vy * (1.0 - alpha) + inst_vy * alpha;
+                self.just_reversed = false;
             }
         }
         self.last_ts_us = timestamp_us;
@@ -396,18 +565,29 @@ impl TouchInputPredictor {
         if !self.has_sample {
             return None;
         }
+        let out_vx = finite_or(self.vx as f32, 0.0);
+        let out_vy = finite_or(self.vy as f32, 0.0);
         let speed = self.vx.hypot(self.vy);
         let min_speed = f64::from(non_negative_or(self.config.min_speed_dp_per_s, 30.0));
-        if !self.has_velocity || speed < min_speed || horizon_us == 0 {
+        let clamped_us = horizon_us.min(self.config.max_horizon_us);
+        let has_conf = self.has_velocity && !self.just_reversed && speed.is_finite() && speed >= min_speed;
+        let conf = if has_conf {
+            finite_or(
+                ((speed - min_speed) / (min_speed * 2.0 + 1.0)).clamp(0.0, 1.0) as f32,
+                0.0,
+            )
+        } else {
+            0.0
+        };
+        if !has_conf || clamped_us == 0 {
             return Some(PredictedTouchSample {
                 x: self.last_x,
                 y: self.last_y,
-                vx_dp_per_s: self.vx as f32,
-                vy_dp_per_s: self.vy as f32,
-                confidence: if self.has_velocity && speed >= min_speed { 1.0 } else { 0.0 },
+                vx_dp_per_s: out_vx,
+                vy_dp_per_s: out_vy,
+                confidence: conf,
             });
         }
-        let clamped_us = horizon_us.min(self.config.max_horizon_us);
         let dt_s = clamped_us as f64 * 1e-6;
         let mut dx = self.vx * dt_s;
         let mut dy = self.vy * dt_s;
@@ -418,18 +598,19 @@ impl TouchInputPredictor {
             dx *= s;
             dy *= s;
         }
-        let conf = ((speed - min_speed) / (min_speed * 2.0 + 1.0)).clamp(0.0, 1.0) as f32;
         Some(PredictedTouchSample {
-            x: (f64::from(self.last_x) + dx) as f32,
-            y: (f64::from(self.last_y) + dy) as f32,
-            vx_dp_per_s: self.vx as f32,
-            vy_dp_per_s: self.vy as f32,
+            x: finite_or((f64::from(self.last_x) + dx) as f32, self.last_x),
+            y: finite_or((f64::from(self.last_y) + dy) as f32, self.last_y),
+            vx_dp_per_s: out_vx,
+            vy_dp_per_s: out_vy,
             confidence: conf,
         })
     }
 
     /// Predicts `lead_frames` display frames ahead for a panel running at `refresh_hz` Hz
     /// (e.g. `1.0` frame @ `120.0` Hz = `8_333` µs).
+    ///
+    /// Negative `lead_frames` clamps to `0.0`; non-finite `lead_frames` defaults to `1.0`.
     #[inline]
     pub fn predict_for_refresh_hz(
         &self,
@@ -437,7 +618,11 @@ impl TouchInputPredictor {
         lead_frames: f32,
     ) -> Option<PredictedTouchSample> {
         let hz = positive_or(refresh_hz, 60.0).clamp(1.0, 480.0);
-        let frames = non_negative_or(lead_frames, 1.0).min(4.0);
+        let frames = if lead_frames.is_finite() {
+            lead_frames.clamp(0.0, 4.0)
+        } else {
+            1.0
+        };
         let horizon_us = ((f64::from(frames) / f64::from(hz)) * 1_000_000.0).round() as u64;
         self.predict_us(horizon_us)
     }
