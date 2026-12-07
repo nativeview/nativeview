@@ -4,6 +4,22 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Native `select` (`nv.select`) & `date-picker` (`nv.date_picker`) Modules Across All Platforms + `NativeSelect`/`NativeDatePicker` (`packages/modules/select`, `packages/modules/date-picker`, `nativeview-ui`)
+
+- **Core Specs, Policies & Measure Hooks (`nativeview-select`, `nativeview-date-picker`, `nativeview-ui`)**:
+  - Added standalone capability module `packages/modules/select` (`SelectOptionItem`, zero-copy `SelectOptions` flat resource `nv.res.select_options` with strict word/flag/padding/UTF-8 validation, `Select` table `nv.select` with `SelectEvent::Change`, `SELECT_POLICY`, `SelectMeasureHook` at `CountingAlloc == 0`).
+  - Added standalone capability module `packages/modules/date-picker` (packed civil `YYYYMMDD` `i32` dates with `DATE_NONE = 0`, leap-year/bounds/clamping/ISO-8601 helpers, `DatePicker` table `nv.date_picker` with `DatePickerEvent::Change`, `DATE_PICKER_POLICY`, `DatePickerMeasureHook` at `CountingAlloc == 0`).
+  - Added unconditional zero-child `LeafNode` components `NativeSelect` and `NativeDatePicker` in `nativeview-ui` (with `Form`/`id`/`name`/`focusable`/`tab_index`/tooltip parity, conditional event/key listeners, and `--no-default-features` support).
+- **All-Platform Native Widget Leaves**:
+  - **Web (`select/web`, `date-picker/web`, `packages/backends/web`)**: Native `<select>` (with hidden placeholder `<option>` index offset and lazy `options_html` rebuilds) and `<input type="date">` (`value`/`min`/`max` ISO sync), lazy `ROOT_LISTENERS` with controlled snapback and `sync_retagged_element` composite guards, `@layer nv-base` Compact-safe styling, and `SSR_INNER` hidden-child hydration parity in `pair_ssr_dom`.
+  - **Skia (`select/skia`, `date-picker/skia`)**: Zero-allocation painters with bounds-clamped date display, `explicit_zero_radius`, `target.is_rtl()` fallback and RTL trailing-edge overflow clipping, and single `save_layer_alpha_f` disabled dimming.
+  - **Apple AppKit/UIKit & SwiftUI (`select/{apple,swiftui}`, `date-picker/{apple,swiftui}`, `standard-swift`, `backends/{apple,swiftui}`)**: `NSPopUpButton` / `UIButton`+`UIMenu`, UTC Gregorian `NSDatePicker` / `UIDatePicker` (with CE era checks and 1582 cutover range ordering), SwiftUI `Menu` / `DatePicker` overlays with wide-gamut `background_fill`, RTL direction, `ExtraTableWatchAdapter` frame N+1 ancestor disable cascade, and 32-bit-safe `UInt32` option decoding.
+  - **C++20, GTK4, Qt 6 & Windows (`select/{cxx,gtk,qt,windows}`, `date-picker/{cxx,gtk,qt,windows}`, `backends/windows`)**: Shared `nv::select_cxx` / `nv::date_picker_cxx` cores; `GtkDropDown` (in-place `gtk_string_list_splice` + `G_SIGNAL_NO_RECURSE` restart guard) and `GtkMenuButton`+`GtkCalendar`; `QComboBox` and `QDateEdit` (`setSpecialValueText` unset placeholder + calendar click) + `QQuickPaintedItem`; Win32 `WC_COMBOBOXW` (`CB_SETMINVISIBLE`, UIA `Expand`/`Collapse` routing) and `SysDateTimePick32` (monotonic floor clamping) + single-layer disabled Direct2D fallbacks.
+  - **Android Views, Jetpack Compose, Dart, Flutter & TS (`select/{android,compose,dart,flutter}`, `date-picker/{android,compose,dart,flutter}`, `standard-android`, `standard-flutter`, `backends/android`, `nativeview-cli`)**: Zero-AndroidX `Spinner` (`ChevronDrawable`) and `Button`+`DatePickerDialog` (`CalendarGlyphDrawable`, local-timezone `min`/`max` bounds, `ownsClickListener` `PRESS` guard); Material3 `ExposedDropdownMenuBox` and `DatePickerDialog` (dynamic `yearRange` + `watchesTypography`); pure-Dart packages (`dart compile js` verified); Flutter `DropdownButton` and `showDatePicker` (with `Navigator`/`MaterialLocalizations` + post-await guards) + `saveLayer` table painters; and generated TS parity.
+- **Verification**: Four independent fresh-eyes adversarial review passes (`RP1`, `RP2A`, `RP2B`, `RP2C`) with all 44 findings resolved and landed across Rust, `wasm32`, macOS CMake/CTest (ASan/UBSan + `-Werror`), iOS Simulator `arm64`, `swift test`, GTK4/Qt 6/Qt Quick/Windows portable C++ shells, MinGW-w64 GCC 16 cross-compile, `javac -Werror`, Android/Compose Gradle unit tests, `dart`/`flutter` analyze + test, and `nativeview-arch-invariants`.
+
+---
+
 ## Wave 3.52 Slice 1 — Zero-Allocation `TextInputSpans` (`nv.res.text_input_spans`), Skia/Web Rich Spans & Live `<MarkdownInput>` Highlighting (`packages/modules/text-input`, `nativeview-ui`, `nativeview-docs`)
 
 - **Core FlatResource & C++20 Decoder (`packages/modules/text-input`, `packages/tools/xtask`)**:
