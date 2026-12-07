@@ -5,13 +5,21 @@ use crate::frontmatter::{strip_inline_comment, unquote_scalar};
 /// Single parsed entry from a `_meta.toml` file (declaration order preserved).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MetaEntry {
+    /// Page stem, directory slug, or synthetic separator key.
     pub key: String,
+    /// Optional explicit sidebar title override.
     pub title: Option<String>,
+    /// Optional sidebar badge label.
     pub badge: Option<String>,
+    /// Optional sidebar icon name.
     pub icon: Option<String>,
+    /// Optional external hyperlink destination.
     pub href: Option<String>,
+    /// Whether a folder starts collapsed in the sidebar.
     pub collapsed: bool,
+    /// Whether this entry renders a visual section separator.
     pub separator: bool,
+    /// Whether the target page or folder is hidden from navigation.
     pub hidden: bool,
 }
 

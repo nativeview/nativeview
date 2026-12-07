@@ -10,11 +10,17 @@ use crate::locale::LocaleId;
 /// CLDR plural category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PluralCategory {
+    /// Zero form (used in languages such as Arabic and Welsh).
     Zero,
+    /// Singular form (e.g. `1` in English, `0` and `1` in French).
     One,
+    /// Dual form (e.g. `2` in Arabic, Hebrew, Welsh, and English ordinals `"2nd"`).
     Two,
+    /// Paucal form (e.g. `2..=4` in Polish/Russian, `3..=10` in Arabic).
     Few,
+    /// Many form (e.g. Slavic `5..=20`, Arabic `11..=99`, Romance millions).
     Many,
+    /// General fallback form (mandatory in every ICU `plural` / `selectordinal` block).
     Other,
 }
 
@@ -58,7 +64,9 @@ impl fmt::Display for PluralCategory {
 /// Whether to evaluate cardinal (`"1 item"`, `"2 items"`) or ordinal (`"1st"`, `"2nd"`) rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PluralKind {
+    /// Quantity counting rules (`"1 item"`, `"2 items"`).
     Cardinal,
+    /// Rank / ordering rules (`"1st"`, `"2nd"`, `"3rd"`, `"4th"`).
     Ordinal,
 }
 
@@ -295,6 +303,16 @@ fn parse_clamped_u64(digits: &str) -> u64 {
 }
 
 /// Evaluates the CLDR plural category using [`NativeI18nBackend`].
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_i18n::{LocaleId, PluralCategory, PluralKind, PluralOperands, plural_category};
+///
+/// let en = LocaleId::en_us();
+/// assert_eq!(plural_category(&en, PluralKind::Cardinal, PluralOperands::from_int(1)), PluralCategory::One);
+/// assert_eq!(plural_category(&en, PluralKind::Ordinal, PluralOperands::from_int(2)), PluralCategory::Two);
+/// ```
 #[inline]
 pub fn plural_category(
     locale: &LocaleId,

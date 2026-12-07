@@ -21,34 +21,61 @@ const WEIGHT_BODY_X10: u16 = 10; // 1.0
 /// Indexed document or heading section record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchDoc {
+    /// Normalized page route.
     pub route: String,
+    /// Page title.
     pub title: String,
+    /// Heading section title (equals `title` for the page root entry).
     pub section: String,
+    /// Heading anchor slug (empty for the page root entry).
     pub anchor: String,
+    /// Short plain-text preview excerpt.
     pub excerpt: String,
 }
 
 /// Inverted index posting `(doc_id, field weight in tenths)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Posting {
+    /// Zero-based index into [`SearchIndex::docs`].
     pub doc_id: u32,
+    /// Field relevance weight scaled by 10 (e.g. `40` = `4.0` for title).
     pub weight_x10: u16,
 }
 
 /// Ranked search result returned by [`SearchIndex::query`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchHit {
+    /// Normalized page route.
     pub route: String,
+    /// Page title.
     pub title: String,
+    /// Matched heading section title.
     pub section: String,
+    /// Matched heading anchor slug.
     pub anchor: String,
+    /// Preview text excerpt.
     pub excerpt: String,
+    /// Combined relevance score (higher is better).
     pub score: f32,
 }
 
 /// In-memory & binary-serializable full-text search index.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_mdx::{SearchIndex, compile_document};
+///
+/// let page = compile_document("/routing", "routing.mdx", "# Routing\n\nNested stack navigation.");
+/// let index = SearchIndex::build(&[page]);
+/// let encoded = index.encode().expect("encode");
+/// let decoded = SearchIndex::decode(&encoded).expect("decode");
+/// let hits = decoded.query("navigation", 5);
+/// assert_eq!(hits[0].route, "/routing");
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchIndex {
+    /// Indexed page and heading section records.
     pub docs: Vec<SearchDoc>,
     /// Lexicographically sorted `(term, postings)` table for exact & prefix binary search.
     pub tokens: Vec<(String, Vec<Posting>)>,

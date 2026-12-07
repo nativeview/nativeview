@@ -1,21 +1,87 @@
-//! Platform-first, `wasm32`-ready CLDR internationalization and localization
-//! crate for Native View Engine (`nativeview-i18n`).
+//! Platform-first, `wasm32`-ready CLDR internationalization and localization for Native View Engine.
 //!
-//! # Architecture
-//! - **Platform-first [`I18nBackend`]**: [`Translator<B = NativeI18nBackend>`]
-//!   uses static generic dispatch (zero vtable by default). On `wasm32`,
-//!   [`NativeI18nBackend`] delegates directly to browser `Intl.PluralRules`,
-//!   `Intl.NumberFormat`, `Intl.DateTimeFormat`, `Intl.RelativeTimeFormat`, and
-//!   cached `Intl.Locale.weekInfo` at zero CLDR data cost. On Apple (`macos` /
-//!   `ios`), [`NativeI18nBackend`] calls zero-dependency `CoreFoundation.framework`
-//!   (`CFLocale`, `CFNumberFormatter`, `CFDateFormatter`, `CFCalendar`) directly,
-//!   falling back to [`BuiltinI18nBackend`] (when `builtin-fallback` is enabled)
-//!   only for capabilities not exposed in `CoreFoundation`'s public C API.
-//! - **Pure-Rust ICU MessageFormat & QA**: [`message`], [`catalog`], [`pseudo`],
-//!   and [`locale`] run uniformly across Web, SSR, native desktop/mobile, and
-//!   headless tests, wired generically over `B: I18nBackend`.
+//! `nativeview-i18n` delegates number, currency, date, time, and calendar formatting to native OS
+//! and browser APIs first — Apple `CoreFoundation` on macOS/iOS and browser `Intl.*` on `wasm32`
+//! — while providing a pure-Rust CLDR v45+ fallback ([`BuiltinI18nBackend`]) for Linux, Windows,
+//! Android, SSR, and deterministic headless tests. Re-exported from the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate as `nativeview::i18n`.
+//!
+//! ![Native View UI & Localization Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//!
+//! ## Quick Start
+//!
+//! Add `nativeview-i18n` directly or enable the default `ui` feature on `nativeview`:
+//!
+//! ```toml
+//! [dependencies]
+//! nativeview-i18n = "0.1"
+//! ```
+//!
+//! Parse BCP-47 locales (including `-u-` Unicode extensions), build a validated [`MessageCatalog`],
+//! and format ICU MessageFormat templates with CLDR plural rules through [`Translator`]:
+//!
+//! ```rust
+//! use nativeview_i18n::{
+//!     BuiltinI18nBackend, CalendarDate, Currency, DateStyle, LocaleId, MessageArgs,
+//!     MessageCatalog, Translator,
+//! };
+//!
+//! # fn main() -> Result<(), nativeview_i18n::I18nError> {
+//! let en = LocaleId::parse("en-US")?;
+//! let de = LocaleId::parse("de-DE")?;
+//!
+//! let mut catalog = MessageCatalog::new(en.clone());
+//! catalog.insert(
+//!     en.clone(),
+//!     "items",
+//!     "{count, plural, =0 {No items} one {# item} other {# items}}",
+//! )?;
+//! catalog.insert(
+//!     de.clone(),
+//!     "items",
+//!     "{count, plural, =0 {Keine Artikel} one {# Artikel} other {# Artikel}}",
+//! )?;
+//!
+//! let tr = Translator::with_backend(catalog, de, BuiltinI18nBackend);
+//! let args = MessageArgs::new().with("count", 3);
+//! assert_eq!(tr.t_args("items", &args), "3 Artikel");
+//! assert_eq!(tr.format_currency(1299.5, Currency::Eur.as_code()), "1.299,50\u{a0}€");
+//!
+//! let date = CalendarDate::new(2026, 3, 15)?;
+//! assert_eq!(tr.format_date(date, DateStyle::Short), "15.03.2026");
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Description |
+//! | :--- | :---: | :--- |
+//! | `builtin-fallback` | yes | Pure-Rust CLDR v45+ plural rules and number/currency/calendar/relative-time formatting tables. Disable on `wasm32` (`default-features = false`) to rely solely on browser `Intl.*` with zero bundled CLDR tables. |
+//!
+//! ## Architecture & Key Types
+//!
+//! - **Platform-first [`I18nBackend`]**: [`Translator<B = NativeI18nBackend>`] uses static generic
+//!   dispatch (zero vtable by default). On `wasm32`, [`NativeI18nBackend`] calls browser `Intl.*`
+//!   APIs directly; on Apple targets it calls `CoreFoundation.framework` (`CFLocale`,
+//!   `CFNumberFormatter`, `CFDateFormatter`, `CFCalendar`); elsewhere it uses the built-in CLDR
+//!   backend.
+//! - **BCP-47 Locales & RTL** ([`locale`]): zero-alloc inline [`LocaleId`] parsing with `-u-ca-*`,
+//!   `-u-fw-*`, `-u-hc-*`, and `-u-nu-*` [`UnicodeExtensions`], [`LocaleDirection`], and selective
+//!   [`IconMirrorPolicy`] mirroring.
+//! - **ICU MessageFormat & Catalogs** ([`message`], [`catalog`]): bounded-recursion parser
+//!   ([`parse_message`], [`format_message`]), [`MessageCatalog`] fallback chains, and structured
+//!   [`MissingKeyDiagnostic`] reporting.
+//! - **CLDR Formatting & Plurals** ([`mod@format`], [`plural`]): cardinal/ordinal [`plural_category`]
+//!   with exact [`PluralOperands`], plus [`format_number`], [`format_currency`], [`format_date`],
+//!   [`format_time`], and [`format_relative_time`].
+//! - **Pseudo-localization QA** ([`pseudo`]): [`pseudo_localize`] expands copy and accents ASCII
+//!   while preserving ICU `{placeholders}` intact to catch layout truncation in CI.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod backend;
 pub mod catalog;

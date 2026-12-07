@@ -20,21 +20,37 @@ impl<R> NavigationGuard<R> for BoxedGuard<R> {
 
 /// Object-safe navigation state machine interface backing [`super::Navigator<R>`].
 pub trait NavDriver<R: Routable> {
+    /// Returns the currently active main-stack route.
     fn current_route(&self) -> R;
+    /// Returns the top-most active modal route, if any.
     fn active_modal(&self) -> Option<R>;
+    /// Returns the active stack depth (`>= 1`).
     fn depth(&self) -> usize;
+    /// Returns `true` if back navigation is available.
     fn can_go_back(&self) -> bool;
+    /// Returns `true` if forward navigation is available.
     fn can_go_forward(&self) -> bool;
+    /// Returns a passive snapshot of the current navigation state.
     fn snapshot(&self) -> NavigationTransition<R>;
+    /// Pushes `route` onto the stack.
     fn push(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError>;
+    /// Replaces the current route entry in place.
     fn replace(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError>;
+    /// Pops the top route entry.
     fn pop(&mut self) -> Result<NavigationTransition<R>, NavigationError>;
+    /// Pops all entries back to the root route.
     fn pop_to_root(&mut self) -> Result<NavigationTransition<R>, NavigationError>;
+    /// Moves the history cursor by `delta`.
     fn go(&mut self, delta: isize) -> Result<NavigationTransition<R>, NavigationError>;
+    /// Applies an inbound deep-link route.
     fn apply_deep_link(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError>;
+    /// Opens `route` on the modal overlay stack.
     fn open_modal(&mut self, route: R) -> Result<NavigationTransition<R>, NavigationError>;
+    /// Dismisses the top-most modal overlay.
     fn dismiss_modal(&mut self) -> Result<NavigationTransition<R>, NavigationError>;
+    /// Dismisses all open modal overlays, returning the count dismissed.
     fn dismiss_all_modals(&mut self) -> usize;
+    /// Registers a boxed synchronous [`NavigationGuard`].
     fn add_guard_boxed(&mut self, guard: Box<dyn NavigationGuard<R>>);
 
     /// Synchronizes an external browser `popstate` transition if this driver wraps a history adapter.
@@ -107,6 +123,7 @@ pub struct WebHistoryNavDriver<R: Routable, H: HistoryBackend> {
 }
 
 impl<R: Routable, H: HistoryBackend> WebHistoryNavDriver<R, H> {
+    /// Pairs a [`RouterState`] with a [`WebHistoryAdapter`].
     pub fn new(router: RouterState<R>, adapter: WebHistoryAdapter<R, H>) -> Self {
         Self {
             router,
@@ -115,6 +132,7 @@ impl<R: Routable, H: HistoryBackend> WebHistoryNavDriver<R, H> {
         }
     }
 
+    /// Registers a teardown hook executed when the router scope disposes.
     pub fn with_teardown(
         mut self,
         f: impl FnOnce(&mut WebHistoryAdapter<R, H>) + 'static,
@@ -123,16 +141,19 @@ impl<R: Routable, H: HistoryBackend> WebHistoryNavDriver<R, H> {
         self
     }
 
+    /// Returns a shared reference to the inner [`RouterState`].
     #[inline]
     pub fn router(&self) -> &RouterState<R> {
         &self.router
     }
 
+    /// Returns a shared reference to the inner [`WebHistoryAdapter`].
     #[inline]
     pub fn adapter(&self) -> &WebHistoryAdapter<R, H> {
         &self.adapter
     }
 
+    /// Returns a mutable reference to the inner [`WebHistoryAdapter`].
     #[inline]
     pub fn adapter_mut(&mut self) -> &mut WebHistoryAdapter<R, H> {
         &mut self.adapter

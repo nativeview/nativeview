@@ -163,6 +163,7 @@ pub(super) fn generate_typestate_builder(
                 #where_clause
             {
                 #(#doc_attrs)*
+                #[allow(missing_docs)]
                 #[inline]
                 pub fn #ident #m_tok(
                     self,
@@ -187,6 +188,7 @@ pub(super) fn generate_typestate_builder(
             let m_tok = m_gen.map(|m| quote! { <#m> });
             quote! {
                 #(#doc_attrs)*
+                #[allow(missing_docs)]
                 #[inline]
                 pub fn #ident #m_tok(mut self, #val_ident: #arg_ty) -> Self {
                     self.#ident = #conv;
@@ -197,8 +199,9 @@ pub(super) fn generate_typestate_builder(
         .collect();
 
     quote! {
+        /// Typestate builder for this component.
         #(#shared_attrs)*
-        #[allow(non_camel_case_types)]
+        #[allow(non_camel_case_types, missing_docs)]
         #vis struct #builder_name<#(#lifetimes_def,)* #(#types_def,)* #(#req_params,)* #(#consts_def,)*>
             #where_clause
         {
@@ -208,6 +211,7 @@ pub(super) fn generate_typestate_builder(
 
         #(#shared_attrs)*
         impl #orig_impl_generics #struct_name #orig_ty_generics #where_clause {
+            /// Creates a typestate builder for this component.
             #[inline]
             pub fn builder(
             ) -> #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#unset_args,)* #(#consts_arg,)*> {
@@ -233,6 +237,7 @@ pub(super) fn generate_typestate_builder(
             #builder_name<#(#lifetimes_arg,)* #(#types_arg,)* #(#set_args,)* #(#consts_arg,)*>
             #where_clause
         {
+            /// Finalizes this builder into the component struct.
             #[inline]
             pub fn build(self) -> #struct_name #orig_ty_generics {
                 #struct_name {

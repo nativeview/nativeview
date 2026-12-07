@@ -384,6 +384,7 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
             let m_tok = m_gen.map(|m| quote! { <#m> });
             quote! {
                 #(#doc_attrs)*
+                #[allow(missing_docs)]
                 #[inline]
                 pub fn #ident #m_tok(mut self, #val_ident: #arg_ty) -> Self {
                     self.#ident = #conv;
@@ -397,11 +398,13 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
         quote! {
             #(#shared_attrs)*
             impl #impl_generics #struct_name #ty_generics #where_clause {
+                /// Creates a component builder initialized with default prop values.
                 #[inline]
                 pub fn builder() -> Self {
                     Self::new()
                 }
 
+                /// Finalizes this component builder.
                 #[inline]
                 pub fn build(self) -> Self {
                     self
@@ -433,8 +436,9 @@ fn generate_component(func: ItemFn) -> syn::Result<TokenStream> {
 
         #(#shared_attrs)*
         impl #impl_generics #struct_name #ty_generics #where_clause {
+            /// Creates a new component instance.
             #[inline]
-            #[allow(clippy::too_many_arguments)]
+            #[allow(clippy::too_many_arguments, missing_docs)]
             pub fn new #new_gen_tokens(#(#new_params),*) -> Self {
                 Self {
                     #(#new_field_inits,)*

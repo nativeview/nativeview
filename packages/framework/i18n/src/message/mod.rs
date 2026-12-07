@@ -33,7 +33,12 @@ pub enum MessageValue<'a> {
     /// Floating-point value using shortest decimal representation.
     Float(f64),
     /// Floating-point value with explicit visible fractional digits (e.g. `1.0` with `1`).
-    FixedFloat { value: f64, fraction_digits: u32 },
+    FixedFloat {
+        /// Numeric value to format.
+        value: f64,
+        /// Exact count of visible fractional digits (preserving trailing zeros for CLDR `v`).
+        fraction_digits: u32,
+    },
     /// Exact decimal string (e.g. `"1.0"`, `"1.20"`) preserving visible trailing zeros.
     DecimalStr(&'a str),
 }
@@ -89,6 +94,7 @@ impl From<f64> for MessageValue<'_> {
 
 /// Zero-alloc lookup abstraction for ICU MessageFormat arguments.
 pub trait ArgLookup {
+    /// Looks up the argument bound to `name`, returning `None` if absent.
     fn get_arg(&self, name: &str) -> Option<MessageValue<'_>>;
 }
 
@@ -135,16 +141,34 @@ impl ArgLookup for HashMap<&str, MessageValue<'_>> {
 }
 
 /// Ergonomic builder for message arguments.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_i18n::{LocaleId, MessageArgs, format_message};
+///
+/// let en = LocaleId::en_us();
+/// let args = MessageArgs::new().with("name", "Ada").with("count", 2);
+/// let out = format_message(
+///     &en,
+///     "Hi {name}, {count, plural, one {# update} other {# updates}}",
+///     &args,
+/// )
+/// .expect("valid ICU message");
+/// assert_eq!(out, "Hi Ada, 2 updates");
+/// ```
 #[derive(Debug, Default, Clone)]
 pub struct MessageArgs<'a> {
     entries: Vec<(&'a str, MessageValue<'a>)>,
 }
 
 impl<'a> MessageArgs<'a> {
+    /// Creates an empty argument list.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Inserts or replaces the argument named `name` with `value`.
     pub fn with(mut self, name: &'a str, value: impl Into<MessageValue<'a>>) -> Self {
         let val = value.into();
         if let Some((_, existing)) = self.entries.iter_mut().find(|(k, _)| *k == name) {

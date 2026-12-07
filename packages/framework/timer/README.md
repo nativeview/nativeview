@@ -1,12 +1,71 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-timer`
 
-Cancel-on-drop one-shot `sleep_ms(ms)` future shared by every NV crate that needs a delay (`nativeview-ui` `Tooltip` open/close delays, `nativeview-query` retry backoff, `nativeview-http-web`, the issues client).
+[![crates.io](https://img.shields.io/crates/v/nativeview-timer.svg)](https://crates.io/crates/nativeview-timer)
+[![docs.rs](https://docs.rs/nativeview-timer/badge.svg)](https://docs.rs/nativeview-timer)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & Architecture
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **Executor-agnostic**: `Sleep` only wakes the `Waker` it was last polled with. Inside a `ReactiveSurface` that waker is the runtime's `WakeBridge` (`nativeview_engine::AppWake`), so a timer firing off-dispatch requests a host frame on every host (Web shell, `skia-shell`, `SurfaceRuntime`).
-- **Native**: one lazily spawned timer thread serves every pending sleep through a deadline-ordered map and a `Condvar` (no async runtime dependency). If the thread cannot be spawned, sleeps complete immediately.
-- **`wasm32`**: `setTimeout` / `clearTimeout`.
-- **Cancellation**: dropping a `Sleep` (e.g. a cancelled reactive task) removes its timer; `sleep_ms(0)` completes on the first poll.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-timer) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/timer)
 
-Lives in `packages/framework` (not `packages/core`) because the `wasm32` backend depends on `wasm-bindgen` / `js-sys`.
+Cancel-on-drop, executor-agnostic one-shot sleep timers shared across Native View Engine.
+
+`nativeview-timer` provides [`sleep_ms`](https://docs.rs/nativeview-timer/latest/nativeview_timer/?search=sleep_ms) and [`Sleep`](https://docs.rs/nativeview-timer/latest/nativeview_timer/?search=Sleep) for UI hover delays, tooltip timers,
+query retry backoffs, and debouncing without pulling in Tokio or any async runtime.
+Re-exported from the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate as
+`nativeview::timer`.
+
+![Reactive Timer Flow](https://nativeview.org/assets/docs/reactivity-flow.svg)
+
+## Quick Start
+
+Add `nativeview-timer` directly or enable `ui` / `query` on `nativeview`:
+
+```toml
+[dependencies]
+nativeview-timer = "0.1"
+```
+
+Create and poll a cancel-on-drop [`Sleep`](https://docs.rs/nativeview-timer/latest/nativeview_timer/?search=Sleep) future from any async executor (or drop it early to
+cancel the underlying timer):
+
+```rust
+use core::future::Future;
+use core::pin::pin;
+use core::task::{Context, Poll, Waker};
+use nativeview_timer::sleep_ms;
+
+// Zero-millisecond sleeps complete immediately on the first poll.
+let mut immediate = pin!(sleep_ms(0));
+let waker = Waker::noop();
+let mut cx = Context::from_waker(&waker);
+assert_eq!(immediate.as_mut().poll(&mut cx), Poll::Ready(()));
+
+// Dropping a pending sleep cancels its timer immediately.
+let pending = sleep_ms(10_000);
+drop(pending);
+```
+
+## Platform Backends & Architecture
+
+- **Executor-agnostic**: [`Sleep`](https://docs.rs/nativeview-timer/latest/nativeview_timer/?search=Sleep) only wakes the `Waker` it was last polled with. Inside a
+  `ReactiveSurface`, that waker requests a host frame on every target (Web, Skia, Apple,
+  Android, GTK, Qt, Windows).
+- **Native targets**: one lazily spawned background thread (`nativeview-timer`) services every
+  pending sleep via a deadline-ordered map and `Condvar` — zero async runtime dependencies.
+- **`wasm32`**: delegates to global `setTimeout` / `clearTimeout` (works in both `Window` and
+  Web Worker scopes, chunking delays beyond `i32::MAX` ms).
+- **Cancel-on-drop**: dropping an incomplete [`Sleep`](https://docs.rs/nativeview-timer/latest/nativeview_timer/?search=Sleep) immediately unschedules it.
+
+## Key APIs
+
+- [`sleep_ms`](https://docs.rs/nativeview-timer/latest/nativeview_timer/?search=sleep_ms) — create a cancel-on-drop [`Sleep`](https://docs.rs/nativeview-timer/latest/nativeview_timer/?search=Sleep) future for a millisecond delay.
+- [`Sleep`](https://docs.rs/nativeview-timer/latest/nativeview_timer/?search=Sleep) — `Future<Output = ()>` representing a scheduled one-shot timer.
+- [`default_sleep_callback`](https://docs.rs/nativeview-timer/latest/nativeview_timer/?search=default_sleep_callback) — returns a platform-appropriate [`DefaultSleepCallback`](https://docs.rs/nativeview-timer/latest/nativeview_timer/?search=DefaultSleepCallback) factory
+  returning [`BoxedSleepFuture`](https://docs.rs/nativeview-timer/latest/nativeview_timer/?search=BoxedSleepFuture) for dependency-injected schedulers and retry loops.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

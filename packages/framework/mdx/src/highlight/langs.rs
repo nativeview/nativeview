@@ -3,18 +3,31 @@
 /// Supported syntax highlighting languages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
+    /// Rust (`rs`, `rust`).
     Rust,
+    /// C / C++ / Objective-C++ (`c`, `cpp`, `h`, `hpp`, `mm`, ...).
     Cpp,
+    /// Swift (`swift`).
     Swift,
+    /// Kotlin (`kt`, `kts`, `kotlin`).
     Kotlin,
+    /// Java (`java`).
     Java,
+    /// Dart (`dart`).
     Dart,
+    /// TypeScript / JavaScript (`ts`, `tsx`, `js`, `jsx`).
     TypeScript,
+    /// POSIX shell (`sh`, `bash`, `zsh`, `shell`, `console`).
     Shell,
+    /// TOML (`toml`).
     Toml,
+    /// JSON / JSONC (`json`, `jsonc`).
     Json,
+    /// CMake (`cmake`, `cmakelists`).
     Cmake,
+    /// Unified diff / patch (`diff`, `patch`).
     Diff,
+    /// Unhighlighted plain text fallback.
     Plain,
 }
 
@@ -74,6 +87,7 @@ impl Language {
             .unwrap_or(Self::Plain)
     }
 
+    /// Returns `true` if the language supports `//` and `/* ... */` comments.
     pub const fn supports_slash_comments(self) -> bool {
         matches!(
             self,
@@ -88,14 +102,17 @@ impl Language {
         )
     }
 
+    /// Returns `true` if `/* ... */` block comments may nest.
     pub const fn supports_nested_block_comments(self) -> bool {
         matches!(self, Self::Rust | Self::Swift)
     }
 
+    /// Returns `true` if `#` begins a line comment.
     pub const fn supports_hash_comments(self) -> bool {
         matches!(self, Self::Shell | Self::Toml | Self::Cmake)
     }
 
+    /// Returns `true` if single-quoted multi-character strings are supported.
     pub const fn supports_single_quote_strings(self) -> bool {
         matches!(
             self,
@@ -103,14 +120,17 @@ impl Language {
         )
     }
 
+    /// Returns `true` if backtick template/command strings are supported.
     pub const fn supports_backtick_strings(self) -> bool {
         matches!(self, Self::TypeScript | Self::Shell)
     }
 
+    /// Returns `true` if `"""` triple-quoted multi-line strings are supported.
     pub const fn supports_triple_quotes(self) -> bool {
         matches!(self, Self::Swift | Self::Kotlin | Self::Dart | Self::Toml)
     }
 
+    /// Returns `true` if `word` is a reserved keyword in this language.
     pub fn is_keyword(self, word: &str) -> bool {
         let list: &[&str] = match self {
             Self::Rust => RUST_KEYWORDS,
@@ -129,6 +149,7 @@ impl Language {
         list.contains(&word)
     }
 
+    /// Returns `true` if `word` is a recognized built-in type name in this language.
     pub fn is_builtin_type(self, word: &str) -> bool {
         let list: &[&str] = match self {
             Self::Rust => RUST_TYPES,

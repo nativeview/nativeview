@@ -1,6 +1,6 @@
 //! Portable, binary FFI Browser History API adapter for `nativeview-router`.
 //!
-//! Provides [`HistoryBackend`], [`MemoryHistoryBackend`] (all targets), [`BrowserHistoryBackend`]
+//! Provides [`HistoryBackend`], [`MemoryHistoryBackend`] (all targets), `BrowserHistoryBackend`
 //! (`wasm32` `web-sys` with RAII `popstate` teardown on `Drop`), and [`WebHistoryAdapter`].
 
 use std::fmt;
@@ -13,8 +13,11 @@ use crate::stack::{NavigationAction, NavigationError, NavigationTransition, Rout
 /// Errors returned by browser History API operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WebHistoryError {
+    /// No global `window` object was available.
     NoWindow,
+    /// `window.history` could not be accessed.
     HistoryUnavailable,
+    /// Registering the `"popstate"` event listener failed.
     PopStateRegistrationFailed,
 }
 
@@ -33,17 +36,25 @@ impl std::error::Error for WebHistoryError {}
 /// Recorded viewport scroll action for [`MemoryHistoryBackend`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScrollTarget {
+    /// Scrolled viewport to `(0, 0)`.
     Top,
+    /// Scrolled element with the given anchor ID into view.
     Anchor(String),
 }
 
 /// Cross-platform abstraction over browser location, History API, and viewport scrolling.
 pub trait HistoryBackend {
+    /// Returns the current location (`pathname + search + hash`).
     fn current_href(&self) -> String;
+    /// Pushes a new browser history entry via `history.pushState`.
     fn push_state(&mut self, url: &str);
+    /// Replaces the active browser history entry via `history.replaceState`.
     fn replace_state(&mut self, url: &str);
+    /// Scrolls the element matching `id` into view, returning `true` if found.
     fn scroll_to_anchor(&mut self, id: &str) -> bool;
+    /// Scrolls the viewport back to the top.
     fn scroll_to_top(&mut self);
+    /// Returns the active origin (`"https://example.com"`), if known.
     fn origin(&self) -> Option<String> { None }
 }
 
@@ -63,6 +74,7 @@ impl Default for MemoryHistoryBackend {
 }
 
 impl MemoryHistoryBackend {
+    /// Creates an in-memory history backend starting at `initial_href`.
     pub fn new(initial_href: impl Into<String>) -> Self {
         let initial = initial_href.into();
         Self {
@@ -75,28 +87,42 @@ impl MemoryHistoryBackend {
         }
     }
 
+    /// Sets the simulated browser origin (e.g. `"https://example.com"`).
     pub fn with_origin(mut self, origin: impl Into<String>) -> Self {
         let raw = origin.into();
         self.origin = (!raw.is_empty()).then_some(raw);
         self
     }
 
+    /// All recorded history entries.
     #[inline] pub fn entries(&self) -> &[String] { &self.entries }
+    /// Current zero-based history cursor index.
     #[inline] pub fn cursor(&self) -> usize { self.cursor }
+    /// Total number of history entries.
     #[inline] pub fn len(&self) -> usize { self.entries.len() }
+    /// Returns `true` if the history list is empty.
     #[inline] pub fn is_empty(&self) -> bool { self.entries.is_empty() }
+    /// Returns `true` if a previous entry exists.
     #[inline] pub fn can_go_back(&self) -> bool { self.cursor > 0 }
+    /// Returns `true` if a forward entry exists.
     #[inline] pub fn can_go_forward(&self) -> bool { self.cursor + 1 < self.entries.len() }
+    /// Total `push_state` calls recorded.
     #[inline] pub fn push_count(&self) -> usize { self.push_count }
+    /// Total `replace_state` calls recorded.
     #[inline] pub fn replace_count(&self) -> usize { self.replace_count }
+    /// All recorded viewport scroll targets.
     #[inline] pub fn scroll_events(&self) -> &[ScrollTarget] { &self.scroll_events }
+    /// Most recently recorded viewport scroll target.
     #[inline] pub fn last_scroll(&self) -> Option<&ScrollTarget> { self.scroll_events.last() }
+    /// Clears all recorded viewport scroll events.
     pub fn clear_scroll_events(&mut self) { self.scroll_events.clear(); }
 
-    /// Simulates clicking browser Back/Forward or `history.go(delta)` before `popstate`.
+    /// Simulates clicking browser Back (`go(-1)`) before `popstate`.
     pub fn go_back(&mut self) -> Option<&str> { self.go(-1) }
+    /// Simulates clicking browser Forward (`go(1)`) before `popstate`.
     pub fn go_forward(&mut self) -> Option<&str> { self.go(1) }
 
+    /// Moves the simulated browser history cursor by `delta`.
     pub fn go(&mut self, delta: isize) -> Option<&str> {
         let target = self.cursor.checked_add_signed(delta)?;
         (target < self.entries.len()).then(|| {
@@ -139,9 +165,11 @@ pub struct BrowserHistoryBackend {
 
 #[cfg(target_arch = "wasm32")]
 impl BrowserHistoryBackend {
+    /// Creates a backend attached to the global `window`.
     pub fn new() -> Result<Self, WebHistoryError> {
         Self::from_window(web_sys::window().ok_or(WebHistoryError::NoWindow)?)
     }
+    /// Creates a backend attached to an explicit `web_sys::Window`.
     pub fn from_window(window: web_sys::Window) -> Result<Self, WebHistoryError> {
         let history = window.history().map_err(|_| WebHistoryError::HistoryUnavailable)?;
         let location = window.location();
@@ -172,6 +200,7 @@ impl BrowserHistoryBackend {
                 .remove_event_listener_with_callback("popstate", closure.as_ref().unchecked_ref());
         }
     }
+    /// Returns `true` if a `"popstate"` listener is currently registered.
     #[inline] pub fn has_popstate_listener(&self) -> bool { self.popstate_listener.is_some() }
 }
 
@@ -228,6 +257,7 @@ pub struct WebHistoryAdapter<R: Routable, H: HistoryBackend> {
 }
 
 impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
+    /// Creates an adapter with normalized `base_path` wrapping `backend`.
     pub fn new(base_path: impl AsRef<str>, backend: H) -> Self {
         Self {
             base_path: normalize_base_path(base_path.as_ref()),
@@ -236,14 +266,19 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         }
     }
 
+    /// Normalized deployment base path (`""` or `"/prefix"`).
     #[inline] pub fn base_path(&self) -> &str { &self.base_path }
+    /// Shared reference to the underlying [`HistoryBackend`].
     #[inline] pub fn backend(&self) -> &H { &self.backend }
+    /// Mutable reference to the underlying [`HistoryBackend`].
     #[inline] pub fn backend_mut(&mut self) -> &mut H { &mut self.backend }
+    /// Consumes the adapter and returns the underlying [`HistoryBackend`].
     #[inline] pub fn into_backend(self) -> H { self.backend }
 
     /// Formats the browser-facing `href` for `route`, prefixing `base_path` consistently for SSR
     /// `<a href="...">` links and client History API updates.
     pub fn href_for(&self, route: &R) -> String { self.href_for_path(&route.to_path()) }
+    /// Prefixes `app_path` with `self.base_path()`.
     pub fn href_for_path(&self, app_path: &str) -> String {
         if app_path.starts_with('/') {
             format!("{}{app_path}", self.base_path)
@@ -251,9 +286,11 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
             format!("{}/{app_path}", self.base_path)
         }
     }
+    /// Strips `self.base_path()` from `href`, returning an app-relative URI if it matches.
     pub fn strip_base_path(&self, href: &str) -> Option<String> {
         strip_base_from_relative(&self.base_path, extract_relative_part(href))
     }
+    /// Strips `base_path` and parses `href` into `(route, optional_anchor)`.
     pub fn parse_href(&self, href: &str) -> Option<(R, Option<String>)> {
         let app_uri = self.strip_base_path(href)?;
         let (path, query) = QueryParams::from_uri(&app_uri).ok()?;
@@ -262,9 +299,11 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
     }
     /// Parses current `pathname + search + hash` (stripping `base_path`) into the initial route.
     pub fn initial_route(&self) -> Option<R> { self.initial_route_with_anchor().map(|(r, _)| r) }
+    /// Parses the current browser location into `(initial_route, optional_anchor)`.
     pub fn initial_route_with_anchor(&self) -> Option<(R, Option<String>)> {
         self.parse_href(&self.backend.current_href())
     }
+    /// Decodes the active `#anchor` fragment from the current location, if non-empty.
     pub fn current_anchor(&self) -> Option<String> {
         decode_anchor_from_href(&self.backend.current_href())
     }
@@ -277,11 +316,13 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
     }
     /// Pushes `route` into browser history unless already at that exact URL.
     pub fn sync_push(&mut self, route: &R) -> bool { self.apply_history_url(&self.href_for(route), false) }
+    /// Pushes `route` with an explicit `#anchor` override into browser history.
     pub fn sync_push_with_anchor(&mut self, route: &R, anchor: Option<&str>) -> bool {
         self.apply_history_url(&append_or_replace_anchor(self.href_for(route), anchor), false)
     }
     /// Replaces the current browser history entry with `route` unless already at that exact URL.
     pub fn sync_replace(&mut self, route: &R) -> bool { self.apply_history_url(&self.href_for(route), true) }
+    /// Replaces the current browser history entry with `route` and an explicit `#anchor` override.
     pub fn sync_replace_with_anchor(&mut self, route: &R, anchor: Option<&str>) -> bool {
         self.apply_history_url(&append_or_replace_anchor(self.href_for(route), anchor), true)
     }
@@ -368,7 +409,9 @@ impl<R: Routable, H: HistoryBackend> WebHistoryAdapter<R, H> {
         strip_base_from_relative(&self.base_path, &resolved)
     }
 
+    /// Delegates anchor scrolling to the underlying [`HistoryBackend`].
     pub fn scroll_to_anchor(&mut self, id: &str) -> bool { self.backend.scroll_to_anchor(id) }
+    /// Delegates top-of-page scrolling to the underlying [`HistoryBackend`].
     pub fn scroll_to_top(&mut self) { self.backend.scroll_to_top(); }
 
     fn reconcile_browser_transition(

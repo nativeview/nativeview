@@ -15,9 +15,13 @@ use crate::locale::LocaleId;
 #[cfg(feature = "builtin-fallback")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NumberSymbols {
+    /// Decimal separator (e.g. `"."` or `","`).
     pub decimal_sep: &'static str,
+    /// Thousands/lakh grouping separator (e.g. `","`, `"."`, `"\u{202F}"`).
     pub group_sep: &'static str,
+    /// Number of digits in the rightmost integer group (usually `3`).
     pub primary_group: usize,
+    /// Number of digits in subsequent integer groups (e.g. `2` for Indian numbering, `3` otherwise).
     pub secondary_group: usize,
 }
 

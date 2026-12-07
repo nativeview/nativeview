@@ -24,14 +24,33 @@ const POSTING_BYTES: usize = 6;
 /// Typed decoding error for binary [`SearchIndex`] buffers (never panics).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SearchIndexError {
+    /// Buffer is shorter than the fixed header and checksum trailer.
     TooShort,
+    /// Leading 16 bytes did not match [`SEARCH_INDEX_MAGIC`].
     InvalidMagic([u8; 16]),
+    /// Wire format version is not supported by this decoder.
     UnsupportedVersion(u16),
-    ChecksumMismatch { expected: u64, actual: u64 },
+    /// Trailing XXH64 checksum did not match payload bytes.
+    ChecksumMismatch {
+        /// Checksum recorded in the trailer.
+        expected: u64,
+        /// Checksum computed over the payload.
+        actual: u64,
+    },
+    /// Buffer ended before all declared records were read.
     UnexpectedEof,
+    /// Embedded string field was not valid UTF-8.
     InvalidUtf8,
-    InvalidDocId { doc_id: u32, doc_count: u32 },
+    /// Posting referenced a document ID outside `0..doc_count`.
+    InvalidDocId {
+        /// Out-of-range document index.
+        doc_id: u32,
+        /// Total number of documents in the index.
+        doc_count: u32,
+    },
+    /// Reserved header field contained a non-zero value.
     NonZeroReserved(u16),
+    /// Unexpected bytes remained after the decoded payload.
     TrailingBytes(usize),
 }
 

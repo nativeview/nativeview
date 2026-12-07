@@ -13,12 +13,19 @@ use crate::locale::{LocaleId, UnicodeHourCycle};
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Weekday {
+    /// Sunday.
     Sunday,
+    /// Monday.
     Monday,
+    /// Tuesday.
     Tuesday,
+    /// Wednesday.
     Wednesday,
+    /// Thursday.
     Thursday,
+    /// Friday.
     Friday,
+    /// Saturday.
     Saturday,
 }
 
@@ -86,31 +93,51 @@ impl Weekday {
 /// Calendar date formatting style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DateStyle {
+    /// Compact numeric date (e.g. `"3/15/2026"` or `"15.03.2026"`).
     Short,
+    /// Abbreviated month name with day and year (e.g. `"Mar 15, 2026"`).
     Medium,
+    /// Full month name with day and year (e.g. `"March 15, 2026"`).
     Long,
 }
 
 /// Wall-clock time formatting style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TimeStyle {
+    /// Hour and minute (e.g. `"2:30 PM"` or `"14:30"`).
     Short,
+    /// Hour, minute, and second (e.g. `"2:30:05 PM"` or `"14:30:05"`).
     Medium,
 }
 
 /// Width of localized month or weekday names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NameWidth {
+    /// Full name (e.g. `"January"`, `"Monday"`).
     Wide,
+    /// Short abbreviation (e.g. `"Jan"`, `"Mon"`).
     Abbreviated,
+    /// Single-letter or ultra-compact symbol (e.g. `"J"`, `"M"`).
     Narrow,
 }
 
 /// Validated proleptic Gregorian calendar date (`year`, `month 1..=12`, `day 1..=31`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_i18n::{CalendarDate, Weekday};
+///
+/// let date = CalendarDate::new(2026, 3, 15).expect("valid date");
+/// assert_eq!(date.weekday(), Weekday::Sunday);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CalendarDate {
+    /// Proleptic Gregorian year.
     pub year: i32,
+    /// Month of year (`1..=12`).
     pub month: u8,
+    /// Day of month (`1..=31`).
     pub day: u8,
 }
 
@@ -156,8 +183,11 @@ impl CalendarDate {
 /// Validated wall-clock time (`hour 0..=23`, `minute 0..=59`, `second 0..=59`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CalendarTime {
+    /// Hour on a 24-hour clock (`0..=23`).
     pub hour: u8,
+    /// Minute (`0..=59`).
     pub minute: u8,
+    /// Second (`0..=59`).
     pub second: u8,
 }
 

@@ -35,6 +35,7 @@ pub struct NavigationContext<'a, R> {
 
 /// Synchronous navigation guard evaluated prior to any router state mutation.
 pub trait NavigationGuard<R>: Send + Sync {
+    /// Evaluates the candidate transition in `ctx` and returns a [`GuardDecision`].
     fn check(&self, ctx: &NavigationContext<'_, R>) -> GuardDecision<R>;
 }
 
@@ -64,11 +65,19 @@ pub enum GuardOutcome<R> {
     /// Navigation permitted to the original target route.
     Allowed(R),
     /// Navigation permitted after `hops` redirect(s) to `route`.
-    Redirected { route: R, hops: usize },
+    Redirected {
+        /// Final resolved destination route.
+        route: R,
+        /// Number of redirects performed before allowing the route.
+        hops: usize,
+    },
     /// Navigation rejected by a guard.
     Blocked,
     /// Redirect chain exceeded `max_hops` or revisited a route in the same transition.
-    RedirectCycle { hops: usize },
+    RedirectCycle {
+        /// Number of hops attempted when the cycle or limit was hit.
+        hops: usize,
+    },
 }
 
 impl<R> GuardOutcome<R> {
@@ -124,6 +133,7 @@ impl<R> fmt::Debug for GuardChain<R> {
 }
 
 impl<R> GuardChain<R> {
+    /// Creates an empty guard chain using [`DEFAULT_MAX_REDIRECT_HOPS`].
     pub fn new() -> Self {
         Self {
             guards: Vec::new(),
@@ -131,35 +141,43 @@ impl<R> GuardChain<R> {
         }
     }
 
+    /// Builder method setting the maximum permitted redirect hops per evaluation.
     pub fn with_max_redirect_hops(mut self, max_hops: usize) -> Self {
         self.max_redirect_hops = max_hops;
         self
     }
 
+    /// Returns the configured maximum permitted redirect hops.
     pub fn max_redirect_hops(&self) -> usize {
         self.max_redirect_hops
     }
 
+    /// Updates the maximum permitted redirect hops.
     pub fn set_max_redirect_hops(&mut self, max_hops: usize) {
         self.max_redirect_hops = max_hops;
     }
 
+    /// Returns `true` if no guards are registered.
     pub fn is_empty(&self) -> bool {
         self.guards.is_empty()
     }
 
+    /// Returns the number of registered guards.
     pub fn len(&self) -> usize {
         self.guards.len()
     }
 
+    /// Appends a guard to the end of the evaluation chain.
     pub fn add(&mut self, guard: impl NavigationGuard<R> + 'static) {
         self.guards.push(Arc::new(guard));
     }
 
+    /// Appends a pre-wrapped `Arc` guard to the end of the evaluation chain.
     pub fn add_arc(&mut self, guard: Arc<dyn NavigationGuard<R>>) {
         self.guards.push(guard);
     }
 
+    /// Removes all registered guards from the chain.
     pub fn clear(&mut self) {
         self.guards.clear();
     }

@@ -1,27 +1,77 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-mdx`
 
-Zero-dependency pure-Rust Markdown & declarative `.mdx` compiler, syntax highlighter, `_meta.toml` navigation builder, compile-time validator, and binary full-text search index (`packages/framework/mdx`, **Framework layer**).
+[![crates.io](https://img.shields.io/crates/v/nativeview-mdx.svg)](https://crates.io/crates/nativeview-mdx)
+[![docs.rs](https://docs.rs/nativeview-mdx/badge.svg)](https://docs.rs/nativeview-mdx)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Public API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `CompileOptions`, `compile_document`, `compile_site`, `compile_site_with_validation`
-- `ast::{CompiledPage, CompiledSite, Block, Frontmatter}`, `frontmatter::parse_frontmatter`
-- `highlight::{highlight_code, Language, TokenKind}`, `nav::{build_navigation, NavTree}`, `search::SearchIndex`, `codegen::generate_rust_module`
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-mdx) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/mdx)
+
+Pure-Rust Markdown & declarative `.mdx` compiler, syntax highlighter, `_meta.toml` navigation
+builder, compile-time validator, and compact binary full-text [`SearchIndex`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=SearchIndex).
+
+`nativeview-mdx` parses CommonMark, GFM tables/task-lists, fenced `:::` directives
+(`callout`, `tabs`, `steps`, `cards`, `demo`), and typed `<Component prop=... />` MDX tags
+with zero runtime JavaScript. Re-exported from the
+[`nativeview`](https://crates.io/crates/nativeview) umbrella crate as `nativeview::mdx` (behind
+the `docs` feature).
+
+![Native View MDX & Docs Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+
+## Quick Start
+
+Add `nativeview-mdx` directly or enable `features = ["docs"]` on `nativeview`:
+
+```toml
+[dependencies]
+nativeview-mdx = "0.1"
+```
+
+Compile a single `.mdx` document or build an entire documentation site with navigation and a
+ranked full-text [`SearchIndex`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=SearchIndex):
 
 ```rust
-use nativeview_mdx::compile_document;
+use nativeview_mdx::{
+    CompileOptions, ComponentRegistry, SiteSource, compile_document, compile_site_with_validation,
+};
 
-let page = compile_document("/intro", "intro.mdx", "# Hello\n\nBody.");
+let page = compile_document(
+    "/intro",
+    "intro.mdx",
+    "---\ntitle: Introduction\n---\n\n# Welcome\n\nBuild **native** docs in Rust.",
+);
+assert_eq!(page.title, "Introduction");
 assert!(!page.blocks.is_empty());
+
+let mut source = SiteSource::new();
+source.insert("index.mdx", "---\ntitle: Home\n---\n\n# Home\n\nSearchable content.");
+let (site, diagnostics) = compile_site_with_validation(
+    &source,
+    &CompileOptions::default(),
+    &ComponentRegistry::with_default_docs_components(),
+);
+assert!(diagnostics.is_empty());
+assert!(!site.search_index.query("searchable", 5).is_empty());
 ```
 
-## Dependency Invariants
+## Architecture & Key Modules
 
-- **Depends on**: `std` only (zero third-party crate dependencies).
-- **Must NOT depend on**: `web-sys`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
+- **Compilation entrypoints**: [`compile_document`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=compile_document), [`compile_site`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=compile_site), and
+  [`compile_site_with_validation`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=compile_site_with_validation) produce [`CompiledPage`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=CompiledPage) and [`CompiledSite`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=CompiledSite).
+- **AST & Frontmatter** ([`ast`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=ast), [`frontmatter`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=frontmatter), [`parser`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=parser), [`inline`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=inline)): typed [`Block`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=Block),
+  [`Inline`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=Inline), [`DirectiveBlock`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=DirectiveBlock), [`ComponentNode`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=ComponentNode), and YAML/TOML [`Frontmatter`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=Frontmatter).
+- **Syntax Highlighting** ([`highlight`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=highlight)): compile-time tokenizer ([`highlight_code`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=highlight_code)) across
+  12+ languages ([`Language`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=Language)) emitting [`HighlightLine`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=HighlightLine) and [`MdxTokenKind`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=MdxTokenKind) spans.
+- **Navigation & Codegen** ([`nav`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=nav), [`codegen`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=codegen)): Nextra-style `_meta.toml` [`NavTree`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=NavTree)
+  builder ([`build_navigation`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=build_navigation)) and deterministic Rust module emitter ([`generate_rust_module`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=generate_rust_module)).
+- **Binary Full-Text Search** ([`search`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=search)): zero-server [`SearchIndex`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=SearchIndex) with prefix + trigram
+  ranking, zero-alloc [`SearchQueryScratch`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=SearchQueryScratch) queries, and XXH64-checked binary encoding.
+- **Compile-Time Validation** ([`validate`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=validate)): [`ComponentRegistry`](https://docs.rs/nativeview-mdx/latest/nativeview_mdx/?search=ComponentRegistry) prop schema checks plus
+  internal link, heading anchor, and `_meta.toml` manifest validation.
 
-## Verification
+## License
 
-```bash
-cargo test -p nativeview-mdx
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

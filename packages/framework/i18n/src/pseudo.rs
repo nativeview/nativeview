@@ -244,6 +244,16 @@ impl PseudoLocalizer {
 
 /// Pseudo-localizes `input` with default options (`[...]` delimiters, accented
 /// ASCII lookalikes, ~38% expansion, ICU placeholders preserved).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_i18n::pseudo_localize;
+///
+/// let out = pseudo_localize("Save {count} files");
+/// assert!(out.starts_with('[') && out.ends_with(']'));
+/// assert!(out.contains("{count}"));
+/// ```
 pub fn pseudo_localize(input: &str) -> String {
     PseudoLocalizer::default().transform(input)
 }

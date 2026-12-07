@@ -69,6 +69,7 @@ pub(crate) fn make_modal_context<R: Routable>(
 pub struct Outlet;
 
 impl Outlet {
+    /// Creates a new [`Outlet`] rendering the active route of the enclosing router.
     #[inline]
     pub const fn new() -> Self {
         Self
@@ -169,36 +170,42 @@ impl<R: Routable> Link<R> {
         }
     }
 
+    /// When `true`, replaces the current history entry instead of pushing.
     #[inline]
     pub fn replace(mut self, replace: bool) -> Self {
         self.replace = replace;
         self
     }
 
+    /// When `true`, opens `to` on the modal overlay stack instead of the main stack.
     #[inline]
     pub fn modal(mut self, modal: bool) -> Self {
         self.modal = modal;
         self
     }
 
+    /// Applies a [`TypedStyle`] to the link node.
     #[inline]
     pub fn style(mut self, style: TypedStyle) -> Self {
         self.style = Some(style);
         self
     }
 
+    /// Attaches a test identifier (`test_id`) for headless/E2E queries.
     #[inline]
     pub fn test_id(mut self, id: impl Into<String>) -> Self {
         self.test_id = Some(id.into());
         self
     }
 
+    /// Overrides the accessible label exposed to screen readers.
     #[inline]
     pub fn accessibility_label(mut self, label: impl Into<String>) -> Self {
         self.accessibility_label = Some(label.into());
         self
     }
 
+    /// Overrides the accessible hint exposed to screen readers.
     #[inline]
     pub fn accessibility_hint(mut self, hint: impl Into<String>) -> Self {
         self.accessibility_hint = Some(hint.into());

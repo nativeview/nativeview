@@ -96,8 +96,11 @@ pub fn percent_decode(input: &str) -> Result<Cow<'_, str>, PercentDecodeError> {
 /// Zero-copy view over a URI split into path, optional raw query string, and optional raw fragment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UriParts<'a> {
+    /// Path component before `?` and `#`.
     pub path: &'a str,
+    /// Raw query component after `?` (without leading `?`), if present.
     pub raw_query: Option<&'a str>,
+    /// Raw fragment component after `#` (without leading `#`), if present.
     pub raw_fragment: Option<&'a str>,
 }
 
@@ -124,6 +127,7 @@ pub struct RawQueryIter<'a> {
 }
 
 impl<'a> RawQueryIter<'a> {
+    /// Creates an iterator over raw `&`-delimited `key=value` pairs (stripping leading `?` and trailing `#...`).
     pub fn new(raw_query: &'a str) -> Self {
         let trimmed = raw_query.strip_prefix('?').unwrap_or(raw_query);
         let without_frag = trimmed.split_once('#').map_or(trimmed, |(q, _)| q);
@@ -159,6 +163,17 @@ impl<'a> Iterator for RawQueryIter<'a> {
 ///
 /// Uses a flat `Vec<(String, String)>` instead of a `HashMap` to avoid hashing overhead for typical
 /// small query sets while preserving multi-value parameter ordering.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_router::QueryParams;
+///
+/// let (path, query) = QueryParams::from_uri("/issues?page=2&tag=ui#top").expect("valid uri");
+/// assert_eq!(path, "/issues");
+/// assert_eq!(query.get_parse::<u32>("page"), Some(2));
+/// assert_eq!(query.fragment(), Some("top"));
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QueryParams {
     entries: Vec<(String, String)>,

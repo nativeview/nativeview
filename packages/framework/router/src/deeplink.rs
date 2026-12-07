@@ -9,29 +9,48 @@ use crate::route::{normalize_path, Routable};
 /// Origin class matched by [`DeepLinkConfig`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeepLinkOrigin {
+    /// Custom application URL scheme (e.g. `myapp://...`).
     CustomScheme(String),
-    UniversalLink { scheme: String, host: String },
+    /// Universal / App Link over HTTPS (or HTTP when explicitly allowed).
+    UniversalLink {
+        /// Matched URI scheme (`"https"` or `"http"`).
+        scheme: String,
+        /// Lowercased allowed hostname.
+        host: String,
+    },
+    /// Bare leading-slash web path (e.g. `"/issues/42"`).
     WebPath,
 }
 
 /// Successful deep-link parse result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeepLinkMatch<R> {
+    /// Parsed typed route.
     pub route: R,
+    /// Normalized application path after prefix stripping.
     pub normalized_path: String,
+    /// Decoded query parameters and optional `#fragment`.
     pub query: QueryParams,
+    /// Source origin class that matched the URI.
     pub origin: DeepLinkOrigin,
 }
 
 /// Typed rejection reasons for malformed or mismatched deep-link URIs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeepLinkError {
+    /// Input URI string was empty.
     EmptyUri,
+    /// URI violated RFC 3986 syntax or safety constraints.
     InvalidUri(&'static str),
+    /// URI scheme was not allowlisted by [`DeepLinkConfig`].
     UnsupportedScheme(String),
+    /// Universal link hostname was not allowlisted by [`DeepLinkConfig`].
     UnsupportedHost(String),
+    /// Path did not begin with the required base prefix.
     PrefixMismatch,
+    /// Query or path contained malformed RFC 3986 percent-encoding.
     InvalidPercentEncoding(PercentDecodeError),
+    /// Path matched scheme/host rules but did not parse into any route variant.
     UnmatchedRoute(String),
 }
 

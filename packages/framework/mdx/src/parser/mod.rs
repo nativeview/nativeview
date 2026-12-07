@@ -21,9 +21,13 @@ const MAX_BLOCK_DEPTH: usize = 64;
 /// Output of parsing a Markdown/MDX body.
 #[derive(Debug, Clone)]
 pub struct ParsedBody {
+    /// Parsed top-level block AST nodes.
     pub blocks: Vec<Block>,
+    /// Extracted table-of-contents headings.
     pub toc: Vec<TocHeading>,
+    /// Extracted `live` code blocks.
     pub live_blocks: Vec<LiveBlock>,
+    /// Concatenated plain text extracted from all blocks.
     pub plain_text: String,
 }
 

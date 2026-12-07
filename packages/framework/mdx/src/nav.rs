@@ -15,6 +15,7 @@ pub struct SiteSource {
 }
 
 impl SiteSource {
+    /// Creates an empty in-memory [`SiteSource`].
     pub fn new() -> Self {
         Self::default()
     }
@@ -109,34 +110,55 @@ pub fn route_from_source_path(path: &str) -> String {
 /// Deterministic sidebar navigation tree.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NavTree {
+    /// Top-level ordered navigation nodes.
     pub items: Vec<NavNode>,
 }
 
 /// Node in a [`NavTree`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavNode {
+    /// Single documentation page link.
     Page {
+        /// Display title in the sidebar.
         title: String,
+        /// Normalized page route.
         route: String,
+        /// Optional badge text.
         badge: Option<String>,
+        /// Optional icon identifier.
         icon: Option<String>,
     },
+    /// Collapsible folder grouping child pages and nested folders.
     Folder {
+        /// Folder display title.
         title: String,
+        /// Directory slug name.
         slug: String,
+        /// Optional index page route for clicking the folder header.
         index_route: Option<String>,
+        /// Whether the folder starts collapsed.
         collapsed: bool,
+        /// Optional badge text.
         badge: Option<String>,
+        /// Optional icon identifier.
         icon: Option<String>,
+        /// Ordered child navigation nodes.
         children: Vec<NavNode>,
     },
+    /// Visual section divider with an optional label.
     Separator {
+        /// Optional uppercase section label.
         title: Option<String>,
     },
+    /// External link entry pointing outside the docs site.
     ExternalLink {
+        /// Display title.
         title: String,
+        /// Destination URL.
         href: String,
+        /// Optional badge text.
         badge: Option<String>,
+        /// Optional icon identifier.
         icon: Option<String>,
     },
 }
@@ -144,14 +166,18 @@ pub enum NavNode {
 /// Single link in a flattened pagination trail.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavLink {
+    /// Page title shown on the pagination button.
     pub title: String,
+    /// Normalized destination route.
     pub route: String,
 }
 
 /// Previous / next page links for a given route.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PrevNext {
+    /// Previous page in sidebar traversal order.
     pub prev: Option<NavLink>,
+    /// Next page in sidebar traversal order.
     pub next: Option<NavLink>,
 }
 

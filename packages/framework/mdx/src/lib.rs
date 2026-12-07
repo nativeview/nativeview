@@ -1,8 +1,69 @@
-//! Zero-dependency pure-Rust Markdown & declarative `.mdx` compiler, syntax highlighter,
-//! `_meta.toml` navigation builder, compile-time validator, and binary full-text search index
-//! (`SearchIndex`) for `native-view-engine`.
+//! Pure-Rust Markdown & declarative `.mdx` compiler, syntax highlighter, `_meta.toml` navigation
+//! builder, compile-time validator, and compact binary full-text [`SearchIndex`].
+//!
+//! `nativeview-mdx` parses CommonMark, GFM tables/task-lists, fenced `:::` directives
+//! (`callout`, `tabs`, `steps`, `cards`, `demo`), and typed `<Component prop=... />` MDX tags
+//! with zero runtime JavaScript. Re-exported from the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate as `nativeview::mdx` (behind
+//! the `docs` feature).
+//!
+//! ![Native View MDX & Docs Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//!
+//! ## Quick Start
+//!
+//! Add `nativeview-mdx` directly or enable `features = ["docs"]` on `nativeview`:
+//!
+//! ```toml
+//! [dependencies]
+//! nativeview-mdx = "0.1"
+//! ```
+//!
+//! Compile a single `.mdx` document or build an entire documentation site with navigation and a
+//! ranked full-text [`SearchIndex`]:
+//!
+//! ```rust
+//! use nativeview_mdx::{
+//!     CompileOptions, ComponentRegistry, SiteSource, compile_document, compile_site_with_validation,
+//! };
+//!
+//! let page = compile_document(
+//!     "/intro",
+//!     "intro.mdx",
+//!     "---\ntitle: Introduction\n---\n\n# Welcome\n\nBuild **native** docs in Rust.",
+//! );
+//! assert_eq!(page.title, "Introduction");
+//! assert!(!page.blocks.is_empty());
+//!
+//! let mut source = SiteSource::new();
+//! source.insert("index.mdx", "---\ntitle: Home\n---\n\n# Home\n\nSearchable content.");
+//! let (site, diagnostics) = compile_site_with_validation(
+//!     &source,
+//!     &CompileOptions::default(),
+//!     &ComponentRegistry::with_default_docs_components(),
+//! );
+//! assert!(diagnostics.is_empty());
+//! assert!(!site.search_index.query("searchable", 5).is_empty());
+//! ```
+//!
+//! ## Architecture & Key Modules
+//!
+//! - **Compilation entrypoints**: [`compile_document`], [`compile_site`], and
+//!   [`compile_site_with_validation`] produce [`CompiledPage`] and [`CompiledSite`].
+//! - **AST & Frontmatter** ([`ast`], [`frontmatter`], [`parser`], [`inline`]): typed [`Block`],
+//!   [`Inline`], [`DirectiveBlock`], [`ComponentNode`], and YAML/TOML [`Frontmatter`].
+//! - **Syntax Highlighting** ([`highlight`]): compile-time tokenizer ([`highlight_code`]) across
+//!   12+ languages ([`Language`]) emitting [`HighlightLine`] and [`MdxTokenKind`] spans.
+//! - **Navigation & Codegen** ([`nav`], [`codegen`]): Nextra-style `_meta.toml` [`NavTree`]
+//!   builder ([`build_navigation`]) and deterministic Rust module emitter ([`generate_rust_module`]).
+//! - **Binary Full-Text Search** ([`search`]): zero-server [`SearchIndex`] with prefix + trigram
+//!   ranking, zero-alloc [`SearchQueryScratch`] queries, and XXH64-checked binary encoding.
+//! - **Compile-Time Validation** ([`validate`]): [`ComponentRegistry`] prop schema checks plus
+//!   internal link, heading anchor, and `_meta.toml` manifest validation.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod ast;
 pub mod codegen;
@@ -49,6 +110,16 @@ pub struct CompileOptions {
 }
 
 /// Compile a single `.md` or `.mdx` document into a [`CompiledPage`].
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_mdx::compile_document;
+///
+/// let page = compile_document("/guide/", "guide.mdx", "# Guide\n\nHello world.");
+/// assert_eq!(page.route, "/guide");
+/// assert_eq!(page.title, "Guide");
+/// ```
 pub fn compile_document(route: &str, source_path: &str, source: &str) -> CompiledPage {
     let (frontmatter, body, body_start_line) = parse_frontmatter(source);
     let norm_route = normalize_route(route);

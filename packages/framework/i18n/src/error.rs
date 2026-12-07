@@ -37,39 +37,114 @@ impl fmt::Display for MissingKeyDiagnostic {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum I18nError {
     /// Malformed BCP-47 locale identifier.
-    InvalidLocale { input: String, reason: &'static str },
+    InvalidLocale {
+        /// Original locale tag string that failed parsing.
+        input: String,
+        /// Human-readable validation failure reason.
+        reason: &'static str,
+    },
     /// Malformed decimal or non-finite numeric input.
-    InvalidNumber { input: String },
+    InvalidNumber {
+        /// Raw numeric string that could not be parsed.
+        input: String,
+    },
     /// Invalid Gregorian calendar date (month/day out of range).
-    InvalidDate { year: i32, month: u8, day: u8 },
+    InvalidDate {
+        /// Proleptic Gregorian year.
+        year: i32,
+        /// Month number (`1..=12`).
+        month: u8,
+        /// Day of month (`1..=31`).
+        day: u8,
+    },
     /// Invalid wall-clock time (hour/minute/second out of range).
-    InvalidTime { hour: u8, minute: u8, second: u8 },
+    InvalidTime {
+        /// Hour of day (`0..=23`).
+        hour: u8,
+        /// Minute of hour (`0..=59`).
+        minute: u8,
+        /// Second of minute (`0..=59`).
+        second: u8,
+    },
     /// Unclosed `{` in an ICU MessageFormat template.
-    UnmatchedOpenBrace { offset: usize },
+    UnmatchedOpenBrace {
+        /// Byte offset of the unclosed `{`.
+        offset: usize,
+    },
     /// Stray `}` without a matching `{` in an ICU MessageFormat template.
-    UnmatchedCloseBrace { offset: usize },
+    UnmatchedCloseBrace {
+        /// Byte offset of the stray `}`.
+        offset: usize,
+    },
     /// Unclosed apostrophe-quoted literal span (`'{...`) in an ICU template.
-    UnterminatedQuote { offset: usize },
+    UnterminatedQuote {
+        /// Byte offset where the quoted span began.
+        offset: usize,
+    },
     /// Missing or invalid argument identifier inside `{...}`.
-    EmptyArgumentName { offset: usize },
+    EmptyArgumentName {
+        /// Byte offset of the empty or invalid argument name.
+        offset: usize,
+    },
     /// Unsupported argument format type (expected `plural`, `selectordinal`, `select`, or `number`).
-    InvalidArgumentType { arg_type: String, offset: usize },
+    InvalidArgumentType {
+        /// Unrecognized argument type token.
+        arg_type: String,
+        /// Byte offset of the unsupported type token.
+        offset: usize,
+    },
     /// Invalid plural/selectordinal selector keyword or `=N` literal.
-    InvalidPluralSelector { selector: String, offset: usize },
+    InvalidPluralSelector {
+        /// Unrecognized selector token.
+        selector: String,
+        /// Byte offset of the invalid selector.
+        offset: usize,
+    },
     /// Duplicate branch selector inside a single `plural`, `selectordinal`, or `select` block.
-    DuplicateSelector { selector: String, offset: usize },
+    DuplicateSelector {
+        /// Repeated selector key.
+        selector: String,
+        /// Byte offset of the duplicate branch.
+        offset: usize,
+    },
     /// Invalid `offset:N` clause inside a plural block.
-    InvalidOffset { offset: usize },
+    InvalidOffset {
+        /// Byte offset of the malformed offset clause.
+        offset: usize,
+    },
     /// A `plural`, `selectordinal`, or `select` block is missing its mandatory `other` branch.
-    MissingOtherBranch { arg: String, offset: usize },
+    MissingOtherBranch {
+        /// Name of the argument whose block omitted `other`.
+        arg: String,
+        /// Byte offset of the block.
+        offset: usize,
+    },
     /// Expected a specific syntax token while parsing an ICU template.
-    ExpectedToken { expected: &'static str, offset: usize },
+    ExpectedToken {
+        /// Description of the expected token.
+        expected: &'static str,
+        /// Byte offset where the token was expected.
+        offset: usize,
+    },
     /// ICU template exceeded the strict maximum recursion depth.
-    MaxDepthExceeded { max_depth: usize, offset: usize },
+    MaxDepthExceeded {
+        /// Configured maximum nesting depth limit.
+        max_depth: usize,
+        /// Byte offset where the limit was exceeded.
+        offset: usize,
+    },
     /// Required message argument was not provided when formatting.
-    MissingArgument { name: String },
+    MissingArgument {
+        /// Name of the missing argument.
+        name: String,
+    },
     /// Message argument had an incompatible type (e.g. non-numeric value for `plural`).
-    InvalidArgumentValue { name: String, expected: &'static str },
+    InvalidArgumentValue {
+        /// Name of the argument with an incompatible value.
+        name: String,
+        /// Description of the expected value type.
+        expected: &'static str,
+    },
     /// Translation key was not found in the catalog across the locale fallback chain.
     MissingKey(Box<MissingKeyDiagnostic>),
 }

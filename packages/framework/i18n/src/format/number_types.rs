@@ -93,9 +93,12 @@ impl NumberFormatOptions {
 /// Locale measurement system convention (`Metric`, `Uk`, `Us`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum MeasurementSystem {
+    /// International System of Units (meters, kilograms, Celsius).
     #[default]
     Metric,
+    /// UK imperial/metric hybrid convention.
     Uk,
+    /// US customary units (miles, pounds, Fahrenheit).
     Us,
 }
 
@@ -103,36 +106,62 @@ pub enum MeasurementSystem {
 /// on Apple platforms, or CLDR builtin tables elsewhere).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocaleMetadata {
+    /// Locale decimal separator string (e.g. `"."` or `","`).
     pub decimal_separator: String,
+    /// Locale thousands/lakh grouping separator string (e.g. `","`, `"."`, `"\u{202F}"`).
     pub grouping_separator: String,
+    /// Preferred local currency symbol when known (e.g. `Some("$")`).
     pub currency_symbol: Option<String>,
+    /// Preferred ISO-4217 currency code when known (e.g. `Some("USD")`).
     pub currency_code: Option<String>,
+    /// Regional measurement system convention.
     pub measurement_system: MeasurementSystem,
 }
 
 /// Well-known ISO-4217 currencies with built-in symbol and minor-unit metadata.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Currency {
+    /// United States dollar (`USD`).
     Usd,
+    /// Euro (`EUR`).
     Eur,
+    /// British pound sterling (`GBP`).
     Gbp,
+    /// Japanese yen (`JPY`, 0 minor units).
     Jpy,
+    /// Swiss franc (`CHF`).
     Chf,
+    /// Indian rupee (`INR`).
     Inr,
+    /// Chinese yuan renminbi (`CNY`).
     Cny,
+    /// South Korean won (`KRW`, 0 minor units).
     Krw,
+    /// Canadian dollar (`CAD`).
     Cad,
+    /// Australian dollar (`AUD`).
     Aud,
+    /// Brazilian real (`BRL`).
     Brl,
+    /// Polish zloty (`PLN`).
     Pln,
+    /// Russian ruble (`RUB`).
     Rub,
+    /// Swedish krona (`SEK`).
     Sek,
+    /// Czech koruna (`CZK`).
     Czk,
+    /// Turkish lira (`TRY`).
     Try,
+    /// Vietnamese dong (`VND`, 0 minor units).
     Vnd,
+    /// United Arab Emirates dirham (`AED`).
     Aed,
+    /// Saudi riyal (`SAR`).
     Sar,
+    /// Kuwaiti dinar (`KWD`, 3 minor units).
     Kwd,
+    /// Bahraini dinar (`BHD`, 3 minor units).
     Bhd,
 }
 

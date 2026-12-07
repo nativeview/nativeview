@@ -18,8 +18,10 @@ use unicode_ext::{InlineSubtag, parse_unicode_extensions};
 /// Base inline text and layout reading direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum LocaleDirection {
+    /// Left-to-right reading direction (`dir="ltr"`).
     #[default]
     Ltr,
+    /// Right-to-left reading direction (`dir="rtl"`, e.g. Arabic, Hebrew, Persian).
     Rtl,
 }
 
@@ -98,11 +100,16 @@ impl LocaleId {
     /// Performs zero heap allocations on valid locales without variant subtags.
     ///
     /// # Examples
-    /// - `"en-us"` / `"en_US"` -> `en-US`
-    /// - `"ZH-hans-cn"` -> `zh-Hans-CN`
-    /// - `"es-419"` -> `es-419`
-    /// - `"ja-JP-u-ca-japanese"` -> `ja-JP-u-ca-japanese`
-    /// - `"en-US-u-hc-H23-fw-MON"` -> `en-US-u-fw-mon-hc-h23`
+    ///
+    /// ```rust
+    /// use nativeview_i18n::LocaleId;
+    ///
+    /// let loc = LocaleId::parse("ZH_hans_cn").expect("valid BCP-47 tag");
+    /// assert_eq!(loc.canonical_tag(), "zh-Hans-CN");
+    ///
+    /// let ext = LocaleId::parse("en-US-u-hc-H23-fw-MON").expect("valid extensions");
+    /// assert_eq!(ext.canonical_tag(), "en-US-u-fw-mon-hc-h23");
+    /// ```
     pub fn parse(input: &str) -> Result<Self, I18nError> {
         if input.is_empty() {
             return Err(I18nError::InvalidLocale {

@@ -1,8 +1,63 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-//! Cancel-on-drop one-shot [`sleep_ms`] future shared by every NV crate (UI delays, query retry
-//! backoff): one lazily spawned timer thread for all pending sleeps on native targets (no async
-//! runtime dependency) and `setTimeout` / `clearTimeout` on `wasm32`. Executor-agnostic: it only
-//! wakes the `Waker` it was polled with.
+//! Cancel-on-drop, executor-agnostic one-shot sleep timers shared across Native View Engine.
+//!
+//! `nativeview-timer` provides [`sleep_ms`] and [`Sleep`] for UI hover delays, tooltip timers,
+//! query retry backoffs, and debouncing without pulling in Tokio or any async runtime.
+//! Re-exported from the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate as
+//! `nativeview::timer`.
+//!
+//! ![Reactive Timer Flow](https://nativeview.org/assets/docs/reactivity-flow.svg)
+//!
+//! ## Quick Start
+//!
+//! Add `nativeview-timer` directly or enable `ui` / `query` on `nativeview`:
+//!
+//! ```toml
+//! [dependencies]
+//! nativeview-timer = "0.1"
+//! ```
+//!
+//! Create and poll a cancel-on-drop [`Sleep`] future from any async executor (or drop it early to
+//! cancel the underlying timer):
+//!
+//! ```rust
+//! use core::future::Future;
+//! use core::pin::pin;
+//! use core::task::{Context, Poll, Waker};
+//! use nativeview_timer::sleep_ms;
+//!
+//! // Zero-millisecond sleeps complete immediately on the first poll.
+//! let mut immediate = pin!(sleep_ms(0));
+//! let waker = Waker::noop();
+//! let mut cx = Context::from_waker(&waker);
+//! assert_eq!(immediate.as_mut().poll(&mut cx), Poll::Ready(()));
+//!
+//! // Dropping a pending sleep cancels its timer immediately.
+//! let pending = sleep_ms(10_000);
+//! drop(pending);
+//! ```
+//!
+//! ## Platform Backends & Architecture
+//!
+//! - **Executor-agnostic**: [`Sleep`] only wakes the `Waker` it was last polled with. Inside a
+//!   `ReactiveSurface`, that waker requests a host frame on every target (Web, Skia, Apple,
+//!   Android, GTK, Qt, Windows).
+//! - **Native targets**: one lazily spawned background thread (`nativeview-timer`) services every
+//!   pending sleep via a deadline-ordered map and `Condvar` — zero async runtime dependencies.
+//! - **`wasm32`**: delegates to global `setTimeout` / `clearTimeout` (works in both `Window` and
+//!   Web Worker scopes, chunking delays beyond `i32::MAX` ms).
+//! - **Cancel-on-drop**: dropping an incomplete [`Sleep`] immediately unschedules it.
+//!
+//! ## Key APIs
+//!
+//! - [`sleep_ms`] — create a cancel-on-drop [`Sleep`] future for a millisecond delay.
+//! - [`Sleep`] — `Future<Output = ()>` representing a scheduled one-shot timer.
+//! - [`default_sleep_callback`] — returns a platform-appropriate [`DefaultSleepCallback`] factory
+//!   returning [`BoxedSleepFuture`] for dependency-injected schedulers and retry loops.
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 use core::future::Future;
 use core::pin::Pin;
@@ -18,8 +73,24 @@ mod wasm;
 #[cfg(target_arch = "wasm32")]
 use wasm as imp;
 
-/// Future completing `ms` milliseconds after its first poll (native: after creation); dropping
-/// it early cancels the underlying timer.
+/// Cancel-on-drop one-shot sleep future created by [`sleep_ms`].
+///
+/// Completes `ms` milliseconds after creation on native targets (or after its first poll on
+/// `wasm32`). Dropping a pending `Sleep` immediately cancels the underlying timer and frees its
+/// entry.
+///
+/// # Examples
+///
+/// ```rust
+/// use core::future::Future;
+/// use core::pin::pin;
+/// use core::task::{Context, Poll, Waker};
+/// use nativeview_timer::sleep_ms;
+///
+/// let mut sleep = pin!(sleep_ms(0));
+/// let mut cx = Context::from_waker(Waker::noop());
+/// assert_eq!(sleep.as_mut().poll(&mut cx), Poll::Ready(()));
+/// ```
 #[must_use = "a Sleep does nothing unless awaited"]
 pub struct Sleep(imp::Sleep);
 
@@ -32,36 +103,67 @@ impl Future for Sleep {
     }
 }
 
-/// Sleeps for `ms` milliseconds; `0` completes on the first poll.
+/// Returns a cancel-on-drop [`Sleep`] future that completes after `ms` milliseconds.
+///
+/// Passing `0` produces a future that resolves immediately on its first poll without touching the
+/// timer wheel or `setTimeout`.
+///
+/// # Examples
+///
+/// ```rust
+/// use core::future::Future;
+/// use core::pin::pin;
+/// use core::task::{Context, Poll, Waker};
+/// use nativeview_timer::sleep_ms;
+///
+/// let mut ready = pin!(sleep_ms(0));
+/// let mut cx = Context::from_waker(Waker::noop());
+/// assert_eq!(ready.as_mut().poll(&mut cx), Poll::Ready(()));
+/// ```
 #[inline]
 pub fn sleep_ms(ms: u32) -> Sleep {
     Sleep(imp::Sleep::new(ms))
 }
 
-/// Boxed sleep future (`Send` on native, single-threaded on `wasm32`).
+/// Boxed sleep future (`Send` on native targets, single-threaded on `wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
 pub type BoxedSleepFuture = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// Boxed sleep future (`Send` on native, single-threaded on `wasm32`).
+/// Boxed sleep future (`Send` on native targets, single-threaded on `wasm32`).
 #[cfg(target_arch = "wasm32")]
 pub type BoxedSleepFuture = Pin<Box<dyn Future<Output = ()>>>;
 
-/// Reference-counted boxed sleep callback (`Arc` on native, `Rc` on `wasm32`).
+/// Reference-counted boxed sleep factory (`Arc` on native targets, `Rc` on `wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
 pub type DefaultSleepCallback = std::sync::Arc<dyn Fn(u32) -> BoxedSleepFuture + Send + Sync>;
 
-/// Reference-counted boxed sleep callback (`Arc` on native, `Rc` on `wasm32`).
+/// Reference-counted boxed sleep factory (`Arc` on native targets, `Rc` on `wasm32`).
 #[cfg(target_arch = "wasm32")]
 pub type DefaultSleepCallback = std::rc::Rc<dyn Fn(u32) -> BoxedSleepFuture>;
 
-/// Returns the default platform boxed sleep callback (`Arc` on native, `Rc` on `wasm32`) backed by
-/// cancel-on-drop [`sleep_ms`].
+/// Returns the default platform boxed sleep factory backed by cancel-on-drop [`sleep_ms`].
+///
+/// On native targets this returns an `Arc<dyn Fn(u32) -> BoxedSleepFuture + Send + Sync>`; on
+/// `wasm32` it returns an `Rc<dyn Fn(u32) -> BoxedSleepFuture>`.
+///
+/// # Examples
+///
+/// ```rust
+/// use core::future::Future;
+/// use core::task::{Context, Poll, Waker};
+/// use nativeview_timer::default_sleep_callback;
+///
+/// let sleep_fn = default_sleep_callback();
+/// let mut fut = sleep_fn(0);
+/// let mut cx = Context::from_waker(Waker::noop());
+/// assert_eq!(fut.as_mut().poll(&mut cx), Poll::Ready(()));
+/// ```
 #[cfg(not(target_arch = "wasm32"))]
 pub fn default_sleep_callback() -> DefaultSleepCallback {
     std::sync::Arc::new(|ms: u32| Box::pin(sleep_ms(ms)))
 }
 
-/// Returns the default platform boxed sleep callback (`Rc` on `wasm32`) backed by cancel-on-drop
+/// Returns the default platform boxed sleep factory (`Rc` on `wasm32`) backed by cancel-on-drop
 /// [`sleep_ms`].
 #[cfg(target_arch = "wasm32")]
 pub fn default_sleep_callback() -> DefaultSleepCallback {

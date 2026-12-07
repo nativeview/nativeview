@@ -1,8 +1,79 @@
-//! Type-safe stack, tab, modal, and deep-link router (`nativeview-router`) natively bridged to
-//! `nativeview-interop::NvChannelBus` (`CHANNEL_ID_NAVIGATION = 4`) via compact binary navigation
-//! packets (`nav_codec`).
+//! Type-safe stack, tab, modal, and deep-link router for Native View Engine.
+//!
+//! `nativeview-router` provides zero-VDOM reactive routing (`RouterProvider`, `Tabs`, `Outlet`,
+//! `ModalHost`, `Link`), synchronous cycle-checked [`NavigationGuard`]s, RFC 3986 [`QueryParams`],
+//! custom-scheme & universal [`DeepLinkConfig`] matching, Browser History API synchronization
+//! ([`WebHistoryAdapter`]), and a compact binary navigation wire protocol ([`NavPacket`]) bridged
+//! over `nativeview-interop::NvChannelBus`. Re-exported from the
+//! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate as `nativeview::router`.
+//!
+//! ![Native View Router Architecture](https://nativeview.org/assets/docs/arch-overview.svg)
+//!
+//! ## Quick Start
+//!
+//! Add `nativeview-router` directly or use the default `router` feature on `nativeview`:
+//!
+//! ```toml
+//! [dependencies]
+//! nativeview-router = "0.1"
+//! ```
+//!
+//! Define typed routes with [`define_routes!`], parse URIs with typed path and query parameters,
+//! and drive history + modal stacks with [`RouterState`]:
+//!
+//! ```rust
+//! use nativeview_router::{RouterState, Routable, define_routes};
+//!
+//! define_routes! {
+//!     pub enum AppRoute {
+//!         #[route("/", title = "Home")]
+//!         Home,
+//!         #[route("/issues/:id", title = "Issue")]
+//!         Issue {
+//!             id: u64,
+//!             #[query]
+//!             tab: Option<String>,
+//!         },
+//!         #[route("/docs/*slug", title = "Docs")]
+//!         Docs { slug: String },
+//!     }
+//! }
+//!
+//! # fn main() -> Result<(), nativeview_router::NavigationError> {
+//! let parsed = AppRoute::parse_uri("/issues/42?tab=comments").expect("valid route");
+//! assert_eq!(parsed, AppRoute::Issue { id: 42, tab: Some("comments".into()) });
+//! assert_eq!(parsed.to_path(), "/issues/42?tab=comments");
+//!
+//! let mut router = RouterState::new(AppRoute::Home);
+//! router.push(parsed)?;
+//! assert!(router.can_go_back());
+//! router.pop()?;
+//! assert_eq!(router.current_route(), &AppRoute::Home);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! ## Architecture & Key Modules
+//!
+//! - **Typed Routes** ([`route`], [`define_routes!`]): zero-proc-macro [`Routable`] enums with
+//!   `:param`, `*wildcard`, `#[query]`, and `#[fragment]` capture plus [`normalize_path`].
+//! - **History & Tab Stacks** ([`stack`], [`tabs`]): [`RouterState`] (cursor history + isolated
+//!   modal stack) and [`TabRouterState`] (independent per-tab back-stacks + shared modals).
+//! - **Reactive View Integration** ([`view_ui`]): [`RouterProvider`], [`Tabs`], [`Outlet`],
+//!   [`ModalHost`], [`Link`], [`Navigator`], and hooks ([`use_router`], [`use_route`],
+//!   [`use_params`], [`use_query`], [`use_active_modal`]).
+//! - **Navigation Guards** ([`guard`]): synchronous [`NavigationGuard`] / [`GuardChain`] with
+//!   automatic redirect-cycle and hop-limit protection.
+//! - **Deep Links & Host Drain** ([`deeplink`], [`linking_drain`]): [`DeepLinkConfig`] matching
+//!   custom schemes, HTTPS universal links, and web paths plus bounded pending-URL draining.
+//! - **Web History & Channel Bridge** ([`web`], [`channel`], [`nav_codec`]): [`WebHistoryAdapter`]
+//!   (`MemoryHistoryBackend` + `wasm32` `BrowserHistoryBackend`) and [`RouterChannelBridge`] for
+//!   cross-surface binary [`NavPacket`] sync.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod channel;
 pub mod deeplink;
@@ -54,6 +125,7 @@ pub use web::{
     WebHistoryError,
 };
 
+/// Convenient prelude re-exporting everyday router types, macros, hooks, and components.
 pub mod prelude {
     pub use crate::channel::{NavPacket, RouterChannelBridge};
     pub use crate::deeplink::{DeepLinkConfig, DeepLinkError, DeepLinkMatch, DeepLinkOrigin};

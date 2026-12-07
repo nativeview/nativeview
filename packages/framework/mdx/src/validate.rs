@@ -12,14 +12,20 @@ use crate::nav::{SiteSource, parse_meta_toml};
 /// Expected type of a declarative `.mdx` component prop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MdxPropType {
+    /// UTF-8 string prop.
     String,
+    /// Signed 64-bit integer prop.
     Int,
+    /// Floating-point (or integer) numeric prop.
     Float,
+    /// Boolean prop.
     Bool,
+    /// Any prop value type.
     Any,
 }
 
 impl MdxPropType {
+    /// Returns the canonical lowercase schema type name.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::String => "string",
@@ -30,6 +36,7 @@ impl MdxPropType {
         }
     }
 
+    /// Returns `true` if `val` satisfies this expected prop type.
     pub fn matches(self, val: &PropValue) -> bool {
         matches!(
             (self, val),
@@ -45,12 +52,16 @@ impl MdxPropType {
 /// Schema specification for a single component prop.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PropSchema {
+    /// Prop attribute name.
     pub name: String,
+    /// Expected value type.
     pub ty: MdxPropType,
+    /// Whether omitting this prop produces a validation error.
     pub required: bool,
 }
 
 impl PropSchema {
+    /// Constructs a required prop schema.
     pub fn required(name: impl Into<String>, ty: MdxPropType) -> Self {
         Self {
             name: name.into(),
@@ -59,6 +70,7 @@ impl PropSchema {
         }
     }
 
+    /// Constructs an optional prop schema.
     pub fn optional(name: impl Into<String>, ty: MdxPropType) -> Self {
         Self {
             name: name.into(),
@@ -71,13 +83,18 @@ impl PropSchema {
 /// Schema specification for an allowed declarative `.mdx` component.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComponentSchema {
+    /// PascalCase component name.
     pub name: String,
+    /// Declared prop schemas.
     pub props: Vec<PropSchema>,
+    /// Whether child blocks inside paired tags are permitted.
     pub allow_children: bool,
+    /// Whether undeclared props are tolerated without diagnostics.
     pub allow_unknown_props: bool,
 }
 
 impl ComponentSchema {
+    /// Creates a new schema for `name` allowing children and rejecting unknown props.
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -87,16 +104,19 @@ impl ComponentSchema {
         }
     }
 
+    /// Appends a prop specification.
     pub fn with_prop(mut self, prop: PropSchema) -> Self {
         self.props.push(prop);
         self
     }
 
+    /// Sets whether nested child blocks are allowed.
     pub fn allow_children(mut self, allow: bool) -> Self {
         self.allow_children = allow;
         self
     }
 
+    /// Sets whether undeclared props are allowed.
     pub fn allow_unknown_props(mut self, allow: bool) -> Self {
         self.allow_unknown_props = allow;
         self
@@ -110,15 +130,18 @@ pub struct ComponentRegistry {
 }
 
 impl ComponentRegistry {
+    /// Creates an empty component registry.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Inserts or replaces a [`ComponentSchema`] by name.
     pub fn register(&mut self, schema: ComponentSchema) -> &mut Self {
         self.components.insert(schema.name.clone(), schema);
         self
     }
 
+    /// Looks up a registered component schema by name.
     pub fn get(&self, name: &str) -> Option<&ComponentSchema> {
         self.components.get(name)
     }
@@ -160,42 +183,65 @@ impl ComponentRegistry {
     }
 }
 
+/// Severity level of a validation [`Diagnostic`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticSeverity {
+    /// Hard validation failure.
     Error,
+    /// Non-fatal advisory warning.
     Warning,
 }
 
+/// Classification of a compile-time MDX validation [`Diagnostic`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticKind {
+    /// Component tag is not registered in [`ComponentRegistry`].
     UnknownComponent,
+    /// Required component prop was omitted.
     MissingRequiredProp,
+    /// Prop is not declared on the component schema.
     UnknownProp,
+    /// Prop value type does not match its schema.
     PropTypeMismatch,
+    /// Children were supplied to a childless component.
     ChildrenNotAllowed,
+    /// Internal link targets a route that does not exist in the site.
     BrokenInternalLink,
+    /// Internal link `#anchor` does not match any heading on the target page.
     BrokenAnchor,
+    /// Page has neither frontmatter `title` nor an H1 heading.
     EmptyTitle,
+    /// Multiple source files resolved to the same normalized route.
     DuplicateRoute,
 }
 
 /// Actionable compile-time validation diagnostic with 1-based file location.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
+    /// Error or warning severity.
     pub severity: DiagnosticSeverity,
+    /// Machine-readable diagnostic category.
     pub kind: DiagnosticKind,
+    /// Relative source file path.
     pub file: String,
+    /// 1-based line number.
     pub line: usize,
+    /// 1-based column number.
     pub column: usize,
+    /// Human-readable error message.
     pub message: String,
 }
 
 /// Unified location-tagged documentation validation diagnostic shared across CLI and site checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocsDiagnostic {
+    /// Relative source file path.
     pub file: String,
+    /// 1-based line number.
     pub line: usize,
+    /// 1-based column number.
     pub column: usize,
+    /// Human-readable error message.
     pub message: String,
 }
 

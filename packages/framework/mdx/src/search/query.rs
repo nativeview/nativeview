@@ -8,12 +8,19 @@ use crate::search::{SearchHit, SearchIndex};
 /// Zero-copy borrowed search hit returned by [`SearchIndex::query_refs_into`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SearchHitRef<'a> {
+    /// Zero-based document index inside [`SearchIndex::docs`].
     pub doc_id: u32,
+    /// Normalized page route.
     pub route: &'a str,
+    /// Page title.
     pub title: &'a str,
+    /// Matched heading section title.
     pub section: &'a str,
+    /// Matched heading anchor slug.
     pub anchor: &'a str,
+    /// Preview text excerpt.
     pub excerpt: &'a str,
+    /// Combined relevance score (higher is better).
     pub score: f32,
 }
 

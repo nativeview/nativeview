@@ -18,6 +18,17 @@ use crate::pseudo::{PseudoLocaleOptions, PseudoLocalizer};
 
 /// Multi-locale catalog of ICU MessageFormat templates with syntax validation
 /// on insert and deterministic BCP-47 fallback lookup.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_i18n::{LocaleId, MessageCatalog};
+///
+/// let en = LocaleId::parse("en-US").expect("locale");
+/// let mut catalog = MessageCatalog::new(en.clone());
+/// catalog.insert(en.clone(), "hello", "Hello, {name}!").expect("valid template");
+/// assert!(catalog.lookup(&en, "hello").is_some());
+/// ```
 #[derive(Debug, Clone)]
 pub struct MessageCatalog {
     default_locale: LocaleId,
@@ -154,6 +165,18 @@ impl MessageCatalog {
 /// combining [`MessageCatalog`] fallback resolution, ICU MessageFormat,
 /// platform-first [`I18nBackend`] formatting, pseudo-localization QA mode,
 /// and missing-key diagnostics.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_i18n::{BuiltinI18nBackend, LocaleId, MessageArgs, MessageCatalog, Translator};
+///
+/// let en = LocaleId::en_us();
+/// let mut catalog = MessageCatalog::new(en.clone());
+/// catalog.insert(en.clone(), "greet", "Welcome, {user}!").expect("valid template");
+/// let tr = Translator::with_backend(catalog, en, BuiltinI18nBackend);
+/// assert_eq!(tr.t_args("greet", &MessageArgs::new().with("user", "Ada")), "Welcome, Ada!");
+/// ```
 #[derive(Debug)]
 pub struct Translator<B: I18nBackend = NativeI18nBackend> {
     catalog: MessageCatalog,

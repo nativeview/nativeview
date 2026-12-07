@@ -12,12 +12,19 @@ use crate::plural::{PluralCategory, PluralKind, PluralOperands, builtin_plural_c
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RelativeUnit {
+    /// Seconds (`"2 seconds ago"`, `"in 5 seconds"`).
     Second,
+    /// Minutes (`"1 minute ago"`, `"in 10 minutes"`).
     Minute,
+    /// Hours (`"2 hours ago"`, `"in 3 hours"`).
     Hour,
+    /// Days (`"1 day ago"`, `"in 4 days"`).
     Day,
+    /// Weeks (`"2 weeks ago"`, `"in 1 week"`).
     Week,
+    /// Months (`"3 months ago"`, `"in 6 months"`).
     Month,
+    /// Years (`"1 year ago"`, `"in 2 years"`).
     Year,
 }
 
@@ -173,7 +180,17 @@ pub(crate) fn builtin_format_relative_time(
 
 /// Human-friendly relative-time formatting (`numeric: "auto"`): emits `"now"`,
 /// `"today"`, `"yesterday"`, `"tomorrow"` (localized) when applicable, falling
-/// back to [`builtin_format_relative_time`].
+/// back to numeric CLDR relative-time formatting (see [`crate::format_relative_time`]).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_i18n::{LocaleId, RelativeUnit, format_relative_time_auto};
+///
+/// let en = LocaleId::en_us();
+/// assert_eq!(format_relative_time_auto(&en, -1, RelativeUnit::Day), "yesterday");
+/// assert_eq!(format_relative_time_auto(&en, 3, RelativeUnit::Hour), "in 3 hours");
+/// ```
 #[cfg(feature = "builtin-fallback")]
 pub fn format_relative_time_auto(locale: &LocaleId, value: i64, unit: RelativeUnit) -> String {
     let lang = locale.language();

@@ -39,10 +39,12 @@ pub use elements::{Link, ModalHost, Outlet};
 pub struct RouteRenderer<R: Routable>(Rc<dyn Fn(&R) -> AnyView>);
 
 impl<R: Routable> RouteRenderer<R> {
+    /// Wraps a route-to-view closure in a cloneable [`RouteRenderer`].
     pub fn new<V: View + 'static>(f: impl Fn(&R) -> V + 'static) -> Self {
         Self(Rc::new(move |route| AnyView::new(f(route))))
     }
 
+    /// Invokes the renderer for `route` and returns a type-erased [`AnyView`].
     #[inline]
     pub fn render(&self, route: &R) -> AnyView {
         (self.0)(route)
@@ -116,34 +118,42 @@ impl<R: Routable> Navigator<R> {
         self.route_uri
     }
 
+    /// Returns the currently active main-stack route.
     pub fn current_route(&self) -> R {
         self.with_driver(NavDriver::current_route)
     }
 
+    /// Returns the top-most open modal route, if any.
     pub fn active_modal(&self) -> Option<R> {
         self.with_driver(NavDriver::active_modal)
     }
 
+    /// Returns `true` if at least one modal overlay is open.
     pub fn has_modal(&self) -> bool {
         self.with_driver(|d| d.active_modal().is_some())
     }
 
+    /// Returns the active stack depth (`>= 1`).
     pub fn depth(&self) -> usize {
         self.with_driver(NavDriver::depth)
     }
 
+    /// Returns `true` if back navigation is available.
     pub fn can_go_back(&self) -> bool {
         self.with_driver(NavDriver::can_go_back)
     }
 
+    /// Returns `true` if forward navigation is available.
     pub fn can_go_forward(&self) -> bool {
         self.with_driver(NavDriver::can_go_forward)
     }
 
+    /// Returns a passive snapshot of the current router state.
     pub fn snapshot(&self) -> NavigationTransition<R> {
         self.with_driver(NavDriver::snapshot)
     }
 
+    /// Pushes `route` onto the active history stack.
     pub fn push(&self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
         let res = self.with_driver_mut(|d| d.push(route));
         if res.is_ok() {
@@ -152,6 +162,7 @@ impl<R: Routable> Navigator<R> {
         res
     }
 
+    /// Replaces the current route entry in place.
     pub fn replace(&self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
         let res = self.with_driver_mut(|d| d.replace(route));
         if res.is_ok() {
@@ -160,6 +171,7 @@ impl<R: Routable> Navigator<R> {
         res
     }
 
+    /// Pops the top route from the history stack.
     pub fn pop(&self) -> Result<NavigationTransition<R>, NavigationError> {
         let res = self.with_driver_mut(NavDriver::pop);
         if res.is_ok() {
@@ -168,6 +180,7 @@ impl<R: Routable> Navigator<R> {
         res
     }
 
+    /// Pops all entries above the root route.
     pub fn pop_to_root(&self) -> Result<NavigationTransition<R>, NavigationError> {
         let res = self.with_driver_mut(NavDriver::pop_to_root);
         if res.is_ok() {
@@ -176,6 +189,7 @@ impl<R: Routable> Navigator<R> {
         res
     }
 
+    /// Moves the history cursor by `delta` without truncating forward history.
     pub fn go(&self, delta: isize) -> Result<NavigationTransition<R>, NavigationError> {
         let res = self.with_driver_mut(|d| d.go(delta));
         if res.is_ok() {
@@ -184,6 +198,7 @@ impl<R: Routable> Navigator<R> {
         res
     }
 
+    /// Applies an inbound deep-link route onto the stack.
     pub fn apply_deep_link(&self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
         let res = self.with_driver_mut(|d| d.apply_deep_link(route));
         if res.is_ok() {
@@ -203,6 +218,7 @@ impl<R: Routable> Navigator<R> {
         drain_deep_links_into(config, host, slots, |r| self.apply_deep_link(r))
     }
 
+    /// Opens `route` inside the isolated modal overlay stack.
     pub fn open_modal(&self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
         let res = self.with_driver_mut(|d| d.open_modal(route));
         if res.is_ok() {
@@ -211,6 +227,7 @@ impl<R: Routable> Navigator<R> {
         res
     }
 
+    /// Dismisses the top-most modal overlay.
     pub fn dismiss_modal(&self) -> Result<NavigationTransition<R>, NavigationError> {
         let res = self.with_driver_mut(NavDriver::dismiss_modal);
         if res.is_ok() {
@@ -219,6 +236,7 @@ impl<R: Routable> Navigator<R> {
         res
     }
 
+    /// Dismisses all open modal overlays, returning the count dismissed.
     pub fn dismiss_all_modals(&self) -> usize {
         let count = self.with_driver_mut(NavDriver::dismiss_all_modals);
         if count > 0 {
@@ -227,10 +245,12 @@ impl<R: Routable> Navigator<R> {
         count
     }
 
+    /// Registers a synchronous [`NavigationGuard`] on the active router driver.
     pub fn add_guard(&self, guard: impl NavigationGuard<R> + 'static) {
         self.with_driver_mut(|d| d.add_guard_boxed(Box::new(guard)));
     }
 
+    /// Registers a synchronous closure guard on the active router driver.
     pub fn add_guard_fn<F>(&self, f: F)
     where
         F: Fn(&NavigationContext<'_, R>) -> GuardDecision<R> + Send + Sync + 'static,
@@ -289,18 +309,21 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabNavigator<T, R> {
         self.active_tab_index
     }
 
+    /// Returns the currently active tab key.
     pub fn active_tab(&self) -> T {
         let rc = self.state.with_untracked(Rc::clone);
         let borrowed = rc.borrow();
         borrowed.active_tab()
     }
 
+    /// Returns the zero-based registration index of the active tab.
     pub fn active_tab_index(&self) -> usize {
         let rc = self.state.with_untracked(Rc::clone);
         let borrowed = rc.borrow();
         borrowed.active_tab_index()
     }
 
+    /// Switches to `tab` (or pops the active tab to root when re-selected).
     pub fn select_tab(&self, tab: T) -> Result<NavigationTransition<R>, NavigationError> {
         let rc = self.state.with_untracked(Rc::clone);
         let res = rc.borrow_mut().select_tab(tab);
@@ -310,6 +333,7 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabNavigator<T, R> {
         res
     }
 
+    /// Switches to the tab at zero-based registration `index`.
     pub fn switch_tab_by_index(
         &self,
         index: usize,

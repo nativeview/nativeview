@@ -10,12 +10,16 @@ use crate::stack::{NavigationAction, NavigationError, NavigationTransition, Rout
 /// Registration descriptor for one tab inside [`TabRouterState`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TabSpec<T, R> {
+    /// Typed tab key enum or identifier.
     pub key: T,
+    /// Stable wire/channel string identifier for this tab.
     pub id: String,
+    /// Initial root route for this tab's independent stack.
     pub root: R,
 }
 
 impl<T, R> TabSpec<T, R> {
+    /// Creates a tab descriptor with `key`, wire `id`, and initial `root` route.
     pub fn new(key: T, id: impl Into<String>, root: R) -> Self {
         Self {
             key,
@@ -184,31 +188,37 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabRouterState<T, R> {
         self.modals.last().unwrap_or_else(|| self.current())
     }
 
+    /// Active stack depth of the currently selected tab.
     #[inline]
     pub fn depth(&self) -> usize {
         self.active_stack().depth()
     }
 
+    /// Returns `true` if the active tab can navigate back.
     #[inline]
     pub fn can_go_back(&self) -> bool {
         self.active_stack().can_go_back()
     }
 
+    /// Returns `true` if the active tab can navigate forward.
     #[inline]
     pub fn can_go_forward(&self) -> bool {
         self.active_stack().can_go_forward()
     }
 
+    /// Active shared modal overlay stack (bottom to top).
     #[inline]
     pub fn modals(&self) -> &[RouteEntry<R>] {
         &self.modals
     }
 
+    /// Top-most active shared modal, if any.
     #[inline]
     pub fn active_modal(&self) -> Option<&RouteEntry<R>> {
         self.modals.last()
     }
 
+    /// Returns `true` if at least one shared modal overlay is open.
     #[inline]
     pub fn has_modal(&self) -> bool {
         !self.modals.is_empty()

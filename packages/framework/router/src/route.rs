@@ -1,4 +1,4 @@
-//! Type-safe [`Routable`] trait and pattern matching/formatting runtime for [`define_routes!`].
+//! Type-safe [`Routable`] trait and pattern matching/formatting runtime for [`crate::define_routes!`].
 
 use std::fmt::Debug;
 
@@ -26,6 +26,15 @@ pub trait Routable: Clone + PartialEq + Eq + Debug + 'static {
 
 /// Normalizes a URI path: requires leading `'/'`, collapses a single trailing `'/'` (except `"/"`),
 /// and rejects empty strings or empty interior segments (`"//"`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_router::normalize_path;
+///
+/// assert_eq!(normalize_path("/docs/guide/").as_deref(), Some("/docs/guide"));
+/// assert_eq!(normalize_path("/docs//guide/"), None);
+/// ```
 pub fn normalize_path(path: &str) -> Option<String> {
     let trimmed = strip_normalized_bounds(path)?;
     if trimmed.is_empty() {

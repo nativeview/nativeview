@@ -25,7 +25,9 @@ use crate::tabs::TabRouterState;
 /// Error returned by [`RouterChannelBridge`] publish/attach operations.
 #[derive(Debug)]
 pub enum BridgeError {
+    /// Failed to serialize a [`NavPacket`].
     Encode(NavEncodeError),
+    /// Underlying `NvChannelBus` publish or subscription error.
     Interop(InteropError),
 }
 
@@ -55,17 +57,24 @@ impl From<InteropError> for BridgeError {
 /// Decoded inbound external navigation command received via `CHANNEL_ID_NAVIGATION`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InboundNavCommand {
+    /// Monotonic channel bus sequence number.
     pub seq: u64,
+    /// Originating surface ID, if supplied by the sender.
     pub sender_surface: Option<SurfaceId>,
+    /// Decoded navigation packet payload.
     pub packet: NavPacket,
 }
 
 /// Outcome of applying one [`InboundNavCommand`] to a router state machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InboundApplyOutcome<R> {
+    /// Command mutated router state and produced a transition.
     Applied(NavigationTransition<R>),
+    /// Packet was a passive [`NavigationAction::Snapshot`] and required no mutation.
     IgnoredSnapshot,
+    /// Packet URI did not match any known route.
     UnmatchedUri(String),
+    /// Router state machine or guard rejected the command.
     Rejected(NavigationError),
 }
 
@@ -165,26 +174,31 @@ impl RouterChannelBridge {
         Ok(())
     }
 
+    /// Surface identifier associated with this bridge.
     #[inline]
     pub fn surface_id(&self) -> SurfaceId {
         self.surface_id
     }
 
+    /// Active channel bus subscription identifier, or `None` after [`Self::detach`].
     #[inline]
     pub fn subscription_id(&self) -> Option<SubscriptionId> {
         self.subscription_id
     }
 
+    /// Highest inbound channel sequence number processed so far.
     #[inline]
     pub fn last_inbound_seq(&self) -> u64 {
         self.inbox.last_seq.load(Ordering::Acquire)
     }
 
+    /// Number of malformed inbound binary packets discarded by this bridge.
     #[inline]
     pub fn decode_error_count(&self) -> u64 {
         self.inbox.decode_errors.load(Ordering::Relaxed)
     }
 
+    /// Total number of outbound navigation packets published through this bridge.
     #[inline]
     pub fn published_count(&self) -> u64 {
         self.published_count

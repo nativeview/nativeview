@@ -13,21 +13,34 @@ use self::scan::{
 /// Semantic syntax token classification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MdxTokenKind {
+    /// Unstyled plain text or whitespace.
     Plain,
+    /// Language keyword (`fn`, `let`, `struct`, `if`, ...).
     Keyword,
+    /// Built-in or PascalCase type name.
     TypeName,
+    /// String or character literal.
     StringLit,
+    /// Line or block comment.
     Comment,
+    /// Numeric literal.
     Number,
+    /// Function or method identifier.
     Function,
+    /// Macro invocation or shell variable.
     Macro,
+    /// Attribute, annotation, preprocessor directive, or table key.
     Attribute,
+    /// Punctuation and operators.
     Punctuation,
+    /// Added line in a unified diff (`+...`).
     DiffAdd,
+    /// Removed line in a unified diff (`-...`).
     DiffDel,
 }
 
 impl MdxTokenKind {
+    /// Returns the CSS/theme token class name.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Plain => "plain",
@@ -49,15 +62,20 @@ impl MdxTokenKind {
 /// Single highlighted token span within a line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HighlightSpan {
+    /// Semantic syntax token category.
     pub kind: MdxTokenKind,
+    /// Source slice belonging to this token.
     pub text: String,
 }
 
 /// Single highlighted source line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HighlightLine {
+    /// 1-based line number.
     pub line_no: usize,
+    /// Whether this line was flagged via fence highlight metadata.
     pub highlighted: bool,
+    /// Ordered token spans covering this line.
     pub tokens: Vec<HighlightSpan>,
 }
 
@@ -71,6 +89,17 @@ enum MultiLineState {
 }
 
 /// Highlight `code` for `lang_tag`, flagging 1-based lines present in `highlight_lines`.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_mdx::{MdxTokenKind, highlight_code};
+///
+/// let lines = highlight_code(Some("rust"), "let x = 42;", &[1]);
+/// assert_eq!(lines.len(), 1);
+/// assert!(lines[0].highlighted);
+/// assert_eq!(lines[0].tokens[0].kind, MdxTokenKind::Keyword);
+/// ```
 pub fn highlight_code(
     lang_tag: Option<&str>,
     code: &str,

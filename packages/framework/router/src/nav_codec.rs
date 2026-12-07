@@ -15,8 +15,11 @@ pub const NAV_PACKET_VERSION: u8 = 1;
 /// Minimum packet length (`22`-byte fixed header + `2`-byte `tab_id_len`).
 pub const NAV_PACKET_MIN_BYTES: usize = 24;
 
+/// Flag bit indicating the router stack can navigate back.
 pub const NAV_FLAG_CAN_GO_BACK: u8 = 1 << 0;
+/// Flag bit indicating the router stack can navigate forward.
 pub const NAV_FLAG_CAN_GO_FORWARD: u8 = 1 << 1;
+/// Flag bit indicating the active route is presented inside a modal overlay.
 pub const NAV_FLAG_IS_MODAL: u8 = 1 << 2;
 const NAV_KNOWN_FLAGS_MASK: u8 =
     NAV_FLAG_CAN_GO_BACK | NAV_FLAG_CAN_GO_FORWARD | NAV_FLAG_IS_MODAL;
@@ -24,7 +27,9 @@ const NAV_KNOWN_FLAGS_MASK: u8 =
 /// Error returned when encoding a [`NavPacket`] into wire bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavEncodeError {
+    /// URI byte length exceeded `u16::MAX`.
     UriTooLong(usize),
+    /// Tab identifier byte length exceeded `u16::MAX`.
     TabIdTooLong(usize),
 }
 
@@ -42,13 +47,21 @@ impl std::error::Error for NavEncodeError {}
 /// Error returned when decoding a binary navigation packet from untrusted bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavDecodeError {
+    /// Packet buffer ended before the expected length.
     Truncated,
+    /// Leading 8 bytes did not match [`NAV_PACKET_MAGIC`].
     InvalidMagic([u8; 8]),
+    /// Wire format version is unsupported.
     UnsupportedVersion(u8),
+    /// Action byte did not map to a valid [`NavigationAction`].
     InvalidAction(u8),
+    /// Unknown flag bits were set in the flags byte.
     InvalidFlags(u8),
+    /// Reserved header byte was non-zero.
     NonZeroReserved(u8),
+    /// Named string field contained invalid UTF-8.
     InvalidUtf8(&'static str),
+    /// Unexpected bytes remained after the decoded packet.
     TrailingBytes(usize),
 }
 
@@ -72,17 +85,26 @@ impl std::error::Error for NavDecodeError {}
 /// Zero-copy borrowed view over a decoded binary navigation packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NavPacketRef<'a> {
+    /// Navigation action kind.
     pub action: NavigationAction,
+    /// Whether back navigation is available.
     pub can_go_back: bool,
+    /// Whether forward navigation is available.
     pub can_go_forward: bool,
+    /// Whether the target route is displayed in a modal overlay.
     pub is_modal: bool,
+    /// Active stack depth (`>= 1`).
     pub stack_depth: u32,
+    /// Zero-based active tab index (`0` for non-tabbed routers).
     pub active_tab_index: u32,
+    /// Canonical relative URI string.
     pub uri: &'a str,
+    /// Active tab identifier string (empty for non-tabbed routers).
     pub tab_id: &'a str,
 }
 
 impl<'a> NavPacketRef<'a> {
+    /// Converts this borrowed packet view into an owned [`NavPacket`].
     pub fn to_owned(self) -> NavPacket {
         NavPacket {
             action: self.action,
@@ -100,13 +122,21 @@ impl<'a> NavPacketRef<'a> {
 /// Owned binary navigation state/command packet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavPacket {
+    /// Navigation action kind.
     pub action: NavigationAction,
+    /// Whether back navigation is available.
     pub can_go_back: bool,
+    /// Whether forward navigation is available.
     pub can_go_forward: bool,
+    /// Whether the target route is displayed in a modal overlay.
     pub is_modal: bool,
+    /// Active stack depth (`>= 1`).
     pub stack_depth: u32,
+    /// Zero-based active tab index (`0` for non-tabbed routers).
     pub active_tab_index: u32,
+    /// Canonical relative URI string.
     pub uri: String,
+    /// Active tab identifier string (empty for non-tabbed routers).
     pub tab_id: String,
 }
 
@@ -125,6 +155,7 @@ impl NavPacket {
         }
     }
 
+    /// Borrows this owned packet as a zero-copy [`NavPacketRef`].
     pub fn as_ref(&self) -> NavPacketRef<'_> {
         NavPacketRef {
             action: self.action,
@@ -138,6 +169,7 @@ impl NavPacket {
         }
     }
 
+    /// Encodes this packet into a compact binary wire buffer.
     pub fn encode(&self) -> Result<Vec<u8>, NavEncodeError> {
         encode_nav_packet(self.as_ref())
     }

@@ -9,14 +9,23 @@ use crate::route::Routable;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_codec::ReprEnum)]
 pub enum NavigationAction {
+    /// Passive state snapshot broadcast without mutating history.
     Snapshot = 0,
+    /// Pushed a new route onto the history stack.
     Push = 1,
+    /// Replaced the current route entry in place.
     Replace = 2,
+    /// Popped or stepped backward in history.
     Pop = 3,
+    /// Popped all entries back to the root entry.
     PopToRoot = 4,
+    /// Switched the active tab.
     SwitchTab = 5,
+    /// Applied an inbound deep-link route.
     DeepLink = 6,
+    /// Opened a modal overlay route.
     OpenModal = 7,
+    /// Dismissed the top-most modal overlay.
     DismissModal = 8,
 }
 
@@ -26,13 +35,19 @@ pub enum NavigationError {
     /// A synchronous guard returned [`GuardDecision::Block`].
     Blocked,
     /// A guard redirect chain hit a cycle or exceeded the hop limit.
-    RedirectCycle { hops: usize },
+    RedirectCycle {
+        /// Number of redirect hops executed before aborting.
+        hops: usize,
+    },
     /// Cannot pop when already at the root entry (`cursor == 0`).
     CannotPopRoot,
     /// `go(delta)` stepped outside `[0, history_len)`.
     HistoryOutOfBounds {
+        /// Current history cursor index.
         cursor: usize,
+        /// Total length of the history entries slice.
         len: usize,
+        /// Requested signed delta.
         delta: isize,
     },
     /// Attempted to dismiss a modal when the modal overlay stack is empty.
@@ -78,15 +93,25 @@ pub struct RouteEntry<R> {
 /// Summary of a committed router transition, ready for [`crate::NavPacket`] channel broadcast or UI sync.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NavigationTransition<R> {
+    /// Transition kind that occurred.
     pub action: NavigationAction,
+    /// Unique history/modal entry identifier.
     pub entry_id: u64,
+    /// Resulting active route after guards resolved.
     pub route: R,
+    /// Active stack depth from root through cursor (`>= 1`).
     pub stack_depth: u32,
+    /// Whether back navigation is currently possible.
     pub can_go_back: bool,
+    /// Whether forward navigation is currently possible.
     pub can_go_forward: bool,
+    /// Whether `route` is presented in a modal overlay.
     pub is_modal: bool,
+    /// Zero-based active tab index (`0` for non-tabbed routers).
     pub active_tab_index: u32,
+    /// Active tab wire identifier (empty for non-tabbed routers).
     pub active_tab_id: String,
+    /// Number of guard redirects followed to reach `route`.
     pub redirect_hops: usize,
 }
 
