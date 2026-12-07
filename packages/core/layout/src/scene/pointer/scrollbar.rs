@@ -156,11 +156,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Drives an active or newly starting overlay scrollbar thumb drag for raw sample `ev`.
     /// Returns `true` when the scrollbar drag consumed the sample (bypassing normal pointer
     /// dispatch, `:active`, `Press`, and gesture arenas).
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn apply_scrollbar_sample(
         &mut self,
         store: &NodeStore,
         ev: &ValidatedEvent<'_>,
         p: &PointerProbe,
+        resolve_transform: impl Fn(NodeId, Option<nativeview_tables::transform::Transform2D>) -> Option<nativeview_tables::transform::Transform2D>,
+        resolve_rect: impl Fn(NodeId, Option<nativeview_engine::LayoutRect>) -> Option<nativeview_engine::LayoutRect>,
         out: &mut EventBatchBuf,
         r: &mut PointerResolution,
     ) -> bool {
@@ -189,7 +192,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         return true;
                     }
                     let (Some((rect, lx, ly)), Some(raw_content)) = (
-                        self.surface_point_to_local_box(store, d.node, p.x, p.y),
+                        self.surface_point_to_local_box_with_overrides(
+                            store,
+                            d.node,
+                            p.x,
+                            p.y,
+                            &resolve_transform,
+                            &resolve_rect,
+                        ),
                         self.scroll_content_size(store, d.node),
                     ) else {
                         self.scrollbar_drag = None;

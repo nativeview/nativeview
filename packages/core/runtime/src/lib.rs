@@ -123,6 +123,7 @@ pub use nativeview_engine::ext::input::{
 pub use module::{RuntimeModule, INITIAL_PROPS_PROP, SURFACE_KEY_PROP};
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 pub use pair::replica::PairReplicaClient;
+pub use nativeview_layout::{FocusTraversalOutcome, FocusTraverseFlags};
 pub use scene_fact_reader::{SceneFactError, SceneFacts};
 pub use surface::{SceneReadGuard, SurfaceRuntime};
 pub use tick::TickOutcome;

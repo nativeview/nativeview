@@ -390,11 +390,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let hit = SceneOverridesHit {
             scene: &*self,
             has_rect_overrides,
-            resolve_transform,
-            resolve_rect,
+            resolve_transform: &resolve_transform,
+            resolve_rect: &resolve_rect,
         };
         let probe = PointerProbe::new(self, store, ev, &hit, out)?;
-        Some(self.apply_pointer_with_extra(store, ev, &probe, extra_emit, out))
+        Some(self.apply_pointer_with_overrides(
+            store,
+            ev,
+            &probe,
+            extra_emit,
+            resolve_transform,
+            resolve_rect,
+            out,
+        ))
     }
 
     /// [`Self::resolve_pointer`] of a [`with_mouse_sample`] sample.

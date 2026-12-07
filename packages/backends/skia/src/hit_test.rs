@@ -1,7 +1,7 @@
 //! Z-ordered, clip-aware, scroll-shifted, sticky-clamped, animated `Transform2D` hit testing for
 //! [`crate::SkiaBackend`] delegating directly to [`nativeview_layout::LaidOutScene`].
 
-use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs, ValidatedEvent};
+use nativeview_abi::{EventBatchBuf, EventSet, NodeId, SurfaceId, TimestampUs, ValidatedEvent};
 use nativeview_layout::{
     ForegroundLeafHitHook, LaidOutScene, PointerHitTest, PointerProbe, PointerResolution,
     ResolvedOverlay, StoreLayoutEngine,
@@ -187,13 +187,10 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         out: &mut EventBatchBuf,
     ) -> Option<PointerResolution> {
         let probe = PointerProbe::new(self.layout_tree.scene(), store, ev, &*self, out)?;
-        let r = self.layout_tree.scene_mut().apply_pointer(store, ev, &probe, out);
-        if r.scrolled {
-            self.sync_scroll_physics_nodes(store, false);
-        }
-        if r.changed {
-            let _ = self.apply_interaction_change(store, r.relayout);
-        }
+        let fh = &self.frame_hooks;
+        let r = self.layout_tree.scene_mut().apply_pointer_with_overrides(store, ev, &probe, EventSet::EMPTY, |id, b| fh.resolve_transform(id, b), |_, b| b, out);
+        if r.scrolled { self.sync_scroll_physics_nodes(store, false); }
+        if r.changed { let _ = self.apply_interaction_change(store, r.relayout); }
         Some(r)
     }
 

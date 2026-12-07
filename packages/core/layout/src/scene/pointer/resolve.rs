@@ -117,9 +117,25 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         extra_emit: EventSet<InteractionEvent>,
         out: &mut EventBatchBuf,
     ) -> PointerResolution {
+        self.apply_pointer_with_overrides(store, ev, p, extra_emit, |_, b| b, |_, b| b, out)
+    }
+
+    /// [`Self::apply_pointer_with_extra`] resolving live animated transforms and layout rect
+    /// overrides so overlay scrollbar thumb drags remain locked in transformed local space.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_pointer_with_overrides(
+        &mut self,
+        store: &NodeStore,
+        ev: &ValidatedEvent<'_>,
+        p: &PointerProbe,
+        extra_emit: EventSet<InteractionEvent>,
+        resolve_transform: impl Fn(NodeId, Option<nativeview_tables::transform::Transform2D>) -> Option<nativeview_tables::transform::Transform2D>,
+        resolve_rect: impl Fn(NodeId, Option<nativeview_engine::LayoutRect>) -> Option<nativeview_engine::LayoutRect>,
+        out: &mut EventBatchBuf,
+    ) -> PointerResolution {
         let mut r = PointerResolution { painted: p.painted, ..PointerResolution::default() };
         let truncated = Cell::new(false);
-        if self.apply_scrollbar_sample(store, ev, p, out, &mut r) {
+        if self.apply_scrollbar_sample(store, ev, p, resolve_transform, resolve_rect, out, &mut r) {
             r.truncated = truncated.get();
             return r;
         }

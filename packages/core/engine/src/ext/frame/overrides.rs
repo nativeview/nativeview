@@ -147,6 +147,13 @@ impl ScenePublishOverrides {
         self.entries.iter().any(NodePublishOverride::has_transform)
     }
 
+    /// Returns `true` when at least one active publish-time override carries a `Rect` channel
+    /// (`NV_OVERRIDE_RECT`).
+    #[inline]
+    pub fn has_rect_overrides(&self) -> bool {
+        self.entries.iter().any(NodePublishOverride::has_rect)
+    }
+
     /// Resolves `id`'s effective `Transform2D` layering active publish-time motion overrides
     /// (last-writer-wins across hooks) on top of `base`. Zero allocations; O(1) when empty.
     #[inline]
@@ -158,6 +165,31 @@ impl ScenePublishOverrides {
         for entry in &self.entries {
             if entry.node == id && entry.has_transform() {
                 out = Some(entry.transform);
+            }
+        }
+        out
+    }
+
+    /// Resolves `id`'s active publish-time layout rect override (`NV_OVERRIDE_RECT`), layering
+    /// last-writer-wins across hooks on top of `base`. Zero allocations; O(1) when empty.
+    #[inline]
+    pub fn resolve_rect(
+        &self,
+        id: NodeId,
+        base: Option<crate::LayoutRect>,
+    ) -> Option<crate::LayoutRect> {
+        if self.entries.is_empty() {
+            return base;
+        }
+        let mut out = base;
+        for entry in &self.entries {
+            if entry.node == id && entry.has_rect() {
+                out = Some(crate::LayoutRect {
+                    x: entry.rect.x,
+                    y: entry.rect.y,
+                    width: entry.rect.width,
+                    height: entry.rect.height,
+                });
             }
         }
         out

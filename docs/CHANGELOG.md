@@ -69,7 +69,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 - **Motion-transformed hit-testing (`packages/core/{engine,layout,runtime}`, `packages/backends/skia`, `packages/modules/motion`)**:
   - Added `ScenePublishOverrides::resolve_transform` and wired live publish-time `nv.motion` transform overrides into `LaidOutScene::resolve_pointer_with_transform`, `probe_scrollbar_hit_with_transform`, `traverse_focus_with_transform`, `SurfaceRuntime::hit_test*`, `prepare_pointer_batch`, and `SkiaBackend`.
-  - Added mid-animation translate/scale/rotate hit-test and raw pointer press tests in `packages/modules/motion/tests/suite/hit_test_motion.rs`.
+  - Added mid-animation translate/scale/rotate hit-test and raw pointer press tests in `packages/modules/motion/tests/suite/hit_test.rs`.
 - **Zero-alloc accessibility label skipping (`packages/modules/accessibility`, `packages/core/host-cxx`, `packages/backends/{apple,swiftui,android,compose,gtk,qt}`)**:
   - Replaced allocating inline text fallback helpers with reusable scratch-buffer resolution (`collect_inline_text_into` / `resolve_inline_or_paragraph_text_into`), skipped descendant text concatenation on `Role::GenericContainer`, `AriaRole::Presentation`, and explicit-label nodes via `node_derives_inline_text`, and added `is_subtree_excluded` to avoid full-tree diffs when text mutates inside `aria-hidden` or `display: none` subtrees (guarded by `CountingAlloc`).
   - Short-circuited native accessibility label/hint/value decoding on hidden, `display: none`, `visibility: hidden`, and `Presentation` nodes across `host-cxx`, Apple, SwiftUI, Android, Compose, GTK, and Qt.

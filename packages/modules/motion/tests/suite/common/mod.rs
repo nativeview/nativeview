@@ -243,8 +243,8 @@ impl StoreLayoutEngine for CountingLayoutEngine {
         self.inner.relayout_overlay_with_size(store, root, id, kw, kh, vp, interaction)
     }
     fn has_in_tree_anchors(&self) -> bool { self.inner.has_in_tree_anchors() }
-    fn reconcile_in_tree_anchors_with_scene(&mut self, store: &NodeStore, root: NodeId, vp: Viewport, interaction: Option<&InteractionTracker>, scroll_offset: &dyn Fn(NodeId) -> (f32, f32), fixed: &[(NodeId, LayoutRect)]) {
-        self.inner.reconcile_in_tree_anchors_with_scene(store, root, vp, interaction, scroll_offset, fixed);
+    fn reconcile_in_tree_anchors_with_scene(&mut self, store: &NodeStore, root: NodeId, vp: Viewport, interaction: Option<&InteractionTracker>, scroll_offset: &dyn Fn(NodeId) -> (f32, f32), fixed: &[(NodeId, LayoutRect)]) -> bool {
+        self.inner.reconcile_in_tree_anchors_with_scene(store, root, vp, interaction, scroll_offset, fixed)
     }
 }
 
