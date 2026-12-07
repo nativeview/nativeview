@@ -139,12 +139,14 @@ pub use window::{
 #[cfg(feature = "traits")]
 pub use traits::{
     BUILTIN_TRAIT_COUNT, BuiltinTraitSlot, BuiltinTraits, CanHover, ContainerSize,
-    DeviceFormFactor, HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags,
+    DeviceFormFactor, DisplayCapabilities, DisplayColorGamut, DisplayHdrHeadroom,
+    DisplayRefreshRate, HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags,
     KeyboardInsets, Locale, PlatformOs, PointerKind, ReducedMotion, ScaleFactor,
     ViewportOrientation,
     SizeClass, TextScale, TraitEnvironment, TraitKey, TraitOverrides, TraitResolver, TraitStore,
     UiDensity, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX, VerticalSizeClass, ViewportChangeMask,
-    effective_bottom_inset, keyboard_insets_from_visual_viewport,
+    display_frame_budget_us, effective_bottom_inset, keyboard_insets_from_visual_viewport,
+    sanitize_hdr_headroom, sanitize_refresh_rate_hz,
 };
 
 pub use nativeview_abi::SurfaceId;

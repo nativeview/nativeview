@@ -529,3 +529,46 @@ fn stylus_tilt_geometry_pressure_curve_prediction_and_palm_rejection_edge_cases(
     zero_r.note_pen_inactive(50_000);
     assert!(!zero_r.should_reject_touch(100_000, 300.0, 300.0, 10.0, 10.0));
 }
+
+#[test]
+fn vrr_frame_pacer_and_touch_input_predictor_handle_hysteresis_reversals_and_non_finite_inputs() {
+    use nativeview_physics::{
+        TouchInputPredictor, VrrFramePacer, VrrFramePacerConfig, VrrTier,
+    };
+
+    // Instant ramp-up to 120 Hz on active gesture, hysteresis holds 120 Hz until cooldown elapses.
+    let mut pacer = VrrFramePacer::new(VrrFramePacerConfig::PROMOTION_120HZ);
+    let r_fast = pacer.update(10_000, 800.0, true, false);
+    assert_eq!(pacer.current_tier(), VrrTier::ProMotion120Hz);
+    assert_eq!(r_fast.preferred_hz, 120.0);
+    // Out-of-order earlier timestamp is a safe no-op.
+    let r_back = pacer.update(5_000, 0.0, false, false);
+    assert_eq!(r_back.preferred_hz, 120.0);
+    // Still within 200 ms cooldown -> stays at 120 Hz (zero flicker).
+    let r_hold = pacer.update(100_000, 0.0, false, false);
+    assert_eq!(r_hold.preferred_hz, 120.0);
+    // Past 200 ms cooldown with 0 motion -> steps cleanly down to Idle24Hz.
+    let r_idle = pacer.update(250_000, 0.0, false, false);
+    assert_eq!(pacer.current_tier(), VrrTier::Idle24Hz);
+    assert_eq!(r_idle.preferred_hz, 24.0);
+    // Display panel clamp: 60 Hz external monitor caps ProMotion120Hz cleanly to 60 Hz.
+    pacer.set_display_hz_bounds(30.0, 60.0);
+    let r_ext = pacer.update(300_000, 1200.0, true, false);
+    assert_eq!(r_ext.preferred_hz, 60.0);
+
+    // TouchInputPredictor: constant 600 dp/s at 120 Hz predicts ~+5 dp one frame ahead.
+    let mut tp = TouchInputPredictor::default();
+    assert!(!tp.push(0, f32::NAN, 0.0));
+    for i in 0..5u64 {
+        assert!(tp.push(i * 8_333, i as f32 * 5.0, 10.0));
+    }
+    // Non-monotonic timestamp rejected.
+    assert!(!tp.push(10_000, 999.0, 0.0));
+    let pred = tp.predict_for_refresh_hz(120.0, 1.0).expect("touch prediction");
+    assert!((pred.x - 25.0).abs() < 0.5, "expected ~25.0, got {}", pred.x);
+    assert!(pred.confidence > 0.5);
+    // Sharp direction reversal damps velocity immediately so predicted x never overshoots forward.
+    assert!(tp.push(5 * 8_333, 15.0, 10.0));
+    let pred_rev = tp.predict_for_refresh_hz(120.0, 1.0).expect("reversal prediction");
+    assert!(pred_rev.x <= 15.0, "reversal overshot forward: {}", pred_rev.x);
+}

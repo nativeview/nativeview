@@ -67,6 +67,7 @@ mod smooth_wheel;
 mod spring;
 mod stylus;
 mod velocity;
+mod vrr;
 
 pub use decay::{
     DecaySpec, DecayState, DecelerationPerMs, DEFAULT_DECELERATION_PER_MS, DEFAULT_MAX_VELOCITY,
@@ -85,6 +86,10 @@ pub use stylus::{
     PredictedStylusSample, StylusPredictorConfig, StylusSample, StylusStrokePredictor,
 };
 pub use velocity::{VelocityMs, VelocityTracker, VelocityTrackerConfig};
+pub use vrr::{
+    PredictedTouchSample, TouchInputPredictor, TouchInputPredictorConfig, VrrFramePacer,
+    VrrFramePacerConfig, VrrFrameRateRange, VrrTier,
+};
 
 #[inline]
 pub(crate) fn positive_or(v: f32, fallback: f32) -> f32 {

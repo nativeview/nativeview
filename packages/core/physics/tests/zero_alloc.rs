@@ -7,10 +7,11 @@ use std::sync::Mutex;
 use nativeview_physics::{
     evaluate_keyframes, pressure_to_stroke_width, tilt_to_azimuth_altitude, CubicBezier, DecaySpec,
     DecayState, EasingCurve, FlipTransform, HeroFlight, HeroRect, KeyframeStop,
-    PalmRejectionConfig, PalmRejectionFilter, PredictedStylusSample, RubberBandSpec,
-    ScrollTimeline, SmoothWheelSpec, SpringSpec, SpringState, StepPosition, StylusPredictorConfig,
-    StylusSample, StylusStrokePredictor, VelocityTracker, VelocityTrackerConfig, ViewTimeline,
-    ViewTimelineRange,
+    PalmRejectionConfig, PalmRejectionFilter, PredictedStylusSample, PredictedTouchSample,
+    RubberBandSpec, ScrollTimeline, SmoothWheelSpec, SpringSpec, SpringState, StepPosition,
+    StylusPredictorConfig, StylusSample, StylusStrokePredictor, TouchInputPredictor,
+    TouchInputPredictorConfig, VelocityTracker, VelocityTrackerConfig, ViewTimeline,
+    ViewTimelineRange, VrrFramePacer, VrrFramePacerConfig, VrrFrameRateRange, VrrTier,
 };
 use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
 
@@ -45,6 +46,13 @@ const _: () = {
     assert_copy::<StylusStrokePredictor>();
     assert_copy::<PalmRejectionConfig>();
     assert_copy::<PalmRejectionFilter>();
+    assert_copy::<VrrTier>();
+    assert_copy::<VrrFrameRateRange>();
+    assert_copy::<VrrFramePacerConfig>();
+    assert_copy::<VrrFramePacer>();
+    assert_copy::<PredictedTouchSample>();
+    assert_copy::<TouchInputPredictorConfig>();
+    assert_copy::<TouchInputPredictor>();
 };
 
 #[test]
@@ -209,6 +217,19 @@ fn all_physics_solvers_are_strictly_zero_alloc() {
         palm.note_pen_inactive(64 * 4_167);
         if !palm.should_reject_touch(64 * 4_167 + 500_000, 10.0, 10.0, 10.0, 10.0) {
             acc += 1.0;
+        }
+
+        // 10. 120 Hz ProMotion VRR frame pacer & touch input predictor.
+        let mut pacer = VrrFramePacer::default();
+        let mut touch_pred = TouchInputPredictor::default();
+        for i in 0..32u64 {
+            let t = i * 8_333;
+            let range = pacer.update(t, black_box(if i < 16 { 600.0 } else { 0.0 }), i < 8, i < 16);
+            acc += range.preferred_hz;
+            touch_pred.push(t, i as f32 * 5.0, 0.0);
+            if let Some(tp) = touch_pred.predict_for_refresh_hz(black_box(120.0), 1.0) {
+                acc += tp.x + tp.confidence;
+            }
         }
 
         acc

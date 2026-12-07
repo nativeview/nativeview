@@ -9,6 +9,7 @@
 //!   so 1px window drags within the same [`SizeClass`]/[`ViewportOrientation`] never trigger re-renders.
 
 mod builtin;
+mod display;
 mod environment;
 #[cfg(feature = "reactive")]
 pub mod reactive;
@@ -18,6 +19,10 @@ mod types;
 mod window;
 
 pub use builtin::{BuiltinTraitSlot, BuiltinTraits, TraitKey, BUILTIN_TRAIT_COUNT};
+pub use display::{
+    display_frame_budget_us, sanitize_hdr_headroom, sanitize_refresh_rate_hz, DisplayCapabilities,
+    DisplayColorGamut, DisplayHdrHeadroom, DisplayRefreshRate,
+};
 pub use environment::{TraitEnvironment, TraitOverrides};
 #[cfg(feature = "reactive")]
 pub use reactive::{
