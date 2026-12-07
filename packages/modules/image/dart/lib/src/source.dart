@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:nativeview_host/nativeview_host.dart'
     show BinCodecException, BinReader, Key64, isValidUtf8, xxh64;
 
+import 'nv_image_cache_policy.generated.dart' show NvImageCachePolicy;
 import 'nv_image_tables.generated.dart' show ImageTable;
 
 /// Canonical `FlatResource` kind key for `ImageSrc` payloads (`nv.res.image_src`).
@@ -53,7 +54,7 @@ NvImageSource? decodeImageSource(Uint8List payload) {
     final tag = r.u32();
     final len = r.u32();
     final maxLen = switch (tag) {
-      0 => 256 * 1024,
+      0 => NvImageCachePolicy.maxImageUrlBytes,
       1 => 32 * 1024 * 1024,
       _ => -1,
     };

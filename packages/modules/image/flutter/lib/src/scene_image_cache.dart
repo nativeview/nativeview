@@ -6,14 +6,27 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_image_dart/nativeview_image_dart.dart' show NvImageCachePolicy;
 
 import 'asset_path.dart';
+
+final Stopwatch _monotonicClock = Stopwatch()..start();
+int _defaultNowMs() => _monotonicClock.elapsedMilliseconds;
 
 /// Bounded-LRU async `ui.Image` decoder & cache supporting `data:image/png;base64,...`,
 /// `data:image/rgba;width=W;height=H;base64,...`, `file://...`, and bundled `asset://<rel>`
 /// (`assets/<rel>` in [assetBundle], default [rootBundle]) URIs.
 class NvSceneImageCache {
-  NvSceneImageCache({this.maxEntries = 128, this.assetBundle}) : assert(maxEntries > 0);
+  NvSceneImageCache({
+    this.maxEntries = 128,
+    this.maxPendingJobs = NvImageCachePolicy.maxPendingDecodeJobs,
+    this.failedRetryMs = NvImageCachePolicy.failedDecodeRetryMs,
+    this.assetBundle,
+    int Function()? nowMs,
+  })  : assert(maxEntries > 0),
+        assert(maxPendingJobs > 0),
+        assert(failedRetryMs >= 0),
+        _nowMs = nowMs ?? _defaultNowMs;
 
   /// Bundle `asset://` URIs resolve in; `null` uses [rootBundle].
   final AssetBundle? assetBundle;
@@ -22,10 +35,15 @@ class NvSceneImageCache {
   static const int maxRawRgbaBytes = 64 * 1024 * 1024;
 
   final int maxEntries;
+  /// Maximum concurrent in-flight decode jobs (single-sourced from `IMAGE_CACHE_POLICY`).
+  final int maxPendingJobs;
+  /// Backoff window in milliseconds before retrying a failed URI (`IMAGE_CACHE_POLICY`).
+  final int failedRetryMs;
+  final int Function() _nowMs;
   final LinkedHashMap<String, ui.Image> _entries = LinkedHashMap<String, ui.Image>();
   final Map<String, ({int gen, Future<ui.Image?> future})> _inFlight =
       <String, ({int gen, Future<ui.Image?> future})>{};
-  final LinkedHashSet<String> _failedUris = LinkedHashSet<String>();
+  final LinkedHashMap<String, int> _failedUris = LinkedHashMap<String, int>();
   bool _disposed = false;
   int _generation = 0;
 
@@ -51,7 +69,9 @@ class NvSceneImageCache {
     if (_disposed || key.isEmpty) return null;
     final cached = getCached(key);
     if (cached != null) return cached;
-    if (_failedUris.contains(key) || _inFlight.containsKey(key)) return null;
+    if (_isFailedSuppressed(key) || _inFlight.containsKey(key) || _inFlight.length >= maxPendingJobs) {
+      return null;
+    }
     final future = load(key, decode: decode);
     if (onDecoded != null) {
       future.then((ui.Image? img) {
@@ -129,11 +149,22 @@ class NvSceneImageCache {
     _entries[uri] = image;
   }
 
-  void _markFailed(String uri) {
-    if (_failedUris.length >= maxEntries * 2) {
-      _failedUris.remove(_failedUris.first);
+  bool _isFailedSuppressed(String uri) {
+    final failedAt = _failedUris[uri];
+    if (failedAt == null) return false;
+    if (_nowMs() - failedAt >= failedRetryMs) {
+      _failedUris.remove(uri);
+      return false;
     }
-    _failedUris.add(uri);
+    return true;
+  }
+
+  void _markFailed(String uri) {
+    _failedUris.remove(uri);
+    if (_failedUris.length >= maxEntries * 2) {
+      _failedUris.remove(_failedUris.keys.first);
+    }
+    _failedUris[uri] = _nowMs();
   }
 
   /// Drops [key] (its image is disposed, a recorded failure forgotten, any in-flight decode
