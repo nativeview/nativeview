@@ -8,6 +8,7 @@ use nativeview_layout::{
 use nativeview_store::{ChangeSet, NodeId};
 use nativeview_tables::tables::{is_closed_overlay, TextContent};
 
+mod bands;
 mod dirty;
 mod fast_paths;
 mod layout;
@@ -147,6 +148,7 @@ impl CompositorScene {
         if self.resort_scopes_scratch.capacity() < 4 {
             self.resort_scopes_scratch.reserve(4);
         }
+        self.rebuild_scope_bands();
     }
 
     /// Applies 120 Hz `COMPOSITE` property updates (`opacity`, `Transform`, `z_index`, `isolation`)

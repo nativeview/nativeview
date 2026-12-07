@@ -10,6 +10,7 @@ use nativeview_tables::tables::Scroll;
 use crate::StoreLayoutEngine;
 
 mod anchor;
+pub(crate) mod bounds_cache;
 mod chain;
 pub use extent::{AxisAnchorTarget, axis_anchor_is_partial, compute_axis_anchor_target};
 pub use chain::push_unique_node;
@@ -346,15 +347,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Computes the scrollable content extent `(width, height)` inside container `node_id`.
+    /// Implementation lives in [`bounds_cache`].
+    #[inline]
     pub fn scroll_content_size(&self, store: &NodeStore, node_id: NodeId) -> Option<(f32, f32)> {
-        let cascade = self.style_cascade();
-        extent::compute_scroll_content_size_rtl(
-            store,
-            |id| self.layout.layout_of(id),
-            |id| cascade.display(store, id),
-            node_id,
-            cascade.is_rtl(store, node_id),
-        )
+        self.scroll_content_size_cached(store, node_id)
     }
 
     #[inline]

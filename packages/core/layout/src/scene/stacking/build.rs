@@ -8,14 +8,111 @@ use crate::MAX_TREE_DEPTH;
 use super::super::ResolvedOverlay;
 use super::{
     CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx,
-    ClipScrollNode, DfsFrame, ItemCount, ItemPaintPhase, SCOPE_HAS_SCROLL, SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, ScopeIdx, ScopeKind,
-    StackingBucket, StackingItem, StackingPlan, StackingScope, TopLayerScope, ZOrder,
+    ClipScrollNode, DfsFrame, ItemCount, ItemPaintPhase, SCOPE_ALL_DESC_CLIPPED, SCOPE_CLIPS,
+    SCOPE_HAS_CLIPPING_DESCENDANT, SCOPE_HAS_SCROLL, SCOPE_IS_MODAL, SCOPE_IS_STICKY,
+    SCOPE_IS_TOP_LAYER, ScopeIdx, ScopeKind, StackingBucket, StackingItem, StackingPlan,
+    StackingScope, TopLayerScope, ZOrder,
 };
 use super::style::{
     StackingStyleSource, bucket_for_sc_z, classify_node_sc_with_parent_display,
 };
 
+#[inline(always)]
+fn visited_gen_tag(id: NodeId) -> u16 {
+    u16::from(id.generation()) + 1
+}
+
+#[inline(always)]
+fn bit_get(words: &[u64], idx: usize) -> bool {
+    let w = idx >> 6;
+    words.get(w).is_some_and(|&bits| (bits & (1u64 << (idx & 63))) != 0)
+}
+
+#[inline(always)]
+fn bit_set(words: &mut [u64], idx: usize) {
+    let w = idx >> 6;
+    if let Some(slot) = words.get_mut(w) {
+        *slot |= 1u64 << (idx & 63);
+    }
+}
+
 impl StackingPlan {
+    /// Returns `true` iff at least one live, non-`display: none` descendant of `id` clips overflow
+    /// (O(1) flat bitset query; returns `false` for detached, hidden, or recycled nodes).
+    #[inline]
+    pub fn has_clipping_descendant(&self, id: NodeId) -> bool {
+        if !self.has_any_clip {
+            return false;
+        }
+        let idx = id.index();
+        self.visited_node_gens.get(idx).copied() == Some(visited_gen_tag(id))
+            && bit_get(&self.clipping_descendant_bits, idx)
+    }
+
+    /// Returns `true` iff live visited node `id` itself clips overflow (`overflow != visible` or
+    /// `Scroll`; O(1) flat bitset query).
+    #[inline]
+    pub fn node_clips(&self, id: NodeId) -> bool {
+        if !self.has_any_clip {
+            return false;
+        }
+        let idx = id.index();
+        self.visited_node_gens.get(idx).copied() == Some(visited_gen_tag(id))
+            && bit_get(&self.clipping_self_bits, idx)
+    }
+
+    /// Returns `true` iff `id` itself or any live descendant in its subtree clips overflow (O(1)).
+    #[inline]
+    pub fn subtree_has_clip(&self, id: NodeId) -> bool {
+        if !self.has_any_clip {
+            return false;
+        }
+        let idx = id.index();
+        self.visited_node_gens.get(idx).copied() == Some(visited_gen_tag(id))
+            && (bit_get(&self.clipping_self_bits, idx)
+                || bit_get(&self.clipping_descendant_bits, idx))
+    }
+
+    /// Returns `true` iff any live node in the entire plan clips overflow (O(1)).
+    #[inline]
+    pub const fn has_any_clip(&self) -> bool {
+        self.has_any_clip
+    }
+
+    /// Returns the [`ClipScrollIdx`] established by `scope`'s owner (or its inherited clip if none).
+    #[inline]
+    pub fn scope_child_cs(&self, scope: ScopeIdx) -> ClipScrollIdx {
+        self.scope_child_cs
+            .get(scope.index())
+            .copied()
+            .unwrap_or(ClipScrollIdx::NONE)
+    }
+
+    /// Returns `true` iff `idx` equals `ancestor` or descends from `ancestor` in [`Self::clips`].
+    #[inline]
+    pub(crate) fn is_clip_descendant(
+        &self,
+        mut idx: ClipScrollIdx,
+        ancestor: ClipScrollIdx,
+    ) -> bool {
+        if ancestor.is_none() {
+            return true;
+        }
+        if idx == ancestor {
+            return true;
+        }
+        if idx.is_none() {
+            return false;
+        }
+        let target_depth = self.clip_depth(ancestor);
+        let mut cur_depth = self.clip_depth(idx);
+        while cur_depth > target_depth && idx.is_some() {
+            idx = self.clips[idx.index()].parent;
+            cur_depth -= 1;
+        }
+        idx == ancestor
+    }
+
     /// Rebuilds the entire stacking tree and clip/scroll graph in-place with **0 steady-state
     /// heap allocations** once capacity is warm.
     pub fn build<S: StackingStyleSource>(
@@ -31,6 +128,16 @@ impl StackingPlan {
         }
         if self.node_to_item.len() < cap {
             self.node_to_item.resize(cap, u32::MAX);
+        }
+        let bit_words = cap.div_ceil(64);
+        if self.clipping_self_bits.len() < bit_words {
+            self.clipping_self_bits.resize(bit_words, 0);
+        }
+        if self.clipping_descendant_bits.len() < bit_words {
+            self.clipping_descendant_bits.resize(bit_words, 0);
+        }
+        if self.visited_node_gens.len() < cap {
+            self.visited_node_gens.resize(cap, 0);
         }
 
         let mut next_tree_order = 0u32;
@@ -58,15 +165,47 @@ impl StackingPlan {
             }
         }
 
-        // Propagate `min_descendant_clip` bottom-up across parent scopes (scopes are pre-ordered).
+        // Bottom-up propagation of `clipping_descendant_bits` across the visited flat tree (incl.
+        // `display: contents` wrappers) in O(N) with 0 allocations.
+        if self.has_any_clip {
+            for i in (0..self.clip_order.len()).rev() {
+                let (id, parent_ord, self_clips) = self.clip_order[i];
+                let idx = id.index();
+                if self_clips {
+                    bit_set(&mut self.clipping_self_bits, idx);
+                }
+                if (self_clips || bit_get(&self.clipping_descendant_bits, idx))
+                    && parent_ord != u32::MAX
+                {
+                    let parent_id = self.clip_order[parent_ord as usize].0;
+                    bit_set(&mut self.clipping_descendant_bits, parent_id.index());
+                }
+            }
+            for s in 0..self.scopes.len() {
+                let nid = self.scopes[s].node_id;
+                if bit_get(&self.clipping_descendant_bits, nid.index()) {
+                    self.scopes[s].flags |= SCOPE_HAS_CLIPPING_DESCENDANT;
+                }
+            }
+        }
+
+        // Propagate `min_descendant_clip` and `SCOPE_ALL_DESC_CLIPPED` bottom-up across parent
+        // scopes (scopes are pre-ordered).
         for s in (0..self.scopes.len()).rev() {
             let parent = self.scopes[s].parent_scope;
             if parent.is_some() {
+                let pi = parent.index();
                 let child_min = self.scopes[s].min_descendant_clip;
-                let cur_min = self.scopes[parent.index()].min_descendant_clip;
+                let cur_min = self.scopes[pi].min_descendant_clip;
                 if child_min != cur_min {
                     let lca = self.lca_clip(cur_min, child_min);
-                    self.scopes[parent.index()].min_descendant_clip = lca;
+                    self.scopes[pi].min_descendant_clip = lca;
+                }
+                if (self.scopes[pi].flags & SCOPE_ALL_DESC_CLIPPED) != 0 {
+                    let own_cs = self.scope_child_cs[pi];
+                    if !self.is_clip_descendant(child_min, own_cs) {
+                        self.scopes[pi].flags &= !SCOPE_ALL_DESC_CLIPPED;
+                    }
                 }
             }
         }
@@ -133,6 +272,7 @@ impl StackingPlan {
             fixed_clip: ClipScrollIdx::NONE,
             inherited_hidden: false,
             depth: 0,
+            parent_clip_order: u32::MAX,
             is_root_of_pass: true,
             is_top_layer_root: top_layer.is_some(),
         });
@@ -151,15 +291,22 @@ impl StackingPlan {
             }
 
             let effective_hidden = style.visibility_hidden(store, id, frame.inherited_hidden);
+            let nidx = id.index();
+            if nidx < self.visited_node_gens.len() {
+                self.visited_node_gens[nidx] = visited_gen_tag(id);
+            }
 
             // Non-root `display: contents` generates no box: pass visibility through and flatten
             // children directly into the nearest box ancestor's stacking & clip environment.
             if !frame.is_root_of_pass && style.is_display_contents(store, id) {
+                let my_ord = self.clip_order.len() as u32;
+                self.clip_order.push((id, frame.parent_clip_order, false));
                 for &cid in store.children(id).iter().rev() {
                     self.dfs_stack.push(DfsFrame {
                         id: cid,
                         inherited_hidden: effective_hidden,
                         depth: frame.depth + 1,
+                        parent_clip_order: my_ord,
                         is_root_of_pass: false,
                         is_top_layer_root: false,
                         ..frame
@@ -191,6 +338,11 @@ impl StackingPlan {
             };
 
             let clips = style.clips_overflow(store, id);
+            if clips {
+                self.has_any_clip = true;
+            }
+            let my_ord = self.clip_order.len() as u32;
+            self.clip_order.push((id, frame.parent_clip_order, clips));
             let has_scroll = style.is_scrollable(store, id);
             let is_sticky = !frame.is_top_layer_root && pos == Position::Sticky;
             let mut cs_flags = 0u8;
@@ -250,6 +402,9 @@ impl StackingPlan {
             if is_sticky {
                 scope_flags |= SCOPE_IS_STICKY;
             }
+            if clips {
+                scope_flags |= SCOPE_CLIPS | SCOPE_ALL_DESC_CLIPPED;
+            }
 
             let children = if store.is_inline_context_root(id) {
                 &[][..]
@@ -257,35 +412,41 @@ impl StackingPlan {
                 store.children(id)
             };
             let (next_sc, next_inflow) = if frame.is_root_of_pass {
-                let s = self.alloc_scope(StackingScope {
-                    node_id: id,
-                    parent_scope: ScopeIdx::NONE,
-                    clip_scroll: ClipScrollIdx::NONE,
-                    min_descendant_clip: ClipScrollIdx::NONE,
-                    items_start: 0,
-                    items_len: ItemCount::ZERO,
-                    neg_end: 0,
-                    kind: ScopeKind::RealStackingContext,
-                    hidden: effective_hidden,
-                    has_transform,
-                    flags: scope_flags,
-                });
+                let s = self.alloc_scope(
+                    StackingScope {
+                        node_id: id,
+                        parent_scope: ScopeIdx::NONE,
+                        clip_scroll: ClipScrollIdx::NONE,
+                        min_descendant_clip: ClipScrollIdx::NONE,
+                        items_start: 0,
+                        items_len: ItemCount::ZERO,
+                        neg_end: 0,
+                        kind: ScopeKind::RealStackingContext,
+                        hidden: effective_hidden,
+                        has_transform,
+                        flags: scope_flags,
+                    },
+                    child_cs,
+                );
                 root_scope = Some(s);
                 (s, s)
             } else if creates_sc {
-                let s = self.alloc_scope(StackingScope {
-                    node_id: id,
-                    parent_scope: frame.cur_sc,
-                    clip_scroll: cb_clip,
-                    min_descendant_clip: cb_clip,
-                    items_start: 0,
-                    items_len: ItemCount::ZERO,
-                    neg_end: 0,
-                    kind: ScopeKind::RealStackingContext,
-                    hidden: effective_hidden,
-                    has_transform,
-                    flags: scope_flags,
-                });
+                let s = self.alloc_scope(
+                    StackingScope {
+                        node_id: id,
+                        parent_scope: frame.cur_sc,
+                        clip_scroll: cb_clip,
+                        min_descendant_clip: cb_clip,
+                        items_start: 0,
+                        items_len: ItemCount::ZERO,
+                        neg_end: 0,
+                        kind: ScopeKind::RealStackingContext,
+                        hidden: effective_hidden,
+                        has_transform,
+                        flags: scope_flags,
+                    },
+                    child_cs,
+                );
                 self.push_item(
                     frame.cur_sc,
                     StackingItem {
@@ -304,19 +465,22 @@ impl StackingPlan {
                 let child_scope = if children.is_empty() && !has_scroll {
                     ScopeIdx::NONE
                 } else {
-                    self.alloc_scope(StackingScope {
-                        node_id: id,
-                        parent_scope: frame.cur_sc,
-                        clip_scroll: cb_clip,
-                        min_descendant_clip: cb_clip,
-                        items_start: 0,
-                        items_len: ItemCount::ZERO,
-                        neg_end: 0,
-                        kind: ScopeKind::PseudoStackingContext,
-                        hidden: effective_hidden,
-                        has_transform: false,
-                        flags: scope_flags,
-                    })
+                    self.alloc_scope(
+                        StackingScope {
+                            node_id: id,
+                            parent_scope: frame.cur_sc,
+                            clip_scroll: cb_clip,
+                            min_descendant_clip: cb_clip,
+                            items_start: 0,
+                            items_len: ItemCount::ZERO,
+                            neg_end: 0,
+                            kind: ScopeKind::PseudoStackingContext,
+                            hidden: effective_hidden,
+                            has_transform: false,
+                            flags: scope_flags,
+                        },
+                        child_cs,
+                    )
                 };
                 self.push_item(
                     frame.cur_sc,
@@ -351,19 +515,22 @@ impl StackingPlan {
                     let child_scope = if children.is_empty() && !has_scroll {
                         ScopeIdx::NONE
                     } else {
-                        self.alloc_scope(StackingScope {
-                            node_id: id,
-                            parent_scope: frame.cur_inflow_owner,
-                            clip_scroll: cb_clip,
-                            min_descendant_clip: cb_clip,
-                            items_start: 0,
-                            items_len: ItemCount::ZERO,
-                            neg_end: 0,
-                            kind: ScopeKind::PseudoStackingContext,
-                            hidden: effective_hidden,
-                            has_transform: false,
-                            flags: scope_flags,
-                        })
+                        self.alloc_scope(
+                            StackingScope {
+                                node_id: id,
+                                parent_scope: frame.cur_inflow_owner,
+                                clip_scroll: cb_clip,
+                                min_descendant_clip: cb_clip,
+                                items_start: 0,
+                                items_len: ItemCount::ZERO,
+                                neg_end: 0,
+                                kind: ScopeKind::PseudoStackingContext,
+                                hidden: effective_hidden,
+                                has_transform: false,
+                                flags: scope_flags,
+                            },
+                            child_cs,
+                        )
                     };
                     self.push_item(
                         frame.cur_inflow_owner,
@@ -441,6 +608,7 @@ impl StackingPlan {
                         fixed_clip: next_fixed_clip,
                         inherited_hidden: effective_hidden,
                         depth: frame.depth + 1,
+                        parent_clip_order: my_ord,
                         is_root_of_pass: false,
                         is_top_layer_root: false,
                     });

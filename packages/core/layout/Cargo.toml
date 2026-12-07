@@ -41,6 +41,10 @@ harness = false
 name = "element_anchoring"
 harness = false
 
+[[bench]]
+name = "scroll_viewport_band"
+harness = false
+
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
 

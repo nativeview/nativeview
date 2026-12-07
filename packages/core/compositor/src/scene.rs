@@ -172,6 +172,18 @@ impl CompositorScene {
         &self.stacking
     }
 
+    /// Returns `true` iff at least one live descendant of `id` clips overflow (O(1) flat bitset).
+    #[inline]
+    pub fn has_clipping_descendant(&self, id: NodeId) -> bool {
+        self.stacking.has_clipping_descendant(id)
+    }
+
+    /// Returns `true` iff `id` itself or any live descendant clips overflow (O(1) flat bitset).
+    #[inline]
+    pub fn subtree_clips(&self, id: NodeId) -> bool {
+        self.stacking.subtree_has_clip(id)
+    }
+
     /// Returns `true` if this scene's stacking plan matches `store`'s instance ID and commit epoch.
     #[inline]
     pub fn matches_store(&self, store: &NodeStore) -> bool {

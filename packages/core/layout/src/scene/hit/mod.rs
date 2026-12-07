@@ -18,7 +18,10 @@ mod walk;
 
 use helpers::bubble_dom_ancestors;
 use walk::PlanHitWalk;
-use super::stacking::{SceneStackingStyleSource, StackingPlan};
+use super::scroll::extent::intersects_clip;
+use super::stacking::{
+    BAND_CULL_MIN_ITEMS, ItemOutsetPads, SceneStackingStyleSource, StackingPlan, visible_item_band,
+};
 use super::LaidOutScene;
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
@@ -194,6 +197,191 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
+    /// Runs `f` with a reference to this scene's cached zero-allocation [`StackingPlan`] (including
+    /// precomputed viewport-banded scroll metadata), rebuilding it in-place only on cache miss.
+    #[inline]
+    pub(crate) fn with_stacking_plan<R>(
+        &self,
+        store: &NodeStore,
+        f: impl FnOnce(&StackingPlan) -> R,
+    ) -> R {
+        let key = self.stacking_cache_key(store);
+        let mut plan = self.stacking_cache.take();
+        let rebuilt = self.stacking_cache_has_tf_override.get()
+            || self.stacking_cache_key.get() != key
+            || plan.is_empty();
+        if rebuilt {
+            let style = SceneStackingStyleSource::new(self.style_cascade(), |_, base| base);
+            plan.build(store, self.overlays.open_overlays(), &style);
+            self.stacking_cache_key.set(key);
+            self.stacking_cache_has_tf_override.set(false);
+        }
+        if rebuilt || self.stacking_bands_epoch.get() != self.layout_epoch {
+            plan.build_scope_bands(
+                BAND_CULL_MIN_ITEMS,
+                |id| self.layout.layout_of(id),
+                |_| ItemOutsetPads::ZERO,
+            );
+            self.stacking_bands_epoch.set(self.layout_epoch);
+        }
+        let result = f(&plan);
+        self.stacking_cache.set(plan);
+        result
+    }
+
+    /// Returns `true` iff at least one live, non-`display: none` descendant of `node` clips
+    /// overflow (O(1) flat bitset query on the cached [`StackingPlan`]; returns `false` in O(1)
+    /// for detached, hidden, or dead nodes).
+    #[inline]
+    pub fn has_clipping_descendant(&self, store: &NodeStore, node: NodeId) -> bool {
+        if !store.is_live(node) || !store.is_connected(node) {
+            return false;
+        }
+        self.with_stacking_plan(store, |plan| plan.has_clipping_descendant(node))
+    }
+
+    /// Returns `true` iff `node` itself or any live descendant in its subtree clips overflow
+    /// (O(1) query; returns `false` for detached, hidden, or dead nodes).
+    #[inline]
+    pub fn subtree_clips(&self, store: &NodeStore, node: NodeId) -> bool {
+        if !store.is_live(node) || !store.is_connected(node) {
+            return false;
+        }
+        self.with_stacking_plan(store, |plan| plan.subtree_has_clip(node))
+    }
+
+    /// Visits every live clipping descendant under `root` in pre-order while skipping entire
+    /// subtrees in **O(1)** whenever `!has_clipping_descendant(node)` (0 heap allocations up to
+    /// depth 64; immediate O(1) no-op when `root` is detached or has no clipping descendants).
+    pub fn for_each_clipping_descendant(
+        &self,
+        store: &NodeStore,
+        root: NodeId,
+        mut visit: impl FnMut(NodeId),
+    ) -> usize {
+        if !store.is_live(root) || !store.is_connected(root) {
+            return 0;
+        }
+        self.with_stacking_plan(store, |plan| {
+            if !plan.has_clipping_descendant(root) {
+                return 0;
+            }
+            let mut visited = 0usize;
+            let mut inline = [NodeId::NULL; 64];
+            let mut len = 0usize;
+            let mut overflow: Vec<NodeId> = Vec::new();
+            for &cid in store.children(root).iter().rev() {
+                if len < inline.len() {
+                    inline[len] = cid;
+                    len += 1;
+                } else {
+                    overflow.push(cid);
+                }
+            }
+            while len > 0 || !overflow.is_empty() {
+                let id = if let Some(ov) = overflow.pop() {
+                    ov
+                } else {
+                    len -= 1;
+                    inline[len]
+                };
+                if !plan.subtree_has_clip(id) {
+                    continue;
+                }
+                if plan.node_clips(id) {
+                    visit(id);
+                    visited += 1;
+                }
+                if plan.has_clipping_descendant(id) {
+                    for &cid in store.children(id).iter().rev() {
+                        if plan.subtree_has_clip(cid) {
+                            if len < inline.len() && overflow.is_empty() {
+                                inline[len] = cid;
+                                len += 1;
+                            } else {
+                                overflow.push(cid);
+                            }
+                        }
+                    }
+                }
+            }
+            visited
+        })
+    }
+
+    /// Visits direct stacking children of clipping scroll container `scroll_node` inside its
+    /// visible viewport expanded by `buffer_px`, returning the number of visited items.
+    ///
+    /// Uses **O(log N)** binary search ([`visible_item_band`]) with **0 allocations** for
+    /// monotonic vertical, LTR horizontal, and RTL horizontal scrollers, falling back cleanly to
+    /// exact linear clip testing for non-monotonic or small containers.
+    pub fn for_each_visible_scroll_item(
+        &self,
+        store: &NodeStore,
+        scroll_node: NodeId,
+        buffer_px: f32,
+        mut visit: impl FnMut(NodeId),
+    ) -> usize {
+        if !store.is_live(scroll_node) || !store.is_connected(scroll_node) {
+            return 0;
+        }
+        let Some(vp_rect) = self.layout.layout_of(scroll_node) else {
+            return 0;
+        };
+        let (shift_x, shift_y) = self.compositor_scroll_shift(store, scroll_node);
+        let child_offset = (-shift_x, -shift_y);
+        let buf = if buffer_px.is_finite() && buffer_px > 0.0 {
+            buffer_px
+        } else {
+            0.0
+        };
+        self.with_stacking_plan(store, |plan| {
+            let Some(scope_idx) = plan.scope_for_node(scroll_node) else {
+                return 0;
+            };
+            let items = plan.scope_items(scope_idx);
+            if items.is_empty() {
+                return 0;
+            }
+            let band = plan.scope_band(scope_idx);
+            if band.is_active() {
+                let (lo, hi) = visible_item_band(band, items, vp_rect, child_offset, buf, |id| {
+                    self.layout.layout_of(id)
+                });
+                for it in &items[lo..hi] {
+                    visit(it.node_id);
+                }
+                return hi.saturating_sub(lo);
+            }
+            let mut count = 0usize;
+            for it in items {
+                let Some(r) = self.layout.layout_of(it.node_id) else {
+                    continue;
+                };
+                let (stx, sty) = if it.child_scope.is_some()
+                    && plan.scopes[it.child_scope.index()].is_sticky()
+                {
+                    self.sticky_delta_of_box(store, it.node_id)
+                } else {
+                    (0.0, 0.0)
+                };
+                let shifted = LayoutRect {
+                    x: r.x + child_offset.0 + stx,
+                    y: r.y + child_offset.1 + sty,
+                    width: r.width,
+                    height: r.height,
+                };
+                let has_tf = it.child_scope.is_some()
+                    && plan.scopes[it.child_scope.index()].has_transform;
+                if has_tf || intersects_clip(vp_rect, shifted, buf) {
+                    visit(it.node_id);
+                    count += 1;
+                }
+            }
+            count
+        })
+    }
+
     /// Hit-tests `(x, y)` in reverse CSS 2.1 Appendix E paint order for the deepest node
     /// `accepts` admits (O(1) cached `StackingPlan`, 0 steady-state heap allocations).
     pub fn hit_test_where(
@@ -203,20 +391,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         y: f32,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
-        let key = self.stacking_cache_key(store);
-        let mut plan = self.stacking_cache.take();
-        if self.stacking_cache_has_tf_override.get()
-            || self.stacking_cache_key.get() != key
-            || plan.is_empty()
-        {
-            let style = SceneStackingStyleSource::new(self.style_cascade(), |_, base| base);
-            plan.build(store, self.overlays.open_overlays(), &style);
-            self.stacking_cache_key.set(key);
-            self.stacking_cache_has_tf_override.set(false);
-        }
-        let result = self.hit_test_with_plan(store, &plan, x, y, |_, base| base, accepts);
-        self.stacking_cache.set(plan);
-        result
+        self.with_stacking_plan(store, |plan| {
+            self.hit_test_with_plan(store, plan, x, y, |_, base| base, accepts)
+        })
     }
 
     /// Hit-tests `(x, y)` using a caller-supplied pre-built [`StackingPlan`] (such as
@@ -274,6 +451,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             plan.build(store, self.overlays.open_overlays(), &style);
             self.stacking_cache_key.set(key);
             self.stacking_cache_has_tf_override.set(true);
+        }
+        if needs_rebuild || self.stacking_bands_epoch.get() != self.layout_epoch {
+            plan.build_scope_bands(
+                BAND_CULL_MIN_ITEMS,
+                |id| self.layout.layout_of(id),
+                |_| ItemOutsetPads::ZERO,
+            );
+            self.stacking_bands_epoch.set(self.layout_epoch);
         }
         let result = self.hit_test_with_plan(store, &plan, x, y, resolve_transform, accepts);
         self.stacking_cache.set(plan);

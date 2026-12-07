@@ -4,6 +4,24 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Viewport-Banded Clipping, Fast Clip-Walk Skip, Incremental Scroll Bounds & Unchanged-Subtree Layout Reuse (`RN #60522, #59284, #59924, #60230, #59246, #59999, #60496, #59302, #57414`)
+
+- **Per-Subtree `has_clipping_descendant` & O(1) Clip-Walk Skip (`packages/core/layout/src/scene/{stacking,hit}`, `packages/core/compositor`)**:
+  - Added flat dense generation-checked `clipping_self_bits` / `clipping_descendant_bits` (`Vec<u64>`, zero per-node heap allocs) and packed `StackingScope` flags (`SCOPE_CLIPS`, `SCOPE_HAS_CLIPPING_DESCENDANT`, `SCOPE_ALL_DESC_CLIPPED`) computed bottom-up in `StackingPlan::build` (flattening `display: contents` wrappers and returning `false` in O(1) for detached, `display: none`, or slot-recycled nodes).
+  - Exposed O(1) `has_clipping_descendant`, `subtree_clips`, and zero-alloc `for_each_clipping_descendant` on `LaidOutScene` (plus O(1) `CompositorScene::{has_clipping_descendant, subtree_clips}` and empty-clip / offscreen-clip subtree skip in `replay_scene_into`).
+- **O(log N) Viewport-Banded Child Culling (`packages/core/layout/src/scene/stacking/band.rs`, `scene/hit/walk.rs`, `packages/core/compositor/src/{sync/bands.rs,replay/mod.rs}`)**:
+  - Added shared 16-byte POD `ScopeBand` classification (`VerticalAsc`, `HorizontalAsc`, RTL `HorizontalDesc`, or non-monotonic `None` fallback) and zero-alloc `visible_item_band` / `visible_point_band` binary search covering `outline_outset_extent`, outer `box-shadow` blur/spread/offset pads, `overflow: visible` child scope extents, `display: contents`, and incremental layout/paint band refreshes.
+  - Wired banded culling into `LaidOutScene::for_each_visible_scroll_item`, `PlanHitWalk` hit-testing, and `CompositorScene` replay (`SkiaBackend` + custom `ReplaySink`s) with bit-exact `DisplayList` parity verified against unculled linear replay.
+- **Incremental Scroll Content Bounds & Unchanged-Subtree Layout Reuse (`packages/core/layout/src/scene/scroll/bounds_cache.rs`, `packages/core/layout/src/taffy_store/{inherit,sync}.rs`)**:
+  - Added flat slot-indexed `ScrollBoundsCache` in `LaidOutScene` (shared with `SceneScrollBounds` for physics/chaining and RTL extents), recomputing a scroll container's `(content_w, content_h)` only when that container, its direct box children, `Scroll`, `display`, or inherited `direction` changed.
+  - Updated `TaffyStoreLayout::propagate_inheritance` to stop-prune unchanged, non-reparented sibling subtrees on localized edits (skipping existing rows when appending to large lists) and allowed pure child appends inside `ContainerType::Size` + `Contain::LAYOUT` relayout boundaries to run boundary-scoped passes without touching sibling panels.
+- **Measured 10k-Row Criterion Benchmarks (`packages/core/layout/benches/scroll_viewport_band.rs`, `CountingAlloc == 0` steady state)**:
+  - `scroll_content_size` (10k rows): `132.22 µs` uncached linear vs `6.75 ns` cached O(1).
+  - Visible scroll children + 80 px buffer (10k rows): `24.23 µs` linear scan vs `116.21 ns` O(log N) banded.
+  - `hit_test_painted` (10k rows): `281.20 ns`; `has_clipping_descendant` + clip-walk skip: `82.10 ns`; `apply_scroll_chain` (10k rows): `93.61 ns`.
+
+---
+
 ## Off-Main-Thread Text Layout Handoff, Live Font-Scale Invalidation & Sensitive-Input Cache Isolation
 
 - **Apple (`packages/backends/apple`, `hosts/macos-shell`)**:

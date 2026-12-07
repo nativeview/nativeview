@@ -72,12 +72,14 @@ pub use scroll::extent::{
 };
 pub use snapshot::{layout_snapshot_of, visual_snapshot_of};
 pub use stacking::{
-    CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx,
-    ClipScrollNode, ItemCount, ItemPaintPhase, SCOPE_HAS_SCROLL,
-    SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx,
-    ScopeKind, StackingBucket, StackingItem, StackingNodeRole, StackingOverrides, StackingPlan,
-    StackingScope, StackingStyleSource, TopLayerScope, ZOrder, bucket_for_sc_z,
-    classify_node_sc_with_parent_display, resolve_node_sc_state,
+    BAND_CULL_MIN_ITEMS, BandAxis, CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER,
+    CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, ItemCount, ItemOutsetPads, ItemPaintPhase,
+    SCOPE_ALL_DESC_CLIPPED, SCOPE_CLIPS, SCOPE_HAS_CLIPPING_DESCENDANT, SCOPE_HAS_SCROLL,
+    SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeBand,
+    ScopeIdx, ScopeKind, StackingBucket, StackingItem, StackingNodeRole, StackingOverrides,
+    StackingPlan, StackingScope, StackingStyleSource, TopLayerScope, ZOrder, bucket_for_sc_z,
+    classify_node_sc_with_parent_display, resolve_node_sc_state, visible_item_band,
+    visible_point_band,
 };
 
 /// One surface's laid-out view of a `NodeStore`.
@@ -97,6 +99,7 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) overlay_scrollbars: bool,
     pub(crate) scrollbar_drag: Option<pointer::ScrollbarDrag>,
     pub(crate) scroll: ScrollOffsets,
+    pub(crate) scroll_bounds_cache: Cell<scroll::bounds_cache::ScrollBoundsCache>,
     pub(crate) scroll_physics: Box<dyn ScrollPhysicsEngine>,
     pub(crate) overlays: OverlayState,
     /// Cached reusable CSS 2.1 Appendix E stacking plan for hit-testing (retains capacity across
@@ -104,6 +107,8 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) stacking_cache: Cell<StackingPlan>,
     pub(crate) stacking_cache_key: Cell<StackingCacheKey>,
     pub(crate) stacking_cache_has_tf_override: Cell<bool>,
+    pub(crate) stacking_bands_epoch: Cell<u64>,
+    pub(crate) layout_epoch: u64,
     pub(crate) last_layout_ran: bool,
     pub(crate) commit_changed_rects: Vec<NodeId>,
     pub(crate) commit_changed_marks: Vec<u32>,
@@ -171,11 +176,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             overlay_scrollbars: false,
             scrollbar_drag: None,
             scroll: ScrollOffsets::default(),
+            scroll_bounds_cache: Cell::new(scroll::bounds_cache::ScrollBoundsCache::default()),
             scroll_physics: Box::new(InstantScrollPhysics),
             overlays: OverlayState::default(),
             stacking_cache: Cell::new(StackingPlan::default()),
             stacking_cache_key: Cell::new(StackingCacheKey::default()),
             stacking_cache_has_tf_override: Cell::new(false),
+            stacking_bands_epoch: Cell::new(0),
+            layout_epoch: 0,
             last_layout_ran: false,
             commit_changed_rects: Vec::new(),
             commit_changed_marks: Vec::new(),
@@ -229,7 +237,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// comes from [`Self::set_viewport`]). Returns `true` when it changed (the next pass
     /// re-resolves `@media` / `@container` rules).
     pub fn set_media_env(&mut self, env: nativeview_tables::media::MediaEnv) -> bool {
-        self.layout.set_media_env(env)
+        let changed = self.layout.set_media_env(env);
+        if changed {
+            self.scroll_bounds_cache.get_mut().invalidate_all();
+        }
+        changed
     }
 
     /// Returns the currently active `@media` environment.
@@ -248,6 +260,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
         self.text_measurer = Arc::clone(&measurer);
         self.layout.set_text_measurer(measurer);
+        self.scroll_bounds_cache.get_mut().invalidate_all();
     }
 
     /// Registers an intrinsic [`LeafMeasureHook`] for nodes carrying `slot` on the active layout
@@ -380,6 +393,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
         }
         self.overlays.clear();
+        self.scroll_bounds_cache.get_mut().reset();
         LaidOutScene {
             layout: next,
             viewport: self.viewport,
@@ -391,11 +405,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             overlay_scrollbars: self.overlay_scrollbars,
             scrollbar_drag: None,
             scroll: self.scroll,
+            scroll_bounds_cache: self.scroll_bounds_cache,
             scroll_physics: self.scroll_physics,
             overlays: self.overlays,
             stacking_cache: self.stacking_cache,
             stacking_cache_key: self.stacking_cache_key,
             stacking_cache_has_tf_override: self.stacking_cache_has_tf_override,
+            stacking_bands_epoch: Cell::new(0),
+            layout_epoch: self.layout_epoch.wrapping_add(1),
             last_layout_ran: self.last_layout_ran,
             commit_changed_rects: Vec::new(),
             commit_changed_marks: Vec::new(),
@@ -432,6 +449,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         self.layout = next;
         self.overlays.clear();
+        self.scroll_bounds_cache.get_mut().reset();
+        self.layout_epoch = self.layout_epoch.wrapping_add(1);
         self.commit_changed_override = None;
     }
 
@@ -529,6 +548,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         self.layout
             .sync_changes_with_interaction(store, changes, Some(&self.interaction));
+        let cascade = cascade_of(&self.layout, &self.interaction);
+        self.scroll_bounds_cache.get_mut().sync_changes(
+            store,
+            changes,
+            self.layout.responsive_epoch(),
+            |id| cascade.display(store, id),
+        );
     }
 
     /// Runs the engine's self-gated layout pass for the store root at the current viewport
@@ -541,6 +567,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             NodeId::ROOT,
             self.viewport,
             Some(&self.interaction),
+        );
+        if ran {
+            self.layout_epoch = self.layout_epoch.wrapping_add(1);
+        }
+        let changed_rects = self.layout.changed_rects();
+        let resp_epoch = self.layout.responsive_epoch();
+        let cascade = cascade_of(&self.layout, &self.interaction);
+        self.scroll_bounds_cache.get_mut().after_layout(
+            store,
+            ran,
+            changed_rects,
+            resp_epoch,
+            |id| cascade.display(store, id),
         );
         if !ran && self.scroll.last_top_spacers.is_empty() {
             self.scroll.captured_anchors.clear();
@@ -568,6 +607,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.scrollbar_drag = None;
         self.bump_interaction_epoch();
         self.scroll.clear();
+        self.scroll_bounds_cache.get_mut().reset();
         self.scroll_physics.clear();
         self.overlays.clear();
         let mut plan = self.stacking_cache.take();
@@ -575,6 +615,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.stacking_cache.set(plan);
         self.stacking_cache_key.set(StackingCacheKey::default());
         self.stacking_cache_has_tf_override.set(false);
+        self.stacking_bands_epoch.set(0);
+        self.layout_epoch = 0;
         self.last_layout_ran = false;
         self.commit_changed_rects.clear();
         self.commit_changed_marks.clear();

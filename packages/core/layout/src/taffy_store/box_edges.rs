@@ -48,6 +48,8 @@ impl TaffyStoreLayout {
         }
         self.resolved_rtl.fill(false);
         self.resolved_text.fill(ResolvedTextStyle::default());
+        self.inherit_parent.fill(NodeId::NULL);
+        self.prev_child_count.fill(0);
         self.paragraphs.reset();
         self.was_contents.fill(false);
         self.was_transformed.fill(false);
@@ -307,6 +309,10 @@ impl TaffyStoreLayout {
         self.inherit_dirty = true;
         self.inherit_full = true;
         self.inherit_dirty_roots.clear();
+        self.inherit_parent.clear();
+        self.prev_child_count.clear();
+        self.inherit_must_visit_marks.clear();
+        self.inherit_must_visit_epoch = 0;
         self.layout_dirty = true;
         self.full_layout_needed = true;
     }

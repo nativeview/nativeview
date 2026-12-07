@@ -2,17 +2,20 @@
 //! enforcement, top-layer isolation, and zero-allocation delegation to the active
 //! [`ScrollPhysicsEngine`].
 
+use std::cell::Cell;
+
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{OverscrollBehavior, Scroll};
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::super::{LaidOutScene, cascade_of};
+use super::bounds_cache::ScrollBoundsCache;
 use super::engine::{
     ScrollAxis, ScrollBoundsLookup, ScrollContainerCtx, ScrollDeltaResult, ScrollGestureEnd,
     ScrollInputKind, ScrollTimestampMs, ScrollTouchPhase,
 };
-use super::extent::compute_scroll_content_size;
+use super::extent::compute_scroll_content_size_rtl;
 use super::ScrollChainOutcome;
 
 /// Appends `id` to `buf` if not already present (O(n) deduplication for tiny dirty lists).
@@ -54,19 +57,37 @@ pub(crate) struct SceneScrollBounds<'a, L: StoreLayoutEngine> {
     pub(crate) layout: &'a L,
     pub(crate) interaction: &'a nativeview_engine::InteractionTracker,
     pub(crate) overlays: &'a super::super::OverlayState,
+    pub(crate) bounds_cache: &'a Cell<ScrollBoundsCache>,
 }
 
 impl<L: StoreLayoutEngine> ScrollBoundsLookup for SceneScrollBounds<'_, L> {
     fn scroll_bounds(&self, store: &NodeStore, id: NodeId) -> Option<(f32, f32, f32, f32)> {
         let rect = self.layout.layout_of(id)?;
         let cascade = cascade_of(self.layout, self.interaction);
-        let (cw, ch) = compute_scroll_content_size(
-            store,
-            |n| self.layout.layout_of(n),
-            |n| cascade.display(store, n),
-            id,
-        )
-        .unwrap_or((rect.width, rect.height));
+        let resp_epoch = self.layout.responsive_epoch();
+        let mut cache = self.bounds_cache.take();
+        let (cw, ch) = if let Some(hit) = cache.get(store, resp_epoch, id) {
+            hit
+        } else {
+            let computed = compute_scroll_content_size_rtl(
+                store,
+                |n| self.layout.layout_of(n),
+                |n| cascade.display(store, n),
+                id,
+                cascade.is_rtl(store, id),
+            );
+            match computed {
+                Some(sz) => {
+                    cache.insert(store, resp_epoch, id, sz);
+                    sz
+                }
+                None => {
+                    cache.record_miss();
+                    (rect.width, rect.height)
+                }
+            }
+        };
+        self.bounds_cache.set(cache);
         let (allow_x, allow_y) = cascade.scroll_axes_allow(store, id);
         let max_x = if allow_x {
             (cw - rect.width).max(0.0)
@@ -126,6 +147,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         layout: &self.layout,
                         interaction: &self.interaction,
                         overlays: &self.overlays,
+                        bounds_cache: &self.scroll_bounds_cache,
                     };
                     self.scroll_physics
                         .on_gesture_start(store, &bounds, start, now_ms);
@@ -372,6 +394,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             layout: &self.layout,
             interaction: &self.interaction,
             overlays: &self.overlays,
+            bounds_cache: &self.scroll_bounds_cache,
         };
         let still_active = self.scroll_physics.step(
             store,

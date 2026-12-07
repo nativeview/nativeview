@@ -13,7 +13,7 @@ use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::super::LaidOutScene;
 use super::helpers::{HitFrame, HitStack, point_in_text_foreground};
-use super::super::stacking::{ClipScrollIdx, ScopeIdx, ScopeKind, StackingPlan};
+use super::super::stacking::{ClipScrollIdx, ScopeIdx, ScopeKind, StackingPlan, visible_point_band};
 
 const MAX_INLINE_CLIP_CHAIN: usize = 64;
 
@@ -180,14 +180,36 @@ impl<L: StoreLayoutEngine, T: Fn(NodeId, Option<Transform2D>) -> Option<Transfor
         let items_start = scope.items_start;
         let items_len = scope.items_len.get();
         let neg_end = scope.neg_end.min(items_len);
-        let stop_at = if scope.kind == ScopeKind::RealStackingContext {
+        let mut stop_at = if scope.kind == ScopeKind::RealStackingContext {
             items_start
         } else {
             items_start + neg_end
         };
+        let mut cursor = items_start + items_len;
+        if neg_end == 0 && items_len > 0 {
+            let band = self.plan.scope_band(scope_idx);
+            if band.is_active() {
+                match self.eval_clip_chain(entry_clip, entry_offset, band.child_cs, scope_point) {
+                    Some(child_off) => {
+                        let span = &self.plan.ordered_items
+                            [items_start as usize..(items_start + items_len) as usize];
+                        let (lo, hi) = visible_point_band(band, span, scope_point, child_off, |id| {
+                            self.scene.layout.layout_of(id)
+                        });
+                        stop_at = items_start + lo as u32;
+                        cursor = items_start + hi as u32;
+                    }
+                    None => {
+                        // Pointer lies outside this clipping scroll container: skip all clipped
+                        // children in O(1) while still testing the container's own border box.
+                        cursor = stop_at;
+                    }
+                }
+            }
+        }
         Some(HitFrame {
             scope_idx,
-            cursor: items_start + items_len,
+            cursor,
             stop_at,
             entry_clip,
             entry_offset,

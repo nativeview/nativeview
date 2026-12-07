@@ -178,7 +178,13 @@ impl TaffyStoreLayout {
                 self.committed_store_rev = None;
             }
         }
-        if changes.children.iter().any(|&id| !store.is_inline(id) && !store.is_inline_context_root(id)) {
+        let has_box_children_edit = changes
+            .children
+            .iter()
+            .any(|&id| !store.is_inline(id) && !store.is_inline_context_root(id));
+        let pure_child_append =
+            has_box_children_edit && self.is_pure_child_append(store, changes);
+        if has_box_children_edit && !pure_child_append {
             self.full_layout_needed = true;
         }
         if box_topology_changed
@@ -245,6 +251,8 @@ impl TaffyStoreLayout {
                 self.resolved_container_scope.clear_slot(idx);
                 self.anchor_fallbacks.clear_slot(idx);
                 self.resolved_text[idx] = ResolvedTextStyle::default();
+                self.inherit_parent[idx] = NodeId::NULL;
+                self.prev_child_count[idx] = 0;
                 self.hoisted.release(idx);
                 self.box_children.release(idx);
             }
@@ -265,6 +273,8 @@ impl TaffyStoreLayout {
             // `commit_round_walk` resolves this node, so `resolve_inherit_roots` detects unvisited
             // parents accurately and slot-reused nodes always report in `changed_rects`.
             self.node_gens[idx] = 0;
+            self.inherit_parent[idx] = NodeId::NULL;
+            self.prev_child_count[idx] = 0;
             self.was_contents[idx] = false;
             self.was_transformed[idx] =
                 has_effective_transform(store, id, &display_env!(self, interaction), interaction);
@@ -302,7 +312,7 @@ impl TaffyStoreLayout {
         }
         for &id in &changes.children {
             if !store.is_inline(id) && !store.is_inline_context_root(id) {
-                self.mark_dirty(store, id);
+                self.mark_dirty_ex(store, id, pure_child_append);
             }
         }
         for (&id, &fx) in changes.touched.iter().zip(changes.effects.iter()) {
@@ -565,7 +575,17 @@ impl TaffyStoreLayout {
     }
 
     #[inline]
-    pub(super) fn mark_dirty(&mut self, store: &NodeStore, mut id: NodeId) {
+    pub(super) fn mark_dirty(&mut self, store: &NodeStore, id: NodeId) {
+        self.mark_dirty_ex(store, id, false);
+    }
+
+    #[inline]
+    pub(super) fn mark_dirty_ex(
+        &mut self,
+        store: &NodeStore,
+        mut id: NodeId,
+        allow_self_boundary: bool,
+    ) {
         self.layout_dirty = true;
         let root = self.last_viewport.map_or(NodeId::ROOT, |(r, _, _)| r);
         let mut steps = 0usize;
@@ -597,7 +617,7 @@ impl TaffyStoreLayout {
                 self.full_layout_needed = true;
                 break;
             }
-            if steps > 1 && self.try_record_dirty_boundary(id, root) {
+            if (steps > 1 || allow_self_boundary) && self.try_record_dirty_boundary(id, root) {
                 break;
             }
             if matches!(cleared, ClearState::AlreadyEmpty)

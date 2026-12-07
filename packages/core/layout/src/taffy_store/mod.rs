@@ -186,6 +186,15 @@ pub struct TaffyStoreLayout {
     inherit_full: bool,
     /// Localized dirty roots for subtree-scoped `propagate_inheritance`.
     inherit_dirty_roots: Vec<NodeId>,
+    /// Last committed DOM parent seen during `propagate_inheritance` (detects reparenting so
+    /// untouched existing siblings are skipped in O(1) when appending children).
+    inherit_parent: Vec<NodeId>,
+    /// Count of non-inline children observed at the last inheritance visit per slot (enables
+    /// pure child-append detection inside `ContainerType::Size` relayout boundaries).
+    prev_child_count: Vec<u32>,
+    /// Per-slot epoch marks for descendants explicitly enqueued beneath another dirty inherit root.
+    inherit_must_visit_marks: Vec<u32>,
+    inherit_must_visit_epoch: u32,
     /// Set when any cache entry was invalidated since the last full pass; when clear,
     /// `compute_layout` is a no-op (Taffy 0.16 re-runs the root positioning pass for unclaimed
     /// `position: fixed` boxes even on a full cache hit, allocating every frame).
@@ -290,6 +299,10 @@ impl TaffyStoreLayout {
             inherit_dirty: true,
             inherit_full: true,
             inherit_dirty_roots: Vec::new(),
+            inherit_parent: Vec::new(),
+            prev_child_count: Vec::new(),
+            inherit_must_visit_marks: Vec::new(),
+            inherit_must_visit_epoch: 0,
             layout_dirty: true,
             pass_root: None,
             dry: DryRunScratch::default(),
@@ -314,6 +327,8 @@ impl TaffyStoreLayout {
             self.was_transformed.resize(cap, false);
             self.style_flags.resize(cap, NodeStyleFlags::empty());
             self.resolved_text.resize(cap, ResolvedTextStyle::default());
+            self.inherit_parent.resize(cap, NodeId::NULL);
+            self.prev_child_count.resize(cap, 0);
         }
         if self.capture_box_edges && self.box_edges.len() < cap {
             self.box_edges.resize(cap, ResolvedBoxEdges::default());

@@ -197,6 +197,7 @@ impl CompositorScene {
             inspector_heat.as_deref_mut(),
         );
         self.refresh_affected_scroll_containers(env, initial_len);
+        self.refresh_scope_bands_for_dirty(env.store, initial_len);
         self.refresh_sticky_chunks(env);
         if !self.props.top_layer_chunks.is_empty() {
             let _ = self.refresh_top_layer_overlays(env, inspector_heat);

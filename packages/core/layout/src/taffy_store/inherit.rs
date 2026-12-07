@@ -9,7 +9,7 @@
 //! committed parent `(resolved_rtl, resolved_text)`.
 
 use nativeview_engine::InteractionTracker;
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
 use nativeview_tables::tables::Direction as NvDirection;
 
 use crate::{ResolvedTextStyle, resolve_inherited_text};
@@ -101,6 +101,62 @@ impl TaffyStoreLayout {
         self.inherit_dirty_roots.push(target);
     }
 
+    /// Returns `true` when every box-parent child-list edit in `changes.children` kept all
+    /// previously-visited non-inline children attached (pure append/insert with zero detached
+    /// nodes), allowing `ContainerType::Size` + `Contain::LAYOUT` boundaries to stay isolated.
+    pub(super) fn is_pure_child_append(&self, store: &NodeStore, changes: &ChangeSet) -> bool {
+        if self.size_container_count == 0
+            || self.full_layout_needed
+            || self.rect_valid_gen == 0
+            || !changes.removed.is_empty()
+        {
+            return false;
+        }
+        for &p in &changes.children {
+            if store.is_inline(p) || store.is_inline_context_root(p) {
+                continue;
+            }
+            if !store.is_live(p) {
+                return false;
+            }
+            let pidx = p.index();
+            if pidx >= self.node_gens.len() || self.node_gens[pidx] != gen_tag(p) {
+                return false;
+            }
+            let prev = self.prev_child_count.get(pidx).copied().unwrap_or(0) as usize;
+            let kids = store.children(p);
+            if kids.len() < prev {
+                return false;
+            }
+            let mut kept = 0usize;
+            for &c in kids {
+                if store.is_inline(c) {
+                    continue;
+                }
+                let cidx = c.index();
+                if cidx < self.node_gens.len()
+                    && self.node_gens[cidx] == gen_tag(c)
+                    && self.inherit_parent[cidx] == p
+                {
+                    kept += 1;
+                }
+            }
+            if kept != prev {
+                return false;
+            }
+        }
+        true
+    }
+
+    #[inline]
+    fn mark_inherit_must_visit(&mut self, id: NodeId, epoch: u32) {
+        let idx = id.index();
+        if idx >= self.inherit_must_visit_marks.len() {
+            self.inherit_must_visit_marks.resize(idx + 1, 0);
+        }
+        self.inherit_must_visit_marks[idx] = epoch;
+    }
+
     /// Validates and deduplicates `self.inherit_dirty_roots` against `root`. Returns `true` when a
     /// full-tree walk from `root` must run instead of subtree walks.
     fn resolve_inherit_roots(&mut self, store: &NodeStore, root: NodeId) -> bool {
@@ -111,6 +167,12 @@ impl TaffyStoreLayout {
         if len == 0 {
             return false;
         }
+        self.inherit_must_visit_epoch = self.inherit_must_visit_epoch.wrapping_add(1);
+        if self.inherit_must_visit_epoch == 0 {
+            self.inherit_must_visit_marks.fill(0);
+            self.inherit_must_visit_epoch = 1;
+        }
+        let mark_epoch = self.inherit_must_visit_epoch;
         let mut write = 0usize;
         for read in 0..len {
             let r = self.inherit_dirty_roots[read];
@@ -127,7 +189,7 @@ impl TaffyStoreLayout {
             // Verify `r` reaches `root` and is not already covered by a dirty ancestor.
             let mut cur = Some(parent);
             let mut reached_root = false;
-            let mut covered = false;
+            let mut covered_by: Option<NodeId> = None;
             for _ in 0..=crate::MAX_TREE_DEPTH {
                 let Some(p) = cur else {
                     break;
@@ -136,7 +198,7 @@ impl TaffyStoreLayout {
                     break;
                 }
                 if self.inherit_dirty_roots[..len].contains(&p) {
-                    covered = true;
+                    covered_by = Some(p);
                     reached_root = true;
                     break;
                 }
@@ -146,7 +208,23 @@ impl TaffyStoreLayout {
                 }
                 cur = store.parent(p).filter(|&gp| gp != p);
             }
-            if !reached_root || covered {
+            if !reached_root {
+                continue;
+            }
+            if let Some(anc) = covered_by {
+                // Mark every node on `r..anc` so `anc`'s localized walk descends to `r` even when
+                // `anc`'s own `(rtl, text)` did not change (e.g. sibling append + child style edit).
+                let mut walk = Some(r);
+                for _ in 0..=crate::MAX_TREE_DEPTH {
+                    let Some(nid) = walk else {
+                        break;
+                    };
+                    if nid == anc {
+                        break;
+                    }
+                    self.mark_inherit_must_visit(nid, mark_epoch);
+                    walk = store.parent(nid).filter(|&gp| gp != nid);
+                }
                 continue;
             }
             // Parent must already hold committed inheritance state from an earlier walk.
@@ -201,12 +279,14 @@ impl TaffyStoreLayout {
             self.inherit_dirty_roots.clear();
         }
 
+        let mark_epoch = self.inherit_must_visit_epoch;
         while let Some((id, parent_rtl, parent_text)) = self.inherit_stack.pop() {
             if !store.is_live(id) || store.is_inline(id) {
                 continue;
             }
             self.inherit_nodes_visited = self.inherit_nodes_visited.wrapping_add(1);
             let idx = id.index();
+            let was_visited = self.node_gens[idx] == gen_tag(id);
             let rtl = match display_env!(self, interaction).own_direction(store, id) {
                 NvDirection::Inherit => parent_rtl,
                 NvDirection::Ltr => false,
@@ -214,12 +294,19 @@ impl TaffyStoreLayout {
             };
 
             let text = resolve_inherited_text(store, id, parent_text);
-            let dir_changed = self.resolved_rtl[idx] != rtl;
+            let dir_changed = !was_visited || self.resolved_rtl[idx] != rtl;
+            let text_changed = !was_visited || !self.resolved_text[idx].style_eq(&text);
 
             self.node_gens[idx] = gen_tag(id);
+            self.inherit_parent[idx] = if id == root {
+                NodeId::NULL
+            } else {
+                store.parent(id).unwrap_or(NodeId::NULL)
+            };
             self.resolved_rtl[idx] = rtl;
             let contents = id != root
                 && display_env!(self, interaction).is_display_contents(store, id);
+            let contents_changed = !was_visited || self.was_contents[idx] != contents;
             // A flip between `contents` and a box (`@media`, pseudo-state) reshapes this node's
             // parent's box children and its own layout: cached Taffy outputs of either shape are
             // stale. On a subtree walk, also climb to the nearest non-`contents` ancestor `p`
@@ -305,6 +392,7 @@ impl TaffyStoreLayout {
                 if dir_changed || para_layout_changed || force_resp {
                     self.mark_dirty(store, id);
                 }
+                self.prev_child_count[idx] = 0;
                 self.box_children.release(idx);
                 continue;
             }
@@ -322,9 +410,34 @@ impl TaffyStoreLayout {
                 }
             }
 
-            for &child in store.children(id).iter().rev() {
+            let children = store.children(id);
+            let can_skip_unchanged = !do_full
+                && was_visited
+                && !dir_changed
+                && !text_changed
+                && !contents_changed
+                && !self.responsive_changed_this_pass;
+            let mut box_child_count = 0u32;
+            for &child in children.iter().rev() {
+                if store.is_inline(child) {
+                    continue;
+                }
+                box_child_count = box_child_count.saturating_add(1);
+                if can_skip_unchanged {
+                    let cidx = child.index();
+                    if cidx < self.node_gens.len()
+                        && self.node_gens[cidx] == gen_tag(child)
+                        && self.inherit_parent[cidx] == id
+                        && !self.was_contents[cidx]
+                        && !display_env!(self, interaction).is_display_contents(store, child)
+                        && self.inherit_must_visit_marks.get(cidx).copied() != Some(mark_epoch)
+                    {
+                        continue;
+                    }
+                }
                 self.inherit_stack.push((child, rtl, text));
             }
+            self.prev_child_count[idx] = box_child_count;
         }
         // Root caches are cleared by `reshape_top_layer` whenever the hoisted set changes.
         if do_full && store.is_live(root) && !store.is_inline_context_root(root) {

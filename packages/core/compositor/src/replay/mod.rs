@@ -10,7 +10,7 @@ use nativeview_tables::tables::is_translucent_opacity;
 mod clips;
 pub mod display_list;
 
-use nativeview_layout::intersects_clip;
+use nativeview_layout::{intersect_rects, intersects_clip, visible_item_band};
 
 use self::clips::ActiveClipStack;
 use crate::chunks::{LocalPaintOp, NodeChunkMeta};
@@ -449,6 +449,12 @@ fn enter_scope<S: ReplaySink>(
         scope.clip_scroll
     };
     active_clips.transition_to(scene, clip_before_scope, parent_any_tf, sink);
+    // O(1) fast clip-walk skip: when the enclosing clip is already empty and no descendant escapes
+    // `scope.clip_scroll`, neither `scope` nor any descendant can paint a single visible pixel.
+    if !parent_any_tf && active_clips.is_empty_clip() && scope.min_descendant_clip == scope.clip_scroll
+    {
+        return;
+    }
     if pushed_opacity {
         sink.push_opacity(eff.opacity);
     }
@@ -546,10 +552,52 @@ fn enter_scope<S: ReplaySink>(
         return;
     }
 
+    let mut cursor = scope.items_start;
+    let mut items_end = scope.items_start + scope.items_len.get();
+    if !any_tf && scope.clips() {
+        let child_clip = if clipped_empty {
+            None
+        } else {
+            intersect_rects(clip_rect, world_rect)
+        };
+        if let Some(c_clip) = child_clip {
+            let band = scene.stacking.scope_band(scope_idx);
+            if !split_step7 && scope.neg_end == 0 && band.is_active() {
+                let scroll_shift = if tf.scroll_idx.is_some()
+                    && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index())
+                {
+                    (sc.scroll_shift_x, sc.scroll_shift_y)
+                } else {
+                    (0.0, 0.0)
+                };
+                let child_off = (
+                    off.0 + delta.0 - scroll_shift.0,
+                    off.1 + delta.1 - scroll_shift.1,
+                );
+                let span = &scene.stacking.ordered_items[cursor as usize..items_end as usize];
+                let (lo, hi) = visible_item_band(band, span, c_clip, child_off, 0.0, |nid| {
+                    let nci = scene.live_chunk_idx(nid)?.index();
+                    let ntf = scene.props.transforms[nci];
+                    Some(LayoutRect {
+                        x: ntf.base_x,
+                        y: ntf.base_y,
+                        width: ntf.width,
+                        height: ntf.height,
+                    })
+                });
+                cursor = scope.items_start + lo as u32;
+                items_end = scope.items_start + hi as u32;
+            }
+        } else if scope.all_descendants_clipped_by_self() {
+            // Scope clips all descendants to `world_rect`, which is disjoint from `clip_rect`.
+            cursor = items_end;
+        }
+    }
+
     stack.push(ReplayFrame {
         chunk_idx: cidx,
-        cursor: scope.items_start,
-        items_end: scope.items_start + scope.items_len.get(),
+        cursor,
+        items_end,
         clip_before_scope,
         scope_clip: scope.clip_scroll,
         world_rect,

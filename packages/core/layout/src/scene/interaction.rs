@@ -92,6 +92,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     #[inline]
     pub fn interaction_tracker_mut(&mut self) -> &mut InteractionTracker {
         self.bump_interaction_epoch();
+        self.scroll_bounds_cache.get_mut().invalidate_all();
         &mut self.interaction
     }
 
@@ -126,6 +127,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// and every pointer capture on it), returning the dirty `NodeId`s.
     pub fn set_node_disabled(&mut self, id: NodeId, disabled: bool) -> &[NodeId] {
         self.bump_interaction_epoch();
+        self.scroll_bounds_cache.get_mut().invalidate_all();
         self.interaction.set_disabled_slice(id, disabled)
     }
 
