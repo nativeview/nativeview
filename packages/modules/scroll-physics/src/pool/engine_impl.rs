@@ -38,6 +38,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
             if is_in_ancestor_chain(store, bounds, start, e.node) {
                 for ax in [&mut e.x, &mut e.y] {
                     if ax.phase.is_animating() {
+                        ax.drag_start_pos = ax.pos;
                         ax.phase = AxisPhase::Dragging;
                         ax.vel = 0.0;
                         ax.start_pos = ax.overscroll;
@@ -208,7 +209,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
                 self.entries[idx].x.adopt_release_velocity(vx, paused_x);
                 self.entries[idx].y.adopt_release_velocity(vy, paused_y);
             }
-            let snap_x = self.entries[idx].x.finish_drag(
+            let x_out = self.entries[idx].x.finish_drag(
                 cancelled,
                 allow_mom,
                 reduced,
@@ -218,7 +219,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
                 |q| resolve_snap_target(&self.behavior, store, id, q),
                 paused_x,
             );
-            let snap_y = self.entries[idx].y.finish_drag(
+            let y_out = self.entries[idx].y.finish_drag(
                 cancelled,
                 allow_mom,
                 reduced,
@@ -228,11 +229,16 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
                 |q| resolve_snap_target(&self.behavior, store, id, q),
                 paused_y,
             );
-            if snap_x || snap_y {
+            if x_out.pos_changed || y_out.pos_changed {
                 let (nx, ny) = (self.entries[idx].x.pos, self.entries[idx].y.pos);
                 scroll.set_raw(id, nx, ny);
                 push_unique_node(out_visual, id);
                 push_unique_node(out_clamped, id);
+            }
+            if (x_out.snap_settled || y_out.snap_settled)
+                && self.entries[idx].x.phase != AxisPhase::Snap
+                && self.entries[idx].y.phase != AxisPhase::Snap
+            {
                 self.record_snapped(id);
             }
         }
@@ -262,6 +268,7 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
             let id = entry.node;
             if !store.is_live(id) || !store.has::<Scroll>(id) {
                 self.swap_remove_entry(i);
+                self.remove_snapped(id);
                 continue;
             }
             let can_chain_x = (entry.x.phase == AxisPhase::Momentum
@@ -305,7 +312,10 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
             if x_out.visual_changed || y_out.visual_changed {
                 push_unique_node(out_visual, id);
             }
-            if x_out.snap_settled || y_out.snap_settled {
+            if (x_out.snap_settled || y_out.snap_settled)
+                && self.entries[i].x.phase != AxisPhase::Snap
+                && self.entries[i].y.phase != AxisPhase::Snap
+            {
                 self.record_snapped(id);
             }
 
@@ -381,13 +391,16 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
         anchor_delta: (f32, f32),
         explicit_seek: bool,
     ) {
+        if explicit_seek {
+            if let Some(idx) = self.entry_idx(id) {
+                self.swap_remove_entry(idx);
+            }
+            self.remove_snapped(id);
+            return;
+        }
         let Some(idx) = self.entry_idx(id) else {
             return;
         };
-        if explicit_seek {
-            self.swap_remove_entry(idx);
-            return;
-        }
         let e = &mut self.entries[idx];
         reconcile_axis(&mut e.x, new_pos.0, max.0, anchor_delta.0);
         reconcile_axis(&mut e.y, new_pos.1, max.1, anchor_delta.1);
@@ -401,6 +414,19 @@ impl<B: ScrollBehavior> ScrollPhysicsEngine for PooledScrollPhysics<B> {
                 self.swap_remove_entry(i);
             } else {
                 i += 1;
+            }
+        }
+        let mut s = 0;
+        while s < self.snapped_len {
+            let id = self.snapped_nodes[s];
+            if !store.is_live(id) || !store.has::<Scroll>(id) {
+                self.snapped_len -= 1;
+                if s < self.snapped_len {
+                    self.snapped_nodes[s] = self.snapped_nodes[self.snapped_len];
+                }
+                self.snapped_nodes[self.snapped_len] = NodeId::NULL;
+            } else {
+                s += 1;
             }
         }
         if self.latch.active_phase

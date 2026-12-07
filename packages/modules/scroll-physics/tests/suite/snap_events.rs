@@ -2,6 +2,7 @@
 //! `LaidOutScene::last_physics_snapped_nodes`) across `PageSnap`, `FixedExtentSnap`,
 //! `reduced_motion`, stationary no-spam, and mid-snap cancellation/interruption.
 
+use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, ScrollInputKind, ScrollTouchPhase, TaffyStoreLayout};
 use nativeview_physics::{DecaySpec, SmoothWheelSpec};
@@ -106,6 +107,7 @@ fn page_snap_and_fixed_extent_emit_once_on_settle_with_zero_alloc() {
         if scene.last_physics_snapped_nodes().contains(&sc) {
             snap_fires += 1;
             assert!(!active, "snap must fire on the settle transition");
+            scene.clear_physics_snapped_nodes();
         }
         if !active {
             break;
@@ -114,7 +116,7 @@ fn page_snap_and_fixed_extent_emit_once_on_settle_with_zero_alloc() {
     assert_eq!(snap_fires, 1, "PageSnap must emit exactly once when settling");
     assert!((scene.scroll_offset(sc).0 - 300.0).abs() < 0.5);
 
-    // Subsequent idle step clears snapped scratch.
+    // Subsequent idle step stays empty after explicit drain.
     let _ = scene.step_scroll_physics(&store, 1.0 / 120.0);
     assert!(scene.last_physics_snapped_nodes().is_empty());
 
@@ -126,6 +128,7 @@ fn page_snap_and_fixed_extent_emit_once_on_settle_with_zero_alloc() {
             let (active, _) = scene.step_scroll_physics(&store, 1.0 / 120.0);
             if scene.last_physics_snapped_nodes().contains(&sc) {
                 fires += 1;
+                scene.clear_physics_snapped_nodes();
             }
             if !active {
                 break;
@@ -153,6 +156,7 @@ fn page_snap_and_fixed_extent_emit_once_on_settle_with_zero_alloc() {
             break;
         }
     }
+    vscene.clear_physics_snapped_nodes();
     assert!((vscene.scroll_offset(vsc).1 - 180.0).abs() < 0.5);
 
     let (fixed_fires, fixed_allocs) = count_allocs(|| {
@@ -162,6 +166,7 @@ fn page_snap_and_fixed_extent_emit_once_on_settle_with_zero_alloc() {
             let (active, _) = vscene.step_scroll_physics(&vstore, 1.0 / 120.0);
             if vscene.last_physics_snapped_nodes().contains(&vsc) {
                 fires += 1;
+                vscene.clear_physics_snapped_nodes();
             }
             if !active {
                 break;
@@ -191,12 +196,17 @@ fn reduced_motion_immediate_and_midflight_snap_emit_while_smooth_wheel_does_not(
     assert!(scene.set_scroll_reduced_motion(true));
     assert_eq!(scene.last_physics_snapped_nodes(), &[sc]);
     assert!((scene.scroll_offset(sc).0 - 300.0).abs() < 1e-3);
+    // Subsequent step must NOT silently wipe an undrained snap entry.
+    let _ = scene.step_scroll_physics(&store, 1.0 / 120.0);
+    assert_eq!(scene.last_physics_snapped_nodes(), &[sc]);
+    scene.clear_physics_snapped_nodes();
 
     // 2. Subsequent drag release while reduced_motion == true settles immediately on Ended.
     drag_release(&mut scene, &store, sc, 180.0, 0.0, 400);
     assert!(!scene.has_active_scroll_physics());
     assert_eq!(scene.last_physics_snapped_nodes(), &[sc]);
     assert!((scene.scroll_offset(sc).0 - 600.0).abs() < 1e-3);
+    scene.clear_physics_snapped_nodes();
 
     // 3. SmoothWheel settled by set_scroll_reduced_motion(true) must NOT emit a snap event.
     let _ = scene.set_scroll_reduced_motion(false);
@@ -210,7 +220,7 @@ fn reduced_motion_immediate_and_midflight_snap_emit_while_smooth_wheel_does_not(
 }
 
 #[test]
-fn stationary_no_spam_and_cancel_mid_snap_never_emit_snap() {
+fn stationary_no_spam_exact_landing_and_cancel_mid_snap() {
     let (store, mut scene, sc) =
         build_scroller(ScrollAxes::Horizontal, 300.0, 200.0, 1200.0, 200.0);
     let behavior = ComposedScrollBehavior::new()
@@ -225,13 +235,27 @@ fn stationary_no_spam_and_cancel_mid_snap_never_emit_snap() {
         "stationary release at exact snap target must not emit snap"
     );
 
-    // 2. Tiny displacement within SPRING_POS_EPS_PX (0.15 px, moved == true) settles immediately.
+    // 2. Tiny 0.15px nudge off 0.0 settling back to 0.0 must correct offset silently (no false snap).
     drag_release(&mut scene, &store, sc, 0.15, 0.0, 250);
     assert!(!scene.has_active_scroll_physics());
-    assert_eq!(scene.last_physics_snapped_nodes(), &[sc]);
+    assert!(
+        scene.last_physics_snapped_nodes().is_empty(),
+        "0.15px nudge returning to drag_start_pos must stay silent"
+    );
     assert_eq!(scene.scroll_offset(sc).0, 0.0);
 
-    // 3. Cancel mid-snap via cancel_scroll_physics must NOT emit snap.
+    // 3. Clean exact-landing drag from 0.0 to 300.0 (dist == 0.0) MUST fire ScrollEvent::Snap.
+    drag_release(&mut scene, &store, sc, 300.0, 0.0, 350);
+    assert!(!scene.has_active_scroll_physics());
+    assert_eq!(
+        scene.last_physics_snapped_nodes(),
+        &[sc],
+        "exact landing on a new page (0.0 -> 300.0) must emit snap"
+    );
+    assert_eq!(scene.scroll_offset(sc).0, 300.0);
+    scene.clear_physics_snapped_nodes();
+
+    // 4. Cancel mid-snap via cancel_scroll_physics must NOT emit snap.
     drag_release(&mut scene, &store, sc, 180.0, 0.0, 500);
     assert!(scene.has_active_scroll_physics());
     let _ = scene.step_scroll_physics(&store, 1.0 / 120.0);
@@ -244,7 +268,7 @@ fn stationary_no_spam_and_cancel_mid_snap_never_emit_snap() {
         "cancelled snap must never emit ScrollEvent::Snap"
     );
 
-    // 4. Interrupt mid-snap with a new touch gesture Started must NOT emit snap.
+    // 5. Interrupt mid-snap with a new touch gesture Started must NOT emit snap.
     let _ = scene.set_scroll_offset_clamped(&store, sc, 0.0, 0.0);
     drag_release(&mut scene, &store, sc, 180.0, 0.0, 900);
     assert!(scene.has_active_scroll_physics());
@@ -260,4 +284,99 @@ fn stationary_no_spam_and_cancel_mid_snap_never_emit_snap() {
         },
     );
     assert!(scene.last_physics_snapped_nodes().is_empty());
+}
+
+#[test]
+fn two_dimensional_staggered_snap_emits_once_after_both_axes_settle() {
+    let (store, mut scene, sc) =
+        build_scroller(ScrollAxes::Both, 300.0, 200.0, 1200.0, 1000.0);
+    let behavior = ComposedScrollBehavior::new()
+        .with_snap(PageSnap)
+        .with_fling(NoFling)
+        .with_spring(SpringReturn::apple());
+    scene.set_scroll_physics(Box::new(PooledScrollPhysics::new(behavior)));
+
+    // X is 5px away from page 1 (295 -> 300, settles quickly); Y is 90px away from page 1 (110 -> 200, takes longer).
+    drag_release(&mut scene, &store, sc, 295.0, 110.0, 100);
+    assert!(scene.has_active_scroll_physics());
+    assert!(scene.last_physics_snapped_nodes().is_empty());
+
+    let mut fires = 0usize;
+    let mut fired_while_active = false;
+    for _ in 0..400 {
+        let (active, _) = scene.step_scroll_physics(&store, 1.0 / 120.0);
+        if !scene.last_physics_snapped_nodes().is_empty() {
+            fires += scene.last_physics_snapped_nodes().len();
+            if active {
+                fired_while_active = true;
+            }
+            scene.clear_physics_snapped_nodes();
+        }
+        if !active {
+            break;
+        }
+    }
+    assert!(!fired_while_active, "2D snap must wait until BOTH axes finish snapping");
+    assert_eq!(fires, 1, "2D staggered snap must emit exactly once");
+    assert!((scene.scroll_offset(sc).0 - 300.0).abs() < 0.5);
+    assert!((scene.scroll_offset(sc).1 - 200.0).abs() < 0.5);
+}
+
+#[test]
+fn unmounted_and_explicit_seek_nodes_suppress_pending_snaps() {
+    let (mut store, mut scene, sc) =
+        build_scroller(ScrollAxes::Horizontal, 300.0, 200.0, 1200.0, 200.0);
+    let behavior = ComposedScrollBehavior::new()
+        .with_snap(PageSnap)
+        .with_fling(NoFling)
+        .with_spring(SpringReturn::apple());
+    scene.set_scroll_physics(Box::new(PooledScrollPhysics::new(behavior)));
+
+    // 1. Explicit seek after a pending snap clears the stale snap entry.
+    drag_release(&mut scene, &store, sc, 300.0, 0.0, 100);
+    assert_eq!(scene.last_physics_snapped_nodes(), &[sc]);
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(sc)
+            .requested_scroll_x(Some(600.0))
+            .requested_scroll_seq(1);
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    assert!(
+        scene.last_physics_snapped_nodes().is_empty(),
+        "explicit programmatic seek must purge pending snap for that node"
+    );
+
+    // 2. Unmounting a node with an undrained snap suppresses both last_physics_snapped_nodes
+    //    and push_scroll_snap_events(force_emit = true).
+    drag_release(&mut scene, &store, sc, 300.0, 0.0, 400);
+    assert_eq!(scene.last_physics_snapped_nodes(), &[sc]);
+    let mut remove_changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.set_children(NodeId::ROOT, &[]);
+        tx.remove(sc);
+        tx.commit_into(&mut remove_changes);
+    }
+    // Even BEFORE commit_frame runs, push_scroll_snap_events(force_emit = true) must skip dead nodes.
+    let mut buf = EventBatchBuf::default();
+    scene.push_scroll_snap_events(
+        &store,
+        SurfaceId::ROOT,
+        TimestampUs(1),
+        &[sc],
+        true,
+        &mut buf,
+    );
+    assert!(
+        buf.is_empty(),
+        "push_scroll_snap_events(force_emit=true) must never emit for unmounted nodes"
+    );
+    scene.commit_frame(&store, &remove_changes);
+    assert!(
+        scene.last_physics_snapped_nodes().is_empty(),
+        "commit_frame / reconcile must purge unmounted nodes from step_snapped_scratch"
+    );
 }

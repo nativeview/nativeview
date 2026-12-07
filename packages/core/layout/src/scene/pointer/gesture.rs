@@ -455,11 +455,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         out: &mut EventBatchBuf,
     ) {
         for &id in nodes {
-            if force_emit
-                || store
-                    .try_row::<Scroll>(id)
-                    .is_some_and(|s| s.listeners().contains(ScrollEvent::Snap))
-            {
+            if !store.is_live(id) {
+                continue;
+            }
+            let Some(scroll) = store.try_row::<Scroll>(id) else {
+                continue;
+            };
+            if force_emit || scroll.listeners().contains(ScrollEvent::Snap) {
                 let (x, y) = self.scroll.get(id);
                 let (cw, ch) = self.scroll_content_size(store, id).unwrap_or_default();
                 out.push_scroll_snap(surface, id, timestamp, x, y, cw, ch);

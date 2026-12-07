@@ -128,7 +128,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     ) -> ScrollChainOutcome {
         self.scroll.chain_changed_scratch.clear();
         self.scroll.chain_clamped_scratch.clear();
-        self.scroll.step_snapped_scratch.clear();
         let dx = if dx.is_finite() { dx } else { 0.0 };
         let dy = if dy.is_finite() { dy } else { 0.0 };
 
@@ -313,7 +312,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// chain's changed / clamped lists and draining any immediately settled snap targets into
     /// [`Self::last_physics_snapped_nodes`].
     fn finish_scroll_gesture(&mut self, store: &NodeStore, now_ms: ScrollTimestampMs, end: ScrollGestureEnd) {
-        self.scroll.step_snapped_scratch.clear();
         let mut out_visual = std::mem::take(&mut self.scroll.chain_changed_scratch);
         let mut out_clamped = std::mem::take(&mut self.scroll.chain_clamped_scratch);
         self.scroll_physics
@@ -324,8 +322,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .take_snapped_nodes(&mut self.scroll.step_snapped_scratch);
     }
 
-    /// Nodes whose scroll-snap target settled during the most recent `step_scroll_physics`,
-    /// gesture end (`apply_scroll_chain` / `end_scroll_gesture`), or `set_scroll_reduced_motion`.
+    /// Pending nodes whose scroll-snap target settled since the last explicit
+    /// [`Self::clear_physics_snapped_nodes`] drain (append-only, deduplicated across
+    /// `step_scroll_physics`, `apply_scroll_chain`, `end_scroll_gesture`, and
+    /// `set_scroll_reduced_motion`).
     #[inline]
     pub fn last_physics_snapped_nodes(&self) -> &[NodeId] {
         &self.scroll.step_snapped_scratch
@@ -343,7 +343,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn end_scroll_gesture(&mut self, store: &NodeStore, timestamp_ms: u64, end: ScrollGestureEnd) -> ScrollChainOutcome {
         self.scroll.chain_changed_scratch.clear();
         self.scroll.chain_clamped_scratch.clear();
-        self.scroll.step_snapped_scratch.clear();
         self.finish_scroll_gesture(store, ScrollTimestampMs::new(timestamp_ms), end);
         ScrollChainOutcome {
             consumed_x: false,
@@ -404,7 +403,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn step_scroll_physics(&mut self, store: &NodeStore, dt_s: f32) -> (bool, bool) {
         self.scroll.step_visual_scratch.clear();
         self.scroll.step_clamped_scratch.clear();
-        self.scroll.step_snapped_scratch.clear();
         if dt_s <= 0.0 || !dt_s.is_finite() || !self.scroll_physics.has_active() {
             return (self.scroll_physics.has_active(), false);
         }

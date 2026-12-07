@@ -170,12 +170,14 @@ pub(crate) fn reconcile_axis(
     let start_pos_is_content_offset = matches!(axis.phase, AxisPhase::Momentum | AxisPhase::Snap);
     if anchor_delta.abs() > 1e-4 {
         axis.pos = (axis.pos + anchor_delta).clamp(0.0, axis.max);
+        axis.drag_start_pos = (axis.drag_start_pos + anchor_delta).clamp(0.0, axis.max);
         if start_pos_is_content_offset {
             axis.start_pos = (axis.start_pos + anchor_delta).clamp(0.0, axis.max);
         }
         axis.target = (axis.target + anchor_delta).clamp(0.0, axis.max);
     } else {
         axis.pos = new_pos.clamp(0.0, axis.max);
+        axis.drag_start_pos = axis.drag_start_pos.clamp(0.0, axis.max);
         if start_pos_is_content_offset {
             axis.start_pos = axis.start_pos.clamp(0.0, axis.max);
         }
