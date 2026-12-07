@@ -22,7 +22,7 @@ renderer/host runtimes built around [`LaidOutScene`](https://docs.rs/nativeview-
 
 ## Quick Start
 
-Build a tree in [`nativeview_store::NodeStore`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=nativeview_store%3A%3ANodeStore), commit it into a [`LaidOutScene`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=LaidOutScene) backed by
+Build a tree in [`nativeview_store::NodeStore`](https://docs.rs/nativeview-store/latest/nativeview_store/?search=NodeStore), commit it into a [`LaidOutScene`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=LaidOutScene) backed by
 [`TaffyStoreLayout`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=TaffyStoreLayout), and query resolved layout rectangles:
 
 ```rust

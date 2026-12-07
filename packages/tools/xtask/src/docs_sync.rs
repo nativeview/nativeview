@@ -5,6 +5,7 @@
 //! rewrites Rust intra-doc links to `https://docs.rs/<crate>/latest/<lib_name>/...`, and renders a
 //! clean, consistent `README.md` with crates.io / docs.rs / MIT badges.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -69,6 +70,10 @@ pub fn run_docs_sync(
     only_package: Option<&str>,
 ) -> Result<(), String> {
     let crates = discover_publishable_crates(workspace_root)?;
+    let siblings: HashMap<&str, (&str, &str)> = crates
+        .iter()
+        .map(|c| (c.lib_name.as_str(), (c.name.as_str(), c.lib_name.as_str())))
+        .collect();
     let mut synced = 0usize;
     let mut skipped_legacy = Vec::new();
     let mut drifted = Vec::new();
@@ -99,7 +104,7 @@ pub fn run_docs_sync(
             ));
         }
 
-        let expected = render_readme(meta, &raw_doc);
+        let expected = render_readme(meta, &raw_doc, &siblings);
         let readme_path = workspace_root.join(&meta.readme_rel);
         let current = fs::read_to_string(&readme_path).unwrap_or_default();
 
@@ -249,9 +254,15 @@ pub fn extract_crate_inner_doc(src: &str) -> String {
     lines.join("\n")
 }
 
-/// Renders a complete crates.io / GitHub `README.md` from a crate's metadata and `//!` rustdoc.
-pub fn render_readme(meta: &CrateDocMeta, raw_doc: &str) -> String {
-    let transformed = transform_rustdoc_to_markdown(raw_doc, &meta.name, &meta.lib_name);
+/// Renders a complete crates.io / GitHub `README.md` from a crate's metadata and `//!` rustdoc,
+/// resolving cross-crate intra-doc links against workspace `siblings`.
+pub fn render_readme(
+    meta: &CrateDocMeta,
+    raw_doc: &str,
+    siblings: &HashMap<&str, (&str, &str)>,
+) -> String {
+    let transformed =
+        transform_rustdoc_to_markdown(raw_doc, &meta.name, &meta.lib_name, siblings);
     let mut out = String::with_capacity(transformed.len() + 512);
     out.push_str(GENERATED_HEADER);
     out.push_str("\n\n");
@@ -283,8 +294,14 @@ pub fn render_readme(meta: &CrateDocMeta, raw_doc: &str) -> String {
 
 /// Converts rustdoc markdown into GitHub / crates.io markdown:
 /// - Strips hidden `# ` lines inside Rust code fences and normalizes fence tags (`rust,no_run` → `rust`).
-/// - Rewrites Rust intra-doc links to `https://docs.rs/<crate>/latest/<lib_name>/?search=<item>`.
-pub fn transform_rustdoc_to_markdown(input: &str, crate_name: &str, lib_name: &str) -> String {
+/// - Rewrites Rust intra-doc links to `https://docs.rs/<crate>/latest/<lib_name>/?search=<item>`
+///   (or sibling crate / `doc.rust-lang.org` URLs for cross-crate and stdlib paths).
+pub fn transform_rustdoc_to_markdown(
+    input: &str,
+    crate_name: &str,
+    lib_name: &str,
+    siblings: &HashMap<&str, (&str, &str)>,
+) -> String {
     let mut out = Vec::new();
     let mut in_fence = false;
     let mut in_rust_fence = false;
@@ -306,7 +323,7 @@ pub fn transform_rustdoc_to_markdown(input: &str, crate_name: &str, lib_name: &s
                 }
                 continue;
             }
-            out.push(rewrite_intradoc_links(line, crate_name, lib_name));
+            out.push(rewrite_intradoc_links(line, crate_name, lib_name, siblings));
         } else {
             if trimmed.starts_with(fence_delim) && trimmed[3..].trim().is_empty() {
                 in_fence = false;
@@ -353,23 +370,70 @@ fn is_hidden_doctest_line(line: &str) -> bool {
     line.starts_with("# ") && !line.starts_with("##")
 }
 
-fn docs_rs_url(crate_name: &str, lib_name: &str, target: &str) -> String {
-    let trimmed = target.trim().trim_matches('`');
-    let without_disambig = trimmed
-        .split_once('@')
-        .map_or(trimmed, |(_, rest)| rest);
-    let cleaned = without_disambig
-        .trim_start_matches("crate::")
-        .trim_start_matches("self::")
-        .trim_end_matches("()")
-        .trim_end_matches('!');
-    let encoded: String = cleaned
-        .bytes()
+fn percent_encode_query(s: &str) -> String {
+    s.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' => (b as char).to_string(),
             _ => format!("%{b:02X}"),
         })
-        .collect();
+        .collect()
+}
+
+fn docs_rs_url(
+    crate_name: &str,
+    lib_name: &str,
+    target: &str,
+    siblings: &HashMap<&str, (&str, &str)>,
+) -> String {
+    let trimmed = target.trim().trim_matches('`');
+    let without_disambig = trimmed
+        .split_once('@')
+        .map_or(trimmed, |(_, rest)| rest);
+    let stripped_local = without_disambig
+        .strip_prefix("crate::")
+        .or_else(|| without_disambig.strip_prefix("self::"));
+    let (is_local, raw_path) = match stripped_local {
+        Some(rest) => (true, rest),
+        None => (false, without_disambig),
+    };
+    let cleaned = raw_path.trim_end_matches("()").trim_end_matches('!');
+
+    if !is_local {
+        let (first, rest_opt) = match cleaned.split_once("::") {
+            Some((head, tail)) => (head, Some(tail)),
+            None => (cleaned, None),
+        };
+        if matches!(first, "std" | "core" | "alloc") {
+            return match rest_opt {
+                Some(rest) => format!(
+                    "https://doc.rust-lang.org/{first}/?search={}",
+                    percent_encode_query(rest)
+                ),
+                None => format!("https://doc.rust-lang.org/{first}/"),
+            };
+        }
+        if let Some(&(target_pkg, target_lib)) = siblings.get(first) {
+            return match rest_opt {
+                Some(rest) => format!(
+                    "https://docs.rs/{target_pkg}/latest/{target_lib}/?search={}",
+                    percent_encode_query(rest)
+                ),
+                None => format!("https://docs.rs/{target_pkg}/latest/{target_lib}/"),
+            };
+        }
+        if first.starts_with("nativeview_") {
+            let target_pkg = first.replace('_', "-");
+            return match rest_opt {
+                Some(rest) => format!(
+                    "https://docs.rs/{target_pkg}/latest/{first}/?search={}",
+                    percent_encode_query(rest)
+                ),
+                None => format!("https://docs.rs/{target_pkg}/latest/{first}/"),
+            };
+        }
+    }
+
+    let encoded = percent_encode_query(cleaned);
     format!("https://docs.rs/{crate_name}/latest/{lib_name}/?search={encoded}")
 }
 
@@ -391,7 +455,12 @@ fn looks_like_rust_path(s: &str) -> bool {
 }
 
 /// Rewrites `[`Item`]` and `[label](crate::Item)` intra-doc links outside inline code spans.
-fn rewrite_intradoc_links(line: &str, crate_name: &str, lib_name: &str) -> String {
+fn rewrite_intradoc_links(
+    line: &str,
+    crate_name: &str,
+    lib_name: &str,
+    siblings: &HashMap<&str, (&str, &str)>,
+) -> String {
     let bytes = line.as_bytes();
     let mut out = String::with_capacity(line.len() + 32);
     let mut i = 0;
@@ -435,7 +504,7 @@ fn rewrite_intradoc_links(line: &str, crate_name: &str, lib_name: &str) -> Strin
                     if let Some(close_paren) = line[after + 1..].find(')') {
                         let target = &line[after + 1..after + 1 + close_paren];
                         if looks_like_rust_path(target) {
-                            let url = docs_rs_url(crate_name, lib_name, target);
+                            let url = docs_rs_url(crate_name, lib_name, target, siblings);
                             out.push_str(&format!("[{label}]({url})"));
                         } else {
                             out.push_str(&line[i..after + 2 + close_paren]);
@@ -450,7 +519,7 @@ fn rewrite_intradoc_links(line: &str, crate_name: &str, lib_name: &str) -> Strin
                     if let Some(close_ref) = line[after + 1..].find(']') {
                         let target = &line[after + 1..after + 1 + close_ref];
                         if looks_like_rust_path(target) {
-                            let url = docs_rs_url(crate_name, lib_name, target);
+                            let url = docs_rs_url(crate_name, lib_name, target, siblings);
                             out.push_str(&format!("[{label}]({url})"));
                             i = after + 2 + close_ref;
                             continue;
@@ -464,7 +533,7 @@ fn rewrite_intradoc_links(line: &str, crate_name: &str, lib_name: &str) -> Strin
                     && label.len() > 2
                     && looks_like_rust_path(label)
                 {
-                    let url = docs_rs_url(crate_name, lib_name, label);
+                    let url = docs_rs_url(crate_name, lib_name, label, siblings);
                     out.push_str(&format!("[{label}]({url})"));
                     i = after;
                     continue;
@@ -528,7 +597,12 @@ mod tests {
     #[test]
     fn strips_hidden_doctest_lines_and_normalizes_rust_fence() {
         let doc = "Intro [`NodeStore`] and [tx](crate::Transaction).\n\n```rust,no_run\n# fn main() {\nlet x = 1;\n##[derive(Debug)]\n# }\n```\n";
-        let md = transform_rustdoc_to_markdown(doc, "nativeview-store", "nativeview_store");
+        let md = transform_rustdoc_to_markdown(
+            doc,
+            "nativeview-store",
+            "nativeview_store",
+            &HashMap::new(),
+        );
         assert!(md.contains("[`NodeStore`](https://docs.rs/nativeview-store/latest/nativeview_store/?search=NodeStore)"));
         assert!(md.contains("[tx](https://docs.rs/nativeview-store/latest/nativeview_store/?search=Transaction)"));
         assert!(md.contains("```rust\nlet x = 1;\n#[derive(Debug)]\n```"), "{md}");
@@ -538,7 +612,26 @@ mod tests {
     #[test]
     fn preserves_external_links_images_and_inline_code() {
         let doc = "![Hero](https://nativeview.org/assets/docs/hero-dark.svg)\nSee `[`NotALink`]` and [Docs](https://nativeview.org/docs).";
-        let md = transform_rustdoc_to_markdown(doc, "nativeview", "nativeview");
+        let md = transform_rustdoc_to_markdown(doc, "nativeview", "nativeview", &HashMap::new());
         assert_eq!(md, doc);
+    }
+
+    #[test]
+    fn resolves_cross_crate_and_stdlib_links_to_target_docs() {
+        let mut siblings = HashMap::new();
+        siblings.insert("nv_runtime", ("nativeview-runtime", "nv_runtime"));
+        siblings.insert("nativeview_store", ("nativeview-store", "nativeview_store"));
+
+        let doc = "Uses [`core::hash::Hasher`], [`nv_runtime::SurfaceRuntime`], [`nativeview_store`], and [view](mod@view).";
+        let md = transform_rustdoc_to_markdown(
+            doc,
+            "nativeview-hash",
+            "nativeview_hash",
+            &siblings,
+        );
+        assert!(md.contains("[`core::hash::Hasher`](https://doc.rust-lang.org/core/?search=hash%3A%3AHasher)"), "{md}");
+        assert!(md.contains("[`nv_runtime::SurfaceRuntime`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=SurfaceRuntime)"), "{md}");
+        assert!(md.contains("[`nativeview_store`](https://docs.rs/nativeview-store/latest/nativeview_store/)"), "{md}");
+        assert!(md.contains("[view](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=view)"), "{md}");
     }
 }

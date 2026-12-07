@@ -11,7 +11,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-accessibility) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/accessibility)
 
 Platform-agnostic AccessKit accessibility tree projection, incremental `ChangeSet` diffing,
-and epoch-guarded action translation over [`nativeview_store::NodeStore`](https://docs.rs/nativeview-accessibility/latest/nativeview_accessibility/?search=nativeview_store%3A%3ANodeStore) for **Native View Engine**.
+and epoch-guarded action translation over [`nativeview_store::NodeStore`](https://docs.rs/nativeview-store/latest/nativeview_store/?search=NodeStore) for **Native View Engine**.
 
 `nativeview-accessibility` bridges `NodeStore` scenes to desktop and native assistive
 technologies via [`accesskit`](https://docs.rs/nativeview-accessibility/latest/nativeview_accessibility/?search=accesskit) without coupling to any renderer:
@@ -30,7 +30,7 @@ while custom host shells integrate [`AccessKitTreeBridge`](https://docs.rs/nativ
 
 ## Quick Start
 
-Encode epoch-tagged IDs, project a [`NodeStore`](https://docs.rs/nativeview-accessibility/latest/nativeview_accessibility/?search=nativeview_store%3A%3ANodeStore) into an AccessKit
+Encode epoch-tagged IDs, project a [`NodeStore`](https://docs.rs/nativeview-store/latest/nativeview_store/?search=NodeStore) into an AccessKit
 `TreeUpdate`, and translate an incoming `ActionRequest`:
 
 ```rust

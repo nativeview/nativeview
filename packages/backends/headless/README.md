@@ -10,13 +10,13 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-backend-headless) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/backends/headless)
 
-Pure-Rust headless [`nativeview_engine::StoreBackend`](https://docs.rs/nativeview-backend-headless/latest/nativeview_backend_headless/?search=nativeview_engine%3A%3AStoreBackend) for testing, layout inspection,
+Pure-Rust headless [`nativeview_engine::StoreBackend`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=StoreBackend) for testing, layout inspection,
 hit-testing, accessibility semantics, and deterministic Frame-0 verification without creating
 an OS window or GPU context.
 
-[`HeadlessBackend`](https://docs.rs/nativeview-backend-headless/latest/nativeview_backend_headless/?search=HeadlessBackend) wraps [`nativeview_layout::LaidOutScene`](https://docs.rs/nativeview-backend-headless/latest/nativeview_backend_headless/?search=nativeview_layout%3A%3ALaidOutScene) directly over
-[`nativeview_store::NodeStore`](https://docs.rs/nativeview-backend-headless/latest/nativeview_backend_headless/?search=nativeview_store%3A%3ANodeStore) word columns (generic over any
-[`nativeview_layout::StoreLayoutEngine`](https://docs.rs/nativeview-backend-headless/latest/nativeview_backend_headless/?search=nativeview_layout%3A%3AStoreLayoutEngine), defaulting to `TaffyStoreLayout`), adding mutation
+[`HeadlessBackend`](https://docs.rs/nativeview-backend-headless/latest/nativeview_backend_headless/?search=HeadlessBackend) wraps [`nativeview_layout::LaidOutScene`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=LaidOutScene) directly over
+[`nativeview_store::NodeStore`](https://docs.rs/nativeview-store/latest/nativeview_store/?search=NodeStore) word columns (generic over any
+[`nativeview_layout::StoreLayoutEngine`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=StoreLayoutEngine), defaulting to `TaffyStoreLayout`), adding mutation
 diffing ([`HeadlessMutation`](https://docs.rs/nativeview-backend-headless/latest/nativeview_backend_headless/?search=HeadlessMutation)), synthetic pointer/focus dispatch, hit testing, semantic tree
 queries, and ASCII layout dumps.
 
@@ -34,7 +34,7 @@ Add `nativeview-backend-headless` to your `[dev-dependencies]` (or `[dependencie
 nativeview-backend-headless = "0.1"
 ```
 
-Commit a [`nativeview_store::NodeStore`](https://docs.rs/nativeview-backend-headless/latest/nativeview_backend_headless/?search=nativeview_store%3A%3ANodeStore) transaction, compute real Taffy Flexbox/Grid layout,
+Commit a [`nativeview_store::NodeStore`](https://docs.rs/nativeview-store/latest/nativeview_store/?search=NodeStore) transaction, compute real Taffy Flexbox/Grid layout,
 and inspect rects, hit-testing, and the ASCII tree:
 
 ```rust
@@ -78,7 +78,7 @@ assert!(backend.render_ascii_tree(&store).contains("Hello Headless"));
 
 ## Key Types & Capabilities
 
-- [`HeadlessBackend`](https://docs.rs/nativeview-backend-headless/latest/nativeview_backend_headless/?search=HeadlessBackend): Zero-copy [`nativeview_engine::StoreBackend`](https://docs.rs/nativeview-backend-headless/latest/nativeview_backend_headless/?search=nativeview_engine%3A%3AStoreBackend) backed by
+- [`HeadlessBackend`](https://docs.rs/nativeview-backend-headless/latest/nativeview_backend_headless/?search=HeadlessBackend): Zero-copy [`nativeview_engine::StoreBackend`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=StoreBackend) backed by
   `LaidOutScene<TaffyStoreLayout>`, supporting hot-swappable layout engines via
   [`HeadlessBackend::swap_layout_engine`](https://docs.rs/nativeview-backend-headless/latest/nativeview_backend_headless/?search=HeadlessBackend%3A%3Aswap_layout_engine).
 - [`HeadlessMutation`](https://docs.rs/nativeview-backend-headless/latest/nativeview_backend_headless/?search=HeadlessMutation): Diff records captured on each commit when mutation tracking is enabled.

@@ -16,7 +16,7 @@ Standalone image capability module for **Native View Engine**.
 `nv.res.image_src` flat resource ([`ImageSrc`](https://docs.rs/nativeview-image/latest/nativeview_image/?search=ImageSrc) / [`ImageSrcView`](https://docs.rs/nativeview-image/latest/nativeview_image/?search=ImageSrcView)), quantized decode policy
 ([`IMAGE_CACHE_POLICY`](https://docs.rs/nativeview-image/latest/nativeview_image/?search=IMAGE_CACHE_POLICY)), a thread-safe bounded LRU [`ImageCache`](https://docs.rs/nativeview-image/latest/nativeview_image/?search=ImageCache) with a pure-Rust streaming
 downscaling PNG decoder and `data:`/`file://` loaders, pluggable
-[`nativeview_resources::AssetSource`](https://docs.rs/nativeview-image/latest/nativeview_image/?search=nativeview_resources%3A%3AAssetSource) and [`nativeview_resources::ResourceDecoder`](https://docs.rs/nativeview-image/latest/nativeview_image/?search=nativeview_resources%3A%3AResourceDecoder) chains, and
+[`nativeview_resources::AssetSource`](https://docs.rs/nativeview-resources/latest/nativeview_resources/?search=AssetSource) and [`nativeview_resources::ResourceDecoder`](https://docs.rs/nativeview-resources/latest/nativeview_resources/?search=ResourceDecoder) chains, and
 the `nv_image_cache_*` C ABI ([`c_api`](https://docs.rs/nativeview-image/latest/nativeview_image/?search=c_api)) shared with Apple, GTK, Qt, Windows, Android, and
 Flutter hosts.
 
@@ -40,7 +40,7 @@ assert_eq!((decoded.width(), decoded.height()), (2, 2));
 assert_eq!(decoded.pixel_clamped(0, 0).b, 0xEE);
 ```
 
-Store image metadata directly in a [`nativeview_store::NodeStore`](https://docs.rs/nativeview-image/latest/nativeview_image/?search=nativeview_store%3A%3ANodeStore) using the 7-word [`Image`](https://docs.rs/nativeview-image/latest/nativeview_image/?search=Image)
+Store image metadata directly in a [`nativeview_store::NodeStore`](https://docs.rs/nativeview-store/latest/nativeview_store/?search=NodeStore) using the 7-word [`Image`](https://docs.rs/nativeview-image/latest/nativeview_image/?search=Image)
 table and read back [`ImageSrc`](https://docs.rs/nativeview-image/latest/nativeview_image/?search=ImageSrc) with zero allocations:
 
 ```rust

@@ -13,7 +13,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Dedicated `tokio::task::LocalSet` streaming Server-Side Rendering (SSR) orchestrator for
 `native-view-engine` web applications.
 
-`nativeview-ssr` executes `!Send` [`nativeview_view::ReactiveSurface`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=nativeview_view%3A%3AReactiveSurface) trees on a fixed pool of
+`nativeview-ssr` executes `!Send` [`nativeview_view::ReactiveSurface`](https://docs.rs/nativeview-view/latest/nativeview_view/?search=ReactiveSurface) trees on a fixed pool of
 single-threaded Tokio `LocalSet` workers ([`SsrLocalPool`](https://docs.rs/nativeview-ssr/latest/nativeview_ssr/?search=SsrLocalPool)), uniting:
 - **Adaptive Light-DOM fast path**: Returns buffered `Response<HttpBody::Full>` HTML when zero
   suspense boundaries suspend.

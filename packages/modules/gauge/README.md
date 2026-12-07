@@ -24,7 +24,7 @@ custom renderers, hosts, or pure-data view models.
 
 ## Quick Start
 
-Normalize arbitrary ranges safely and author a [`Gauge`](https://docs.rs/nativeview-gauge/latest/nativeview_gauge/?search=Gauge) row in [`NodeStore`](https://docs.rs/nativeview-gauge/latest/nativeview_gauge/?search=nativeview_store%3A%3ANodeStore):
+Normalize arbitrary ranges safely and author a [`Gauge`](https://docs.rs/nativeview-gauge/latest/nativeview_gauge/?search=Gauge) row in [`NodeStore`](https://docs.rs/nativeview-store/latest/nativeview_store/?search=NodeStore):
 
 ```rust
 use nativeview_gauge::{Gauge, GaugeStyle, GaugeValue};

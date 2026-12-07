@@ -57,7 +57,7 @@ assert_eq!(uri.quic_port, Some(8091));
   dedicated QUIC/WebTransport bidi stream when negotiated).
 - [`tls`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=tls) — 13-day ECDSA P-256 self-signed dev certificates (`<= 14 days` browser WebTransport
   rule) and constant-time SHA-256 certificate pinning.
-- Re-exports all sans-I/O framing primitives from [`nativeview_wire_core`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=nativeview_wire_core).
+- Re-exports all sans-I/O framing primitives from [`nativeview_wire_core`](https://docs.rs/nativeview-wire-core/latest/nativeview_wire_core/).
 
 ## License
 

@@ -16,7 +16,7 @@ Live system theme ([`ThemeSnapshot`](https://docs.rs/nativeview-system-env/lates
 `nativeview-system-env` provides a single-source hybrid spec (`src/spec.rs`) that exposes OS
 appearance, contrast, reduced-motion, font scaling, accent color, locale, text direction, and
 timezone through:
-- Lock-free [`ServiceSlots`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=nativeview_host_services%3A%3AServiceSlots) dispatch (`SLOT_SYSTEM_ENV`).
+- Lock-free [`ServiceSlots`](https://docs.rs/nativeview-host-services/latest/nativeview_host_services/?search=ServiceSlots) dispatch (`SLOT_SYSTEM_ENV`).
 - Wire-free Direct-First C-ABI ops ([`NvModSystemEnvHostOps`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=NvModSystemEnvHostOps) / [`DirectSystemEnvClient`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=DirectSystemEnvClient)).
 - Zero-serialization typed updates with retained replay via [`SystemEnvBridge`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=SystemEnvBridge) and
   [`TypedEventBus`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=TypedEventBus).

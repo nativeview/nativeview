@@ -20,7 +20,7 @@ ICCCM/`INCR`), Android, and Web.
 
 Every write is validated once in Rust by [`ClipboardRules`](https://docs.rs/nativeview-clipboard/latest/nativeview_clipboard/?search=ClipboardRules) (embedded NUL rejection, PNG
 signature and 64 MiB cap, file-list bounds) before reaching any OS leaf or in-process backend.
-Dispatch runs lock-free in-process via [`ServiceSlots`](https://docs.rs/nativeview-clipboard/latest/nativeview_clipboard/?search=nativeview_host_services%3A%3AServiceSlots)
+Dispatch runs lock-free in-process via [`ServiceSlots`](https://docs.rs/nativeview-host-services/latest/nativeview_host_services/?search=ServiceSlots)
 (`SLOT_CLIPBOARD`), wire-free over C ABI via [`NvModClipboardHostOps`](https://docs.rs/nativeview-clipboard/latest/nativeview_clipboard/?search=NvModClipboardHostOps) /
 [`DirectClipboardClient`](https://docs.rs/nativeview-clipboard/latest/nativeview_clipboard/?search=DirectClipboardClient), or remotely over generated `spec::wire` codecs.
 

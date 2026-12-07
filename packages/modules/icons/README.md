@@ -13,7 +13,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Zero-cost Iconify-compatible vector icons and `NVIP` v1 binary icon packs for **Native View Engine**.
 
 `nativeview-icons` layers typed icon definitions, deterministic deduplicated binary packs, and a
-memory-pressure-aware runtime [`IconRegistry`](https://docs.rs/nativeview-icons/latest/nativeview_icons/?search=IconRegistry) on top of [`nativeview_svg`](https://docs.rs/nativeview-icons/latest/nativeview_icons/?search=nativeview_svg) (`nv.svg`), with
+memory-pressure-aware runtime [`IconRegistry`](https://docs.rs/nativeview-icons/latest/nativeview_icons/?search=IconRegistry) on top of [`nativeview_svg`](https://docs.rs/nativeview-svg/latest/nativeview_svg/) (`nv.svg`), with
 zero runtime XML/JSON parsing dependencies.
 
 Most applications access icons through the [`nativeview`](https://crates.io/crates/nativeview)

@@ -11,8 +11,8 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-query-view) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/query-view)
 
 Reactive query & action hooks, detached `Trigger` slot bridge, streaming [`QuerySuspense`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=QuerySuspense)
-boundary, and progressive [`ActionForm`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=ActionForm) built on [`nativeview_query`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=nativeview_query),
-[`nativeview_reactive`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=nativeview_reactive), [`nativeview_view`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=nativeview_view), and [`nativeview_web_html`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=nativeview_web_html).
+boundary, and progressive [`ActionForm`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=ActionForm) built on [`nativeview_query`](https://docs.rs/nativeview-query/latest/nativeview_query/),
+[`nativeview_reactive`](https://docs.rs/nativeview-reactive/latest/nativeview_reactive/), [`nativeview_view`](https://docs.rs/nativeview-view/latest/nativeview_view/), and [`nativeview_web_html`](https://docs.rs/nativeview-web-html/latest/nativeview_web_html/).
 
 `nativeview-query-view` connects the sans-I/O `nativeview-query` cache to `nativeview-view`
 component trees with zero steady-state heap allocations. [`QueryClientProvider`](https://docs.rs/nativeview-query-view/latest/nativeview_query_view/?search=QueryClientProvider) installs a

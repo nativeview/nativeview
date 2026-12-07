@@ -13,9 +13,9 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Thin C ABI and host-bridge application adapter over `nativeview-reactive`, `nativeview-view`,
 and `nativeview-engine`.
 
-`nativeview-app` bridges a reactive [`nativeview_view::ReactiveSurface`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=nativeview_view%3A%3AReactiveSurface) to Native View
-Engine's host runtime traits ([`nativeview_engine::RuntimeApp`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=nativeview_engine%3A%3ARuntimeApp) and
-[`nativeview_engine::NvApp`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=nativeview_engine%3A%3ANvApp)), wiring coalesced async wakeups, typed host props, outbound host
+`nativeview-app` bridges a reactive [`nativeview_view::ReactiveSurface`](https://docs.rs/nativeview-view/latest/nativeview_view/?search=ReactiveSurface) to Native View
+Engine's host runtime traits ([`nativeview_engine::RuntimeApp`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=RuntimeApp) and
+[`nativeview_engine::NvApp`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=NvApp)), wiring coalesced async wakeups, typed host props, outbound host
 events, imperative commands, direct host services, multi-surface routing, and atomic
 `StateSlab` persistence. Most applications access these types via the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate (`nativeview::app` /
@@ -26,7 +26,7 @@ events, imperative commands, direct host services, multi-surface routing, and at
 ## Quick Start
 
 Wrap any declarative `view!` root in [`ReactiveRuntimeApp`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=ReactiveRuntimeApp) to drive layout, events, and
-reactive updates through [`nativeview_engine::RuntimeApp`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=nativeview_engine%3A%3ARuntimeApp):
+reactive updates through [`nativeview_engine::RuntimeApp`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=RuntimeApp):
 
 ```rust
 use nativeview_abi::{FrameId, SurfaceId};
@@ -55,9 +55,9 @@ assert!(app.surface().store().live_nodes().count() >= 2);
 
 ## Key Types & Modules
 
-- [`ReactiveRuntimeApp`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=ReactiveRuntimeApp) — zero-serialization in-process [`nativeview_engine::RuntimeApp`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=nativeview_engine%3A%3ARuntimeApp)
-  adapter with coalesced [`nativeview_engine::WakeBridge`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=nativeview_engine%3A%3AWakeBridge) wakeups and state snapshots.
-- [`ReactiveSurfaceApp`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=ReactiveSurfaceApp) & [`ReactiveAppSpec`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=ReactiveAppSpec) — reusable [`nativeview_engine::NvApp`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=nativeview_engine%3A%3ANvApp)
+- [`ReactiveRuntimeApp`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=ReactiveRuntimeApp) — zero-serialization in-process [`nativeview_engine::RuntimeApp`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=RuntimeApp)
+  adapter with coalesced [`nativeview_engine::WakeBridge`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=WakeBridge) wakeups and state snapshots.
+- [`ReactiveSurfaceApp`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=ReactiveSurfaceApp) & [`ReactiveAppSpec`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=ReactiveAppSpec) — reusable [`nativeview_engine::NvApp`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=NvApp)
   wrapper for `export_nv_app!` / `cdylib` and embedded hosts.
 - [`MultiSurface`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=MultiSurface), [`ReactiveMultiSurfaceApp`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=ReactiveMultiSurfaceApp), & [`create_multi_surface`](https://docs.rs/nativeview-app/latest/nativeview_app/?search=create_multi_surface) — multi-window and
   route-keyed surface coordination.

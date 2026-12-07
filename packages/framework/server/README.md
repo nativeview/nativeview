@@ -13,7 +13,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Runtime-agnostic, sans-I/O HTTP RPC server core, sorted-slice procedure registry,
 composable CSRF & CORS security layers, and Cookie/Bearer auth resolution.
 
-`nativeview-server` implements request dispatch for [`nativeview_rpc`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=nativeview_rpc) procedures and
+`nativeview-server` implements request dispatch for [`nativeview_rpc`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/) procedures and
 progressive zero-JS HTML `<form>` routes over standard `http::Request<Bytes>` /
 `http::Response<Bytes>` values with zero `tokio`, `hyper`, `axum`, or `serde_json` runtime
 dependencies. The same [`Server`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=Server) compiles and runs identically behind `nativeview-http-hyper`,
@@ -60,7 +60,7 @@ assert_eq!(server.registry().len(), 1);
 
 ## Key Types & Architecture
 
-- [`RpcRegistry`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=RpcRegistry) & [`RpcRegistryBuilder`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=RpcRegistryBuilder): Registers [`nativeview_rpc::Procedure`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=nativeview_rpc%3A%3AProcedure) handlers
+- [`RpcRegistry`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=RpcRegistry) & [`RpcRegistryBuilder`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=RpcRegistryBuilder): Registers [`nativeview_rpc::Procedure`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Procedure) handlers
   with by-value [`Cx`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=Cx) contexts, sorts entries by `ProcId` for zero-allocation binary-search
   lookup, and panics on startup hash or wire-name collisions.
 - [`Server`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=Server), [`PreparedRequest`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=PreparedRequest), & [`ServerConfig`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=ServerConfig): Splits pre-body route/CSRF/CORS/auth
@@ -70,7 +70,7 @@ assert_eq!(server.registry().len(), 1);
   and explicit opt-in CORS policies plus hardened session cookie and redirect helpers.
 - [`AuthResolver`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=AuthResolver) & [`AnonymousAuth`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=AnonymousAuth): Unified principal extraction separating
   `Authorization: Bearer` tokens from `HttpOnly; SameSite=Lax` cookies.
-- [`DirectTransport`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=DirectTransport): In-process [`nativeview_rpc::Transport`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=nativeview_rpc%3A%3ATransport) for trusted SSR loaders and
+- [`DirectTransport`](https://docs.rs/nativeview-server/latest/nativeview_server/?search=DirectTransport): In-process [`nativeview_rpc::Transport`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Transport) for trusted SSR loaders and
   strict HTTP integration tests.
 
 ## License

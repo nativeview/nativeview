@@ -13,7 +13,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Cross-platform tactile haptic feedback capability for **Native View Engine**.
 
 `nativeview-haptics` provides both **imperative** haptic playback (lock-free
-[`ServiceSlots`](https://docs.rs/nativeview-haptics/latest/nativeview_haptics/?search=nativeview_host_services%3A%3AServiceSlots) dispatch, wire-free Direct-FFI C-ABI
+[`ServiceSlots`](https://docs.rs/nativeview-host-services/latest/nativeview_host_services/?search=ServiceSlots) dispatch, wire-free Direct-FFI C-ABI
 [`DirectHapticsClient`](https://docs.rs/nativeview-haptics/latest/nativeview_haptics/?search=DirectHapticsClient) / [`NvModHapticsHostOps`](https://docs.rs/nativeview-haptics/latest/nativeview_haptics/?search=NvModHapticsHostOps), deterministic [`MemoryHaptics`](https://docs.rs/nativeview-haptics/latest/nativeview_haptics/?search=MemoryHaptics), and opt-in
 OS `NativeHaptics`) and **declarative** node haptics via a compact 1-word sparse [`Haptic`](https://docs.rs/nativeview-haptics/latest/nativeview_haptics/?search=Haptic)
 (`nv.haptic`) table dispatched pre-event with zero heap allocations.

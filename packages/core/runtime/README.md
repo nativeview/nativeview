@@ -14,7 +14,7 @@ Framework-agnostic host runtime for Native View Engine (`nv_runtime`).
 
 `nativeview-runtime` owns the per-surface scene lifecycle on native hosts: coordinating
 `NodeStore`, `LaidOutScene<DynLayoutEngine>`, coalesced [`WakeBridge`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=WakeBridge) notifications,
-[`FrameTickHook`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=FrameTickHook) scheduling, input interception, zero-copy [`nativeview_abi::NvSceneView`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=nativeview_abi%3A%3ANvSceneView)
+[`FrameTickHook`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=FrameTickHook) scheduling, input interception, zero-copy [`nativeview_abi::NvSceneView`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=NvSceneView)
 publication, optional `nativeview-wire` live pairing, and the single versioned C ABI entry
 point [`nv_runtime_get_interface`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=nv_runtime_get_interface). Most applications depend on the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate (`features = ["desktop"]`);
@@ -25,7 +25,7 @@ embedders and native host shells use `nv_runtime` directly.
 ## Quick Start
 
 Create a [`SurfaceRuntime`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=SurfaceRuntime), submit an `NV02` frame, run a tick, and inspect the published
-zero-copy [`nativeview_abi::NvSceneView`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=nativeview_abi%3A%3ANvSceneView) through [`SceneReadGuard`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=SceneReadGuard):
+zero-copy [`nativeview_abi::NvSceneView`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=NvSceneView) through [`SceneReadGuard`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=SceneReadGuard):
 
 ```rust
 use nativeview_abi::SurfaceId;
@@ -70,7 +70,7 @@ assert!(guard.view().node_capacity >= 2);
 ## Key Types & Modules
 
 - [`SurfaceRuntime`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=SurfaceRuntime) & [`RuntimeBuilder`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=RuntimeBuilder) — per-surface owner-thread runtime facade and builder.
-- [`SceneReadGuard`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=SceneReadGuard) — cross-thread RAII read guard over published [`nativeview_abi::NvSceneView`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=nativeview_abi%3A%3ANvSceneView).
+- [`SceneReadGuard`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=SceneReadGuard) — cross-thread RAII read guard over published [`nativeview_abi::NvSceneView`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=NvSceneView).
 - [`RuntimeApp`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=RuntimeApp), [`NvAppAdapter`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=NvAppAdapter), & [`CAbiAppAdapter`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=CAbiAppAdapter) — in-process and C ABI guest adapters.
 - [`TickOutcome`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=TickOutcome), [`FrameTickHook`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=FrameTickHook), & [`WakeBridge`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=WakeBridge) — frame pacing and coalesced wakeups.
 - [`RuntimeInputInterceptor`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=RuntimeInputInterceptor), [`RuntimeDefaultAction`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=RuntimeDefaultAction), & [`InputDispatchOutcome`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=InputDispatchOutcome) — input pipeline hooks.

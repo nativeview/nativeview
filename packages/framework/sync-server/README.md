@@ -17,7 +17,7 @@ Engine.
 
 ## Overview
 
-`nativeview-sync-server` hosts authoritative [`nativeview_sync::Room`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=nativeview_sync%3A%3ARoom)
+`nativeview-sync-server` hosts authoritative [`nativeview_sync::Room`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=Room)
 instances inside a thread-safe [`RoomRegistry`](https://docs.rs/nativeview-sync-server/latest/nativeview_sync_server/?search=RoomRegistry) and fans out real-time
 updates across all three Native View Engine client tiers from a single
 shared `nativeview-view` / `nativeview-sync-view` codebase:

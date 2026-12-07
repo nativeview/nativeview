@@ -11,7 +11,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-http-wasip2) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/http-wasip2)
 
 Thin `wasi:http/incoming-handler` edge/serverless adapter and compact single-threaded
-`wasi:io/poll` reactor for sans-I/O [`nativeview_server`](https://docs.rs/nativeview-http-wasip2/latest/nativeview_http_wasip2/?search=nativeview_server).
+`wasi:io/poll` reactor for sans-I/O [`nativeview_server`](https://docs.rs/nativeview-server/latest/nativeview_server/).
 
 `nativeview-http-wasip2` runs any `nativeview-server` RPC service on WASI Preview 2 edge
 runtimes (such as Wasmtime `wasi:http/proxy`) without `wstd`, `tokio`, `hyper`, `tower`,

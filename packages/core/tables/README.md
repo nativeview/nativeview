@@ -18,14 +18,14 @@ typed paint fills ([`paint`](https://docs.rs/nativeview-tables/latest/nativeview
 
 Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate. Depend on `nativeview-tables` directly when building layout engines, compositors,
-accessibility adapters, or capability modules that read/write core [`nativeview_store::NodeStore`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=nativeview_store%3A%3ANodeStore)
+accessibility adapters, or capability modules that read/write core [`nativeview_store::NodeStore`](https://docs.rs/nativeview-store/latest/nativeview_store/?search=NodeStore)
 tables (`Layout`, `Visual`, `Typography`, `TextContent`, `Interaction`, `Scroll`, `Overlay`,
 `Transform`, `Responsive`, `Accessibility`, `DragDrop`) with zero runtime CSS string parsing.
 
 ## Quick Start
 
 Build a typed [`RowPatch`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=RowPatch) using [`StylePatchExt`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=StylePatchExt) and apply it directly to a
-[`nativeview_store::NodeStore`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=nativeview_store%3A%3ANodeStore) node:
+[`nativeview_store::NodeStore`](https://docs.rs/nativeview-store/latest/nativeview_store/?search=NodeStore) node:
 
 ```rust
 use nativeview_abi::ColorRgba;

@@ -25,7 +25,7 @@ and tests deterministically on native hosts with zero `tokio`, `hyper`, or
 `serde_json` dependencies.
 
 On `wasm32-unknown-unknown`, [`BrowserSyncClient`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=BrowserSyncClient) connects a
-[`nativeview_sync::RoomHandle`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=nativeview_sync%3A%3ARoomHandle) directly to `WebTransport` (with automatic
+[`nativeview_sync::RoomHandle`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=RoomHandle) directly to `WebTransport` (with automatic
 RFC 9221 presence datagrams and `WebSocket` fallback), wires `visibilitychange`
 and `pagehide` lifecycle teardown, and drives 20–30 Hz presence ticks with
 zero steady-state allocations.
@@ -59,7 +59,7 @@ assert_eq!(driver.phase(), DriverPhase::Handshaking { transport });
   [`ActiveTransportKind`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=ActiveTransportKind), [`ReconnectBackoff`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=ReconnectBackoff), and [`WebSyncError`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=WebSyncError).
 - **Sans-I/O Protocol Core**: [`WebSyncDriver`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=WebSyncDriver) manages handshaking,
   heartbeats, reconnect backoff, reliable `SyncFrame` flushing, and presence
-  datagrams; [`RoomDriverAdapter`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=RoomDriverAdapter) binds it to a [`nativeview_sync::RoomHandle`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=nativeview_sync%3A%3ARoomHandle).
+  datagrams; [`RoomDriverAdapter`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=RoomDriverAdapter) binds it to a [`nativeview_sync::RoomHandle`](https://docs.rs/nativeview-sync/latest/nativeview_sync/?search=RoomHandle).
 - **Stream Deframing**: [`WireStreamDeframer`](https://docs.rs/nativeview-sync-web/latest/nativeview_sync_web/?search=WireStreamDeframer) incrementally deframes
   self-delimiting `NvWireFrame` v2 packets from byte-oriented WebTransport
   streams with header-first size validation and a zero-copy fast path.

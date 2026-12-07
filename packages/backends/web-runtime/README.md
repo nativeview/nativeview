@@ -14,7 +14,7 @@ Module-free browser and mirror-DOM web session, async wake pacing, Direct-FFI ho
 multi-window coordination, and dev pairing runtime for Native View Engine.
 
 `nativeview-backend-web-runtime` connects any [`WebSessionApp`](https://docs.rs/nativeview-backend-web-runtime/latest/nativeview_backend_web_runtime/?search=WebSessionApp) (or reactive
-[`ReactiveWebApp`](https://docs.rs/nativeview-backend-web-runtime/latest/nativeview_backend_web_runtime/?search=ReactiveWebApp)) to [`nativeview_backend_web::WebBackend`](https://docs.rs/nativeview-backend-web-runtime/latest/nativeview_backend_web_runtime/?search=nativeview_backend_web%3A%3AWebBackend) via [`WebAppSession`](https://docs.rs/nativeview-backend-web-runtime/latest/nativeview_backend_web_runtime/?search=WebAppSession) — running
+[`ReactiveWebApp`](https://docs.rs/nativeview-backend-web-runtime/latest/nativeview_backend_web_runtime/?search=ReactiveWebApp)) to [`nativeview_backend_web::WebBackend`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=WebBackend) via [`WebAppSession`](https://docs.rs/nativeview-backend-web-runtime/latest/nativeview_backend_web_runtime/?search=WebAppSession) — running
 identically on `wasm32` browsers and native Rust test harnesses (`web-dom-mirror`) without
 pulling in any capability module dependencies.
 

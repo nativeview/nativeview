@@ -11,12 +11,12 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-http-hyper) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/http-hyper)
 
 Thin Tokio + Hyper HTTP/1.1 & HTTP/2 server adapter and native HTTP/1.1 client transport for
-`nativeview-server` and [`nativeview_rpc`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=nativeview_rpc).
+`nativeview-server` and [`nativeview_rpc`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/).
 
 `nativeview-http-hyper` bridges the sans-I/O `nativeview-server` core onto Tokio TCP listeners
 or any `tower_service::Service`-compatible router (such as Axum) while enforcing route, CSRF,
 `Content-Type`, and auth preflight **before** polling request body bytes. On the client side,
-`HyperTransport` implements [`nativeview_rpc::Transport`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=nativeview_rpc%3A%3ATransport) over plain HTTP/1.1 with `TCP_NODELAY`,
+`HyperTransport` implements [`nativeview_rpc::Transport`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Transport) over plain HTTP/1.1 with `TCP_NODELAY`,
 bounded connection pooling, timeouts, and response byte caps.
 
 Most fullstack applications access this crate through the
@@ -46,7 +46,7 @@ let _svc = NvHyperService::new(server);
 | Feature | Default | Enables |
 | :--- | :---: | :--- |
 | `server` | yes | `NvHyperService`, `ServeConfig`, `serve_service_with_config`, `serve_rpc_with_shutdown`, and `tower_service::Service` support |
-| `client` | yes | `HyperTransport` implementing [`nativeview_rpc::Transport`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=nativeview_rpc%3A%3ATransport) over plain HTTP/1.1 |
+| `client` | yes | `HyperTransport` implementing [`nativeview_rpc::Transport`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Transport) over plain HTTP/1.1 |
 
 ## Key Types & Architecture
 
@@ -57,7 +57,7 @@ let _svc = NvHyperService::new(server);
   with zero extra allocation on single-frame payloads.
 - `NvHyperService` (`server` feature): Implements both `hyper::service::Service` and
   `tower_service::Service` with preflight-before-body-read enforcement.
-- `HyperTransport` (`client` feature): Native HTTP/1.1 [`nativeview_rpc::Transport`](https://docs.rs/nativeview-http-hyper/latest/nativeview_http_hyper/?search=nativeview_rpc%3A%3ATransport) usable both
+- `HyperTransport` (`client` feature): Native HTTP/1.1 [`nativeview_rpc::Transport`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Transport) usable both
   inside Tokio tasks and from non-Tokio UI threads via `with_runtime` / `with_background_runtime`.
 
 ## License

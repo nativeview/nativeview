@@ -11,7 +11,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-http-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/framework/http-web)
 
 Minimal-WASM browser `fetch` transport, monotonic clock, and page lifecycle bridge for
-[`nativeview_rpc`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=nativeview_rpc) and [`nativeview_query`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=nativeview_query).
+[`nativeview_rpc`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/) and [`nativeview_query`](https://docs.rs/nativeview-query/latest/nativeview_query/).
 
 `nativeview-http-web` connects browser WASM applications to a `nativeview-server` endpoint
 without pulling in `web-sys`, `reqwest`, `http`, `serde_json`, or `wasm-bindgen-futures`. On
@@ -45,10 +45,10 @@ let _transport = FetchTransport::with_config(config);
 - [`FetchConfig`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=FetchConfig) & [`CredentialsMode`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=CredentialsMode): Portable URL, prefix, timeout, response byte-cap,
   cookie/CORS credential policy, and bearer-token configuration (compiles and tests on native
   hosts as well as `wasm32`).
-- [`FetchTransport`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=FetchTransport): Implements [`nativeview_rpc::Transport`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=nativeview_rpc%3A%3ATransport) over browser `POST` requests with
+- [`FetchTransport`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=FetchTransport): Implements [`nativeview_rpc::Transport`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Transport) over browser `POST` requests with
   `application/cbor`, `redirect: "manual"`, streaming `ReadableStream` size capping, and
   `AbortController` cancellation.
-- [`BrowserClock`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=BrowserClock): Implements [`nativeview_query::Clock`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=nativeview_query%3A%3AClock) backed by `performance.now()` on
+- [`BrowserClock`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=BrowserClock): Implements [`nativeview_query::Clock`](https://docs.rs/nativeview-query/latest/nativeview_query/?search=Clock) backed by `performance.now()` on
   `wasm32` and `SystemClock` on native hosts.
 - [`attach_browser_lifecycle`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=attach_browser_lifecycle) & [`LifecycleGuard`](https://docs.rs/nativeview-http-web/latest/nativeview_http_web/?search=LifecycleGuard): Subscribes to browser `visibilitychange`,
   `focus`, and `online` events to drive query cache revalidation, detaching listeners on drop.

@@ -56,7 +56,7 @@ assert!(a.is_some());
   32-bit halves so 53-bit JavaScript and Dart-web runtimes compare keys without `BigInt`.
 - [`AnchorKey`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=AnchorKey) — Collision-free 64-bit AST site anchor normalized across Windows/POSIX paths
   (`0` maps to `1`; [`AnchorKey::NONE`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=AnchorKey%3A%3ANONE) marks unkeyed patches).
-- [`Xxh64Hasher`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=Xxh64Hasher) — Streaming `const`-capable hasher implementing [`core::hash::Hasher`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=core%3A%3Ahash%3A%3AHasher) with
+- [`Xxh64Hasher`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=Xxh64Hasher) — Streaming `const`-capable hasher implementing [`core::hash::Hasher`](https://doc.rust-lang.org/core/?search=hash%3A%3AHasher) with
   canonical float hashing ([`Xxh64Hasher::update_f32`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=Xxh64Hasher%3A%3Aupdate_f32)).
 
 ## License

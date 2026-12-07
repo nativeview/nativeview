@@ -15,7 +15,7 @@ Multiplexed binary RPC transport and real-time server-push `Tag64` invalidation 
 
 `nativeview-rpc-wire` replaces HTTP request/response overhead on native and streaming
 connections with a compact little-endian binary sub-protocol multiplexed alongside `NV02` UI
-frames. It pairs [`nativeview_rpc`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=nativeview_rpc) contracts and `nativeview-server` registries with live
+frames. It pairs [`nativeview_rpc`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/) contracts and `nativeview-server` registries with live
 `Tag64` cache invalidation pushes, reconnect catch-up rings, and per-call drop cancellation.
 
 Most fullstack applications access this crate through the
@@ -63,7 +63,7 @@ assert_eq!(reply.body, b"ok");
 
 - [`codec`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=codec): Zero-allocation borrowed views ([`RpcCallView`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=RpcCallView), [`RpcReplyView`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=RpcReplyView),
   [`PushInvalidateView`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=PushInvalidateView)) and reusable-buffer encoders for `RpcOp` and `PushOp`.
-- `WireTransport` (`client` feature): Implements [`nativeview_rpc::Transport`](https://docs.rs/nativeview-rpc-wire/latest/nativeview_rpc_wire/?search=nativeview_rpc%3A%3ATransport) over an
+- `WireTransport` (`client` feature): Implements [`nativeview_rpc::Transport`](https://docs.rs/nativeview-rpc/latest/nativeview_rpc/?search=Transport) over an
   attached or standalone `ReconnectingWireClient` with per-call timeouts and drop cancellation.
 - `attach_query_client` (`client` feature): Streams active `QueryClient` tag deltas and applies
   pushed `Tag64` invalidations plus reconnect catch-up watermarks.

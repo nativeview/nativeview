@@ -11,7 +11,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-backend-web) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/backends/web)
 
 Unified Web DOM, WASM, SSR, Streaming Declarative Shadow DOM, and Hydration
-[`nativeview_engine::StoreBackend`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=nativeview_engine%3A%3AStoreBackend) for Native View Engine.
+[`nativeview_engine::StoreBackend`](https://docs.rs/nativeview-engine/latest/nativeview_engine/?search=StoreBackend) for Native View Engine.
 
 `nativeview-backend-web` renders [`NodeStore`](https://docs.rs/nativeview-backend-web/latest/nativeview_backend_web/?search=NodeStore) word tables directly into Semantic HTML5 +
 deduplicated XXH64 CSS on the server (SSR / SSG / out-of-order Declarative Shadow DOM

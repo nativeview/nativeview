@@ -10,7 +10,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-hybrid-macros) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/core/hybrid-macros)
 
-Procedural attribute macro [`#[nativeview_hybrid_spec]`](https://docs.rs/nativeview-hybrid-macros/latest/nativeview_hybrid_macros/?search=nativeview_hybrid_spec) for
+Procedural attribute macro [`#[nativeview_hybrid_spec]`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/) for
 declaring Native View Engine Direct-FFI / Hybrid FFI capability modules and views inline in
 Rust.
 
@@ -36,7 +36,7 @@ nativeview-abi = "0.1"
 nativeview-hybrid-macros = "0.1"
 ```
 
-Declare a Direct-FFI module inline with [`#[nativeview_hybrid_spec]`](https://docs.rs/nativeview-hybrid-macros/latest/nativeview_hybrid_macros/?search=nativeview_hybrid_spec):
+Declare a Direct-FFI module inline with [`#[nativeview_hybrid_spec]`](https://docs.rs/nativeview-hybrid-spec/latest/nativeview_hybrid_spec/):
 
 ```rust
 use nativeview_abi::NvModStatus;

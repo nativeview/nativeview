@@ -22,7 +22,7 @@ software rasterizers, WebGL/WebGPU, or test oracles) that consume a [`Compositor
 
 ## Quick Start
 
-Synchronize a [`nativeview_store::NodeStore`](https://docs.rs/nativeview-compositor/latest/nativeview_compositor/?search=nativeview_store%3A%3ANodeStore) + [`nativeview_layout::LaidOutScene`](https://docs.rs/nativeview-compositor/latest/nativeview_compositor/?search=nativeview_layout%3A%3ALaidOutScene) into a
+Synchronize a [`nativeview_store::NodeStore`](https://docs.rs/nativeview-store/latest/nativeview_store/?search=NodeStore) + [`nativeview_layout::LaidOutScene`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=LaidOutScene) into a
 retained [`CompositorScene`](https://docs.rs/nativeview-compositor/latest/nativeview_compositor/?search=CompositorScene) and materialize its CSS 2.1 Appendix E [`DisplayList`](https://docs.rs/nativeview-compositor/latest/nativeview_compositor/?search=DisplayList):
 
 ```rust
