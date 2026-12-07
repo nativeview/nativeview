@@ -9,8 +9,15 @@ Uint8List _samplePng() => Uint8List.fromList(<int>[
       0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
     ]);
 
+Uint8List _oversizedPng() {
+  final bytes = Uint8List(NvClipboardPolicy.clipboardMaxImagePngBytes + 1);
+  bytes.setRange(0, NvClipboardPolicy.clipboardPngSignature.length, NvClipboardPolicy.clipboardPngSignature);
+  return bytes;
+}
+
 void main() {
   testWidgets('FlutterRichClipboardChannel throws ClipboardPluginUnavailableException when unbound', (tester) async {
+    expect(nvClipboardFlutterChannelName, 'io.github.nativeview.clipboard/flutter');
     const channel = FlutterRichClipboardChannel();
     await expectLater(
       channel.readText(),
@@ -27,6 +34,54 @@ void main() {
       channel.readFiles(),
       throwsA(isA<ClipboardPluginUnavailableException>()),
     );
+  });
+
+  testWidgets('FlutterRichClipboardChannel catches real MissingPluginException from registered handler',
+      (tester) async {
+    const methodChannel = MethodChannel(nvClipboardFlutterChannelName);
+    const clip = FlutterRichClipboardChannel(channel: methodChannel);
+    var invocations = 0;
+
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(methodChannel, (call) async {
+      invocations++;
+      throw MissingPluginException('real missing plugin for ${call.method}');
+    });
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(methodChannel, null);
+    });
+
+    await expectLater(
+      clip.readText(),
+      throwsA(
+        isA<ClipboardPluginUnavailableException>()
+            .having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)
+            .having((e) => e.message, 'message', contains('No implementation found for method readText')),
+      ),
+    );
+    await expectLater(
+      clip.writeText('hi'),
+      throwsA(
+        isA<ClipboardPluginUnavailableException>()
+            .having((e) => e.message, 'message', contains('No implementation found for method writeText')),
+      ),
+    );
+    await expectLater(
+      clip.readRich(),
+      throwsA(isA<ClipboardPluginUnavailableException>()),
+    );
+    await expectLater(
+      clip.readImagePng(),
+      throwsA(isA<ClipboardPluginUnavailableException>()),
+    );
+    await expectLater(
+      clip.readFiles(),
+      throwsA(isA<ClipboardPluginUnavailableException>()),
+    );
+    await expectLater(
+      clip.hasFormat(ClipboardFormat.html),
+      throwsA(isA<ClipboardPluginUnavailableException>()),
+    );
+    expect(invocations, 6);
   });
 
   testWidgets('FlutterRichClipboardChannel validates payloads and round-trips all methods', (tester) async {
@@ -140,7 +195,7 @@ void main() {
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
 
-    // ImagePng.
+    // ImagePng + invalid signature + oversized PNG rejected client-side.
     final sample = _samplePng();
     await clip.writeImagePng(sample);
     expect(await clip.hasFormat(ClipboardFormat.imagePng), isTrue);
@@ -149,8 +204,14 @@ void main() {
       clip.writeImagePng(Uint8List.fromList(<int>[1, 2, 3, 4])),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
+    final beforeOversizedPng = calls.length;
+    await expectLater(
+      clip.writeImagePng(_oversizedPng()),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+    expect(calls.length, beforeOversizedPng);
 
-    // FileList.
+    // FileList + empty + NUL + > 4096 files rejected client-side.
     await clip.writeFiles(<String>['/tmp/a.png', '/tmp/b.txt']);
     expect(await clip.hasFormat(ClipboardFormat.fileList), isTrue);
     expect(await clip.readFiles(), <String>['/tmp/a.png', '/tmp/b.txt']);
@@ -162,6 +223,16 @@ void main() {
       clip.writeFiles(<String>['/tmp/bad\u0000path']),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
+    final tooManyFiles = List<String>.generate(
+      NvClipboardPolicy.clipboardMaxFileListCount + 1,
+      (i) => '/tmp/f$i.txt',
+    );
+    final beforeTooMany = calls.length;
+    await expectLater(
+      clip.writeFiles(tooManyFiles),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+    expect(calls.length, beforeTooMany);
 
     // Clear.
     await clip.clear();
@@ -170,23 +241,52 @@ void main() {
     expect(await clip.readImagePng(), isNull);
     expect(await clip.readFiles(), isNull);
 
-    // Corrupted native payloads map to ModStatus.codec, and PlatformException NV_* maps accurately.
+    // Corrupted / oversized native payloads and non-string readRich fields map to ModStatus.codec.
+    var badRichVariant = 0;
+    var badPngOversized = false;
+    var badFilesTooMany = false;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(methodChannel, (call) async {
       return switch (call.method) {
-        'readImagePng' => Uint8List.fromList(<int>[0, 1, 2, 3, 4, 5, 6, 7]),
-        'readFiles' => <Object?>[''],
+        'readRich' => switch (badRichVariant) {
+            0 => <String, Object?>{'plainText': 123},
+            1 => <String, Object?>{'html': true},
+            _ => <String, Object?>{'rtf': <int>[1, 2]},
+          },
+        'readImagePng' => badPngOversized ? _oversizedPng() : Uint8List.fromList(<int>[0, 1, 2, 3, 4, 5, 6, 7]),
+        'readFiles' => badFilesTooMany ? tooManyFiles : <Object?>[''],
         'writeText' => throw PlatformException(code: 'NV_${ModStatus.permissionDenied.code}', message: 'denied'),
         _ => null,
       };
     });
+
+    for (var i = 0; i < 3; i++) {
+      badRichVariant = i;
+      await expectLater(
+        clip.readRich(),
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.codec.code)),
+      );
+    }
+
     await expectLater(
       clip.readImagePng(),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.codec.code)),
     );
+    badPngOversized = true;
+    await expectLater(
+      clip.readImagePng(),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.codec.code)),
+    );
+
     await expectLater(
       clip.readFiles(),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.codec.code)),
     );
+    badFilesTooMany = true;
+    await expectLater(
+      clip.readFiles(),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.codec.code)),
+    );
+
     await expectLater(
       clip.writeText('blocked'),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.permissionDenied.code)),

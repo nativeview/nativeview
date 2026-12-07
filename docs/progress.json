@@ -634,7 +634,8 @@
         "summary": "Direct-FFI plain-text, multi-format rich (UTF-8 plain text, HTML with Windows CF_HTML framing, RTF), PNG image (`ImagePng`), and file-list (`FileList`) clipboard with single-source `CLIPBOARD_POLICY` (`nv_policy!`) across Apple NSPasteboard/UIPasteboard, Android ClipboardManager, Dart + native Darwin/Android Flutter plugin (`packages/modules/clipboard/flutter`, wired into `FlutterClipboardAdapter` in `standard-flutter`), Win32 CF_UNICODETEXT/HTML Format/RTF/PNG/CF_HDROP, Linux Wayland/X11, GTK4 GdkClipboard, Qt 6 QClipboard, browser navigator.clipboard, and standalone interactive packages/modules/clipboard/example showcase app (pure-spec Skia desktop Direct-FFI + `--headless-smoke` + Web `WebClipboard` Direct-FFI `navigator.clipboard`).",
         "gaps": [
           "Web writeFiles returns Unsupported per browser Clipboard API limits.",
-          "Live Windows MSVC Win32, Linux Wayland/X11/GTK4/Qt 6, and real Android device clipboard QA remain pending off-machine."
+          "Flutter rich/binary clipboard plugin targets Android, iOS, and macOS; Flutter Web/Windows/Linux fall back to text-only services.Clipboard.",
+          "Live Windows MSVC Win32, Linux Wayland/X11/GTK4/Qt 6, iOS Simulator/device, and real Android device clipboard QA remain pending off-machine."
         ]
       },
       {

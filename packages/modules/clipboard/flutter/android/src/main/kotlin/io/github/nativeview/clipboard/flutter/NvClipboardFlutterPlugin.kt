@@ -12,7 +12,7 @@ import io.github.nativeview.hybrid.RichClipboardPayload
 import java.io.File
 
 /**
- * Native Android Flutter plugin bridging `dev.nativeview.clipboard` directly onto
+ * Native Android Flutter plugin bridging `io.github.nativeview.clipboard/flutter` directly onto
  * [AndroidClipboardHost] (`ClipboardManager`) for UTF-8 plain text, HTML, RTF, PNG images,
  * file lists, format presence checks, and clearing.
  */
@@ -22,15 +22,30 @@ class NvClipboardFlutterPlugin(
     constructor() : this(fileUriProvider = null)
 
     private var channel: MethodChannel? = null
+    private var appContext: Context? = null
     private var host: AndroidClipboardHost? = null
+    private var cachedDefaultProvider: ((Context, File) -> Uri)? = null
     private var detached: Boolean = true
 
-    override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        val appContext = binding.applicationContext
-        val resolvedProvider: ((File) -> Uri)? = fileUriProvider ?: defaultFileUriProvider?.let { factory ->
-            { file -> factory(appContext, file) }
+    private fun activeHost(): AndroidClipboardHost? {
+        if (detached) return null
+        val ctx = appContext ?: return null
+        val currentDefault = defaultFileUriProvider
+        val existing = host
+        if (existing != null && (fileUriProvider != null || currentDefault === cachedDefaultProvider)) {
+            return existing
         }
-        host = AndroidClipboardHost(appContext, fileUriProvider = resolvedProvider)
+        val resolvedProvider: ((File) -> Uri)? = fileUriProvider ?: currentDefault?.let { factory ->
+            { file -> factory(ctx, file) }
+        }
+        cachedDefaultProvider = currentDefault
+        return AndroidClipboardHost(ctx, fileUriProvider = resolvedProvider).also { host = it }
+    }
+
+    override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
+        appContext = binding.applicationContext
+        host = null
+        cachedDefaultProvider = null
         detached = false
         channel = MethodChannel(binding.binaryMessenger, CHANNEL_NAME).also {
             it.setMethodCallHandler(this)
@@ -42,11 +57,13 @@ class NvClipboardFlutterPlugin(
         channel?.setMethodCallHandler(null)
         channel = null
         host = null
+        appContext = null
+        cachedDefaultProvider = null
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        val activeHost = host
-        if (detached || activeHost == null) {
+        val activeHost = activeHost()
+        if (activeHost == null) {
             result.error(
                 "NV_${WireCodec.ModStatus.NULL_HANDLE.code}",
                 "Clipboard plugin detached",
@@ -165,7 +182,7 @@ class NvClipboardFlutterPlugin(
     }
 
     companion object {
-        const val CHANNEL_NAME = "dev.nativeview.clipboard"
+        const val CHANNEL_NAME = "io.github.nativeview.clipboard/flutter"
 
         /**
          * Optional application-wide `content://` FileProvider URI resolver used when Flutter

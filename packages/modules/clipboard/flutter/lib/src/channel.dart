@@ -1,5 +1,5 @@
-/// Flutter [MethodChannel] bridge (`dev.nativeview.clipboard`) to the native Darwin Swift and
-/// Android Kotlin rich clipboard plugins.
+/// Flutter [MethodChannel] bridge (`io.github.nativeview.clipboard/flutter`) to the native Darwin
+/// Swift and Android Kotlin rich clipboard plugins.
 library;
 
 import 'package:flutter/services.dart';
@@ -7,9 +7,10 @@ import 'package:nativeview_clipboard_dart/nativeview_clipboard_dart.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 /// Default Flutter MethodChannel name for the native rich clipboard plugin.
-const String nvClipboardFlutterChannelName = 'dev.nativeview.clipboard';
+const String nvClipboardFlutterChannelName = 'io.github.nativeview.clipboard/flutter';
 
-/// Exception thrown when the `dev.nativeview.clipboard` native plugin is not registered.
+/// Exception thrown when the `io.github.nativeview.clipboard/flutter` native plugin is not
+/// registered.
 ///
 /// Extends [DirectException] with [ModStatus.unsupported] so callers can handle all channel errors
 /// uniformly while adapters can distinguish a missing plugin from an operational `NV_-2` response.
@@ -18,8 +19,8 @@ final class ClipboardPluginUnavailableException extends DirectException {
       : super(ModStatus.unsupported.code, message);
 }
 
-/// Typed MethodChannel wrapper over `dev.nativeview.clipboard` for UTF-8 plain text, HTML, RTF,
-/// PNG images, file lists, format presence checks, and clipboard clearing.
+/// Typed MethodChannel wrapper over `io.github.nativeview.clipboard/flutter` for UTF-8 plain text,
+/// HTML, RTF, PNG images, file lists, format presence checks, and clipboard clearing.
 final class FlutterRichClipboardChannel {
   const FlutterRichClipboardChannel({
     MethodChannel channel = const MethodChannel(nvClipboardFlutterChannelName),
@@ -27,7 +28,7 @@ final class FlutterRichClipboardChannel {
 
   final MethodChannel _channel;
 
-  /// Underlying [MethodChannel] (`dev.nativeview.clipboard` by default).
+  /// Underlying [MethodChannel] (`io.github.nativeview.clipboard/flutter` by default).
   MethodChannel get channel => _channel;
 
   /// Wire string key representing [format] across Darwin Swift and Android Kotlin plugins.
@@ -54,12 +55,16 @@ final class FlutterRichClipboardChannel {
   bool _isUnmockedTestMessenger() {
     var unmockedInTest = false;
     assert(() {
-      final messenger = _channel.binaryMessenger;
-      if (messenger.runtimeType.toString() == 'TestDefaultBinaryMessenger') {
-        final dynamic testMessenger = messenger;
-        unmockedInTest =
-            testMessenger.allMessagesHandler == null &&
-            testMessenger.checkMockMessageHandler(_channel.name, null) == true;
+      try {
+        final messenger = _channel.binaryMessenger;
+        if (messenger.runtimeType.toString() == 'TestDefaultBinaryMessenger') {
+          final dynamic testMessenger = messenger;
+          unmockedInTest =
+              testMessenger.allMessagesHandler == null &&
+              testMessenger.checkMockMessageHandler(_channel.name, null) == true;
+        }
+      } on Object catch (_) {
+        unmockedInTest = false;
       }
       return true;
     }());

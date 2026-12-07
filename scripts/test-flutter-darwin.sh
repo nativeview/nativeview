@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Compiles both Darwin Flutter Swift plugins (`webview/flutter/darwin` and `video/flutter/darwin`)
-# with `-warnings-as-errors` against the official macOS and iOS Simulator SDKs + Flutter
-# xcframeworks, and executes the live macOS `WKWebView` & `AVPlayer` runtime test binaries.
+# Compiles all Darwin Flutter Swift plugins (`webview`, `video`, and `clipboard` under
+# `flutter/darwin`) with `-warnings-as-errors` against the official macOS and iOS Simulator SDKs
+# + Flutter xcframeworks, and executes the live macOS `WKWebView`, `AVPlayer`, and `NSPasteboard`
+# runtime test binaries.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

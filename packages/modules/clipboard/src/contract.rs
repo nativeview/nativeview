@@ -353,4 +353,45 @@ mod tests {
             Err(ServiceError::InvalidArg(_))
         ));
     }
+
+    #[test]
+    fn build_rs_bootstrap_policy_matches_clipboard_policy() {
+        let build_rs = include_str!("../build.rs");
+        let expected_sig_count = format!(
+            "#define NV_CLIPBOARD_PNG_SIGNATURE_COUNT {}u",
+            CLIPBOARD_PNG_SIGNATURE.len()
+        );
+        let sig_csv = CLIPBOARD_PNG_SIGNATURE
+            .iter()
+            .map(u8::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        let expected_sig = format!(
+            "static const uint8_t NV_CLIPBOARD_PNG_SIGNATURE[NV_CLIPBOARD_PNG_SIGNATURE_COUNT] = {{{sig_csv}}};"
+        );
+        let expected_max_png = format!(
+            "#define NV_CLIPBOARD_MAX_IMAGE_PNG_BYTES {}u",
+            CLIPBOARD_MAX_IMAGE_PNG_BYTES
+        );
+        let expected_max_files = format!(
+            "#define NV_CLIPBOARD_MAX_FILE_LIST_COUNT {}u",
+            CLIPBOARD_MAX_FILE_LIST_COUNT
+        );
+        assert!(
+            build_rs.contains(&expected_sig_count),
+            "build.rs bootstrap header drifted: missing `{expected_sig_count}`"
+        );
+        assert!(
+            build_rs.contains(&expected_sig),
+            "build.rs bootstrap header drifted: missing `{expected_sig}`"
+        );
+        assert!(
+            build_rs.contains(&expected_max_png),
+            "build.rs bootstrap header drifted: missing `{expected_max_png}`"
+        );
+        assert!(
+            build_rs.contains(&expected_max_files),
+            "build.rs bootstrap header drifted: missing `{expected_max_files}`"
+        );
+    }
 }

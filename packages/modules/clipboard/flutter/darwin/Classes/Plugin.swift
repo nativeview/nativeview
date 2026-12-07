@@ -18,14 +18,14 @@ private enum ClipboardModStatus {
     static let codec = -11
 }
 
-/// Native Darwin (iOS & macOS) Flutter plugin implementing `dev.nativeview.clipboard` over
-/// `NSPasteboard` (macOS) and `UIPasteboard` (iOS) for UTF-8 plain text, HTML, RTF, PNG images,
-/// file lists, format presence queries, and clearing.
+/// Native Darwin (iOS & macOS) Flutter plugin implementing `io.github.nativeview.clipboard/flutter`
+/// over `NSPasteboard` (macOS) and `UIPasteboard` (iOS) for UTF-8 plain text, HTML, RTF, PNG
+/// images, file lists, format presence queries, and clearing.
 @objc(NvClipboardFlutterPlugin)
 public final class NvClipboardFlutterPlugin: NSObject, FlutterPlugin {
-    public static let channelName = "dev.nativeview.clipboard"
+    public static let channelName = "io.github.nativeview.clipboard/flutter"
 
-    private var channel: FlutterMethodChannel?
+    private weak var channel: FlutterMethodChannel?
     private var detached = false
 
     #if os(macOS)
@@ -55,12 +55,13 @@ public final class NvClipboardFlutterPlugin: NSObject, FlutterPlugin {
     #endif
 
     deinit {
+        let currentChannel = channel
         if Thread.isMainThread {
-            detachOnMain()
-        } else {
-            let ownedChannel = channel
+            detached = true
+            currentChannel?.setMethodCallHandler(nil)
+        } else if let currentChannel {
             DispatchQueue.main.async {
-                ownedChannel?.setMethodCallHandler(nil)
+                currentChannel.setMethodCallHandler(nil)
             }
         }
     }
@@ -212,6 +213,7 @@ public final class NvClipboardFlutterPlugin: NSObject, FlutterPlugin {
         return pasteboard.string(forType: type)
         #elseif os(iOS)
         let uti = html ? "public.html" : "public.rtf"
+        guard pasteboard.contains(pasteboardTypes: [uti]) else { return nil }
         if let data = pasteboard.data(forPasteboardType: uti), let decoded = String(data: data, encoding: .utf8) {
             return decoded
         }
@@ -285,21 +287,60 @@ public final class NvClipboardFlutterPlugin: NSObject, FlutterPlugin {
     // MARK: - PNG Image
 
     private func handleReadImagePng(result: @escaping FlutterResult) {
+        let pngData: Data
         #if os(macOS)
-        var data = pasteboard.data(forType: .png)
-        if data == nil, let tiff = pasteboard.data(forType: .tiff) {
-            data = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
-        }
-        #elseif os(iOS)
-        var data = pasteboard.data(forPasteboardType: "public.png")
-        if data == nil, let image = pasteboard.image {
-            data = image.pngData()
-        }
-        #endif
-        guard let pngData = data else {
+        if let directPng = pasteboard.data(forType: .png) {
+            pngData = directPng
+        } else if let tiff = pasteboard.data(forType: .tiff) {
+            guard tiff.count <= NvClipboardPolicy.clipboardMaxImagePngBytes else {
+                result(
+                    Self.makeError(
+                        ClipboardModStatus.codec,
+                        "clipboard TIFF image exceeded \(NvClipboardPolicy.clipboardMaxImagePngBytes) bytes"
+                    )
+                )
+                return
+            }
+            guard let converted = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else {
+                result(Self.makeError(ClipboardModStatus.codec, "failed to convert clipboard TIFF image to PNG"))
+                return
+            }
+            pngData = converted
+        } else {
             result(nil)
             return
         }
+        #elseif os(iOS)
+        guard pasteboard.hasImages || pasteboard.contains(pasteboardTypes: ["public.png"]) else {
+            result(nil)
+            return
+        }
+        if pasteboard.contains(pasteboardTypes: ["public.png"]),
+           let directPng = pasteboard.data(forPasteboardType: "public.png") {
+            pngData = directPng
+        } else {
+            if pasteboard.contains(pasteboardTypes: ["public.tiff"]),
+               let tiff = pasteboard.data(forPasteboardType: "public.tiff"),
+               tiff.count > NvClipboardPolicy.clipboardMaxImagePngBytes {
+                result(
+                    Self.makeError(
+                        ClipboardModStatus.codec,
+                        "clipboard TIFF image exceeded \(NvClipboardPolicy.clipboardMaxImagePngBytes) bytes"
+                    )
+                )
+                return
+            }
+            guard let image = pasteboard.image else {
+                result(Self.makeError(ClipboardModStatus.codec, "clipboard image could not be decoded"))
+                return
+            }
+            guard let converted = image.pngData() else {
+                result(Self.makeError(ClipboardModStatus.codec, "failed to convert clipboard UIImage to PNG"))
+                return
+            }
+            pngData = converted
+        }
+        #endif
         guard Self.isValidPngData(pngData) else {
             result(
                 Self.makeError(
@@ -366,6 +407,10 @@ public final class NvClipboardFlutterPlugin: NSObject, FlutterPlugin {
             paths.append(path)
         }
         #elseif os(iOS)
+        guard pasteboard.contains(pasteboardTypes: ["public.file-url"]) else {
+            result(nil)
+            return
+        }
         for item in pasteboard.items {
             guard let raw = item["public.file-url"] else { continue }
             let url: URL?
@@ -378,7 +423,10 @@ public final class NvClipboardFlutterPlugin: NSObject, FlutterPlugin {
             } else {
                 url = nil
             }
-            guard let resolved = url else { continue }
+            guard let resolved = url else {
+                result(Self.makeError(ClipboardModStatus.codec, "clipboard contained malformed public.file-url entry"))
+                return
+            }
             guard let path = Self.validatedLocalFilePath(from: resolved) else {
                 result(Self.makeError(ClipboardModStatus.codec, "clipboard contained invalid or remote file URL"))
                 return
