@@ -20,6 +20,8 @@ mod components;
 mod core_controls;
 #[cfg(feature = "overlays")]
 mod core_controls_alloc;
+#[cfg(feature = "virtual-list")]
+mod data_grid;
 #[cfg(feature = "overlays")]
 mod date_picker;
 mod dock_layout;

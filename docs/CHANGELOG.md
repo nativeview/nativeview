@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Dual-Axis Virtualized Spreadsheet `DataGrid` (`nativeview-ui`)
+
+- **O(log R + log C) Dual-Axis State & Clipboard Codecs (`packages/framework/ui/src/components/data_grid/{types,state,clipboard}.rs`)**:
+  - Built `DataGridState` on two `FenwickHeightTree`s (`row_tree` + `col_tree`) for zero-allocation O(log R + log C) dual-axis viewport slicing across 100k+ rows × 1k+ columns with exact pixel spacers, frozen leading columns, variable row heights, O(log C) live column resizing, column sorting (`TableSortDirection`), rectangular `CellRange` multi-cell selection, and full spreadsheet keyboard navigation (`Arrow`/`Shift+Arrow`/`Home`/`End`/`PageUp`/`PageDown`/`Tab`/`Enter`/`F2`/`Escape`/`Cmd/Ctrl+A/C/V`).
+  - Added zero-dependency Excel/Google Sheets TSV and RFC 4180 CSV clipboard codecs (`encode_range_tsv`, `encode_range_csv`, `parse_tsv_grid`, `parse_csv_grid`) handling quoted multiline cells, escaped quotes, CRLF, and trailing newlines.
+- **Reactive `DataGridHandle` & Accessible `DataGrid` (`packages/framework/ui/src/components/data_grid/mod.rs`)**:
+  - Added `Copy` `DataGridHandle` (`use_data_grid`) with three-tier fine-grained revision signals (`viewport_rev`, `selection_rev`, `schema_rev`) and `DataGrid` rendering O(visible rows × visible cols) nodes via nested `ForKeyed::range`, frozen header row + pinned leading columns (`Transform2D` scroll sync), pointer-captured column resize handles (`on_pan`), and sparse `TableSemantics` (`AriaRole::Grid`/`Row`/`ColumnHeader`/`GridCell`, 1-based `row_count`/`col_count`/`row_index`/`col_index`/`sort`).
+- **Verification**: `cargo test -p nativeview-ui --test suite -- data_grid` (4/4 incl. 100k × 1k spacer invariants, 10k × 200 O(viewport) DOM count, `TableSemantics`, Web SSR, TSV/CSV roundtrips, and `CountingAlloc == 0` across 1,000 cycles with positive control), `wasm32-unknown-unknown`, 0-warning `clippy`, `arch-invariants` `file_size`, and `cargo xtask progress check`; marked `dual-axis-data-grid` done in `docs/progress.json`.
+
+---
+
 ## Recursive `DockLayout` (`nativeview-ui`) & Shared-Element `Hero` Transitions (`nativeview-router`)
 
 - **Recursive Docking Workspace (`packages/framework/ui/src/components/layout/dock/`)**:

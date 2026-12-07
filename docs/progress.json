@@ -1935,8 +1935,8 @@
               {
                 "id": "dual-axis-data-grid",
                 "name": "Spreadsheet-Grade Dual-Axis Virtualized Data Grid",
-                "status": "planned",
-                "evidence": "Tracked in docs/BACKLOG.md (frozen columns, multi-cell copy/paste)."
+                "status": "done",
+                "evidence": "Dual-axis O(log R + log C) DataGridState (dual FenwickHeightTree for rows and resizable columns, frozen leading columns, rectangular CellRange multi-cell selection, keyboard navigation, sorting, 0-alloc slicing), reactive DataGridHandle/DataGrid with sticky header + pinned frozen columns + TableSemantics, and RFC 4180 CSV/TSV clipboard codecs shipped in nativeview-ui."
               },
               {
                 "id": "docking-splitpane-treeview",

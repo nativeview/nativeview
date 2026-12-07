@@ -2,6 +2,8 @@
 
 pub mod command_palette;
 pub(crate) mod control_chrome;
+#[cfg(feature = "virtual-list")]
+pub mod data_grid;
 #[cfg(feature = "overlays")]
 pub mod date;
 pub mod feedback;
@@ -49,6 +51,14 @@ pub use dock::{
 pub use command_palette::CommandPalette;
 pub use command_palette::{
     fuzzy_score, CommandItem, CommandPaletteAction, CommandPaletteState, COMMAND_PALETTE_PAGE_STEP,
+};
+#[cfg(feature = "virtual-list")]
+pub use data_grid::{
+    encode_range_csv, encode_range_delimited, encode_range_tsv, parse_csv_grid,
+    parse_delimited_grid, parse_tsv_grid, use_data_grid, CellCoord, CellRange, DataGrid,
+    DataGridAction, DataGridCellRenderer, DataGridColumn, DataGridHandle, DataGridSort,
+    DataGridState, DataGridViewportSlice, DEFAULT_DATA_GRID_COL_WIDTH,
+    DEFAULT_DATA_GRID_ROW_HEIGHT, MAX_DATA_GRID_COL_WIDTH, MIN_DATA_GRID_COL_WIDTH,
 };
 pub use actions::{
     Badge, BadgeVariant, Button, ButtonRole, ButtonSize, ButtonValue, ButtonVariant, ControlAction,

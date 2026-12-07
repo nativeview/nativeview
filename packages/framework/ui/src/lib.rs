@@ -151,9 +151,14 @@ pub use components::TreeView;
 pub use components::{TreeKeyAction, TreeNode, TreeViewState, VisibleTreeRow};
 #[cfg(feature = "virtual-list")]
 pub use components::{
-    columns_for_width, compute_sticky_header, resolve_grid_row_heights, FenwickHeightTree,
-    HeightsRevision, RowHeights, ScrollAlign, StickyHeaderState, VirtualGrid, VirtualGridSlice,
-    VirtualGridState, VirtualList, VirtualListState, VirtualSlice,
+    columns_for_width, compute_sticky_header, encode_range_csv, encode_range_delimited,
+    encode_range_tsv, parse_csv_grid, parse_delimited_grid, parse_tsv_grid,
+    resolve_grid_row_heights, use_data_grid, CellCoord, CellRange, DataGrid, DataGridAction,
+    DataGridCellRenderer, DataGridColumn, DataGridHandle, DataGridSort, DataGridState,
+    DataGridViewportSlice, FenwickHeightTree, HeightsRevision, RowHeights, ScrollAlign,
+    StickyHeaderState, VirtualGrid, VirtualGridSlice, VirtualGridState, VirtualList,
+    VirtualListState, VirtualSlice, DEFAULT_DATA_GRID_COL_WIDTH, DEFAULT_DATA_GRID_ROW_HEIGHT,
+    MAX_DATA_GRID_COL_WIDTH, MIN_DATA_GRID_COL_WIDTH,
 };
 #[cfg(feature = "motion")]
 pub use components::{Accordion, AccordionItem, Disclosure, DisclosureSpring};
@@ -278,9 +283,14 @@ pub mod prelude {
     pub use crate::components::{TreeKeyAction, TreeNode, TreeViewState, VisibleTreeRow};
     #[cfg(feature = "virtual-list")]
     pub use crate::components::{
-        columns_for_width, compute_sticky_header, resolve_grid_row_heights, FenwickHeightTree,
-        HeightsRevision, RowHeights, ScrollAlign, StickyHeaderState, VirtualGrid, VirtualGridSlice,
-        VirtualGridState, VirtualList, VirtualListState, VirtualSlice,
+        columns_for_width, compute_sticky_header, encode_range_csv, encode_range_delimited,
+        encode_range_tsv, parse_csv_grid, parse_delimited_grid, parse_tsv_grid,
+        resolve_grid_row_heights, use_data_grid, CellCoord, CellRange, DataGrid, DataGridAction,
+        DataGridCellRenderer, DataGridColumn, DataGridHandle, DataGridSort, DataGridState,
+        DataGridViewportSlice, FenwickHeightTree, HeightsRevision, RowHeights, ScrollAlign,
+        StickyHeaderState, VirtualGrid, VirtualGridSlice, VirtualGridState, VirtualList,
+        VirtualListState, VirtualSlice, DEFAULT_DATA_GRID_COL_WIDTH, DEFAULT_DATA_GRID_ROW_HEIGHT,
+        MAX_DATA_GRID_COL_WIDTH, MIN_DATA_GRID_COL_WIDTH,
     };
     #[cfg(feature = "motion")]
     pub use crate::components::{Accordion, AccordionItem, Disclosure, DisclosureSpring};
