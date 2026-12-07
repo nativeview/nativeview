@@ -1,5 +1,6 @@
 // `nv.text_input` Qt Widgets `NativeViewComponent` plugin (`QLineEdit` / `QPlainTextEdit`).
 #include <nv/text_input/qt/component.hpp>
+#include "Spans.hpp"
 
 #include <nv/qt/paint.hpp>
 #include <nv/qt/text.hpp>
@@ -78,7 +79,11 @@ struct WidgetField {
   QWidget* widget = nullptr;
   QLineEdit* line = nullptr;
   QPlainTextEdit* text_edit = nullptr;
+  NvTextInputSpanHighlighter* highlighter = nullptr;
   bool multiline = false;
+  bool secure = false;
+  uint32_t spans_res = 0u;
+  AppliedQtSpans spans;
   uint32_t max_length = 0u;
   BoxVisual visual;
   QColor text_color{Qt::black};
@@ -126,6 +131,9 @@ class NvTextInputWidgetBase : public Base {
 class NvTextInputLineEdit final : public NvTextInputWidgetBase<QLineEdit> {
  public:
   explicit NvTextInputLineEdit(WidgetField* field, QWidget* parent = nullptr);
+
+ protected:
+  void paintEvent(QPaintEvent* event) override;
 };
 
 class NvTextInputPlainEdit final : public NvTextInputWidgetBase<QPlainTextEdit> {
@@ -142,6 +150,14 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
   [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables&,
                                 uint32_t index) const noexcept override {
     return nv::text_input::text_input_subtag(scene, index, false);
+  }
+
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables&, const host::TableReader& table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
+                     host::ResourceLookup resources, bool full) override {
+    spans_cache_.prepare_batch(scene, table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources,
+                               full);
   }
 
   void mount_batch(QtWidgetSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
@@ -209,6 +225,8 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
 
       const QString placeholder = nv::qt::scene_string(snap.placeholder);
       const bool secure = snap.effective_secure();
+      f->secure = secure;
+      f->spans_res = snap.spans_res;
       if (f->line != nullptr) {
         QLineEdit& e = *f->line;
         if (e.placeholderText() != placeholder) e.setPlaceholderText(placeholder);
@@ -245,6 +263,7 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
         if (f->control.app_published_with_gen_lazy(snap.value, snap.value_gen, [&] { return read_field_text(*f); })) {
           write_field_text(*f, snap.value);
         }
+        sync_field_spans(*f);
       }
     }
   }
@@ -282,6 +301,7 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
 
   void clear() noexcept override {
     for (auto& [id, f] : fields_) detach_widget(f.get());
+    spans_cache_.clear();
     by_widget_.clear();
     fields_.clear();
   }
@@ -350,6 +370,7 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
   }
 
   void teardown_field(uint32_t id) {
+    spans_cache_.erase(id);
     const auto it = fields_.find(id);
     if (it == fields_.end()) return;
     if (it->second) {
@@ -359,6 +380,24 @@ class QtWidgetTextInputComponent final : public QtWidgetNativeViewComponent {
     fields_.erase(it);
   }
 
+  void sync_field_spans(WidgetField& f) {
+    if (f.spans_res == 0u && !f.spans.active) return;
+    const std::string displayed = read_field_text(f);
+    const bool changed = sync_qt_spans(f.secure, f.spans_res, spans_cache_.find(f.id), displayed,
+                                       f.widget->font(), f.spans);
+    if (f.text_edit != nullptr) {
+      if (f.spans.active) {
+        if (f.highlighter == nullptr) f.highlighter = new NvTextInputSpanHighlighter(f.text_edit->document());
+        f.highlighter->set_ranges(f.spans.formats);
+      } else if (f.highlighter != nullptr) {
+        f.highlighter->clear_ranges();
+      }
+    } else if (f.line != nullptr && changed) {
+      f.line->update();
+    }
+  }
+
+  nv::text_input::TextInputSpansCache spans_cache_;
   std::unordered_map<uint32_t, std::unique_ptr<WidgetField>> fields_;
   std::unordered_map<QWidget*, WidgetField*> by_widget_;
 };
@@ -475,6 +514,15 @@ NvTextInputLineEdit::NvTextInputLineEdit(WidgetField* field, QWidget* parent)
   connect(this, &QLineEdit::returnPressed, this, [this] {
     if (field_ != nullptr && !field_->composing) field_->owner->on_submit(*field_);
   });
+}
+
+void NvTextInputLineEdit::paintEvent(QPaintEvent* event) {
+  if (field_ != nullptr && field_->spans.active && !field_->spans.formats.isEmpty() && !field_->secure &&
+      !field_->composing && !field_->in_ime && echoMode() == QLineEdit::Normal && !text().isEmpty()) {
+    paint_line_edit_with_spans(*this, field_->spans.formats, field_->text_color);
+    return;
+  }
+  QLineEdit::paintEvent(event);
 }
 
 NvTextInputPlainEdit::NvTextInputPlainEdit(WidgetField* field, QWidget* parent)

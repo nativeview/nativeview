@@ -35,6 +35,7 @@ nv_add_app_module_fixtures(nv_qt_fixture)
 add_executable(nv_qt_shell_test
   tests/basic.cpp
   tests/input_scroll.cpp
+  tests/text_input_spans.cpp
   tests/widget_top_layer.cpp
   tests/shadow.cpp
   tests/a11y_media.cpp
@@ -118,6 +119,7 @@ if(TARGET nv::backend_qt_quick)
   add_executable(nv_qt_quick_test
     tests/quick.cpp
     tests/quick_input.cpp
+    tests/quick_text_input_spans.cpp
     tests/quick_top_layer.cpp
     tests/quick_media_canvas.cpp
     tests/quick_svg.cpp
