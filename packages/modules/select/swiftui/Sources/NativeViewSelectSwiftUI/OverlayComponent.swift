@@ -16,10 +16,10 @@ public struct NvSelectDescriptor: Identifiable, Equatable, Sendable {
     public let isDisabled: Bool
     public let isRtl: Bool
     public let background: NvColor?
+    public let resolvedBackground: Color?
     public let borderColor: NvColor?
     public let borderWidth: CGFloat
     public let borderRadius: CGFloat
-    public let explicitZeroRadius: Bool
     public let opacity: Double
     public let accessibilityLabel: String
     public let accessibilityHint: String?
@@ -34,10 +34,10 @@ public struct NvSelectDescriptor: Identifiable, Equatable, Sendable {
         coreDisabled: Bool,
         isRtl: Bool = false,
         background: NvColor? = nil,
+        resolvedBackground: Color? = nil,
         borderColor: NvColor? = nil,
         borderWidth: CGFloat = 0,
         borderRadius: CGFloat = 0,
-        explicitZeroRadius: Bool = false,
         opacity: Double = 1.0,
         accessibilityLabel: String = "",
         accessibilityHint: String? = nil,
@@ -52,10 +52,10 @@ public struct NvSelectDescriptor: Identifiable, Equatable, Sendable {
         self.isDisabled = model.disabled || coreDisabled
         self.isRtl = isRtl
         self.background = background
+        self.resolvedBackground = resolvedBackground ?? NvSceneRenderer.color(background)
         self.borderColor = borderColor
         self.borderWidth = borderWidth
         self.borderRadius = borderRadius
-        self.explicitZeroRadius = explicitZeroRadius
         self.opacity = opacity.isFinite ? min(1.0, max(0.0, opacity)) : 1.0
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityHint = accessibilityHint
@@ -69,7 +69,6 @@ public struct NvSelectDescriptor: Identifiable, Equatable, Sendable {
 internal struct NvSwiftUISelectView: View {
     let descriptor: NvSelectDescriptor
     let controller: NvSurfaceController
-    @State private var snapRev: UInt = 0
 
     @MainActor
     internal func dispatchSelection(_ index: Int) {
@@ -91,60 +90,55 @@ internal struct NvSwiftUISelectView: View {
         ))
     }
 
-    @MainActor
-    internal func makeSelectionBinding() -> Binding<Int> {
-        Binding<Int>(
-            get: {
-                _ = snapRev
-                return descriptor.model.validSelectedIndex ?? -1
-            },
-            set: { newIdx in
-                dispatchSelection(newIdx)
-                snapRev &+= 1
-            }
-        )
-    }
-
     private var resolvedTint: Color? {
         descriptor.model.tint.flatMap { NvSceneRenderer.color(NvColor($0)) }
     }
 
     @ViewBuilder
-    private var nativePicker: some View {
-        let picker = Picker(selection: makeSelectionBinding()) {
-            if descriptor.model.validSelectedIndex == nil {
-                Text(descriptor.model.placeholder).tag(-1)
-            }
+    private var nativeMenu: some View {
+        #if os(macOS) || os(iOS) || os(visionOS)
+        Menu {
             ForEach(Array(descriptor.model.options.enumerated()), id: \.offset) { idx, opt in
-                Text(opt.label)
-                    .tag(idx)
-                    .disabled(opt.disabled)
+                Button {
+                    dispatchSelection(idx)
+                } label: {
+                    if descriptor.model.validSelectedIndex == idx {
+                        Label(opt.label, systemImage: "checkmark")
+                    } else {
+                        Text(opt.label)
+                    }
+                }
+                .disabled(opt.disabled)
             }
         } label: {
-            EmptyView()
+            HStack(spacing: 6) {
+                Text(descriptor.model.displayText)
+                    .lineLimit(1)
+                    .foregroundStyle(descriptor.model.isShowingPlaceholder ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .labelsHidden()
-
-        #if os(macOS) || os(iOS) || os(visionOS)
-        picker.pickerStyle(.menu)
         #else
-        picker
+        Text(descriptor.model.displayText)
         #endif
     }
 
     var body: some View {
-        let _ = snapRev
         let frame = descriptor.frame
         let outer = descriptor.visibleClip.map { frame.intersection($0) } ?? frame
         let radius = NvOverlayGeometry.clampedCornerRadius(descriptor.borderRadius, in: frame.size)
         let a11yVal = descriptor.accessibilityValue ?? descriptor.model.displayText
 
-        let base = nativePicker
+        let base = nativeMenu
+            .environment(\.layoutDirection, descriptor.isRtl ? .rightToLeft : .leftToRight)
             .tint(resolvedTint)
             .disabled(descriptor.isDisabled)
             .frame(width: frame.width, height: frame.height)
             .nvOverlayChrome(
-                background: descriptor.background,
+                backgroundColor: descriptor.resolvedBackground,
                 borderColor: descriptor.borderColor,
                 borderWidth: descriptor.borderWidth,
                 cornerRadius: radius
@@ -223,10 +217,10 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             coreDisabled: tables.isSubtreeDisabled(nodeIndex),
             isRtl: isRtl,
             background: tables.background(nodeIndex),
+            resolvedBackground: NvSceneRenderer.resolveBackgroundColor(tables, nodeIndex),
             borderColor: tables.borderColor(nodeIndex),
             borderWidth: tables.borderWidth(nodeIndex),
             borderRadius: tables.borderRadius(nodeIndex),
-            explicitZeroRadius: tables.hasExplicitZeroBorderRadius(nodeIndex),
             opacity: opacity,
             accessibilityLabel: a11yLabel ?? model.label,
             accessibilityHint: hint,
@@ -260,14 +254,22 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         let isRtl = tables.scene.facts.layoutDirectionAt(UInt32(idx)) == nvLayoutDirRtl
         let rect = paintContext.rect
         let inner = tables.contentRect(idx, borderBox: rect)
-        let bgColor = tables.background(idx)
-        let hasExplicitBg = bgColor != nil || tables.backgroundFillResourceId(idx) != 0
+        let bgFillColor = NvSceneRenderer.resolveBackgroundColor(tables, idx, store: paintContext.store)
+        let hasExplicitBg = bgFillColor != nil || tables.backgroundFillResourceId(idx) != 0
         let borderColor = tables.borderColor(idx)
         let borderWidth = tables.borderWidth(idx)
         let borderRadius = tables.borderRadius(idx)
         let explicitZero = tables.hasExplicitZeroBorderRadius(idx)
         let nodeOpacity = tables.opacity(idx)
-        let textStyle = tables.textStyle(idx)
+        let explicitTextColor: NvColor? = tables.typography.flatMap { typo in
+            tables.scene.inheritedRow(typo, forNode: idx, field: NvTables.Typography.color)
+                .flatMap { NvColor(typo.color($0, NvTables.Typography.color)) }
+        }
+        let explicitFontSize: CGFloat = tables.typography.flatMap { typo in
+            tables.scene.inheritedRow(typo, forNode: idx, field: NvTables.Typography.fontSize)
+                .flatMap { typo.f32($0, NvTables.Typography.fontSize) }
+                .flatMap { ($0.isFinite && $0 > 0) ? CGFloat($0) : nil }
+        } ?? 14
 
         var ctx = context
         if effectiveDisabled && nodeOpacity >= 1.0 { ctx.opacity *= NvSelectModel.disabledAlpha }
@@ -277,7 +279,7 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             : (explicitZero ? 0 : CGFloat(NvSelectPolicy.selectCornerRadiusPx))
         let radius = NvOverlayGeometry.clampedCornerRadius(rawRadius, in: rect.size)
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
-        if let bg = NvSceneRenderer.color(bgColor) {
+        if let bg = bgFillColor {
             ctx.fill(shape, with: .color(bg))
         }
 
@@ -300,8 +302,8 @@ public final class NvSelectOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             isRtl: isRtl,
             hasExplicitBackground: hasExplicitBg,
             hasExplicitBorder: borderWidth > 0,
-            textColorOverride: textStyle.color,
-            fontSize: textStyle.fontSize > 0 ? textStyle.fontSize : 14,
+            textColorOverride: explicitTextColor,
+            fontSize: explicitFontSize,
             into: &ctx
         )
 

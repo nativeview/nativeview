@@ -18,10 +18,10 @@ public struct NvDatePickerDescriptor: Identifiable, Equatable, Sendable {
     public let minDate: Date?
     public let maxDate: Date?
     public let background: NvColor?
+    public let resolvedBackground: Color?
     public let borderColor: NvColor?
     public let borderWidth: CGFloat
     public let borderRadius: CGFloat
-    public let explicitZeroRadius: Bool
     public let opacity: Double
     public let accessibilityLabel: String
     public let accessibilityHint: String?
@@ -36,10 +36,10 @@ public struct NvDatePickerDescriptor: Identifiable, Equatable, Sendable {
         coreDisabled: Bool,
         isRtl: Bool = false,
         background: NvColor? = nil,
+        resolvedBackground: Color? = nil,
         borderColor: NvColor? = nil,
         borderWidth: CGFloat = 0,
         borderRadius: CGFloat = 0,
-        explicitZeroRadius: Bool = false,
         opacity: Double = 1.0,
         accessibilityLabel: String = "",
         accessibilityHint: String? = nil,
@@ -56,10 +56,10 @@ public struct NvDatePickerDescriptor: Identifiable, Equatable, Sendable {
         self.minDate = model.minDate
         self.maxDate = model.maxDate
         self.background = background
+        self.resolvedBackground = resolvedBackground ?? NvSceneRenderer.color(background)
         self.borderColor = borderColor
         self.borderWidth = borderWidth
         self.borderRadius = borderRadius
-        self.explicitZeroRadius = explicitZeroRadius
         self.opacity = opacity.isFinite ? min(1.0, max(0.0, opacity)) : 1.0
         self.accessibilityLabel = accessibilityLabel
         self.accessibilityHint = accessibilityHint
@@ -120,7 +120,8 @@ internal struct NvSwiftUIDatePickerView: View {
         Group {
             switch (descriptor.minDate, descriptor.maxDate) {
             case let (lo?, hi?):
-                DatePicker("", selection: binding, in: lo...hi, displayedComponents: .date)
+                let range = lo <= hi ? lo...hi : hi...lo
+                DatePicker("", selection: binding, in: range, displayedComponents: .date)
             case let (lo?, nil):
                 DatePicker("", selection: binding, in: lo..., displayedComponents: .date)
             case let (nil, hi?):
@@ -146,11 +147,12 @@ internal struct NvSwiftUIDatePickerView: View {
         let base = nativePicker
             .environment(\.calendar, NvDatePickerModel.utcGregorianCalendar)
             .environment(\.timeZone, NvDatePickerModel.utcTimeZone)
+            .environment(\.layoutDirection, descriptor.isRtl ? .rightToLeft : .leftToRight)
             .tint(resolvedTint)
             .disabled(descriptor.isDisabled)
             .frame(width: frame.width, height: frame.height)
             .nvOverlayChrome(
-                background: descriptor.background,
+                backgroundColor: descriptor.resolvedBackground,
                 borderColor: descriptor.borderColor,
                 borderWidth: descriptor.borderWidth,
                 cornerRadius: radius
@@ -228,10 +230,10 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
             coreDisabled: tables.isSubtreeDisabled(nodeIndex),
             isRtl: isRtl,
             background: tables.background(nodeIndex),
+            resolvedBackground: NvSceneRenderer.resolveBackgroundColor(tables, nodeIndex),
             borderColor: tables.borderColor(nodeIndex),
             borderWidth: tables.borderWidth(nodeIndex),
             borderRadius: tables.borderRadius(nodeIndex),
-            explicitZeroRadius: tables.hasExplicitZeroBorderRadius(nodeIndex),
             opacity: opacity,
             accessibilityLabel: a11yLabel ?? model.label,
             accessibilityHint: hint,
@@ -262,14 +264,22 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
         let isRtl = tables.scene.facts.layoutDirectionAt(UInt32(idx)) == nvLayoutDirRtl
         let rect = paintContext.rect
         let inner = tables.contentRect(idx, borderBox: rect)
-        let bgColor = tables.background(idx)
-        let hasExplicitBg = bgColor != nil || tables.backgroundFillResourceId(idx) != 0
+        let bgFillColor = NvSceneRenderer.resolveBackgroundColor(tables, idx, store: paintContext.store)
+        let hasExplicitBg = bgFillColor != nil || tables.backgroundFillResourceId(idx) != 0
         let borderColor = tables.borderColor(idx)
         let borderWidth = tables.borderWidth(idx)
         let borderRadius = tables.borderRadius(idx)
         let explicitZero = tables.hasExplicitZeroBorderRadius(idx)
         let nodeOpacity = tables.opacity(idx)
-        let textStyle = tables.textStyle(idx)
+        let explicitTextColor: NvColor? = tables.typography.flatMap { typo in
+            tables.scene.inheritedRow(typo, forNode: idx, field: NvTables.Typography.color)
+                .flatMap { NvColor(typo.color($0, NvTables.Typography.color)) }
+        }
+        let explicitFontSize: CGFloat = tables.typography.flatMap { typo in
+            tables.scene.inheritedRow(typo, forNode: idx, field: NvTables.Typography.fontSize)
+                .flatMap { typo.f32($0, NvTables.Typography.fontSize) }
+                .flatMap { ($0.isFinite && $0 > 0) ? CGFloat($0) : nil }
+        } ?? 14
 
         var ctx = context
         if effectiveDisabled && nodeOpacity >= 1.0 { ctx.opacity *= NvDatePickerModel.disabledAlpha }
@@ -279,7 +289,7 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
             : (explicitZero ? 0 : CGFloat(NvDatePickerPolicy.datePickerCornerRadiusPx))
         let radius = NvOverlayGeometry.clampedCornerRadius(rawRadius, in: rect.size)
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
-        if let bg = NvSceneRenderer.color(bgColor) {
+        if let bg = bgFillColor {
             ctx.fill(shape, with: .color(bg))
         }
 
@@ -301,8 +311,8 @@ public final class NvDatePickerOverlayComponent: NvSwiftUIOverlayComponent, Send
             isRtl: isRtl,
             hasExplicitBackground: hasExplicitBg,
             hasExplicitBorder: borderWidth > 0,
-            textColorOverride: textStyle.color,
-            fontSize: textStyle.fontSize > 0 ? textStyle.fontSize : 14,
+            textColorOverride: explicitTextColor,
+            fontSize: explicitFontSize,
             into: &ctx
         )
 

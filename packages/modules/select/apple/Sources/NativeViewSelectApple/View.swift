@@ -7,7 +7,6 @@ public struct NvSelectDisplayView: View {
     public nonisolated let model: NvSelectModel
     public nonisolated let tintOverride: Color?
     public nonisolated let onChange: (@Sendable (Int) -> Void)?
-    @State private var snapRev: UInt = 0
 
     public nonisolated init(
         model: NvSelectModel,
@@ -20,46 +19,44 @@ public struct NvSelectDisplayView: View {
     }
 
     @MainActor
-    internal func makeSelectionBinding() -> Binding<Int> {
-        Binding<Int>(
-            get: {
-                _ = snapRev
-                return model.validSelectedIndex ?? -1
-            },
-            set: { newIdx in
-                if !model.disabled, newIdx >= 0, newIdx < model.options.count, !model.options[newIdx].disabled {
-                    onChange?(newIdx)
-                }
-                snapRev &+= 1
-            }
-        )
+    internal func selectOption(_ index: Int) {
+        guard !model.disabled, index >= 0, index < model.options.count, !model.options[index].disabled else { return }
+        onChange?(index)
     }
 
     public var body: some View {
-        let _ = snapRev
         let tint: Color? = tintOverride ?? model.tint.map {
             Color(.sRGB, red: Double($0.r) / 255.0, green: Double($0.g) / 255.0, blue: Double($0.b) / 255.0, opacity: Double($0.a) / 255.0)
         }
-        let picker = Picker(selection: makeSelectionBinding()) {
-            if model.validSelectedIndex == nil {
-                Text(model.placeholder).tag(-1)
-            }
+        #if os(macOS) || os(iOS) || os(visionOS)
+        Menu {
             ForEach(Array(model.options.enumerated()), id: \.offset) { idx, opt in
-                Text(opt.label)
-                    .tag(idx)
-                    .disabled(opt.disabled)
+                Button {
+                    selectOption(idx)
+                } label: {
+                    if model.validSelectedIndex == idx {
+                        Label(opt.label, systemImage: "checkmark")
+                    } else {
+                        Text(opt.label)
+                    }
+                }
+                .disabled(opt.disabled)
             }
         } label: {
-            EmptyView()
+            HStack(spacing: 6) {
+                Text(model.displayText)
+                    .lineLimit(1)
+                    .foregroundStyle(model.isShowingPlaceholder ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2)
+            }
         }
-        .labelsHidden()
         .disabled(model.disabled)
         .tint(tint)
-
-        #if os(macOS) || os(iOS) || os(visionOS)
-        picker.pickerStyle(.menu)
         #else
-        picker
+        Text(model.displayText)
+            .foregroundStyle(model.isShowingPlaceholder ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
         #endif
     }
 }

@@ -39,8 +39,9 @@ public enum NvSelectOptionsCodec {
 
         func readStr(_ pos: inout Int) -> String? {
             guard pos < wordCount else { return nil }
-            let byteLen = Int(readU32(pos))
-            guard byteLen >= 0, byteLen <= maxStrBytes else { return nil }
+            let rawByteLen = readU32(pos)
+            guard rawByteLen <= UInt32(maxStrBytes) else { return nil }
+            let byteLen = Int(rawByteLen)
             pos += 1
             let strWords = (byteLen + 3) / 4
             guard strWords <= wordCount - pos else { return nil }
@@ -56,8 +57,9 @@ public enum NvSelectOptionsCodec {
             return text
         }
 
-        let count = Int(readU32(0))
-        guard count >= 0, count <= maxOptions else { return nil }
+        let rawCount = readU32(0)
+        guard rawCount <= UInt32(maxOptions) else { return nil }
+        let count = Int(rawCount)
         var out: [NvSelectOption] = []
         out.reserveCapacity(count)
         var pos = 1

@@ -20,6 +20,16 @@ public struct NvDatePickerDisplayView: View {
     }
 
     @MainActor
+    internal func dispatchDateChange(_ newDate: Date) {
+        if !model.disabled, let packed = NvDatePickerModel.packed(from: newDate) {
+            let clamped = model.clamp(packed)
+            if clamped != NvDatePickerModel.dateNone {
+                onChange?(clamped)
+            }
+        }
+    }
+
+    @MainActor
     internal func makeDateBinding() -> Binding<Date> {
         Binding<Date>(
             get: {
@@ -27,12 +37,7 @@ public struct NvDatePickerDisplayView: View {
                 return model.displayDate()
             },
             set: { newDate in
-                if !model.disabled, let packed = NvDatePickerModel.packed(from: newDate) {
-                    let clamped = model.clamp(packed)
-                    if clamped != NvDatePickerModel.dateNone {
-                        onChange?(clamped)
-                    }
-                }
+                dispatchDateChange(newDate)
                 snapRev &+= 1
             }
         )
@@ -45,7 +50,8 @@ public struct NvDatePickerDisplayView: View {
         Group {
             switch (model.minDate, model.maxDate) {
             case let (lo?, hi?):
-                DatePicker("", selection: binding, in: lo...hi, displayedComponents: .date)
+                let range = lo <= hi ? lo...hi : hi...lo
+                DatePicker("", selection: binding, in: range, displayedComponents: .date)
             case let (lo?, nil):
                 DatePicker("", selection: binding, in: lo..., displayedComponents: .date)
             case let (nil, hi?):

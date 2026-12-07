@@ -160,7 +160,7 @@ void test_native_select_props_placeholder_disabled_opacity_focusable_and_a11y() 
     b.patch(kSelectSlot, 6u, set_field(row, NV_TABLE_SELECT_OPTIONS, 12u), row);
   }
 
-  // Node 7: core Interaction.disabled=true.
+  // Node 7: core Interaction.disabled=true + RTL layout direction.
   {
     std::array<uint32_t, NV_TABLE_SELECT_WORDS> row{};
     std::copy(std::begin(NV_TABLE_SELECT_DEFAULTS), std::end(NV_TABLE_SELECT_DEFAULTS), row.begin());
@@ -169,6 +169,10 @@ void test_native_select_props_placeholder_disabled_opacity_focusable_and_a11y() 
     std::copy(std::begin(NV_TABLE_INTERACTION_DEFAULTS), std::end(NV_TABLE_INTERACTION_DEFAULTS), inter.begin());
     b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_INTERACTION_KEY}), 7u,
             set_field(inter, NV_TABLE_INTERACTION_DISABLED, 1u), inter);
+    std::array<uint32_t, NV_TABLE_LAYOUT_WORDS> lay{};
+    std::copy(std::begin(NV_TABLE_LAYOUT_DEFAULTS), std::end(NV_TABLE_LAYOUT_DEFAULTS), lay.begin());
+    b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_LAYOUT_KEY}), 7u,
+            set_field(lay, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL), lay);
   }
 
   b.set_children(1u, {2u, 3u, 4u, 6u, 7u});
@@ -213,6 +217,8 @@ void test_native_select_props_placeholder_disabled_opacity_focusable_and_a11y() 
 
   NSPopUpButton *p7 = (NSPopUpButton *)[v nativeViewForNodeId:7u];
   EXPECT([p7 isKindOfClass:[NSPopUpButton class]] && p7.enabled == NO);
+  EXPECT(p7.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft);
+  EXPECT(p2.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionLeftToRight);
 }
 
 struct RecordedSelectEvent {
@@ -227,6 +233,9 @@ struct LiveSelectApp {
   static constexpr uint32_t kCompositeChild = 4u;
   static constexpr uint32_t kHiddenChildSelect = 5u;
   static constexpr uint32_t kHiddenChild = 6u;
+  static constexpr uint32_t kAncestor = 7u;
+  static constexpr uint32_t kAncestorChild = 8u;
+  static constexpr uint32_t kSelfDestruct = 9u;
 
   enum class Step : uint8_t {
     Initial = 0,
@@ -234,6 +243,9 @@ struct LiveSelectApp {
     UpdateOptionsResource,
     DisableSelect,
     EnableAndClearLabel,
+    ToggleAncestorDisabledOn,
+    ToggleAncestorDisabledOff,
+    RemoveSelfDestruct,
     RemoveCompositeChild,
     ShowHiddenChild,
     RehideHiddenChild,
@@ -277,7 +289,8 @@ struct LiveSelectApp {
           {"b", "Beta", true},
           {"c", "Gamma", false},
       }));
-      b.create_nodes({1u, kSelect, kComposite, kCompositeChild, kHiddenChildSelect, kHiddenChild});
+      b.create_nodes({1u, kSelect, kComposite, kCompositeChild, kHiddenChildSelect, kHiddenChild,
+                      kAncestor, kAncestorChild, kSelfDestruct});
 
       std::array<uint32_t, NV_TABLE_SELECT_WORDS> row{};
       std::copy(std::begin(NV_TABLE_SELECT_DEFAULTS), std::end(NV_TABLE_SELECT_DEFAULTS), row.begin());
@@ -299,7 +312,12 @@ struct LiveSelectApp {
               set_field(hidden_lay, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_NONE), hidden_lay);
       b.set_children(kHiddenChildSelect, {kHiddenChild});
 
-      b.set_children(1u, {kSelect, kComposite, kHiddenChildSelect});
+      b.patch(kSelectSlot, kAncestorChild, m, row);
+      b.set_children(kAncestor, {kAncestorChild});
+
+      b.patch(kSelectSlot, kSelfDestruct, m, row);
+
+      b.set_children(1u, {kSelect, kComposite, kHiddenChildSelect, kAncestor, kSelfDestruct});
     } else if (app->step == Step::SyncSelection) {
       std::array<uint32_t, NV_TABLE_SELECT_WORDS> row{};
       std::copy(std::begin(NV_TABLE_SELECT_DEFAULTS), std::end(NV_TABLE_SELECT_DEFAULTS), row.begin());
@@ -336,6 +354,18 @@ struct LiveSelectApp {
                          set_field(row, NV_TABLE_SELECT_DISABLED, 0u);
       b.patch(kSelectSlot, kSelect, m, row);
       b.set_string(kSelectSlot, kSelect, NV_TABLE_SELECT_LABEL.word, "");
+    } else if (app->step == Step::ToggleAncestorDisabledOn) {
+      std::array<uint32_t, NV_TABLE_INTERACTION_WORDS> inter{};
+      std::copy(std::begin(NV_TABLE_INTERACTION_DEFAULTS), std::end(NV_TABLE_INTERACTION_DEFAULTS), inter.begin());
+      b.patch(slot(NV_TABLE_INTERACTION_KEY), kAncestor,
+              set_field(inter, NV_TABLE_INTERACTION_DISABLED, 1u), inter);
+    } else if (app->step == Step::ToggleAncestorDisabledOff) {
+      std::array<uint32_t, NV_TABLE_INTERACTION_WORDS> inter{};
+      std::copy(std::begin(NV_TABLE_INTERACTION_DEFAULTS), std::end(NV_TABLE_INTERACTION_DEFAULTS), inter.begin());
+      b.patch(slot(NV_TABLE_INTERACTION_KEY), kAncestor,
+              set_field(inter, NV_TABLE_INTERACTION_DISABLED, 0u), inter);
+    } else if (app->step == Step::RemoveSelfDestruct) {
+      b.set_children(1u, {kSelect, kComposite, kHiddenChildSelect, kAncestor}).remove_nodes({kSelfDestruct});
     } else if (app->step == Step::RemoveCompositeChild) {
       b.set_children(kComposite, {}).remove_nodes({kCompositeChild});
     } else if (app->step == Step::ShowHiddenChild) {
@@ -362,6 +392,9 @@ struct LiveSelectApp {
         if (nid == kSelect && ev.event == NV_SELECT_EVENT_CHANGE && app->auto_sync) {
           app->selected_index = static_cast<int32_t>(ev.payload[0]);
           app->step = Step::SyncSelection;
+          app->dirty = true;
+        } else if (nid == kSelfDestruct && ev.event == NV_SELECT_EVENT_CHANGE) {
+          app->step = Step::RemoveSelfDestruct;
           app->dirty = true;
         }
       }
@@ -454,6 +487,22 @@ void test_live_select_events_snapback_resource_update_and_child_swaps() {
   step_live_app(v, LiveSelectApp::Step::EnableAndClearLabel);
   EXPECT(popUp.enabled);
   EXPECT(popUp.accessibilityLabel == nil);
+
+  // 6b. Dynamic frame N+1 ancestor Interaction::disabled toggle re-syncs child NSPopUpButton without touching child row.
+  NSPopUpButton *ancChild = (NSPopUpButton *)[v nativeViewForNodeId:LiveSelectApp::kAncestorChild];
+  EXPECT([ancChild isKindOfClass:[NSPopUpButton class]] && ancChild.enabled == YES && ancChild.accessibilityEnabled == YES);
+  step_live_app(v, LiveSelectApp::Step::ToggleAncestorDisabledOn);
+  EXPECT(ancChild.enabled == NO && ancChild.accessibilityEnabled == NO);
+  step_live_app(v, LiveSelectApp::Step::ToggleAncestorDisabledOff);
+  EXPECT(ancChild.enabled == YES && ancChild.accessibilityEnabled == YES);
+
+  // 6c. Synchronous node removal inside Change dispatch leaves target invalidated without UAF on snapback.
+  NSPopUpButton *selfDestruct = (NSPopUpButton *)[v nativeViewForNodeId:LiveSelectApp::kSelfDestruct];
+  EXPECT([selfDestruct isKindOfClass:[NSPopUpButton class]]);
+  [selfDestruct selectItemAtIndex:0];
+  EXPECT([selfDestruct sendAction:selfDestruct.action to:selfDestruct.target]);
+  EXPECT([v nativeViewForNodeId:LiveSelectApp::kSelfDestruct] == nil);
+  EXPECT(selfDestruct.target == nil);
 
   // 7. Visual children guard + dynamic child removal and display:none swaps.
   NSView *composite = [v nativeViewForNodeId:LiveSelectApp::kComposite];

@@ -130,6 +130,11 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
 @property (nonatomic, assign) BOOL syncing;
 @property (nonatomic, assign) int32_t controlledIndex;
 @property (nonatomic, copy) NSString *placeholderText;
+#if !TARGET_OS_OSX
+@property (nonatomic, assign) BOOL menuBuilt;
+@property (nonatomic, assign) int32_t lastAppliedIndex;
+@property (nonatomic, copy, nullable) NSString *lastAppliedPlaceholder;
+#endif
 
 - (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId;
 - (void)invalidate;
@@ -151,6 +156,11 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
     _interactive = YES;
     _controlledIndex = -1;
     _placeholderText = @"";
+#if !TARGET_OS_OSX
+    _menuBuilt = NO;
+    _lastAppliedIndex = -2;
+    _lastAppliedPlaceholder = nil;
+#endif
   }
   return self;
 }
@@ -160,6 +170,11 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
   _nodeId = 0u;
   _interactive = NO;
   _syncing = NO;
+#if !TARGET_OS_OSX
+  _menuBuilt = NO;
+  _lastAppliedIndex = -2;
+  _lastAppliedPlaceholder = nil;
+#endif
   options_.clear();
 }
 
@@ -203,6 +218,7 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
       !options_[static_cast<size_t>(chosen)].disabled) {
     [self _dispatchSelectIndex:static_cast<uint32_t>(chosen)];
   }
+  if (self.nodeId == 0u) return;
   // Controlled snapback: restore `controlledIndex` if Rust rejected/ignored the selection.
   [self syncPopUpSelection:popUp];
 }
@@ -212,15 +228,17 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
   self.syncing = YES;
   const int32_t sel = self.controlledIndex;
   const bool hasValid = sel >= 0 && static_cast<size_t>(sel) < options_.size();
+  NSString *ph = self.placeholderText != nil ? self.placeholderText : @"";
   NSString *displayTitle = hasValid
       ? nv::select::apple::nsstring_from_sv(options_[static_cast<size_t>(sel)].label)
-      : (self.placeholderText != nil ? self.placeholderText : @"");
+      : ph;
 
   if (@available(iOS 15.0, *)) {
     UIButtonConfiguration *cfg = button.configuration != nil
         ? [button.configuration copy]
         : [UIButtonConfiguration plainButtonConfiguration];
     cfg.title = displayTitle;
+    cfg.baseForegroundColor = hasValid ? nil : [UIColor placeholderTextColor];
     UIImageSymbolConfiguration *symCfg = [UIImageSymbolConfiguration configurationWithScale:UIImageSymbolScaleSmall];
     cfg.image = [UIImage systemImageNamed:@"chevron.up.chevron.down" withConfiguration:symCfg];
     cfg.imagePlacement = NSDirectionalRectEdgeTrailing;
@@ -229,6 +247,7 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
     button.changesSelectionAsPrimaryAction = NO;
   } else {
     [button setTitle:displayTitle forState:UIControlStateNormal];
+    [button setTitleColor:(hasValid ? nil : [UIColor placeholderTextColor]) forState:UIControlStateNormal];
   }
 
   if (@available(iOS 14.0, *)) {
@@ -257,6 +276,9 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
     button.menu = [UIMenu menuWithTitle:@"" children:actions];
     button.showsMenuAsPrimaryAction = YES;
   }
+  self.menuBuilt = YES;
+  self.lastAppliedIndex = sel;
+  self.lastAppliedPlaceholder = ph;
   self.syncing = NO;
 }
 
@@ -265,6 +287,7 @@ bool select_options_equal(const std::vector<SelectOption> &a, const std::vector<
   if (static_cast<size_t>(index) < options_.size() && !options_[index].disabled) {
     [self _dispatchSelectIndex:index];
   }
+  if (self.nodeId == 0u) return;
   // Controlled snapback: restore `controlledIndex` title & checkmark state if Rust rejected the update.
   [self syncButtonAppearanceAndMenu:button];
 }
@@ -400,7 +423,10 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
     props.selected_index = row.i32(NV_TABLE_SELECT_SELECTED_INDEX);
     props.placeholder = row.str(NV_TABLE_SELECT_PLACEHOLDER, *ctx.scene);
     const bool core_disabled = ctx.view_data != nullptr && ctx.view_data->semantics.disabled;
-    const bool subtree_disabled = nv::host::is_subtree_disabled(*ctx.scene, ctx.node_index);
+    const bool subtree_disabled = ctx.tables != nullptr
+        ? nv::host::is_subtree_disabled(*ctx.scene, ctx.tables->interaction, ctx.node_index)
+        : nv::host::is_subtree_disabled(*ctx.scene, ctx.node_index);
+    const bool is_rtl = ctx.scene->layout_direction(ctx.node_index) == NV_LAYOUT_DIR_RTL;
     props.disabled = row.boolean(NV_TABLE_SELECT_DISABLED) || core_disabled || subtree_disabled;
     props.label = row.str(NV_TABLE_SELECT_LABEL, *ctx.scene);
     if (const auto c = row.opt_color(NV_TABLE_SELECT_TINT)) props.tint = c->packed;
@@ -465,6 +491,8 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
         [target syncPopUpSelection:popUp];
       }
       popUp.enabled = interactive ? YES : NO;
+      popUp.userInterfaceLayoutDirection = is_rtl ? NSUserInterfaceLayoutDirectionRightToLeft
+                                                  : NSUserInterfaceLayoutDirectionLeftToRight;
       popUp.contentTintColor = props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : nil;
       popUp.refusesFirstResponder = (sem != nullptr && !sem->focusable) ? YES : NO;
       apply_select_accessibility(popUp, sem, props, interactive);
@@ -474,6 +502,8 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
       UIButton *btn = (UIButton *)view;
       btn.tag = static_cast<NSInteger>(ctx.node_id);
       btn.enabled = interactive ? YES : NO;
+      btn.semanticContentAttribute = is_rtl ? UISemanticContentAttributeForceRightToLeft
+                                            : UISemanticContentAttributeForceLeftToRight;
       btn.tintColor = props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : nil;
       const BOOL hit =
           (ctx.view_data == nullptr || (!ctx.view_data->style.pointer_events_none && ctx.view_data->style.visible))
@@ -481,7 +511,11 @@ class SelectViewComponent final : public nv::apple::NativeViewComponent {
               : NO;
       btn.userInteractionEnabled = hit;
       if (target != nil) {
-        [target syncButtonAppearanceAndMenu:btn];
+        const bool placeholder_changed = target.lastAppliedPlaceholder == nil ||
+                                         ![target.lastAppliedPlaceholder isEqualToString:target.placeholderText];
+        if (options_changed || !target.menuBuilt || target.lastAppliedIndex != valid_index || placeholder_changed) {
+          [target syncButtonAppearanceAndMenu:btn];
+        }
       }
       apply_select_accessibility(btn, sem, props, interactive);
     }

@@ -4,90 +4,40 @@
 #import <nv/apple/component_view_base.h>
 
 #include <nv/date_picker/nv_date_picker_tables.generated.h>
+#include <nv/date_picker/state.hpp>
 #include <nv/host/bound_table.hpp>
 #include <nv/paint_helpers.hpp>
 
 #include <cstdint>
-#include <cstdio>
 #include <memory>
 #include <string_view>
 #include <unordered_map>
-#include <utility>
 
 namespace nv::date_picker::apple {
 
 namespace {
 
-constexpr int32_t kDateNone = 0;
-constexpr int32_t kMinYear = 1;
-constexpr int32_t kMaxYear = 9999;
-
-constexpr bool is_leap_year(int32_t y) noexcept {
-  return (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
-}
-
-constexpr int32_t days_in_month(int32_t y, int32_t m) noexcept {
-  switch (m) {
-    case 1: case 3: case 5: case 7: case 8: case 10: case 12: return 31;
-    case 4: case 6: case 9: case 11: return 30;
-    case 2: return is_leap_year(y) ? 29 : 28;
-    default: return 0;
-  }
-}
-
-constexpr int32_t pack_civil_date(int32_t y, int32_t m, int32_t d) noexcept {
-  if (y < kMinYear || y > kMaxYear || m < 1 || m > 12) return kDateNone;
-  const int32_t dim = days_in_month(y, m);
-  if (d < 1 || d > dim) return kDateNone;
-  return y * 10000 + m * 100 + d;
-}
-
-constexpr bool unpack_civil_date(int32_t packed, int32_t &y, int32_t &m, int32_t &d) noexcept {
-  if (packed <= 0) return false;
-  const int32_t cy = packed / 10000;
-  const int32_t cm = (packed / 100) % 100;
-  const int32_t cd = packed % 100;
-  if (pack_civil_date(cy, cm, cd) != packed) return false;
-  y = cy;
-  m = cm;
-  d = cd;
-  return true;
-}
-
-constexpr std::pair<int32_t, int32_t> normalize_bounds(int32_t min_val, int32_t max_val) noexcept {
-  int32_t y = 0, m = 0, d = 0;
-  const int32_t lo = unpack_civil_date(min_val, y, m, d) ? min_val : kDateNone;
-  const int32_t hi = unpack_civil_date(max_val, y, m, d) ? max_val : kDateNone;
-  if (lo != kDateNone && hi != kDateNone && lo > hi) return {hi, lo};
-  return {lo, hi};
-}
-
-constexpr int32_t clamp_civil_date(int32_t val, int32_t min_val, int32_t max_val) noexcept {
-  int32_t y = 0, m = 0, d = 0;
-  if (!unpack_civil_date(val, y, m, d)) return kDateNone;
-  const auto [lo, hi] = normalize_bounds(min_val, max_val);
-  int32_t out = val;
-  if (lo != kDateNone && out < lo) out = lo;
-  if (hi != kDateNone && out > hi) out = hi;
-  return out;
-}
-
 NSCalendar *utc_gregorian_calendar() {
-  NSCalendar *cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
-  cal.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+  static NSCalendar *cal = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    cal.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+  });
   return cal;
 }
 
 NSDate *_Nullable nsdate_from_packed(int32_t packed, NSInteger hour, NSInteger minute, NSInteger second) {
-  int32_t y = 0, m = 0, d = 0;
-  if (!unpack_civil_date(packed, y, m, d)) return nil;
+  const auto civil = nv::date_picker::unpack_date(packed);
+  if (!civil) return nil;
   NSCalendar *cal = utc_gregorian_calendar();
   NSDateComponents *dc = [[NSDateComponents alloc] init];
   dc.calendar = cal;
   dc.timeZone = cal.timeZone;
-  dc.year = y;
-  dc.month = m;
-  dc.day = d;
+  dc.era = 1;
+  dc.year = civil->year;
+  dc.month = civil->month;
+  dc.day = civil->day;
   dc.hour = hour;
   dc.minute = minute;
   dc.second = second;
@@ -95,28 +45,33 @@ NSDate *_Nullable nsdate_from_packed(int32_t packed, NSInteger hour, NSInteger m
 }
 
 int32_t packed_from_nsdate(NSDate *_Nullable date) noexcept {
-  if (date == nil) return kDateNone;
+  if (date == nil) return nv::date_picker::kDateNone;
   NSCalendar *cal = utc_gregorian_calendar();
-  NSDateComponents *dc = [cal components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay) fromDate:date];
-  return pack_civil_date(static_cast<int32_t>(dc.year), static_cast<int32_t>(dc.month), static_cast<int32_t>(dc.day));
+  NSDateComponents *dc =
+      [cal components:(NSCalendarUnitEra | NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay)
+             fromDate:date];
+  if (dc.era != 1 || dc.month < 1 || dc.month > 12 || dc.day < 1 || dc.day > 31) {
+    return nv::date_picker::kDateNone;
+  }
+  return nv::date_picker::pack_date(
+             static_cast<int32_t>(dc.year), static_cast<uint8_t>(dc.month), static_cast<uint8_t>(dc.day))
+      .value_or(nv::date_picker::kDateNone);
 }
 
 NSDate *display_nsdate_for(int32_t packed, int32_t lo, int32_t hi) {
-  int32_t target = clamp_civil_date(packed, lo, hi);
-  if (target == kDateNone) {
+  int32_t target = nv::date_picker::clamp_date(packed, lo, hi);
+  if (target == nv::date_picker::kDateNone) {
     const int32_t today = packed_from_nsdate([NSDate date]);
-    target = clamp_civil_date(today != kDateNone ? today : 20000101, lo, hi);
+    target = nv::date_picker::clamp_date(today != nv::date_picker::kDateNone ? today : 20000101, lo, hi);
   }
   NSDate *d = nsdate_from_packed(target, 12, 0, 0);
   return d != nil ? d : [NSDate dateWithTimeIntervalSinceReferenceDate:0];
 }
 
 NSString *_Nullable format_iso_nsstring(int32_t packed) {
-  int32_t y = 0, m = 0, d = 0;
-  if (!unpack_civil_date(packed, y, m, d)) return nil;
-  char buf[16]{};
-  std::snprintf(buf, sizeof(buf), "%04d-%02d-%02d", y, m, d);
-  return [NSString stringWithUTF8String:buf];
+  char buf[10]{};
+  if (!nv::date_picker::format_iso_date(packed, buf)) return nil;
+  return [[NSString alloc] initWithBytes:buf length:sizeof(buf) encoding:NSUTF8StringEncoding];
 }
 
 }  // namespace
@@ -205,10 +160,11 @@ NSString *_Nullable format_iso_nsstring(int32_t packed) {
   NSDatePicker *picker = [sender isKindOfClass:[NSDatePicker class]] ? (NSDatePicker *)sender : nil;
   if (picker == nil) return;
   const int32_t raw = nv::date_picker::apple::packed_from_nsdate(picker.dateValue);
-  const int32_t clamped = nv::date_picker::apple::clamp_civil_date(raw, self.minDatePacked, self.maxDatePacked);
-  if (self.interactive && clamped != nv::date_picker::apple::kDateNone) {
+  const int32_t clamped = nv::date_picker::clamp_date(raw, self.minDatePacked, self.maxDatePacked);
+  if (self.interactive && clamped != nv::date_picker::kDateNone) {
     [self _dispatchPackedDate:clamped];
   }
+  if (self.nodeId == 0u) return;
   // Controlled snapback: restore `controlledDate` if Rust rejected or clamped the update.
   NSDate *expected = nv::date_picker::apple::display_nsdate_for(
       self.controlledDate, self.minDatePacked, self.maxDatePacked);
@@ -223,10 +179,11 @@ NSString *_Nullable format_iso_nsstring(int32_t packed) {
 - (void)handleDatePickerAction:(UIDatePicker *)sender {
   if (self.syncing || sender == nil) return;
   const int32_t raw = nv::date_picker::apple::packed_from_nsdate(sender.date);
-  const int32_t clamped = nv::date_picker::apple::clamp_civil_date(raw, self.minDatePacked, self.maxDatePacked);
-  if (self.interactive && clamped != nv::date_picker::apple::kDateNone) {
+  const int32_t clamped = nv::date_picker::clamp_date(raw, self.minDatePacked, self.maxDatePacked);
+  if (self.interactive && clamped != nv::date_picker::kDateNone) {
     [self _dispatchPackedDate:clamped];
   }
+  if (self.nodeId == 0u) return;
   // Controlled snapback: restore `controlledDate` if Rust rejected or clamped the update.
   NSDate *expected = nv::date_picker::apple::display_nsdate_for(
       self.controlledDate, self.minDatePacked, self.maxDatePacked);
@@ -363,14 +320,17 @@ class DatePickerViewComponent final : public nv::apple::NativeViewComponent {
     props.min = row.i32(NV_TABLE_DATE_PICKER_MIN);
     props.max = row.i32(NV_TABLE_DATE_PICKER_MAX);
     const bool core_disabled = ctx.view_data != nullptr && ctx.view_data->semantics.disabled;
-    const bool subtree_disabled = nv::host::is_subtree_disabled(*ctx.scene, ctx.node_index);
+    const bool subtree_disabled = ctx.tables != nullptr
+        ? nv::host::is_subtree_disabled(*ctx.scene, ctx.tables->interaction, ctx.node_index)
+        : nv::host::is_subtree_disabled(*ctx.scene, ctx.node_index);
+    const bool is_rtl = ctx.scene->layout_direction(ctx.node_index) == NV_LAYOUT_DIR_RTL;
     props.disabled = row.boolean(NV_TABLE_DATE_PICKER_DISABLED) || core_disabled || subtree_disabled;
     props.placeholder = row.str(NV_TABLE_DATE_PICKER_PLACEHOLDER, *ctx.scene);
     props.label = row.str(NV_TABLE_DATE_PICKER_LABEL, *ctx.scene);
     if (const auto c = row.opt_color(NV_TABLE_DATE_PICKER_TINT)) props.tint = c->packed;
 
-    const auto [lo, hi] = normalize_bounds(props.min, props.max);
-    const int32_t clamped = clamp_civil_date(props.value, lo, hi);
+    const auto [lo, hi] = nv::date_picker::normalize_date_bounds(props.min, props.max);
+    const int32_t clamped = nv::date_picker::clamp_date(props.value, lo, hi);
     const bool interactive = !props.disabled;
 
     NvAppleDatePickerTarget *target = nil;
@@ -401,6 +361,9 @@ class DatePickerViewComponent final : public nv::apple::NativeViewComponent {
 
     NSDate *minNS = nsdate_from_packed(lo, 0, 0, 0);
     NSDate *maxNS = nsdate_from_packed(hi, 23, 59, 59);
+    if (minNS != nil && maxNS != nil && [minNS compare:maxNS] == NSOrderedDescending) {
+      std::swap(minNS, maxNS);
+    }
     NSDate *valNS = display_nsdate_for(clamped, lo, hi);
 
 #if TARGET_OS_OSX
@@ -416,6 +379,8 @@ class DatePickerViewComponent final : public nv::apple::NativeViewComponent {
       picker.maxDate = maxNS;
       if (target != nil) target.syncing = NO;
       picker.enabled = interactive ? YES : NO;
+      picker.userInterfaceLayoutDirection = is_rtl ? NSUserInterfaceLayoutDirectionRightToLeft
+                                                   : NSUserInterfaceLayoutDirectionLeftToRight;
       picker.textColor = props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : NSColor.controlTextColor;
       picker.refusesFirstResponder = (sem != nullptr && !sem->focusable) ? YES : NO;
       apply_date_picker_accessibility(picker, sem, props, interactive, clamped);
@@ -432,6 +397,8 @@ class DatePickerViewComponent final : public nv::apple::NativeViewComponent {
       picker.maximumDate = maxNS;
       if (target != nil) target.syncing = NO;
       picker.enabled = interactive ? YES : NO;
+      picker.semanticContentAttribute = is_rtl ? UISemanticContentAttributeForceRightToLeft
+                                               : UISemanticContentAttributeForceLeftToRight;
       picker.tintColor = props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : nil;
       const BOOL hit =
           (ctx.view_data == nullptr || (!ctx.view_data->style.pointer_events_none && ctx.view_data->style.visible))

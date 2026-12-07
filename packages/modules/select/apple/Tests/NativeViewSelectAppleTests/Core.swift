@@ -90,6 +90,24 @@ final class NativeViewSelectAppleTests: XCTestCase {
             UInt8(truncatingIfNeeded: overCount >> 24),
         ]))
 
+        // Rejected: count >= 0x8000_0000 and 0xFFFF_FFFF (must not trap Int(UInt32) on 32-bit watchOS).
+        XCTAssertNil(NvSelectOptionsCodec.decode(bytes: [0x00, 0x00, 0x00, 0x80]))
+        XCTAssertNil(NvSelectOptionsCodec.decode(bytes: [0xFF, 0xFF, 0xFF, 0xFF]))
+
+        // Rejected: string length >= 0x8000_0000 and 0xFFFF_FFFF inside option record.
+        XCTAssertNil(NvSelectOptionsCodec.decode(bytes: [
+            1, 0, 0, 0,          // count = 1
+            0, 0, 0, 0,          // flags = 0
+            0x00, 0x00, 0x00, 0x80, // value_len = 0x8000_0000
+            0, 0, 0, 0,
+        ]))
+        XCTAssertNil(NvSelectOptionsCodec.decode(bytes: [
+            1, 0, 0, 0,          // count = 1
+            0, 0, 0, 0,          // flags = 0
+            0, 0, 0, 0,          // value_len = 0
+            0xFF, 0xFF, 0xFF, 0xFF, // label_len = 0xFFFF_FFFF
+        ]))
+
         // Rejected: unknown flag bits.
         var badFlags = encoded
         badFlags[4] = 0b10
@@ -230,7 +248,7 @@ final class NativeViewSelectAppleTests: XCTestCase {
 
     #if canImport(SwiftUI)
     @MainActor
-    func testDisplayViewBindingGuardsDisabledOptionsAndSnapsBack() {
+    func testDisplayViewGuardsDisabledOptionsAndRendersCleanly() {
         final class Box: @unchecked Sendable { var values: [Int] = [] }
         let emitted = Box()
         let model = NvSelectModel(
@@ -243,12 +261,14 @@ final class NativeViewSelectAppleTests: XCTestCase {
             placeholder: "Choose"
         )
         let view = NvSelectDisplayView(model: model, onChange: { emitted.values.append($0) })
-        let binding = view.makeSelectionBinding()
-        XCTAssertEqual(binding.wrappedValue, 0)
-        binding.wrappedValue = 1 // disabled option blocked
-        binding.wrappedValue = 2 // valid option forwarded
+        view.selectOption(1)  // disabled option blocked
+        view.selectOption(-1) // out-of-range blocked
+        view.selectOption(99) // out-of-range blocked
+        view.selectOption(2)  // valid option forwarded
         XCTAssertEqual(emitted.values, [2])
-        XCTAssertEqual(binding.wrappedValue, 0, "controlled binding getter snaps back to model index")
+        let renderer = ImageRenderer(content: view.frame(width: 180, height: 36))
+        renderer.scale = 1
+        XCTAssertNotNil(renderer.cgImage)
     }
     #endif
 }

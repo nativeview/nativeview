@@ -102,8 +102,8 @@ public struct NvRuntimeTables {
         interaction = scene.table(key: NvTables.Interaction.key)
     }
 
-    public init(scene: NvScene, components: NvSwiftUIComponentRegistry?) {
-        self.init(scene: scene, boundComponents: components?.bind(scene: scene))
+    public init(scene: NvScene, components: NvSwiftUIComponentRegistry?, resourceLookup: ((UInt32, Key64, NvScene) -> [UInt8]?)? = nil) {
+        self.init(scene: scene, boundComponents: components?.bind(scene: scene), resourceLookup: resourceLookup)
     }
 
     /// Kind-checked flat module resource lookup (e.g. `nv.res.select_options`) routed through the owning store.
@@ -205,9 +205,11 @@ public struct NvRuntimeTables {
     public func hasExplicitZeroBorderRadius(_ i: Int) -> Bool {
         guard let visual, let r = row(visual, i) else { return false }
         let br = visual.f32(r, NvTables.Visual.borderRadius) ?? 0
-        return br == 0 && background(i) == nil && backgroundFillResourceId(i) == 0 && borderWidth(i) <= 0
+        return br == 0 && background(i) == nil && borderColor(i) == nil && borderWidth(i) <= 0
             && opacity(i) >= 1.0 && visual.i32(r, NvTables.Visual.zIndex) == nil
-            && (visual.u32(r, NvTables.Visual.boxShadows) ?? 0) == 0 && outlineWidth(i) <= 0
+            && (visual.enumValue(r, NvTables.Visual.isolation) ?? 0) == 0 && !cornerCurveContinuous(i)
+            && (visual.u32(r, NvTables.Visual.boxShadows) ?? 0) == 0 && backgroundFillResourceId(i) == 0
+            && clipPathResourceId(i) == 0 && outlineColor(i) == nil && outlineWidth(i) <= 0 && outlineOffset(i) == 0
             && (visual.enumValue(r, NvTables.Visual.visibility) ?? 0) == NvVisibility.inherit.rawValue
             && (visual.enumValue(r, NvTables.Visual.overflowX) ?? 0) == NvOverflow.visible.rawValue
             && (visual.enumValue(r, NvTables.Visual.overflowY) ?? 0) == NvOverflow.visible.rawValue

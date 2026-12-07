@@ -27,10 +27,10 @@ public enum NvSceneRenderer {
         }
     }
 
-    private static func resolveBackgroundColor(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore) -> Color? {
+    public static func resolveBackgroundColor(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore? = nil) -> Color? {
         let fillRes = t.backgroundFillResourceId(i)
         if fillRes != 0,
-           let bytes = store.flatResource(fillRes, kind: NvBackgroundFillView.resourceKind, in: t.scene),
+           let bytes = t.flatResource(fillRes, kind: NvBackgroundFillView.resourceKind) ?? store?.flatResource(fillRes, kind: NvBackgroundFillView.resourceKind, in: t.scene),
            let fill = NvBackgroundFillView.decode(bytes)
         {
             switch fill {

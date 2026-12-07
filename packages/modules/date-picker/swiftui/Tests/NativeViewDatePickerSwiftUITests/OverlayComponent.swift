@@ -75,15 +75,14 @@ final class NvDatePickerOverlayComponentTests: XCTestCase {
         XCTAssertEqual(a11y[both]?.value, "2026-06-15")
         XCTAssertEqual(a11y[minOnly]?.value, "Select date")
 
-        // Binding setter clamps out-of-range dates, dispatches exact YYYYMMDD in p0, snaps back, and blocks disabled nodes.
+        // Dispatch clamps out-of-range dates, emits exact YYYYMMDD in p0, and blocks disabled nodes (zero @State warnings).
         d.dispatchedBatches.removeAll()
         let v0 = NvSwiftUIDatePickerView(descriptor: pickers[0], controller: controller)
-        let b0 = v0.makeDateBinding()
-        XCTAssertEqual(NvDatePickerModel.packed(from: b0.wrappedValue), 20260615)
-        b0.wrappedValue = try XCTUnwrap(NvDatePickerModel.date(fromPacked: 20260901))
-        XCTAssertEqual(NvDatePickerModel.packed(from: b0.wrappedValue), 20260615, "controlled binding snaps back")
-        NvSwiftUIDatePickerView(descriptor: pickers[3], controller: controller).makeDateBinding().wrappedValue =
+        XCTAssertEqual(NvDatePickerModel.packed(from: pickers[0].model.displayDate()), 20260615)
+        v0.dispatchDateChange(try XCTUnwrap(NvDatePickerModel.date(fromPacked: 20260901)))
+        NvSwiftUIDatePickerView(descriptor: pickers[3], controller: controller).dispatchDateChange(
             try XCTUnwrap(NvDatePickerModel.date(fromPacked: 20260505))
+        )
 
         let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .tableEvent }
         XCTAssertEqual(emitted.count, 1)
@@ -149,7 +148,7 @@ final class NvDatePickerOverlayComponentTests: XCTestCase {
         let mounted = controller.store.datePickers()
         XCTAssertEqual(mounted.map(\.id), [rtlDp])
         XCTAssertTrue(mounted[0].isRtl)
-        XCTAssertTrue(mounted[0].explicitZeroRadius)
+        XCTAssertEqual(controller.store.withTables { $0.hasExplicitZeroBorderRadius(rtlDp.index) }, true)
 
         // RTL mirrors red calendar glyph to the left side of the trigger box.
         let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 220, height: 120))
@@ -157,5 +156,29 @@ final class NvDatePickerOverlayComponentTests: XCTestCase {
         let rightInterior = nvCountPixels(cg, in: CGRect(x: 140, y: 66, width: 24, height: 24)) { r, g, b, _ in r > 160 && g < 100 && b < 100 }
         XCTAssertGreaterThan(leftIcon, 8, "RTL date picker must paint calendar icon on the left")
         XCTAssertEqual(rightInterior, 0, "RTL date picker must not paint calendar icon on the right")
+
+        // 1582 Julian–Gregorian gap bounds render cleanly without ClosedRange crash, and Visual::background_fill paints.
+        d.resources[42] = (NvBackgroundFillView.resourceKind.value, nvPackU32Words([0, Rgba.pack(20, 40, 230)]))
+        d.edit(NvTables.Visual.key, words: NvTables.Visual.words, sparse: false, defaults: NvTables.Visual.defaults, rtlDp) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.borderRadius, Float(0).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.outlineOffset, Float(2).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.backgroundFill, 42)
+        }
+        d.edit(NvDatePickerTables.DatePicker.key, words: NvDatePickerTables.DatePicker.words, sparse: true, defaults: NvDatePickerTables.DatePicker.defaults, rtlDp, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvDatePickerTables.DatePicker.value, UInt32(bitPattern: 15821015))
+            NvSwiftUISceneDouble.put(&$0, NvDatePickerTables.DatePicker.min, UInt32(bitPattern: 15821010))
+            NvSwiftUISceneDouble.put(&$0, NvDatePickerTables.DatePicker.max, UInt32(bitPattern: 15821015))
+        }
+        d.frameId += 1
+        controller.store.sync()
+        XCTAssertEqual(controller.store.withTables { $0.hasExplicitZeroBorderRadius(rtlDp.index) }, false)
+        let gapDesc = try XCTUnwrap(controller.store.datePickers().first)
+        XCTAssertNotNil(gapDesc.resolvedBackground)
+        let vr = ImageRenderer(content: NvSwiftUIDatePickerView(descriptor: gapDesc, controller: controller))
+        vr.scale = 1
+        XCTAssertNotNil(vr.cgImage)
+        let filled = try XCTUnwrap(nvRenderScene(controller.store, width: 220, height: 120))
+        let blueInterior = nvPixelAt(filled, x: 90, y: 78)
+        XCTAssertGreaterThan(blueInterior.2, 180, "Visual::background_fill must paint blue trigger background")
     }
 }

@@ -158,6 +158,7 @@ public struct NvDatePickerModel: Hashable, Sendable {
         var dc = DateComponents()
         dc.calendar = cal
         dc.timeZone = utcTimeZone
+        dc.era = 1
         dc.year = Int(y)
         dc.month = m
         dc.day = d
@@ -169,8 +170,8 @@ public struct NvDatePickerModel: Hashable, Sendable {
 
     public static func packed(from date: Date) -> Int32? {
         let cal = utcGregorianCalendar
-        let dc = cal.dateComponents([.year, .month, .day], from: date)
-        guard let y = dc.year, let m = dc.month, let d = dc.day else { return nil }
+        let dc = cal.dateComponents([.era, .year, .month, .day], from: date)
+        guard dc.era == 1, let y = dc.year, let m = dc.month, let d = dc.day else { return nil }
         return packDate(year: Int32(y), month: m, day: d)
     }
 

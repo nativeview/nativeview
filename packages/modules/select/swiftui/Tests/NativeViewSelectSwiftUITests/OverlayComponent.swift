@@ -79,15 +79,12 @@ final class NvSelectOverlayComponentTests: XCTestCase {
         XCTAssertEqual(a11y[sel]?.value, "United States")
         XCTAssertEqual(a11y[unsel]?.value, "Choose country")
 
-        // Binding setter dispatches valid index, blocks disabled option, blocks ancestor-disabled node, and snaps back.
+        // Dispatch selects valid index, blocks disabled option, and blocks ancestor-disabled node (zero @State warnings).
         d.dispatchedBatches.removeAll()
         let view0 = NvSwiftUISelectView(descriptor: selects[0], controller: controller)
-        let b0 = view0.makeSelectionBinding()
-        XCTAssertEqual(b0.wrappedValue, 0)
-        b0.wrappedValue = 1 // disabled option -> blocked
-        b0.wrappedValue = 2 // valid option -> dispatched
-        XCTAssertEqual(b0.wrappedValue, 0, "controlled binding getter snaps back to scene selectedIndex")
-        NvSwiftUISelectView(descriptor: selects[2], controller: controller).makeSelectionBinding().wrappedValue = 2
+        view0.dispatchSelection(1) // disabled option -> blocked
+        view0.dispatchSelection(2) // valid option -> dispatched
+        NvSwiftUISelectView(descriptor: selects[2], controller: controller).dispatchSelection(2)
 
         let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .tableEvent }
         XCTAssertEqual(emitted.count, 1)
@@ -99,6 +96,20 @@ final class NvSelectOverlayComponentTests: XCTestCase {
                 p0: 2
             ))
         }
+
+        // In-place `nv.res.select_options` mutation (`dirtyResources` + `frameId += 1` + `store.sync()`).
+        let updatedOptions = [
+            NvSelectOption(value: "fr", label: "France"),
+            NvSelectOption(value: "br", label: "Brazil"),
+        ]
+        d.resources[11] = (NvSelectOptionsCodec.resourceKind.value, try XCTUnwrap(NvSelectOptionsCodec.encode(updatedOptions)))
+        d.dirtyResources = [11]
+        d.frameId += 1
+        controller.store.sync()
+        let updatedSelects = controller.store.selects()
+        XCTAssertEqual(updatedSelects[0].model.options, updatedOptions)
+        XCTAssertEqual(updatedSelects[0].model.displayText, "France")
+        d.dirtyResources = []
 
         // Passive fallback draws white fill + green tinted border/chevron.
         let passive = try XCTUnwrap(nvRenderScene(controller.store, width: 240, height: 140))
@@ -153,13 +164,29 @@ final class NvSelectOverlayComponentTests: XCTestCase {
         let mounted = controller.store.selects()
         XCTAssertEqual(mounted.map(\.id), [rtlSel])
         XCTAssertTrue(mounted[0].isRtl)
-        XCTAssertTrue(mounted[0].explicitZeroRadius)
 
-        // RTL mirrors red chevron to the left side of the trigger box.
+        // Verify `hasExplicitZeroBorderRadius` is true for bare `borderRadius == 0`, and RTL mirrors red chevron left.
+        XCTAssertEqual(controller.store.withTables { $0.hasExplicitZeroBorderRadius(rtlSel.index) }, true)
         let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 220, height: 120))
         let leftChevron = nvCountPixels(cg, in: CGRect(x: 14, y: 70, width: 24, height: 16)) { r, g, b, _ in r > 160 && g < 100 && b < 100 }
         let rightInterior = nvCountPixels(cg, in: CGRect(x: 160, y: 70, width: 24, height: 16)) { r, g, b, _ in r > 160 && g < 100 && b < 100 }
         XCTAssertGreaterThan(leftChevron, 4, "RTL select must paint chevron on the left")
         XCTAssertEqual(rightInterior, 0, "RTL select must not paint chevron on the right")
+
+        // Setting any other Visual field (e.g. `borderColor`) must flip `hasExplicitZeroBorderRadius` to false,
+        // and `Visual::background_fill` resource must paint in `paintFallback` and resolve on descriptor.
+        d.resources[41] = (NvBackgroundFillView.resourceKind.value, nvPackU32Words([0, Rgba.pack(20, 40, 230)]))
+        d.edit(NvTables.Visual.key, words: NvTables.Visual.words, sparse: false, defaults: NvTables.Visual.defaults, rtlSel) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.borderRadius, Float(0).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.borderColor, Rgba.pack(10, 20, 30))
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.backgroundFill, 41)
+        }
+        d.frameId += 1
+        controller.store.sync()
+        XCTAssertEqual(controller.store.withTables { $0.hasExplicitZeroBorderRadius(rtlSel.index) }, false)
+        XCTAssertNotNil(controller.store.selects().first?.resolvedBackground)
+        let filled = try XCTUnwrap(nvRenderScene(controller.store, width: 220, height: 120))
+        let blueInterior = nvPixelAt(filled, x: 100, y: 78)
+        XCTAssertGreaterThan(blueInterior.2, 180, "Visual::background_fill must paint blue trigger background")
     }
 }

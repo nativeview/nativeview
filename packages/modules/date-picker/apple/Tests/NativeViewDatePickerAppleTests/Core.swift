@@ -70,10 +70,14 @@ final class NativeViewDatePickerAppleTests: XCTestCase {
         XCTAssertTrue(NvDatePickerModel.isLeapYear(2024))
         XCTAssertFalse(NvDatePickerModel.isLeapYear(1900))
         XCTAssertFalse(NvDatePickerModel.isLeapYear(2026))
+        XCTAssertFalse(NvDatePickerModel.isLeapYear(2100))
         XCTAssertEqual(NvDatePickerModel.daysInMonth(year: 2024, month: 2), 29)
         XCTAssertEqual(NvDatePickerModel.daysInMonth(year: 2026, month: 2), 28)
+        XCTAssertEqual(NvDatePickerModel.daysInMonth(year: 2100, month: 2), 28)
 
         XCTAssertEqual(NvDatePickerModel.packDate(year: 2024, month: 2, day: 29), 20240229)
+        XCTAssertEqual(NvDatePickerModel.packDate(year: 2100, month: 2, day: 28), 21000228)
+        XCTAssertNil(NvDatePickerModel.packDate(year: 2100, month: 2, day: 29))
         XCTAssertNil(NvDatePickerModel.packDate(year: 2026, month: 2, day: 29))
         XCTAssertNil(NvDatePickerModel.unpackDate(0))
         XCTAssertNil(NvDatePickerModel.unpackDate(-20260101))
@@ -98,8 +102,8 @@ final class NativeViewDatePickerAppleTests: XCTestCase {
         XCTAssertEqual(NvDatePickerModel.formatIsoDate(50304), "0005-03-04")
         XCTAssertNil(NvDatePickerModel.formatIsoDate(0))
 
-        // Timezone-free UTC roundtrip across DST transition dates and extreme year boundaries.
-        for packed: Int32 in [20240229, 20260308, 20261101, 20261207, 19700101, 20991231] {
+        // Timezone-free UTC roundtrip across DST transition dates, non-leap 2100, and extreme year boundaries.
+        for packed: Int32 in [20240229, 20260308, 20261101, 20261207, 19700101, 20991231, 21000228] {
             let midnight = try XCTUnwrap(NvDatePickerModel.date(fromPacked: packed, hour: 0, minute: 0, second: 0))
             let noon = try XCTUnwrap(NvDatePickerModel.date(fromPacked: packed, hour: 12, minute: 0, second: 0))
             let endOfDay = try XCTUnwrap(NvDatePickerModel.date(fromPacked: packed, hour: 23, minute: 59, second: 59))
@@ -107,6 +111,18 @@ final class NativeViewDatePickerAppleTests: XCTestCase {
             XCTAssertEqual(NvDatePickerModel.packed(from: noon), packed)
             XCTAssertEqual(NvDatePickerModel.packed(from: endOfDay), packed)
         }
+
+        // BCE dates (`era == 0`) must be rejected rather than aliasing into CE years.
+        var bceDc = DateComponents()
+        bceDc.calendar = NvDatePickerModel.utcGregorianCalendar
+        bceDc.timeZone = NvDatePickerModel.utcTimeZone
+        bceDc.era = 0
+        bceDc.year = 44
+        bceDc.month = 3
+        bceDc.day = 15
+        bceDc.hour = 12
+        let bceDate = try XCTUnwrap(NvDatePickerModel.utcGregorianCalendar.date(from: bceDc))
+        XCTAssertNil(NvDatePickerModel.packed(from: bceDate), "BCE dates must return nil instead of 0044-03-15 CE")
     }
 
     func testDecodeDatePickerTableWordsAndPolicy() throws {
@@ -211,18 +227,24 @@ final class NativeViewDatePickerAppleTests: XCTestCase {
 
     #if canImport(SwiftUI)
     @MainActor
-    func testDisplayViewBindingClampsAndSnapsBack() throws {
+    func testDisplayViewClampsAndHandles1582GapWithoutCrashing() throws {
         final class Box: @unchecked Sendable { var values: [Int32] = [] }
         let emitted = Box()
         let model = NvDatePickerModel(value: 20260615, min: 20260601, max: 20260630)
         let view = NvDatePickerDisplayView(model: model, onChange: { emitted.values.append($0) })
-        let binding = view.makeDateBinding()
-        XCTAssertEqual(NvDatePickerModel.packed(from: binding.wrappedValue), 20260615)
+        XCTAssertEqual(NvDatePickerModel.packed(from: model.displayDate()), 20260615)
 
         let outOfRange = try XCTUnwrap(NvDatePickerModel.date(fromPacked: 20260801))
-        binding.wrappedValue = outOfRange
+        view.dispatchDateChange(outOfRange)
         XCTAssertEqual(emitted.values, [20260630])
-        XCTAssertEqual(NvDatePickerModel.packed(from: binding.wrappedValue), 20260615, "controlled binding snaps back")
+
+        // 1582 Julian–Gregorian cutover gap: `minDate` can compare > `maxDate` in Foundation Gregorian;
+        // `NvDatePickerDisplayView` must guard `lo <= hi` instead of trapping `ClosedRange`.
+        let gapModel = NvDatePickerModel(value: 15821015, min: 15821010, max: 15821015)
+        let gapView = NvDatePickerDisplayView(model: gapModel)
+        let renderer = ImageRenderer(content: gapView.frame(width: 160, height: 36))
+        renderer.scale = 1
+        XCTAssertNotNil(renderer.cgImage)
     }
     #endif
 }

@@ -90,6 +90,7 @@ class TablePluginRegistry {
     const RegisteredComponent *e = at_slot(slot);
     return e && e->plugin->kind() == ComponentKind::NativeView ? static_cast<NativeViewComponent *>(e->plugin.get()) : nullptr;
   }
+  [[nodiscard]] bool has_native_views() const noexcept { return priority_count_ != 0u; }
 
   [[nodiscard]] const RegisteredComponent *match_view_bitset(const uint32_t (&ts)[4]) const noexcept {
     const uint32_t m[4]{ts[0] & view_mask_[0], ts[1] & view_mask_[1], ts[2] & view_mask_[2], ts[3] & view_mask_[3]};

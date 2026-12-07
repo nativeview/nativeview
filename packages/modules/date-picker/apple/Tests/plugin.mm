@@ -89,7 +89,7 @@ void test_native_date_picker_utc_bounds_disabled_opacity_focusable_and_a11y() {
 
   Nv02FrameBuilder b(1u);
   declare_tables_with_date_picker(b);
-  b.create_nodes({1u, 2u, 3u, 4u, 5u, 6u});
+  b.create_nodes({1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u});
 
   // Node 2: DST spring-forward date 2026-03-08, bounds [2024-02-29, 2026-12-31], tint, opacity=0.75, focusable=false.
   {
@@ -143,7 +143,28 @@ void test_native_date_picker_utc_bounds_disabled_opacity_focusable_and_a11y() {
     b.patch(kDatePickerSlot, 6u, set_field(row, NV_TABLE_DATE_PICKER_VALUE, 20240229u), row);
   }
 
-  b.set_children(1u, {2u, 3u, 4u, 6u});
+  // Node 7: 1582 Julian–Gregorian cutover range [1582-10-10, 1582-10-15] + RTL layout direction.
+  {
+    std::array<uint32_t, NV_TABLE_DATE_PICKER_WORDS> row{};
+    std::copy(std::begin(NV_TABLE_DATE_PICKER_DEFAULTS), std::end(NV_TABLE_DATE_PICKER_DEFAULTS), row.begin());
+    const uint32_t m = set_field(row, NV_TABLE_DATE_PICKER_VALUE, 15821015u) |
+                       set_field(row, NV_TABLE_DATE_PICKER_MIN, 15821010u) |
+                       set_field(row, NV_TABLE_DATE_PICKER_MAX, 15821015u);
+    b.patch(kDatePickerSlot, 7u, m, row);
+    std::array<uint32_t, NV_TABLE_LAYOUT_WORDS> lay{};
+    std::copy(std::begin(NV_TABLE_LAYOUT_DEFAULTS), std::end(NV_TABLE_LAYOUT_DEFAULTS), lay.begin());
+    b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_LAYOUT_KEY}), 7u,
+            set_field(lay, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL), lay);
+  }
+
+  // Node 8: non-leap century year 2100-02-28.
+  {
+    std::array<uint32_t, NV_TABLE_DATE_PICKER_WORDS> row{};
+    std::copy(std::begin(NV_TABLE_DATE_PICKER_DEFAULTS), std::end(NV_TABLE_DATE_PICKER_DEFAULTS), row.begin());
+    b.patch(kDatePickerSlot, 8u, set_field(row, NV_TABLE_DATE_PICKER_VALUE, 21000228u), row);
+  }
+
+  b.set_children(1u, {2u, 3u, 4u, 6u, 7u, 8u});
   const std::vector<uint8_t> raw = b.finish();
 
   RCTNvMacComponentView *v = make_date_picker_view();
@@ -181,6 +202,26 @@ void test_native_date_picker_utc_bounds_disabled_opacity_focusable_and_a11y() {
   EXPECT([dp6 isKindOfClass:[NSDatePicker class]]);
   EXPECT(utc_packed(dp6.dateValue) == 20240229);
   EXPECT(dp6.minDate == nil && dp6.maxDate == nil);
+  EXPECT(dp6.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionLeftToRight);
+
+  // 1582 gap never leaves inverted minDate > maxDate; RTL layout direction propagated.
+  NSDatePicker *dp7 = (NSDatePicker *)[v nativeViewForNodeId:7u];
+  EXPECT([dp7 isKindOfClass:[NSDatePicker class]]);
+  EXPECT(dp7.minDate != nil && dp7.maxDate != nil && [dp7.minDate compare:dp7.maxDate] != NSOrderedDescending);
+  EXPECT(dp7.userInterfaceLayoutDirection == NSUserInterfaceLayoutDirectionRightToLeft);
+
+  NSDatePicker *dp8 = (NSDatePicker *)[v nativeViewForNodeId:8u];
+  EXPECT([dp8 isKindOfClass:[NSDatePicker class]] && utc_packed(dp8.dateValue) == 21000228);
+
+  // Repeat civil-date roundtrip under extreme positive timezone Pacific/Kiritimati (UTC+14).
+  NSTimeZone *kiriTz = [NSTimeZone timeZoneWithName:@"Pacific/Kiritimati"];
+  if (kiriTz != nil) {
+    [NSTimeZone setDefaultTimeZone:kiriTz];
+    RCTNvMacComponentView *vKiri = make_date_picker_view();
+    EXPECT([vKiri.nvHost submitNv02Frame:[NSData dataWithBytes:raw.data() length:raw.size()]]);
+    NSDatePicker *dpKiri = (NSDatePicker *)[vKiri nativeViewForNodeId:2u];
+    EXPECT([dpKiri isKindOfClass:[NSDatePicker class]] && utc_packed(dpKiri.dateValue) == 20260308);
+  }
 
   [NSTimeZone setDefaultTimeZone:savedTz];
 }
@@ -197,6 +238,9 @@ struct LiveDatePickerApp {
   static constexpr uint32_t kCompositeChild = 4u;
   static constexpr uint32_t kHiddenChildPicker = 5u;
   static constexpr uint32_t kHiddenChild = 6u;
+  static constexpr uint32_t kAncestor = 7u;
+  static constexpr uint32_t kAncestorChild = 8u;
+  static constexpr uint32_t kSelfDestruct = 9u;
 
   enum class Step : uint8_t {
     Initial = 0,
@@ -204,6 +248,9 @@ struct LiveDatePickerApp {
     ClearBounds,
     DisablePicker,
     EnableAndClearLabel,
+    ToggleAncestorDisabledOn,
+    ToggleAncestorDisabledOff,
+    RemoveSelfDestruct,
     RemoveCompositeChild,
     ShowHiddenChild,
     RehideHiddenChild,
@@ -244,7 +291,8 @@ struct LiveDatePickerApp {
 
     if (app->step == Step::Initial) {
       declare_tables_with_date_picker(b);
-      b.create_nodes({1u, kPicker, kComposite, kCompositeChild, kHiddenChildPicker, kHiddenChild});
+      b.create_nodes({1u, kPicker, kComposite, kCompositeChild, kHiddenChildPicker, kHiddenChild,
+                      kAncestor, kAncestorChild, kSelfDestruct});
 
       std::array<uint32_t, NV_TABLE_DATE_PICKER_WORDS> row{};
       std::copy(std::begin(NV_TABLE_DATE_PICKER_DEFAULTS), std::end(NV_TABLE_DATE_PICKER_DEFAULTS), row.begin());
@@ -266,7 +314,12 @@ struct LiveDatePickerApp {
               set_field(hidden_lay, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_NONE), hidden_lay);
       b.set_children(kHiddenChildPicker, {kHiddenChild});
 
-      b.set_children(1u, {kPicker, kComposite, kHiddenChildPicker});
+      b.patch(kDatePickerSlot, kAncestorChild, m, row);
+      b.set_children(kAncestor, {kAncestorChild});
+
+      b.patch(kDatePickerSlot, kSelfDestruct, m, row);
+
+      b.set_children(1u, {kPicker, kComposite, kHiddenChildPicker, kAncestor, kSelfDestruct});
     } else if (app->step == Step::SyncValue) {
       std::array<uint32_t, NV_TABLE_DATE_PICKER_WORDS> row{};
       std::copy(std::begin(NV_TABLE_DATE_PICKER_DEFAULTS), std::end(NV_TABLE_DATE_PICKER_DEFAULTS), row.begin());
@@ -307,6 +360,18 @@ struct LiveDatePickerApp {
                          set_field(row, NV_TABLE_DATE_PICKER_DISABLED, 0u);
       b.patch(kDatePickerSlot, kPicker, m, row);
       b.set_string(kDatePickerSlot, kPicker, NV_TABLE_DATE_PICKER_LABEL.word, "");
+    } else if (app->step == Step::ToggleAncestorDisabledOn) {
+      std::array<uint32_t, NV_TABLE_INTERACTION_WORDS> inter{};
+      std::copy(std::begin(NV_TABLE_INTERACTION_DEFAULTS), std::end(NV_TABLE_INTERACTION_DEFAULTS), inter.begin());
+      b.patch(slot(NV_TABLE_INTERACTION_KEY), kAncestor,
+              set_field(inter, NV_TABLE_INTERACTION_DISABLED, 1u), inter);
+    } else if (app->step == Step::ToggleAncestorDisabledOff) {
+      std::array<uint32_t, NV_TABLE_INTERACTION_WORDS> inter{};
+      std::copy(std::begin(NV_TABLE_INTERACTION_DEFAULTS), std::end(NV_TABLE_INTERACTION_DEFAULTS), inter.begin());
+      b.patch(slot(NV_TABLE_INTERACTION_KEY), kAncestor,
+              set_field(inter, NV_TABLE_INTERACTION_DISABLED, 0u), inter);
+    } else if (app->step == Step::RemoveSelfDestruct) {
+      b.set_children(1u, {kPicker, kComposite, kHiddenChildPicker, kAncestor}).remove_nodes({kSelfDestruct});
     } else if (app->step == Step::RemoveCompositeChild) {
       b.set_children(kComposite, {}).remove_nodes({kCompositeChild});
     } else if (app->step == Step::ShowHiddenChild) {
@@ -333,6 +398,9 @@ struct LiveDatePickerApp {
         if (nid == kPicker && ev.event == NV_DATE_PICKER_EVENT_CHANGE && app->auto_sync) {
           app->value = static_cast<int32_t>(ev.payload[0]);
           app->step = Step::SyncValue;
+          app->dirty = true;
+        } else if (nid == kSelfDestruct && ev.event == NV_DATE_PICKER_EVENT_CHANGE) {
+          app->step = Step::RemoveSelfDestruct;
           app->dirty = true;
         }
       }
@@ -403,6 +471,43 @@ void test_live_date_picker_events_clamp_snapback_and_child_swaps() {
   step_live_app(v, LiveDatePickerApp::Step::EnableAndClearLabel);
   EXPECT(picker.enabled);
   EXPECT(picker.accessibilityLabel == nil);
+
+  // 4b. BCE date (`era == 0`, year 44 BCE) is rejected with ZERO events and snaps back.
+  {
+    LiveDatePickerApp::events.clear();
+    NSCalendar *cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    cal.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+    NSDateComponents *bce = [[NSDateComponents alloc] init];
+    bce.calendar = cal;
+    bce.timeZone = cal.timeZone;
+    bce.era = 0;
+    bce.year = 44;
+    bce.month = 3;
+    bce.day = 15;
+    bce.hour = 12;
+    NSDate *bceDate = [cal dateFromComponents:bce];
+    EXPECT(bceDate != nil);
+    picker.dateValue = bceDate;
+    EXPECT([picker sendAction:picker.action to:picker.target]);
+    EXPECT(LiveDatePickerApp::events.empty());
+    EXPECT(utc_packed(picker.dateValue) == 20260622);
+  }
+
+  // 4c. Dynamic frame N+1 ancestor Interaction::disabled toggle re-syncs child NSDatePicker without touching child row.
+  NSDatePicker *ancChild = (NSDatePicker *)[v nativeViewForNodeId:LiveDatePickerApp::kAncestorChild];
+  EXPECT([ancChild isKindOfClass:[NSDatePicker class]] && ancChild.enabled == YES && ancChild.accessibilityEnabled == YES);
+  step_live_app(v, LiveDatePickerApp::Step::ToggleAncestorDisabledOn);
+  EXPECT(ancChild.enabled == NO && ancChild.accessibilityEnabled == NO);
+  step_live_app(v, LiveDatePickerApp::Step::ToggleAncestorDisabledOff);
+  EXPECT(ancChild.enabled == YES && ancChild.accessibilityEnabled == YES);
+
+  // 4d. Synchronous node removal inside Change dispatch leaves target invalidated without UAF on snapback.
+  NSDatePicker *selfDestruct = (NSDatePicker *)[v nativeViewForNodeId:LiveDatePickerApp::kSelfDestruct];
+  EXPECT([selfDestruct isKindOfClass:[NSDatePicker class]]);
+  selfDestruct.dateValue = make_utc_date(2026, 6, 20);
+  EXPECT([selfDestruct sendAction:selfDestruct.action to:selfDestruct.target]);
+  EXPECT([v nativeViewForNodeId:LiveDatePickerApp::kSelfDestruct] == nil);
+  EXPECT(selfDestruct.target == nil);
 
   // 5. Visual children guard + dynamic child removal and display:none swaps.
   NSView *composite = [v nativeViewForNodeId:LiveDatePickerApp::kComposite];
