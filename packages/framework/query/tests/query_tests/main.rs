@@ -1,7 +1,10 @@
 //! Multi-file integration, adversarial, property, and zero-allocation test suite for `nativeview-query`.
 
+#![cfg(not(target_arch = "wasm32"))]
+
 mod adversarial;
 mod cache;
+mod persist_sync;
 mod regression;
 mod ssr_stream;
 mod stream_pending;

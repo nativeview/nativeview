@@ -4470,13 +4470,18 @@ dependencies = [
 name = "nativeview-query"
 version = "0.1.0-rc.1"
 dependencies = [
+ "base64",
  "bytes",
  "criterion",
+ "js-sys",
  "minicbor",
  "nativeview-codec",
  "nativeview-hash",
  "nativeview-rpc",
  "nativeview-test-support",
+ "wasm-bindgen",
+ "wasm-bindgen-test",
+ "web-sys",
 ]
 
 [[package]]

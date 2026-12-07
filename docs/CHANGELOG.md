@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.19: `packages/framework/query` (`L2` → `L3`) — Offline Query Persistence (`NVQP` v1) & Multi-Tab `BroadcastChannel` Sync (`NVQB` v1)
+
+- **`packages/framework/query` (`nativeview-query`, `L2` → `L3`)**:
+  - **Offline query persistence (`src/persist/{mod,envelope,file,web}.rs`)**: Added versioned binary `NVQP` v1 envelope (`magic + version + xxh64(buster) + saved_at_ms + max_age_ms + NV0Q v2 payload` on `nativeview-codec`), sans-I/O `QueryPersister` trait, `MemoryPersister`, zero-dep native atomic `FilePersister` (hashed filenames + temp-and-rename), and browser `WebStoragePersister` (`window.localStorage` / `sessionStorage` with base64). Reused `hydrate_inner` with `HydrateMode::OfflineRestore { extra_age_ms }` so restored entries accurately account for offline elapsed time against `stale_time_ms` (unmasked by SSR `hydration_grace_ms`), preserve fill-only monotonic semantics, exclude transient `ProtocolErr`/`StreamPending` markers (with opt-in `DomainErr`), and reject corrupt/truncated envelopes, buster mismatches, expiry, and clock skew.
+  - **Multi-tab sync (`src/sync/{mod,codec,transport,web}.rs`)**: Added versioned binary `NVQB` v1 packet codec (`InvalidateTags`, `InvalidateAll`, `QuerySettled` reusing single-slot `NV0Q` v2, `RemoveSlot`) with stack-buffered zero-alloc encoding (`<= 256` B via `SliceWriter`), sans-I/O `QuerySyncTransport` + `MemoryBroadcastBus`, RAII `QuerySyncBridge` / `QuerySyncHandle` with `Weak` client back-reference, `sender_id` self-echo and remote-apply loop suppression, stale-timestamp / active-fetch / optimistic-layer conflict guards, `QueryClient::remove_query`, `WallClock` / `BrowserWallClock`, and real browser `WebBroadcastTransport` (`web_sys::BroadcastChannel` over binary `Uint8Array` with leak-free `Closure` + `channel.close()` teardown on `Drop`), keeping `wasm32-wasip2` free of browser dependencies.
+  - **Verification**: Verified all 32 native tests (including `CountingAlloc` 0-alloc hot-path guards for unattached reads/invalidations and stack-buffered `NVQB` encode/decode), Criterion microbenchmarks (`nvqp_v1_*`, `nvqb_v1_*`), zero-warning `clippy -D warnings` on native + `wasm32-unknown-unknown`, `wasm32-wasip2` check, `RUSTDOCFLAGS="-D warnings" cargo doc --document-private-items`, and live headless Google Chrome `wasm-bindgen-test` (`tests/wasm_browser.rs`: two live `QueryClient`s syncing fetches, tag/wildcard invalidations, removals, and clean `Drop` teardown over real `BroadcastChannel`, plus real `window.localStorage` persistence with buster/expiry/offline-age guards).
+
+---
+
 ## Standalone `modules/haptics` Showcase Example App
 
 - **`packages/modules/haptics/example/` — standalone interactive Haptics showcase app**:

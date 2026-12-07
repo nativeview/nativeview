@@ -430,7 +430,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         tags: &[Tag64],
         invalidate_all: bool,
     ) -> Vec<QueryHandle> {
-        let (to_refetch, jobs, waiters, wake) = self.inner.state.with(|s| {
+        let (to_refetch, jobs, waiters, wake, sync_cb) = self.inner.state.with(|s| {
             let mut active = Vec::new();
             let mut jobs = Vec::new();
             let mut waiters = Vec::new();
@@ -498,10 +498,23 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             } else {
                 None
             };
-            (active, jobs, waiters, wake)
+            let sync_cb = if invalidate_all || !tags.is_empty() {
+                s.sync_cb.clone()
+            } else {
+                None
+            };
+            (active, jobs, waiters, wake, sync_cb)
         });
         let recompute_wake = self.recompute_jobs_outside_lock(jobs);
         run_side_effects(recompute_wake.or(wake), waiters);
+        if let Some(cb) = sync_cb {
+            let sent_at_ms = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
+            if invalidate_all {
+                cb(sent_at_ms, crate::sync::SyncMessageRef::InvalidateAll);
+            } else if !tags.is_empty() {
+                cb(sent_at_ms, crate::sync::SyncMessageRef::InvalidateTags(tags));
+            }
+        }
         to_refetch
     }
 

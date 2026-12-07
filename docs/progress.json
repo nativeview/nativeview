@@ -373,12 +373,9 @@
       },
       {
         "id": "query",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
-        "summary": "Sans-I/O flat-SoA QueryClient (64 B QueryMeta, flat TagEdge O(k) tag index, O(1) wildcard epoch), deduplicated cancellation-safe fetches, outside-lock rebaseable optimistic layers, retry backoff, bounded GC, NV0Q v2 streaming/error dehydration + fill-only hydration, wasm32/wasip2 clean, 0-alloc hot paths, and 2,000-step property test.",
-        "gaps": [
-          "Multi-tab BroadcastChannel sync and offline query persistence remain deferred."
-        ]
+        "summary": "Sans-I/O flat-SoA QueryClient (64 B QueryMeta, flat TagEdge O(k) tag index, O(1) wildcard epoch), deduplicated cancellation-safe fetches, outside-lock rebaseable optimistic layers, retry backoff, bounded GC, NV0Q v2 streaming/error dehydration + fill-only hydration, NVQP v1 offline persistence (MemoryPersister, atomic FilePersister, WebStoragePersister on localStorage with xxh64 buster & offline age adjustment), NVQB v1 binary multi-tab BroadcastChannel sync (MemoryBroadcastBus + WebBroadcastTransport over Uint8Array with self-echo/loop suppression & conflict guards), live headless Chrome wasm-bindgen-test verification, wasm32/wasip2 clean, 0-alloc hot paths, Criterion benches, and 2,000-step property test."
       },
       {
         "id": "query-view",

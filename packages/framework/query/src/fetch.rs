@@ -146,9 +146,9 @@ impl<T, C> QueryClient<T, C> {
         P: Procedure<Effect = Query>,
     {
         let now_ms = self.inner.clock.now_ms();
-        let (accepted, wake, waiters, job) = self.inner.state.with(|s| {
+        let (accepted, wake, waiters, job, sync_payload) = self.inner.state.with(|s| {
             if !s.is_live(ticket.handle) {
-                return (false, None, Vec::new(), None);
+                return (false, None, Vec::new(), None, None);
             }
             let idx = ticket.handle.slot.index();
             let same_fetch =
@@ -162,7 +162,7 @@ impl<T, C> QueryClient<T, C> {
                 } else {
                     (None, Vec::new())
                 };
-                return (false, wake, waiters, None);
+                return (false, wake, waiters, None, None);
             }
             s.clear_stream_pending(idx, FLAG_IS_FETCHING | FLAG_HYDRATED);
             let meta = &mut s.metas[idx];
@@ -202,7 +202,16 @@ impl<T, C> QueryClient<T, C> {
                         None
                     };
                     let wake = s.mark_dirty(ticket.handle.slot);
-                    (true, wake, waiters, job)
+                    let sync_payload = s.sync_cb.clone().and_then(|cb| {
+                        let bytes = crate::hydrate::dehydrate_slot_ok_in_state(
+                            s,
+                            ticket.handle.slot,
+                            now_ms,
+                        )?
+                        .ok()?;
+                        Some((cb, bytes))
+                    });
+                    (true, wake, waiters, job, sync_payload)
                 }
                 Err(ref err)
                     if matches!(
@@ -212,7 +221,7 @@ impl<T, C> QueryClient<T, C> {
                     ) =>
                 {
                     let wake = s.mark_dirty(ticket.handle.slot);
-                    (true, wake, waiters, None)
+                    (true, wake, waiters, None, None)
                 }
                 Err(shared_err) => {
                     if !meta.has_data() {
@@ -226,12 +235,16 @@ impl<T, C> QueryClient<T, C> {
                         ticket.fetch_gen,
                     ));
                     let wake = s.mark_dirty(ticket.handle.slot);
-                    (true, wake, waiters, None)
+                    (true, wake, waiters, None, None)
                 }
             }
         });
         let recompute_wake = job.and_then(|j| self.recompute_jobs_outside_lock(vec![j]));
         run_side_effects(recompute_wake.or(wake), waiters);
+        if let Some((cb, nv0q)) = sync_payload {
+            let sent_at_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
+            cb(sent_at_ms, crate::sync::SyncMessageRef::QuerySettled(&nv0q));
+        }
         accepted
     }
 

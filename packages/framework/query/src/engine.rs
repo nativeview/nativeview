@@ -35,7 +35,7 @@ pub(crate) struct CacheLock<T>(std::sync::Mutex<T>);
 
 #[cfg(not(target_arch = "wasm32"))]
 impl<T> CacheLock<T> {
-    fn new(val: T) -> Self {
+    pub(crate) fn new(val: T) -> Self {
         Self(std::sync::Mutex::new(val))
     }
 
@@ -51,7 +51,7 @@ pub(crate) struct CacheLock<T>(core::cell::RefCell<T>);
 
 #[cfg(target_arch = "wasm32")]
 impl<T> CacheLock<T> {
-    fn new(val: T) -> Self {
+    pub(crate) fn new(val: T) -> Self {
         Self(core::cell::RefCell::new(val))
     }
 
@@ -512,7 +512,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
         let mut sink = TagSink::new();
         P::tags(args, &mut sink);
 
-        let (handle, wake, waiters, job) = self.inner.state.with(|s| {
+        let (handle, wake, waiters, job, sync_payload) = self.inner.state.with(|s| {
             let mut waiters = Vec::new();
             let handle = if let Some(slot) = s.lookup_slot(P::ID, key_hash, &encoded_args) {
                 let idx = slot.index();
@@ -558,10 +558,19 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             settle_layers_up_to(payload, new_fetch_gen);
             let job = prepare_recompute_job(handle.slot, &mut s.metas[idx], &mut s.payloads[idx]);
             let wake = s.mark_dirty(handle.slot);
-            (handle, wake, waiters, job)
+            let sync_payload = s.sync_cb.clone().and_then(|cb| {
+                let bytes = crate::hydrate::dehydrate_slot_ok_in_state(s, handle.slot, now_ms)?
+                    .ok()?;
+                Some((cb, bytes))
+            });
+            (handle, wake, waiters, job, sync_payload)
         });
         let recompute_wake = job.and_then(|j| self.recompute_jobs_outside_lock(vec![j]));
         run_side_effects(recompute_wake.or(wake), waiters);
+        if let Some((cb, nv0q)) = sync_payload {
+            let sent_at_ms = i64::try_from(now_ms).unwrap_or(i64::MAX);
+            cb(sent_at_ms, crate::sync::SyncMessageRef::QuerySettled(&nv0q));
+        }
         Ok(handle)
     }
 }

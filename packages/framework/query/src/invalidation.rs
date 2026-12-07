@@ -4,10 +4,9 @@
 use nativeview_rpc::Tag64;
 
 use crate::engine::{run_side_effects, QueryClient};
-use crate::slab::{
-    QuerySlotId, FLAG_REFETCH_ON_FOCUS, FLAG_REFETCH_ON_RECONNECT, FLAG_SUBSCRIBED_ALL,
-};
+use crate::slab::{FLAG_REFETCH_ON_FOCUS, FLAG_REFETCH_ON_RECONNECT};
 use crate::state::WakeCallback;
+use crate::sync::SyncMessageRef;
 use crate::types::QueryHandle;
 
 impl<T, C> QueryClient<T, C> {
@@ -17,56 +16,26 @@ impl<T, C> QueryClient<T, C> {
     /// heap buffer).
     pub fn invalidate_tags_into(&self, tags: &[Tag64], active_out: &mut Vec<QueryHandle>) {
         active_out.clear();
-        let (wake, waiters) = self.inner.state.with(|s| {
-            let mut visited_count = 0usize;
+        let (wake, waiters, sync_cb) = self.inner.state.with(|s| {
             let mut waiters = Vec::new();
-            for &tag in tags {
-                let mut cur_slots = [QuerySlotId(0); 32];
-                let mut len = 0usize;
-                let mut overflow: Option<Vec<QuerySlotId>> = None;
-                s.tags.for_each_slot(tag, |slot| {
-                    if let Some(vec) = &mut overflow {
-                        vec.push(slot);
-                    } else if len < cur_slots.len() {
-                        cur_slots[len] = slot;
-                        len += 1;
-                    } else {
-                        let mut vec = Vec::with_capacity(64);
-                        vec.extend_from_slice(&cur_slots);
-                        vec.push(slot);
-                        overflow = Some(vec);
-                    }
-                });
-                if let Some(vec) = overflow {
-                    for slot in vec {
-                        s.invalidate_slot(slot, active_out, &mut waiters);
-                        visited_count += 1;
-                    }
-                } else {
-                    for &slot in &cur_slots[..len] {
-                        s.invalidate_slot(slot, active_out, &mut waiters);
-                        visited_count += 1;
-                    }
-                }
-            }
-            if !tags.is_empty() && s.subscribed_all_count > 0 {
-                for idx in 0..s.metas.len() {
-                    if !s.metas[idx].is_free()
-                        && (s.metas[idx].flags & FLAG_SUBSCRIBED_ALL) != 0
-                    {
-                        s.invalidate_slot(QuerySlotId(idx as u32), active_out, &mut waiters);
-                        visited_count += 1;
-                    }
-                }
-            }
+            let visited_count = s.invalidate_tags_locked(tags, active_out, &mut waiters);
             let wake = if visited_count > 0 {
                 s.wake_cb.clone()
             } else {
                 None
             };
-            (wake, waiters)
+            let sync_cb = if !tags.is_empty() {
+                s.sync_cb.clone()
+            } else {
+                None
+            };
+            (wake, waiters, sync_cb)
         });
         run_side_effects(wake, waiters);
+        if let Some(cb) = sync_cb {
+            let sent_at_ms = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
+            cb(sent_at_ms, SyncMessageRef::InvalidateTags(tags));
+        }
     }
 
     /// Invalidates all queries tagged with any tag in `tags`, returning active mounted handles
@@ -83,13 +52,17 @@ impl<T, C> QueryClient<T, C> {
     /// (also inactive) `StreamPending` slot is released so no waiter blocks on a stream chunk the
     /// client will now refuse.
     pub fn invalidate_all(&self) -> Vec<QueryHandle> {
-        let (active, wake, waiters) = self.inner.state.with(|s| {
+        let (active, wake, waiters, sync_cb) = self.inner.state.with(|s| {
             let mut out = Vec::with_capacity(s.active_slots.len());
             let mut waiters = Vec::new();
             s.invalidate_all_slots(&mut out, &mut waiters);
-            (out, s.wake_cb.clone(), waiters)
+            (out, s.wake_cb.clone(), waiters, s.sync_cb.clone())
         });
         run_side_effects(wake, waiters);
+        if let Some(cb) = sync_cb {
+            let sent_at_ms = i64::try_from(self.inner.clock.now_ms()).unwrap_or(i64::MAX);
+            cb(sent_at_ms, SyncMessageRef::InvalidateAll);
+        }
         active
     }
 

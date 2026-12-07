@@ -18,6 +18,12 @@ pub type Shared<T> = std::sync::Arc<T>;
 pub type Shared<T> = std::rc::Rc<T>;
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) type WeakShared<T> = std::sync::Weak<T>;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) type WeakShared<T> = std::rc::Weak<T>;
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type SharedAny = std::sync::Arc<dyn Any + Send + Sync>;
 
 #[cfg(target_arch = "wasm32")]
@@ -310,6 +316,64 @@ impl Clock for SystemClock {
     #[inline]
     fn now_ms(&self) -> u64 {
         u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+}
+
+/// Wall-clock epoch millisecond [`Clock`] backed by `std::time::SystemTime` on native targets.
+///
+/// Recommended when using offline query persistence across process restarts so `saved_at_ms`
+/// timestamps remain comparable across boots.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WallClock;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl WallClock {
+    /// Creates a new Unix-epoch wall clock.
+    #[inline]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Clock for WallClock {
+    #[inline]
+    fn now_ms(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    }
+}
+
+/// Wall-clock epoch millisecond [`Clock`] backed by `Date.now()` on browser `wasm32-unknown-unknown`.
+///
+/// Recommended when using [`crate::persist::WebStoragePersister`] or
+/// [`crate::sync::WebBroadcastTransport`] so timestamps stay comparable across page reloads and
+/// sibling browser tabs.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct BrowserWallClock;
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+impl BrowserWallClock {
+    /// Creates a new browser `Date.now()` wall clock.
+    #[inline]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+impl Clock for BrowserWallClock {
+    #[inline]
+    fn now_ms(&self) -> u64 {
+        let ms = js_sys::Date::now();
+        if ms.is_finite() && ms > 0.0 {
+            ms as u64
+        } else {
+            0
+        }
     }
 }
 

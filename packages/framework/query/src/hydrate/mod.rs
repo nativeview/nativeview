@@ -9,10 +9,21 @@ use nativeview_hash::xxh64;
 use nativeview_rpc::{MaybeSend, MaybeSync, Tag64, Transport};
 
 pub use self::codec::{nv0q_entry_count, DehydrateError, NV0Q_VERSION};
-use self::codec::{
-    decode_hydration_entries, encode_hydration_entries, DehydrateEntryRef, DehydratePayloadRef,
-    HydratedPayload,
-};
+pub(crate) use self::codec::{decode_hydration_entries, HydratedPayload};
+use self::codec::{encode_hydration_entries, DehydrateEntryRef, DehydratePayloadRef};
+
+/// Controls hydration grace flags, stream-chunk epoch guards, and offline age adjustment.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum HydrateMode {
+    /// Initial `seq=0` SSR snapshot (`FLAG_HYDRATED` set, `extra_age_ms = 0`).
+    SsrInitial,
+    /// Out-of-order `seq > 0` SSR streaming chunk (`FLAG_HYDRATED` set, ignored if `wildcard_epoch > 0`).
+    SsrStreamChunk,
+    /// Offline persisted snapshot restore (`FLAG_HYDRATED` NOT set so `stale_time_ms` triggers
+    /// background revalidation accurately; `StreamPending` markers ignored; ages shifted by
+    /// `extra_age_ms`).
+    OfflineRestore { extra_age_ms: u64 },
+}
 use crate::engine::{query_key_hash, run_side_effects, QueryClient, BODY_HASH_SEED};
 use crate::slab::{
     pack_invalidation_version, QueryMeta, QueryPayload, QuerySlotId, RawErrorWire, FLAG_HAS_DATA,
@@ -26,18 +37,22 @@ fn apply_hydrated_error(
     s: &mut CacheState,
     slot: QuerySlotId,
     updated_at: i64,
+    set_hydrated_flag: bool,
     raw_error: RawErrorWire,
     waiters: &mut Vec<core::task::Waker>,
     wake_cb: &mut Option<WakeCallback>,
 ) {
     let idx = slot.index();
-    s.clear_stream_pending(idx, FLAG_HAS_DATA | FLAG_IS_INVALIDATED | FLAG_IS_FETCHING);
+    s.clear_stream_pending(
+        idx,
+        FLAG_HAS_DATA | FLAG_IS_INVALIDATED | FLAG_IS_FETCHING | FLAG_HYDRATED,
+    );
     let meta = &mut s.metas[idx];
     meta.fetch_gen = meta.fetch_gen.wrapping_add(1).max(1);
     meta.optimistic_rev = meta.optimistic_rev.wrapping_add(1);
     meta.updated_at_ms = updated_at;
     meta.invalidated_epoch = s.wildcard_epoch;
-    meta.flags |= FLAG_HAS_ERROR | FLAG_HYDRATED;
+    meta.flags |= FLAG_HAS_ERROR | if set_hydrated_flag { FLAG_HYDRATED } else { 0 };
 
     let payload = &mut s.payloads[idx];
     waiters.append(&mut payload.in_flight_waiters);
@@ -157,6 +172,25 @@ impl DehydrateSelection {
         }
     }
 
+    /// Selects live settled slots eligible for offline persistence (`Ok` entries only by default,
+    /// or `Ok` + `DomainErr` when `include_domain_errors` is `true`; never `ProtocolErr` or
+    /// `StreamPending`).
+    fn push_persistable(&mut self, s: &CacheState, include_domain_errors: bool) {
+        for (idx, &meta) in s.metas.iter().enumerate() {
+            if meta.is_free() {
+                continue;
+            }
+            let eligible = match settled_payload_ref(meta, &s.payloads[idx]) {
+                Some(DehydratePayloadRef::Ok(_)) => true,
+                Some(DehydratePayloadRef::DomainErr { .. }) => include_domain_errors,
+                _ => false,
+            };
+            if eligible {
+                self.push(s, QuerySlotId(idx as u32), false);
+            }
+        }
+    }
+
     /// Encodes the selection, then records emitted settled revisions in `cursor` (only on
     /// successful encoding).
     fn encode(
@@ -203,6 +237,27 @@ impl DehydrateSelection {
     }
 }
 
+/// Encodes one settled `Ok` slot into a single-entry `NV0Q` v2 snapshot (reused by multi-tab
+/// `QuerySettled` broadcasts).
+pub(crate) fn dehydrate_slot_ok_in_state(
+    s: &CacheState,
+    slot: QuerySlotId,
+    now_ms: u64,
+) -> Option<Result<Vec<u8>, DehydrateError>> {
+    let idx = slot.index();
+    let meta = *s.metas.get(idx)?;
+    if meta.is_free() {
+        return None;
+    }
+    let payload = &s.payloads[idx];
+    let Some(DehydratePayloadRef::Ok(_)) = settled_payload_ref(meta, payload) else {
+        return None;
+    };
+    let mut sel = DehydrateSelection::default();
+    sel.push(s, slot, false);
+    Some(sel.encode(s, now_ms, None))
+}
+
 impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C> {
     /// Dehydrates all live settled entries (`Ok`, `DomainErr`, `ProtocolErr`) into a compact
     /// `NV0Q` v2 binary blob for SSR -> client hydration.
@@ -213,6 +268,21 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
             sel.push_all_settled(s);
             sel.encode(s, now_ms, None)
         })
+    }
+
+    /// Dehydrates persistable slots (`Ok` only, or `Ok` + `DomainErr`) together with the exact
+    /// `now_ms` clock timestamp captured for `age_ms` computation.
+    pub(crate) fn dehydrate_for_persist(
+        &self,
+        include_domain_errors: bool,
+    ) -> Result<(Vec<u8>, u64), DehydrateError> {
+        let now_ms = self.inner.clock.now_ms();
+        let bytes = self.inner.state.with(|s| {
+            let mut sel = DehydrateSelection::default();
+            sel.push_persistable(s, include_domain_errors);
+            sel.encode(s, now_ms, None)
+        })?;
+        Ok((bytes, now_ms))
     }
 
     /// Dehydrates ONLY live `handles` that have settled (`Ok` or `Err`) and whose
@@ -274,7 +344,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
     /// slots that already have committed data/errors or local client activity. Returns the number
     /// of entries actually applied.
     pub fn hydrate_bytes(&self, bytes: &[u8]) -> Result<usize, DehydrateError> {
-        self.hydrate_inner(bytes, false)
+        self.hydrate_inner(bytes, HydrateMode::SsrInitial)
     }
 
     /// Fill-only monotonic hydration for an out-of-order streaming `NV0Q` v2 chunk (`seq > 0`).
@@ -282,12 +352,21 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
     /// client called `invalidate_all()` after boot, so every streamed server snapshot is stale —
     /// for absent and existing slots alike). Returns the number of entries applied.
     pub fn hydrate_stream_chunk_bytes(&self, bytes: &[u8]) -> Result<usize, DehydrateError> {
-        self.hydrate_inner(bytes, true)
+        self.hydrate_inner(bytes, HydrateMode::SsrStreamChunk)
     }
 
-    fn hydrate_inner(&self, bytes: &[u8], is_stream_chunk: bool) -> Result<usize, DehydrateError> {
+    pub(crate) fn hydrate_inner(
+        &self,
+        bytes: &[u8],
+        mode: HydrateMode,
+    ) -> Result<usize, DehydrateError> {
         let entries = decode_hydration_entries(bytes)?;
         let now_ms = self.inner.clock.now_ms();
+        let (is_stream_chunk, extra_age_ms, set_hydrated_flag, skip_stream_pending) = match mode {
+            HydrateMode::SsrInitial => (false, 0, true, false),
+            HydrateMode::SsrStreamChunk => (true, 0, true, false),
+            HydrateMode::OfflineRestore { extra_age_ms } => (false, extra_age_ms, false, true),
+        };
         let (applied, wake, waiters, tag_cb) = self.inner.state.with(|s| {
             let mut applied = 0usize;
             let mut waiters = Vec::new();
@@ -299,9 +378,14 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
 
             let now_i64 = i64::try_from(now_ms).unwrap_or(i64::MAX);
             for entry in entries {
-                let key_hash = query_key_hash(entry.proc_id, &entry.encoded_args);
-                let updated_at = now_i64.saturating_sub(i64::from(entry.age_ms));
                 let is_pending_entry = matches!(entry.payload, HydratedPayload::StreamPending);
+                if skip_stream_pending && is_pending_entry {
+                    continue;
+                }
+                let key_hash = query_key_hash(entry.proc_id, &entry.encoded_args);
+                let total_age = u64::from(entry.age_ms).saturating_add(extra_age_ms);
+                let total_age_i64 = i64::try_from(total_age).unwrap_or(i64::MAX);
+                let updated_at = now_i64.saturating_sub(total_age_i64);
 
                 let slot = if let Some(existing) =
                     s.lookup_slot(entry.proc_id, key_hash, &entry.encoded_args)
@@ -352,14 +436,15 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                         let body_hash = xxh64(&raw_body, BODY_HASH_SEED);
                         s.clear_stream_pending(
                             idx,
-                            FLAG_HAS_ERROR | FLAG_IS_INVALIDATED | FLAG_IS_FETCHING,
+                            FLAG_HAS_ERROR | FLAG_IS_INVALIDATED | FLAG_IS_FETCHING | FLAG_HYDRATED,
                         );
                         let meta = &mut s.metas[idx];
                         meta.fetch_gen = meta.fetch_gen.wrapping_add(1).max(1);
                         meta.optimistic_rev = meta.optimistic_rev.wrapping_add(1);
                         meta.updated_at_ms = updated_at;
                         meta.invalidated_epoch = s.wildcard_epoch;
-                        meta.flags |= FLAG_HAS_DATA | FLAG_HYDRATED;
+                        meta.flags |= FLAG_HAS_DATA
+                            | if set_hydrated_flag { FLAG_HYDRATED } else { 0 };
 
                         let payload = &mut s.payloads[idx];
                         waiters.append(&mut payload.in_flight_waiters);
@@ -380,6 +465,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                             s,
                             slot,
                             updated_at,
+                            set_hydrated_flag,
                             RawErrorWire::Domain { status, body },
                             &mut waiters,
                             &mut wake_cb,
@@ -390,6 +476,7 @@ impl<T: Transport, C: Clone + MaybeSend + MaybeSync + 'static> QueryClient<T, C>
                             s,
                             slot,
                             updated_at,
+                            set_hydrated_flag,
                             RawErrorWire::Protocol { status, message },
                             &mut waiters,
                             &mut wake_cb,

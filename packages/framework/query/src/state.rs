@@ -138,6 +138,8 @@ pub(crate) struct CacheState {
     pub wake_cb_id: u64,
     pub tag_interest_cb: Option<WakeCallback>,
     pub tag_interest_cb_id: u64,
+    pub sync_cb: Option<crate::sync::SyncEventCallback>,
+    pub sync_cb_id: u64,
 }
 
 impl CacheState {
@@ -161,6 +163,8 @@ impl CacheState {
             wake_cb_id: 0,
             tag_interest_cb: None,
             tag_interest_cb_id: 0,
+            sync_cb: None,
+            sync_cb_id: 0,
         }
     }
 
@@ -494,6 +498,57 @@ impl CacheState {
         self.metas[idx] = free_meta;
         self.free_slots.push(slot);
         self.live_count = self.live_count.saturating_sub(1);
+    }
+
+    /// Invalidates every live slot carrying any tag in `tags` (plus wildcard-subscribed slots)
+    /// into `active_out`, returning how many slot visits occurred.
+    pub(crate) fn invalidate_tags_locked(
+        &mut self,
+        tags: &[Tag64],
+        active_out: &mut Vec<QueryHandle>,
+        waiters_out: &mut Vec<Waker>,
+    ) -> usize {
+        let mut visited_count = 0usize;
+        for &tag in tags {
+            let mut cur_slots = [QuerySlotId(0); 32];
+            let mut len = 0usize;
+            let mut overflow: Option<Vec<QuerySlotId>> = None;
+            self.tags.for_each_slot(tag, |slot| {
+                if let Some(vec) = &mut overflow {
+                    vec.push(slot);
+                } else if len < cur_slots.len() {
+                    cur_slots[len] = slot;
+                    len += 1;
+                } else {
+                    let mut vec = Vec::with_capacity(64);
+                    vec.extend_from_slice(&cur_slots);
+                    vec.push(slot);
+                    overflow = Some(vec);
+                }
+            });
+            if let Some(vec) = overflow {
+                for slot in vec {
+                    self.invalidate_slot(slot, active_out, waiters_out);
+                    visited_count += 1;
+                }
+            } else {
+                for &slot in &cur_slots[..len] {
+                    self.invalidate_slot(slot, active_out, waiters_out);
+                    visited_count += 1;
+                }
+            }
+        }
+        if !tags.is_empty() && self.subscribed_all_count > 0 {
+            for idx in 0..self.metas.len() {
+                if !self.metas[idx].is_free()
+                    && (self.metas[idx].flags & FLAG_SUBSCRIBED_ALL) != 0
+                {
+                    self.invalidate_slot(QuerySlotId(idx as u32), active_out, waiters_out);
+                    visited_count += 1;
+                }
+            }
+        }
+        visited_count
     }
 
     pub(crate) fn invalidate_slot(

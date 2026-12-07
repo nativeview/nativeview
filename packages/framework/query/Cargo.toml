@@ -20,9 +20,18 @@ nativeview-rpc = { workspace = true }
 nativeview-hash = { workspace = true }
 bytes = { workspace = true }
 
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+base64 = { workspace = true }
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["BroadcastChannel", "MessageEvent", "Storage", "Window"] }
+
 [dev-dependencies]
 nativeview-test-support = { workspace = true }
 minicbor = { workspace = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+wasm-bindgen-test = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
