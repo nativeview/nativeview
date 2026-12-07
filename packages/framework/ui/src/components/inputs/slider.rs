@@ -25,6 +25,7 @@ use crate::components::control_chrome::{
 use crate::components::form_view::{use_form_value, HiddenInput};
 use crate::components::interactive::{custom_event_f64, use_instance_id, InteractionProps};
 use crate::components::layout::ScaledRow;
+use crate::components::pan::{PanNodeExt, PanPhase};
 use crate::components::slider_state::{parse_slider_key, SliderKeyStep, SliderRange};
 use crate::components::tooltip::{
     merge_aria_describedby, use_tooltip_trigger, TooltipTriggerContext,
@@ -290,16 +291,11 @@ pub fn Slider(
                     TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled_copy.get()));
                 })
                 .on_blur(move |_| TooltipTriggerContext::notify_blur(tip_ctx))
-                .on_pointer(InteractionEvent::PointerDown, move |cx| {
-                    let ev = cx.event();
-                    if !untrack(|| disabled_copy.get()) && ev.pointer_button() == 0 {
-                        apply_norm(ev.target_norm_x(), ev.target_norm_y());
-                    }
-                })
-                .on_pointer(InteractionEvent::PointerMove, move |cx| {
-                    let ev = cx.event();
-                    if !untrack(|| disabled_copy.get()) && ev.is_capture() {
-                        apply_norm(ev.target_norm_x(), ev.target_norm_y());
+                .on_pan(move |pan| {
+                    if !untrack(|| disabled_copy.get())
+                        && matches!(pan.phase, PanPhase::Start | PanPhase::Move)
+                    {
+                        apply_norm(pan.norm_x, pan.norm_y);
                     }
                 })
                 .on_custom("setnumericvalue", move |cx| {

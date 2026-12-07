@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
-use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, ReadSignal};
+use nativeview_reactive::{create_effect, untrack, Callback, CopyProp, LocalSignal, ReadSignal};
 use nativeview_store::ValidatedEvent;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
@@ -91,88 +91,44 @@ fn dispatch_menu_key(
     }
 }
 
-/// Accessible dropdown menu supporting keyboard roving focus (`ArrowUp`/`ArrowDown`/
-/// `Home`/`End`), `Enter`/`Space` item selection, `Escape` dismissal, and optional
-/// collision-flipping positioning via [`crate::positioning::compute_overlay_position`].
-#[component]
-#[allow(clippy::too_many_arguments)]
-pub fn DropdownMenu(
-    open: Prop<bool>,
-    trigger_label: TextProp,
-    items: Prop<Vec<MenuItem>>,
-    #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
-    #[prop(optional, strip_option, into)] on_select: Option<Callback<String>>,
-    #[prop(default = false)] keep_mounted: bool,
-    #[prop(default)] anchor_rect: OptProp<Rect>,
-    #[prop(default)] overlay_size: OptProp<Size>,
-    #[prop(default)] viewport: OptProp<Viewport>,
-    #[prop(default)] position_options: OptProp<PositionOptions>,
-    #[prop(default)] test_id: OptTextProp,
-    #[prop(default)] nv_style: OptProp<TypedStyle>,
-    #[prop(default)] with: ModifierList,
-) -> impl View {
-    let open_copy = open.into_copy();
-    let items_copy = items.into_copy();
-    let anchor_rect = anchor_rect.into_copy();
-    let overlay_size = overlay_size.into_copy();
-    let viewport = viewport.into_copy();
-    let position_options = position_options.into_copy();
-    let nv_style = nv_style.into_copy();
+/// Shared menu-panel wiring reused by [`DropdownMenu`] and [`crate::ContextMenu`] (zero duplicated
+/// `role="menu"` / `menuitem` / roving-focus / positioning / close-request code).
+pub(crate) struct MenuPanelConfig {
+    pub open: CopyProp<bool>,
+    pub items: CopyProp<Vec<MenuItem>>,
+    pub roving: LocalSignal<RovingFocus>,
+    pub latch: CloseLatch,
+    pub on_select: Option<Callback<String>>,
+    pub on_open_change: Option<Callback<bool>>,
+    pub keep_mounted: bool,
+    pub anchor_rect: CopyProp<Option<Rect>>,
+    pub overlay_size: CopyProp<Option<Size>>,
+    pub viewport: CopyProp<Option<Viewport>>,
+    pub position_options: CopyProp<Option<PositionOptions>>,
+    pub base_id: String,
+    pub anchor_id: String,
+    pub menu_id: String,
+}
 
-    let roving = LocalSignal::new(untrack(|| {
-        items_copy.with(|list| {
-            let entries: Vec<FocusableEntry> = list
-                .iter()
-                .map(|it| FocusableEntry::disabled(it.id.clone(), it.disabled))
-                .collect();
-            RovingFocus::with_items(Orientation::Vertical, entries)
-        })
-    }));
+pub(crate) fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
+    let MenuPanelConfig {
+        open: open_copy,
+        items: items_copy,
+        roving,
+        latch,
+        on_select,
+        on_open_change,
+        keep_mounted,
+        anchor_rect,
+        overlay_size,
+        viewport,
+        position_options,
+        base_id: base_id_menu,
+        anchor_id: trigger_id_menu,
+        menu_id: menu_id_panel,
+    } = cfg;
 
-    create_effect(move || {
-        items_copy.with(|list| {
-            let entries: Vec<FocusableEntry> = list
-                .iter()
-                .map(|it| FocusableEntry::disabled(it.id.clone(), it.disabled))
-                .collect();
-            let differs = roving.with_untracked(|rv| rv.items() != entries.as_slice());
-            if differs {
-                roving.with_mut(|rv| rv.set_items(entries));
-            }
-        });
-    });
-
-    let latch = use_close_latch_with(open_copy, move |is_open| {
-        if is_open {
-            roving.with_mut(|rv| {
-                if let Some(idx) = rv.first_enabled() {
-                    let _ = rv.set_active_index(idx);
-                }
-            });
-        }
-    });
-
-    let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
-    let base_id = use_instance_id("nv-dropdown", tid_init.as_deref());
-    let trigger_id = format!("{base_id}-trigger");
-    let menu_id = format!("{base_id}-menu");
-
-    let controlled = on_open_change.is_some();
-    let menu_trigger_invoker = crate::components::html_tables::html_invoker_mod(
-        OptTextProp::Static(Some(Cow::Borrowed("button"))),
-        OptTextProp::default(),
-        OptTextProp::default(),
-        OptTextProp::Static((!controlled).then_some(Cow::Borrowed("toggle-popover"))),
-        OptTextProp::Static((!controlled).then(|| Cow::Owned(menu_id.clone()))),
-        OptTextProp::Static((!controlled).then(|| Cow::Owned(menu_id.clone()))),
-        OptTextProp::Static((!controlled).then_some(Cow::Borrowed("toggle"))),
-    );
-
-    let base_id_menu = base_id.clone();
-    let trigger_id_menu = trigger_id.clone();
-    let menu_id_panel = menu_id.clone();
-
-    let menu_view = Show::new(
+    Show::new(
         Prop::Derived(Box::new(move || keep_mounted || open_copy.get())),
         move || {
             let b_id = base_id_menu.clone();
@@ -354,7 +310,102 @@ pub fn DropdownMenu(
                 })
                 .child(items_list)
         },
+    )
+}
+
+/// Accessible dropdown menu supporting keyboard roving focus (`ArrowUp`/`ArrowDown`/
+/// `Home`/`End`), `Enter`/`Space` item selection, `Escape` dismissal, and optional
+/// collision-flipping positioning via [`crate::positioning::compute_overlay_position`].
+#[component]
+#[allow(clippy::too_many_arguments)]
+pub fn DropdownMenu(
+    open: Prop<bool>,
+    trigger_label: TextProp,
+    items: Prop<Vec<MenuItem>>,
+    #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
+    #[prop(optional, strip_option, into)] on_select: Option<Callback<String>>,
+    #[prop(default = false)] keep_mounted: bool,
+    #[prop(default)] anchor_rect: OptProp<Rect>,
+    #[prop(default)] overlay_size: OptProp<Size>,
+    #[prop(default)] viewport: OptProp<Viewport>,
+    #[prop(default)] position_options: OptProp<PositionOptions>,
+    #[prop(default)] test_id: OptTextProp,
+    #[prop(default)] nv_style: OptProp<TypedStyle>,
+    #[prop(default)] with: ModifierList,
+) -> impl View {
+    let open_copy = open.into_copy();
+    let items_copy = items.into_copy();
+    let anchor_rect = anchor_rect.into_copy();
+    let overlay_size = overlay_size.into_copy();
+    let viewport = viewport.into_copy();
+    let position_options = position_options.into_copy();
+    let nv_style = nv_style.into_copy();
+
+    let roving = LocalSignal::new(untrack(|| {
+        items_copy.with(|list| {
+            let entries: Vec<FocusableEntry> = list
+                .iter()
+                .map(|it| FocusableEntry::disabled(it.id.clone(), it.disabled))
+                .collect();
+            RovingFocus::with_items(Orientation::Vertical, entries)
+        })
+    }));
+
+    create_effect(move || {
+        items_copy.with(|list| {
+            let entries: Vec<FocusableEntry> = list
+                .iter()
+                .map(|it| FocusableEntry::disabled(it.id.clone(), it.disabled))
+                .collect();
+            let differs = roving.with_untracked(|rv| rv.items() != entries.as_slice());
+            if differs {
+                roving.with_mut(|rv| rv.set_items(entries));
+            }
+        });
+    });
+
+    let latch = use_close_latch_with(open_copy, move |is_open| {
+        if is_open {
+            roving.with_mut(|rv| {
+                if let Some(idx) = rv.first_enabled() {
+                    let _ = rv.set_active_index(idx);
+                }
+            });
+        }
+    });
+
+    let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
+    let base_id = use_instance_id("nv-dropdown", tid_init.as_deref());
+    let trigger_id = format!("{base_id}-trigger");
+    let menu_id = format!("{base_id}-menu");
+
+    let controlled = on_open_change.is_some();
+    let menu_trigger_invoker = crate::components::html_tables::html_invoker_mod(
+        OptTextProp::Static(Some(Cow::Borrowed("button"))),
+        OptTextProp::default(),
+        OptTextProp::default(),
+        OptTextProp::Static((!controlled).then_some(Cow::Borrowed("toggle-popover"))),
+        OptTextProp::Static((!controlled).then(|| Cow::Owned(menu_id.clone()))),
+        OptTextProp::Static((!controlled).then(|| Cow::Owned(menu_id.clone()))),
+        OptTextProp::Static((!controlled).then_some(Cow::Borrowed("toggle"))),
     );
+
+    let menu_view = build_menu_panel(MenuPanelConfig {
+        open: open_copy,
+        items: items_copy,
+        roving,
+        latch,
+        on_select,
+        on_open_change,
+        keep_mounted,
+        anchor_rect,
+        overlay_size,
+        viewport,
+        position_options,
+        base_id: base_id.clone(),
+        anchor_id: trigger_id.clone(),
+        menu_id: menu_id.clone(),
+    });
 
     Node::new()
         .test_id(base_id)

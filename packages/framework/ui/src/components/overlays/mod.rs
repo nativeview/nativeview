@@ -3,6 +3,7 @@
 
 pub mod bottom_sheet;
 pub mod bottom_sheet_state;
+pub mod context_menu;
 pub mod dialog;
 pub mod dropdown;
 pub mod hover_card;
@@ -24,6 +25,10 @@ use nativeview_view::{
     TextProp, View,
 };
 
+pub use self::context_menu::{
+    menu_item_id_from_native, menu_items_to_specs, provide_desktop_menu_backend,
+    show_native_context_menu, ContextMenu,
+};
 pub use self::dialog::{Dialog, Modal};
 pub use self::hover_card::{HoverCard, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS};
 pub use crate::components::dropdown::{DropdownMenu, MenuItem};

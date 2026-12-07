@@ -38,9 +38,11 @@ pub use components::{Accordion, AccordionItem, Disclosure, DisclosureSpring};
 #[cfg(feature = "overlays")]
 pub use components::{
     add_days, add_months_clamped, add_years_clamped, civil_from_days, days_from_civil,
-    days_in_month, default_combobox_filter, enabled_index_of, end_of_week, start_of_week,
-    use_toast, BottomSheet, BottomSheetState, CalendarCell, CalendarMonthGrid, Combobox,
-    ComboboxAction, ComboboxOption, ComboboxState, DateConstraints, DatePicker, DatePickerAction,
+    days_in_month, default_combobox_filter, enabled_index_of, end_of_week,
+    menu_item_id_from_native, menu_items_to_specs, provide_desktop_menu_backend,
+    show_native_context_menu, start_of_week, use_toast, BottomSheet, BottomSheetState,
+    CalendarCell, CalendarMonthGrid, Combobox, ComboboxAction, ComboboxOption, ComboboxState,
+    ContextMenu, DateConstraints, DatePicker, DatePickerAction,
     DatePickerState, DateRange, DateRangeAction, DateRangePicker, DateRangePickerState,
     DateSegment, DateSegmentInput, DateSegmentOrder, Dialog, DisabledDatePredicate, DragHandoff,
     DropdownMenu, HourCycle, HoverCard, MenuItem, Modal, Popover, RangeEndpoint, SegmentKeyOutcome,
@@ -64,14 +66,14 @@ pub use components::{
     FormSubmitMethod, FormSubmitPayload, Gauge, GaugeStyle, Icon, IconButton, IconDef, IconFlags,
     IconPack, IconRegistry, IconSize, IconSource, Image, ImageFit, ImageSampling, ImageSrc, Input,
     KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, Link, LinkRel, LinkTarget, LinkValue,
-    LinkingBackend, LinkingService, ListOption, Navbar, OwnedIconPack, PressAction, Progress,
-    RadioGroup, RangeSlider, ResolvedIcon, Row, ScaledRow, Separator, Slider, SliderKeyStep,
-    SliderRange, Spacer, SpanIndicator, SplitBound, SplitPane, SplitPaneState, Stack,
-    StaticIconPack, Switch, TabList, TabPanel, TabTrigger, Table, TableAlign, TableBody, TableCell,
-    TableFoot, TableHead, TableHeaderCell, TableHeaderScope, TableRow, TabsRoot, TextInput,
-    TextInputEvent, TextInputTable, TextInputValue, TextSpan, TextSpanTone, ToggleAction, Toolbar,
-    ToolbarGroup, ToolbarVariant, TooltipTrigger, TooltipTriggerContext, UiError, UiErrorReport,
-    ZStack,
+    LinkingBackend, LinkingService, ListOption, Navbar, OwnedIconPack, PanEvent, PanNodeExt,
+    PanPhase, PressAction, Progress, RadioGroup, RangeSlider, ResolvedIcon, Row, ScaledRow,
+    Separator, Slider, SliderKeyStep, SliderRange, Spacer, SpanIndicator, SplitBound, SplitPane,
+    SplitPaneState, Stack, StaticIconPack, Switch, TabList, TabPanel, TabTrigger, Table,
+    TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope,
+    TableRow, TabsRoot, TextInput, TextInputEvent, TextInputTable, TextInputValue, TextSpan,
+    TextSpanTone, ToggleAction, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
+    TooltipTriggerContext, UiError, UiErrorReport, ZStack,
 };
 pub use nativeview_accessibility::{AriaSortDirection, TableSemantics, TableSortDirection};
 pub use nativeview_style::TypedStyle;

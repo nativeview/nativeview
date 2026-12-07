@@ -13,18 +13,16 @@ use nativeview_view::{
 };
 
 use crate::components::interactive::{hover_bg, use_instance_id, InteractionProps};
+use crate::components::pan::{PanNodeExt, PanPhase};
 pub use crate::components::split_pane_state::{SplitBound, SplitPaneState};
 use crate::focus::Orientation;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
 
 #[derive(Default, Clone, Copy)]
-struct SplitDragState {
-    dragging: bool,
-    start_axis_pos: f32,
+struct SplitDragMeta {
     start_primary_px: f32,
     started_collapsed: bool,
-    max_excursion: f32,
     suppress_next_press: bool,
 }
 
@@ -64,7 +62,7 @@ pub fn SplitPane(
 
     let tid_str = untrack(|| test_id.get()).map(std::borrow::Cow::into_owned);
     let base_id = use_instance_id("nv-split-pane", tid_str.as_deref());
-    let drag = StoredValue::new(SplitDragState::default());
+    let drag = StoredValue::new(SplitDragMeta::default());
 
     let state = LocalSignal::new(untrack(|| {
         let mut s = SplitPaneState::new(orientation.get(), container_size.get(), initial_ratio)
@@ -235,76 +233,51 @@ pub fn SplitPane(
                                 .outline_offset(1.0)
                         })
                 })
-                .on_pointer(InteractionEvent::PointerDown, move |cx| {
-                    let ev = cx.event();
-                    if ev.pointer_button() == 0 {
-                        let is_horiz = untrack(|| orientation.get()) == Orientation::Horizontal;
-                        let axis = if is_horiz { ev.x() } else { ev.y() };
+                .on_pan(move |pan| match pan.phase {
+                    PanPhase::Start => {
                         let (start_px, was_collapsed) =
                             state.with_untracked(|s| (s.primary_px(), s.is_collapsed()));
-                        drag.set(SplitDragState {
-                            dragging: true,
-                            start_axis_pos: axis,
+                        drag.set(SplitDragMeta {
                             start_primary_px: start_px,
                             started_collapsed: was_collapsed,
-                            max_excursion: 0.0,
                             suppress_next_press: false,
                         });
                     }
-                })
-                .on_pointer(InteractionEvent::PointerMove, move |cx| {
-                    let cur = drag.get();
-                    if !cur.dragging {
-                        return;
+                    PanPhase::Move => {
+                        let cur = drag.get();
+                        let is_horiz = untrack(|| orientation.get()) == Orientation::Horizontal;
+                        let (total_delta, excursion) = if is_horiz {
+                            (pan.total_dx, pan.max_abs_dx)
+                        } else {
+                            (pan.total_dy, pan.max_abs_dy)
+                        };
+                        if excursion <= 2.0 || (cur.started_collapsed && total_delta <= 0.0) {
+                            return;
+                        }
+                        let target_px = cur.start_primary_px + total_delta;
+                        let prev = state.with_untracked(|s| s.primary_px());
+                        let next = state.with_mut(|s| s.set_primary_px(target_px));
+                        if (next - prev).abs() > 1e-3
+                            && let Some(handler) = on_change
+                        {
+                            let ratio = state.with_untracked(|s| s.primary_ratio());
+                            let _ = handler.try_call(ratio);
+                        }
                     }
-                    let ev = cx.event();
-                    if !ev.is_capture() && (ev.pointer_buttons() & 1) == 0 {
-                        drag.set(SplitDragState::default());
-                        return;
-                    }
-                    let is_horiz = untrack(|| orientation.get()) == Orientation::Horizontal;
-                    let axis = if is_horiz { ev.x() } else { ev.y() };
-                    let total_delta = axis - cur.start_axis_pos;
-                    let next_max_excursion = cur.max_excursion.max(total_delta.abs());
-                    drag.set(SplitDragState {
-                        dragging: true,
-                        start_axis_pos: cur.start_axis_pos,
-                        start_primary_px: cur.start_primary_px,
-                        started_collapsed: cur.started_collapsed,
-                        max_excursion: next_max_excursion,
-                        suppress_next_press: false,
-                    });
-                    if next_max_excursion <= 2.0 || (cur.started_collapsed && total_delta <= 0.0) {
-                        return;
-                    }
-                    let target_px = cur.start_primary_px + total_delta;
-                    let prev = state.with_untracked(|s| s.primary_px());
-                    let next = state.with_mut(|s| s.set_primary_px(target_px));
-                    if (next - prev).abs() > 1e-3
-                        && let Some(handler) = on_change
-                    {
-                        let ratio = state.with_untracked(|s| s.primary_ratio());
-                        let _ = handler.try_call(ratio);
-                    }
-                })
-                .on_pointer(InteractionEvent::PointerUp, move |cx| {
-                    if cx.event().pointer_button() != 0 {
-                        return;
-                    }
-                    let cur = drag.get();
-                    if cur.dragging {
-                        drag.set(SplitDragState {
-                            dragging: false,
-                            start_axis_pos: cur.start_axis_pos,
-                            start_primary_px: cur.start_primary_px,
-                            started_collapsed: cur.started_collapsed,
-                            max_excursion: cur.max_excursion,
-                            suppress_next_press: cur.max_excursion > 2.0,
+                    PanPhase::End => {
+                        let cur = drag.get();
+                        let is_horiz = untrack(|| orientation.get()) == Orientation::Horizontal;
+                        let excursion = if is_horiz {
+                            pan.max_abs_dx
+                        } else {
+                            pan.max_abs_dy
+                        };
+                        drag.set(SplitDragMeta {
+                            suppress_next_press: excursion > 2.0,
+                            ..cur
                         });
                     }
-                })
-                .on_pointer(InteractionEvent::PointerCancel, move |_| {
-                    drag.set(SplitDragState::default());
+                    PanPhase::Cancel => drag.set(SplitDragMeta::default()),
                 })
                 .on_press(move |_| {
                     let cur = drag.get();

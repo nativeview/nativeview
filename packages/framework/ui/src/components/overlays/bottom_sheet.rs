@@ -5,7 +5,6 @@
 use std::borrow::Cow;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
-use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
 use nativeview_reactive::{create_effect, untrack, Callback, LocalSignal, Signal, StoredValue};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
@@ -22,32 +21,12 @@ pub use crate::components::bottom_sheet_state::{
 };
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{
-    active_bg, custom_event_f64, hover_bg, monotonic_now_ms, use_instance_id, InteractionProps,
+    active_bg, custom_event_f64, hover_bg, use_instance_id, InteractionProps,
 };
 use crate::components::overlays::close::use_modal_close_latch_with;
+use crate::components::pan::{PanNodeExt, PanPhase};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Layer};
-
-#[derive(Clone, Copy)]
-struct SheetDragState {
-    dragging: bool,
-    start_y: f32,
-    start_fraction: f32,
-    last_y: f32,
-    velocity: VelocityTracker,
-}
-
-impl Default for SheetDragState {
-    fn default() -> Self {
-        Self {
-            dragging: false,
-            start_y: 0.0,
-            start_fraction: 0.0,
-            last_y: 0.0,
-            velocity: VelocityTracker::new(VelocityTrackerConfig::DRAG),
-        }
-    }
-}
 
 /// Accessible multi-detent bottom sheet component rendered in the top layer (`<dialog>` +
 /// `OverlayLayer::Modal`) with pointer-captured velocity drag handle, backdrop dismissal,
@@ -84,7 +63,7 @@ pub fn BottomSheet(
     let title_id_str = format!("{base_id}-title");
 
     let inner_scroll_top = Signal::new(0.0f32);
-    let drag = StoredValue::new(SheetDragState::default());
+    let start_fraction = StoredValue::new(0.0f32);
     let state = LocalSignal::new(untrack(|| {
         BottomSheetState::new(
             detents_copy.get(),
@@ -108,13 +87,11 @@ pub fn BottomSheet(
             let init_idx = untrack(|| initial_detent_copy.get());
             state.with_mut(|s| s.open_at(init_idx));
             let _ = inner_scroll_top.try_set(0.0);
-            drag.set(SheetDragState::default());
         } else {
             state.with_mut(|s| {
                 s.open = false;
                 s.dragging = false;
             });
-            drag.set(SheetDragState::default());
         }
     });
 
@@ -224,72 +201,27 @@ pub fn BottomSheet(
                     .on_active_with(|p| p.bg(handle_active).cursor(CursorKind::Grabbing))
                     .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
             })
-            .on_pointer(InteractionEvent::PointerDown, move |cx| {
-                let ev = cx.event();
-                if ev.pointer_button() == 0 {
-                    let start_frac = state.with_untracked(|s| s.height_fraction());
-                    let mut velocity = VelocityTracker::new(VelocityTrackerConfig::DRAG);
-                    velocity.start(monotonic_now_ms().max(0.0) as u64);
-                    drag.set(SheetDragState {
-                        dragging: true,
-                        start_y: ev.y(),
-                        start_fraction: start_frac,
-                        last_y: ev.y(),
-                        velocity,
-                    });
+            .on_pan(move |pan| match pan.phase {
+                PanPhase::Start => {
+                    start_fraction.set(state.with_untracked(|s| s.height_fraction()));
                 }
-            })
-            .on_pointer(InteractionEvent::PointerMove, move |cx| {
-                let cur = drag.get();
-                if !cur.dragging {
-                    return;
+                PanPhase::Move => {
+                    if pan.dy.abs() > 1e-3 {
+                        let scroll_top = inner_scroll_top.peek();
+                        state.with_mut(|s| {
+                            let _ = s.set_drag_from_start(
+                                start_fraction.get(),
+                                pan.total_dy,
+                                scroll_top,
+                            );
+                        });
+                    }
                 }
-                let ev = cx.event();
-                if !ev.is_capture() && (ev.pointer_buttons() & 1) == 0 {
-                    drag.set(SheetDragState::default());
-                    let outcome = state.with_mut(|s| s.end_drag(0.0));
-                    let _ = apply_outcome.try_call(outcome);
-                    return;
-                }
-                let y = ev.y();
-                let dy = y - cur.last_y;
-                let total_dy = y - cur.start_y;
-                let now_ms = monotonic_now_ms().max(0.0) as u64;
-                let mut velocity = cur.velocity;
-                if dy.abs() > 1e-3 {
-                    velocity.record_at(dy, now_ms);
-                }
-                drag.set(SheetDragState {
-                    dragging: true,
-                    start_y: cur.start_y,
-                    start_fraction: cur.start_fraction,
-                    last_y: y,
-                    velocity,
-                });
-                if dy.abs() > 1e-3 {
-                    let scroll_top = inner_scroll_top.peek();
-                    state.with_mut(|s| {
-                        let _ = s.set_drag_from_start(cur.start_fraction, total_dy, scroll_top);
-                    });
-                }
-            })
-            .on_pointer(InteractionEvent::PointerUp, move |cx| {
-                if cx.event().pointer_button() != 0 {
-                    return;
-                }
-                let cur = drag.get();
-                if cur.dragging {
-                    drag.set(SheetDragState::default());
-                    let release_vel = cur
-                        .velocity
-                        .velocity_at(monotonic_now_ms().max(0.0) as u64);
-                    let outcome = state.with_mut(|s| s.end_drag(release_vel));
+                PanPhase::End => {
+                    let outcome = state.with_mut(|s| s.end_drag(pan.vy));
                     let _ = apply_outcome.try_call(outcome);
                 }
-            })
-            .on_pointer(InteractionEvent::PointerCancel, move |_| {
-                if drag.get().dragging {
-                    drag.set(SheetDragState::default());
+                PanPhase::Cancel => {
                     let outcome = state.with_mut(|s| s.end_drag(0.0));
                     let _ = apply_outcome.try_call(outcome);
                 }

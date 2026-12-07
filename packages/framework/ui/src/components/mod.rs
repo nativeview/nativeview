@@ -10,6 +10,7 @@ pub mod interactive;
 pub mod layout;
 #[cfg(feature = "overlays")]
 pub mod overlays;
+pub mod pan;
 pub mod primitives;
 pub mod roles;
 pub mod selection;
@@ -29,7 +30,7 @@ pub use date::{
     picker as date_picker, range_state as date_picker_range_state, state as date_picker_state,
 };
 #[cfg(feature = "overlays")]
-pub use overlays::{bottom_sheet, bottom_sheet_state, dropdown, hover_card, sheet};
+pub use overlays::{bottom_sheet, bottom_sheet_state, context_menu, dropdown, hover_card, sheet};
 pub use feedback::{error_boundary, tooltip};
 #[cfg(feature = "overlays")]
 pub use feedback::{toast, tooltip_state};
@@ -87,8 +88,11 @@ pub use layout::{Card, CardVariant, Col, Row, ScaledRow, Separator, Spacer, Stac
 pub use listbox::{first_enabled_index, last_enabled_index, step_enabled_index, ListOption};
 #[cfg(feature = "overlays")]
 pub use overlays::{
-    Dialog, HoverCard, Modal, Popover, Tooltip, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS,
+    menu_item_id_from_native, menu_items_to_specs, provide_desktop_menu_backend,
+    show_native_context_menu, ContextMenu, Dialog, HoverCard, Modal, Popover, Tooltip,
+    HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS,
 };
+pub use pan::{PanEvent, PanNodeExt, PanPhase};
 pub use primitives::{
     external_link_modifier, icon_modifier, link_href_modifier, link_modifier, open_external_url,
     provide_icon_registry, provide_linking_backend, AttributedText, ChartSelection, ChartView,

@@ -5175,6 +5175,7 @@ dependencies = [
  "nativeview-charts",
  "nativeview-codec",
  "nativeview-date-text",
+ "nativeview-desktop-menu",
  "nativeview-engine",
  "nativeview-gauge",
  "nativeview-haptics",

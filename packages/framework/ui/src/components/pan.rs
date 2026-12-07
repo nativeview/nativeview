@@ -1,0 +1,326 @@
+//! Zero-allocation primary-pointer pan helper ([`PanNodeExt::on_pan`]) backed by the shared
+//! [`VelocityTracker`](nativeview_physics::VelocityTracker).
+//!
+//! Eliminates per-component `PointerDown` / `PointerMove` / `PointerUp` / `PointerCancel` /
+//! `LostPointerCapture` boilerplate across `Slider`, `RangeSlider`, `SplitPane`, `BottomSheet`,
+//! and custom draggable controls while preserving button-0 guards, pointer-ID isolation,
+//! capture-loss cancellation, `TARGET_LOCAL_NORM` forwarding, and OS event-clock velocity.
+
+use std::rc::Rc;
+
+use nativeview_abi::InteractionEvent;
+use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
+use nativeview_reactive::StoredValue;
+use nativeview_view::Node;
+
+use crate::components::interactive::monotonic_now_ms;
+
+/// Lifecycle phase of a primary-pointer pan gesture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PanPhase {
+    /// Primary button (`0`) pressed on the node.
+    Start,
+    /// Active pointer moved while captured or while primary button remains held.
+    Move,
+    /// Primary button released normally; [`PanEvent::vx`] / [`PanEvent::vy`] hold release velocity.
+    End,
+    /// Pointer cancelled, capture lost mid-drag, or primary button released outside the surface.
+    Cancel,
+}
+
+/// Snapshot delivered to [`PanNodeExt::on_pan`] callbacks (plain `Copy`, zero heap allocations).
+#[derive(Debug, Clone, Copy)]
+pub struct PanEvent {
+    pub phase: PanPhase,
+    /// Current pointer coordinates in logical surface pixels.
+    pub x: f32,
+    pub y: f32,
+    /// Coordinates where the pan began.
+    pub start_x: f32,
+    pub start_y: f32,
+    /// Incremental delta since the previous sample (`0.0` on [`PanPhase::Start`]).
+    pub dx: f32,
+    pub dy: f32,
+    /// Total displacement from the start point (`x - start_x`, `y - start_y`).
+    pub total_dx: f32,
+    pub total_dy: f32,
+    /// Peak absolute X / Y displacement reached during the gesture (for click suppression).
+    pub max_abs_dx: f32,
+    pub max_abs_dy: f32,
+    /// Smoothed horizontal / vertical pointer velocity (`px/s`, `0.0` on `Start` and `Cancel`).
+    pub vx: f32,
+    pub vy: f32,
+    /// Capture-owner target-local normalized `(norm_x, norm_y)` when `TARGET_LOCAL_NORM` is set.
+    pub norm_x: Option<f32>,
+    pub norm_y: Option<f32>,
+    /// Pointer ID owning this pan gesture.
+    pub pointer_id: u32,
+}
+
+#[derive(Clone, Copy)]
+struct PanState {
+    active: bool,
+    pointer_id: u32,
+    start_x: f32,
+    start_y: f32,
+    last_x: f32,
+    last_y: f32,
+    max_abs_dx: f32,
+    max_abs_dy: f32,
+    vx: VelocityTracker,
+    vy: VelocityTracker,
+}
+
+impl Default for PanState {
+    fn default() -> Self {
+        Self {
+            active: false,
+            pointer_id: 0,
+            start_x: 0.0,
+            start_y: 0.0,
+            last_x: 0.0,
+            last_y: 0.0,
+            max_abs_dx: 0.0,
+            max_abs_dy: 0.0,
+            vx: VelocityTracker::new(VelocityTrackerConfig::DRAG),
+            vy: VelocityTracker::new(VelocityTrackerConfig::DRAG),
+        }
+    }
+}
+
+#[inline]
+fn sample_ms(ev_ts_us: u64) -> u64 {
+    if ev_ts_us != 0 {
+        ev_ts_us / 1_000
+    } else {
+        monotonic_now_ms().max(0.0) as u64
+    }
+}
+
+/// Extension adding [`Self::on_pan`] to [`Node`].
+pub trait PanNodeExt {
+    /// Attaches a unified primary-pointer pan gesture listener (`PointerDown` / `PointerMove` /
+    /// `PointerUp` / `PointerCancel` / `LostPointerCapture`) backed by [`VelocityTracker::DRAG`].
+    ///
+    /// Pair with `.capture_on_primary_down()` in the node's style when the drag should stay
+    /// captured past the node's bounds.
+    fn on_pan(self, handler: impl Fn(PanEvent) + 'static) -> Self;
+}
+
+impl PanNodeExt for Node {
+    fn on_pan(self, handler: impl Fn(PanEvent) + 'static) -> Self {
+        let state = StoredValue::new(PanState::default());
+        let cb: Rc<dyn Fn(PanEvent)> = Rc::new(handler);
+        let cb_move = Rc::clone(&cb);
+        let cb_up = Rc::clone(&cb);
+        let cb_cancel = Rc::clone(&cb);
+        let cb_lost = Rc::clone(&cb);
+
+        self.on_pointer(InteractionEvent::PointerDown, move |cx| {
+            let ev = cx.event();
+            if ev.pointer_button() != 0 {
+                return;
+            }
+            let (x, y) = (ev.x(), ev.y());
+            let now_ms = sample_ms(ev.timestamp().0);
+            let mut vx = VelocityTracker::new(VelocityTrackerConfig::DRAG);
+            let mut vy = VelocityTracker::new(VelocityTrackerConfig::DRAG);
+            vx.start(now_ms);
+            vy.start(now_ms);
+            let pid = ev.pointer_id();
+            state.set(PanState {
+                active: true,
+                pointer_id: pid,
+                start_x: x,
+                start_y: y,
+                last_x: x,
+                last_y: y,
+                max_abs_dx: 0.0,
+                max_abs_dy: 0.0,
+                vx,
+                vy,
+            });
+            cb(PanEvent {
+                phase: PanPhase::Start,
+                x,
+                y,
+                start_x: x,
+                start_y: y,
+                dx: 0.0,
+                dy: 0.0,
+                total_dx: 0.0,
+                total_dy: 0.0,
+                max_abs_dx: 0.0,
+                max_abs_dy: 0.0,
+                vx: 0.0,
+                vy: 0.0,
+                norm_x: ev.target_norm_x(),
+                norm_y: ev.target_norm_y(),
+                pointer_id: pid,
+            });
+        })
+        .on_pointer(InteractionEvent::PointerMove, move |cx| {
+            let cur = state.get();
+            if !cur.active {
+                return;
+            }
+            let ev = cx.event();
+            if ev.pointer_id() != cur.pointer_id {
+                return;
+            }
+            if !ev.is_capture() && (ev.pointer_buttons() & 1) == 0 {
+                state.set(PanState::default());
+                cb_move(PanEvent {
+                    phase: PanPhase::Cancel,
+                    x: cur.last_x,
+                    y: cur.last_y,
+                    start_x: cur.start_x,
+                    start_y: cur.start_y,
+                    dx: 0.0,
+                    dy: 0.0,
+                    total_dx: cur.last_x - cur.start_x,
+                    total_dy: cur.last_y - cur.start_y,
+                    max_abs_dx: cur.max_abs_dx,
+                    max_abs_dy: cur.max_abs_dy,
+                    vx: 0.0,
+                    vy: 0.0,
+                    norm_x: ev.target_norm_x(),
+                    norm_y: ev.target_norm_y(),
+                    pointer_id: cur.pointer_id,
+                });
+                return;
+            }
+            let (x, y) = (ev.x(), ev.y());
+            let dx = x - cur.last_x;
+            let dy = y - cur.last_y;
+            let total_dx = x - cur.start_x;
+            let total_dy = y - cur.start_y;
+            let max_abs_dx = cur.max_abs_dx.max(total_dx.abs());
+            let max_abs_dy = cur.max_abs_dy.max(total_dy.abs());
+            let now_ms = sample_ms(ev.timestamp().0);
+            let mut vx = cur.vx;
+            let mut vy = cur.vy;
+            if dx.abs() > 1e-3 {
+                vx.record_at(dx, now_ms);
+            }
+            if dy.abs() > 1e-3 {
+                vy.record_at(dy, now_ms);
+            }
+            let vel_x = vx.velocity_at(now_ms);
+            let vel_y = vy.velocity_at(now_ms);
+            state.set(PanState {
+                active: true,
+                pointer_id: cur.pointer_id,
+                start_x: cur.start_x,
+                start_y: cur.start_y,
+                last_x: x,
+                last_y: y,
+                max_abs_dx,
+                max_abs_dy,
+                vx,
+                vy,
+            });
+            cb_move(PanEvent {
+                phase: PanPhase::Move,
+                x,
+                y,
+                start_x: cur.start_x,
+                start_y: cur.start_y,
+                dx,
+                dy,
+                total_dx,
+                total_dy,
+                max_abs_dx,
+                max_abs_dy,
+                vx: vel_x,
+                vy: vel_y,
+                norm_x: ev.target_norm_x(),
+                norm_y: ev.target_norm_y(),
+                pointer_id: cur.pointer_id,
+            });
+        })
+        .on_pointer(InteractionEvent::PointerUp, move |cx| {
+            let ev = cx.event();
+            if ev.pointer_button() != 0 {
+                return;
+            }
+            let cur = state.get();
+            if !cur.active || ev.pointer_id() != cur.pointer_id {
+                return;
+            }
+            state.set(PanState::default());
+            let now_ms = sample_ms(ev.timestamp().0);
+            let (x, y) = (ev.x(), ev.y());
+            let total_dx = x - cur.start_x;
+            let total_dy = y - cur.start_y;
+            cb_up(PanEvent {
+                phase: PanPhase::End,
+                x,
+                y,
+                start_x: cur.start_x,
+                start_y: cur.start_y,
+                dx: x - cur.last_x,
+                dy: y - cur.last_y,
+                total_dx,
+                total_dy,
+                max_abs_dx: cur.max_abs_dx.max(total_dx.abs()),
+                max_abs_dy: cur.max_abs_dy.max(total_dy.abs()),
+                vx: cur.vx.velocity_at(now_ms),
+                vy: cur.vy.velocity_at(now_ms),
+                norm_x: ev.target_norm_x(),
+                norm_y: ev.target_norm_y(),
+                pointer_id: cur.pointer_id,
+            });
+        })
+        .on_pointer(InteractionEvent::PointerCancel, move |cx| {
+            let cur = state.get();
+            if !cur.active || cx.event().pointer_id() != cur.pointer_id {
+                return;
+            }
+            state.set(PanState::default());
+            cb_cancel(PanEvent {
+                phase: PanPhase::Cancel,
+                x: cur.last_x,
+                y: cur.last_y,
+                start_x: cur.start_x,
+                start_y: cur.start_y,
+                dx: 0.0,
+                dy: 0.0,
+                total_dx: cur.last_x - cur.start_x,
+                total_dy: cur.last_y - cur.start_y,
+                max_abs_dx: cur.max_abs_dx,
+                max_abs_dy: cur.max_abs_dy,
+                vx: 0.0,
+                vy: 0.0,
+                norm_x: cx.event().target_norm_x(),
+                norm_y: cx.event().target_norm_y(),
+                pointer_id: cur.pointer_id,
+            });
+        })
+        .on_pointer(InteractionEvent::LostPointerCapture, move |cx| {
+            let cur = state.get();
+            if !cur.active || cx.event().pointer_id() != cur.pointer_id {
+                return;
+            }
+            state.set(PanState::default());
+            cb_lost(PanEvent {
+                phase: PanPhase::Cancel,
+                x: cur.last_x,
+                y: cur.last_y,
+                start_x: cur.start_x,
+                start_y: cur.start_y,
+                dx: 0.0,
+                dy: 0.0,
+                total_dx: cur.last_x - cur.start_x,
+                total_dy: cur.last_y - cur.start_y,
+                max_abs_dx: cur.max_abs_dx,
+                max_abs_dy: cur.max_abs_dy,
+                vx: 0.0,
+                vy: 0.0,
+                norm_x: None,
+                norm_y: None,
+                pointer_id: cur.pointer_id,
+            });
+        })
+    }
+}

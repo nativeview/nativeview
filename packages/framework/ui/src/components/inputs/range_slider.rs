@@ -22,6 +22,7 @@ use crate::components::control_chrome::{
 use crate::components::form_view::{use_form_value_pair, HiddenInput};
 use crate::components::interactive::{custom_event_f64, use_instance_id, InteractionProps};
 use crate::components::layout::ScaledRow;
+use crate::components::pan::{PanNodeExt, PanPhase};
 use crate::components::slider_state::{
     parse_slider_key, pick_range_thumb, SliderKeyStep, SliderRange,
 };
@@ -281,51 +282,51 @@ pub fn RangeSlider(
                     let m = SliderMetrics::new(&theme);
                     slider_track_style(&theme, m, false, disabled_copy.get(), tip_ctx)
                 })
-                .on_pointer(InteractionEvent::PointerDown, move |cx| {
-                    let ev = cx.event();
-                    if untrack(|| disabled_copy.get()) || ev.pointer_button() != 0 {
-                        return;
+                .on_pan(move |pan| match pan.phase {
+                    PanPhase::Start => {
+                        if untrack(|| disabled_copy.get()) {
+                            return;
+                        }
+                        if let Some(norm) = pan.norm_x {
+                            let is_rtl = untrack(|| use_is_rtl(direction_copy.get()));
+                            let r = untrack(|| range.get());
+                            let (cur_low, cur_high) = untrack(|| normalized.get());
+                            let eps = ((r.max() - r.min()).abs() * 1e-6).max(1e-9);
+                            let target = r.value_from_norm(norm, is_rtl);
+                            let picked = pick_range_thumb(cur_low, cur_high, target, eps);
+                            active_thumb.set(picked);
+                            if let Some(thumb) = picked {
+                                let next = untrack(|| {
+                                    pair.get().with_thumb((cur_low, cur_high), thumb, target)
+                                });
+                                emit(next);
+                            }
+                        }
                     }
-                    if let Some(norm) = ev.target_norm_x() {
+                    PanPhase::Move => {
+                        if untrack(|| disabled_copy.get()) {
+                            return;
+                        }
+                        let Some(norm) = pan.norm_x else {
+                            return;
+                        };
                         let is_rtl = untrack(|| use_is_rtl(direction_copy.get()));
                         let r = untrack(|| range.get());
                         let (cur_low, cur_high) = untrack(|| normalized.get());
                         let eps = ((r.max() - r.min()).abs() * 1e-6).max(1e-9);
                         let target = r.value_from_norm(norm, is_rtl);
-                        let picked = pick_range_thumb(cur_low, cur_high, target, eps);
-                        active_thumb.set(picked);
-                        if let Some(thumb) = picked {
-                            let next = untrack(|| pair.get().with_thumb((cur_low, cur_high), thumb, target));
-                            emit(next);
-                        }
+                        let thumb = match active_thumb.get() {
+                            Some(locked) => locked,
+                            None if target > cur_high + eps => HIGH,
+                            None if target < cur_low - eps => LOW,
+                            None => return,
+                        };
+                        active_thumb.set(Some(thumb));
+                        let next =
+                            untrack(|| pair.get().with_thumb((cur_low, cur_high), thumb, target));
+                        emit(next);
                     }
-                })
-                .on_pointer(InteractionEvent::PointerMove, move |cx| {
-                    let ev = cx.event();
-                    if untrack(|| disabled_copy.get()) || !ev.is_capture() {
-                        return;
-                    }
-                    let Some(norm) = ev.target_norm_x() else {
-                        return;
-                    };
-                    let is_rtl = untrack(|| use_is_rtl(direction_copy.get()));
-                    let r = untrack(|| range.get());
-                    let (cur_low, cur_high) = untrack(|| normalized.get());
-                    let eps = ((r.max() - r.min()).abs() * 1e-6).max(1e-9);
-                    let target = r.value_from_norm(norm, is_rtl);
-                    let thumb = match active_thumb.get() {
-                        Some(locked) => locked,
-                        None if target > cur_high + eps => HIGH,
-                        None if target < cur_low - eps => LOW,
-                        None => return,
-                    };
-                    active_thumb.set(Some(thumb));
-                    let next = untrack(|| pair.get().with_thumb((cur_low, cur_high), thumb, target));
-                    emit(next);
-                })
-                .on_pointer(InteractionEvent::PointerUp, move |_| active_thumb.set(None))
-                .on_pointer(InteractionEvent::PointerCancel, move |_| {
-                    active_thumb.set(None)
+                    PanPhase::End | PanPhase::Cancel => active_thumb.set(None),
                 })
                 .child(
                     Node::new()
