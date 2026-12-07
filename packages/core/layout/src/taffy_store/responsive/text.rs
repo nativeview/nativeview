@@ -194,6 +194,9 @@ pub(crate) fn apply_patch_to_resolved_text_style(
     if let Some(va) = pv.get_prop(Typography::VERTICAL_ALIGN) {
         style.vertical_align = va;
     }
+    if let Some(fv) = pv.get_res_id(Typography::FONT_VARIATIONS) {
+        style.font_variations = fv;
+    }
 }
 
 /// Effective text style of `id` under `env`: `base -> @media -> @container` resolved on every
@@ -301,5 +304,79 @@ impl MeasureParagraphs {
         self.store.reset();
         self.compiled.release();
         self.pass_gen = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_store::{ChangeSet, ResourceId, RowPatch};
+    use nativeview_tables::StylePatchExt;
+    use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
+    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::tables::TextContent;
+
+    #[test]
+    fn responsive_media_propagates_font_variations_and_invalidates_paragraph_compile() {
+        let mut store = NodeStore::new();
+        let (vars_id, root_text) = {
+            let mut tx = store.tx();
+            let n = tx.create();
+            tx.edit::<TextContent>(n).text("Variable");
+            let vars_id = tx.with_temp_resources(|r| {
+                let id = r.intern(&FontVariations::from_axes([
+                    FontVariationAxis::new(FontAxisTag::WGHT, 750.0).unwrap(),
+                    FontVariationAxis::new(FontAxisTag::OPSZ, 28.0).unwrap(),
+                ]));
+                r.tx().edit::<Responsive>(n).rules(Some(&ResponsiveRules::new(vec![ResponsiveRule {
+                    query: MediaQuery::min_width(600),
+                    patch: RowPatch::new().font_variations_id(id),
+                }])));
+                id
+            });
+            tx.set_children(NodeId::ROOT, &[n]);
+            tx.commit_into(&mut ChangeSet::default());
+            (vars_id, n)
+        };
+
+        let no_scope = |_: NodeId| ContainerScope::default();
+        let narrow = MediaEnv { width_pt: 400.0, ..MediaEnv::default() };
+        let wide = MediaEnv { width_pt: 800.0, ..MediaEnv::default() };
+
+        let narrow_env = ResponsiveTextEnv {
+            media: &narrow,
+            container_scope_of: &no_scope,
+            container_records: None,
+        };
+        let wide_env = ResponsiveTextEnv {
+            media: &wide,
+            container_scope_of: &no_scope,
+            container_records: None,
+        };
+
+        assert_eq!(
+            responsive_inherited_text(&store, root_text, ResolvedTextStyle::default(), narrow_env)
+                .font_variations,
+            ResourceId::NONE
+        );
+        assert_eq!(
+            responsive_inherited_text(&store, root_text, ResolvedTextStyle::default(), wide_env)
+                .font_variations,
+            vars_id
+        );
+
+        let mut paras = crate::ParagraphStore::default();
+        let (lc1, pc1) = paras.recompile_paragraph(
+            &store, root_text, ResolvedTextStyle::default(), false, None, Some(narrow_env),
+        );
+        assert!(lc1 && pc1, "initial compile marks layout and paint changed");
+        let (lc2, pc2) = paras.recompile_paragraph(
+            &store, root_text, ResolvedTextStyle::default(), false, None, Some(narrow_env),
+        );
+        assert!(!lc2 && !pc2, "unchanged env is a clean no-op");
+        let (lc3, pc3) = paras.recompile_paragraph(
+            &store, root_text, ResolvedTextStyle::default(), false, None, Some(wide_env),
+        );
+        assert!(lc3 && pc3, "crossing @media font_variations breakpoint must dirty paragraph layout & paint");
     }
 }

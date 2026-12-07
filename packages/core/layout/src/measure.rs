@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use nativeview_abi::{NvTextParagraphView, xxh64};
-use nativeview_store::{Length, NodeId, NodeStore, Rgba, StrSpan};
+use nativeview_store::{Length, NodeId, NodeStore, ResourceId, Rgba, StrSpan};
 use nativeview_tables::tables::{
     FontStyle, OverflowWrap, TextAlign, TextDecoration, Typography, VerticalAlign, WhiteSpace,
     WordBreak,
@@ -53,6 +53,8 @@ pub struct TextStyle<F> {
     pub vertical_align: VerticalAlign,
     /// Maximum painted lines (`0` = unlimited); measured height never exceeds them.
     pub max_lines: u32,
+    /// Inherited OpenType variable-font axis resource id (`nv.res.font_variations`, `NONE` = normal).
+    pub font_variations: ResourceId,
 }
 
 /// A node's resolved font family: where it lives in the store plus the `xxh64` of its text.
@@ -102,6 +104,7 @@ impl<F: Default> Default for TextStyle<F> {
             text_decoration: TextDecoration::EMPTY,
             vertical_align: VerticalAlign::Baseline,
             max_lines: 0,
+            font_variations: ResourceId::NONE,
         }
     }
 }
@@ -125,6 +128,7 @@ impl<F> TextStyle<F> {
             text_decoration: self.text_decoration,
             vertical_align: self.vertical_align,
             max_lines: self.max_lines,
+            font_variations: self.font_variations,
         }
     }
 
@@ -162,6 +166,7 @@ impl<F: PartialEq> TextStyle<F> {
             && self.overflow_wrap == other.overflow_wrap
             && self.vertical_align == other.vertical_align
             && self.max_lines == other.max_lines
+            && self.font_variations == other.font_variations
     }
 
     /// `true` when all typography fields (including paint-only `color`, `text_align`,
@@ -258,6 +263,9 @@ pub fn resolve_inherited_text(
     }
     if t.is_vertical_align_explicit() {
         parent.vertical_align = t.vertical_align();
+    }
+    if t.is_font_variations_explicit() {
+        parent.font_variations = t.font_variations();
     }
     parent
 }

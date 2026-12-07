@@ -403,3 +403,110 @@ fn dry_run_measure_never_serves_a_key_from_stale_breakpoints() {
         "below the new breakpoint: a different media interval than the 800px measurement"
     );
 }
+
+#[test]
+fn font_variations_inherit_reset_and_propagate_through_media_and_container_queries() {
+    use nativeview_layout::{ResolvedTextStyle, resolve_inherited_text};
+    use nativeview_store::ResourceId;
+    use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis, FontVariations};
+    use nativeview_tables::tables::{TextContent, Typography};
+
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+    let mut changes = ChangeSet::default();
+
+    let fv_bold = FontVariations::from_axes([
+        FontVariationAxis::new(FontAxisTag::WGHT, 650.0).unwrap(),
+    ]);
+    let fv_wide = FontVariations::from_axes([
+        FontVariationAxis::new(FontAxisTag::WDTH, 125.0).unwrap(),
+        FontVariationAxis::new(FontAxisTag::WGHT, 700.0).unwrap(),
+    ]);
+    let (vars_bold, vars_wide, parent, child_inherit, child_reset, media_text, cq_box, cq_text) = {
+        let mut tx = store.tx();
+        let parent = tx.create();
+        let child_inherit = tx.create();
+        tx.edit::<TextContent>(child_inherit).text("inherit");
+        let child_reset = tx.create();
+        tx.edit::<Typography>(child_reset).font_variations_id(ResourceId::NONE);
+        tx.edit::<TextContent>(child_reset).text("reset");
+        tx.set_children(parent, &[child_inherit, child_reset]);
+
+        let media_text = tx.create();
+        tx.edit::<TextContent>(media_text).text("responsive-media");
+
+        let cq_box = tx.create();
+        tx.edit::<Layout>(cq_box)
+            .width(Length::percent(100.0))
+            .container_type(ContainerType::InlineSize);
+        let cq_text = tx.create();
+        tx.edit::<TextContent>(cq_text).text("responsive-container");
+        tx.set_children(cq_box, &[cq_text]);
+        tx.set_children(NodeId::ROOT, &[parent, media_text, cq_box]);
+
+        let (vars_bold, vars_wide) = tx.with_temp_resources(|r| {
+            let bold_id = r.intern(&fv_bold);
+            let wide_id = r.intern(&fv_wide);
+            r.tx().edit::<Typography>(parent).font_variations_id(bold_id);
+            r.tx().edit::<Responsive>(media_text).rules(Some(&ResponsiveRules::new(vec![
+                ResponsiveRule {
+                    query: MediaQuery::min_width(600),
+                    patch: RowPatch::new().font_variations_id(wide_id),
+                },
+            ])));
+            r.tx().edit::<Responsive>(cq_text).container_rules(Some(&ContainerRules::new(vec![
+                ContainerRule::new(
+                    ContainerQuery::min_width(500),
+                    RowPatch::new().font_variations_id(wide_id),
+                ),
+            ])));
+            (bold_id, wide_id)
+        });
+        tx.commit_into(&mut changes);
+        (vars_bold, vars_wide, parent, child_inherit, child_reset, media_text, cq_box, cq_text)
+    };
+
+    // 1. Direct `resolve_inherited_text` inheritance, explicit-NONE reset, and `measure_eq`.
+    let p_style = resolve_inherited_text(&store, parent, ResolvedTextStyle::default());
+    assert_eq!(p_style.font_variations, vars_bold);
+    let inh_style = resolve_inherited_text(&store, child_inherit, p_style);
+    assert_eq!(inh_style.font_variations, vars_bold);
+    let rst_style = resolve_inherited_text(&store, child_reset, p_style);
+    assert_eq!(rst_style.font_variations, ResourceId::NONE);
+    assert!(!inh_style.measure_eq(&rst_style), "font_variations affects measure_eq");
+    assert!(!inh_style.style_eq(&rst_style), "font_variations affects style_eq");
+
+    // 2. Layout inheritance + `@media` / `@container` recompilation when breakpoints cross.
+    let mut layout = TaffyStoreLayout::new();
+    layout.sync_changes(&store, &changes);
+    layout.set_media_env(MediaEnv { width_pt: 400.0, ..MediaEnv::default() });
+    assert!(layout.compute_layout(&store, NodeId::ROOT, vp(400.0)));
+    assert_eq!(layout.resolved_text(parent).font_variations, vars_bold);
+    assert_eq!(layout.resolved_text(child_inherit).font_variations, vars_bold);
+    assert_eq!(layout.resolved_text(child_reset).font_variations, ResourceId::NONE);
+    assert!(layout.paragraphs().paragraph_view(&store, media_text).is_some());
+    assert!(layout.paragraphs().paragraph_view(&store, cq_text).is_some());
+
+    // Crossing both `@media (min-width: 600px)` and `@container (min-width: 500px)` triggers
+    // paragraph recompilation and updates layout cleanly without panicking.
+    let mut wide_env = MediaEnv { width_pt: 700.0, ..MediaEnv::default() };
+    layout.set_media_env(wide_env);
+    assert!(layout.compute_layout(&store, NodeId::ROOT, vp(700.0)));
+    assert!(layout.layout_of(cq_box).map_or(0.0, |r| r.width) >= 500.0);
+    assert!(layout.paragraphs().paragraph_view(&store, media_text).is_some());
+    assert!(layout.paragraphs().paragraph_view(&store, cq_text).is_some());
+
+    // Base `Typography::font_variations` mutation on `parent` propagates to `child_inherit` but
+    // NOT across `child_reset`'s explicit NONE.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Typography>(parent).font_variations_id(vars_wide);
+        tx.commit_into(&mut changes);
+    }
+    layout.sync_changes(&store, &changes);
+    wide_env.width_pt = 700.0;
+    layout.set_media_env(wide_env);
+    assert!(layout.compute_layout(&store, NodeId::ROOT, vp(700.0)));
+    assert_eq!(layout.resolved_text(child_inherit).font_variations, vars_wide);
+    assert_eq!(layout.resolved_text(child_reset).font_variations, ResourceId::NONE);
+}

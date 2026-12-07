@@ -128,6 +128,7 @@ pub fn single_run_text_style<'a>(
         text_decoration: TextDecoration::from_bits_truncate(run.text_decoration),
         vertical_align: VerticalAlign::from_word(u32::from(run.vertical_align)),
         max_lines: view.max_lines,
+        font_variations: nativeview_store::ResourceId::NONE,
     }
 }
 

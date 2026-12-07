@@ -75,6 +75,8 @@ impl ParagraphStore {
 
         let children = store.children(pid);
         let single_run_fast = children.is_empty();
+        let mut var_hasher = Xxh64Hasher::new(0x5041_5241_4656_4152);
+        var_hasher.update(&root_style.font_variations.raw().to_le_bytes());
 
         let (span_text_off, span_text_len, use_store_slab, para_flags) = if single_run_fast {
             self.scratch_runs.clear();
@@ -224,6 +226,7 @@ impl ParagraphStore {
                         if run.background != 0 || run.text_decoration != 0 {
                             any_bg_or_dec = true;
                         }
+                        var_hasher.update(&frame.style.font_variations.raw().to_le_bytes());
                         self.scratch_runs.push(run);
                     }
                 }
@@ -276,6 +279,7 @@ impl ParagraphStore {
             text_bytes,
             store.text_slab(),
             &self.scratch_runs,
+            var_hasher.digest(),
         );
 
         let pidx = pid.index();
@@ -464,8 +468,10 @@ fn compute_paragraph_hashes(
     text_bytes: &[u8],
     families_slab: &[u8],
     runs: &[NvTextRun],
+    var_hash: u64,
 ) -> (u64, u64) {
     let mut lh = Xxh64Hasher::new(0x5041_5241_4C41_5931);
+    lh.update_u64(var_hash);
     lh.update(&span.max_lines.to_le_bytes());
     lh.update(&[
         span.white_space,
