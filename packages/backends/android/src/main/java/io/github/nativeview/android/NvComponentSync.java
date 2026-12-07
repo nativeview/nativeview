@@ -45,7 +45,8 @@ final class NvComponentSync {
         r.bindPress(n, pressable, surface);
         if (!isNative) r.bindFocus(n, focusable, surface);
         if (isNative) {
-            if (!created) ((NvAndroidNativeViewComponent) comp).sync(n.view, id, s, s.tableAtSlot(compSlot), surface, r.density(), full);
+            final NvAndroidNativeViewComponent nv = (NvAndroidNativeViewComponent) comp;
+            if (!created || nv.ownsVisualStyle()) nv.sync(n.view, id, s, s.tableAtSlot(compSlot), surface, r.density(), full);
             n.boundPass = r.pass();
         }
         return created;

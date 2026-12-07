@@ -390,11 +390,12 @@ private fun NvNodeContent(
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             Box(mod) { for (child in node.children) NvNodeContent(scene, child, controller, visible) }
         } else if (comp is NvComposeNativeViewComponent && snapshot != null) {
+            val ownChrome = comp.ownsBoxAndClick
             base = base
                 .nvLayer(node.box)
-                .nvBox(node.box)
+                .then(if (ownChrome) Modifier.nvOutline(node.box) else Modifier.nvBox(node.box))
                 .nvSemantics(node, visible)
-                .then(if (visible && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
+                .then(if (!ownChrome && visible && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             comp.Content(node, snapshot, base, controller, visible) {
                 for (child in node.children) NvNodeContent(scene, child, controller, visible)

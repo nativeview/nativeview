@@ -34,6 +34,13 @@ public interface NvAndroidNativeViewComponent extends NvAndroidComponent {
     /** Returns {@code true} when inherited {@code nv.typography} changes must re-sync this component's views. */
     default boolean watchesTypography() { return false; }
 
+    /**
+     * Returns {@code true} when this component resolves its own background/enabled/alpha chrome
+     * over {@code nv.visual} and therefore must run {@link #sync} after {@code applyBox}/{@code NvViewA11y}
+     * on initial mount as well as on updates.
+     */
+    default boolean ownsVisualStyle() { return false; }
+
     /** Called before {@link NvSceneRenderer} starts applying a frame (callbacks during reconciliation are not user input). */
     default void onReconcileStart() {}
 

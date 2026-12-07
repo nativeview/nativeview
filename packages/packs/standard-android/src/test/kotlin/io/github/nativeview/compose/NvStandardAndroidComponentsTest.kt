@@ -3,6 +3,7 @@ package io.github.nativeview.compose
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.view.View
+import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -20,6 +21,10 @@ import io.github.nativeview.android.TestResourceHost
 import io.github.nativeview.android.TestScene
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.generated.NvTables
+import io.github.nativeview.modules.button.NvButtonAndroidComponent
+import io.github.nativeview.modules.button.compose.NvButtonComposeComponent
+import io.github.nativeview.modules.button.compose.NvButtonSnapshot
+import io.github.nativeview.modules.button.generated.NvButtonTables
 import io.github.nativeview.modules.charts.ChartLayout
 import io.github.nativeview.modules.charts.ChartModel
 import io.github.nativeview.modules.charts.ChartTestFixtures
@@ -132,8 +137,8 @@ class NvStandardAndroidComponentsTest {
     fun standardPackRegistersResolvesAndPaintsAllEightComponentsInOneScene() {
         val compose = NvStandardAndroidComponents.composeRegistry()
         val android = NvStandardAndroidComponents.androidRegistry()
-        assertEquals(8, compose.size)
-        assertEquals(8, android.size())
+        assertEquals(9, compose.size)
+        assertEquals(9, android.size())
 
         val svgBytes = SvgFixture.picture
         val chartSpecBytes = ChartTestFixtures.sampleSpec(ChartModel.Kind.BAR)
@@ -150,6 +155,7 @@ class NvStandardAndroidComponentsTest {
             .node(8, 1, 0f, 150f, 200f, 90f) // charts
             .node(9, 1, 210f, 150f, 40f, 40f) // image
             .node(10, 1, 0f, 250f, 200f, 40f) // text-input
+            .node(11, 1, 210f, 250f, 120f, 38f) // button
 
         scene.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
             .set(1, NvTables.Typography.COLOR, packRgba(240, 240, 245, 255))
@@ -162,6 +168,7 @@ class NvStandardAndroidComponentsTest {
         val chartsTbl = scene.table(NvChartsTables.Chart.KEY, NvChartsTables.Chart.WORDS)
         val imageTbl = scene.table(NvImageTables.Image.KEY, NvImageTables.Image.WORDS)
         val inputTbl = scene.table(NvTextInputTables.TextInput.KEY, NvTextInputTables.TextInput.WORDS)
+        val buttonTbl = scene.table(NvButtonTables.Button.KEY, NvButtonTables.Button.WORDS)
 
         svgTbl.set(2, NvSvgTables.Svg.PICTURE, 10)
         toggleTbl.set(4, NvToggleTables.Toggle.CHECKED, true)
@@ -181,6 +188,7 @@ class NvStandardAndroidComponentsTest {
             .set(9, NvImageTables.Image.ALT, "Pack image")
         inputTbl.set(10, NvTextInputTables.TextInput.VALUE, "hello pack")
             .set(10, NvTextInputTables.TextInput.PLACEHOLDER, "Enter text")
+        buttonTbl.set(11, NvButtonTables.Button.LABEL, "Pack Save")
 
         scene.primary(2, 1)
             .primary(4, 2)
@@ -190,6 +198,7 @@ class NvStandardAndroidComponentsTest {
             .primary(8, 6)
             .primary(9, 7)
             .primary(10, 8)
+            .primary(11, 9)
 
         val imgColor = 0xFF0EA5E9.toInt()
         val imgPng = pngBytes(imgColor)
@@ -263,6 +272,11 @@ class NvStandardAndroidComponentsTest {
         assertEquals("hello pack", inputSnap.value)
         assertEquals("Enter text", inputSnap.placeholder)
 
+        val buttonNode = state[scene.id(11)]!!
+        assertTrue(compose.componentAtSlot(buttonNode.componentSlot) is NvButtonComposeComponent)
+        val buttonSnap = buttonNode.component as NvButtonSnapshot
+        assertEquals("Pack Save", buttonSnap.label)
+
         // 2. Android Views: all 8 components (6 paint leaves + ImageView + EditText) resolve and render.
         val host = TestResourceHost()
         host.put(10, SvgPicture.KIND, ByteBuffer.wrap(svgBytes))
@@ -303,6 +317,9 @@ class NvStandardAndroidComponentsTest {
         val edit = renderer.viewOf(scene.id(10)) as EditText
         assertEquals("hello pack", edit.text.toString())
         assertEquals("Enter text", edit.hint.toString())
+
+        val btn = renderer.viewOf(scene.id(11)) as Button
+        assertEquals("Pack Save", btn.text.toString())
     }
 
     @Test

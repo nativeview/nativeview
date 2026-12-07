@@ -330,6 +330,8 @@ android = "compose"
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/svg/compose\")"));
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/canvas/android\")"));
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/canvas/compose\")"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/button/android\") { name = \"nativeview-button-android\" }"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/button/compose\") { name = \"nativeview-button-compose\" }"));
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/text-input/android\") { name = \"nativeview-text-input-android\" }"));
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/modules/text-input/compose\") { name = \"nativeview-text-input-compose\" }"));
     assert!(base_settings.contains("includeBuild(\"/opt/nv-sdk/packages/packs/standard-android\")"));

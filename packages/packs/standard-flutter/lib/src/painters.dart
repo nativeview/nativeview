@@ -3,6 +3,7 @@
 /// `gauge`, `progress`, `date-text`, `charts`, `text-input`) and interactive overlays.
 library;
 
+import 'package:nativeview_button_flutter/nativeview_button_flutter.dart';
 import 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
 import 'package:nativeview_date_text_flutter/nativeview_date_text_flutter.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
@@ -30,6 +31,7 @@ void registerStandardFlutterPainters(
     NvDateTextTablePainter(nowEpochSeconds: nowEpochSeconds),
     NvChartTablePainter(chartPainter),
     NvTextInputTablePainter(),
+    NvButtonTablePainter(),
   ]);
 }
 
@@ -39,9 +41,12 @@ void registerStandardFlutterLayerPainters(List<NvTableLayerPainter> target) {
   // are supplied via `extra` on [standardFlutterLayerPainters].
 }
 
-/// Appends the standard interactive [NvTableOverlay]s (`nv.text_input`) onto [target].
+/// Appends the standard interactive [NvTableOverlay]s (`nv.text_input`, `nv.button`) onto [target].
 void registerStandardFlutterOverlays(List<NvTableOverlay<NvOverlayNodeSnapshot>> target) {
-  target.add(const NvTextInputFlutterOverlay());
+  target.addAll(const <NvTableOverlay<NvOverlayNodeSnapshot>>[
+    NvTextInputFlutterOverlay(),
+    NvButtonFlutterOverlay(),
+  ]);
 }
 
 /// Builds the standard list of interactive Flutter [NvTableOverlay]s (`nv.text_input`),

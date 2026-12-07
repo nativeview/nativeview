@@ -312,7 +312,12 @@ fn render_java(p: &Policy, package_name: &str) -> String {
                 let _ = writeln!(o, "    public static final {ty} {} = {value}{suffix};", c.name);
             }
             PolicyValue::Table { values, .. } => {
-                let _ = writeln!(o, "    private static final {ty}[] {} = {{{}}};", c.name, list(values));
+                let items = if suffix.is_empty() {
+                    list(values)
+                } else {
+                    values.iter().map(|v| format!("{v}{suffix}")).collect::<Vec<_>>().join(", ")
+                };
+                let _ = writeln!(o, "    private static final {ty}[] {} = {{{items}}};", c.name);
                 let _ = writeln!(o, "    /** Number of entries of {{@link #{}(int)}}. */", camel(c.name));
                 let _ = writeln!(o, "    public static final int {}_COUNT = {};", c.name, values.len());
                 javadoc(&mut o, "    ", c.doc);

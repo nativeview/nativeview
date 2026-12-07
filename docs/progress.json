@@ -539,8 +539,12 @@
         "level": "L1",
         "direct_spec": false,
         "leaves": {
+          "android": "verified",
           "apple": "verified",
+          "compose": "verified",
           "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
           "gtk": "verified",
           "qt": "verified",
           "skia": "verified",
@@ -548,9 +552,9 @@
           "windows": "cross-verified"
         },
         "disposition": "implement",
-        "summary": "Native button (`nv.button`) and unstyled pressable (`nv.pressable`) schemas, `BUTTON_POLICY`, `ButtonMeasureHook`, Web (`ButtonWebSystem`, `PressableWebSystem`), Skia (`ButtonSkiaSystem`), Apple AppKit/UIKit (`nv::button_apple` real `NSButton`/`UIButton` + `PressableViewComponent`) & SwiftUI (`NativeViewButtonApple`/`NativeViewButtonSwiftUI` `NvButtonOverlayComponent` in `standard-swift`), shared C++20 core (`nv::button_cxx`), GTK4 (`GtkButton`), Qt 6 (`QPushButton` + Qt Quick), Windows (`BUTTON` HWND + Direct2D fallback), and `nativeview-ui` `Pressable` / `NativeButton`.",
+        "summary": "Native button (`nv.button`) and unstyled pressable (`nv.pressable`) schemas, `BUTTON_POLICY`, `ButtonMeasureHook`, Web (`ButtonWebSystem`, `PressableWebSystem`), Skia (`ButtonSkiaSystem`), Apple AppKit/UIKit (`nv::button_apple` real `NSButton`/`UIButton` + `PressableViewComponent`) & SwiftUI (`NativeViewButtonApple`/`NativeViewButtonSwiftUI` `NvButtonOverlayComponent` in `standard-swift`), Android Views (`NvButtonAndroidComponent`), Jetpack Compose (`NvButtonComposeComponent`), pure-Dart (`nativeview_button_dart`), Flutter (`NvButtonFlutterOverlay`, `NvButtonTablePainter`), shared C++20 core (`nv::button_cxx`), GTK4 (`GtkButton`), Qt 6 (`QPushButton` + Qt Quick), Windows (`BUTTON` HWND + Direct2D fallback), and `nativeview-ui` `Pressable` / `NativeButton`.",
         "gaps": [
-          "Native OS leaves (Android/Compose, Dart/Flutter) remain open for Slice 2."
+          "Live Win32 execution on Windows host pending."
         ]
       },
       {

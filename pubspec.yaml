@@ -10,6 +10,7 @@ workspace:
   - packages/backends/flutter
 
   # Wave 1 Pure-Dart Modules
+  - packages/modules/button/dart
   - packages/modules/camera/dart
   - packages/modules/charts/dart
   - packages/modules/clipboard/dart
@@ -28,6 +29,7 @@ workspace:
   - packages/modules/toggle/dart
 
   # Wave 1 Flutter Module Leaves
+  - packages/modules/button/flutter
   - packages/modules/camera/flutter
   - packages/modules/charts/flutter
   - packages/modules/clipboard/flutter

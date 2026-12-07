@@ -233,6 +233,7 @@ pub(crate) fn build_android_view_apk(
     let java_roots = [
         sdk.join("packages/core/host-java/src/main/java"),
         sdk.join("packages/backends/android/src/main/java"),
+        sdk.join("packages/modules/button/android/src/main/java"),
         sdk.join("packages/modules/canvas/android/src/main/java"),
         sdk.join("packages/modules/image/android/src/main/java"),
         sdk.join("packages/modules/linking/android/src/main/java"),

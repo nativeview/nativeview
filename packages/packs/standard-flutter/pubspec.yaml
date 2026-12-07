@@ -21,6 +21,7 @@ resolution: workspace
 dependencies:
   flutter:
     sdk: flutter
+  nativeview_button_flutter: ^0.1.0-rc.1
   nativeview_charts_flutter: ^0.1.0-rc.1
   nativeview_clipboard_dart: ^0.1.0-rc.1
   nativeview_clipboard_flutter: ^0.1.0-rc.1

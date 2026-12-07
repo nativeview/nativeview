@@ -115,7 +115,7 @@ fn renders_core_java_with_table_accessor() {
     assert!(java.contains("     * Cap {@code <= 3e9}.\n     */\n    public static final long LIMIT = 3000000000L;\n"));
     assert!(java.contains("    private static final int[] STEPS = {1, 2};\n    /** Number of entries of {@link #steps(int)}. */\n    public static final int STEPS_COUNT = 2;\n"));
     assert!(java.contains("    public static int steps(int index) {\n        return STEPS[index];\n    }\n"));
-    assert!(java.contains("    private static final long[] WIDE_STEPS = {3, 4};\n"), "the Rust type, not the value, picks `long`");
+    assert!(java.contains("    private static final long[] WIDE_STEPS = {3L, 4L};\n"), "the Rust type, not the value, picks `long` with `L` literals");
     assert!(java.contains("    public static long wideSteps(int index) {\n        return WIDE_STEPS[index];\n    }\n"));
     assert!(java.contains("    public static final int BYTES_CAP = 7;\n"));
     let symbols = policy_read_symbols(&CORE, PolicyLang::Java);

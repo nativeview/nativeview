@@ -21,6 +21,14 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::Swift,
             path: "packages/modules/button/apple/Sources/NativeViewButtonApple/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::Java,
+            path: "packages/modules/button/android/src/main/java/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Dart,
+            path: "packages/modules/button/dart/lib/",
+        },
     ];
     /// Default control heights in logical px (`[Sm, Md, Lg]`).
     pub const BUTTON_HEIGHT_PX: [u16; 3] = [30, 38, 46];

@@ -99,6 +99,13 @@ interface NvComposePaintComponent : NvComposeComponent {
 
 /** Native-view Compose component (e.g. interactive text inputs, `AndroidView`-backed video, webview, camera leaves). */
 interface NvComposeNativeViewComponent : NvComposeComponent {
+    /**
+     * When `true`, the component mounts its own Material/native chrome and click handler (e.g. a
+     * native button), so `NvSurface` skips wrapping it with a duplicate `nvBox` fill/border and
+     * outer `Modifier.clickable`.
+     */
+    val ownsBoxAndClick: Boolean get() = false
+
     @Composable
     fun Content(
         node: NvNode,

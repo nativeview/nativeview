@@ -50,6 +50,8 @@ dependencies {
     api("io.github.nativeview:nativeview-backend-android")
     api("io.github.nativeview:nativeview-backend-compose")
     api("io.github.nativeview:nativeview-app-scene-android")
+    api("io.github.nativeview:nativeview-button-android")
+    api("io.github.nativeview:nativeview-button-compose")
     api("io.github.nativeview:nativeview-charts-android")
     api("io.github.nativeview:nativeview-charts-compose")
     api("io.github.nativeview:nativeview-clipboard-android")

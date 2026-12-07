@@ -1,6 +1,8 @@
 package io.github.nativeview.compose
 
 import io.github.nativeview.android.NvAndroidComponentRegistry
+import io.github.nativeview.modules.button.NvButtonAndroidComponent
+import io.github.nativeview.modules.button.compose.NvButtonComposeComponent
 import io.github.nativeview.modules.charts.NvChartsAndroidComponent
 import io.github.nativeview.modules.charts.compose.NvChartsComposeComponent
 import io.github.nativeview.modules.datetext.NvDateTextAndroidComponent
@@ -24,19 +26,19 @@ import io.github.nativeview.modules.toggle.compose.NvToggleComposeComponent
  * `text-input`) into module-free backend registries.
  */
 object NvStandardAndroidComponents {
-    /** Creates a Compose component registry with all 8 standard component leaves. */
+    /** Creates a Compose component registry with all standard component leaves. */
     fun composeRegistry(): NvComposeComponentRegistry = NvComposeComponentRegistry()
         .register(NvImageComposeComponent()).register(NvSvgComposeComponent())
         .register(NvToggleComposeComponent())
         .register(NvGaugeComposeComponent()).register(NvProgressComposeComponent())
         .register(NvDateTextComposeComponent()).register(NvChartsComposeComponent())
-        .register(NvTextInputComposeComponent())
+        .register(NvTextInputComposeComponent()).register(NvButtonComposeComponent())
 
-    /** Creates an Android Views component registry with all 8 standard component leaves. */
+    /** Creates an Android Views component registry with all standard component leaves. */
     fun androidRegistry(): NvAndroidComponentRegistry = NvAndroidComponentRegistry()
         .register(NvImageAndroidComponent()).register(NvSvgAndroidComponent())
         .register(NvToggleAndroidComponent())
         .register(NvGaugeAndroidComponent()).register(NvProgressAndroidComponent())
         .register(NvDateTextAndroidComponent()).register(NvChartsAndroidComponent())
-        .register(NvTextInputAndroidComponent())
+        .register(NvTextInputAndroidComponent()).register(NvButtonAndroidComponent())
 }
