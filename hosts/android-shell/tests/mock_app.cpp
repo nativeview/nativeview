@@ -358,7 +358,7 @@ uint8_t mock_hit_test(NvAppHandle, float, float, uint8_t) { return NV_GESTURE_PA
 constexpr NvLayoutApi kLayout{&mock_measure, &mock_hit_test};
 #endif
 
-constexpr NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch};
+constexpr NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch, nullptr, nullptr};
 #if !defined(NV_MOCK_NO_COMPONENT)
 constexpr NvComponentApi kComponent{&set_props, &drain_emitted_events};
 #endif

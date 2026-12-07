@@ -88,7 +88,7 @@ final class CNvAbiTests: XCTestCase {
         XCTAssertEqual(UInt32(NV_ABI_VERSION), 1)
         XCTAssertEqual(UInt32(NV_ROOT_NODE_ID), 1)
 
-        XCTAssertEqual(UInt32(NV_IFACE_SURFACE), 1)
+        XCTAssertEqual(UInt32(NV_IFACE_SURFACE), 8)
         XCTAssertEqual(UInt32(NV_IFACE_LAYOUT), 2)
         XCTAssertEqual(UInt32(NV_IFACE_COMPONENT), 3)
         XCTAssertEqual(UInt32(NV_IFACE_DEV), 4)

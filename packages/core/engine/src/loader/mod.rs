@@ -7,14 +7,16 @@
 mod reap;
 mod staging;
 
+use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 
 use nativeview_abi::{
-    slab_ptr, DispatchResult, HostServiceId, NvAppHandle, NvBufferSlice, NvComponentApi, NvDevApi,
-    NvDirectHostApi, NvDirectHostEnv, NvGestureDisposition, NvHostApi, NvHostCallbacks,
-    NvIntrinsicSize, NvLayoutApi, NvMapEntry, NvPointerApi, NvSizeConstraints, NvSurfaceApi,
-    SurfaceId, ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST,
-    NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE,
+    query_interface, query_interface_prefix, slab_ptr, DispatchResult, HostServiceId, NvAppHandle,
+    NvBufferSlice, NvComponentApi, NvDevApi, NvDirectHostApi, NvDirectHostEnv,
+    NvGestureDisposition, NvHostApi, NvHostCallbacks, NvIntrinsicSize, NvLayoutApi, NvMapEntry,
+    NvPointerApi, NvSizeConstraints, NvSurfaceApi, NvSurfaceWakeFn, SurfaceId, ValidatedEvents,
+    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_HOST, NV_IFACE_LAYOUT,
+    NV_IFACE_POINTER, NV_IFACE_SURFACE,
 };
 
 use crate::tracker::PointerCaptureRequest;
@@ -82,6 +84,8 @@ pub struct HotAppInstance {
     close_request: bool,
     /// `NV_DISPATCH_RESULT_UNCONSUMED_KEY` of the last `dispatch_events`, until taken.
     unconsumed_key: bool,
+    /// Tracks whether a non-null wake callback is currently installed via `set_wake_callback`.
+    has_wake_callback: bool,
 }
 
 impl HotAppInstance {
@@ -108,29 +112,23 @@ impl HotAppInstance {
         let get_iface = module.get_interface();
 
         // SAFETY: `get_iface` returns static, properly aligned NV C-ABI vtable pointers (or null)
-        // that remain valid while `module` keeps the dylib loaded; `surface.create` / `restore_state`
-        // obey the NV surface/dev C ABI contract.
-        let (surface, layout, component, dev, host, direct_host, handle) = unsafe {
-            let surface_ptr = get_iface(NV_IFACE_SURFACE) as *const NvSurfaceApi;
-            if surface_ptr.is_null() {
-                return Err(LoaderError::MissingSurfaceInterface);
-            }
-            let surface = *surface_ptr;
+        // that remain valid while `module` keeps the dylib loaded; `query_interface*` rejects null,
+        // unaligned, or partially NULL required function-pointer slots before copying.
+        let (surface, layout, component, dev, host, direct_host, pointer, handle) = unsafe {
+            let surface = query_interface_prefix::<NvSurfaceApi>(
+                get_iface,
+                NV_IFACE_SURFACE,
+                NvSurfaceApi::REQUIRED_SLOTS,
+            )
+            .ok_or(LoaderError::MissingSurfaceInterface)?;
 
-            let layout_ptr = get_iface(NV_IFACE_LAYOUT) as *const NvLayoutApi;
-            let layout = (!layout_ptr.is_null()).then(|| *layout_ptr);
-
-            let component_ptr = get_iface(NV_IFACE_COMPONENT) as *const NvComponentApi;
-            let component = (!component_ptr.is_null()).then(|| *component_ptr);
-
-            let dev_ptr = get_iface(NV_IFACE_DEV) as *const NvDevApi;
-            let dev = (!dev_ptr.is_null()).then(|| *dev_ptr);
-
-            let host_ptr = get_iface(NV_IFACE_HOST) as *const NvHostApi;
-            let host = (!host_ptr.is_null()).then(|| *host_ptr);
-
-            let direct_host_ptr = get_iface(NV_IFACE_DIRECT_HOST) as *const NvDirectHostApi;
-            let direct_host = (!direct_host_ptr.is_null()).then(|| *direct_host_ptr);
+            let layout = query_interface::<NvLayoutApi>(get_iface, NV_IFACE_LAYOUT);
+            let component = query_interface::<NvComponentApi>(get_iface, NV_IFACE_COMPONENT);
+            let dev = query_interface::<NvDevApi>(get_iface, NV_IFACE_DEV);
+            let host = query_interface::<NvHostApi>(get_iface, NV_IFACE_HOST);
+            let direct_host =
+                query_interface::<NvDirectHostApi>(get_iface, NV_IFACE_DIRECT_HOST);
+            let pointer = query_interface::<NvPointerApi>(get_iface, NV_IFACE_POINTER);
 
             let handle = (surface.create)(surface_id);
             if handle.is_null() {
@@ -141,10 +139,8 @@ impl HotAppInstance {
             {
                 (dev_api.restore_state)(handle, NvBufferSlice::from_slice(state));
             }
-            (surface, layout, component, dev, host, direct_host, handle)
+            (surface, layout, component, dev, host, direct_host, pointer, handle)
         };
-        // SAFETY: As above (a static `NvPointerApi` or NULL).
-        let pointer = unsafe { (get_iface(NV_IFACE_POINTER) as *const NvPointerApi).as_ref().copied() };
 
         Ok(Self {
             module: Some(module.clone()),
@@ -162,6 +158,7 @@ impl HotAppInstance {
             generation: module.generation(),
             close_request: false,
             unconsumed_key: false,
+            has_wake_callback: false,
         })
     }
 
@@ -215,6 +212,36 @@ impl HotAppInstance {
     /// Takes whether the last [`Self::dispatch_events`] left a `KeyDown` unconsumed.
     pub fn take_unconsumed_key(&mut self) -> bool {
         std::mem::take(&mut self.unconsumed_key)
+    }
+
+    /// Polls pending async work via optional `NvSurfaceApi::poll_work`. Returns `true` when work
+    /// became ready and a render must follow (`false` when the module omits `poll_work`).
+    pub fn poll_work(&mut self) -> bool {
+        match self.surface.poll_work {
+            // SAFETY: `self.handle` is live for this exclusive `&mut self` call.
+            Some(poll) => unsafe { poll(self.handle) != 0 },
+            None => false,
+        }
+    }
+
+    /// Installs or clears the optional host wake callback via `NvSurfaceApi::set_wake_callback`.
+    /// Returns `true` when the loaded module provides `set_wake_callback`.
+    ///
+    /// # Safety
+    /// When `cb` is `Some`, `ctx` must remain valid for any-thread invocations until cleared via
+    /// `set_wake_callback(None, null_mut())` or until `self` is dropped/reloaded.
+    pub unsafe fn set_wake_callback(
+        &mut self,
+        cb: Option<NvSurfaceWakeFn>,
+        ctx: *mut c_void,
+    ) -> bool {
+        let Some(set_cb) = self.surface.set_wake_callback else {
+            return false;
+        };
+        // SAFETY: `self.handle` is live; caller guarantees `ctx` lifetime per doc contract.
+        unsafe { set_cb(self.handle, cb, ctx) };
+        self.has_wake_callback = cb.is_some();
+        true
     }
 
     /// Drains the pointer-capture requests of the last [`Self::dispatch_events`] (`NvPointerApi`).
@@ -528,6 +555,13 @@ impl HotAppInstance {
 impl Drop for HotAppInstance {
     fn drop(&mut self) {
         if !self.handle.is_null() {
+            if self.has_wake_callback
+                && let Some(set_cb) = self.surface.set_wake_callback
+            {
+                // SAFETY: `self.handle` is live; clearing drains any in-flight callback before `destroy`.
+                unsafe { set_cb(self.handle, None, std::ptr::null_mut()) };
+                self.has_wake_callback = false;
+            }
             if self.bound_direct_host.is_some() {
                 let _ = self.bind_direct_host(None);
             }

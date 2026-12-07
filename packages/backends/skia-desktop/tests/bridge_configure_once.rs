@@ -154,7 +154,7 @@ static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispa
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
-    if id == 1 { &SURFACE_API as *const NvSurfaceApi as *const c_void } else { std::ptr::null() }
+    if id == 8 { &SURFACE_API as *const NvSurfaceApi as *const c_void } else { std::ptr::null() }
 }
 "#;
     std::fs::write(&src_path, src).expect("write stub cdylib source");

@@ -40,8 +40,8 @@ fn loader_resolves_host_interface_and_rebinds_across_hotswap() {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
             match id {
-                1 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
-                5 => &HOST_API as *const NvHostApi as *const c_void,
+                NV_IFACE_SURFACE => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                NV_IFACE_HOST => &HOST_API as *const NvHostApi as *const c_void,
                 _ => std::ptr::null(),
             }
         }
@@ -156,9 +156,9 @@ fn loader_zero_copy_borrows_dylib_buffers_directly_and_handles_null_or_empty_sli
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
             match id {
-                1 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
-                3 => &COMPONENT_API as *const NvComponentApi as *const c_void,
-                4 => &DEV_API as *const NvDevApi as *const c_void,
+                NV_IFACE_SURFACE => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                NV_IFACE_COMPONENT => &COMPONENT_API as *const NvComponentApi as *const c_void,
+                NV_IFACE_DEV => &DEV_API as *const NvDevApi as *const c_void,
                 _ => std::ptr::null(),
             }
         }

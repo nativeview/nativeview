@@ -20,7 +20,7 @@ Defined in `packages/core/abi/src/ffi.rs` and `packages/core/abi/src/host.rs`, l
 
 | ID | Constant | C Struct | Required? | Functions |
 | :--- | :--- | :--- | :--- | :--- |
-| `1` | `NV_IFACE_SURFACE` | `NvSurfaceApi` | **Required** | `create`, `destroy`, `render`, `dispatch_events(handle, NvEventBatch)` |
+| `8` | `NV_IFACE_SURFACE` | `NvSurfaceApi` | **Required** | `create`, `destroy`, `render`, `dispatch_events(handle, NvEventBatch)`, optional `poll_work`, `set_wake_callback` (ID `1` retired) |
 | `2` | `NV_IFACE_LAYOUT` | `NvLayoutApi` | Optional | `measure(handle, NvSizeConstraints) -> NvIntrinsicSize`, `hit_test(handle, x, y, pointer_phase) -> u8` |
 | `3` | `NV_IFACE_COMPONENT` | `NvComponentApi` | Optional | `set_props(handle, const NvMapEntry*, uint32_t)`, `drain_emitted_events(handle) -> NvEventBatch` |
 | `4` | `NV_IFACE_DEV` | `NvDevApi` | Optional (dev) | `apply_hot_patch`, `snapshot_state`, `restore_state` |

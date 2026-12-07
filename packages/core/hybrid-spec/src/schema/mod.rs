@@ -45,7 +45,7 @@ impl fmt::UpperHex for InterfaceId {
 }
 
 /// Base interface ID for generated hybrid vtables (`>= 0x1000_0000`), keeping the low range
-/// (`1..=4`) permanently reserved for core NV interfaces (`NV_IFACE_SURFACE..NV_IFACE_DEV`).
+/// (`1..=8`) permanently reserved for core NV interfaces (`NV_IFACE_SURFACE..NV_IFACE_POINTER`).
 pub const NV_HYBRID_INTERFACE_ID_BASE: u32 = 0x1000_0000;
 
 /// Bitmask for the 28-bit deterministic hash payload inside a hybrid `interface_id`.

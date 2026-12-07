@@ -229,10 +229,10 @@ static HOST_API: NvHostApi = NvHostApi {{
 #[unsafe(no_mangle)]
 pub extern "C" fn nv_get_interface(interface_id: u32) -> *const c_void {{
     match interface_id {{
-        1 => (&raw const SURFACE_API) as *const c_void,
-        3 => (&raw const COMPONENT_API) as *const c_void,
-        4 => (&raw const DEV_API) as *const c_void,
-        5 => (&raw const HOST_API) as *const c_void,
+        NV_IFACE_SURFACE => (&raw const SURFACE_API) as *const c_void,
+        NV_IFACE_COMPONENT => (&raw const COMPONENT_API) as *const c_void,
+        NV_IFACE_DEV => (&raw const DEV_API) as *const c_void,
+        NV_IFACE_HOST => (&raw const HOST_API) as *const c_void,
         _ => std::ptr::null(),
     }}
 }}

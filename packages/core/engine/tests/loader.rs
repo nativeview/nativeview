@@ -99,7 +99,7 @@ fn loader_handles_surface_only_module_with_optional_interfaces_absent() {
 
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
-            if id == 1 {
+            if id == NV_IFACE_SURFACE {
                 &SURFACE_API as *const NvSurfaceApi as *const c_void
             } else {
                 std::ptr::null()
@@ -230,10 +230,10 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
             match id {
-                1 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
-                2 => &LAYOUT_API as *const NvLayoutApi as *const c_void,
-                3 => &COMPONENT_API as *const NvComponentApi as *const c_void,
-                4 => &DEV_API as *const NvDevApi as *const c_void,
+                NV_IFACE_SURFACE => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                NV_IFACE_LAYOUT => &LAYOUT_API as *const NvLayoutApi as *const c_void,
+                NV_IFACE_COMPONENT => &COMPONENT_API as *const NvComponentApi as *const c_void,
+                NV_IFACE_DEV => &DEV_API as *const NvDevApi as *const c_void,
                 _ => std::ptr::null(),
             }
         }
@@ -316,7 +316,7 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
         static SURFACE: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events: dispatch, poll_work: None, set_wake_callback: None };
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
-            if id == 1 { &SURFACE as *const _ as *const c_void } else { std::ptr::null() }
+            if id == NV_IFACE_SURFACE { &SURFACE as *const _ as *const c_void } else { std::ptr::null() }
         }
         "#
     );
@@ -332,4 +332,124 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
     assert_eq!(inst.render(FrameId(5)), b"frame=5;counter=17");
     drop(inst);
     assert!(!gen3_copy.exists());
+}
+
+#[test]
+fn loader_rejects_legacy_v1_surface_id_and_partial_required_slots_and_exposes_async_wake() {
+    let dir = TempDirGuard::new("loader-abi-soundness");
+
+    // 1. Legacy v1 dylib answering only retired ID 1 with a 4-slot table must be rejected without
+    //    reading past the 4-slot struct.
+    let legacy_src = format!(
+        "{SHARED_ABI_DEFS}\n{}",
+        r#"
+        #[repr(C)]
+        struct LegacySurfaceV1([*const c_void; 4]);
+        unsafe impl Sync for LegacySurfaceV1 {}
+        unsafe extern "C" fn create(_: u32) -> *mut c_void { Box::into_raw(Box::new(1u8)).cast() }
+        unsafe extern "C" fn destroy(h: *mut c_void) { drop(unsafe { Box::from_raw(h.cast::<u8>()) }); }
+        unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NvBufferSlice { NvBufferSlice { ptr: std::ptr::null(), len: 0 } }
+        unsafe extern "C" fn dispatch(_: *mut c_void, _: NvEventBatch) -> u32 { 0 }
+        static LEGACY: LegacySurfaceV1 = LegacySurfaceV1([
+            create as *const c_void, destroy as *const c_void, render as *const c_void, dispatch as *const c_void,
+        ]);
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
+            if id == 1 { (&raw const LEGACY).cast() } else { std::ptr::null() }
+        }
+        "#
+    );
+    let legacy_path = compile_test_cdylib(dir.path(), "legacy_v1_surface", &legacy_src);
+    assert!(matches!(
+        HotAppInstance::load(&legacy_path, SurfaceId::ROOT, 1, None),
+        Err(LoaderError::MissingSurfaceInterface)
+    ));
+
+    // 2. Partial NV_IFACE_SURFACE (NULL required `dispatch_events` slot) must be rejected.
+    let partial_src = format!(
+        "{SHARED_ABI_DEFS}\n{}",
+        r#"
+        #[repr(C)]
+        struct RawSurface([*const c_void; 6]);
+        unsafe impl Sync for RawSurface {}
+        unsafe extern "C" fn create(_: u32) -> *mut c_void { Box::into_raw(Box::new(1u8)).cast() }
+        unsafe extern "C" fn destroy(h: *mut c_void) { drop(unsafe { Box::from_raw(h.cast::<u8>()) }); }
+        unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NvBufferSlice { NvBufferSlice { ptr: std::ptr::null(), len: 0 } }
+        static PARTIAL: RawSurface = RawSurface([
+            create as *const c_void, destroy as *const c_void, render as *const c_void,
+            std::ptr::null(), std::ptr::null(), std::ptr::null(),
+        ]);
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
+            if id == NV_IFACE_SURFACE { (&raw const PARTIAL).cast() } else { std::ptr::null() }
+        }
+        "#
+    );
+    let partial_path = compile_test_cdylib(dir.path(), "partial_surface", &partial_src);
+    assert!(matches!(
+        HotAppInstance::load(&partial_path, SurfaceId::ROOT, 1, None),
+        Err(LoaderError::MissingSurfaceInterface)
+    ));
+
+    // 3. HotAppInstance exposes poll_work & set_wake_callback and clears wake callback on Drop.
+    let wake_src = format!(
+        "{SHARED_ABI_DEFS}\n{}",
+        r#"
+        struct WakeApp {
+            cb: Option<unsafe extern "C" fn(*mut c_void)>,
+            ctx: *mut c_void,
+            polls: u32,
+        }
+        unsafe extern "C" fn create(_: u32) -> *mut c_void {
+            Box::into_raw(Box::new(WakeApp { cb: None, ctx: std::ptr::null_mut(), polls: 0 })).cast()
+        }
+        unsafe extern "C" fn destroy(h: *mut c_void) {
+            let app = unsafe { Box::from_raw(h.cast::<WakeApp>()) };
+            assert!(app.cb.is_none(), "wake callback must be cleared before destroy");
+        }
+        unsafe extern "C" fn render(_: *mut c_void, _: u64) -> NvBufferSlice {
+            NvBufferSlice { ptr: std::ptr::null(), len: 0 }
+        }
+        unsafe extern "C" fn dispatch(_: *mut c_void, _: NvEventBatch) -> u32 { 0 }
+        unsafe extern "C" fn poll_work(h: *mut c_void) -> u32 {
+            let app = unsafe { &mut *h.cast::<WakeApp>() };
+            app.polls += 1;
+            if let Some(cb) = app.cb {
+                unsafe { cb(app.ctx) };
+            }
+            u32::from(app.polls == 1)
+        }
+        unsafe extern "C" fn set_wake_callback(
+            h: *mut c_void,
+            cb: Option<unsafe extern "C" fn(*mut c_void)>,
+            ctx: *mut c_void,
+        ) {
+            let app = unsafe { &mut *h.cast::<WakeApp>() };
+            app.cb = cb;
+            app.ctx = ctx;
+        }
+        static SURFACE: NvSurfaceApi = NvSurfaceApi {
+            create, destroy, render, dispatch_events: dispatch,
+            poll_work: Some(poll_work), set_wake_callback: Some(set_wake_callback),
+        };
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
+            if id == NV_IFACE_SURFACE { (&raw const SURFACE).cast() } else { std::ptr::null() }
+        }
+        "#
+    );
+    let wake_path = compile_test_cdylib(dir.path(), "wake_surface", &wake_src);
+    let mut inst = HotAppInstance::load(&wake_path, SurfaceId::ROOT, 1, None).expect("load wake");
+    let fired = std::sync::atomic::AtomicU32::new(0);
+    unsafe extern "C" fn on_wake(ctx: *mut std::ffi::c_void) {
+        // SAFETY: `ctx` points to `fired` while `inst` is alive.
+        unsafe { &*(ctx as *const std::sync::atomic::AtomicU32) }
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    // SAFETY: `fired` outlives `inst` (and `Drop` clears the callback before `destroy`).
+    assert!(unsafe { inst.set_wake_callback(Some(on_wake), (&raw const fired).cast_mut().cast()) });
+    assert!(inst.poll_work());
+    assert!(!inst.poll_work());
+    assert_eq!(fired.load(std::sync::atomic::Ordering::Relaxed), 2);
+    drop(inst);
 }

@@ -101,7 +101,7 @@ struct NcApp {
   std::vector<uint8_t> frame;
 
   static const void *get_interface(uint32_t id) {
-    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch};
+    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch, nullptr, nullptr};
     return id == NV_IFACE_SURFACE ? &kSurface : nullptr;
   }
   static NvAppHandle create(uint32_t) { return new NcApp(); }

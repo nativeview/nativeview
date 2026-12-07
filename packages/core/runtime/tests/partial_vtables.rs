@@ -66,6 +66,16 @@ unsafe extern "C" fn partial_dev_module(id: InterfaceId) -> *const c_void {
     }
 }
 
+unsafe extern "C" fn legacy_v1_surface_module(id: InterfaceId) -> *const c_void {
+    static LEGACY_V1: RawVtable<4> = RawVtable([
+        create as *const c_void,
+        destroy as *const c_void,
+        render as *const c_void,
+        dispatch as *const c_void,
+    ]);
+    if id == InterfaceId(1) { (&raw const LEGACY_V1).cast() } else { ptr::null() }
+}
+
 fn api() -> NvRuntimeApi {
     // SAFETY: Static vtable returned for the matching ABI version.
     unsafe { *nv_runtime_get_interface(NV_RUNTIME_ABI_VERSION) }
@@ -80,6 +90,7 @@ fn partial_vtables_are_rejected_instead_of_transmuted() {
     assert!(!h.is_null());
     // SAFETY: Live handle on its owner thread; the modules follow the C ABI except for NULL slots.
     unsafe {
+        assert_ne!((api.attach_app_interface)(h, Some(legacy_v1_surface_module)), NvRuntimeStatus::Ok.as_i32());
         assert_ne!((api.attach_app_interface)(h, Some(partial_surface_module)), NvRuntimeStatus::Ok.as_i32());
         assert_eq!((api.attach_app_interface)(h, Some(partial_dev_module)), NvRuntimeStatus::Ok.as_i32());
         let mut state = NvBufferSlice::EMPTY;

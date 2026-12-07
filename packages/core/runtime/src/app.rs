@@ -2,11 +2,12 @@
 //! framework-agnostic [`RuntimeApp`] contract defined in `nativeview-engine`.
 
 use nativeview_abi::{
-    slab_ptr, DispatchResult, FrameId, HostServiceId, InterfaceId, NvAppHandle, NvBufferSlice, NvComponentApi,
-    NvDevApi, NvDirectHostApi, NvDirectHostEnv, NvGetInterfaceFn, NvHostApi, NvHostCallbacks,
-    NvLayoutApi, NvPointerApi, NvPropsRef, NvSizeConstraints, NvSurfaceApi, NvSurfaceMeasure,
-    SurfaceId, ValidatedEvents, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST,
-    NV_IFACE_HOST, NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE, NV_MEASURE_FLAG_IDEAL,
+    query_interface, query_interface_prefix, slab_ptr, DispatchResult, FrameId, HostServiceId,
+    NvAppHandle, NvBufferSlice, NvComponentApi, NvDevApi, NvDirectHostApi, NvDirectHostEnv,
+    NvGetInterfaceFn, NvHostApi, NvHostCallbacks, NvLayoutApi, NvPointerApi, NvPropsRef,
+    NvSizeConstraints, NvSurfaceApi, NvSurfaceMeasure, SurfaceId, ValidatedEvents,
+    NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_HOST, NV_IFACE_LAYOUT,
+    NV_IFACE_POINTER, NV_IFACE_SURFACE, NV_MEASURE_FLAG_IDEAL,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use nativeview_engine::loader::StagedDylib;
@@ -82,6 +83,12 @@ impl<A: NvApp> RuntimeApp for NvAppAdapter<A> {
         self.app.poll_work(self.wake.waker())
     }
 
+    /// Installs `wake` via `NvSurfaceApi::set_wake_callback` (clearing and draining any prior
+    /// callback first).
+    ///
+    /// Always returns `false`: `NvSurfaceApi::set_wake_callback` is `void` and delivers any
+    /// pre-install pending wake synchronously through `c_abi_wake_trampoline` -> `wake.trigger()`
+    /// (which honors any active `WakeBridge::defer_guard` while the surface write lock is held).
     fn install_wake_bridge(&mut self, wake: Arc<WakeBridge>) -> bool {
         self.wake.install(wake)
     }
@@ -173,51 +180,6 @@ unsafe extern "C" fn c_abi_wake_trampoline(ctx: *mut std::ffi::c_void) {
     bridge.trigger();
 }
 
-/// Copies the interface table `T` that `get_iface(id)` returns, or `None` when the module returns
-/// NULL OR leaves any of the first `required_slots` pointer slots NULL. Trailing optional slots
-/// (`Option<unsafe extern "C" fn(...)>`) past `required_slots` may be NULL (`None`).
-///
-/// # Safety
-/// `get_iface` follows the NV modular C ABI: a non-null result points to a static `T`, and `T`
-/// consists solely of function pointers (non-nullable for the first `required_slots`, optional
-/// after).
-unsafe fn query_interface_prefix<T: Copy>(
-    get_iface: NvGetInterfaceFn,
-    id: InterfaceId,
-    required_slots: usize,
-) -> Option<T> {
-    const PTR: usize = core::mem::size_of::<*const ()>();
-    const { assert!(core::mem::size_of::<T>().is_multiple_of(PTR)) };
-    debug_assert!(required_slots <= core::mem::size_of::<T>() / PTR);
-    // SAFETY: Caller guarantees the `nv_get_interface` contract for `id`.
-    let ptr = unsafe { get_iface(id) };
-    if ptr.is_null() {
-        return None;
-    }
-    if !ptr.cast::<T>().is_aligned() {
-        return None;
-    }
-    let slots = ptr.cast::<*const ()>();
-    for i in 0..required_slots {
-        // SAFETY: `ptr` points to a readable `T` made of `size_of::<T>() / PTR` pointer slots.
-        if unsafe { slots.add(i).read() }.is_null() {
-            return None;
-        }
-    }
-    // SAFETY: Non-null `ptr` points to a valid static `T` whose required fn-pointer slots are non-null.
-    Some(unsafe { *ptr.cast::<T>() })
-}
-
-/// Copies the interface table `T` when every slot is non-null.
-///
-/// # Safety
-/// Same contract as [`query_interface_prefix`], with every slot non-nullable.
-unsafe fn query_interface<T: Copy>(get_iface: NvGetInterfaceFn, id: InterfaceId) -> Option<T> {
-    let total = core::mem::size_of::<T>() / core::mem::size_of::<*const ()>();
-    // SAFETY: Caller guarantees the `nv_get_interface` contract for `id`.
-    unsafe { query_interface_prefix(get_iface, id, total) }
-}
-
 impl CAbiAppAdapter {
     /// Instantiates an app handle by querying `NV_IFACE_SURFACE` (required) plus the optional
     /// `NV_IFACE_COMPONENT` and `NV_IFACE_DEV` tables from `get_iface`.
@@ -235,11 +197,16 @@ impl CAbiAppAdapter {
         // SAFETY: Caller guarantees `get_iface` follows the NV modular C ABI. The first 4 slots
         // (`create`, `destroy`, `render`, `dispatch_events`) are required; trailing `poll_work`
         // and `set_wake_callback` slots are optional (`Option<unsafe extern "C" fn(...)>`).
-        let surface_api =
-            unsafe { query_interface_prefix::<NvSurfaceApi>(get_iface, NV_IFACE_SURFACE, 4) }
-                .ok_or(RuntimeError::Unsupported(
-                    "app exports no complete NV_IFACE_SURFACE (missing table or NULL slot)",
-                ))?;
+        let surface_api = unsafe {
+            query_interface_prefix::<NvSurfaceApi>(
+                get_iface,
+                NV_IFACE_SURFACE,
+                NvSurfaceApi::REQUIRED_SLOTS,
+            )
+        }
+        .ok_or(RuntimeError::Unsupported(
+            "app exports no complete NV_IFACE_SURFACE (missing table or NULL slot)",
+        ))?;
         // SAFETY: As above.
         let layout_api = unsafe { query_interface::<NvLayoutApi>(get_iface, NV_IFACE_LAYOUT) };
         // SAFETY: As above.
@@ -365,6 +332,12 @@ impl RuntimeApp for CAbiAppAdapter {
         }
     }
 
+    /// Installs `wake` via `NvSurfaceApi::set_wake_callback` (clearing and draining any prior
+    /// callback first).
+    ///
+    /// Always returns `false`: `NvSurfaceApi::set_wake_callback` is `void` and delivers any
+    /// pre-install pending wake synchronously through `c_abi_wake_trampoline` -> `wake.trigger()`
+    /// (which honors any active `WakeBridge::defer_guard` while the surface write lock is held).
     fn install_wake_bridge(&mut self, wake: Arc<WakeBridge>) -> bool {
         let Some(set_cb) = self.surface_api.set_wake_callback else {
             return false;

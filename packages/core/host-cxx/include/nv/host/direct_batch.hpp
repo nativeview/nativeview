@@ -3,6 +3,8 @@
 // `write_batch_header`, `read_batch_header`). Included by `nv/host/direct_hybrid.hpp`.
 #pragma once
 
+#include "direct_hybrid.hpp"
+
 namespace nv::host {
 
 /// Allocates a process-unique non-zero batch generation token (`0` is skipped on wrap).

@@ -3,8 +3,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 
 use nativeview_abi::{
-    InterfaceId, NvComponentApi, NvDevApi, NvGetInterfaceFn, NvLayoutApi, NvSurfaceApi,
-    SurfaceId, NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_LAYOUT, NV_IFACE_SURFACE,
+    query_interface, query_interface_prefix, InterfaceId, NvComponentApi, NvDevApi,
+    NvGetInterfaceFn, NvLayoutApi, NvSurfaceApi, SurfaceId, NV_IFACE_COMPONENT, NV_IFACE_DEV,
+    NV_IFACE_LAYOUT, NV_IFACE_SURFACE,
 };
 
 use crate::error::InteropError;
@@ -93,7 +94,7 @@ impl fmt::Display for PluginError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::MissingSurfaceInterface => {
-                f.write_str("plugin did not export required NV_IFACE_SURFACE (1)")
+                f.write_str("plugin did not export required NV_IFACE_SURFACE (8)")
             }
             Self::MissingRequiredInterface {
                 interface_name,
@@ -152,27 +153,24 @@ pub(super) fn resolve_and_validate_tables(
     get_iface: NvGetInterfaceFn,
     req: PluginRequirement,
 ) -> Result<ResolvedTables, PluginError> {
-    let surface_ptr = catch_unwind(AssertUnwindSafe(|| {
+    let surface = catch_unwind(AssertUnwindSafe(|| {
         // SAFETY: `get_iface` is a valid NV C-ABI interface resolver returning a static vtable or null.
-        unsafe { get_iface(NV_IFACE_SURFACE) as *const NvSurfaceApi }
+        unsafe {
+            query_interface_prefix::<NvSurfaceApi>(
+                get_iface,
+                NV_IFACE_SURFACE,
+                NvSurfaceApi::REQUIRED_SLOTS,
+            )
+        }
     }))
-    .map_err(|_| PluginError::PluginPanicked("nv_get_interface(NV_IFACE_SURFACE)".into()))?;
+    .map_err(|_| PluginError::PluginPanicked("nv_get_interface(NV_IFACE_SURFACE)".into()))?
+    .ok_or(PluginError::MissingSurfaceInterface)?;
 
-    if surface_ptr.is_null() {
-        return Err(PluginError::MissingSurfaceInterface);
-    }
-    // SAFETY: `surface_ptr` is non-null and points to a valid static `NvSurfaceApi` table.
-    let surface = unsafe { *surface_ptr };
-
-    let layout = {
-        let p = catch_unwind(AssertUnwindSafe(|| {
-            // SAFETY: `get_iface` is a valid NV C-ABI interface resolver.
-            unsafe { get_iface(NV_IFACE_LAYOUT) as *const NvLayoutApi }
-        }))
-        .map_err(|_| PluginError::PluginPanicked("nv_get_interface(NV_IFACE_LAYOUT)".into()))?;
-        // SAFETY: `p` is non-null and points to a valid static `NvLayoutApi` table.
-        (!p.is_null()).then(|| unsafe { *p })
-    };
+    let layout = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `get_iface` is a valid NV C-ABI interface resolver.
+        unsafe { query_interface::<NvLayoutApi>(get_iface, NV_IFACE_LAYOUT) }
+    }))
+    .map_err(|_| PluginError::PluginPanicked("nv_get_interface(NV_IFACE_LAYOUT)".into()))?;
     if req.require_layout && layout.is_none() {
         return Err(PluginError::MissingRequiredInterface {
             interface_name: "NV_IFACE_LAYOUT",
@@ -180,17 +178,11 @@ pub(super) fn resolve_and_validate_tables(
         });
     }
 
-    let component = {
-        let p = catch_unwind(AssertUnwindSafe(|| {
-            // SAFETY: `get_iface` is a valid NV C-ABI interface resolver.
-            unsafe { get_iface(NV_IFACE_COMPONENT) as *const NvComponentApi }
-        }))
-        .map_err(|_| {
-            PluginError::PluginPanicked("nv_get_interface(NV_IFACE_COMPONENT)".into())
-        })?;
-        // SAFETY: `p` is non-null and points to a valid static `NvComponentApi` table.
-        (!p.is_null()).then(|| unsafe { *p })
-    };
+    let component = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `get_iface` is a valid NV C-ABI interface resolver.
+        unsafe { query_interface::<NvComponentApi>(get_iface, NV_IFACE_COMPONENT) }
+    }))
+    .map_err(|_| PluginError::PluginPanicked("nv_get_interface(NV_IFACE_COMPONENT)".into()))?;
     if req.require_component && component.is_none() {
         return Err(PluginError::MissingRequiredInterface {
             interface_name: "NV_IFACE_COMPONENT",
@@ -198,15 +190,11 @@ pub(super) fn resolve_and_validate_tables(
         });
     }
 
-    let dev = {
-        let p = catch_unwind(AssertUnwindSafe(|| {
-            // SAFETY: `get_iface` is a valid NV C-ABI interface resolver.
-            unsafe { get_iface(NV_IFACE_DEV) as *const NvDevApi }
-        }))
-        .map_err(|_| PluginError::PluginPanicked("nv_get_interface(NV_IFACE_DEV)".into()))?;
-        // SAFETY: `p` is non-null and points to a valid static `NvDevApi` table.
-        (!p.is_null()).then(|| unsafe { *p })
-    };
+    let dev = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: `get_iface` is a valid NV C-ABI interface resolver.
+        unsafe { query_interface::<NvDevApi>(get_iface, NV_IFACE_DEV) }
+    }))
+    .map_err(|_| PluginError::PluginPanicked("nv_get_interface(NV_IFACE_DEV)".into()))?;
     if req.require_dev && dev.is_none() {
         return Err(PluginError::MissingRequiredInterface {
             interface_name: "NV_IFACE_DEV",

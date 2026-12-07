@@ -291,7 +291,7 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {{
             match id {{
-                1 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                8 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
                 4 => &DEV_API as *const NvDevApi as *const c_void,
                 5 => &HOST_API as *const NvHostApi as *const c_void,
                 6 => &DIRECT_API as *const NvDirectHostApi as *const c_void,
@@ -572,7 +572,7 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
             match id {
-                1 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                8 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
                 5 => &HOST_API as *const NvHostApi as *const c_void,
                 _ => std::ptr::null(),
             }
@@ -798,7 +798,7 @@ fn hot_app_reload_unbinds_before_destroy_snapshots_once_and_multi_window_broadca
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {{
             match id {{
-                1 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
+                8 => &SURFACE_API as *const NvSurfaceApi as *const c_void,
                 4 => &DEV_API as *const NvDevApi as *const c_void,
                 5 => &HOST_API as *const NvHostApi as *const c_void,
                 _ => std::ptr::null(),

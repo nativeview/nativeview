@@ -67,6 +67,14 @@ pub fn compile_test_cdylib(dir: &Path, name: &str, rust_source: &str) -> PathBuf
 pub const SHARED_ABI_DEFS: &str = r#"
 use std::ffi::c_void;
 
+pub const NV_IFACE_SURFACE: u32 = 8;
+pub const NV_IFACE_LAYOUT: u32 = 2;
+pub const NV_IFACE_COMPONENT: u32 = 3;
+pub const NV_IFACE_DEV: u32 = 4;
+pub const NV_IFACE_HOST: u32 = 5;
+pub const NV_IFACE_DIRECT_HOST: u32 = 6;
+pub const NV_IFACE_POINTER: u32 = 7;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct NvBufferSlice { pub ptr: *const u8, pub len: usize }

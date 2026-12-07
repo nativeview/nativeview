@@ -316,8 +316,8 @@ static DIRECT: NvDirectHostApi = NvDirectHostApi {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
     match id {
-        1 => (&raw const SURFACE).cast(),
-        6 => (&raw const DIRECT).cast(),
+        NV_IFACE_SURFACE => (&raw const SURFACE).cast(),
+        NV_IFACE_DIRECT_HOST => (&raw const DIRECT).cast(),
         _ => std::ptr::null(),
     }
 }

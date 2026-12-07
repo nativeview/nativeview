@@ -60,9 +60,9 @@ static PARTIAL: RawSurface = RawSurface([
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
     match (id, VARIANT) {
-        (1, "partial") => (&raw const PARTIAL).cast(),
-        (1, "full") => (&raw const SURFACE).cast(),
-        (4, "full") => (&raw const DEV).cast(),
+        (NV_IFACE_SURFACE, "partial") => (&raw const PARTIAL).cast(),
+        (NV_IFACE_SURFACE, "full") => (&raw const SURFACE).cast(),
+        (NV_IFACE_DEV, "full") => (&raw const DEV).cast(),
         _ => std::ptr::null(),
     }
 }

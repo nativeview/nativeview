@@ -83,7 +83,7 @@ struct DirectQtMenuApp {
     return 1u;
   }
   static const void* get_interface(NvInterfaceId id) {
-    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events};
+    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events, nullptr, nullptr};
     static const NvDirectHostApi kDirect{&bind_direct_host, &dispatch_direct_completion, &dispatch_direct_event};
     if (id == NV_IFACE_SURFACE) return &kSurface;
     if (id == NV_IFACE_DIRECT_HOST) return &kDirect;

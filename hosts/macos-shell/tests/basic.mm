@@ -64,7 +64,7 @@ struct ZeroAndCustomApp {
     return app->drained_.batch();
   }
   static const void *get_interface(uint32_t id) {
-    static constexpr NvSurfaceApi kS{&create, &destroy, &render, &dispatch};
+    static constexpr NvSurfaceApi kS{&create, &destroy, &render, &dispatch, nullptr, nullptr};
     static constexpr NvLayoutApi kL{&measure, &hit_test};
     static constexpr NvComponentApi kC{&set_props, &drain_emitted};
     if (id == NV_IFACE_SURFACE) return &kS;

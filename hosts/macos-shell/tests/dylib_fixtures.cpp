@@ -27,7 +27,7 @@ uint32_t fail_dispatch(NvAppHandle, NvEventBatch) { return 0u; }
 }  // namespace
 
 extern "C" const void *nv_get_interface(uint32_t id) {
-  static const NvSurfaceApi kSurface{&fail_create, &fail_destroy, &fail_render, &fail_dispatch};
+  static const NvSurfaceApi kSurface{&fail_create, &fail_destroy, &fail_render, &fail_dispatch, nullptr, nullptr};
   return id == NV_IFACE_SURFACE ? &kSurface : nullptr;
 }
 

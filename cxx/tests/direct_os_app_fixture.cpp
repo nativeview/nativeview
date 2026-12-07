@@ -332,6 +332,8 @@ const NvSurfaceApi kSurfaceApi{
     &app_destroy,
     &app_render_frame,
     &app_dispatch_events,
+    nullptr,
+    nullptr,
 };
 
 const NvDirectHostApi kDirectHostApi{

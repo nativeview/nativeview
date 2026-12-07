@@ -183,7 +183,7 @@ struct CloseOnEditApp {
     return app->drained.batch();
   }
   static const void* get_interface(uint32_t iface) {
-    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events};
+    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events, nullptr, nullptr};
     static const NvComponentApi kComp{&set_props, &drain_emitted_events};
     if (iface == NV_IFACE_SURFACE) return &kSurface;
     if (iface == NV_IFACE_COMPONENT) return &kComp;

@@ -384,7 +384,7 @@ uint32_t dispatch_direct_event_app(
   return 0u;
 }
 
-constexpr NvSurfaceApi kSurface{&create_app, &destroy_app, &render_app, &dispatch_app};
+constexpr NvSurfaceApi kSurface{&create_app, &destroy_app, &render_app, &dispatch_app, nullptr, nullptr};
 constexpr NvComponentApi kComponent{&set_props_app, &drain_emitted_app};
 constexpr NvDevApi kDev{&apply_hot_patch_app, &snapshot_state_app, &restore_state_app};
 constexpr NvDirectHostApi kDirectHost{

@@ -86,13 +86,59 @@ impl DispatchResult {
     }
 }
 
-pub const NV_IFACE_SURFACE: InterfaceId = InterfaceId(1);
+/// Required core surface interface (`NV_IFACE_SURFACE = 8`; ID `1` is retired after the 4-slot v1
+/// table grew to include `poll_work` / `set_wake_callback` so stale v1 dylibs return NULL instead
+/// of triggering an out-of-bounds read).
+pub const NV_IFACE_SURFACE: InterfaceId = InterfaceId(8);
 pub const NV_IFACE_LAYOUT: InterfaceId = InterfaceId(2);
 pub const NV_IFACE_COMPONENT: InterfaceId = InterfaceId(3);
 pub const NV_IFACE_DEV: InterfaceId = InterfaceId(4);
 pub const NV_IFACE_HOST: InterfaceId = InterfaceId(5);
 /// Optional pointer interface ([`NvPointerApi`]; `6` is `NV_IFACE_DIRECT_HOST`).
 pub const NV_IFACE_POINTER: InterfaceId = InterfaceId(7);
+
+/// Copies the modular C-ABI vtable `T` returned by `get_iface(id)`, or returns `None` when the
+/// module returns NULL, an unaligned pointer, or leaves any of the first `required_slots` pointer
+/// slots NULL. Trailing optional slots (`Option<unsafe extern "C" fn(...)>`) past `required_slots`
+/// may be NULL (`None`).
+///
+/// # Safety
+/// `get_iface` must conform to the NV modular C ABI: a non-null result points to a static `T`
+/// composed solely of function pointers (non-nullable for the first `required_slots`, optional
+/// after).
+pub unsafe fn query_interface_prefix<T: Copy>(
+    get_iface: NvGetInterfaceFn,
+    id: InterfaceId,
+    required_slots: usize,
+) -> Option<T> {
+    const PTR: usize = core::mem::size_of::<*const ()>();
+    const { assert!(core::mem::size_of::<T>().is_multiple_of(PTR)) };
+    debug_assert!(required_slots <= core::mem::size_of::<T>() / PTR);
+    // SAFETY: Caller guarantees the `nv_get_interface` contract for `id`.
+    let ptr = unsafe { get_iface(id) };
+    if ptr.is_null() || !ptr.cast::<T>().is_aligned() {
+        return None;
+    }
+    let slots = ptr.cast::<*const ()>();
+    for i in 0..required_slots {
+        // SAFETY: `ptr` points to a readable `T` made of `size_of::<T>() / PTR` pointer slots.
+        if unsafe { slots.add(i).read() }.is_null() {
+            return None;
+        }
+    }
+    // SAFETY: Non-null aligned `ptr` points to a valid static `T` whose required slots are non-null.
+    Some(unsafe { *ptr.cast::<T>() })
+}
+
+/// Copies the modular C-ABI vtable `T` returned by `get_iface(id)` when every slot is non-null.
+///
+/// # Safety
+/// Same contract as [`query_interface_prefix`], with every slot non-nullable.
+pub unsafe fn query_interface<T: Copy>(get_iface: NvGetInterfaceFn, id: InterfaceId) -> Option<T> {
+    let total = core::mem::size_of::<T>() / core::mem::size_of::<*const ()>();
+    // SAFETY: Caller guarantees the `nv_get_interface` contract for `id`.
+    unsafe { query_interface_prefix(get_iface, id, total) }
+}
 
 /// Pointer of a borrowed slab published across the C ABI: NULL when empty (every zero-count slab
 /// is published as NULL, never as a dangling non-null pointer).
@@ -248,7 +294,7 @@ nativeview_abi_macros::abi_callbacks! {
     pub type NvSurfaceWakeFn = unsafe extern "C" fn(ctx: *mut c_void);
 }
 
-/// Required core surface interface (`NV_IFACE_SURFACE = 1`).
+/// Required core surface interface (`NV_IFACE_SURFACE = 8`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(interface = NV_IFACE_SURFACE)]
@@ -265,6 +311,11 @@ pub struct NvSurfaceApi {
     /// callback and blocks until any in-flight invocation returns so the host may free `ctx`.
     pub set_wake_callback:
         Option<unsafe extern "C" fn(handle: NvAppHandle, cb: Option<NvSurfaceWakeFn>, ctx: *mut c_void)>,
+}
+
+impl NvSurfaceApi {
+    /// Leading non-nullable function-pointer slots (`create`, `destroy`, `render`, `dispatch_events`).
+    pub const REQUIRED_SLOTS: usize = 4;
 }
 
 /// Optional layout & gesture interface (`NV_IFACE_LAYOUT = 2`). Zero-serialization register calls.
