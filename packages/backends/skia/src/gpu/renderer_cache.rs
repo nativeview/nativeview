@@ -277,7 +277,7 @@ impl SkiaRendererCaches {
     /// Returns the `context_tag` (`0` for CPU raster / abandoned context, non-zero for live GPU).
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     pub(crate) fn sync_gpu_context(&mut self, direct_context: Option<&mut DirectContext>) -> u32 {
-        let Some(dc) = direct_context.filter(|dc| !dc.abandoned()) else {
+        let Some(dc) = direct_context.and_then(|dc| (!dc.abandoned()).then_some(dc)) else {
             if self.active_context_id.is_some() { self.evict_gpu_entries(); }
             return 0;
         };
