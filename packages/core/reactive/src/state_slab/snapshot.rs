@@ -30,6 +30,7 @@ pub(crate) struct ParsedSnapshot {
     claimed: Vec<bool>,
     words: Vec<u32>,
     bytes: Vec<u8>,
+    checksum: u64,
 }
 
 impl ParsedSnapshot {
@@ -97,7 +98,28 @@ impl ParsedSnapshot {
             claimed,
             words,
             bytes,
+            checksum: expected_checksum,
         })
+    }
+
+    #[inline]
+    pub(super) fn headers(&self) -> &[SlotHeader] {
+        &self.headers
+    }
+
+    #[inline]
+    pub(super) fn summary(&self) -> super::diff::SnapshotSummary {
+        let live = self
+            .headers
+            .iter()
+            .filter(|h| (h.flags & SLOT_LIVE) != 0)
+            .count();
+        super::diff::SnapshotSummary {
+            slot_count: live as u32,
+            words_len: self.words.len() as u32,
+            bytes_len: self.bytes.len() as u32,
+            checksum: self.checksum,
+        }
     }
 
     pub(crate) fn get_by_key(&self, key: u64) -> Option<(usize, &SlotHeader, SlabData<'_>)> {

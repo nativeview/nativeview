@@ -181,6 +181,16 @@ impl ReactiveRuntime {
         }
     }
 
+    /// Returns a cloned handle to the currently entered [`ReactiveRuntime`] on this thread, if any.
+    #[inline]
+    pub fn current() -> Option<Self> {
+        CURRENT_RUNTIME.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map(|inner| Self { inner: Rc::clone(inner) })
+        })
+    }
+
     /// Enters this runtime on the current thread via an RAII [`EnterGuard`].
     #[inline]
     pub fn enter(&self) -> EnterGuard {

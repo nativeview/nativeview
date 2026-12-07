@@ -1,6 +1,7 @@
 //! Flat, pointer-free little-endian `StateSlab` backing [`crate::Signal<T>`].
 
 mod collections;
+mod diff;
 pub mod flat;
 pub mod flat_vec;
 pub mod merge;
@@ -17,6 +18,10 @@ use nativeview_store::{Span, SpanPool};
 
 use crate::ids::{next_gen, ReactiveError, ScopeId, SlotId};
 
+pub use diff::{
+    diff_state_snapshots, inspect_state_snapshot, SlotChange, SlotChangeKind, SnapshotDiff,
+    SnapshotSummary,
+};
 pub use flat::{combine_type_tag, FlatState, FlatStateOwned, FlatStr, FlatVec, SlabData};
 pub use flat_vec::{FlatRes, FlatSlice, FlatSliceIter, MAX_ZST_VEC_LEN};
 pub use merge::{merge_three_way, MergeOutcome, SlabConflictPolicy};
