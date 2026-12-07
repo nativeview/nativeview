@@ -5,15 +5,18 @@
 
 pub(crate) mod cache;
 pub mod edit_host;
+pub mod font_source;
 pub mod paragraph;
 #[cfg(test)]
 mod tests;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use cosmic_text::{Attrs, Family, FontSystem, Weight};
-use nativeview_layout::{TextMeasurer, TextStyle};
+use nativeview_layout::{CaretRect, TextHitPosition, TextMeasurer, TextMetrics, TextStyle};
+
+pub use font_source::CosmicFontSource;
 use nativeview_resources::{
     MemoryPressureHub, MemoryPressureLevel, MemoryTrimOutcome, MemoryTrimParticipant,
 };
@@ -44,8 +47,8 @@ pub struct CosmicTextEngine {
     measure_cache: Mutex<SlabLru<u64, MeasureCacheEntry, IdentityU64BuildHasher>>,
     pub(crate) para_hit_cache:
         Mutex<SlabLru<u64, crate::text_paragraph::CachedParagraphHitLayout, IdentityU64BuildHasher>>,
-    has_system_fonts: bool,
-    loaded_font_count: usize,
+    pub(crate) has_system_fonts: AtomicBool,
+    pub(crate) loaded_font_count: AtomicUsize,
     hub_registered: AtomicBool,
     #[cfg(test)]
     pub(crate) fail_face_load: std::sync::atomic::AtomicBool,
@@ -58,8 +61,8 @@ pub struct CosmicTextEngine {
 impl std::fmt::Debug for CosmicTextEngine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CosmicTextEngine")
-            .field("has_system_fonts", &self.has_system_fonts)
-            .field("loaded_font_count", &self.loaded_font_count)
+            .field("has_system_fonts", &self.has_system_fonts())
+            .field("loaded_font_count", &self.loaded_font_count())
             .finish()
     }
 }
@@ -115,8 +118,8 @@ impl CosmicTextEngine {
                 64,
                 IdentityU64BuildHasher,
             )),
-            has_system_fonts,
-            loaded_font_count,
+            has_system_fonts: AtomicBool::new(has_system_fonts),
+            loaded_font_count: AtomicUsize::new(loaded_font_count),
             hub_registered: AtomicBool::new(false),
             #[cfg(test)]
             fail_face_load: std::sync::atomic::AtomicBool::new(false),
@@ -142,12 +145,12 @@ impl CosmicTextEngine {
 
     #[inline]
     pub fn has_system_fonts(&self) -> bool {
-        self.has_system_fonts
+        self.has_system_fonts.load(Ordering::Acquire)
     }
 
     #[inline]
     pub fn loaded_font_count(&self) -> usize {
-        self.loaded_font_count
+        self.loaded_font_count.load(Ordering::Acquire)
     }
 
     pub fn clear_caches(&self) {
@@ -236,7 +239,7 @@ impl CosmicTextEngine {
         if text.is_empty() {
             return (0.0, 0.0);
         }
-        if !self.has_system_fonts {
+        if !self.has_system_fonts() {
             return BitmapFontTextMeasurer.measure_text(text, font_size, max_width);
         }
 
@@ -335,6 +338,36 @@ impl TextMeasurer for CosmicTextEngine {
     fn measure(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> (f32, f32) {
         let max_width = max_width.filter(|_| style.wraps());
         self.measure_text_with_weight(text, style.font_size, style.font_weight, max_width)
+    }
+
+    fn measure_metrics(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        max_width: Option<f32>,
+    ) -> TextMetrics {
+        self.measure_metrics_styled(text, style, max_width)
+    }
+
+    fn caret_rect(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        max_width: Option<f32>,
+        byte_offset: usize,
+    ) -> CaretRect {
+        self.caret_rect_styled(text, style, max_width, byte_offset)
+    }
+
+    fn hit_test_offset(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        max_width: Option<f32>,
+        local_x: f32,
+        local_y: f32,
+    ) -> TextHitPosition {
+        self.hit_test_offset_styled(text, style, max_width, local_x, local_y)
     }
 
     fn measure_paragraph(

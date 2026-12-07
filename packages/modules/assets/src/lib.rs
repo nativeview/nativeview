@@ -9,10 +9,14 @@
 
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 mod apple;
+mod font;
 mod source;
 mod status;
 mod web;
 
+pub use font::{
+    register_bundle_fonts, BundleFontSource, BUNDLE_FONT_SOURCE_NAME, DEFAULT_BUNDLE_FONTS_DIR,
+};
 pub use source::{bundle_asset_root, register_bundle_assets, BundleAssetSource, BUNDLE_ASSET_SOURCE_NAME};
 pub use status::{asset_status_result, NV_ASSET_STATUS_NAMES};
 pub use web::{asset_web_url, WEB_ASSET_BASE};

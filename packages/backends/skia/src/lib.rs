@@ -96,7 +96,9 @@ pub use table_system::{
     PluginTextStyle, RemovedNodeCursor, RemovedNodeLog, SkiaPaintPhase, SkiaTableRegistry,
     SkiaTableSystem, TextureFilter, TextureRects,
 };
-pub use text::{parse_font_weight, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT};
+pub use text::{
+    parse_font_weight, CosmicFontSource, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT,
+};
 pub use nativeview_engine::editing::{
     clamp_grapheme_boundary, grapheme_boundaries, grapheme_count, is_grapheme_boundary,
     next_grapheme_boundary, normalize_line_endings, paragraph_bounds_at, prev_grapheme_boundary,

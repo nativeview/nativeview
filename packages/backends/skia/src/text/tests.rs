@@ -360,3 +360,83 @@ fn skia_glyph_runs_match_cosmic_layout_across_rtl_emoji_ligatures_and_wrapped_al
         }
     }
 }
+
+#[test]
+fn custom_font_source_loading_and_harfbuzz_metrics_caret_hit_test() {
+    use nativeview_layout::{TextMeasurer, TextStyle};
+    use nativeview_resources::{
+        AssetBytes, FontFaceData, FontQuery, FontSource, FontSourceChain, MemoryFontSource,
+    };
+
+    let shared = CosmicTextEngine::shared();
+    if !shared.has_system_fonts() {
+        return;
+    }
+
+    // Extract a real system font face via `CosmicFontSource` (proving read-back from `fontdb`).
+    let first_family = {
+        let fs = shared.lock_font_system();
+        fs.db()
+            .faces()
+            .find_map(|f| f.families.first().map(|(name, _)| name.clone()))
+            .expect("at least one system font family")
+    };
+    let cosmic_source = crate::CosmicFontSource::new(Arc::clone(&shared));
+    let extracted = cosmic_source
+        .load_font(&FontQuery::new(&first_family))
+        .expect("CosmicFontSource should resolve installed family")
+        .expect("face bytes readable");
+    assert!(!extracted.bytes.is_empty());
+
+    // Register those real font bytes under a synthetic family name in `MemoryFontSource`
+    // and bootstrap an otherwise empty `CosmicTextEngine::new_without_system_fonts()`.
+    let mem = Arc::new(MemoryFontSource::named("test-custom-font"));
+    mem.register_face(FontFaceData::new(
+        "NvCustomTestFont",
+        AssetBytes::Owned(extracted.bytes.as_ref().to_vec()),
+    ));
+    let chain = FontSourceChain::new();
+    chain.register(mem as Arc<dyn FontSource>);
+    let resolved = chain
+        .load_font(&FontQuery::new("NvCustomTestFont"))
+        .expect("memory source hit")
+        .expect("ok");
+
+    let empty_engine = CosmicTextEngine::new_without_system_fonts();
+    assert!(!empty_engine.has_system_fonts());
+    assert_eq!(empty_engine.loaded_font_count(), 0);
+    let added = empty_engine.load_font_face(&resolved);
+    assert!(added >= 1, "expected >= 1 face added, got {added}");
+    assert!(empty_engine.has_system_fonts());
+    assert!(empty_engine.loaded_font_count() >= added);
+
+    // Exact HarfBuzz baselines, caret geometry, and hit-test round-trip on the loaded engine.
+    let style = TextStyle::sized(20.0);
+    let metrics = empty_engine.measure_metrics("Hello\nWorld", &style, None);
+    assert_eq!(metrics.line_count, 2);
+    assert!(metrics.width > 10.0 && metrics.height > 30.0);
+    assert!(
+        metrics.first_baseline > 0.0 && metrics.first_baseline < metrics.last_baseline,
+        "expected 0 < first_baseline < last_baseline, got {metrics:?}"
+    );
+    assert!(metrics.last_baseline < metrics.height);
+
+    let line = "Hello";
+    let mut prev_x = -1.0f32;
+    for byte_idx in 0..=line.len() {
+        let caret = empty_engine.caret_rect(line, &style, None, byte_idx);
+        assert!(caret.height > 0.0);
+        assert!(caret.x >= prev_x, "caret x must be non-decreasing: {prev_x} -> {}", caret.x);
+        if byte_idx < line.len() {
+            let hit = empty_engine.hit_test_offset(
+                line,
+                &style,
+                None,
+                caret.x + 0.5,
+                caret.y + caret.height * 0.5,
+            );
+            assert_eq!(hit.byte_offset, byte_idx, "hit_test_offset mismatch at byte {byte_idx}");
+        }
+        prev_x = caret.x;
+    }
+}

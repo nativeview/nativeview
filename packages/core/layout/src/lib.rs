@@ -19,6 +19,7 @@ pub mod overlay;
 mod paragraph;
 pub mod scene;
 mod taffy_store;
+mod text_metrics;
 mod top;
 
 pub use drag::{TextDragContributor, register_text_drag_contributor};
@@ -39,6 +40,7 @@ pub use measure::{
     HeuristicTextMeasurer, ResolvedFamily, ResolvedTextStyle, TextMeasurer, TextStyle,
     resolve_inherited_text,
 };
+pub use text_metrics::{CaretRect, TextHitPosition, TextMetrics};
 pub use paragraph::{InheritedText, ParagraphStore};
 pub use paragraph::measure::{
     default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,

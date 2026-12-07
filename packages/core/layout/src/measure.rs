@@ -15,6 +15,10 @@ use crate::paragraph::measure::{
     default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
     heuristic_paragraph_run_bounds,
 };
+use crate::text_metrics::{
+    CaretRect, TextHitPosition, TextMetrics, default_measure_metrics, heuristic_caret_rect,
+    heuristic_hit_test_offset,
+};
 
 /// Fully resolved, inherited typography of one node: everything a host needs to measure text
 /// exactly as it paints it. `F` is the family: a [`ResolvedFamily`] into the store while layout
@@ -248,12 +252,49 @@ pub fn resolve_inherited_text(
     parent
 }
 
-/// Pluggable text & multi-run paragraph measurement / hit-test provider used by layout engines.
+/// Pluggable text & multi-run paragraph measurement / baseline / caret / hit-test provider used by
+/// layout engines and text editors.
 pub trait TextMeasurer: Send + Sync {
     /// Measures single-run `text` with resolved typography under an optional `max_width`
     /// constraint (`Some(0.0)` is a min-content probe). Returns `(width, height)` in logical
     /// points.
     fn measure(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> (f32, f32);
+
+    /// Measures single-run `text` and returns full box dimensions plus first/last baselines and
+    /// visual line count. Defaults to deriving deterministic baseline metrics from [`Self::measure`].
+    fn measure_metrics(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        max_width: Option<f32>,
+    ) -> TextMetrics {
+        default_measure_metrics(self, text, style, max_width)
+    }
+
+    /// Computes the local-space caret rectangle for UTF-8 `byte_offset` inside `text` laid out
+    /// under `style` and `max_width`.
+    fn caret_rect(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        max_width: Option<f32>,
+        byte_offset: usize,
+    ) -> CaretRect {
+        heuristic_caret_rect(text, style, max_width, byte_offset)
+    }
+
+    /// Hit-tests local `(local_x, local_y)` inside `text` laid out under `style` and `max_width`,
+    /// returning the nearest valid UTF-8 character boundary.
+    fn hit_test_offset(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        max_width: Option<f32>,
+        local_x: f32,
+        local_y: f32,
+    ) -> TextHitPosition {
+        heuristic_hit_test_offset(text, style, max_width, local_x, local_y)
+    }
 
     /// Measures a compiled multi-run paragraph (`NvTextParagraphView`) under optional `max_width`.
     fn measure_paragraph(
@@ -288,6 +329,7 @@ pub trait TextMeasurer: Send + Sync {
         heuristic_paragraph_run_bounds(paragraph, box_width, target, store)
     }
 }
+
 
 /// Default deterministic text measurer matching NV's cross-platform heuristic
 /// (`font_size * 0.58 + letter_spacing` per character, `font_size * 1.35` `normal` line height),
@@ -395,6 +437,36 @@ where
 impl<T: TextMeasurer + ?Sized> TextMeasurer for Arc<T> {
     fn measure(&self, text: &str, style: &TextStyle<&str>, max_width: Option<f32>) -> (f32, f32) {
         (**self).measure(text, style, max_width)
+    }
+
+    fn measure_metrics(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        max_width: Option<f32>,
+    ) -> TextMetrics {
+        (**self).measure_metrics(text, style, max_width)
+    }
+
+    fn caret_rect(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        max_width: Option<f32>,
+        byte_offset: usize,
+    ) -> CaretRect {
+        (**self).caret_rect(text, style, max_width, byte_offset)
+    }
+
+    fn hit_test_offset(
+        &self,
+        text: &str,
+        style: &TextStyle<&str>,
+        max_width: Option<f32>,
+        local_x: f32,
+        local_y: f32,
+    ) -> TextHitPosition {
+        (**self).hit_test_offset(text, style, max_width, local_x, local_y)
     }
 
     fn measure_paragraph(

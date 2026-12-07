@@ -8,6 +8,7 @@ pub mod asset;
 mod chain;
 pub mod decoder;
 pub mod external_frame;
+pub mod font;
 pub mod memory_pressure;
 pub mod pipeline;
 
@@ -20,6 +21,7 @@ pub use asset::{
     DEFAULT_MAX_ASSET_BYTES,
 };
 pub use decoder::{DecodedResource, DecoderChain, ResourceDecodeError, ResourceDecoder};
+pub use font::{FontFaceData, FontFormat, FontQuery, FontSource, FontSourceChain, MemoryFontSource};
 pub use memory_pressure::{
     MemoryPressureHub, MemoryTrimOutcome, MemoryTrimParticipant, MemoryTrimRegistration,
     MemoryTrimReport, ParticipantId,
