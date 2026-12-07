@@ -98,3 +98,39 @@ fn has_active_interceptors_tracks_dynamic_activity_and_default_actions() {
     assert!(!hooks.has_active_interceptors());
 }
 
+#[test]
+fn enter_on_native_input_switch_prevents_default_implicit_form_submit() {
+    use nativeview_abi::EventFlags;
+
+    assert!(should_prevent_default_widget_key(
+        "Enter",
+        EventFlags::default(),
+        false,
+        "INPUT",
+        Some("switch"),
+        false,
+        ArrowAxes::NONE,
+        true,
+    ));
+    assert!(!should_prevent_default_widget_key(
+        "Enter",
+        EventFlags::default(),
+        false,
+        "INPUT",
+        Some("checkbox"),
+        false,
+        ArrowAxes::NONE,
+        true,
+    ));
+    assert!(!should_prevent_default_widget_key(
+        "Enter",
+        EventFlags::default(),
+        false,
+        "DIV",
+        Some("switch"),
+        false,
+        ArrowAxes::NONE,
+        true,
+    ));
+}
+

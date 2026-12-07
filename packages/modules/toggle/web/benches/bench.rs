@@ -32,7 +32,7 @@ mod native {
         tx.commit_into(&mut changes);
 
         let mut web = WebBackend::new();
-        web.register_table_system(ToggleWebSystem);
+        web.register_table_system(ToggleWebSystem::new());
 
         c.bench_function("toggle_web_ssr_32_switches", |b| {
             b.iter(|| {

@@ -469,32 +469,15 @@ impl WebStoreRenderer {
             }
         }
         mutations += self.commit_resource_changed_plugins(store, changes, id_scope, #[cfg(any(target_arch = "wasm32", test))] retagged, #[cfg(target_arch = "wasm32")] live_elements);
-        // Re-commit `SSR_INNER` plugins when a node's child list changes so plugins that synthesize
-        // inner text/HTML only in the absence of visual children (e.g. `ButtonWebSystem`) clear or
-        // restore `plugin_inner_html` before Step 5 reconciles child elements.
-        let inner_mask = self.registry.ssr_inner_mask();
-        if inner_mask != 0 && !changes.children.is_empty() {
+        // Re-commit `SSR_INNER` and `TAG` plugins when a node's child list changes so plugins
+        // gated on `has_visual_children` (`ButtonWebSystem`, `ToggleWebSystem`, `ProgressWebSystem`)
+        // clear/restore `plugin_inner_html` and tag-specific attrs before child reconciliation.
+        let child_mask = self.registry.ssr_inner_mask() | self.registry.tag_providers_mask();
+        if child_mask != 0 && !changes.children.is_empty() {
             for &nid in &changes.children {
-                if !store.is_live(nid) {
-                    continue;
-                }
-                let active_inner = store.node_tables(nid).raw() & inner_mask;
-                if active_inner == 0 {
-                    continue;
-                }
-                self.for_each_slot_in_mask(active_inner, |this, slot, sys| {
-                    this.commit_one_plugin_node(
-                        store,
-                        sys.as_ref(),
-                        slot,
-                        nid,
-                        u32::MAX,
-                        id_scope,
-                        #[cfg(any(target_arch = "wasm32", test))]
-                        retagged,
-                        #[cfg(target_arch = "wasm32")]
-                        live_elements,
-                    );
+                let active_child = if store.is_live(nid) { store.node_tables(nid).raw() & child_mask } else { 0 };
+                self.for_each_slot_in_mask(active_child, |this, slot, sys| {
+                    this.commit_one_plugin_node(store, sys.as_ref(), slot, nid, u32::MAX, id_scope, #[cfg(any(target_arch = "wasm32", test))] retagged, #[cfg(target_arch = "wasm32")] live_elements);
                     mutations += 1;
                 });
             }
@@ -521,6 +504,17 @@ impl WebStoreRenderer {
         let active_retagged: &[NodeId] = if retag_live.is_some() { retagged } else { &[] };
         mutations += self.commit_plugins_step2(store, changes, id_scope, active_retagged, #[cfg(target_arch = "wasm32")] live_dom);
         if let Some(live) = retag_live && !retagged.is_empty() {
+            let tag_mask = self.registry.tag_providers_mask();
+            for &nid in retagged {
+                let committed = self.retag_committed_scratch.get(&nid).copied().unwrap_or(0);
+                let pending = if store.is_live(nid) { store.node_tables(nid).raw() & tag_mask & !committed } else { 0 };
+                self.for_each_slot_in_mask(pending, |this, slot, sys| {
+                    if sys.tag_name(store, nid).is_some() {
+                        this.commit_one_plugin_node(store, sys.as_ref(), slot, nid, u32::MAX, id_scope, active_retagged, #[cfg(target_arch = "wasm32")] live_dom);
+                        mutations += 1;
+                    }
+                });
+            }
             self.replay_retagged_mirrors(retagged, live, written_after);
             ctx::dispatch_retagged_sync(&self.registry, store, retagged, live, &self.retag_committed_scratch, on_sync);
         }

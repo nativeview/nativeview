@@ -217,3 +217,49 @@ fn progress_web_tint_and_base_styles_live_in_nv_base_override_cleanly_and_diff_p
         "static nv-progress class must never flip Compact hydration to Readable"
     );
 }
+
+#[test]
+fn progress_web_dynamic_visual_child_retag_strips_and_restores_progress_attrs() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let bar = tx.create();
+    tx.edit::<Progress>(bar).value(60.0).total(100.0);
+    tx.set_children(NodeId::ROOT, &[bar]);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut web = WebBackend::new();
+    web.register_table_system(ProgressWebSystem::with_fixed_now(1050));
+    web.commit(&store, &changes).expect("initial commit");
+
+    assert_eq!(web.renderer().realized(bar).unwrap().tag, "progress");
+    let initial = web.renderer().plugin_attrs(bar);
+    assert!(initial.iter().any(|(k, v)| k == "max" && v == "100"), "{initial:?}");
+    assert!(initial.iter().any(|(k, v)| k == "value" && v == "60"), "{initial:?}");
+
+    // Adding a visual child dynamically retags `<progress>` -> `<div>` and MUST strip max/value.
+    let mut tx2 = store.tx();
+    let child = tx2.create();
+    tx2.edit::<TextContent>(child).text("60%");
+    tx2.set_children(bar, &[child]);
+    let mut changes2 = ChangeSet::default();
+    tx2.commit_into(&mut changes2);
+    web.commit(&store, &changes2).expect("add visual child");
+
+    assert_eq!(web.renderer().realized(bar).unwrap().tag, "div");
+    let as_div = web.renderer().plugin_attrs(bar);
+    assert!(!as_div.iter().any(|(k, _)| k == "max"), "div must not keep max: {as_div:?}");
+    assert!(!as_div.iter().any(|(k, _)| k == "value"), "div must not keep value: {as_div:?}");
+
+    // Removing the visual child retags `<div>` -> `<progress>` and restores max/value cleanly.
+    let mut tx3 = store.tx();
+    tx3.set_children(bar, &[]);
+    let mut changes3 = ChangeSet::default();
+    tx3.commit_into(&mut changes3);
+    web.commit(&store, &changes3).expect("remove visual child");
+
+    assert_eq!(web.renderer().realized(bar).unwrap().tag, "progress");
+    let restored = web.renderer().plugin_attrs(bar);
+    assert!(restored.iter().any(|(k, v)| k == "max" && v == "100"), "{restored:?}");
+    assert!(restored.iter().any(|(k, v)| k == "value" && v == "60"), "{restored:?}");
+}

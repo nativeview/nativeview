@@ -91,7 +91,7 @@ pub struct Toggle {
     #[effect(paint, semantics)]
     pub disabled: bool,
     /// Accessible and/or visible text label attached directly to the switch row.
-    #[effect(measure, paint, semantics)]
+    #[effect(paint, semantics)]
     pub label: Str,
     /// Optional custom accent tint color for the active track.
     #[effect(paint)]

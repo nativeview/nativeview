@@ -1,15 +1,16 @@
 //! Skia adapter for `nativeview-toggle` (`SkiaTableSystem`).
 //!
-//! Paints a rounded capsule track + circular thumb when a [`Toggle`] node has no visual children,
-//! honoring `Interaction::disabled` without double-applying explicit `Visual::opacity`, and
-//! defers (`return false`) when visual children exist so `nativeview-ui::Switch` renders its own
+//! Paints a rounded capsule track + circular thumb inset by explicit `Layout` padding and
+//! `Visual::border_width` when a [`Toggle`] node has no visual children, honoring
+//! `Interaction::disabled` without double-applying explicit `Visual::opacity`, and defers
+//! (`return false`) when visual children exist so `nativeview-ui::Switch` renders its own
 //! track/thumb children cleanly.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
 
 use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
-use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_store::{Length, NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
 use nativeview_tables::tables::{Interaction, Layout, Visual, has_visual_children};
 use nativeview_toggle::Toggle;
 use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
@@ -18,6 +19,15 @@ use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
 fn scale_alpha(c: Rgba, factor: f32) -> Rgba {
     let a = (f32::from(c.a()) * factor.clamp(0.0, 1.0)).round() as u8;
     Rgba::new(c.r(), c.g(), c.b(), a)
+}
+
+#[inline]
+fn positive_points(len: Length) -> f32 {
+    if len.is_points() && len.value().is_finite() && len.value() > 0.0 {
+        len.value()
+    } else {
+        0.0
+    }
 }
 
 /// [`SkiaTableSystem`] plugin painting standalone [`Toggle`] (`nv.toggle`) nodes natively via Skia.
@@ -59,13 +69,37 @@ impl SkiaTableSystem for ToggleSkiaSystem {
             return false;
         }
 
-        let track_h = h.min(w / 1.5);
-        let track_w = (track_h * 1.8).min(w);
+        let vis = store.try_row::<Visual>(node);
+        let bw = vis
+            .as_ref()
+            .map(|v| v.border_width())
+            .filter(|b| b.is_finite() && *b > 0.0)
+            .unwrap_or(0.0);
+        let (pl, pr, pt, pb) = store
+            .try_row::<Layout>(node)
+            .map_or((0.0, 0.0, 0.0, 0.0), |l| {
+                (
+                    positive_points(l.padding_left()),
+                    positive_points(l.padding_right()),
+                    positive_points(l.padding_top()),
+                    positive_points(l.padding_bottom()),
+                )
+            });
+        let ix = pl + bw;
+        let iy = pt + bw;
+        let iw = w - ix - (pr + bw);
+        let ih = h - iy - (pb + bw);
+        if !iw.is_finite() || !ih.is_finite() || iw <= 0.0 || ih <= 0.0 {
+            return false;
+        }
+
+        let track_h = ih.min(iw / 1.5);
+        let track_w = (track_h * 1.8).min(iw);
         if track_h <= 0.0 || track_w <= 0.0 {
             return false;
         }
-        let ox = (w - track_w) * 0.5;
-        let oy = (h - track_h) * 0.5;
+        let ox = ix + (iw - track_w) * 0.5;
+        let oy = iy + (ih - track_h) * 0.5;
         let radius = track_h * 0.5;
 
         let checked = row.checked();
@@ -76,8 +110,8 @@ impl SkiaTableSystem for ToggleSkiaSystem {
 
         // The compositor already applies `Visual::opacity()` on `effect_node`, so never double-dim
         // when `Visual::opacity` is explicitly < 1.0.
-        let has_explicit_opacity = store
-            .try_row::<Visual>(node)
+        let has_explicit_opacity = vis
+            .as_ref()
             .is_some_and(|v| v.opacity().is_finite() && v.opacity() < 1.0);
         let disabled_alpha = if disabled && !has_explicit_opacity {
             0.5
