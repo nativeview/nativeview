@@ -401,16 +401,10 @@ fn validator_catches_component_schema_and_link_errors_with_exact_lines() {
 
 #[test]
 fn syntax_highlighter_covers_all_required_languages() {
-    let cases: &[(&str, &str, MdxTokenKind)] = &[
+    let core_cases: &[(&str, &str, MdxTokenKind)] = &[
         ("rust", "#[inline]\npub fn run() { println!(\"hi\", 42); /* c */ }", MdxTokenKind::Macro),
         ("cpp", "#include <vector>\n@interface View\nint main() { return 0x10; }", MdxTokenKind::Attribute),
         ("objc", "@interface View : NSObject\n@end", MdxTokenKind::Keyword),
-        ("swift", "@MainActor func draw() -> CGFloat { #available(iOS 17) }", MdxTokenKind::Macro),
-        ("kotlin", "@Composable fun Counter(n: Int) = \"val\"", MdxTokenKind::Attribute),
-        ("java", "public class App { int x = 7; }", MdxTokenKind::Keyword),
-        ("dart", "@override Future<String> build(int count) async => 'ok';", MdxTokenKind::TypeName),
-        ("tsx", "export const App = (): Promise<void> => `hi`;", MdxTokenKind::StringLit),
-        ("js", "function add(a, b) { return a + b; }", MdxTokenKind::Function),
         ("bash", "# comment\nexport FOO=\"bar\"\necho $FOO", MdxTokenKind::Macro),
         ("toml", "[package]\nname = \"nativeview-mdx\"\nedition = 2024 # ok", MdxTokenKind::Attribute),
         ("json", "{\"count\": 12, \"ok\": true}", MdxTokenKind::Number),
@@ -422,22 +416,39 @@ fn syntax_highlighter_covers_all_required_languages() {
         ("css", ".card { color: #ff00aa; padding: 12px; }", MdxTokenKind::Number),
         ("sql", "SELECT id, name FROM docs WHERE score >= 42;", MdxTokenKind::Keyword),
         ("md", "# Heading\n\n`code` and **bold**\n", MdxTokenKind::Attribute),
-        ("python", "def fib(n: int) -> int:\n    return n if n < 2 else fib(n - 1)\n", MdxTokenKind::Keyword),
         ("go", "package main\nfunc main() { println(42) }\n", MdxTokenKind::Keyword),
         ("zig", "const std = @import(\"std\");\npub fn main() void {}\n", MdxTokenKind::Keyword),
         ("diff", "@@ -1,2 +1,2 @@\n-old\n+new", MdxTokenKind::DiffAdd),
         ("patch", "--- a/file\n+++ b/file\n-old\n+new", MdxTokenKind::DiffDel),
     ];
 
-    for &(lang, code, expected_kind) in cases {
+    #[cfg(feature = "highlight-full")]
+    let full_cases: &[(&str, &str, MdxTokenKind)] = &[
+        ("swift", "@MainActor func draw() -> CGFloat { #available(iOS 17) }", MdxTokenKind::Macro),
+        ("kotlin", "@Composable fun Counter(n: Int) = \"val\"", MdxTokenKind::Attribute),
+        ("java", "public class App { int x = 7; }", MdxTokenKind::Keyword),
+        ("dart", "@override Future<String> build(int count) async => 'ok';", MdxTokenKind::TypeName),
+        ("tsx", "export const App = (): Promise<void> => `hi`;", MdxTokenKind::StringLit),
+        ("js", "function add(a, b) { return a + b; }", MdxTokenKind::Function),
+        ("python", "def fib(n: int) -> int:\n    return n if n < 2 else fib(n - 1)\n", MdxTokenKind::Keyword),
+    ];
+    #[cfg(not(feature = "highlight-full"))]
+    let full_cases: &[(&str, &str, MdxTokenKind)] = &[];
+
+    for &(lang, code, expected_kind) in core_cases.iter().chain(full_cases.iter()) {
         let lines = highlight_code(Some(lang), code, &[1]);
         assert!(!lines.is_empty(), "empty highlight for {lang}");
         assert!(lines[0].highlighted, "line 1 should be highlighted for {lang}");
-        let has_kind = lines
-            .iter()
-            .flat_map(|l| l.tokens.iter())
-            .any(|t| t.kind == expected_kind);
-        assert!(has_kind, "expected {expected_kind:?} token in {lang} output");
+        #[cfg(feature = "highlight-core")]
+        {
+            let has_kind = lines
+                .iter()
+                .flat_map(|l| l.tokens.iter())
+                .any(|t| t.kind == expected_kind);
+            assert!(has_kind, "expected {expected_kind:?} token in {lang} output");
+        }
+        #[cfg(not(feature = "highlight-core"))]
+        let _ = expected_kind;
         // Reconstructed text must match original code verbatim.
         let rebuilt: String = lines
             .iter()
@@ -447,10 +458,30 @@ fn syntax_highlighter_covers_all_required_languages() {
         assert_eq!(rebuilt, code, "lossless highlight text mismatch for {lang}");
     }
 
-    // Also verify DiffDel explicitly.
-    let diff_lines = highlight_code(Some("diff"), "-removed\n+added", &[]);
-    assert_eq!(diff_lines[0].tokens[0].kind, MdxTokenKind::DiffDel);
-    assert_eq!(diff_lines[1].tokens[0].kind, MdxTokenKind::DiffAdd);
+    // Verify CRLF normalization + multi-byte UTF-8 roundtrip + unknown >32-byte fence tag in md.
+    let crlf = "let x = \"日本語 🚀\";\r\nlet y = 2;\r\n";
+    let crlf_lines = highlight_code(Some("rust"), crlf, &[]);
+    assert_eq!(crlf_lines.len(), 3);
+    assert_eq!(
+        crlf_lines[0].tokens.iter().map(|t| t.text.as_str()).collect::<String>(),
+        "let x = \"日本語 🚀\";"
+    );
+    assert_eq!(
+        crlf_lines[1].tokens.iter().map(|t| t.text.as_str()).collect::<String>(),
+        "let y = 2;"
+    );
+
+    let md_long_fence = "```unknown-super-long-language-tag-over-thirty-two-bytes\nhello\n```";
+    let md_lines = highlight_code(Some("md"), md_long_fence, &[]);
+    assert_eq!(md_lines.len(), 3);
+
+    // Also verify DiffDel explicitly when highlight-core is enabled.
+    #[cfg(feature = "highlight-core")]
+    {
+        let diff_lines = highlight_code(Some("diff"), "-removed\n+added", &[]);
+        assert_eq!(diff_lines[0].tokens[0].kind, MdxTokenKind::DiffDel);
+        assert_eq!(diff_lines[1].tokens[0].kind, MdxTokenKind::DiffAdd);
+    }
 }
 
 #[test]

@@ -192,16 +192,15 @@ fn query_refs_into_matches_query_identically_and_preserves_ranking_contract() {
 fn each_highlight_token_is_zero_alloc_across_languages() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
+    // `warm_highlighter()` alone (with NO extra per-sample warmup loop) must guarantee 0 allocs
+    // on the very first `each_highlight_token` call across every enabled language, CRLF, UTF-8,
+    // embedded Markdown fence with >32-byte unknown tag, and plain fallback.
     warm_highlighter();
 
     let samples: &[(Option<&str>, &str)] = &[
         (
             Some("rust"),
-            "#[inline]\npub fn submit(buf: &[u8]) -> usize {\n    println!(\"len={}\", buf.len());\n    /* nested /* comment */ */\n    buf.len()\n}\n",
-        ),
-        (
-            Some("tsx"),
-            "export const App = ({ count }: { count: number }) => <div className=\"card\">{count + 1}</div>;\n",
+            "#[inline]\r\npub fn submit(buf: &[u8]) -> usize {\r\n    // 日本語 🚀\r\n    println!(\"len={}\", buf.len());\r\n    /* nested /* comment */ */\r\n    buf.len()\r\n}\r\n",
         ),
         (
             Some("yaml"),
@@ -216,20 +215,25 @@ fn each_highlight_token_is_zero_alloc_across_languages() {
             "SELECT id, name FROM docs WHERE score >= 42 ORDER BY score DESC;\n",
         ),
         (
+            Some("md"),
+            "# Title 日本語 🚀\n\n```unknown-super-long-language-tag-over-thirty-two-bytes\nhello\n```\n",
+        ),
+        (
             Some("diff"),
             "@@ -1,2 +1,2 @@\n-old_line()\n+new_line()\n",
         ),
-        (Some("RUST"), "let x = 10;"),
-        (Some("unknown-super-long-language-tag-over-thirty-two-bytes"), "plain text"),
+        (Some("RUST"), "let x = \"café\";"),
+        (
+            Some("unknown-super-long-language-tag-over-thirty-two-bytes"),
+            "plain text",
+        ),
         (None, "unlabeled plain code block"),
+        #[cfg(feature = "highlight-full")]
+        (
+            Some("tsx"),
+            "export const App = ({ count }: { count: number }) => <div className=\"card\">{count + 1}</div>;\n",
+        ),
     ];
-
-    // Warm once so any lazy grammar compilation is complete.
-    for &(lang, code) in samples {
-        each_highlight_token(lang, code, |tok| {
-            black_box(tok);
-        });
-    }
 
     let ((token_count, semantic_count, total_bytes), allocs) = count_allocs(|| {
         let mut tokens = 0usize;
@@ -250,16 +254,24 @@ fn each_highlight_token_is_zero_alloc_across_languages() {
 
     assert_eq!(
         allocs, 0,
-        "Warm each_highlight_token must perform strictly 0 heap allocations, did {allocs}"
+        "warm_highlighter() must guarantee strictly 0 heap allocations on the very first each_highlight_token calls, did {allocs}"
     );
     let expected_bytes: usize = samples.iter().map(|(_, c)| c.len()).sum();
     assert_eq!(
         total_bytes, expected_bytes,
         "streaming tokens must cover every input byte contiguously without gaps"
     );
-    assert!(token_count > 30, "expected tokenized stream, got {token_count}");
-    assert!(
-        semantic_count > 15,
-        "expected semantic highlight tokens, got {semantic_count}"
-    );
+    #[cfg(feature = "highlight-core")]
+    {
+        assert!(token_count > 30, "expected tokenized stream, got {token_count}");
+        assert!(
+            semantic_count > 15,
+            "expected semantic highlight tokens, got {semantic_count}"
+        );
+    }
+    #[cfg(not(feature = "highlight-core"))]
+    {
+        assert_eq!(token_count, samples.len());
+        assert_eq!(semantic_count, 0);
+    }
 }

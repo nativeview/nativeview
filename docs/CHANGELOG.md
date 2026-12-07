@@ -58,7 +58,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
-## Wave 3.22: `framework/mdx` (`L2` → `L3`) — Full CommonMark + GFM Completeness & `limn-hl` 0.7 Zero-Alloc Syntax Highlighting
+## Wave 3.23: `framework/mdx` (`L2` → `L3`) — Full CommonMark + GFM Completeness & `limn-hl` 0.7 Zero-Alloc Syntax Highlighting
 
 - **`packages/framework/mdx` (`nativeview-mdx` `L2` → `L3`)**:
   - Replaced the 13-language hand-rolled keyword scanner (`src/highlight/{mod,langs,scan}.rs`, ~1,088 LOC deleted) with `limn-hl` 0.7 (MIT, pure-Rust, zero runtime dependencies, `wasm32`-clean, selective `lang-*` features without `detect`/`render`/`themes`) in `src/highlight.rs`, mapping `limn::TokenKind` onto `MdxTokenKind` across ~85 languages while preserving 1-based line splitting, `highlight_lines`, CRLF normalization, unified diffs, Objective-C `@` keywords, Rust macros, and all legacy aliases.

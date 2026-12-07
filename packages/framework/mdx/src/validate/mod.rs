@@ -1,13 +1,14 @@
 //! Compile-time MDX component schema, internal route, and heading-anchor validator.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fmt;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ast::{
     Block, CompiledPage, CompiledSite, ComponentNode, DirectiveBlock, Inline, PropValue, SourcePos,
     normalize_route,
 };
-use crate::nav::{SiteSource, parse_meta_toml};
+
+mod meta;
+pub use self::meta::{DocsDiagnostic, validate_meta_manifests};
 
 /// Expected type of a declarative `.mdx` component prop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,6 +214,8 @@ pub enum DiagnosticKind {
     EmptyTitle,
     /// Multiple source files resolved to the same normalized route.
     DuplicateRoute,
+    /// Link, autolink, or image uses a dangerous URL scheme (`javascript:`, `vbscript:`, unsafe `data:`).
+    UnsafeUrlScheme,
 }
 
 /// Actionable compile-time validation diagnostic with 1-based file location.
@@ -230,87 +233,6 @@ pub struct Diagnostic {
     pub column: usize,
     /// Human-readable error message.
     pub message: String,
-}
-
-/// Unified location-tagged documentation validation diagnostic shared across CLI and site checks.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DocsDiagnostic {
-    /// Relative source file path.
-    pub file: String,
-    /// 1-based line number.
-    pub line: usize,
-    /// 1-based column number.
-    pub column: usize,
-    /// Human-readable error message.
-    pub message: String,
-}
-
-impl fmt::Display for DocsDiagnostic {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{}:{}: {}", self.file, self.line, self.column, self.message)
-    }
-}
-
-impl From<Diagnostic> for DocsDiagnostic {
-    fn from(d: Diagnostic) -> Self {
-        Self {
-            file: d.file,
-            line: d.line,
-            column: d.column,
-            message: d.message,
-        }
-    }
-}
-
-/// Validates every `_meta.toml` manifest in `source` so non-separator, non-hidden, non-external
-/// entries reference an existing sibling page (`.md`/`.mdx`) or subdirectory.
-pub fn validate_meta_manifests(source: &SiteSource, out: &mut Vec<DocsDiagnostic>) {
-    for (rel_path, content) in &source.files {
-        if rel_path != "_meta.toml" && !rel_path.ends_with("/_meta.toml") {
-            continue;
-        }
-        let dir_prefix = rel_path
-            .strip_suffix("_meta.toml")
-            .unwrap_or("")
-            .trim_end_matches('/');
-
-        let mut direct_stems = BTreeSet::new();
-        let mut child_dirs = BTreeSet::new();
-        let search_prefix = if dir_prefix.is_empty() {
-            String::new()
-        } else {
-            format!("{dir_prefix}/")
-        };
-
-        for file_key in source.files.keys() {
-            let Some(rest) = file_key.strip_prefix(&search_prefix) else {
-                continue;
-            };
-            if let Some((sub, _)) = rest.split_once('/') {
-                child_dirs.insert(sub.to_string());
-            } else if let Some(stem) = rest.strip_suffix(".mdx").or_else(|| rest.strip_suffix(".md"))
-            {
-                direct_stems.insert(stem.to_string());
-            }
-        }
-
-        for entry in parse_meta_toml(content) {
-            if entry.separator || entry.href.is_some() || entry.hidden {
-                continue;
-            }
-            if !direct_stems.contains(&entry.key) && !child_dirs.contains(&entry.key) {
-                out.push(DocsDiagnostic {
-                    file: rel_path.clone(),
-                    line: 1,
-                    column: 1,
-                    message: format!(
-                        "_meta.toml references missing page or directory '{}'",
-                        entry.key
-                    ),
-                });
-            }
-        }
-    }
 }
 
 /// Validate a full [`CompiledSite`] against `registry` and cross-page links/anchors.
@@ -455,11 +377,12 @@ fn validate_inlines(
             Inline::InlineComponent(comp) => {
                 validate_component(comp, page, routes, registry, out);
             }
-            Inline::Text(_)
-            | Inline::Code(_)
-            | Inline::Image { .. }
-            | Inline::Autolink { .. }
-            | Inline::HardBreak => {}
+            Inline::Image { url, pos, .. } | Inline::Autolink { url, pos } => {
+                if !crate::inline::is_safe_url(url) {
+                    out.push(unsafe_url_diag(url, *pos, page));
+                }
+            }
+            Inline::Text(_) | Inline::Code(_) | Inline::HardBreak => {}
         }
     }
 }
@@ -568,6 +491,10 @@ fn validate_link(
     out: &mut Vec<Diagnostic>,
 ) {
     let trimmed = url.trim();
+    if !crate::inline::is_safe_url(trimmed) {
+        out.push(unsafe_url_diag(trimmed, pos, page));
+        return;
+    }
     if trimmed.is_empty()
         || trimmed.starts_with("http://")
         || trimmed.starts_with("https://")
@@ -631,5 +558,16 @@ fn validate_link(
                 ),
             });
         }
+    }
+}
+
+fn unsafe_url_diag(url: &str, pos: SourcePos, page: &CompiledPage) -> Diagnostic {
+    Diagnostic {
+        severity: DiagnosticSeverity::Error,
+        kind: DiagnosticKind::UnsafeUrlScheme,
+        file: page.source_path.clone(),
+        line: pos.line,
+        column: pos.column,
+        message: format!("Unsafe URL scheme rejected: `{url}`"),
     }
 }

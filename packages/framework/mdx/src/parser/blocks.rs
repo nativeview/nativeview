@@ -2,8 +2,8 @@
 
 use std::borrow::Cow;
 
-use crate::ast::{Block, DirectiveBlock, MdxTableAlign};
-use crate::inline::{append_inline_plain_text, parse_code_span};
+use crate::ast::MdxTableAlign;
+use crate::inline::parse_code_span;
 
 pub(crate) struct ParsedCodeMeta {
     pub lang: Option<String>,
@@ -20,7 +20,7 @@ pub(crate) struct ListMarker<'a> {
     pub delimiter: u8,
     pub number: Option<usize>,
     pub checked: Option<bool>,
-    pub rest: &'a str,
+    pub rest: Cow<'a, str>,
     pub can_interrupt_paragraph: bool,
 }
 
@@ -70,6 +70,30 @@ pub(crate) fn strip_indent_cols<'a>(line: &'a str, target_cols: usize) -> Cow<'a
         }
     }
     Cow::Borrowed(&line[idx..])
+}
+
+/// Strip common leading indentation columns shared across all non-blank lines (preserving
+/// intentional deeper relative indents inside MDX components and `:::` directive bodies).
+pub(crate) fn dedent_common_indent<'a>(lines: &[&'a str]) -> Vec<Cow<'a, str>> {
+    let min_indent = lines
+        .iter()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| leading_indent_cols(l))
+        .min()
+        .unwrap_or(0);
+    if min_indent == 0 {
+        return lines.iter().map(|&l| Cow::Borrowed(l)).collect();
+    }
+    lines
+        .iter()
+        .map(|&l| {
+            if l.trim().is_empty() {
+                Cow::Borrowed("")
+            } else {
+                strip_indent_cols(l, min_indent)
+            }
+        })
+        .collect()
 }
 
 /// Strip a single CommonMark blockquote marker (`0..=3` leading cols, `>`, optional 1 space or
@@ -382,16 +406,25 @@ pub(crate) fn split_table_cells(line: &str) -> Vec<String> {
     let mut i = 0usize;
 
     while i < bytes.len() {
-        // Handle backslashes before a pipe: `\|` -> literal `|`; `\\|` -> literal `\\` + split.
+        // Handle backslashes before `|` or `` ` ``:
+        // - `\|` -> literal `|`; `\\|` -> literal `\\` + cell split
+        // - `\`` -> keep `\` + `` ` `` verbatim so `parse_code_span` is not invoked on escaped backticks
         if bytes[i] == b'\\' {
             let bs_run = bytes[i..].iter().take_while(|&&b| b == b'\\').count();
-            if bytes.get(i + bs_run) == Some(&b'|') && bs_run % 2 == 1 {
-                for _ in 0..bs_run - 1 {
-                    cur.push('\\');
+            if bs_run % 2 == 1 {
+                if bytes.get(i + bs_run) == Some(&b'|') {
+                    for _ in 0..bs_run - 1 {
+                        cur.push('\\');
+                    }
+                    cur.push('|');
+                    i += bs_run + 1;
+                    continue;
                 }
-                cur.push('|');
-                i += bs_run + 1;
-                continue;
+                if bytes.get(i + bs_run) == Some(&b'`') {
+                    cur.push_str(&s[i..i + bs_run + 1]);
+                    i += bs_run + 1;
+                    continue;
+                }
             }
             cur.push_str(&s[i..i + bs_run]);
             i += bs_run;
@@ -484,8 +517,8 @@ pub(crate) fn parse_list_marker(line: &str) -> Option<ListMarker<'_>> {
     };
 
     let after_marker = &after[marker_width..];
-    let (content_indent, mut rest) = if after_marker.trim().is_empty() {
-        (indent + marker_width + 1, "")
+    let (content_indent, rest_cow) = if after_marker.trim().is_empty() {
+        (indent + marker_width + 1, Cow::Borrowed(""))
     } else {
         // Compute column width of whitespace immediately following the marker.
         let mut ws_cols = 0usize;
@@ -505,17 +538,36 @@ pub(crate) fn parse_list_marker(line: &str) -> Option<ListMarker<'_>> {
             }
         }
         if ws_cols >= 5 {
-            // CommonMark §5.2: >= 5 spaces after marker starts an indented code block inside the item.
-            let skip_one = if after_marker.starts_with(' ') { 1 } else { 0 };
-            (indent + marker_width + 1, &after_marker[skip_one..])
+            // CommonMark §2.2 / §5.2: >= 5 cols after marker starts an indented code block inside
+            // the item; consume exactly 1 column (expanding a leading tab if needed).
+            let stripped = strip_after_marker_one_col(after_marker, base_col);
+            (indent + marker_width + 1, stripped)
         } else {
-            (indent + marker_width + ws_cols.max(1), &after_marker[ws_bytes..])
+            (
+                indent + marker_width + ws_cols.max(1),
+                Cow::Borrowed(&after_marker[ws_bytes..]),
+            )
         }
     };
 
     // Optional GFM task list marker (`[ ]`, `[x]`, `[X]` followed by whitespace or EOL).
-    let (checked, final_rest) = parse_task_checkbox(rest);
-    rest = final_rest;
+    let (checked, rest) = match rest_cow {
+        Cow::Borrowed(s) => {
+            let (chk, rem) = parse_task_checkbox(s);
+            (chk, Cow::Borrowed(rem))
+        }
+        Cow::Owned(owned) => {
+            let (chk, rem_len) = {
+                let (chk, rem) = parse_task_checkbox(&owned);
+                (chk, owned.len() - rem.len())
+            };
+            if rem_len == 0 {
+                (chk, Cow::Owned(owned))
+            } else {
+                (chk, Cow::Owned(owned[rem_len..].to_string()))
+            }
+        }
+    };
 
     let is_empty_item = rest.trim().is_empty() && checked.is_none();
     let can_interrupt_paragraph = !is_empty_item && (!ordered || number == Some(1));
@@ -530,6 +582,27 @@ pub(crate) fn parse_list_marker(line: &str) -> Option<ListMarker<'_>> {
         rest,
         can_interrupt_paragraph,
     })
+}
+
+fn strip_after_marker_one_col<'a>(after_marker: &'a str, base_col: usize) -> Cow<'a, str> {
+    match after_marker.as_bytes().first() {
+        Some(b' ') => Cow::Borrowed(&after_marker[1..]),
+        Some(b'\t') => {
+            let tab_w = 4 - (base_col % 4);
+            let rem_spaces = tab_w.saturating_sub(1);
+            if rem_spaces == 0 {
+                Cow::Borrowed(&after_marker[1..])
+            } else {
+                let mut out = String::with_capacity(rem_spaces + after_marker.len() - 1);
+                for _ in 0..rem_spaces {
+                    out.push(' ');
+                }
+                out.push_str(&after_marker[1..]);
+                Cow::Owned(out)
+            }
+        }
+        _ => Cow::Borrowed(after_marker),
+    }
 }
 
 fn parse_task_checkbox(rest: &str) -> (Option<bool>, &str) {
@@ -550,85 +623,4 @@ fn parse_task_checkbox(rest: &str) -> (Option<bool>, &str) {
         }
     }
     (None, rest)
-}
-
-pub(crate) fn collect_blocks_plain_text(blocks: &[Block]) -> String {
-    let mut out = String::new();
-    append_blocks_plain_text(blocks, &mut out);
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn append_blocks_plain_text(blocks: &[Block], out: &mut String) {
-    for block in blocks {
-        match block {
-            Block::Heading { text, .. } => {
-                out.push_str(text);
-                out.push(' ');
-            }
-            Block::Paragraph { content, .. } => {
-                append_inline_plain_text(content, out);
-                out.push(' ');
-            }
-            Block::CodeBlock(cb) => {
-                out.push_str(&cb.code);
-                out.push(' ');
-            }
-            Block::List { items, .. } => {
-                for item in items {
-                    append_blocks_plain_text(&item.blocks, out);
-                }
-            }
-            Block::Table { headers, rows, .. } => {
-                for h in headers {
-                    append_inline_plain_text(h, out);
-                    out.push(' ');
-                }
-                for row in rows {
-                    for cell in row {
-                        append_inline_plain_text(cell, out);
-                        out.push(' ');
-                    }
-                }
-            }
-            Block::Blockquote { blocks, .. } => append_blocks_plain_text(blocks, out),
-            Block::ThematicBreak { .. } => {}
-            Block::Directive(dir) => match dir {
-                DirectiveBlock::Callout { title, blocks, .. }
-                | DirectiveBlock::Demo { title, blocks, .. } => {
-                    if let Some(t) = title {
-                        out.push_str(t);
-                        out.push(' ');
-                    }
-                    append_blocks_plain_text(blocks, out);
-                }
-                DirectiveBlock::Tabs { items, .. } => {
-                    for item in items {
-                        out.push_str(&item.label);
-                        out.push(' ');
-                        append_blocks_plain_text(&item.blocks, out);
-                    }
-                }
-                DirectiveBlock::Steps { items, .. } => {
-                    for item in items {
-                        out.push_str(&item.title);
-                        out.push(' ');
-                        append_blocks_plain_text(&item.blocks, out);
-                    }
-                }
-                DirectiveBlock::Cards { items, .. } => {
-                    for item in items {
-                        out.push_str(&item.title);
-                        out.push(' ');
-                        if let Some(d) = &item.description {
-                            out.push_str(d);
-                            out.push(' ');
-                        }
-                        append_blocks_plain_text(&item.blocks, out);
-                    }
-                }
-                DirectiveBlock::Custom { blocks, .. } => append_blocks_plain_text(blocks, out),
-            },
-            Block::Component(comp) => append_blocks_plain_text(&comp.children, out),
-        }
-    }
 }

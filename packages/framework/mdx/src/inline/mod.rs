@@ -8,12 +8,62 @@ use crate::tag::parse_inline_component;
 
 pub(crate) use self::entities::{normalize_link_label, unescape_and_decode};
 use self::entities::decode_html_entity;
+pub use self::links::is_safe_url;
 pub(crate) use self::links::{LinkDef, LinkDefMap, parse_link_title};
 use self::links::{
     parse_angle_autolink, parse_bare_email_autolink, parse_bare_url_autolink, parse_link_or_image,
 };
 
 const MAX_INLINE_DEPTH: usize = 32;
+
+/// Per-call linear-time EOF failure watermarks preventing `O(N^2)` backtracking on unclosed
+/// delimiters, brackets, parens, braces, angle brackets, and backtick runs.
+#[derive(Default)]
+pub(crate) struct ScanLimits {
+    pub no_close_bracket: bool,
+    pub no_close_paren: bool,
+    pub no_close_brace: bool,
+    pub no_close_angle: bool,
+    failed_delim_mask: u16,
+    failed_backtick_mask: u64,
+}
+
+impl ScanLimits {
+    fn delim_bit(byte: u8, dlen: usize) -> Option<u16> {
+        let idx = match (byte, dlen) {
+            (b'*', 1) => 0,
+            (b'*', 2) => 1,
+            (b'*', 3) => 2,
+            (b'_', 1) => 3,
+            (b'_', 2) => 4,
+            (b'_', 3) => 5,
+            (b'~', 1) => 6,
+            (b'~', 2) => 7,
+            _ => return None,
+        };
+        Some(1u16 << idx)
+    }
+
+    fn is_delim_failed(&self, byte: u8, dlen: usize) -> bool {
+        Self::delim_bit(byte, dlen).is_some_and(|bit| (self.failed_delim_mask & bit) != 0)
+    }
+
+    fn mark_delim_failed(&mut self, byte: u8, dlen: usize) {
+        if let Some(bit) = Self::delim_bit(byte, dlen) {
+            self.failed_delim_mask |= bit;
+        }
+    }
+
+    fn is_backtick_failed(&self, ticks: usize) -> bool {
+        (1..=64).contains(&ticks) && (self.failed_backtick_mask & (1u64 << (ticks - 1))) != 0
+    }
+
+    fn mark_backtick_failed(&mut self, ticks: usize) {
+        if (1..=64).contains(&ticks) {
+            self.failed_backtick_mask |= 1u64 << (ticks - 1);
+        }
+    }
+}
 
 /// Parse inline Markdown elements starting at `base_pos` (1-based line & column).
 pub fn parse_inlines(input: &str, base_pos: SourcePos, fm: &Frontmatter) -> Vec<Inline> {
@@ -72,6 +122,7 @@ fn parse_inlines_depth(
 
     let mut out: Vec<Inline> = Vec::new();
     let mut text_buf = String::new();
+    let mut limits = ScanLimits::default();
     let bytes = input.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
@@ -129,13 +180,18 @@ fn parse_inlines_depth(
         }
 
         // Inline code span: `...` or ``...`` (any N matching backticks).
-        if b == b'`'
-            && let Some((code, consumed)) = parse_code_span(rest)
-        {
-            flush_text(&mut text_buf, &mut out);
-            out.push(Inline::Code(code));
-            advance_pos(rest, consumed, &mut line, &mut col);
-            i += consumed;
+        if b == b'`' {
+            if let Some((code, consumed)) = parse_code_span_with_limits(rest, &mut limits) {
+                flush_text(&mut text_buf, &mut out);
+                out.push(Inline::Code(code));
+                advance_pos(rest, consumed, &mut line, &mut col);
+                i += consumed;
+                continue;
+            }
+            let ticks = rest.bytes().take_while(|&c| c == b'`').count();
+            text_buf.push_str(&rest[..ticks]);
+            i += ticks;
+            col += ticks;
             continue;
         }
 
@@ -151,7 +207,7 @@ fn parse_inlines_depth(
 
         // `{frontmatter.key}` simple interpolation.
         if b == b'{'
-            && let Some((resolved, consumed)) = parse_frontmatter_expr(rest, fm)
+            && let Some((resolved, consumed)) = parse_frontmatter_expr(rest, fm, &mut limits)
         {
             text_buf.push_str(&resolved);
             advance_pos(rest, consumed, &mut line, &mut col);
@@ -162,7 +218,8 @@ fn parse_inlines_depth(
         // Image: `![alt](url "title")`, `![alt][ref]`, `![alt][]`, `![alt]`.
         if b == b'!'
             && rest.starts_with("![")
-            && let Some((alt_raw, url, title, consumed)) = parse_link_or_image(&rest[1..], defs)
+            && let Some((alt_raw, url, title, consumed)) =
+                parse_link_or_image(&rest[1..], defs, &mut limits)
         {
             flush_text(&mut text_buf, &mut out);
             let alt_inlines =
@@ -182,7 +239,8 @@ fn parse_inlines_depth(
         // Link: `[text](url "title")`, `[text][ref]`, `[text][]`, `[text]` (non-nested).
         if !in_link
             && b == b'['
-            && let Some((label, url, title, consumed)) = parse_link_or_image(rest, defs)
+            && let Some((label, url, title, consumed)) =
+                parse_link_or_image(rest, defs, &mut limits)
         {
             flush_text(&mut text_buf, &mut out);
             let link_pos = SourcePos::new(line, col);
@@ -202,7 +260,7 @@ fn parse_inlines_depth(
         // Angle autolink `<https://...>` / `<user@host>` or inline self-closing `<Badge />`.
         if b == b'<' {
             if !in_link
-                && let Some((url, consumed)) = parse_angle_autolink(rest)
+                && let Some((url, consumed)) = parse_angle_autolink(rest, &mut limits)
             {
                 flush_text(&mut text_buf, &mut out);
                 out.push(Inline::Autolink {
@@ -213,8 +271,9 @@ fn parse_inlines_depth(
                 i += consumed;
                 continue;
             }
-            if let Some((comp, consumed)) =
-                parse_inline_component(rest, SourcePos::new(line, col), fm)
+            if !limits.no_close_angle
+                && let Some((comp, consumed)) =
+                    parse_inline_component(rest, SourcePos::new(line, col), fm)
             {
                 flush_text(&mut text_buf, &mut out);
                 out.push(Inline::InlineComponent(comp));
@@ -258,11 +317,12 @@ fn parse_inlines_depth(
             continue;
         }
 
-        // GFM strikethrough: `~~...~~` or `~...~` (never 3+ tildes).
+        // GFM strikethrough: `~~...~~` or `~...~`; emit full run verbatim on `>= 3` or miss.
         if b == b'~' {
             let tildes = rest.bytes().take_while(|&c| c == b'~').count();
             if (tildes == 1 || tildes == 2)
-                && let Some((inner, consumed)) = find_exact_delimited(rest, b'~', tildes, false)
+                && let Some((inner, consumed)) =
+                    find_exact_delimited(rest, b'~', tildes, false, &mut limits)
             {
                 flush_text(&mut text_buf, &mut out);
                 let child_pos = SourcePos::new(line, col + tildes);
@@ -272,46 +332,38 @@ fn parse_inlines_depth(
                 i += consumed;
                 continue;
             }
-        }
-
-        // Combined strong + emphasis (`***...***` or `___...___`).
-        if (rest.starts_with("***") || (rest.starts_with("___") && !prev_is_alnum(input, i)))
-            && let Some((inner, consumed)) =
-                find_delimited(rest, b, 3, b == b'_')
-        {
-            flush_text(&mut text_buf, &mut out);
-            let child_pos = SourcePos::new(line, col + 3);
-            let children = parse_inlines_depth(inner, child_pos, fm, defs, depth + 1, in_link);
-            out.push(Inline::Strong(vec![Inline::Emphasis(children)]));
-            advance_pos(rest, consumed, &mut line, &mut col);
-            i += consumed;
+            text_buf.push_str(&rest[..tildes]);
+            i += tildes;
+            col += tildes;
             continue;
         }
 
-        // Strong `**...**` or `__...__`.
-        if (rest.starts_with("**") || (rest.starts_with("__") && !prev_is_alnum(input, i)))
-            && let Some((inner, consumed)) = find_delimited(rest, b, 2, b == b'_')
-        {
-            flush_text(&mut text_buf, &mut out);
-            let child_pos = SourcePos::new(line, col + 2);
-            let children = parse_inlines_depth(inner, child_pos, fm, defs, depth + 1, in_link);
-            out.push(Inline::Strong(children));
-            advance_pos(rest, consumed, &mut line, &mut col);
-            i += consumed;
-            continue;
-        }
-
-        // Emphasis `*...*` or `_..._`.
-        if ((b == b'*' && !rest.starts_with("**"))
-            || (b == b'_' && !rest.starts_with("__") && !prev_is_alnum(input, i)))
-            && let Some((inner, consumed)) = find_delimited(rest, b, 1, b == b'_')
-        {
-            flush_text(&mut text_buf, &mut out);
-            let child_pos = SourcePos::new(line, col + 1);
-            let children = parse_inlines_depth(inner, child_pos, fm, defs, depth + 1, in_link);
-            out.push(Inline::Emphasis(children));
-            advance_pos(rest, consumed, &mut line, &mut col);
-            i += consumed;
+        // Emphasis / Strong (`*`, `**`, `***` or `_`, `__`, `___`).
+        // Always emit the entire unmatched run verbatim so `***a **b**` never steals `**b**`.
+        if b == b'*' || b == b'_' {
+            let run = rest.bytes().take_while(|&c| c == b).count();
+            let forbid_intraword = b == b'_';
+            if (1..=3).contains(&run)
+                && (!forbid_intraword || !prev_is_alnum(input, i))
+                && let Some((inner, consumed)) =
+                    find_delimited(rest, b, run, forbid_intraword, &mut limits)
+            {
+                flush_text(&mut text_buf, &mut out);
+                let child_pos = SourcePos::new(line, col + run);
+                let children = parse_inlines_depth(inner, child_pos, fm, defs, depth + 1, in_link);
+                let node = match run {
+                    3 => Inline::Strong(vec![Inline::Emphasis(children)]),
+                    2 => Inline::Strong(children),
+                    _ => Inline::Emphasis(children),
+                };
+                out.push(node);
+                advance_pos(rest, consumed, &mut line, &mut col);
+                i += consumed;
+                continue;
+            }
+            text_buf.push_str(&rest[..run]);
+            i += run;
+            col += run;
             continue;
         }
 
@@ -369,8 +421,16 @@ fn advance_pos(slice: &str, consumed: usize, line: &mut usize, col: &mut usize) 
 ///
 /// Returns `(normalized_code_content, consumed_bytes)` on a matching closing backtick run.
 pub(crate) fn parse_code_span(rest: &str) -> Option<(String, usize)> {
+    let mut limits = ScanLimits::default();
+    parse_code_span_with_limits(rest, &mut limits)
+}
+
+pub(crate) fn parse_code_span_with_limits(
+    rest: &str,
+    limits: &mut ScanLimits,
+) -> Option<(String, usize)> {
     let ticks = rest.bytes().take_while(|&b| b == b'`').count();
-    if ticks == 0 {
+    if ticks == 0 || limits.is_backtick_failed(ticks) {
         return None;
     }
     let after = &rest[ticks..];
@@ -399,11 +459,22 @@ pub(crate) fn parse_code_span(rest: &str) -> Option<(String, usize)> {
             i += 1;
         }
     }
+    limits.mark_backtick_failed(ticks);
     None
 }
 
-fn parse_frontmatter_expr(rest: &str, fm: &Frontmatter) -> Option<(String, usize)> {
-    let close = rest.find('}')?;
+fn parse_frontmatter_expr(
+    rest: &str,
+    fm: &Frontmatter,
+    limits: &mut ScanLimits,
+) -> Option<(String, usize)> {
+    if limits.no_close_brace {
+        return None;
+    }
+    let Some(close) = rest.find('}') else {
+        limits.no_close_brace = true;
+        return None;
+    };
     let inner = rest[1..close].trim();
     let key = inner.strip_prefix("frontmatter.")?.trim();
     if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -416,38 +487,41 @@ fn parse_frontmatter_expr(rest: &str, fm: &Frontmatter) -> Option<(String, usize
 
 /// Find a matching closing delimiter run of `delim_byte` with length `>= dlen` (skipping exact
 /// `2`-byte runs when searching for `dlen == 1` so `*foo **bar** baz*` does not close early).
-fn find_delimited(
-    rest: &str,
+fn find_delimited<'a>(
+    rest: &'a str,
     delim_byte: u8,
     dlen: usize,
     forbid_intraword: bool,
-) -> Option<(&str, usize)> {
+    limits: &mut ScanLimits,
+) -> Option<(&'a str, usize)> {
+    if limits.is_delim_failed(delim_byte, dlen) {
+        return None;
+    }
     let after = &rest[dlen..];
     if after.starts_with(char::is_whitespace) || after.is_empty() {
         return None;
     }
     let bytes = after.as_bytes();
     let mut i = 0usize;
+    let mut saw_closer_candidate = false;
     while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_punctuation() {
             i += 2;
             continue;
         }
         if bytes[i] == b'`'
-            && let Some((_, span)) = parse_code_span(&after[i..])
+            && let Some((_, span)) = parse_code_span_with_limits(&after[i..], limits)
         {
             i += span;
             continue;
         }
         if bytes[i] == delim_byte {
             let run = bytes[i..].iter().take_while(|&&b| b == delim_byte).count();
-            // When looking for a single `*` or `_`, skip paired `**` / `__` runs inside the span.
             if dlen == 1 && run == 2 {
                 i += run;
                 continue;
             }
             if run >= dlen {
-                // Close at the END of the run so nested `**a *b***` / `*a **b***` stay balanced.
                 let close_offset = i + (run - dlen);
                 let inner = &after[..close_offset];
                 let valid_close = !inner.is_empty() && !inner.ends_with(char::is_whitespace);
@@ -457,8 +531,11 @@ fn find_delimited(
                         .chars()
                         .next()
                         .is_some_and(char::is_alphanumeric);
-                if valid_close && intraword_ok {
-                    return Some((inner, dlen + close_offset + dlen));
+                if valid_close {
+                    saw_closer_candidate = true;
+                    if intraword_ok {
+                        return Some((inner, dlen + close_offset + dlen));
+                    }
                 }
             }
             i += run;
@@ -466,29 +543,37 @@ fn find_delimited(
         }
         i += after[i..].chars().next().map_or(1, char::len_utf8);
     }
+    if !saw_closer_candidate {
+        limits.mark_delim_failed(delim_byte, dlen);
+    }
     None
 }
 
 /// Find a matching closing delimiter run of EXACT length `dlen` (used for GFM `~` / `~~`).
-fn find_exact_delimited(
-    rest: &str,
+fn find_exact_delimited<'a>(
+    rest: &'a str,
     delim_byte: u8,
     dlen: usize,
     forbid_intraword: bool,
-) -> Option<(&str, usize)> {
+    limits: &mut ScanLimits,
+) -> Option<(&'a str, usize)> {
+    if limits.is_delim_failed(delim_byte, dlen) {
+        return None;
+    }
     let after = &rest[dlen..];
     if after.starts_with(char::is_whitespace) || after.is_empty() {
         return None;
     }
     let bytes = after.as_bytes();
     let mut i = 0usize;
+    let mut saw_closer_candidate = false;
     while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_punctuation() {
             i += 2;
             continue;
         }
         if bytes[i] == b'`'
-            && let Some((_, span)) = parse_code_span(&after[i..])
+            && let Some((_, span)) = parse_code_span_with_limits(&after[i..], limits)
         {
             i += span;
             continue;
@@ -504,14 +589,20 @@ fn find_exact_delimited(
                         .chars()
                         .next()
                         .is_some_and(char::is_alphanumeric);
-                if valid_close && intraword_ok {
-                    return Some((inner, dlen + i + dlen));
+                if valid_close {
+                    saw_closer_candidate = true;
+                    if intraword_ok {
+                        return Some((inner, dlen + i + dlen));
+                    }
                 }
             }
             i += run;
             continue;
         }
         i += after[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    if !saw_closer_candidate {
+        limits.mark_delim_failed(delim_byte, dlen);
     }
     None
 }

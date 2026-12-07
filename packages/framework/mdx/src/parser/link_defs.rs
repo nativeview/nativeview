@@ -1,10 +1,18 @@
 //! CommonMark §4.7 link reference definition parser and document-wide pre-scanner.
 
-use crate::inline::{LinkDef, LinkDefMap, normalize_link_label, parse_link_title, unescape_and_decode};
+use std::borrow::Cow;
 
+use crate::directive::{is_directive_close, parse_directive_open};
+use crate::inline::{
+    LinkDef, LinkDefMap, normalize_link_label, parse_link_title, unescape_and_decode,
+};
+use crate::tag::starts_with_component_tag;
+
+use super::MAX_BLOCK_DEPTH;
 use super::blocks::{
-    leading_indent_cols, parse_atx_heading, parse_code_fence_open, parse_list_marker,
-    strip_blockquote_prefix,
+    dedent_common_indent, is_thematic_break, leading_indent_cols, parse_atx_heading,
+    parse_code_fence_open, parse_list_marker, parse_setext_underline, strip_blockquote_prefix,
+    strip_indent_cols,
 };
 
 /// Try to parse a CommonMark §4.7 link reference definition starting at `lines[start]`.
@@ -23,8 +31,6 @@ pub(crate) fn parse_link_ref_def(
         return None;
     }
 
-    // Build a bounded window (CommonMark labels <= 999 chars; definitions span only a few lines)
-    // stopping at the first blank line or EOF so we can scan label, destination, and title cleanly.
     let mut joined = String::new();
     let mut line_starts: Vec<usize> = Vec::new();
     let mut end_idx = start;
@@ -55,7 +61,7 @@ pub(crate) fn parse_link_ref_def(
     let label_start = i;
     let mut found_close = false;
     while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_punctuation() {
             i += 2;
             continue;
         }
@@ -95,7 +101,6 @@ pub(crate) fn parse_link_ref_def(
     let (url, after_dest) = parse_def_destination(&joined, i)?;
     let mut pos = after_dest;
 
-    // Track where the destination's line ends in case an optional next-line title rolls back.
     let mut ws_after_dest = pos;
     skip_spaces_tabs(bytes, &mut ws_after_dest);
     let dest_line_clean = ws_after_dest >= bytes.len() || bytes[ws_after_dest] == b'\n';
@@ -134,10 +139,8 @@ pub(crate) fn parse_link_ref_def(
                 };
                 (Some(parsed_title), end_off)
             } else if had_ws_or_nl.1 && dest_line_clean {
-                // Next-line title had trailing non-ws garbage -> roll back to destination-only.
                 (None, dest_only_end_offset)
             } else {
-                // Same-line title had trailing non-ws garbage -> entire definition fails.
                 return None;
             }
         } else if had_ws_or_nl.1 && dest_line_clean {
@@ -165,7 +168,8 @@ pub(crate) fn parse_link_ref_def(
 }
 
 /// Pre-scan `lines` for CommonMark link reference definitions (supporting forward references),
-/// ignoring fenced code blocks, indented code blocks, and lines inside open paragraphs.
+/// matching `parse_lines` semantics for code fences, indented code, Setext headings, thematic
+/// breaks, blockquotes, lists, directives, and open paragraphs.
 pub(crate) fn collect_link_defs(lines: &[&str]) -> LinkDefMap {
     let mut defs = LinkDefMap::new();
     scan_defs_into(lines, &mut defs, 0);
@@ -173,7 +177,7 @@ pub(crate) fn collect_link_defs(lines: &[&str]) -> LinkDefMap {
 }
 
 fn scan_defs_into(lines: &[&str], defs: &mut LinkDefMap, depth: usize) {
-    if depth >= 16 {
+    if depth >= MAX_BLOCK_DEPTH {
         return;
     }
     let mut i = 0usize;
@@ -185,9 +189,11 @@ fn scan_defs_into(lines: &[&str], defs: &mut LinkDefMap, depth: usize) {
         let trimmed = line.trim();
 
         if let Some((fch, flen)) = in_fence {
-            let run = trimmed.bytes().take_while(|&b| b == fch).count();
-            if run >= flen && trimmed[run..].trim().is_empty() {
-                in_fence = None;
+            if leading_indent_cols(line) < 4 {
+                let run = trimmed.bytes().take_while(|&b| b == fch).count();
+                if run >= flen && trimmed[run..].trim().is_empty() {
+                    in_fence = None;
+                }
             }
             i += 1;
             continue;
@@ -211,6 +217,61 @@ fn scan_defs_into(lines: &[&str], defs: &mut LinkDefMap, depth: usize) {
             continue;
         }
 
+        if in_paragraph && parse_setext_underline(line).is_some() {
+            in_paragraph = false;
+            i += 1;
+            continue;
+        }
+
+        if let Some(header) = parse_directive_open(trimmed, 3) {
+            in_paragraph = false;
+            let body_start = i + 1;
+            let mut j = body_start;
+            let mut nest = 0usize;
+            let mut dir_fence: Option<(u8, usize)> = None;
+            while j < lines.len() {
+                let t = lines[j].trim();
+                if let Some((fc, fl)) = dir_fence {
+                    if leading_indent_cols(lines[j]) < 4 {
+                        let run = t.bytes().take_while(|&b| b == fc).count();
+                        if run >= fl && t[run..].trim().is_empty() {
+                            dir_fence = None;
+                        }
+                    }
+                    j += 1;
+                    continue;
+                }
+                if let Some((_, fc, fl, _)) = parse_code_fence_open(lines[j]) {
+                    dir_fence = Some((fc, fl));
+                    j += 1;
+                    continue;
+                }
+                if parse_directive_open(t, 3).is_some() {
+                    nest += 1;
+                } else if is_directive_close(t, header.colons) {
+                    if nest == 0 {
+                        break;
+                    }
+                    nest -= 1;
+                }
+                j += 1;
+            }
+            let dedented = dedent_common_indent(&lines[body_start..j]);
+            let refs: Vec<&str> = dedented.iter().map(Cow::as_ref).collect();
+            scan_defs_into(&refs, defs, depth + 1);
+            i = (j + 1).min(lines.len());
+            continue;
+        }
+
+        if parse_atx_heading(line).is_some()
+            || is_thematic_break(line)
+            || starts_with_component_tag(trimmed)
+        {
+            in_paragraph = false;
+            i += 1;
+            continue;
+        }
+
         if strip_blockquote_prefix(line).is_some() {
             let mut inner = Vec::new();
             while i < lines.len() {
@@ -221,15 +282,9 @@ fn scan_defs_into(lines: &[&str], defs: &mut LinkDefMap, depth: usize) {
                     break;
                 }
             }
-            let refs: Vec<&str> = inner.iter().map(|c| c.as_ref()).collect();
+            let refs: Vec<&str> = inner.iter().map(Cow::as_ref).collect();
             scan_defs_into(&refs, defs, depth + 1);
             in_paragraph = false;
-            continue;
-        }
-
-        if parse_atx_heading(line).is_some() {
-            in_paragraph = false;
-            i += 1;
             continue;
         }
 
@@ -239,15 +294,37 @@ fn scan_defs_into(lines: &[&str], defs: &mut LinkDefMap, depth: usize) {
             continue;
         }
 
-        if let Some(m) = parse_list_marker(line) {
-            let rest = m.rest;
-            if rest.trim_start().starts_with('[')
-                && let Some((key, def, _)) = parse_link_ref_def(&[rest], 0)
-            {
-                defs.entry(key).or_insert(def);
-            }
-            in_paragraph = false;
+        if let Some(m) = parse_list_marker(line)
+            && (!in_paragraph || m.can_interrupt_paragraph)
+        {
+            let content_indent = m.content_indent;
+            let mut item_lines: Vec<Cow<'_, str>> = vec![m.rest];
             i += 1;
+            while i < lines.len() {
+                let raw = lines[i];
+                if raw.trim().is_empty() {
+                    if let Some(next_nb) =
+                        lines[i + 1..].iter().position(|l| !l.trim().is_empty())
+                        && leading_indent_cols(lines[i + 1 + next_nb]) >= content_indent
+                    {
+                        for _ in 0..=next_nb {
+                            item_lines.push(Cow::Borrowed(""));
+                        }
+                        i += next_nb + 1;
+                        continue;
+                    }
+                    break;
+                }
+                if leading_indent_cols(raw) >= content_indent {
+                    item_lines.push(strip_indent_cols(raw, content_indent));
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            let refs: Vec<&str> = item_lines.iter().map(Cow::as_ref).collect();
+            scan_defs_into(&refs, defs, depth + 1);
+            in_paragraph = false;
             continue;
         }
 
@@ -263,7 +340,7 @@ fn parse_def_destination(src: &str, start: usize) -> Option<(String, usize)> {
         i += 1;
         let body_start = i;
         while i < bytes.len() {
-            if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_punctuation() {
                 i += 2;
                 continue;
             }

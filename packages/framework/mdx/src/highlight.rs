@@ -2,13 +2,19 @@
 //!
 //! Provides both an owned line-oriented API ([`highlight_code`]) for compiled AST [`CodeBlock`](crate::CodeBlock)
 //! nodes and a zero-allocation streaming API ([`each_highlight_token`]) for live/streaming renderers.
+//!
+//! Feature flags control which `limn-hl` language packs are compiled in:
+//! - `highlight-core` (default): systems, web, data, docs, and shell packs (lean `wasm32` footprint).
+//! - `highlight-full`: adds mobile/JVM/Dart (`lang-app`), JS/TS/JSX/TSX (`lang-js`), and scripting (`lang-scripting`).
+//! - `--no-default-features`: falls back to zero-alloc plain text spans with zero grammar tables.
 
+#[cfg(feature = "highlight-core")]
 use limn::{Grammar, TokenKind as LimnTokenKind};
 
 /// Common syntax highlighting languages recognized by [`Language::from_tag`].
 ///
 /// Note: [`highlight_code`] and [`each_highlight_token`] resolve any language or alias supported
-/// by the enabled `limn-hl` grammar set (~85 languages), not only variants of this enum.
+/// by the enabled `limn-hl` grammar set, not only variants of this enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     /// Rust (`rs`, `rust`).
@@ -248,13 +254,17 @@ pub struct HighlightTokenRef<'a> {
     pub end: usize,
 }
 
-/// Eagerly initialize the global `limn-hl` grammar registry so subsequent calls to
-/// [`each_highlight_token`] perform strictly zero heap allocations.
+/// Eagerly initialize all enabled `limn-hl` grammars so every subsequent call to
+/// [`each_highlight_token`] performs strictly zero heap allocations on its very first invocation.
 pub fn warm_highlighter() {
-    let _ = limn::lang::all();
+    #[cfg(feature = "highlight-core")]
+    {
+        let _ = limn::lang::all();
+    }
 }
 
 /// Normalize legacy language aliases not built into `limn-hl` without allocating.
+#[cfg(feature = "highlight-core")]
 #[inline]
 fn normalize_lang_tag(raw: &str) -> &str {
     let s = raw.trim();
@@ -271,7 +281,98 @@ fn normalize_lang_tag(raw: &str) -> &str {
     }
 }
 
+/// Resolve a common language tag directly to its individual lazy `limn::lang::<fn>()` grammar
+/// without eagerly compiling the full `limn::lang::all()` registry.
+#[cfg(feature = "highlight-core")]
+fn resolve_direct_grammar(norm: &str) -> Option<&'static Grammar> {
+    let mut buf = [0u8; 32];
+    let bytes = norm.as_bytes();
+    if bytes.is_empty() || bytes.len() > buf.len() {
+        return None;
+    }
+    for (dst, &src) in buf.iter_mut().zip(bytes.iter()) {
+        *dst = src.to_ascii_lowercase();
+    }
+    let lower = core::str::from_utf8(&buf[..bytes.len()]).ok()?;
+    let g = match lower {
+        // lang-systems
+        "rs" | "rust" => limn::lang::rs(),
+        "c" | "h" => limn::lang::c(),
+        "cpp" | "c++" | "cxx" | "cc" | "hpp" => limn::lang::cpp(),
+        "objc" | "objective-c" | "obj-c" => limn::lang::objc(),
+        "objcpp" | "objective-c++" | "obj-c++" | "mm" => limn::lang::objcpp(),
+        "go" | "golang" => limn::lang::go(),
+        "zig" => limn::lang::zig(),
+        "glsl" => limn::lang::glsl(),
+        "wgsl" => limn::lang::wgsl(),
+        "asm" => limn::lang::asm(),
+        // lang-shell
+        "sh" | "bash" | "zsh" | "shell" | "console" => limn::lang::bash(),
+        "diff" | "patch" => limn::lang::diff(),
+        "docker" | "dockerfile" => limn::lang::docker(),
+        "make" | "makefile" => limn::lang::make(),
+        "powershell" | "ps1" | "pwsh" => limn::lang::powershell(),
+        "http" => limn::lang::http(),
+        "log" => limn::lang::log(),
+        // lang-data
+        "toml" => limn::lang::toml(),
+        "json" | "jsonc" | "json5" | "jsonl" | "ndjson" => limn::lang::json(),
+        "yaml" | "yml" => limn::lang::yaml(),
+        "cmake" => limn::lang::cmake(),
+        "sql" | "postgres" | "postgresql" | "psql" | "plsql" | "tsql" | "sqlite" | "mysql" => {
+            limn::lang::sql()
+        }
+        "ini" => limn::lang::ini(),
+        "proto" | "protobuf" => limn::lang::proto(),
+        "graphql" | "gql" => limn::lang::graphql(),
+        // lang-web
+        "html" | "htm" | "xhtml" => limn::lang::html(),
+        "xml" | "plist" => limn::lang::xml(),
+        "svg" => limn::lang::svg(),
+        "css" => limn::lang::css(),
+        "scss" => limn::lang::scss(),
+        "sass" => limn::lang::sass(),
+        // lang-docs
+        "md" | "markdown" | "mdx" => limn::lang::md(),
+        "mermaid" => limn::lang::mermaid(),
+        "tex" | "latex" => limn::lang::tex(),
+        "typst" | "typ" => limn::lang::typst(),
+        // lang-app / lang-js / lang-scripting (gated behind `highlight-full`)
+        #[cfg(feature = "highlight-full")]
+        "swift" => limn::lang::swift(),
+        #[cfg(feature = "highlight-full")]
+        "kt" | "kts" | "kotlin" => limn::lang::kt(),
+        #[cfg(feature = "highlight-full")]
+        "java" => limn::lang::java(),
+        #[cfg(feature = "highlight-full")]
+        "dart" => limn::lang::dart(),
+        #[cfg(feature = "highlight-full")]
+        "cs" | "csharp" | "c#" => limn::lang::cs(),
+        #[cfg(feature = "highlight-full")]
+        "ts" | "typescript" | "mts" | "cts" => limn::lang::ts(),
+        #[cfg(feature = "highlight-full")]
+        "tsx" => limn::lang::tsx(),
+        #[cfg(feature = "highlight-full")]
+        "js" | "javascript" | "mjs" | "cjs" => limn::lang::js(),
+        #[cfg(feature = "highlight-full")]
+        "jsx" => limn::lang::jsx(),
+        #[cfg(feature = "highlight-full")]
+        "py" | "python" | "python3" | "py3" => limn::lang::py(),
+        #[cfg(feature = "highlight-full")]
+        "rb" | "ruby" => limn::lang::rb(),
+        #[cfg(feature = "highlight-full")]
+        "lua" => limn::lang::lua(),
+        #[cfg(feature = "highlight-full")]
+        "nix" => limn::lang::nix(),
+        #[cfg(feature = "highlight-full")]
+        "perl" | "pl" => limn::lang::perl(),
+        _ => return None,
+    };
+    Some(g)
+}
+
 /// Resolve a fence language tag to a compiled `limn-hl` [`Grammar`] with zero allocations.
+#[cfg(feature = "highlight-core")]
 #[inline]
 fn resolve_grammar(lang_tag: Option<&str>) -> Option<&'static Grammar> {
     let raw = lang_tag?;
@@ -286,68 +387,35 @@ fn resolve_grammar(lang_tag: Option<&str>) -> Option<&'static Grammar> {
     {
         return None;
     }
+    if let Some(g) = resolve_direct_grammar(norm) {
+        return Some(g);
+    }
+    // Fallback for uncommon enabled grammars (e.g. `hcl`, `nginx`, `svelte`, `fortran`).
     limn::lang::all().lookup(norm)
 }
 
-/// Map a `limn-hl` [`LimnTokenKind`] + token text onto [`MdxTokenKind`].
-#[inline]
-fn map_token_kind(
-    kind: LimnTokenKind,
-    text: &str,
-    is_rust: bool,
-    is_swift: bool,
-    is_objc: bool,
-) -> MdxTokenKind {
-    match kind {
-        LimnTokenKind::Plain => MdxTokenKind::Plain,
-        LimnTokenKind::Keyword => {
-            if is_swift && text.starts_with('#') {
-                MdxTokenKind::Macro
-            } else if text.starts_with('#') || (!is_objc && text.starts_with('@')) {
-                MdxTokenKind::Attribute
-            } else {
-                MdxTokenKind::Keyword
-            }
-        }
-        LimnTokenKind::Type => {
-            if !is_objc && text.starts_with('@') {
-                MdxTokenKind::Attribute
-            } else {
-                MdxTokenKind::TypeName
-            }
-        }
-        LimnTokenKind::Constant => {
-            if text.starts_with('#') || (!is_objc && text.starts_with('@')) {
-                MdxTokenKind::Attribute
-            } else {
-                MdxTokenKind::TypeName
-            }
-        }
-        LimnTokenKind::Number => MdxTokenKind::Number,
-        LimnTokenKind::String | LimnTokenKind::Escape => MdxTokenKind::StringLit,
-        LimnTokenKind::Comment => MdxTokenKind::Comment,
-        LimnTokenKind::Func => {
-            if is_rust && text.ends_with('!') {
-                MdxTokenKind::Macro
-            } else if !is_objc && text.starts_with('@') {
-                MdxTokenKind::Attribute
-            } else {
-                MdxTokenKind::Function
-            }
-        }
-        LimnTokenKind::Variable => {
-            if !is_objc && text.starts_with('@') {
-                MdxTokenKind::Attribute
-            } else {
-                MdxTokenKind::Macro
-            }
-        }
-        LimnTokenKind::Property | LimnTokenKind::Section => MdxTokenKind::Attribute,
-        LimnTokenKind::Operator | LimnTokenKind::Punctuation => MdxTokenKind::Punctuation,
-        LimnTokenKind::Inserted => MdxTokenKind::DiffAdd,
-        LimnTokenKind::Deleted | LimnTokenKind::Error => MdxTokenKind::DiffDel,
-    }
-}
+/// Branchless lookup table from `limn::TokenKind::index()` (`0..limn::KIND_COUNT`) to
+/// [`MdxTokenKind`].
+#[cfg(feature = "highlight-core")]
+const LIMN_TOKEN_TABLE: [MdxTokenKind; limn::KIND_COUNT] = [
+    MdxTokenKind::Plain,       // 0: Plain
+    MdxTokenKind::Keyword,     // 1: Keyword
+    MdxTokenKind::TypeName,    // 2: Type
+    MdxTokenKind::TypeName,    // 3: Constant
+    MdxTokenKind::Number,      // 4: Number
+    MdxTokenKind::StringLit,   // 5: String
+    MdxTokenKind::StringLit,   // 6: Escape
+    MdxTokenKind::Comment,     // 7: Comment
+    MdxTokenKind::Function,    // 8: Func
+    MdxTokenKind::Macro,       // 9: Variable
+    MdxTokenKind::Attribute,   // 10: Property
+    MdxTokenKind::Punctuation, // 11: Operator
+    MdxTokenKind::Punctuation, // 12: Punctuation
+    MdxTokenKind::Attribute,   // 13: Section
+    MdxTokenKind::DiffAdd,     // 14: Inserted
+    MdxTokenKind::DiffDel,     // 15: Deleted
+    MdxTokenKind::Plain,       // 16: Error
+];
 
 /// Stream syntax-highlighted tokens for `code` with **zero heap allocations** (after one-time
 /// grammar initialization via [`warm_highlighter`] or first use).
@@ -362,37 +430,77 @@ pub fn each_highlight_token<'a>(
     if code.is_empty() {
         return;
     }
-    let Some(grammar) = resolve_grammar(lang_tag) else {
+
+    #[cfg(feature = "highlight-core")]
+    {
+        let Some(grammar) = resolve_grammar(lang_tag) else {
+            f(HighlightTokenRef {
+                kind: MdxTokenKind::Plain,
+                text: code,
+                start: 0,
+                end: code.len(),
+            });
+            return;
+        };
+
+        let name = grammar.name();
+        let is_rust = name == "rs";
+        let is_swift = name == "swift";
+        let is_objc = name == "objc" || name == "objcpp";
+
+        // Pass `None` for the embedded sub-language registry so highlighting never triggers
+        // eager all-grammar registry compilation or `>32`-byte lowercase heap allocations inside
+        // embedded Markdown/HTML fences.
+        limn::each_token(code, Some(grammar), None, |tok| {
+            let start = tok.start as usize;
+            let end = tok.end as usize;
+            if start >= end {
+                return;
+            }
+            let Some(text) = code.get(start..end) else {
+                return;
+            };
+            let base = LIMN_TOKEN_TABLE[tok.kind.index()];
+            let is_macro = (is_rust && tok.kind == LimnTokenKind::Func && text.ends_with('!'))
+                || (is_swift && tok.kind == LimnTokenKind::Keyword && text.starts_with('#'));
+            let is_attr = (text.starts_with('#')
+                && matches!(tok.kind, LimnTokenKind::Keyword | LimnTokenKind::Constant))
+                || (!is_objc
+                    && text.starts_with('@')
+                    && matches!(
+                        tok.kind,
+                        LimnTokenKind::Keyword
+                            | LimnTokenKind::Type
+                            | LimnTokenKind::Constant
+                            | LimnTokenKind::Func
+                            | LimnTokenKind::Variable
+                    ));
+            let kind = if is_macro {
+                MdxTokenKind::Macro
+            } else if is_attr {
+                MdxTokenKind::Attribute
+            } else {
+                base
+            };
+            f(HighlightTokenRef {
+                kind,
+                text,
+                start,
+                end,
+            });
+        });
+    }
+
+    #[cfg(not(feature = "highlight-core"))]
+    {
+        let _ = lang_tag;
         f(HighlightTokenRef {
             kind: MdxTokenKind::Plain,
             text: code,
             start: 0,
             end: code.len(),
         });
-        return;
-    };
-
-    let name = grammar.name();
-    let is_rust = name == "rs";
-    let is_swift = name == "swift";
-    let is_objc = name == "objc" || name == "objcpp";
-    let reg = limn::lang::all();
-
-    limn::each_token(code, Some(grammar), Some(reg), |tok| {
-        let start = tok.start as usize;
-        let end = tok.end as usize;
-        if start >= end || end > code.len() {
-            return;
-        }
-        let text = &code[start..end];
-        let kind = map_token_kind(tok.kind, text, is_rust, is_swift, is_objc);
-        f(HighlightTokenRef {
-            kind,
-            text,
-            start,
-            end,
-        });
-    });
+    }
 }
 
 /// Highlight `code` for `lang_tag`, flagging 1-based lines present in `highlight_lines`.
@@ -405,6 +513,7 @@ pub fn each_highlight_token<'a>(
 /// let lines = highlight_code(Some("rust"), "let x = 42;", &[1]);
 /// assert_eq!(lines.len(), 1);
 /// assert!(lines[0].highlighted);
+/// #[cfg(feature = "highlight-core")]
 /// assert_eq!(lines[0].tokens[0].kind, MdxTokenKind::Keyword);
 /// ```
 pub fn highlight_code(

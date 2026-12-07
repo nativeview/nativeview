@@ -45,7 +45,7 @@ nativeview-web-html-web = { workspace = true }
 nativeview-island = { workspace = true }
 nativeview-island-web = { workspace = true }
 nativeview-interop = { version = "0.1.0-rc.1", path = "../../packages/core/interop", default-features = false, features = ["crdt", "reactive"] }
-nativeview-mdx = { workspace = true }
+nativeview-mdx = { workspace = true, features = ["highlight-full"] }
 nativeview-router = { version = "0.1.0-rc.1", path = "../../packages/framework/router" }
 nativeview-host-services = { workspace = true }
 nativeview-clipboard = { workspace = true }
@@ -59,7 +59,7 @@ serde_json = { workspace = true }
 
 [build-dependencies]
 nativeview-bench-schema = { workspace = true }
-nativeview-mdx = { workspace = true }
+nativeview-mdx = { workspace = true, features = ["highlight-full"] }
 nativeview-progress-schema = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

@@ -1,10 +1,12 @@
 //! Fenced directive (`:::` container and `::` sub-item) parser for `nativeview-mdx`.
 
+use std::borrow::Cow;
+
 use crate::ast::{
     Block, CalloutKind, CardItem, DirectiveBlock, IslandTrigger, StepItem, TabItem,
 };
+use crate::parser::{ParseCtx, dedent_common_indent};
 use crate::tag::parse_directive_attrs;
-use crate::parser::ParseCtx;
 
 /// Header parsed from a `:::name{...}` line.
 #[derive(Debug, Clone)]
@@ -123,6 +125,17 @@ fn detect_code_fence(trimmed: &str) -> Option<(u8, usize)> {
     }
 }
 
+fn parse_dedented_blocks(
+    body: &[&str],
+    body_base_line: usize,
+    ctx: &mut ParseCtx<'_>,
+    depth: usize,
+) -> Vec<Block> {
+    let dedented = dedent_common_indent(body);
+    let refs: Vec<&str> = dedented.iter().map(Cow::as_ref).collect();
+    ctx.parse_lines(&refs, body_base_line, depth + 1)
+}
+
 fn build_directive(
     header: DirectiveHeader,
     body: &[&str],
@@ -139,7 +152,7 @@ fn build_directive(
                 .or_else(|| attrs.get("type"))
                 .map_or(CalloutKind::Info, |s| CalloutKind::parse(s));
             let title = attrs.get("title").cloned();
-            let blocks = ctx.parse_lines(body, body_base_line, depth + 1);
+            let blocks = parse_dedented_blocks(body, body_base_line, ctx, depth);
             DirectiveBlock::Callout {
                 kind,
                 title,
@@ -157,7 +170,7 @@ fn build_directive(
                     .or_else(|| sec.attrs.get("title"))
                     .cloned()
                     .unwrap_or_else(|| "Tab".to_string());
-                let blocks = ctx.parse_lines(sec.lines, sec.body_base_line, depth + 1);
+                let blocks = parse_dedented_blocks(sec.lines, sec.body_base_line, ctx, depth);
                 items.push(TabItem {
                     label,
                     blocks,
@@ -179,7 +192,7 @@ fn build_directive(
                     .or_else(|| sec.attrs.get("label"))
                     .cloned()
                     .unwrap_or_else(|| "Step".to_string());
-                let blocks = ctx.parse_lines(sec.lines, sec.body_base_line, depth + 1);
+                let blocks = parse_dedented_blocks(sec.lines, sec.body_base_line, ctx, depth);
                 items.push(StepItem {
                     title,
                     blocks,
@@ -203,7 +216,7 @@ fn build_directive(
                 let href = sec.attrs.get("href").cloned();
                 let description = sec.attrs.get("description").cloned();
                 let icon = sec.attrs.get("icon").cloned();
-                let blocks = ctx.parse_lines(sec.lines, sec.body_base_line, depth + 1);
+                let blocks = parse_dedented_blocks(sec.lines, sec.body_base_line, ctx, depth);
                 items.push(CardItem {
                     title,
                     href,
@@ -228,7 +241,7 @@ fn build_directive(
                 .map_or(IslandTrigger::Visible, |s| IslandTrigger::parse_or(s, IslandTrigger::Visible));
             let height = attrs.get("height").and_then(|s| s.parse::<u32>().ok());
             let title = attrs.get("title").cloned();
-            let blocks = ctx.parse_lines(body, body_base_line, depth + 1);
+            let blocks = parse_dedented_blocks(body, body_base_line, ctx, depth);
             DirectiveBlock::Demo {
                 id,
                 hydrate,
@@ -239,7 +252,7 @@ fn build_directive(
             }
         }
         _ => {
-            let blocks = ctx.parse_lines(body, body_base_line, depth + 1);
+            let blocks = parse_dedented_blocks(body, body_base_line, ctx, depth);
             DirectiveBlock::Custom {
                 name: header.name,
                 attrs,

@@ -14,16 +14,18 @@ use crate::tag::starts_with_component_tag;
 mod blocks;
 mod containers;
 mod link_defs;
+mod plain_text;
 
+pub(crate) use self::blocks::dedent_common_indent;
 use self::blocks::{
-    collect_blocks_plain_text, is_table_header_and_sep, is_thematic_break, leading_indent_cols,
-    looks_like_table_row, parse_atx_heading, parse_code_fence_open, parse_code_meta,
-    parse_list_marker, parse_setext_underline, split_table_cells, strip_blockquote_prefix,
-    strip_indent_cols,
+    is_table_header_and_sep, is_thematic_break, leading_indent_cols, parse_atx_heading,
+    parse_code_fence_open, parse_code_meta, parse_list_marker, parse_setext_underline,
+    split_table_cells, strip_blockquote_prefix, strip_indent_cols,
 };
 use self::link_defs::{collect_link_defs, parse_link_ref_def};
+use self::plain_text::collect_blocks_plain_text;
 
-const MAX_BLOCK_DEPTH: usize = 64;
+pub(super) const MAX_BLOCK_DEPTH: usize = 64;
 
 /// Output of parsing a Markdown/MDX body.
 #[derive(Debug, Clone)]
@@ -353,7 +355,7 @@ impl<'a> ParseCtx<'a> {
         let mut idx = start + 2;
         while idx < lines.len() {
             if lines[idx].trim().is_empty()
-                || !looks_like_table_row(lines[idx])
+                || leading_indent_cols(lines[idx]) >= 4
                 || is_table_body_interrupter(lines[idx])
             {
                 break;

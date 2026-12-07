@@ -99,9 +99,16 @@ fn syntax_highlighter_tracks_multiline_comments_and_raw_strings() {
     let rust = "let s = r#\"line one\nline two\"#;\n/* outer /* nested */\nstill comment */\nlet x = 1;";
     let lines = highlight_code(Some("rust"), rust, &[]);
     assert_eq!(lines.len(), 5);
-    assert!(lines[1].tokens.iter().any(|t| t.kind == MdxTokenKind::StringLit));
-    assert!(lines[3].tokens.iter().any(|t| t.kind == MdxTokenKind::Comment));
-    assert!(lines[4].tokens.iter().any(|t| t.kind == MdxTokenKind::Keyword && t.text == "let"));
+    #[cfg(feature = "highlight-core")]
+    {
+        assert!(lines[1].tokens.iter().any(|t| t.kind == MdxTokenKind::StringLit));
+        assert!(lines[3].tokens.iter().any(|t| t.kind == MdxTokenKind::Comment));
+        assert!(lines[4].tokens.iter().any(|t| t.kind == MdxTokenKind::Keyword && t.text == "let"));
+    }
+    #[cfg(not(feature = "highlight-core"))]
+    {
+        assert!(lines.iter().all(|l| l.tokens.iter().all(|t| t.kind == MdxTokenKind::Plain)));
+    }
 }
 
 #[test]

@@ -7,8 +7,9 @@ use crate::tag::parse_open_tag;
 
 use super::ParseCtx;
 use super::blocks::{
-    is_table_header_and_sep, is_thematic_break, leading_indent_cols, parse_code_fence_open,
-    parse_list_marker, parse_setext_underline, strip_blockquote_prefix, strip_indent_cols,
+    dedent_common_indent, is_table_header_and_sep, is_thematic_break, leading_indent_cols,
+    parse_code_fence_open, parse_list_marker, parse_setext_underline, strip_blockquote_prefix,
+    strip_indent_cols,
 };
 use super::{is_non_para_quote_line, is_paragraph_interrupter};
 
@@ -183,7 +184,9 @@ impl<'a> ParseCtx<'a> {
             idx += 1;
         }
 
-        let children = self.parse_lines(&body_lines, body_base_line, depth + 1);
+        let dedented = dedent_common_indent(&body_lines);
+        let dedented_refs: Vec<&str> = dedented.iter().map(Cow::as_ref).collect();
+        let children = self.parse_lines(&dedented_refs, body_base_line, depth + 1);
         Some((
             ComponentNode {
                 name: tag.name,
@@ -229,19 +232,23 @@ impl<'a> ParseCtx<'a> {
 
             let item_line = base_line + idx;
             let content_indent = marker.content_indent;
-            let mut item_lines: Vec<Cow<'_, str>> = vec![Cow::Borrowed(marker.rest)];
             let mut in_fence: Option<(u8, usize)> =
-                parse_code_fence_open(marker.rest).map(|(_, ch, len, _)| (ch, len));
+                parse_code_fence_open(marker.rest.as_ref()).map(|(_, ch, len, _)| (ch, len));
+            let mut just_closed_fence = false;
+            let mut item_lines: Vec<Cow<'_, str>> = vec![marker.rest];
             idx += 1;
 
             while idx < lines.len() {
                 let raw = lines[idx];
                 if let Some((fch, flen)) = in_fence {
                     let stripped = strip_indent_cols(raw, content_indent);
-                    let t = stripped.trim();
-                    let run = t.bytes().take_while(|&b| b == fch).count();
-                    if run >= flen && t[run..].trim().is_empty() {
-                        in_fence = None;
+                    if leading_indent_cols(stripped.as_ref()) < 4 {
+                        let t = stripped.trim();
+                        let run = t.bytes().take_while(|&b| b == fch).count();
+                        if run >= flen && t[run..].trim().is_empty() {
+                            in_fence = None;
+                            just_closed_fence = true;
+                        }
                     }
                     item_lines.push(stripped);
                     idx += 1;
@@ -253,8 +260,11 @@ impl<'a> ParseCtx<'a> {
                     {
                         let next_line = lines[idx + 1 + next_nb];
                         if leading_indent_cols(next_line) >= content_indent {
-                            item_lines.push(Cow::Borrowed(""));
-                            idx += 1;
+                            for _ in 0..=next_nb {
+                                item_lines.push(Cow::Borrowed(""));
+                            }
+                            just_closed_fence = false;
+                            idx += next_nb + 1;
                             continue;
                         }
                     }
@@ -267,14 +277,29 @@ impl<'a> ParseCtx<'a> {
                     if let Some((_, ch, len, _)) = parse_code_fence_open(stripped.as_ref()) {
                         in_fence = Some((ch, len));
                     }
+                    just_closed_fence = false;
                     item_lines.push(stripped);
                     idx += 1;
-                } else if parse_list_marker(raw).is_some() || is_paragraph_interrupter(raw) {
-                    break;
                 } else {
-                    // Lazy continuation of the previous paragraph inside this list item.
-                    item_lines.push(Cow::Borrowed(raw.trim_start()));
-                    idx += 1;
+                    let prev_continues_para = !just_closed_fence
+                        && item_lines.last().is_some_and(|last| {
+                            let t = last.trim();
+                            !t.is_empty()
+                                && leading_indent_cols(last) < 4
+                                && !is_non_para_quote_line(last)
+                        });
+                    if prev_continues_para
+                        && parse_list_marker(raw).is_none()
+                        && !is_paragraph_interrupter(raw)
+                        && parse_setext_underline(raw).is_none()
+                        && !(idx + 1 < lines.len()
+                            && is_table_header_and_sep(raw, lines[idx + 1]).is_some())
+                    {
+                        item_lines.push(Cow::Borrowed(raw.trim_start()));
+                        idx += 1;
+                    } else {
+                        break;
+                    }
                 }
             }
 

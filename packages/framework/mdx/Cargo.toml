@@ -14,6 +14,25 @@ categories = ["gui"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+# Slim default highlighting pack (systems, web, data, docs, shell) keeping wasm32 builds lean.
+default = ["highlight-core"]
+# Core highlighting languages: Rust, C/C++/ObjC, Go, Zig, Bash, Diff, TOML, JSON, YAML, CMake, SQL, HTML, CSS, Markdown.
+highlight-core = [
+    "limn-hl/lang-systems",
+    "limn-hl/lang-web",
+    "limn-hl/lang-data",
+    "limn-hl/lang-docs",
+    "limn-hl/lang-shell",
+]
+# Full highlighting pack adding mobile/JVM/Dart (`lang-app`), JS/TS/JSX/TSX (`lang-js`), and scripting (`lang-scripting`).
+highlight-full = [
+    "highlight-core",
+    "limn-hl/lang-app",
+    "limn-hl/lang-js",
+    "limn-hl/lang-scripting",
+]
+
 [dependencies]
 limn-hl = { workspace = true }
 nativeview-codec = { workspace = true }

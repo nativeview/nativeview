@@ -2,15 +2,24 @@
 
 /// Sorted table of common HTML5 named character references (kept sorted for binary search).
 const NAMED_ENTITIES: &[(&str, char)] = &[
+    ("Aacute", 'Á'),
+    ("Agrave", 'À'),
     ("Auml", 'Ä'),
+    ("Ccedil", 'Ç'),
     ("Dagger", '‡'),
     ("Delta", 'Δ'),
     ("Eacute", 'É'),
+    ("Egrave", 'È'),
+    ("Iacute", 'Í'),
+    ("Ntilde", 'Ñ'),
+    ("Oacute", 'Ó'),
     ("Omega", 'Ω'),
     ("Ouml", 'Ö'),
     ("Prime", '″'),
     ("Sigma", 'Σ'),
+    ("Uacute", 'Ú'),
     ("Uuml", 'Ü'),
+    ("aacute", 'á'),
     ("acute", '´'),
     ("agrave", 'à'),
     ("alpha", 'α'),
@@ -29,6 +38,8 @@ const NAMED_ENTITIES: &[(&str, char)] = &[
     ("cedil", '¸'),
     ("cent", '¢'),
     ("check", '✓'),
+    ("clubs", '♣'),
+    ("colon", ':'),
     ("cong", '≅'),
     ("copy", '©'),
     ("cross", '✗'),
@@ -38,6 +49,7 @@ const NAMED_ENTITIES: &[(&str, char)] = &[
     ("darr", '↓'),
     ("deg", '°'),
     ("delta", 'δ'),
+    ("diams", '♦'),
     ("divide", '÷'),
     ("eacute", 'é'),
     ("egrave", 'è'),
@@ -46,6 +58,7 @@ const NAMED_ENTITIES: &[(&str, char)] = &[
     ("epsilon", 'ε'),
     ("equiv", '≡'),
     ("euro", '€'),
+    ("excl", '!'),
     ("frac12", '½'),
     ("frac14", '¼'),
     ("frac34", '¾'),
@@ -54,7 +67,9 @@ const NAMED_ENTITIES: &[(&str, char)] = &[
     ("gt", '>'),
     ("hArr", '⇔'),
     ("harr", '↔'),
+    ("hearts", '♥'),
     ("hellip", '…'),
+    ("iacute", 'í'),
     ("iexcl", '¡'),
     ("infin", '∞'),
     ("int", '∫'),
@@ -63,9 +78,12 @@ const NAMED_ENTITIES: &[(&str, char)] = &[
     ("lambda", 'λ'),
     ("laquo", '«'),
     ("larr", '←'),
+    ("lbrace", '{'),
+    ("lbrack", '['),
     ("ldquo", '“'),
     ("le", '≤'),
     ("lowast", '∗'),
+    ("lpar", '('),
     ("lsaquo", '‹'),
     ("lsquo", '‘'),
     ("lt", '<'),
@@ -81,6 +99,8 @@ const NAMED_ENTITIES: &[(&str, char)] = &[
     ("not", '¬'),
     ("nsub", '⊄'),
     ("ntilde", 'ñ'),
+    ("num", '#'),
+    ("oacute", 'ó'),
     ("oline", '‾'),
     ("omega", 'ω'),
     ("oplus", '⊕'),
@@ -90,6 +110,7 @@ const NAMED_ENTITIES: &[(&str, char)] = &[
     ("otimes", '⊗'),
     ("ouml", 'ö'),
     ("para", '¶'),
+    ("percnt", '%'),
     ("permil", '‰'),
     ("perp", '⊥'),
     ("pi", 'π'),
@@ -97,20 +118,27 @@ const NAMED_ENTITIES: &[(&str, char)] = &[
     ("pound", '£'),
     ("prime", '′'),
     ("prop", '∝'),
+    ("quest", '?'),
     ("quot", '"'),
     ("rArr", '⇒'),
     ("radic", '√'),
     ("raquo", '»'),
     ("rarr", '→'),
+    ("rbrace", '}'),
+    ("rbrack", ']'),
     ("rdquo", '”'),
     ("reg", '®'),
+    ("rpar", ')'),
     ("rsaquo", '›'),
     ("rsquo", '’'),
     ("sdot", '⋅'),
     ("sect", '§'),
+    ("semi", ';'),
     ("shy", '\u{00AD}'),
     ("sigma", 'σ'),
     ("sim", '∼'),
+    ("sol", '/'),
+    ("spades", '♠'),
     ("sub", '⊂'),
     ("sube", '⊆'),
     ("sup", '⊃'),
@@ -123,8 +151,10 @@ const NAMED_ENTITIES: &[(&str, char)] = &[
     ("thinsp", '\u{2009}'),
     ("times", '×'),
     ("trade", '™'),
+    ("uacute", 'ú'),
     ("uarr", '↑'),
     ("uuml", 'ü'),
+    ("vert", '|'),
     ("yen", '¥'),
     ("zwj", '\u{200D}'),
     ("zwnj", '\u{200C}'),
@@ -205,7 +235,7 @@ pub(crate) fn unescape_and_decode(input: &str) -> String {
 }
 
 /// Normalize a CommonMark link reference label (§4.7): trim, collapse internal Unicode whitespace
-/// to a single ASCII space, and Unicode case-fold.
+/// to a single ASCII space, and perform Unicode full case folding (including `ß` / `ẞ` -> `ss`).
 pub(crate) fn normalize_link_label(raw: &str) -> String {
     let trimmed = raw.trim();
     let mut out = String::with_capacity(trimmed.len());
@@ -218,8 +248,13 @@ pub(crate) fn normalize_link_label(raw: &str) -> String {
             }
         } else {
             prev_ws = false;
-            for lc in ch.to_lowercase() {
-                out.push(lc);
+            match ch {
+                'ß' | 'ẞ' => out.push_str("ss"),
+                _ => {
+                    for lc in ch.to_lowercase() {
+                        out.push(lc);
+                    }
+                }
             }
         }
     }

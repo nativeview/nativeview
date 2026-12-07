@@ -93,7 +93,7 @@ pub use highlight::{
     HighlightLine, HighlightSpan, HighlightTokenRef, Language, MdxTokenKind,
     each_highlight_token, highlight_code, warm_highlighter,
 };
-pub use inline::{inline_plain_text, parse_inlines};
+pub use inline::{inline_plain_text, is_safe_url, parse_inlines};
 pub use nav::{
     MetaEntry, NavLink, NavNode, NavTree, PrevNext, SiteSource, build_navigation, parse_meta_toml,
     route_from_source_path,
