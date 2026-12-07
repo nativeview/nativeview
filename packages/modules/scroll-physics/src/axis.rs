@@ -22,16 +22,23 @@ const IMPACT_VEL_DAMPING: f32 = 0.35;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AxisPhase {
+    /// Axis is at rest with no active drag or animation.
     #[default]
     Idle = 0,
+    /// User pointer/touch/trackpad gesture is actively moving the axis.
     Dragging = 1,
+    /// Exponentially easing toward [`ActiveScrollAxis::target`] after a discrete wheel step.
     SmoothWheel = 2,
+    /// Coasting under closed-form inertial deceleration after release.
     Momentum = 3,
+    /// Springing back from rubber-band overscroll toward `0.0`.
     RubberBand = 4,
+    /// Springing toward a resolved snap point ([`ActiveScrollAxis::target`]).
     Snap = 5,
 }
 
 impl AxisPhase {
+    /// Returns `true` when this phase requires frame ticks to advance toward rest.
     #[inline]
     pub const fn is_animating(self) -> bool {
         matches!(
@@ -44,19 +51,33 @@ impl AxisPhase {
 /// Per-axis closed-form scroll physics state (`Copy`, zero heap fields).
 #[derive(Debug, Clone, Copy)]
 pub struct ActiveScrollAxis {
+    /// Current lifecycle phase of this axis.
     pub phase: AxisPhase,
+    /// Current clamped scroll position in logical pixels (`0.0..=max`).
     pub pos: f32,
+    /// Current instantaneous scroll velocity in logical px/s.
     pub vel: f32,
+    /// Current visual rubber-band overscroll displacement in logical pixels.
     pub overscroll: f32,
+    /// Target offset for [`AxisPhase::SmoothWheel`] or [`AxisPhase::Snap`].
     pub target: f32,
+    /// Starting offset captured when entering a closed-form animation phase.
     pub start_pos: f32,
+    /// Starting velocity captured when entering a closed-form animation phase.
     pub start_vel: f32,
+    /// Total elapsed seconds in the current closed-form animation phase.
     pub elapsed_s: f32,
+    /// Maximum scrollable offset in logical pixels (`>= 0.0`).
     pub max: f32,
+    /// Container viewport extent along this axis in logical pixels.
     pub viewport: f32,
+    /// Timestamp of the most recent input event affecting this axis.
     pub last_input_ms: ScrollTimestampMs,
+    /// Whether rubber-band bounce is permitted on this axis.
     pub bounce_enabled: bool,
+    /// Effective CSS/NV overscroll chaining policy for this axis.
     pub overscroll_behavior: OverscrollBehavior,
+    /// Asymptotic rubber-band curve parameters active on this axis.
     pub rubber_band: RubberBandSpec,
 }
 

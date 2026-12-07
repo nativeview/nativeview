@@ -1,21 +1,6 @@
-//! Store-backed, zero-allocation declarative keyboard shortcut registry and packed rules.
-//!
-//! [`PackedShortcutRule`] (`2 × u32`) is the canonical wire & hot-path representation shared by:
-//! - [`ShortcutRegistry::resolve`] (UI dispatch in `nativeview-ui`), and
-//! - `WebEventState::matches_prevent_default_shortcut` (synchronous Web `preventDefault()`).
+//! Declarative shortcut specs, borrowed key inputs, and 2-word packed hot-path rules.
 
-use crate::bindings::MAX_SHORTCUT_BINDINGS;
 use crate::keys::{KeyMatchKind, ModFlags, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle};
-
-/// Typed handle identifying a mounted shortcut scope (`#[repr(transparent)]`).
-#[repr(transparent)]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ShortcutScopeId(pub u32);
-
-/// Typed handle identifying a registered shortcut binding (`#[repr(transparent)]`).
-#[repr(transparent)]
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ShortcutId(pub u32);
 
 /// Trigger specification distinguishing physical key positions, layout characters, and named keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -40,12 +25,31 @@ pub enum ShortcutInputPolicy {
 }
 
 /// Declarative keyboard shortcut specification.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_shortcuts::{ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutSpec};
+///
+/// let spec = ShortcutSpec::physical(ModFlags::PRIMARY | ModFlags::SHIFT, PhysicalKeyCode::KeyP)
+///     .allow_in_text_input();
+/// assert!(spec.validate_portable().is_ok());
+///
+/// let mut label = String::new();
+/// spec.format_into(PlatformKeyStyle::Standard, &mut label);
+/// assert_eq!(label, "Ctrl+Shift+P");
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ShortcutSpec {
+    /// Required modifier flags (`PRIMARY`, `CTRL`, `META`, `SHIFT`, `ALT`).
     pub mods: ModFlags,
+    /// Key trigger (physical position, logical character, or named W3C key).
     pub trigger: KeyTrigger,
+    /// Whether this shortcut may fire while focus is inside a text input.
     pub input_policy: ShortcutInputPolicy,
+    /// Whether web/native hosts should call `preventDefault()` when matched.
     pub prevent_default: bool,
+    /// Whether held key-repeat events re-fire this shortcut.
     pub allow_repeat: bool,
 }
 
@@ -224,15 +228,25 @@ impl ShortcutSpec {
 /// Borrowed keyboard input snapshot evaluated against shortcut rules (zero allocations).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ShortcutInput<'a> {
+    /// W3C `KeyboardEvent.key` string (character or named key).
     pub key: &'a str,
+    /// W3C `KeyboardEvent.code` physical key string.
     pub code: &'a str,
+    /// Legacy numeric `keyCode` (used to detect `229` IME composition).
     pub key_code: u32,
+    /// Whether `Meta` (`Command` / `Super`) is pressed.
     pub meta: bool,
+    /// Whether `Control` is pressed.
     pub ctrl: bool,
+    /// Whether `Shift` is pressed.
     pub shift: bool,
+    /// Whether `Alt` / `Option` is pressed.
     pub alt: bool,
+    /// Whether this event is an OS auto-repeat while the key is held.
     pub repeat: bool,
+    /// Whether an IME composition session is active.
     pub is_composing: bool,
+    /// Whether keyboard focus currently resides inside an editable text control.
     pub in_text_input: bool,
 }
 
@@ -261,45 +275,61 @@ impl<'a> ShortcutInput<'a> {
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PackedShortcutRule {
+    /// Packed modifier flags, match kind, boolean flags, and `key_id`.
     pub meta: u32,
+    /// Unicode scalar value for `KeyMatchKind::LogicalChar`, or `0` otherwise.
     pub ch: u32,
 }
 
 impl PackedShortcutRule {
+    /// Bitmask covering the 5 [`ModFlags`] bits in `meta`.
     pub const MODS_MASK: u32 = ModFlags::VALID_MASK as u32;
+    /// Bitmask of reserved zero bits in `meta` (`5..8` and `13..16`).
     pub const RESERVED_MASK: u32 = 0x0000_E0E0;
+    /// Bit shift for the 2-bit [`KeyMatchKind`] field in `meta`.
     pub const KIND_SHIFT: u32 = 8;
+    /// Unshifted 2-bit mask for [`KeyMatchKind`].
     pub const KIND_MASK: u32 = 0x3;
+    /// Flag bit in `meta` permitting the rule inside text inputs.
     pub const BIT_ALLOW_IN_INPUT: u32 = 1 << 10;
+    /// Flag bit in `meta` requesting host `preventDefault()`.
     pub const BIT_PREVENT_DEFAULT: u32 = 1 << 11;
+    /// Flag bit in `meta` permitting auto-repeat triggers.
     pub const BIT_ALLOW_REPEAT: u32 = 1 << 12;
+    /// Bit shift for the upper 16-bit key identifier in `meta`.
     pub const KEY_ID_SHIFT: u32 = 16;
 
+    /// Decodes the [`ModFlags`] stored in `meta`.
     #[inline(always)]
     pub const fn mods(self) -> ModFlags {
         ModFlags::from_bits_truncate((self.meta & Self::MODS_MASK) as u8)
     }
 
+    /// Decodes the [`KeyMatchKind`] discriminant stored in `meta`.
     #[inline(always)]
     pub const fn kind(self) -> Option<KeyMatchKind> {
         KeyMatchKind::try_from_u8(((self.meta >> Self::KIND_SHIFT) & Self::KIND_MASK) as u8)
     }
 
+    /// Returns whether this rule may fire while focus is inside a text input.
     #[inline(always)]
     pub const fn allow_in_input(self) -> bool {
         (self.meta & Self::BIT_ALLOW_IN_INPUT) != 0
     }
 
+    /// Returns whether matching this rule requests host `preventDefault()`.
     #[inline(always)]
     pub const fn prevent_default(self) -> bool {
         (self.meta & Self::BIT_PREVENT_DEFAULT) != 0
     }
 
+    /// Returns whether held key-repeat events re-fire this rule.
     #[inline(always)]
     pub const fn allow_repeat(self) -> bool {
         (self.meta & Self::BIT_ALLOW_REPEAT) != 0
     }
 
+    /// Returns the packed 16-bit key ID (`PhysicalKeyCode` / `NamedShortcutKey`, or `0`).
     #[inline(always)]
     pub const fn key_id(self) -> u16 {
         (self.meta >> Self::KEY_ID_SHIFT) as u16
@@ -407,8 +437,6 @@ impl PackedShortcutRule {
                 if target.is_ascii_alphabetic() {
                     input.shift == expected.shift && actual.eq_ignore_ascii_case(&target)
                 } else {
-                    // Non-alpha characters (`?`, `[`, `]`, AZERTY digits `0..9`) may require Shift
-                    // on some keyboard layouts; honor explicit SHIFT requirement when specified.
                     (!expected.shift || input.shift) && actual == target
                 }
             }
@@ -427,209 +455,4 @@ fn single_char_key(key: &str) -> Option<char> {
         return None;
     }
     Some(first)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ScopeEntry {
-    id: ShortcutScopeId,
-    priority: i16,
-    order: u32,
-    active: bool,
-    blocks_lower_scopes: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct BindingEntry {
-    id: ShortcutId,
-    scope: ShortcutScopeId,
-    rule: PackedShortcutRule,
-}
-
-/// Deterministic, priority-scoped keyboard shortcut registry with zero-allocation resolution.
-#[derive(Debug, Default, Clone)]
-pub struct ShortcutRegistry {
-    next_scope: ShortcutScopeId,
-    next_binding: ShortcutId,
-    next_order: u32,
-    /// Kept sorted in dispatch order: `(priority DESC, order DESC)`.
-    scopes: Vec<ScopeEntry>,
-    bindings: Vec<BindingEntry>,
-}
-
-impl ShortcutRegistry {
-    #[inline]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Pushes a new scope and returns its typed [`ShortcutScopeId`].
-    pub fn push_scope(
-        &mut self,
-        priority: i16,
-        active: bool,
-        blocks_lower_scopes: bool,
-    ) -> ShortcutScopeId {
-        let id = ShortcutScopeId(self.next_scope.0.wrapping_add(1).max(1));
-        self.next_scope = id;
-        self.next_order = self.next_order.wrapping_add(1);
-        let entry = ScopeEntry {
-            id,
-            priority,
-            order: self.next_order,
-            active,
-            blocks_lower_scopes,
-        };
-        let pos = self
-            .scopes
-            .partition_point(|s| (s.priority, s.order) > (entry.priority, entry.order));
-        self.scopes.insert(pos, entry);
-        id
-    }
-
-    /// Updates a scope's `(priority, active, blocks_lower_scopes)`. Returns `true` if changed.
-    pub fn update_scope(
-        &mut self,
-        id: ShortcutScopeId,
-        priority: i16,
-        active: bool,
-        blocks_lower_scopes: bool,
-    ) -> bool {
-        let Some(idx) = self.scopes.iter().position(|s| s.id == id) else {
-            return false;
-        };
-        let cur = self.scopes[idx];
-        if cur.priority == priority
-            && cur.active == active
-            && cur.blocks_lower_scopes == blocks_lower_scopes
-        {
-            return false;
-        }
-        let mut updated = cur;
-        updated.priority = priority;
-        updated.active = active;
-        updated.blocks_lower_scopes = blocks_lower_scopes;
-        if cur.priority == priority {
-            self.scopes[idx] = updated;
-        } else {
-            self.scopes.remove(idx);
-            let pos = self
-                .scopes
-                .partition_point(|s| (s.priority, s.order) > (updated.priority, updated.order));
-            self.scopes.insert(pos, updated);
-        }
-        true
-    }
-
-    /// Sets only a scope's `active` flag (a modal closing between renders). Returns `true` if
-    /// changed. Dispatch order is unaffected, so no re-sort.
-    pub fn set_scope_active(&mut self, id: ShortcutScopeId, active: bool) -> bool {
-        let Some(scope) = self.scopes.iter_mut().find(|s| s.id == id) else {
-            return false;
-        };
-        let changed = scope.active != active;
-        scope.active = active;
-        changed
-    }
-
-    /// Removes a scope and all bindings registered inside it.
-    pub fn pop_scope(&mut self, id: ShortcutScopeId) -> bool {
-        let Some(idx) = self.scopes.iter().position(|s| s.id == id) else {
-            return false;
-        };
-        self.scopes.remove(idx);
-        self.bindings.retain(|b| b.scope != id);
-        true
-    }
-
-    /// Registers a shortcut binding inside `scope` and returns its typed [`ShortcutId`].
-    pub fn register(&mut self, scope: ShortcutScopeId, spec: ShortcutSpec) -> ShortcutId {
-        let id = ShortcutId(self.next_binding.0.wrapping_add(1).max(1));
-        self.next_binding = id;
-        self.bindings.push(BindingEntry {
-            id,
-            scope,
-            rule: spec.pack(),
-        });
-        id
-    }
-
-    /// Updates an existing binding's [`ShortcutSpec`]. Returns `true` if the packed rule changed.
-    pub fn update_binding(&mut self, id: ShortcutId, spec: ShortcutSpec) -> bool {
-        let rule = spec.pack();
-        let Some(entry) = self.bindings.iter_mut().find(|b| b.id == id) else {
-            return false;
-        };
-        if entry.rule == rule {
-            return false;
-        }
-        entry.rule = rule;
-        true
-    }
-
-    /// Unregisters a shortcut binding. Returns `true` if present.
-    pub fn unregister(&mut self, id: ShortcutId) -> bool {
-        let Some(idx) = self.bindings.iter().position(|b| b.id == id) else {
-            return false;
-        };
-        self.bindings.remove(idx);
-        true
-    }
-
-    /// Resolves the highest-priority active shortcut matching `input` with **zero allocations**.
-    ///
-    /// Inactive scopes (`active == false`, e.g. closed `keep_mounted` dialogs) are skipped
-    /// completely — neither their bindings nor their `blocks_lower_scopes` barrier take effect.
-    #[inline]
-    pub fn resolve(
-        &self,
-        input: &ShortcutInput<'_>,
-        platform: PlatformKeyStyle,
-    ) -> Option<ShortcutId> {
-        if input.is_ime_composition() {
-            return None;
-        }
-        for scope in &self.scopes {
-            if !scope.active {
-                continue;
-            }
-            // Most recently registered binding in the same scope wins on conflict.
-            for binding in self.bindings.iter().rev() {
-                if binding.scope == scope.id && binding.rule.matches_non_ime(input, platform) {
-                    return Some(binding.id);
-                }
-            }
-            if scope.blocks_lower_scopes {
-                return None;
-            }
-        }
-        None
-    }
-
-    /// Collects all currently reachable active [`PackedShortcutRule`]s (stopping at the first
-    /// active blocking scope, capped at [`MAX_SHORTCUT_BINDINGS`]) into `out` without allocating
-    /// when `out` already has capacity.
-    pub fn collect_active_packed(&self, out: &mut Vec<PackedShortcutRule>) {
-        out.clear();
-        for scope in &self.scopes {
-            if !scope.active {
-                continue;
-            }
-            for binding in self.bindings.iter().rev() {
-                if binding.scope == scope.id && binding.rule.is_valid() {
-                    if out.len() >= MAX_SHORTCUT_BINDINGS {
-                        return;
-                    }
-                    out.push(binding.rule);
-                }
-            }
-            if scope.blocks_lower_scopes {
-                break;
-            }
-        }
-    }
-
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.bindings.is_empty()
-    }
 }

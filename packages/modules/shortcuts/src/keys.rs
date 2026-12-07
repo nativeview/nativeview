@@ -25,9 +25,13 @@ define_bitflags! {
 /// Resolved concrete modifier state for a given [`PlatformKeyStyle`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct ResolvedMods {
+    /// Whether `Control` must be pressed.
     pub ctrl: bool,
+    /// Whether `Meta` (`Command` / `Super`) must be pressed.
     pub meta: bool,
+    /// Whether `Shift` must be pressed.
     pub shift: bool,
+    /// Whether `Alt` / `Option` must be pressed.
     pub alt: bool,
 }
 
@@ -127,94 +131,182 @@ pub enum KeyMatchKind {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum PhysicalKeyCode {
+    /// Unassigned / no physical key.
     #[default]
     None = 0,
+    /// Physical `KeyA` key.
     KeyA = 1,
+    /// Physical `KeyB` key.
     KeyB = 2,
+    /// Physical `KeyC` key.
     KeyC = 3,
+    /// Physical `KeyD` key.
     KeyD = 4,
+    /// Physical `KeyE` key.
     KeyE = 5,
+    /// Physical `KeyF` key.
     KeyF = 6,
+    /// Physical `KeyG` key.
     KeyG = 7,
+    /// Physical `KeyH` key.
     KeyH = 8,
+    /// Physical `KeyI` key.
     KeyI = 9,
+    /// Physical `KeyJ` key.
     KeyJ = 10,
+    /// Physical `KeyK` key.
     KeyK = 11,
+    /// Physical `KeyL` key.
     KeyL = 12,
+    /// Physical `KeyM` key.
     KeyM = 13,
+    /// Physical `KeyN` key.
     KeyN = 14,
+    /// Physical `KeyO` key.
     KeyO = 15,
+    /// Physical `KeyP` key.
     KeyP = 16,
+    /// Physical `KeyQ` key.
     KeyQ = 17,
+    /// Physical `KeyR` key.
     KeyR = 18,
+    /// Physical `KeyS` key.
     KeyS = 19,
+    /// Physical `KeyT` key.
     KeyT = 20,
+    /// Physical `KeyU` key.
     KeyU = 21,
+    /// Physical `KeyV` key.
     KeyV = 22,
+    /// Physical `KeyW` key.
     KeyW = 23,
+    /// Physical `KeyX` key.
     KeyX = 24,
+    /// Physical `KeyY` key.
     KeyY = 25,
+    /// Physical `KeyZ` key.
     KeyZ = 26,
+    /// Top-row `Digit0` key.
     Digit0 = 27,
+    /// Top-row `Digit1` key.
     Digit1 = 28,
+    /// Top-row `Digit2` key.
     Digit2 = 29,
+    /// Top-row `Digit3` key.
     Digit3 = 30,
+    /// Top-row `Digit4` key.
     Digit4 = 31,
+    /// Top-row `Digit5` key.
     Digit5 = 32,
+    /// Top-row `Digit6` key.
     Digit6 = 33,
+    /// Top-row `Digit7` key.
     Digit7 = 34,
+    /// Top-row `Digit8` key.
     Digit8 = 35,
+    /// Top-row `Digit9` key.
     Digit9 = 36,
+    /// `Minus` (`-`) key.
     Minus = 37,
+    /// `Equal` (`=`) key.
     Equal = 38,
+    /// `BracketLeft` (`[`) key.
     BracketLeft = 39,
+    /// `BracketRight` (`]`) key.
     BracketRight = 40,
+    /// `Backslash` (`\`) key.
     Backslash = 41,
+    /// `Semicolon` (`;`) key.
     Semicolon = 42,
+    /// `Quote` (`'`) key.
     Quote = 43,
+    /// `Backquote` (`` ` ``) key.
     Backquote = 44,
+    /// `Comma` (`,`) key.
     Comma = 45,
+    /// `Period` (`.`) key.
     Period = 46,
+    /// `Slash` (`/`) key.
     Slash = 47,
+    /// ISO `IntlBackslash` key.
     IntlBackslash = 48,
+    /// Spacebar (`Space`) key.
     Space = 49,
+    /// Main `Enter` / `Return` key.
     Enter = 50,
+    /// `Escape` key.
     Escape = 51,
+    /// `Tab` key.
     Tab = 52,
+    /// `Backspace` key.
     Backspace = 53,
+    /// Forward `Delete` key.
     Delete = 54,
+    /// `Home` navigation key.
     Home = 55,
+    /// `End` navigation key.
     End = 56,
+    /// `PageUp` navigation key.
     PageUp = 57,
+    /// `PageDown` navigation key.
     PageDown = 58,
+    /// `ArrowUp` cursor key.
     ArrowUp = 59,
+    /// `ArrowDown` cursor key.
     ArrowDown = 60,
+    /// `ArrowLeft` cursor key.
     ArrowLeft = 61,
+    /// `ArrowRight` cursor key.
     ArrowRight = 62,
+    /// Function key `F1`.
     F1 = 63,
+    /// Function key `F2`.
     F2 = 64,
+    /// Function key `F3`.
     F3 = 65,
+    /// Function key `F4`.
     F4 = 66,
+    /// Function key `F5`.
     F5 = 67,
+    /// Function key `F6`.
     F6 = 68,
+    /// Function key `F7`.
     F7 = 69,
+    /// Function key `F8`.
     F8 = 70,
+    /// Function key `F9`.
     F9 = 71,
+    /// Function key `F10`.
     F10 = 72,
+    /// Function key `F11`.
     F11 = 73,
+    /// Function key `F12`.
     F12 = 74,
+    /// Numeric keypad `0` key.
     Numpad0 = 75,
+    /// Numeric keypad `1` key.
     Numpad1 = 76,
+    /// Numeric keypad `2` key.
     Numpad2 = 77,
+    /// Numeric keypad `3` key.
     Numpad3 = 78,
+    /// Numeric keypad `4` key.
     Numpad4 = 79,
+    /// Numeric keypad `5` key.
     Numpad5 = 80,
+    /// Numeric keypad `6` key.
     Numpad6 = 81,
+    /// Numeric keypad `7` key.
     Numpad7 = 82,
+    /// Numeric keypad `8` key.
     Numpad8 = 83,
+    /// Numeric keypad `9` key.
     Numpad9 = 84,
+    /// Numeric keypad `Enter` key.
     NumpadEnter = 85,
+    /// Numeric keypad `+` key.
     NumpadAdd = 86,
+    /// Numeric keypad `-` key.
     NumpadSubtract = 87,
 }
 
@@ -400,31 +492,57 @@ impl PhysicalKeyCode {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
 pub enum NamedShortcutKey {
+    /// `Enter` / `Return` key.
     Enter = 1,
+    /// `Escape` (`Esc`) key.
     Escape = 2,
+    /// `Space` key.
     Space = 3,
+    /// `Tab` key.
     Tab = 4,
+    /// `Backspace` key.
     Backspace = 5,
+    /// Forward `Delete` (`Del`) key.
     Delete = 6,
+    /// `ArrowUp` key.
     ArrowUp = 7,
+    /// `ArrowDown` key.
     ArrowDown = 8,
+    /// `ArrowLeft` key.
     ArrowLeft = 9,
+    /// `ArrowRight` key.
     ArrowRight = 10,
+    /// `Home` key.
     Home = 11,
+    /// `End` key.
     End = 12,
+    /// `PageUp` key.
     PageUp = 13,
+    /// `PageDown` key.
     PageDown = 14,
+    /// Function key `F1`.
     F1 = 15,
+    /// Function key `F2`.
     F2 = 16,
+    /// Function key `F3`.
     F3 = 17,
+    /// Function key `F4`.
     F4 = 18,
+    /// Function key `F5`.
     F5 = 19,
+    /// Function key `F6`.
     F6 = 20,
+    /// Function key `F7`.
     F7 = 21,
+    /// Function key `F8`.
     F8 = 22,
+    /// Function key `F9`.
     F9 = 23,
+    /// Function key `F10`.
     F10 = 24,
+    /// Function key `F11`.
     F11 = 25,
+    /// Function key `F12`.
     F12 = 26,
 }
 

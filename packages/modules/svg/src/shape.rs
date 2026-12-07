@@ -1,0 +1,258 @@
+//! Typed vector shape geometry and paint enums (`StrokeCap`, `StrokeJoin`, `FillRule`,
+//! `VectorPathCmd`, `Paint`, `VectorShape`).
+
+use std::sync::Arc;
+
+use nativeview_abi::ColorRgba;
+
+/// Stroke line-cap style matching SVG `stroke-linecap` (`round` / `butt` / `square`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
+pub enum StrokeCap {
+    /// Semicircular cap extending half the stroke width beyond path endpoints (`"round"`).
+    #[default]
+    Round = 0,
+    /// Flat cap ending flush with path endpoints (`"butt"`).
+    Butt = 1,
+    /// Square cap extending half the stroke width beyond path endpoints (`"square"`).
+    Square = 2,
+}
+
+impl StrokeCap {
+    /// Canonical SVG `stroke-linecap` attribute value.
+    #[inline]
+    pub const fn as_svg_attr(self) -> &'static str {
+        match self {
+            Self::Round => "round",
+            Self::Butt => "butt",
+            Self::Square => "square",
+        }
+    }
+}
+
+/// Stroke line-join style matching SVG `stroke-linejoin` (`round` / `miter` / `bevel`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nativeview_abi::ReprEnum)]
+pub enum StrokeJoin {
+    /// Circular arc join between connected segments (`"round"`).
+    #[default]
+    Round = 0,
+    /// Sharp corner extending outer edges until they meet (`"miter"`).
+    Miter = 1,
+    /// Flat beveled corner between outer edges (`"bevel"`).
+    Bevel = 2,
+}
+
+impl StrokeJoin {
+    /// Canonical SVG `stroke-linejoin` attribute value.
+    #[inline]
+    pub const fn as_svg_attr(self) -> &'static str {
+        match self {
+            Self::Round => "round",
+            Self::Miter => "miter",
+            Self::Bevel => "bevel",
+        }
+    }
+}
+
+/// Polygon fill rule matching SVG `fill-rule` (`nonzero` / `evenodd`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum FillRule {
+    /// Standard non-zero winding rule (`"nonzero"`).
+    #[default]
+    NonZero = 0,
+    /// Alternating even-odd parity rule (`"evenodd"`).
+    EvenOdd = 1,
+}
+
+impl FillRule {
+    /// Canonical SVG `fill-rule` attribute value.
+    #[inline]
+    pub const fn as_svg_attr(self) -> &'static str {
+        match self {
+            Self::NonZero => "nonzero",
+            Self::EvenOdd => "evenodd",
+        }
+    }
+}
+
+/// Typed vector path segment command in `SvgPicture` viewBox coordinate space.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum VectorPathCmd {
+    /// Moves the current point to `(x, y)` without drawing (`M`).
+    MoveTo(f32, f32),
+    /// Draws a straight line segment to `(x, y)` (`L`).
+    LineTo(f32, f32),
+    /// Draws a quadratic Bézier curve with control point `(cx, cy)` to `(x, y)` (`Q`).
+    QuadTo(f32, f32, f32, f32),
+    /// Draws a cubic Bézier curve with control points `(c1x, c1y)` and `(c2x, c2y)` to `(x, y)` (`C`).
+    CubicTo(f32, f32, f32, f32, f32, f32),
+    /// Closes the current subpath back to its initial point (`Z`).
+    Close,
+}
+
+/// What one fill or stroke paints with. A node `tint` is CSS `color` for the picture: it reaches
+/// only `currentColor` paints, never fixed colors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paint {
+    /// A fixed color (its authored opacity folded into `a`).
+    Color(ColorRgba),
+    /// SVG `currentColor`: the node tint, or the inherited text color when untinted (opaque black
+    /// when unset), at `alpha / 255` opacity (the authored `fill-opacity` / `stroke-opacity`).
+    CurrentColor {
+        /// Authored paint opacity in `0..=255` multiplied with the resolved tint alpha.
+        alpha: u8,
+    },
+}
+
+impl Paint {
+    /// Opaque `currentColor`.
+    pub const CURRENT_COLOR: Self = Self::CurrentColor { alpha: 255 };
+
+    /// The color painted under an optional node `tint`; every native host driver mirrors it
+    /// bit-exactly: `currentColor` takes `tint.rgb` and `(tint.a * alpha + 127) / 255`.
+    #[inline]
+    pub const fn resolve(self, tint: Option<ColorRgba>) -> ColorRgba {
+        match (self, tint) {
+            (Self::Color(c), _) => c,
+            (Self::CurrentColor { alpha }, None) => ColorRgba::rgba(0, 0, 0, alpha),
+            (Self::CurrentColor { alpha }, Some(t)) => {
+                ColorRgba { a: ((t.a as u32 * alpha as u32 + 127) / 255) as u8, ..t }
+            }
+        }
+    }
+
+    /// Returns `true` when this paint resolves dynamically from the node tint (`currentColor`).
+    #[inline]
+    pub const fn is_current_color(self) -> bool {
+        matches!(self, Self::CurrentColor { .. })
+    }
+}
+
+impl From<ColorRgba> for Paint {
+    #[inline]
+    fn from(color: ColorRgba) -> Self {
+        Self::Color(color)
+    }
+}
+
+/// One vector path shape with optional fill, optional stroke, stroke width/cap/join, and fill rule.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_svg::{ColorRgba, FillRule, Paint, StrokeCap, VectorPathCmd, VectorShape};
+///
+/// let shape = VectorShape::filled(
+///     vec![VectorPathCmd::MoveTo(0.0, 0.0), VectorPathCmd::LineTo(12.0, 12.0), VectorPathCmd::Close],
+///     Paint::CURRENT_COLOR,
+/// )
+/// .with_stroke(ColorRgba::rgb(0, 0, 0), 1.5)
+/// .with_stroke_cap(StrokeCap::Square)
+/// .with_fill_rule(FillRule::EvenOdd);
+///
+/// assert_eq!(shape.stroke_width, 1.5);
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct VectorShape {
+    /// Immutable sequence of absolute path drawing commands in `viewBox` space.
+    pub path: Arc<[VectorPathCmd]>,
+    /// Optional fill paint (`None` renders unfilled).
+    pub fill: Option<Paint>,
+    /// Optional stroke paint (`None` renders unstroked).
+    pub stroke: Option<Paint>,
+    /// Stroke width in `viewBox` coordinate units (`>= 0.0`).
+    pub stroke_width: f32,
+    /// Line cap style applied to open stroke endpoints.
+    pub stroke_cap: StrokeCap,
+    /// Line join style applied at sharp corners between stroked segments.
+    pub stroke_join: StrokeJoin,
+    /// Polygon fill winding rule (`NonZero` or `EvenOdd`).
+    pub fill_rule: FillRule,
+}
+
+impl VectorShape {
+    /// Creates a filled vector shape with `FillRule::NonZero`.
+    pub fn filled(path: impl Into<Vec<VectorPathCmd>>, paint: impl Into<Paint>) -> Self {
+        Self {
+            path: Arc::from(path.into()),
+            fill: Some(paint.into()),
+            stroke: None,
+            stroke_width: 0.0,
+            stroke_cap: StrokeCap::Round,
+            stroke_join: StrokeJoin::Round,
+            fill_rule: FillRule::NonZero,
+        }
+    }
+
+    /// Creates a stroked vector shape with no fill (round caps and joins by default).
+    pub fn stroked(
+        path: impl Into<Vec<VectorPathCmd>>,
+        paint: impl Into<Paint>,
+        stroke_width: f32,
+    ) -> Self {
+        Self {
+            path: Arc::from(path.into()),
+            fill: None,
+            stroke: Some(paint.into()),
+            stroke_width: if stroke_width.is_finite() {
+                stroke_width.max(0.0)
+            } else {
+                0.0
+            },
+            stroke_cap: StrokeCap::Round,
+            stroke_join: StrokeJoin::Round,
+            fill_rule: FillRule::NonZero,
+        }
+    }
+
+    /// Sets the [`FillRule`] (`NonZero` or `EvenOdd`).
+    #[inline]
+    pub fn with_fill_rule(mut self, fill_rule: FillRule) -> Self {
+        self.fill_rule = fill_rule;
+        self
+    }
+
+    /// Sets the stroke paint and width.
+    #[inline]
+    pub fn with_stroke(mut self, paint: impl Into<Paint>, width: f32) -> Self {
+        self.stroke = Some(paint.into());
+        self.stroke_width = if width.is_finite() {
+            width.max(0.0)
+        } else {
+            0.0
+        };
+        self
+    }
+
+    /// Sets the stroke line cap style.
+    #[inline]
+    pub fn with_stroke_cap(mut self, cap: StrokeCap) -> Self {
+        self.stroke_cap = cap;
+        self
+    }
+
+    /// Sets the stroke line join style.
+    #[inline]
+    pub fn with_stroke_join(mut self, join: StrokeJoin) -> Self {
+        self.stroke_join = join;
+        self
+    }
+
+    /// Resolves effective `(fill, stroke)` colors under an optional node `tint` (see
+    /// [`Paint::resolve`]); a tint never adds a missing fill or stroke.
+    #[inline]
+    pub fn effective_colors(&self, tint: Option<ColorRgba>) -> (Option<ColorRgba>, Option<ColorRgba>) {
+        effective_colors(self.fill, self.stroke, tint)
+    }
+}
+
+#[inline]
+pub(crate) fn effective_colors(
+    fill: Option<Paint>,
+    stroke: Option<Paint>,
+    tint: Option<ColorRgba>,
+) -> (Option<ColorRgba>, Option<ColorRgba>) {
+    (fill.map(|p| p.resolve(tint)), stroke.map(|p| p.resolve(tint)))
+}

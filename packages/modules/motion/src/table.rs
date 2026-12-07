@@ -12,17 +12,28 @@ use nativeview_physics::{EasingCurve, SpringSpec, StepPosition};
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, WordEnum)]
 pub enum TransitionProperty {
+    /// Matches every animatable property.
     #[default]
     All = 0,
+    /// Background fill color (`Visual::background`).
     BackgroundColor = 1,
+    /// Foreground text color (`Typography::color`).
     Color = 2,
+    /// Border stroke color (`Visual::border_color`).
     BorderColor = 3,
+    /// Layer opacity (`Visual::opacity`).
     Opacity = 4,
+    /// Corner border radius (`Visual::border_radius`).
     BorderRadius = 5,
+    /// 2D affine transform (`Transform`).
     Transform = 6,
+    /// Layout box width (`Layout::width`).
     Width = 7,
+    /// Layout box height (`Layout::height`).
     Height = 8,
+    /// Layout inner padding (`Layout::padding_*`).
     Padding = 9,
+    /// Layout flex/grid gap (`Layout::row_gap` / `column_gap`).
     Gap = 10,
 }
 
@@ -36,12 +47,29 @@ impl TransitionProperty {
 
 /// Declarative style transition: compiled to native CSS `transition` on Web and driven by
 /// [`crate::MotionClock`]-style interpolation on native backends.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_motion::{EasingCurve, TransitionProperty, TransitionSpec};
+///
+/// let spec = TransitionSpec::new(TransitionProperty::Opacity, 200)
+///     .delay_ms(50)
+///     .easing(EasingCurve::EaseInOut);
+/// assert_eq!(spec.duration_s(), 0.2);
+/// assert_eq!(spec.delay_s(), 0.05);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TransitionSpec {
+    /// Style property governed by this transition.
     pub property: TransitionProperty,
+    /// Active transition duration in milliseconds.
     pub duration_ms: DurationMs,
+    /// Initial delay before interpolation begins, in milliseconds.
     pub delay_ms: DurationMs,
+    /// Timing curve (linear, cubic bezier, step, or spring).
     pub easing: EasingCurve,
+    /// Whether `prefers-reduced-motion` snaps this transition instantly.
     pub reduced_motion_instant: bool,
 }
 
@@ -78,12 +106,14 @@ impl TransitionSpec {
         Self::new(property, duration_ms).easing(EasingCurve::Spring(spring))
     }
 
+    /// Sets the start delay in milliseconds.
     #[inline]
     pub const fn delay_ms(mut self, delay_ms: u32) -> Self {
         self.delay_ms = DurationMs(delay_ms);
         self
     }
 
+    /// Sets the [`EasingCurve`] used to sample progress.
     #[inline]
     pub const fn easing(mut self, easing: EasingCurve) -> Self {
         self.easing = easing;
@@ -97,11 +127,13 @@ impl TransitionSpec {
         self
     }
 
+    /// Returns [`Self::duration_ms`] converted to seconds.
     #[inline]
     pub fn duration_s(&self) -> f32 {
         self.duration_ms.0 as f32 / 1000.0
     }
 
+    /// Returns [`Self::delay_ms`] converted to seconds.
     #[inline]
     pub fn delay_s(&self) -> f32 {
         self.delay_ms.0 as f32 / 1000.0
@@ -127,10 +159,11 @@ pub fn write_transitions(tx: &mut TxCore<'_>, node: NodeId, specs: &[TransitionS
     }
 }
 
-/// Declarative transitions attached to a node.
+/// Declarative transitions attached to a node (`nv.motion`).
 #[derive(NvTable)]
 #[nv_table(name = "nv.motion", storage = "sparse", flags = "publish")]
 pub struct Motion {
+    /// Flat resource handle containing ordered [`TransitionSpec`] entries.
     #[effect(composite, paint)]
     pub transitions: Res<Transitions>,
 }
@@ -150,9 +183,13 @@ const PRESET_EASINGS: [EasingCurve; 5] = [
 
 /// Owned transition list (`nv.res.transitions`).
 #[derive(Debug, Clone, PartialEq)]
-pub struct Transitions(pub Arc<[TransitionSpec]>);
+pub struct Transitions(
+    /// Ordered slice of declarative transition specifications.
+    pub Arc<[TransitionSpec]>,
+);
 
 impl Transitions {
+    /// Wraps `specs` into an immutable [`Transitions`] resource.
     pub fn new(specs: impl Into<Arc<[TransitionSpec]>>) -> Self {
         Self(specs.into())
     }
@@ -241,11 +278,13 @@ pub fn resolve_transition_from_bytes(
 }
 
 impl<'a> TransitionsView<'a> {
+    /// Returns the number of encoded [`TransitionSpec`] entries.
     #[inline(always)]
     pub fn len(self) -> usize {
         self.0.len().saturating_sub(1) / TRANSITION_STRIDE
     }
 
+    /// Returns `true` when there are no encoded transitions.
     #[inline(always)]
     pub fn is_empty(self) -> bool {
         self.len() == 0
@@ -257,12 +296,14 @@ impl<'a> TransitionsView<'a> {
         self.0
     }
 
+    /// Decodes the [`TransitionSpec`] at `index`, or `None` if out of bounds.
     pub fn get(self, index: usize) -> Option<TransitionSpec> {
         let b = 1 + index.checked_mul(TRANSITION_STRIDE)?;
         let w = self.0.get(b..b + TRANSITION_STRIDE)?;
         decode_transition_words(w.try_into().ok()?)
     }
 
+    /// Returns a double-ended zero-allocation iterator over every decoded [`TransitionSpec`].
     #[inline]
     pub fn iter(self) -> impl DoubleEndedIterator<Item = TransitionSpec> + Clone + 'a {
         (0..self.len()).filter_map(move |i| self.get(i))

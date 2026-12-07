@@ -18,15 +18,22 @@ use super::channels::{ColorAnim, ScalarAnim, TransformAnim};
 /// [`DeclarativeMotionHandle::trigger_exit`].
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MotionPose {
+    /// Optional background color override for the enter/exit endpoint.
     pub background: Option<ColorRgba>,
+    /// Optional border color override for the enter/exit endpoint.
     pub border_color: Option<ColorRgba>,
+    /// Optional corner radius override for the enter/exit endpoint.
     pub border_radius: Option<f32>,
+    /// Optional opacity override (`0.0..=1.0`) for the enter/exit endpoint.
     pub opacity: Option<f32>,
+    /// Optional text color override for the enter/exit endpoint.
     pub text_color: Option<ColorRgba>,
+    /// Optional 2D transform override for the enter/exit endpoint.
     pub transform: Option<Transform2D>,
 }
 
 impl MotionPose {
+    /// Creates an empty [`MotionPose`] with no channel overrides.
     #[inline]
     pub const fn new() -> Self {
         Self {
@@ -39,36 +46,42 @@ impl MotionPose {
         }
     }
 
+    /// Sets the pose opacity channel.
     #[inline]
     pub const fn opacity(mut self, opacity: f32) -> Self {
         self.opacity = Some(opacity);
         self
     }
 
+    /// Sets the pose background color channel.
     #[inline]
     pub const fn background(mut self, color: ColorRgba) -> Self {
         self.background = Some(color);
         self
     }
 
+    /// Sets the pose border color channel.
     #[inline]
     pub const fn border_color(mut self, color: ColorRgba) -> Self {
         self.border_color = Some(color);
         self
     }
 
+    /// Sets the pose corner radius channel.
     #[inline]
     pub const fn border_radius(mut self, radius: f32) -> Self {
         self.border_radius = Some(radius);
         self
     }
 
+    /// Sets the pose foreground text color channel.
     #[inline]
     pub const fn text_color(mut self, color: ColorRgba) -> Self {
         self.text_color = Some(color);
         self
     }
 
+    /// Sets the pose 2D transform channel.
     #[inline]
     pub const fn transform(mut self, transform: Transform2D) -> Self {
         self.transform = Some(transform);

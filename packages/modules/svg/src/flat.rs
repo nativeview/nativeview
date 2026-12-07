@@ -186,11 +186,13 @@ impl<'a> SvgPictureView<'a> {
         self.0
     }
 
+    /// Deterministic XXH64 content hash stored in the picture header.
     #[inline(always)]
     pub fn content_hash(self) -> u64 {
         u64::from(self.0[1]) | (u64::from(self.0[2]) << 32)
     }
 
+    /// Coordinate box `(min_x, min_y, width, height)` stored in the picture header.
     #[inline(always)]
     pub fn view_box(self) -> (f32, f32, f32, f32) {
         (
@@ -201,6 +203,7 @@ impl<'a> SvgPictureView<'a> {
         )
     }
 
+    /// Returns a zero-allocation iterator over every [`VectorShapeView`] in this picture.
     #[inline]
     pub fn shapes(self) -> VectorShapesIter<'a> {
         VectorShapesIter {
@@ -312,36 +315,43 @@ pub struct VectorShapeView<'a> {
 }
 
 impl<'a> VectorShapeView<'a> {
+    /// Returns the shape's optional fill paint.
     #[inline(always)]
     pub const fn fill(self) -> Option<Paint> {
         self.fill
     }
 
+    /// Returns the shape's optional stroke paint.
     #[inline(always)]
     pub const fn stroke(self) -> Option<Paint> {
         self.stroke
     }
 
+    /// Returns the stroke width in `viewBox` units.
     #[inline(always)]
     pub const fn stroke_width(self) -> f32 {
         self.stroke_width
     }
 
+    /// Returns the stroke line-cap style.
     #[inline(always)]
     pub const fn stroke_cap(self) -> StrokeCap {
         self.stroke_cap
     }
 
+    /// Returns the stroke line-join style.
     #[inline(always)]
     pub const fn stroke_join(self) -> StrokeJoin {
         self.stroke_join
     }
 
+    /// Returns the polygon fill rule.
     #[inline(always)]
     pub const fn fill_rule(self) -> FillRule {
         self.fill_rule
     }
 
+    /// Returns the number of path commands preceding this shape's `PaintPath`.
     #[inline(always)]
     pub const fn cmd_count(self) -> usize {
         self.cmd_count
@@ -354,6 +364,7 @@ impl<'a> VectorShapeView<'a> {
         crate::picture::effective_colors(self.fill, self.stroke, tint)
     }
 
+    /// Returns a zero-allocation iterator over this shape's [`VectorPathCmd`]s.
     #[inline]
     pub fn cmds(self) -> VectorPathCmdsIter<'a> {
         VectorPathCmdsIter {
@@ -363,6 +374,7 @@ impl<'a> VectorShapeView<'a> {
     }
 }
 
+/// Zero-allocation iterator yielding [`VectorShapeView`]s from an [`SvgPictureView`].
 #[derive(Debug, Clone)]
 pub struct VectorShapesIter<'a> {
     words: &'a [u32],
@@ -406,6 +418,7 @@ impl<'a> Iterator for VectorShapesIter<'a> {
     }
 }
 
+/// Zero-allocation iterator yielding [`VectorPathCmd`]s from a [`VectorShapeView`].
 #[derive(Debug, Clone)]
 pub struct VectorPathCmdsIter<'a> {
     words: &'a [u32],

@@ -12,8 +12,10 @@ pub use nativeview_physics::{
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum MotionPreference {
+    /// Full motion animations enabled.
     #[default]
     Full = 0,
+    /// User prefers reduced motion; transitions marked `reduced_motion_instant` snap immediately.
     Reduce = 1,
 }
 

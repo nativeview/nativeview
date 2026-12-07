@@ -61,9 +61,19 @@ pub enum SvgMarkupError {
     /// An element outside the static icon subset.
     UnsupportedElement(String),
     /// An attribute or style property that would render differently than written.
-    UnsupportedAttribute { element: String, attribute: String },
+    UnsupportedAttribute {
+        /// SVG element tag name carrying the unsupported attribute.
+        element: String,
+        /// Unsupported attribute or style property name.
+        attribute: String,
+    },
     /// A supported attribute with a malformed or unsupported value.
-    InvalidValue { attribute: String, value: String },
+    InvalidValue {
+        /// Attribute or style property name.
+        attribute: String,
+        /// Raw invalid attribute value string.
+        value: String,
+    },
 }
 
 impl fmt::Display for SvgMarkupError {
@@ -86,8 +96,10 @@ impl fmt::Display for SvgMarkupError {
 impl std::error::Error for SvgMarkupError {}
 
 impl SvgPicture {
-    /// Parses static SVG icon markup (see the [module docs](self) for the accepted subset), e.g.
-    /// an icon file embedded with `include_str!` and parsed once into a `LazyLock`.
+    /// Parses a safe, static subset of `<svg>` XML icon markup (`<path>`, `<circle>`, `<rect>`,
+    /// `<line>`, `<polyline>`, `<polygon>`, `<ellipse>`, `<g>`, `<defs>`, `<use>`, solid fills,
+    /// strokes, and 2D transforms), e.g. an icon file embedded with `include_str!` and parsed once
+    /// into a `LazyLock`.
     pub fn from_markup(markup: &str) -> Result<Self, SvgMarkupError> {
         if markup.len() > MAX_SVG_MARKUP_BYTES {
             return Err(SvgMarkupError::TooLarge);

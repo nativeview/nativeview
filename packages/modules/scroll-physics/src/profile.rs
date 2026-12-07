@@ -20,12 +20,26 @@ pub fn rubber_band_inverse(visual: f32, viewport: f32) -> f32 {
 
 /// Platform-tuned scroll physics profile (`deceleration`, spring frequency, wheel line step,
 /// smooth-wheel time constant, and default rubber-band elasticity).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_scroll_physics::ScrollPhysicsProfile;
+///
+/// assert!(ScrollPhysicsProfile::Apple.rubber_band_default());
+/// assert!(!ScrollPhysicsProfile::Windows.rubber_band_default());
+/// assert_eq!(ScrollPhysicsProfile::Windows.px_per_line(), 48.0);
+/// ```
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScrollPhysicsProfile {
+    /// macOS / iOS (`UIScrollView` / `NSScrollView` deceleration, rubber-band on by default).
     Apple = 0,
+    /// Android (`OverScroller` deceleration, elastic stretch on by default).
     Android = 1,
+    /// Windows desktop (`48 px` wheel line step, clamp by default).
     Windows = 2,
+    /// Linux desktop (`40 px` wheel line step, clamp by default).
     Linux = 3,
 }
 
@@ -37,6 +51,7 @@ impl Default for ScrollPhysicsProfile {
 }
 
 impl ScrollPhysicsProfile {
+    /// Returns the compile-target platform profile.
     #[inline]
     pub const fn platform_default() -> Self {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -62,11 +77,13 @@ impl ScrollPhysicsProfile {
         }
     }
 
+    /// Per-millisecond exponential momentum deceleration factor.
     #[inline]
     pub const fn deceleration_per_ms(self) -> f32 {
         self.decay_spec().deceleration_per_ms.0
     }
 
+    /// Natural angular frequency (rad/s) for overscroll return and snap springs.
     #[inline]
     pub const fn spring_omega(self) -> f32 {
         match self {
@@ -75,11 +92,13 @@ impl ScrollPhysicsProfile {
         }
     }
 
+    /// Smooth-wheel exponential easing time constant in seconds.
     #[inline]
     pub const fn wheel_smooth_tau(self) -> f32 {
         self.smooth_wheel_spec().tau_s
     }
 
+    /// Default logical pixels scrolled per discrete mouse-wheel line step.
     #[inline]
     pub const fn px_per_line(self) -> f32 {
         match self {
@@ -88,11 +107,13 @@ impl ScrollPhysicsProfile {
         }
     }
 
+    /// Whether scroll containers bounce by default under this platform profile.
     #[inline]
     pub const fn rubber_band_default(self) -> bool {
         matches!(self, Self::Apple | Self::Android)
     }
 
+    /// Inertial fling [`DecaySpec`] for this profile.
     #[inline]
     pub const fn decay_spec(self) -> DecaySpec {
         match self {
@@ -102,11 +123,13 @@ impl ScrollPhysicsProfile {
         }
     }
 
+    /// Critically-damped return/snap [`SpringSpec`] for this profile.
     #[inline]
     pub fn spring_spec(self) -> SpringSpec {
         SpringReturn::from_omega(self.spring_omega()).0
     }
 
+    /// Discrete mouse-wheel [`SmoothWheelSpec`] for this profile.
     #[inline]
     pub const fn smooth_wheel_spec(self) -> SmoothWheelSpec {
         match self {
@@ -159,36 +182,43 @@ impl ScrollBehavior for ScrollPhysicsProfile {
 pub type PlatformScrollPhysics = PooledScrollPhysics<ScrollPhysicsProfile>;
 
 impl PlatformScrollPhysics {
+    /// Creates an engine using the compile-target platform profile.
     #[inline]
     pub fn platform_default() -> Self {
         Self::new(ScrollPhysicsProfile::platform_default())
     }
 
+    /// Creates an engine tuned with [`ScrollPhysicsProfile::Apple`].
     #[inline]
     pub fn apple() -> Self {
         Self::new(ScrollPhysicsProfile::Apple)
     }
 
+    /// Creates an engine tuned with [`ScrollPhysicsProfile::Android`].
     #[inline]
     pub fn android() -> Self {
         Self::new(ScrollPhysicsProfile::Android)
     }
 
+    /// Creates an engine tuned with [`ScrollPhysicsProfile::Windows`].
     #[inline]
     pub fn windows() -> Self {
         Self::new(ScrollPhysicsProfile::Windows)
     }
 
+    /// Creates an engine tuned with [`ScrollPhysicsProfile::Linux`].
     #[inline]
     pub fn linux() -> Self {
         Self::new(ScrollPhysicsProfile::Linux)
     }
 
+    /// Returns the currently active [`ScrollPhysicsProfile`].
     #[inline]
     pub fn profile(&self) -> ScrollPhysicsProfile {
         *self.behavior()
     }
 
+    /// Switches the active [`ScrollPhysicsProfile`] at runtime.
     #[inline]
     pub fn set_profile(&mut self, profile: ScrollPhysicsProfile) {
         *self.behavior_mut() = profile;

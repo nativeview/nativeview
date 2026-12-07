@@ -11,22 +11,36 @@ use crate::registry::PackedShortcutRule;
 pub const MAX_SHORTCUT_BINDINGS: usize = 256;
 
 /// Owned list of packed shortcut rules published via [`crate::Shortcuts`].
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_shortcuts::{ModFlags, PhysicalKeyCode, ShortcutBindings, ShortcutSpec};
+///
+/// let rule = ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyS).pack();
+/// let bindings = ShortcutBindings::new(vec![rule]);
+/// assert_eq!(bindings.len(), 1);
+/// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ShortcutBindings {
+    /// Active [`PackedShortcutRule`]s ordered from highest to lowest dispatch priority.
     pub rules: Vec<PackedShortcutRule>,
 }
 
 impl ShortcutBindings {
+    /// Wraps a list of packed shortcut rules into a [`ShortcutBindings`] resource.
     #[inline]
     pub fn new(rules: Vec<PackedShortcutRule>) -> Self {
         Self { rules }
     }
 
+    /// Returns `true` when there are no shortcut rules.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty()
     }
 
+    /// Returns the number of packed shortcut rules.
     #[inline]
     pub fn len(&self) -> usize {
         self.rules.len()
@@ -38,18 +52,22 @@ impl ShortcutBindings {
 pub struct ShortcutBindingsView<'a>(&'a [u32]);
 
 impl<'a> ShortcutBindingsView<'a> {
+    /// Empty bindings view containing zero rules.
     pub const EMPTY: Self = Self(&[]);
 
+    /// Returns the number of packed rules stored in this view.
     #[inline]
     pub fn len(self) -> usize {
         self.0.first().copied().unwrap_or(0) as usize
     }
 
+    /// Returns `true` when this view contains zero rules.
     #[inline]
     pub fn is_empty(self) -> bool {
         self.len() == 0
     }
 
+    /// Returns the packed rule at `index`, or `None` if out of bounds.
     #[inline]
     pub fn get(self, index: usize) -> Option<PackedShortcutRule> {
         let off = 1usize.checked_add(index.checked_mul(2)?)?;
@@ -58,6 +76,7 @@ impl<'a> ShortcutBindingsView<'a> {
         Some(PackedShortcutRule { meta, ch })
     }
 
+    /// Returns a zero-allocation iterator over every [`PackedShortcutRule`] in this view.
     #[inline]
     pub fn iter(self) -> ShortcutBindingsIter<'a> {
         ShortcutBindingsIter {
@@ -67,6 +86,7 @@ impl<'a> ShortcutBindingsView<'a> {
         }
     }
 
+    /// Materializes an owned [`ShortcutBindings`] copy from this borrowed view.
     pub fn to_owned(self) -> ShortcutBindings {
         ShortcutBindings {
             rules: self.iter().collect(),

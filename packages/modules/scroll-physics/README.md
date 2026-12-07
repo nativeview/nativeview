@@ -1,42 +1,71 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-scroll-physics`
 
-Standalone, zero-allocation scroll physics module for `native-view-engine` implementing
-`nativeview_layout::ScrollPhysicsEngine` over the closed-form solvers in `nativeview-physics`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-scroll-physics.svg)](https://crates.io/crates/nativeview-scroll-physics)
+[![docs.rs](https://docs.rs/nativeview-scroll-physics/badge.svg)](https://docs.rs/nativeview-scroll-physics)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Capabilities
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **Whole-engine pluggability**: swap between `PlatformScrollPhysics`, custom
-  `PooledScrollPhysics<B>`, or any independent `ScrollPhysicsEngine` via
-  `LaidOutScene::set_scroll_physics` / `SkiaBackend::set_scroll_physics`.
-- **Composable `ScrollBehavior` decorators**: stack `BoundaryPhysics`
-  (`ClampBoundary`, `RubberBandBoundary`), `FlingPhysics` (`ExponentialDecayFling`, `NoFling`),
-  `SnapPhysics` (`FreeScroll`, `PageSnap`, `FixedExtentSnap`, `DetentSnap`), `SpringReturn`,
-  and `WheelPhysics` (`SmoothWheel`, `InstantWheel`) via `ComposedScrollBehavior`.
-- **Platform presets**: `ScrollPhysicsProfile::{Apple, Android, Windows, Linux}` and
-  `PlatformScrollPhysics::platform_default()`, preserving macOS native-momentum rules.
-- **Per-container sparse overrides (`nv.scroll_physics`)**: attach `ScrollPhysics` to any
-  `scrollview` for zero-overhead per-container bounce, snap, deceleration, spring, or
-  smooth-wheel overrides (auto-honoring `Scroll::paging`).
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-scroll-physics) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/scroll-physics)
 
-## Quick Example
+Pluggable, zero-allocation scroll physics engine for [Native View Engine](https://docs.rs/nativeview).
+
+`nativeview-scroll-physics` drives inertial fling decay, asymptotic rubber-band overscroll,
+smooth discrete mouse-wheel easing, momentum chaining across nested containers, and snap-point
+targeting (`PageSnap`, `FixedExtentSnap`, `DetentSnap`) on top of closed-form solvers in
+[`nativeview-physics`](https://docs.rs/nativeview-physics). Idle scroll containers pay **0 bytes**
+of state; only up to [`MAX_ACTIVE_SCROLL_ENTRIES`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=MAX_ACTIVE_SCROLL_ENTRIES) concurrently animating or stretched containers
+live in the fixed-capacity [`PooledScrollPhysics`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=PooledScrollPhysics) pool.
+
+![Native View Engine SVG & Motion Pipeline](https://nativeview.org/assets/docs/module-svg-motion.svg)
+
+## Quick Start
+
+Use a platform preset via [`PlatformScrollPhysics`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=PlatformScrollPhysics) or compose custom boundary, fling, snap,
+and wheel policies with [`ComposedScrollBehavior`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=ComposedScrollBehavior):
 
 ```rust
-use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
-use nativeview_physics::{DecaySpec, RubberBandSpec, SmoothWheelSpec};
 use nativeview_scroll_physics::{
-    ComposedScrollBehavior, ExponentialDecayFling, PageSnap, PlatformScrollPhysics,
-    PooledScrollPhysics, RubberBandBoundary, ScrollPhysicsProfile, SmoothWheel,
+    ComposedScrollBehavior, DetentSnap, ExponentialDecayFling, InstantWheel,
+    PlatformScrollPhysics, RubberBandBoundary, ScrollBehavior, ScrollPhysicsProfile, SnapQuery,
+    SpringReturn,
 };
 
-let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
-scene.set_scroll_physics(Box::new(PlatformScrollPhysics::new(
-    ScrollPhysicsProfile::Apple,
-)));
+// Ready-to-install platform preset (Apple, Android, Windows, or Linux).
+let engine = PlatformScrollPhysics::apple();
+assert_eq!(engine.profile(), ScrollPhysicsProfile::Apple);
 
-let carousel_behavior = ComposedScrollBehavior::new()
-    .with_boundary(RubberBandBoundary(RubberBandSpec::APPLE))
-    .with_fling(ExponentialDecayFling(DecaySpec::apple()))
-    .with_snap(PageSnap)
-    .with_wheel(SmoothWheel(SmoothWheelSpec::apple()));
-scene.set_scroll_physics(Box::new(PooledScrollPhysics::new(carousel_behavior)));
+// Or compose a custom bottom-sheet physics behavior with inline detents.
+let sheet = ComposedScrollBehavior::new()
+    .with_boundary(RubberBandBoundary::default())
+    .with_fling(ExponentialDecayFling::default())
+    .with_snap(DetentSnap::new(&[0.0, 280.0, 640.0]))
+    .with_wheel(InstantWheel)
+    .with_spring(SpringReturn::apple());
+
+let target = sheet.snap_target(SnapQuery {
+    position: 240.0,
+    velocity: 120.0,
+    projected_position: 310.0,
+    viewport: 640.0,
+    max_offset: 640.0,
+});
+assert_eq!(target, Some(280.0));
 ```
+
+## Key Types & Functions
+
+- [`PooledScrollPhysics`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=PooledScrollPhysics) & [`PlatformScrollPhysics`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=PlatformScrollPhysics) — zero-allocation fixed-pool
+  `ScrollPhysicsEngine` parameterized by any [`ScrollBehavior`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=ScrollBehavior).
+- [`ScrollPhysicsProfile`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=ScrollPhysicsProfile) — tuned presets for `Apple`, `Android`, `Windows`, and `Linux`.
+- [`ComposedScrollBehavior`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=ComposedScrollBehavior) — static combinator for [`BoundaryPhysics`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=BoundaryPhysics), [`FlingPhysics`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=FlingPhysics),
+  [`SnapPhysics`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=SnapPhysics), [`WheelPhysics`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=WheelPhysics), and [`SpringReturn`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=SpringReturn).
+- [`ScrollPhysics`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=ScrollPhysics) (`nv.scroll_physics`) — sparse per-container override table (`0 B` when absent).
+- [`install_platform_scroll_physics`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=install_platform_scroll_physics) — installs [`PlatformScrollPhysics::platform_default`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=PlatformScrollPhysics%3A%3Aplatform_default) onto
+  a `LaidOutScene`.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

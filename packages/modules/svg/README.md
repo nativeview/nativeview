@@ -1,43 +1,71 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-svg`
 
-Pure-spec capability crate for vector pictures: the `Svg` (`nv.svg`) node table and the
-content-hashed `SvgPicture` resource (`nv.res.svg_picture`, a flat-op stream every native host
-draws with its platform path API).
+[![crates.io](https://img.shields.io/crates/v/nativeview-svg.svg)](https://crates.io/crates/nativeview-svg)
+[![docs.rs](https://docs.rs/nativeview-svg/badge.svg)](https://docs.rs/nativeview-svg)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `Svg { picture: Res<SvgPicture>, tint: Option<Rgba>, mirror_directional: bool }`. The tint is the
-  CSS `color` of the picture: it reaches only `currentColor` paints (`Paint::CurrentColor`, keeping
-  their `fill-opacity` / `stroke-opacity`); fixed colors (`Paint::Color`) never change, and a tint
-  never adds a paint. Untinted, `currentColor` is opaque black (CSS's initial `color`). Bind a
-  theme color here.
-- Wire: `PaintPath.flags` carries `PAINT_FILL_CURRENT_COLOR` / `PAINT_STROKE_CURRENT_COLOR`; such a
-  paint's word is its untinted color (`rgb == 0`, `a` = opacity), so an untinted host draws every
-  word as is and a tint paints `tint.rgb` at `(tint.a * a + 127) / 255` (`Paint::resolve`,
-  mirrored bit-exactly by every host driver and checked by the shared fixture).
-- `nativeview_svg_macros::svg_picture!("assets/icon.svg")` (`macros/`) parses an SVG file at compile time
-  and embeds only its flat words: apps never link the XML parser.
-- `SvgPicture::from_markup(&str)` (feature `markup`, for markup that only exists at run time)
-  parses static icon markup (`<svg viewBox>`, `<g>`, `<path>`,
-  `<rect>`, `<circle>`, `<ellipse>`, `<line>`, `<polyline>`, `<polygon>`, inherited
-  `fill`/`stroke`/`stroke-width`/`fill-rule`/`*-opacity`/`color`/`transform`/`style`). Anything
-  that would render differently than written (gradients, `opacity`, dashes, clips, masks, text,
-  `<use>`, non-round caps/joins, non-`meet` aspect ratios) is an `SvgMarkupError`, never a silent
-  approximation. A `currentColor` paint stays tintable unless the element itself or one of its
-  ancestors sets `color` (the nearest `color` wins, as in CSS; `inherit` keeps the parent's).
-- `SvgPicture::new(view_box, shapes)` / `VectorShape::{filled, stroked}` / `parse_svg_path_data`
-  build pictures in code. Path data covers every SVG command; arcs become cubic Béziers.
-- Pictures render `xMidYMid meet` into the node box; strokes use round caps and joins.
-- Leaf backend adapters live in `web/` (inline `<svg>`) and `skia/`; native hosts read the
-  generated picture readers (`[INV:svg-native-every-host]`).
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-svg) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/svg)
 
-## Invariants
+Standalone vector SVG primitive (`nv.svg` / `nv.res.svg_picture`) for
+[Native View Engine](https://docs.rs/nativeview).
 
-- Pure specification crate with zero backend or platform dependencies.
-- Optional capability module never imported by core crates or backends.
+`nativeview-svg` is a pure-spec capability module with zero backend dependencies. It defines
+the published [`Svg`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=Svg) table, the content-hashed [`SvgPicture`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=SvgPicture) flat op-stream resource
+([`SVG_PICTURE_CODEC_DESC`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=SVG_PICTURE_CODEC_DESC)), a bounded panic-free SVG path `d="..."` parser
+([`parse_svg_path_data`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=parse_svg_path_data)), and deterministic XSS-safe inline `<svg>` emission. Every native
+leaf (Skia, Web, Apple, Android, GTK, Qt, Windows, Flutter) replays the exact same flat word
+stream onto its platform vector API.
 
-## Verification
+![Native View Engine SVG & Motion Pipeline](https://nativeview.org/assets/docs/module-svg-motion.svg)
 
-```bash
-cargo test -p nativeview-svg -p nativeview-svg-macros -p nativeview-svg-skia -p nativeview-svg-web
+## Quick Start
+
+Build an [`SvgPicture`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=SvgPicture) from SVG path strings, intern it onto an [`Svg`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=Svg) node in `NodeStore`,
+or emit a deterministic inline `<svg>` fragment:
+
+```rust
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nativeview_svg::{ColorRgba, Svg, SvgPicture};
+
+let check = SvgPicture::from_stroked_paths(24.0, 24.0, 2.0, &["M5 13l4 4L19 7"]);
+assert_eq!(check.shape_count(), 1);
+assert!(check.has_current_color());
+
+let mut store = NodeStore::new();
+let mut tx = store.tx();
+let icon = tx.create();
+tx.set_children(NodeId::ROOT, &[icon]);
+tx.edit::<Svg>(icon)
+    .picture(Some(&check))
+    .tint(Some(Rgba::rgb(34, 197, 94)));
+tx.commit_into(&mut ChangeSet::default());
+
+let html = check.to_inline_svg_html(24.0, 24.0, Some(ColorRgba::rgb(34, 197, 94)));
+assert!(html.contains("viewBox=\"0 0 24 24\""));
+assert!(html.contains("#22c55e"));
 ```
+
+## Feature Flags
+
+| Feature | Enables |
+| :--- | :--- |
+| `markup` | Runtime XML SVG parsing (`SvgPicture::from_markup`, `SvgMarkupResourceDecoder`, `SvgMarkupError`). Apps baking icons via `nativeview-svg-macros` can leave this off. |
+| `layout` | `layout_hooks::SvgMeasureHook` and `layout_hooks::SvgHitTestHook` for `LaidOutScene`. |
+| `proc-macro` | Zero-dependency `proc_macro` token builders (`macro_support`) shared by icon/SVG proc-macro crates. |
+
+## Key Types & Functions
+
+- [`Svg`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=Svg) (`nv.svg`) — sparse published table holding `picture`, optional `tint`, and RTL `mirror_directional`.
+- [`SvgPicture`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=SvgPicture) & [`SvgPictureView`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=SvgPictureView) — immutable content-hashed vector picture and zero-copy flat view.
+- [`VectorShape`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=VectorShape), [`VectorPathCmd`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=VectorPathCmd), [`Paint`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=Paint), [`FillRule`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=FillRule), [`StrokeCap`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=StrokeCap), & [`StrokeJoin`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=StrokeJoin) — typed vector geometry.
+- [`parse_svg_path_data`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=parse_svg_path_data) & [`write_path_data_into`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=write_path_data_into) — bounded SVG `d="..."` parser and formatter.
+- [`SVG_PICTURE_CODEC_DESC`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=SVG_PICTURE_CODEC_DESC) — single-source flat op-stream descriptor mirrored to C++, Swift, Java, Dart, and TypeScript.
+- [`svg_decoders`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=svg_decoders) & [`SvgFlatResourceDecoder`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?search=SvgFlatResourceDecoder) — `nativeview-resources` decoder chain integration.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

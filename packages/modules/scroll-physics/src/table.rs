@@ -39,6 +39,25 @@ pub enum ScrollSnapMode {
 /// Attach via `nv_table:` on any scroll container (`VirtualList`, paging carousel, bottom sheet)
 /// to customize bounce, snapping, deceleration, return spring stiffness, or smooth-wheel easing
 /// independently from ancestor containers.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_scroll_physics::{ScrollBoundaryMode, ScrollPhysics, ScrollSnapMode};
+/// use nativeview_store::{ChangeSet, NodeId, NodeStore};
+///
+/// let mut store = NodeStore::new();
+/// let mut tx = store.tx();
+/// let carousel = tx.create();
+/// tx.set_children(NodeId::ROOT, &[carousel]);
+/// tx.edit::<ScrollPhysics>(carousel)
+///     .boundary(ScrollBoundaryMode::Bounce)
+///     .snap_mode(ScrollSnapMode::Page);
+/// tx.commit_into(&mut ChangeSet::default());
+///
+/// let row = store.try_row::<ScrollPhysics>(carousel).unwrap();
+/// assert_eq!(row.snap_mode(), ScrollSnapMode::Page);
+/// ```
 #[derive(NvTable)]
 #[nv_table(name = "nv.scroll_physics", storage = "sparse", flags = "publish")]
 pub struct ScrollPhysics {

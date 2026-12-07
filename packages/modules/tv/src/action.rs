@@ -4,13 +4,18 @@
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FocusDirection {
+    /// Move focus upward (`-Y`).
     Up = 0,
+    /// Move focus downward (`+Y`).
     Down = 1,
+    /// Move focus leftward (`-X`).
     Left = 2,
+    /// Move focus rightward (`+X`).
     Right = 3,
 }
 
 impl FocusDirection {
+    /// All four cardinal directions in dense slot order (`Up`, `Down`, `Left`, `Right`).
     pub const ALL: [Self; 4] = [Self::Up, Self::Down, Self::Left, Self::Right];
 
     /// Dense `0..4` slot used to index per-direction tables.
@@ -48,6 +53,7 @@ impl DecimalDigit {
         }
     }
 
+    /// Returns the numeric digit value in `0..=9`.
     #[inline]
     pub const fn get(self) -> u8 {
         self.0
@@ -58,28 +64,51 @@ impl DecimalDigit {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RemoteAction {
+    /// Cardinal directional focus movement.
     Move(FocusDirection),
+    /// Primary confirmation / OK / Enter / A button.
     Select,
+    /// Back / Escape / B button.
     Back,
+    /// Toggle media playback (`MediaPlayPause`).
     PlayPause,
+    /// Start media playback (`MediaPlay`).
     Play,
+    /// Pause media playback (`MediaPause`).
     Pause,
+    /// Stop media playback (`MediaStop`).
     Stop,
+    /// Fast-forward playback (`MediaFastForward`).
     FastForward,
+    /// Rewind playback (`MediaRewind`).
     Rewind,
+    /// Skip to next track or chapter (`MediaTrackNext`).
     TrackNext,
+    /// Return to previous track or chapter (`MediaTrackPrevious`).
     TrackPrevious,
+    /// Top-level remote Menu / Start button.
     Menu,
+    /// Secondary context menu / Tools / View button.
     ContextMenu,
+    /// Program information button (`Info`).
     Info,
+    /// Electronic program guide button (`Guide` / `Epg`).
     Guide,
+    /// Increment channel or page (`ChannelUp`).
     ChannelUp,
+    /// Decrement channel or page (`ChannelDown`).
     ChannelDown,
+    /// HbbTV / CE-HTML red function key (`ColorF0Red`).
     ColorRed,
+    /// HbbTV / CE-HTML green function key (`ColorF1Green`).
     ColorGreen,
+    /// HbbTV / CE-HTML yellow function key (`ColorF2Yellow`).
     ColorYellow,
+    /// HbbTV / CE-HTML blue function key (`ColorF3Blue`).
     ColorBlue,
+    /// Exit application key (`Exit`).
     Exit,
+    /// Numeric keypad digit (`0..=9`).
     Digit(DecimalDigit),
 }
 

@@ -5,12 +5,6 @@ use crate::action::RemoteAction;
 /// Default minimum spacing between accepted auto-repeat events (matches the Android TV bridge).
 pub const DEFAULT_REPEAT_INTERVAL_US: u64 = 100_000;
 
-/// Drops every auto-repeat of an action that does not [`RemoteAction::auto_repeats`], and
-/// auto-repeats of the others arriving faster than `interval_us`.
-///
-/// Fresh (non-repeat) presses always pass and restart the window. Each action is throttled
-/// independently, so holding Right never delays a Select press. Zero heap: one fixed slot per
-/// [`RemoteAction::code`].
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RepeatIntervalUs(u64);
@@ -19,6 +13,12 @@ struct RepeatIntervalUs(u64);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct AcceptedTimestampUs(u64);
 
+/// Drops every auto-repeat of an action that does not [`RemoteAction::auto_repeats`], and
+/// auto-repeats of the others arriving faster than `interval_us`.
+///
+/// Fresh (non-repeat) presses always pass and restart the window. Each action is throttled
+/// independently, so holding Right never delays a Select press. Zero heap: one fixed slot per
+/// [`RemoteAction::code`].
 #[derive(Debug, Clone)]
 pub struct RepeatThrottle {
     interval_us: RepeatIntervalUs,
@@ -44,11 +44,13 @@ impl RepeatThrottle {
         }
     }
 
+    /// Returns the minimum spacing between accepted auto-repeat events in microseconds.
     #[inline]
     pub const fn interval_us(&self) -> u64 {
         self.interval_us.0
     }
 
+    /// Updates the minimum spacing between accepted auto-repeat events in microseconds (`0` = off).
     #[inline]
     pub fn set_interval_us(&mut self, interval_us: u64) {
         self.interval_us.0 = interval_us;

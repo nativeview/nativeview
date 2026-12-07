@@ -13,13 +13,21 @@ use crate::table::{TransitionProperty, TransitionSpec};
 /// reduced-motion instant completion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TimedTransition {
+    /// Starting scalar value at `elapsed_s == delay_s`.
     pub from: f32,
+    /// Target scalar value at completion.
     pub to: f32,
+    /// Current interpolated scalar value.
     pub value: f32,
+    /// Active transition duration in seconds.
     pub duration_s: f32,
+    /// Initial delay before interpolation starts, in seconds.
     pub delay_s: f32,
+    /// Accumulated elapsed time since start/retarget, in seconds.
     pub elapsed_s: f32,
+    /// Timing curve sampled across `[0.0, 1.0]`.
     pub easing: EasingCurve,
+    /// Whether reduced-motion preference snaps immediately to [`Self::to`].
     pub reduced_motion_instant: bool,
 }
 
@@ -106,11 +114,19 @@ impl TimedTransition {
 /// Unified animated track: either interruptible spring physics or a timed eased transition.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MotionTrack {
-    Spring { spec: SpringSpec, state: SpringState },
+    /// Closed-form damped harmonic oscillator spring.
+    Spring {
+        /// Spring stiffness, damping, mass, and rest thresholds.
+        spec: SpringSpec,
+        /// Live spring position, velocity, and target.
+        state: SpringState,
+    },
+    /// Duration-based eased scalar transition.
     Timed(TimedTransition),
 }
 
 impl MotionTrack {
+    /// Returns the track's current scalar value.
     #[inline]
     pub fn value(&self) -> f32 {
         match self {
@@ -119,6 +135,7 @@ impl MotionTrack {
         }
     }
 
+    /// Returns the track's target scalar value.
     #[inline]
     pub fn target(&self) -> f32 {
         match self {
@@ -127,6 +144,7 @@ impl MotionTrack {
         }
     }
 
+    /// Returns the track's instantaneous velocity (`0.0` for timed tracks).
     #[inline]
     pub fn velocity(&self) -> f32 {
         match self {
@@ -135,6 +153,7 @@ impl MotionTrack {
         }
     }
 
+    /// Returns `true` when this track has settled at its target.
     #[inline]
     pub fn is_settled(&self) -> bool {
         match self {
@@ -143,6 +162,7 @@ impl MotionTrack {
         }
     }
 
+    /// Smoothly retargets this track toward `new_target`.
     #[inline]
     pub fn retarget(&mut self, new_target: f32) {
         match self {
@@ -151,6 +171,7 @@ impl MotionTrack {
         }
     }
 
+    /// Advances this track by `dt_s` seconds under `preference`, returning `true` when settled.
     #[inline]
     pub fn step(&mut self, dt_s: f32, preference: MotionPreference) -> bool {
         match self {
@@ -163,7 +184,9 @@ impl MotionTrack {
 /// Identifier of a [`MotionClock`] track: a compile-time-hashable name or a node property.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum MotionKey {
+    /// Application-named track keyed by compile-time `xxh64` [`Key64`].
     Named(Key64),
+    /// Per-node style property track.
     Node(NodeId, TransitionProperty),
 }
 
@@ -192,7 +215,9 @@ impl From<(NodeId, TransitionProperty)> for MotionKey {
 /// Completion notification emitted once when an active track settles.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MotionCompletion {
+    /// Key of the track that just settled.
     pub key: MotionKey,
+    /// Exact final value reached by the track.
     pub final_value: f32,
 }
 
@@ -213,11 +238,13 @@ pub struct MotionClock {
 }
 
 impl MotionClock {
+    /// Creates an empty [`MotionClock`] with [`MotionPreference::Full`].
     #[inline]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Creates an empty [`MotionClock`] initialized with `preference`.
     #[inline]
     pub fn with_preference(preference: MotionPreference) -> Self {
         Self {
@@ -226,11 +253,13 @@ impl MotionClock {
         }
     }
 
+    /// Returns the active [`MotionPreference`].
     #[inline]
     pub fn preference(&self) -> MotionPreference {
         self.preference
     }
 
+    /// Updates the active [`MotionPreference`] for subsequent ticks.
     #[inline]
     pub fn set_preference(&mut self, preference: MotionPreference) {
         self.preference = preference;
@@ -276,16 +305,19 @@ impl MotionClock {
         self.active_count > 0
     }
 
+    /// Returns the number of currently animating (unsettled) tracks.
     #[inline]
     pub fn active_count(&self) -> usize {
         self.active_count
     }
 
+    /// Returns the total number of stored tracks (active and settled).
     #[inline]
     pub fn len(&self) -> usize {
         self.keys.len()
     }
 
+    /// Returns `true` when no tracks are stored.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()
@@ -476,16 +508,19 @@ impl MotionClock {
         self.active.truncate(write);
     }
 
+    /// Returns the current scalar value of `key`, if stored.
     #[inline]
     pub fn value(&self, key: &MotionKey) -> Option<f32> {
         self.track(key).map(MotionTrack::value)
     }
 
+    /// Returns the current velocity of `key`, if stored.
     #[inline]
     pub fn velocity(&self, key: &MotionKey) -> Option<f32> {
         self.track(key).map(MotionTrack::velocity)
     }
 
+    /// Looks up the stored [`MotionTrack`] for `key`.
     #[inline]
     pub fn track(&self, key: &MotionKey) -> Option<&MotionTrack> {
         self.find(key).ok().map(|i| &self.tracks[i])
@@ -520,6 +555,7 @@ impl MotionClock {
         self.active.drain(range);
     }
 
+    /// Removes every track from the clock and resets `active_count` to zero.
     pub fn clear(&mut self) {
         self.keys.clear();
         self.tracks.clear();

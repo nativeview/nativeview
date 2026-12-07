@@ -1,13 +1,63 @@
-//! Standalone vector SVG capability (`packages/modules/svg`).
+//! Standalone vector SVG primitive (`nv.svg` / `nv.res.svg_picture`) for
+//! [Native View Engine](https://docs.rs/nativeview).
 //!
-//! Pure-spec root crate with zero backend dependencies: defines [`Svg`] (`#[derive(NvTable)]`),
-//! [`SvgPicture`] (`nativeview_store::FlatResource`, wire layout [`SVG_PICTURE_CODEC_DESC`]), the path
-//! data parser (arcs become cubics), the static icon markup parser (`SvgPicture::from_markup`,
-//! feature `markup`; apps bake icon files at compile time with `nativeview_svg_macros::svg_picture!`
-//! instead, so their bundles never link an XML parser), and the deterministic inline SVG
-//! formatter.
+//! `nativeview-svg` is a pure-spec capability module with zero backend dependencies. It defines
+//! the published [`Svg`] table, the content-hashed [`SvgPicture`] flat op-stream resource
+//! ([`SVG_PICTURE_CODEC_DESC`]), a bounded panic-free SVG path `d="..."` parser
+//! ([`parse_svg_path_data`]), and deterministic XSS-safe inline `<svg>` emission. Every native
+//! leaf (Skia, Web, Apple, Android, GTK, Qt, Windows, Flutter) replays the exact same flat word
+//! stream onto its platform vector API.
+//!
+//! ![Native View Engine SVG & Motion Pipeline](https://nativeview.org/assets/docs/module-svg-motion.svg)
+//!
+//! ## Quick Start
+//!
+//! Build an [`SvgPicture`] from SVG path strings, intern it onto an [`Svg`] node in `NodeStore`,
+//! or emit a deterministic inline `<svg>` fragment:
+//!
+//! ```rust
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
+//! use nativeview_svg::{ColorRgba, Svg, SvgPicture};
+//!
+//! let check = SvgPicture::from_stroked_paths(24.0, 24.0, 2.0, &["M5 13l4 4L19 7"]);
+//! assert_eq!(check.shape_count(), 1);
+//! assert!(check.has_current_color());
+//!
+//! let mut store = NodeStore::new();
+//! let mut tx = store.tx();
+//! let icon = tx.create();
+//! tx.set_children(NodeId::ROOT, &[icon]);
+//! tx.edit::<Svg>(icon)
+//!     .picture(Some(&check))
+//!     .tint(Some(Rgba::rgb(34, 197, 94)));
+//! tx.commit_into(&mut ChangeSet::default());
+//!
+//! let html = check.to_inline_svg_html(24.0, 24.0, Some(ColorRgba::rgb(34, 197, 94)));
+//! assert!(html.contains("viewBox=\"0 0 24 24\""));
+//! assert!(html.contains("#22c55e"));
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Enables |
+//! | :--- | :--- |
+//! | `markup` | Runtime XML SVG parsing (`SvgPicture::from_markup`, `SvgMarkupResourceDecoder`, `SvgMarkupError`). Apps baking icons via `nativeview-svg-macros` can leave this off. |
+//! | `layout` | `layout_hooks::SvgMeasureHook` and `layout_hooks::SvgHitTestHook` for `LaidOutScene`. |
+//! | `proc-macro` | Zero-dependency `proc_macro` token builders (`macro_support`) shared by icon/SVG proc-macro crates. |
+//!
+//! ## Key Types & Functions
+//!
+//! - [`Svg`] (`nv.svg`) — sparse published table holding `picture`, optional `tint`, and RTL `mirror_directional`.
+//! - [`SvgPicture`] & [`SvgPictureView`] — immutable content-hashed vector picture and zero-copy flat view.
+//! - [`VectorShape`], [`VectorPathCmd`], [`Paint`], [`FillRule`], [`StrokeCap`], & [`StrokeJoin`] — typed vector geometry.
+//! - [`parse_svg_path_data`] & [`write_path_data_into`] — bounded SVG `d="..."` parser and formatter.
+//! - [`SVG_PICTURE_CODEC_DESC`] — single-source flat op-stream descriptor mirrored to C++, Swift, Java, Dart, and TypeScript.
+//! - [`svg_decoders`] & [`SvgFlatResourceDecoder`] — `nativeview-resources` decoder chain integration.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 mod arc;
 mod decoder;
@@ -22,6 +72,7 @@ pub mod macro_support;
 mod markup;
 pub mod path_parser;
 mod picture;
+mod shape;
 
 #[cfg(feature = "layout")]
 pub use layout_hooks::{SvgHitTestHook, SvgMeasureHook};
@@ -54,6 +105,7 @@ use nativeview_store::{NvTable, Res, Rgba};
 #[derive(NvTable)]
 #[nv_table(name = "nv.svg", storage = "sparse", flags = "publish", priority = 110)]
 pub struct Svg {
+    /// Interned [`SvgPicture`] flat op-stream resource drawn for this node.
     #[effect(realize, measure, paint)]
     pub picture: Res<SvgPicture>,
     /// The CSS `color` for `currentColor` paints ([`Paint::CurrentColor`], keeping their opacity);
@@ -66,7 +118,9 @@ pub struct Svg {
     pub mirror_directional: bool,
 }
 
+/// Maximum number of painted shapes accepted in one [`SvgPicture`].
 pub const MAX_SVG_SHAPES: usize = 4096;
+/// Maximum number of path commands accepted in a single [`VectorShape`].
 pub const MAX_SVG_CMDS: usize = 65536;
 /// Upper bound on flat ops (path commands plus one `PaintPath` per shape) in one picture.
 pub const MAX_SVG_OPS: usize = 1 << 20;

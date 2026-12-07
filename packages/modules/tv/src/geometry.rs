@@ -18,13 +18,18 @@ const SCROLL_EPS: f32 = 1e-4;
 /// Axis-aligned 2D layout rectangle in logical surface coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct SpatialRect {
+    /// Left coordinate in logical pixels.
     pub x: f32,
+    /// Top coordinate in logical pixels.
     pub y: f32,
+    /// Width in logical pixels.
     pub width: f32,
+    /// Height in logical pixels.
     pub height: f32,
 }
 
 impl SpatialRect {
+    /// Creates a [`SpatialRect`] from origin `(x, y)` and size `(width, height)`.
     #[inline]
     pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
         Self {
@@ -46,16 +51,19 @@ impl SpatialRect {
             && self.height > 0.0
     }
 
+    /// Returns the right edge (`x + width`).
     #[inline]
     pub fn right(&self) -> f32 {
         self.x + self.width
     }
 
+    /// Returns the bottom edge (`y + height`).
     #[inline]
     pub fn bottom(&self) -> f32 {
         self.y + self.height
     }
 
+    /// Returns the geometric center `(x + width / 2, y + height / 2)`.
     #[inline]
     pub fn center(&self) -> (f32, f32) {
         (self.x + self.width * 0.5, self.y + self.height * 0.5)
@@ -88,20 +96,30 @@ impl SpatialRect {
 /// Scrollable viewport geometry and overscan/safe-frame margin used for auto-scroll calculations.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollRegion {
+    /// Current horizontal scroll offset in logical pixels.
     pub viewport_origin_x: f32,
+    /// Current vertical scroll offset in logical pixels.
     pub viewport_origin_y: f32,
+    /// Visible viewport width in logical pixels.
     pub viewport_width: f32,
+    /// Visible viewport height in logical pixels.
     pub viewport_height: f32,
+    /// Total scrollable content width in logical pixels.
     pub content_width: f32,
+    /// Total scrollable content height in logical pixels.
     pub content_height: f32,
+    /// Safe margin kept around focused elements when scrolling them into view.
     pub margin_px: f32,
 }
 
 /// Computed scroll offset adjustment bringing a focused node + safe margin into view.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrollAdjustment {
+    /// Clamped horizontal scroll offset target.
     pub target_offset_x: f32,
+    /// Clamped vertical scroll offset target.
     pub target_offset_y: f32,
+    /// Whether the target offset differs from the current viewport origin.
     pub changed: bool,
 }
 

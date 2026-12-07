@@ -1,7 +1,7 @@
 //! [`nativeview_resources::ResourceDecoder`] implementations for [`SvgPicture`]:
 //! - [`SvgFlatResourceDecoder`]: validates and decodes little-endian flat `nv.res.svg_picture`
 //!   word buffers (always available under default features).
-//! - [`SvgMarkupResourceDecoder`]: parses static `<svg>` XML markup (behind feature `markup`).
+//! - `SvgMarkupResourceDecoder`: parses static `<svg>` XML markup (behind feature `markup`).
 
 use std::mem::size_of;
 use std::sync::{Arc, OnceLock};
@@ -15,7 +15,7 @@ use crate::{SvgPicture, VectorPathCmd, VectorShape, MAX_SVG_OPS};
 const FLAT_HEADER_BYTES: usize = 7 * 4;
 
 /// The process-wide [`SvgPicture`] decoder chain ([`DecoderChain::global`]) seeded with
-/// [`SvgFlatResourceDecoder`] and, with feature `markup`, [`SvgMarkupResourceDecoder`] as its
+/// [`SvgFlatResourceDecoder`] and, with feature `markup`, `SvgMarkupResourceDecoder` as its
 /// lowest-priority built-ins. Other modules register extra SVG formats here.
 pub fn svg_decoders() -> &'static DecoderChain<SvgPicture, ()> {
     static CHAIN: OnceLock<&'static DecoderChain<SvgPicture, ()>> = OnceLock::new();

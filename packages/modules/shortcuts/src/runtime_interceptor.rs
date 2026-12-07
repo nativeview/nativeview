@@ -50,11 +50,13 @@ impl ShortcutsRuntimeInterceptor {
         }
     }
 
+    /// Returns the cached [`ActiveShortcuts`] synced from the surface store.
     #[inline]
     pub fn active(&self) -> &ActiveShortcuts {
         &self.active
     }
 
+    /// Returns the [`PlatformKeyStyle`] used to evaluate `ModFlags::PRIMARY`.
     #[inline]
     pub const fn platform(&self) -> PlatformKeyStyle {
         self.platform

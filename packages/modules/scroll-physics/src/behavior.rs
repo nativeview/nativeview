@@ -45,7 +45,10 @@ impl BoundaryPhysics for ClampBoundary {
 
 /// Elastic Apple/Android-style rubber-band overscroll boundary enabled by default.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct RubberBandBoundary(pub RubberBandSpec);
+pub struct RubberBandBoundary(
+    /// Asymptotic resistance curve parameters.
+    pub RubberBandSpec,
+);
 
 impl Default for RubberBandBoundary {
     #[inline]
@@ -69,7 +72,10 @@ impl BoundaryPhysics for RubberBandBoundary {
 /// Explicit-request (opt-in) rubber-band boundary (Windows/Linux desktop default): hard-clamps plain containers
 /// while honoring `Scroll::bounce(true)` and `ScrollBoundaryMode::Bounce`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ExplicitRubberBandBoundary(pub RubberBandSpec);
+pub struct ExplicitRubberBandBoundary(
+    /// Asymptotic resistance curve used when a container opts in to bounce.
+    pub RubberBandSpec,
+);
 
 impl Default for ExplicitRubberBandBoundary {
     #[inline]
@@ -104,7 +110,10 @@ pub trait FlingPhysics: Send {
 
 /// Exponentially decelerating inertial fling backed by [`DecaySpec`].
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ExponentialDecayFling(pub DecaySpec);
+pub struct ExponentialDecayFling(
+    /// Closed-form exponential deceleration curve.
+    pub DecaySpec,
+);
 
 impl Default for ExponentialDecayFling {
     #[inline]
@@ -133,7 +142,10 @@ impl FlingPhysics for NoFling {
 
 /// Return & snap spring specification wrapping [`SpringSpec`].
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SpringReturn(pub SpringSpec);
+pub struct SpringReturn(
+    /// Underlying critically-damped spring parameters.
+    pub SpringSpec,
+);
 
 impl SpringReturn {
     /// Critically damped return spring from natural angular frequency `omega` (rad/s) with
@@ -169,10 +181,15 @@ impl Default for SpringReturn {
 /// Read-only release kinematics passed to [`SnapPhysics::snap_target`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SnapQuery {
+    /// Current clamped scroll offset at release (logical px).
     pub position: f32,
+    /// Release velocity along this axis (logical px/s).
     pub velocity: f32,
+    /// Projected natural resting position under inertial decay (logical px).
     pub projected_position: f32,
+    /// Visible viewport extent along this axis (logical px).
     pub viewport: f32,
+    /// Maximum scrollable offset along this axis (logical px).
     pub max_offset: f32,
 }
 
@@ -227,11 +244,14 @@ impl SnapPhysics for PageSnap {
 /// Snaps to regular fixed-extent item offsets (`leading_offset + k * item_extent`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FixedExtentSnap {
+    /// Uniform spacing between adjacent snap stops (logical px).
     pub item_extent: f32,
+    /// Leading inset before the first snap stop (logical px).
     pub leading_offset: f32,
 }
 
 impl FixedExtentSnap {
+    /// Creates a fixed-extent snap policy with `item_extent` spacing and `leading_offset`.
     #[inline]
     pub const fn new(item_extent: f32, leading_offset: f32) -> Self {
         Self {
@@ -310,16 +330,19 @@ impl DetentSnap {
         }
     }
 
+    /// Returns the sorted slice of finite detent offsets.
     #[inline]
     pub fn stops(&self) -> &[f32] {
         &self.stops[..usize::from(self.len)]
     }
 
+    /// Returns the number of configured detent stops.
     #[inline]
     pub const fn len(&self) -> usize {
         self.len as usize
     }
 
+    /// Returns `true` when no detent stops are configured.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.len == 0
@@ -355,7 +378,10 @@ pub trait WheelPhysics: Send {
 
 /// Exponentially smoothed discrete wheel detents backed by [`SmoothWheelSpec`].
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SmoothWheel(pub SmoothWheelSpec);
+pub struct SmoothWheel(
+    /// Exponential smoothing parameters for discrete wheel steps.
+    pub SmoothWheelSpec,
+);
 
 impl Default for SmoothWheel {
     #[inline]
@@ -388,16 +414,24 @@ impl WheelPhysics for InstantWheel {
 
 /// Unified scroll behavior contract consumed by [`PooledScrollPhysics`].
 pub trait ScrollBehavior: Send {
+    /// Whether rubber-band overscroll is enabled by default for scroll containers.
     fn bounce_by_default(&self) -> bool;
+    /// Returns the rubber-band resistance spec, or `None` for hard clamping.
     fn rubber_band_spec(&self) -> Option<RubberBandSpec>;
+    /// Returns the inertial fling deceleration spec, or `None` to disable momentum.
     fn decay_spec(&self) -> Option<DecaySpec>;
+    /// Minimum release speed (logical px/s) required to launch momentum.
     #[inline]
     fn min_fling_velocity(&self) -> f32 {
         MIN_FLING_VELOCITY_PX_S
     }
+    /// Resolves an optional post-release snap target in `[0.0, query.max_offset]`.
     fn snap_target(&self, query: SnapQuery) -> Option<f32>;
+    /// Returns the spring spec used for overscroll bounce-back and snap settling.
     fn return_spring(&self) -> SpringSpec;
+    /// Returns smooth-wheel easing parameters, or `None` for instant wheel steps.
     fn smooth_wheel_spec(&self) -> Option<SmoothWheelSpec>;
+    /// Logical pixels scrolled per discrete mouse-wheel line tick.
     #[inline]
     fn px_per_line(&self) -> f32 {
         default_px_per_line()
@@ -408,11 +442,17 @@ pub trait ScrollBehavior: Send {
 /// return decorators.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ComposedScrollBehavior<B, F, S, W> {
+    /// Boundary overscroll resistance decorator.
     pub boundary: B,
+    /// Post-release inertial fling decorator.
     pub fling: F,
+    /// Post-release snap-point decorator.
     pub snap: S,
+    /// Discrete mouse-wheel smoothing decorator.
     pub wheel: W,
+    /// Return/snap spring specification.
     pub return_spring: SpringReturn,
+    /// Logical pixels per discrete mouse-wheel line.
     pub px_per_line: f32,
 }
 
@@ -442,6 +482,7 @@ impl ComposedScrollBehavior<RubberBandBoundary, ExponentialDecayFling, FreeScrol
 }
 
 impl<B, F, S, W> ComposedScrollBehavior<B, F, S, W> {
+    /// Replaces the boundary overscroll policy.
     #[inline]
     pub fn with_boundary<B2: BoundaryPhysics>(
         self,
@@ -457,6 +498,7 @@ impl<B, F, S, W> ComposedScrollBehavior<B, F, S, W> {
         }
     }
 
+    /// Replaces the post-release inertial fling policy.
     #[inline]
     pub fn with_fling<F2: FlingPhysics>(self, fling: F2) -> ComposedScrollBehavior<B, F2, S, W> {
         ComposedScrollBehavior {
@@ -469,6 +511,7 @@ impl<B, F, S, W> ComposedScrollBehavior<B, F, S, W> {
         }
     }
 
+    /// Replaces the snap-point targeting policy.
     #[inline]
     pub fn with_snap<S2: SnapPhysics>(self, snap: S2) -> ComposedScrollBehavior<B, F, S2, W> {
         ComposedScrollBehavior {
@@ -481,6 +524,7 @@ impl<B, F, S, W> ComposedScrollBehavior<B, F, S, W> {
         }
     }
 
+    /// Replaces the discrete mouse-wheel easing policy.
     #[inline]
     pub fn with_wheel<W2: WheelPhysics>(self, wheel: W2) -> ComposedScrollBehavior<B, F, S, W2> {
         ComposedScrollBehavior {
@@ -493,12 +537,14 @@ impl<B, F, S, W> ComposedScrollBehavior<B, F, S, W> {
         }
     }
 
+    /// Overrides the return and snap spring specification.
     #[inline]
     pub const fn with_spring(mut self, return_spring: SpringReturn) -> Self {
         self.return_spring = return_spring;
         self
     }
 
+    /// Overrides the logical pixel distance scrolled per mouse-wheel line tick.
     #[inline]
     pub const fn with_px_per_line(mut self, px_per_line: f32) -> Self {
         self.px_per_line = px_per_line;

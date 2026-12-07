@@ -16,6 +16,7 @@ const EMPTY_OVERRIDE_SLOT: u32 = u32::MAX;
 /// Optional per-node spatial focus overrides (group membership and explicit directional neighbors).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SpatialFocusOverrides {
+    /// Optional logical focus group for bounded LRU focus restoration.
     pub group: Option<SpatialFocusGroupId>,
     /// Explicit directional neighbors indexed by [`FocusDirection::slot`]; [`NodeId::NULL`] means
     /// geometric search.
@@ -23,6 +24,7 @@ pub struct SpatialFocusOverrides {
 }
 
 impl SpatialFocusOverrides {
+    /// Creates an empty override set (no group, all directions geometric).
     #[inline]
     pub const fn new() -> Self {
         Self {
@@ -31,18 +33,21 @@ impl SpatialFocusOverrides {
         }
     }
 
+    /// Assigns a logical focus group override.
     #[inline]
     pub const fn with_group(mut self, group: SpatialFocusGroupId) -> Self {
         self.group = Some(group);
         self
     }
 
+    /// Assigns an explicit neighbor target for `direction`.
     #[inline]
     pub const fn with_next(mut self, direction: FocusDirection, target: NodeId) -> Self {
         self.next[direction.slot()] = target;
         self
     }
 
+    /// Returns `true` when neither a group nor any directional neighbor override is set.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.group.is_none() && self.next.iter().all(|id| id.is_null())
@@ -69,12 +74,14 @@ impl Default for SpatialFocusPolicy<TabOrderPolicy> {
 }
 
 impl SpatialFocusPolicy<TabOrderPolicy> {
+    /// Creates a [`SpatialFocusPolicy`] wrapping the default [`TabOrderPolicy`].
     pub fn new() -> Self {
         Self::with_inner(TabOrderPolicy)
     }
 }
 
 impl<Inner: FocusTraversalPolicy> SpatialFocusPolicy<Inner> {
+    /// Creates a [`SpatialFocusPolicy`] delegating sequential `Next`/`Prev` moves to `inner`.
     pub fn with_inner(inner: Inner) -> Self {
         Self {
             inner,
@@ -84,37 +91,44 @@ impl<Inner: FocusTraversalPolicy> SpatialFocusPolicy<Inner> {
         }
     }
 
+    /// Builder toggle enabling or disabling edge wrap-around.
     #[inline]
     pub fn with_wrap_axis(mut self, wrap: bool) -> Self {
         self.engine.set_wrap_axis(wrap);
         self
     }
 
+    /// Enables or disables edge wrap-around on the inner [`SpatialFocusEngine`].
     #[inline]
     pub fn set_wrap_axis(&mut self, wrap: bool) {
         self.engine.set_wrap_axis(wrap);
     }
 
+    /// Returns whether edge wrap-around is currently enabled.
     #[inline]
     pub fn wrap_axis(&self) -> bool {
         self.engine.wrap_axis()
     }
 
+    /// Returns a shared reference to the underlying [`SpatialFocusEngine`].
     #[inline]
     pub fn engine(&self) -> &SpatialFocusEngine {
         &self.engine
     }
 
+    /// Returns a mutable reference to the underlying [`SpatialFocusEngine`].
     #[inline]
     pub fn engine_mut(&mut self) -> &mut SpatialFocusEngine {
         &mut self.engine
     }
 
+    /// Returns a shared reference to the wrapped sequential [`FocusTraversalPolicy`].
     #[inline]
     pub fn inner(&self) -> &Inner {
         &self.inner
     }
 
+    /// Returns a mutable reference to the wrapped sequential [`FocusTraversalPolicy`].
     #[inline]
     pub fn inner_mut(&mut self) -> &mut Inner {
         &mut self.inner
@@ -169,6 +183,7 @@ impl<Inner: FocusTraversalPolicy> SpatialFocusPolicy<Inner> {
         }
     }
 
+    /// Returns the spatial focus overrides registered for `id`, if any.
     #[inline]
     pub fn override_of(&self, id: NodeId) -> Option<&SpatialFocusOverrides> {
         let pos = self.override_pos(id)?;

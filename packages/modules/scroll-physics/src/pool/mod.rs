@@ -23,8 +23,11 @@ pub const MAX_ACTIVE_SCROLL_ENTRIES: usize = 16;
 /// Active scroll physics record for one animated/stretched `Scroll` container (`Copy`, 0 heap).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ActiveScrollEntry {
+    /// Scroll container node owning this active physics entry.
     pub node: NodeId,
+    /// Horizontal axis physics state.
     pub x: ActiveScrollAxis,
+    /// Vertical axis physics state.
     pub y: ActiveScrollAxis,
 }
 
@@ -74,15 +77,24 @@ pub(super) struct GestureLatch {
     pub(super) last_event_ms: ScrollTimestampMs,
 }
 
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct PoolEntryLen(pub(super) usize);
+
 /// Sparse, zero-allocation active scroll physics engine parameterized by any [`ScrollBehavior`].
 ///
 /// Tracks at most [`MAX_ACTIVE_SCROLL_ENTRIES`] concurrently animating/stretched containers
 /// (`0 B` on idle containers), reads per-container [`ScrollPhysics`] sparse table overrides in
 /// `O(1)` (`CountingAlloc == 0`), and enforces macOS native-momentum rules by default.
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct PoolEntryLen(pub(super) usize);
-
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_scroll_physics::{ComposedScrollBehavior, PageSnap, PooledScrollPhysics};
+///
+/// let engine = PooledScrollPhysics::new(ComposedScrollBehavior::new().with_snap(PageSnap));
+/// assert_eq!(engine.active_count(), 0);
+/// ```
 #[derive(Debug, Clone)]
 pub struct PooledScrollPhysics<B: ScrollBehavior> {
     pub(super) behavior: B,
@@ -100,6 +112,7 @@ impl<B: ScrollBehavior + Default> Default for PooledScrollPhysics<B> {
 }
 
 impl<B: ScrollBehavior> PooledScrollPhysics<B> {
+    /// Creates an empty physics pool driven by `behavior`.
     pub fn new(behavior: B) -> Self {
         // Initialize `nv.scroll_physics` slot metadata outside hot paths so steady-state
         // `store.try_row::<ScrollPhysics>(node)` calls perform 0 allocations.
@@ -117,26 +130,31 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
         }
     }
 
+    /// Returns a shared reference to the active [`ScrollBehavior`].
     #[inline]
     pub fn behavior(&self) -> &B {
         &self.behavior
     }
 
+    /// Returns a mutable reference to the active [`ScrollBehavior`].
     #[inline]
     pub fn behavior_mut(&mut self) -> &mut B {
         &mut self.behavior
     }
 
+    /// Returns whether reduced-motion mode is enabled (disables smooth wheel and snap springs).
     #[inline]
     pub fn reduced_motion(&self) -> bool {
         self.reduced_motion
     }
 
+    /// Returns whether synthetic inertial momentum is enabled for phased trackpad/touch releases.
     #[inline]
     pub fn synthetic_momentum(&self) -> bool {
         self.synthetic_momentum
     }
 
+    /// Returns the number of currently tracked animating or stretched containers in the pool.
     #[inline]
     pub fn active_count(&self) -> usize {
         self.entry_len.0
@@ -157,6 +175,7 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
         self.entries[self.entry_len.0] = ActiveScrollEntry::default();
     }
 
+    /// Looks up the active physics state for scroll container `id`, if currently animating/stretched.
     #[inline]
     pub fn entry(&self, id: NodeId) -> Option<&ActiveScrollEntry> {
         self.active_entries().iter().find(|e| e.node == id)

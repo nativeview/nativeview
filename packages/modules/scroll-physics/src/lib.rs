@@ -1,11 +1,63 @@
-//! Pluggable, zero-allocation scroll physics engine, composable Flutter-style [`ScrollBehavior`]
-//! decorators, platform presets ([`ScrollPhysicsProfile`] / [`PlatformScrollPhysics`]), and
-//! sparse per-container [`ScrollPhysics`] (`nv.scroll_physics`) overrides.
+//! Pluggable, zero-allocation scroll physics engine for [Native View Engine](https://docs.rs/nativeview).
 //!
-//! Backed directly by `nativeview-physics` closed-form solvers (`DecaySpec`, `RubberBandSpec`,
-//! `SmoothWheelSpec`, `SpringSpec`/`SpringState`, `VelocityTracker`) with zero duplicated math.
+//! `nativeview-scroll-physics` drives inertial fling decay, asymptotic rubber-band overscroll,
+//! smooth discrete mouse-wheel easing, momentum chaining across nested containers, and snap-point
+//! targeting (`PageSnap`, `FixedExtentSnap`, `DetentSnap`) on top of closed-form solvers in
+//! [`nativeview-physics`](https://docs.rs/nativeview-physics). Idle scroll containers pay **0 bytes**
+//! of state; only up to [`MAX_ACTIVE_SCROLL_ENTRIES`] concurrently animating or stretched containers
+//! live in the fixed-capacity [`PooledScrollPhysics`] pool.
+//!
+//! ![Native View Engine SVG & Motion Pipeline](https://nativeview.org/assets/docs/module-svg-motion.svg)
+//!
+//! ## Quick Start
+//!
+//! Use a platform preset via [`PlatformScrollPhysics`] or compose custom boundary, fling, snap,
+//! and wheel policies with [`ComposedScrollBehavior`]:
+//!
+//! ```rust
+//! use nativeview_scroll_physics::{
+//!     ComposedScrollBehavior, DetentSnap, ExponentialDecayFling, InstantWheel,
+//!     PlatformScrollPhysics, RubberBandBoundary, ScrollBehavior, ScrollPhysicsProfile, SnapQuery,
+//!     SpringReturn,
+//! };
+//!
+//! // Ready-to-install platform preset (Apple, Android, Windows, or Linux).
+//! let engine = PlatformScrollPhysics::apple();
+//! assert_eq!(engine.profile(), ScrollPhysicsProfile::Apple);
+//!
+//! // Or compose a custom bottom-sheet physics behavior with inline detents.
+//! let sheet = ComposedScrollBehavior::new()
+//!     .with_boundary(RubberBandBoundary::default())
+//!     .with_fling(ExponentialDecayFling::default())
+//!     .with_snap(DetentSnap::new(&[0.0, 280.0, 640.0]))
+//!     .with_wheel(InstantWheel)
+//!     .with_spring(SpringReturn::apple());
+//!
+//! let target = sheet.snap_target(SnapQuery {
+//!     position: 240.0,
+//!     velocity: 120.0,
+//!     projected_position: 310.0,
+//!     viewport: 640.0,
+//!     max_offset: 640.0,
+//! });
+//! assert_eq!(target, Some(280.0));
+//! ```
+//!
+//! ## Key Types & Functions
+//!
+//! - [`PooledScrollPhysics`] & [`PlatformScrollPhysics`] — zero-allocation fixed-pool
+//!   `ScrollPhysicsEngine` parameterized by any [`ScrollBehavior`].
+//! - [`ScrollPhysicsProfile`] — tuned presets for `Apple`, `Android`, `Windows`, and `Linux`.
+//! - [`ComposedScrollBehavior`] — static combinator for [`BoundaryPhysics`], [`FlingPhysics`],
+//!   [`SnapPhysics`], [`WheelPhysics`], and [`SpringReturn`].
+//! - [`ScrollPhysics`] (`nv.scroll_physics`) — sparse per-container override table (`0 B` when absent).
+//! - [`install_platform_scroll_physics`] — installs [`PlatformScrollPhysics::platform_default`] onto
+//!   a `LaidOutScene`.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 mod axis;
 mod behavior;

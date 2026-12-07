@@ -1,45 +1,74 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-tv`
 
-Standalone opt-in TV input module (`packages/modules/tv`, **Capability Module layer**): spatial focus engine, remote / web key normalizer, gamepad repeater, and title-safe overscan calculator for D-Pad, Siri Remote, TV remote, and gamepad navigation.
+[![crates.io](https://img.shields.io/crates/v/nativeview-tv.svg)](https://crates.io/crates/nativeview-tv)
+[![docs.rs](https://docs.rs/nativeview-tv/badge.svg)](https://docs.rs/nativeview-tv)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Public API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `SpatialFocusEngine` keyed by `nativeview_store::NodeId` (dense reused arena, explicit `with_next` overrides incl. self-pinning, bounded-LRU per-group focus memory, eligible-only modal traps that pull stray focus in, wrap-around, viewport-first initial focus, `would_admit` pre-check), `SpatialFocusNode`, `SpatialFocusGroupId`, `RemoteInput` / `FocusOutcome`
-- `RemoteAction` (`#[repr(u8)]`, dense `code()` / `from_code()`, W3C `key_name()`, `auto_repeats()`), `FocusDirection`, `DecimalDigit`
-- `map_web_tv_key` + `WebTvPlatform` (HbbTV / Tizen / webOS / Android TV & Fire TV / Xbox / PlayStation) + `TextInputContext`
-- `RepeatThrottle` (non-repeating actions never repeat), `GamepadRepeater` (dominant-axis stick with press / release hysteresis), `SpatialRect`, `ScrollRegion`, `ScrollAdjustment`, `TvOverscanInsets`
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-tv) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/tv)
+
+Spatial D-Pad / Gamepad focus navigation, TV remote key normalization, and title-safe
+overscan geometry for [Native View Engine](https://docs.rs/nativeview).
+
+`nativeview-tv` brings 10-foot living-room ergonomics to NativeView apps across Apple tvOS,
+Android TV / Fire TV, Tizen, webOS, HbbTV, Xbox, PlayStation, and desktop hosts. Its
+zero-allocation [`SpatialFocusEngine`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=SpatialFocusEngine) pairs geometric directional scoring with explicit
+neighbor overrides, bounded per-group focus memory, modal focus traps, and auto-repeat
+throttling.
+
+![Native View Engine Platform Host Integration](https://nativeview.org/assets/docs/module-platform-host.svg)
+
+## Quick Start
+
+Navigate focus across a 2D shelf, compute title-safe overscan insets, and normalize a TV
+browser `KeyboardEvent`:
 
 ```rust
+use nativeview_store::NodeId;
 use nativeview_tv::{
-    map_web_tv_key, FocusOutcome, NodeId, RemoteInput, RemoteTimestampUs, SpatialFocusEngine,
-    SpatialFocusNode, SpatialRect, WebKeyInput, WebTvPlatform,
+    map_web_tv_key, FocusDirection, RemoteAction, SpatialFocusEngine, SpatialFocusNode,
+    SpatialRect, TvOverscanInsets, WebKeyInput, WebTvPlatform,
 };
 
 let mut engine = SpatialFocusEngine::new();
-for i in 0..3 {
-    let rect = SpatialRect::new(i as f32 * 120.0, 0.0, 100.0, 80.0);
-    engine.register(SpatialFocusNode::new(NodeId::new(i + 1, 0), rect));
-}
+let left = NodeId::from_raw(1).unwrap();
+let right = NodeId::from_raw(2).unwrap();
+engine.register_all([
+    SpatialFocusNode::new(left, SpatialRect::new(0.0, 0.0, 200.0, 120.0)),
+    SpatialFocusNode::new(right, SpatialRect::new(240.0, 0.0, 200.0, 120.0)),
+]);
+assert!(engine.set_focus(left));
+assert_eq!(engine.move_focus(FocusDirection::Right), Some(right));
 
-// A Tizen remote's "Right" arrives as a plain W3C key; Back arrives as legacy keyCode 10009.
-let platform = WebTvPlatform::from_user_agent("Mozilla/5.0 (SMART-TV; Linux; Tizen 6.5)");
-let right = WebKeyInput { key: "ArrowRight", code: "ArrowRight", key_code: 39, ..Default::default() };
-let action = map_web_tv_key(platform, &right).expect("D-Pad key");
-let outcome = engine.handle_input(RemoteInput { action, repeat: false, timestamp_us: RemoteTimestampUs(0) });
-assert_eq!(outcome, FocusOutcome::Moved(NodeId::new(1, 0)));
+let safe = TvOverscanInsets::STANDARD_1080P_DP.safe_rect(960.0, 540.0);
+assert_eq!((safe.width, safe.height), (864.0, 486.0));
 
-let back = WebKeyInput { key: "Unidentified", key_code: 10009, ..Default::default() };
-assert_eq!(map_web_tv_key(platform, &back), Some(nativeview_tv::RemoteAction::Back));
+let ev = WebKeyInput { key: "Unidentified", key_code: 10009, ..WebKeyInput::default() };
+assert_eq!(map_web_tv_key(WebTvPlatform::Tizen, &ev), Some(RemoteAction::Back));
 ```
 
-## Dependency Invariants
+## Feature Flags
 
-- **Depends on**: `nativeview-store` (for `NodeId`) only.
-- **Must NOT depend on**: `nv-backend-*`, `web-sys`, `skia-safe`, `serde_json`, or `hosts/*`. Browser glue lives in `packages/modules/tv/web` (`nativeview-tv-web`).
+| Feature | Enables |
+| :--- | :--- |
+| `runtime` *(default)* | `runtime_input::TvRuntimeInput` and `TvBackCallback` adapters for `SurfaceRuntime`. |
 
-## Verification
+## Key Types & Modules
 
-```bash
-cargo test -p nativeview-tv                       # incl. thread-local CountingAlloc 0-alloc guards
-cargo bench -p nativeview-tv --bench bench     # spatial_move_500_focusables, map_web_tv_key
-```
+- [`spatial_focus`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=spatial_focus) ([`SpatialFocusEngine`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=SpatialFocusEngine), [`SpatialFocusNode`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=SpatialFocusNode), [`FocusOutcome`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=FocusOutcome)) —
+  deterministic 2D spatial focus engine with group LRU memory and modal focus traps.
+- [`spatial_policy`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=spatial_policy) ([`SpatialFocusPolicy`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=SpatialFocusPolicy), [`SpatialFocusOverrides`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=SpatialFocusOverrides)) — `FocusTraversalPolicy`
+  decorator plugging spatial navigation into `nativeview-layout`.
+- [`action`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=action) ([`RemoteAction`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=RemoteAction), [`FocusDirection`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=FocusDirection), [`DecimalDigit`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=DecimalDigit)) — dense `u8` remote action vocabulary.
+- [`web_keys`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=web_keys) ([`map_web_tv_key`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=map_web_tv_key), [`WebTvPlatform`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=WebTvPlatform)) — zero-allocation TV browser key normalizer.
+- [`gamepad`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=gamepad) ([`GamepadRepeater`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=GamepadRepeater), [`GamepadFrame`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=GamepadFrame)) — W3C standard-gamepad edge/repeat mapper.
+- [`overscan`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=overscan) ([`TvOverscanInsets`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=TvOverscanInsets)) & [`geometry`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=geometry) ([`SpatialRect`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=SpatialRect), [`ScrollRegion`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=ScrollRegion)) —
+  title-safe area and scroll-into-view geometry.
+- [`throttle`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=throttle) ([`RepeatThrottle`](https://docs.rs/nativeview-tv/latest/nativeview_tv/?search=RepeatThrottle)) — fixed-table per-action auto-repeat rate limiter.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

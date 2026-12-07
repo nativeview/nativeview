@@ -56,8 +56,9 @@ pub const fn standard_gamepad_button(index: u32) -> Option<RemoteAction> {
 pub struct GamepadFrame {
     /// Bit `i` set when standard button `i` is pressed.
     pub pressed: u32,
-    /// Left stick (`axes[0]`, `axes[1]`), `-1.0..=1.0`, +y pointing down.
+    /// Left stick horizontal axis (`axes[0]`), `-1.0..=1.0`, +x pointing right.
     pub axis_x: f32,
+    /// Left stick vertical axis (`axes[1]`), `-1.0..=1.0`, +y pointing down.
     pub axis_y: f32,
 }
 
@@ -111,6 +112,7 @@ pub struct GamepadRepeater {
 }
 
 impl GamepadRepeater {
+    /// Creates an idle [`GamepadRepeater`] with no held buttons.
     pub const fn new() -> Self {
         Self {
             held: 0,

@@ -4,11 +4,24 @@ use crate::geometry::SpatialRect;
 
 /// TV title-safe overscan insets (5% per edge by default: `48dp` horizontal and `27dp` vertical
 /// on a standard `960x540dp` / 1080p@2x television viewport, or `96px` / `54px` at 1.0x).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_tv::TvOverscanInsets;
+///
+/// let insets = TvOverscanInsets::for_viewport(1920.0, 1080.0, TvOverscanInsets::DEFAULT_OVERSCAN_RATIO);
+/// assert_eq!(insets, TvOverscanInsets::STANDARD_TVOS_1080P);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TvOverscanInsets {
+    /// Top safe-area inset in logical pixels.
     pub top: f32,
+    /// Right safe-area inset in logical pixels.
     pub right: f32,
+    /// Bottom safe-area inset in logical pixels.
     pub bottom: f32,
+    /// Left safe-area inset in logical pixels.
     pub left: f32,
 }
 

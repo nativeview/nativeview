@@ -24,21 +24,30 @@ use crate::throttle::RepeatThrottle;
 
 /// Logical focus group identifier (e.g. sidebar, hero banner, horizontal shelf, modal dialog).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct SpatialFocusGroupId(pub u32);
+pub struct SpatialFocusGroupId(
+    /// Raw group identifier value.
+    pub u32,
+);
 
 /// Focusable layout node registered with [`SpatialFocusEngine`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpatialFocusNode {
+    /// Unique `NodeId` of the focusable element.
     pub id: NodeId,
+    /// Axis-aligned layout rectangle in logical surface coordinates.
     pub rect: SpatialRect,
+    /// Optional focus group for bounded LRU focus restoration.
     pub group: Option<SpatialFocusGroupId>,
+    /// When `true`, the node is ineligible to receive focus.
     pub disabled: bool,
+    /// When `true`, confines focus navigation inside this node's group/modal scope.
     pub traps_focus: bool,
     /// Explicit neighbors indexed by [`FocusDirection::slot`]; [`NodeId::NULL`] means geometric.
     pub next: [NodeId; 4],
 }
 
 impl SpatialFocusNode {
+    /// Creates an enabled, untrapped focusable node at `rect` with geometric neighbors.
     #[inline]
     pub const fn new(id: NodeId, rect: SpatialRect) -> Self {
         Self {
@@ -51,18 +60,21 @@ impl SpatialFocusNode {
         }
     }
 
+    /// Assigns the logical focus group for per-group LRU restoration.
     #[inline]
     pub const fn with_group(mut self, group: SpatialFocusGroupId) -> Self {
         self.group = Some(group);
         self
     }
 
+    /// Marks the node disabled or enabled for focus eligibility.
     #[inline]
     pub const fn with_disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
     }
 
+    /// Marks whether this node participates in a modal focus trap.
     #[inline]
     pub const fn with_traps_focus(mut self, traps_focus: bool) -> Self {
         self.traps_focus = traps_focus;
@@ -85,14 +97,19 @@ impl SpatialFocusNode {
 /// Monotonic microsecond timestamp carried on [`RemoteInput`].
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct RemoteTimestampUs(pub u64);
+pub struct RemoteTimestampUs(
+    /// Monotonic timestamp in microseconds.
+    pub u64,
+);
 
 impl RemoteTimestampUs {
+    /// Wraps a raw microsecond timestamp.
     #[inline]
     pub const fn new(us: u64) -> Self {
         Self(us)
     }
 
+    /// Returns the raw microsecond count.
     #[inline]
     pub const fn as_u64(self) -> u64 {
         self.0
@@ -109,9 +126,11 @@ impl From<u64> for RemoteTimestampUs {
 /// Timestamped input fed to [`SpatialFocusEngine::handle_input`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RemoteInput {
+    /// Decoded remote/gamepad action.
     pub action: RemoteAction,
     /// `true` for OS auto-repeat of a held key.
     pub repeat: bool,
+    /// Monotonic event timestamp in microseconds.
     pub timestamp_us: RemoteTimestampUs,
 }
 
@@ -155,31 +174,37 @@ pub struct SpatialFocusEngine {
 }
 
 impl SpatialFocusEngine {
+    /// Creates an empty [`SpatialFocusEngine`] with default repeat throttling and wrap-around off.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Builder toggle enabling or disabling directional wrap-around at container edges.
     #[inline]
     pub fn with_wrap_axis(mut self, wrap: bool) -> Self {
         self.wrap_axis = wrap;
         self
     }
 
+    /// Enables or disables directional wrap-around at container edges.
     #[inline]
     pub fn set_wrap_axis(&mut self, wrap: bool) {
         self.wrap_axis = wrap;
     }
 
+    /// Returns whether directional wrap-around is currently enabled.
     #[inline]
     pub fn wrap_axis(&self) -> bool {
         self.wrap_axis
     }
 
+    /// Returns a shared reference to the per-action [`RepeatThrottle`].
     #[inline]
     pub fn throttle(&self) -> &RepeatThrottle {
         &self.throttle
     }
 
+    /// Returns a mutable reference to the per-action [`RepeatThrottle`].
     #[inline]
     pub fn throttle_mut(&mut self) -> &mut RepeatThrottle {
         &mut self.throttle
@@ -213,6 +238,7 @@ impl SpatialFocusEngine {
         self.nodes.push(node);
     }
 
+    /// Inserts every node yielded by `nodes` via [`Self::register`].
     pub fn register_all<I: IntoIterator<Item = SpatialFocusNode>>(&mut self, nodes: I) {
         for node in nodes {
             self.register(node);
@@ -256,6 +282,7 @@ impl SpatialFocusEngine {
         self.throttle.reset();
     }
 
+    /// Looks up a registered node by its exact [`NodeId`].
     #[inline]
     pub fn node(&self, id: NodeId) -> Option<&SpatialFocusNode> {
         self.position(id).map(|pos| &self.nodes[pos])
@@ -267,21 +294,25 @@ impl SpatialFocusEngine {
         &self.nodes
     }
 
+    /// Returns the number of currently registered focusable nodes.
     #[inline]
     pub fn len(&self) -> usize {
         self.nodes.len()
     }
 
+    /// Returns `true` when no focusable nodes are registered.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
 
+    /// Returns the currently focused [`NodeId`], if any.
     #[inline]
     pub fn focused(&self) -> Option<NodeId> {
         self.focused
     }
 
+    /// Returns the most recently focused node remembered for `group`, if still cached.
     #[inline]
     pub fn last_focused_in_group(&self, group: SpatialFocusGroupId) -> Option<NodeId> {
         self.group_memory
@@ -301,6 +332,7 @@ impl SpatialFocusEngine {
         }
     }
 
+    /// Clears the currently focused node without erasing group memory.
     #[inline]
     pub fn clear_focus(&mut self) {
         self.focused = None;

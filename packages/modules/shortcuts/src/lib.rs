@@ -1,9 +1,63 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-//! Standalone declarative keyboard shortcuts capability module (`nv.shortcuts`).
+//! Declarative, priority-scoped keyboard shortcuts (`nv.shortcuts`) for
+//! [Native View Engine](https://docs.rs/nativeview).
 //!
-//! Owns the sparse 1-word [`Shortcuts`] table, the flat-buffer [`ShortcutBindings`] resource
-//! (`nv.res.shortcut_bindings`), the zero-allocation priority-scoped [`ShortcutRegistry`], and
-//! the [`ActiveShortcuts`] store-synced `preventDefault()` cache.
+//! `nativeview-shortcuts` provides a sparse 1-word [`Shortcuts`] table attached only to root
+//! shortcut providers (`0 B` on all other nodes), a flat [`ShortcutBindings`] word-buffer resource,
+//! a zero-allocation priority-scoped [`ShortcutRegistry`], and [`ActiveShortcuts`] for synchronous
+//! `preventDefault()` checks across native desktop and web hosts.
+//!
+//! ![Native View Engine UI & Theme Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//!
+//! ## Quick Start
+//!
+//! Register scoped shortcuts, format platform-idiomatic hints (`⌘K` vs `Ctrl+K`), and resolve key
+//! events with zero allocations:
+//!
+//! ```rust
+//! use nativeview_shortcuts::{
+//!     ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutInput, ShortcutRegistry, ShortcutSpec,
+//! };
+//!
+//! let mut reg = ShortcutRegistry::new();
+//! let global = reg.push_scope(0, true, false);
+//! let cmd_k = ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK)
+//!     .allow_in_text_input();
+//! let id = reg.register(global, cmd_k);
+//!
+//! let mut hint = String::new();
+//! cmd_k.format_into(PlatformKeyStyle::Apple, &mut hint);
+//! assert_eq!(hint, "⌘K");
+//!
+//! let input = ShortcutInput {
+//!     key: "k",
+//!     code: "KeyK",
+//!     meta: true,
+//!     in_text_input: true,
+//!     ..ShortcutInput::default()
+//! };
+//! assert_eq!(reg.resolve(&input, PlatformKeyStyle::Apple), Some(id));
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Enables |
+//! | :--- | :--- |
+//! | `runtime` | `runtime_interceptor::ShortcutsRuntimeInterceptor` and `install_shortcuts_runtime` for `SurfaceRuntime`. |
+//!
+//! ## Key Types & Modules
+//!
+//! - [`Shortcuts`] (`nv.shortcuts`) & [`ShortcutBindings`] — sparse table and flat resource
+//!   publishing active [`PackedShortcutRule`]s to hosts.
+//! - [`ShortcutRegistry`], [`ShortcutSpec`], [`KeyTrigger`], & [`ShortcutInput`] — priority-scoped
+//!   binding registry with IME-safe, zero-allocation resolution.
+//! - [`keys`] ([`ModFlags`], [`PhysicalKeyCode`], [`NamedShortcutKey`], [`PlatformKeyStyle`]) —
+//!   portable W3C key/modifier vocabulary.
+//! - [`ActiveShortcuts`] — incremental store-synced cache for synchronous `preventDefault()`.
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod bindings;
 pub mod keys;
@@ -32,6 +86,7 @@ use nativeview_store::{ChangeSet, NodeStore, NvTable, Res, TableStorage};
 #[derive(NvTable)]
 #[nv_table(name = "nv.shortcuts", storage = "sparse", flags = "publish")]
 pub struct Shortcuts {
+    /// Flat resource handle listing currently active [`PackedShortcutRule`]s in dispatch order.
     #[effect(events)]
     pub bindings: Res<ShortcutBindings>,
 }
@@ -54,26 +109,31 @@ pub struct ActiveShortcuts {
 }
 
 impl ActiveShortcuts {
+    /// Creates an empty [`ActiveShortcuts`] cache.
     #[inline]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Returns the cached active rules in priority dispatch order.
     #[inline]
     pub fn rules(&self) -> &[PackedShortcutRule] {
         &self.rules
     }
 
+    /// Returns `true` when no active shortcut rules are cached.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty()
     }
 
+    /// Returns the number of cached active shortcut rules.
     #[inline]
     pub fn len(&self) -> usize {
         self.rules.len()
     }
 
+    /// Clears all cached rules while retaining allocated capacity.
     #[inline]
     pub fn clear(&mut self) {
         self.rules.clear();

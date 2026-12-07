@@ -94,6 +94,7 @@ impl WebTvPlatform {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum TextInputContext {
+    /// Focus is not inside a text-editing control.
     #[default]
     None,
     /// `<input>` text-like controls: caret keys, Enter, and digits stay with the control;
@@ -104,6 +105,7 @@ pub enum TextInputContext {
 }
 
 impl TextInputContext {
+    /// Classifies focus context from `(in_text_input, multiline)` booleans.
     #[inline]
     pub const fn from_flags(in_text_input: bool, multiline: bool) -> Self {
         match (in_text_input, multiline) {
@@ -142,12 +144,17 @@ impl TextInputContext {
 /// Borrowed view of one `keydown` event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WebKeyInput<'a> {
+    /// W3C `KeyboardEvent.key` value.
     pub key: &'a str,
+    /// W3C `KeyboardEvent.code` physical key identifier.
     pub code: &'a str,
+    /// Legacy numeric `KeyboardEvent.keyCode`.
     pub key_code: u32,
+    /// Whether an IME composition session is active.
     pub is_composing: bool,
     /// Ctrl, Meta, or Alt held: the key belongs to an application / OS shortcut.
     pub command_modifier: bool,
+    /// Active text-editing context determining which keys pass through to inputs.
     pub text_input: TextInputContext,
 }
 
