@@ -53,7 +53,7 @@ inline constexpr const char* kScrollOwnerProperty = "nvScrollOwner";
 void view_hover(QtNodeView* view, NvInteractionEvent kind, QPointF pos);
 void view_focus(QtNodeView* view, bool focused);
 /// Dispatches `KeyDown` / `KeyUp` from `view` (walking up to key-subscribed ancestors); may destroy `view`.
-void view_key(QtNodeView* view, NvInteractionEvent kind, const QKeyEvent& event, bool composing);
+bool view_key(QtNodeView* view, NvInteractionEvent kind, const QKeyEvent& event, bool composing);
 /// Press / link activation (node-local point); may destroy the view: touch nothing afterwards.
 void view_activate(QtNodeView* view, QPointF pos);
 
@@ -221,7 +221,7 @@ class NvQtWidget::Impl final : public QtHost {
   void update_native_semantics(uint32_t node_id, const std::function<void(NodeSemantics&)>& fn) override;
   void forward_native_hover(uint32_t node_id, NvInteractionEvent kind, QPointF pos) override;
   void forward_native_focus(uint32_t node_id, bool focused) override;
-  void forward_native_key(uint32_t node_id, NvInteractionEvent kind, const QKeyEvent& event, bool composing) override;
+  bool forward_native_key(uint32_t node_id, NvInteractionEvent kind, const QKeyEvent& event, bool composing) override;
   // Top layer (WidgetTopLayer.cpp).
   class PressFilter;
   void install_top_layer();

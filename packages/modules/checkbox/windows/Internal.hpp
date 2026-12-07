@@ -28,6 +28,7 @@ class WinCheckboxComponent final : public nv::win::WinNativeViewComponent, publi
     nv::win_child::FontKey font_key;
     std::string label_sent;
     uint8_t state_sent = static_cast<uint8_t>(NV_CHECKBOX_STATE_UNCHECKED);
+    bool rtl_sent = false;
     bool enabled_sent = true;
     bool props_synced = false;
     nv::win_child::PlacementState placement;

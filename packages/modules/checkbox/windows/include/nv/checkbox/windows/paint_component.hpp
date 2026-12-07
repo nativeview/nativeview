@@ -16,7 +16,8 @@ namespace nv::checkbox_windows {
 
 #if defined(_WIN32)
 bool render_checkbox_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, const D2D1_RECT_F& bounds,
-                            const checkbox::CheckboxEntry& entry) noexcept;
+                            const checkbox::CheckboxEntry& entry, ID2D1Factory* factory = nullptr,
+                            ID2D1StrokeStyle* round_stroke = nullptr) noexcept;
 #endif
 
 }  // namespace nv::checkbox_windows

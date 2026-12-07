@@ -131,6 +131,30 @@ inline constexpr int kSliderIntRange = 10000;
   return quantize_slider_value(static_cast<float>(raw), lo, hi, step);
 }
 
+/// Computes a safe integer single-step increment in `[1, range]` without `std::lround` overflow UB.
+[[nodiscard]] inline int slider_int_single_step(float min, float max, float step,
+                                                int range = kSliderIntRange) noexcept {
+  if (range <= 0) return 1;
+  const auto [lo, hi] = normalize_slider_bounds(min, max);
+  const double span = static_cast<double>(hi) - static_cast<double>(lo);
+  if (!std::isfinite(span) || span <= 0.0 || !std::isfinite(step) || step <= 0.0f) {
+    return std::max(1, range / 100);
+  }
+  const double ratio = std::clamp(static_cast<double>(step) / span, 0.0, 1.0);
+  const long scaled = std::lround(ratio * static_cast<double>(range));
+  return static_cast<int>(std::clamp<long>(scaled, 1L, static_cast<long>(range)));
+}
+
+/// Computes a safe integer page-step increment in `[max(1, range / 10), range]` without overflow.
+[[nodiscard]] inline int slider_int_page_step(float min, float max, float step,
+                                              int range = kSliderIntRange) noexcept {
+  if (range <= 0) return 1;
+  const long single = static_cast<long>(slider_int_single_step(min, max, step, range));
+  const long ten_steps = std::min<long>(single * 10L, static_cast<long>(range));
+  const long min_page = std::max<long>(1L, static_cast<long>(range / 10));
+  return static_cast<int>(std::clamp<long>(ten_steps, min_page, static_cast<long>(range)));
+}
+
 /// Lightweight per-node paint snapshot for Qt Quick and Windows Direct2D fallback painters.
 struct SliderEntry {
   float value = 0.0f;
@@ -138,6 +162,7 @@ struct SliderEntry {
   float max = 100.0f;
   bool disabled = false;
   bool vertical = false;
+  bool rtl = false;
   std::optional<host::Rgba> tint;
   bool has_explicit_bg = false;
   bool has_explicit_opacity = false;
@@ -169,8 +194,8 @@ struct SliderGeometry {
   const float alpha_scale = (entry.disabled && !entry.has_explicit_opacity) ? 0.5f : 1.0f;
   const float frac = slider_fraction(entry.value, entry.min, entry.max);
   const float thumb_d = std::min({policy_thumb_diameter_px(), w, h});
-  const float thumb_r = std::max(thumb_d * 0.5f, 1.0f);
-  const float rail_thick = std::max(std::min(policy_rail_thickness_px(), thumb_d), 1.0f);
+  const float thumb_r = thumb_d * 0.5f;
+  const float rail_thick = std::min(policy_rail_thickness_px(), thumb_d);
 
   SliderGeometry g{};
   g.rail_radius = rail_thick * 0.5f;
@@ -182,18 +207,22 @@ struct SliderGeometry {
   g.thumb_border_color = host::scale_rgba_alpha(policy_thumb_border_color(), alpha_scale);
 
   if (entry.vertical) {
+    // Vertical sliders are always bottom=min, top=max regardless of RTL.
     const float cx = w * 0.5f;
     const float rail_x = cx - rail_thick * 0.5f;
     const float travel = std::max(h - thumb_d, 0.0f);
-    const float cy = thumb_r + travel * (1.0f - frac);
-    const float inactive_h = std::clamp(cy, 0.0f, h);
+    const float cy = travel > 0.0f ? (thumb_r + travel * (1.0f - frac)) : (h * 0.5f);
+    const float rail_start = thumb_r;
+    const float rail_end = h - thumb_r;
+
+    const float inactive_h = std::max(0.0f, cy - rail_start);
     g.draw_inactive = !entry.has_explicit_bg && inactive_h > 0.0f;
     g.inactive_x = rail_x;
-    g.inactive_y = 0.0f;
+    g.inactive_y = rail_start;
     g.inactive_w = rail_thick;
     g.inactive_h = inactive_h;
 
-    const float fill_h = std::clamp(h - cy, 0.0f, h);
+    const float fill_h = std::max(0.0f, rail_end - cy);
     g.draw_fill = fill_h > 0.0f;
     g.fill_x = rail_x;
     g.fill_y = cy;
@@ -205,20 +234,40 @@ struct SliderGeometry {
     const float cy = h * 0.5f;
     const float rail_y = cy - rail_thick * 0.5f;
     const float travel = std::max(w - thumb_d, 0.0f);
-    const float cx = thumb_r + travel * frac;
-    const float inactive_w = std::clamp(w - cx, 0.0f, w);
-    g.draw_inactive = !entry.has_explicit_bg && inactive_w > 0.0f;
-    g.inactive_x = cx;
-    g.inactive_y = rail_y;
-    g.inactive_w = inactive_w;
-    g.inactive_h = rail_thick;
+    const float rail_start = thumb_r;
+    const float rail_end = w - thumb_r;
+    const float eff_frac = entry.rtl ? (1.0f - frac) : frac;
+    const float cx = travel > 0.0f ? (thumb_r + travel * eff_frac) : (w * 0.5f);
 
-    const float fill_w = std::clamp(cx, 0.0f, w);
-    g.draw_fill = fill_w > 0.0f;
-    g.fill_x = 0.0f;
-    g.fill_y = rail_y;
-    g.fill_w = fill_w;
-    g.fill_h = rail_thick;
+    if (entry.rtl) {
+      const float inactive_w = std::max(0.0f, cx - rail_start);
+      g.draw_inactive = !entry.has_explicit_bg && inactive_w > 0.0f;
+      g.inactive_x = rail_start;
+      g.inactive_y = rail_y;
+      g.inactive_w = inactive_w;
+      g.inactive_h = rail_thick;
+
+      const float fill_w = std::max(0.0f, rail_end - cx);
+      g.draw_fill = fill_w > 0.0f;
+      g.fill_x = cx;
+      g.fill_y = rail_y;
+      g.fill_w = fill_w;
+      g.fill_h = rail_thick;
+    } else {
+      const float inactive_w = std::max(0.0f, rail_end - cx);
+      g.draw_inactive = !entry.has_explicit_bg && inactive_w > 0.0f;
+      g.inactive_x = cx;
+      g.inactive_y = rail_y;
+      g.inactive_w = inactive_w;
+      g.inactive_h = rail_thick;
+
+      const float fill_w = std::max(0.0f, cx - rail_start);
+      g.draw_fill = fill_w > 0.0f;
+      g.fill_x = rail_start;
+      g.fill_y = rail_y;
+      g.fill_w = fill_w;
+      g.fill_h = rail_thick;
+    }
     g.thumb_cx = cx;
     g.thumb_cy = cy;
   }
@@ -234,6 +283,7 @@ struct SliderResolvedState {
   bool disabled = false;
   bool core_disabled = false;
   bool vertical = false;
+  bool rtl = false;
   std::string label;
   std::optional<host::Rgba> tint;
   bool has_visual_children = false;
@@ -244,6 +294,10 @@ struct SliderResolvedState {
   [[nodiscard]] std::pair<float, float> normalized_bounds() const noexcept {
     return normalize_slider_bounds(min, max);
   }
+  [[nodiscard]] bool has_degenerate_range() const noexcept {
+    const auto [lo, hi] = normalized_bounds();
+    return hi <= lo;
+  }
   [[nodiscard]] float quantized_value() const noexcept { return quantize_slider_value(value, min, max, step); }
   [[nodiscard]] float fraction() const noexcept { return slider_fraction(quantized_value(), min, max); }
   [[nodiscard]] int to_int_pos(int range = kSliderIntRange) const noexcept {
@@ -252,14 +306,22 @@ struct SliderResolvedState {
   [[nodiscard]] float from_int_pos(int pos, int range = kSliderIntRange) const noexcept {
     return slider_int_to_value(pos, min, max, step, range);
   }
+  [[nodiscard]] int int_single_step(int range = kSliderIntRange) const noexcept {
+    return slider_int_single_step(min, max, step, range);
+  }
+  [[nodiscard]] int int_page_step(int range = kSliderIntRange) const noexcept {
+    return slider_int_page_step(min, max, step, range);
+  }
 
-  [[nodiscard]] constexpr SliderEntry to_paint_entry() const noexcept {
+  [[nodiscard]] SliderEntry to_paint_entry() const noexcept {
+    const auto [lo, hi] = normalized_bounds();
     return SliderEntry{
-        value,
-        min,
-        max,
+        quantized_value(),
+        lo,
+        hi,
         effective_disabled(),
         vertical,
+        rtl,
         tint,
         style.visual_background.has_value(),
         style.has_explicit_opacity,
@@ -286,6 +348,7 @@ struct SliderResolvedState {
   out.step = r.f32(NV_TABLE_SLIDER_STEP);
   out.disabled = r.boolean(NV_TABLE_SLIDER_DISABLED);
   out.vertical = r.boolean(NV_TABLE_SLIDER_VERTICAL);
+  out.rtl = scene.is_rtl(node_index);
   out.label.assign(r.str(NV_TABLE_SLIDER_LABEL, scene));
   out.tint = r.opt_color(NV_TABLE_SLIDER_TINT);
   out.has_visual_children = host::has_visual_children(scene, node_index);

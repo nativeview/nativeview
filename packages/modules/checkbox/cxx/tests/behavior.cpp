@@ -160,6 +160,8 @@ void test_scene_resolution_and_deferral() {
   facts.top_layer_states.assign(kCap, 0u);
   facts.box_kinds.assign(kCap, NV_BOX_KIND_BOX);
   facts.box_kinds[7u] = NV_BOX_KIND_NONE;
+  facts.layout_direction.assign(kCap, NV_LAYOUT_DIR_LTR);
+  facts.layout_direction[3u] = NV_LAYOUT_DIR_RTL;
   facts.bind(sv);
 
   const auto reader = nv::host::SceneReader::open(&sv);
@@ -181,11 +183,12 @@ void test_scene_resolution_and_deferral() {
   assert(s3.style.text_color.has_value() && s3.style.text_color->packed == custom_fg.packed);
   assert(s3.style.font_size.has_value() && std::fabs(*s3.style.font_size - 16.0f) < 1e-4f);
   assert(s3.style.font_weight.has_value() && *s3.style.font_weight == 600u);
+  assert(s3.rtl);
   assert(checkbox_subtag(*reader, 3u) == 0u);
 
   CheckboxResolvedState s4;
   assert(resolve_checkbox_state(*reader, tables, *tbl, 4u, s4));
-  assert(s4.is_checked() && s4.defer_to_children() && checkbox_subtag(*reader, 4u) == 1u);
+  assert(s4.is_checked() && !s4.rtl && s4.defer_to_children() && checkbox_subtag(*reader, 4u) == 1u);
 
   CheckboxResolvedState s6;
   assert(resolve_checkbox_state(*reader, tables, *tbl, 6u, s6));

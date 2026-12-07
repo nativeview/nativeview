@@ -5,12 +5,15 @@
 #include <nv/slider/nv_slider_tables.generated.h>
 #include <nv/slider/state.hpp>
 
+#include <QFocusEvent>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QPalette>
 #include <QPointer>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QString>
+#include <QWheelEvent>
 #include <QWidget>
 
 #include <algorithm>
@@ -89,10 +92,46 @@ class NvSliderWidget final : public nv::qt_util::NvForwardingWidget<QSlider, Sli
     if (nav && entry_->dirty_since_commit) on_commit();
   }
 
+  void mouseReleaseEvent(QMouseEvent* event) override {
+    const QPointer<NvSliderWidget> self(this);
+    QSlider::mouseReleaseEvent(event);
+    if (self.isNull() || entry_ == nullptr) return;
+    if (entry_->dirty_since_commit) on_commit();
+  }
+
+  void wheelEvent(QWheelEvent* event) override {
+    const QPointer<NvSliderWidget> self(this);
+    QSlider::wheelEvent(event);
+    if (self.isNull() || entry_ == nullptr) return;
+    if (entry_->dirty_since_commit) on_commit();
+  }
+
+  void focusOutEvent(QFocusEvent* event) override {
+    const QPointer<NvSliderWidget> self(this);
+    NvForwardingWidget<QSlider, SliderWidgetEntry>::focusOutEvent(event);
+    if (self.isNull() || entry_ == nullptr) return;
+    if (entry_->dirty_since_commit) on_commit();
+  }
+
  private:
+  void reconcile_position() {
+    if (entry_ == nullptr) return;
+    const int want_pos = entry_->state.to_int_pos();
+    if (value() != want_pos) {
+      entry_->syncing = true;
+      const QSignalBlocker blocker(this);
+      setValue(want_pos);
+      entry_->syncing = false;
+    }
+  }
+
   void on_value_changed(int pos) {
     const QPointer<NvSliderWidget> self(this);
-    if (entry_ == nullptr || entry_->syncing || entry_->host == nullptr || entry_->state.effective_disabled()) return;
+    if (entry_ == nullptr || entry_->syncing || entry_->host == nullptr) return;
+    if (entry_->state.effective_disabled() || entry_->state.has_degenerate_range()) {
+      reconcile_position();
+      return;
+    }
     const float qv = entry_->state.from_int_pos(pos);
     entry_->last_emitted = qv;
     entry_->dirty_since_commit = true;
@@ -100,19 +139,24 @@ class NvSliderWidget final : public nv::qt_util::NvForwardingWidget<QSlider, Sli
     const uint32_t id = entry_->id;
     const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(qv), 0u, 0u, 0u, 0u, 0u};
     (void)host->dispatch_table_event(NV_TABLE_SLIDER_KEY, id, NV_SLIDER_EVENT_CHANGE, words);
-    (void)self;
+    if (!self.isNull() && entry_ != nullptr) reconcile_position();
   }
 
   void on_commit() {
     const QPointer<NvSliderWidget> self(this);
-    if (entry_ == nullptr || entry_->syncing || entry_->host == nullptr || entry_->state.effective_disabled()) return;
-    const float qv = entry_->dirty_since_commit ? entry_->last_emitted : entry_->state.from_int_pos(value());
+    if (entry_ == nullptr || entry_->syncing || entry_->host == nullptr || !entry_->dirty_since_commit) return;
+    if (entry_->state.effective_disabled() || entry_->state.has_degenerate_range()) {
+      entry_->dirty_since_commit = false;
+      reconcile_position();
+      return;
+    }
+    const float qv = entry_->last_emitted;
     entry_->dirty_since_commit = false;
     QtHost* const host = entry_->host;
     const uint32_t id = entry_->id;
     const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(qv), 0u, 0u, 0u, 0u, 0u};
     (void)host->dispatch_table_event(NV_TABLE_SLIDER_KEY, id, NV_SLIDER_EVENT_COMMIT, words);
-    (void)self;
+    if (!self.isNull() && entry_ != nullptr) reconcile_position();
   }
 };
 
@@ -172,39 +216,35 @@ class QtWidgetSliderComponent final : public QtWidgetNativeViewComponent {
       e.state = next;
       e.synced = true;
 
+      const bool enabled = !e.state.effective_disabled() && !e.state.has_degenerate_range();
       if (!e.has_visual_children && !e.slider.isNull()) {
         QSlider& sl = *e.slider;
         const Qt::Orientation want_orient = e.state.vertical ? Qt::Vertical : Qt::Horizontal;
+        const Qt::LayoutDirection want_dir = e.state.rtl ? Qt::RightToLeft : Qt::LeftToRight;
         const int want_pos = e.state.to_int_pos();
         {
           e.syncing = true;
           const QSignalBlocker blocker(&sl);
           if (sl.orientation() != want_orient) sl.setOrientation(want_orient);
+          if (sl.layoutDirection() != want_dir) sl.setLayoutDirection(want_dir);
           if (sl.minimum() != 0 || sl.maximum() != nv::slider::kSliderIntRange) {
             sl.setRange(0, nv::slider::kSliderIntRange);
           }
           if (sl.value() != want_pos) sl.setValue(want_pos);
-          const auto [lo, hi] = e.state.normalized_bounds();
-          const double span = static_cast<double>(hi) - static_cast<double>(lo);
-          int step_int = nv::slider::kSliderIntRange / 100;
-          if (span > 0.0 && std::isfinite(e.state.step) && e.state.step > 0.0f) {
-            step_int = std::max(1, static_cast<int>(std::lround((static_cast<double>(e.state.step) / span) *
-                                                                static_cast<double>(nv::slider::kSliderIntRange))));
-          }
-          sl.setSingleStep(step_int);
-          sl.setPageStep(std::max(step_int * 10, nv::slider::kSliderIntRange / 10));
+          sl.setSingleStep(e.state.int_single_step());
+          sl.setPageStep(e.state.int_page_step());
           e.syncing = false;
         }
+        // Always enforce enabled state outside `if (changed)` so `WidgetReconciler::apply_semantics`
+        // cannot overwrite `Slider::disabled` when only `Accessibility` mutates.
+        if (sl.isEnabled() != enabled) sl.setEnabled(enabled);
         if (changed) {
-          const bool enabled = !e.state.effective_disabled();
-          if (sl.isEnabled() != enabled) sl.setEnabled(enabled);
           nv::qt_util::apply_accent_palette(sl, e.default_palette, e.state.tint);
           const QString css = slider_style_sheet(e.state);
           if (sl.styleSheet() != css) sl.setStyleSheet(css);
         }
-      } else if (changed) {
-        const bool enabled = !e.state.effective_disabled();
-        if (e.widget->isEnabled() != enabled) e.widget->setEnabled(enabled);
+      } else if (e.widget->isEnabled() != enabled) {
+        e.widget->setEnabled(enabled);
       }
 
       if (ctx.host != nullptr) {
@@ -220,8 +260,8 @@ class QtWidgetSliderComponent final : public QtWidgetNativeViewComponent {
           s.value_now = qv;
           s.orientation =
               static_cast<uint8_t>(e.state.vertical ? NV_ARIA_ORIENTATION_VERTICAL : NV_ARIA_ORIENTATION_HORIZONTAL);
-          s.focusable = !e.state.effective_disabled();
-          s.disabled = e.state.effective_disabled();
+          s.focusable = enabled;
+          s.disabled = !enabled;
         });
       }
     }

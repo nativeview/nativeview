@@ -137,6 +137,7 @@ class QtWidgetCheckboxComponent final : public QtWidgetNativeViewComponent {
       e.state = next;
       e.synced = true;
 
+      const bool enabled = !e.state.effective_disabled();
       if (!e.has_visual_children && !e.checkbox.isNull()) {
         QCheckBox& cb = *e.checkbox;
         const Qt::CheckState want = to_qt_check_state(e.state.state);
@@ -144,9 +145,12 @@ class QtWidgetCheckboxComponent final : public QtWidgetNativeViewComponent {
           const QSignalBlocker blocker(&cb);
           cb.setCheckState(want);
         }
+        // Always enforce enabled state outside `if (changed)` so `WidgetReconciler::apply_semantics`
+        // cannot overwrite `Checkbox::disabled` when only `Accessibility` mutates.
+        if (cb.isEnabled() != enabled) cb.setEnabled(enabled);
         if (changed) {
-          const bool enabled = !e.state.effective_disabled();
-          if (cb.isEnabled() != enabled) cb.setEnabled(enabled);
+          const Qt::LayoutDirection want_dir = e.state.rtl ? Qt::RightToLeft : Qt::LeftToRight;
+          if (cb.layoutDirection() != want_dir) cb.setLayoutDirection(want_dir);
           const QString text = nv::qt::scene_string(e.state.label);
           if (cb.text() != text) cb.setText(text);
           nv::qt_util::apply_control_font(cb, e.default_font, e.state.style.font_family, e.state.style.font_size,
@@ -155,9 +159,8 @@ class QtWidgetCheckboxComponent final : public QtWidgetNativeViewComponent {
           const QString css = checkbox_style_sheet(e.state);
           if (cb.styleSheet() != css) cb.setStyleSheet(css);
         }
-      } else if (changed) {
-        const bool enabled = !e.state.effective_disabled();
-        if (e.widget->isEnabled() != enabled) e.widget->setEnabled(enabled);
+      } else if (e.widget->isEnabled() != enabled) {
+        e.widget->setEnabled(enabled);
       }
 
       if (ctx.host != nullptr) {

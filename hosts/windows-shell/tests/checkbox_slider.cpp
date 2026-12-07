@@ -79,6 +79,11 @@ void test_win_checkbox_native_state() {
   flush(host);
   NV_CHECK(!nv::checkbox_windows::checkbox_state(host.visual_tree(), kCb)->effective_disabled());
 
+  // RTL layout direction resolves cleanly on `WinCheckboxComponent`.
+  w.set(kCb, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL);
+  flush(host);
+  NV_CHECK(nv::checkbox_windows::checkbox_state(host.visual_tree(), kCb)->rtl);
+
   // Visual child toggles `defer_to_children`; `display: none` clears it.
   w.create(kChild);
   sized(w, kChild, 16.0f, 16.0f);
@@ -151,12 +156,38 @@ void test_win_slider_native_state() {
   }
   NV_CHECK(saw_change && saw_commit);
 
-  // Vertical flip + ancestor disabled.
+  // UIA `SetNumericValue` quantizes `63.0` (step 5) -> `65.0f` and dispatches `Change` + `Commit`.
+  const size_t before_uia = app.events.size();
+  const WinNativeA11yAction set_num{WinA11yActionKind::SetNumericValue, 63.0, 0u, 0u, {}};
+  NV_CHECK(host.visual_tree().handle_native_a11y_action(kSl, set_num));
+  bool uia_change = false, uia_commit = false;
+  for (size_t i = before_uia; i < app.events.size(); ++i) {
+    if (app.events[i].ev.node == kSl && app.events[i].ev.table == NV_TABLE_SLIDER_KEY) {
+      const auto v = nv::slider::decode_f32_bits(app.events[i].ev.payload[0]);
+      if (app.events[i].ev.event == NV_SLIDER_EVENT_CHANGE && v && std::fabs(*v - 65.0f) < 1e-4f) uia_change = true;
+      if (app.events[i].ev.event == NV_SLIDER_EVENT_COMMIT && v && std::fabs(*v - 65.0f) < 1e-4f) uia_commit = true;
+    }
+  }
+  NV_CHECK(uia_change && uia_commit);
+
+  // RTL + overflow-safe `step >> span` + quantized `to_paint_entry()`.
+  w.set(kSl, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL);
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_STEP, 1e30f);
+  flush(host);
+  const auto* s_rtl = nv::slider_windows::slider_state(host.visual_tree(), kSl);
+  NV_CHECK(s_rtl != nullptr && s_rtl->rtl && s_rtl->int_single_step() == 10000 && s_rtl->int_page_step() == 10000);
+  NV_CHECK(std::fabs(s_rtl->to_paint_entry().value - 0.0f) < 1e-4f);
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_STEP, 5.0f);
+
+  // Vertical flip + ancestor disabled (and UIA `SetNumericValue` is suppressed while disabled).
   w.set(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_VERTICAL, 1u);
   w.set(kParent, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, 1u);
   flush(host);
   const auto* s1 = nv::slider_windows::slider_state(host.visual_tree(), kSl);
   NV_CHECK(s1 != nullptr && s1->vertical && s1->core_disabled && s1->effective_disabled());
+  const size_t before_dis_uia = app.events.size();
+  NV_CHECK(host.visual_tree().handle_native_a11y_action(kSl, set_num));
+  NV_CHECK(app.events.size() == before_dis_uia);
 
   // Child deferral + detach.
   w.create(kChild);

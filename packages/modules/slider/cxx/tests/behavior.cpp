@@ -70,29 +70,82 @@ void test_policy_codec_and_range_math() {
   assert(slider_value_to_int(100.0f, 0.0f, 100.0f) == 10000);
   assert(slider_int_to_value(2340, 0.0f, 100.0f, 5.0f) == 25.0f);
   assert(slider_int_to_value(10000, 0.0f, 10.0f, 3.0f) == 10.0f);
+
+  // Overflow-safe integer single/page stepping (`step >> span`, huge `f32::MAX`, degenerate bounds).
+  assert(slider_int_single_step(0.0f, 100.0f, 5.0f) == 500);
+  assert(slider_int_page_step(0.0f, 100.0f, 5.0f) == 5000);
+  assert(slider_int_single_step(0.0f, 1e-6f, fmax) == kSliderIntRange);
+  assert(slider_int_page_step(0.0f, 1e-6f, fmax) == kSliderIntRange);
+  assert(slider_int_single_step(0.0f, 1.0f, 1e30f) == kSliderIntRange);
+  assert(slider_int_page_step(0.0f, 1.0f, 1e30f) == kSliderIntRange);
+  assert(slider_int_single_step(10.0f, 10.0f, 5.0f) == kSliderIntRange / 100);
+  assert(slider_int_page_step(10.0f, 10.0f, 5.0f) == kSliderIntRange / 10);
+  assert(slider_int_single_step(-fmax, fmax, 1.0f) >= 1 && slider_int_single_step(-fmax, fmax, 1.0f) <= kSliderIntRange);
 }
 
 void test_geometry_and_scene_resolution() {
-  // Horizontal & vertical fallback geometry.
+  // Horizontal LTR & RTL fallback geometry + zero rail bleed at endpoints.
   SliderEntry h_entry{};
-  h_entry.value = 50.0f;
+  h_entry.value = 25.0f;
   h_entry.min = 0.0f;
   h_entry.max = 100.0f;
-  const auto gh = compute_slider_geometry(h_entry, 160.0f, 28.0f);
-  assert(gh.has_value() && gh->draw_inactive && gh->draw_fill && gh->draw_thumb_border);
-  assert(std::fabs(gh->thumb_cx - 80.0f) < 1e-4f && std::fabs(gh->thumb_cy - 14.0f) < 1e-4f);
+  const auto gh_ltr = compute_slider_geometry(h_entry, 160.0f, 28.0f);
+  assert(gh_ltr.has_value() && gh_ltr->draw_inactive && gh_ltr->draw_fill && gh_ltr->draw_thumb_border);
+  // Thumb at 25% of travel (10 + 140 * 0.25 = 45), rail starts at thumb_r = 10.
+  assert(std::fabs(gh_ltr->thumb_cx - 45.0f) < 1e-4f && std::fabs(gh_ltr->thumb_cy - 14.0f) < 1e-4f);
+  assert(std::fabs(gh_ltr->fill_x - 10.0f) < 1e-4f && std::fabs(gh_ltr->fill_w - 35.0f) < 1e-4f);
+  assert(std::fabs(gh_ltr->inactive_x - 45.0f) < 1e-4f && std::fabs(gh_ltr->inactive_w - 105.0f) < 1e-4f);
 
+  // Horizontal RTL mirrors thumb and fill to the right half (10 + 140 * 0.75 = 115).
+  SliderEntry h_rtl = h_entry;
+  h_rtl.rtl = true;
+  const auto gh_rtl = compute_slider_geometry(h_rtl, 160.0f, 28.0f);
+  assert(gh_rtl.has_value() && gh_rtl->draw_fill && gh_rtl->draw_inactive);
+  assert(std::fabs(gh_rtl->thumb_cx - 115.0f) < 1e-4f);
+  assert(std::fabs(gh_rtl->fill_x - 115.0f) < 1e-4f && std::fabs(gh_rtl->fill_w - 35.0f) < 1e-4f);
+  assert(std::fabs(gh_rtl->inactive_x - 10.0f) < 1e-4f && std::fabs(gh_rtl->inactive_w - 105.0f) < 1e-4f);
+
+  // Endpoint zero-bleed: at 0%, fill does NOT draw a stub under translucent thumb.
+  SliderEntry at_zero = h_entry;
+  at_zero.value = 0.0f;
+  at_zero.disabled = true;
+  const auto g0 = compute_slider_geometry(at_zero, 160.0f, 28.0f);
+  assert(g0.has_value() && !g0->draw_fill && g0->draw_inactive);
+
+  // Tight 1x1 bounds: centered thumb (0.5, 0.5), radius 0.5, zero rail bleed.
+  const auto g_tight = compute_slider_geometry(h_entry, 1.0f, 1.0f);
+  assert(g_tight.has_value());
+  assert(std::fabs(g_tight->thumb_cx - 0.5f) < 1e-5f && std::fabs(g_tight->thumb_cy - 0.5f) < 1e-5f);
+  assert(std::fabs(g_tight->thumb_r - 0.5f) < 1e-5f);
+  assert(!g_tight->draw_fill && !g_tight->draw_inactive && !g_tight->draw_thumb_border);
+
+  // Vertical stays bottom=min / top=max even when `rtl == true`.
   SliderEntry v_entry = h_entry;
   v_entry.vertical = true;
+  v_entry.rtl = true;
   v_entry.value = 100.0f;  // top of vertical slider
   v_entry.disabled = true;
   const auto gv = compute_slider_geometry(v_entry, 28.0f, 160.0f);
   assert(gv.has_value() && std::fabs(gv->thumb_cx - 14.0f) < 1e-4f);
-  assert(gv->thumb_cy < 20.0f);
+  assert(std::fabs(gv->thumb_cy - 10.0f) < 1e-4f && !gv->draw_inactive && gv->draw_fill);
   assert(gv->fill_color.a() == 128u);
 
   v_entry.defer_to_children = true;
   assert(!compute_slider_geometry(v_entry, 28.0f, 160.0f).has_value());
+
+  // `to_paint_entry()` emits quantized value and normalized (lo, hi) bounds.
+  SliderResolvedState unquant{};
+  unquant.value = 23.0f;
+  unquant.min = 100.0f;
+  unquant.max = 0.0f;
+  unquant.step = 5.0f;
+  unquant.rtl = true;
+  const SliderEntry pe = unquant.to_paint_entry();
+  assert(pe.value == 25.0f && pe.min == 0.0f && pe.max == 100.0f && pe.rtl);
+  SliderResolvedState degen{};
+  degen.min = 42.0f;
+  degen.max = 42.0f;
+  assert(degen.has_degenerate_range());
 
   // Synthetic scene decoding.
   const std::string slab = "VolumeGainCustom";
@@ -163,6 +216,8 @@ void test_geometry_and_scene_resolution() {
   facts.top_layer_states.assign(kCap, 0u);
   facts.box_kinds.assign(kCap, NV_BOX_KIND_BOX);
   facts.box_kinds[7u] = NV_BOX_KIND_NONE;
+  facts.layout_direction.assign(kCap, NV_LAYOUT_DIR_LTR);
+  facts.layout_direction[6u] = NV_LAYOUT_DIR_RTL;
   facts.bind(sv);
 
   const auto reader = nv::host::SceneReader::open(&sv);
@@ -186,7 +241,7 @@ void test_geometry_and_scene_resolution() {
 
   SliderResolvedState s6;
   assert(resolve_slider_state(*reader, tables, *tbl, 6u, s6));
-  assert(!s6.defer_to_children() && slider_subtag(*reader, 6u) == 0u);
+  assert(!s6.defer_to_children() && s6.rtl && slider_subtag(*reader, 6u) == 0u);
   assert(s6.to_int_pos() == 2500);
 
   SliderPaintState paint_state;

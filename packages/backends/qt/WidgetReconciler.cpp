@@ -117,38 +117,43 @@ void view_focus(QtNodeView* view, bool focused) {
   (void)view->host->dispatch_focus(view->id, focused);
 }
 
-void view_key(QtNodeView* view, NvInteractionEvent kind, const QKeyEvent& event, bool composing) {
-  if (view == nullptr || view->sem.disabled) return;
+bool view_key(QtNodeView* view, NvInteractionEvent kind, const QKeyEvent& event, bool composing) {
+  if (view == nullptr || view->sem.disabled) return false;
+  const uint32_t bit = host::event_set_bit(kind);
   if (view->host->virtual_focused_node_ != 0u) {
     const MappedQtKey mapped = map_qt_key(event, composing);
-    if (!mapped.key.empty()) {
-      (void)view->host->dispatch_key(view->host->virtual_focused_node_, kind, mapped.key, mapped.code, mapped.flags, mapped.key_code);
-    }
-    return;
+    if (mapped.key.empty()) return false;
+    const QtNodeView* vv = view->host->find(view->host->virtual_focused_node_);
+    const bool listened = vv != nullptr && !vv->sem.disabled && (vv->interaction_events & bit) != 0u;
+    const bool dispatched = view->host->dispatch_key(view->host->virtual_focused_node_, kind, mapped.key, mapped.code,
+                                                     mapped.flags, mapped.key_code);
+    return listened || dispatched;
   }
   // An unaccepted key propagates to the ancestor widgets: the focused descendant view already
   // forwarded it (the app bubbles it), so an ancestor view never forwards it again.
   if (const QWidget* fw = view->widget->window()->focusWidget();
       fw != nullptr && view->widget->isAncestorOf(fw) && node_id_at_or_above(fw) != view->id) {
-    return;
+    return false;
   }
   const MappedQtKey mapped = map_qt_key(event, composing);
-  if (mapped.key.empty()) return;
-  const uint32_t bit = host::event_set_bit(kind);
+  if (mapped.key.empty()) return false;
   // A close-request key always reaches the app (the runtime closes the overlay when unconsumed).
   uint32_t target = kind == NV_INTERACTION_EVENT_KEY_DOWN && host::is_close_request_key(mapped.key) ? view->id : 0u;
+  bool listener_owned = false;
   for (QWidget* w = view->widget; w != nullptr; w = w->parentWidget()) {
     const QVariant prop = w->property(kNodeIdProperty);
     if (!prop.isValid()) continue;
     if (QtNodeView* candidate = view->host->find(static_cast<uint32_t>(prop.toULongLong()))) {
-      if (!candidate->sem.disabled && (candidate->interaction_events & bit) != 0u && candidate->id != target) {
+      if (!candidate->sem.disabled && (candidate->interaction_events & bit) != 0u) {
         target = candidate->id;
+        listener_owned = true;
         break;
       }
     }
   }
-  if (target == 0u) return;
-  (void)view->host->dispatch_key(target, kind, mapped.key, mapped.code, mapped.flags, mapped.key_code);
+  if (target == 0u) return false;
+  const bool dispatched = view->host->dispatch_key(target, kind, mapped.key, mapped.code, mapped.flags, mapped.key_code);
+  return listener_owned || dispatched;
 }
 
 void NvQtWidget::Impl::update_native_semantics(uint32_t node_id, const std::function<void(NodeSemantics&)>& fn) {
@@ -173,9 +178,10 @@ void NvQtWidget::Impl::forward_native_focus(uint32_t node_id, bool focused) {
   if (QtNodeView* v = find(node_id)) view_focus(v, focused);
 }
 
-void NvQtWidget::Impl::forward_native_key(uint32_t node_id, NvInteractionEvent kind, const QKeyEvent& event,
-                                           bool composing) {
-  if (QtNodeView* v = find(node_id)) view_key(v, kind, event, composing);
+bool NvQtWidget::Impl::forward_native_key(uint32_t node_id, NvInteractionEvent kind, const QKeyEvent& event,
+                                          bool composing) {
+  QtNodeView* v = find(node_id);
+  return v != nullptr && view_key(v, kind, event, composing);
 }
 
 void NvQtWidget::Impl::on_native_scroll(QtNodeView& v) {

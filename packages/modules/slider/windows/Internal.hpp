@@ -24,8 +24,11 @@ class WinSliderComponent final : public nv::win::WinNativeViewComponent, public 
     HBRUSH bg_brush = nullptr;
     uint32_t bg_brush_rgba = 0u;
     bool vertical_sent = false;
+    bool rtl_sent = false;
     bool enabled_sent = true;
     int pos_sent = -1;
+    bool dirty_since_commit = false;
+    float last_emitted = 0.0f;
     bool props_synced = false;
     nv::win_child::PlacementState placement;
 #endif
@@ -58,6 +61,8 @@ class WinSliderComponent final : public nv::win::WinNativeViewComponent, public 
   void detach_native_children() noexcept override;
   bool handle_parent_message(nv::win::WinNativeSyncContext& ctx, uint32_t msg, uintptr_t wparam,
                              intptr_t lparam, intptr_t* out_result) override;
+  bool handle_a11y_action(nv::win::WinNativeSyncContext& ctx, uint32_t node_id,
+                          const nv::win::WinNativeA11yAction& action) override;
 
   // --- Introspection ---------------------------------------------------------------------------
   [[nodiscard]] size_t count() const noexcept { return entries_.size(); }
@@ -71,8 +76,9 @@ class WinSliderComponent final : public nv::win::WinNativeViewComponent, public 
   void erase_entry(uint32_t id);
 
 #if defined(_WIN32)
-  void create_hwnd(uint32_t node_id, Entry& e, bool vertical);
+  void create_hwnd(uint32_t node_id, Entry& e, bool vertical, bool rtl);
   void update_hwnd(Entry& e, const nv::win::PaintFrame& frame, float scale);
+  void reconcile_pos(Entry& e, bool force = false) noexcept;
   bool on_scroll(WPARAM wparam, LPARAM lparam);
   static LRESULT CALLBACK control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR node_id,
                                        DWORD_PTR self_ptr);

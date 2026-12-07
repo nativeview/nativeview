@@ -138,10 +138,15 @@ class NvForwardingWidget : public Base {
  protected:
   void keyPressEvent(QKeyEvent* event) override {
     const QPointer<NvForwardingWidget> self(this);
+    bool handled = false;
     if (entry_ != nullptr && entry_->host != nullptr) {
-      entry_->host->forward_native_key(entry_->id, NV_INTERACTION_EVENT_KEY_DOWN, *event, false);
+      handled = entry_->host->forward_native_key(entry_->id, NV_INTERACTION_EVENT_KEY_DOWN, *event, false);
     }
     if (self.isNull()) return;
+    if (handled) {
+      event->accept();
+      return;
+    }
     Base::keyPressEvent(event);
   }
 
@@ -203,10 +208,15 @@ class NvFocusableDeferredContainer final : public NvForwardingWidget<QWidget, En
  protected:
   void keyPressEvent(QKeyEvent* event) override {
     const QPointer<NvFocusableDeferredContainer> self(this);
+    bool handled = false;
     if (this->entry_ != nullptr && this->entry_->host != nullptr) {
-      this->entry_->host->forward_native_key(this->entry_->id, NV_INTERACTION_EVENT_KEY_DOWN, *event, false);
+      handled = this->entry_->host->forward_native_key(this->entry_->id, NV_INTERACTION_EVENT_KEY_DOWN, *event, false);
     }
     if (self.isNull() || this->entry_ == nullptr) return;
+    if (handled) {
+      event->accept();
+      return;
+    }
     const int k = event->key();
     if (!event->isAutoRepeat() && (k == Qt::Key_Space || k == Qt::Key_Return || k == Qt::Key_Enter) &&
         this->entry_->host != nullptr && !this->entry_->state.effective_disabled()) {

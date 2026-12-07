@@ -150,6 +150,7 @@ struct CheckboxResolvedState {
   bool core_disabled = false;
   std::string label;
   std::optional<host::Rgba> tint;
+  bool rtl = false;
   bool has_visual_children = false;
   host::ControlStyleOverrides style;
 
@@ -189,6 +190,7 @@ struct CheckboxResolvedState {
   out.disabled = r.boolean(NV_TABLE_CHECKBOX_DISABLED);
   out.label.assign(r.str(NV_TABLE_CHECKBOX_LABEL, scene));
   out.tint = r.opt_color(NV_TABLE_CHECKBOX_TINT);
+  out.rtl = scene.is_rtl(node_index);
   out.has_visual_children = host::has_visual_children(scene, node_index);
   out.core_disabled = host::is_subtree_disabled(scene, tables.interaction, node_index);
   host::read_control_style_overrides(scene, tables, node_index, out.style);

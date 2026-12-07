@@ -151,6 +151,7 @@ class GtkCheckboxComponent final : public GtkNativeViewComponent {
                                        e.state.label.empty() ? nullptr : e.state.label.c_str());
           }
         }
+        gtk_widget_set_direction(e.widget, e.state.rtl ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR);
         gtk_widget_set_sensitive(e.widget, e.state.effective_disabled() ? FALSE : TRUE);
         css_.set_rule(it.id, build_checkbox_css_rule(e.css_class, e.state, e.has_visual_children));
       }

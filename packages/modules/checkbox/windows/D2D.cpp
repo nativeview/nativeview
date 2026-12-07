@@ -9,7 +9,8 @@ namespace nv::checkbox_windows {
 
 #if defined(_WIN32)
 bool render_checkbox_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, const D2D1_RECT_F& bounds,
-                            const checkbox::CheckboxEntry& entry) noexcept {
+                            const checkbox::CheckboxEntry& entry, ID2D1Factory* factory,
+                            ID2D1StrokeStyle* round_stroke) noexcept {
   if (rt == nullptr || brush == nullptr || !std::isfinite(bounds.left) || !std::isfinite(bounds.top)) return false;
   const float w = bounds.right - bounds.left;
   const float h = bounds.bottom - bounds.top;
@@ -47,13 +48,34 @@ bool render_checkbox_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, 
   if (geom->active) {
     brush->SetColor(to_d2d(geom->glyph_color));
     if (geom->is_checked) {
-      rt->DrawLine(D2D1::Point2F(geom->p0x, geom->p0y), D2D1::Point2F(geom->p1x, geom->p1y), brush,
-                   geom->glyph_stroke_width);
-      rt->DrawLine(D2D1::Point2F(geom->p1x, geom->p1y), D2D1::Point2F(geom->p2x, geom->p2y), brush,
-                   geom->glyph_stroke_width);
+      bool drew_path = false;
+      if (factory != nullptr) {
+        ID2D1PathGeometry* path = nullptr;
+        if (SUCCEEDED(factory->CreatePathGeometry(&path)) && path != nullptr) {
+          ID2D1GeometrySink* sink = nullptr;
+          if (SUCCEEDED(path->Open(&sink)) && sink != nullptr) {
+            sink->BeginFigure(D2D1::Point2F(geom->p0x, geom->p0y), D2D1_FIGURE_BEGIN_HOLLOW);
+            sink->AddLine(D2D1::Point2F(geom->p1x, geom->p1y));
+            sink->AddLine(D2D1::Point2F(geom->p2x, geom->p2y));
+            sink->EndFigure(D2D1_FIGURE_END_OPEN);
+            if (SUCCEEDED(sink->Close())) {
+              rt->DrawGeometry(path, brush, geom->glyph_stroke_width, round_stroke);
+              drew_path = true;
+            }
+            sink->Release();
+          }
+          path->Release();
+        }
+      }
+      if (!drew_path) {
+        rt->DrawLine(D2D1::Point2F(geom->p0x, geom->p0y), D2D1::Point2F(geom->p1x, geom->p1y), brush,
+                     geom->glyph_stroke_width, round_stroke);
+        rt->DrawLine(D2D1::Point2F(geom->p1x, geom->p1y), D2D1::Point2F(geom->p2x, geom->p2y), brush,
+                     geom->glyph_stroke_width, round_stroke);
+      }
     } else {
       rt->DrawLine(D2D1::Point2F(geom->p0x, geom->p0y), D2D1::Point2F(geom->p1x, geom->p1y), brush,
-                   geom->glyph_stroke_width);
+                   geom->glyph_stroke_width, round_stroke);
     }
   }
 
@@ -67,6 +89,8 @@ namespace {
 
 class WinCheckboxPaintComponent final : public nv::win::WinPaintComponent {
  public:
+  ~WinCheckboxPaintComponent() override { prune_resources(); }
+
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_CHECKBOX_DESC.key; }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_visual() const noexcept override { return true; }
@@ -84,9 +108,21 @@ class WinCheckboxPaintComponent final : public nv::win::WinPaintComponent {
     if (ctx.native_overlay_active) return false;
     const checkbox::CheckboxEntry* e = state_.find(node_id);
     if (e == nullptr) return false;
+    if (ctx.factory != cached_factory_) {
+      if (round_stroke_ != nullptr) {
+        round_stroke_->Release();
+        round_stroke_ = nullptr;
+      }
+      cached_factory_ = ctx.factory;
+      if (cached_factory_ != nullptr) {
+        const D2D1_STROKE_STYLE_PROPERTIES props = D2D1::StrokeStyleProperties(
+            D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
+        (void)cached_factory_->CreateStrokeStyle(&props, nullptr, 0u, &round_stroke_);
+      }
+    }
     const D2D1_RECT_F bounds = D2D1::RectF(content_rect.x, content_rect.y, content_rect.x + content_rect.width,
                                            content_rect.y + content_rect.height);
-    return render_checkbox_to_d2d(ctx.rt, ctx.brush, bounds, *e);
+    return render_checkbox_to_d2d(ctx.rt, ctx.brush, bounds, *e, ctx.factory, round_stroke_);
 #else
     (void)ctx;
     (void)node_id;
@@ -97,8 +133,22 @@ class WinCheckboxPaintComponent final : public nv::win::WinPaintComponent {
 
   void clear() noexcept override { state_.clear(); }
 
+  void prune_resources() noexcept override {
+#if defined(_WIN32)
+    if (round_stroke_ != nullptr) {
+      round_stroke_->Release();
+      round_stroke_ = nullptr;
+    }
+    cached_factory_ = nullptr;
+#endif
+  }
+
  private:
   checkbox::CheckboxPaintState state_;
+#if defined(_WIN32)
+  ID2D1Factory* cached_factory_ = nullptr;
+  ID2D1StrokeStyle* round_stroke_ = nullptr;
+#endif
 };
 
 }  // namespace

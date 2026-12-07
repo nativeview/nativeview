@@ -15,10 +15,12 @@
 
 #include <QCheckBox>
 #include <QCoreApplication>
+#include <QFocusEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPalette>
 #include <QSlider>
+#include <QWheelEvent>
 #include <QtGlobal>
 
 #include <cmath>
@@ -110,6 +112,45 @@ void test_qt_widget_checkbox_behavior() {
   NV_CHECK(count_presses(before_mouse) == 1u);
   NV_CHECK(cb->checkState() == Qt::PartiallyChecked);
 
+  // Keyboard single-activation when `KeyDown` listener is attached (mirrors `NativeCheckbox`):
+  // Space dispatches `KeyDown` once and does NOT also trigger `QCheckBox::nextCheckState()` -> `Press`.
+  subscribe(w, kCb, {NV_INTERACTION_EVENT_PRESS, NV_INTERACTION_EVENT_KEY_DOWN});
+  flush(host);
+  const size_t before_kd = app.events.size();
+  QKeyEvent cb_space_down(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
+  QKeyEvent cb_space_up(QEvent::KeyRelease, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
+  QCoreApplication::sendEvent(cb, &cb_space_down);
+  QCoreApplication::sendEvent(cb, &cb_space_up);
+  size_t kd_count = 0u;
+  for (size_t i = before_kd; i < app.events.size(); ++i) {
+    if (app.events[i].ev.node == kCb && app.events[i].ev.table == NV_TABLE_INTERACTION_KEY &&
+        app.events[i].ev.event == static_cast<uint32_t>(NV_INTERACTION_EVENT_KEY_DOWN)) {
+      ++kd_count;
+    }
+  }
+  NV_CHECK(kd_count == 1u && count_presses(before_kd) == 0u);
+  subscribe(w, kCb, {NV_INTERACTION_EVENT_PRESS});
+  flush(host);
+
+  // RTL layout direction propagates to `QCheckBox`.
+  w.set(kCb, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL);
+  flush(host);
+  NV_CHECK(cb->layoutDirection() == Qt::RightToLeft);
+  w.set(kCb, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_LTR);
+  flush(host);
+  NV_CHECK(cb->layoutDirection() == Qt::LeftToRight);
+
+  // `Checkbox::disabled` remains disabled even when only `nv.accessibility` mutates (`setEnabled` outside `if (changed)`).
+  w.set(kCb, NV_TABLE_CHECKBOX_DESC, NV_TABLE_CHECKBOX_DISABLED, 1u);
+  flush(host);
+  NV_CHECK(!cb->isEnabled());
+  (void)w.set_str(kCb, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_LABEL, "Updated a11y");
+  flush(host);
+  NV_CHECK(!cb->isEnabled());
+  w.set(kCb, NV_TABLE_CHECKBOX_DESC, NV_TABLE_CHECKBOX_DISABLED, 0u);
+  flush(host);
+  NV_CHECK(cb->isEnabled());
+
   // Ancestor disabled + direct disabled.
   w.set(kParent, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, 1u);
   flush(host);
@@ -189,33 +230,102 @@ void test_qt_widget_slider_behavior() {
   flush(host);
   NV_CHECK(sl->value() == 5000 && app.events.size() == before_sync);
 
-  // User valueChanged quantizes `6300` (63.0) -> `65.0` and emits `NV_SLIDER_EVENT_CHANGE`.
+  // User valueChanged quantizes `6300` (63.0) -> `65.0`, emits `NV_SLIDER_EVENT_CHANGE`,
+  // and snaps `QSlider` back to Rust's controlled `5000` when the app rejects the change.
+  const auto count_slider_ev = [&](size_t from, uint32_t ev_kind, float expected) {
+    size_t n = 0u;
+    for (size_t i = from; i < app.events.size(); ++i) {
+      if (app.events[i].ev.node == kSl && app.events[i].ev.table == NV_TABLE_SLIDER_KEY &&
+          app.events[i].ev.event == ev_kind) {
+        const auto v = nv::slider::decode_f32_bits(app.events[i].ev.payload[0]);
+        NV_CHECK(v.has_value() && std::fabs(*v - expected) < 1e-4f);
+        ++n;
+      }
+    }
+    return n;
+  };
   const size_t before_change = app.events.size();
   sl->setValue(6300);
-  bool saw_change = false;
-  for (size_t i = before_change; i < app.events.size(); ++i) {
-    if (app.events[i].ev.node == kSl && app.events[i].ev.table == NV_TABLE_SLIDER_KEY &&
-        app.events[i].ev.event == static_cast<uint32_t>(NV_SLIDER_EVENT_CHANGE)) {
-      const auto v = nv::slider::decode_f32_bits(app.events[i].ev.payload[0]);
-      NV_CHECK(v.has_value() && std::fabs(*v - 65.0f) < 1e-4f);
-      saw_change = true;
-    }
-  }
-  NV_CHECK(saw_change);
+  NV_CHECK(count_slider_ev(before_change, NV_SLIDER_EVENT_CHANGE, 65.0f) == 1u);
+  NV_CHECK(sl->value() == 5000);
 
-  // `sliderReleased()` emits `NV_SLIDER_EVENT_COMMIT` with `65.0f`.
+  // `sliderReleased()` emits `NV_SLIDER_EVENT_COMMIT` with `65.0f`; a second untouched `sliderReleased()` emits 0 commits.
   const size_t before_commit = app.events.size();
   emit sl->sliderReleased();
-  bool saw_commit = false;
-  for (size_t i = before_commit; i < app.events.size(); ++i) {
-    if (app.events[i].ev.node == kSl && app.events[i].ev.table == NV_TABLE_SLIDER_KEY &&
-        app.events[i].ev.event == static_cast<uint32_t>(NV_SLIDER_EVENT_COMMIT)) {
-      const auto v = nv::slider::decode_f32_bits(app.events[i].ev.payload[0]);
-      NV_CHECK(v.has_value() && std::fabs(*v - 65.0f) < 1e-4f);
-      saw_commit = true;
+  NV_CHECK(count_slider_ev(before_commit, NV_SLIDER_EVENT_COMMIT, 65.0f) == 1u);
+  const size_t before_noop_commit = app.events.size();
+  emit sl->sliderReleased();
+  NV_CHECK(count_slider_ev(before_noop_commit, NV_SLIDER_EVENT_COMMIT, 65.0f) == 0u);
+
+  // Trough-click (`mouseReleaseEvent`), wheel (`wheelEvent`), and focus loss (`focusOutEvent`) flush `Commit`.
+  sl->setValue(7200);
+  const size_t before_mrel = app.events.size();
+  QMouseEvent mrel(QEvent::MouseButtonRelease, QPointF(20.0, 14.0), sl->mapToGlobal(QPointF(20.0, 14.0)),
+                   Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+  QCoreApplication::sendEvent(sl, &mrel);
+  NV_CHECK(count_slider_ev(before_mrel, NV_SLIDER_EVENT_COMMIT, 70.0f) == 1u);
+
+  const size_t before_wheel = app.events.size();
+  QWheelEvent wheel(QPointF(80.0, 14.0), sl->mapToGlobal(QPointF(80.0, 14.0)), QPoint(0, 0), QPoint(0, 120),
+                    Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+  QCoreApplication::sendEvent(sl, &wheel);
+  size_t wheel_changes = 0u, wheel_commits = 0u;
+  for (size_t i = before_wheel; i < app.events.size(); ++i) {
+    if (app.events[i].ev.node == kSl && app.events[i].ev.table == NV_TABLE_SLIDER_KEY) {
+      if (app.events[i].ev.event == NV_SLIDER_EVENT_CHANGE) ++wheel_changes;
+      if (app.events[i].ev.event == NV_SLIDER_EVENT_COMMIT) ++wheel_commits;
     }
   }
-  NV_CHECK(saw_commit);
+  NV_CHECK(wheel_changes >= 1u && wheel_commits == 1u);
+
+  sl->setValue(8200);
+  const size_t before_fout = app.events.size();
+  QFocusEvent fout(QEvent::FocusOut, Qt::OtherFocusReason);
+  QCoreApplication::sendEvent(sl, &fout);
+  NV_CHECK(count_slider_ev(before_fout, NV_SLIDER_EVENT_COMMIT, 80.0f) == 1u);
+
+  // Keyboard single-step when `KeyDown` listener is attached (mirrors `NativeSlider`):
+  // ArrowRight dispatches `KeyDown` once and does NOT also step `QSlider` -> `NV_SLIDER_EVENT_CHANGE`.
+  subscribe(w, kSl, {NV_INTERACTION_EVENT_KEY_DOWN});
+  flush(host);
+  const size_t before_sk = app.events.size();
+  QKeyEvent right_down(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+  QKeyEvent right_up(QEvent::KeyRelease, Qt::Key_Right, Qt::NoModifier);
+  QCoreApplication::sendEvent(sl, &right_down);
+  QCoreApplication::sendEvent(sl, &right_up);
+  size_t sk_kd = 0u, sk_slider = 0u;
+  for (size_t i = before_sk; i < app.events.size(); ++i) {
+    if (app.events[i].ev.node == kSl && app.events[i].ev.table == NV_TABLE_INTERACTION_KEY &&
+        app.events[i].ev.event == static_cast<uint32_t>(NV_INTERACTION_EVENT_KEY_DOWN)) {
+      ++sk_kd;
+    }
+    if (app.events[i].ev.node == kSl && app.events[i].ev.table == NV_TABLE_SLIDER_KEY) ++sk_slider;
+  }
+  NV_CHECK(sk_kd == 1u && sk_slider == 0u);
+
+  // Overflow-safe `step >> span`, RTL layout direction, Accessibility-only disabled retention, and degenerate `min == max`.
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_STEP, 1e30f);
+  w.set(kSl, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL);
+  flush(host);
+  NV_CHECK(sl->singleStep() == 10000 && sl->pageStep() == 10000);
+  NV_CHECK(sl->layoutDirection() == Qt::RightToLeft);
+
+  w.set(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_DISABLED, 1u);
+  flush(host);
+  NV_CHECK(!sl->isEnabled());
+  (void)w.set_str(kSl, NV_TABLE_ACCESSIBILITY_DESC, NV_TABLE_ACCESSIBILITY_LABEL, "Gain a11y");
+  flush(host);
+  NV_CHECK(!sl->isEnabled());
+  w.set(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_DISABLED, 0u);
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_STEP, 5.0f);
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MIN, 20.0f);
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MAX, 20.0f);
+  flush(host);
+  NV_CHECK(!sl->isEnabled());
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MIN, 0.0f);
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MAX, 100.0f);
+  flush(host);
+  NV_CHECK(sl->isEnabled());
 
   // Vertical orientation flips `QSlider::orientation()` and a11y orientation.
   w.set(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_VERTICAL, 1u);

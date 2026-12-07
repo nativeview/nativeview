@@ -136,8 +136,9 @@ class QtQuickSliderComponent final : public QtQuickNativeViewComponent {
           s.value_now = qv;
           s.orientation =
               static_cast<uint8_t>(next.vertical ? NV_ARIA_ORIENTATION_VERTICAL : NV_ARIA_ORIENTATION_HORIZONTAL);
-          s.focusable = !next.effective_disabled();
-          s.disabled = next.effective_disabled();
+          const bool enabled = !next.effective_disabled() && !next.has_degenerate_range();
+          s.focusable = enabled;
+          s.disabled = !enabled;
         });
       }
     }

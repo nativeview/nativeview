@@ -287,16 +287,28 @@ inline void on_ncdestroy_cleanup(HWND hwnd, UINT_PTR node_id, const std::shared_
   }
 }
 
+/// True when `node_id` or an enabled ancestor subscribes to `kind` (`NV_INTERACTION_EVENT_KEY_DOWN` etc.).
+template <class Host>
+[[nodiscard]] inline bool node_listens_key(const Host& host, uint32_t node_id, NvInteractionEvent kind) noexcept {
+  const auto& tree = host.visual_tree();
+  for (const auto* v = tree.find(node_id); v != nullptr; v = tree.parent_in_layer(v)) {
+    if (v->interaction.disabled) return false;
+    if (v->wants(kind)) return true;
+  }
+  return false;
+}
+
 /// Shared Win32 subclass `WNDPROC` dispatcher for focus, Tab traversal, keyboard forwarding,
 /// optional Space/Enter activation (with auto-repeat guard), and `WM_NCDESTROY` cleanup.
+/// `comp_alive` is taken by value so synchronous teardown during dispatch never leaves a dangling ref.
 template <class Host, class HwndMap, class Map, class MapKeyFn>
 inline LRESULT handle_child_control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR node_id,
-                                         SUBCLASSPROC proc, const std::shared_ptr<std::atomic<bool>>& comp_alive,
+                                         SUBCLASSPROC proc, std::shared_ptr<std::atomic<bool>> comp_alive,
                                          Host* host, void (*on_tab)(void*, bool), void* window_user, HwndMap& by_hwnd,
                                          Map& entries, bool press_on_enter_space, MapKeyFn&& map_key) {
   const auto id = static_cast<uint32_t>(node_id);
   const auto host_alive = host != nullptr ? host->alive_token() : nullptr;
-  const auto node_alive = [&] {
+  const auto node_alive = [&, comp_alive, host_alive] {
     return comp_alive->load(std::memory_order_acquire) &&
            (host_alive == nullptr || host_alive->load(std::memory_order_acquire)) && host != nullptr &&
            entries.find(id) != entries.end() && ::IsWindow(hwnd);
@@ -328,8 +340,11 @@ inline LRESULT handle_child_control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPA
           }
           return 0;
         }
-        (void)host->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code);
+        const bool listened = node_listens_key(*host, id, NV_INTERACTION_EVENT_KEY_DOWN);
+        const bool dispatched =
+            host->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code);
         if (!node_alive()) return 0;
+        if (listened || dispatched) return 0;
         if (press_on_enter_space && (wparam == VK_RETURN || wparam == VK_SPACE) && no_cmd) {
           const bool is_repeat = (static_cast<uint64_t>(lparam) & (1ULL << 30u)) != 0u;
           if (!is_repeat) {

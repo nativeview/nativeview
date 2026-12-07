@@ -119,6 +119,14 @@ void test_gtk_checkbox_native_widget() {
   w.set(kCb, NV_TABLE_CHECKBOX_DESC, NV_TABLE_CHECKBOX_DISABLED, 0u);
   flush(host);
 
+  // RTL layout direction propagates to `GtkCheckButton`.
+  w.set(kCb, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL);
+  flush(host);
+  NV_CHECK(gtk_widget_get_direction(widget) == GTK_TEXT_DIR_RTL);
+  w.set(kCb, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_LTR);
+  flush(host);
+  NV_CHECK(gtk_widget_get_direction(widget) == GTK_TEXT_DIR_LTR);
+
   // Child deferral remounts to `GtkFixed`; `display: none` restores `GtkCheckButton`.
   text_node(w, kChild, "Custom");
   const uint32_t cb_kids[] = {kChild};
@@ -183,42 +191,75 @@ void test_gtk_slider_native_scale() {
   NV_CHECK(std::fabs(gtk_range_get_value(GTK_RANGE(widget)) - 50.0) < 1e-4);
   NV_CHECK(app.events.size() == before_sync);
 
-  // User range update quantizes `63.0` -> `65.0` (step 5) and emits `NV_SLIDER_EVENT_CHANGE` with IEEE-754 bits.
+  // User range update quantizes `63.0` -> `65.0` (step 5), emits exactly 1 `NV_SLIDER_EVENT_CHANGE` with IEEE-754 bits,
+  // and snaps `GtkScale` back to Rust's controlled `50.0` without re-emitting a spurious `CHANGE` on `EMISSION_RESTART`.
   const size_t before_change = app.events.size();
   gtk_range_set_value(GTK_RANGE(widget), 63.0);
-  bool saw_change = false;
+  size_t change_count = 0u;
   for (size_t i = before_change; i < app.events.size(); ++i) {
     if (app.events[i].ev.node == kSl && app.events[i].ev.table == NV_TABLE_SLIDER_KEY &&
         app.events[i].ev.event == static_cast<uint32_t>(NV_SLIDER_EVENT_CHANGE)) {
       const auto v = nv::slider::decode_f32_bits(app.events[i].ev.payload[0]);
       NV_CHECK(v.has_value() && std::fabs(*v - 65.0f) < 1e-4f);
-      saw_change = true;
+      ++change_count;
     }
   }
-  NV_CHECK(saw_change);
+  NV_CHECK(change_count == 1u);
+  NV_CHECK(std::fabs(gtk_range_get_value(GTK_RANGE(widget)) - 50.0) < 1e-4);
 
-  // Drag release via attached `GtkGestureClick` emits `NV_SLIDER_EVENT_COMMIT` with `65.0f`.
+  // Drag release via attached `GtkGestureClick` emits `NV_SLIDER_EVENT_COMMIT` with `65.0f`;
+  // a second release without moving emits zero spurious `Commit`.
+  const auto emit_click_release = [&]() {
+    GListModel* ctrls = gtk_widget_observe_controllers(widget);
+    const guint n_ctrls = g_list_model_get_n_items(ctrls);
+    for (guint i = 0u; i < n_ctrls; ++i) {
+      gpointer obj = g_list_model_get_item(ctrls, i);
+      if (GTK_IS_GESTURE_CLICK(obj)) {
+        g_signal_emit_by_name(obj, "released", 1, 10.0, 10.0);
+      }
+      g_object_unref(obj);
+    }
+    g_object_unref(ctrls);
+  };
+  const auto count_commits = [&](size_t from, float expected) {
+    size_t n = 0u;
+    for (size_t i = from; i < app.events.size(); ++i) {
+      if (app.events[i].ev.node == kSl && app.events[i].ev.table == NV_TABLE_SLIDER_KEY &&
+          app.events[i].ev.event == static_cast<uint32_t>(NV_SLIDER_EVENT_COMMIT)) {
+        const auto v = nv::slider::decode_f32_bits(app.events[i].ev.payload[0]);
+        NV_CHECK(v.has_value() && std::fabs(*v - expected) < 1e-4f);
+        ++n;
+      }
+    }
+    return n;
+  };
   const size_t before_commit = app.events.size();
-  GListModel* ctrls = gtk_widget_observe_controllers(widget);
-  const guint n_ctrls = g_list_model_get_n_items(ctrls);
-  for (guint i = 0u; i < n_ctrls; ++i) {
-    gpointer obj = g_list_model_get_item(ctrls, i);
-    if (GTK_IS_GESTURE_CLICK(obj)) {
-      g_signal_emit_by_name(obj, "released", 1, 10.0, 10.0);
+  emit_click_release();
+  NV_CHECK(count_commits(before_commit, 65.0f) == 1u);
+  const size_t before_noop_commit = app.events.size();
+  emit_click_release();
+  NV_CHECK(count_commits(before_noop_commit, 65.0f) == 0u);
+
+  // Focus loss (`GtkEventControllerFocus` `"leave"`) flushes a pending dirty value as `Commit`.
+  gtk_range_set_value(GTK_RANGE(widget), 72.0);
+  const size_t before_focus_leave = app.events.size();
+  GListModel* fctrls = gtk_widget_observe_controllers(widget);
+  const guint n_fctrls = g_list_model_get_n_items(fctrls);
+  for (guint i = 0u; i < n_fctrls; ++i) {
+    gpointer obj = g_list_model_get_item(fctrls, i);
+    if (GTK_IS_EVENT_CONTROLLER_FOCUS(obj)) {
+      g_signal_emit_by_name(obj, "leave");
     }
     g_object_unref(obj);
   }
-  g_object_unref(ctrls);
-  bool saw_commit = false;
-  for (size_t i = before_commit; i < app.events.size(); ++i) {
-    if (app.events[i].ev.node == kSl && app.events[i].ev.table == NV_TABLE_SLIDER_KEY &&
-        app.events[i].ev.event == static_cast<uint32_t>(NV_SLIDER_EVENT_COMMIT)) {
-      const auto v = nv::slider::decode_f32_bits(app.events[i].ev.payload[0]);
-      NV_CHECK(v.has_value() && std::fabs(*v - 65.0f) < 1e-4f);
-      saw_commit = true;
-    }
-  }
-  NV_CHECK(saw_commit);
+  g_object_unref(fctrls);
+  NV_CHECK(count_commits(before_focus_leave, 70.0f) == 1u);
+
+  // RTL horizontal direction propagates cleanly; vertical keeps inverted bottom=min / top=max regardless of RTL.
+  w.set(kSl, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL);
+  flush(host);
+  NV_CHECK(gtk_widget_get_direction(widget) == GTK_TEXT_DIR_RTL);
+  NV_CHECK(gtk_range_get_inverted(GTK_RANGE(widget)) == FALSE);
 
   // Vertical orientation flips `GtkOrientable`, inversion, and a11y orientation.
   w.set(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_VERTICAL, 1u);
@@ -226,6 +267,19 @@ void test_gtk_slider_native_scale() {
   NV_CHECK(gtk_orientable_get_orientation(GTK_ORIENTABLE(widget)) == GTK_ORIENTATION_VERTICAL);
   NV_CHECK(gtk_range_get_inverted(GTK_RANGE(widget)) == TRUE);
   NV_CHECK(host.accessibility_info_for_node_id(kSl)->orientation == static_cast<uint8_t>(NV_ARIA_ORIENTATION_VERTICAL));
+
+  // Degenerate `min == max` makes `GtkScale` insensitive and blocks event dispatch.
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MIN, 40.0f);
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MAX, 40.0f);
+  flush(host);
+  NV_CHECK(gtk_widget_get_sensitive(widget) == FALSE);
+  const size_t before_degen = app.events.size();
+  gtk_range_set_value(GTK_RANGE(widget), 40.5);
+  NV_CHECK(app.events.size() == before_degen);
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MIN, 0.0f);
+  w.set_f32(kSl, NV_TABLE_SLIDER_DESC, NV_TABLE_SLIDER_MAX, 100.0f);
+  flush(host);
+  NV_CHECK(gtk_widget_get_sensitive(widget) == TRUE);
 
   // Ancestor disabled propagates cleanly.
   w.set(kParent, NV_TABLE_INTERACTION_DESC, NV_TABLE_INTERACTION_DISABLED, 1u);

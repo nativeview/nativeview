@@ -76,10 +76,10 @@ void WinSliderComponent::sync_native_children(WinNativeSyncContext& ctx, NvWinVi
     }
     const auto frame = tree.frame_of(id);
     if (!frame) continue;
-    if (e.hwnd != nullptr && e.vertical_sent != e.state.vertical) {
+    if (e.hwnd != nullptr && (e.vertical_sent != e.state.vertical || e.rtl_sent != e.state.rtl)) {
       destroy_hwnd(e);
     }
-    if (e.hwnd == nullptr) create_hwnd(id, e, e.state.vertical);
+    if (e.hwnd == nullptr) create_hwnd(id, e, e.state.vertical, e.state.rtl);
     if (e.hwnd != nullptr) {
       tree.set_native_view_handle(id, WinNativeViewHandle{e.hwnd});
       update_hwnd(e, *frame, safe_scale);
@@ -120,24 +120,40 @@ bool WinSliderComponent::handle_parent_message(WinNativeSyncContext& ctx, uint32
 void WinSliderComponent::destroy_hwnd(Entry& e) noexcept {
   nv::win_child::destroy_child_hwnd(e.hwnd, by_hwnd_, e.bg_brush, e.bg_brush_rgba, e.placement);
   e.pos_sent = -1;
+  e.dirty_since_commit = false;
   e.props_synced = false;
 }
 
-void WinSliderComponent::create_hwnd(uint32_t node_id, Entry& e, bool vertical) {
+void WinSliderComponent::create_hwnd(uint32_t node_id, Entry& e, bool vertical, bool rtl) {
   ensure_trackbar_common_controls();
   const DWORD style = WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | TBS_NOTICKS | (vertical ? TBS_VERT : TBS_HORZ);
+  // `WS_EX_LAYOUTRTL` mirrors horizontal trackbar visuals/input natively; vertical trackbars keep
+  // bottom=min / top=max via `to_trackbar_pos` inversion regardless of RTL.
+  const DWORD ex_style = (!vertical && rtl) ? WS_EX_LAYOUTRTL : 0u;
   const uint16_t ctrl_id = next_control_id_;
   next_control_id_ = (next_control_id_ >= 0x7FFFu) ? 6000u : static_cast<uint16_t>(next_control_id_ + 1u);
-  e.hwnd = ::CreateWindowExW(0, TRACKBAR_CLASSW, L"", style, 0, 0, 0, 0, parent_,
+  e.hwnd = ::CreateWindowExW(ex_style, TRACKBAR_CLASSW, L"", style, 0, 0, 0, 0, parent_,
                              reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ctrl_id)), ::GetModuleHandleW(nullptr),
                              nullptr);
   if (e.hwnd == nullptr) return;
   ::SendMessageW(e.hwnd, TBM_SETRANGEMIN, FALSE, 0);
   ::SendMessageW(e.hwnd, TBM_SETRANGEMAX, TRUE, nv::slider::kSliderIntRange);
   e.vertical_sent = vertical;
+  e.rtl_sent = rtl;
   e.pos_sent = -1;
+  e.dirty_since_commit = false;
   by_hwnd_[e.hwnd] = node_id;
   ::SetWindowSubclass(e.hwnd, &WinSliderComponent::control_proc, node_id, reinterpret_cast<DWORD_PTR>(this));
+}
+
+void WinSliderComponent::reconcile_pos(Entry& e, bool force) noexcept {
+  if (e.hwnd == nullptr || !::IsWindow(e.hwnd)) return;
+  const int tb_pos = to_trackbar_pos(e.state.to_int_pos(), e.state.vertical);
+  if (force || !e.props_synced || e.pos_sent != tb_pos) {
+    const BusyGuard busy(busy_);
+    ::SendMessageW(e.hwnd, TBM_SETPOS, TRUE, tb_pos);
+    e.pos_sent = tb_pos;
+  }
 }
 
 void WinSliderComponent::update_hwnd(Entry& e, const PaintFrame& frame, float scale) {
@@ -146,17 +162,10 @@ void WinSliderComponent::update_hwnd(Entry& e, const PaintFrame& frame, float sc
     ::SendMessageW(e.hwnd, TBM_SETPOS, TRUE, tb_pos);
     e.pos_sent = tb_pos;
   }
-  const auto [lo, hi] = e.state.normalized_bounds();
-  const double span = static_cast<double>(hi) - static_cast<double>(lo);
-  int line_step = nv::slider::kSliderIntRange / 100;
-  if (span > 0.0 && std::isfinite(e.state.step) && e.state.step > 0.0f) {
-    line_step = std::max(1, static_cast<int>(std::lround((static_cast<double>(e.state.step) / span) *
-                                                         static_cast<double>(nv::slider::kSliderIntRange))));
-  }
-  ::SendMessageW(e.hwnd, TBM_SETLINESIZE, 0, line_step);
-  ::SendMessageW(e.hwnd, TBM_SETPAGESIZE, 0, std::max(line_step * 10, nv::slider::kSliderIntRange / 10));
+  ::SendMessageW(e.hwnd, TBM_SETLINESIZE, 0, e.state.int_single_step());
+  ::SendMessageW(e.hwnd, TBM_SETPAGESIZE, 0, e.state.int_page_step());
 
-  const bool enabled = !e.state.effective_disabled();
+  const bool enabled = !e.state.effective_disabled() && !e.state.has_degenerate_range();
   if (!e.props_synced || e.enabled_sent != enabled) {
     ::EnableWindow(e.hwnd, enabled ? TRUE : FALSE);
     e.enabled_sent = enabled;
@@ -176,22 +185,88 @@ bool WinSliderComponent::on_scroll(WPARAM wparam, LPARAM lparam) {
   if (busy_) return true;
   const uint32_t id = hit->second;
   const auto it = entries_.find(id);
-  if (it == entries_.end() || it->second.state.effective_disabled()) return true;
+  if (it == entries_.end()) return true;
+  if (it->second.state.effective_disabled() || it->second.state.has_degenerate_range()) {
+    reconcile_pos(it->second, true);
+    return true;
+  }
 
+  const auto comp_alive = alive_;
+  const bool is_endtrack = LOWORD(wparam) == TB_ENDTRACK;
   const int raw_pos = static_cast<int>(::SendMessageW(control, TBM_GETPOS, 0, 0));
+  it->second.pos_sent = raw_pos;
+
+  if (is_endtrack) {
+    if (!it->second.dirty_since_commit) {
+      reconcile_pos(it->second, false);
+      return true;
+    }
+    it->second.dirty_since_commit = false;
+  } else {
+    it->second.dirty_since_commit = true;
+  }
+
   const int logical_pos = to_trackbar_pos(raw_pos, it->second.state.vertical);
-  const float qv = it->second.state.from_int_pos(logical_pos);
+  const float qv = is_endtrack ? it->second.last_emitted : it->second.state.from_int_pos(logical_pos);
+  if (!is_endtrack) it->second.last_emitted = qv;
   const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(qv), 0u, 0u, 0u, 0u, 0u};
-  const uint32_t event_id = (LOWORD(wparam) == TB_ENDTRACK) ? NV_SLIDER_EVENT_COMMIT : NV_SLIDER_EVENT_CHANGE;
+  const uint32_t event_id = is_endtrack ? NV_SLIDER_EVENT_COMMIT : NV_SLIDER_EVENT_CHANGE;
   (void)host_->dispatch_table_event(NV_TABLE_SLIDER_KEY, id, event_id, words);
+  if (comp_alive->load(std::memory_order_acquire)) {
+    if (const auto cur = entries_.find(id); cur != entries_.end()) {
+      const int want_tb_pos = to_trackbar_pos(cur->second.state.to_int_pos(), cur->second.state.vertical);
+      if (is_endtrack || cur->second.pos_sent != want_tb_pos) {
+        reconcile_pos(cur->second, true);
+      }
+    }
+  }
   return true;
 }
 
 LRESULT CALLBACK WinSliderComponent::control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
                                                   UINT_PTR node_id, DWORD_PTR self_ptr) {
   auto* self = reinterpret_cast<WinSliderComponent*>(self_ptr);
+  const auto comp_alive = self->alive_;
+  const auto id = static_cast<uint32_t>(node_id);
+
+  // Win32 vertical trackbars invert Home/End (`VK_HOME` -> top=max, `VK_END` -> bottom=min);
+  // intercept on vertical sliders so Home=min and End=max (matching WAI-ARIA APG) unless Rust's
+  // `KeyDown` listener consumes the key first.
+  if (msg == WM_KEYDOWN && (wparam == VK_HOME || wparam == VK_END) && self->host_ != nullptr) {
+    const auto it = self->entries_.find(id);
+    if (it != self->entries_.end() && it->second.state.vertical) {
+      const nv::win::MappedWinKey mk = nv::win::map_win32_key(wparam, lparam, true);
+      const bool no_cmd =
+          (mk.flags & (NV_EVENT_FLAG_MOD_CTRL | NV_EVENT_FLAG_MOD_ALT | NV_EVENT_FLAG_MOD_META)) == 0u;
+      if (no_cmd) {
+        const bool listened = nv::win_child::node_listens_key(*self->host_, id, NV_INTERACTION_EVENT_KEY_DOWN);
+        const bool dispatched =
+            self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code);
+        if (!comp_alive->load(std::memory_order_acquire) || self->host_ == nullptr) return 0;
+        if (listened || dispatched) return 0;
+        if (const auto cur = self->entries_.find(id);
+            cur != self->entries_.end() && !cur->second.state.effective_disabled() &&
+            !cur->second.state.has_degenerate_range()) {
+          const auto [lo, hi] = cur->second.state.normalized_bounds();
+          const float target = (wparam == VK_HOME) ? lo : hi;
+          const float qv = nv::slider::quantize_slider_value(target, lo, hi, cur->second.state.step);
+          const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(qv), 0u, 0u, 0u, 0u, 0u};
+          (void)self->host_->dispatch_table_event(NV_TABLE_SLIDER_KEY, id, NV_SLIDER_EVENT_CHANGE, words);
+          if (!comp_alive->load(std::memory_order_acquire) || self->host_ == nullptr) return 0;
+          (void)self->host_->dispatch_table_event(NV_TABLE_SLIDER_KEY, id, NV_SLIDER_EVENT_COMMIT, words);
+          if (comp_alive->load(std::memory_order_acquire)) {
+            if (const auto after = self->entries_.find(id); after != self->entries_.end()) {
+              self->reconcile_pos(after->second, true);
+            }
+          }
+        }
+        return 0;
+      }
+    }
+  }
+
   return nv::win_child::handle_child_control_proc(
-      hwnd, msg, wparam, lparam, node_id, &WinSliderComponent::control_proc, self->alive_, self->host_, self->on_tab_,
+      hwnd, msg, wparam, lparam, node_id, &WinSliderComponent::control_proc, comp_alive, self->host_, self->on_tab_,
       self->window_user_, self->by_hwnd_, self->entries_, /*press_on_enter_space=*/false, &nv::win::map_win32_key);
 }
 

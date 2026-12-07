@@ -72,6 +72,7 @@ void WinCheckboxComponent::sync_native_children(WinNativeSyncContext& ctx, NvWin
     }
     const auto frame = tree.frame_of(id);
     if (!frame) continue;
+    if (e.hwnd != nullptr && e.rtl_sent != e.state.rtl) destroy_hwnd(e);
     if (e.hwnd == nullptr) create_hwnd(id, e);
     if (e.hwnd != nullptr) {
       tree.set_native_view_handle(id, WinNativeViewHandle{e.hwnd});
@@ -131,12 +132,14 @@ void WinCheckboxComponent::destroy_hwnd(Entry& e) noexcept {
 void WinCheckboxComponent::create_hwnd(uint32_t node_id, Entry& e) {
   // Controlled `BS_3STATE`: Win32 sends `BN_CLICKED` without auto-mutating the check state.
   const DWORD style = WS_CHILD | WS_TABSTOP | WS_CLIPSIBLINGS | BS_3STATE;
+  const DWORD ex_style = e.state.rtl ? WS_EX_LAYOUTRTL : 0u;
   const uint16_t ctrl_id = next_control_id_;
   next_control_id_ = (next_control_id_ >= 0x7FFFu) ? 5000u : static_cast<uint16_t>(next_control_id_ + 1u);
-  e.hwnd = ::CreateWindowExW(0, L"BUTTON", L"", style, 0, 0, 0, 0, parent_,
+  e.hwnd = ::CreateWindowExW(ex_style, L"BUTTON", L"", style, 0, 0, 0, 0, parent_,
                              reinterpret_cast<HMENU>(static_cast<UINT_PTR>(ctrl_id)), ::GetModuleHandleW(nullptr),
                              nullptr);
   if (e.hwnd == nullptr) return;
+  e.rtl_sent = e.state.rtl;
   by_hwnd_[e.hwnd] = node_id;
   ::SetWindowSubclass(e.hwnd, &WinCheckboxComponent::control_proc, node_id, reinterpret_cast<DWORD_PTR>(this));
 }

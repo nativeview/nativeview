@@ -178,11 +178,12 @@ class QtHost {
   }
   /// Consumes whether the immediately preceding raw pointer release already targeted a node.
   virtual bool consume_raw_pointer_release() noexcept { return false; }
-  virtual void forward_native_key(uint32_t node_id, NvInteractionEvent kind, const QKeyEvent& event, bool composing) {
+  virtual bool forward_native_key(uint32_t node_id, NvInteractionEvent kind, const QKeyEvent& event, bool composing) {
     (void)node_id;
     (void)kind;
     (void)event;
     (void)composing;
+    return false;
   }
   [[nodiscard]] bool is_syncing() const noexcept { return syncing_; }
   [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }

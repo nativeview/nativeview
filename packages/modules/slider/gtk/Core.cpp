@@ -71,18 +71,32 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
     NvGtkHost* host = nullptr;
     uint32_t id = 0u;
     GtkWidget* widget = nullptr;
-    GtkEventController* legacy_ctrl = nullptr;
+    GtkEventController* capture_ctrl = nullptr;
+    GtkEventController* bubble_ctrl = nullptr;
+    GtkEventController* focus_ctrl = nullptr;
     GtkGesture* click_gesture = nullptr;
     gulong value_changed_handler = 0u;
-    gulong legacy_event_handler = 0u;
+    gulong capture_event_handler = 0u;
+    gulong bubble_event_handler = 0u;
+    gulong focus_leave_handler = 0u;
     gulong click_released_handler = 0u;
+    guint deferred_commit_idle_id = 0u;
     bool has_visual_children = false;
     bool syncing = false;
+    bool in_value_changed = false;
+    bool restart_pending = false;
     bool synced = false;
     bool dirty_since_commit = false;
+    bool pending_immediate_commit = false;
     float last_emitted = 0.0f;
     std::string css_class;
     SliderResolvedState state;
+  };
+
+  struct IdleCommitCtx {
+    std::weak_ptr<std::atomic<bool>> alive;
+    GtkSliderComponent* owner = nullptr;
+    uint32_t id = 0u;
   };
 
   GtkSliderComponent() : instance_id_(g_next_instance_id.fetch_add(1u, std::memory_order_relaxed)) {}
@@ -138,16 +152,31 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
         entry->value_changed_handler =
             g_signal_connect(widget, "value-changed", host::to_gcallback(&on_value_changed), entry.get());
 
-        // Capture-phase legacy observer catches pointer/touch/key release even when `GtkRange`
-        // claims the pointer sequence; `GtkGestureClick` also supports direct signal emission in tests.
-        GtkEventController* legacy = gtk_event_controller_legacy_new();
-        gtk_event_controller_set_propagation_phase(legacy, GTK_PHASE_CAPTURE);
-        entry->legacy_ctrl = legacy;
-        entry->legacy_event_handler =
-            g_signal_connect(legacy, "event", host::to_gcallback(&on_legacy_event), entry.get());
-        gtk_widget_add_controller(widget, legacy);
+        // Bubble-phase legacy observer commits synchronously AFTER `GtkRange` finishes updating its
+        // adjustment; capture-phase observer flags scroll/release so `on_value_changed` or a guarded
+        // post-dispatch idle flushes `NV_SLIDER_EVENT_COMMIT` even if `GtkRange` stops propagation.
+        GtkEventController* cap = gtk_event_controller_legacy_new();
+        gtk_event_controller_set_propagation_phase(cap, GTK_PHASE_CAPTURE);
+        entry->capture_ctrl = cap;
+        entry->capture_event_handler =
+            g_signal_connect(cap, "event", host::to_gcallback(&on_capture_event), entry.get());
+        gtk_widget_add_controller(widget, cap);
+
+        GtkEventController* bub = gtk_event_controller_legacy_new();
+        gtk_event_controller_set_propagation_phase(bub, GTK_PHASE_BUBBLE);
+        entry->bubble_ctrl = bub;
+        entry->bubble_event_handler =
+            g_signal_connect(bub, "event", host::to_gcallback(&on_bubble_event), entry.get());
+        gtk_widget_add_controller(widget, bub);
+
+        GtkEventController* foc = gtk_event_controller_focus_new();
+        entry->focus_ctrl = foc;
+        entry->focus_leave_handler =
+            g_signal_connect(foc, "leave", host::to_gcallback(&on_focus_leave), entry.get());
+        gtk_widget_add_controller(widget, foc);
 
         GtkGesture* click = gtk_gesture_click_new();
+        gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click), GTK_PHASE_BUBBLE);
         gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click), 0u);
         entry->click_gesture = click;
         entry->click_released_handler =
@@ -179,8 +208,11 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
 
       reconcile_slider_state(e);
 
+      const gboolean sensitive = (!e.state.effective_disabled() && !e.state.has_degenerate_range()) ? TRUE : FALSE;
+      if (gtk_widget_get_sensitive(e.widget) != sensitive) {
+        gtk_widget_set_sensitive(e.widget, sensitive);
+      }
       if (changed) {
-        gtk_widget_set_sensitive(e.widget, e.state.effective_disabled() ? FALSE : TRUE);
         css_.set_rule(it.id, build_slider_css_rule(e.css_class, e.state, e.has_visual_children));
       }
 
@@ -197,7 +229,7 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
           s.value_now = qv;
           s.orientation =
               static_cast<uint8_t>(e.state.vertical ? NV_ARIA_ORIENTATION_VERTICAL : NV_ARIA_ORIENTATION_HORIZONTAL);
-          s.disabled = e.state.effective_disabled();
+          s.disabled = e.state.effective_disabled() || e.state.has_degenerate_range();
         });
       }
     }
@@ -221,13 +253,19 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
     if (e.has_visual_children || e.widget == nullptr || !GTK_IS_SCALE(e.widget)) return;
     GtkRange* range = GTK_RANGE(e.widget);
     const GtkOrientation want_orient = e.state.vertical ? GTK_ORIENTATION_VERTICAL : GTK_ORIENTATION_HORIZONTAL;
+    // Vertical sliders are bottom=min, top=max regardless of RTL; horizontal sliders follow widget text direction.
     const gboolean want_inv = e.state.vertical ? TRUE : FALSE;
+    const GtkTextDirection want_dir = e.state.rtl ? GTK_TEXT_DIR_RTL : GTK_TEXT_DIR_LTR;
     const auto [lo, hi] = e.state.normalized_bounds();
     const double eff_lo = static_cast<double>(lo);
     const double eff_hi = (hi > lo) ? static_cast<double>(hi) : (eff_lo + 1.0);
-    const double want_val = static_cast<double>(e.state.quantized_value());
+    const float want_val_f = e.state.quantized_value();
 
     e.syncing = true;
+    const double before_val = gtk_range_get_value(range);
+    if (gtk_widget_get_direction(e.widget) != want_dir) {
+      gtk_widget_set_direction(e.widget, want_dir);
+    }
     if (gtk_orientable_get_orientation(GTK_ORIENTABLE(e.widget)) != want_orient) {
       gtk_orientable_set_orientation(GTK_ORIENTABLE(e.widget), want_orient);
     }
@@ -243,21 +281,40 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
                                                                                  : std::max(span * 0.01, 1e-4);
     const double page_inc = std::max(step_inc * 10.0, span * 0.1);
     gtk_range_set_increments(range, step_inc, page_inc);
-    if (std::fabs(gtk_range_get_value(range) - want_val) > 1e-6) {
-      gtk_range_set_value(range, want_val);
+    if (static_cast<float>(gtk_range_get_value(range)) != want_val_f) {
+      gtk_range_set_value(range, static_cast<double>(want_val_f));
+    }
+    // `GtkAdjustment::"value-changed"` is `G_SIGNAL_NO_RECURSE`: changing its value while
+    // `on_value_changed` is on the stack schedules `EMISSION_RESTART` after `e.syncing` clears.
+    if (e.in_value_changed && gtk_range_get_value(range) != before_val) {
+      e.restart_pending = true;
     }
     e.syncing = false;
   }
 
+  static void cancel_deferred_commit(Entry& e) noexcept {
+    if (e.deferred_commit_idle_id != 0u) {
+      g_source_remove(e.deferred_commit_idle_id);
+      e.deferred_commit_idle_id = 0u;
+    }
+  }
+
   static void disconnect_entry(Entry& e) noexcept {
     e.owner = nullptr;
+    cancel_deferred_commit(e);
     if (e.widget != nullptr) {
       if (e.value_changed_handler != 0u) {
         g_signal_handler_disconnect(e.widget, e.value_changed_handler);
         e.value_changed_handler = 0u;
       }
-      if (e.legacy_ctrl != nullptr && e.legacy_event_handler != 0u) {
-        g_signal_handler_disconnect(e.legacy_ctrl, e.legacy_event_handler);
+      if (e.capture_ctrl != nullptr && e.capture_event_handler != 0u) {
+        g_signal_handler_disconnect(e.capture_ctrl, e.capture_event_handler);
+      }
+      if (e.bubble_ctrl != nullptr && e.bubble_event_handler != 0u) {
+        g_signal_handler_disconnect(e.bubble_ctrl, e.bubble_event_handler);
+      }
+      if (e.focus_ctrl != nullptr && e.focus_leave_handler != 0u) {
+        g_signal_handler_disconnect(e.focus_ctrl, e.focus_leave_handler);
       }
       if (e.click_gesture != nullptr && e.click_released_handler != 0u) {
         g_signal_handler_disconnect(e.click_gesture, e.click_released_handler);
@@ -267,16 +324,24 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
     } else {
       e.value_changed_handler = 0u;
     }
-    e.legacy_ctrl = nullptr;
-    e.legacy_event_handler = 0u;
+    e.capture_ctrl = nullptr;
+    e.capture_event_handler = 0u;
+    e.bubble_ctrl = nullptr;
+    e.bubble_event_handler = 0u;
+    e.focus_ctrl = nullptr;
+    e.focus_leave_handler = 0u;
     e.click_gesture = nullptr;
     e.click_released_handler = 0u;
   }
 
   static void commit_if_dirty(Entry* e) {
-    if (e == nullptr || e->syncing || !e->dirty_since_commit) return;
-    if (e->state.effective_disabled()) {
+    if (e == nullptr || e->syncing) return;
+    cancel_deferred_commit(*e);
+    e->pending_immediate_commit = false;
+    if (!e->dirty_since_commit) return;
+    if (e->state.effective_disabled() || e->state.has_degenerate_range()) {
       e->dirty_since_commit = false;
+      reconcile_slider_state(*e);
       return;
     }
     const auto comp_alive = e->alive;
@@ -296,45 +361,102 @@ class GtkSliderComponent final : public GtkNativeViewComponent {
     }
   }
 
+  static void free_idle_commit_ctx(gpointer data) { delete static_cast<IdleCommitCtx*>(data); }
+
+  static gboolean on_deferred_commit_idle(gpointer data) {
+    auto* ctx = static_cast<IdleCommitCtx*>(data);
+    if (ctx == nullptr) return G_SOURCE_REMOVE;
+    const auto alive = ctx->alive.lock();
+    if (!alive || !alive->load(std::memory_order_acquire) || ctx->owner == nullptr) return G_SOURCE_REMOVE;
+    if (Entry* cur = ctx->owner->entries_.find(ctx->id); cur != nullptr) {
+      cur->deferred_commit_idle_id = 0u;
+      commit_if_dirty(cur);
+    }
+    return G_SOURCE_REMOVE;
+  }
+
+  static void schedule_deferred_commit(Entry& e) {
+    if (e.deferred_commit_idle_id != 0u || e.owner == nullptr) return;
+    auto* ctx = new IdleCommitCtx{e.alive, e.owner, e.id};
+    e.deferred_commit_idle_id =
+        g_idle_add_full(G_PRIORITY_HIGH_IDLE, &on_deferred_commit_idle, ctx, &free_idle_commit_ctx);
+  }
+
   static void on_value_changed(GtkRange* range, gpointer data) {
     auto* e = static_cast<Entry*>(data);
     if (e == nullptr || e->syncing) return;
+    if (e->restart_pending) {
+      e->restart_pending = false;
+      return;
+    }
     const auto comp_alive = e->alive;
     GtkSliderComponent* const owner = e->owner;
     NvGtkHost* const host = e->host;
     const uint32_t id = e->id;
-    if (e->state.effective_disabled()) {
+    e->in_value_changed = true;
+    const auto finish = [&]() noexcept {
+      if (comp_alive && comp_alive->load(std::memory_order_acquire) && owner != nullptr) {
+        if (Entry* cur = owner->entries_.find(id); cur != nullptr) cur->in_value_changed = false;
+      }
+    };
+    if (e->state.effective_disabled() || e->state.has_degenerate_range()) {
+      e->pending_immediate_commit = false;
       reconcile_slider_state(*e);
+      finish();
       return;
     }
     const auto [lo, hi] = e->state.normalized_bounds();
     const float raw = static_cast<float>(gtk_range_get_value(range));
     const float qv = nv::slider::quantize_slider_value(raw, lo, hi, e->state.step);
-    if (std::fabs(gtk_range_get_value(range) - static_cast<double>(qv)) > 1e-5) {
-      e->syncing = true;
-      gtk_range_set_value(range, static_cast<double>(qv));
-      e->syncing = false;
-    }
+    const bool immediate_commit = e->pending_immediate_commit;
+    e->pending_immediate_commit = false;
     e->last_emitted = qv;
     e->dirty_since_commit = true;
     if (host != nullptr) {
       const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(qv), 0u, 0u, 0u, 0u, 0u};
       (void)host->dispatch_table_event(NV_TABLE_SLIDER_KEY, id, NV_SLIDER_EVENT_CHANGE, words);
     }
-    (void)comp_alive;
-    (void)owner;
+    if (comp_alive && comp_alive->load(std::memory_order_acquire) && owner != nullptr) {
+      if (Entry* cur = owner->entries_.find(id); cur != nullptr) {
+        if (immediate_commit) {
+          commit_if_dirty(cur);
+        } else {
+          reconcile_slider_state(*cur);
+        }
+      }
+    }
+    finish();
   }
 
-  static gboolean on_legacy_event(GtkEventControllerLegacy*, GdkEvent* ev, gpointer data) {
+  static gboolean on_capture_event(GtkEventControllerLegacy*, GdkEvent* ev, gpointer data) {
+    auto* e = static_cast<Entry*>(data);
+    if (e == nullptr || ev == nullptr || e->syncing) return FALSE;
+    const GdkEventType type = gdk_event_get_event_type(ev);
+    if (type == GDK_SCROLL) {
+      e->pending_immediate_commit = true;
+      schedule_deferred_commit(*e);
+    } else if (type == GDK_BUTTON_RELEASE || type == GDK_TOUCH_END) {
+      // Do NOT commit in capture phase (before `GtkRange` finishes updating its adjustment).
+      // Flag immediate commit for release-driven jumps and arm an idle fallback in case `GtkRange`
+      // stops propagation before `on_bubble_event` runs.
+      e->pending_immediate_commit = true;
+      if (e->dirty_since_commit) schedule_deferred_commit(*e);
+    }
+    return FALSE;
+  }
+
+  static gboolean on_bubble_event(GtkEventControllerLegacy*, GdkEvent* ev, gpointer data) {
     auto* e = static_cast<Entry*>(data);
     if (e == nullptr || ev == nullptr) return FALSE;
     const GdkEventType type = gdk_event_get_event_type(ev);
-    if (type == GDK_BUTTON_RELEASE || type == GDK_TOUCH_END ||
+    if (type == GDK_BUTTON_RELEASE || type == GDK_TOUCH_END || type == GDK_SCROLL ||
         (type == GDK_KEY_RELEASE && is_slider_nav_keyval(gdk_key_event_get_keyval(ev)))) {
       commit_if_dirty(e);
     }
     return FALSE;
   }
+
+  static void on_focus_leave(GtkEventControllerFocus*, gpointer data) { commit_if_dirty(static_cast<Entry*>(data)); }
 
   static void on_click_released(GtkGestureClick*, gint, gdouble, gdouble, gpointer data) {
     commit_if_dirty(static_cast<Entry*>(data));

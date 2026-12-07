@@ -1,12 +1,16 @@
 // Portable `nv.slider` Windows `WinNativeViewComponent` lifecycle and introspection.
 #include "Internal.hpp"
 
+#include <array>
+#include <cmath>
 #include <memory>
 
 namespace nv::slider_windows {
 
 using nv::slider::SliderResolvedState;
 using nv::win::NvWinVisualTree;
+using nv::win::WinA11yActionKind;
+using nv::win::WinNativeA11yAction;
 using nv::win::WinNativeSyncContext;
 using nv::win::WinNativeViewComponent;
 using nv::win::WinNativeViewHandle;
@@ -44,6 +48,33 @@ void WinSliderComponent::erase_entry(uint32_t id) { nv::win_child::erase_entry(e
 
 const SliderResolvedState* WinSliderComponent::state_for(uint32_t node_id) const noexcept {
   return nv::win_child::state_for_node(entries_, node_id);
+}
+
+bool WinSliderComponent::handle_a11y_action(WinNativeSyncContext& ctx, uint32_t node_id,
+                                            const WinNativeA11yAction& action) {
+  host_ = ctx.host;
+  if (action.kind != WinA11yActionKind::SetNumericValue) return false;
+  const auto it = entries_.find(node_id);
+  if (it == entries_.end()) return false;
+  if (host_ == nullptr || it->second.state.effective_disabled() || it->second.state.has_degenerate_range() ||
+      !std::isfinite(action.numeric_value)) {
+    return true;
+  }
+  const auto comp_alive = alive_;
+  const auto [lo, hi] = it->second.state.normalized_bounds();
+  const float qv = nv::slider::quantize_slider_value(static_cast<float>(action.numeric_value), lo, hi,
+                                                     it->second.state.step);
+  const std::array<uint32_t, 6> words{nv::slider::encode_f32_bits(qv), 0u, 0u, 0u, 0u, 0u};
+  nv::win::NvWinHost* const host = host_;
+  (void)host->dispatch_table_event(NV_TABLE_SLIDER_KEY, node_id, NV_SLIDER_EVENT_CHANGE, words);
+  if (!comp_alive->load(std::memory_order_acquire) || host_ == nullptr) return true;
+  (void)host_->dispatch_table_event(NV_TABLE_SLIDER_KEY, node_id, NV_SLIDER_EVENT_COMMIT, words);
+#if defined(_WIN32)
+  if (comp_alive->load(std::memory_order_acquire)) {
+    if (const auto cur = entries_.find(node_id); cur != entries_.end()) reconcile_pos(cur->second, true);
+  }
+#endif
+  return true;
 }
 
 #if !defined(_WIN32)
