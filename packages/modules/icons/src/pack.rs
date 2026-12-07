@@ -52,31 +52,37 @@ impl<'a> IconPack<'a> {
         Ok(Self { bytes, header, info })
     }
 
+    /// Returns the decoded `NVIP` v1 file header.
     #[inline]
     pub const fn header(&self) -> IconPackHeader {
         self.header
     }
 
+    /// Returns the pack's decoded metadata (`prefix`, license, author, version).
     #[inline]
     pub const fn info(&self) -> IconPackInfo<'a> {
         self.info
     }
 
+    /// Returns the Iconify collection prefix (e.g. `"lucide"`).
     #[inline]
     pub const fn prefix(&self) -> &'a str {
         self.info.prefix
     }
 
+    /// Returns the number of icons indexed in this pack.
     #[inline]
     pub const fn len(&self) -> usize {
         self.header.icon_count as usize
     }
 
+    /// Returns `true` if this pack contains zero icons.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.header.icon_count == 0
     }
 
+    /// Returns the underlying validated `NVIP` byte slice.
     #[inline]
     pub const fn as_bytes(&self) -> &'a [u8] {
         self.bytes
@@ -239,26 +245,31 @@ impl OwnedIconPack {
         }
     }
 
+    /// Returns the Iconify collection prefix (e.g. `"lucide"`).
     #[inline]
     pub fn prefix(&self) -> &str {
         &self.prefix
     }
 
+    /// Returns the backing `NVIP` buffer size in bytes.
     #[inline]
     pub fn byte_len(&self) -> usize {
         self.bytes.len()
     }
 
+    /// Resolves `key` into a validated [`ResolvedIcon`].
     #[inline]
     pub fn get_key(&self, key: Key64) -> Option<ResolvedIcon> {
         self.as_pack().get_key(key)
     }
 
+    /// Resolves a full `"<prefix>:<name>"` identifier into a [`ResolvedIcon`].
     #[inline]
     pub fn get(&self, full_id: &str) -> Option<ResolvedIcon> {
         self.as_pack().get(full_id)
     }
 
+    /// Resolves a short icon name (e.g. `"search"`) into a [`ResolvedIcon`].
     #[inline]
     pub fn get_name(&self, short_name: &str) -> Option<ResolvedIcon> {
         self.as_pack().get_name(short_name)
@@ -372,16 +383,19 @@ impl StaticIconPack {
         })
     }
 
+    /// Returns the Iconify collection prefix (e.g. `"lucide"`).
     #[inline]
     pub const fn prefix(self) -> &'static str {
         self.prefix
     }
 
+    /// Returns the number of icons indexed in this static pack.
     #[inline]
     pub const fn len(self) -> usize {
         self.header.icon_count as usize
     }
 
+    /// Returns `true` if this static pack contains zero icons.
     #[inline]
     pub const fn is_empty(self) -> bool {
         self.header.icon_count == 0

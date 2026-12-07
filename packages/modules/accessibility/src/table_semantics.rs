@@ -17,9 +17,13 @@ use crate::node_build::hash_u32;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
 pub enum AriaSortDirection {
+    /// No active sort applied (`aria-sort="none"`).
     None = 0,
+    /// Items are sorted in ascending order (`aria-sort="ascending"`).
     Ascending = 1,
+    /// Items are sorted in descending order (`aria-sort="descending"`).
     Descending = 2,
+    /// Items are sorted using a custom algorithm (`aria-sort="other"`).
     Other = 3,
 }
 

@@ -30,13 +30,16 @@ pub fn transform_2d_to_affine(tf: Transform2D, rect: LayoutRect) -> Affine {
 pub struct A11yNodeHash(u64);
 
 impl A11yNodeHash {
+    /// Sentinel digest for nodes not currently emitted in the accessibility tree.
     pub const EMPTY: Self = Self(0);
 
+    /// Wraps a raw 64-bit `XXH64` digest.
     #[inline]
     pub const fn new(raw: u64) -> Self {
         Self(raw)
     }
 
+    /// Returns the raw 64-bit `XXH64` digest.
     #[inline]
     pub const fn raw(self) -> u64 {
         self.0
@@ -169,7 +172,7 @@ pub trait A11yGeometryProvider {
             .find_map(|i| self.open_overlay_at(i).filter(|ov| ov.is_modal).map(|ov| ov.node))
     }
 
-    /// Reconciled top-layer geometry for `id` if it is currently an open [`Overlay`].
+    /// Reconciled top-layer geometry for `id` if it is currently an open `Overlay`.
     fn resolved_overlay(&self, id: NodeId) -> Option<crate::overlay::A11yOverlayInfo> {
         for i in 0..self.open_overlay_count() {
             if let Some(ov) = self.open_overlay_at(i)

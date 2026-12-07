@@ -1,4 +1,5 @@
-//! Exhaustive [`ResolvedRole`] / [`AriaRole`] projection to [`accesskit::Role`].
+//! Exhaustive [`ResolvedRole`](nativeview_tables::semantics::ResolvedRole) /
+//! [`AriaRole`](nativeview_tables::tables::AriaRole) projection to [`accesskit::Role`].
 //!
 //! Delegates all explicit and implicit node role resolution directly to
 //! [`nativeview_tables::semantics::resolve_node_role`] (`[INV:semantic-query-a11y-parity]`) so AccessKit

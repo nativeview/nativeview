@@ -1,16 +1,66 @@
-//! Deep linking & external URL opening (`NV_MOD_LINKING_SERVICE_ID`) backed by
-//! `src/spec.rs`.
+//! Cross-platform deep linking, external URL launching, and `nv.link` hyperlink primitives for **Native View Engine**.
 //!
-//! Supports lock-free single-binary [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch
-//! (`SLOT_LINKING`), wire-free Direct-First C-ABI ops ([`NvModLinkingHostOps`] /
-//! [`DirectLinkingClient`]), generated `url_received` push event framing, deterministic
-//! [`MemoryLinking`], and opt-in OS `NativeLinking` (behind feature `native`).
+//! `nativeview-linking` unifies external URL opening (`open_url`, `can_open_url`), incoming
+//! deep-link validation and bounded FIFO queuing (`take_pending_url`, `url_received`), and the
+//! cross-platform [`Link`] (`nv.link`) hyperlink table + drag payload contributor.
+//!
+//! Most applications access linking via the [`nativeview`](https://crates.io/crates/nativeview)
+//! umbrella crate (`features = ["ui"]`), or depend on `nativeview-linking` directly when
+//! implementing custom hosts, deep-link routers, or platform adapters.
+//!
+//! ![Platform Host Capability Architecture](https://nativeview.org/assets/docs/module-platform-host.svg)
+//!
+//! ## Quick Start
+//!
+//! Validate URLs with the shared contract, queue incoming deep links, and test URL opening
+//! deterministically using [`MemoryLinking`]:
+//!
+//! ```rust
+//! use nativeview_linking::{
+//!     is_safe_external_link_url, validate_linking_url, LinkingBackend, MemoryLinking,
+//! };
+//!
+//! // Strict URL validation shared across Rust, C++, Swift, and Dart leaves:
+//! assert_eq!(validate_linking_url("  nv://doc/42 \n").unwrap(), "nv://doc/42");
+//! assert!(is_safe_external_link_url("https://nativeview.org/docs"));
+//! assert!(!is_safe_external_link_url("javascript:alert(1)"));
+//!
+//! // Deterministic in-memory backend for headless tests:
+//! let linking = MemoryLinking::new();
+//! linking.enqueue_url("nv://item/7").expect("enqueue");
+//! assert_eq!(linking.take_pending_url().unwrap().as_deref(), Some("nv://item/7"));
+//!
+//! linking.open_url("https://nativeview.org").expect("open");
+//! assert_eq!(linking.opened_urls(), vec!["https://nativeview.org"]);
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Enables |
+//! | :--- | :---: | :--- |
+//! | `spec` | Yes | C-ABI spec types, [`LinkingBackend`], [`DirectLinkingClient`], [`contract`], [`Link`] table, [`MemoryLinking`] |
+//! | `native` | No | OS-native `native::NativeLinking` and `native::OsDeepLinkHookGuard` (macOS/iOS, Windows, Linux) |
+//!
+//! ## Key Types
+//!
+//! - [`LinkingBackend`] / [`DirectLinkingClient`] — Core URL launcher and pending-link consumer (`NV_MOD_LINKING_SERVICE_ID`).
+//! - [`MemoryLinking`] — Deterministic in-memory backend for tests and headless environments.
+//! - [`contract`] / [`PendingUrlQueue`] / [`validate_linking_url`] / [`validate_external_link_url`] — Single-source URL validation and bounded 16-entry FIFO queue.
+//! - [`Link`] / [`LinkValue`] / [`LinkTarget`] / [`LinkRel`] — Cross-platform `nv.link` hyperlink table.
+//! - [`LinkingEvent`] / [`decode_linking_event`] — Payload-free host push wake-up (`url_received`).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
+/// Generated Direct-FFI hybrid specification (`NV_MOD_LINKING_SERVICE_ID = 0x0013`).
 pub mod spec;
+/// Shared URL validation rules, [`PendingUrlQueue`], and cross-language conformance vectors.
 pub mod contract;
+/// Cross-platform `nv.link` sparse word table and drag-payload contributor.
 pub mod table;
+/// Native OS URL launcher and inbound deep-link hooks (macOS/iOS, Windows, Linux).
 #[cfg(feature = "native")]
 pub mod native;
 
@@ -37,8 +87,11 @@ use nativeview_host_services::{
 #[cfg(feature = "native")]
 pub use native::{NativeLinking, OsDeepLinkHookGuard};
 
+/// Wire method ID for [`LinkingBackend::open_url`].
 pub const METHOD_OPEN_URL: u32 = spec::NV_MOD_LINKING_METHOD_OPEN_URL;
+/// Wire method ID for [`LinkingBackend::can_open_url`].
 pub const METHOD_CAN_OPEN_URL: u32 = spec::NV_MOD_LINKING_METHOD_CAN_OPEN_URL;
+/// Wire method ID for [`LinkingBackend::take_pending_url`].
 pub const METHOD_TAKE_PENDING_URL: u32 = spec::NV_MOD_LINKING_METHOD_TAKE_PENDING_URL;
 
 /// Payload-free host push event: at least one deep link was queued; drain `take_pending_url()`.
@@ -47,6 +100,7 @@ pub const EVENT_URL_RECEIVED: u32 = spec::NV_MOD_LINKING_EVENT_URL_RECEIVED;
 /// Push event emitted by the host when deep links were queued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkingEvent {
+    /// Wake-up signal indicating one or more pending deep links are ready to drain.
     UrlReceived,
 }
 
@@ -76,6 +130,17 @@ struct MemoryLinkingState {
 }
 
 /// Deterministic in-memory [`LinkingBackend`] for tests and headless environments.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_linking::{LinkingBackend, MemoryLinking};
+///
+/// let mem = MemoryLinking::new();
+/// assert!(mem.can_open_url("https://nativeview.org").unwrap());
+/// mem.open_url("https://nativeview.org").unwrap();
+/// assert_eq!(mem.opened_urls(), vec!["https://nativeview.org"]);
+/// ```
 pub struct MemoryLinking {
     state: Mutex<MemoryLinkingState>,
 }
@@ -87,6 +152,7 @@ impl Default for MemoryLinking {
 }
 
 impl MemoryLinking {
+    /// Creates an in-memory linking backend supporting `https`, `http`, `mailto`, and `nv` schemes.
     pub fn new() -> Self {
         Self {
             state: Mutex::new(MemoryLinkingState {
@@ -116,10 +182,12 @@ impl MemoryLinking {
         self.lock().pending.enqueue_launch(BROADCAST_SURFACE, url)
     }
 
+    /// Replaces the list of URL schemes accepted by `can_open_url` and `open_url`.
     pub fn set_supported_url_schemes(&self, schemes: Vec<String>) {
         self.lock().supported_url_schemes = schemes;
     }
 
+    /// Returns a cloned history of all URLs successfully opened via [`LinkingBackend::open_url`].
     pub fn opened_urls(&self) -> Vec<String> {
         self.lock().opened_urls.clone()
     }

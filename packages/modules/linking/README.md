@@ -1,42 +1,66 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-linking`
 
-Standalone opt-in deep linking and external URL opening capability module (`packages/modules/linking`, **Capability Module layer**) with lock-free `ServiceSlots` dispatch, wire-free Direct-First C-ABI ops, and URL validation.
+[![crates.io](https://img.shields.io/crates/v/nativeview-linking.svg)](https://crates.io/crates/nativeview-linking)
+[![docs.rs](https://docs.rs/nativeview-linking/badge.svg)](https://docs.rs/nativeview-linking)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Public API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `NV_MOD_LINKING_SERVICE_ID`, `LinkingBackend`, `MemoryLinking`, `NativeLinking`, `LinkingEvent`
-- `METHOD_OPEN_URL`, `METHOD_CAN_OPEN_URL`, `METHOD_TAKE_PENDING_URL`, `EVENT_URL_RECEIVED` (payload-free)
-- `contract::{validate_linking_url, PendingUrlQueue, MAX_PENDING_URLS, MAX_URL_BYTES, BROADCAST_SURFACE}` + conformance vectors
-- `DirectLinkingClient`, `NvModLinkingHostOps`, `emit_linking_url_received`, `decode_linking_event`
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-linking) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/linking)
 
-## Deep-Link Delivery Contract
+Cross-platform deep linking, external URL launching, and `nv.link` hyperlink primitives for **Native View Engine**.
 
-Defined once in [`src/contract.rs`](src/contract.rs); every leaf implements it and runs the generated conformance vectors (`nv codegen abi` renders them for C++, Swift and Dart):
+`nativeview-linking` unifies external URL opening (`open_url`, `can_open_url`), incoming
+deep-link validation and bounded FIFO queuing (`take_pending_url`, `url_received`), and the
+cross-platform [`Link`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=Link) (`nv.link`) hyperlink table + drag payload contributor.
 
-- **Validation**: trim ASCII whitespace (`SP HT LF FF CR`); 1..=8 KiB of UTF-8; no byte `<= 0x20` or `0x7F`; RFC 3986 scheme; non-empty target.
-- **Queue**: FIFO of at most 16 entries (a full queue evicts its oldest). Each entry targets one surface, or `0` = broadcast, claimed by whichever surface drains it first. `take(surface)` pops the oldest entry for that surface or broadcast. A launch-URL replay is a no-op while the identical entry is still pending. A destroyed surface's targeted entries are discarded.
-- **Delivery**: a host queues every incoming URL **before** emitting the payload-free `url_received` wake-up. The wake-up is broadcast (routing lives in the queue, and hosts rarely know a surface's live reload generation). Consumers drain `take_pending_url()` on bind/mount and on every wake-up, so cold-start links, bursts while unbound and coalesced wake-ups route exactly once, in order.
+Most applications access linking via the [`nativeview`](https://crates.io/crates/nativeview)
+umbrella crate (`features = ["ui"]`), or depend on `nativeview-linking` directly when
+implementing custom hosts, deep-link routers, or platform adapters.
 
-Android: hosts forward `onCreate`/`onNewIntent`/`onSaveInstanceState`/`onDestroy` to `ActivityLinking`. It gives each Activity a unique surface id that survives recreation, replays the latest delivered link (persisted across process death) into the fresh runtime, keeps the queue across configuration changes and discards a finished Activity's links. R8 keep rules ship in `android/consumer-rules.pro`; hosts declare `<queries>` for `canOpenUrl` (both guarded by `nativeview-arch-invariants`).
+![Platform Host Capability Architecture](https://nativeview.org/assets/docs/module-platform-host.svg)
 
-Leaves: `cxx/include/nv/linking/{linking_validate,incoming_urls}.hpp` (shared C++ contract headers consumed by `apple/`, `gtk/`, `qt/`, `windows/`, and the Android Java + JNI leaf `android/`), Swift `apple/Sources/`, Dart `dart/`, Rust `MemoryLinking` and `web/`. Rust backends are single-surface (broadcast only): the generated thunk receives the caller's surface but drops it, because the generated Rust backend trait is shared with the forwarding Direct/Wire clients. If a Rust leaf ever needs targeting, add an opt-in host-only `LinkingSurfaceBackend` bound in `emit_box_host_ops`; the clients stay untouched.
+## Quick Start
+
+Validate URLs with the shared contract, queue incoming deep links, and test URL opening
+deterministically using [`MemoryLinking`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=MemoryLinking):
 
 ```rust
-use nativeview_linking::{LinkingBackend, MemoryLinking};
+use nativeview_linking::{
+    is_safe_external_link_url, validate_linking_url, LinkingBackend, MemoryLinking,
+};
 
+// Strict URL validation shared across Rust, C++, Swift, and Dart leaves:
+assert_eq!(validate_linking_url("  nv://doc/42 \n").unwrap(), "nv://doc/42");
+assert!(is_safe_external_link_url("https://nativeview.org/docs"));
+assert!(!is_safe_external_link_url("javascript:alert(1)"));
+
+// Deterministic in-memory backend for headless tests:
 let linking = MemoryLinking::new();
-assert!(linking.can_open_url("https://example.com").unwrap());
+linking.enqueue_url("nv://item/7").expect("enqueue");
+assert_eq!(linking.take_pending_url().unwrap().as_deref(), Some("nv://item/7"));
+
+linking.open_url("https://nativeview.org").expect("open");
+assert_eq!(linking.opened_urls(), vec!["https://nativeview.org"]);
 ```
 
-## Dependency Invariants
+## Feature Flags
 
-- **Depends on**: `nativeview-abi`, `nativeview-host-services`.
-- **Must NOT depend on**: `nv-backend-*`, `web-sys`, `skia-safe`, `serde_json`, or `hosts/*`.
+| Feature | Default | Enables |
+| :--- | :---: | :--- |
+| `spec` | Yes | C-ABI spec types, [`LinkingBackend`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=LinkingBackend), [`DirectLinkingClient`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=DirectLinkingClient), [`contract`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=contract), [`Link`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=Link) table, [`MemoryLinking`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=MemoryLinking) |
+| `native` | No | OS-native `native::NativeLinking` and `native::OsDeepLinkHookGuard` (macOS/iOS, Windows, Linux) |
 
-## Verification
+## Key Types
 
-```bash
-cargo test -p nativeview-linking
-swift test --package-path packages/modules/linking
-(cd packages/modules/linking/dart && dart test)
-```
+- [`LinkingBackend`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=LinkingBackend) / [`DirectLinkingClient`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=DirectLinkingClient) — Core URL launcher and pending-link consumer (`NV_MOD_LINKING_SERVICE_ID`).
+- [`MemoryLinking`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=MemoryLinking) — Deterministic in-memory backend for tests and headless environments.
+- [`contract`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=contract) / [`PendingUrlQueue`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=PendingUrlQueue) / [`validate_linking_url`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=validate_linking_url) / [`validate_external_link_url`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=validate_external_link_url) — Single-source URL validation and bounded 16-entry FIFO queue.
+- [`Link`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=Link) / [`LinkValue`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=LinkValue) / [`LinkTarget`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=LinkTarget) / [`LinkRel`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=LinkRel) — Cross-platform `nv.link` hyperlink table.
+- [`LinkingEvent`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=LinkingEvent) / [`decode_linking_event`](https://docs.rs/nativeview-linking/latest/nativeview_linking/?search=decode_linking_event) — Payload-free host push wake-up (`url_received`).
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

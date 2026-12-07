@@ -9,14 +9,18 @@ use nativeview_engine::drag::{
 };
 use nativeview_store::{word_flags, NodeId, NodeStore, NvTable, Str, WordEnum};
 
-/// Navigation target context for an [`Link`] (`nv.link`).
+/// Navigation target context for a [`Link`] (`nv.link`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum LinkTarget {
+    /// Platform default target (current browsing context on web, system handler on native).
     #[default]
     Default = 0,
+    /// Open in a new tab or window (`_blank`).
     Blank = 1,
+    /// Open in the same browsing context (`_self`).
     Self_ = 2,
+    /// Open in the parent browsing context (`_parent`).
     Parent = 3,
 }
 
@@ -36,8 +40,11 @@ impl LinkTarget {
 word_flags! {
     /// Hyperlink `rel` relationship flags packed into 3 bits.
     pub struct LinkRel(u8) {
+        /// Prevents the opened browsing context from accessing `window.opener`.
         const NOOPENER = 1 << 0;
+        /// Omits the HTTP `Referer` header when navigating.
         const NOREFERRER = 1 << 1;
+        /// Signals search crawlers not to endorse the linked destination.
         const NOFOLLOW = 1 << 2;
     }
 }
@@ -63,10 +70,13 @@ impl LinkRel {
 #[derive(NvTable)]
 #[nv_table(name = "nv.link", storage = "sparse", flags = "publish")]
 pub struct Link {
+    /// Destination URL or deep link (e.g. `"https://nativeview.org"`).
     #[effect(realize, semantics)]
     pub href: Str,
+    /// Browsing context target (`Default`, `Blank`, `Self_`, `Parent`).
     #[effect(semantics)]
     pub target: LinkTarget,
+    /// Hyperlink relationship flags (`noopener`, `noreferrer`, `nofollow`).
     #[effect(semantics)]
     pub rel: LinkRel,
 }

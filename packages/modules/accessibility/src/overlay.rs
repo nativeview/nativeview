@@ -16,11 +16,17 @@ use crate::inline::is_semantic_inline_node;
 /// Resolved top-layer geometry and modality for one open `Overlay` in the accessibility tree.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct A11yOverlayInfo {
+    /// Root `NodeId` of the open overlay.
     pub node: NodeId,
+    /// Resolved viewport-relative X origin in logical pixels.
     pub origin_x: f32,
+    /// Resolved viewport-relative Y origin in logical pixels.
     pub origin_y: f32,
+    /// Resolved overlay width in logical pixels.
     pub width: f32,
+    /// Resolved overlay height in logical pixels.
     pub height: f32,
+    /// Whether this overlay is modal (inerting background document content and lower overlays).
     pub is_modal: bool,
 }
 

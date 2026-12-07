@@ -18,11 +18,17 @@ use crate::{icon_key_parts, is_valid_segment};
 /// Why [`IconPackBuilder::build`] failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IconPackBuildError {
+    /// Pack collection prefix failed [`crate::is_valid_segment`] validation.
     InvalidPrefix(String),
+    /// Icon short name failed segment or length validation.
     InvalidIconName(String),
+    /// Two staged icons produced the same name or `Key64` hash.
     DuplicateIcon(String),
+    /// Staged icon count exceeded [`crate::MAX_PACK_ICONS`].
     TooManyIcons,
+    /// Encoded pack metadata exceeded the 4 KiB cap.
     MetadataTooLarge,
+    /// Icon's `SvgPicture` failed canonical `nv.res.svg_picture` encoding or validation.
     InvalidPicture(String),
 }
 
@@ -77,16 +83,19 @@ impl IconPackBuilder {
         }
     }
 
+    /// Sets the SPDX license identifier stored in pack metadata (e.g. `"ISC"` or `"MIT"`).
     pub fn license_spdx(mut self, license: impl Into<String>) -> Self {
         self.license_spdx = license.into();
         self
     }
 
+    /// Sets the author or upstream maintainer string stored in pack metadata.
     pub fn author(mut self, author: impl Into<String>) -> Self {
         self.author = author.into();
         self
     }
 
+    /// Sets the icon collection version string stored in pack metadata.
     pub fn version(mut self, version: impl Into<String>) -> Self {
         self.version = version.into();
         self
@@ -136,6 +145,7 @@ impl IconPackBuilder {
         self.icons.len()
     }
 
+    /// Returns `true` when no icons have been staged yet.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.icons.is_empty()

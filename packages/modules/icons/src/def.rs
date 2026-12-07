@@ -18,26 +18,31 @@ impl IconFlags {
     /// Mask of every defined flag bit.
     pub const ALL_MASK: u32 = Self::MIRROR_RTL.0 | Self::MULTICOLOR.0;
 
+    /// Returns `true` if all flag bits in `other` are set in `self`.
     #[inline]
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
     }
 
+    /// Returns the bitwise union of `self` and `other`.
     #[inline]
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
 
+    /// Returns `true` if [`Self::MIRROR_RTL`] is set.
     #[inline]
     pub const fn mirror_rtl(self) -> bool {
         (self.0 & Self::MIRROR_RTL.0) != 0
     }
 
+    /// Returns `true` if [`Self::MULTICOLOR`] is set.
     #[inline]
     pub const fn multicolor(self) -> bool {
         (self.0 & Self::MULTICOLOR.0) != 0
     }
 
+    /// Returns `true` if no undefined flag bits are set.
     #[inline]
     pub const fn is_valid(self) -> bool {
         (self.0 & !Self::ALL_MASK) == 0
@@ -131,16 +136,20 @@ impl Eq for IconDef {}
 /// A resolved icon ready to bind onto an `nv.svg` node (`Svg::picture` + `Svg::mirror_directional`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedIcon {
+    /// Decoded or static vector picture payload.
     pub picture: SvgPicture,
+    /// Per-icon rendering metadata flags (RTL mirroring, multicolor).
     pub flags: IconFlags,
 }
 
 impl ResolvedIcon {
+    /// Creates a resolved icon from `picture` and `flags`.
     #[inline]
     pub const fn new(picture: SvgPicture, flags: IconFlags) -> Self {
         Self { picture, flags }
     }
 
+    /// Returns `true` if this icon should be mirrored horizontally in RTL layouts.
     #[inline]
     pub const fn mirror_rtl(&self) -> bool {
         self.flags.mirror_rtl()

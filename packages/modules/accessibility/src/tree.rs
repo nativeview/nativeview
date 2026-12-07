@@ -1,4 +1,5 @@
-//! Stateful incremental [`AccessKitTreeBridge`] syncing [`NodeStore`] changes to [`TreeUpdate`].
+//! Stateful incremental [`AccessKitTreeBridge`] syncing [`NodeStore`](nativeview_store::NodeStore)
+//! changes to [`TreeUpdate`](accesskit::TreeUpdate).
 
 use std::collections::HashMap;
 
@@ -106,11 +107,13 @@ impl AccessKitTreeBridge {
         }
     }
 
+    /// Returns `true` when assistive technology has activated the bridge.
     #[inline]
     pub fn is_active(&self) -> bool {
         self.active
     }
 
+    /// Returns the current [`StoreEpoch`] stamped onto emitted AccessKit node IDs.
     #[inline]
     pub fn epoch(&self) -> StoreEpoch {
         self.epoch

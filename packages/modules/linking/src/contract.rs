@@ -193,10 +193,12 @@ impl PendingUrlQueue {
         }
     }
 
+    /// Returns the number of queued deep links currently pending.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Returns `true` when no deep links are queued.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -205,7 +207,9 @@ impl PendingUrlQueue {
 /// One validation conformance vector: `input` must validate to `expected` (`None` = rejected).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidationVector {
+    /// Raw input URL string passed to the validator.
     pub input: String,
+    /// Expected trimmed canonical URL, or `None` if validation must reject `input`.
     pub expected: Option<String>,
 }
 
@@ -213,13 +217,35 @@ pub struct ValidationVector {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueueStep {
     /// `enqueue(target, url)` must succeed iff `accepted`.
-    Enqueue { target: u32, url: String, accepted: bool },
+    Enqueue {
+        /// Destination surface id (`0` = broadcast).
+        target: u32,
+        /// Raw URL string to enqueue.
+        url: String,
+        /// Whether validation is expected to accept `url`.
+        accepted: bool,
+    },
     /// `enqueue_launch(target, url)` must succeed iff `accepted`.
-    EnqueueLaunch { target: u32, url: String, accepted: bool },
+    EnqueueLaunch {
+        /// Destination surface id (`0` = broadcast).
+        target: u32,
+        /// Raw launch URL string to replay.
+        url: String,
+        /// Whether validation is expected to accept `url`.
+        accepted: bool,
+    },
     /// `take(surface)` must return `expected`.
-    Take { surface: u32, expected: Option<String> },
+    Take {
+        /// Surface id draining the queue.
+        surface: u32,
+        /// Expected popped URL, or `None` if no matching entry is pending.
+        expected: Option<String>,
+    },
     /// `discard_surface(surface)`.
-    Discard { surface: u32 },
+    Discard {
+        /// Destroyed surface id whose targeted entries should be removed.
+        surface: u32,
+    },
 }
 
 /// The validation conformance vectors every leaf's validator must reproduce.

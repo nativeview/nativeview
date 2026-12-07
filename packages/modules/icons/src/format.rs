@@ -49,13 +49,16 @@ pub const MAX_ICON_NAME_BYTES: usize = 128;
 pub struct ByteLen(pub u32);
 
 impl ByteLen {
+    /// Zero-byte length.
     pub const ZERO: Self = Self(0);
 
+    /// Returns the raw `u32` byte count.
     #[inline]
     pub const fn get(self) -> u32 {
         self.0
     }
 
+    /// Returns the byte count widened to `usize`.
     #[inline]
     pub const fn as_usize(self) -> usize {
         self.0 as usize
@@ -68,13 +71,16 @@ impl ByteLen {
 pub struct WordLen(pub u32);
 
 impl WordLen {
+    /// Zero-word length.
     pub const ZERO: Self = Self(0);
 
+    /// Returns the raw `u32` word count.
     #[inline]
     pub const fn get(self) -> u32 {
         self.0
     }
 
+    /// Returns the word count widened to `usize`.
     #[inline]
     pub const fn as_usize(self) -> usize {
         self.0 as usize
@@ -84,20 +90,32 @@ impl WordLen {
 /// Decoded `NVIP` v1 file header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IconPackHeader {
+    /// Binary format version (`NVIP_VERSION`).
     pub version: u32,
+    /// Header feature flags bitmask (e.g. [`NVIP_FLAG_HAS_NAMES`]).
     pub flags: u32,
+    /// Total number of icons indexed in this pack.
     pub icon_count: u32,
+    /// 4-byte-aligned byte offset of the metadata section.
     pub meta_offset: u32,
+    /// Unpadded byte length of the metadata section.
     pub meta_len: ByteLen,
+    /// 4-byte-aligned byte offset of the sorted index table.
     pub index_offset: u32,
+    /// 4-byte-aligned byte offset of the optional short-name table (`0` if absent).
     pub names_offset: u32,
+    /// Unpadded byte length of the optional short-name table (`0` if absent).
     pub names_len: ByteLen,
+    /// 4-byte-aligned byte offset of the deduplicated `SvgPicture` word slab.
     pub blobs_offset: u32,
+    /// Total number of `u32` words in the picture blob slab.
     pub blob_word_count: u32,
+    /// XXH64 integrity digest sealing header words `0..12` and all payload bytes.
     pub pack_hash: u64,
 }
 
 impl IconPackHeader {
+    /// Returns `true` when the pack includes the optional UTF-8 short-name table.
     #[inline]
     pub const fn has_names(&self) -> bool {
         (self.flags & NVIP_FLAG_HAS_NAMES) != 0
@@ -107,39 +125,63 @@ impl IconPackHeader {
 /// Borrowed metadata decoded from an `NVIP` v1 pack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IconPackInfo<'a> {
+    /// Iconify collection prefix (e.g. `"lucide"`).
     pub prefix: &'a str,
+    /// SPDX license identifier for the collection (may be empty).
     pub license_spdx: &'a str,
+    /// Collection author or upstream credit (may be empty).
     pub author: &'a str,
+    /// Collection version string (may be empty).
     pub version: &'a str,
+    /// Total number of icons in the pack.
     pub icon_count: u32,
+    /// Whether the short-name string table is embedded.
     pub has_names: bool,
 }
 
 /// One entry in the sorted `NVIP` index table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IconIndexEntry {
+    /// Canonical `Key64("prefix:name")` lookup key.
     pub key: Key64,
+    /// Starting `u32` word offset within the blob slab.
     pub word_offset: u32,
+    /// Length of the icon's `SvgPicture` payload in `u32` words.
     pub word_len: WordLen,
+    /// Per-icon rendering metadata flags.
     pub flags: IconFlags,
+    /// Byte offset of the icon's short name inside the names section (`0` if absent).
     pub name_offset: u32,
 }
 
 /// Why an `NVIP` binary pack failed validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IconPackError {
+    /// Input buffer is shorter than the 56-byte `NVIP` header.
     TooShort,
+    /// Input buffer exceeds [`MAX_PACK_BYTES`].
     TooLarge,
+    /// Input byte length is not a multiple of 4.
     UnalignedLength,
+    /// Header magic word did not match [`NVIP_MAGIC`].
     BadMagic(u32),
+    /// Header version is not [`NVIP_VERSION`].
     UnsupportedVersion(u32),
+    /// Header flags contained unrecognized bits.
     UnknownFlags(u32),
+    /// Declared icon count exceeded [`MAX_PACK_ICONS`].
     TooManyIcons(u32),
+    /// Section offsets, alignment, or sizes violated pack bounds.
     BadSectionLayout(&'static str),
+    /// Computed XXH64 digest did not match the header's `pack_hash`.
     HashMismatch,
+    /// Metadata UTF-8 strings failed decoding or prefix validation.
     CorruptMetadata(String),
+    /// Index table keys were not strictly ascending.
     UnsortedOrDuplicateKey,
+    /// An index entry referenced out-of-bounds blob/name ranges or unknown flags.
     InvalidIndexEntry,
+    /// A picture blob failed `nv.res.svg_picture` validation.
     InvalidPictureBlob,
 }
 

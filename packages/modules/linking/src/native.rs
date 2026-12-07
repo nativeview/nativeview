@@ -80,6 +80,7 @@ impl Default for NativeLinking {
 }
 
 impl NativeLinking {
+    /// Creates a native OS linking backend with an empty pending deep-link queue.
     pub fn new() -> Self {
         Self {
             inner: Arc::new(NativeLinkingInner {
@@ -90,20 +91,19 @@ impl NativeLinking {
         }
     }
 
+    /// Creates a native OS linking backend pre-bound to `sink` for `url_received` push events.
     pub fn with_event_sink(sink: NvDirectEventSink) -> Self {
         let this = Self::new();
         this.set_event_sink(Some(sink));
         this
     }
 
+    /// Binds or clears the Direct-FFI push event sink notified when inbound URLs arrive.
     pub fn set_event_sink(&self, sink: Option<NvDirectEventSink>) {
-        *self
-            .inner
-            .event_sink
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = sink;
+        *self.inner.event_sink.lock().unwrap_or_else(|e| e.into_inner()) = sink;
     }
 
+    /// Registers or clears a host event-loop wake callback invoked after inbound URL delivery.
     pub fn set_wake_callback(&self, wake: Option<WakeCallback>) {
         *self.inner.wake_cb.lock().unwrap_or_else(|e| e.into_inner()) = wake;
     }
