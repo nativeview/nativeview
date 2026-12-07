@@ -1,8 +1,11 @@
 //! Unit tests of [`super`]: query evaluation, container selection, and `ContainerRules` ingress.
 
+use nativeview_abi::Key64;
+use nativeview_store::{FlatResource, ResourceId, RowPatch, ValidatedWords};
+
 use super::*;
 use crate::style_ext::StylePatchExt;
-use crate::tables::Visual;
+use crate::tables::{Display, Visual};
 
 #[test]
 fn container_query_half_open_boundaries_and_axes() {
