@@ -9,6 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
+exclude = ["android/"]
 
 [package.metadata.docs.rs]
 all-features = true

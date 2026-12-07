@@ -91,15 +91,16 @@ impl NumberFormatOptions {
 }
 
 /// Locale measurement system convention (`Metric`, `Uk`, `Us`).
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum MeasurementSystem {
     /// International System of Units (meters, kilograms, Celsius).
     #[default]
-    Metric,
+    Metric = 0,
     /// UK imperial/metric hybrid convention.
-    Uk,
+    Uk = 1,
     /// US customary units (miles, pounds, Fahrenheit).
-    Us,
+    Us = 2,
 }
 
 /// Resolved locale formatting & regional metadata (populated via `CFLocaleGetValue`

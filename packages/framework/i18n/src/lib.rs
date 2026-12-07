@@ -97,6 +97,10 @@ pub mod pseudo;
 
 #[cfg(feature = "builtin-fallback")]
 pub use backend::BuiltinI18nBackend;
+#[cfg(target_os = "android")]
+pub use backend::android_icu::{
+    ANDROID_ICU_OPS_ABI_VERSION, AndroidIcuOps, register_android_icu_ops,
+};
 pub use backend::{I18nBackend, NativeI18nBackend, system_locale};
 pub use catalog::{MessageCatalog, Translator};
 pub use error::{I18nError, MissingKeyDiagnostic};

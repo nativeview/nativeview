@@ -13,19 +13,19 @@ use crate::plural::{PluralCategory, PluralKind, PluralOperands, builtin_plural_c
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RelativeUnit {
     /// Seconds (`"2 seconds ago"`, `"in 5 seconds"`).
-    Second,
+    Second = 0,
     /// Minutes (`"1 minute ago"`, `"in 10 minutes"`).
-    Minute,
+    Minute = 1,
     /// Hours (`"2 hours ago"`, `"in 3 hours"`).
-    Hour,
+    Hour = 2,
     /// Days (`"1 day ago"`, `"in 4 days"`).
-    Day,
+    Day = 3,
     /// Weeks (`"2 weeks ago"`, `"in 1 week"`).
-    Week,
+    Week = 4,
     /// Months (`"3 months ago"`, `"in 6 months"`).
-    Month,
+    Month = 5,
     /// Years (`"1 year ago"`, `"in 2 years"`).
-    Year,
+    Year = 6,
 }
 
 impl RelativeUnit {

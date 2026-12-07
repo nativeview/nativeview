@@ -91,23 +91,25 @@ impl Weekday {
 }
 
 /// Calendar date formatting style.
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DateStyle {
     /// Compact numeric date (e.g. `"3/15/2026"` or `"15.03.2026"`).
-    Short,
+    Short = 0,
     /// Abbreviated month name with day and year (e.g. `"Mar 15, 2026"`).
-    Medium,
+    Medium = 1,
     /// Full month name with day and year (e.g. `"March 15, 2026"`).
-    Long,
+    Long = 2,
 }
 
 /// Wall-clock time formatting style.
+#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TimeStyle {
     /// Hour and minute (e.g. `"2:30 PM"` or `"14:30"`).
-    Short,
+    Short = 0,
     /// Hour, minute, and second (e.g. `"2:30:05 PM"` or `"14:30:05"`).
-    Medium,
+    Medium = 1,
 }
 
 /// Width of localized month or weekday names.

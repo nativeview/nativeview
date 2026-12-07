@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Android `android.icu` Native Formatting Bridge for `packages/framework/i18n`
+
+- **`packages/framework/i18n` (`nativeview-i18n` + `packages/framework/i18n/android/`)**:
+  - Added zero-dependency C-ABI bridge (`src/backend/android_icu/{mod,tests}.rs`: `AndroidIcuOps`, `ANDROID_ICU_OPS_ABI_VERSION`, `register_android_icu_ops`, `nv_i18n_register_android_ops`) wired into `NativeI18nBackend` on Android targets using stack-resident `InlineKey<96>` locale keys and `[u8; 160]` UTF-8 output buffers (0 Rust heap allocations on the common path, bounded retry for oversized strings, automatic fallback to `BuiltinI18nBackend` when unregistered or on error).
+  - Implemented `packages/framework/i18n/android/` (`io.github.nativeview.i18n`, `minSdk = 24`): `AndroidIcuFormatter` (`Formatter.kt`) backed by real `android.icu.text.*` / `android.icu.util.*` (`PluralRules`, `NumberFormat`, `DateFormat`, `DateTimePatternGenerator`, `RelativeDateTimeFormatter`, `DecimalFormatSymbols`, `LocaleData`, `Calendar`, `ULocale`) with per-thread bounded LRU caches (32 entries), plus pure-C11 JNI bridge (`include/nv/i18n/android/bridge.h` + `jni/bridge.c`).
+  - Verified 48/48 Rust tests + doctests, 0-warning `clippy --all-targets -D warnings`, `wasm32-unknown-unknown --no-default-features`, `aarch64-linux-android`, NDK `aarch64-linux-android24-clang -std=c11 -Wall -Wextra -Werror`, and 3/3 Robolectric SDK 34 real `android.icu.*` tests (`FormatterTest.kt`), and wired `packages/framework/i18n/android` into `scripts/check-suites.sh`.
+
+---
+
 ## Android `MediaPlayer` / `SurfaceView` Leaf for `packages/modules/video`
 
 - **`packages/modules/video/android/` (`nativeview-video-android`)**:
