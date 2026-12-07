@@ -26,6 +26,21 @@ nativeview_abi::nv_policy! {
     pub const MAX_IMAGE_URL_BYTES: usize = 256 * 1024;
 }
 
+/// Minimum opt-in `resize_multiplier` scaled by 100 (`0.25x`).
+pub const MIN_RESIZE_MULTIPLIER_X100: u32 = 25;
+/// Maximum opt-in `resize_multiplier` scaled by 100 (`4.0x`, e.g. zoomable images).
+pub const MAX_RESIZE_MULTIPLIER_X100: u32 = 400;
+/// Default on-disk encoded image cache byte budget (`128 MiB`).
+pub const DEFAULT_DISK_CACHE_MAX_BYTES: usize = 128 * 1024 * 1024;
+/// Default on-disk encoded image cache entry budget (`512` files).
+pub const DEFAULT_DISK_CACHE_MAX_ENTRIES: usize = 512;
+/// Default TCP/HTTP connect timeout in milliseconds (`10 s`).
+pub const HTTP_CONNECT_TIMEOUT_MS: u32 = 10_000;
+/// Default HTTP response read timeout in milliseconds (`15 s`).
+pub const HTTP_READ_TIMEOUT_MS: u32 = 15_000;
+/// Maximum HTTP 3xx redirect hops followed per image fetch (`5`).
+pub const MAX_HTTP_REDIRECTS: u32 = 5;
+
 const _: () = {
     let mut i = 1;
     while i < IMAGE_DECODE_BUCKETS.len() {
@@ -99,6 +114,19 @@ pub const fn bucket_from_bit_index(bit: u32) -> u16 {
     }
 }
 
+/// Clamps an optional `resize_multiplier` (for zoomable images) into the policy range
+/// `[MIN_RESIZE_MULTIPLIER_X100 / 100, MAX_RESIZE_MULTIPLIER_X100 / 100]`, falling back to `1.0`
+/// for non-finite or non-positive values.
+#[inline]
+pub fn clamp_resize_multiplier(mult: f32) -> f32 {
+    if !mult.is_finite() || mult <= 0.0 {
+        return 1.0;
+    }
+    let min = MIN_RESIZE_MULTIPLIER_X100 as f32 / 100.0;
+    let max = MAX_RESIZE_MULTIPLIER_X100 as f32 / 100.0;
+    mult.clamp(min, max)
+}
+
 /// Computes the quantized max-edge bucket (`0` = natural size) required to draw a `(nat_w, nat_h)`
 /// image into physical destination box `(dst_w_px, dst_h_px)` under `fit`.
 #[inline]
@@ -109,6 +137,20 @@ pub fn compute_decode_bucket(
     dst_h_px: f32,
     fit: ImageFit,
 ) -> u16 {
+    compute_decode_bucket_scaled(nat_w, nat_h, dst_w_px, dst_h_px, fit, 1.0)
+}
+
+/// Computes the quantized max-edge bucket (`0` = natural size) with an opt-in `resize_multiplier`
+/// (e.g. `2.0` for pinch-to-zoom images) clamped to policy bounds before half-octave quantization.
+#[inline]
+pub fn compute_decode_bucket_scaled(
+    nat_w: u32,
+    nat_h: u32,
+    dst_w_px: f32,
+    dst_h_px: f32,
+    fit: ImageFit,
+    resize_multiplier: f32,
+) -> u16 {
     if nat_w == 0
         || nat_h == 0
         || !dst_w_px.is_finite()
@@ -118,6 +160,9 @@ pub fn compute_decode_bucket(
     {
         return 0;
     }
+    let mult = clamp_resize_multiplier(resize_multiplier);
+    let eff_w = dst_w_px * mult;
+    let eff_h = dst_h_px * mult;
     let nat_max = nat_w.max(nat_h);
     if nat_max <= SMALL_ICON_NATURAL_THRESHOLD_PX {
         return 0;
@@ -126,8 +171,8 @@ pub fn compute_decode_bucket(
     let nh = nat_h as f32;
     let scale = match fit {
         ImageFit::None => 1.0,
-        ImageFit::Cover | ImageFit::Fill => (dst_w_px / nw).max(dst_h_px / nh).min(1.0),
-        ImageFit::Contain | ImageFit::ScaleDown => (dst_w_px / nw).min(dst_h_px / nh).min(1.0),
+        ImageFit::Cover | ImageFit::Fill => (eff_w / nw).max(eff_h / nh).min(1.0),
+        ImageFit::Contain | ImageFit::ScaleDown => (eff_w / nw).min(eff_h / nh).min(1.0),
     };
     if scale >= 1.0 {
         return 0;

@@ -259,3 +259,156 @@ fn decoder_errors_reach_cache_callers_typed() {
     let bare = cache.get_or_decode("data:image/rgba;base64,AP8A/w==");
     assert!(matches!(bare, Err(ImageDecodeError::Asset(AssetError::InvalidUri(_)))));
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn http_fetch_disk_cache_resize_multiplier_and_bucket_aligned_prefetch() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+
+    use nativeview_image::{
+        clamp_resize_multiplier, compute_decode_bucket_scaled, encode_rgba_png, CachingAssetSource,
+        DiskImageCache, HttpImageAssetSource, ImageCache, ImageFit, ImageLookup, StdHttpTransport,
+    };
+
+    // 1. Policy multiplier clamping + bucket scaling.
+    assert_eq!(clamp_resize_multiplier(f32::NAN), 1.0);
+    assert_eq!(clamp_resize_multiplier(-2.0), 1.0);
+    assert_eq!(clamp_resize_multiplier(0.05), 0.25);
+    assert_eq!(clamp_resize_multiplier(9.0), 4.0);
+    assert_eq!(compute_decode_bucket_scaled(4000, 2000, 200.0, 200.0, ImageFit::Contain, 1.0), 256);
+    assert_eq!(compute_decode_bucket_scaled(4000, 2000, 200.0, 200.0, ImageFit::Contain, 2.0), 512);
+
+    // Build a 600x400 solid-teal PNG (> SMALL_ICON_NATURAL_THRESHOLD_PX so bucket downscaling runs).
+    let (nat_w, nat_h) = (600u32, 400u32);
+    let mut rgba = vec![0u8; (nat_w * nat_h * 4) as usize];
+    for px in rgba.as_chunks_mut::<4>().0 {
+        px.copy_from_slice(&[0x10, 0xA0, 0xC8, 0xFF]);
+    }
+    let png = encode_rgba_png(nat_w, nat_h, &rgba).expect("encode 600x400 png");
+
+    // 2. Real loopback HTTP/1.1 server supporting redirect, chunked encoding, HTML error, and 404.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+    let addr = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let server_hits = Arc::clone(&hits);
+    let png_for_server = png.clone();
+    let server = thread::spawn(move || {
+        for _ in 0..5 {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut req_buf = [0u8; 2048];
+            let n = stream.read(&mut req_buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&req_buf[..n]);
+            let path = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
+            match path {
+                "/redirect.png" => {
+                    let resp = "HTTP/1.1 302 Found\r\nLocation: /photo.png\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                "/photo.png" => {
+                    server_hits.fetch_add(1, Ordering::SeqCst);
+                    let hdr = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+                    let _ = stream.write_all(hdr.as_bytes());
+                    let mid = png_for_server.len() / 2;
+                    let _ = write!(stream, "{:x}\r\n", mid);
+                    let _ = stream.write_all(&png_for_server[..mid]);
+                    let _ = stream.write_all(b"\r\n");
+                    let _ = write!(stream, "{:x}\r\n", png_for_server.len() - mid);
+                    let _ = stream.write_all(&png_for_server[mid..]);
+                    let _ = stream.write_all(b"\r\n0\r\n\r\n");
+                }
+                "/ssrf" => {
+                    let resp = "HTTP/1.1 302 Found\r\nLocation: file:///etc/passwd\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                "/error.html" => {
+                    let resp = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 13\r\nConnection: close\r\n\r\n<html>no</html>";
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+                _ => {
+                    let resp = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+            }
+            let _ = stream.flush();
+        }
+    });
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "nv-img-disk-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let disk = Arc::new(DiskImageCache::new(&tmp_dir, 4, 2 * 1024 * 1024).expect("disk cache"));
+    let http = Arc::new(HttpImageAssetSource::new(Arc::new(StdHttpTransport::default())));
+    let cached_src = Arc::new(CachingAssetSource::new(Arc::clone(&disk), Arc::clone(&http) as Arc<dyn AssetSource>));
+
+    // SSRF file:// redirect, HTML error page, and 404 are rejected cleanly.
+    assert!(matches!(
+        http.load(&format!("http://{addr}/ssrf")),
+        Some(Err(AssetError::Unsupported))
+    ));
+    assert!(matches!(
+        http.load(&format!("http://{addr}/error.html")),
+        Some(Err(AssetError::Unsupported))
+    ));
+    assert!(matches!(
+        http.load(&format!("http://{addr}/missing.png")),
+        Some(Err(AssetError::NotFound))
+    ));
+
+    // 3. Bucket-aligned prefetch fetches over HTTP (following 302 -> chunked 200), warms disk + LRU.
+    let url = format!("http://{addr}/redirect.png");
+    let cache = ImageCache::with_extra_sources(16, 4 * 1024 * 1024, [Arc::clone(&cached_src) as Arc<dyn AssetSource>]);
+    assert!(matches!(
+        cache.prefetch(&url, 120.0, 80.0, ImageFit::Contain, 1.0),
+        ImageLookup::Pending { .. }
+    ));
+    cache.drain_workers();
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "network should be hit exactly once");
+    assert_eq!(disk.stats().entries, 1, "encoded PNG persisted atomically on disk");
+
+    // Draw at same size + multiplier 1.0 is an immediate exact Hit at bucket 128!
+    match cache.lookup_or_enqueue_for_draw_scaled(&url, 120.0, 80.0, ImageFit::Contain, 1.0, || None) {
+        ImageLookup::Hit { image, exact, .. } => {
+            assert!(exact);
+            assert!(image.width() <= 128 && image.height() <= 128);
+            assert_eq!(image.pixel_clamped(4, 4).g, 0xA0);
+        }
+        other => panic!("expected Hit after prefetch, got {other:?}"),
+    }
+
+    // Cold second ImageCache backed by the SAME disk cache serves higher-res zoom (2.0x -> bucket 256)
+    // with ZERO network requests!
+    let cache2 = ImageCache::with_extra_sources(16, 4 * 1024 * 1024, [Arc::clone(&cached_src) as Arc<dyn AssetSource>]);
+    assert!(matches!(
+        cache2.prefetch(&url, 120.0, 80.0, ImageFit::Contain, 2.0),
+        ImageLookup::Pending { .. }
+    ));
+    cache2.drain_workers();
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "second cache must hit disk cache with 0 network calls");
+    assert_eq!(disk.stats().hits, 1);
+    match cache2.lookup_or_enqueue_for_draw_scaled(&url, 120.0, 80.0, ImageFit::Contain, 2.0, || None) {
+        ImageLookup::Hit { image, exact, .. } => {
+            assert!(exact);
+            assert_eq!(image.width().max(image.height()), 256);
+        }
+        other => panic!("expected 2x zoom bucket Hit from disk cache, got {other:?}"),
+    }
+
+    // Disk cache budget eviction keeps entries <= max_entries (4).
+    for i in 0..6 {
+        let _ = disk.put(&format!("http://example.invalid/{i}.png"), &png, Some("image/png"));
+    }
+    assert!(disk.stats().entries <= 4);
+    assert!(disk.clear().unwrap() <= 4);
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    let _ = server.join();
+}

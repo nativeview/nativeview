@@ -76,9 +76,22 @@ impl ImageCache {
     /// `[RegisteredBytesAssetSource, DataUriAssetSource, FileAssetSource]`, then
     /// [`AssetSourceChain::global`]; decoders through [`crate::image_decoders`].
     pub fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self::with_extra_sources(max_entries, max_bytes, std::iter::empty())
+    }
+
+    /// Creates an [`ImageCache`] prepending `extra_sources` (for example a disk-cached
+    /// [`crate::HttpImageAssetSource`]) ahead of the built-in `data:`/`file://` sources and
+    /// process-wide [`AssetSourceChain::global`].
+    pub fn with_extra_sources(
+        max_entries: usize,
+        max_bytes: usize,
+        extra_sources: impl IntoIterator<Item = Arc<dyn AssetSource>>,
+    ) -> Self {
+        let extra: Vec<Arc<dyn AssetSource>> = extra_sources.into_iter().collect();
         Self::build(max_entries, max_bytes, |registered| {
             let own = Arc::new(RegisteredBytesAssetSource::new(registered)) as Arc<dyn AssetSource>;
-            ImagePipeline::with_globals(builtin_sources([own]), DecoderChain::new())
+            let chain = builtin_sources(std::iter::once(own).chain(extra));
+            ImagePipeline::with_globals(chain, DecoderChain::new())
         })
     }
 

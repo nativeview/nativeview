@@ -90,8 +90,14 @@
 pub mod c_api;
 /// Thread-safe bounded LRU [`ImageCache`], streaming PNG codec, and `data:`/`file://` loaders.
 pub mod cache;
+/// Bounded, atomic, off-UI disk cache for encoded image bytes (`DiskImageCache`, `CachingAssetSource`).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod disk_cache;
 /// Drag-and-drop payload contributor for [`Image`] (`nv.image`) nodes.
 pub mod drag;
+/// Synchronous off-UI `http://`/`https://` [`nativeview_resources::AssetSource`] (`HttpImageAssetSource`).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod http_source;
 /// Opt-in intrinsic replaced-element measure hook (`ImageMeasureHook`) for `nativeview-layout`.
 #[cfg(feature = "layout")]
 pub mod layout_hooks;
@@ -102,7 +108,11 @@ pub mod policy;
 /// `nv.image` sparse word table and `nv.res.image_src` zero-copy flat resource.
 pub mod table;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use disk_cache::{CachingAssetSource, DiskImageCache, DiskImageCacheStats};
 pub use drag::{register_image_drag_contributor, ImageDragContributor};
+#[cfg(not(target_arch = "wasm32"))]
+pub use http_source::{HttpImageAssetSource, HttpImageTransport, StdHttpTransport};
 #[cfg(feature = "layout")]
 pub use layout_hooks::ImageMeasureHook;
 
@@ -127,8 +137,11 @@ pub use nativeview_media_fit::{
     ImagePlacement, ImageSampling, ResolvedSampling,
 };
 pub use policy::{
-    bucket_bit_index, bucket_from_bit_index, clamp_decode_bucket_to_budget, compute_decode_bucket,
-    quantize_decode_bucket, FAILED_DECODE_RETRY_MS, IMAGE_CACHE_POLICY, IMAGE_DECODE_BUCKETS,
-    MAX_PENDING_DECODE_JOBS, SMALL_ICON_NATURAL_THRESHOLD_PX, SYNC_INLINE_DECODE_MAX_BYTES,
+    bucket_bit_index, bucket_from_bit_index, clamp_decode_bucket_to_budget,
+    clamp_resize_multiplier, compute_decode_bucket, compute_decode_bucket_scaled,
+    quantize_decode_bucket, DEFAULT_DISK_CACHE_MAX_BYTES, DEFAULT_DISK_CACHE_MAX_ENTRIES,
+    FAILED_DECODE_RETRY_MS, HTTP_CONNECT_TIMEOUT_MS, HTTP_READ_TIMEOUT_MS, IMAGE_CACHE_POLICY,
+    IMAGE_DECODE_BUCKETS, MAX_HTTP_REDIRECTS, MAX_PENDING_DECODE_JOBS, MAX_RESIZE_MULTIPLIER_X100,
+    MIN_RESIZE_MULTIPLIER_X100, SMALL_ICON_NATURAL_THRESHOLD_PX, SYNC_INLINE_DECODE_MAX_BYTES,
 };
 pub use table::{read_image_src, Image, ImageValue, ImageSrc, ImageSrcView, MAX_IMAGE_BYTES};

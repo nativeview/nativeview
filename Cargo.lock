@@ -4240,6 +4240,8 @@ dependencies = [
  "nativeview-tables",
  "nativeview-test-support",
  "nativeview-workspace-hack",
+ "rustls",
+ "rustls-native-certs",
 ]
 
 [[package]]

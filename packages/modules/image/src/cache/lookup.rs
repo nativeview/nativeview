@@ -7,7 +7,10 @@ use std::sync::Arc;
 
 use nativeview_media_fit::ImageFit;
 
-use crate::policy::{clamp_decode_bucket_to_budget, compute_decode_bucket, quantize_decode_bucket};
+use crate::policy::{
+    clamp_decode_bucket_to_budget, clamp_resize_multiplier, compute_decode_bucket,
+    quantize_decode_bucket,
+};
 use super::state::{BestBucketLookup, ImageCacheCore};
 use super::data_uri::{is_tiny_inline_source, peek_image_dimensions};
 use super::worker::{enqueue, DecodeJob};
@@ -50,16 +53,38 @@ impl ImageCache {
         fit: ImageFit,
         inline_bytes: impl FnOnce() -> Option<&'a [u8]>,
     ) -> ImageLookup {
+        self.lookup_or_enqueue_for_draw_scaled(src, dst_w_px, dst_h_px, fit, 1.0, inline_bytes)
+    }
+
+    /// Quantized draw-time lookup with an opt-in `resize_multiplier` (e.g. `2.0` for zoomable
+    /// images) clamped to policy bounds before selecting the half-octave decode bucket.
+    pub fn lookup_or_enqueue_for_draw_scaled<'a>(
+        &self,
+        src: &str,
+        dst_w_px: f32,
+        dst_h_px: f32,
+        fit: ImageFit,
+        resize_multiplier: f32,
+        inline_bytes: impl FnOnce() -> Option<&'a [u8]>,
+    ) -> ImageLookup {
+        let mult = clamp_resize_multiplier(resize_multiplier);
         let use_async = match self.decode_mode() {
             DecodeMode::Sync => false,
             DecodeMode::Async => true,
             DecodeMode::Auto => self.core.pool.has_wake_sink(),
         };
-        self.lookup_or_enqueue_inner(src, dst_w_px, dst_h_px, fit, inline_bytes, use_async)
+        self.lookup_or_enqueue_inner(
+            src,
+            dst_w_px * mult,
+            dst_h_px * mult,
+            fit,
+            inline_bytes,
+            use_async,
+        )
     }
 
     /// Explicitly asynchronous quantized lookup/enqueue (always uses the bounded worker pool for
-    /// non-tiny / `file://` sources even if no wake sink is installed).
+    /// non-tiny / `file://` / `http(s)://` sources even if no wake sink is installed).
     pub fn lookup_or_enqueue_async<'a>(
         &self,
         src: &str,
@@ -69,6 +94,21 @@ impl ImageCache {
         inline_bytes: impl FnOnce() -> Option<&'a [u8]>,
     ) -> ImageLookup {
         self.lookup_or_enqueue_inner(src, dst_w_px, dst_h_px, fit, inline_bytes, true)
+    }
+
+    /// Enqueues an off-UI prefetch of `src` aligned to the exact half-octave decode bucket that
+    /// [`Self::lookup_or_enqueue_for_draw_scaled`] will query for `(dst_w_px, dst_h_px, fit,
+    /// resize_multiplier)`, warming both any attached disk cache and the in-memory bucket LRU.
+    pub fn prefetch(
+        &self,
+        src: &str,
+        dst_w_px: f32,
+        dst_h_px: f32,
+        fit: ImageFit,
+        resize_multiplier: f32,
+    ) -> ImageLookup {
+        let mult = clamp_resize_multiplier(resize_multiplier);
+        self.lookup_or_enqueue_inner(src, dst_w_px * mult, dst_h_px * mult, fit, || None, true)
     }
 
     fn lookup_or_enqueue_inner<'a>(
