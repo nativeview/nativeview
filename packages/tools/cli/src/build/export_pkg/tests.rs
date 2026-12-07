@@ -71,6 +71,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
             out: None,
             sdk_root: Some(root.clone()),
             dry_run: true,
+            ..Default::default()
         },
         &root,
     )
@@ -94,6 +95,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
             out: None,
             sdk_root: Some(root.clone()),
             dry_run: true,
+            ..Default::default()
         },
         &root,
     )
@@ -121,6 +123,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
             out: None,
             sdk_root: Some(root.clone()),
             dry_run: true,
+            ..Default::default()
         },
         &root,
     )
@@ -153,6 +156,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
             pair_dev: false,
             dry_run: true,
             shell_args: Vec::new(),
+            ..Default::default()
         },
         &root,
     )
@@ -171,6 +175,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
             out: None,
             sdk_root: Some(root.clone()),
             dry_run: true,
+            ..Default::default()
         },
         &root,
     )
@@ -360,6 +365,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
                 out: Some(PathBuf::from(out_dir)),
                 sdk_root: Some(root.clone()),
                 dry_run: false,
+                ..Default::default()
             },
             &root,
         )
@@ -424,6 +430,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
             out: None,
             sdk_root: Some(root.clone()),
             dry_run: true,
+            ..Default::default()
         },
         &root,
     )
@@ -447,6 +454,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
             out: None,
             sdk_root: Some(root.clone()),
             dry_run: true,
+            ..Default::default()
         },
         &root,
     )
@@ -488,6 +496,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
             out: Some(kit_stage_out.clone()),
             sdk_root: Some(root.clone()),
             dry_run: false,
+            ..Default::default()
         },
         &root,
     )
@@ -519,6 +528,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
                 out: None,
                 sdk_root: Some(root.clone()),
                 dry_run: true,
+                ..Default::default()
             },
             &root,
         )
@@ -620,6 +630,7 @@ fn rn_kit_podspec_and_android_autolinking_contracts() {
             out: Some(rn_kit_stage.clone()),
             sdk_root: Some(root.clone()),
             dry_run: false,
+            ..Default::default()
         },
         &root,
     )

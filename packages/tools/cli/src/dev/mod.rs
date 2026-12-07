@@ -216,6 +216,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         pair_udp_addr: None,
         pair_token: None,
         pair_uri: None,
+        pair_lan_uri: None,
         pair_cert_hash: None,
         control_addr: control_server.local_addr().to_string(),
         events_path: session_files.events_path().to_path_buf(),
@@ -376,6 +377,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                     info.pair_udp_addr = Some(started.udp_addr.to_string());
                     info.pair_token = Some(started.token);
                     info.pair_uri = Some(started.uri);
+                    info.pair_lan_uri = started.lan_uri;
                     info.pair_cert_hash = Some(started.cert_hash_hex);
                     let _ = session_files.write_session_info(&info);
                 }

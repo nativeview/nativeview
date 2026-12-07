@@ -50,6 +50,8 @@ pub(crate) struct DevSessionInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pair_uri: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub pair_lan_uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub pair_cert_hash: Option<String>,
     pub control_addr: String,
     pub events_path: PathBuf,

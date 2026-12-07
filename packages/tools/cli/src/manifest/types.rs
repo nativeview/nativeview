@@ -171,6 +171,8 @@ pub struct AppleSection {
     pub min_ios: String,
     /// `true` when `[apple].min_ios` was explicitly set in `nativeview.toml`.
     pub min_ios_explicit: bool,
+    /// Optional 10-character Apple Developer Team ID (`DEVELOPMENT_TEAM`) for physical iOS signing.
+    pub team_id: Option<String>,
     /// Custom URL schemes registered in `CFBundleURLTypes`.
     pub url_schemes: Vec<String>,
     /// Privacy usage description keys (e.g. `NSCameraUsageDescription`) emitted to `Info.plist`.
@@ -185,6 +187,7 @@ impl Default for AppleSection {
             min_macos: "13.0".to_owned(),
             min_ios: "17.0".to_owned(),
             min_ios_explicit: false,
+            team_id: None,
             url_schemes: Vec::new(),
             usage_descriptions: BTreeMap::new(),
             entitlements: BTreeMap::new(),

@@ -221,6 +221,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             out: None,
             sdk_root: Some(root.clone()),
             dry_run: true,
+            ..Default::default()
         },
         &root,
     )
@@ -246,6 +247,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             pair_dev: false,
             dry_run: true,
             shell_args: Vec::new(),
+            ..Default::default()
         },
         &root,
     )
@@ -270,6 +272,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             pair_dev: false,
             dry_run: true,
             shell_args: vec!["--screenshot".into(), "out.png".into()],
+            ..Default::default()
         },
         &root,
     )
@@ -294,6 +297,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             pair_dev: false,
             dry_run: true,
             shell_args: Vec::new(),
+            ..Default::default()
         },
         &root,
     )
@@ -326,6 +330,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             pair_dev: false,
             dry_run: true,
             shell_args: Vec::new(),
+            ..Default::default()
         },
         &root,
     )
@@ -351,13 +356,56 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             pair_dev: true,
             dry_run: true,
             shell_args: Vec::new(),
+            ..Default::default()
         },
         &root,
     )
     .expect("ios-sim --pair-dev dry-run");
     assert!(cam_pair_dev.contains("skip --pair-only"));
 
-    // iOS-only flags rejected on non-ios-sim targets.
+    // Physical iPhone (`--target ios`) build & run dry-run plans.
+    let ios_device_build = run_build_command(
+        AppBuildOptions {
+            app_path: Some(scene_dir.clone()),
+            target: Some("ios".into()),
+            sdk_root: Some(root.clone()),
+            team: Some("A1B2C3D4E5".into()),
+            xcode_only: true,
+            dry_run: true,
+            ..Default::default()
+        },
+        &root,
+    )
+    .expect("ios device build --xcode-only dry-run");
+    assert!(ios_device_build.contains("--target aarch64-apple-ios"));
+    assert!(ios_device_build.contains("-DCMAKE_OSX_SYSROOT=iphoneos"));
+    assert!(ios_device_build.contains("-DNV_IOS_BUILD_STATIC_HOST=ON"));
+    assert!(ios_device_build.contains(".xcodeproj"));
+    assert!(ios_device_build.contains("team_id   A1B2C3D4E5"));
+    assert!(ios_device_build.contains("skip --xcode-only"));
+
+    let ios_device_run = run_run_command(
+        AppRunOptions {
+            app_path: Some(scene_dir.clone()),
+            target: Some("ios".into()),
+            sdk_root: Some(root.clone()),
+            device: Some("My iPhone".into()),
+            team: Some("A1B2C3D4E5".into()),
+            pair_uri: Some("nv://pair?host=192.168.1.42&quic=8091&wss=8092&token=dev".into()),
+            dry_run: true,
+            ..Default::default()
+        },
+        &root,
+    )
+    .expect("ios device run --pair-uri dry-run");
+    assert!(ios_device_run.contains("skip --pair-only"));
+    assert!(ios_device_run.contains("xcodebuild -project"));
+    assert!(ios_device_run.contains("-allowProvisioningUpdates"));
+    assert!(ios_device_run.contains("xcrun devicectl device install app --device My iPhone"));
+    assert!(ios_device_run.contains("NV_PAIR_CONNECT"));
+    assert!(ios_device_run.contains("192.168.1.42"));
+
+    // iOS-only flags rejected on non-ios targets.
     let bad_flag = run_run_command(
         AppRunOptions {
             app_path: Some(scene_dir.clone()),
@@ -375,6 +423,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             pair_dev: false,
             dry_run: true,
             shell_args: Vec::new(),
+            ..Default::default()
         },
         &root,
     )
@@ -393,6 +442,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             out: None,
             sdk_root: Some(root.clone()),
             dry_run: true,
+            ..Default::default()
         },
         &root,
     )
@@ -417,6 +467,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             pair_dev: false,
             dry_run: true,
             shell_args: Vec::new(),
+            ..Default::default()
         },
         &root,
     )

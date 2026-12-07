@@ -1,0 +1,567 @@
+//! Deterministic pure-Rust `.xcodeproj/project.pbxproj` generator for physical iPhone & Simulator
+//! `hosts/ios-shell` apps (zero external `xcodegen` dependency).
+
+use std::fs;
+
+use super::macos_bundle::{run_checked, set_mode};
+use super::xcode_script::{
+    pbx_id, pbx_quote, render_xcscheme, render_xcode_rust_build_script, IosXcodeProjectOutput,
+    IosXcodeProjectSpec,
+};
+
+/// Renders the deterministic NeXTSTEP `project.pbxproj` contents and returns `(pbxproj, target_id)`.
+pub(crate) fn render_pbxproj(spec: &IosXcodeProjectSpec<'_>) -> (String, String) {
+    let exe = spec.executable;
+    let project_id = pbx_id(&format!("project:{exe}"));
+    let target_id = pbx_id(&format!("target:{exe}"));
+    let main_group_id = pbx_id(&format!("group:main:{exe}"));
+    let products_group_id = pbx_id(&format!("group:products:{exe}"));
+    let sources_group_id = pbx_id(&format!("group:sources:{exe}"));
+    let frameworks_group_id = pbx_id(&format!("group:frameworks:{exe}"));
+
+    let app_ref_id = pbx_id(&format!("fileref:app:{exe}"));
+    let main_m_ref_id = pbx_id(&format!("fileref:main.m:{exe}"));
+    let main_m_build_id = pbx_id(&format!("buildfile:main.m:{exe}"));
+    let plist_ref_id = pbx_id(&format!("fileref:Info.plist:{exe}"));
+    let ent_ref_id = pbx_id(&format!("fileref:entitlements:{exe}"));
+    let fw_ref_id = pbx_id(&format!("fileref:NvApp.framework:{exe}"));
+    let fw_embed_build_id = pbx_id(&format!("buildfile:embed:NvApp.framework:{exe}"));
+
+    let script_phase_id = pbx_id(&format!("phase:rust-script:{exe}"));
+    let sources_phase_id = pbx_id(&format!("phase:sources:{exe}"));
+    let frameworks_phase_id = pbx_id(&format!("phase:frameworks:{exe}"));
+    let embed_phase_id = pbx_id(&format!("phase:embed-frameworks:{exe}"));
+
+    let proj_cfg_list_id = pbx_id(&format!("cfglist:project:{exe}"));
+    let proj_debug_id = pbx_id(&format!("cfg:project:debug:{exe}"));
+    let proj_release_id = pbx_id(&format!("cfg:project:release:{exe}"));
+    let tgt_cfg_list_id = pbx_id(&format!("cfglist:target:{exe}"));
+    let tgt_debug_id = pbx_id(&format!("cfg:target:debug:{exe}"));
+    let tgt_release_id = pbx_id(&format!("cfg:target:release:{exe}"));
+
+    let has_ent = spec.entitlements_xml.is_some();
+    let has_app_fw = !spec.pair_only;
+    let ent_filename = format!("{exe}.entitlements");
+
+    let mut ldflags: Vec<String> = vec![
+        "$(inherited)".to_owned(),
+        "-ObjC".to_owned(),
+        "-lc++".to_owned(),
+        "$(PROJECT_DIR)/HostLibs/$(PLATFORM_NAME)/libnv_ios_host.a".to_owned(),
+    ];
+    for fw in spec.frameworks {
+        ldflags.push("-framework".to_owned());
+        ldflags.push(fw.clone());
+    }
+    for fl in spec.link_flags {
+        ldflags.push(fl.clone());
+    }
+    let ldflags_pbx: String = ldflags
+        .iter()
+        .map(|f| format!("\t\t\t\t\t{},\n", pbx_quote(f)))
+        .collect();
+
+    let team_line = match spec.team_id {
+        Some(t) if !t.trim().is_empty() => format!("\t\t\t\tDEVELOPMENT_TEAM = {};\n", pbx_quote(t)),
+        _ => "\t\t\t\tDEVELOPMENT_TEAM = \"\";\n".to_owned(),
+    };
+    let ent_line = if has_ent {
+        format!("\t\t\t\tCODE_SIGN_ENTITLEMENTS = {};\n", pbx_quote(&ent_filename))
+    } else {
+        String::new()
+    };
+
+    let mut build_files = format!(
+        "\t\t{main_m_build_id} /* main.m in Sources */ = {{isa = PBXBuildFile; fileRef = {main_m_ref_id} /* main.m */; }};\n"
+    );
+    if has_app_fw {
+        build_files.push_str(&format!(
+            "\t\t{fw_embed_build_id} /* NvApp.framework in Embed Frameworks */ = {{isa = PBXBuildFile; fileRef = {fw_ref_id} /* NvApp.framework */; settings = {{ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }}; }};\n"
+        ));
+    }
+
+    let mut file_refs = format!(
+        "\t\t{app_ref_id} /* {exe}.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = {}; sourceTree = BUILT_PRODUCTS_DIR; }};\n\
+         \t\t{main_m_ref_id} /* main.m */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = \"<group>\"; }};\n\
+         \t\t{plist_ref_id} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = \"<group>\"; }};\n",
+        pbx_quote(&format!("{exe}.app"))
+    );
+    if has_ent {
+        file_refs.push_str(&format!(
+            "\t\t{ent_ref_id} /* {ent_filename} */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = {}; sourceTree = \"<group>\"; }};\n",
+            pbx_quote(&ent_filename)
+        ));
+    }
+    if has_app_fw {
+        file_refs.push_str(&format!(
+            "\t\t{fw_ref_id} /* NvApp.framework */ = {{isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = NvApp.framework; sourceTree = \"<group>\"; }};\n"
+        ));
+    }
+
+    let mut main_group_children = format!(
+        "\t\t\t\t{sources_group_id} /* Sources */,\n\
+         \t\t\t\t{plist_ref_id} /* Info.plist */,\n"
+    );
+    if has_ent {
+        main_group_children.push_str(&format!("\t\t\t\t{ent_ref_id} /* {ent_filename} */,\n"));
+    }
+    if has_app_fw {
+        main_group_children.push_str(&format!("\t\t\t\t{frameworks_group_id} /* Frameworks */,\n"));
+    }
+    main_group_children.push_str(&format!("\t\t\t\t{products_group_id} /* Products */,\n"));
+
+    let frameworks_group_block = if has_app_fw {
+        format!(
+            "\t\t{frameworks_group_id} /* Frameworks */ = {{\n\
+             \t\t\tisa = PBXGroup;\n\
+             \t\t\tchildren = (\n\
+             \t\t\t\t{fw_ref_id} /* NvApp.framework */,\n\
+             \t\t\t);\n\
+             \t\t\tpath = Frameworks;\n\
+             \t\t\tsourceTree = \"<group>\";\n\
+             \t\t}};\n"
+        )
+    } else {
+        String::new()
+    };
+
+    let mut target_phases = String::new();
+    if has_app_fw {
+        target_phases.push_str(&format!("\t\t\t\t{script_phase_id} /* [NV] Build Rust App */,\n"));
+    }
+    target_phases.push_str(&format!(
+        "\t\t\t\t{sources_phase_id} /* Sources */,\n\
+         \t\t\t\t{frameworks_phase_id} /* Frameworks */,\n"
+    ));
+    if has_app_fw {
+        target_phases.push_str(&format!("\t\t\t\t{embed_phase_id} /* Embed Frameworks */,\n"));
+    }
+
+    let copy_files_section = if has_app_fw {
+        format!(
+            "/* Begin PBXCopyFilesBuildPhase section */\n\
+             \t\t{embed_phase_id} /* Embed Frameworks */ = {{\n\
+             \t\t\tisa = PBXCopyFilesBuildPhase;\n\
+             \t\t\tbuildActionMask = 2147483647;\n\
+             \t\t\tdstPath = \"\";\n\
+             \t\t\tdstSubfolderSpec = 10;\n\
+             \t\t\tfiles = (\n\
+             \t\t\t\t{fw_embed_build_id} /* NvApp.framework in Embed Frameworks */,\n\
+             \t\t\t);\n\
+             \t\t\tname = \"Embed Frameworks\";\n\
+             \t\t\trunOnlyForDeploymentPostprocessing = 0;\n\
+             \t\t}};\n\
+             /* End PBXCopyFilesBuildPhase section */\n\n"
+        )
+    } else {
+        String::new()
+    };
+
+    let shell_script_section = if has_app_fw {
+        format!(
+            "/* Begin PBXShellScriptBuildPhase section */\n\
+             \t\t{script_phase_id} /* [NV] Build Rust App */ = {{\n\
+             \t\t\tisa = PBXShellScriptBuildPhase;\n\
+             \t\t\talwaysOutOfDate = 1;\n\
+             \t\t\tbuildActionMask = 2147483647;\n\
+             \t\t\tfiles = (\n\
+             \t\t\t);\n\
+             \t\t\tinputFileListPaths = (\n\
+             \t\t\t);\n\
+             \t\t\tinputPaths = (\n\
+             \t\t\t);\n\
+             \t\t\tname = \"[NV] Build Rust App\";\n\
+             \t\t\toutputFileListPaths = (\n\
+             \t\t\t);\n\
+             \t\t\toutputPaths = (\n\
+             \t\t\t);\n\
+             \t\t\trunOnlyForDeploymentPostprocessing = 0;\n\
+             \t\t\tshellPath = /bin/sh;\n\
+             \t\t\tshellScript = \"\\\"$PROJECT_DIR/Scripts/build-rust-app.sh\\\"\\n\";\n\
+             \t\t}};\n\
+             /* End PBXShellScriptBuildPhase section */\n\n"
+        )
+    } else {
+        String::new()
+    };
+
+    let target_cfg_common = |is_release: bool| {
+        let opt = if is_release { "s" } else { "0" };
+        format!(
+            "\t\t\t\tASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;\n\
+             \t\t\t\tCLANG_ENABLE_MODULES = YES;\n\
+             \t\t\t\tCLANG_ENABLE_OBJC_ARC = YES;\n\
+             {ent_line}\
+             \t\t\t\tCODE_SIGN_STYLE = Automatic;\n\
+             \t\t\t\tCURRENT_PROJECT_VERSION = {ver};\n\
+             {team_line}\
+             \t\t\t\tENABLE_USER_SCRIPT_SANDBOXING = NO;\n\
+             \t\t\t\tGCC_OPTIMIZATION_LEVEL = {opt};\n\
+             \t\t\t\tGENERATE_INFOPLIST_FILE = NO;\n\
+             \t\t\t\tINFOPLIST_FILE = Info.plist;\n\
+             \t\t\t\tINFOPLIST_KEY_CFBundleDisplayName = {disp};\n\
+             \t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = {min_ios};\n\
+             \t\t\t\tLD_RUNPATH_SEARCH_PATHS = (\n\
+             \t\t\t\t\t\"$(inherited)\",\n\
+             \t\t\t\t\t\"@executable_path/Frameworks\",\n\
+             \t\t\t\t);\n\
+             \t\t\t\tMARKETING_VERSION = {ver};\n\
+             \t\t\t\tOTHER_LDFLAGS = (\n\
+             {ldflags_pbx}\
+             \t\t\t\t);\n\
+             \t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = {bid};\n\
+             \t\t\t\tPRODUCT_NAME = {exe_q};\n\
+             \t\t\t\tSDKROOT = iphoneos;\n\
+             \t\t\t\tSUPPORTED_PLATFORMS = \"iphoneos iphonesimulator\";\n\
+             \t\t\t\tTARGETED_DEVICE_FAMILY = \"1,2\";\n",
+            ver = pbx_quote(spec.version),
+            disp = pbx_quote(spec.display_name),
+            min_ios = pbx_quote(spec.min_ios),
+            bid = pbx_quote(spec.bundle_id),
+            exe_q = pbx_quote(exe),
+        )
+    };
+
+    let pbxproj = format!(
+        "// !$*UTF8*$!\n\
+{{\n\
+\tarchiveVersion = 1;\n\
+\tclasses = {{\n\
+\t}};\n\
+\tobjectVersion = 56;\n\
+\tobjects = {{\n\n\
+/* Begin PBXBuildFile section */\n\
+{build_files}\
+/* End PBXBuildFile section */\n\n\
+{copy_files_section}\
+/* Begin PBXFileReference section */\n\
+{file_refs}\
+/* End PBXFileReference section */\n\n\
+/* Begin PBXFrameworksBuildPhase section */\n\
+\t\t{frameworks_phase_id} /* Frameworks */ = {{\n\
+\t\t\tisa = PBXFrameworksBuildPhase;\n\
+\t\t\tbuildActionMask = 2147483647;\n\
+\t\t\tfiles = (\n\
+\t\t\t);\n\
+\t\t\trunOnlyForDeploymentPostprocessing = 0;\n\
+\t\t}};\n\
+/* End PBXFrameworksBuildPhase section */\n\n\
+/* Begin PBXGroup section */\n\
+\t\t{main_group_id} = {{\n\
+\t\t\tisa = PBXGroup;\n\
+\t\t\tchildren = (\n\
+{main_group_children}\
+\t\t\t);\n\
+\t\t\tsourceTree = \"<group>\";\n\
+\t\t}};\n\
+\t\t{sources_group_id} /* Sources */ = {{\n\
+\t\t\tisa = PBXGroup;\n\
+\t\t\tchildren = (\n\
+\t\t\t\t{main_m_ref_id} /* main.m */,\n\
+\t\t\t);\n\
+\t\t\tpath = Sources;\n\
+\t\t\tsourceTree = \"<group>\";\n\
+\t\t}};\n\
+{frameworks_group_block}\
+\t\t{products_group_id} /* Products */ = {{\n\
+\t\t\tisa = PBXGroup;\n\
+\t\t\tchildren = (\n\
+\t\t\t\t{app_ref_id} /* {exe}.app */,\n\
+\t\t\t);\n\
+\t\t\tname = Products;\n\
+\t\t\tsourceTree = \"<group>\";\n\
+\t\t}};\n\
+/* End PBXGroup section */\n\n\
+/* Begin PBXNativeTarget section */\n\
+\t\t{target_id} /* {exe} */ = {{\n\
+\t\t\tisa = PBXNativeTarget;\n\
+\t\t\tbuildConfigurationList = {tgt_cfg_list_id} /* Build configuration list for PBXNativeTarget \"{exe}\" */;\n\
+\t\t\tbuildPhases = (\n\
+{target_phases}\
+\t\t\t);\n\
+\t\t\tbuildRules = (\n\
+\t\t\t);\n\
+\t\t\tdependencies = (\n\
+\t\t\t);\n\
+\t\t\tname = {exe_q};\n\
+\t\t\tproductName = {exe_q};\n\
+\t\t\tproductReference = {app_ref_id} /* {exe}.app */;\n\
+\t\t\tproductType = \"com.apple.product-type.application\";\n\
+\t\t}};\n\
+/* End PBXNativeTarget section */\n\n\
+/* Begin PBXProject section */\n\
+\t\t{project_id} /* Project object */ = {{\n\
+\t\t\tisa = PBXProject;\n\
+\t\t\tattributes = {{\n\
+\t\t\t\tBuildIndependentTargetsInParallel = 1;\n\
+\t\t\t\tLastUpgradeCheck = 1600;\n\
+\t\t\t\tTargetAttributes = {{\n\
+\t\t\t\t\t{target_id} = {{\n\
+\t\t\t\t\t\tCreatedOnToolsVersion = 16.0;\n\
+\t\t\t\t\t\tProvisioningStyle = Automatic;\n\
+\t\t\t\t\t}};\n\
+\t\t\t\t}};\n\
+\t\t\t}};\n\
+\t\t\tbuildConfigurationList = {proj_cfg_list_id} /* Build configuration list for PBXProject \"{exe}\" */;\n\
+\t\t\tcompatibilityVersion = \"Xcode 14.0\";\n\
+\t\t\tdevelopmentRegion = en;\n\
+\t\t\thasScannedForEncodings = 0;\n\
+\t\t\tknownRegions = (\n\
+\t\t\t\ten,\n\
+\t\t\t\tBase,\n\
+\t\t\t);\n\
+\t\t\tmainGroup = {main_group_id};\n\
+\t\t\tproductRefGroup = {products_group_id} /* Products */;\n\
+\t\t\tprojectDirPath = \"\";\n\
+\t\t\tprojectRoot = \"\";\n\
+\t\t\ttargets = (\n\
+\t\t\t\t{target_id} /* {exe} */,\n\
+\t\t\t);\n\
+\t\t}};\n\
+/* End PBXProject section */\n\n\
+{shell_script_section}\
+/* Begin PBXSourcesBuildPhase section */\n\
+\t\t{sources_phase_id} /* Sources */ = {{\n\
+\t\t\tisa = PBXSourcesBuildPhase;\n\
+\t\t\tbuildActionMask = 2147483647;\n\
+\t\t\tfiles = (\n\
+\t\t\t\t{main_m_build_id} /* main.m in Sources */,\n\
+\t\t\t);\n\
+\t\t\trunOnlyForDeploymentPostprocessing = 0;\n\
+\t\t}};\n\
+/* End PBXSourcesBuildPhase section */\n\n\
+/* Begin XCBuildConfiguration section */\n\
+\t\t{proj_debug_id} /* Debug */ = {{\n\
+\t\t\tisa = XCBuildConfiguration;\n\
+\t\t\tbuildSettings = {{\n\
+\t\t\t\tALWAYS_SEARCH_USER_PATHS = NO;\n\
+\t\t\t\tCOPY_PHASE_STRIP = NO;\n\
+\t\t\t\tDEBUG_INFORMATION_FORMAT = dwarf;\n\
+\t\t\t\tENABLE_TESTABILITY = YES;\n\
+\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = {min_ios_q};\n\
+\t\t\t\tONLY_ACTIVE_ARCH = YES;\n\
+\t\t\t\tSDKROOT = iphoneos;\n\
+\t\t\t}};\n\
+\t\t\tname = Debug;\n\
+\t\t}};\n\
+\t\t{proj_release_id} /* Release */ = {{\n\
+\t\t\tisa = XCBuildConfiguration;\n\
+\t\t\tbuildSettings = {{\n\
+\t\t\t\tALWAYS_SEARCH_USER_PATHS = NO;\n\
+\t\t\t\tCOPY_PHASE_STRIP = NO;\n\
+\t\t\t\tDEBUG_INFORMATION_FORMAT = \"dwarf-with-dsym\";\n\
+\t\t\t\tENABLE_NS_ASSERTIONS = NO;\n\
+\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = {min_ios_q};\n\
+\t\t\t\tSDKROOT = iphoneos;\n\
+\t\t\t\tVALIDATE_PRODUCT = YES;\n\
+\t\t\t}};\n\
+\t\t\tname = Release;\n\
+\t\t}};\n\
+\t\t{tgt_debug_id} /* Debug */ = {{\n\
+\t\t\tisa = XCBuildConfiguration;\n\
+\t\t\tbuildSettings = {{\n\
+{tgt_debug_settings}\
+\t\t\t}};\n\
+\t\t\tname = Debug;\n\
+\t\t}};\n\
+\t\t{tgt_release_id} /* Release */ = {{\n\
+\t\t\tisa = XCBuildConfiguration;\n\
+\t\t\tbuildSettings = {{\n\
+{tgt_release_settings}\
+\t\t\t}};\n\
+\t\t\tname = Release;\n\
+\t\t}};\n\
+/* End XCBuildConfiguration section */\n\n\
+/* Begin XCConfigurationList section */\n\
+\t\t{proj_cfg_list_id} /* Build configuration list for PBXProject \"{exe}\" */ = {{\n\
+\t\t\tisa = XCConfigurationList;\n\
+\t\t\tbuildConfigurations = (\n\
+\t\t\t\t{proj_debug_id} /* Debug */,\n\
+\t\t\t\t{proj_release_id} /* Release */,\n\
+\t\t\t);\n\
+\t\t\tdefaultConfigurationIsVisible = 0;\n\
+\t\t\tdefaultConfigurationName = Debug;\n\
+\t\t}};\n\
+\t\t{tgt_cfg_list_id} /* Build configuration list for PBXNativeTarget \"{exe}\" */ = {{\n\
+\t\t\tisa = XCConfigurationList;\n\
+\t\t\tbuildConfigurations = (\n\
+\t\t\t\t{tgt_debug_id} /* Debug */,\n\
+\t\t\t\t{tgt_release_id} /* Release */,\n\
+\t\t\t);\n\
+\t\t\tdefaultConfigurationIsVisible = 0;\n\
+\t\t\tdefaultConfigurationName = Debug;\n\
+\t\t}};\n\
+/* End XCConfigurationList section */\n\
+\t}};\n\
+\trootObject = {project_id} /* Project object */;\n\
+}}\n",
+        exe_q = pbx_quote(exe),
+        min_ios_q = pbx_quote(spec.min_ios),
+        tgt_debug_settings = target_cfg_common(false),
+        tgt_release_settings = target_cfg_common(true),
+    );
+    (pbxproj, target_id)
+}
+
+/// Writes the complete `.xcodeproj` bundle, `Sources/main.m`, `Info.plist`, optional entitlements,
+/// and `Scripts/build-rust-app.sh` under `spec.out_dir`.
+pub(crate) fn emit_ios_xcode_project(
+    spec: &IosXcodeProjectSpec<'_>,
+) -> Result<IosXcodeProjectOutput, String> {
+    let exe = spec.executable;
+    let xcodeproj_dir = spec.out_dir.join(format!("{exe}.xcodeproj"));
+    let schemes_dir = xcodeproj_dir.join("xcshareddata").join("xcschemes");
+    let sources_dir = spec.out_dir.join("Sources");
+
+    fs::create_dir_all(&schemes_dir)
+        .map_err(|e| format!("failed to create '{}': {e}", schemes_dir.display()))?;
+    fs::create_dir_all(&sources_dir)
+        .map_err(|e| format!("failed to create '{}': {e}", sources_dir.display()))?;
+
+    let main_m_path = sources_dir.join("main.m");
+    let main_m = "extern int nv_ios_shell_main(int argc, char *argv[]);\n\nint main(int argc, char *argv[]) {\n  return nv_ios_shell_main(argc, argv);\n}\n";
+    fs::write(&main_m_path, main_m)
+        .map_err(|e| format!("failed to write '{}': {e}", main_m_path.display()))?;
+
+    let info_plist_path = spec.out_dir.join("Info.plist");
+    fs::write(&info_plist_path, spec.info_plist_xml)
+        .map_err(|e| format!("failed to write '{}': {e}", info_plist_path.display()))?;
+    if cfg!(target_os = "macos") {
+        run_checked("plutil", &["-lint".to_owned(), info_plist_path.display().to_string()])?;
+    }
+
+    let entitlements_path = if let Some(ent_xml) = spec.entitlements_xml {
+        let p = spec.out_dir.join(format!("{exe}.entitlements"));
+        fs::write(&p, ent_xml).map_err(|e| format!("failed to write '{}': {e}", p.display()))?;
+        if cfg!(target_os = "macos") {
+            run_checked("plutil", &["-lint".to_owned(), p.display().to_string()])?;
+        }
+        Some(p)
+    } else {
+        None
+    };
+
+    let build_script_path = if !spec.pair_only {
+        let scripts_dir = spec.out_dir.join("Scripts");
+        fs::create_dir_all(&scripts_dir)
+            .map_err(|e| format!("failed to create '{}': {e}", scripts_dir.display()))?;
+        let p = scripts_dir.join("build-rust-app.sh");
+        fs::write(&p, render_xcode_rust_build_script(spec))
+            .map_err(|e| format!("failed to write '{}': {e}", p.display()))?;
+        set_mode(&p, 0o755)?;
+        Some(p)
+    } else {
+        None
+    };
+
+    let (pbxproj, target_id) = render_pbxproj(spec);
+    let pbxproj_path = xcodeproj_dir.join("project.pbxproj");
+    fs::write(&pbxproj_path, pbxproj)
+        .map_err(|e| format!("failed to write '{}': {e}", pbxproj_path.display()))?;
+    if cfg!(target_os = "macos") {
+        run_checked("plutil", &["-lint".to_owned(), pbxproj_path.display().to_string()])?;
+    }
+
+    let scheme_path = schemes_dir.join(format!("{exe}.xcscheme"));
+    fs::write(&scheme_path, render_xcscheme(exe, &target_id))
+        .map_err(|e| format!("failed to write '{}': {e}", scheme_path.display()))?;
+
+    Ok(IosXcodeProjectOutput {
+        xcodeproj_dir,
+        pbxproj_path,
+        scheme_path,
+        info_plist_path,
+        entitlements_path,
+        main_m_path,
+        build_script_path,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn emits_valid_deterministic_ios_xcodeproj_with_rust_phase_and_embed_framework() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("nv-xcode-proj-test-{nanos}"));
+        let frameworks = vec!["UIKit".to_owned(), "Foundation".to_owned(), "Security".to_owned()];
+        let link_flags = vec!["-liconv".to_owned()];
+        let info_plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>CFBundleExecutable</key>\n  <string>StudioApp</string>\n</dict>\n</plist>\n";
+        let ent = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>com.apple.security.application-groups</key>\n  <array><string>group.io.nativeview.studio</string></array>\n</dict>\n</plist>\n";
+
+        let spec = IosXcodeProjectSpec {
+            out_dir: &dir,
+            executable: "StudioApp",
+            display_name: "Studio App",
+            bundle_id: "io.github.nativeview.studio",
+            version: "0.1.0",
+            min_ios: "17.0",
+            team_id: Some("A1B2C3D4E5"),
+            info_plist_xml: info_plist,
+            entitlements_xml: Some(ent),
+            pair_only: false,
+            frameworks: &frameworks,
+            link_flags: &link_flags,
+            app_manifest_path: Path::new("/repo/examples/studio/Cargo.toml"),
+            app_package_name: "nativeview-studio-workspace",
+            app_lib_name: "nativeview_studio_workspace",
+            cargo_target_dir: Path::new("/repo/target"),
+            framework_bundle_id: "io.github.nativeview.studio.nvapp",
+        };
+        let out = emit_ios_xcode_project(&spec).expect("emit xcodeproj");
+        assert!(out.pbxproj_path.is_file());
+        assert!(out.scheme_path.is_file());
+        assert!(out.main_m_path.is_file());
+        assert!(out.entitlements_path.as_ref().is_some_and(|p| p.is_file()));
+        assert!(out.build_script_path.as_ref().is_some_and(|p| p.is_file()));
+
+        let pbx = fs::read_to_string(&out.pbxproj_path).unwrap();
+        assert!(pbx.contains("CODE_SIGN_STYLE = Automatic;"));
+        assert!(pbx.contains("DEVELOPMENT_TEAM = \"A1B2C3D4E5\";"));
+        assert!(pbx.contains("ENABLE_USER_SCRIPT_SANDBOXING = NO;"));
+        assert!(pbx.contains("CodeSignOnCopy"));
+        assert!(pbx.contains("NvApp.framework"));
+        assert!(pbx.contains("[NV] Build Rust App"));
+        assert!(pbx.contains("\"-framework\",\n\t\t\t\t\t\"UIKit\","));
+        assert!(pbx.contains("\"-liconv\""));
+
+        let script = fs::read_to_string(out.build_script_path.unwrap()).unwrap();
+        assert!(script.contains("NV_SKIP_CARGO_PHASE"));
+        assert!(script.contains("<string>io.github.nativeview.studio.nvapp</string>"));
+        assert!(script.contains("@rpath/NvApp.framework/NvApp"));
+
+        let (pbx2, _) = render_pbxproj(&spec);
+        assert_eq!(pbx, pbx2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pair_only_xcodeproj_omits_rust_build_phase_and_nvapp_framework() {
+        let spec = IosXcodeProjectSpec {
+            out_dir: Path::new("/tmp/unused"),
+            executable: "NvPairShell",
+            display_name: "NV Pair Shell",
+            bundle_id: "io.github.nativeview.pair",
+            version: "0.1.0",
+            min_ios: "17.0",
+            team_id: None,
+            info_plist_xml: "",
+            entitlements_xml: None,
+            pair_only: true,
+            frameworks: &["UIKit".to_owned()],
+            link_flags: &[],
+            app_manifest_path: Path::new("/repo/Cargo.toml"),
+            app_package_name: "app",
+            app_lib_name: "app",
+            cargo_target_dir: Path::new("/repo/target"),
+            framework_bundle_id: "io.github.nativeview.pair.nvapp",
+        };
+        let (pbx, _) = render_pbxproj(&spec);
+        assert!(!pbx.contains("NvApp.framework"));
+        assert!(!pbx.contains("[NV] Build Rust App"));
+        assert!(pbx.contains("DEVELOPMENT_TEAM = \"\";"));
+    }
+}

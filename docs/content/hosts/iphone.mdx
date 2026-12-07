@@ -1,0 +1,104 @@
+---
+title: "iPhone (Physical Device)"
+description: "Run, hot-reload, open in Xcode, and deploy NativeView apps to a physical iPhone with cargo nv build/run -t ios, automatic Rust Xcode rebuilds, and LAN live pairing."
+order: 5
+---
+
+# iPhone Development & Deployment
+
+`cargo nv build -t ios` and `cargo nv run -t ios` target physical iPhones (`aarch64-apple-ios` / `iphoneos`). Every build emits a self-contained `<Executable>.xcodeproj` you can open directly in Xcode for signing, LLDB debugging, and TestFlight / App Store archiving, and `cargo nv run -t ios` installs and launches straight onto a USB or Wi-Fi iPhone through `xcrun devicectl`.
+
+## Prerequisites
+
+1. **Xcode** installed on macOS (Xcode 15+ / 27+ with the `iphoneos` SDK and `xcrun devicectl`).
+2. **Rust iOS target**:
+
+   ```bash title="Install physical iOS (and optional Simulator) Rust targets"
+   rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+   ```
+
+3. **Apple Signing Team**: Sign in under **Xcode → Settings → Accounts** with either a free Apple Personal Team or a paid Apple Developer Program account.
+4. **iPhone Developer Mode**: On your iPhone, enable **Settings → Privacy & Security → Developer Mode** and reboot if prompted. Connect your iPhone to your Mac over USB once and tap **Trust**.
+
+## Fast Dev & Hot Reload on iPhone (`--pair-dev`)
+
+On physical iPhones, iOS prevents `dlopen` of newly compiled unsigned `.dylib` files, so Tier-2 Rust logic hot-swaps cannot reload binaries directly on device. Instead, **Live Pairing** runs your Rust app on your Mac — keeping `< 50 ms` Tier-1 `view!` patches and `150–400 ms` Tier-2 Rust hot-swaps — and streams 60 fps `NV02` scene deltas over Wi-Fi while touches, scrolls, and text input stream back from the phone.
+
+:::steps
+::step{title="Start the hot-reload daemon with live pairing"}
+```bash title="Mac terminal: watch your crate and stream over LAN"
+cargo nv dev -p nativeview-studio-workspace --host 0.0.0.0 --pair --pair-token dev-secret
+```
+
+When bound to `0.0.0.0`, `nv dev --pair` detects your Mac's LAN IPv4 address, adds it to the 13-day ECDSA P-256 certificate SANs, prints `lan_uri` (`nv://pair?host=<mac-lan-ip>&...`), writes `pair_lan_uri` to `session.json`, and prints a scannable terminal QR code.
+::step{title="Install and launch the thin client on your iPhone (once)"}
+```bash title="Build, sign, install, and auto-connect to your live nv dev session"
+cargo nv run -p nativeview-studio-workspace -t ios --pair-dev
+```
+
+`--pair-dev` skips compiling your app crate for iOS (building only the cached `hosts/ios-shell` thin client), discovers `pair_lan_uri` from `session.json`, installs the signed `.app` via `xcrun devicectl`, and launches it with `NV_PAIR_CONNECT` pre-populated.
+::step{title="Reconnect anytime by scanning the QR code"}
+Once the thin client is installed on your iPhone, you do not need to reinstall it when restarting `nv dev --pair`. Point your iPhone Camera at the QR code printed by `cargo nv dev --pair` (or `cargo nv pair`) and tap the `nv://pair` banner to reconnect immediately.
+:::
+
+## Opening and Building in Xcode
+
+If you prefer Xcode's Signing & Capabilities UI, debugger, Instruments, or **Product → Archive**, generate the project and open it directly:
+
+```bash title="Generate <Executable>.xcodeproj and open it in Xcode"
+cargo nv build -p nativeview-studio-workspace -t ios --xcode-only --open
+```
+
+- **App bundle layout**: `nv build -t ios` caches the static host shell (`libnv_ios_host.a`, merging `libnv_runtime.a`, `packages/backends/apple`, and all detected `NV_MODULES`) under `HostLibs/iphoneos/`, packages your Rust app as `Frameworks/NvApp.framework` (`@rpath/NvApp.framework/NvApp`), and configures Xcode's **Embed Frameworks** phase with `CodeSignOnCopy`.
+- **Automatic Rust rebuild on ⌘R**: The generated `.xcodeproj` includes a `[NV] Build Rust App` Run Script build phase (`Scripts/build-rust-app.sh`) with `ENABLE_USER_SCRIPT_SANDBOXING = NO`. Pressing **⌘R** or **Product → Archive** in Xcode rebuilds your Rust crate for the active destination (`aarch64-apple-ios` on device, `aarch64-apple-ios-sim` on Simulator) and updates `Frameworks/NvApp.framework` before Xcode signs and embeds it.
+- **Pair-only Xcode project**: Pass `--pair-only` (`cargo nv build -t ios --pair-only --xcode-only --open`) to emit a thin-client `.xcodeproj` without embedding `NvApp.framework`.
+
+## One-Command CLI Build & Run (`cargo nv run -t ios`)
+
+Configure your 10-character Apple Team ID once in `nativeview.toml` (or pass `--team <TEAM_ID>` / set `NV_APPLE_TEAM_ID`):
+
+```toml title="nativeview.toml"
+[app]
+name = "My App"
+id = "com.example.myapp"
+
+[apple]
+min_ios = "17.0"
+team_id = "A1B2C3D4E5"
+```
+
+If you have a single Apple Development signing certificate in your macOS keychain, `cargo nv build/run -t ios` detects its Team ID automatically even when `[apple].team_id` is omitted.
+
+```bash title="Build, sign, install, and launch on a connected iPhone"
+# Auto-selects your connected iPhone
+cargo nv run -p nativeview-studio-workspace -t ios
+
+# Target a specific iPhone by name, marketing name, or UDID
+cargo nv run -p nativeview-studio-workspace -t ios --device "iPhone 16 Pro" --team A1B2C3D4E5
+
+# Release build (builds NvApp.framework with --release + stripped debuginfo)
+cargo nv build -p nativeview-studio-workspace -t ios --release
+
+# Inspect the exact Cargo, CMake, xcodebuild, and devicectl steps without executing
+cargo nv run -p nativeview-studio-workspace -t ios --dry-run
+```
+
+During CLI builds, `nv` invokes `xcodebuild -allowProvisioningUpdates NV_SKIP_CARGO_PHASE=1 build` (avoiding a double Cargo build) so Xcode handles Automatic Signing and provisioning profile updates, then installs and launches with `xcrun devicectl device install app` and `xcrun devicectl device process launch`.
+
+## TestFlight & App Store Archiving
+
+1. Set a unique `[app].id` (Bundle Identifier) and `[apple].team_id` in `nativeview.toml` (and any required `[apple.usage_descriptions]` such as `NSCameraUsageDescription`).
+2. Generate the release Xcode project and open it:
+
+   ```bash title="Generate release Xcode project for archiving"
+   cargo nv build -p my-app -t ios --release --xcode-only --open
+   ```
+
+3. In Xcode, select **Any iOS Device (arm64)** as the destination, run **Product → Archive**, and upload to TestFlight or App Store Connect from the Organizer window. Because your Rust code is embedded as a properly signed `Frameworks/NvApp.framework` with a valid `Info.plist`, it passes Apple's App Store validation checks.
+
+## Troubleshooting
+
+- **Developer Mode disabled**: `cargo nv run -t ios` checks `developerModeStatus` and stops with a reminder to enable **Settings → Privacy & Security → Developer Mode** on the iPhone.
+- **Untrusted developer certificate (Personal Team)**: After the first install with a free Personal Team, open **Settings → General → VPN & Device Management** on your iPhone and trust your developer profile before launching.
+- **Bundle ID already taken**: Free Personal Teams require a globally unique `CFBundleIdentifier`. Set `[app].id = "com.<your-handle>.<app>"` in `nativeview.toml` if provisioning reports that `io.github.nativeview.*` cannot be registered.
+- **Local Network permission on pairing**: iOS prompts once for Local Network access (`NSLocalNetworkUsageDescription`, emitted automatically in debug and `--pair-only` builds). If you dismissed it, re-enable it under **Settings → Privacy & Security → Local Network**.

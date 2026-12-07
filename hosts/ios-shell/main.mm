@@ -38,6 +38,13 @@ NSString * _Nullable NvResolveAppDylibPath(void) {
   if (envOverride.length > 0) {
     return envOverride;
   }
+  NSString *frameworksDir = NSBundle.mainBundle.privateFrameworksPath;
+  if (frameworksDir.length > 0) {
+    NSString *fwBin = [frameworksDir stringByAppendingPathComponent:@"NvApp.framework/NvApp"];
+    if ([NSFileManager.defaultManager fileExistsAtPath:fwBin]) {
+      return fwBin;
+    }
+  }
   return [[NSBundle mainBundle] pathForResource:@"libnv_app" ofType:@"dylib"];
 }
 
@@ -505,8 +512,14 @@ NvIosPairConfig NvResolveLaunchPairConfig(void) {
 
 @end
 
-int main(int argc, char *argv[]) {
+extern "C" int nv_ios_shell_main(int argc, char *argv[]) {
   @autoreleasepool {
     return UIApplicationMain(argc, argv, nil, NSStringFromClass([NvIosAppDelegate class]));
   }
 }
+
+#if !defined(NV_IOS_SHELL_LIBRARY) || !NV_IOS_SHELL_LIBRARY
+int main(int argc, char *argv[]) {
+  return nv_ios_shell_main(argc, argv);
+}
+#endif

@@ -43,6 +43,22 @@ pub(crate) fn validate_single_filename(field: &'static str, value: &str) -> Resu
     }
 }
 
+pub(crate) fn validate_apple_team_id(
+    field: &'static str,
+    value: &str,
+) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, value)?;
+    if trimmed.len() != 10 || !trimmed.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid Apple Team ID '{value}' (expected 10 ASCII alphanumeric characters, e.g. 'A1B2C3D4E5')"
+            ),
+        });
+    }
+    Ok(trimmed.to_ascii_uppercase())
+}
+
 pub(crate) fn validate_app_id(field: &'static str, value: &str) -> Result<String, ManifestError> {
     let trimmed = validate_non_empty_label(field, value)?;
     let valid_chars = trimmed

@@ -4,6 +4,7 @@
 
 mod app;
 pub(crate) mod format;
+pub(crate) mod lan_qr;
 
 use std::io::Write as _;
 use std::net::{SocketAddr, ToSocketAddrs};
@@ -67,6 +68,7 @@ pub(crate) struct StartedPairServer {
     pub udp_addr: SocketAddr,
     pub ws_url: String,
     pub uri: String,
+    pub lan_uri: Option<String>,
     pub cert_hash_hex: String,
     pub token: String,
 }
@@ -123,6 +125,11 @@ impl<A: PairedApp> PairSession<A> {
 
         let mut cfg = NvWireServerConfig::new(quic_bind, wss_bind, token.clone());
         cfg.cert_sans.push(host.to_owned());
+        if let Some(lan_ip) = lan_qr::resolve_lan_host(host)
+            && !cfg.cert_sans.contains(&lan_ip)
+        {
+            cfg.cert_sans.push(lan_ip);
+        }
         let server = NvWireServer::bind_sync(cfg)
             .map_err(|e| format!("bind NvWireServer on quic={quic_bind} wss={wss_bind}: {e}"))?;
         let server_events = server.take_server_events();
@@ -516,9 +523,11 @@ pub(crate) fn spawn_dylib_pair_thread(
             let ws_addr = session.ws_addr();
             let cert_sha256 = session.cert_sha256();
             let cert_hash_hex = session.cert_sha256_hex();
-            let banner = format_pair_banner(
+            let lan_host = lan_qr::resolve_lan_host(&host);
+            let banner = format_pair_banner_with_lan(
                 &dylib_path,
                 &host,
+                lan_host.as_deref(),
                 udp_addr,
                 ws_addr,
                 &token,
@@ -537,12 +546,24 @@ pub(crate) fn spawn_dylib_pair_thread(
                 width,
                 height,
             );
+            let lan_uri = lan_host.as_deref().map(|lan| {
+                format_pairing_uri(
+                    lan,
+                    udp_addr.port(),
+                    ws_addr.port(),
+                    &token,
+                    Some(&cert_sha256),
+                    width,
+                    height,
+                )
+            });
             let _ = ready_tx.send(Ok(StartedPairServer {
                 control_tx: ctrl_tx_ret,
                 banner,
                 udp_addr,
                 ws_url,
                 uri,
+                lan_uri,
                 cert_hash_hex,
                 token,
             }));
@@ -581,11 +602,13 @@ pub(crate) fn cmd_pair(opts: PairOptions) {
 
     let cert_hash = session.cert_sha256();
     let cert_hash_hex = session.cert_sha256_hex();
+    let lan_host = lan_qr::resolve_lan_host(&opts.host);
     print!(
         "{}",
-        format_pair_banner(
+        format_pair_banner_with_lan(
             &dylib_path,
             &opts.host,
+            lan_host.as_deref(),
             session.udp_addr(),
             session.ws_addr(),
             &token,

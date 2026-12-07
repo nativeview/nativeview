@@ -7,6 +7,7 @@ pub(crate) mod host_cache;
 pub(crate) mod pipeline;
 pub(crate) mod plan_format;
 pub(crate) mod probe;
+pub(crate) mod target;
 pub(crate) mod web_bundle;
 
 #[cfg(test)]

@@ -37,6 +37,7 @@ ctest --test-dir hosts/macos-shell/build --output-on-failure
 
 ## iOS & iPadOS UIKit (`hosts/ios-shell`)
 
+- **Physical iPhone `.xcodeproj` + `xcrun devicectl` (`cargo nv build/run -t ios`)** — Cross-compiles `libnv_runtime.a` and `hosts/ios-shell` into a cached static host archive (`libnv_ios_host.a`), packages your Rust app as a signed `Frameworks/NvApp.framework` (or omits it for `--pair-only`), emits a ready-to-open `<Executable>.xcodeproj` with a Rust auto-rebuild phase on **⌘R**, builds/signs via `xcodebuild -allowProvisioningUpdates`, and installs/launches onto your iPhone via `xcrun devicectl`. See the dedicated [iPhone (Physical Device)](/hosts/iphone) guide.
 - **Zero-Xcode-project Simulator builder & launcher (`cargo nv build/run -t ios-sim`)** — Cross-compiles `libnv_runtime.a` and the app `cdylib` for `aarch64-apple-ios-sim`, builds the cached `hosts/ios-shell/CMakeLists.txt` Mach-O binary (`-DNV_MODULES=...`), emits & lints `Info.plist`, ad-hoc signs `<Executable>.app`, boots the Simulator, installs, and launches without `.xcodeproj` or `xcodebuild`.
 - **Embeddable RN component view (`RCTNvComponentView.{h,mm}`)** — Subclasses `RCTViewComponentView` under `-DNV_WITH_RN_FABRIC=1` to drop any NV Rust surface inside an existing React Native iOS app.
 - **iPadOS multi-scene & iOS 27 `UIScene` lifecycle** — `nativeview-cli`'s `emit_ios_info_plist` declares `UIApplicationSceneManifest` (`NvIosSceneDelegate`) + `UILaunchScreen` from `nativeview.toml` and `main.mm` creates `UIWindow` via `initWithWindowScene:` inside `scene:willConnectToSession:options:`.
@@ -45,13 +46,17 @@ ctest --test-dir hosts/macos-shell/build --output-on-failure
 Apps linked against `iPhoneSimulator27.0.sdk` that create a `UIWindow` inside `UIApplicationDelegate` without `UIScene` lifecycle adoption crash immediately with `SIGTRAP` (`EXC_BREAKPOINT`). Additionally, Xcode 27 replaces `Simulator.app` with `DeviceHub.app`. Both are handled automatically by `emit_ios_info_plist`, `hosts/ios-shell/main.mm`, and `cargo nv run -t ios-sim` — see [Upstream Notes](/reference/upstream-notes).
 </Callout>
 
-```bash title="Build and launch on iOS Simulator"
+```bash title="Build and launch on iOS Simulator or physical iPhone"
 # One-command iOS Simulator build + launch
 cargo nv run -p nativeview-studio-workspace -t ios-sim
 
 # Headless Simulator build + launch on a specific Simulator
 cargo nv run -p nativeview-example-kitchen-sink -t ios-sim --headless --device "iPhone 16 Pro"
 
-# Fast paired dev loop (auto-discovers live `nv dev --pair` session)
+# Fast paired dev loop on Simulator or physical iPhone (auto-discovers live `nv dev --pair`)
 cargo nv run -t ios-sim --pair-dev
+cargo nv run -t ios --pair-dev
+
+# Generate a ready-to-open Xcode project for physical iPhone (auto-rebuilds Rust on Cmd+R)
+cargo nv build -p nativeview-studio-workspace -t ios --xcode-only --open
 ```

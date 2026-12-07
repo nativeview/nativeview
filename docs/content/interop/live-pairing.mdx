@@ -73,4 +73,6 @@ http://127.0.0.1:8080/?pair=https://127.0.0.1:8091/nativeview-wire&ws=wss://127.
 ```
 :::
 
+When `cargo nv pair` (or `cargo nv dev --pair`) binds to `0.0.0.0`, it automatically detects the workstation's LAN IPv4 address, adds it to the generated ECDSA P-256 certificate SANs, emits `pair_lan_uri` in `session.json`, and renders a scannable terminal QR code for `nv://pair?host=<lan-ip>&...`. Scan the QR code with an iPhone Camera once `hosts/ios-shell` is installed (or run `cargo nv run -t ios --pair-dev` — see [iPhone (Physical Device)](/hosts/iphone)).
+
 When `cargo nv pair` binds its sockets, it prints `NV_PAIR_READY` along with the QUIC/WebTransport and `wss://` endpoints, certificate SHA-256 hash, and pairing token for automated CI and E2E harnesses.

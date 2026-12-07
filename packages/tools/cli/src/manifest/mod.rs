@@ -25,7 +25,7 @@ use serde::Deserialize;
 
 pub(crate) use validate::{
     is_java_or_kotlin_keyword, sanitize_android_package_id, to_pascal_case,
-    validate_android_package_id, validate_app_id,
+    validate_android_package_id, validate_app_id, validate_apple_team_id,
     validate_non_empty_label, validate_rel_asset_path, validate_rel_path_inner,
     validate_shell_choice, validate_single_filename,
 };
@@ -78,6 +78,7 @@ struct RawAppSection {
 struct RawAppleSection {
     min_macos: Option<String>,
     min_ios: Option<String>,
+    team_id: Option<String>,
     #[serde(default)]
     url_schemes: Vec<String>,
     #[serde(default)]
@@ -173,6 +174,12 @@ impl NvManifest {
             };
             entitlements.insert(key, validated_val);
         }
+        let team_id = raw
+            .apple
+            .team_id
+            .as_deref()
+            .map(|v| validate_apple_team_id("apple.team_id", v))
+            .transpose()?;
         let apple = AppleSection {
             min_macos: match raw.apple.min_macos.as_deref() {
                 Some(v) => emit::validate_apple_version("apple.min_macos", v)?,
@@ -183,6 +190,7 @@ impl NvManifest {
                 None => "17.0".to_owned(),
             },
             min_ios_explicit: raw.apple.min_ios.is_some(),
+            team_id,
             url_schemes,
             usage_descriptions,
             entitlements,
