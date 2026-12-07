@@ -16,11 +16,22 @@ use nativeview_view::{AnyView, ChildTarget, MountCx, Node, View};
 
 use crate::hero::{FlipTransform, HeroRect, HeroStore, HeroTag, SpringSpec};
 
+use super::BackGestureState;
+
+struct HeroListener {
+    tag: HeroTag,
+    mount_id: u64,
+    rev: Signal<u64>,
+    last_seen_gen: u64,
+    was_overlay_active: bool,
+}
+
 /// Copyable reactive handle coordinating declarative [`Hero`] shared-element transitions across
 /// route changes, modals, and standalone `Show` / `Match` swaps.
 #[derive(Clone, Copy)]
 pub struct HeroRegistry {
     store: LocalSignal<Rc<RefCell<HeroStore>>>,
+    listeners: LocalSignal<Rc<RefCell<Vec<HeroListener>>>>,
     rev: Signal<u64>,
     active: Signal<bool>,
 }
@@ -30,6 +41,7 @@ impl HeroRegistry {
     pub(crate) fn new_in_scope(scope: ScopeId) -> Self {
         Self {
             store: LocalSignal::new_in_scope(scope, Rc::new(RefCell::new(HeroStore::new()))),
+            listeners: LocalSignal::new_in_scope(scope, Rc::new(RefCell::new(Vec::new()))),
             rev: Signal::new_in_scope(scope, 0),
             active: Signal::new_in_scope(scope, false),
         }
@@ -58,13 +70,59 @@ impl HeroRegistry {
         f(&mut borrowed)
     }
 
+    /// Bumps the global revision + active signals and wakes ONLY mounted [`Hero`] listeners whose
+    /// tag overlay changed (leaving idle heroes untouched).
     fn bump(&self, has_active: bool) {
-        batch(|| {
-            if self.active.peek() != has_active {
-                self.active.set(has_active);
+        let mut stack_buf: [Option<Signal<u64>>; 16] = [None; 16];
+        let mut stack_len = 0usize;
+        let mut overflow: Vec<Signal<u64>> = Vec::new();
+        {
+            let Ok(store_rc) = self.store.try_with_untracked(Rc::clone) else {
+                return;
+            };
+            let Ok(listeners_rc) = self.listeners.try_with_untracked(Rc::clone) else {
+                return;
+            };
+            let store = store_rc.borrow();
+            let mut listeners = listeners_rc.borrow_mut();
+            for listener in listeners.iter_mut() {
+                let (is_owner, visual_gen, has_overlay) =
+                    store.listener_state(listener.tag.as_ref(), listener.mount_id);
+                let should_wake = if is_owner {
+                    visual_gen != listener.last_seen_gen
+                        || has_overlay != listener.was_overlay_active
+                } else {
+                    listener.was_overlay_active
+                };
+                if should_wake {
+                    listener.last_seen_gen = visual_gen;
+                    listener.was_overlay_active = is_owner && has_overlay;
+                    if stack_len < stack_buf.len() {
+                        stack_buf[stack_len] = Some(listener.rev);
+                        stack_len += 1;
+                    } else {
+                        overflow.push(listener.rev);
+                    }
+                }
             }
-            let next = self.rev.peek().wrapping_add(1);
-            self.rev.set(next);
+        }
+        batch(|| {
+            if self.active.try_peek().ok() != Some(has_active) {
+                let _ = self.active.try_set(has_active);
+            }
+            if let Ok(cur) = self.rev.try_peek() {
+                let _ = self.rev.try_set(cur.wrapping_add(1));
+            }
+            for sig in stack_buf[..stack_len].iter().flatten() {
+                if let Ok(cur) = sig.try_peek() {
+                    let _ = sig.try_set(cur.wrapping_add(1));
+                }
+            }
+            for sig in &overflow {
+                if let Ok(cur) = sig.try_peek() {
+                    let _ = sig.try_set(cur.wrapping_add(1));
+                }
+            }
         });
     }
 
@@ -144,6 +202,18 @@ impl HeroRegistry {
         tf
     }
 
+    /// Releases a retained settled reversed transform for `tag` back to its laid-out box.
+    pub fn reset_settled_transform(&self, tag: &str) -> bool {
+        let (changed, active) = self.with_store_mut(|s| {
+            let c = s.reset_settled_transform(tag);
+            (c, s.has_active_flights())
+        });
+        if changed {
+            self.bump(active);
+        }
+        changed
+    }
+
     /// Advances all active hero flights by `dt_s` seconds and updates reactive transforms.
     ///
     /// Returns `true` while at least one flight remains in motion (so frame loops can request
@@ -154,6 +224,28 @@ impl HeroRegistry {
             self.bump(active);
         }
         active
+    }
+
+    /// Frame-loop hook that fast-paths idle registries without borrowing the backing store, and
+    /// advances active flights by `dt_s` seconds otherwise.
+    #[inline]
+    pub fn step_frame(&self, dt_s: f32) -> bool {
+        if !self.active.peek() {
+            return false;
+        }
+        self.step(dt_s)
+    }
+
+    /// Synchronizes mounted heroes with an interactive [`BackGestureState`]: scrubs return flights
+    /// while the gesture is active, or releases any active flights back to rest when idle.
+    pub fn sync_back_gesture(&self, gesture: BackGestureState) -> bool {
+        if gesture.is_active() {
+            self.scrub_return_all(gesture.progress())
+        } else if self.active.peek() {
+            self.release_all(0.0, true)
+        } else {
+            false
+        }
     }
 
     /// Reverses the active flight for `tag` while preserving live velocity.
@@ -292,7 +384,7 @@ impl HeroRegistry {
     /// Clears all snapshots and active flights.
     pub fn clear(&self) {
         let had = self.with_store_mut(|s| {
-            let h = s.has_active_flights();
+            let h = s.has_active_flights() || s.entry_count() > 0;
             s.clear();
             h
         });
@@ -301,29 +393,44 @@ impl HeroRegistry {
         }
     }
 
-    fn register_mount(&self, tag: HeroTag) -> u64 {
-        self.with_store_mut(|s| s.register_mount(tag))
+    fn register_mount(&self, tag: HeroTag, mount_rev: Signal<u64>) -> u64 {
+        let (mount_id, changed, active, last_seen_gen, has_overlay) = self.with_store_mut(|s| {
+            let (id, changed) = s.register_mount_with_changed(tag.clone());
+            let (_, visual_gen, has_overlay) = s.listener_state(tag.as_ref(), id);
+            (id, changed, s.has_active_flights(), visual_gen, has_overlay)
+        });
+        if let Ok(listeners_rc) = self.listeners.try_with_untracked(Rc::clone) {
+            listeners_rc.borrow_mut().push(HeroListener {
+                tag,
+                mount_id,
+                rev: mount_rev,
+                last_seen_gen,
+                was_overlay_active: has_overlay,
+            });
+        }
+        if changed {
+            self.bump(active);
+        }
+        mount_id
     }
 
     fn on_unmount(&self, tag: &str, mount_id: u64) {
+        if let Ok(listeners_rc) = self.listeners.try_with_untracked(Rc::clone) {
+            let mut listeners = listeners_rc.borrow_mut();
+            if let Some(pos) = listeners.iter().position(|l| l.mount_id == mount_id) {
+                listeners.swap_remove(pos);
+            }
+        }
         let Ok(rc) = self.store.try_with_untracked(Rc::clone) else {
             return;
         };
-        let (had_flight, active) = {
+        let (changed, active) = {
             let mut s = rc.borrow_mut();
-            let had = s.transform(tag).is_some();
-            s.on_unmount(tag, mount_id);
-            (had, s.has_active_flights())
+            let changed = s.on_unmount(tag, mount_id);
+            (changed, s.has_active_flights())
         };
-        if had_flight {
-            batch(|| {
-                if self.active.try_peek().ok() != Some(active) {
-                    let _ = self.active.try_set(active);
-                }
-                if let Ok(cur) = self.rev.try_peek() {
-                    let _ = self.rev.try_set(cur.wrapping_add(1));
-                }
-            });
+        if changed {
+            self.bump(active);
         }
     }
 
@@ -337,10 +444,14 @@ impl HeroRegistry {
         }
     }
 
-    fn sample_style_overlay(&self, tag: &str) -> Option<(FlipTransform, bool)> {
+    fn sample_style_overlay_for_mount(
+        &self,
+        tag: &str,
+        mount_id: u64,
+    ) -> Option<(FlipTransform, bool)> {
         self.with_store(|s| {
-            let tf = s.transform(tag)?;
-            let animates_radius = s.flight_animates_radius(tag);
+            let tf = s.transform_for_mount(tag, mount_id)?;
+            let animates_radius = s.flight_animates_radius_for_mount(tag, mount_id);
             Some((tf, animates_radius))
         })
     }
@@ -391,10 +502,12 @@ impl Hero {
     }
 
     /// Declares this hero's resting uniform corner radius (dp) for smooth cross-route corner
-    /// radius interpolation.
+    /// radius interpolation. Non-finite values (`NaN`, `±inf`) are ignored.
     #[inline]
     pub fn border_radius(mut self, radius: f32) -> Self {
-        self.border_radius = Some(radius.max(0.0));
+        if radius.is_finite() {
+            self.border_radius = Some(radius.max(0.0));
+        }
         self
     }
 
@@ -432,18 +545,20 @@ impl View for Hero {
         let tag = self.tag;
         let spring = self.spring;
         let radius_dp = self.border_radius.unwrap_or(0.0);
-        let mount_id = registry.register_mount(tag.clone());
+        let scope = current_scope_id();
+        let mount_rev = Signal::new_in_scope(scope, 0u64);
+        let mount_id = registry.register_mount(tag.clone(), mount_rev);
 
         let cleanup_tag = tag.clone();
         on_cleanup(move || {
             registry.on_unmount(cleanup_tag.as_ref(), mount_id);
         });
 
-        let scope = current_scope_id();
         let style_tag = tag.clone();
         let animated_style = Memo::new_in_scope(scope, move || {
-            let _ = registry.rev_signal().get();
-            if let Some((flip, animates_radius)) = registry.sample_style_overlay(style_tag.as_ref())
+            let _ = mount_rev.get();
+            if let Some((flip, animates_radius)) =
+                registry.sample_style_overlay_for_mount(style_tag.as_ref(), mount_id)
                 && (!flip.is_identity() || animates_radius)
             {
                 let mut s = base_style.clone();

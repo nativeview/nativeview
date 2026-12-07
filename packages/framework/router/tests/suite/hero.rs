@@ -218,10 +218,12 @@ fn hero_store_handles_mid_flight_interruption_retarget_scrub_reverse_and_ownersh
     assert_approx(modal_tf.scale_x, 0.25, 1e-3, "modal initial scale");
 
     // Stale unmount of C must NOT clobber Modal D's active flight!
-    store.on_unmount("card", c_id);
+    assert!(!store.on_unmount("card", c_id));
     assert_eq!(store.active_flight_count(), 1);
+    assert!(store.transform_for_mount("card", d_id).is_some());
+    assert!(store.transform_for_mount("card", c_id).is_none());
 
-    // Mid-flight reverse flips direction and settles back to source rect.
+    // Mid-flight reverse flips direction and settles back to source rect without teleporting.
     assert!(store.reverse("card"));
     while store.step(1.0 / 60.0) {}
     assert_eq!(store.active_flight_count(), 0);
@@ -229,9 +231,14 @@ fn hero_store_handles_mid_flight_interruption_retarget_scrub_reverse_and_ownersh
         store.last_rect("card"),
         Some(HeroRect::new(0.0, 0.0, 100.0, 100.0, 8.0))
     );
+    let settled_rev = store
+        .transform_for_mount("card", d_id)
+        .expect("settled reversed flight retains transform until unmount/reset");
+    assert_approx(settled_rev.progress, 0.0, 1e-4, "settled reversed progress");
+    assert_approx(settled_rev.scale_x, 0.25, 1e-3, "settled reversed scale_x");
 
     // Interactive return scrub from settled state + release cancel.
-    store.on_unmount("card", d_id);
+    assert!(store.on_unmount("card", d_id));
     let e_id = store.register_mount("card");
     let _ = store.on_layout("card", e_id, HeroRect::new(100.0, 200.0, 300.0, 300.0, 0.0), None);
     while store.step(1.0 / 60.0) {}
@@ -244,6 +251,173 @@ fn hero_store_handles_mid_flight_interruption_retarget_scrub_reverse_and_ownersh
         store.last_rect("card"),
         Some(HeroRect::new(100.0, 200.0, 300.0, 300.0, 0.0))
     );
+}
+
+#[test]
+fn hero_overlapping_modal_gates_owner_and_launches_return_flight_on_dismiss() {
+    use nativeview_reactive::Signal;
+    use nativeview_view::Show;
+
+    let reg_slot: Rc<RefCell<Option<HeroRegistry>>> = Rc::new(RefCell::new(None));
+    let modal_slot: Rc<RefCell<Option<Signal<bool>>>> = Rc::new(RefCell::new(None));
+    let reg_c = Rc::clone(&reg_slot);
+    let modal_c = Rc::clone(&modal_slot);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::new(1, 0), move || {
+        let reg = HeroRegistry::provide();
+        let show_modal = Signal::new(false);
+        *reg_c.borrow_mut() = Some(reg);
+        *modal_c.borrow_mut() = Some(show_modal);
+
+        Node::new()
+            .child(
+                Hero::new("photo", Text("Route A"))
+                    .border_radius(12.0)
+                    .test_id("route-hero"),
+            )
+            .child(
+                Hero::new("idle-other", Text("Unrelated"))
+                    .border_radius(f32::INFINITY)
+                    .test_id("idle-hero"),
+            )
+            .child(Show::new(show_modal, move || {
+                Hero::new("photo", Text("Modal B"))
+                    .border_radius(24.0)
+                    .test_id("modal-hero")
+            }))
+    });
+    let _ = surface.reconcile(FrameId(1));
+
+    let reg = reg_slot.borrow().expect("registry");
+    let show_modal = modal_slot.borrow().expect("show_modal");
+
+    // Measure Route A hero (10, 20, 100, 100), r=12 -> center (60, 70).
+    let route_node = find_by_test_id(surface.store(), "route-hero").expect("route-hero");
+    send_layout(&mut surface, route_node, 10.0, 20.0, 100.0, 100.0);
+    let idle_node = find_by_test_id(surface.store(), "idle-hero").expect("idle-hero");
+    send_layout(&mut surface, idle_node, 200.0, 20.0, 80.0, 80.0);
+    let _ = surface.reconcile(FrameId(2));
+    // Non-finite border_radius(INFINITY) was ignored; idle hero layout rect is valid & finite.
+    assert_eq!(
+        surface.runtime().run(|| reg.last_rect("idle-other")),
+        Some(HeroRect::new(200.0, 20.0, 80.0, 80.0, 0.0))
+    );
+
+    // Open overlapping Modal B while Route A stays mounted.
+    surface.runtime().run(|| show_modal.set(true));
+    let _ = surface.reconcile(FrameId(3));
+    let modal_node = find_by_test_id(surface.store(), "modal-hero").expect("modal-hero");
+    // Modal B laid out at (0, 0, 400, 400), r=24 -> center (200, 200).
+    send_layout(&mut surface, modal_node, 0.0, 0.0, 400.0, 400.0);
+    let _ = surface.reconcile(FrameId(4));
+
+    // P0 #1: Modal B gets FLIP transform; underlying Route A MUST remain identity!
+    assert_eq!(surface.runtime().run(|| reg.active_flight_count()), 1);
+    let modal_tf = read_transform(surface.store(), modal_node);
+    assert_approx(modal_tf.scale_x, 0.25, 1e-3, "modal scale_x");
+    let route_tf_during_modal = read_transform(surface.store(), route_node);
+    assert!(
+        route_tf_during_modal.is_identity(),
+        "underlying Route A hero must NOT be transformed while Modal B owns tag, got {route_tf_during_modal:?}"
+    );
+
+    // Identical repeat layout on Modal B must be a no-op (no rev bump).
+    let rev_before = surface.runtime().run(|| reg.rev_signal().peek());
+    send_layout(&mut surface, modal_node, 0.0, 0.0, 400.0, 400.0);
+    assert_eq!(surface.runtime().run(|| reg.rev_signal().peek()), rev_before);
+
+    // Settle Modal B, then dismiss it -> P0 #2: Route A regains ownership & launches return flight!
+    let mut f = 5u64;
+    while surface.runtime().run(|| reg.step_frame(1.0 / 60.0)) {
+        let _ = surface.reconcile(FrameId(f));
+        f += 1;
+    }
+    let _ = surface.reconcile(FrameId(f));
+    assert_eq!(surface.runtime().run(|| reg.active_flight_count()), 0);
+
+    surface.runtime().run(|| show_modal.set(false));
+    let _ = surface.reconcile(FrameId(f + 1));
+
+    assert_eq!(surface.runtime().run(|| reg.active_flight_count()), 1);
+    assert!(surface.runtime().run(|| reg.is_active()));
+    let return_tf = read_transform(surface.store(), route_node);
+    assert_approx(return_tf.scale_x, 4.0, 1e-3, "return flight scale_x");
+    assert_approx(return_tf.translate_x, 140.0, 1e-3, "return flight translate_x");
+    assert_approx(return_tf.translate_y, 130.0, 1e-3, "return flight translate_y");
+
+    // Settle return flight -> Route A rests cleanly at identity.
+    let mut k = f + 2;
+    while surface.runtime().run(|| reg.step_frame(1.0 / 60.0)) {
+        let _ = surface.reconcile(FrameId(k));
+        k += 1;
+    }
+    let _ = surface.reconcile(FrameId(k));
+    assert!(read_transform(surface.store(), route_node).is_identity());
+    assert!(!surface.runtime().run(|| reg.is_active()));
+}
+
+#[test]
+fn hero_reversed_settle_keeps_visual_transform_and_scrub_return_zero_is_non_sticky() {
+    let reg_slot: Rc<RefCell<Option<HeroRegistry>>> = Rc::new(RefCell::new(None));
+    let reg_c = Rc::clone(&reg_slot);
+
+    let mut surface = ReactiveSurface::new(SurfaceId::new(1, 0), move || {
+        let reg = HeroRegistry::provide();
+        *reg_c.borrow_mut() = Some(reg);
+        Hero::new("card", Text("Dest"))
+            .border_radius(0.0)
+            .test_id("dest-hero")
+    });
+    let _ = surface.reconcile(FrameId(1));
+    let reg = reg_slot.borrow().expect("registry");
+
+    // Pre-seed departed source rect, trigger flight via mount + layout.
+    surface.runtime().run(|| {
+        reg.record_rect("card", HeroRect::new(0.0, 0.0, 100.0, 100.0, 16.0));
+        reg.begin_flight("card", HeroRect::new(200.0, 0.0, 200.0, 200.0, 0.0), None);
+    });
+    let _ = surface.reconcile(FrameId(2));
+    let dest_node = find_by_test_id(surface.store(), "dest-hero").expect("dest-hero");
+    assert!(surface.runtime().run(|| reg.step(1.0 / 60.0)));
+    let _ = surface.reconcile(FrameId(3));
+
+    // P0 #3: Reverse mid-flight and step until settled -> node stays visually at source (no teleport!).
+    assert!(surface.runtime().run(|| reg.reverse("card")));
+    let mut fid = 4u64;
+    while surface.runtime().run(|| reg.step(1.0 / 60.0)) {
+        let _ = surface.reconcile(FrameId(fid));
+        fid += 1;
+    }
+    let _ = surface.reconcile(FrameId(fid));
+    assert!(!surface.runtime().run(|| reg.is_active()));
+    let held_tf = read_transform(surface.store(), dest_node);
+    assert_approx(held_tf.scale_x, 0.5, 1e-3, "settled reversed scale_x held");
+    assert_approx(held_tf.translate_x, -250.0, 1e-3, "settled reversed translate_x held");
+
+    // Explicit reset releases held reversed transform cleanly back to identity.
+    assert!(surface.runtime().run(|| reg.reset_settled_transform("card")));
+    let _ = surface.reconcile(FrameId(fid + 1));
+    assert!(read_transform(surface.store(), dest_node).is_identity());
+
+    // P1 #8: scrub_return(0.0) and scrub_return(NaN) at rest must NOT create a sticky active flight.
+    send_layout(&mut surface, dest_node, 200.0, 0.0, 200.0, 200.0);
+    let _ = surface.reconcile(FrameId(fid + 2));
+    assert!(surface.runtime().run(|| reg.scrub_return("card", 0.0)).is_none());
+    assert!(surface.runtime().run(|| reg.scrub_return("card", f32::NAN)).is_none());
+    assert!(!surface.runtime().run(|| reg.scrub_return_all(0.0)));
+    assert!(!surface.runtime().run(|| reg.scrub_return_all(f32::NAN)));
+    assert!(!surface.runtime().run(|| reg.is_active()));
+    assert_eq!(surface.runtime().run(|| reg.active_flight_count()), 0);
+
+    // P1 #8: Bounded LRU eviction for ownerless departed entries.
+    let mut bounded = HeroStore::new();
+    bounded.set_max_departed_entries(4);
+    for i in 0..10_u32 {
+        bounded.record_rect(format!("item-{i}"), HeroRect::new(0.0, 0.0, 50.0, 50.0, 0.0));
+    }
+    assert_eq!(bounded.entry_count(), 4);
+    assert!(bounded.last_rect("item-0").is_none());
+    assert!(bounded.last_rect("item-9").is_some());
 }
 
 #[test]
