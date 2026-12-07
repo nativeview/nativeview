@@ -7,12 +7,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nativeview_engine::{PersistenceError, StateFile};
+use nativeview_engine::{
+    PersistenceError, StateFile, MAX_STATE_FILE_BYTES, STATE_FILE_HEADER_SIZE,
+};
 use nativeview_example_issues_api::{
     AddComment, AddCommentInput, ApiError, CloseIssue, CloseIssueInput, Comment, CommentId,
-    CreateIssue, CreateIssueInput, GetIssue, GetWorkspaceStats, Issue, IssueFilter, IssueId,
-    IssueState, IssueStoreSnapshot, ListComments, ListIssues, RenameIssue, RenameIssueInput,
-    SnapshotError, StatsRequest, WorkspaceStats,
+    CoreIssueStore, CreateIssue, CreateIssueInput, GetIssue, GetWorkspaceStats, Issue, IssueFilter,
+    IssueId, IssueState, IssueStoreSnapshot, ListComments, ListIssues, RenameIssue,
+    RenameIssueInput, SnapshotError, StatsRequest, WorkspaceStats,
 };
 use nativeview_example_issues_server::auth::DEMO_NATIVE_BEARER_TOKEN;
 use nativeview_example_issues_server::build_issues_server;
@@ -20,7 +22,7 @@ use nativeview_example_issues_server::store::{
     IssueStore, StoreError, ISSUES_STORE_SCHEMA_VERSION,
 };
 use nativeview_http_hyper::HyperTransport;
-use nativeview_rpc::call;
+use nativeview_rpc::{call, RpcError, RpcStatus};
 use nativeview_server::DirectTransport;
 
 static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -305,8 +307,308 @@ fn fail_closed_on_corrupt_truncated_bad_checksum_schema_and_invalid_snapshots() 
     assert!(IssueStore::open("").is_err());
     assert!(IssueStore::open(&tmp.dir).is_err());
 
+    // 8. Oversized file (> MAX_STATE_FILE_BYTES + STATE_FILE_HEADER_SIZE) fails closed without touching disk.
+    let huge_file = tmp.file("huge.nv");
+    {
+        let f = fs::File::create(&huge_file).unwrap();
+        f.set_len((MAX_STATE_FILE_BYTES + STATE_FILE_HEADER_SIZE + 1) as u64)
+            .unwrap();
+    }
+    let err = IssueStore::open(&huge_file).err().expect("oversized must fail");
+    assert!(matches!(
+        err,
+        StoreError::Persistence(PersistenceError::PayloadTooLarge(_))
+    ));
+    assert_eq!(
+        fs::metadata(&huge_file).unwrap().len(),
+        (MAX_STATE_FILE_BYTES + STATE_FILE_HEADER_SIZE + 1) as u64
+    );
+    fs::remove_file(&huge_file).unwrap();
+
     // Confirm no `.corrupt` or `.tmp.*` files were created.
     assert_eq!(tmp.entries(), vec!["issues.nv"]);
+}
+
+fn sample_issue(id: u64, title: &str, comment_count: u32) -> Issue {
+    Issue {
+        id: IssueId(id),
+        title: title.into(),
+        state: IssueState::Open,
+        priority: Some(2),
+        comment_count,
+    }
+}
+
+fn sample_comment(id: u64, issue_id: u64, body: &str) -> Comment {
+    Comment {
+        id: CommentId(id),
+        issue_id: IssueId(issue_id),
+        author: "alice".into(),
+        body: body.into(),
+    }
+}
+
+#[test]
+fn snapshot_validation_rejects_every_structural_and_field_invariant_violation() {
+    let cases: [(&str, IssueStoreSnapshot, SnapshotError); 16] = [
+        (
+            "zero issue id",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(0, "Zero", 0)],
+                comments: vec![],
+                next_issue_id: 1,
+                next_comment_id: 1,
+            },
+            SnapshotError::ZeroIssueId,
+        ),
+        (
+            "zero comment id",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(1, "One", 1)],
+                comments: vec![sample_comment(0, 1, "bad")],
+                next_issue_id: 2,
+                next_comment_id: 1,
+            },
+            SnapshotError::ZeroCommentId,
+        ),
+        (
+            "duplicate issue id",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(1, "First", 0), sample_issue(1, "Second", 0)],
+                comments: vec![],
+                next_issue_id: 2,
+                next_comment_id: 1,
+            },
+            SnapshotError::DuplicateIssueId(IssueId(1)),
+        ),
+        (
+            "duplicate case-insensitive issue title",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(1, "Alpha", 0), sample_issue(2, " alpha ", 0)],
+                comments: vec![],
+                next_issue_id: 3,
+                next_comment_id: 1,
+            },
+            SnapshotError::DuplicateIssueTitle(IssueId(2)),
+        ),
+        (
+            "duplicate comment id",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(1, "One", 2)],
+                comments: vec![sample_comment(5, 1, "a"), sample_comment(5, 1, "b")],
+                next_issue_id: 2,
+                next_comment_id: 6,
+            },
+            SnapshotError::DuplicateCommentId(CommentId(5)),
+        ),
+        (
+            "orphan comment",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(1, "One", 0)],
+                comments: vec![sample_comment(1, 77, "orphan")],
+                next_issue_id: 2,
+                next_comment_id: 2,
+            },
+            SnapshotError::OrphanComment {
+                comment_id: CommentId(1),
+                issue_id: IssueId(77),
+            },
+        ),
+        (
+            "invalid next_issue_id below max+1",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(4, "Four", 0)],
+                comments: vec![],
+                next_issue_id: 4,
+                next_comment_id: 1,
+            },
+            SnapshotError::InvalidNextIssueId {
+                next_issue_id: 4,
+                min_required: 5,
+            },
+        ),
+        (
+            "u64::MAX issue id overflows next_issue_id",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(u64::MAX, "Max", 0)],
+                comments: vec![],
+                next_issue_id: u64::MAX,
+                next_comment_id: 1,
+            },
+            SnapshotError::InvalidNextIssueId {
+                next_issue_id: u64::MAX,
+                min_required: u64::MAX,
+            },
+        ),
+        (
+            "invalid next_comment_id below max+1",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(1, "One", 1)],
+                comments: vec![sample_comment(3, 1, "hi")],
+                next_issue_id: 2,
+                next_comment_id: 3,
+            },
+            SnapshotError::InvalidNextCommentId {
+                next_comment_id: 3,
+                min_required: 4,
+            },
+        ),
+        (
+            "u64::MAX comment id overflows next_comment_id",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(1, "One", 1)],
+                comments: vec![sample_comment(u64::MAX, 1, "max")],
+                next_issue_id: 2,
+                next_comment_id: u64::MAX,
+            },
+            SnapshotError::InvalidNextCommentId {
+                next_comment_id: u64::MAX,
+                min_required: u64::MAX,
+            },
+        ),
+        (
+            "comment_count mismatch",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(1, "One", 2)],
+                comments: vec![sample_comment(1, 1, "only one")],
+                next_issue_id: 2,
+                next_comment_id: 2,
+            },
+            SnapshotError::CommentCountMismatch {
+                issue_id: IssueId(1),
+                recorded: 2,
+                actual: 1,
+            },
+        ),
+        (
+            "empty issue title",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(1, "   ", 0)],
+                comments: vec![],
+                next_issue_id: 2,
+                next_comment_id: 1,
+            },
+            SnapshotError::InvalidIssue {
+                issue_id: IssueId(1),
+                reason: "title must not be empty",
+            },
+        ),
+        (
+            "overlong issue title",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(1, &"x".repeat(201), 0)],
+                comments: vec![],
+                next_issue_id: 2,
+                next_comment_id: 1,
+            },
+            SnapshotError::InvalidIssue {
+                issue_id: IssueId(1),
+                reason: "title must be <= 200 bytes",
+            },
+        ),
+        (
+            "invalid issue priority",
+            IssueStoreSnapshot {
+                issues: vec![Issue {
+                    id: IssueId(1),
+                    title: "Bad prio".into(),
+                    state: IssueState::Open,
+                    priority: Some(4),
+                    comment_count: 0,
+                }],
+                comments: vec![],
+                next_issue_id: 2,
+                next_comment_id: 1,
+            },
+            SnapshotError::InvalidIssue {
+                issue_id: IssueId(1),
+                reason: "priority must be between 1 and 3",
+            },
+        ),
+        (
+            "empty comment body",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(1, "One", 1)],
+                comments: vec![sample_comment(1, 1, "   ")],
+                next_issue_id: 2,
+                next_comment_id: 2,
+            },
+            SnapshotError::InvalidComment {
+                comment_id: CommentId(1),
+                reason: "comment body must not be empty",
+            },
+        ),
+        (
+            "empty comment author",
+            IssueStoreSnapshot {
+                issues: vec![sample_issue(1, "One", 1)],
+                comments: vec![Comment {
+                    id: CommentId(1),
+                    issue_id: IssueId(1),
+                    author: " ".into(),
+                    body: "valid body".into(),
+                }],
+                next_issue_id: 2,
+                next_comment_id: 2,
+            },
+            SnapshotError::InvalidComment {
+                comment_id: CommentId(1),
+                reason: "comment author must not be empty",
+            },
+        ),
+    ];
+
+    for (label, snap, expected) in cases {
+        let actual = CoreIssueStore::from_snapshot(snap)
+            .err()
+            .unwrap_or_else(|| panic!("case `{label}` must fail"));
+        assert_eq!(actual, expected, "case `{label}` mismatch");
+    }
+
+    // Runtime `u64::MAX` exhaustion in `create` and `add_comment` fails cleanly with `ApiError::Storage`.
+    let exhausted_issues = CoreIssueStore::from_snapshot(IssueStoreSnapshot {
+        issues: vec![sample_issue(1, "Existing", 0)],
+        comments: vec![],
+        next_issue_id: u64::MAX,
+        next_comment_id: u64::MAX,
+    })
+    .unwrap();
+    assert!(matches!(
+        exhausted_issues.create(&CreateIssueInput {
+            title: "Cannot overflow issue id".into(),
+            priority: Some(1),
+        }),
+        Err(ApiError::Storage(_))
+    ));
+    assert!(matches!(
+        exhausted_issues.add_comment(
+            "alice",
+            &AddCommentInput {
+                issue_id: IssueId(1),
+                body: "Cannot overflow comment id".into(),
+            }
+        ),
+        Err(ApiError::Storage(_))
+    ));
+}
+
+#[test]
+fn concurrent_cold_open_never_clobbers_or_fails() {
+    let tmp = TempDirGuard::new("cold-open-race");
+    let data_file = tmp.file("race.nv");
+
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let p = data_file.clone();
+            std::thread::spawn(move || IssueStore::open(&p).expect("concurrent cold open"))
+        })
+        .collect();
+
+    for h in handles {
+        let store = h.join().expect("opener panicked");
+        assert_eq!(store.stats().total, 3);
+    }
+    assert_eq!(tmp.entries(), vec!["race.nv"]);
 }
 
 #[test]
@@ -374,29 +676,62 @@ fn concurrent_mutations_stay_serialized_crash_atomic_and_leave_zero_temp_files()
     }
 }
 
-#[test]
-fn failed_persist_rolls_back_in_memory_state_atomically() {
+#[tokio::test]
+async fn failed_persist_rolls_back_returns_internal_500_and_recovers_monotonic_id() {
     let tmp = TempDirGuard::new("rollback");
     let data_file = tmp.file("issues.nv");
     let store = IssueStore::open(&data_file).expect("open store");
     let before_stats = store.stats();
 
+    let server = build_issues_server(store.clone(), ["http://127.0.0.1:8080"]);
+    let client = DirectTransport::strict_http(server)
+        .with_bearer_token(DEMO_NATIVE_BEARER_TOKEN)
+        .unwrap();
+
     // Replace the backing file with a directory so atomic rename over it fails cleanly.
     fs::remove_file(&data_file).unwrap();
     fs::create_dir(&data_file).unwrap();
 
-    let err = store
-        .create(&CreateIssueInput {
+    let err = call::<CreateIssue>(
+        &client,
+        &CreateIssueInput {
             title: "Must roll back on write failure".into(),
             priority: Some(1),
-        })
-        .unwrap_err();
-    assert!(matches!(err, ApiError::Storage(_)));
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            RpcError::Domain {
+                status: RpcStatus::Internal,
+                error: ApiError::Storage(_),
+            }
+        ),
+        "expected HTTP 500 Internal + ApiError::Storage, got {err:?}"
+    );
 
     // In-memory state must remain untouched when disk persistence failed.
     assert_eq!(store.stats(), before_stats);
     assert!(store.get(IssueId(4)).is_err());
     assert_eq!(tmp.entries(), vec!["issues.nv"]);
+
+    // Restore a writable path: next create succeeds and still receives monotonic IssueId(4).
+    fs::remove_dir(&data_file).unwrap();
+    let recovered = call::<CreateIssue>(
+        &client,
+        &CreateIssueInput {
+            title: "Recovered after rollback".into(),
+            priority: Some(2),
+        },
+    )
+    .await
+    .unwrap()
+    .value;
+    assert_eq!(recovered.id, IssueId(4));
+    let reopened = IssueStore::open(&data_file).expect("reopen recovered store");
+    assert_eq!(reopened.get(IssueId(4)).unwrap().title, "Recovered after rollback");
 }
 
 struct ChildGuard {
@@ -420,7 +755,6 @@ fn spawn_issues_bin(args: &[&str], env_data_file: Option<&Path>) -> (ChildGuard,
         .env("NV_ISSUES_BIND", "127.0.0.1:0")
         .env("NV_ISSUES_WASM_DIR", "")
         .env_remove("ISSUES_DATA_FILE")
-        .env_remove("NV_ISSUES_DATA_FILE")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(path) = env_data_file {

@@ -119,19 +119,26 @@ pub(crate) fn rename_with_retry(src: &Path, dst: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn sync_parent_dir(path: &Path) -> io::Result<()> {
+fn open_parent_dir(path: &Path) -> io::Result<Option<std::fs::File>> {
     #[cfg(unix)]
     {
         let dir = path
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        std::fs::File::open(dir)?.sync_all()
+        std::fs::File::open(dir).map(Some)
     }
     #[cfg(not(unix))]
     {
         let _ = path;
-        Ok(())
+        Ok(None)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn best_effort_sync_dir(parent_dir: Option<std::fs::File>) {
+    if let Some(dir) = parent_dir {
+        let _ = dir.sync_all();
     }
 }
 
@@ -167,10 +174,15 @@ pub(crate) fn remove_corrupt_frame0(disk_path: Option<&Path>) {
     let _ = disk_path;
 }
 
-/// Atomically writes `bytes` to `path` via exclusive `create_new` sibling temp file ->
-/// optional `sync_all` -> `rename` -> optional parent-directory `sync_all`.
+/// Allocates a sibling exclusive temp file, writes & optionally syncs `bytes`, and pre-opens the
+/// parent directory handle (on Unix when `sync` is true) so permission/path errors fail cleanly
+/// before any atomic publish step (`rename` or `hard_link`).
 #[cfg(not(target_arch = "wasm32"))]
-pub fn write_file_atomic(path: &Path, bytes: &[u8], sync: bool) -> Result<(), PersistenceError> {
+fn write_sibling_temp(
+    path: &Path,
+    bytes: &[u8],
+    sync: bool,
+) -> Result<(PathBuf, Option<std::fs::File>), PersistenceError> {
     use std::io::Write as _;
 
     let Some(file_name) = path.file_name() else {
@@ -184,6 +196,12 @@ pub fn write_file_atomic(path: &Path, bytes: &[u8], sync: bool) -> Result<(), Pe
     {
         std::fs::create_dir_all(parent)?;
     }
+
+    let parent_dir = if sync {
+        open_parent_dir(path)?
+    } else {
+        None
+    };
 
     let pid = std::process::id();
     let nonce = std::time::SystemTime::now()
@@ -224,18 +242,68 @@ pub fn write_file_atomic(path: &Path, bytes: &[u8], sync: bool) -> Result<(), Pe
     })();
     drop(file);
 
-    if let Err(e) = write_res.and_then(|()| rename_with_retry(&tmp, path)) {
+    if let Err(e) = write_res {
         let _ = std::fs::remove_file(&tmp);
         return Err(PersistenceError::Io(e));
     }
-    if sync {
-        sync_parent_dir(path)?;
+
+    Ok((tmp, parent_dir))
+}
+
+/// Atomically writes `bytes` to `path` via exclusive `create_new` sibling temp file ->
+/// optional `sync_all` -> pre-opened parent-directory handle -> `rename` -> best-effort
+/// parent-directory `sync_all`.
+///
+/// Post-rename parent-directory `sync_all` errors are intentionally not returned so callers never
+/// roll back in-memory state after an already-committed rename.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn write_file_atomic(path: &Path, bytes: &[u8], sync: bool) -> Result<(), PersistenceError> {
+    let (tmp, parent_dir) = write_sibling_temp(path, bytes, sync)?;
+    if let Err(e) = rename_with_retry(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(PersistenceError::Io(e));
     }
+    best_effort_sync_dir(parent_dir);
     Ok(())
+}
+
+/// Atomically publishes `bytes` to `path` only if `path` does not already exist (using a synced
+/// sibling temp file + `hard_link` + temp unlink), preventing TOCTOU overwrite races.
+///
+/// Returns `Ok(true)` if `path` was created, or `Ok(false)` if `path` already existed untouched.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn create_file_atomic_if_absent(
+    path: &Path,
+    bytes: &[u8],
+    sync: bool,
+) -> Result<bool, PersistenceError> {
+    let (tmp, parent_dir) = write_sibling_temp(path, bytes, sync)?;
+    let link_res = std::fs::hard_link(&tmp, path);
+    let _ = std::fs::remove_file(&tmp);
+    match link_res {
+        Ok(()) => {
+            best_effort_sync_dir(parent_dir);
+            Ok(true)
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(PersistenceError::Io(e)),
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
 pub fn write_file_atomic(_path: &Path, _bytes: &[u8], _sync: bool) -> Result<(), PersistenceError> {
+    Err(PersistenceError::Io(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "unsupported on wasm32",
+    )))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn create_file_atomic_if_absent(
+    _path: &Path,
+    _bytes: &[u8],
+    _sync: bool,
+) -> Result<bool, PersistenceError> {
     Err(PersistenceError::Io(io::Error::new(
         io::ErrorKind::Unsupported,
         "unsupported on wasm32",

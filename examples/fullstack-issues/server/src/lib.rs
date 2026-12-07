@@ -67,25 +67,27 @@ where
 
     reg.register_with_form::<CreateIssue, _, _>(
         |cx: Cx<IssueStore, Actor>, input: CreateIssueInput| async move {
-            cx.state.create(&input)
+            cx.state.create_async(input).await
         },
     );
 
     reg.register_with_form::<CloseIssue, _, _>(
         |cx: Cx<IssueStore, Actor>, input: CloseIssueInput| async move {
-            cx.state.close(&input)
+            cx.state.close_async(input).await
         },
     );
 
     reg.register_with_form::<RenameIssue, _, _>(
         |cx: Cx<IssueStore, Actor>, input: RenameIssueInput| async move {
-            cx.state.rename(&input)
+            cx.state.rename_async(input).await
         },
     );
 
     reg.register_with_form::<AddComment, _, _>(
         |cx: Cx<IssueStore, Actor>, input: AddCommentInput| async move {
-            cx.state.add_comment(&cx.principal.username, &input)
+            cx.state
+                .add_comment_async(cx.principal.username, input)
+                .await
         },
     );
 

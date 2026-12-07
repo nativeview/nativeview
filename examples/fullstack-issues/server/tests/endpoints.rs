@@ -150,16 +150,28 @@ async fn fullstack_issues_end_to_end_native_web_0js_and_mobile_skew() {
     let decoded_err: ApiError = CborCodec::default().decode_bounded(&future_buf).unwrap();
     assert_eq!(decoded_err, ApiError::Unknown(99));
 
-    // Misusing `Unknown` with a known discriminant (0/1 for ApiError, 0..=2 for IssueState)
+    // Misusing `Unknown` with a known discriminant (0..=2 for ApiError, 0..=2 for IssueState)
     // fails cleanly at encode time instead of emitting corrupt wire bytes.
-    future_buf.clear();
-    assert!(CborCodec::default()
-        .encode_into(&ApiError::Unknown(0), &mut future_buf)
-        .is_err());
+    for known in [0, 1, 2] {
+        future_buf.clear();
+        assert!(CborCodec::default()
+            .encode_into(&ApiError::Unknown(known), &mut future_buf)
+            .is_err());
+    }
     future_buf.clear();
     assert!(CborCodec::default()
         .encode_into(&IssueState::Unknown(1), &mut future_buf)
         .is_err());
+
+    // `ApiError::Storage` round-trips cleanly over CBOR and maps to `RpcStatus::Internal`.
+    future_buf.clear();
+    let storage_err = ApiError::Storage("disk full".into());
+    CborCodec::default()
+        .encode_into(&storage_err, &mut future_buf)
+        .unwrap();
+    let decoded_storage: ApiError = CborCodec::default().decode_bounded(&future_buf).unwrap();
+    assert_eq!(decoded_storage, storage_err);
+    assert_eq!(nativeview_rpc::DomainStatus::rpc_status(&decoded_storage), RpcStatus::Internal);
 
     // 3. Native action triggers static `procedures!` invalidation automatically.
     let comment_reply = call::<AddComment>(

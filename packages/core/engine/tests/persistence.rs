@@ -13,7 +13,7 @@ use nativeview_tables::tables::{
 use nativeview_engine::{
     BackendApplyStats, BackendError, FRAME0_FOOTER_SIZE, Frame0File, Frame0Meta, Frame0Miss,
     PersistenceError, STATE_FILE_HEADER_SIZE, StateFile, StoreBackend, StoreWireReplica, Viewport,
-    write_file_atomic,
+    create_file_atomic_if_absent, write_file_atomic,
 };
 use nativeview_store::wire::{MAGIC as NV02_MAGIC, VERSION as NV02_VERSION, WireDecoder, WireEncoder};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RealizationOrder, Rgba};
@@ -948,4 +948,54 @@ fn frame0_keyframe_resets_replica_holding_only_non_root_nodes() {
         .expect("fresh keyframe resets non-root live replica");
     assert!(replica.store().is_live(NodeId::ROOT));
     assert!(!replica.store().is_live(NodeId::new(5, 0)));
+}
+
+#[test]
+fn write_file_atomic_and_create_if_absent_are_crash_safe_and_non_destructive() {
+    let dir = temp_file("atomic_dir");
+    let _ = std::fs::remove_dir_all(&dir);
+    let nested = dir.join("sub").join("data.nv");
+
+    // 1. Creates missing parent dirs, writes & syncs atomically, leaves zero sibling temp files.
+    write_file_atomic(&nested, b"v1-bytes", true).expect("atomic write v1");
+    assert_eq!(std::fs::read(&nested).unwrap(), b"v1-bytes");
+
+    // 2. Replaces existing file atomically (both sync=false and sync=true).
+    write_file_atomic(&nested, b"v2-longer-bytes", false).expect("atomic write v2");
+    assert_eq!(std::fs::read(&nested).unwrap(), b"v2-longer-bytes");
+    write_file_atomic(&nested, b"v3", true).expect("atomic write v3");
+    assert_eq!(std::fs::read(&nested).unwrap(), b"v3");
+
+    // 3. `create_file_atomic_if_absent` never clobbers an existing file and leaves zero temp files.
+    let created_existing =
+        create_file_atomic_if_absent(&nested, b"must-not-overwrite", true).expect("if_absent");
+    assert!(!created_existing);
+    assert_eq!(std::fs::read(&nested).unwrap(), b"v3");
+
+    let fresh = dir.join("sub").join("fresh.nv");
+    let created_fresh = create_file_atomic_if_absent(&fresh, b"initial-seed", true)
+        .expect("create fresh file");
+    assert!(created_fresh);
+    assert_eq!(std::fs::read(&fresh).unwrap(), b"initial-seed");
+
+    // 4. Rejects missing file name and failing rename over directory with zero leftover temp files.
+    assert!(matches!(
+        write_file_atomic(Path::new(""), b"x", true),
+        Err(PersistenceError::Io(_))
+    ));
+    let dir_target = dir.join("sub").join("existing_dir");
+    std::fs::create_dir(&dir_target).unwrap();
+    assert!(matches!(
+        write_file_atomic(&dir_target, b"x", true),
+        Err(PersistenceError::Io(_))
+    ));
+
+    let mut entries: Vec<String> = std::fs::read_dir(dir.join("sub"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    entries.sort();
+    assert_eq!(entries, vec!["data.nv", "existing_dir", "fresh.nv"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

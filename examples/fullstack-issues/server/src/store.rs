@@ -1,6 +1,7 @@
 //! Thread-safe store backing `examples/fullstack-issues/server`, wrapping shared
 //! [`nativeview_example_issues_api::CoreIssueStore`] with optional crash-atomic binary persistence
-//! (reusing `nativeview-engine`'s `NV_STATE` XXH64 envelope + `write_file_atomic`) and Tokio-based
+//! (reusing `nativeview-engine`'s `NV_STATE` XXH64 envelope + `write_file_atomic` /
+//! `create_file_atomic_if_absent` and `nativeview-rpc`'s bounded `CborCodec`) and Tokio-based
 //! streaming E2E delay/gate hooks.
 
 use std::fmt;
@@ -11,17 +12,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use nativeview_engine::{
-    write_file_atomic, PersistenceError, StateFile, MAX_STATE_FILE_BYTES, STATE_FILE_HEADER_SIZE,
+    create_file_atomic_if_absent, write_file_atomic, PersistenceError, StateFile,
+    MAX_STATE_FILE_BYTES, STATE_FILE_HEADER_SIZE,
 };
 use nativeview_example_issues_api::{
     AddCommentInput, ApiError, CloseIssueInput, Comment, CoreIssueStore, CreateIssueInput, Issue,
     IssueFilter, IssueId, IssueStoreSnapshot, PersistMutationError, RenameIssueInput,
     SnapshotError, WorkspaceStats,
 };
+use nativeview_rpc::{CborCodec, CborLimits, RpcCodec as _};
 use tokio::sync::watch;
 
 /// On-disk `StateFile` schema version for `examples/fullstack-issues` binary snapshots.
 pub const ISSUES_STORE_SCHEMA_VERSION: u32 = 1;
+
+const SNAPSHOT_CBOR_CODEC: CborCodec = CborCodec::new(CborLimits {
+    max_bytes: MAX_STATE_FILE_BYTES,
+    ..CborLimits::DEFAULT
+});
 
 /// Failure returned by [`IssueStore::open`] when opening, verifying, or decoding a persistent
 /// backing file fails. Corrupt or incompatible files are never silently overwritten.
@@ -58,11 +66,39 @@ impl From<SnapshotError> for StoreError {
     }
 }
 
+fn encode_snapshot_envelope(snapshot: &IssueStoreSnapshot) -> Result<Vec<u8>, StoreError> {
+    let mut payload = Vec::new();
+    SNAPSHOT_CBOR_CODEC
+        .encode_into(snapshot, &mut payload)
+        .map_err(|e| StoreError::Encode(e.to_string()))?;
+    Ok(StateFile::encode_envelope(
+        ISSUES_STORE_SCHEMA_VERSION,
+        &payload,
+    )?)
+}
+
 fn persist_snapshot(path: &Path, snapshot: &IssueStoreSnapshot) -> Result<(), StoreError> {
-    let payload = minicbor::to_vec(snapshot).map_err(|e| StoreError::Encode(e.to_string()))?;
-    let envelope = StateFile::encode_envelope(ISSUES_STORE_SCHEMA_VERSION, &payload)?;
+    let envelope = encode_snapshot_envelope(snapshot)?;
     write_file_atomic(path, &envelope, true)?;
     Ok(())
+}
+
+fn read_and_decode_store(file: std::fs::File) -> Result<CoreIssueStore, StoreError> {
+    let max_bytes = MAX_STATE_FILE_BYTES + STATE_FILE_HEADER_SIZE;
+    let mut raw = Vec::new();
+    file.take((max_bytes as u64).saturating_add(1))
+        .read_to_end(&mut raw)
+        .map_err(PersistenceError::Io)?;
+    if raw.len() > max_bytes {
+        return Err(StoreError::Persistence(PersistenceError::PayloadTooLarge(
+            raw.len(),
+        )));
+    }
+    let payload = StateFile::decode_envelope(&raw, ISSUES_STORE_SCHEMA_VERSION)?;
+    let snapshot: IssueStoreSnapshot = SNAPSHOT_CBOR_CODEC
+        .decode_bounded(payload)
+        .map_err(|e| StoreError::Decode(e.to_string()))?;
+    Ok(CoreIssueStore::from_snapshot(snapshot)?)
 }
 
 fn map_persist_error(err: PersistMutationError<StoreError>) -> ApiError {
@@ -138,11 +174,12 @@ impl IssueStore {
 
     /// Opens a crash-atomic file-backed store at `path`.
     ///
-    /// - When `path` does not exist yet, seeds the initial demo issues and persists the initial
-    ///   snapshot atomically (`NV_STATE` XXH64 envelope + CBOR payload via `write_file_atomic`).
-    /// - When `path` exists, verifies size bounds, magic, schema version, XXH64 checksum, CBOR
-    ///   framing (rejecting trailing bytes), and snapshot structural invariants. Fails closed
-    ///   without modifying or overwriting corrupt/incompatible files.
+    /// - When `path` does not exist yet, seeds the initial demo issues and publishes the initial
+    ///   snapshot non-destructively via `create_file_atomic_if_absent` (so concurrent cold openers
+    ///   never clobber an already-created file).
+    /// - When `path` exists, verifies size bounds, magic, schema version, XXH64 checksum, bounded
+    ///   CBOR framing via [`CborCodec::decode_bounded`], and snapshot structural/field invariants.
+    ///   Fails closed without modifying or overwriting corrupt/incompatible files.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         let path = path.as_ref().to_path_buf();
         if path.file_name().is_none() {
@@ -153,38 +190,34 @@ impl IssueStore {
                 ),
             )));
         }
-        let core = match std::fs::File::open(&path) {
-            Ok(file) => {
-                let max_bytes = MAX_STATE_FILE_BYTES + STATE_FILE_HEADER_SIZE;
-                let mut raw = Vec::new();
-                file.take((max_bytes as u64).saturating_add(1))
-                    .read_to_end(&mut raw)
-                    .map_err(PersistenceError::Io)?;
-                if raw.len() > max_bytes {
-                    return Err(StoreError::Persistence(PersistenceError::PayloadTooLarge(
-                        raw.len(),
-                    )));
+
+        let mut core = None;
+        for _ in 0..4 {
+            match std::fs::File::open(&path) {
+                Ok(file) => {
+                    core = Some(read_and_decode_store(file)?);
+                    break;
                 }
-                let payload = StateFile::decode_envelope(&raw, ISSUES_STORE_SCHEMA_VERSION)?;
-                let mut decoder = minicbor::Decoder::new(payload);
-                let snapshot: IssueStoreSnapshot = decoder
-                    .decode()
-                    .map_err(|e| StoreError::Decode(e.to_string()))?;
-                if decoder.position() != payload.len() {
-                    return Err(StoreError::Decode(format!(
-                        "unexpected {} trailing byte(s) after CBOR snapshot",
-                        payload.len() - decoder.position()
-                    )));
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    let seeded = CoreIssueStore::seeded();
+                    let envelope = encode_snapshot_envelope(&seeded.snapshot())?;
+                    if create_file_atomic_if_absent(&path, &envelope, true)? {
+                        core = Some(seeded);
+                        break;
+                    }
+                    // Another process/thread created `path` first; loop to open & validate it.
                 }
-                CoreIssueStore::from_snapshot(snapshot)?
+                Err(e) => return Err(StoreError::Persistence(PersistenceError::Io(e))),
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                let seeded = CoreIssueStore::seeded();
-                persist_snapshot(&path, &seeded.snapshot())?;
-                seeded
+        }
+        let core = match core {
+            Some(c) => c,
+            None => {
+                let file = std::fs::File::open(&path).map_err(PersistenceError::Io)?;
+                read_and_decode_store(file)?
             }
-            Err(e) => return Err(StoreError::Persistence(PersistenceError::Io(e))),
         };
+
         Ok(Self {
             core,
             backing_path: Some(Arc::new(path)),
@@ -305,6 +338,44 @@ impl IssueStore {
                 .map_err(map_persist_error),
             None => self.core.add_comment(author, input),
         }
+    }
+
+    /// Offloads blocking disk I/O + write-lock persistence onto Tokio's blocking pool when
+    /// file-backed, executing inline with zero overhead for ephemeral in-memory stores.
+    async fn run_mutation<T, F>(&self, op: F) -> Result<T, ApiError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Self) -> Result<T, ApiError> + Send + 'static,
+    {
+        if self.backing_path.is_some() {
+            let store = self.clone();
+            tokio::task::spawn_blocking(move || op(&store))
+                .await
+                .map_err(|e| ApiError::Storage(format!("persistence task failed: {e}")))?
+        } else {
+            op(self)
+        }
+    }
+
+    pub async fn create_async(&self, input: CreateIssueInput) -> Result<Issue, ApiError> {
+        self.run_mutation(move |s| s.create(&input)).await
+    }
+
+    pub async fn close_async(&self, input: CloseIssueInput) -> Result<Issue, ApiError> {
+        self.run_mutation(move |s| s.close(&input)).await
+    }
+
+    pub async fn rename_async(&self, input: RenameIssueInput) -> Result<Issue, ApiError> {
+        self.run_mutation(move |s| s.rename(&input)).await
+    }
+
+    pub async fn add_comment_async(
+        &self,
+        author: String,
+        input: AddCommentInput,
+    ) -> Result<Comment, ApiError> {
+        self.run_mutation(move |s| s.add_comment(&author, &input))
+            .await
     }
 }
 

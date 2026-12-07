@@ -30,18 +30,28 @@ pub struct IssueStoreSnapshot {
 /// Structural integrity error returned when loading a malformed [`IssueStoreSnapshot`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SnapshotError {
+    ZeroIssueId,
+    ZeroCommentId,
     DuplicateIssueId(IssueId),
+    DuplicateIssueTitle(IssueId),
     DuplicateCommentId(CommentId),
     OrphanComment { comment_id: CommentId, issue_id: IssueId },
     InvalidNextIssueId { next_issue_id: u64, min_required: u64 },
     InvalidNextCommentId { next_comment_id: u64, min_required: u64 },
     CommentCountMismatch { issue_id: IssueId, recorded: u32, actual: usize },
+    InvalidIssue { issue_id: IssueId, reason: &'static str },
+    InvalidComment { comment_id: CommentId, reason: &'static str },
 }
 
 impl fmt::Display for SnapshotError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
+            Self::ZeroIssueId => write!(f, "issue id 0 is invalid"),
+            Self::ZeroCommentId => write!(f, "comment id 0 is invalid"),
             Self::DuplicateIssueId(id) => write!(f, "duplicate issue id {}", id.0),
+            Self::DuplicateIssueTitle(id) => {
+                write!(f, "duplicate case-insensitive issue title on issue {}", id.0)
+            }
             Self::DuplicateCommentId(id) => write!(f, "duplicate comment id {}", id.0),
             Self::OrphanComment {
                 comment_id,
@@ -74,6 +84,12 @@ impl fmt::Display for SnapshotError {
                 "issue {} comment_count {recorded} does not match {actual} comments",
                 issue_id.0
             ),
+            Self::InvalidIssue { issue_id, reason } => {
+                write!(f, "issue {} invalid: {reason}", issue_id.0)
+            }
+            Self::InvalidComment { comment_id, reason } => {
+                write!(f, "comment {} invalid: {reason}", comment_id.0)
+            }
         }
     }
 }
@@ -161,14 +177,48 @@ impl StoreData {
 
     fn from_snapshot(snapshot: IssueStoreSnapshot) -> Result<Self, SnapshotError> {
         let mut issues = BTreeMap::new();
+        let mut seen_titles = BTreeSet::new();
         let mut max_issue_id = 0u64;
         for issue in snapshot.issues {
+            if issue.id.0 == 0 {
+                return Err(SnapshotError::ZeroIssueId);
+            }
+            let trimmed_title = issue.title.trim();
+            if trimmed_title.is_empty() {
+                return Err(SnapshotError::InvalidIssue {
+                    issue_id: issue.id,
+                    reason: "title must not be empty",
+                });
+            }
+            if trimmed_title.len() > 200 || issue.title.len() > 200 {
+                return Err(SnapshotError::InvalidIssue {
+                    issue_id: issue.id,
+                    reason: "title must be <= 200 bytes",
+                });
+            }
+            if let Some(p) = issue.priority
+                && !(1..=3).contains(&p)
+            {
+                return Err(SnapshotError::InvalidIssue {
+                    issue_id: issue.id,
+                    reason: "priority must be between 1 and 3",
+                });
+            }
+            if !seen_titles.insert(trimmed_title.to_lowercase()) {
+                return Err(SnapshotError::DuplicateIssueTitle(issue.id));
+            }
             if issues.insert(issue.id, issue.clone()).is_some() {
                 return Err(SnapshotError::DuplicateIssueId(issue.id));
             }
             max_issue_id = max_issue_id.max(issue.id.0);
         }
-        let min_next_issue = max_issue_id.saturating_add(1);
+        let min_next_issue =
+            max_issue_id
+                .checked_add(1)
+                .ok_or(SnapshotError::InvalidNextIssueId {
+                    next_issue_id: snapshot.next_issue_id,
+                    min_required: u64::MAX,
+                })?;
         if snapshot.next_issue_id < min_next_issue {
             return Err(SnapshotError::InvalidNextIssueId {
                 next_issue_id: snapshot.next_issue_id,
@@ -180,6 +230,28 @@ impl StoreData {
         let mut seen_comment_ids = BTreeSet::new();
         let mut max_comment_id = 0u64;
         for comment in snapshot.comments {
+            if comment.id.0 == 0 {
+                return Err(SnapshotError::ZeroCommentId);
+            }
+            if comment.author.trim().is_empty() {
+                return Err(SnapshotError::InvalidComment {
+                    comment_id: comment.id,
+                    reason: "comment author must not be empty",
+                });
+            }
+            let trimmed_body = comment.body.trim();
+            if trimmed_body.is_empty() {
+                return Err(SnapshotError::InvalidComment {
+                    comment_id: comment.id,
+                    reason: "comment body must not be empty",
+                });
+            }
+            if trimmed_body.len() > 2000 || comment.body.len() > 2000 {
+                return Err(SnapshotError::InvalidComment {
+                    comment_id: comment.id,
+                    reason: "comment body must be <= 2000 bytes",
+                });
+            }
             if !seen_comment_ids.insert(comment.id) {
                 return Err(SnapshotError::DuplicateCommentId(comment.id));
             }
@@ -192,7 +264,13 @@ impl StoreData {
             max_comment_id = max_comment_id.max(comment.id.0);
             comments.entry(comment.issue_id).or_default().push(comment);
         }
-        let min_next_comment = max_comment_id.saturating_add(1);
+        let min_next_comment =
+            max_comment_id
+                .checked_add(1)
+                .ok_or(SnapshotError::InvalidNextCommentId {
+                    next_comment_id: snapshot.next_comment_id,
+                    min_required: u64::MAX,
+                })?;
         if snapshot.next_comment_id < min_next_comment {
             return Err(SnapshotError::InvalidNextCommentId {
                 next_comment_id: snapshot.next_comment_id,
@@ -247,8 +325,15 @@ impl StoreData {
             errs.push("title", "an issue with this title already exists");
             return Err(ApiError::Validation(errs));
         }
+        if self.next_issue_id == 0 {
+            return Err(ApiError::Storage("issue id counter invalid".to_owned()));
+        }
+        let next_issue_id = self
+            .next_issue_id
+            .checked_add(1)
+            .ok_or_else(|| ApiError::Storage("issue id space exhausted".to_owned()))?;
         let id = IssueId(self.next_issue_id);
-        self.next_issue_id = self.next_issue_id.saturating_add(1);
+        self.next_issue_id = next_issue_id;
         let issue = Issue {
             id,
             title: trimmed.to_owned(),
@@ -295,11 +380,21 @@ impl StoreData {
 
     fn add_comment(&mut self, author: &str, input: &AddCommentInput) -> Result<Comment, ApiError> {
         input.validate().map_err(ApiError::Validation)?;
-        if !self.issues.contains_key(&input.issue_id) {
+        let Some(current_count) = self.issues.get(&input.issue_id).map(|i| i.comment_count) else {
             return Err(ApiError::NotFound(input.issue_id));
+        };
+        if self.next_comment_id == 0 {
+            return Err(ApiError::Storage("comment id counter invalid".to_owned()));
         }
+        let next_comment_id = self
+            .next_comment_id
+            .checked_add(1)
+            .ok_or_else(|| ApiError::Storage("comment id space exhausted".to_owned()))?;
+        let next_count = current_count
+            .checked_add(1)
+            .ok_or_else(|| ApiError::Storage("issue comment_count overflow".to_owned()))?;
         let cid = CommentId(self.next_comment_id);
-        self.next_comment_id = self.next_comment_id.saturating_add(1);
+        self.next_comment_id = next_comment_id;
         let comment = Comment {
             id: cid,
             issue_id: input.issue_id,
@@ -311,7 +406,7 @@ impl StoreData {
             .or_default()
             .push(comment.clone());
         if let Some(issue) = self.issues.get_mut(&input.issue_id) {
-            issue.comment_count = issue.comment_count.saturating_add(1);
+            issue.comment_count = next_count;
         }
         Ok(comment)
     }

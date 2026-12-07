@@ -97,9 +97,7 @@ fn resolve_wasm_dir() -> Option<PathBuf> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let env_data_file = std::env::var("ISSUES_DATA_FILE")
-        .ok()
-        .or_else(|| std::env::var("NV_ISSUES_DATA_FILE").ok());
+    let env_data_file = std::env::var("ISSUES_DATA_FILE").ok();
     let data_file = match parse_cli_args(std::env::args().skip(1), env_data_file) {
         Ok(CliAction::Help) => {
             println!(
