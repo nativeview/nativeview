@@ -60,7 +60,7 @@ pub(crate) fn IslandsView() -> impl View {
                         .flex_shrink(0.0)
                         .flex_row()
                         .gap(6.0)
-                        .outline(s.row())
+                        .framed(s.row())
                 },
             ) {
                 Button(
@@ -100,7 +100,7 @@ pub(crate) fn IslandsView() -> impl View {
                         .flex_1()
                         .flex_col()
                         .gap(s.m.list_gap as f32)
-                        .outline(s.row())
+                        .framed(s.row())
                 },
             ) {
                 {For::new(

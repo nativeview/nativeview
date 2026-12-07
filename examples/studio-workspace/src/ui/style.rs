@@ -20,13 +20,13 @@ pub(crate) struct Outline {
 
 /// Studio-specific fluent builders layered onto [`TypedStyle`].
 pub(crate) trait StudioStyleExt: Sized {
-    fn outline(self, outline: Outline) -> Self;
+    fn framed(self, outline: Outline) -> Self;
     fn stretch_col(self) -> Self;
 }
 
 impl StudioStyleExt for TypedStyle {
     #[inline]
-    fn outline(self, outline: Outline) -> Self {
+    fn framed(self, outline: Outline) -> Self {
         self.border(outline.width as f32, outline.color)
     }
 
@@ -201,7 +201,7 @@ impl StudioStyle {
         if let Some(active) = paint {
             style = style
                 .bg(self.control_bg(active))
-                .outline(self.control(active));
+                .framed(self.control(active));
         }
         style
     }
@@ -216,7 +216,7 @@ impl StudioStyle {
             .gap(gap as f32)
             .bg(bg)
             .radius(radius as f32)
-            .outline(self.card())
+            .framed(self.card())
     }
 
     /// Zebra fill of list row `idx`.

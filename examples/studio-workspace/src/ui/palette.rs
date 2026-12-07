@@ -562,7 +562,7 @@ pub(crate) fn CommandPalette() -> impl View {
                                                     .padding_x(8.0)
                                                     .bg(bg)
                                                     .radius(s.m.pill_radius as f32)
-                                                    .outline(s.control(is_sel))
+                                                    .framed(s.control(is_sel))
                                             },
                                             on_press: move |_| {
                                                 let (ran, effect) = store.update(|st| {

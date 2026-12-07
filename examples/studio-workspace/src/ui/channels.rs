@@ -40,7 +40,7 @@ pub(crate) fn ChannelView(ch: ChannelKind) -> impl View {
                     .flex_1()
                     .flex_col()
                     .gap(s.m.list_gap as f32)
-                    .outline(s.row())
+                    .framed(s.row())
             },
         ) {
             {For::new(
@@ -68,7 +68,7 @@ fn ChannelComposer(ch: ChannelKind) -> impl View {
         let s = use_studio_style();
         s.compact_control(flex_dims(26.0), 2, s.m.button_radius, None)
             .bg(s.t.surface.raised)
-            .outline(s.control(false))
+            .framed(s.control(false))
     };
 
     let quick_replies = [
@@ -194,7 +194,7 @@ fn MessageCard(ch: ChannelKind, msg: ReadSignal<ChatMessage>) -> impl View {
                 s.card_surface(s.m.card_pad, s.m.card_gap, s.t.surface.raised, s.m.card_radius)
             },
         ) {
-            Node(style: move || row_between().outline(use_studio_style().row())) {
+            Node(style: move || row_between().framed(use_studio_style().row())) {
                 Node(style: row_center(6.0)) {
                     Image(
                         test_id: format!("msg-avatar-{mid}"),
@@ -254,7 +254,7 @@ fn MessageCard(ch: ChannelKind, msg: ReadSignal<ChatMessage>) -> impl View {
                         let s = use_studio_style();
                         s.compact_control(fixed_dims(60.0, 24.0), 2, s.m.pill_radius, None)
                             .bg(s.t.status.accent.subtle)
-                            .outline(s.control(true))
+                            .framed(s.control(true))
                     },
                     on_press: move |()| {
                         store.update(|st| st.react_message(ch, mid));

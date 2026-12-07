@@ -132,7 +132,7 @@ pub(crate) fn BoardView() -> impl View {
                 s.t.surface.base
             })
             .radius(s.m.pill_radius as f32)
-            .outline(s.control(active))
+            .framed(s.control(active))
     };
 
     view! {
@@ -156,7 +156,7 @@ pub(crate) fn BoardView() -> impl View {
                         .padding(0.0)
                         .bg(ColorRgba::TRANSPARENT)
                         .radius(0.0)
-                        .outline(s.row())
+                        .framed(s.row())
                 },
             ) {
                 TabTrigger(
@@ -194,7 +194,7 @@ pub(crate) fn BoardView() -> impl View {
                     .flex_shrink(0.0)
                     .flex_col()
                     .gap(5.0)
-                    .outline(s.row())
+                    .framed(s.row())
             },
         ) {
             Node(style: row_center(5.0).width_pct(100.0).flex_shrink(0.0)) {
@@ -238,7 +238,7 @@ pub(crate) fn BoardView() -> impl View {
                     .flex_1()
                     .flex_col()
                     .gap(s.m.list_gap as f32)
-                    .outline(s.row())
+                    .framed(s.row())
             },
         ) {
             {For::new(
@@ -288,7 +288,7 @@ fn TaskCard(task: ReadSignal<TaskItem>) -> impl View {
                     .border(border_w, border_c)
             },
         ) {
-            Node(style: move || row_between().outline(use_studio_style().row())) {
+            Node(style: move || row_between().framed(use_studio_style().row())) {
                 Node(
                     test_id: format!("task-open-{tid}"),
                     with: pressable_mod(),

@@ -98,7 +98,7 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
             .align_items(FlexAlign::Center)
             .bg(s.t.surface.subtle)
             .radius(s.m.pill_radius as f32)
-            .outline(s.control(false))
+            .framed(s.control(false))
     };
 
     let viewport_attrs = data_attrs_effect(move || {
@@ -132,7 +132,7 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                         .flex_shrink(0.0)
                         .flex_row()
                         .gap(5.0)
-                        .outline(s.row())
+                        .framed(s.row())
                 },
             ) {
                 Node(
@@ -147,7 +147,7 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                             .align_items(FlexAlign::Center)
                             .bg(s.t.surface.base)
                             .radius(s.m.pill_radius as f32)
-                            .outline(s.control(false))
+                            .framed(s.control(false))
                     },
                     on_press: move |_| store.update(|st| st.set_stream_scroll_offset(0)),
                 ) {
@@ -226,7 +226,7 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                             .align_items(FlexAlign::Center)
                             .bg(s.control_bg(var_h))
                             .radius(s.m.pill_radius as f32)
-                            .outline(s.control(var_h))
+                            .framed(s.control(var_h))
                     },
                     on_press: move |_| store.update(|st| st.toggle_stream_variable_heights()),
                 ) {
@@ -259,7 +259,7 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                         .padding_xy(9.0, 5.0)
                         .bg(s.t.surface.base)
                         .radius(s.m.button_radius as f32)
-                        .outline(s.card())
+                        .framed(s.card())
                 },
             ) {
                 Text(
@@ -305,7 +305,7 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                         .flex_1()
                         .flex_col()
                         .gap(0.0)
-                        .outline(s.row())
+                        .framed(s.row())
                 },
             ) {
                 {For::new(

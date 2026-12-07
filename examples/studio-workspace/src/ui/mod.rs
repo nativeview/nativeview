@@ -269,7 +269,7 @@ fn CenterWorkspace(
             .padding(pad.get() as f32)
             .gap(s.m.main_gap as f32)
             .bg(s.t.surface.canvas)
-            .outline(s.panel())
+            .framed(s.panel())
     };
 
     view! {
@@ -367,7 +367,7 @@ fn WorkspaceHeader(title: Prop<&'static str>, compact_header: Prop<bool>) -> imp
                     .gap(6.0)
                     .bg(s.t.surface.base)
                     .radius(s.m.button_radius as f32)
-                    .outline(s.card())
+                    .framed(s.card())
             },
         ) {
             Text(
@@ -425,7 +425,7 @@ fn WorkspaceHeader(title: Prop<&'static str>, compact_header: Prop<bool>) -> imp
                             .padding_xy(4.0, 0.0)
                             .bg(s.t.status.accent.subtle)
                             .radius(s.m.pill_radius as f32)
-                            .outline(s.control(true))
+                            .framed(s.control(true))
                     },
                 )
             }

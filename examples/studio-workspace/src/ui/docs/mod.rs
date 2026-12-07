@@ -116,7 +116,7 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
                             .justify_content(FlexJustify::SpaceBetween)
                             .align_items(FlexAlign::Center)
                             .gap(6.0)
-                            .outline(s.row())
+                            .framed(s.row())
                     },
                 ) {
                     Node(style: TypedStyle::new().flex_1().width_pct(100.0)) {
@@ -252,7 +252,7 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
                                 .gap(4.0)
                                 .bg(s.t.surface.sunken)
                                 .radius(s.m.button_radius as f32)
-                                .outline(s.control(true))
+                                .framed(s.control(true))
                         },
                     ) {
                         Text(
@@ -287,7 +287,7 @@ pub(crate) fn DocsView(compact: Prop<bool>, is_mobile: Prop<bool>) -> impl View 
                         .flex_1()
                         .flex_col()
                         .gap(s.m.list_gap as f32)
-                        .outline(s.row())
+                        .framed(s.row())
                 },
             ) {
                 {For::new(

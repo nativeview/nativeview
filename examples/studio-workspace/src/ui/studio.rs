@@ -152,10 +152,10 @@ pub(crate) fn StudioPanel(mobile: bool) -> impl View {
                     .padding(7.0)
                     .gap(5.0)
                     .bg(s.t.surface.base)
-                    .outline(s.panel())
+                    .framed(s.panel())
             },
         ) {
-            Node(style: move || row_between().outline(use_studio_style().row())) {
+            Node(style: move || row_between().framed(use_studio_style().row())) {
                 Text(
                     "NV STUDIO",
                     style: move || text_style(use_studio_style().t.text.primary, 12.0),

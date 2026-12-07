@@ -155,7 +155,7 @@ fn PreviewFrame(
                     .gap(5.0)
                     .bg(s.t.surface.base)
                     .radius(preview_radius)
-                    .outline(s.card())
+                    .framed(s.card())
             },
         ) {
             {Show::new(
@@ -195,7 +195,7 @@ fn PreviewFrame(
                         .gap(5.0)
                         .bg(s.t.surface.canvas)
                         .radius(s.m.button_radius as f32)
-                        .outline(s.control(true))
+                        .framed(s.control(true))
                 },
             ) {
                 Node(
@@ -300,7 +300,7 @@ fn host_card(store: StudioStore, spec: &'static HostSurfaceSpec) -> impl View {
                     .gap(3.0)
                     .bg(bg)
                     .radius(s.m.button_radius as f32)
-                    .outline(s.control(is_sel))
+                    .framed(s.control(is_sel))
             },
             on_press: move |_| store.update(|st| st.select_workbench_host(slug)),
         ) {
@@ -423,7 +423,7 @@ pub(crate) fn WorkbenchView(is_mobile: Prop<bool>) -> impl View {
                             .flex_row()
                             .gap(4.0)
                             .align_items(FlexAlign::Center)
-                            .outline(s.row())
+                            .framed(s.row())
                     },
                 ) {
                     Node(style: TypedStyle::new().flex_1()) {
@@ -516,7 +516,7 @@ pub(crate) fn WorkbenchView(is_mobile: Prop<bool>) -> impl View {
                         .flex_1()
                         .flex_col()
                         .gap(s.m.list_gap as f32)
-                        .outline(s.row())
+                        .framed(s.row())
                 },
             ) {
                 Node(

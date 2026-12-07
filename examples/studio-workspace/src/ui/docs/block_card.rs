@@ -129,7 +129,7 @@ pub(super) fn DocBlockCard(row: ReadSignal<(DocBlock, bool, bool)>) -> impl View
                     .gap(s.m.card_gap as f32)
                     .bg(bg)
                     .radius(s.m.card_radius as f32)
-                    .outline(border)
+                    .framed(border)
             },
         ) {
             Node(

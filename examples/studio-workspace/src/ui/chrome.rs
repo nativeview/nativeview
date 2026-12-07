@@ -127,7 +127,7 @@ fn NavTab(
                 .padding_x(padding as f32)
                 .bg(s.control_bg(active))
                 .radius(s.m.button_radius as f32)
-                .outline(s.control(active))
+                .framed(s.control(active))
         })
         .on_press(move |_| store.update(|st| st.select_view(view)))
         .child(
@@ -189,7 +189,7 @@ pub(crate) fn MobileChrome() -> impl View {
                     .height_px(42.0)
                     .padding_x(10.0)
                     .bg(s.t.surface.base)
-                    .outline(s.panel())
+                    .framed(s.panel())
             },
         ) {
             Node(style: row_center(8.0)) {
@@ -266,7 +266,7 @@ pub(crate) fn MobileChrome() -> impl View {
                                 .width_pct(100.0)
                                 .flex_shrink(0.0)
                                 .radius(0.0)
-                                .outline(s.card())
+                                .framed(s.card())
                         },
                     ) {
                         NavTabList(padding: 10)
@@ -294,7 +294,7 @@ fn StudioPanelToggle() -> impl View {
                 .padding_x(9.0)
                 .bg(s.control_bg(open))
                 .radius(s.m.button_radius as f32)
-                .outline(s.control(open))
+                .framed(s.control(open))
         })
         .on_press(move |_| store.update(|st| st.toggle_studio_panel()))
         .child(
@@ -332,7 +332,7 @@ pub(crate) fn DesktopSidebar() -> impl View {
                     .padding(12.0)
                     .gap(8.0)
                     .bg(s.t.surface.base)
-                    .outline(s.panel())
+                    .framed(s.panel())
             },
         ) {
             Card(
@@ -363,7 +363,7 @@ pub(crate) fn DesktopSidebar() -> impl View {
                         .flex_shrink(0.0)
                         .flex_col()
                         .gap(5.0)
-                        .outline(s.row())
+                        .framed(s.row())
                 },
             ) {
                 NavTabList(padding: 9)
@@ -381,7 +381,7 @@ pub(crate) fn DesktopSidebar() -> impl View {
                         .flex_shrink(0.0)
                         .flex_col()
                         .gap(6.0)
-                        .outline(s.row())
+                        .framed(s.row())
                 },
             ) {
                 Button(
@@ -400,7 +400,7 @@ pub(crate) fn DesktopSidebar() -> impl View {
                             s.m.button_radius,
                             None,
                         )
-                        .outline(s.row())
+                        .framed(s.row())
                     },
                     on_press: move |()| {
                         store.update(|st| st.create_new_task());
@@ -443,7 +443,7 @@ pub(crate) fn RouteNavBar(compact_header: Prop<bool>) -> impl View {
                     .padding_xy(6.0, 3.0)
                     .bg(s.t.surface.sunken)
                     .radius(s.m.button_radius as f32)
-                    .outline(s.card())
+                    .framed(s.card())
             },
         ) {
             Button(
@@ -498,7 +498,7 @@ pub(crate) fn RouteNavBar(compact_header: Prop<bool>) -> impl View {
                     s.compact_control(min_w_dims(w, 20.0), 6, s.m.pill_radius, None)
                         .white_space(WhiteSpace::NoWrap)
                         .bg(s.t.surface.subtle)
-                        .outline(s.control(true))
+                        .framed(s.control(true))
                 },
                 on_press: move |()| {
                     let services = store.services();

@@ -35,7 +35,7 @@ fn KpiCard(label: &'static str, value: TextProp, color: Prop<ColorRgba>) -> impl
                     .gap(4.0)
                     .bg(s.t.surface.raised)
                     .radius(s.m.card_radius as f32)
-                    .outline(s.card())
+                    .framed(s.card())
             },
         ) {
             Text(
@@ -158,7 +158,7 @@ pub(crate) fn MetricsView() -> impl View {
                         .flex_shrink(0.0)
                         .flex_row()
                         .gap(6.0)
-                        .outline(s.row())
+                        .framed(s.row())
                 },
             ) {
                 Button(
@@ -209,7 +209,7 @@ pub(crate) fn MetricsView() -> impl View {
                         .flex_1()
                         .flex_col()
                         .gap(5.0)
-                        .outline(s.row())
+                        .framed(s.row())
                 },
             ) {
                 {For::new(
