@@ -114,11 +114,72 @@ fn svg_cache_records_once_per_content_and_tint_and_guards_hash_collisions() {
         CacheEntry {
             picture: foreign.clone(),
             words: Arc::from([0xDEAD_BEEFu32].as_slice()),
+            has_current_color: true,
         },
         64,
     );
     let served = cache.get_or_record(view, red).expect("re-recorded");
     assert_ne!(served.unique_id(), foreign.unique_id());
+}
+
+#[test]
+fn svg_cache_deduplicates_tint_invariant_pictures_across_tints() {
+    use nativeview_svg::{VectorPathCmd, VectorShape};
+
+    let cache = SvgCache::new(16, 1024 * 1024);
+    let fixed_pic = SvgPicture::new(
+        (0.0, 0.0, 24.0, 24.0),
+        vec![VectorShape::filled(
+            vec![
+                VectorPathCmd::MoveTo(2.0, 2.0),
+                VectorPathCmd::LineTo(22.0, 2.0),
+                VectorPathCmd::LineTo(22.0, 22.0),
+                VectorPathCmd::Close,
+            ],
+            ColorRgba::rgb(0xef, 0x44, 0x44),
+        )],
+    );
+    let (store, nodes) = svg_store(&[fixed_pic], None);
+    let view = store
+        .resource::<SvgPicture>(store.try_row::<Svg>(nodes[0]).unwrap().picture())
+        .unwrap();
+    assert!(!view.has_current_color());
+
+    let p_red = cache
+        .get_or_record(view, Some(ColorRgba::rgb(255, 0, 0)))
+        .expect("recorded once");
+    let p_blue = cache
+        .get_or_record(view, Some(ColorRgba::rgb(0, 0, 255)))
+        .expect("reused across tint");
+    let p_green = cache
+        .get_or_record(view, Some(ColorRgba::rgb(0, 255, 0)))
+        .expect("reused across tint 2");
+    let p_none = cache.get_or_record(view, None).expect("reused untinted");
+
+    assert_eq!(p_red.unique_id(), p_blue.unique_id());
+    assert_eq!(p_red.unique_id(), p_green.unique_id());
+    assert_eq!(p_red.unique_id(), p_none.unique_id());
+    assert_eq!(cache.len(), 1, "tint-invariant picture must occupy 1 cache slot");
+    assert_eq!(cache.hit_miss(), (3, 1));
+}
+
+#[test]
+fn untinted_current_color_inherits_plugin_canvas_text_color() {
+    let pic = SvgPicture::from_paths(24.0, 24.0, &["M2 2 H22 V22 H2 Z"]);
+    let (store, nodes) = svg_store(&[pic], None);
+    let mut surface = CpuSkiaSurface::new_with_scale(24, 24, 1.0).expect("cpu surface");
+    let canvas = surface.canvas();
+    canvas.clear(Color::BLACK);
+    let inherited = Rgba::rgb(0x22, 0xc5, 0x5e);
+    let target = PluginCanvas::new(canvas, 24.0, 24.0, inherited);
+    assert!(SvgSkiaSystem.paint(&store, nodes[0], &target));
+    let mut buf = PixelBuffer::new(24, 24);
+    surface.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert_eq!(
+        buf.get_rgb(12, 12),
+        Some((0x22, 0xc5, 0x5e)),
+        "untinted currentColor must inherit PluginCanvas::inherited_text_color"
+    );
 }
 
 #[test]

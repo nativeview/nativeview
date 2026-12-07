@@ -3,9 +3,11 @@ package io.github.nativeview.android;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.TableReader;
+import io.github.nativeview.host.generated.NvTables;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntConsumer;
@@ -32,13 +34,19 @@ public final class ResourcePaintTableCache<E extends ResourcePaintTableCache.Ent
 
     private final Supplier<E> factory;
     private final RowBinder<E> binder;
+    private final boolean watchesTypography;
     private final Map<Integer, E> entries = new HashMap<>();
     private final Map<Integer, List<Integer>> byResource = new HashMap<>();
     private int pass;
 
     public ResourcePaintTableCache(Supplier<E> factory, RowBinder<E> binder) {
+        this(factory, binder, false);
+    }
+
+    public ResourcePaintTableCache(Supplier<E> factory, RowBinder<E> binder, boolean watchesTypography) {
         this.factory = factory;
         this.binder = binder;
+        this.watchesTypography = watchesTypography;
     }
 
     public E get(int nodeId) { return entries.get(nodeId); }
@@ -94,6 +102,28 @@ public final class ResourcePaintTableCache<E extends ResourcePaintTableCache.Ent
                 final E entry = entries.get(nodeId);
                 if (entry == null || entry.boundPass == pass) continue;
                 syncNode(nodeId, table, scene, host, true, invalidate);
+            }
+        }
+        if (watchesTypography) {
+            final TableReader typo = scene.findTable(NvTables.Typography.KEY);
+            if (NvComponentSync.typographyChanged(scene, typo)) {
+                final Iterator<Map.Entry<Integer, E>> it = entries.entrySet().iterator();
+                while (it.hasNext()) {
+                    final Map.Entry<Integer, E> kv = it.next();
+                    final E entry = kv.getValue();
+                    if (entry.boundPass == pass) continue;
+                    final int nodeId = kv.getKey();
+                    final int idx = scene.resolve(nodeId);
+                    final int row = (idx > 0 && !scene.isInline(idx)) ? scene.rowOf(table, idx) : -1;
+                    if (row < 0) {
+                        it.remove();
+                        indexResource(entry, nodeId, 0);
+                        invalidate.accept(nodeId);
+                        continue;
+                    }
+                    entry.boundPass = pass;
+                    if (binder.bind(entry, nodeId, table, row, scene, host, false)) invalidate.accept(nodeId);
+                }
             }
         }
     }

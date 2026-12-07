@@ -7,6 +7,13 @@ use nativeview_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
 use nativeview_svg::{ColorRgba, Svg, SvgPicture};
 
+const PICTURE_WORD_MASK: u32 = 1u32 << Svg::PICTURE.word();
+const MIRROR_WORD_MASK: u32 = 1u32 << Svg::MIRROR_DIRECTIONAL.word();
+
+const _: () = {
+    assert!(Svg::TINT.word() != Svg::PICTURE.word());
+};
+
 /// `WebTableSystem` plugin for [`Svg`] (`nv.svg`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SvgWebSystem;
@@ -35,7 +42,7 @@ impl SvgWebSystem {
         let Some(c) = tint else {
             return;
         };
-        out.push_str("--nv-svg-tint:");
+        out.push_str("color:");
         ColorRgba::from(c).write_css(out);
         out.push(';');
     }
@@ -93,23 +100,40 @@ impl WebTableSystem for SvgWebSystem {
         ctx: &mut WebSystemCommitCtx<'_>,
         store: &NodeStore,
         node: NodeId,
-        _dirty_words: u32,
+        dirty_words: u32,
     ) {
-        if let Some((vb, mirror)) = Self::write_view_box_and_mirror(store, node) {
-            ctx.set_attr(node, "viewBox", &vb);
-            if mirror {
+        let picture_dirty = (dirty_words & PICTURE_WORD_MASK) != 0;
+        let mirror_dirty = (dirty_words & MIRROR_WORD_MASK) != 0;
+        if !picture_dirty && !mirror_dirty {
+            return;
+        }
+        let Some(row) = store.try_row::<Svg>(node) else {
+            ctx.remove_attr(node, "viewBox");
+            ctx.remove_attr(node, "data-nv-mirror");
+            ctx.clear_inner_html(node);
+            return;
+        };
+        if picture_dirty {
+            if let Some(pic) = store.resource::<SvgPicture>(row.picture()) {
+                let mut vb = String::with_capacity(24);
+                pic.write_view_box_into(&mut vb);
+                ctx.set_attr(node, "viewBox", &vb);
+                let mut inner = String::new();
+                pic.write_svg_children_current_color_into(&mut inner);
+                ctx.set_inner_html(node, inner);
+            } else {
+                ctx.remove_attr(node, "viewBox");
+                ctx.remove_attr(node, "data-nv-mirror");
+                ctx.clear_inner_html(node);
+                return;
+            }
+        }
+        if mirror_dirty || picture_dirty {
+            if row.mirror_directional() {
                 ctx.set_attr(node, "data-nv-mirror", "directional");
             } else {
                 ctx.remove_attr(node, "data-nv-mirror");
             }
-            let mut inner = String::new();
-            if Self::write_inner_into(store, node, &mut inner) {
-                ctx.set_inner_html(node, inner);
-            }
-        } else {
-            ctx.remove_attr(node, "viewBox");
-            ctx.remove_attr(node, "data-nv-mirror");
-            ctx.clear_inner_html(node);
         }
     }
 }
@@ -134,7 +158,7 @@ mod tests {
     }
 
     #[test]
-    fn svg_web_uses_tint_css_var_and_diffs_across_polarities_without_typography_collision() {
+    fn svg_web_uses_current_color_inherits_text_color_and_restyles_without_html_rewrite() {
         let pic = SvgPicture::new(
             (0.0, 0.0, 24.0, 24.0),
             vec![
@@ -161,16 +185,16 @@ mod tests {
         let light_ssr = web.render_ssr(&light);
         let untinted_ssr = web.render_ssr(&untinted);
 
-        // Inner `<path>` markup reads `--nv-svg-tint` (default `#000`) + `fill-opacity`, keeping fixed colors literal.
-        assert!(dark_ssr.html.contains("fill=\"var(--nv-svg-tint,#000)\""), "{}", dark_ssr.html);
+        // Inner `<path>` markup uses standard SVG `currentColor` + `fill-opacity`, keeping fixed colors literal.
+        assert!(dark_ssr.html.contains("fill=\"currentColor\""), "{}", dark_ssr.html);
         assert!(dark_ssr.html.contains("fill-opacity=\"0.502\""), "{}", dark_ssr.html);
-        assert!(dark_ssr.html.contains("stroke=\"var(--nv-svg-tint,#000)\""), "{}", dark_ssr.html);
+        assert!(dark_ssr.html.contains("stroke=\"currentColor\""), "{}", dark_ssr.html);
         assert!(dark_ssr.html.contains("fill=\"#ef4444\""), "{}", dark_ssr.html);
 
-        // Class CSS drives `--nv-svg-tint` only when tinted; untinted omits the rule and falls back to `#000`.
-        assert!(dark_ssr.style_css.contains("--nv-svg-tint:#f8fafc;"), "{}", dark_ssr.style_css);
-        assert!(light_ssr.style_css.contains("--nv-svg-tint:#0f172a;"), "{}", light_ssr.style_css);
-        assert!(!untinted_ssr.style_css.contains("--nv-svg-tint:"), "{}", untinted_ssr.style_css);
+        // Class CSS drives `color` only when tinted; untinted omits the rule so `<svg>` inherits text color.
+        assert!(dark_ssr.style_css.contains("color:#f8fafc;"), "{}", dark_ssr.style_css);
+        assert!(light_ssr.style_css.contains("color:#0f172a;"), "{}", light_ssr.style_css);
+        assert!(!untinted_ssr.style_css.contains("color:"), "{}", untinted_ssr.style_css);
 
         // 4-polarity SSR diffing recolors via class rule override without changing HTML.
         let mut reg = WebTableRegistry::new();
@@ -182,24 +206,68 @@ mod tests {
             nativeview_backend_web::CssClassNaming::Compact => "._p",
         };
         assert!(overrides[0].selector.starts_with(expected_prefix), "{overrides:?}");
-        assert_eq!(overrides[0].declarations, "--nv-svg-tint:#0f172a;");
+        assert_eq!(overrides[0].declarations, "color:#0f172a;");
 
         let to_untinted = ssr_style_overrides(&dark, &untinted, &reg).expect("same tree");
         assert_eq!(to_untinted.len(), 1, "{to_untinted:?}");
-        assert_eq!(to_untinted[0].declarations, "--nv-svg-tint:unset;");
+        assert_eq!(to_untinted[0].declarations, "color:unset;");
 
-        // Co-attached Typography::color never collides with `--nv-svg-tint`.
+        // Untinted `<svg>` inside an ancestor with `Typography::color` inherits it; explicit `Svg::tint` overrides it.
         let mut typo_svg = NodeStore::new();
         let mut tx = typo_svg.tx();
-        let n = tx.create();
-        tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<Typography>(n).color(Rgba::rgb(255, 0, 0));
-        tx.edit::<Svg>(n)
+        let parent = tx.create();
+        let inherited = tx.create();
+        let overridden = tx.create();
+        tx.set_children(NodeId::ROOT, &[parent]);
+        tx.set_children(parent, &[inherited, overridden]);
+        tx.edit::<Typography>(parent).color(Rgba::rgb(255, 0, 0));
+        tx.edit::<Svg>(inherited).picture(Some(&pic)).tint(None);
+        tx.edit::<Svg>(overridden)
             .picture(Some(&pic))
             .tint(Some(Rgba::rgb(15, 23, 42)));
         tx.commit_into(&mut ChangeSet::default());
         let co_ssr = web.render_ssr(&typo_svg);
         assert!(co_ssr.style_css.contains("color:#ff0000;"), "{}", co_ssr.style_css);
-        assert!(co_ssr.style_css.contains("--nv-svg-tint:#0f172a;"), "{}", co_ssr.style_css);
+        assert!(co_ssr.style_css.contains("color:#0f172a;"), "{}", co_ssr.style_css);
+
+        // Live tint-only mutation does not dirty `Svg::PICTURE`, so `commit_node` skips
+        // re-serializing SVG inner HTML while CSS restyles `color:`.
+        let mut live_store = NodeStore::new();
+        let mut initial = ChangeSet::default();
+        let icon = {
+            let mut tx = live_store.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            tx.edit::<Svg>(n)
+                .picture(Some(&pic))
+                .tint(Some(Rgba::rgb(248, 250, 252)));
+            tx.commit_into(&mut initial);
+            n
+        };
+        let initial_dirty = initial
+            .table(Svg::slot())
+            .and_then(|t| t.iter().find(|&(id, _)| id == icon))
+            .map(|(_, w)| w)
+            .unwrap_or(0);
+        assert_ne!(initial_dirty & PICTURE_WORD_MASK, 0, "initial mount must dirty Svg::PICTURE");
+        let before_ssr = web.render_ssr(&live_store);
+
+        let mut retint = ChangeSet::default();
+        {
+            let mut tx = live_store.tx();
+            tx.edit::<Svg>(icon).tint(Some(Rgba::rgb(15, 23, 42)));
+            tx.commit_into(&mut retint);
+        }
+        let retint_dirty = retint
+            .table(Svg::slot())
+            .and_then(|t| t.iter().find(|&(id, _)| id == icon))
+            .map(|(_, w)| w)
+            .unwrap_or(0);
+        assert_ne!(retint_dirty, 0, "tint edit must dirty the Svg table");
+        assert_eq!(retint_dirty & PICTURE_WORD_MASK, 0, "tint-only edit must not dirty Svg::PICTURE");
+        let after_ssr = web.render_ssr(&live_store);
+        assert!(after_ssr.style_css.contains("color:#0f172a;"));
+        assert!(before_ssr.html.contains("fill=\"currentColor\""));
+        assert!(after_ssr.html.contains("fill=\"currentColor\""));
     }
 }

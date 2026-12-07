@@ -40,12 +40,14 @@ namespace {
 struct SvgNodeState {
   uint32_t picture_id = 0u;
   std::optional<uint32_t> tint;
+  bool has_current_color = false;
   std::vector<uint8_t> bytes;
 };
 
 class SvgPaintComponent final : public nv::apple::PaintComponent {
  public:
   uint64_t table_key() const noexcept override { return NV_TABLE_SVG_KEY; }
+  bool watches_typography() const noexcept override { return true; }
 
   void bind(const nv::host::SceneReader &scene) noexcept override {
     svg_.bind(scene);
@@ -65,7 +67,6 @@ class SvgPaintComponent final : public nv::apple::PaintComponent {
                      NvAppleResourceProvider _Nullable resources,
                      NvAppleInvalidateNode _Nullable invalidate_node,
                      bool full) override {
-    (void)tables;
     const uint8_t my_slot = static_cast<uint8_t>(table.slot());
     if (full) prune_inactive(scene);
     for (const uint32_t nid : detached_owners) nodes_.erase(nid);
@@ -82,18 +83,29 @@ class SvgPaintComponent final : public nv::apple::PaintComponent {
       binder.set_one(nid, data.picture);
       SvgNodeState &st = nodes_[nid];
       bool changed = false;
-      if (st.tint != data.tint) {
-        st.tint = data.tint;
-        if (!st.bytes.empty()) changed = true;
-      }
       if (data.picture == 0u) {
         if (!st.bytes.empty()) { st.bytes.clear(); changed = true; }
+        st.has_current_color = false;
         st.picture_id = 0u;
       } else if (force_fetch || st.picture_id != data.picture || st.bytes.empty() ||
                  scene.resource_dirty(data.picture)) {
         NSData *raw = resources ? resources(data.picture, nv::svg::kSvgPictureKind.value) : nil;
-        if (nv::apple::assign_nsdata_bytes(st.bytes, raw)) changed = true;
+        if (nv::apple::assign_nsdata_bytes(st.bytes, raw)) {
+          const auto vr = nv::svg::picture::validate(st.bytes);
+          st.has_current_color =
+              vr.ok() &&
+              ((vr.seen_flags & (nv::svg::picture::kPaintFillCurrentColor | nv::svg::picture::kPaintStrokeCurrentColor)) != 0u);
+          changed = true;
+        }
         st.picture_id = data.picture;
+      }
+      const std::optional<uint32_t> next_tint =
+          st.has_current_color
+              ? (data.tint ? data.tint : std::optional<uint32_t>(nv::host::resolve_inherited_text_color(scene, tables, idx)))
+              : std::nullopt;
+      if (st.tint != next_tint) {
+        st.tint = next_tint;
+        if (!st.bytes.empty()) changed = true;
       }
       if (changed && invalidate_node) invalidate_node(nid);
     };

@@ -73,6 +73,7 @@ Uint8List _svgBytes(int opCount, double vw, double vh, void Function(void Functi
 NvSceneTree _svgScene({
   required int resourceId,
   int? tint,
+  int? parentTextColor,
   double borderRadius = 0.0,
   Rect svgRect = const Rect.fromLTWH(50, 0, 100, 100),
   Rect rootRect = const Rect.fromLTWH(0, 0, 200, 100),
@@ -85,6 +86,11 @@ NvSceneTree _svgScene({
   b
     ..pinSlot(_svgShape, slot)
     ..bits(_svgShape, svgNode, SvgTable.picture, resourceId);
+  if (parentTextColor != null) {
+    b
+      ..bits(typographyShape, root, TypographyTable.color, parentTextColor)
+      ..explicit(typographyShape, root, <FieldSpec>[TypographyTable.color]);
+  }
   if (tint != null) {
     b.optBits(_svgShape, svgNode, SvgTable.tint, tint);
   }
@@ -303,6 +309,61 @@ void main() {
       (c) => NvScenePainter().paint(c, _svgScene(resourceId: 7), Offset.zero, resources: resources),
     );
     expect(pixelAt(bare, 200, 65, 15).$4, 0, reason: 'unregistered NvScenePainter does not paint nv.svg');
+    scenePainter.dispose();
+  });
+
+  test('untinted currentColor inherits ancestor TypographyTable.color and explicit tint overrides it', () async {
+    final ccSquare = _svgBytes(6, 10.0, 10.0, (u32, f32) {
+      u32(NvSvgPicture.opMoveTo); f32(0); f32(0);
+      u32(NvSvgPicture.opLineTo); f32(10); f32(0);
+      u32(NvSvgPicture.opLineTo); f32(10); f32(10);
+      u32(NvSvgPicture.opLineTo); f32(0); f32(10);
+      u32(NvSvgPicture.opClose);
+      u32(NvSvgPicture.opPaintPath);
+      u32(nvSvgPaintFill | nvSvgPaintFillCurrentColor);
+      u32(0xFF << 24);
+      u32(0);
+      f32(0);
+    });
+    final scenePainter = NvScenePainter(tablePainters: <NvTablePainter>[NvSvgTablePainter()]);
+    final resources = InMemorySceneResources({8: (SvgTable.pictureResourceKind, ccSquare)});
+    final inheritedGreen = packRgba(0, 200, 80);
+    final explicitBlue = packRgba(0, 100, 255);
+
+    final inheritedPx = await rasterize(
+      100,
+      100,
+      (c) => scenePainter.paint(
+        c,
+        _svgScene(
+          resourceId: 8,
+          parentTextColor: inheritedGreen,
+          svgRect: const Rect.fromLTWH(0, 0, 100, 100),
+          rootRect: const Rect.fromLTWH(0, 0, 100, 100),
+        ),
+        Offset.zero,
+        resources: resources,
+      ),
+    );
+    expect(pixelAt(inheritedPx, 100, 50, 50), (0, 200, 80, 255), reason: 'untinted currentColor inherits text color');
+
+    final overriddenPx = await rasterize(
+      100,
+      100,
+      (c) => scenePainter.paint(
+        c,
+        _svgScene(
+          resourceId: 8,
+          parentTextColor: inheritedGreen,
+          tint: explicitBlue,
+          svgRect: const Rect.fromLTWH(0, 0, 100, 100),
+          rootRect: const Rect.fromLTWH(0, 0, 100, 100),
+        ),
+        Offset.zero,
+        resources: resources,
+      ),
+    );
+    expect(pixelAt(overriddenPx, 100, 50, 50), (0, 100, 255, 255), reason: 'explicit tint overrides inherited text color');
     scenePainter.dispose();
   });
 }

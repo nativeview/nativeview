@@ -26,8 +26,8 @@ export async function runVectorSectionSuite({ cdp, evalJs, waitForCondition, cli
                  .map((p) => { const cs = getComputedStyle(p); return [cs.fill, cs.stroke, Number(cs.fillOpacity)]; })) };
     })()`
   );
-  // currentColor paints are `var(--nv-svg-tint,#000)` attributes resolved by the node's class CSS
-  // (2b1fbd322), so the tint is only observable in the computed paint, never in the attribute.
+  // currentColor paints use standard SVG `currentColor` attributes resolved by the node's CSS
+  // `color` (explicit tint or inherited text color), so the tint is observable in computed paint.
   if (report.count !== 36 || report.bad.length > 0) {
     throw new Error(`Vector section: expected 36 painted inline <svg>, got ${JSON.stringify(report)}`);
   }

@@ -19,6 +19,7 @@ public final class NvSvgPaintComponent: NvSwiftUIPaintComponent, @unchecked Send
               let bytes = paintContext.store.flatResource(res, kind: NvSvgPicture.kind, in: paintContext.tables.scene)
         else { return }
         let tint = paintContext.table.color(paintContext.rowIndex, NvSvgTables.Svg.tint)?.packed
+            ?? paintContext.tables.textStyle(paintContext.nodeIndex).color?.packed
         if paintContext.cornerRadius > 0 {
             var clipped = context
             clipped.clip(to: Path(roundedRect: paintContext.rect, cornerRadius: paintContext.cornerRadius))

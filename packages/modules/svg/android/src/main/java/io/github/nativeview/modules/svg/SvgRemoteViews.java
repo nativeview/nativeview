@@ -104,10 +104,12 @@ public final class SvgRemoteViews {
         if (!model.viewBox().aspectFitTransform(w, h, transform)) return null;
 
         final boolean effectiveMirror = model.mirrorDirectional() && isRtl;
+        final boolean keyHasTint = model.hasCurrentColor() && model.hasTint();
+        final int keyTintRgba = keyHasTint ? model.tintRgba() : 0;
         final CacheKey key = new CacheKey(
                 model.contentHash(),
-                model.hasTint(),
-                model.tintRgba(),
+                keyHasTint,
+                keyTintRgba,
                 effectiveMirror,
                 w,
                 h);

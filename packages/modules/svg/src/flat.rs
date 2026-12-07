@@ -67,6 +67,15 @@ impl<'a> SvgPictureView<'a> {
         }
     }
 
+    /// `true` when at least one shape uses [`Paint::CurrentColor`] for its fill or stroke.
+    #[inline]
+    pub fn has_current_color(self) -> bool {
+        self.shapes().any(|s| {
+            s.fill().is_some_and(Paint::is_current_color)
+                || s.stroke().is_some_and(Paint::is_current_color)
+        })
+    }
+
     /// Writes canonical `viewBox` attribute value (`"vx vy vw vh"`) into `out`.
     pub fn write_view_box_into(self, out: &mut String) {
         write_view_box_into(self.view_box(), out);
@@ -88,9 +97,9 @@ impl<'a> SvgPictureView<'a> {
     }
 
     /// Writes `<path .../>` child elements preserving `Paint::CurrentColor` as
-    /// `var(--nv-svg-tint,#000)` (with `fill-opacity` / `stroke-opacity` when `alpha < 255`) so
-    /// the enclosing `<svg>`'s `--nv-svg-tint` custom property controls tinting across theme
-    /// polarities without rewriting inner HTML or colliding with `Typography::color`.
+    /// `currentColor` (with `fill-opacity` / `stroke-opacity` when `alpha < 255`) so the enclosing
+    /// `<svg>`'s CSS `color` (explicit tint or inherited text color) controls tinting across theme
+    /// polarities without rewriting inner HTML.
     pub fn write_svg_children_current_color_into(self, out: &mut String) {
         for shape in self.shapes() {
             write_shape_paints_into(

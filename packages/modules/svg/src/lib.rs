@@ -46,9 +46,9 @@ use nativeview_store::{NvTable, Res, Rgba};
 pub struct Svg {
     #[effect(realize, paint)]
     pub picture: Res<SvgPicture>,
-    /// The CSS `color` the picture inherits: it paints exactly its `currentColor` paints
-    /// ([`Paint::CurrentColor`], keeping their opacity); fixed colors never change. `None` draws
-    /// `currentColor` as opaque black (CSS's initial `color`). Bind a theme color here.
+    /// The CSS `color` for `currentColor` paints ([`Paint::CurrentColor`], keeping their opacity);
+    /// fixed colors never change. `None` inherits the node's resolved text color (`Typography::color`,
+    /// defaulting to opaque black when unset).
     #[effect(paint)]
     pub tint: Option<Rgba>,
     /// Mirror horizontally under RTL layouts (`[dir=rtl]`).

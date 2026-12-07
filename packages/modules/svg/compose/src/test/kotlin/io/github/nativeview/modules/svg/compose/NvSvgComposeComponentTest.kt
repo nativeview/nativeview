@@ -14,8 +14,10 @@ import io.github.nativeview.compose.NvComposeComponentRegistry
 import io.github.nativeview.compose.NvResource
 import io.github.nativeview.compose.NvSceneCapture
 import io.github.nativeview.compose.NvSceneState
+import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.svg.SvgFixture
 import io.github.nativeview.modules.svg.SvgPicture
+import io.github.nativeview.modules.svg.generated.NvSvgPicture
 import io.github.nativeview.modules.svg.generated.NvSvgTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -139,5 +141,66 @@ class NvSvgComposeComponentTest {
         }
         val px = image.toPixelMap()
         SvgFixture.check("compose component tint", tinted = true, pixel = { x, y -> px[x, y].toArgb() })
+    }
+
+    @Test
+    fun untintedInheritsTypographyColorAndTintInvariantProducesEqualSnapshots() {
+        val comp = NvSvgComposeComponent()
+        val registry = NvComposeComponentRegistry().register(comp)
+        val state = NvSceneState()
+
+        fun makeRect(flags: Int, fill: Int): ByteArray {
+            val b = ByteBuffer.allocate(28 + 3 * 12 + 4 + 20).order(ByteOrder.LITTLE_ENDIAN)
+            b.putInt(5).putInt(0).putInt(0).putFloat(0f).putFloat(0f).putFloat(10f).putFloat(10f)
+            b.putInt(NvSvgPicture.OP_MOVE_TO).putFloat(0f).putFloat(0f)
+            b.putInt(NvSvgPicture.OP_LINE_TO).putFloat(10f).putFloat(0f)
+            b.putInt(NvSvgPicture.OP_LINE_TO).putFloat(10f).putFloat(10f)
+            b.putInt(NvSvgPicture.OP_CLOSE)
+            b.putInt(NvSvgPicture.OP_PAINT_PATH).putInt(flags).putInt(fill).putInt(0).putFloat(0f)
+            return b.array()
+        }
+        val ccBytes = makeRect(NvSvgPicture.PAINT_FILL or NvSvgPicture.PAINT_FILL_CURRENT_COLOR, 0xFF shl 24)
+        val fixedBytes = makeRect(NvSvgPicture.PAINT_FILL, SvgFixture.packTint(255, 0, 0))
+        val lookup = { id: Int ->
+            when (id) {
+                10 -> NvResource(SvgPicture.KIND, ByteBuffer.wrap(ccBytes))
+                11 -> NvResource(SvgPicture.KIND, ByteBuffer.wrap(fixedBytes))
+                else -> null
+            }
+        }
+
+        // Untinted currentColor inherits ancestor Typography.color.
+        val inheritedGreen = SvgFixture.packTint(0, 200, 80)
+        val s1 = TestScene(frameId = 1, epoch = 1)
+            .node(2, 1, 0f, 0f, 40f, 40f)
+            .node(3, 2, 0f, 0f, 40f, 40f)
+            .also {
+                val typo = it.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+                it.set(typo, 2, NvTables.Typography.COLOR, inheritedGreen)
+                val svg = it.table(NvSvgTables.Svg.KEY, NvSvgTables.Svg.WORDS)
+                it.set(svg, 3, NvSvgTables.Svg.PICTURE, 10).primary(3, 1)
+            }
+        NvSceneCapture.capture(s1.reader(), lookup, state, registry)
+        val ccSnap = state[0x1000003]?.component as? NvSvgSnapshot
+        assertNotNull(ccSnap)
+        assertTrue(ccSnap!!.hasCurrentColor)
+        assertEquals(inheritedGreen, ccSnap.tint)
+
+        // Tint-invariant picture produces equal snapshots across tint changes.
+        val fixedState = NvSceneState()
+        fun fixedScene(frameId: Long, tint: Int?): TestScene = TestScene(frameId = frameId, epoch = 1)
+            .node(2, 1, 0f, 0f, 40f, 40f)
+            .also {
+                val svg = it.table(NvSvgTables.Svg.KEY, NvSvgTables.Svg.WORDS)
+                it.set(svg, 2, NvSvgTables.Svg.PICTURE, 11).primary(2, 0)
+                if (tint != null) it.set(svg, 2, NvSvgTables.Svg.TINT, tint)
+            }
+        NvSceneCapture.capture(fixedScene(1, null).reader(), lookup, fixedState, registry)
+        val snapA = fixedState[0x1000002]?.component as? NvSvgSnapshot
+        NvSceneCapture.capture(fixedScene(2, inheritedGreen).also { it.dirty = intArrayOf(2) }.reader(), lookup, fixedState, registry)
+        val snapB = fixedState[0x1000002]?.component as? NvSvgSnapshot
+        assertNotNull(snapA)
+        assertFalse(snapA!!.hasCurrentColor)
+        assertEquals(snapA, snapB)
     }
 }

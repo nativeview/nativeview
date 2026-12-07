@@ -13,6 +13,15 @@ public struct NvColor: Equatable, Sendable {
         blue = Double(rgba.b) / 255
         alpha = Double(rgba.a) / 255
     }
+
+    /// Packed `RGBA8888` (`r | g<<8 | b<<16 | a<<24`) matching `Rgba.packed`.
+    public var packed: UInt32 {
+        let r = UInt32(max(0, min(255, Int((red * 255).rounded()))))
+        let g = UInt32(max(0, min(255, Int((green * 255).rounded()))))
+        let b = UInt32(max(0, min(255, Int((blue * 255).rounded()))))
+        let a = UInt32(max(0, min(255, Int((alpha * 255).rounded()))))
+        return r | (g << 8) | (b << 16) | (a << 24)
+    }
 }
 
 /// Inherited text style resolved from `nv.typography` rows along the parent chain.

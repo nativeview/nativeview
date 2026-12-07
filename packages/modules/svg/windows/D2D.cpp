@@ -166,17 +166,18 @@ namespace {
 class WinSvgPaintComponent final : public nv::win::WinPaintComponent {
  public:
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_SVG_DESC.key; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
 
-  void prepare_batch(const host::SceneReader& scene, const host::SceneTables&, const host::TableReader& table,
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
                      std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
                      host::ResourceLookup resources, host::PaintInvalidator invalidator, bool full) override {
 #if defined(_WIN32)
     const auto drop_cb = [](void* ctx, uint32_t nid) noexcept { static_cast<D2DSvgCache*>(ctx)->erase(nid); };
-    state_.prepare_batch(scene, table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources,
+    state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources,
                          invalidator, full, drop_cb, &cache_);
 #else
-    state_.prepare_batch(scene, table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources,
+    state_.prepare_batch(scene, tables, table, dirty_owners, detached_owners, resource_dirty_owners, binder, resources,
                          invalidator, full);
 #endif
   }

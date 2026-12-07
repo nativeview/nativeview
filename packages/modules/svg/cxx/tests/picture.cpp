@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include <nv/svg/paint_state.hpp>
 #include <nv/svg/svg.hpp>
 #include <nv/svg/testing/native_fixture.hpp>
 
@@ -305,6 +306,175 @@ void test_svg_table_decodes_mirror_directional() {
   CHECK((d0 == SvgData{0u, std::nullopt, false}));
 }
 
+/// `SvgPaintState` records `has_current_color` once on byte change: tint-invariant pictures skip
+/// repaint invalidation on tint changes, while untinted `currentColor` pictures resolve the
+/// inherited `nv.typography.color`.
+void test_paint_state_tint_invariance_and_inherited_color() {
+  const auto make_rect = [](uint32_t flags, uint32_t fill) {
+    std::vector<uint8_t> b;
+    const auto u32 = [&](uint32_t v) {
+      for (unsigned i = 0u; i < 4u; ++i) b.push_back(static_cast<uint8_t>(v >> (8u * i)));
+    };
+    const auto f32 = [&](float v) {
+      uint32_t bits = 0u;
+      std::memcpy(&bits, &v, 4u);
+      u32(bits);
+    };
+    u32(5u); u32(0u); u32(0u);
+    f32(0.0f); f32(0.0f); f32(10.0f); f32(10.0f);
+    u32(static_cast<uint32_t>(picture::Opcode::MoveTo)); f32(0.0f); f32(0.0f);
+    u32(static_cast<uint32_t>(picture::Opcode::LineTo)); f32(10.0f); f32(0.0f);
+    u32(static_cast<uint32_t>(picture::Opcode::LineTo)); f32(10.0f); f32(10.0f);
+    u32(static_cast<uint32_t>(picture::Opcode::Close));
+    u32(static_cast<uint32_t>(picture::Opcode::PaintPath));
+    u32(flags); u32(fill); u32(0u); f32(0.0f);
+    return b;
+  };
+  const std::vector<uint8_t> fixed_bytes = make_rect(kPaintFill, 0xFF0000FFu);
+  const std::vector<uint8_t> cc_bytes = make_rect(kPaintFill | kPaintFillCurrentColor, 0xFF000000u);
+
+  std::array<NvNodeRow, 3> rows{};
+  rows[1].flags = NV_NODE_ROW_FLAG_LIVE;
+  rows[1].table_set[0] = 0u;
+  rows[2].flags = NV_NODE_ROW_FLAG_LIVE;
+  rows[2].parent = nv::host::make_node_id(1u, 0u);
+  rows[2].table_set[0] = 1u;  // slot 0 = nv.svg
+  std::array<NvLayoutRect, 3> rects{};
+
+  const uint32_t child_id = nv::host::make_node_id(2u, 0u);
+  std::array<uint32_t, 3> svg_words{1u, 0x0u, 0u};  // pic=1 (fixed), untinted
+  std::array<uint32_t, 1> owners{child_id};
+  std::array<uint32_t, 1> dir{0u};
+  std::array<uint32_t, NV_ROW_INDEX_PAGE_LEN> page{};
+  page[2] = 1u;
+
+  NvTableView svg_tbl{};
+  svg_tbl.key_lo = static_cast<uint32_t>(NV_TABLE_SVG_KEY & 0xFFFFFFFFULL);
+  svg_tbl.key_hi = static_cast<uint32_t>(NV_TABLE_SVG_KEY >> 32u);
+  svg_tbl.slot = 0u;
+  svg_tbl.words = NV_TABLE_SVG_WORDS;
+  svg_tbl.row_count = 1u;
+  svg_tbl.rows = svg_words.data();
+  svg_tbl.owners = owners.data();
+  svg_tbl.row_index_dir = dir.data();
+  svg_tbl.row_index_dir_len = 1u;
+  svg_tbl.row_index_pages = page.data();
+  svg_tbl.row_index_page_count = 1u;
+
+  std::array<uint8_t, 3> box_kinds{NV_BOX_KIND_BOX, NV_BOX_KIND_BOX, NV_BOX_KIND_BOX};
+  std::array<uint8_t, 3> top_layer_states{NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE, NV_TOP_LAYER_STATE_NONE};
+  std::array<uint8_t, 3> focusable{0u, 0u, 0u};
+  std::array<uint8_t, 4> zero_scalar{};
+  std::array<NvSceneFact, 5> facts{{
+      {nv::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 3u, top_layer_states.data()},
+      {nv::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
+      {nv::host::SCENE_FACT_BOX_KINDS_ID, 1u, 3u, box_kinds.data()},
+      {nv::host::SCENE_FACT_FOCUSABLE_ID, 1u, 3u, focusable.data()},
+  }};
+
+  NvSceneView view{};
+  view.schema_hash = NV_RUNTIME_SCHEMA_HASH;
+  view.frame_id = 1u;
+  view.scene_epoch = 1u;
+  view.node_capacity = 3u;
+  view.rows = rows.data();
+  view.rects = rects.data();
+  view.table_count = 1u;
+  view.tables = &svg_tbl;
+  view.fact_count = static_cast<uint32_t>(facts.size());
+  view.facts = facts.data();
+
+  struct ResCtx {
+    const std::vector<uint8_t>* fixed;
+    const std::vector<uint8_t>* cc;
+  } res_ctx{&fixed_bytes, &cc_bytes};
+  const nv::host::ResourceLookup lookup{
+      [](void* p, uint32_t id, nv::host::Key64 kind) noexcept -> std::span<const uint8_t> {
+        if (kind != kSvgPictureKind) return {};
+        const auto* c = static_cast<const ResCtx*>(p);
+        if (id == 1u) return *c->fixed;
+        if (id == 2u) return *c->cc;
+        return {};
+      },
+      &res_ctx,
+  };
+  uint32_t invalidations = 0u;
+  const nv::host::PaintInvalidator invalidator{
+      [](void* p, uint32_t) noexcept { ++(*static_cast<uint32_t*>(p)); },
+      &invalidations,
+  };
+
+  nv::host::ResourceUsers users;
+  nv::host::ResourceBinder binder(users, 0u);
+  SvgPaintState state;
+  const std::array<uint32_t, 1> dirty{child_id};
+
+  // Frame 1: fixed-color picture (tint-invariant) -> 1 initial invalidation, has_current_color == false.
+  {
+    const auto scene = nv::host::SceneReader::open(&view);
+    CHECK(scene.has_value());
+    if (!scene) return;
+    nv::host::SceneTables tables;
+    tables.bind(*scene);
+    const auto tbl = scene->find_table(nv::host::Key64{NV_TABLE_SVG_KEY});
+    CHECK(tbl.has_value());
+    state.prepare_batch(*scene, tables, *tbl, dirty, {}, {}, binder, lookup, invalidator, true);
+    const auto* entry = state.find(child_id);
+    CHECK(entry != nullptr && !entry->has_current_color && !entry->tint.has_value());
+    CHECK(invalidations == 1u);
+  }
+
+  // Frame 2: change tint on fixed-color picture -> ZERO invalidations!
+  svg_words[1] = 0x1u;  // tint present
+  svg_words[2] = 0xFF112233u;
+  view.frame_id = 2u;
+  {
+    const auto scene = nv::host::SceneReader::open(&view);
+    CHECK(scene.has_value());
+    nv::host::SceneTables tables;
+    tables.bind(*scene);
+    const auto tbl = scene->find_table(nv::host::Key64{NV_TABLE_SVG_KEY});
+    state.prepare_batch(*scene, tables, *tbl, dirty, {}, {}, binder, lookup, invalidator, false);
+    const auto* entry = state.find(child_id);
+    CHECK(entry != nullptr && !entry->has_current_color && !entry->tint.has_value());
+    CHECK(invalidations == 1u);
+  }
+
+  // Frame 3: switch to currentColor picture (pic=2), untinted -> invalidates, resolves default black inherited text color.
+  svg_words[0] = 2u;
+  svg_words[1] = 0x0u;
+  svg_words[2] = 0u;
+  view.frame_id = 3u;
+  {
+    const auto scene = nv::host::SceneReader::open(&view);
+    CHECK(scene.has_value());
+    nv::host::SceneTables tables;
+    tables.bind(*scene);
+    const auto tbl = scene->find_table(nv::host::Key64{NV_TABLE_SVG_KEY});
+    state.prepare_batch(*scene, tables, *tbl, dirty, {}, {}, binder, lookup, invalidator, false);
+    const auto* entry = state.find(child_id);
+    CHECK(entry != nullptr && entry->has_current_color && entry->tint == 0xFF000000u);
+    CHECK(invalidations == 2u);
+  }
+
+  // Frame 4: set explicit tint on currentColor picture -> invalidates and updates effective tint.
+  svg_words[1] = 0x1u;
+  svg_words[2] = 0xFF445566u;
+  view.frame_id = 4u;
+  {
+    const auto scene = nv::host::SceneReader::open(&view);
+    CHECK(scene.has_value());
+    nv::host::SceneTables tables;
+    tables.bind(*scene);
+    const auto tbl = scene->find_table(nv::host::Key64{NV_TABLE_SVG_KEY});
+    state.prepare_batch(*scene, tables, *tbl, dirty, {}, {}, binder, lookup, invalidator, false);
+    const auto* entry = state.find(child_id);
+    CHECK(entry != nullptr && entry->has_current_color && entry->tint == 0xFF445566u);
+    CHECK(invalidations == 3u);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -316,6 +486,7 @@ int main() {
   test_fixture_expectations_parse();
   test_record_then_tint_matches_draw();
   test_svg_table_decodes_mirror_directional();
+  test_paint_state_tint_invariance_and_inherited_color();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

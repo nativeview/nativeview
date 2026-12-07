@@ -10,8 +10,11 @@ import io.github.nativeview.compose.NvImmutableBytes
 import io.github.nativeview.compose.NvResourceLookup
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.SceneReader
+import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.TableReader
+import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.svg.SvgPicture
+import io.github.nativeview.modules.svg.generated.NvSvgPicture
 import io.github.nativeview.modules.svg.generated.NvSvgTables
 
 /** Compose-immutable snapshot of an `nv.svg` node captured during `NvSceneCapture`. */
@@ -20,6 +23,7 @@ data class NvSvgSnapshot(
     val picture: NvImmutableBytes?,
     val tint: Int?,
     override val resourceId: Int,
+    val hasCurrentColor: Boolean = false,
 ) : NvComponentSnapshot
 
 /** Pluggable Jetpack Compose [NvComposePaintComponent] for `nv.svg`. */
@@ -27,6 +31,8 @@ class NvSvgComposeComponent : NvComposePaintComponent {
     override val tableKey: Key64 = NvSvgTables.Svg.KEY
 
     override val paintLayer: NvComposePaintLayer = NvComposePaintLayer.BEFORE_BORDERS
+
+    override val watchesTypography: Boolean = true
 
     override fun capture(
         scene: SceneReader,
@@ -37,25 +43,40 @@ class NvSvgComposeComponent : NvComposePaintComponent {
         reusable: (Int) -> Boolean,
     ): NvComponentSnapshot {
         val row = scene.rowOf(table, nodeIndex)
-        if (row < 0) return NvSvgSnapshot(picture = null, tint = null, resourceId = 0)
+        if (row < 0) return NvSvgSnapshot(picture = null, tint = null, resourceId = 0, hasCurrentColor = false)
         val resId = table.u32(row, NvSvgTables.Svg.PICTURE)
-        val tint = if (table.isPresent(row, NvSvgTables.Svg.TINT)) table.color(row, NvSvgTables.Svg.TINT) else null
         val prevSvg = prev as? NvSvgSnapshot
-        val picture = if (prevSvg?.picture != null && prevSvg.resourceId == resId && reusable(resId)) {
-            prevSvg.picture
+        val picture: NvImmutableBytes?
+        val hasCurrentColor: Boolean
+        if (prevSvg?.picture != null && prevSvg.resourceId == resId && reusable(resId)) {
+            picture = prevSvg.picture
+            hasCurrentColor = prevSvg.hasCurrentColor
         } else if (resId == 0) {
-            null
+            picture = null
+            hasCurrentColor = false
         } else {
             val res = resources.resource(resId)
             if (res == null || res.kind != SvgPicture.KIND) {
-                null
+                picture = null
+                hasCurrentColor = false
             } else {
                 val bytes = ByteArray(res.bytes.remaining())
                 res.bytes.duplicate().get(bytes)
-                NvImmutableBytes(bytes)
+                val seen = IntArray(1)
+                val err = NvSvgPicture.validate(bytes, seen)
+                picture = NvImmutableBytes(bytes)
+                hasCurrentColor = err == null &&
+                    (seen[0] and (NvSvgPicture.PAINT_FILL_CURRENT_COLOR or NvSvgPicture.PAINT_STROKE_CURRENT_COLOR)) != 0
             }
         }
-        return NvSvgSnapshot(picture = picture, tint = tint, resourceId = resId)
+        val tint = if (!hasCurrentColor) {
+            null
+        } else if (table.isPresent(row, NvSvgTables.Svg.TINT)) {
+            table.color(row, NvSvgTables.Svg.TINT)
+        } else {
+            SceneSemantics.resolveInheritedColor(scene, scene.findTable(NvTables.Typography.KEY), nodeIndex)
+        }
+        return NvSvgSnapshot(picture = picture, tint = tint, resourceId = resId, hasCurrentColor = hasCurrentColor)
     }
 
     override fun createPainter(): NvComposeComponentPainter = object : NvComposeComponentPainter {

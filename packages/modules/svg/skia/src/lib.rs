@@ -16,7 +16,7 @@ use nativeview_backend_skia::{
 use nativeview_resources::{MemoryPressureHub, MemoryTrimOutcome, MemoryTrimParticipant};
 use nativeview_store::lru::{FastBuildHasher, SlabLru};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
-use nativeview_svg::{FillRule, Svg, SvgPicture, SvgPictureView, VectorPathCmd};
+use nativeview_svg::{FillRule, Paint as SvgPaint, Svg, SvgPicture, SvgPictureView, VectorPathCmd};
 use skia_safe::{
     Color, Paint, PaintCap, PaintJoin, PaintStyle, PathBuilder, PathFillType, Picture,
     PictureRecorder, Rect,
@@ -50,6 +50,9 @@ struct CacheEntry {
     /// Canonical flat words the picture was recorded from: a hit must match them exactly, so a
     /// 64-bit `content_hash` collision can never serve another picture.
     words: Arc<[u32]>,
+    /// `true` when at least one shape used `currentColor`; `false` entries are tint-invariant and
+    /// live under `(content_hash, None)` so every tint shares one recorded `Picture`.
+    has_current_color: bool,
 }
 
 struct SvgCacheInner {
@@ -148,26 +151,47 @@ impl SvgCache {
 
     /// Returns the recorded picture of `picture` with `tint` (viewBox coordinates), recording it
     /// on a miss. `None` when the picture has no drawable shapes.
+    ///
+    /// Pictures without `currentColor` paints are cached tint-invariantly under `(content_hash, None)`
+    /// so drawing the same fixed-color picture under different tints or inherited text colors never
+    /// duplicates Skia recordings.
     pub fn get_or_record(
         &self,
         picture: SvgPictureView<'_>,
         tint: Option<ColorRgba>,
     ) -> Option<Picture> {
-        let key = SvgCacheKey::new(picture.content_hash(), tint);
+        let hash = picture.content_hash();
+        let exact_key = SvgCacheKey::new(hash, tint);
+        let invariant_key = SvgCacheKey::new(hash, None);
         let words = picture.words();
         {
             let mut inner = self.lock();
-            if inner.lru.peek(&key).is_some_and(|e| *e.words == *words)
-                && let Some(hit) = inner.lru.get_mut(&key).map(|e| e.picture.clone())
+            if inner.lru.peek(&exact_key).is_some_and(|e| *e.words == *words)
+                && let Some(hit) = inner.lru.get_mut(&exact_key).map(|e| e.picture.clone())
+            {
+                inner.hits += 1;
+                return Some(hit);
+            }
+            if tint.is_some()
+                && inner
+                    .lru
+                    .peek(&invariant_key)
+                    .is_some_and(|e| !e.has_current_color && *e.words == *words)
+                && let Some(hit) = inner.lru.get_mut(&invariant_key).map(|e| e.picture.clone())
             {
                 inner.hits += 1;
                 return Some(hit);
             }
         }
-        let (recorded, bytes) = record_svg_picture(picture, tint)?;
+        let (recorded, bytes, has_current_color) = record_svg_picture_with_flags(picture, tint)?;
+        let store_key = if has_current_color {
+            exact_key
+        } else {
+            invariant_key
+        };
         let mut inner = self.lock();
         inner.misses += 1;
-        if let Some(existing) = inner.lru.peek(&key) {
+        if let Some(existing) = inner.lru.peek(&store_key) {
             // Raced in, or a 64-bit hash collision: never overwrite, serve our own recording.
             return Some(if *existing.words == *words {
                 existing.picture.clone()
@@ -176,10 +200,11 @@ impl SvgCache {
             });
         }
         inner.lru.insert(
-            key,
+            store_key,
             CacheEntry {
                 picture: recorded.clone(),
                 words: Arc::from(words),
+                has_current_color,
             },
             bytes,
         );
@@ -198,6 +223,13 @@ pub fn record_svg_picture(
     picture: SvgPictureView<'_>,
     tint: Option<ColorRgba>,
 ) -> Option<(Picture, usize)> {
+    record_svg_picture_with_flags(picture, tint).map(|(pic, bytes, _)| (pic, bytes))
+}
+
+fn record_svg_picture_with_flags(
+    picture: SvgPictureView<'_>,
+    tint: Option<ColorRgba>,
+) -> Option<(Picture, usize, bool)> {
     let (vx, vy, vw, vh) = picture.view_box();
     let max_stroke = picture
         .shapes()
@@ -220,8 +252,11 @@ pub fn record_svg_picture(
         .set_stroke_join(PaintJoin::Round);
     let mut builder = PathBuilder::new();
     let mut drew = false;
+    let mut has_current_color = false;
     let mut path_bytes = 0usize;
     for shape in picture.shapes() {
+        has_current_color |= shape.fill().is_some_and(SvgPaint::is_current_color)
+            || shape.stroke().is_some_and(SvgPaint::is_current_color);
         let (fill_color, stroke_color) = shape.effective_colors(tint);
         let fill_color = fill_color.filter(|c| c.a > 0);
         let stroke_width = shape.stroke_width();
@@ -275,7 +310,7 @@ pub fn record_svg_picture(
     let recorded = recorder.finish_recording_as_picture(Some(&bounds))?;
     drew.then(|| {
         let bytes = retained_picture_bytes(&recorded, path_bytes);
-        (recorded, bytes)
+        (recorded, bytes, has_current_color)
     })
 }
 
@@ -320,8 +355,11 @@ impl SkiaTableSystem for SvgSkiaSystem {
         let Some((scale, ox, oy)) = pic.view_box_transform(0.0, 0.0, w, h) else {
             return false;
         };
-        // Preserve multi-color SVG fills/strokes when `row.tint()` is `None` (matching Web).
-        let tint = row.tint().map(ColorRgba::from);
+        // Untinted `currentColor` inherits the node's resolved text color (`Typography::color`),
+        // matching Web CSS `currentColor` and all native hosts; fixed colors remain unaffected.
+        let tint = Some(ColorRgba::from(
+            row.tint().unwrap_or_else(|| target.inherited_text_color()),
+        ));
         let Some(recorded) = SvgCache::global().get_or_record(pic, tint) else {
             return false;
         };

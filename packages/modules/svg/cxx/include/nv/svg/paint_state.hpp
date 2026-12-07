@@ -20,10 +20,11 @@ class SvgPaintState {
   struct Entry {
     uint32_t resource_id = 0u;
     std::optional<uint32_t> tint;
+    bool has_current_color = false;
     std::vector<uint8_t> bytes;
   };
 
-  void prepare_batch(const host::SceneReader& scene, const host::TableReader& table,
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
                      std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder,
                      host::ResourceLookup resources, host::PaintInvalidator invalidator, bool full,
@@ -54,21 +55,30 @@ class SvgPaintState {
       }
       const uint32_t pic_id = table.resource(*row, NV_TABLE_SVG_PICTURE).value_or(0u);
       const auto raw_tint = table.color(*row, NV_TABLE_SVG_TINT);
-      const std::optional<uint32_t> tint = raw_tint ? std::optional<uint32_t>(raw_tint->packed) : std::nullopt;
+      const std::optional<uint32_t> effective_tint =
+          raw_tint ? std::optional<uint32_t>(raw_tint->packed)
+                   : std::optional<uint32_t>(host::resolve_inherited_text_color(scene, tables, idx));
       binder.set_one(nid, pic_id);
       auto [it, inserted] = entries_.try_emplace(nid);
       Entry& e = it->second;
-      const bool retint = !inserted && e.tint != tint;
       const bool id_changed = inserted || e.resource_id != pic_id;
-      e.tint = tint;
       e.resource_id = pic_id;
+      bool bytes_changed = false;
       if (id_changed || force_reread) {
         const std::span<const uint8_t> bytes = resources.get(pic_id, kSvgPictureKind);
-        if (inserted || retint || !std::ranges::equal(bytes, e.bytes)) {
+        if (inserted || !std::ranges::equal(bytes, e.bytes)) {
           e.bytes.assign(bytes.begin(), bytes.end());
-          invalidator.invalidate(nid);
+          const auto vr = picture::validate(e.bytes);
+          e.has_current_color =
+              vr.ok() &&
+              ((vr.seen_flags & (picture::kPaintFillCurrentColor | picture::kPaintStrokeCurrentColor)) != 0u);
+          bytes_changed = true;
         }
-      } else if (retint) {
+      }
+      const std::optional<uint32_t> next_tint = e.has_current_color ? effective_tint : std::nullopt;
+      const bool retint = !inserted && e.tint != next_tint;
+      e.tint = next_tint;
+      if (inserted || bytes_changed || retint) {
         invalidator.invalidate(nid);
       }
     };

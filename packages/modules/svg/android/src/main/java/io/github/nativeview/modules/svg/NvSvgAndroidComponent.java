@@ -10,7 +10,10 @@ import io.github.nativeview.android.ResourcePaintTableCache;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.SceneReader;
+import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
+import io.github.nativeview.host.generated.NvTables;
+import io.github.nativeview.modules.svg.generated.NvSvgPicture;
 import io.github.nativeview.modules.svg.generated.NvSvgTables;
 
 import java.nio.ByteBuffer;
@@ -26,6 +29,7 @@ import java.util.function.IntConsumer;
 public final class NvSvgAndroidComponent implements NvAndroidPaintComponent, SvgPicture.PathCanvas {
     private static final class Entry extends ResourcePaintTableCache.Entry {
         byte[] picture;
+        boolean hasCurrentColor;
         boolean hasTint;
         int tintRgba;
     }
@@ -33,7 +37,9 @@ public final class NvSvgAndroidComponent implements NvAndroidPaintComponent, Svg
     private final Paint fillPaint = NvAndroidPaintComponent.newFillPaint();
     private final Paint strokePaint = NvAndroidPaintComponent.newStrokePaint();
     private final Path path = new Path();
-    private final ResourcePaintTableCache<Entry> cache = new ResourcePaintTableCache<>(Entry::new, this::bindRow);
+    private final int[] seenFlagsScratch = new int[1];
+    private final ResourcePaintTableCache<Entry> cache = new ResourcePaintTableCache<>(Entry::new, this::bindRow, true);
+    private TableReader currentTypo;
 
     private Canvas activeCanvas;
     private int activeWidth;
@@ -64,7 +70,12 @@ public final class NvSvgAndroidComponent implements NvAndroidPaintComponent, Svg
             float density,
             boolean fullSync,
             IntConsumer invalidateNode) {
-        cache.prepareBatch(scene, table, host, fullSync, invalidateNode);
+        currentTypo = scene.findTable(NvTables.Typography.KEY);
+        try {
+            cache.prepareBatch(scene, table, host, fullSync, invalidateNode);
+        } finally {
+            currentTypo = null;
+        }
     }
 
     private boolean bindRow(
@@ -76,13 +87,6 @@ public final class NvSvgAndroidComponent implements NvAndroidPaintComponent, Svg
             FrameHost host,
             boolean forceResource) {
         boolean changed = false;
-        final boolean hasTint = table.isPresent(row, NvSvgTables.Svg.TINT);
-        final int tintRgba = hasTint ? table.color(row, NvSvgTables.Svg.TINT) : 0;
-        if (entry.hasTint != hasTint || (hasTint && entry.tintRgba != tintRgba)) {
-            entry.hasTint = hasTint;
-            entry.tintRgba = tintRgba;
-            changed = entry.picture != null;
-        }
         final int resId = table.u32(row, NvSvgTables.Svg.PICTURE);
         if (resId != entry.resourceId() || forceResource || scene.isResourceDirty(resId)) {
             cache.indexResource(entry, nodeId, resId);
@@ -92,8 +96,36 @@ public final class NvSvgAndroidComponent implements NvAndroidPaintComponent, Svg
             if (next != null) valid.duplicate().get(next);
             if (!Arrays.equals(next, entry.picture)) {
                 entry.picture = next;
+                if (next == null) {
+                    entry.hasCurrentColor = false;
+                } else {
+                    seenFlagsScratch[0] = 0;
+                    final NvSvgPicture.Error err = NvSvgPicture.validate(next, seenFlagsScratch);
+                    entry.hasCurrentColor = err == null
+                            && (seenFlagsScratch[0]
+                                    & (NvSvgPicture.PAINT_FILL_CURRENT_COLOR | NvSvgPicture.PAINT_STROKE_CURRENT_COLOR)) != 0;
+                }
                 changed = true;
             }
+        }
+        final boolean hasTint;
+        final int tintRgba;
+        if (entry.hasCurrentColor) {
+            hasTint = true;
+            if (table.isPresent(row, NvSvgTables.Svg.TINT)) {
+                tintRgba = table.color(row, NvSvgTables.Svg.TINT);
+            } else {
+                final int idx = scene.resolve(nodeId);
+                tintRgba = idx > 0 ? SceneSemantics.resolveInheritedColor(scene, currentTypo, idx) : 0xFF000000;
+            }
+        } else {
+            hasTint = false;
+            tintRgba = 0;
+        }
+        if (entry.hasTint != hasTint || (hasTint && entry.tintRgba != tintRgba)) {
+            entry.hasTint = hasTint;
+            entry.tintRgba = tintRgba;
+            if (entry.picture != null) changed = true;
         }
         return changed;
     }

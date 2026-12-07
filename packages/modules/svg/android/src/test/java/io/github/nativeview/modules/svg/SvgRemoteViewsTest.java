@@ -79,6 +79,30 @@ public final class SvgRemoteViewsTest {
         final Bitmap untintedBmp = SvgRemoteViews.renderBitmap(untinted, 48, 48, false);
         assertNotNull(untintedBmp);
         assertNotSame(first, untintedBmp);
+
+        // Tint-invariant pictures (no currentColor) share one cached Bitmap across different tints.
+        final int[] fixedOps = new int[] {
+            NvSvgPicture.OP_MOVE_TO, SvgModelTest.f(2f), SvgModelTest.f(2f),
+            NvSvgPicture.OP_LINE_TO, SvgModelTest.f(22f), SvgModelTest.f(2f),
+            NvSvgPicture.OP_LINE_TO, SvgModelTest.f(22f), SvgModelTest.f(22f),
+            NvSvgPicture.OP_CLOSE,
+            NvSvgPicture.OP_PAINT_PATH,
+            NvSvgPicture.PAINT_FILL,
+            SvgModelTest.rgba(255, 0, 0, 255),
+            0,
+            SvgModelTest.f(0f),
+        };
+        final byte[] fixedRaw = SvgModelTest.buildPicture(0f, 0f, 24f, 24f, 5, fixedOps);
+        final SvgModel fixedRedTint = SvgModel.decode(fixedRaw, true, SvgModelTest.rgba(0, 255, 0, 255), false);
+        final SvgModel fixedBlueTint = SvgModel.decode(fixedRaw, true, SvgModelTest.rgba(0, 0, 255, 255), false);
+        final SvgModel fixedUntinted = SvgModel.decode(fixedRaw, false, 0, false);
+        assertNotNull(fixedRedTint);
+        assertFalse(fixedRedTint.hasCurrentColor());
+        final Bitmap fixedA = SvgRemoteViews.renderBitmap(fixedRedTint, 32, 32, false);
+        final Bitmap fixedB = SvgRemoteViews.renderBitmap(fixedBlueTint, 32, 32, false);
+        final Bitmap fixedC = SvgRemoteViews.renderBitmap(fixedUntinted, 32, 32, false);
+        assertSame(fixedA, fixedB);
+        assertSame(fixedA, fixedC);
     }
 
     @Test
