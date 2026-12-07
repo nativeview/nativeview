@@ -6,7 +6,7 @@ use nativeview_engine::InteractionTracker;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{
     Direction as NvDirection, Interaction, Layout as NvLayout, Overlay, Responsive,
-    Transform as TransformTable, Typography, is_display_contents,
+    Transform as TransformTable, Typography,
 };
 use taffy::tree::ClearState;
 
@@ -14,7 +14,7 @@ use crate::{InheritedText, ResolvedBoxEdges, ResolvedTextStyle};
 
 use super::container::scope::committed_container_scope;
 use super::responsive::text::ResponsiveTextEnv;
-use super::transform_cb::{has_store_transform, subtree_has_out_of_flow};
+use super::transform_cb::{has_effective_transform, subtree_has_out_of_flow};
 use crate::scene::state_rules_patch_box;
 use super::responsive::sync::NodeStyleFlags;
 use super::{TaffyStoreLayout, UnroundedBox};
@@ -186,7 +186,14 @@ impl TaffyStoreLayout {
             // pass bumps `rect_valid_gen` so `layout_of(detached)` becomes `None`.
             self.full_layout_needed = true;
         }
-        if box_topology_changed || responsive_changed {
+        if box_topology_changed
+            || responsive_changed
+            || (self.responsive_node_count > 0
+                && changes
+                    .children
+                    .iter()
+                    .any(|&id| store.is_inline_context_root(id) || store.is_inline(id)))
+        {
             self.responsive_tree_dirty = true;
         }
 
@@ -266,7 +273,8 @@ impl TaffyStoreLayout {
             // parents accurately and slot-reused nodes always report in `changed_rects`.
             self.node_gens[idx] = 0;
             self.was_contents[idx] = false;
-            self.was_transformed[idx] = has_store_transform(store, id);
+            self.was_transformed[idx] =
+                has_effective_transform(store, id, &display_env!(self, interaction));
             if idx < self.cached_env_hash.len() {
                 self.cached_env_hash[idx] = 0;
                 self.para_last_env_hash[idx] = 0;
@@ -323,10 +331,10 @@ impl TaffyStoreLayout {
         if let Some(tf_td) = changes.table(TransformTable::slot()) {
             for &id in tf_td.nodes.iter().chain(&tf_td.detached) {
                 if store.is_live(id) && !store.is_inline(id) {
-                    let now_tf = has_store_transform(store, id);
+                    let now_tf = has_effective_transform(store, id, &display_env!(self, interaction));
                     if self.was_transformed[id.index()] != now_tf {
                         self.was_transformed[id.index()] = now_tf;
-                        if subtree_has_out_of_flow(store, id) {
+                        if subtree_has_out_of_flow(store, id, &display_env!(self, interaction)) {
                             self.mark_dirty(store, id);
                         }
                     }
@@ -613,7 +621,11 @@ impl TaffyStoreLayout {
             if matches!(cleared, ClearState::AlreadyEmpty)
                 && steps > 1
                 && !self.was_contents[idx]
-                && !is_display_contents(store, id)
+                && !self
+                    .style_flags
+                    .get(idx)
+                    .is_some_and(|f| f.contains(NodeStyleFlags::HAS_STATE_BOX_PATCH))
+                && !display_env!(self, None).is_display_contents(store, id)
             {
                 break;
             }

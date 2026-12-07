@@ -12,11 +12,10 @@ use nativeview_tables::tables::{
     ContainerType, GridItem, GridLayout, Layout as NvLayout, Position as NvPosition,
     Overflow as NvOverflow, Responsive, ResponsiveRules, Transform as TransformTable, Visual,
 };
-use nativeview_tables::transform::Transform2D;
-
 use super::container::scope::{
     ContainerRecord, ContainerScope, GenSlots, resolve_named_container,
 };
+use super::transform_cb::transform_words_non_identity;
 
 #[inline(always)]
 fn canon_f32_bits(v: f32) -> u32 {
@@ -205,21 +204,6 @@ impl ResolvedResponsiveStyle {
             self.has_transform = transform_words_non_identity(store, tf_words);
         }
     }
-}
-
-#[inline]
-fn transform_words_non_identity(store: &NodeStore, tf_words: &[Word; 7]) -> bool {
-    let t = store.row_from_words::<TransformTable>(tf_words);
-    !Transform2D {
-        translate_x: t.translate_x(),
-        translate_y: t.translate_y(),
-        scale_x: t.scale_x(),
-        scale_y: t.scale_y(),
-        rotate_deg: t.rotate_deg(),
-        origin_x: t.origin_x(),
-        origin_y: t.origin_y(),
-    }
-    .is_identity()
 }
 
 /// Visits every matching `@media` rule followed by every matching `@container` rule (both

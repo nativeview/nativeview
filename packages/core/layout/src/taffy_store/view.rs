@@ -288,33 +288,13 @@ impl<'s> LayoutView<'s> {
         let Some(para_view) = self.paragraphs.paragraph_view(self.store, id) else {
             return self.measure_non_text_or_empty_leaf(n, id, known, available, parent_width);
         };
-        if para_view.text.len == 0 || para_view.run_count == 0 {
-            // An empty paragraph sizes like any other empty leaf (invoking leaf hooks before
-            // falling back to `aspect-ratio` / `Size::ZERO`).
-            return self.measure_non_text_or_empty_leaf(n, id, known, available, parent_width);
-        }
-        // `aspect-ratio` is a floor for text too (Taffy drops it here, see below): the ratio's
-        // transferred size wins until wrapped text needs more. A width transferred from a known
-        // height also bounds the line length, so text wraps inside the ratio box.
-        let ratio = self.aspect_ratio_content_size(n, known, parent_width);
-        let max_width = known
-            .width
-            // Without a known width a transfer comes from the known height; it bounds the lines
-            // even when padding leaves it 0 wide.
-            .or(ratio.map(|r| r.width))
-            .or(match available.width {
-                AvailableSpace::Definite(w) => Some(w),
-                AvailableSpace::MinContent => Some(0.0),
-                AvailableSpace::MaxContent => None,
-            });
-        let idx = ix(n);
-        let (mw, mh) = if self.responsive_node_count > 0
-            && self.has_responsive_typo.get(idx).copied().unwrap_or(false)
-        {
-            // Compile the paragraph under the live env into scratch: the committed runs carry
-            // the env of the last committed pass, which this (possibly speculative) pass may not.
+        let is_resp = self.responsive_node_count > 0
+            && self.has_responsive_typo.get(ix(n)).copied().unwrap_or(false);
+        // Compile under the live env BEFORE checking emptiness: an inline span hidden in the
+        // previous pass may become visible under this pass's `@media`/`@container` env (or vice
+        // versa). Guard stays alive across `measure_paragraph` so `active_view` pointers stay valid.
+        let scratch_guard = is_resp.then(|| {
             let mut scratch = self.measure_paragraphs.borrow_mut();
-            // The chain hash covers every enclosing container, so it keys ancestors' envs too.
             if scratch.needs_compile(id, self.responsive_cache_key(id)) {
                 let parent = self.store.parent(id);
                 let lookup = |nid: NodeId| self.scope_seen_by(nid);
@@ -327,7 +307,7 @@ impl<'s> LayoutView<'s> {
                     parent.is_some_and(|p| {
                         self.resolved_rtl.get(p.index()).copied().unwrap_or(false)
                     }),
-                    None,
+                    self.interaction,
                     Some(ResponsiveTextEnv {
                         media: &self.media_env,
                         container_scope_of: &lookup,
@@ -335,13 +315,30 @@ impl<'s> LayoutView<'s> {
                     }),
                 );
             }
-            match scratch.store.paragraph_view(self.store, id) {
-                Some(view) => self.measurer.measure_paragraph(&view, max_width),
-                None => self.measurer.measure_paragraph(&para_view, max_width),
-            }
-        } else {
-            self.measurer.measure_paragraph(&para_view, max_width)
-        };
+            scratch
+        });
+        let active_view = scratch_guard
+            .as_deref()
+            .and_then(|s| s.store.paragraph_view(self.store, id))
+            .unwrap_or(para_view);
+        if active_view.text.len == 0 || active_view.run_count == 0 {
+            drop(scratch_guard);
+            return self.measure_non_text_or_empty_leaf(n, id, known, available, parent_width);
+        }
+        // `aspect-ratio` is a floor for text too (Taffy drops it here, see below): the ratio's
+        // transferred size wins until wrapped text needs more. A width transferred from a known
+        // height also bounds the line length, so text wraps inside the ratio box.
+        let ratio = self.aspect_ratio_content_size(n, known, parent_width);
+        let max_width = known
+            .width
+            .or(ratio.map(|r| r.width))
+            .or(match available.width {
+                AvailableSpace::Definite(w) => Some(w),
+                AvailableSpace::MinContent => Some(0.0),
+                AvailableSpace::MaxContent => None,
+            });
+        let (mw, mh) = self.measurer.measure_paragraph(&active_view, max_width);
+        drop(scratch_guard);
         let safe_w = if mw.is_finite() && mw >= 0.0 { mw } else { 0.0 };
         let safe_h = if mh.is_finite() && mh >= 0.0 { mh } else { 0.0 };
         let floor = ratio.unwrap_or(Size::ZERO);

@@ -5,7 +5,7 @@
 use nativeview_store::{NodeId, NodeStore, RowPatchView};
 use nativeview_tables::container::ContainerRules;
 use nativeview_tables::media::MediaEnv;
-use nativeview_tables::tables::{Responsive, ResponsiveRules, Typography};
+use nativeview_tables::tables::{Layout, Responsive, ResponsiveRules, Typography, Visual};
 
 use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
 use super::super::container::scope::{ContainerRecord, ContainerScope, GenSlots};
@@ -45,9 +45,39 @@ pub(crate) fn node_has_own_responsive_typo(store: &NodeStore, id: NodeId) -> boo
                 .is_some_and(|r| r.iter().any(|(_, pv)| patch_touches_typography(pv))))
 }
 
-/// Returns `true` if paragraph root `pid` or any inline descendant carries a responsive
-/// `Typography` patch. Zero allocations: inline subtrees deeper than the fixed stack answer
-/// `true` (conservative: it only costs a scratch compile per measure).
+#[inline]
+fn patch_touches_inline_content(pv: RowPatchView<'_>) -> bool {
+    pv.has_table::<Typography>()
+        || pv.get_prop(Layout::DISPLAY).is_some()
+        || pv.get_prop(Visual::BACKGROUND).is_some()
+        || pv.get_prop(Visual::VISIBILITY).is_some()
+}
+
+/// Returns `true` if inline descendant `id` carries a `Responsive` gate or rule affecting
+/// paragraph compilation (`show_on`, `Typography`, `Layout::DISPLAY`, `Visual::BACKGROUND`, or
+/// `Visual::VISIBILITY`).
+fn inline_node_has_responsive_content(store: &NodeStore, id: NodeId) -> bool {
+    let Some(resp) = store.try_row::<Responsive>(id) else {
+        return false;
+    };
+    if resp.show_on().is_some() {
+        return true;
+    }
+    let media = !resp.rules().is_none()
+        && store
+            .resource::<ResponsiveRules>(resp.rules())
+            .is_some_and(|r| r.iter().any(|(_, pv)| patch_touches_inline_content(pv)));
+    media
+        || (!resp.container_rules().is_none()
+            && store
+                .resource::<ContainerRules>(resp.container_rules())
+                .is_some_and(|r| r.iter().any(|(_, pv)| patch_touches_inline_content(pv))))
+}
+
+/// Returns `true` if paragraph root `pid` carries a responsive `Typography` patch or any inline
+/// descendant carries a responsive content patch (`show_on`, `display`, `Typography`, inline
+/// `background`/`visibility`). Zero allocations: inline subtrees deeper than the fixed stack
+/// answer `true` (conservative: it only costs a scratch compile per measure).
 pub(crate) fn paragraph_has_inline_responsive_typo(store: &NodeStore, pid: NodeId) -> bool {
     const CAP: usize = 64;
     if node_has_own_responsive_typo(store, pid) {
@@ -68,7 +98,7 @@ pub(crate) fn paragraph_has_inline_responsive_typo(store: &NodeStore, pid: NodeI
         if !store.is_live(cur) {
             continue;
         }
-        if node_has_own_responsive_typo(store, cur) {
+        if inline_node_has_responsive_content(store, cur) {
             return true;
         }
         for &c in store.children(cur) {

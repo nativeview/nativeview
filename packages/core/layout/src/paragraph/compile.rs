@@ -11,9 +11,10 @@ use nativeview_abi::{
 use nativeview_engine::InteractionTracker;
 use nativeview_store::{NodeStore, Rgba, Span};
 use nativeview_tables::interaction::{CursorKind, visit_state_rules_in_cascade};
+use nativeview_tables::media::cascade_display;
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, Direction, Interaction, Layout, PointerCaptureMode, TextContent,
-    Typography, Visual, WhiteSpace, is_node_display_none,
+    Accessibility, AriaRole, Direction, Display, Interaction, Layout, PointerCaptureMode,
+    TextContent, Typography, Visual, WhiteSpace, is_closed_overlay,
 };
 
 use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
@@ -53,7 +54,7 @@ impl ParagraphStore {
             &mut root_style,
             &mut root_bg,
             &mut root_hidden,
-            false,
+            None,
         );
 
         let base_direction = match store.try_row::<Layout>(pid).map(|l| l.direction()) {
@@ -139,10 +140,10 @@ impl ParagraphStore {
                     self.owner_paragraph[nidx] = pid;
                     self.was_inline[nidx] = true;
                 }
-                let node_disp_none = frame.display_none
-                    || is_node_display_none(store, nid)
+                let forced_hidden = frame.display_none
+                    || is_closed_overlay(store, nid)
                     || responsive.is_some_and(|env| is_node_show_on_hidden(store, nid, env.media));
-                if node_disp_none {
+                if forced_hidden {
                     for &child in store.children(nid).iter().rev() {
                         self.dfs_stack.push(InlineDfsFrame {
                             id: child,
@@ -153,6 +154,10 @@ impl ParagraphStore {
                     }
                     continue;
                 }
+
+                let mut resolved_display = store
+                    .try_row::<Layout>(nid)
+                    .map_or(Display::default(), |l| l.display());
 
                 frame.style = resolve_inherited_text(store, nid, frame.style);
                 if let Some(vis) = store.try_row::<Visual>(nid) {
@@ -172,7 +177,11 @@ impl ParagraphStore {
                         env.media,
                         scope,
                         env.container_records,
-                        |_, pv| {
+                        |tier, pv| {
+                            if let Some(d) = pv.get_prop(Layout::DISPLAY) {
+                                resolved_display =
+                                    cascade_display(store, nid, resolved_display, Some(tier), d);
+                            }
                             apply_patch_to_resolved_text_style(pv, &mut frame.style);
                             if let Some(bg) = pv.get_prop(Visual::BACKGROUND) {
                                 frame.background = bg;
@@ -190,8 +199,19 @@ impl ParagraphStore {
                     &mut frame.style,
                     &mut frame.background,
                     &mut frame.hidden,
-                    true,
+                    Some(&mut resolved_display),
                 );
+                if resolved_display == Display::None {
+                    for &child in store.children(nid).iter().rev() {
+                        self.dfs_stack.push(InlineDfsFrame {
+                            id: child,
+                            display_none: true,
+                            depth: frame.depth.saturating_add(1),
+                            ..frame
+                        });
+                    }
+                    continue;
+                }
 
                 if let Some(tc) = store.try_row::<TextContent>(nid) {
                     let s = tc.text();
@@ -373,7 +393,7 @@ fn apply_interaction_state_rules(
     style: &mut ResolvedTextStyle,
     background: &mut Rgba,
     hidden: &mut bool,
-    apply_inline_visual: bool,
+    mut inline_display: Option<&mut Display>,
 ) {
     let Some(tracker) = interaction else {
         return;
@@ -417,7 +437,10 @@ fn apply_interaction_state_rules(
         {
             style.line_height = lh;
         }
-        if apply_inline_visual {
+        if let Some(disp) = inline_display.as_deref_mut() {
+            if let Some(d) = patch.get_prop(Layout::DISPLAY) {
+                *disp = cascade_display(store, id, *disp, None, d);
+            }
             if let Some(bg) = patch.get_prop(Visual::BACKGROUND) {
                 *background = bg;
             }

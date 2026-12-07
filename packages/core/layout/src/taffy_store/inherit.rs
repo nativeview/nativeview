@@ -17,7 +17,7 @@ use crate::{ResolvedTextStyle, resolve_inherited_text};
 use super::container::scope::committed_container_scope;
 use super::{TaffyStoreLayout, gen_tag};
 use super::responsive::text::ResponsiveTextEnv;
-use super::transform_cb::has_store_transform;
+use super::transform_cb::has_effective_transform;
 
 /// Cap on distinct localized inheritance roots per frame; overflowing falls back to a full walk.
 pub(super) const MAX_INHERIT_DIRTY_ROOTS: usize = 16;
@@ -263,7 +263,8 @@ impl TaffyStoreLayout {
                     }
                 }
             }
-            self.was_transformed[idx] = has_store_transform(store, id);
+            self.was_transformed[idx] =
+                has_effective_transform(store, id, &display_env!(self, interaction));
             self.resolved_text[idx] = text;
 
             if store.is_inline_context_root(id) {

@@ -4,7 +4,9 @@
 
 use nativeview_engine::{InteractionTracker, LayoutRect};
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{ContainerType, Display as NvDisplay, Layout as NvLayout};
+use nativeview_tables::tables::{
+    ContainerType, Display as NvDisplay, Layout as NvLayout, Responsive,
+};
 
 use crate::ResolvedBoxEdges;
 use crate::scene::{EffectiveBox, NoResponsivePatches, StyleCascade};
@@ -14,6 +16,7 @@ use super::container::scope::{
 };
 use super::responsive::PassPatches;
 use super::responsive::sync::NodeStyleFlags;
+use super::transform_cb::has_effective_transform;
 use super::{TaffyStoreLayout, UnroundedBox, gen_tag};
 
 #[inline(always)]
@@ -177,6 +180,14 @@ impl TaffyStoreLayout {
                 self.resolved_container_scope.set(id, scope);
             }
             let effective = self.box_of(store, id, scope, interaction);
+            if self.responsive_node_count > 0 && store.has::<Responsive>(id) {
+                let pass = PassPatches {
+                    media: &self.media_env,
+                    container_scope: scope,
+                    container_records: Some(&self.container_records),
+                };
+                self.was_transformed[idx] = has_effective_transform(store, id, &pass);
+            }
             let is_contents = id != root && effective.is_contents();
             let is_hidden_self = effective.is_none();
             let ct = if any_cont {

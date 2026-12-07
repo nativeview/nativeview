@@ -3,12 +3,34 @@
 //! A box-generating node with a non-identity `Transform` row establishes a containing block for
 //! both `position: absolute` and `position: fixed` descendants.
 
-use nativeview_store::{NodeId, NodeStore};
+use nativeview_store::{NodeId, NodeStore, Word};
 use nativeview_tables::tables::{
-    Layout as NvLayout, Position as NvPosition, Transform as TransformTable, is_display_contents,
-    is_node_display_none,
+    Responsive, Transform as TransformTable, TransformRef,
 };
 use nativeview_tables::transform::Transform2D;
+
+use crate::DisplayEnv;
+use crate::scene::ResponsivePatches;
+
+#[inline]
+fn transform_ref_non_identity(t: TransformRef<'_>) -> bool {
+    !Transform2D {
+        translate_x: t.translate_x(),
+        translate_y: t.translate_y(),
+        scale_x: t.scale_x(),
+        scale_y: t.scale_y(),
+        rotate_deg: t.rotate_deg(),
+        origin_x: t.origin_x(),
+        origin_y: t.origin_y(),
+    }
+    .is_identity()
+}
+
+/// Returns `true` when raw `Transform` word slice `tf_words` is non-identity.
+#[inline]
+pub(super) fn transform_words_non_identity(store: &NodeStore, tf_words: &[Word; 7]) -> bool {
+    transform_ref_non_identity(store.row_from_words::<TransformTable>(tf_words))
+}
 
 /// Returns `true` when `id` carries a non-identity `Transform` row in `store`.
 ///
@@ -17,24 +39,43 @@ use nativeview_tables::transform::Transform2D;
 /// toggles (box-generation gating happens in `StyleView::is_containing_block`).
 #[inline]
 pub(super) fn has_store_transform(store: &NodeStore, id: NodeId) -> bool {
-    store.try_row::<TransformTable>(id).is_some_and(|t| {
-        !Transform2D {
-            translate_x: t.translate_x(),
-            translate_y: t.translate_y(),
-            scale_x: t.scale_x(),
-            scale_y: t.scale_y(),
-            rotate_deg: t.rotate_deg(),
-            origin_x: t.origin_x(),
-            origin_y: t.origin_y(),
-        }
-        .is_identity()
-    })
+    store
+        .try_row::<TransformTable>(id)
+        .is_some_and(transform_ref_non_identity)
 }
 
-/// Returns `true` iff any live non-`display: none` descendant of `id` is out-of-flow
-/// (`position: absolute | fixed`). Fast O(1) exit on leaves so 120 Hz transform animations on
-/// leaf cards never dirty Taffy layout.
-pub(super) fn subtree_has_out_of_flow(store: &NodeStore, id: NodeId) -> bool {
+/// Returns `true` when `id`'s resolved `Transform` (base row plus matching `@media`/`@container`
+/// patches from `responsive`) is non-identity.
+#[inline]
+pub(super) fn has_effective_transform(
+    store: &NodeStore,
+    id: NodeId,
+    responsive: &impl ResponsivePatches,
+) -> bool {
+    if !store.has::<Responsive>(id) {
+        return has_store_transform(store, id);
+    }
+    let mut words = [0u32; 7];
+    store.copy_row_words::<TransformTable>(id, &mut words);
+    let mut patched = false;
+    responsive.visit_responsive_patches(store, id, &mut |_, pv| {
+        patched |= pv.apply_table::<TransformTable>(&mut words);
+    });
+    if patched {
+        transform_words_non_identity(store, &words)
+    } else {
+        has_store_transform(store, id)
+    }
+}
+
+/// Returns `true` iff any live effectively visible descendant of `id` is out-of-flow
+/// (`position: absolute | fixed` under resolved `@media`/`@container`/state rules). Fast O(1)
+/// exit on leaves so 120 Hz transform animations on leaf cards never dirty Taffy layout.
+pub(super) fn subtree_has_out_of_flow(
+    store: &NodeStore,
+    id: NodeId,
+    env: &DisplayEnv<'_>,
+) -> bool {
     let kids = store.children(id);
     if kids.is_empty() {
         return false;
@@ -64,14 +105,14 @@ pub(super) fn subtree_has_out_of_flow(store: &NodeStore, id: NodeId) -> bool {
             break;
         };
         visited += 1;
-        if !store.is_live(cur) || is_node_display_none(store, cur) {
+        if !store.is_live(cur) {
             continue;
         }
-        if !is_display_contents(store, cur)
-            && store
-                .try_row::<NvLayout>(cur)
-                .is_some_and(|l| matches!(l.position(), NvPosition::Absolute | NvPosition::Fixed))
-        {
+        let eff = env.effective_box(store, cur);
+        if eff.is_none() {
+            continue;
+        }
+        if eff.is_out_of_flow() {
             return true;
         }
         for &c in store.children(cur) {

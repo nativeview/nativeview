@@ -129,3 +129,56 @@ fn queries_really_flip_and_clean_frames_allocate_nothing() {
     });
     assert_eq!(clean, 0, "clean container-query frames allocated {clean} times");
 }
+
+#[test]
+fn inline_span_container_display_toggle_is_zero_alloc_steady_state() {
+    use nativeview_store::{Length, NodeId, RowPatch};
+    use nativeview_tables::StylePatchExt;
+    use nativeview_tables::container::{ContainerQuery, ContainerRule, ContainerRules};
+    use nativeview_tables::tables::{ContainerType, Display, Layout, Responsive, TextContent};
+
+    let mut h = Harness::default();
+    let (cont, para) = h.commit(|tx| {
+        let cont = cq_harness::container(tx, ContainerType::InlineSize, Length::points(500.0));
+        let para = tx.create();
+        tx.edit::<TextContent>(para).text("Lead ");
+        let span = tx.create();
+        tx.edit::<TextContent>(span).text("conditional-inline-span");
+        tx.edit::<Responsive>(span).container_rules(Some(&ContainerRules::new(vec![
+            ContainerRule::new(ContainerQuery::max_width(300), RowPatch::new().display(Display::None)),
+        ])));
+        tx.set_children(para, &[span]);
+        tx.set_children(cont, &[para]);
+        tx.set_children(NodeId::ROOT, &[cont]);
+        (cont, para)
+    });
+
+    // Warm up both branches (visible + hidden) so paragraph/Taffy scratch buffers reach steady capacity.
+    for _ in 0..3 {
+        h.commit(|tx| { tx.edit::<Layout>(cont).width(Length::points(250.0)); });
+        h.commit(|tx| { tx.edit::<Layout>(cont).width(Length::points(500.0)); });
+    }
+    assert_eq!(h.layout.paragraphs().paragraph_text_str(&h.store, para), Some("Lead conditional-inline-span"));
+
+    // Clean frames allocate nothing.
+    let (_, clean) = count_allocs(|| {
+        for _ in 0..100 {
+            assert!(!h.relayout(VIEWPORT));
+        }
+    });
+    assert_eq!(clean, 0, "clean frames after inline @container display toggle allocated {clean} times");
+
+    // Repeated container resizes toggling inline display do not drift in allocations.
+    let toggle_allocs = |h: &mut Harness| -> (usize, usize) {
+        let (_, hide) = count_allocs(|| {
+            h.commit(|tx| { tx.edit::<Layout>(cont).width(Length::points(250.0)); });
+        });
+        let (_, show) = count_allocs(|| {
+            h.commit(|tx| { tx.edit::<Layout>(cont).width(Length::points(500.0)); });
+        });
+        (hide, show)
+    };
+    let r1 = toggle_allocs(&mut h);
+    let r2 = toggle_allocs(&mut h);
+    assert_eq!(r1, r2, "inline @container display toggle allocations drifted between rounds");
+}
