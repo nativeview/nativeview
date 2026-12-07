@@ -2,21 +2,28 @@
 //! zero `YGNodeRef`s / zero `LayoutRect`s while the owning paragraph root measures concatenated
 //! multi-run text and updates accurately on inline edits.
 
+#[path = "support/require.rs"]
+mod require_yoga;
+
 use nativeview_engine::Viewport;
-use nativeview_layout::StoreLayoutEngine;
+use nativeview_layout::{StoreLayoutEngine, TaffyStoreLayout};
 use nativeview_layout_yoga::YogaLayoutEngine;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
-use nativeview_tables::tables::{Accessibility, AriaRole, Layout, TextContent, Typography};
+use nativeview_tables::tables::{
+    Accessibility, AlignItems, AriaRole, Layout, TextContent, Typography,
+};
+use require_yoga::require_yoga_or_skip;
 
 #[test]
 fn yoga_allocates_zero_boxes_for_inline_nodes_and_measures_multi_run_paragraphs() {
-    if !YogaLayoutEngine::is_available() {
+    if !require_yoga_or_skip() {
         assert!(YogaLayoutEngine::new().is_err());
         return;
     }
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut yoga = YogaLayoutEngine::new().expect("yoga engine");
+    let mut taffy = TaffyStoreLayout::new();
     let vp = Viewport {
         width: 480.0,
         height: 240.0,
@@ -30,6 +37,10 @@ fn yoga_allocates_zero_boxes_for_inline_nodes_and_measures_multi_run_paragraphs(
         let c1 = tx.create();
         let c2 = tx.create();
         let c3 = tx.create();
+        // FlexStart prevents the default column cross-axis stretch from clamping `p` to 440px
+        // before inline text growth is measured (parity with TaffyStoreLayout).
+        tx.edit::<Layout>(NodeId::ROOT)
+            .align_items(AlignItems::FlexStart);
         tx.set_children(NodeId::ROOT, &[p]);
         tx.set_children(p, &[c0, c1, c2, c3]);
         tx.edit::<Layout>(p).max_width(Length::points(440.0));
@@ -45,10 +56,17 @@ fn yoga_allocates_zero_boxes_for_inline_nodes_and_measures_multi_run_paragraphs(
         (p, c0, c1, c2, c3)
     };
 
+    taffy.sync_changes(&store, &changes);
+    assert!(taffy.compute_layout(&store, NodeId::ROOT, vp));
     yoga.sync_changes(&store, &changes);
     assert!(yoga.compute_layout(&store, NodeId::ROOT, vp));
 
     let r0 = yoga.layout_of(para).expect("paragraph root gets a Yoga box");
+    let t0 = taffy.layout_of(para).expect("paragraph root gets a Taffy box");
+    assert!(
+        (r0.width - t0.width).abs() <= 1.0 && (r0.height - t0.height).abs() <= 1.0,
+        "initial multi-run paragraph must match Taffy: taffy={t0:?} yoga={r0:?}"
+    );
     assert!(
         r0.width > 80.0 && r0.height > 12.0,
         "multi-run paragraph must measure concatenated runs, got {r0:?}"
@@ -68,10 +86,17 @@ fn yoga_allocates_zero_boxes_for_inline_nodes_and_measures_multi_run_paragraphs(
             .text("12345678901234567890");
         tx.commit_into(&mut changes);
     }
+    taffy.sync_changes(&store, &changes);
+    assert!(taffy.compute_layout(&store, NodeId::ROOT, vp));
     yoga.sync_changes(&store, &changes);
     assert!(yoga.compute_layout(&store, NodeId::ROOT, vp));
 
     let r1 = yoga.layout_of(para).expect("updated paragraph rect");
+    let t1 = taffy.layout_of(para).expect("updated Taffy rect");
+    assert!(
+        (r1.width - t1.width).abs() <= 1.0 && (r1.height - t1.height).abs() <= 1.0,
+        "grown multi-run paragraph must match Taffy: taffy={t1:?} yoga={r1:?}"
+    );
     assert!(
         r1.width > r0.width + 40.0,
         "paragraph width must grow after inline counter expands: before={r0:?}, after={r1:?}"
@@ -81,7 +106,7 @@ fn yoga_allocates_zero_boxes_for_inline_nodes_and_measures_multi_run_paragraphs(
 
 #[test]
 fn yoga_attaches_measure_on_late_text_content_and_syncs_inline_to_box_and_direction() {
-    if !YogaLayoutEngine::is_available() {
+    if !require_yoga_or_skip() {
         return;
     }
     let mut store = NodeStore::new();
@@ -149,7 +174,7 @@ fn yoga_attaches_measure_on_late_text_content_and_syncs_inline_to_box_and_direct
 
 #[test]
 fn yoga_detach_parent_text_content_without_root_direction_change_promotes_child_and_grandchild() {
-    if !YogaLayoutEngine::is_available() {
+    if !require_yoga_or_skip() {
         return;
     }
     let mut store = NodeStore::new();

@@ -236,7 +236,9 @@ suite_cargo_deny() {
 
 suite_rust_clippy() {
   cd "$REPO_ROOT"
-  cargo clippy --locked --workspace --all-targets -- -D warnings
+  local yoga_dir
+  yoga_dir="$(bash "$REPO_ROOT/scripts/fetch-yoga.sh")"
+  RN_REACT_COMMON_DIR="$yoga_dir" cargo clippy --locked --workspace --all-targets -- -D warnings
   cargo clippy --locked -p nativeview-ui --features spatial-focus --all-targets -- -D warnings
 }
 
@@ -248,8 +250,10 @@ build_host_cdylibs() {
 
 suite_rust_workspace() {
   cd "$REPO_ROOT"
+  local yoga_dir
+  yoga_dir="$(bash "$REPO_ROOT/scripts/fetch-yoga.sh")"
   build_host_cdylibs  # the cdylib leaves have `test = false`: only a build links them
-  cargo test --locked --workspace --exclude nativeview-arch-invariants
+  RN_REACT_COMMON_DIR="$yoga_dir" NV_REQUIRE_YOGA=1 cargo test --locked --workspace --exclude nativeview-arch-invariants
   cargo test --locked -p nativeview-backend-web-runtime --all-features
   cargo test --locked -p nativeview-ui --features spatial-focus --test spatial_focus
 }

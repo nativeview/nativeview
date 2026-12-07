@@ -391,7 +391,7 @@ fn apply_interaction_state_rules(
         }
         if let Some(fs) = patch.get_prop(Typography::FONT_SIZE)
             && fs.is_finite()
-            && fs > 0.0
+            && fs >= 0.0
         {
             style.font_size = fs;
         }
@@ -439,7 +439,7 @@ fn build_text_run(
     is_interactive: bool,
     hidden: bool,
 ) -> NvTextRun {
-    let font_size = if style.font_size.is_finite() && style.font_size > 0.0 {
+    let font_size = if style.font_size.is_finite() && style.font_size >= 0.0 {
         style.font_size
     } else {
         16.0

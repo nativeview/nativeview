@@ -20,17 +20,52 @@ fn collect_cpp_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+const PINNED_YOGA_REV: &str = include_str!("yoga-rev.txt");
+
+fn default_yoga_cache_dir() -> Option<PathBuf> {
+    let rev = PINNED_YOGA_REV.trim();
+    if rev.is_empty() {
+        return None;
+    }
+    let base = env::var_os("NV_YOGA_CACHE_DIR")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::var_os("XDG_CACHE_HOME")
+                .filter(|s| !s.is_empty())
+                .map(|p| PathBuf::from(p).join("native-view-engine/yoga"))
+        })
+        .or_else(|| {
+            env::var_os("HOME")
+                .or_else(|| env::var_os("USERPROFILE"))
+                .filter(|s| !s.is_empty())
+                .map(|h| PathBuf::from(h).join(".cache/native-view-engine/yoga"))
+        })?;
+    let dir = base.join(rev);
+    dir.join("yoga/yoga/Yoga.h").is_file().then_some(dir)
+}
+
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(nv_has_rn_yoga)");
     println!("cargo:rerun-if-env-changed=RN_REACT_COMMON_DIR");
     println!("cargo:rerun-if-env-changed=RN_COMMON_DIR");
+    println!("cargo:rerun-if-env-changed=NV_YOGA_CACHE_DIR");
+    println!("cargo:rerun-if-env-changed=NV_DISABLE_YOGA");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=yoga-rev.txt");
     println!("cargo:rerun-if-changed=c_api/shim.cpp");
+
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32")
+        || env::var("NV_DISABLE_YOGA").as_deref() == Ok("1")
+    {
+        return;
+    }
 
     let rn_common = env::var_os("RN_REACT_COMMON_DIR")
         .or_else(|| env::var_os("RN_COMMON_DIR"))
         .map(PathBuf::from)
-        .filter(|p| !p.as_os_str().is_empty());
+        .filter(|p| !p.as_os_str().is_empty())
+        .or_else(default_yoga_cache_dir);
 
     let Some(rn_common_dir) = rn_common else {
         return;

@@ -2,6 +2,9 @@
 //! on an ancestor re-measures the inheriting text leaf, and a paint-only `color` edit never runs a
 //! pass — for Taffy always and for real RN Yoga when compiled in.
 
+#[path = "support/require.rs"]
+mod require_yoga;
+
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use nativeview_tables::tables::{
@@ -165,7 +168,7 @@ fn run_engine(name: &str, mut engine: impl StoreLayoutEngine) {
 #[test]
 fn inherited_measure_fields_remeasure_and_color_never_relayouts() {
     run_engine("taffy", TaffyStoreLayout::new());
-    if YogaLayoutEngine::is_available() {
+    if require_yoga::require_yoga_or_skip() {
         run_engine("yoga", YogaLayoutEngine::new().expect("real Yoga"));
     }
 }

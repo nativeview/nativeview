@@ -530,40 +530,45 @@ NvYogaRect nv_yg_node_get_layout_rect(YGNodeConstRef node) noexcept {
   };
 }
 
-static float apply_measure_axis(
+static bool clamp_measure_axis(
     YGNodeRef root,
+    float computed,
     float min_v,
     float max_v,
     bool finite_max,
+    bool tight,
+    float& avail,
     void (*set_size)(YGNodeRef, float),
     YGValue (*get_min)(YGNodeConstRef),
     void (*set_min)(YGNodeRef, float),
     YGValue (*get_max)(YGNodeConstRef),
     void (*set_max)(YGNodeRef, float)) noexcept {
-  if (finite_max && std::fabs(max_v - min_v) <= 1e-6f) {
+  if (tight || !std::isfinite(computed)) return false;
+  if (computed < min_v - 1e-5f) {
     set_size(root, min_v);
     set_min(root, min_v);
-    set_max(root, max_v);
-    return max_v;
+    if (finite_max) set_max(root, max_v);
+    avail = min_v;
+    return true;
   }
-  const YGValue cur_min = get_min(root);
-  if (min_v > 0.0f || finite_max) {
-    float eff = (cur_min.unit == YGUnitPoint && std::isfinite(cur_min.value))
-                    ? std::fmax(cur_min.value, min_v)
-                    : min_v;
-    if (finite_max) eff = std::fmin(eff, max_v);
-    if (eff > 0.0f || (cur_min.unit == YGUnitPoint && std::isfinite(cur_min.value))) {
+  if (finite_max && computed > max_v + 1e-5f) {
+    const YGValue cur_min = get_min(root);
+    if (cur_min.unit == YGUnitPoint && std::isfinite(cur_min.value) && cur_min.value > max_v) {
+      set_min(root, max_v);
+    } else if (min_v > 0.0f) {
+      const float eff = (cur_min.unit == YGUnitPoint && std::isfinite(cur_min.value))
+                            ? std::fmin(std::fmax(cur_min.value, min_v), max_v)
+                            : min_v;
       set_min(root, eff);
     }
+    const YGValue cur_max = get_max(root);
+    const float eff_max = (cur_max.unit == YGUnitPoint && std::isfinite(cur_max.value))
+                              ? std::fmin(cur_max.value, max_v)
+                              : max_v;
+    set_max(root, std::fmax(eff_max, min_v));
+    return true;
   }
-  if (finite_max) {
-    const YGValue cur = get_max(root);
-    const float eff =
-        (cur.unit == YGUnitPoint && std::isfinite(cur.value)) ? std::fmin(cur.value, max_v) : max_v;
-    set_max(root, std::fmax(eff, min_v));
-    return max_v;
-  }
-  return YGUndefined;
+  return false;
 }
 
 NvYogaRect nv_yg_node_measure_layout(
@@ -581,40 +586,44 @@ NvYogaRect nv_yg_node_measure_layout(
   } else {
     const bool finite_max_w = std::isfinite(max_w);
     const bool finite_max_h = std::isfinite(max_h);
-    const float avail_w = apply_measure_axis(
-        root, min_w, max_w, finite_max_w, YGNodeStyleSetWidth,
-        YGNodeStyleGetMinWidth, YGNodeStyleSetMinWidth,
-        YGNodeStyleGetMaxWidth, YGNodeStyleSetMaxWidth);
-    const float avail_h = apply_measure_axis(
-        root, min_h, max_h, finite_max_h, YGNodeStyleSetHeight,
-        YGNodeStyleGetMinHeight, YGNodeStyleSetMinHeight,
-        YGNodeStyleGetMaxHeight, YGNodeStyleSetMaxHeight);
+    const bool tight_w = finite_max_w && std::fabs(max_w - min_w) <= 1e-6f;
+    const bool tight_h = finite_max_h && std::fabs(max_h - min_h) <= 1e-6f;
+    float avail_w = (finite_max_w && YGNodeStyleGetWidth(root).unit == YGUnitPercent) ? max_w : YGUndefined;
+    float avail_h = (finite_max_h && YGNodeStyleGetHeight(root).unit == YGUnitPercent) ? max_h : YGUndefined;
+    if (tight_w) {
+      YGNodeStyleSetWidth(root, min_w);
+      YGNodeStyleSetMinWidth(root, min_w);
+      YGNodeStyleSetMaxWidth(root, max_w);
+      avail_w = max_w;
+    }
+    if (tight_h) {
+      YGNodeStyleSetHeight(root, min_h);
+      YGNodeStyleSetMinHeight(root, min_h);
+      YGNodeStyleSetMaxHeight(root, max_h);
+      avail_h = max_h;
+    }
     YGNodeCalculateLayout(root, avail_w, avail_h, YGDirectionLTR);
-    const float computed_w = YGNodeLayoutGetWidth(root);
-    const float computed_h = YGNodeLayoutGetHeight(root);
-    bool need_pass2 = false;
-    float p2_w = avail_w;
-    float p2_h = avail_h;
-    if (std::isfinite(computed_w)) {
-      const float clamped_w =
-          finite_max_w ? std::fmin(std::fmax(computed_w, min_w), max_w) : std::fmax(computed_w, min_w);
-      if (std::fabs(clamped_w - computed_w) > 1e-5f) {
-        YGNodeStyleSetWidth(root, clamped_w);
-        p2_w = clamped_w;
-        need_pass2 = true;
+    if (clamp_measure_axis(
+            root, YGNodeLayoutGetWidth(root), min_w, max_w, finite_max_w, tight_w, avail_w,
+            YGNodeStyleSetWidth, YGNodeStyleGetMinWidth, YGNodeStyleSetMinWidth,
+            YGNodeStyleGetMaxWidth, YGNodeStyleSetMaxWidth)) {
+      YGNodeCalculateLayout(root, avail_w, avail_h, YGDirectionLTR);
+      if (!tight_w && YGNodeLayoutGetWidth(root) < min_w - 1e-5f) {
+        YGNodeStyleSetWidth(root, min_w);
+        avail_w = min_w;
+        YGNodeCalculateLayout(root, avail_w, avail_h, YGDirectionLTR);
       }
     }
-    if (std::isfinite(computed_h)) {
-      const float clamped_h =
-          finite_max_h ? std::fmin(std::fmax(computed_h, min_h), max_h) : std::fmax(computed_h, min_h);
-      if (std::fabs(clamped_h - computed_h) > 1e-5f) {
-        YGNodeStyleSetHeight(root, clamped_h);
-        p2_h = clamped_h;
-        need_pass2 = true;
+    if (clamp_measure_axis(
+            root, YGNodeLayoutGetHeight(root), min_h, max_h, finite_max_h, tight_h, avail_h,
+            YGNodeStyleSetHeight, YGNodeStyleGetMinHeight, YGNodeStyleSetMinHeight,
+            YGNodeStyleGetMaxHeight, YGNodeStyleSetMaxHeight)) {
+      YGNodeCalculateLayout(root, avail_w, avail_h, YGDirectionLTR);
+      if (!tight_h && YGNodeLayoutGetHeight(root) < min_h - 1e-5f) {
+        YGNodeStyleSetHeight(root, min_h);
+        avail_h = min_h;
+        YGNodeCalculateLayout(root, avail_w, avail_h, YGDirectionLTR);
       }
-    }
-    if (need_pass2) {
-      YGNodeCalculateLayout(root, p2_w, p2_h, YGDirectionLTR);
     }
   }
   return nv_yg_node_get_layout_rect(root);

@@ -85,6 +85,8 @@ jobs:
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
           cargo run --locked -p nativeview-xtask -- codegen abi
           cargo run --locked -p nativeview-xtask -- codegen abi --check
+          export RN_REACT_COMMON_DIR="$(bash scripts/fetch-yoga.sh)"
+          export NV_REQUIRE_YOGA=1
           cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace
           # Also runs every golden suite (nativeview-golden, nativeview-backend-skia, nativeview-skia-shell are members;
           # [INV:golden-artifacts-out-of-tree] checks every `tests/goldens/` crate is).
@@ -323,6 +325,8 @@ jobs:
           # Generated host ABI files first: tests check them against `nativeview-abi` (gitignored, never stale).
           cargo run --locked -p nativeview-xtask -- codegen abi
           cargo run --locked -p nativeview-xtask -- codegen abi --check
+          export RN_REACT_COMMON_DIR="$(bash scripts/fetch-yoga.sh)"
+          export NV_REQUIRE_YOGA=1
           cargo build -p nativeview-example-kitchen-sink -p nativeview-studio-workspace -p nativeview-runtime-cdylib -p nativeview-host-fixtures
           # Shallow clone: the placement growth guard runs in the Linux job and the push workflow.
           cargo test --locked -p nativeview-arch-invariants -- --skip growth::placement_tables_only_shrink

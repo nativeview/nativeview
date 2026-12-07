@@ -85,7 +85,7 @@ pub fn run_line_height_points(run: &NvTextRun) -> Option<f32> {
 
 #[inline]
 pub fn sanitize_run_font_size(font_size: f32) -> f32 {
-    if font_size.is_finite() && font_size > 0.0 {
+    if font_size.is_finite() && font_size >= 0.0 {
         font_size
     } else {
         HeuristicTextMeasurer::DEFAULT_FONT_SIZE

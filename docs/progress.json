@@ -256,8 +256,7 @@
         "id": "flutter",
         "level": "L3",
         "disposition": "keep-and-harden",
-        "summary": "Module-free Flutter backend (package:nativeview_flutter) over package:nativeview_host RuntimeSession (libnv_runtime v15): NvCanvasView RenderBox with outer/inset box shadows (nv.res.box_shadows), linear/radial gradient background fills (nv.res.background_fill), transform-aware S*R painting and inverse-matrix hit testing, W3C hardware keyboard forwarding + focus-synced pluggable NvTableOverlay (interactive TextInput/IME via packages/modules/text-input/flutter + standard-flutter), 128-slot dense bitmask NvTablePainter/NvTableLayerPainter/TextureLayer dispatch, pointer/wheel/drag input, Accessibility semantics, and live FFI tests.",
-        "gaps": []
+        "summary": "Module-free Flutter backend (package:nativeview_flutter) over package:nativeview_host RuntimeSession (libnv_runtime v15): NvCanvasView RenderBox with outer/inset box shadows (nv.res.box_shadows), linear/radial gradient background fills (nv.res.background_fill), transform-aware S*R painting and inverse-matrix hit testing, W3C hardware keyboard forwarding + focus-synced pluggable NvTableOverlay (interactive TextInput/IME via packages/modules/text-input/flutter + standard-flutter), 128-slot dense bitmask NvTablePainter/NvTableLayerPainter/TextureLayer dispatch, pointer/wheel/drag input, Accessibility semantics, and live FFI tests."
       },
       {
         "id": "gtk",
@@ -849,13 +848,12 @@
       {
         "id": "layout-yoga",
         "category": "layout",
-        "level": "L1",
+        "level": "L2",
         "direct_spec": false,
         "leaves": {},
-        "disposition": "keep-and-harden",
-        "summary": "Opt-in React Native C++20 yogacore StoreLayoutEngine injected via with_layout, with aliasing-sound RawMeasureState -> Rust TextMeasurer, compile-time FFI layout locks, clean-frame self-gating, 0-alloc guards, and Taffy parity tests when RN_REACT_COMMON_DIR is provided.",
+        "disposition": "keep",
+        "summary": "Pinned React Native / facebook/yoga v3.2.2 C++20 StoreLayoutEngine injected via with_layout, fetched deterministically via scripts/fetch-yoga.sh and verified with NV_REQUIRE_YOGA=1 in CI and check-all.sh (zero skips, Taffy parity, 0-alloc guards, compile-time FFI layout locks, clean-frame self-gating).",
         "gaps": [
-          "Stubbed when RN_REACT_COMMON_DIR is unset; cfg(nv_has_rn_yoga) is not yet pinned and run in CI.",
           "No position: fixed hoisting, display: contents flattening, or @media/@container evaluation."
         ]
       },
