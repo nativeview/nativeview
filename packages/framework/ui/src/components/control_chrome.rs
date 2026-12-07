@@ -12,7 +12,7 @@ use nativeview_interop::traits::{use_trait, Locale};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, TextAlign};
 use nativeview_tables::LayoutDirection;
-use nativeview_view::{AnyView, AriaProps, Node, Text};
+use nativeview_view::{AnyView, AriaProps, IntoTextProp, Node, Text};
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::actions::is_activation_key;
@@ -227,9 +227,9 @@ pub(crate) fn slider_thumb_style(
 
 /// Shared accessible compact toolbar button with reactive disabled state and cross-platform
 /// `Enter`/`Space` keyboard activation, used by `TimeTravelInspector` and `PrintPreview`.
-pub(crate) fn compact_toolbar_button(
+pub(crate) fn compact_toolbar_button<M>(
     id: Option<String>,
-    label: &'static str,
+    label: impl IntoTextProp<M>,
     aria_label: &'static str,
     enabled: impl Fn() -> bool + 'static,
     on_press: impl Fn() + 'static,
@@ -296,9 +296,9 @@ pub(crate) fn compact_toolbar_button(
 
 /// Shared accessible compact toggle chip (`aria-pressed`) with cross-platform `Enter`/`Space`
 /// keyboard activation, used by `ComponentWorkbench`.
-pub(crate) fn compact_toggle_chip(
+pub(crate) fn compact_toggle_chip<M>(
     id: Option<String>,
-    label: &'static str,
+    label: impl IntoTextProp<M>,
     pressed: impl Fn() -> bool + 'static,
     on_press: impl Fn() + 'static,
 ) -> AnyView {

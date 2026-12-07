@@ -138,13 +138,15 @@ pub use window::{
 };
 #[cfg(feature = "traits")]
 pub use traits::{
-    BUILTIN_TRAIT_COUNT, BuiltinTraitSlot, BuiltinTraits, CanHover, ContainerSize,
-    DeviceFormFactor, DisplayCapabilities, DisplayColorGamut, DisplayHdrHeadroom,
-    DisplayRefreshRate, HasHardwareKeyboard, HighContrast, HostToolkit, KeyboardInsetFlags,
-    KeyboardInsets, Locale, PlatformOs, PointerKind, ReducedMotion, ScaleFactor,
-    ViewportOrientation,
-    SizeClass, TextScale, TraitEnvironment, TraitKey, TraitOverrides, TraitResolver, TraitStore,
-    UiDensity, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX, VerticalSizeClass, ViewportChangeMask,
+    BUILTIN_TRAIT_COUNT, BuiltinTraitSlot, BuiltinTraits, CanHover, ChromeRect, ContainerSize,
+    DEFAULT_RESIZE_BORDER_DP, DeviceFormFactor, DisplayCapabilities, DisplayColorGamut,
+    DisplayHdrHeadroom, DisplayRefreshRate, HasHardwareKeyboard, HighContrast, HostToolkit,
+    KeyboardInsetFlags, KeyboardInsets, LINUX_TITLEBAR_HEIGHT_DP, Locale, MACOS_TITLEBAR_HEIGHT_DP,
+    MACOS_TRAFFIC_LIGHTS_WIDTH_DP, PlatformOs, PointerKind, ReducedMotion, ScaleFactor, SizeClass,
+    TextScale, TitlebarHitTestInput, TitlebarInsets, TraitEnvironment, TraitKey, TraitOverrides,
+    TraitResolver, TraitStore, UiDensity, VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX, VerticalSizeClass,
+    ViewportChangeMask, ViewportOrientation, WINDOWS_CAPTION_CONTROLS_WIDTH_DP,
+    WINDOWS_TITLEBAR_HEIGHT_DP, WindowChromeHit, WindowControlsSide, classify_window_chrome_hit,
     display_frame_budget_us, effective_bottom_inset, keyboard_insets_from_visual_viewport,
     sanitize_hdr_headroom, sanitize_refresh_rate_hz,
 };

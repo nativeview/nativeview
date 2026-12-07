@@ -9,6 +9,7 @@
 //!   so 1px window drags within the same [`SizeClass`]/[`ViewportOrientation`] never trigger re-renders.
 
 mod builtin;
+mod chrome;
 mod display;
 mod environment;
 #[cfg(feature = "reactive")]
@@ -19,6 +20,12 @@ mod types;
 mod window;
 
 pub use builtin::{BuiltinTraitSlot, BuiltinTraits, TraitKey, BUILTIN_TRAIT_COUNT};
+pub use chrome::{
+    classify_window_chrome_hit, ChromeRect, TitlebarHitTestInput, TitlebarInsets, WindowChromeHit,
+    WindowControlsSide, DEFAULT_RESIZE_BORDER_DP, LINUX_TITLEBAR_HEIGHT_DP,
+    MACOS_TITLEBAR_HEIGHT_DP, MACOS_TRAFFIC_LIGHTS_WIDTH_DP, WINDOWS_CAPTION_CONTROLS_WIDTH_DP,
+    WINDOWS_TITLEBAR_HEIGHT_DP,
+};
 pub use display::{
     display_frame_budget_us, sanitize_hdr_headroom, sanitize_refresh_rate_hz, DisplayCapabilities,
     DisplayColorGamut, DisplayHdrHeadroom, DisplayRefreshRate,

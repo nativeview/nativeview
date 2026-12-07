@@ -48,7 +48,9 @@ pub use feedback::{toast, tooltip_state};
 pub use layout::disclosure;
 pub use layout::{
     collapsible, dock, foldable, keyboard_avoiding, navbar, split_pane, split_pane_state, tabs,
+    titlebar,
 };
+pub use titlebar::{use_titlebar_insets, TitlebarInsetsProvider, WindowTitlebar};
 pub use foldable::{
     compute_safe_panes, use_display_feature, DisplayFeature, FoldKind, FoldOrientation,
     FoldPosture, FoldablePanes, FoldableProvider, FoldableRect, SinglePaneMode, TwoPaneFoldable,

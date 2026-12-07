@@ -11,6 +11,7 @@ pub mod navbar;
 pub mod split_pane;
 pub mod split_pane_state;
 pub mod tabs;
+pub mod titlebar;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
 use nativeview_style::TypedStyle;

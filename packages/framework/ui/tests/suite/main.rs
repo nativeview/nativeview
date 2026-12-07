@@ -67,6 +67,7 @@ mod theme_contrast;
 #[cfg(feature = "overlays")]
 mod theme_toast_style;
 mod tier1_foundations;
+mod titlebar_chrome;
 mod toggle_progress;
 #[cfg(feature = "virtual-list")]
 mod tree_view;
