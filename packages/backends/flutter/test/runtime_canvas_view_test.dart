@@ -150,7 +150,7 @@ void main() {
     await settle(tester, c);
     final afterWheel = shiftY();
     expect(afterWheel, greaterThan(0), reason: 'wheel scroll published as a visual shift');
-    expect(seen.map((e) => e.scrollEvent), contains(NvScrollEvent.scroll));
+    expect(seen.map((e) => e.interaction), contains(NvInteractionEvent.wheel));
 
     // A touch drag past the slop: the core gesture arena scrolls the chain (no host slop / scroll).
     final textBeforeDrag = c.withTree(_texts);

@@ -426,15 +426,13 @@ class NvCanvasController extends ChangeNotifier {
   bool forwardKey(String key, String code, {required bool down, int modifiers = 0, bool composing = false, int keyCode = 0}) {
     if (isDisposed) return false;
     final target = focusedNodeId;
+    final inText = target != 0 && withTree((t) {
+      final i = t.s.indexOf(target), r = i < 0 ? -1 : t.s.rowOf(t.interaction, i);
+      return r >= 0 && t.interaction!.boolean(r, InteractionTable.capturesTextKeys);
+    });
     final ev = RuntimeEvent.key(
-      down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp,
-      target != 0 ? target : rootNodeId,
-      key,
-      code,
-      modifiers: modifiers,
-      keyCode: keyCode,
-      composing: composing,
-      timestampUs: _nowUs(),
+      down ? NvInteractionEvent.keyDown : NvInteractionEvent.keyUp, target != 0 ? target : rootNodeId, key, code,
+      modifiers: modifiers, keyCode: keyCode, composing: composing, inTextInput: inText, timestampUs: _nowUs(),
     );
     final int disposition;
     try {

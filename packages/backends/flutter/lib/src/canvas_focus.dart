@@ -1,7 +1,6 @@
 /// Overlay focus restore & modal trap coordinator for [NvCanvasController].
 library;
 
-import 'package:nativeview_host/ffi.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'scene_tree.dart';

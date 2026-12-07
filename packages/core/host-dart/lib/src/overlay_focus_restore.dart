@@ -3,7 +3,6 @@
 /// closes with focus inside (nested overlays included), and traps focus into the topmost modal.
 library;
 
-import 'overlay_slab.dart';
 import 'scene_reader.dart';
 
 /// What a host does with focus after a scene sync ([OverlayFocusRestore.settle]).

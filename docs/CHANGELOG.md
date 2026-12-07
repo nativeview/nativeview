@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.10: `backends/flutter` Live Keyboard/IME E2E & Paint/Sync Benchmarks (`L3`)
+
+- **`packages/backends/flutter` (`L2` → `L3`) & `packages/modules/text-input/flutter` / `packages/packs/standard-flutter` live keyboard + IME E2E and paint/sync benchmark harness**:
+  - Wired `NV_EVENT_FLAG_IN_TEXT_INPUT` into `RuntimeEvent.key` (`packages/core/host-dart`) and `NvCanvasController.forwardKey` (`InteractionTable.capturesTextKeys`) so global shortcuts (e.g. `/`) stay suppressed while text-entry nodes hold focus.
+  - Fixed synchronous controlled-text verdict flushing in `NvTextInputFlutterOverlay` (`widget.controller.tick()` before reading the published `TextInputTable` verdict when `dispatchIsSynchronous` is true) so live `libnv_runtime` typing never snaps back against a stale frame.
+  - Added module-free live `libnv_runtime` keyboard, Tab/Shift+Tab focus, shortcut, Enter/Escape close-request, and `NvTableOverlay` E2E tests (`packages/backends/flutter/test/live_keyboard_e2e_test.dart`), full `standardFlutterOverlays()` live IME composition/preedit/commit/selection/Backspace/submit E2E tests (`packages/packs/standard-flutter/test/live_keyboard_ime_e2e_test.dart`), and a structured 100 / 1,000-node + live-runtime Flutter paint/sync benchmark harness (`packages/backends/flutter/test/paint_sync_bench_test.dart`).
+  - Updated stale wheel-event test assertion in `runtime_canvas_view_test.dart` to `NvInteractionEvent.wheel` and cleared two unused Dart imports (`overlay_focus_restore.dart`, `canvas_focus.dart`).
+
+---
+
 ## Wave 3.9: Cross-Platform Docs Scroll-Spy & Timed Copy-Reset (`L3`), Studio Verification (`L3`), & TV Host Hardening
 
 - **Cross-platform Rust scroll-spy & timed copy-reset (`framework/docs` & `examples/nativeview-docs-site` `L2` → `L3`)**: added `LaidOutScene::push_changed_layout_events` (`packages/core/layout`), wired `LayoutEvent::Layout` delivery in `HeadlessBackend` and `DesktopSession` (`skia-desktop`), added `DocsScrollSpyState` + `use_copy_reset_timer` (`nativeview-timer` cancel-on-drop with `copied_code_seq` generation guard) in `packages/framework/docs` driving declarative `Scroll::requested_scroll_y/seq` and `on_scroll`/`on_layout` identically on Web and native Skia, fixed `docs-body`/`docs-main-scroll` `min_height_px(0.0)` flex clamping for native Skia scrolling, forwarded `NvApp::poll_work` in `DocsSiteModule`, wired zero-`unsafe` `ReactiveSurface::poll_work` in `nativeview-docs-site` WASM while deleting browser-only copy-reset timers and duplicate DOM scroll-spy loops, and verified with Rust/Headless/Skia tests + live Chrome CDP E2E.

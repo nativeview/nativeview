@@ -68,6 +68,9 @@ final class _FakeCanvasController extends ChangeNotifier implements NvCanvasCont
   }
 
   @override
+  bool tick([double dtSeconds = 0]) => false;
+
+  @override
   void reportFocus(int nodeId, {required bool focused}) {
     if (focused) {
       _focused.value = nodeId;

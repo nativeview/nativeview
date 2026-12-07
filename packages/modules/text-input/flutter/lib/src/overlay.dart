@@ -323,6 +323,10 @@ class _NvTextInputOverlayWidgetState extends State<_NvTextInputOverlayWidget> {
     if (_controlled.userEdited(clamped)) {
       _emitTableText(TextInputTable.eventChange, clamped);
       if (widget.controller.dispatchIsSynchronous) {
+        // `dispatch` defers ticks to the next vsync frame; flush synchronously so controlled-text
+        // acceptance, transform, or rejection is read from the runtime's newly published frame.
+        widget.controller.tick();
+        if (widget.controller.isDisposed || !mounted) return clamped;
         final verdict = _readCurrentVerdict();
         final value = verdict?.value ?? _controlled.appValue;
         final valueGen = verdict?.valueGen ?? _controlled.lastValueGen;
