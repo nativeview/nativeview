@@ -9,6 +9,7 @@
 //! `showcase.ids` (`name=value` lines: raw node ids and resource ids), and
 //! `top_layer_press.nv02` / `top_layer_press.ids` (see [`top_layer_press`]).
 
+mod modal_focus;
 mod top_layer_press;
 
 use std::fmt::Write as _;
@@ -211,6 +212,38 @@ fn run(dir: PathBuf) -> Result<(), String> {
         t.toast.raw()
     );
     write(&dir, "top_layer_press.ids", ids.as_bytes())?;
+
+    let mut mf = Source::new();
+    let mut mf_ids = None;
+    write(&dir, "modal_focus_0.nv02", &mf.frame(|tx| mf_ids = Some(modal_focus::keyframe(tx))))?;
+    let m = mf_ids.ok_or("modal_focus produced no ids")?;
+    write(&dir, "modal_focus_1.nv02", &mf.frame(|tx| modal_focus::set_open(tx, m.outer_modal, true, true)))?;
+    write(&dir, "modal_focus_2.nv02", &mf.frame(|tx| modal_focus::set_open(tx, m.inner_modal, true, true)))?;
+    write(&dir, "modal_focus_3.nv02", &mf.frame(|tx| modal_focus::set_open(tx, m.inner_modal, false, true)))?;
+    write(&dir, "modal_focus_4.nv02", &mf.frame(|tx| modal_focus::set_open(tx, m.popover, true, false)))?;
+    write(&dir, "modal_focus_5.nv02", &mf.frame(|tx| modal_focus::set_open(tx, m.popover, false, false)))?;
+    write(&dir, "modal_focus_6.nv02", &mf.frame(|tx| modal_focus::set_open(tx, m.outer_modal, false, true)))?;
+    write(&dir, "modal_focus_7.nv02", &mf.frame(|tx| modal_focus::set_open(tx, m.outer_modal, true, true)))?;
+    write(
+        &dir,
+        "modal_focus_8.nv02",
+        &mf.frame(|tx| {
+            modal_focus::set_open(tx, m.outer_modal, false, true);
+            tx.set_children(NodeId::ROOT, &[m.outer_modal]);
+            tx.remove(m.opener);
+        }),
+    )?;
+    let mf_ids_txt = format!(
+        "opener={}\nouter_modal={}\nouter_btn={}\ninner_modal={}\ninner_btn={}\npopover={}\npop_btn={}\n",
+        m.opener.raw(),
+        m.outer_modal.raw(),
+        m.outer_btn.raw(),
+        m.inner_modal.raw(),
+        m.inner_btn.raw(),
+        m.popover.raw(),
+        m.pop_btn.raw(),
+    );
+    write(&dir, "modal_focus.ids", mf_ids_txt.as_bytes())?;
 
     for (name, label) in [("hot_v1.nv02", "generation one"), ("hot_v2.nv02", "generation two")] {
         let mut hot = Source::new();

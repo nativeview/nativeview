@@ -139,8 +139,17 @@ class NvCanvasController extends ChangeNotifier {
 
   /// Replays one `NV02` frame (no app or pairing attached).
   void submitFrame(Uint8List nv02) {
+    final focusedBefore = _focusedNode.value;
     session.submitNv02(nv02);
-    scheduleTick();
+    if (!isDisposed) _absorbFrame(focusedBefore);
+  }
+
+  void _absorbFrame(int focusedBefore) {
+    _frames++;
+    _closeRequestTarget.value = withTree((t) => t.s.facts.closeTarget);
+    _settleOverlayFocus(focusedBefore);
+    if (_focusedNode.value != 0 && !withTree((t) => t.s.isFocusable(_focusedNode.value))) _setFocusedNode(0);
+    notifyListeners();
   }
 
   /// Forwards embedding-host props to the attached app (`set_props`); `true` (and a scheduled
@@ -590,16 +599,7 @@ class NvCanvasController extends ChangeNotifier {
       }
     } finally {
       // A throwing app-event listener must not hide the published frame from painting.
-      if (outcome.changed && !isDisposed) {
-        final focusedBefore = _focusedNode.value;
-        _frames++;
-        _closeRequestTarget.value = withTree((t) => t.s.facts.closeTarget);
-        _settleOverlayFocus(focusedBefore);
-        if (_focusedNode.value != 0 && !withTree((t) => t.s.isFocusable(_focusedNode.value))) {
-          _setFocusedNode(0);
-        }
-        notifyListeners();
-      }
+      if (outcome.changed && !isDisposed) _absorbFrame(_focusedNode.value);
     }
     return outcome.changed && !isDisposed;
   }

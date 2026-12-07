@@ -1,0 +1,120 @@
+package io.github.nativeview.host;
+
+import io.github.nativeview.host.generated.NvRuntimeAbi;
+
+/**
+ * Reference parity tests for {@link OverlayFocusRestore} matching C++ {@code top_layer_policy.cpp}
+ * ({@code test_modal_focus_restore}): nested modals, popover inside a modal, removed opener, modal
+ * replacing modal, closing nested modals together, and re-entrant syncs before settle.
+ */
+final class OverlayFocusRestoreTest {
+    private OverlayFocusRestoreTest() {}
+
+    // Slots: root 1 > opener 2; modal A 3 > 4 > (popover 7 > 8, nested modal B 5 > 6);
+    // modal C 9 > 10.
+    private static final int OPENER = 2;
+    private static final int MODAL_A = 3;
+    private static final int A_BTN = 4;
+    private static final int MODAL_B = 5;
+    private static final int B_BTN = 6;
+    private static final int POP = 7;
+    private static final int POP_BTN = 8;
+    private static final int MODAL_C = 9;
+    private static final int C_BTN = 10;
+
+    private static int id(int slot) {
+        return (1 << 24) | slot;
+    }
+
+    private static SceneReader buildScene(int topmostModalSlot, int removedSlot, int... openSlots) {
+        final PackedSceneBuilder b = new PackedSceneBuilder(12, 1L, 1).rect(1, 0, 0, 400, 300);
+        if (removedSlot != OPENER) b.node(OPENER, 1, 10, 10, 80, 30);
+        b.node(MODAL_A, 1, 40, 40, 280, 200);
+        if (removedSlot != A_BTN) b.node(A_BTN, MODAL_A, 50, 50, 80, 30);
+        b.node(MODAL_B, A_BTN, 80, 80, 160, 100);
+        b.node(B_BTN, MODAL_B, 90, 90, 80, 30);
+        b.node(POP, A_BTN, 160, 60, 100, 60);
+        b.node(POP_BTN, POP, 170, 70, 80, 24);
+        b.node(MODAL_C, 1, 50, 50, 240, 160);
+        b.node(C_BTN, MODAL_C, 60, 60, 80, 30);
+        for (int slot : openSlots) {
+            final int flags = slot == POP
+                    ? NvRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS
+                    : (NvRuntimeAbi.OVERLAY_FLAG_MODAL | NvRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS);
+            b.overlay(slot, 40, 40, 200, 120, flags, slot == POP ? 1 : 2, 0x8C2A170F, 0);
+        }
+        if (topmostModalSlot != 0) b.topmostModal(topmostModalSlot);
+        return b.attach(new SceneReader());
+    }
+
+    private static long sync(
+            OverlayFocusRestore m, int topmostModalSlot, int[] openSlots, int beforeSlot, int afterSlot, int removedSlot) {
+        final SceneReader s = buildScene(topmostModalSlot, removedSlot, openSlots);
+        m.update(s.overlays(), beforeSlot == 0 ? 0 : id(beforeSlot));
+        return m.settle(s, afterSlot == 0 ? 0 : id(afterSlot));
+    }
+
+    static void run(Check c) {
+        final long keep = OverlayFocusRestore.step(OverlayFocusRestore.ACTION_KEEP, 0);
+        final long trap = OverlayFocusRestore.step(OverlayFocusRestore.ACTION_TRAP, 0);
+        final long blur = OverlayFocusRestore.step(OverlayFocusRestore.ACTION_BLUR, 0);
+
+        final int[] none = {};
+        final int[] openA = {MODAL_A};
+        final int[] aPop = {MODAL_A, POP};
+        final int[] nested = {MODAL_A, MODAL_B};
+        final int[] openC = {MODAL_C};
+
+        final OverlayFocusRestore m = new OverlayFocusRestore();
+        c.eq(sync(m, 0, none, OPENER, OPENER, 0), keep, "no modal keeps focus");
+        c.eq(sync(m, MODAL_A, openA, OPENER, OPENER, 0), trap, "modal opens -> trap");
+        c.eq(m.opener(), id(OPENER), "opener remembered");
+        c.eq(sync(m, MODAL_A, openA, A_BTN, A_BTN, 0), keep, "focus inside modal kept");
+        // Popover inside modal: active layer; closing restores opener inside modal.
+        c.eq(sync(m, MODAL_A, aPop, A_BTN, POP_BTN, 0), keep, "popover inside modal keeps focus");
+        c.eq(m.opener(), id(A_BTN), "popover opener is A_BTN");
+        c.eq(sync(m, MODAL_A, openA, POP_BTN, POP_BTN, 0),
+                OverlayFocusRestore.step(OverlayFocusRestore.ACTION_RESTORE, id(A_BTN)),
+                "closing popover inside modal restores A_BTN");
+        // Nested modal: traps, closing restores opener in outer modal.
+        c.eq(sync(m, MODAL_B, nested, A_BTN, A_BTN, 0), trap, "nested modal traps");
+        c.eq(m.opener(), id(A_BTN), "nested modal opener is A_BTN");
+        c.eq(sync(m, MODAL_B, nested, B_BTN, B_BTN, 0), keep, "focus in nested modal kept");
+        c.eq(sync(m, MODAL_A, openA, B_BTN, B_BTN, 0),
+                OverlayFocusRestore.step(OverlayFocusRestore.ACTION_RESTORE, id(A_BTN)),
+                "closing nested modal restores A_BTN");
+        // Outer modal closes: restores original opener even if host already dropped focus.
+        c.eq(sync(m, 0, none, A_BTN, 0, 0),
+                OverlayFocusRestore.step(OverlayFocusRestore.ACTION_RESTORE, id(OPENER)),
+                "closing outer modal restores OPENER");
+        c.eq(m.opener(), 0, "opener stack empty");
+        // Removed opener: focus left in hidden modal is blurred.
+        c.eq(sync(m, MODAL_A, openA, OPENER, A_BTN, 0), keep, "modal opened");
+        c.eq(sync(m, 0, none, A_BTN, A_BTN, OPENER), blur, "removed opener blurs");
+        // Removed opener with outer modal still open: traps into outer modal.
+        m.clear();
+        c.eq(sync(m, MODAL_A, openA, OPENER, A_BTN, 0), keep, "outer opened");
+        c.eq(sync(m, MODAL_B, nested, A_BTN, B_BTN, 0), keep, "inner opened");
+        c.eq(sync(m, MODAL_A, openA, B_BTN, B_BTN, A_BTN), trap, "removed inner opener traps in outer modal");
+        // Modal replacing closed modal inherits opener.
+        m.clear();
+        c.eq(sync(m, MODAL_A, openA, OPENER, A_BTN, 0), keep, "A opened");
+        c.eq(sync(m, MODAL_C, openC, A_BTN, A_BTN, 0), trap, "C replaces A -> trap");
+        c.eq(m.opener(), id(OPENER), "C inherits OPENER");
+        c.eq(sync(m, 0, none, C_BTN, C_BTN, 0),
+                OverlayFocusRestore.step(OverlayFocusRestore.ACTION_RESTORE, id(OPENER)),
+                "closing C restores OPENER");
+        // Both nested modals closed at once: outer opener wins.
+        c.eq(sync(m, MODAL_A, openA, OPENER, A_BTN, 0), keep, "A opened again");
+        c.eq(sync(m, MODAL_B, nested, A_BTN, B_BTN, 0), keep, "B opened again");
+        c.eq(sync(m, 0, none, B_BTN, B_BTN, 0),
+                OverlayFocusRestore.step(OverlayFocusRestore.ACTION_RESTORE, id(OPENER)),
+                "closing both nested modals restores OPENER");
+        // Re-entrant updates before one settle: first focusedBefore wins.
+        final SceneReader sA = buildScene(MODAL_A, 0, openA);
+        m.update(sA.overlays(), id(OPENER));
+        m.update(sA.overlays(), id(A_BTN));
+        c.eq(m.opener(), id(OPENER), "re-entrant update keeps first focusedBefore");
+        c.eq(m.settle(sA, id(A_BTN)), keep, "re-entrant settle keeps A_BTN");
+    }
+}

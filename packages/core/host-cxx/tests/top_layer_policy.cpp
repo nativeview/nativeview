@@ -417,6 +417,27 @@ void test_modal_focus_restore() {
   CHECK(sync(m, {}, 5u, 5u, FocusTree{5u}) == blur);
 }
 
+void test_same_overlay_compares_every_field() {
+  const NvOverlayItem base{10u, 1.0f, 2.0f, 30.0f, 40.0f, NV_OVERLAY_FLAG_LIGHT_DISMISS, NV_OVERLAY_LAYER_POPOVER, 0u,
+                           0x80112233u, 5u};
+  CHECK(same_overlay(base, base));
+  auto diff = [&](auto mutate) {
+    NvOverlayItem copy = base;
+    mutate(copy);
+    return !same_overlay(base, copy);
+  };
+  CHECK(diff([](NvOverlayItem& o) { o.node_id = 11u; }));
+  CHECK(diff([](NvOverlayItem& o) { o.x = 2.0f; }));
+  CHECK(diff([](NvOverlayItem& o) { o.y = 3.0f; }));
+  CHECK(diff([](NvOverlayItem& o) { o.width = 31.0f; }));
+  CHECK(diff([](NvOverlayItem& o) { o.height = 41.0f; }));
+  CHECK(diff([](NvOverlayItem& o) { o.flags = NV_OVERLAY_FLAG_MODAL; }));
+  CHECK(diff([](NvOverlayItem& o) { o.layer = NV_OVERLAY_LAYER_MODAL; }));
+  CHECK(diff([](NvOverlayItem& o) { o.backdrop_color = 0xFF000000u; }));
+  CHECK(diff([](NvOverlayItem& o) { o.anchor_node_id = 6u; }));
+  CHECK(diff([](NvOverlayItem& o) { o.anchor_node_id = 0u; }));
+}
+
 }  // namespace
 
 int main() {
@@ -424,6 +445,7 @@ int main() {
   test_topmost_tables();
   test_conformance_vectors();
   test_modal_focus_restore();
+  test_same_overlay_compares_every_field();
   if (g_failures != 0) {
     fprintf(stderr, "nv_host_top_layer_policy_test: %d failure(s)\n", g_failures);
     return 1;

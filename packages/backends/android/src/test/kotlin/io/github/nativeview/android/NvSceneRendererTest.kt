@@ -189,6 +189,98 @@ class NvSceneRendererTest : RendererTestBase() {
     }
 
     @Test
+    fun overlayFocusContractHandlesNestedModalsPopoverInsideModalAndRemovedOpener() {
+        val modalFlags = io.github.nativeview.host.generated.NvRuntimeAbi.OVERLAY_FLAG_MODAL or
+            io.github.nativeview.host.generated.NvRuntimeAbi.OVERLAY_FLAG_BACKDROP_SCRIM or
+            io.github.nativeview.host.generated.NvRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS
+        val popFlags = io.github.nativeview.host.generated.NvRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS
+        var frame = 0L
+
+        // Frame 1: closed; focus background opener (2).
+        val s1 = TestScene(capacity = 12, frameId = ++frame)
+            .node(1, 0, 0f, 0f, 400f, 300f)
+            .node(2, 1, 10f, 10f, 80f, 30f).focusable(2)
+            .node(3, 1, 40f, 40f, 280f, 200f).hiddenOverlay(3)
+            .node(4, 3, 10f, 10f, 100f, 30f)
+            .node(5, 3, 40f, 40f, 160f, 100f).hiddenOverlay(5)
+            .node(6, 5, 10f, 10f, 100f, 30f)
+            .node(7, 3, 120f, 20f, 100f, 60f).hiddenOverlay(7)
+            .node(8, 7, 10f, 10f, 80f, 24f)
+        apply(s1)
+        assertTrue(renderer.focusNode(s1.id(2)))
+        assertEquals(s1.id(2), renderer.nodeIdOf(root.findFocus()))
+
+        fun delta(
+            outerOpen: Boolean,
+            innerOpen: Boolean,
+            popOpen: Boolean,
+            removeBgOpener: Boolean = false,
+            dirty: IntArray,
+            removed: IntArray = IntArray(0),
+        ): TestScene {
+            val s = TestScene(capacity = 12, frameId = ++frame)
+                .node(1, 0, 0f, 0f, 400f, 300f)
+            if (!removeBgOpener) s.node(2, 1, 10f, 10f, 80f, 30f).focusable(2)
+            s.node(3, 1, 40f, 40f, 280f, 200f)
+                .node(4, 3, 10f, 10f, 100f, 30f)
+                .node(5, 3, 40f, 40f, 160f, 100f)
+                .node(6, 5, 10f, 10f, 100f, 30f)
+                .node(7, 3, 120f, 20f, 100f, 60f)
+                .node(8, 7, 10f, 10f, 80f, 24f)
+            if (outerOpen) s.overlay(3, 40f, 40f, 280f, 200f, modalFlags, 2).focusable(4) else s.hiddenOverlay(3)
+            if (innerOpen) s.overlay(5, 80f, 80f, 160f, 100f, modalFlags, 2).focusable(6) else s.hiddenOverlay(5)
+            if (popOpen) s.overlay(7, 160f, 60f, 100f, 60f, popFlags, 1).focusable(8) else s.hiddenOverlay(7)
+            val topModal = if (innerOpen) 5 else if (outerOpen) 3 else 0
+            s.facts(closeTarget = if (popOpen) 7 else topModal, topmostModal = topModal)
+            s.dirty = dirty
+            for (r in removed) s.removed.add(r)
+            return s
+        }
+
+        // 1. Open outer modal -> traps into node 4.
+        val s2 = delta(outerOpen = true, innerOpen = false, popOpen = false, dirty = intArrayOf(1, 3, 4))
+        apply(s2)
+        assertEquals("outer modal traps focus into node 4", s2.id(4), renderer.nodeIdOf(root.findFocus()))
+
+        // 2. Open nested inner modal -> traps into node 6; closing inner restores node 4.
+        val s3 = delta(outerOpen = true, innerOpen = true, popOpen = false, dirty = intArrayOf(3, 5, 6))
+        apply(s3)
+        assertEquals("nested modal traps focus into node 6", s3.id(6), renderer.nodeIdOf(root.findFocus()))
+        val s4 = delta(outerOpen = true, innerOpen = false, popOpen = false, dirty = intArrayOf(3, 5, 6))
+        apply(s4)
+        assertEquals("closing nested modal restores outer modal opener", s4.id(4), renderer.nodeIdOf(root.findFocus()))
+
+        // 3. Popover inside outer modal is in active layer; focusing node 8 and closing restores node 4.
+        val s5 = delta(outerOpen = true, innerOpen = false, popOpen = true, dirty = intArrayOf(3, 7, 8))
+        apply(s5)
+        assertTrue(renderer.focusNode(s5.id(8)))
+        assertEquals(s5.id(8), renderer.nodeIdOf(root.findFocus()))
+        val s6 = delta(outerOpen = true, innerOpen = false, popOpen = false, dirty = intArrayOf(3, 7, 8))
+        apply(s6)
+        assertEquals("closing popover inside modal restores modal opener", s6.id(4), renderer.nodeIdOf(root.findFocus()))
+
+        // 4. Closing outer modal restores background opener (node 2).
+        val s7 = delta(outerOpen = false, innerOpen = false, popOpen = false, dirty = intArrayOf(1, 3, 4))
+        apply(s7)
+        assertEquals("closing outer modal restores background opener", s7.id(2), renderer.nodeIdOf(root.findFocus()))
+
+        // 5. Reopen outer modal, remove background opener (node 2), then close outer modal -> blurs cleanly.
+        val s8 = delta(outerOpen = true, innerOpen = false, popOpen = false, dirty = intArrayOf(1, 3, 4))
+        apply(s8)
+        assertEquals(s8.id(4), renderer.nodeIdOf(root.findFocus()))
+        val s9 = delta(
+            outerOpen = false,
+            innerOpen = false,
+            popOpen = false,
+            removeBgOpener = true,
+            dirty = intArrayOf(1, 3, 4),
+            removed = intArrayOf(s8.id(2)),
+        )
+        apply(s9)
+        assertEquals("closing modal whose opener was removed blurs", 0, renderer.nodeIdOf(root.findFocus()))
+    }
+
+    @Test
     fun scrollAxesSelectTheScrollViewAndSwitchingRecreatesIt() {
         apply(scene(1, axes = NvTables.Values.ScrollAxes.VERTICAL))
         val s = scene(2, axes = NvTables.Values.ScrollAxes.HORIZONTAL).also { it.dirty = intArrayOf(6) }

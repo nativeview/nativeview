@@ -268,6 +268,104 @@ class NvTopLayerPortalComposeTest {
         assertEquals(0, ctrl.focusedNodeId, "unfocusable node must be pruned from focusedNodeId on frame capture")
     }
 
+    @Test
+    fun overlayFocusContractHandlesNestedModalsPopoverInsideModalAndRemovedOpener() {
+        val sent = ArrayList<ByteArray>()
+        val modalFlags = NvRuntimeAbi.OVERLAY_FLAG_MODAL or
+            NvRuntimeAbi.OVERLAY_FLAG_BACKDROP_SCRIM or
+            NvRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS
+        val popFlags = NvRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS
+        var frame = 0L
+        var outerOpen = false
+        var innerOpen = false
+        var popOpen = false
+        var removeOpener = false
+        var traverseTarget = 0
+
+        val id = { idx: Int -> (1 shl 24) or idx }
+        val opener = id(2)
+        val outerBtn = id(4)
+        val innerBtn = id(6)
+        val popBtn = id(8)
+
+        val ctrl = NvSurfaceController(
+            fakeHost(
+                sent,
+                focusTraverseFn = { _, dir, _ ->
+                    if (dir == NvRuntimeAbi.FOCUS_DIR_FIRST) traverseTarget to 0 else 0 to NvRuntimeAbi.FOCUS_TRAVERSE_OUT_TRAPPED
+                },
+            ) {
+                val s = TestScene(capacity = 12, frameId = ++frame)
+                    .node(1, 0, 0f, 0f, 400f, 300f)
+                if (!removeOpener) s.node(2, 1, 10f, 10f, 80f, 30f).focusable(2)
+                s.node(3, 1, 40f, 40f, 280f, 200f)
+                    .node(4, 3, 10f, 10f, 100f, 30f)
+                    .node(5, 3, 40f, 40f, 160f, 100f)
+                    .node(6, 5, 10f, 10f, 100f, 30f)
+                    .node(7, 3, 120f, 20f, 100f, 60f)
+                    .node(8, 7, 10f, 10f, 80f, 24f)
+                if (outerOpen) s.overlay(3, 40f, 40f, 280f, 200f, modalFlags, 2).focusable(4) else s.hiddenOverlay(3)
+                if (innerOpen) s.overlay(5, 80f, 80f, 160f, 100f, modalFlags, 2).focusable(6) else s.hiddenOverlay(5)
+                if (popOpen) s.overlay(7, 160f, 60f, 100f, 60f, popFlags, 1).focusable(8) else s.hiddenOverlay(7)
+                val topModal = if (innerOpen) 5 else if (outerOpen) 3 else 0
+                s.facts(closeTarget = if (popOpen) 7 else topModal, topmostModal = topModal)
+                s
+            },
+        )
+        ctrl.render()
+        ctrl.focusChanged(opener, true)
+        assertEquals(opener, ctrl.focusedNodeId)
+
+        // 1. Open outer modal -> traps into outerBtn.
+        outerOpen = true
+        traverseTarget = outerBtn
+        ctrl.render()
+        assertEquals(outerBtn, ctrl.focusedNodeId, "opening outer modal traps focus")
+
+        // 2. Open nested inner modal -> traps into innerBtn; closing inner restores outerBtn.
+        innerOpen = true
+        traverseTarget = innerBtn
+        ctrl.render()
+        assertEquals(innerBtn, ctrl.focusedNodeId, "nested modal traps focus into itself")
+        innerOpen = false
+        ctrl.render()
+        assertEquals(outerBtn, ctrl.focusedNodeId, "closing nested modal restores opener in outer modal")
+
+        // 3. Popover inside outer modal stays in active layer; focusing popBtn and closing restores outerBtn.
+        popOpen = true
+        ctrl.render()
+        ctrl.focusChanged(popBtn, true)
+        assertEquals(popBtn, ctrl.focusedNodeId)
+        popOpen = false
+        ctrl.render()
+        assertEquals(outerBtn, ctrl.focusedNodeId, "closing popover inside modal restores modal opener")
+
+        // 4. Closing both nested modals at once restores background opener.
+        innerOpen = true
+        traverseTarget = innerBtn
+        ctrl.render()
+        assertEquals(innerBtn, ctrl.focusedNodeId)
+        outerOpen = false
+        innerOpen = false
+        ctrl.render()
+        assertEquals(opener, ctrl.focusedNodeId, "closing both nested modals at once restores background opener")
+
+        // 5. Reopen outer modal, remove background opener, close outer modal -> blurs cleanly with Blur event.
+        outerOpen = true
+        traverseTarget = outerBtn
+        ctrl.render()
+        assertEquals(outerBtn, ctrl.focusedNodeId)
+        sent.clear()
+        outerOpen = false
+        removeOpener = true
+        ctrl.render()
+        assertEquals(0, ctrl.focusedNodeId, "closing modal whose opener was removed blurs")
+        assertEquals(1, sent.size)
+        val blur = EventRingReader().attach(sent[0])
+        assertEquals(NvAbi.INTERACTION_EVENT_BLUR, blur.event(0))
+        assertEquals(outerBtn, blur.node(0))
+    }
+
     private fun fakeHost(
         sent: MutableList<ByteArray>,
         hit: () -> Long = { 0L },

@@ -148,6 +148,16 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         apply(s, surface);
     }
 
+    @Override
+    public void afterFrame(RuntimeSurface surface) {
+        afterFrame((FrameHost) surface);
+    }
+
+    /** Completes deferred overlay focus trapping once the runtime frame lock is released. */
+    public void afterFrame(FrameHost surface) {
+        overlayLayer.afterFrame(surface, this);
+    }
+
     /** Applies frame {@code s}; {@code surface} serves its resources and receives the input. */
     public void apply(SceneReader s, FrameHost surface) {
         final int relation = s.relationTo(lastFrameId, lastEpoch);
@@ -160,6 +170,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             for (NvViewNode n : nodes.values()) n.boundPass = n.sizedPass = 0;
         }
         reconciling = true;
+        final int focusedBefore = nodeIdOf(root.findFocus());
         tables.bind(s);
         final boolean componentsRebound = components.bind(s);
         components.notifyReconcile(true);
@@ -170,7 +181,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
                 if (s.sceneEpoch() != lastEpoch) clear();
                 applyAll(s, surface, forceDensity);
             }
-            overlayLayer.reconcile(s, nodes, surface, density);
+            overlayLayer.reconcile(s, nodes, surface, density, focusedBefore, this);
             applyScrollOffsets(s);
             lastFrameId = s.frameId();
             lastEpoch = s.sceneEpoch();

@@ -225,6 +225,16 @@ public final class OverlaySlab implements TopLayerTree {
 
     // ---- policy ------------------------------------------------------------------------------
 
+    /** The captured {@code topmost_modal} fact ({@code 0}: none). */
+    public int topmostModal() {
+        return topmostModal;
+    }
+
+    /** Whether {@code node} takes focus and input: no modal, or within the topmost modal or an overlay above it. */
+    public boolean inActiveLayer(int node, TopLayerTree tree) {
+        return inActiveLayer(items, count, indexOf(items, count, topmostModal), node, tree);
+    }
+
     /** Index of open overlay {@code nodeId}, or {@code -1}. */
     public int find(int nodeId) {
         if (nodeId == 0) return -1;

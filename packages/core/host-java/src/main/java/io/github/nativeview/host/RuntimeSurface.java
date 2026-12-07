@@ -38,6 +38,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     /** Receives each new frame while the scene is acquired. */
     public interface FrameConsumer {
         void onFrame(SceneReader scene, RuntimeSurface surface);
+        default void afterFrame(RuntimeSurface surface) {}
     }
 
     /** Receives raw {@code NV0V} v2 outbound batches drained from the attached app (read via {@link EventRingReader}). */
@@ -538,6 +539,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
             buffers.detachAndReleaseScene(handle);
             inFrame = false;
         }
+        if (ok && handle != 0L && !closeAfterFrame) consumer.afterFrame(this);
         drainEmittedIfListening();
         return ok;
     }

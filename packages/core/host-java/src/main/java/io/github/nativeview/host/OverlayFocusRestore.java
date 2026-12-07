@@ -1,0 +1,367 @@
+package io.github.nativeview.host;
+
+import java.util.Arrays;
+
+/**
+ * Top-layer focus bookkeeping matching {@code nv::host::OverlayFocusRestore} identically: remembers
+ * the element focused when each overlay opened (its opener), hands focus back to it when that
+ * overlay closes with focus inside (nested overlays included), and traps focus into the topmost
+ * modal.
+ *
+ * <p>Call {@link #update} after every sync with the synced overlays and the focus before the sync;
+ * call {@link #settle} once the outermost sync finishes. Allocation-free after warm-up (primitive
+ * arrays, packed {@code long} step).
+ */
+public final class OverlayFocusRestore {
+    /** Focus stays where it is. */
+    public static final int ACTION_KEEP = 0;
+    /** Focus {@link #stepNode(long)} (a closed overlay's live, active opener). */
+    public static final int ACTION_RESTORE = 1;
+    /** Step focus into the topmost modal; if still outside the active layer, blur. */
+    public static final int ACTION_TRAP = 2;
+    /** Clear node focus: it sat inside a closed overlay (or was removed) with no modal open. */
+    public static final int ACTION_BLUR = 3;
+
+    /** Host callbacks for {@link #settleHost} / {@link #completePendingTrap} (shared by Android Views & Compose). */
+    public interface FocusHost {
+        int focusedNode();
+        boolean focusNode(int nodeId);
+        void clearFocus();
+        int focusTraverseFirst(int[] outTarget, int[] outFlags);
+    }
+
+    /** Tree queries {@link #settle} needs (generation-checked in {@link SceneTree}). */
+    public interface FocusTree extends TopLayerTree {
+        boolean isLive(int node);
+    }
+
+    /** Reusable {@link FocusTree} backed directly by an attached {@link SceneReader}. */
+    public static final class SceneTree implements FocusTree {
+        private SceneReader scene;
+
+        public SceneTree() {}
+
+        public SceneTree(SceneReader scene) {
+            this.scene = scene;
+        }
+
+        public SceneTree bind(SceneReader scene) {
+            this.scene = scene;
+            return this;
+        }
+
+        @Override
+        public boolean isLive(int node) {
+            return node != 0 && scene != null && scene.resolve(node) > 0;
+        }
+
+        @Override
+        public boolean isWithin(int node, int ancestor) {
+            if (node == 0 || ancestor == 0 || scene == null) return false;
+            int id = node;
+            final int cap = scene.nodeCapacity();
+            for (int hops = 0; id != 0 && hops <= cap; hops++) {
+                final int idx = scene.resolve(id);
+                if (idx <= 0) return false;
+                if (id == ancestor) return true;
+                if (idx == 1) return false;
+                id = scene.parent(idx);
+            }
+            return false;
+        }
+    }
+
+    private int[] openOverlays = new int[4];
+    private int[] openOpeners = new int[4];
+    private int openCount;
+
+    private int[] closedOverlays = new int[4];
+    private int[] closedOpeners = new int[4];
+    private int closedCount;
+
+    private int focusedBefore;
+    private boolean pending;
+    private int focusModal;
+    private int pendingTrapModal;
+    private boolean settlingFocus;
+    private final int[] targetOut = new int[1];
+    private final int[] flagsOut = new int[1];
+    private final SceneTree sceneTree = new SceneTree();
+
+    /** Packs {@code (node << 32) | action}. */
+    public static long step(int action, int node) {
+        return (((long) node) << 32) | (action & 0xFFFFFFFFL);
+    }
+
+    public static int stepAction(long step) {
+        return (int) step;
+    }
+
+    public static int stepNode(long step) {
+        return (int) (step >>> 32);
+    }
+
+    /** Opener focus returns to when the topmost tracked overlay closes ({@code 0}: none). */
+    public int opener() {
+        return openCount == 0 ? 0 : openOpeners[openCount - 1];
+    }
+
+    public void clear() {
+        openCount = 0;
+        closedCount = 0;
+        focusedBefore = 0;
+        pending = false;
+        focusModal = 0;
+        pendingTrapModal = 0;
+    }
+
+    /**
+     * Runs {@link #update} + {@link #settle} and applies Restore / Blur / Trap through {@code host}
+     * (matching C++ {@code nv::host::settle_overlay_focus}); defers the modal trap when
+     * {@code focusTraverseFirst} returns {@code STATUS_BUSY} until {@link #completePendingTrap}.
+     */
+    public void settleHost(SceneReader scene, int focusedBeforeSync, FocusHost host) {
+        if (settlingFocus) return;
+        settlingFocus = true;
+        pendingTrapModal = 0;
+        try {
+            final OverlaySlab ov = scene.overlays();
+            update(ov, focusedBeforeSync);
+            final int focusedNow = host.focusedNode();
+            final long step = settle(scene, focusedNow);
+            final int nextModal = ov.topmostModal();
+            final boolean modalChanged = nextModal != focusModal;
+            focusModal = nextModal;
+            switch (stepAction(step)) {
+                case ACTION_RESTORE:
+                    host.focusNode(stepNode(step));
+                    return;
+                case ACTION_BLUR:
+                    host.clearFocus();
+                    return;
+                case ACTION_TRAP:
+                    if (!modalChanged && focusedNow == 0) return;
+                    trapInModal(scene, nextModal, host);
+                    return;
+                default:
+                    return;
+            }
+        } finally {
+            settlingFocus = false;
+        }
+    }
+
+    /** Completes a modal trap deferred while {@code RuntimeSurface.inFrame} was active. */
+    public void completePendingTrap(FocusHost host) {
+        final int modal = pendingTrapModal;
+        if (modal == 0 || settlingFocus) return;
+        pendingTrapModal = 0;
+        settlingFocus = true;
+        try {
+            trapInModal(null, modal, host);
+        } finally {
+            settlingFocus = false;
+        }
+    }
+
+    private void trapInModal(SceneReader scene, int modal, FocusHost host) {
+        targetOut[0] = 0;
+        flagsOut[0] = 0;
+        final int st = host.focusTraverseFirst(targetOut, flagsOut);
+        if (st == io.github.nativeview.host.generated.NvRuntimeAbi.STATUS_BUSY) {
+            pendingTrapModal = modal;
+            clearIfInactive(scene, host);
+            return;
+        }
+        int target = st == io.github.nativeview.host.generated.NvRuntimeAbi.STATUS_OK ? targetOut[0] : 0;
+        if (st == io.github.nativeview.host.generated.NvRuntimeAbi.STATUS_UNSUPPORTED && scene != null) {
+            target = firstFocusableInActiveLayer(scene);
+        }
+        if (target != 0 && host.focusNode(target)) return;
+        clearIfInactive(scene, host);
+    }
+
+    private void clearIfInactive(SceneReader scene, FocusHost host) {
+        final int cur = host.focusedNode();
+        if (cur == 0) return;
+        if (scene != null) {
+            try {
+                if (scene.overlays().inActiveLayer(cur, sceneTree.bind(scene))) return;
+            } finally {
+                sceneTree.bind(null);
+            }
+        }
+        host.clearFocus();
+    }
+
+    /** Records overlays opened and closed against {@code overlays}. */
+    public void update(OverlaySlab overlays, int focusedBeforeSync) {
+        if (!pending) focusedBefore = focusedBeforeSync;
+        pending = true;
+        for (int i = openCount - 1; i >= 0; i--) {
+            if (overlays.find(openOverlays[i]) >= 0) continue;
+            pushClosed(openOverlays[i], openOpeners[i]);
+            removeOpenAt(i);
+        }
+        final int n = overlays.count();
+        for (int i = 0; i < n; i++) {
+            final int ov = overlays.nodeId(i);
+            if (!hasOpen(ov)) pushOpen(ov, focusedBefore);
+        }
+    }
+
+    /** Records overlays opened and closed against raw overlay ids {@code openIds[0..count)} (for tests). */
+    public void updateIds(int[] openIds, int count, int focusedBeforeSync) {
+        if (!pending) focusedBefore = focusedBeforeSync;
+        pending = true;
+        for (int i = openCount - 1; i >= 0; i--) {
+            if (containsId(openIds, count, openOverlays[i])) continue;
+            pushClosed(openOverlays[i], openOpeners[i]);
+            removeOpenAt(i);
+        }
+        for (int i = 0; i < count; i++) {
+            final int ov = openIds[i];
+            if (!hasOpen(ov)) pushOpen(ov, focusedBefore);
+        }
+    }
+
+    /** Computes the packed focus step against a live, attached {@link SceneReader}. */
+    public long settle(SceneReader scene, int focused) {
+        final OverlaySlab ov = scene.overlays();
+        final SceneTree tree = sceneTree.bind(scene);
+        try {
+            return settleRaw(ov.topmostModal(), ov, focused, tree);
+        } finally {
+            tree.bind(null);
+        }
+    }
+
+    /** Computes the packed focus step against explicit policy state and tree (tests / custom trees). */
+    public long settleRaw(int topmostModal, OverlaySlab overlays, int focused, FocusTree tree) {
+        for (int i = 0; i < openCount; i++) {
+            openOpeners[i] = resolveOpener(openOpeners[i], tree);
+        }
+        final int before = focusedBefore;
+        final int heldIdx = closedHoldingIndex(before, tree);
+        final boolean lost = heldIdx >= 0 || before == 0 || !tree.isLive(before);
+        final int targetOpener = heldIdx >= 0
+                ? resolveOpener(closedOpeners[heldIdx], tree)
+                : (closedCount == 0 ? 0 : resolveOpener(closedOpeners[closedCount - 1], tree));
+
+        long result = step(ACTION_KEEP, 0);
+        if (closedCount > 0 && lost && isUsable(targetOpener, overlays, tree)) {
+            result = step(ACTION_RESTORE, targetOpener);
+        } else if (!isUsable(focused, overlays, tree)) {
+            if (topmostModal != 0) {
+                result = step(ACTION_TRAP, 0);
+            } else if (focused != 0) {
+                result = step(ACTION_BLUR, 0);
+            }
+        }
+
+        pending = false;
+        focusedBefore = 0;
+        closedCount = 0;
+        return result;
+    }
+
+    /**
+     * Fallback first focusable node inside the active layer (topmost modal and overlays painted
+     * above it) in scene DFS order, used only when {@link FrameHost#focusTraverse} is unsupported.
+     */
+    public static int firstFocusableInActiveLayer(SceneReader scene) {
+        final OverlaySlab ov = scene.overlays();
+        final int modal = ov.topmostModal();
+        if (modal == 0) return 0;
+        final int modalPos = ov.find(modal);
+        if (modalPos < 0) return 0;
+        for (int i = modalPos; i < ov.count(); i++) {
+            final int found = findFocusableDfs(scene, ov.nodeId(i), 0);
+            if (found != 0) return found;
+        }
+        return 0;
+    }
+
+    private static int findFocusableDfs(SceneReader scene, int nodeId, int depth) {
+        if (depth > scene.nodeCapacity()) return 0;
+        final int idx = scene.resolve(nodeId);
+        if (idx <= 0) return 0;
+        if (scene.facts().focusableAt(idx) != 0) return nodeId;
+        final int count = scene.childCount(idx);
+        for (int k = 0; k < count; k++) {
+            final int found = findFocusableDfs(scene, scene.childId(idx, k), depth + 1);
+            if (found != 0) return found;
+        }
+        return 0;
+    }
+
+    private boolean isUsable(int node, OverlaySlab overlays, FocusTree tree) {
+        return node != 0
+                && tree.isLive(node)
+                && closedHoldingIndex(node, tree) < 0
+                && overlays.inActiveLayer(node, tree);
+    }
+
+    private int closedHoldingIndex(int node, FocusTree tree) {
+        if (node == 0) return -1;
+        for (int i = 0; i < closedCount; i++) {
+            if (tree.isWithin(node, closedOverlays[i])) return i;
+        }
+        return -1;
+    }
+
+    private int resolveOpener(int opener, FocusTree tree) {
+        int cur = opener;
+        for (int hops = 0; hops <= closedCount; hops++) {
+            final int idx = closedHoldingIndex(cur, tree);
+            if (idx < 0) break;
+            cur = closedOpeners[idx];
+        }
+        return cur;
+    }
+
+    private boolean hasOpen(int overlay) {
+        for (int i = 0; i < openCount; i++) {
+            if (openOverlays[i] == overlay) return true;
+        }
+        return false;
+    }
+
+    private static boolean containsId(int[] ids, int count, int target) {
+        for (int i = 0; i < count; i++) {
+            if (ids[i] == target) return true;
+        }
+        return false;
+    }
+
+    private void pushOpen(int overlay, int opener) {
+        if (openCount == openOverlays.length) {
+            final int next = openOverlays.length * 2;
+            openOverlays = Arrays.copyOf(openOverlays, next);
+            openOpeners = Arrays.copyOf(openOpeners, next);
+        }
+        openOverlays[openCount] = overlay;
+        openOpeners[openCount] = opener;
+        openCount++;
+    }
+
+    private void removeOpenAt(int index) {
+        final int tail = openCount - index - 1;
+        if (tail > 0) {
+            System.arraycopy(openOverlays, index + 1, openOverlays, index, tail);
+            System.arraycopy(openOpeners, index + 1, openOpeners, index, tail);
+        }
+        openCount--;
+    }
+
+    private void pushClosed(int overlay, int opener) {
+        if (closedCount == closedOverlays.length) {
+            final int next = closedOverlays.length * 2;
+            closedOverlays = Arrays.copyOf(closedOverlays, next);
+            closedOpeners = Arrays.copyOf(closedOpeners, next);
+        }
+        closedOverlays[closedCount] = overlay;
+        closedOpeners[closedCount] = opener;
+        closedCount++;
+    }
+}

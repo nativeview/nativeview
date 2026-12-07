@@ -352,4 +352,105 @@ final class NvTopLayerPortalTests: XCTestCase {
         ctrl.scenePointers.sample(0, kind: .mouse, at: CGPoint(x: 350, y: 250), ended: true, button: 0)
         XCTAssertEqual(ctrl.focusedNodeId, 0)
     }
+
+    func testNestedModalsPopoverInsideModalAndRemovedOpener() {
+        var b = SceneBuilder()
+        let root = b.node(rect: CGRect(x: 0, y: 0, width: 400, height: 300))
+        let opener = b.node(parent: root, rect: CGRect(x: 10, y: 10, width: 80, height: 30))
+        let outerModal = b.node(parent: root, rect: CGRect(x: 40, y: 40, width: 280, height: 200))
+        let outerBtn = b.node(parent: outerModal, rect: CGRect(x: 50, y: 50, width: 100, height: 30))
+        let innerModal = b.node(parent: outerModal, rect: CGRect(x: 80, y: 80, width: 160, height: 100))
+        let innerBtn = b.node(parent: innerModal, rect: CGRect(x: 90, y: 90, width: 100, height: 30))
+        let popover = b.node(parent: outerModal, rect: CGRect(x: 160, y: 60, width: 100, height: 60))
+        let popBtn = b.node(parent: popover, rect: CGRect(x: 170, y: 70, width: 80, height: 24))
+        b.setChildren(root, [opener, outerModal])
+        b.setChildren(outerModal, [outerBtn, innerModal, popover])
+        b.setChildren(innerModal, [innerBtn])
+        b.setChildren(popover, [popBtn])
+        b.focusable = [opener.raw]
+        MockRuntime.shared.scene = b
+        let ctrl = try! NvSurfaceController(getInterface: nil, runtimeApi: MockRuntime.api, textMeasurer: nil)
+        ctrl.pump()
+
+        let pump = {
+            MockRuntime.shared.scene = b
+            MockRuntime.shared.frameId += 1
+            ctrl.pump()
+        }
+
+        // Focus background opener.
+        MockRuntime.shared.hitResult = opener.raw
+        ctrl.focusOnPress(at: CGPoint(x: 20, y: 20))
+        XCTAssertEqual(ctrl.focusedNodeId, opener.raw)
+
+        // 1. Open outer modal -> traps into outerBtn.
+        b.addOverlay(outerModal, rect: CGRect(x: 40, y: 40, width: 280, height: 200), flags: modalFlags, layer: 2)
+        b.focusable = [opener.raw, outerBtn.raw]
+        MockRuntime.shared.focusTraverseHandler = { _, dir, _ in
+            dir == UInt8(NV_FOCUS_DIR_FIRST) ? (outerBtn.raw, 0) : (0, UInt32(NV_FOCUS_TRAVERSE_OUT_TRAPPED))
+        }
+        pump()
+        XCTAssertEqual(ctrl.focusedNodeId, outerBtn.raw)
+
+        // 2. Nested modal opens on top of outer modal -> traps into innerBtn; closing inner restores outerBtn.
+        b.addOverlay(innerModal, rect: CGRect(x: 80, y: 80, width: 160, height: 100), flags: modalFlags, layer: 2)
+        b.focusable = [opener.raw, outerBtn.raw, innerBtn.raw]
+        MockRuntime.shared.focusTraverseHandler = { _, dir, _ in
+            dir == UInt8(NV_FOCUS_DIR_FIRST) ? (innerBtn.raw, 0) : (0, UInt32(NV_FOCUS_TRAVERSE_OUT_TRAPPED))
+        }
+        pump()
+        XCTAssertEqual(ctrl.focusedNodeId, innerBtn.raw, "nested modal traps focus into itself")
+
+        b.overlays = [b.overlays[0]]
+        b.focusable = [opener.raw, outerBtn.raw]
+        pump()
+        XCTAssertEqual(ctrl.focusedNodeId, outerBtn.raw, "closing nested modal restores its opener in outer modal")
+
+        // 3. Popover inside outer modal is in the active layer; focusing inside it and closing restores outerBtn.
+        let popFlags = UInt16(NV_OVERLAY_FLAG_LIGHT_DISMISS)
+        b.addOverlay(popover, rect: CGRect(x: 160, y: 60, width: 100, height: 60), flags: popFlags, layer: 1)
+        b.focusable = [opener.raw, outerBtn.raw, popBtn.raw]
+        pump()
+        XCTAssertEqual(ctrl.focusedNodeId, outerBtn.raw)
+        MockRuntime.shared.hitResult = popBtn.raw
+        ctrl.focusOnPress(at: CGPoint(x: 180, y: 80))
+        XCTAssertEqual(ctrl.focusedNodeId, popBtn.raw, "popover inside modal accepts focus in active layer")
+        b.overlays = [b.overlays[0]]
+        b.focusable = [opener.raw, outerBtn.raw]
+        pump()
+        XCTAssertEqual(ctrl.focusedNodeId, outerBtn.raw, "closing popover inside modal restores outer modal opener")
+
+        // 4. Closing both nested modals at once restores the original background opener.
+        b.addOverlay(innerModal, rect: CGRect(x: 80, y: 80, width: 160, height: 100), flags: modalFlags, layer: 2)
+        b.focusable = [opener.raw, outerBtn.raw, innerBtn.raw]
+        MockRuntime.shared.focusTraverseHandler = { _, dir, _ in
+            dir == UInt8(NV_FOCUS_DIR_FIRST) ? (innerBtn.raw, 0) : (0, UInt32(NV_FOCUS_TRAVERSE_OUT_TRAPPED))
+        }
+        pump()
+        XCTAssertEqual(ctrl.focusedNodeId, innerBtn.raw)
+        b.overlays = []
+        b.focusable = [opener.raw]
+        pump()
+        XCTAssertEqual(ctrl.focusedNodeId, opener.raw, "closing both nested modals at once restores outer opener")
+
+        // 5. Reopen outer modal, remove its opener, then close outer modal -> blurs cleanly with Blur event.
+        b.addOverlay(outerModal, rect: CGRect(x: 40, y: 40, width: 280, height: 200), flags: modalFlags, layer: 2)
+        b.focusable = [opener.raw, outerBtn.raw]
+        MockRuntime.shared.focusTraverseHandler = { _, dir, _ in
+            dir == UInt8(NV_FOCUS_DIR_FIRST) ? (outerBtn.raw, 0) : (0, UInt32(NV_FOCUS_TRAVERSE_OUT_TRAPPED))
+        }
+        pump()
+        XCTAssertEqual(ctrl.focusedNodeId, outerBtn.raw)
+
+        b.overlays = []
+        b.rows[opener.index].flags = 0
+        b.setChildren(root, [outerModal])
+        b.focusable = []
+        let mark = MockRuntime.shared.dispatched.count
+        pump()
+        XCTAssertEqual(ctrl.focusedNodeId, 0, "closing modal whose opener was removed blurs")
+        let evs = MockRuntime.shared.dispatched[mark...].flatMap { $0 }
+        XCTAssertEqual(evs.map(\.kind), [.blur])
+        XCTAssertEqual(evs.map(\.nodeId), [outerBtn.raw])
+    }
 }

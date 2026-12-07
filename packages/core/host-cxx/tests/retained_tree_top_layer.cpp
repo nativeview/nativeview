@@ -11,6 +11,7 @@
 
 #include "check.h"
 #include "nv/host/testing/recorder.hpp"
+#include "nv/host/testing/top_layer_scene.hpp"
 #include "nv/host/top_layer_scene.hpp"
 
 namespace {
@@ -190,6 +191,52 @@ void test_scene_tree_anchor_and_press() {
   CHECK(policy.press_outcome(out_x, ov.y, 2u, tree) == (PressResult{PressOutcome::LightDismiss, 4u, false}));
   CHECK(policy.press_outcome(out_x, ov.y, 5u, tree).outcome == PressOutcome::Inside);
   CHECK(policy.press_outcome(ov.x + 1.0f, ov.y + 1.0f, 0u, tree).outcome == PressOutcome::Inside);
+
+  // Changing only `anchor_node_id` (via `anchor_id`) must re-deliver `set_top_layers`.
+  guard.reset();
+  const int calls_before = h.rec.top_layer_calls;
+  h.w.set_str(2u, NV_TABLE_DEBUG_ID_DESC, NV_TABLE_DEBUG_ID_ID, "card_anchor");
+  h.w.set_str(4u, NV_TABLE_OVERLAY_DESC, NV_TABLE_OVERLAY_ANCHOR_ID, "card_anchor");
+  CHECK(h.submit());
+  (void)h.sync();
+  CHECK(h.rec.top_layer_calls == calls_before + 1);
+  CHECK(h.rec.layers.size() == 1u && h.rec.layers[0].item.anchor_node_id == 2u);
+}
+
+void test_modal_focus_contract() {
+  using S = testing::TopLayerScene;
+  Harness h;
+  CHECK(h.host != nullptr);
+  if (!h.host) return;
+  S::mount(h.w);
+  S::mount_nested(h.w);
+  OverlayFocusRestore modal_focus;
+  uint32_t focused = 0u;
+  auto flush = [&] {
+    CHECK(h.submit());
+    const uint32_t before = focused;
+    (void)h.sync();
+    modal_focus.update(h.tree.top_layer(), before);
+    settle_overlay_focus(
+        h.host->runtime(), modal_focus, [&] { return focused; },
+        [&](uint32_t node) {
+          focused = node;
+          return true;
+        },
+        [&] {
+          uint32_t target = 0u, out_flags = 0u;
+          if (h.host->runtime().focus_traverse(0u, NV_FOCUS_DIR_FIRST, NV_FOCUS_TRAVERSE_SCROLL_INTO_VIEW, &target,
+                                               &out_flags) == NV_RUNTIME_OK &&
+              target != 0u) {
+            focused = target;
+          }
+          return true;
+        });
+  };
+  const char* failed = S::modal_focus_contract(
+      h.w, flush, [&] { return focused; }, [&](uint32_t node) { focused = node; });
+  CHECK(failed == nullptr);
+  if (failed != nullptr) fprintf(stderr, "retained_tree modal_focus_contract failed: %s\n", failed);
 }
 
 }  // namespace
@@ -198,6 +245,7 @@ int main() {
   test_keep_alive_close_and_reopen();
   test_unhoisted_open_overlay_nests_in_its_parent();
   test_scene_tree_anchor_and_press();
+  test_modal_focus_contract();
   if (g_failures != 0) {
     fprintf(stderr, "nv_host_retained_tree_top_layer_test: %d failure(s)\n", g_failures);
     return 1;

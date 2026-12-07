@@ -23,6 +23,7 @@ import io.github.nativeview.host.EventRingReader
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.KeySend
 import io.github.nativeview.host.NativeRuntime
+import io.github.nativeview.host.OverlayFocusRestore
 import io.github.nativeview.host.OverlaySlab
 import io.github.nativeview.host.RuntimeSurface
 import io.github.nativeview.host.SurfaceMeasure
@@ -129,14 +130,34 @@ class NvSurfaceController(
 
     init {
         host.setFrameListener { reader, resources ->
+            val focusedBefore = focusedNodeId
             NvSceneCapture.capture(reader, resources, scene, components)
+            overlayFocus.settleHost(reader, focusedBefore, overlayFocusHost)
             if (focusedNodeId != 0) {
                 val idx = reader.resolve(focusedNodeId)
-                if (idx < 0 || reader.facts().focusableAt(idx) == 0) {
-                    focusedNodeId = 0
-                }
+                if (idx < 0 || reader.facts().focusableAt(idx) == 0) setFocusedNode(0)
             }
         }
+        host.setAfterFrameListener { overlayFocus.completePendingTrap(overlayFocusHost) }
+    }
+
+    private fun setFocusedNode(next: Int) {
+        val prev = focusedNodeId
+        if (next == prev) return
+        focusedNodeId = next
+        host.send {
+            val ts = now()
+            if (prev != 0) it.blur(prev, ts)
+            if (next != 0) it.focus(next, ts)
+        }
+    }
+
+    private val overlayFocusHost = object : OverlayFocusRestore.FocusHost {
+        override fun focusedNode(): Int = focusedNodeId
+        override fun focusNode(nodeId: Int): Boolean { setFocusedNode(nodeId); return true }
+        override fun clearFocus() { setFocusedNode(0) }
+        override fun focusTraverseFirst(outTarget: IntArray, outFlags: IntArray): Int =
+            host.focusTraverse(0, NvRuntimeAbi.FOCUS_DIR_FIRST, NvRuntimeAbi.FOCUS_TRAVERSE_SCROLL_INTO_VIEW, outTarget, outFlags)
     }
 
     private fun dispatchEmittedBatch(batchBytes: ByteArray) {
@@ -390,11 +411,6 @@ class NvSurfaceController(
         return true
     }
 
-    /** Clears tracked focus without emitting an extra blur (e.g. when Compose clears focus on modal open). */
-    internal fun clearFocusedNode() {
-        focusedNodeId = 0
-    }
-
     /** The overlays one press light-dismisses, front to back (reused). */
     private val closes = CloseBatch()
     private val rawDispOut = IntArray(2)
@@ -402,6 +418,7 @@ class NvSurfaceController(
     private var rawPointerHandledRelease = false
     private val focusTargetOut = IntArray(1)
     private val focusFlagsOut = IntArray(1)
+    private val overlayFocus = OverlayFocusRestore()
     var focusedNodeId: Int = 0
         private set
 

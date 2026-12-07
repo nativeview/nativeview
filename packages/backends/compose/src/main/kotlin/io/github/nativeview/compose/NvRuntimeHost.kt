@@ -39,6 +39,9 @@ interface NvRuntimeHost : AutoCloseable, EventSink {
     /** Receives every new frame while it is acquired (resources readable only during the call). */
     fun setFrameListener(listener: (SceneReader, NvResourceLookup) -> Unit)
 
+    /** Optional hook invoked immediately after a frame is released (`inFrame == false`). */
+    fun setAfterFrameListener(listener: (() -> Unit)?) {}
+
     /** Receives raw `NV0V` v2 batches drained after renders, event dispatches, prop updates, and hot patches. */
     fun setEmittedEventListener(listener: ((ByteArray) -> Unit)?)
 
@@ -165,12 +168,24 @@ class NativeRuntimeHost(
 ) : NvRuntimeHost {
     private val surface = RuntimeSurface(surfaceId, widthDp, heightDp, density, ownerThread, frameScheduler)
 
+    private var afterFrameListener: (() -> Unit)? = null
+
     override fun setFrameListener(listener: (SceneReader, NvResourceLookup) -> Unit) {
-        surface.setFrameConsumer { scene, sf ->
-            listener(scene) { id ->
-                sf.resource(id)?.let { NvResource(sf.resourceKind(), it) }
+        surface.setFrameConsumer(object : RuntimeSurface.FrameConsumer {
+            override fun onFrame(scene: SceneReader, sf: RuntimeSurface) {
+                listener(scene) { id ->
+                    sf.resource(id)?.let { NvResource(sf.resourceKind(), it) }
+                }
             }
-        }
+
+            override fun afterFrame(sf: RuntimeSurface) {
+                afterFrameListener?.invoke()
+            }
+        })
+    }
+
+    override fun setAfterFrameListener(listener: (() -> Unit)?) {
+        afterFrameListener = listener
     }
 
     override fun setEmittedEventListener(listener: ((ByteArray) -> Unit)?) {

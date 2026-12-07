@@ -61,6 +61,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         @FunctionalInterface
         interface FrameListener {
             void onFrame(SceneReader scene, FrameHost host);
+            default void afterFrame(FrameHost host) {}
         }
 
         void setFrameListener(FrameListener listener);
@@ -161,9 +162,12 @@ public final class NvAndroidViewSurface extends FrameLayout {
         this.insetsBridge = new NvWindowInsetsBridge(this, density, (serviceId, eventId, payload) -> {
             if (!destroyed) backend.pushHostEvent(serviceId, eventId, payload);
         });
-        backend.setFrameListener((scene, host) -> {
-            renderer.apply(scene, host);
-            if (!destroyed && isAttachedToWindow()) back.update(renderer.closeTarget());
+        backend.setFrameListener(new SurfaceBackend.FrameListener() {
+            @Override public void onFrame(SceneReader scene, FrameHost host) {
+                renderer.apply(scene, host);
+                if (!destroyed && isAttachedToWindow()) back.update(renderer.closeTarget());
+            }
+            @Override public void afterFrame(FrameHost host) { renderer.afterFrame(host); }
         });
         backend.setTextMeasurer(new NvTextMeasurer());
         if (context != null) {

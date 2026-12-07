@@ -10,8 +10,10 @@ import android.widget.FrameLayout;
 
 import io.github.nativeview.host.CloseBatch;
 import io.github.nativeview.host.FrameHost;
+import io.github.nativeview.host.OverlayFocusRestore;
 import io.github.nativeview.host.OverlaySlab;
 import io.github.nativeview.host.SceneReader;
+import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 
@@ -43,8 +45,8 @@ final class NvOverlayLayer {
     private final List<View> desired = new ArrayList<>();
     private int modal;
     private int closeTarget;
-    /** Native focus before the modal opened, restored when it closes (if still attached). */
-    private View focusBeforeModal;
+    /** Shared top-layer focus bookkeeping (nested modals, popovers inside modals, removed openers). */
+    private final OverlayFocusRestore overlayFocus = new OverlayFocusRestore();
 
     NvOverlayLayer(Context context, FrameLayout root) {
         this.context = context;
@@ -106,7 +108,13 @@ final class NvOverlayLayer {
         }
     }
 
-    void reconcile(SceneReader s, Map<Integer, NvViewNode> nodes, FrameHost surface, float density) {
+    void reconcile(
+            SceneReader s,
+            Map<Integer, NvViewNode> nodes,
+            FrameHost surface,
+            float density,
+            int focusedBefore,
+            NvSceneRenderer renderer) {
         ensureMounted();
         desired.clear();
         int scrimIdx = 0;
@@ -176,20 +184,29 @@ final class NvOverlayLayer {
             }
         }
 
-        // Focus trap: entering a modal parks native focus outside the inert content and remembers
-        // it; leaving every modal hands it back (the runtime restores its own focus state).
-        if (nextModal != 0 && modal == 0) {
-            final View focused = root.findFocus();
-            focusBeforeModal = focused != null && !isWithin(focused, overlayRoot) ? focused : null;
-            contentRoot.clearFocus();
-        }
         setInert(contentRoot, nextModal != 0);
-        if (nextModal == 0 && modal != 0) {
-            final View restore = focusBeforeModal;
-            focusBeforeModal = null;
-            if (restore != null && restore.isAttachedToWindow() && restore.isShown()) restore.requestFocus();
-        }
         modal = nextModal;
+        overlayFocus.settleHost(s, focusedBefore, focusHost(surface, renderer));
+    }
+
+    /** Completes a deferred modal focus trap once {@code RuntimeSurface.inFrame} has cleared. */
+    void afterFrame(FrameHost surface, NvSceneRenderer renderer) {
+        overlayFocus.completePendingTrap(focusHost(surface, renderer));
+    }
+
+    private OverlayFocusRestore.FocusHost focusHost(FrameHost surface, NvSceneRenderer renderer) {
+        return new OverlayFocusRestore.FocusHost() {
+            @Override public int focusedNode() { return renderer.nodeIdOf(root.findFocus()); }
+            @Override public boolean focusNode(int nodeId) { return renderer.focusNode(nodeId); }
+            @Override public void clearFocus() {
+                final View focused = root.findFocus();
+                if (focused != null) focused.clearFocus();
+                contentRoot.clearFocus();
+            }
+            @Override public int focusTraverseFirst(int[] t, int[] f) {
+                return surface.focusTraverse(0, NvRuntimeAbi.FOCUS_DIR_FIRST, NvRuntimeAbi.FOCUS_TRAVERSE_SCROLL_INTO_VIEW, t, f);
+            }
+        };
     }
 
     void clear() {
@@ -199,7 +216,7 @@ final class NvOverlayLayer {
         overlayRoot.bind(null, null, 1f);
         modal = 0;
         closeTarget = 0;
-        focusBeforeModal = null;
+        overlayFocus.clear();
         setInert(contentRoot, false);
     }
 

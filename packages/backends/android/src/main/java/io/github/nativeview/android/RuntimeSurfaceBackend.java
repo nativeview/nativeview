@@ -12,7 +12,13 @@ final class RuntimeSurfaceBackend implements NvAndroidViewSurface.SurfaceBackend
 
     RuntimeSurfaceBackend(RuntimeSurface surface) { this.surface = surface; }
 
-    @Override public void setFrameListener(FrameListener l) { surface.setFrameConsumer(l::onFrame); }
+    @Override
+    public void setFrameListener(FrameListener l) {
+        surface.setFrameConsumer(l == null ? null : new RuntimeSurface.FrameConsumer() {
+            @Override public void onFrame(io.github.nativeview.host.SceneReader s, RuntimeSurface sf) { l.onFrame(s, sf); }
+            @Override public void afterFrame(RuntimeSurface sf) { l.afterFrame(sf); }
+        });
+    }
     @Override public void setEmittedEventConsumer(RuntimeSurface.EmittedEventConsumer c) { surface.setEmittedEventConsumer(c); }
     @Override public int attachApp(String p, boolean carry) { return surface.attachApp(p, carry); }
     @Override public int attachAppSymbol(String p, String s, boolean carry) { return surface.attachAppSymbol(p, s, carry); }

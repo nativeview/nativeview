@@ -163,7 +163,6 @@ fun NvSurface(
     LaunchedEffect(scene.topmostModal) {
         if (scene.topmostModal != 0) {
             focusManager.clearFocus(force = true)
-            controller.clearFocusedNode()
         }
     }
     Box(
