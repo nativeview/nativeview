@@ -9,10 +9,13 @@ use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexJustify};
 #[cfg(not(target_arch = "wasm32"))]
 use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{use_trait, Locale};
+use nativeview_reactive::CopyProp;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, TextAlign};
 use nativeview_tables::LayoutDirection;
-use nativeview_view::{AnyView, AriaProps, IntoTextProp, Node, Text};
+use nativeview_view::{
+    AnyView, AriaProps, IntoOptTextProp, IntoProp, IntoTextProp, Node, Prop, Text,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::actions::is_activation_key;
@@ -225,33 +228,42 @@ pub(crate) fn slider_thumb_style(
     )
 }
 
-/// Shared accessible compact toolbar button with reactive disabled state and cross-platform
-/// `Enter`/`Space` keyboard activation, used by `TimeTravelInspector` and `PrintPreview`.
-pub(crate) fn compact_toolbar_button<M>(
-    id: Option<String>,
+/// Shared accessible compact toolbar button with optional reactive disabled state, reactive
+/// label / `aria-label`, and cross-platform `Enter`/`Space` keyboard activation, used by
+/// `TimeTravelInspector`, `PrintPreview`, and `WindowTitlebar`.
+pub(crate) fn compact_toolbar_button<I, M, A, E>(
+    id: impl IntoOptTextProp<I>,
     label: impl IntoTextProp<M>,
-    aria_label: &'static str,
-    enabled: impl Fn() -> bool + 'static,
+    aria_label: impl IntoTextProp<A>,
+    enabled: impl IntoProp<bool, E>,
     on_press: impl Fn() + 'static,
 ) -> AnyView {
-    let enabled = Rc::new(enabled);
+    let (disabled_prop, enabled_copy) = match enabled.into_prop() {
+        Prop::Static(v) => (Prop::Static(!v), CopyProp::from_static(v)),
+        reactive => {
+            let copy = reactive.into_copy();
+            (Prop::Derived(Box::new(move || !copy.get())), copy)
+        }
+    };
     let on_press = Rc::new(on_press);
-    let en_inter = Rc::clone(&enabled);
-    let en_style = Rc::clone(&enabled);
-    let en_press = Rc::clone(&enabled);
     let press_cb = Rc::clone(&on_press);
 
-    let mut btn = Node::new()
-        .aria(AriaProps::new().role(AriaRole::Button).label(aria_label))
-        .with(InteractionProps::new().focusable(true).disabled(move || !en_inter()))
+    let btn = Node::new()
+        .test_id(id)
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Button)
+                .label(aria_label.into_text_prop()),
+        )
+        .with(InteractionProps::new().focusable(true).disabled(disabled_prop))
         .on_press(move |_| {
-            if en_press() {
+            if enabled_copy.get() {
                 press_cb();
             }
         })
         .style(move || {
             let theme = use_theme();
-            let active = en_style();
+            let active = enabled_copy.get();
             let bg = theme.surface.subtle;
             with_pressable_states(
                 TypedStyle::new()
@@ -278,19 +290,15 @@ pub(crate) fn compact_toolbar_button<M>(
         })
         .child(Text(label));
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        let en_key = Rc::clone(&enabled);
+    let btn = {
         let key_cb = Rc::clone(&on_press);
-        btn = btn.on_key(InteractionEvent::KeyDown, move |ev_cx| {
-            if en_key() && is_activation_key(ev_cx.event()) {
+        btn.on_key(InteractionEvent::KeyDown, move |ev_cx| {
+            if enabled_copy.get() && is_activation_key(ev_cx.event()) {
                 ev_cx.stop_propagation();
                 key_cb();
             }
-        });
-    }
-    if let Some(tid) = id {
-        btn = btn.test_id(tid);
-    }
+        })
+    };
     AnyView::new(btn)
 }
 

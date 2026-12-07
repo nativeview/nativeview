@@ -1,34 +1,53 @@
 //! Zero-remount frameless desktop titlebar container ([`WindowTitlebar`]), reactive inset hook
 //! ([`use_titlebar_insets`]), and lexical provider ([`TitlebarInsetsProvider`]).
 //!
-//! Automatically reserves OS-safe padding for macOS traffic lights (`leading_controls_width`) and
-//! Windows 11 / Linux caption buttons (`trailing_controls_width`), emits double-click maximize
-//! toggles on caption areas, and optionally renders accessible frameless window controls
-//! (`Minimize`, `Maximize`/`Restore`, `Close`) backed by [`compact_toolbar_button`].
+//! Automatically reserves OS-safe physical padding for macOS traffic lights and Windows 11 / Linux
+//! caption buttons (respecting ambient RTL when no explicit `insets` prop or provider override is
+//! present), emits double-click maximize toggles on caption areas, and optionally renders
+//! accessible frameless window controls (`Minimize`, `Maximize`/`Restore`, `Close`) backed by
+//! [`compact_toolbar_button`] on the OS-appropriate physical edge without double-reserving insets.
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
-use nativeview_interop::traits::{use_trait, TitlebarInsets};
-use nativeview_reactive::{untrack, Callback, StoredValue};
+use std::borrow::Cow;
+
+use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify, InteractionEvent};
+use nativeview_interop::traits::{
+    try_use_trait, use_trait, PlatformOs, TitlebarInsets, WindowControlsSide,
+};
+use nativeview_reactive::{untrack, Callback, CopyProp, StoredValue};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, Interaction, UserSelect};
+use nativeview_tables::tables::{AlignSelf, AriaRole, Display, Interaction, UserSelect};
 use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text, TextProp,
     TraitValueScope, View,
 };
 
-use crate::components::control_chrome::compact_toolbar_button;
+use crate::components::control_chrome::{compact_toolbar_button, use_is_rtl};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
 
 /// Maximum interval (in µs) between two primary caption presses treated as a double-click maximize
 /// toggle (`400 ms`).
 const CAPTION_DOUBLE_CLICK_US: u64 = 400_000;
+/// Maximum Euclidean distance (in logical dp) between two primary caption presses treated as a
+/// double-click maximize toggle (`8.0 dp`).
+const CAPTION_DOUBLE_CLICK_MAX_DIST_DP: f32 = 8.0;
 
 /// Subscribes reactively to the active [`TitlebarInsets`] from the nearest
 /// [`TitlebarInsetsProvider`] or root `ReactiveTraitStore`.
+///
+/// When neither a provider nor the root store has explicitly set [`TitlebarInsets`], derives the
+/// platform preset from ambient [`PlatformOs`] (falling back to [`PlatformOs::current`]) and
+/// ambient RTL (`Locale::is_rtl()`).
 #[inline]
 pub fn use_titlebar_insets() -> TitlebarInsets {
-    use_trait::<TitlebarInsets>().sanitized()
+    if let Some(explicit) = try_use_trait::<TitlebarInsets>() {
+        return explicit.sanitized();
+    }
+    let os = match use_trait::<PlatformOs>() {
+        PlatformOs::Unknown => PlatformOs::current(),
+        os => os,
+    };
+    TitlebarInsets::platform_preset(os, use_is_rtl(None)).sanitized()
 }
 
 /// Lexically overrides [`TitlebarInsets`] for its descendant subtree without remounting children.
@@ -40,9 +59,35 @@ pub fn TitlebarInsetsProvider(
     TraitValueScope::<TitlebarInsets, _>::new(insets, children)
 }
 
+fn suffix_test_id(
+    test_id: &CopyProp<Option<Cow<'static, str>>>,
+    is_reactive: bool,
+    suffix: &'static str,
+) -> OptTextProp {
+    if !is_reactive {
+        OptTextProp::Static(
+            test_id
+                .get()
+                .map(|b| Cow::Owned(format!("{b}-{suffix}"))),
+        )
+    } else {
+        let tid = *test_id;
+        OptTextProp::Derived(Box::new(move || {
+            tid.get().map(|b| Cow::Owned(format!("{b}-{suffix}")))
+        }))
+    }
+}
+
 /// Zero-remount frameless desktop titlebar with automatic macOS traffic-light / Windows 11 caption
 /// safe insets, caption drag-start & double-click maximize hooks, and optional custom window
 /// control buttons (`Minimize`, `Maximize`/`Restore`, `Close`).
+///
+/// # Modal OS Window Drag & Double-Click
+///
+/// Hosts wiring `on_drag_start` to modal OS window-move loops (`NSWindow performWindowDragWithEvent:`,
+/// Win32 `WM_SYSCOMMAND`/`SC_MOVE`, or Wayland `xdg_toplevel_move`) should defer modal capture
+/// past pointer drag slop (or rely on OS caption hit-testing via `classify_window_chrome_hit`) so
+/// the second primary press for double-click maximize remains reachable.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn WindowTitlebar(
@@ -65,9 +110,9 @@ pub fn WindowTitlebar(
     let is_maximized = is_maximized.into_copy();
     let show_window_controls = show_window_controls.into_copy();
     let nv_style = nv_style.into_copy();
+    let test_id_is_reactive = test_id.is_reactive();
     let test_id = test_id.into_copy();
-    let base_id = untrack(|| test_id.get().map(|t| t.as_ref().to_owned()));
-    let last_down_us: StoredValue<Option<u64>> = StoredValue::new(None);
+    let last_down: StoredValue<Option<(u64, f32, f32, u32)>> = StoredValue::new(None);
 
     let resolve_insets = move || {
         insets
@@ -76,13 +121,15 @@ pub fn WindowTitlebar(
             .sanitized()
     };
 
-    let mut drag_band = Node::new()
+    let drag_band = Node::new()
+        .test_id(suffix_test_id(&test_id, test_id_is_reactive, "drag"))
         .style(move || {
             let theme = use_theme();
             TypedStyle::new()
                 .flex_row()
                 .flex_grow(1.0)
                 .min_width_px(0.0)
+                .align_self(AlignSelf::Stretch)
                 .height_pct(100.0)
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::Center)
@@ -97,13 +144,42 @@ pub fn WindowTitlebar(
                 return;
             }
             let ts = ev.timestamp().0;
-            let is_double = last_down_us
-                .try_write(|prev| {
-                    let hit = prev.is_some_and(|p| ts >= p && ts - p <= CAPTION_DOUBLE_CLICK_US);
-                    *prev = if hit { None } else { Some(ts) };
-                    hit
-                })
-                .unwrap_or(false);
+            let x = ev.x();
+            let y = ev.y();
+            let pointer_id = ev.pointer_id();
+            let finite_coords = x.is_finite() && y.is_finite();
+
+            let mut out_of_order = false;
+            let is_double = if on_toggle_maximize.is_some() {
+                last_down
+                    .try_write(|prev| {
+                        if let Some((prev_ts, prev_x, prev_y, prev_pid)) = *prev {
+                            if ts < prev_ts {
+                                out_of_order = true;
+                                return false;
+                            }
+                            let within_time = ts - prev_ts <= CAPTION_DOUBLE_CLICK_US;
+                            let same_pointer = pointer_id == prev_pid;
+                            let within_dist = finite_coords
+                                && prev_x.is_finite()
+                                && prev_y.is_finite()
+                                && (x - prev_x).hypot(y - prev_y)
+                                    <= CAPTION_DOUBLE_CLICK_MAX_DIST_DP;
+                            if within_time && same_pointer && within_dist {
+                                *prev = None;
+                                return true;
+                            }
+                        }
+                        *prev = finite_coords.then_some((ts, x, y, pointer_id));
+                        false
+                    })
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+            if out_of_order {
+                return;
+            }
             if is_double {
                 if let Some(cb) = on_toggle_maximize {
                     let _ = cb.try_call(());
@@ -113,8 +189,28 @@ pub fn WindowTitlebar(
             }
         })
         .child(Text(move || title.get()));
-    if let Some(ref b) = base_id {
-        drag_band = drag_band.test_id(format!("{b}-drag"));
+
+    let mut content_row = Node::new().style(move || {
+        let theme = use_theme();
+        let rtl = use_is_rtl(None);
+        TypedStyle::new()
+            .flex_direction(if rtl {
+                FlexDirection::RowReverse
+            } else {
+                FlexDirection::Row
+            })
+            .flex_grow(1.0)
+            .min_width_px(0.0)
+            .align_self(AlignSelf::Stretch)
+            .gap(theme.spacing.xs)
+            .align_items(FlexAlign::Center)
+    });
+    if let Some(lead) = leading {
+        content_row = content_row.child(lead);
+    }
+    content_row = content_row.child(drag_band);
+    if let Some(trail) = trailing {
+        content_row = content_row.child(trail);
     }
 
     let mut root = Node::new()
@@ -123,20 +219,33 @@ pub fn WindowTitlebar(
         .with(with)
         .style(move || {
             let theme = use_theme();
+            let rtl = use_is_rtl(None);
             let ins = resolve_insets();
-            let min_h = if ins.height > 0.0 { ins.height } else { 36.0 };
-            let trailing_pad = if show_window_controls.get() {
-                theme.spacing.xs
+            let show_controls = show_window_controls.get();
+            let controls_left = ins.controls_on_left(rtl);
+            let min_h = if ins.height > 0.0 {
+                ins.height
+            } else if ins.controls_side == WindowControlsSide::None {
+                0.0
             } else {
-                ins.trailing_controls_width.max(theme.spacing.sm)
+                36.0
             };
-            let leading_pad = ins.leading_controls_width.max(theme.spacing.sm);
+            let (pad_left, pad_right) = ins.resolve_horizontal_padding(
+                rtl,
+                show_controls,
+                theme.spacing.sm,
+                theme.spacing.xs,
+            );
             TypedStyle::new()
-                .flex_row()
+                .flex_direction(if show_controls && controls_left {
+                    FlexDirection::RowReverse
+                } else {
+                    FlexDirection::Row
+                })
                 .width_pct(100.0)
                 .min_height_px(min_h)
-                .padding_left(leading_pad)
-                .padding_right(trailing_pad)
+                .padding_left(pad_left)
+                .padding_right(pad_right)
                 .gap(theme.spacing.xs)
                 .align_items(FlexAlign::Center)
                 .user_select(UserSelect::None)
@@ -149,18 +258,11 @@ pub fn WindowTitlebar(
                     box_shadow: None,
                 })
                 .merge_opt(nv_style.get().as_ref())
-        });
-
-    if let Some(lead) = leading {
-        root = root.child(lead);
-    }
-    root = root.child(drag_band);
-    if let Some(trail) = trailing {
-        root = root.child(trail);
-    }
+        })
+        .child(content_row);
 
     if untrack(|| show_window_controls.get()) || show_window_controls.is_reactive() {
-        let btn_id = |suffix: &str| base_id.as_ref().map(|b| format!("{b}-{suffix}"));
+        let btn_id = |suffix: &'static str| suffix_test_id(&test_id, test_id_is_reactive, suffix);
         let controls = Node::new()
             .aria(AriaProps::new().role(AriaRole::Group).label("Window controls"))
             .style(move || {
@@ -170,7 +272,7 @@ pub fn WindowTitlebar(
                     .gap(theme.spacing.xs)
                     .align_items(FlexAlign::Center);
                 if !show_window_controls.get() {
-                    st = st.display(nativeview_tables::tables::Display::None);
+                    st = st.display(Display::None);
                 }
                 st
             })
@@ -178,7 +280,7 @@ pub fn WindowTitlebar(
                 btn_id("min"),
                 "—",
                 "Minimize window",
-                move || on_minimize.is_some(),
+                on_minimize.is_some(),
                 move || {
                     if let Some(cb) = on_minimize {
                         let _ = cb.try_call(());
@@ -188,8 +290,14 @@ pub fn WindowTitlebar(
             .child(compact_toolbar_button(
                 btn_id("max"),
                 move || if is_maximized.get() { "❐" } else { "□" },
-                "Maximize or restore window",
-                move || on_toggle_maximize.is_some(),
+                move || {
+                    if is_maximized.get() {
+                        "Restore window"
+                    } else {
+                        "Maximize window"
+                    }
+                },
+                on_toggle_maximize.is_some(),
                 move || {
                     if let Some(cb) = on_toggle_maximize {
                         let _ = cb.try_call(());
@@ -200,7 +308,7 @@ pub fn WindowTitlebar(
                 btn_id("close"),
                 "✕",
                 "Close window",
-                move || on_close.is_some(),
+                on_close.is_some(),
                 move || {
                     if let Some(cb) = on_close {
                         let _ = cb.try_call(());
