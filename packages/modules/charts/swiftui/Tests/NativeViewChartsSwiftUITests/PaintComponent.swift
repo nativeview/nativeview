@@ -380,6 +380,31 @@ final class NvChartPaintComponentTests: XCTestCase {
         let s1 = rgba(pal.series[1])
         let th = rgba(pal.threshold)
         let boundsFlags = NvChartSpecModel.flagHasYMin | NvChartSpecModel.flagHasYMax
+        let palBytes = nvPackU32Words([
+            pal.bg.packed, pal.surface.packed, pal.grid.packed, pal.axis.packed,
+            pal.text.packed, pal.textMuted.packed, pal.focus.packed, pal.threshold.packed,
+            pal.series[0].packed, pal.series[1].packed, pal.series[2].packed,
+            pal.series[3].packed, pal.series[4].packed, pal.series[5].packed,
+        ])
+
+        let d = NvSwiftUISceneDouble.shared
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 160, height: 96))
+        let chart = d.addNode(parent: root, rect: CGRect(x: 0, y: 0, width: 160, height: 96))
+        d.setChildren(root, [chart])
+        d.resources[11] = (NvChartsTables.Chart.paletteResourceKind.value, palBytes)
+        d.edit(NvChartsTables.Chart.key, words: NvChartsTables.Chart.words, sparse: true, defaults: NvChartsTables.Chart.defaults, chart, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvChartsTables.Chart.spec, 10)
+            NvSwiftUISceneDouble.put(&$0, NvChartsTables.Chart.palette, 11)
+        }
+        let painter = NvChartPaintComponent()
+        let controller = try d.makeController(surfaceId: 602, components: NvSwiftUIComponentRegistry([painter]))
+        func renderViaScene(_ specBytes: [UInt8]) throws -> CGImage {
+            d.resources[10] = (NvChartsTables.Chart.specResourceKind.value, specBytes)
+            d.frameId += 1
+            d.dirtyResources = [10]
+            controller.store.sync()
+            return try XCTUnwrap(nvRenderScene(controller.store, width: 160, height: 96))
+        }
 
         let barBytes = buildChartSpecBytes(kind: .stackedBar, flags: NvChartSpecModel.flagShowGrid | boundsFlags, opCount: 7) { b in
             b.append(contentsOf: [NvChartSpecOpcode.seriesMeta.rawValue, 0, 0, 0]); nvEncodeStrWords(&b, "")
@@ -390,7 +415,7 @@ final class NvChartPaintComponentTests: XCTestCase {
             b.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, 1, Float(1).bitPattern, Float(60).bitPattern]); nvEncodeStrWords(&b, "")
             b.append(contentsOf: [NvChartSpecOpcode.referenceLine.rawValue, NvChartSpecModel.axisY, Float(90).bitPattern, 13, 0]); nvEncodeStrWords(&b, "")
         }
-        let barImg = try renderChart(try XCTUnwrap(NvChartSpecModel.decode(bytes: barBytes)), palette: pal, width: 160, height: 96)
+        let barImg = try renderViaScene(barBytes)
         checkProbes("stacked_bar_160x96", barImg, [
             ("corner_transparent", 0, 0, (0, 0, 0, 0)), ("top_bg_strip", 80, 4, bg), ("sky_above_bars", 43, 15, bg),
             ("cat0_series0", 43, 71, s0), ("cat0_series1", 43, 41, s1), ("cat1_series0", 110, 79, s0),
@@ -403,7 +428,7 @@ final class NvChartPaintComponentTests: XCTestCase {
             b.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, 0, Float(1).bitPattern, Float(80).bitPattern]); nvEncodeStrWords(&b, "")
             b.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, 0, Float(2).bitPattern, Float(80).bitPattern]); nvEncodeStrWords(&b, "")
         }
-        let areaImg = try renderChart(try XCTUnwrap(NvChartSpecModel.decode(bytes: areaBytes)), palette: pal, width: 160, height: 96)
+        let areaImg = try renderViaScene(areaBytes)
         checkProbes("area_160x96", areaImg, [
             ("corner_transparent", 0, 0, (0, 0, 0, 0)), ("top_bg_strip", 80, 4, bg), ("above_ramp_bg", 24, 20, bg),
             ("flat_top_stroke", 110, 26, s0), ("area_fill_interior", 110, 56, blendOver(pal.bg, pal.series[0], 0.16)),
@@ -416,7 +441,7 @@ final class NvChartPaintComponentTests: XCTestCase {
             b.append(contentsOf: [NvChartSpecOpcode.heatmapCell.rawValue, 1, 0, Float(3).bitPattern, 2, 0]); nvEncodeStrWords(&b, "")
             b.append(contentsOf: [NvChartSpecOpcode.heatmapCell.rawValue, 1, 1, Float(4).bitPattern, 4, 0]); nvEncodeStrWords(&b, "")
         }
-        let hmImg = try renderChart(try XCTUnwrap(NvChartSpecModel.decode(bytes: hmBytes)), palette: pal, width: 160, height: 96)
+        let hmImg = try renderViaScene(hmBytes)
         checkProbes("heatmap_160x96", hmImg, [
             ("corner_transparent", 0, 0, (0, 0, 0, 0)), ("top_bg_strip", 80, 4, bg),
             ("cell_0_0_series0", 45, 29, blendOver(pal.bg, pal.series[0], 0.28)),
@@ -425,5 +450,7 @@ final class NvChartPaintComponentTests: XCTestCase {
             ("cell_1_1_series4", 114, 66, blendOver(pal.bg, pal.series[4], 0.28)),
             ("center_gap_bg", 79, 47, bg),
         ])
+        XCTAssertEqual(painter.specDecodeCountForTesting, 3)
+        XCTAssertEqual(painter.paletteDecodeCountForTesting, 1)
     }
 }

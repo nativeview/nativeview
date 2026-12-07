@@ -1,10 +1,9 @@
 package io.github.nativeview.modules.charts;
 
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
+import io.github.nativeview.android.GoldenPngDiff;
 import io.github.nativeview.host.Xxh64;
 import io.github.nativeview.modules.charts.generated.NvChartSpec;
-import java.io.File;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -331,48 +330,14 @@ public final class ChartTestFixtures {
         } else {
             throw new IllegalArgumentException("Unknown canonical chart kind: " + kind);
         }
-        final File golden = findGoldenPng(kind + "_160x96.png");
-        if (golden == null) {
-            throw new AssertionError("Missing Skia golden PNG for " + kind + "_160x96.png");
-        }
-        final Bitmap ref = BitmapFactory.decodeFile(golden.getAbsolutePath());
-        if (ref == null || ref.getWidth() != PARITY_WIDTH || ref.getHeight() != PARITY_HEIGHT) {
-            throw new AssertionError("Failed decoding golden PNG: " + golden.getAbsolutePath());
-        }
-        int diffPx = 0, major = 0;
-        long sumAbs = 0;
-        final int total = PARITY_WIDTH * PARITY_HEIGHT;
-        for (int y = 0; y < PARITY_HEIGHT; y++) {
-            for (int x = 0; x < PARITY_WIDTH; x++) {
-                final int a = bmp.getPixel(x, y);
-                final int b = ref.getPixel(x, y);
-                final int da = Math.abs(((a >>> 24) & 0xFF) - ((b >>> 24) & 0xFF));
-                final int dr = Math.abs(((a >>> 16) & 0xFF) - ((b >>> 16) & 0xFF));
-                final int dg = Math.abs(((a >>> 8) & 0xFF) - ((b >>> 8) & 0xFF));
-                final int db = Math.abs((a & 0xFF) - (b & 0xFF));
-                final int maxCh = Math.max(Math.max(da, dr), Math.max(dg, db));
-                if (maxCh > 2) diffPx++;
-                if (maxCh > 32) major++;
-                sumAbs += da + dr + dg + db;
-            }
-        }
-        final double diffRatio = (double) diffPx / total;
-        final double meanAbs = (double) sumAbs / (total * 4.0);
-        if (diffRatio > 0.04 || major > 128 || meanAbs > 2.0) {
-            throw new AssertionError(kind + " Skia golden diff exceeded budget: diffRatio=" + diffRatio
-                    + " (" + diffPx + "/" + total + "), major=" + major + ", meanAbs=" + meanAbs);
-        }
-    }
-
-    private static File findGoldenPng(String filename) {
-        File dir = new File(System.getProperty("user.dir", ".")).getAbsoluteFile();
-        for (int i = 0; i < 6 && dir != null; i++) {
-            final File direct = new File(dir, "skia/tests/goldens/" + filename);
-            if (direct.isFile()) return direct;
-            final File fromRoot = new File(dir, "packages/modules/charts/skia/tests/goldens/" + filename);
-            if (fromRoot.isFile()) return fromRoot;
-            dir = dir.getParentFile();
-        }
-        return null;
+        GoldenPngDiff.assertMatches(
+                kind + "_160x96",
+                bmp,
+                "packages/modules/charts/skia/tests/goldens/" + kind + "_160x96.png",
+                2,
+                32,
+                0.04,
+                128,
+                2.0);
     }
 }

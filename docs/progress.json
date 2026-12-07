@@ -606,7 +606,7 @@
       {
         "id": "canvas",
         "category": "graphics",
-        "level": "L3",
+        "level": "L2",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -631,7 +631,7 @@
       {
         "id": "charts",
         "category": "graphics",
-        "level": "L3",
+        "level": "L2",
         "direct_spec": false,
         "leaves": {
           "android": "verified",

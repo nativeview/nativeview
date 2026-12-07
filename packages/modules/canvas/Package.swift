@@ -12,6 +12,7 @@ let package = Package(
     dependencies: [
         .package(path: "../../core/host-swift"),
         .package(path: "../../backends/swiftui"),
+        .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
         .target(
@@ -56,6 +57,7 @@ let package = Package(
                 "NativeViewCanvasApple",
                 "NativeViewCanvasAppleCore",
                 .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
                 .product(name: "NativeViewHost", package: "host-swift"),
                 .product(name: "CNvAbi", package: "host-swift"),
             ],

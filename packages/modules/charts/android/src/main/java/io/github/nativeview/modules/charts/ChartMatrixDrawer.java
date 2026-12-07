@@ -76,7 +76,7 @@ final class ChartMatrixDrawer {
             if (t.item.hatched && tw > 1f && th > 1f) {
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setStrokeWidth(1.5f * d);
-                paint.setColor((argb & 0x00FF_FFFF) | 0x6100_0000);
+                paint.setColor(scaleAlpha(argb, 0.38f));
                 canvas.save();
                 canvas.clipRect(s.rectF);
                 for (float off = -th; off < tw + th; off += hatchStep) {

@@ -49,6 +49,7 @@ dependencies {
     api("io.github.nativeview:nativeview-host-java")
     api("io.github.nativeview:nativeview-backend-android")
 
+    testFixturesImplementation(testFixtures("io.github.nativeview:nativeview-backend-android"))
     testImplementation(testFixtures("io.github.nativeview:nativeview-host-java"))
     testImplementation(testFixtures("io.github.nativeview:nativeview-backend-android"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")

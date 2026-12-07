@@ -8,6 +8,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.MotionEvent;
+import android.view.View;
 import io.github.nativeview.host.Xxh64;
 import io.github.nativeview.modules.charts.generated.NvChartSpec;
 import java.nio.ByteBuffer;
@@ -374,5 +375,62 @@ public final class ChartCanvasViewTest {
         assertFalse(view.onTouchEvent(barDown));
         barDown.recycle();
         assertTrue(hits.isEmpty());
+    }
+
+    @Test
+    public void preservesTapAcrossSameKindSetModelAndCancelsOnKindChangeOrDetach() {
+        final ChartCanvasView view = new ChartCanvasView(RuntimeEnvironment.getApplication());
+        view.measure(
+                View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.EXACTLY));
+        view.layout(0, 0, 400, 240);
+        final List<ChartModel.Selection> hits = new ArrayList<>();
+        view.setOnSelectListener(hits::add);
+
+        final ChartModel.Spec hmSpec = ChartModel.Spec.decode(ChartTestFixtures.sampleSpec(ChartModel.Kind.HEATMAP));
+        assertNotNull(hmSpec);
+        view.setModel(new ChartModel(hmSpec, ChartModel.Palette.DEFAULT_DARK, "HM1", "HM1"));
+        final ChartLayout.Rect hmPlot = ChartLayout.computePlotRect(hmSpec, 400f, 240f, 1f);
+        final ChartLayout.HeatmapCellRect cell = ChartLayout.computeHeatmap(hmSpec, hmPlot, 1f).get(0);
+        final float hx = cell.rect.x + cell.rect.w * 0.5f;
+        final float hy = cell.rect.y + cell.rect.h * 0.5f;
+
+        // Same-kind live frame update between ACTION_DOWN and ACTION_UP must preserve the tap!
+        final MotionEvent down1 = MotionEvent.obtain(0, 10, MotionEvent.ACTION_DOWN, hx, hy, 0);
+        assertTrue(view.onTouchEvent(down1));
+        view.setModel(new ChartModel(hmSpec, ChartModel.Palette.DEFAULT_LIGHT, "HM2", "HM2"));
+        final MotionEvent up1 = MotionEvent.obtain(0, 20, MotionEvent.ACTION_UP, hx, hy, 0);
+        assertTrue(view.onTouchEvent(up1));
+        down1.recycle();
+        up1.recycle();
+        assertEquals(List.of(new ChartModel.Selection(0, 0)), hits);
+
+        // Kind change mid-gesture cancels active gesture cleanly so follow-up ACTION_UP does not fire.
+        hits.clear();
+        final MotionEvent down2 = MotionEvent.obtain(0, 30, MotionEvent.ACTION_DOWN, hx, hy, 0);
+        assertTrue(view.onTouchEvent(down2));
+        final ChartModel.Spec tmSpec = ChartModel.Spec.decode(ChartTestFixtures.sampleSpec(ChartModel.Kind.TREEMAP));
+        assertNotNull(tmSpec);
+        view.setModel(new ChartModel(tmSpec, ChartModel.Palette.DEFAULT_DARK, "TM", "TM"));
+        final MotionEvent up2 = MotionEvent.obtain(0, 40, MotionEvent.ACTION_UP, hx, hy, 0);
+        view.onTouchEvent(up2);
+        down2.recycle();
+        up2.recycle();
+        assertTrue("kind change must cancel active touch gesture", hits.isEmpty());
+
+        // ACTION_CANCEL clears active touch even if listener became null in between.
+        view.setModel(new ChartModel(hmSpec, ChartModel.Palette.DEFAULT_DARK, "HM3", "HM3"));
+        final MotionEvent down3 = MotionEvent.obtain(0, 50, MotionEvent.ACTION_DOWN, hx, hy, 0);
+        assertTrue(view.onTouchEvent(down3));
+        view.setOnSelectListener(null);
+        final MotionEvent cancel3 = MotionEvent.obtain(0, 55, MotionEvent.ACTION_CANCEL, hx, hy, 0);
+        assertTrue(view.onTouchEvent(cancel3));
+        view.setOnSelectListener(hits::add);
+        final MotionEvent up3 = MotionEvent.obtain(0, 60, MotionEvent.ACTION_UP, hx, hy, 0);
+        view.onTouchEvent(up3);
+        down3.recycle();
+        cancel3.recycle();
+        up3.recycle();
+        assertTrue("ACTION_CANCEL with null listener must clear active touch", hits.isEmpty());
     }
 }

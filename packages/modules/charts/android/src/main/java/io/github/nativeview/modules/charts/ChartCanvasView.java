@@ -64,9 +64,26 @@ public final class ChartCanvasView extends View {
         tapDetector.setIsLongpressEnabled(false);
     }
 
+    private void cancelActiveTouch() {
+        if (!touchActive) {
+            return;
+        }
+        touchActive = false;
+        final MotionEvent cancel = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+        try {
+            tapDetector.onTouchEvent(cancel);
+        } finally {
+            cancel.recycle();
+        }
+    }
+
     public void setModel(ChartModel model) {
+        final ChartModel.Kind prevKind = this.model != null ? this.model.spec.kind : null;
+        final ChartModel.Kind nextKind = model != null ? model.spec.kind : null;
+        if (nextKind == null || nextKind != prevKind) {
+            cancelActiveTouch();
+        }
         this.model = model;
-        this.touchActive = false;
         if (this.cachedLayout != null && (model == null || this.cachedLayout.spec != model.spec)) {
             this.cachedLayout = null;
         }
@@ -79,6 +96,12 @@ public final class ChartCanvasView extends View {
             setContentDescription(null);
         }
         invalidate();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        cancelActiveTouch();
+        super.onDetachedFromWindow();
     }
 
     public ChartModel getModel() {
@@ -100,9 +123,22 @@ public final class ChartCanvasView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (event == null) {
+            return super.onTouchEvent(null);
+        }
+        final int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_CANCEL) {
+            final boolean wasActive = touchActive;
+            touchActive = false;
+            if (wasActive) {
+                tapDetector.onTouchEvent(event);
+                return true;
+            }
+            return super.onTouchEvent(event);
+        }
         final OnSelectListener listener = onSelectListener;
         final ChartModel m = model;
-        if (event == null || listener == null || m == null) {
+        if (listener == null || m == null) {
             return super.onTouchEvent(event);
         }
         final ChartModel.Kind kind = m.spec.kind;
@@ -114,17 +150,16 @@ public final class ChartCanvasView extends View {
         if (w <= 0 || h <= 0) {
             return super.onTouchEvent(event);
         }
-        final int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             touchActive = true;
         } else if (!touchActive) {
             return super.onTouchEvent(event);
         }
         final boolean handled = tapDetector.onTouchEvent(event);
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+        if (action == MotionEvent.ACTION_UP) {
             touchActive = false;
         }
-        if (handled || action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_CANCEL) {
+        if (handled || action == MotionEvent.ACTION_MOVE) {
             return true;
         }
         return super.onTouchEvent(event);

@@ -4,6 +4,7 @@ import NativeViewCanvasApple
 import NativeViewCanvasSwiftUI
 import NativeViewHost
 import NativeViewSwiftUI
+import NativeViewSwiftUITestSupport
 import SwiftUI
 import XCTest
 
@@ -352,16 +353,32 @@ final class NvDrawListRendererTests: XCTestCase {
         let header = try NvDrawListRenderer.validate(drawData)
         XCTAssertEqual(header.opCount, 12)
 
-        var executedOps = 0
-        let canvas = Canvas { ctx, size in
-            executedOps = (try? NvDrawListRenderer.draw(drawData, into: &ctx, in: CGRect(origin: .zero, size: size))) ?? -1
-        }.frame(width: 96, height: 96)
-        let renderer = ImageRenderer(content: canvas)
-        renderer.scale = 1.0
-        let cg = try XCTUnwrap(renderer.cgImage)
-        XCTAssertEqual(executedOps, 12)
+        let d = NvSwiftUISceneDouble.shared
+        d.reset()
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 96, height: 96))
+        let canvasNode = d.addNode(parent: root, rect: CGRect(x: 0, y: 0, width: 96, height: 96))
+        d.setChildren(root, [canvasNode])
+        d.resources[10] = (NvDrawList.kind.value, Array(drawData))
+        d.edit(
+            NvCanvasTables.Canvas.key,
+            words: NvCanvasTables.Canvas.words,
+            sparse: true,
+            defaults: NvCanvasTables.Canvas.defaults,
+            canvasNode,
+            primary: true
+        ) {
+            NvSwiftUISceneDouble.put(&$0, NvCanvasTables.Canvas.drawList, 10)
+            NvSwiftUISceneDouble.put(&$0, NvCanvasTables.Canvas.generation, 1)
+        }
 
-        func checkRgb(_ x: Int, _ y: Int, _ r: UInt8, _ g: UInt8, _ b: UInt8, tol: Int = 3) {
+        let controller = try d.makeController(
+            surfaceId: 601,
+            components: NvSwiftUIComponentRegistry([NvCanvasPaintComponent()])
+        )
+        controller.store.sync()
+        let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 96, height: 96))
+
+        func checkRgb(_ x: Int, _ y: Int, _ r: UInt8, _ g: UInt8, _ b: UInt8, tol: Int = 2) {
             let px = rgbaPixel(in: cg, x: x, y: y)
             XCTAssertLessThanOrEqual(abs(Int(px.0) - Int(r)), tol, "r at (\(x),\(y)) got \(px)")
             XCTAssertLessThanOrEqual(abs(Int(px.1) - Int(g)), tol, "g at (\(x),\(y)) got \(px)")

@@ -1,8 +1,6 @@
 package io.github.nativeview.modules.canvas;
 
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import java.io.File;
+import io.github.nativeview.android.GoldenPngDiff;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
@@ -111,63 +109,16 @@ public final class CanonicalParity96x96 {
         checkRgb(sampler, "clipped_rect_outside", 50, 80, 10, 20, 30, 2);
         checkRgb(sampler, "post_restore_clip_rect", 60, 80, 56, 189, 248, 2);
 
-        verifyAgainstSkiaGolden(sampler);
-    }
-
-    private static File findSkiaGoldenPng() {
-        File dir = new File(System.getProperty("user.dir")).getAbsoluteFile();
-        for (int depth = 0; depth < 8 && dir != null; depth++) {
-            final File candidate = new File(dir, "packages/modules/canvas/skia/tests/goldens/parity_96x96.png");
-            if (candidate.isFile()) {
-                return candidate;
-            }
-            dir = dir.getParentFile();
-        }
-        return null;
-    }
-
-    private static void verifyAgainstSkiaGolden(PixelSampler sampler) {
-        final File goldenFile = findSkiaGoldenPng();
-        if (goldenFile == null) {
-            throw new AssertionError("could not locate packages/modules/canvas/skia/tests/goldens/parity_96x96.png");
-        }
-        final BitmapFactory.Options opts = new BitmapFactory.Options();
-        opts.inScaled = false;
-        opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
-        final Bitmap ref = BitmapFactory.decodeFile(goldenFile.getAbsolutePath(), opts);
-        if (ref == null || ref.getWidth() != WIDTH || ref.getHeight() != HEIGHT) {
-            throw new AssertionError("unexpected golden PNG dimensions for " + goldenFile);
-        }
-        int diffPixels = 0;
-        int majorOutliers = 0;
-        long sumAbs = 0;
-        for (int y = 0; y < HEIGHT; y++) {
-            for (int x = 0; x < WIDTH; x++) {
-                final int a = sampler.argb(x, y);
-                final int b = ref.getPixel(x, y);
-                final int da = Math.abs(((a >>> 24) & 0xFF) - ((b >>> 24) & 0xFF));
-                final int dr = Math.abs(((a >>> 16) & 0xFF) - ((b >>> 16) & 0xFF));
-                final int dg = Math.abs(((a >>> 8) & 0xFF) - ((b >>> 8) & 0xFF));
-                final int db = Math.abs((a & 0xFF) - (b & 0xFF));
-                final int maxCh = Math.max(Math.max(da, dr), Math.max(dg, db));
-                if (maxCh > 2) {
-                    diffPixels++;
-                }
-                if (maxCh > 32) {
-                    majorOutliers++;
-                }
-                sumAbs += da + dr + dg + db;
-            }
-        }
-        final int total = WIDTH * HEIGHT;
-        final double diffRatio = (double) diffPixels / total;
-        final double meanAbs = (double) sumAbs / (total * 4.0);
-        // Cross-rasterizer perceptual ceiling: interior pixels must match and only AA edge pixels may differ slightly.
-        if (diffRatio > 0.03 || majorOutliers > 64 || meanAbs > 1.5) {
-            throw new AssertionError(
-                    String.format(
-                            "96x96 canvas parity drifted from Skia golden (%s): diffRatio=%.4f (%d/%d), majorOutliers=%d, meanAbs=%.3f",
-                            goldenFile.getName(), diffRatio, diffPixels, total, majorOutliers, meanAbs));
-        }
+        GoldenPngDiff.assertMatches(
+                "96x96 canvas",
+                WIDTH,
+                HEIGHT,
+                sampler::argb,
+                "packages/modules/canvas/skia/tests/goldens/parity_96x96.png",
+                2,
+                32,
+                0.03,
+                64,
+                1.5);
     }
 }
