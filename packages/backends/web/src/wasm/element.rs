@@ -4,7 +4,7 @@
 
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
-    DebugId, Direction, DragDrop, Interaction, InteractionRef, Layout, Overlay, PointerCaptureMode,
+    DebugId, DragDrop, Interaction, InteractionRef, Layout, Overlay, PointerCaptureMode,
 };
 
 use crate::css::write_compositor_css;
@@ -231,11 +231,9 @@ impl WebBackend {
         let inter = store.try_row::<Interaction>(id);
         let disabled = inter.as_ref().is_some_and(|i| i.disabled());
         let draggable = !disabled && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable());
-        let dir_attr = store.try_row::<Layout>(id).and_then(|l| match l.direction() {
-            Direction::Ltr => Some("ltr"),
-            Direction::Rtl => Some("rtl"),
-            Direction::Inherit => None,
-        });
+        let dir_attr = store
+            .try_row::<Layout>(id)
+            .and_then(|l| crate::table_system::direction_attr(l.direction()));
         let id_scope = self.id_scope.as_deref();
         let (shadow, plugin_attrs) = self.renderer.shadow_and_plugin_attrs(id);
         let mut attrs = AttrSync { shadow, plugin_attrs, el, id };

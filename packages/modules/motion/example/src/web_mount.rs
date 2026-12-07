@@ -28,9 +28,7 @@ impl Drop for WebMotionShowcaseHandle {
 impl WebMotionShowcaseHandle {
     /// Flushes any queued DOM events synchronously (useful in headless tests).
     pub fn flush(&self) {
-        if let Ok(mut guard) = self.controller.session().try_borrow_mut() {
-            let _ = guard.pump_events();
-        }
+        let _ = self.controller.pump_events();
     }
 }
 

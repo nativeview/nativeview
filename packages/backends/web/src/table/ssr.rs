@@ -53,6 +53,16 @@ pub(crate) fn ssr_attrs_has_non_empty_href(attrs: &str) -> bool {
     false
 }
 
+/// Maps explicit [`Direction`] to the HTML `dir` attribute value (`None` for `Inherit`).
+#[inline]
+pub(crate) const fn direction_attr(dir: Direction) -> Option<&'static str> {
+    match dir {
+        Direction::Ltr => Some("ltr"),
+        Direction::Rtl => Some("rtl"),
+        Direction::Inherit => None,
+    }
+}
+
 /// Emits shared core HTML attributes (`DebugId`, `Interaction`, `Accessibility`) for a
 /// single `NodeStore` node, used by both [`crate::WebBackend::render_ssr`] and
 /// [`WebStoreRenderer::render_ssr`].
@@ -106,12 +116,8 @@ pub(crate) fn write_core_ssr_attrs(
     if !node_disabled && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable()) {
         write_attr("draggable", "true", out);
     }
-    if let Some(layout) = store.try_row::<Layout>(id) {
-        match layout.direction() {
-            Direction::Ltr => write_attr("dir", "ltr", out),
-            Direction::Rtl => write_attr("dir", "rtl", out),
-            Direction::Inherit => {}
-        }
+    if let Some(dir) = store.try_row::<Layout>(id).and_then(|l| direction_attr(l.direction())) {
+        write_attr("dir", dir, out);
     }
     if let Some(state) = crate::overlay_anchor::overlay_state_attr(store.try_row::<Overlay>(id).as_ref()) {
         write_attr("data-nv-overlay", state, out);

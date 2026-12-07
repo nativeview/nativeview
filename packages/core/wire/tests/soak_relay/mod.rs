@@ -1,6 +1,6 @@
 //! Reusable local UDP & TCP fault-injection relays for `nativeview-wire` soak tests.
 //!
-//! Zero external deps; deterministic PRNG backed strictly by `xxh64` (`[INV:zero-fnv1a]`).
+//! Zero external deps; deterministic PRNG backed strictly by `xxh64`.
 
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -10,9 +10,9 @@ use std::time::Duration;
 use nativeview_abi::Xxh64Hasher;
 use tokio::io::copy_bidirectional;
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
-use tokio::task::AbortHandle;
+use tokio::task::{AbortHandle, JoinSet};
 
-/// Deterministic PRNG backed purely by `xxh64` (zero external deps, zero FNV-1a).
+/// Deterministic PRNG backed purely by `xxh64` (zero external deps).
 struct Xxh64Prng {
     seed: u64,
     counter: AtomicU64,
@@ -69,7 +69,8 @@ pub struct RelayStats {
 }
 
 struct RelayControl {
-    prng: Xxh64Prng,
+    c2s_prng: Xxh64Prng,
+    s2c_prng: Xxh64Prng,
     blackhole: AtomicBool,
     c2s_drop_bps: AtomicU32,
     s2c_drop_bps: AtomicU32,
@@ -95,7 +96,8 @@ struct RelayControl {
 impl RelayControl {
     fn new(cfg: UdpFaultConfig) -> Self {
         Self {
-            prng: Xxh64Prng::new(cfg.seed),
+            c2s_prng: Xxh64Prng::new(cfg.seed),
+            s2c_prng: Xxh64Prng::new(cfg.seed ^ 0x9E37_79B9_7F4A_7C15),
             blackhole: AtomicBool::new(false),
             c2s_drop_bps: AtomicU32::new(cfg.c2s_drop_bps),
             s2c_drop_bps: AtomicU32::new(cfg.s2c_drop_bps),
@@ -120,10 +122,22 @@ impl RelayControl {
     }
 
     fn decide(&self, c2s: bool) -> Option<(u64, u64)> {
-        let (seen, drop_bps, burst_rem, dropped_ctr) = if c2s {
-            (&self.c2s_seen, &self.c2s_drop_bps, &self.c2s_burst_rem, &self.c2s_dropped)
+        let (prng, seen, drop_bps, burst_rem, dropped_ctr) = if c2s {
+            (
+                &self.c2s_prng,
+                &self.c2s_seen,
+                &self.c2s_drop_bps,
+                &self.c2s_burst_rem,
+                &self.c2s_dropped,
+            )
         } else {
-            (&self.s2c_seen, &self.s2c_drop_bps, &self.s2c_burst_rem, &self.s2c_dropped)
+            (
+                &self.s2c_prng,
+                &self.s2c_seen,
+                &self.s2c_drop_bps,
+                &self.s2c_burst_rem,
+                &self.s2c_dropped,
+            )
         };
         if self.blackhole.load(Ordering::Acquire) {
             dropped_ctr.fetch_add(1, Ordering::Relaxed);
@@ -146,11 +160,11 @@ impl RelayControl {
             return None;
         }
         let bps = drop_bps.load(Ordering::Relaxed);
-        if bps > 0 && self.prng.next_bps() < bps {
+        if bps > 0 && prng.next_bps() < bps {
             dropped_ctr.fetch_add(1, Ordering::Relaxed);
             return None;
         }
-        let delay = self.prng.next_range_ms(
+        let delay = prng.next_range_ms(
             self.min_jitter_ms.load(Ordering::Relaxed),
             self.max_jitter_ms.load(Ordering::Relaxed),
         );
@@ -191,6 +205,7 @@ pub struct UdpFaultRelay {
     upstream_sock: Arc<RwLock<Arc<UdpSocket>>>,
     client_addr: Arc<Mutex<Option<SocketAddr>>>,
     control: Arc<RelayControl>,
+    delayed_tasks: Arc<Mutex<JoinSet<()>>>,
     c2s_task: AbortHandle,
     s2c_task: Mutex<AbortHandle>,
 }
@@ -203,6 +218,7 @@ impl UdpFaultRelay {
         let upstream_sock = Arc::new(RwLock::new(Arc::clone(&upstream_init)));
         let client_addr: Arc<Mutex<Option<SocketAddr>>> = Arc::new(Mutex::new(None));
         let control = Arc::new(RelayControl::new(cfg));
+        let delayed_tasks: Arc<Mutex<JoinSet<()>>> = Arc::new(Mutex::new(JoinSet::new()));
 
         let c2s_task = Self::spawn_c2s(
             Arc::clone(&client_sock),
@@ -210,12 +226,14 @@ impl UdpFaultRelay {
             Arc::clone(&client_addr),
             server_addr,
             Arc::clone(&control),
+            Arc::clone(&delayed_tasks),
         );
         let s2c_task = Self::spawn_s2c(
             upstream_init,
             Arc::clone(&client_sock),
             Arc::clone(&client_addr),
             Arc::clone(&control),
+            Arc::clone(&delayed_tasks),
         );
 
         Self {
@@ -224,6 +242,7 @@ impl UdpFaultRelay {
             upstream_sock,
             client_addr,
             control,
+            delayed_tasks,
             c2s_task,
             s2c_task: Mutex::new(s2c_task),
         }
@@ -235,6 +254,7 @@ impl UdpFaultRelay {
         client_addr: Arc<Mutex<Option<SocketAddr>>>,
         server_addr: SocketAddr,
         control: Arc<RelayControl>,
+        delayed_tasks: Arc<Mutex<JoinSet<()>>>,
     ) -> AbortHandle {
         tokio::spawn(async move {
             let mut buf = vec![0u8; 65_536];
@@ -252,7 +272,9 @@ impl UdpFaultRelay {
                         ctrl.record_sent(true, seq);
                     }
                 } else {
-                    tokio::spawn(async move {
+                    let mut set = delayed_tasks.lock().unwrap_or_else(|e| e.into_inner());
+                    while set.try_join_next().is_some() {}
+                    set.spawn(async move {
                         tokio::time::sleep(Duration::from_millis(delay_ms)).await;
                         if ctrl.blackhole.load(Ordering::Acquire) {
                             ctrl.c2s_dropped.fetch_add(1, Ordering::Relaxed);
@@ -274,6 +296,7 @@ impl UdpFaultRelay {
         client_sock: Arc<UdpSocket>,
         client_addr: Arc<Mutex<Option<SocketAddr>>>,
         control: Arc<RelayControl>,
+        delayed_tasks: Arc<Mutex<JoinSet<()>>>,
     ) -> AbortHandle {
         tokio::spawn(async move {
             let mut buf = vec![0u8; 65_536];
@@ -292,7 +315,9 @@ impl UdpFaultRelay {
                         ctrl.record_sent(false, seq);
                     }
                 } else {
-                    tokio::spawn(async move {
+                    let mut set = delayed_tasks.lock().unwrap_or_else(|e| e.into_inner());
+                    while set.try_join_next().is_some() {}
+                    set.spawn(async move {
                         tokio::time::sleep(Duration::from_millis(delay_ms)).await;
                         if ctrl.blackhole.load(Ordering::Acquire) {
                             ctrl.s2c_dropped.fetch_add(1, Ordering::Relaxed);
@@ -330,6 +355,7 @@ impl UdpFaultRelay {
             Arc::clone(&self.client_sock),
             Arc::clone(&self.client_addr),
             Arc::clone(&self.control),
+            Arc::clone(&self.delayed_tasks),
         );
         {
             let mut guard = self.upstream_sock.write().unwrap_or_else(|e| e.into_inner());
@@ -342,6 +368,8 @@ impl UdpFaultRelay {
         new_addr
     }
 
+    /// Actively severs all live TCP relay connections and rejects new accepts while `enabled`.
+    /// (Models an active link cut / proxy teardown rather than a silent half-open TCP stall.)
     pub fn set_blackhole(&self, enabled: bool) {
         self.control.blackhole.store(enabled, Ordering::Release);
     }
@@ -355,10 +383,14 @@ impl Drop for UdpFaultRelay {
     fn drop(&mut self) {
         self.c2s_task.abort();
         self.s2c_task.lock().unwrap_or_else(|e| e.into_inner()).abort();
+        self.delayed_tasks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .abort_all();
     }
 }
 
-/// Real local TCP proxy for WSS reconnect blackhole testing.
+/// Real local TCP proxy for WSS reconnect active-cut / outage testing.
 pub struct TcpFaultRelay {
     listen_addr: SocketAddr,
     blackhole: Arc<AtomicBool>,
@@ -390,7 +422,9 @@ impl TcpFaultRelay {
                     let _ = copy_bidirectional(&mut client_stream, &mut server_stream).await;
                 })
                 .abort_handle();
-                conns.lock().unwrap_or_else(|e| e.into_inner()).push(handle);
+                let mut guard = conns.lock().unwrap_or_else(|e| e.into_inner());
+                guard.retain(|h| !h.is_finished());
+                guard.push(handle);
             }
         })
         .abort_handle();
@@ -407,6 +441,8 @@ impl TcpFaultRelay {
         self.listen_addr
     }
 
+    /// Actively severs all live TCP relay connections and rejects new accepts while `enabled`.
+    /// (Models an active link cut / proxy teardown rather than a silent half-open TCP stall.)
     pub fn set_blackhole(&self, enabled: bool) {
         self.blackhole.store(enabled, Ordering::Release);
         if enabled {

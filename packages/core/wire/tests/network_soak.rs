@@ -72,27 +72,36 @@ fn spawn_keyframe_responder(
     mut server_events: tokio::sync::mpsc::Receiver<NvWireServerEvent>,
     prefix: &'static str,
     base_seq: u32,
-) -> (Arc<AtomicU32>, AbortHandle) {
+) -> (Arc<AtomicU32>, Arc<AtomicU32>, AbortHandle) {
     let served = Arc::new(AtomicU32::new(0));
+    let sync_barriers = Arc::new(AtomicU32::new(0));
     let ctr = Arc::clone(&served);
+    let sync_ctr = Arc::clone(&sync_barriers);
     let handle = tokio::spawn(async move {
         while let Some(ev) = server_events.recv().await {
             if let NvWireServerEvent::Frame {
                 session_id, frame, ..
             } = ev
-                && frame.kind == NvWireKind::KeyframeRequest
             {
-                let n = ctr.fetch_add(1, Ordering::AcqRel) + 1;
-                let _ = server.send_scene_keyframe_to_peer(
-                    session_id,
-                    base_seq + n,
-                    format!("{prefix}{n}").as_bytes(),
-                );
+                match frame.kind {
+                    NvWireKind::KeyframeRequest => {
+                        let n = ctr.fetch_add(1, Ordering::AcqRel) + 1;
+                        let _ = server.send_scene_keyframe_to_peer(
+                            session_id,
+                            base_seq + n,
+                            format!("{prefix}{n}").as_bytes(),
+                        );
+                    }
+                    NvWireKind::EventBatch if frame.payload == b"stream0-sync" => {
+                        sync_ctr.fetch_add(1, Ordering::AcqRel);
+                    }
+                    _ => {}
+                }
             }
         }
     })
     .abort_handle();
-    (served, handle)
+    (served, sync_barriers, handle)
 }
 
 /// Awaits an RPC lane event matching `pred`, returning `None` on timeout.
@@ -118,6 +127,47 @@ async fn wait_until(timeout: Duration, mut cond: impl FnMut() -> bool) -> bool {
         tokio::time::sleep(Duration::from_millis(15)).await;
     }
     cond()
+}
+
+/// Drains `ReconnectingWireClient` items through `WireResyncState` until `stop(frame)` returns
+/// `true`. Returns `(entered_reconnect_wait, matched)`.
+async fn drain_resync(
+    client: &mut ReconnectingWireClient,
+    resync: &mut WireResyncState,
+    has_prior_state: &mut bool,
+    timeout: Duration,
+    mut stop: impl FnMut(&NvWireFrame) -> bool,
+) -> (bool, bool) {
+    let mut entered_wait = false;
+    let dl = Instant::now() + timeout;
+    while Instant::now() < dl {
+        if let Some(item) = client.try_recv_item() {
+            match item {
+                WireInboundItem::SessionStarted { session_id, reconnected } => {
+                    resync.on_session_started(session_id, reconnected, *has_prior_state);
+                    if reconnected {
+                        entered_wait |= resync.is_waiting_for_keyframe();
+                    }
+                }
+                WireInboundItem::Frame { frame, .. } => {
+                    let is_kf = frame.kind == NvWireKind::SceneKeyframe;
+                    if resync.should_apply(is_kf, frame.sequence == 1) {
+                        *has_prior_state = true;
+                        if is_kf {
+                            resync.mark_keyframe_applied();
+                        }
+                        if stop(&frame) {
+                            return (entered_wait, true);
+                        }
+                    }
+                }
+                WireInboundItem::Overflowed { .. } => {}
+            }
+        } else {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    (entered_wait, false)
 }
 
 #[tokio::test]
@@ -198,6 +248,7 @@ async fn quic_soak_loss_bursts_reordering_preserves_all_rpcs_and_converges_scene
     let mut received_rpcs: HashMap<u32, Vec<u8>> = HashMap::with_capacity(TOTAL_RPCS as usize);
     let mut last_scene_seq = 0u32;
     let mut scene_frames = 0u32;
+    let mut presence_datagrams = 0u32;
     let deadline = Instant::now() + Duration::from_secs(15);
 
     while (received_rpcs.len() < TOTAL_RPCS as usize || last_scene_seq < TOTAL_FRAMES)
@@ -213,12 +264,19 @@ async fn quic_soak_loss_bursts_reordering_preserves_all_rpcs_and_converges_scene
                 }
             }
             frame = client.recv_frame_async(Duration::from_millis(250)) => {
-                if let Some(f) = frame
-                    && matches!(f.kind, NvWireKind::SceneKeyframe | NvWireKind::CommandDelta)
-                {
-                    assert!(f.sequence > last_scene_seq, "scene stream went backwards");
-                    last_scene_seq = f.sequence;
-                    scene_frames += 1;
+                if let Some(f) = frame {
+                    match f.kind {
+                        NvWireKind::SceneKeyframe | NvWireKind::CommandDelta => {
+                            assert!(f.sequence > last_scene_seq, "scene stream went backwards");
+                            last_scene_seq = f.sequence;
+                            scene_frames += 1;
+                        }
+                        NvWireKind::Presence => {
+                            assert!(f.payload.starts_with(b"cursor:"), "corrupted Presence datagram");
+                            presence_datagrams += 1;
+                        }
+                        _ => {}
+                    }
                 }
             }
         }
@@ -227,6 +285,10 @@ async fn quic_soak_loss_bursts_reordering_preserves_all_rpcs_and_converges_scene
     assert_eq!(received_rpcs.len(), TOTAL_RPCS as usize, "must lose ZERO RPCs under loss/bursts");
     assert_eq!(last_scene_seq, TOTAL_FRAMES, "must converge to latest scene frame");
     assert_eq!(scene_frames, TOTAL_FRAMES, "reliable scene stream must deliver every frame");
+    assert!(
+        presence_datagrams > 0,
+        "must deliver unreliable RFC 9221 Presence datagrams alongside reliable frames"
+    );
     assert!(client.is_connected());
 
     let stats = relay.stats();
@@ -379,7 +441,7 @@ async fn quic_reconnecting_client_survives_hard_blackhole_with_backoff_keyframe_
     let server_events = server.take_server_events().expect("take_server_events");
     let peer_events = server.take_peer_events().expect("take_peer_events");
     let echo_task = spawn_rpc_echo_server(peer_events, server.rpc_handle());
-    let (kf_served, kf_task) =
+    let (kf_served, sync_barriers, kf_task) =
         spawn_keyframe_responder(Arc::clone(&server), server_events, "resync-keyframe-", 100);
 
     let relay = UdpFaultRelay::start(
@@ -412,33 +474,11 @@ async fn quic_reconnecting_client_survives_hard_blackhole_with_backoff_keyframe_
     let mut has_prior_state = false;
     server.broadcast_scene_keyframe(1, b"kf-epoch-1").expect("kf 1");
     server.broadcast_command_delta(2, b"delta-epoch-1").expect("delta 1");
-
-    let mut got_epoch1_delta = false;
-    let d1 = Instant::now() + Duration::from_secs(3);
-    while !got_epoch1_delta && Instant::now() < d1 {
-        if let Some(item) = client.try_recv_item() {
-            match item {
-                WireInboundItem::SessionStarted { session_id, reconnected } => {
-                    resync.on_session_started(session_id, reconnected, has_prior_state);
-                }
-                WireInboundItem::Frame { frame, .. } => {
-                    let is_kf = frame.kind == NvWireKind::SceneKeyframe;
-                    if resync.should_apply(is_kf, frame.sequence == 1) {
-                        has_prior_state = true;
-                        if is_kf {
-                            resync.mark_keyframe_applied();
-                        }
-                        if frame.sequence == 2 {
-                            got_epoch1_delta = true;
-                        }
-                    }
-                }
-                WireInboundItem::Overflowed { .. } => {}
-            }
-        } else {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    }
+    let (_, got_epoch1_delta) = drain_resync(
+        &mut client, &mut resync, &mut has_prior_state, Duration::from_secs(3),
+        |f| f.sequence == 2,
+    )
+    .await;
     assert!(got_epoch1_delta);
 
     rpc_lane
@@ -472,9 +512,14 @@ async fn quic_reconnecting_client_survives_hard_blackhole_with_backoff_keyframe_
     .expect("RpcLane Disconnected on blackhole");
     assert_eq!(disc_ep, epoch1);
 
-    // Hold outage across backoff cycles, then restore link.
-    tokio::time::sleep(Duration::from_millis(450)).await;
-    assert!(!client.is_connected() && client.last_error().is_some());
+    // Hold outage until reconnect loop records a real failure across backoff, then restore link.
+    assert!(
+        wait_until(Duration::from_secs(3), || {
+            !client.is_connected() && client.last_error().is_some()
+        })
+        .await,
+        "QUIC reconnect loop must record a connect failure while blackholed"
+    );
     relay.set_blackhole(false);
 
     assert!(
@@ -513,35 +558,30 @@ async fn quic_reconnecting_client_survives_hard_blackhole_with_backoff_keyframe_
     .await
     .expect("epoch 2 RPC reply");
 
-    let mut saw_resync_kf = false;
-    let mut entered_wait = false;
-    let kf_dl = Instant::now() + Duration::from_secs(4);
-    while !saw_resync_kf && Instant::now() < kf_dl {
-        if let Some(item) = client.try_recv_item() {
-            match item {
-                WireInboundItem::SessionStarted { session_id, reconnected } => {
-                    resync.on_session_started(session_id, reconnected, has_prior_state);
-                    if reconnected {
-                        entered_wait = resync.is_waiting_for_keyframe();
-                    }
-                }
-                WireInboundItem::Frame { frame, .. } => {
-                    let is_kf = frame.kind == NvWireKind::SceneKeyframe;
-                    if resync.should_apply(is_kf, frame.sequence == 1) && is_kf {
-                        assert!(frame.payload.starts_with(b"resync-keyframe-"));
-                        resync.mark_keyframe_applied();
-                        saw_resync_kf = true;
-                    }
-                }
-                WireInboundItem::Overflowed { .. } => {}
+    let (entered_wait, saw_resync_kf) = drain_resync(
+        &mut client, &mut resync, &mut has_prior_state, Duration::from_secs(4),
+        |f| {
+            if f.kind == NvWireKind::SceneKeyframe {
+                assert!(f.payload.starts_with(b"resync-keyframe-"));
+                true
+            } else {
+                false
             }
-        } else {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    }
+        },
+    )
+    .await;
     assert!(entered_wait, "WireResyncState must gate deltas on reconnect until keyframe");
     assert!(saw_resync_kf, "client must receive server resync SceneKeyframe after blackhole");
     assert!(!resync.is_waiting_for_keyframe());
+    // Push a stream-0 FIFO barrier so the server has strictly processed `KEYFRAME_REQ_RECONNECT_INIT`
+    // before we assert deduplication (`kf_served == 1`).
+    client
+        .send_events(b"stream0-sync".to_vec())
+        .expect("send stream-0 FIFO barrier");
+    assert!(
+        wait_until(Duration::from_secs(3), || sync_barriers.load(Ordering::Acquire) >= 1).await,
+        "server must process stream-0 barrier behind KEYFRAME_REQ_RECONNECT_INIT"
+    );
     assert_eq!(
         kf_served.load(Ordering::Acquire),
         1,
@@ -574,7 +614,7 @@ async fn wss_reconnecting_client_survives_tcp_blackhole_with_keyframe_resync_and
     let server_events = server.take_server_events().expect("take_server_events");
     let peer_events = server.take_peer_events().expect("take_peer_events");
     let echo_task = spawn_rpc_echo_server(peer_events, server.rpc_handle());
-    let (kf_served, kf_task) =
+    let (kf_served, sync_barriers, kf_task) =
         spawn_keyframe_responder(Arc::clone(&server), server_events, "wss-resync-kf-", 500);
 
     let tcp_relay = TcpFaultRelay::start(server.wss_addr()).await;
@@ -593,24 +633,67 @@ async fn wss_reconnecting_client_survives_tcp_blackhole_with_keyframe_resync_and
     let mut rpc_lane = client.take_rpc_lane().expect("take_rpc_lane");
     let epoch1 = rpc_lane.initial_epoch;
 
+    let mut resync = WireResyncState::new();
+    let mut has_prior_state = false;
     server.broadcast_scene_keyframe(1, b"wss-kf-1").expect("wss kf 1");
     server.broadcast_command_delta(2, b"wss-delta-1").expect("wss delta 1");
-    let _ = client.recv_frame_timeout(Duration::from_secs(2)).expect("kf1");
-    let d1 = client.recv_frame_timeout(Duration::from_secs(2)).expect("delta1");
-    assert_eq!(d1.sequence, 2);
+    let (_, got_ep1) = drain_resync(
+        &mut client, &mut resync, &mut has_prior_state, Duration::from_secs(3),
+        |f| f.sequence == 2,
+    )
+    .await;
+    assert!(got_ep1, "must receive initial WSS keyframe + delta");
 
     tcp_relay.set_blackhole(true);
-    assert!(wait_until(Duration::from_secs(3), || !client.is_connected()).await);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        wait_until(Duration::from_secs(3), || {
+            !client.is_connected() && client.last_error().is_some()
+        })
+        .await,
+        "WSS reconnect loop must detect severed TCP link and record error"
+    );
+    let disc_ep = wait_rpc_event(&mut rpc_lane.events, Duration::from_secs(3), |ev| match ev {
+        RpcLaneEvent::Disconnected { epoch } => Some(epoch),
+        _ => None,
+    })
+    .await
+    .expect("WSS RpcLane Disconnected on TCP cut");
+    assert_eq!(disc_ep, epoch1);
+
     tcp_relay.set_blackhole(false);
     assert!(
         wait_until(Duration::from_secs(5), || client.is_connected() && client.reconnect_count() >= 1).await
     );
 
-    let resync_kf = client.recv_frame_timeout(Duration::from_secs(3)).expect("WSS resync kf");
-    assert_eq!(resync_kf.kind, NvWireKind::SceneKeyframe);
-    assert!(resync_kf.payload.starts_with(b"wss-resync-kf-"));
-    assert!(kf_served.load(Ordering::Acquire) >= 1);
+    let (entered_wait, saw_resync_kf) = drain_resync(
+        &mut client, &mut resync, &mut has_prior_state, Duration::from_secs(4),
+        |f| {
+            if f.kind == NvWireKind::SceneKeyframe {
+                assert!(f.payload.starts_with(b"wss-resync-kf-"));
+                true
+            } else {
+                false
+            }
+        },
+    )
+    .await;
+    assert!(entered_wait, "WireResyncState must gate deltas on WSS reconnect until keyframe");
+    assert!(saw_resync_kf, "client must receive WSS resync SceneKeyframe after TCP cut");
+    assert!(!resync.is_waiting_for_keyframe());
+
+    // Stream-0 FIFO barrier proving `KEYFRAME_REQ_RECONNECT_INIT` was processed and deduplicated.
+    client
+        .send_events(b"stream0-sync".to_vec())
+        .expect("send WSS stream-0 FIFO barrier");
+    assert!(
+        wait_until(Duration::from_secs(3), || sync_barriers.load(Ordering::Acquire) >= 1).await,
+        "server must process WSS stream-0 barrier behind KEYFRAME_REQ_RECONNECT_INIT"
+    );
+    assert_eq!(
+        kf_served.load(Ordering::Acquire),
+        1,
+        "WSS join + reconnect-init KeyframeRequest must deduplicate to exactly ONE resync keyframe"
+    );
 
     let epoch2 = wait_rpc_event(&mut rpc_lane.events, Duration::from_secs(3), |ev| match ev {
         RpcLaneEvent::Connected { epoch } if epoch > epoch1 => Some(epoch),
@@ -619,6 +702,12 @@ async fn wss_reconnecting_client_survives_tcp_blackhole_with_keyframe_resync_and
     .await
     .expect("WSS RpcLane epoch 2 Connected");
 
+    // Stale epoch-1 RPC must be dropped; epoch-2 RPC succeeds cleanly.
+    rpc_lane
+        .sender
+        .send(epoch1, encode_rpc_wire(99, 99, b"wss-stale"))
+        .await
+        .expect("queue stale wss epoch1 rpc");
     rpc_lane
         .sender
         .send(epoch2, encode_rpc_wire(7, 7, b"wss-ep2"))
@@ -626,7 +715,9 @@ async fn wss_reconnecting_client_survives_tcp_blackhole_with_keyframe_resync_and
         .expect("send wss epoch2 rpc");
     wait_rpc_event(&mut rpc_lane.events, Duration::from_secs(3), |ev| match ev {
         RpcLaneEvent::Frame(f) => {
-            assert_eq!(decode_rpc_id(&f.payload), 7);
+            let id = decode_rpc_id(&f.payload);
+            assert_ne!(id, 99, "stale epoch-1 RPC must NEVER leak onto WSS epoch 2");
+            assert_eq!(id, 7);
             assert_eq!(&f.payload[4..], b"ok:wss-ep2");
             Some(())
         }

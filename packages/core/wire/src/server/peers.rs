@@ -203,11 +203,13 @@ async fn admit_peer<W: FrameWriter>(
         )
         .await;
     if peer.emit_join_kf_req {
-        state.forward_inbound_sync(
-            peer.session_id,
-            transport,
-            NvWireFrame::new(NvWireKind::KeyframeRequest, 0, Vec::new()),
-        );
+        state
+            .forward_inbound_async(
+                peer.session_id,
+                transport,
+                NvWireFrame::new(NvWireKind::KeyframeRequest, 0, Vec::new()),
+            )
+            .await;
     }
     Some(peer)
 }

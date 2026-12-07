@@ -8,7 +8,7 @@ use nativeview_canvas::{
     paint_sparkline, CanvasPaintSize, CanvasPainter, DrawList, DrawListRecorder,
 };
 
-use crate::state::{PaletteColors, SceneParams, ShowcaseScene};
+use crate::state::{PaletteColors, SceneParams, CanvasScene};
 
 /// Logical width of the showcase canvas viewport.
 pub const CANVAS_WIDTH: f32 = 640.0;
@@ -252,18 +252,18 @@ fn paint_parity_scene<P: CanvasPainter>(p: &mut P, size: CanvasPaintSize, params
     }
 }
 
-/// Paints the active [`ShowcaseScene`] into any [`CanvasPainter`].
+/// Paints the active [`CanvasScene`] into any [`CanvasPainter`].
 pub fn paint_showcase<P: CanvasPainter>(p: &mut P, size: CanvasPaintSize, params: &SceneParams) {
     let colors = params.palette.colors();
     match params.scene {
-        ShowcaseScene::Primitives => paint_primitives_scene(p, size, colors, params),
-        ShowcaseScene::Telemetry => paint_telemetry_scene(p, size, colors, params),
-        ShowcaseScene::ClipStack => paint_clip_stack_scene(p, size, colors, params),
-        ShowcaseScene::Parity96 => paint_parity_scene(p, size, params),
+        CanvasScene::Primitives => paint_primitives_scene(p, size, colors, params),
+        CanvasScene::Telemetry => paint_telemetry_scene(p, size, colors, params),
+        CanvasScene::ClipStack => paint_clip_stack_scene(p, size, colors, params),
+        CanvasScene::Parity96 => paint_parity_scene(p, size, params),
     }
 }
 
-/// Records the active [`ShowcaseScene`] into a validated flat-word [`DrawList`].
+/// Records the active [`CanvasScene`] into a validated flat-word [`DrawList`].
 #[must_use]
 pub fn build_showcase_draw_list(size: CanvasPaintSize, params: &SceneParams) -> DrawList {
     let mut recorder = DrawListRecorder::with_capacity(48);

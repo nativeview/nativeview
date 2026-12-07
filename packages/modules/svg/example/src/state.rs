@@ -12,14 +12,14 @@ pub const INHERITED_TEXT_COLOR: ColorRgba = ColorRgba::rgb(250, 204, 21);
 
 /// Interactive vector SVG scenes selectable in the showcase toolbar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShowcaseScene {
+pub enum SvgScene {
     IconsTint,
     BezierFillRules,
     TransformsClip,
     RtlMirroring,
 }
 
-impl ShowcaseScene {
+impl SvgScene {
     pub const ALL: [Self; 4] = [
         Self::IconsTint,
         Self::BezierFillRules,
@@ -100,7 +100,7 @@ impl ShowcaseTint {
 /// Complete immutable snapshot of interactive SVG showcase controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SceneParams {
-    pub scene: ShowcaseScene,
+    pub scene: SvgScene,
     pub tint: ShowcaseTint,
     pub is_rtl: bool,
     pub zoom_percent: u16,
@@ -109,7 +109,7 @@ pub struct SceneParams {
 impl Default for SceneParams {
     fn default() -> Self {
         Self {
-            scene: ShowcaseScene::IconsTint,
+            scene: SvgScene::IconsTint,
             tint: ShowcaseTint::Ocean,
             is_rtl: false,
             zoom_percent: 100,

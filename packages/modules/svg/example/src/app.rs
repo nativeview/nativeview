@@ -14,42 +14,45 @@ use nativeview_ui::{
 use nativeview_view::{AnyView, AriaProps, View, component, table_effect, view};
 
 use crate::scenes::{build_showcase_picture, SceneMetrics, SVG_HEIGHT, SVG_WIDTH};
-use crate::state::{INHERITED_TEXT_COLOR, SceneParams, ShowcaseScene, ShowcaseTint};
+use crate::state::{INHERITED_TEXT_COLOR, SceneParams, SvgScene, ShowcaseTint};
 
 /// Root interactive `view!` component for the standalone SVG showcase.
 #[component]
 pub fn ShowcaseApp() -> impl View {
-    let scene = LocalSignal::new(ShowcaseScene::IconsTint);
+    let scene = LocalSignal::new(SvgScene::IconsTint);
     let tint = LocalSignal::new(ShowcaseTint::Ocean);
     let is_rtl = LocalSignal::new(false);
     let zoom_percent = LocalSignal::new(100u16);
 
-    let params_memo = Memo::new(move || SceneParams {
-        scene: scene.get(),
-        tint: tint.get(),
-        is_rtl: is_rtl.get(),
-        zoom_percent: zoom_percent.get(),
-    });
-
+    // Key picture generation strictly on `(scene, zoom_percent)` so tint/RTL toggles never
+    // rebuild `SvgPicture` or dirty `Svg::PICTURE` (preserving Web's zero-HTML-rewrite CSS path).
     let picture_memo = Memo::new(move || {
-        let params = params_memo.get();
+        let params = SceneParams {
+            scene: scene.get(),
+            tint: ShowcaseTint::Ocean,
+            is_rtl: false,
+            zoom_percent: zoom_percent.get(),
+        };
         build_showcase_picture(&params)
     });
 
-    let svg_modifier = table_effect(
-        move || {
-            let params = params_memo.get();
-            (picture_memo.get(), params.tint, params.scene.mirror_directional())
+    let picture_modifier = table_effect(
+        move || picture_memo.get(),
+        |tx, node, pic| {
+            tx.edit::<Svg>(node).picture(Some(pic));
         },
-        move |tx, node, (pic, active_tint, mirror_directional)| {
+    );
+
+    let style_modifier = table_effect(
+        move || (tint.get(), scene.get().mirror_directional()),
+        |tx, node, (active_tint, mirror_directional)| {
             tx.edit::<Svg>(node)
-                .picture(Some(pic))
                 .tint(active_tint.rgba())
                 .mirror_directional(*mirror_directional);
         },
     );
 
-    let scene_buttons: Vec<AnyView> = ShowcaseScene::ALL
+    let scene_buttons: Vec<AnyView> = SvgScene::ALL
         .into_iter()
         .map(|item| {
             AnyView::new(view! {
@@ -197,7 +200,7 @@ pub fn ShowcaseApp() -> impl View {
                     Node(
                         test_id: "showcase-svg",
                         aria: AriaProps::new().label("Interactive vector SVG showcase"),
-                        with: svg_modifier,
+                        with: (picture_modifier, style_modifier),
                         style: move || {
                             let base = TypedStyle::new()
                                 .width_px(SVG_WIDTH)

@@ -49,6 +49,7 @@ impl WebBackend {
         self.pending_events.borrow_mut().clear();
         self.live_elements.clear();
         self.renderer.dom_shadow.clear();
+        self.renderer.registry().reset();
         self.own_text.clear();
         self.mount_root = None;
         self.doc = None;

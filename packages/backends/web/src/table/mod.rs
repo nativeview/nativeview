@@ -42,6 +42,8 @@ pub(crate) use ctx::should_write_inner_html;
 #[cfg(all(feature = "hydrate", any(target_arch = "wasm32", test)))]
 pub(crate) use ctx::parse_ssr_inner_hash;
 pub use ctx::WebSystemCommitCtx;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use ssr::direction_attr;
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) use ssr::effective_tab_index;
 #[cfg(feature = "ssr")]

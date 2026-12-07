@@ -30,41 +30,21 @@ pub struct WebSurfaceController {
 }
 
 impl WebSurfaceController {
-    pub fn session(&self) -> &Rc<RefCell<WebAppSession>> {
-        &self.session
+    pub fn session(&self) -> &Rc<RefCell<WebAppSession>> { &self.session }
+
+    /// Pumps queued DOM events synchronously on this surface; returns `true` if a frame committed.
+    pub fn pump_events(&self) -> bool {
+        self.session.try_borrow_mut().ok().and_then(|mut g| g.pump_events().ok()).flatten().is_some()
     }
 
-    pub fn snapshot_trigger(&self) -> Option<&SnapshotTrigger> {
-        self.snapshot_trigger.as_ref()
-    }
-
-    pub fn app_name(&self) -> String {
-        self.app_name.to_string()
-    }
-
-    pub fn mount_id(&self) -> String {
-        self.mount_id.clone()
-    }
-
-    pub fn surface_id(&self) -> u32 {
-        self.surface_id.raw()
-    }
-
-    pub fn node_count(&self) -> usize {
-        self.session.borrow().node_count()
-    }
-
-    pub fn render_html(&self) -> String {
-        self.session.borrow().render_html()
-    }
-
-    pub fn render_ssr_bundle(&self) -> SsrRenderResult {
-        SsrRenderResult::from_output(self.session.borrow().render_ssr())
-    }
-
-    pub fn is_hydrated(&self) -> bool {
-        self.session.borrow().backend().hydration_report().hydrated
-    }
+    pub fn snapshot_trigger(&self) -> Option<&SnapshotTrigger> { self.snapshot_trigger.as_ref() }
+    pub fn app_name(&self) -> String { self.app_name.to_string() }
+    pub fn mount_id(&self) -> String { self.mount_id.clone() }
+    pub fn surface_id(&self) -> u32 { self.surface_id.raw() }
+    pub fn node_count(&self) -> usize { self.session.borrow().node_count() }
+    pub fn render_html(&self) -> String { self.session.borrow().render_html() }
+    pub fn render_ssr_bundle(&self) -> SsrRenderResult { SsrRenderResult::from_output(self.session.borrow().render_ssr()) }
+    pub fn is_hydrated(&self) -> bool { self.session.borrow().backend().hydration_report().hydrated }
 
     pub fn hydration_mismatch_count(&self) -> usize {
         self.session

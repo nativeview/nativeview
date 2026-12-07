@@ -182,3 +182,27 @@ fn plugin_ownership_is_case_insensitive() {
     assert!(plugin_owns(&attrs, "SLOT"));
     assert!(!plugin_owns(&attrs, "id"));
 }
+
+#[test]
+fn dir_attr_transitions_and_plugin_ownership_precedence() {
+    let mut s = shadow();
+    s.created(A, s.tag_key(None, "div"));
+    // Inherit (None) -> no write; Rtl -> Set; unchanged Rtl -> Keep; Ltr -> Set; Inherit -> Remove.
+    assert_eq!(s.attr(A, CoreAttr::Dir, None), AttrWrite::Keep);
+    assert_eq!(s.attr(A, CoreAttr::Dir, Some("rtl")), AttrWrite::Set);
+    assert_eq!(s.attr(A, CoreAttr::Dir, Some("rtl")), AttrWrite::Keep);
+    assert!(s.attr_is(A, CoreAttr::Dir, Some("rtl")));
+    assert_eq!(s.attr(A, CoreAttr::Dir, Some("ltr")), AttrWrite::Set);
+    assert_eq!(s.attr(A, CoreAttr::Dir, None), AttrWrite::Remove);
+    assert_eq!(s.attr(A, CoreAttr::Dir, None), AttrWrite::Keep);
+
+    // Plugin-owned `dir` takes case-insensitive precedence and releasing queues a core re-sync.
+    let plugin_attrs = vec![("DIR".to_owned(), "auto".to_owned())];
+    assert!(plugin_owns(&plugin_attrs, CoreAttr::Dir.name()));
+    assert_eq!(s.attr(A, CoreAttr::Dir, Some("rtl")), AttrWrite::Set);
+    s.invalidate_attr(A, "DIR");
+    assert_eq!(s.attr(A, CoreAttr::Dir, Some("rtl")), AttrWrite::Set);
+    s.release_attr(A, "dir");
+    assert_eq!(s.take_resync(), vec![A]);
+    assert_eq!(s.attr(A, CoreAttr::Dir, None), AttrWrite::Remove);
+}

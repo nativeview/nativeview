@@ -19,6 +19,7 @@ path = "src/main.rs"
 [features]
 web = [
     "dep:nativeview-backend-web",
+    "dep:nativeview-backend-web-runtime",
     "dep:nativeview-svg-web",
     "dep:wasm-bindgen",
     "dep:web-sys",
@@ -36,9 +37,10 @@ nativeview-ui = { path = "../../../framework/ui" }
 nativeview-view = { path = "../../../core/view", features = ["macros"] }
 
 nativeview-backend-web = { path = "../../../backends/web", optional = true }
+nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optional = true }
 nativeview-svg-web = { path = "../web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
-web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", "Element", "Event", "HtmlElement", "Node", "NodeList", "Window"], optional = true }
+web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "HtmlElement", "Node", "NodeList", "Window"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 nativeview-backend-skia = { path = "../../../backends/skia" }

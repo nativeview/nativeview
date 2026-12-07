@@ -8,7 +8,7 @@ use nativeview_svg::{
     VectorShape,
 };
 
-use crate::state::{SceneParams, ShowcaseScene};
+use crate::state::{SceneParams, SvgScene};
 
 /// Logical SVG viewport width in CSS pixels.
 pub const SVG_WIDTH: f32 = 640.0;
@@ -323,10 +323,10 @@ fn build_rtl_mirroring_shapes() -> Vec<VectorShape> {
 #[must_use]
 pub fn build_showcase_picture(params: &SceneParams) -> SvgPicture {
     let shapes = match params.scene {
-        ShowcaseScene::IconsTint => build_icons_tint_shapes(),
-        ShowcaseScene::BezierFillRules => build_bezier_fill_rules_shapes(),
-        ShowcaseScene::TransformsClip => build_transforms_clip_shapes(),
-        ShowcaseScene::RtlMirroring => build_rtl_mirroring_shapes(),
+        SvgScene::IconsTint => build_icons_tint_shapes(),
+        SvgScene::BezierFillRules => build_bezier_fill_rules_shapes(),
+        SvgScene::TransformsClip => build_transforms_clip_shapes(),
+        SvgScene::RtlMirroring => build_rtl_mirroring_shapes(),
     };
     SvgPicture::new(zoomed_view_box(params.zoom_scale()), shapes)
 }

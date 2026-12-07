@@ -420,12 +420,14 @@ impl SharedServerState {
 
     /// Current remote peer address (reflects live QUIC NAT-rebinding migration).
     pub(crate) fn peer_remote_addr(&self, session_id: u32) -> Option<SocketAddr> {
-        self.peers
+        let sink = self
+            .peers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .active
             .get(&session_id)
-            .map(|p| p.datagram_sink.remote_addr())
+            .map(|p| p.datagram_sink.clone())?;
+        Some(sink.remote_addr())
     }
 
     /// Clones the bounded `Rpc | Push` sender for `session_id` (never held across `.await`).
@@ -507,7 +509,7 @@ impl SharedServerState {
         self.inbound_notify.notify_waiters();
     }
 
-    async fn forward_inbound_async(
+    pub(crate) async fn forward_inbound_async(
         &self,
         session_id: u32,
         transport: NvWireTransportKind,
@@ -617,11 +619,11 @@ impl SharedServerState {
                 None => true,
             };
         };
-        if let Some(p) = peers.get_mut(&session_id) {
-            p.pending_kf_request = false;
-            p.needs_keyframe = false;
-        }
         if reply_tx.try_send(cached.clone()).is_ok() {
+            if let Some(p) = peers.get_mut(&session_id) {
+                p.pending_kf_request = false;
+                p.needs_keyframe = false;
+            }
             self.frames_sent.fetch_add(1, Ordering::Relaxed);
             self.wire_bytes_tx
                 .fetch_add(cached.len() as u64, Ordering::Relaxed);

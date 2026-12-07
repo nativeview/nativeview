@@ -1555,3 +1555,42 @@ fn web_event_state_tracks_keep_focus_count_without_press_listeners() {
     state.reset();
     assert_eq!(state.keep_focus_count, 0);
 }
+
+#[test]
+fn ssr_emits_dir_attr_for_explicit_direction_and_omits_inherit() {
+    use nativeview_tables::tables::{DebugId, Direction, Layout};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut web = WebBackend::new();
+    {
+        let mut tx = store.tx();
+        let ltr = tx.create();
+        let rtl = tx.create();
+        let inh = tx.create();
+        tx.set_children(NodeId::ROOT, &[ltr, rtl, inh]);
+        tx.edit::<DebugId>(ltr).id("dir-ltr");
+        tx.edit::<Layout>(ltr).direction(Direction::Ltr);
+        tx.edit::<DebugId>(rtl).id("dir-rtl");
+        tx.edit::<Layout>(rtl).direction(Direction::Rtl);
+        tx.edit::<DebugId>(inh).id("dir-inh");
+        tx.edit::<Layout>(inh).direction(Direction::Inherit);
+        tx.commit_into(&mut changes);
+    }
+    web.commit(&store, &changes).unwrap();
+    let ssr = web.render_ssr(&store);
+    let open_tag = |id: &str| -> String {
+        let marker = format!("id=\"{id}\"");
+        let idx = ssr.html.find(&marker).unwrap_or_else(|| panic!("missing {id} in {}", ssr.html));
+        let start = ssr.html[..idx].rfind('<').unwrap();
+        let end = ssr.html[idx..].find('>').unwrap() + idx + 1;
+        ssr.html[start..end].to_owned()
+    };
+    assert!(open_tag("dir-ltr").contains(" dir=\"ltr\""));
+    assert!(open_tag("dir-rtl").contains(" dir=\"rtl\""));
+    assert!(!open_tag("dir-inh").contains(" dir="));
+    assert!(
+        crate::css::NV_BASE_RESET_CSS.contains("[data-nv-mirror=\"directional\"]:dir(rtl){scale:-1 1}"),
+        "base CSS must use :dir(rtl) + independent scale property for directional mirroring"
+    );
+}

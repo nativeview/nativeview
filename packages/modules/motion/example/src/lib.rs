@@ -1,3 +1,4 @@
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 //! Standalone runnable showcase app for `nativeview-motion`.
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 

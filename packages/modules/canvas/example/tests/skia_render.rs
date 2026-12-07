@@ -13,12 +13,13 @@ use nativeview_canvas_showcase::desktop::{
     run_headless_smoke, WINDOW_HEIGHT, WINDOW_WIDTH,
 };
 use nativeview_canvas_showcase::{
-    build_showcase_draw_list, create_showcase_surface, SceneParams, ShowcasePalette, ShowcaseScene,
+    build_showcase_draw_list, SceneParams, ShowcaseApp, ShowcasePalette, CanvasScene,
     CANVAS_HEIGHT, CANVAS_WIDTH,
 };
 use nativeview_canvas_skia::CanvasSkiaSystem;
 use nativeview_store::FlatResource;
 use nativeview_tables::TestIdExt;
+use nativeview_view::ReactiveSurface;
 
 #[test]
 fn every_scene_draw_list_validates_and_covers_all_canonical_primitives() {
@@ -33,7 +34,7 @@ fn every_scene_draw_list_validates_and_covers_all_canonical_primitives() {
     let mut saw_clip = false;
     let mut saw_restore = false;
 
-    for scene in ShowcaseScene::ALL {
+    for scene in CanvasScene::ALL {
         for clip_enabled in [false, true] {
             let params = SceneParams {
                 scene,
@@ -86,7 +87,7 @@ fn every_scene_draw_list_validates_and_covers_all_canonical_primitives() {
 fn canvas_interior_renders_distinct_non_blank_pixels_and_passes_canonical_parity() {
     // Non-vacuous proof: without `CanvasSkiaSystem`, the cropped `<Canvas>` interior is blank/uniform.
     {
-        let mut surface = create_showcase_surface(SurfaceId::ROOT);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, ShowcaseApp::new);
         let mut bare_backend = SkiaBackend::new();
         let blank_interior = render_canvas_interior(
             &mut surface,
@@ -104,11 +105,11 @@ fn canvas_interior_renders_distinct_non_blank_pixels_and_passes_canonical_parity
 
     // Full headless smoke validates all 4 scenes' cropped canvas interiors + Parity96 pixel probes.
     let report = run_headless_smoke(None).expect("headless smoke should pass");
-    assert_eq!(report.scenes_verified, ShowcaseScene::ALL.len());
-    assert_eq!(report.distinct_scene_frames, ShowcaseScene::ALL.len());
+    assert_eq!(report.scenes_verified, CanvasScene::ALL.len());
+    assert_eq!(report.distinct_scene_frames, CanvasScene::ALL.len());
     assert!(report.final_generation >= 5);
 
-    let mut surface = create_showcase_surface(SurfaceId::ROOT);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, ShowcaseApp::new);
     let mut backend = SkiaBackend::new();
     backend.register_table_system(CanvasSkiaSystem::new());
 
@@ -152,7 +153,7 @@ fn canvas_interior_renders_distinct_non_blank_pixels_and_passes_canonical_parity
     assert!(gen3 > gen2);
 
     // Switching to Parity96 verifies every single-source canonical 96x96 probe bit-exactly.
-    press_test_id(&mut surface, ShowcaseScene::Parity96.test_id()).expect("select Parity96");
+    press_test_id(&mut surface, CanvasScene::Parity96.test_id()).expect("select Parity96");
     frame_id = frame_id.next();
     let parity =
         render_canvas_interior(&mut surface, &mut backend, frame_id, WINDOW_WIDTH, WINDOW_HEIGHT)
@@ -163,7 +164,7 @@ fn canvas_interior_renders_distinct_non_blank_pixels_and_passes_canonical_parity
 
 #[test]
 fn ephemeral_draw_list_updates_bump_generation_without_panics_and_update_canvas_pixels() {
-    let mut surface = create_showcase_surface(SurfaceId::ROOT);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, ShowcaseApp::new);
     let mut backend = SkiaBackend::new();
     backend.register_table_system(CanvasSkiaSystem::new());
 
@@ -174,7 +175,7 @@ fn ephemeral_draw_list_updates_bump_generation_without_panics_and_update_canvas_
     let initial_gen = canvas_generation(&surface).expect("initial gen");
 
     // Step across Telemetry sparkline frames repeatedly to confirm monotonic ephemeral updates.
-    press_test_id(&mut surface, ShowcaseScene::Telemetry.test_id()).expect("select Telemetry");
+    press_test_id(&mut surface, CanvasScene::Telemetry.test_id()).expect("select Telemetry");
     frame_id = frame_id.next();
     let mut prev =
         render_canvas_interior(&mut surface, &mut backend, frame_id, WINDOW_WIDTH, WINDOW_HEIGHT)

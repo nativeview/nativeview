@@ -90,7 +90,7 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     ".nv-slot,[data-nv-dsd-host]:not([hidden]){display:contents}[data-nv-dsd-host][hidden]{display:none}",
     // Every mount root scopes its CSS anchor names: islands reuse author ids ([INV:web-multi-surface-isolation]).
     "[data-nv-root]{anchor-scope:all}",
-    "[dir=\"rtl\"] [data-nv-mirror=\"directional\"],[dir=\"rtl\"][data-nv-mirror=\"directional\"]{transform:scaleX(-1)}",
+    "[data-nv-mirror=\"directional\"]:dir(rtl){scale:-1 1}",
     // Tier-2 unlayered Forced Colors invariants: focus rings, checked/selected/pressed state
     // highlights, invalid non-color cues, and disabled opacity/GrayText (all wrapped in `:where()`
     // with uniform `0,0,0` specificity so disabled `GrayText` always wins over checked/selected/invalid).
@@ -456,65 +456,37 @@ pub fn write_store_node_css_scoped(
             write_compact_num(l.flex_shrink(), out);
             out.push(';');
         }
-        if !l.flex_basis().is_auto() {
-            out.push_str("flex-basis:");
-            write_compact_length(l.flex_basis(), out);
-            out.push(';');
-        }
-        if !l.width().is_auto() {
-            out.push_str("width:");
-            write_compact_length(l.width(), out);
-            out.push(';');
-        }
-        if !l.height().is_auto() {
-            out.push_str("height:");
-            write_compact_length(l.height(), out);
-            out.push(';');
-        }
-        if !l.min_width().is_auto() {
-            out.push_str("min-width:");
-            write_compact_length(l.min_width(), out);
-            out.push(';');
-        }
-        if !l.min_height().is_auto() {
-            out.push_str("min-height:");
-            write_compact_length(l.min_height(), out);
-            out.push(';');
-        }
-        if !l.max_width().is_auto() {
-            out.push_str("max-width:");
-            write_compact_length(l.max_width(), out);
-            out.push(';');
-        }
-        if !l.max_height().is_auto() {
-            out.push_str("max-height:");
-            write_compact_length(l.max_height(), out);
-            out.push(';');
+        for (prop, len) in [
+            ("flex-basis:", l.flex_basis()),
+            ("width:", l.width()),
+            ("height:", l.height()),
+            ("min-width:", l.min_width()),
+            ("min-height:", l.min_height()),
+            ("max-width:", l.max_width()),
+            ("max-height:", l.max_height()),
+        ] {
+            if !len.is_auto() {
+                out.push_str(prop);
+                write_compact_length(len, out);
+                out.push(';');
+            }
         }
         if let Some(ar) = l.aspect_ratio().filter(|&r| r.is_finite() && r > 0.0) {
             out.push_str("aspect-ratio:");
             write_compact_num(ar, out);
             out.push(';');
         }
-        if !l.inset_top().is_auto() {
-            out.push_str("top:");
-            write_compact_length(l.inset_top(), out);
-            out.push(';');
-        }
-        if !l.inset_right().is_auto() {
-            out.push_str("right:");
-            write_compact_length(l.inset_right(), out);
-            out.push(';');
-        }
-        if !l.inset_bottom().is_auto() {
-            out.push_str("bottom:");
-            write_compact_length(l.inset_bottom(), out);
-            out.push(';');
-        }
-        if !l.inset_left().is_auto() {
-            out.push_str("left:");
-            write_compact_length(l.inset_left(), out);
-            out.push(';');
+        for (prop, len) in [
+            ("top:", l.inset_top()),
+            ("right:", l.inset_right()),
+            ("bottom:", l.inset_bottom()),
+            ("left:", l.inset_left()),
+        ] {
+            if !len.is_auto() {
+                out.push_str(prop);
+                write_compact_length(len, out);
+                out.push(';');
+            }
         }
         if !l.row_gap().is_auto() && l.row_gap().value() != 0.0 {
             out.push_str("row-gap:");

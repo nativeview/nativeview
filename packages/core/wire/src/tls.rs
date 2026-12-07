@@ -30,7 +30,6 @@ use subtle::ConstantTimeEq;
 use nativeview_wire_core::format_cert_hash_hex;
 use nativeview_wire_core::DEFAULT_WIRE_QUIC_ALPN;
 
-#[cfg(any(feature = "client", feature = "server"))]
 use crate::NvWireTransportError;
 
 /// HTTP/3 WebTransport ALPN identifier.
@@ -138,30 +137,51 @@ pub const DEFAULT_QUIC_KEEP_ALIVE: Duration = Duration::from_secs(5);
 /// Default QUIC max idle timeout before declaring a silently blackholed connection dead.
 pub const DEFAULT_QUIC_MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Builds a raw QUIC `TransportConfig` with RFC 9221 unreliable datagrams enabled and explicit
+/// Builds a raw QUIC `TransportConfig` with RFC 9221 unreliable datagrams enabled and validated
 /// keep-alive / idle-timeout bounds (shared by raw QUIC and HTTP/3 WebTransport).
 pub(crate) fn build_quic_transport_config_raw(
     keep_alive: Option<Duration>,
     max_idle: Option<Duration>,
-) -> quinn::TransportConfig {
+) -> Result<quinn::TransportConfig, NvWireTransportError> {
+    if keep_alive == Some(Duration::ZERO) {
+        return Err(NvWireTransportError::Connect(
+            "QUIC keep_alive_interval must be > 0".to_owned(),
+        ));
+    }
+    let validated_idle = match max_idle {
+        None => None,
+        Some(d) if d < Duration::from_millis(1) => {
+            return Err(NvWireTransportError::Connect(
+                "QUIC max_idle_timeout must be >= 1ms".to_owned(),
+            ));
+        }
+        Some(d) => Some(quinn::IdleTimeout::try_from(d).map_err(|e| {
+            NvWireTransportError::Connect(format!("invalid QUIC max_idle_timeout: {e}"))
+        })?),
+    };
+    if let (Some(ka), Some(idle)) = (keep_alive, max_idle)
+        && ka >= idle
+    {
+        return Err(NvWireTransportError::Connect(format!(
+            "QUIC keep_alive_interval ({ka:?}) must be < max_idle_timeout ({idle:?})"
+        )));
+    }
     let mut cfg = quinn::TransportConfig::default();
     cfg.datagram_receive_buffer_size(Some(65_536));
     cfg.datagram_send_buffer_size(65_536);
     cfg.keep_alive_interval(keep_alive);
-    if let Some(idle_dur) = max_idle
-        && let Ok(idle) = idle_dur.try_into()
-    {
-        cfg.max_idle_timeout(Some(idle));
-    }
-    cfg
+    cfg.max_idle_timeout(validated_idle);
+    Ok(cfg)
 }
 
 /// Builds a QUIC `TransportConfig` with RFC 9221 unreliable datagrams enabled.
 pub fn build_quic_transport_config() -> Arc<quinn::TransportConfig> {
-    Arc::new(build_quic_transport_config_raw(
+    let cfg = build_quic_transport_config_raw(
         Some(DEFAULT_QUIC_KEEP_ALIVE),
         Some(DEFAULT_QUIC_MAX_IDLE_TIMEOUT),
-    ))
+    )
+    .unwrap_or_else(|_| quinn::TransportConfig::default());
+    Arc::new(cfg)
 }
 
 /// Builds a dual-ALPN (`h3` WebTransport + `nv-wire-2` raw QUIC) `quinn::ServerConfig`.
@@ -203,7 +223,7 @@ pub fn build_dual_alpn_quic_server_config_with_transport(
     server_cfg.migration(true);
     server_cfg.transport_config(Arc::new(build_quic_transport_config_raw(
         keep_alive, max_idle,
-    )));
+    )?));
     Ok(server_cfg)
 }
 
@@ -272,7 +292,7 @@ pub fn build_quic_client_config_with_transport(
     let mut cfg = quinn::ClientConfig::new(Arc::new(quic_crypto));
     cfg.transport_config(Arc::new(build_quic_transport_config_raw(
         keep_alive, max_idle,
-    )));
+    )?));
     Ok(cfg)
 }
 
@@ -335,5 +355,55 @@ impl ServerCertVerifier for PinnedCertSha256Verifier {
         self.provider
             .signature_verification_algorithms
             .supported_schemes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quic_transport_config_validates_keep_alive_and_idle_timeout() {
+        // Explicit `None` disables idle timeout instead of retaining Quinn's 30s default.
+        let disabled = build_quic_transport_config_raw(None, None).expect("None/None valid");
+        let dbg_disabled = format!("{disabled:?}");
+        assert!(
+            dbg_disabled.contains("max_idle_timeout: None"),
+            "None max_idle must disable Quinn's idle timeout, got: {dbg_disabled}"
+        );
+
+        let ka_only = build_quic_transport_config_raw(Some(Duration::from_millis(250)), None)
+            .expect("Some keep_alive with None max_idle valid");
+        assert!(format!("{ka_only:?}").contains("max_idle_timeout: None"));
+
+        let valid = build_quic_transport_config_raw(
+            Some(Duration::from_millis(100)),
+            Some(Duration::from_millis(600)),
+        )
+        .expect("valid keep_alive < max_idle");
+        assert!(format!("{valid:?}").contains("max_idle_timeout: Some("));
+
+        // Zero keep-alive is rejected.
+        assert!(build_quic_transport_config_raw(Some(Duration::ZERO), Some(Duration::from_secs(5))).is_err());
+        assert!(build_quic_transport_config_raw(Some(Duration::ZERO), None).is_err());
+
+        // Sub-millisecond or zero max_idle is rejected.
+        assert!(build_quic_transport_config_raw(None, Some(Duration::ZERO)).is_err());
+        assert!(build_quic_transport_config_raw(None, Some(Duration::from_micros(999))).is_err());
+
+        // VarInt-overflowing max_idle is rejected.
+        assert!(build_quic_transport_config_raw(None, Some(Duration::MAX)).is_err());
+
+        // keep_alive >= max_idle is rejected.
+        assert!(build_quic_transport_config_raw(
+            Some(Duration::from_millis(500)),
+            Some(Duration::from_millis(500)),
+        )
+        .is_err());
+        assert!(build_quic_transport_config_raw(
+            Some(Duration::from_millis(700)),
+            Some(Duration::from_millis(500)),
+        )
+        .is_err());
     }
 }

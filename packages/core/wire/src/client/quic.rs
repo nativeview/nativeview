@@ -210,7 +210,7 @@ impl NvWireClient {
         let transport = build_quic_transport_config_raw(
             config.quic_keep_alive_interval,
             config.quic_max_idle_timeout,
-        );
+        )?;
 
         let client = web_transport_quinn::ClientBuilder::new()
             .with_transport_config(transport)

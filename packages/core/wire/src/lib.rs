@@ -214,6 +214,8 @@ impl fmt::Debug for NvWireServerConfig {
             .field("peer_outbound_cap", &self.peer_outbound_cap)
             .field("slow_peer_timeout", &self.slow_peer_timeout)
             .field("allow_plain_loopback_ws", &self.allow_plain_loopback_ws)
+            .field("quic_keep_alive_interval", &self.quic_keep_alive_interval)
+            .field("quic_max_idle_timeout", &self.quic_max_idle_timeout)
             .finish_non_exhaustive()
     }
 }
@@ -402,13 +404,13 @@ impl NvWireClientConfig {
         self
     }
 
-    /// Overrides the QUIC keep-alive ping interval (`None` uses the transport default).
+    /// Overrides the QUIC keep-alive ping interval (`None` disables QUIC keep-alive pings).
     pub fn with_quic_keep_alive(mut self, interval: Option<Duration>) -> Self {
         self.quic_keep_alive_interval = interval;
         self
     }
 
-    /// Overrides the QUIC maximum idle timeout (`None` uses the transport default).
+    /// Overrides the QUIC maximum idle timeout (`None` disables the QUIC idle timeout).
     pub fn with_quic_idle_timeout(mut self, timeout: Option<Duration>) -> Self {
         self.quic_max_idle_timeout = timeout;
         self

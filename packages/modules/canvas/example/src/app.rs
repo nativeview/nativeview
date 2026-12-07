@@ -16,12 +16,12 @@ use nativeview_ui::{
 use nativeview_view::{AnyView, AriaProps, View, component, table_effect, view};
 
 use crate::scenes::{build_showcase_draw_list, SceneMetrics, CANVAS_HEIGHT, CANVAS_WIDTH};
-use crate::state::{SceneParams, ShowcasePalette, ShowcaseScene};
+use crate::state::{SceneParams, ShowcasePalette, CanvasScene};
 
 /// Root interactive `view!` component for the standalone Canvas showcase.
 #[component]
 pub fn ShowcaseApp() -> impl View {
-    let scene = LocalSignal::new(ShowcaseScene::Primitives);
+    let scene = LocalSignal::new(CanvasScene::Primitives);
     let palette = LocalSignal::new(ShowcasePalette::Ocean);
     let clip_enabled = LocalSignal::new(false);
     let zoom_percent = LocalSignal::new(100u16);
@@ -55,7 +55,7 @@ pub fn ShowcaseApp() -> impl View {
         },
     );
 
-    let scene_buttons: Vec<AnyView> = ShowcaseScene::ALL
+    let scene_buttons: Vec<AnyView> = CanvasScene::ALL
         .into_iter()
         .map(|item| {
             AnyView::new(view! {

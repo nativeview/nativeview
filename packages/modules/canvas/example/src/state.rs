@@ -7,14 +7,14 @@ pub const ZOOM_LEVELS: [u16; 3] = [75, 100, 125];
 
 /// Interactive vector scenes selectable in the showcase toolbar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShowcaseScene {
+pub enum CanvasScene {
     Primitives,
     Telemetry,
     ClipStack,
     Parity96,
 }
 
-impl ShowcaseScene {
+impl CanvasScene {
     pub const ALL: [Self; 4] = [
         Self::Primitives,
         Self::Telemetry,
@@ -121,7 +121,7 @@ impl ShowcasePalette {
 /// Complete immutable snapshot of interactive scene controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SceneParams {
-    pub scene: ShowcaseScene,
+    pub scene: CanvasScene,
     pub palette: ShowcasePalette,
     pub clip_enabled: bool,
     pub zoom_percent: u16,
@@ -131,7 +131,7 @@ pub struct SceneParams {
 impl Default for SceneParams {
     fn default() -> Self {
         Self {
-            scene: ShowcaseScene::Primitives,
+            scene: CanvasScene::Primitives,
             palette: ShowcasePalette::Ocean,
             clip_enabled: false,
             zoom_percent: 100,

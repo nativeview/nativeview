@@ -99,7 +99,7 @@ pub mod session;
 pub mod surface;
 pub mod text_exchange;
 
-pub use app::{adapters as app_adapters, hot_reload_client, hot_slot as hot_app_slot};
+pub use app::{adapters as app_adapters, headless as app_headless, hot_reload_client, hot_slot as hot_app_slot};
 pub use host::{bridge as host_bridge, core_services, multi_window, window};
 pub use pointer::helpers::cursor_kind_to_winit;
 pub use surface::{physical_size, recovery};
@@ -134,6 +134,10 @@ pub use a11y::{
 pub use app_adapters::{
     render_reactive_headless_screenshot_with_bridge, run_reactive_app,
     run_reactive_app_with_bridge, ReactiveSkiaApp, RuntimeAppDesktopBridge,
+};
+pub use app_headless::{
+    crop_rect_rgba, has_non_uniform_pixels, press_test_id, render_node_interior,
+    render_surface_rgba, HeadlessRgbaFrame,
 };
 pub use debug_overlay::{DebugOverlayHost, NoopDebugOverlay};
 pub use host_bridge::{
@@ -203,35 +207,19 @@ impl fmt::Display for DesktopHostError {
 
 impl std::error::Error for DesktopHostError {}
 
-impl From<LoaderError> for DesktopHostError {
-    fn from(value: LoaderError) -> Self {
-        Self::Loader(value)
-    }
+macro_rules! impl_host_error_from {
+    ($($src:ty => $var:ident),+ $(,)?) => {
+        $(impl From<$src> for DesktopHostError { fn from(value: $src) -> Self { Self::$var(value) } })+
+    };
 }
 
-impl From<BackendError> for DesktopHostError {
-    fn from(value: BackendError) -> Self {
-        Self::Backend(value)
-    }
-}
-
-impl From<Frame0Miss> for DesktopHostError {
-    fn from(value: Frame0Miss) -> Self {
-        Self::Frame0(value)
-    }
-}
-
-impl From<PersistenceError> for DesktopHostError {
-    fn from(value: PersistenceError) -> Self {
-        Self::Persistence(value)
-    }
-}
-
-impl From<std::io::Error> for DesktopHostError {
-    fn from(value: std::io::Error) -> Self {
-        Self::Io(value)
-    }
-}
+impl_host_error_from!(
+    LoaderError => Loader,
+    BackendError => Backend,
+    Frame0Miss => Frame0,
+    PersistenceError => Persistence,
+    std::io::Error => Io,
+);
 
 /// Pluggable layout engine selected by `--layout <taffy|yoga>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -342,118 +330,54 @@ pub trait DesktopApp {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool;
     /// Takes the close request of the last [`Self::dispatch_events`] (an unconsumed `Escape` /
     /// `GoBack` key down); [`DesktopSession`] routes it (`[INV:close-request-single-path]`).
-    fn take_close_request(&mut self) -> bool {
-        false
-    }
+    fn take_close_request(&mut self) -> bool { false }
     /// Takes whether the last `KeyDown` of [`Self::dispatch_events`] went unconsumed.
-    fn take_unconsumed_key(&mut self) -> bool {
-        false
-    }
+    fn take_unconsumed_key(&mut self) -> bool { false }
     /// Drains the W3C pointer capture requests of the last [`Self::dispatch_events`]
     /// (`RuntimeApp::drain_pointer_capture_requests`).
-    fn drain_pointer_capture_requests(
-        &mut self,
-        _sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),
-    ) {
-    }
+    fn drain_pointer_capture_requests(&mut self, _sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest)) {}
     /// Forwards one binary `NV_HOT_PATCH` frame to the app's `NvDevApi::apply_hot_patch`.
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool;
     /// Reloads the app from a freshly built `cdylib` at `new_dylib_path`, returning the new generation.
-    fn reload(
-        &mut self,
-        new_dylib_path: &Path,
-        surface_id: SurfaceId,
-    ) -> Result<u64, DesktopHostError>;
-
+    fn reload(&mut self, new_dylib_path: &Path, surface_id: SurfaceId) -> Result<u64, DesktopHostError>;
     /// Measures the surface's intrinsic size under `constraints` (for content-sized flyouts).
-    fn measure_surface(&mut self, _constraints: NvSizeConstraints) -> Option<NvIntrinsicSize> {
-        None
-    }
-
+    fn measure_surface(&mut self, _constraints: NvSizeConstraints) -> Option<NvIntrinsicSize> { None }
     /// Reloads this surface instance from an already-loaded shared [`nativeview_engine::NvAppModule`].
-    fn reload_from_module(
-        &mut self,
-        _new_module: &nativeview_engine::NvAppModule,
-    ) -> Result<u64, DesktopHostError> {
-        Ok(self.generation())
-    }
-
+    fn reload_from_module(&mut self, _new_module: &nativeview_engine::NvAppModule) -> Result<u64, DesktopHostError> { Ok(self.generation()) }
     /// Acknowledges that the most recently ingested frame has been presented to screen.
     fn ack_presented_frame(&mut self) {}
-
     /// Returns `true` when the app exposes the `NV_IFACE_HOST = 5` host service interface.
-    fn has_host_interface(&self) -> bool {
-        false
-    }
-
+    fn has_host_interface(&self) -> bool { false }
     /// Returns `true` when the app exposes the Direct-First (`NV_IFACE_DIRECT_HOST = 6`) interface.
-    fn has_direct_host_interface(&self) -> bool {
-        false
-    }
-
+    fn has_direct_host_interface(&self) -> bool { false }
     /// Binds or detaches [`CoreHostServices`] on this app instance.
-    fn bind_host_services(&mut self, _services: Option<Arc<CoreHostServices>>) -> bool {
-        false
-    }
-
+    fn bind_host_services(&mut self, _services: Option<Arc<CoreHostServices>>) -> bool { false }
     /// Dispatches a direct in-process [`DesktopHostEvent`] into the app.
-    fn dispatch_host_event(&mut self, _event: &DesktopHostEvent) -> bool {
-        false
-    }
-
+    fn dispatch_host_event(&mut self, _event: &DesktopHostEvent) -> bool { false }
     /// Dispatches a canonical `NvHostEventBatch` (`NVHB` v1) byte buffer into the app.
-    fn dispatch_host_batch(&mut self, _batch: &[u8]) -> bool {
-        false
-    }
-
+    fn dispatch_host_batch(&mut self, _batch: &[u8]) -> bool { false }
     /// Drains queued Direct-First completions and push events, returning `true` if UI dirtied.
-    fn drain_direct_host_events(&mut self) -> bool {
-        false
-    }
-
+    fn drain_direct_host_events(&mut self) -> bool { false }
     /// Returns this app instance's host-service owner tag (`0` when unbound).
-    fn host_owner_tag(&self) -> u64 {
-        0
-    }
-
+    fn host_owner_tag(&self) -> u64 { 0 }
     /// Returns this app instance's Direct-First [`nativeview_abi::SurfaceToken`].
-    fn direct_surface_token(&self) -> nativeview_abi::SurfaceToken {
-        nativeview_abi::SurfaceToken::NULL
-    }
-
+    fn direct_surface_token(&self) -> nativeview_abi::SurfaceToken { nativeview_abi::SurfaceToken::NULL }
     /// Installs a thread-safe wake callback invoked when background async work becomes ready.
     fn install_wake_callback(&mut self, _wake: Arc<dyn Fn() + Send + Sync>) {}
-
     /// Polls pending background async work, returning `true` when state changed and needs re-render.
-    fn poll_async_work(&mut self) -> bool {
-        false
-    }
-
+    fn poll_async_work(&mut self) -> bool { false }
     /// Returns `true` when a paired remote session has buffered frames awaiting ingestion.
-    fn has_pending_remote_frame(&self) -> bool {
-        false
-    }
-
+    fn has_pending_remote_frame(&self) -> bool { false }
     /// Returns `true` when this app delivers queued remote wire frames instead of synchronous `render`.
-    fn uses_queued_wire_frames(&self) -> bool {
-        false
-    }
-
+    fn uses_queued_wire_frames(&self) -> bool { false }
     /// Pops the next queued remote `(is_keyframe, wire_bytes)` frame, if any.
-    fn take_queued_wire_frame(&mut self) -> Option<(bool, Vec<u8>)> {
-        None
-    }
-
+    fn take_queued_wire_frame(&mut self) -> Option<(bool, Vec<u8>)> { None }
     /// Notifies a paired remote app that a queued wire frame was applied successfully.
     fn on_queued_wire_frame_applied(&mut self, _is_keyframe: bool) {}
-
     /// Notifies a paired remote app that applying a queued wire frame failed (triggers resync).
     fn on_queued_wire_frame_error(&mut self) {}
-
     /// Returns an optional HUD status banner describing remote pairing connectivity.
-    fn remote_status_banner(&self) -> Option<String> {
-        None
-    }
+    fn remote_status_banner(&self) -> Option<String> { None }
 }
 
 /// Writes a [`PixelBuffer`] to disk as a binary `P6` PPM image.
