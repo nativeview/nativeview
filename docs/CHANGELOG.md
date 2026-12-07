@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Skia Unicode Shaping, CJK Han Unification, Color Emoji & Background Text-Stack Warmup (`RN #60085, #60095`)
+
+- **BCP-47 CJK Han Unification & Cross-OS Script Fallback (`packages/backends/skia/src/text/{fallback,mod}.rs`)**:
+  - Added `NvPlatformFallback` implementing `cosmic_text::Fallback` with zero-allocation BCP-47 locale normalization (`zh-CN`/`zh-Hans`, `zh-TW`/`zh-Hant`, `zh-HK`/`zh-MO`, `ja`/`ja-JP`, `ko`/`ko-KR`) and multi-candidate macOS/Windows/Linux fallback chains for Han, Bopomofo, Kana, Hangul, Arabic, Hebrew, Devanagari, and Thai.
+  - Added `CosmicTextEngine::{new_with_locale, with_locale_and_db, locale, set_locale, face_family_name}` reusing the single process-wide `fontdb` scan (`set_locale` swaps locale in-place with zero disk rescan and bumps `font_epoch`).
+- **macOS TTC Collection Face Resolution, Color Emoji & BiDi Caret/Hit-Test (`packages/backends/skia/src/{gpu/{text_blob,paragraph_blob}.rs,text/{cache,font_source}.rs}`)**:
+  - Fixed macOS CoreText TTC `face_index > 0` loading in `resolve_typeface` (`match_family_style` fallback when `SkFontMgr::new_from_data` rejects non-zero TTC indices), unblocking Skia `TextBlob` rendering for `Geeza Pro` (Arabic), `Heiti TC` (Traditional Chinese), `Hiragino Sans` (Japanese), and `Apple SD Gothic Neo` (Korean) without falling back to the 5x7 bitmap font.
+  - Detected color-font tables (`COLR`/`CBDT`/`sbix`/`SVG `) once per decoded `BaseTypefaceEntry` and enabled `Font::set_embedded_bitmaps(true)` for color emoji faces via shared `configure_skia_font`, preserving full RGBA color emoji (`😀`, `👍🏽`, `👨‍👩‍👧‍👦`, `🇩🇪`) alongside tinted alpha-mask runs and stable mixed-script baselines.
+  - Added ligature sub-grapheme interpolation and zero-width combining-mark hygiene in `caret_rect_styled` / `hit_test_offset_styled` (e.g. Arabic `لا` and harakat `مَرْحَبًا`).
+- **Background Text-Stack Warmup (`RN #60085, #60095`, `packages/backends/skia/src/text/{fallback,mod}.rs`, `packages/backends/skia-desktop/src/{lib.rs,app/adapters.rs}`, `hosts/skia-shell/src/main.rs`)**:
+  - Added idempotent, non-blocking `CosmicTextEngine::prewarm_shared()` backed by a process-wide `OnceLock` system `fontdb` scan + sans-serif `FontMatchKey` priming; concurrent `prewarm_shared()`, `shared()`, `new()`, and `new_with_locale()` join cleanly with strictly one OS font scan (`system_font_scan_count() == 1`). Wired on startup in `skia-desktop` and `skia-shell`.
+- **Verification**: Full `nativeview-backend-skia` suite (unit + integration including `unicode_shaping_emoji`, cold-start `prewarm_startup`, `emoji_mmap_rss`, `CountingAlloc == 0` steady-state Unicode cache hits), 0-warning `clippy` on `nativeview-backend-skia` + `nativeview-backend-skia-desktop`, and `arch-invariants` (`skia`/`skia-desktop`/`skia-shell` LOC ratchets and `max_lines`) passed; marked `unicode-shaping-emoji` done in `docs/progress.json`.
+
+---
+
 ## Native Button & Pressable Module (`packages/modules/button`, `nativeview-ui`)
 
 - **Pure-spec `nativeview-button` capability module (`packages/modules/button`)**:

@@ -1508,8 +1508,8 @@
               {
                 "id": "unicode-shaping-emoji",
                 "name": "Full Unicode Shaping, Script Fallback & Color Emoji",
-                "status": "partial",
-                "evidence": "Native OS hosts and Web DOM inherit OS shaping; Skia backend uses CosmicText with mmap emoji fonts, but still needs verified CJK/Arabic/color-emoji fallback and mixed-baseline stability.",
+                "status": "done",
+                "evidence": "Native OS hosts and Web DOM inherit OS shaping; Skia CosmicText ships BCP-47 CJK Han unification (zh-CN/zh-TW/zh-HK/ja/ko) and cross-OS Arabic/Hebrew/Devanagari/Thai fallback (NvPlatformFallback), macOS TTC face_index>0 CoreText resolution, RGBA color-emoji Font embedded-bitmap support preserving full color alongside alpha-mask text, grapheme/ligature-safe BiDi caret & hit-testing, and single-scan background warmup (CosmicTextEngine::prewarm_shared), verified by unicode_shaping_emoji, prewarm_startup, and emoji_mmap_rss tests.",
                 "edge_cases": "Han unification (zh-CN/zh-TW/ja/ko), inline emoji baseline stability, alpha-mask vs RGBA color emoji batching."
               },
               {
