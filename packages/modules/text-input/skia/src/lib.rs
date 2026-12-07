@@ -1,13 +1,48 @@
 //! Skia [`SkiaTableSystem`] + [`SkiaEditHandler`] leaf adapter for `nv.text_input`
 //! ([`TextInputSkiaSystem`]).
 //!
+//! ![Rendering Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//!
 //! Registering [`TextInputSkiaSystem::new`] onto a [`SkiaBackend`](nativeview_backend_skia::SkiaBackend)
 //! wires both direct-paint rendering (focus ring, selection highlights, placeholder, password
 //! bullet masking, multiline text, IME preedit underline, device-pixel-snapped caret) and
 //! interactive UAX #29 editing, BiDi caret navigation, clipboard copy/cut/paste, pointer
 //! multi-click/drag selection, IME composition, and AccessKit editing.
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use nativeview_text_input_skia::edit::{delete_backward, insert_text_at};
+//! use nativeview_text_input_skia::TextInputSkiaSystem;
+//!
+//! let system = TextInputSkiaSystem::new();
+//! assert!(system.focus_state().focused_node.is_none());
+//!
+//! let (text, caret) = insert_text_at("hello", 5, None, " world");
+//! assert_eq!((text.as_str(), caret), ("hello world", 11));
+//!
+//! let (trimmed, caret) = delete_backward(&text, caret, None).expect("non-empty");
+//! assert_eq!((trimmed.as_str(), caret), ("hello worl", 10));
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Description |
+//! | :--- | :---: | :--- |
+//! | `skia-metal` | No | Forwards Metal GPU support to `nativeview-backend-skia` (Apple targets) |
+//! | `skia-vulkan` | No | Forwards Vulkan GPU support to `nativeview-backend-skia` |
+//! | `skia-d3d` | No | Forwards Direct3D 12 GPU support to `nativeview-backend-skia` (Windows targets) |
+//!
+//! ## Key Modules & Types
+//!
+//! - [`TextInputSkiaSystem`] — `SkiaTableSystem` + `SkiaEditHandler` plugin with shared focus/IME state.
+//! - [`edit`] — Pure UAX #29 grapheme editing, paste sanitization, and W3C key classification.
+//! - [`geometry`] — Inner-rect inset math, BiDi hit-testing, horizontal scrolling, selection rects, and caret snapping.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod edit;
 pub mod geometry;
@@ -59,6 +94,7 @@ pub struct TextInputSkiaSystem {
 }
 
 impl TextInputSkiaSystem {
+    /// Creates a new [`TextInputSkiaSystem`] with empty initial focus and IME state.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -74,16 +110,19 @@ impl TextInputSkiaSystem {
         self.lock_state().focus.clone()
     }
 
+    /// Returns `true` if `node` is a live, non-hidden [`TextInput`] node.
     #[inline]
     pub fn is_text_input(&self, store: &NodeStore, node: NodeId) -> bool {
         is_text_input_node(store, node)
     }
 
+    /// Returns `true` if `node` is a live password / masked text input.
     #[inline]
     pub fn is_secure(&self, store: &NodeStore, node: NodeId) -> bool {
         store.is_live(node) && is_secure_node(store, node)
     }
 
+    /// Returns `true` if `node` is a live multiline text input.
     #[inline]
     pub fn is_multiline(&self, store: &NodeStore, node: NodeId) -> bool {
         store.is_live(node) && is_multiline_node(store, node)

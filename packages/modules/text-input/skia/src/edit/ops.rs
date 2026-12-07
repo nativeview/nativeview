@@ -98,6 +98,7 @@ pub fn delete_forward(
     Some((out, idx))
 }
 
+/// Returns `true` if `s` is non-empty and contains no Unicode control characters.
 #[inline]
 pub fn is_printable_text(s: &str) -> bool {
     !s.is_empty() && !s.chars().any(|c| c.is_control())
@@ -131,26 +132,46 @@ pub fn sanitize_pasted_multiline(raw: &str) -> String {
     out
 }
 
+/// High-level editing action classified from a W3C key event inside a focused `TextInput`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FocusedKeyAction {
+    /// Insert printable UTF-8 text at the caret (replacing any active selection).
     Insert(String),
+    /// Delete backward (selection or preceding grapheme cluster).
     Backspace,
+    /// Delete forward (selection or following grapheme cluster).
     Delete,
+    /// Move caret one visual/grapheme step left.
     MoveLeft,
+    /// Move caret one visual/grapheme step right.
     MoveRight,
+    /// Move caret to the start of the line/value.
     MoveHome,
+    /// Move caret to the end of the line/value.
     MoveEnd,
+    /// Extend selection one step left.
     SelectLeft,
+    /// Extend selection one step right.
     SelectRight,
+    /// Extend selection to the start of the line/value.
     SelectHome,
+    /// Extend selection to the end of the line/value.
     SelectEnd,
+    /// Select the entire text value.
     SelectAll,
+    /// Copy the active selection to the clipboard.
     Copy,
+    /// Cut the active selection to the clipboard.
     Cut,
+    /// Paste sanitized clipboard text at the caret.
     Paste,
+    /// Submit the focused text input (`Enter`).
     Submit,
+    /// Dismiss or blur on `Escape`.
     Escape,
+    /// Forward the keydown event to the host / focus traversal without editing.
     ForwardKeydown,
+    /// Ignore the key event.
     None,
 }
 

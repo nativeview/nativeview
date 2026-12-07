@@ -63,6 +63,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Documentation, `docs.rs`, & Branded Visuals Overhaul (Root README + All 84 Publishable Crates)
+
+- **Product-first Root `README.md` (1A) & Branded SVG Pipeline (2A)**:
+  - Reworked `README.md` into a concise consumer-first landing page with light/dark `<picture>` hero and architecture SVGs, a compiling interactive `view!` + `Signal` + `Card` + `Button` example, consumer quickstart (`cargo add nativeview` / `cargo install nativeview-cli`), crate ecosystem map, live `/progress` and `/benchmarks` dashboards, and collapsible module matrix / honest gaps synced with `docs/progress.json`.
+  - Added an offline GitHub/crates.io/docs.rs-safe SVG generator in `examples/nativeview-docs-site/src/bin/nativeview_docs_site/crate_svgs/{mod,modules}.rs` (derived from `ThemeConfig::new(AppBrand::Docs)` tokens, zero committed generated files in git) emitting 16 branded visuals to `<out>/assets/docs/*.svg` (`https://nativeview.org/assets/docs/<name>.svg`), including live `nativeview-charts` renders.
+- **Single-Source 1B Crate Docs (`cargo xtask docs sync`) & Full Public API Rustdocs (All 84 Publishable Crates)**:
+  - Added `packages/tools/xtask/src/docs_sync.rs` (`cargo xtask docs sync [--check] [--require-all] [-p <pkg>]`) generating every publishable crate's `README.md` directly from crate-level `//!` rustdoc in `src/lib.rs`, stripping hidden `# ` doctest lines, normalizing Rust code fences, and resolving intra-doc links across workspace siblings (`docs.rs/<crate>/latest/<lib>/`) and Rust `std`/`core`/`alloc` (`doc.rust-lang.org`).
+  - Migrated all **84 publishable workspace crates** (`publish != false`, including `nativeview`, `nativeview-cli`, every `core/*`, `backends/*`, `framework/*`, and `modules/*` publishable crate) to first-class `docs.rs` quality: Linux-x86_64/offline-safe `[package.metadata.docs.rs]`, `#![cfg_attr(docsrs, feature(doc_cfg))]`, logo/favicon URLs, branded architecture SVGs, compiling Quick Start doctests, feature flag tables, and `#![warn(missing_docs)]` with full public item documentation and zero broken intra-doc links.
+  - Added 4 runnable examples under `packages/nativeview/examples/` (`01_counter_headless.rs`, `02_styled_card.rs`, `03_multiplayer_sync.rs`, `04_typed_rpc.rs`) and fixed proc-macro generated-item doc hygiene across `nativeview-abi-macros`, `nativeview-view-macros`, `nativeview-hybrid-spec`, and `nativeview-store`'s `word_flags!`.
+- **Mechanical Parity Lock (`nativeview-arch-invariants`)**:
+  - Locked `[package.metadata.docs.rs]` + absolute `https://` README image URLs in `hygiene::publish_closure_clean` (`[INV:publish-closure-clean]`), accepted 1B synced READMEs in `check_crate_readmes_and_doctest_hooks`, and locked 100% (`--require-all`) `src/lib.rs` → `README.md` parity across all publishable crates in `hygiene::crate_docs_sync_parity`.
+
+---
+
 ## Wave 3.14: Zero-ABI-Bump Responsive & State Visual Overrides on All Native OS-Widget Hosts + 6-Host Pixel Parity
 
 - **`packages/core/runtime` — `StyleCascade` folded into `PublishOverrideBuffers` (zero ABI bump, zero `SceneReader` changes)**:

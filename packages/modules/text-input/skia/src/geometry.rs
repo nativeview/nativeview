@@ -10,8 +10,10 @@ use nativeview_text_input::{effective_multiline, is_password_input, InputKind, T
 use nativeview_backend_skia::{CosmicTextEngine, DEFAULT_FONT_WEIGHT};
 
 pub(crate) const CARET_WIDTH: f32 = 2.0;
+/// Default font size (in logical pixels) used when no inherited typography size is set.
 pub const DEFAULT_TEXT_INPUT_FONT_SIZE: f32 = 14.0;
 
+/// Returns `true` if `id` is a live node carrying a non-hidden [`TextInput`] row.
 #[inline]
 pub fn is_text_input_node(store: &NodeStore, id: NodeId) -> bool {
     store.is_live(id)
@@ -20,6 +22,7 @@ pub fn is_text_input_node(store: &NodeStore, id: NodeId) -> bool {
             .is_some_and(|t| t.input_kind() != InputKind::Hidden)
 }
 
+/// Returns the committed text string stored on `id` (`TextInput::value`, falling back to `TextContent`).
 #[inline]
 pub fn raw_text_input_value(store: &NodeStore, id: NodeId) -> &str {
     if let Some(ti) = store.try_row::<TextInput>(id) {
@@ -34,6 +37,7 @@ pub fn raw_text_input_value(store: &NodeStore, id: NodeId) -> &str {
         .unwrap_or("")
 }
 
+/// Returns `true` if `id`'s [`TextInput`] row requests password bullet masking.
 #[inline]
 pub fn is_secure_node(store: &NodeStore, id: NodeId) -> bool {
     store
@@ -41,6 +45,7 @@ pub fn is_secure_node(store: &NodeStore, id: NodeId) -> bool {
         .is_some_and(is_password_input)
 }
 
+/// Returns `true` if `id`'s [`TextInput`] row is multiline.
 #[inline]
 pub fn is_multiline_node(store: &NodeStore, id: NodeId) -> bool {
     store
@@ -48,6 +53,7 @@ pub fn is_multiline_node(store: &NodeStore, id: NodeId) -> bool {
         .is_some_and(effective_multiline)
 }
 
+/// Returns `true` if `id`'s [`TextInput`] row is marked read-only.
 #[inline]
 pub fn is_read_only_node(store: &NodeStore, id: NodeId) -> bool {
     store
@@ -55,11 +61,14 @@ pub fn is_read_only_node(store: &NodeStore, id: NodeId) -> bool {
         .is_some_and(|t| t.read_only())
 }
 
+/// Resolves the inherited `(font_size, font_weight)` for `id`, defaulting to
+/// [`DEFAULT_TEXT_INPUT_FONT_SIZE`] and [`DEFAULT_FONT_WEIGHT`].
 #[inline]
 pub fn resolved_typography(store: &NodeStore, id: NodeId) -> (f32, u16) {
     resolve_inherited_font(store, id, DEFAULT_TEXT_INPUT_FONT_SIZE, DEFAULT_FONT_WEIGHT)
 }
 
+/// Resolves the inherited font size for `id`, using `fallback` if unset.
 #[inline]
 pub fn resolved_font_size(store: &NodeStore, id: NodeId, fallback: f32) -> f32 {
     resolve_inherited_font(store, id, fallback, DEFAULT_FONT_WEIGHT).0
@@ -86,6 +95,7 @@ pub fn resolved_font_family(store: &NodeStore, id: NodeId) -> &str {
     ""
 }
 
+/// Sanitizes a display DPI scale factor, replacing non-finite or non-positive values with `1.0`.
 #[inline]
 pub fn sanitize_scale(scale: f32) -> f32 {
     if scale.is_finite() && scale > 0.0 {
@@ -95,6 +105,7 @@ pub fn sanitize_scale(scale: f32) -> f32 {
     }
 }
 
+/// Measures the horizontal caret advance (in logical pixels) at UTF-8 `byte_index` within `text`.
 pub fn measure_caret_advance(
     text_engine: &CosmicTextEngine,
     text: &str,
@@ -110,6 +121,7 @@ pub fn measure_caret_advance(
     shaped.caret_x_at(text, idx)
 }
 
+/// Computes the padded, vertically centered inner text box for `id` inside its outer `rect`.
 pub fn compute_text_input_inner_rect(
     store: &NodeStore,
     id: NodeId,
@@ -165,6 +177,7 @@ pub fn compute_text_input_inner_rect(
     }
 }
 
+/// Hit-tests `local_x` (in scrolled text coordinates) to the nearest UAX #29 UTF-8 byte boundary.
 pub fn cursor_byte_index_at_local_x(
     text_engine: &CosmicTextEngine,
     committed: &str,
@@ -192,6 +205,7 @@ pub fn cursor_byte_index_at_local_x(
     shaped.hit_test_x(committed, local_x)
 }
 
+/// Computes the horizontal scroll offset required to keep the caret visible inside `inner_width`.
 pub fn compute_text_input_scroll_x(
     text_engine: &CosmicTextEngine,
     committed: &str,
@@ -223,6 +237,7 @@ pub fn compute_text_input_scroll_x(
     }
 }
 
+/// Computes BiDi-aware selection highlight rectangles for UTF-8 range `start..end`, clipped to `text_rect`.
 #[allow(clippy::too_many_arguments)]
 pub fn selection_rects_for_range(
     text_engine: &CosmicTextEngine,
@@ -270,6 +285,7 @@ pub fn selection_rects_for_range(
         .collect()
 }
 
+/// Computes the unsnapped logical caret or IME preedit rectangle and returns `(rect, has_preedit)`.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_caret_raw_rect(
     text_engine: &CosmicTextEngine,
@@ -337,6 +353,7 @@ pub fn compute_caret_raw_rect(
     )
 }
 
+/// Computes the device-pixel-snapped caret (or unsnapped IME preedit) rectangle in viewport coordinates.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_ime_cursor_rect(
     text_engine: &CosmicTextEngine,
