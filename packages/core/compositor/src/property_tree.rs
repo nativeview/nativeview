@@ -183,7 +183,7 @@ impl Default for EffectNode {
 
 /// Computes `EffectNode::outline_outset_px` from a resolved [`nativeview_tables::snapshots::VisualSnapshot`].
 #[inline]
-pub(crate) fn outline_outset_px_of(style: &nativeview_tables::snapshots::VisualSnapshot) -> u16 {
+pub fn outline_outset_px_of(style: &nativeview_tables::snapshots::VisualSnapshot) -> u16 {
     if style.outline_color.a == 0 {
         return 0;
     }

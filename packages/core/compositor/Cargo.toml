@@ -1,0 +1,31 @@
+[package]
+name = "nativeview-compositor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Skia-free, wasm32-clean local-space retained compositor scene, property trees, display list, and generic ReplaySink traversal."
+keywords = ["nativeview", "compositor", "rendering", "gui"]
+categories = ["rendering", "gui"]
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-engine = { version = "0.1.0-rc.1", path = "../engine", default-features = false }
+nativeview-store = { workspace = true }
+nativeview-layout = { workspace = true }
+
+[dev-dependencies]
+nativeview-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "replay"
+harness = false
+
+[lints]
+workspace = true

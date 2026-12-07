@@ -12,6 +12,7 @@ members = [
     "packages/core/tables",
     "packages/core/engine",
     "packages/core/layout",
+    "packages/core/compositor",
     "packages/core/physics",
     "packages/core/resources",
     "packages/core/runtime",
@@ -205,6 +206,7 @@ nativeview-abi-macros = { version = "0.1.0-rc.1", path = "packages/core/abi-macr
 nativeview-tables = { version = "0.1.0-rc.1", path = "packages/core/tables" }
 nativeview-engine = { version = "0.1.0-rc.1", path = "packages/core/engine" }
 nativeview-layout = { version = "0.1.0-rc.1", path = "packages/core/layout" }
+nativeview-compositor = { version = "0.1.0-rc.1", path = "packages/core/compositor" }
 nativeview-physics = { version = "0.1.0-rc.1", path = "packages/core/physics" }
 nativeview-resources = { version = "0.1.0-rc.1", path = "packages/core/resources" }
 nativeview-runtime = { version = "0.1.0-rc.1", path = "packages/core/runtime" }

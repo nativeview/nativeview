@@ -1,0 +1,291 @@
+//! Renderer-agnostic frame-hook ([`CompositorFrameHooks`]) and plugin ([`CompositorPlugins`])
+//! traits, zero-cost ZST defaults ([`NoFrameHooks`], [`NoPlugins`]), and shared display-list /
+//! typography helpers used by [`crate::CompositorScene`].
+
+use nativeview_abi::{ColorRgba, NodeId};
+use nativeview_engine::LayoutRect;
+use nativeview_layout::{
+    LaidOutScene, StackingOverrides, StoreLayoutEngine, SCROLLBAR_THUMB_COLOR,
+};
+use nativeview_store::{ChangeSet, NodeStore, Rgba};
+use nativeview_tables::snapshots::VisualSnapshot;
+use nativeview_tables::tables::TextAlign;
+use nativeview_tables::transform::Transform2D;
+
+use crate::chunks::ResolvedChunkText;
+
+/// Paint phase at which a custom table-system plugin draws relative to node borders and text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum PluginPaintPhase {
+    /// Drawn after the node's own background fill/gradient and before inset shadows, borders,
+    /// text, and child subtrees (CSS background layer).
+    BeforeBorders,
+    /// Drawn after borders and text in CSS 2.1 Appendix E Step 7 (foreground content layer).
+    #[default]
+    Foreground,
+}
+
+/// Static-dispatch animation / visual override hook consumed by [`crate::CompositorScene`] during
+/// commit classification, property-tree sync, and stacking-plan rebuilds.
+pub trait CompositorFrameHooks: StackingOverrides {
+    /// Returns `true` when no frame hooks are registered.
+    #[inline]
+    fn is_empty(&self) -> bool {
+        true
+    }
+
+    /// Returns `true` when `changes` mutates a table watched by any hook that requires paint-tier
+    /// scene classification even without a core `Visual` paint effect.
+    #[inline]
+    fn watches_changes(&self, _changes: &ChangeSet) -> bool {
+        false
+    }
+
+    /// Overrides `style` with in-flight animated values of `node`.
+    #[inline]
+    fn apply_visual(&self, _node: NodeId, _style: &mut VisualSnapshot) {}
+
+    /// Whether the animated text color of `node` overrides inherited typography.
+    #[inline]
+    fn overrides_text_color(&self, _node: NodeId) -> bool {
+        false
+    }
+}
+
+/// Borrowed [`StackingOverrides`] adapter over any [`CompositorFrameHooks`].
+#[derive(Clone, Copy)]
+pub struct HookOverrides<'a, H: CompositorFrameHooks + ?Sized>(pub &'a H);
+
+impl<H: CompositorFrameHooks + ?Sized> StackingOverrides for HookOverrides<'_, H> {
+    #[inline]
+    fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
+        StackingOverrides::resolve_transform(self.0, id, base)
+    }
+
+    #[inline]
+    fn resolve_opacity(&self, id: NodeId, base: f32) -> f32 {
+        StackingOverrides::resolve_opacity(self.0, id, base)
+    }
+}
+
+/// Zero-size no-op [`CompositorFrameHooks`] default for renderers without animated frame hooks.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoFrameHooks;
+
+impl StackingOverrides for NoFrameHooks {
+    #[inline]
+    fn resolve_transform(&self, _id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
+        base
+    }
+}
+impl CompositorFrameHooks for NoFrameHooks {}
+
+/// Static-dispatch plugin table-mask provider consumed by [`crate::CompositorScene`] when emitting
+/// [`crate::LocalPaintOp::Plugin`] placeholders.
+pub trait CompositorPlugins {
+    fn is_empty(&self) -> bool;
+    fn has_slot(&self, slot: nativeview_store::TableSlot) -> bool;
+    fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128;
+    fn before_borders_mask(&self) -> u128;
+    fn foreground_mask(&self) -> u128;
+    fn suppresses_text_mask(&self) -> u128;
+
+    #[inline]
+    fn has_any_on(&self, store: &NodeStore, node: NodeId) -> bool {
+        self.active_mask(store, node) != 0
+    }
+
+    #[inline]
+    fn has_before_borders_on(&self, store: &NodeStore, node: NodeId) -> bool {
+        (self.active_mask(store, node) & self.before_borders_mask()) != 0
+    }
+
+    #[inline]
+    fn has_foreground_on(&self, store: &NodeStore, node: NodeId) -> bool {
+        (self.active_mask(store, node) & self.foreground_mask()) != 0
+    }
+}
+
+impl<T: CompositorPlugins + ?Sized> CompositorPlugins for &T {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        (**self).is_empty()
+    }
+
+    #[inline]
+    fn has_slot(&self, slot: nativeview_store::TableSlot) -> bool {
+        (**self).has_slot(slot)
+    }
+
+    #[inline]
+    fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128 {
+        (**self).active_mask(store, node)
+    }
+
+    #[inline]
+    fn before_borders_mask(&self) -> u128 {
+        (**self).before_borders_mask()
+    }
+
+    #[inline]
+    fn foreground_mask(&self) -> u128 {
+        (**self).foreground_mask()
+    }
+
+    #[inline]
+    fn suppresses_text_mask(&self) -> u128 {
+        (**self).suppresses_text_mask()
+    }
+}
+
+/// Zero-size no-op [`CompositorPlugins`] default for renderers without table-system plugins.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoPlugins;
+
+impl CompositorPlugins for NoPlugins {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn has_slot(&self, _slot: nativeview_store::TableSlot) -> bool {
+        false
+    }
+
+    #[inline]
+    fn active_mask(&self, _store: &NodeStore, _node: NodeId) -> u128 {
+        0
+    }
+
+    #[inline]
+    fn before_borders_mask(&self) -> u128 {
+        0
+    }
+
+    #[inline]
+    fn foreground_mask(&self) -> u128 {
+        0
+    }
+
+    #[inline]
+    fn suppresses_text_mask(&self) -> u128 {
+        0
+    }
+}
+
+/// Canonicalizes `-0.0` to `+0.0` so hashes and cache keys never split across signed zeros.
+#[inline]
+pub fn canonical_f32(v: f32) -> f32 {
+    if v == 0.0 {
+        0.0
+    } else {
+        v
+    }
+}
+
+/// Sanitizes a backing scale factor into `(0.0, 64.0]`, falling back to `1.0`.
+#[inline]
+pub fn sanitize_scale(scale_factor: f32) -> f32 {
+    if scale_factor.is_finite() && scale_factor > 0.0 {
+        canonical_f32(scale_factor.min(64.0))
+    } else {
+        1.0
+    }
+}
+
+/// Collapses logical/justified [`TextAlign`] variants onto horizontal line-offset modes
+/// (`Left`, `Center`, `Right`).
+#[inline]
+pub const fn normalize_text_align(align: TextAlign) -> TextAlign {
+    match align {
+        TextAlign::Start | TextAlign::Left | TextAlign::Justify => TextAlign::Left,
+        TextAlign::Center => TextAlign::Center,
+        TextAlign::End | TextAlign::Right => TextAlign::Right,
+    }
+}
+
+/// Computes overlay vertical & horizontal scrollbar thumb geometry for a `Scroll` container and
+/// yields each visible `(thumb_rect, corner_radius, color)` to `emit`.
+#[inline]
+pub fn for_each_scrollbar_thumb(
+    rect: LayoutRect,
+    scroll: (f32, f32),
+    content: (f32, f32),
+    overscroll: (f32, f32),
+    mut emit: impl FnMut(LayoutRect, f32, ColorRgba),
+) {
+    nativeview_layout::for_each_scrollbar_thumb_geom(rect, scroll, content, overscroll, |r, rad| {
+        emit(r, rad, SCROLLBAR_THUMB_COLOR);
+    });
+}
+
+/// Returns `true` if `id` itself is effectively `display: none` under `layout_scene`'s cascade.
+#[inline]
+pub fn is_node_display_none_effective<L: StoreLayoutEngine>(
+    store: &NodeStore,
+    layout_scene: &LaidOutScene<L>,
+    id: NodeId,
+) -> bool {
+    nativeview_tables::semantics::SemanticStyleOracle::is_display_none(
+        &layout_scene.style_cascade(),
+        store,
+        id,
+    )
+}
+
+/// Returns `true` if `id` itself is effectively `display: contents` (non-root; same cascade).
+#[inline]
+pub fn is_node_display_contents_effective<L: StoreLayoutEngine>(
+    store: &NodeStore,
+    layout_scene: &LaidOutScene<L>,
+    id: NodeId,
+) -> bool {
+    nativeview_tables::semantics::SemanticStyleOracle::is_display_contents(
+        &layout_scene.style_cascade(),
+        store,
+        id,
+    )
+}
+
+/// Returns `true` if `id` or any ancestor up to root is effectively `display: none`.
+#[inline]
+pub fn is_subtree_display_none_effective<L: StoreLayoutEngine>(
+    store: &NodeStore,
+    layout_scene: &LaidOutScene<L>,
+    id: NodeId,
+) -> bool {
+    nativeview_tables::semantics::SemanticStyleOracle::is_subtree_display_none(
+        &layout_scene.style_cascade(),
+        store,
+        id,
+    )
+}
+
+/// Resolves effective typography for `id` using branchless `ResolvedRow<Typography>` inheritance
+/// over `parent_text`, layered with `StateRules` patches and active [`CompositorFrameHooks`].
+#[inline]
+pub fn resolve_node_text_style<L: StoreLayoutEngine, H: CompositorFrameHooks>(
+    store: &NodeStore,
+    layout_scene: &LaidOutScene<L>,
+    frame_hooks: &H,
+    id: NodeId,
+    style: &VisualSnapshot,
+    parent_text: Option<ResolvedChunkText>,
+) -> ResolvedChunkText {
+    let pt = parent_text
+        .map(|p| (p.font_weight, p.text_align, Rgba::from(p.text_color), p.font_size));
+    let (font_weight, align, color, font_size) = layout_scene.resolve_text_style_fields(
+        store,
+        id,
+        style,
+        pt,
+        frame_hooks.overrides_text_color(id),
+    );
+    ResolvedChunkText {
+        font_weight,
+        text_align: normalize_text_align(align),
+        text_color: ColorRgba::from(color),
+        font_size,
+    }
+}

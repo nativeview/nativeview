@@ -56,6 +56,12 @@
         "summary": "Single-source ABI, scene, XXH64, flat-op, nv_policy!, Direct-FFI, and Phase 5 #[batchable] 6-language generator (Rust, C11/C++20, Swift 6, Kotlin/JNI, TypeScript/WASM32, Dart FFI) over Askama templates with automatic packages/modules/*/src/spec.rs discovery and zero serde_json dependency."
       },
       {
+        "id": "compositor",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Skia-free, wasm32-clean local-space retained CompositorScene, flat Copy PropertyTrees, ChunkArenas, SceneParagraph, flat DisplayList/PaintOp, static-dispatch CompositorFrameHooks/CompositorPlugins, and zero-alloc CSS 2.1 Appendix E ReplaySink traversal (replay_scene_into) with CountingAlloc 0-alloc guards and Criterion benches."
+      },
+      {
         "id": "engine",
         "level": "L2",
         "disposition": "keep-and-harden",

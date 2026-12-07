@@ -2,8 +2,8 @@
 
 use nativeview_store::NodeId;
 
-use crate::retained::chunks::{ChunkArenas, NodeChunkMeta};
-use crate::retained::property_tree::{ChunkIdx, ClipNode, EffectNode, PropertyTrees, TransformNode};
+use crate::chunks::{ChunkArenas, NodeChunkMeta};
+use crate::property_tree::{ChunkIdx, ClipNode, EffectNode, PropertyTrees, TransformNode};
 
 /// Ensures `node_to_chunk` is sized for `id` and returns or allocates a [`ChunkIdx`].
 ///

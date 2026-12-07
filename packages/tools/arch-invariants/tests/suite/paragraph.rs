@@ -43,7 +43,7 @@ fn skia_local_paint_op_size_locked_at_most_44_bytes() {
         "[INV:local-paint-op-44b] `LocalPaintOp` size changed from 40 bytes to {actual} bytes"
     );
     let chunks_src = repo_index()
-        .read_text("packages/backends/skia/src/retained/chunks.rs")
+        .read_text("packages/core/compositor/src/chunks.rs")
         .expect("chunks.rs must exist");
     assert!(
         chunks_src.contains("size_of::<LocalPaintOp>() == 40"),

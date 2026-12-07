@@ -96,15 +96,6 @@ pub(crate) fn line_height_for(font_size: f32) -> f32 {
     (font_size * LINE_HEIGHT_MULTIPLIER).max(font_size + 2.0)
 }
 
-#[inline]
-pub(crate) fn sanitize_scale(scale_factor: f32) -> f32 {
-    if scale_factor.is_finite() && scale_factor > 0.0 {
-        canonical_f32(scale_factor.min(64.0))
-    } else {
-        1.0
-    }
-}
-
 /// Sanitizes an optional line-wrap width (drops non-finite / `<= 0.0`, clamps huge finite values,
 /// canonicalizes `-0.0`).
 #[inline]

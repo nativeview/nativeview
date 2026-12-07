@@ -8,8 +8,9 @@ use nativeview_engine::LayoutRect;
 use nativeview_store::Rgba;
 use nativeview_tables::paint::BackgroundFill;
 
-use crate::retained;
-use crate::text::TextAlign;
+use nativeview_tables::tables::TextAlign;
+
+use crate::paragraph_arena::SceneParagraph;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PaintOp {
@@ -61,7 +62,7 @@ pub enum PaintOp {
     },
     DrawParagraph {
         rect: LayoutRect,
-        paragraph: Arc<retained::SceneParagraph>,
+        paragraph: Arc<SceneParagraph>,
     },
     PluginBeforeBorders {
         node_id: NodeId,

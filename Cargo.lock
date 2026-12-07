@@ -3042,6 +3042,7 @@ dependencies = [
  "nativeview-abi",
  "nativeview-backend-headless",
  "nativeview-codec",
+ "nativeview-compositor",
  "nativeview-engine",
  "nativeview-golden",
  "nativeview-layout",
@@ -3429,6 +3430,19 @@ dependencies = [
  "serde",
  "syn 2.0.119",
  "toml",
+]
+
+[[package]]
+name = "nativeview-compositor"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
 ]
 
 [[package]]

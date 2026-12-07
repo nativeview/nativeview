@@ -1,0 +1,151 @@
+//! O(dirty) fast paths for [`crate::CompositorScene`]: top-layer overlay anchor/resize refresh
+//! and zero-allocation in-place plugin epoch patching.
+
+use nativeview_layout::{InspectorHeatTracker, StoreLayoutEngine};
+use nativeview_store::ChangeSet;
+
+use crate::chunks::LocalPaintOp;
+use crate::emit::SceneSyncEnv;
+use crate::hooks::{CompositorFrameHooks, CompositorPlugins, PluginPaintPhase};
+use crate::CompositorScene;
+
+impl CompositorScene {
+    /// Updates top-layer overlay positions after scroll, `DebugId`, or `Transform` changes, and
+    /// re-emits any overlay chunk whose `AUTO_SIZE` bounds (`width`/`height`) changed. Returns
+    /// `true` when any overlay moved or resized.
+    pub(crate) fn refresh_top_layer_overlays<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
+        &mut self,
+        env: &SceneSyncEnv<'_, L, H, P>,
+        inspector_heat: Option<&mut InspectorHeatTracker>,
+    ) -> bool {
+        if self.props.top_layer_chunks.is_empty() {
+            return false;
+        }
+        let mut moved = false;
+        let mut resized = false;
+        for i in 0..self.props.top_layer_chunks.len() {
+            let tcidx = self.props.top_layer_chunks[i];
+            let Some(node_id) = self
+                .chunks
+                .get(tcidx.index())
+                .filter(|m| m.is_live())
+                .map(|m| m.node_id)
+            else {
+                continue;
+            };
+            if let Some(ro) = env.layout_scene.resolved_overlay(node_id)
+                && let Some(base) = env.layout_scene.layout_of(node_id)
+            {
+                let tf = &mut self.props.transforms[tcidx.index()];
+                let nx = ro.origin_x - base.x;
+                let ny = ro.origin_y - base.y;
+                if tf.sticky_x.to_bits() != nx.to_bits() || tf.sticky_y.to_bits() != ny.to_bits() {
+                    tf.sticky_x = nx;
+                    tf.sticky_y = ny;
+                    moved = true;
+                }
+                if tf.width.to_bits() != ro.width.to_bits()
+                    || tf.height.to_bits() != ro.height.to_bits()
+                {
+                    tf.width = ro.width;
+                    tf.height = ro.height;
+                    let scroll_idx = tf.scroll_idx;
+                    if scroll_idx.is_some()
+                        && let Some(sc) = self.props.scrolls.get_mut(scroll_idx.index())
+                    {
+                        *sc = env.build_scroll_property_node(node_id, ro.width, ro.height);
+                    }
+                    moved = true;
+                    if !resized {
+                        self.begin_dirty_queue();
+                        resized = true;
+                    }
+                    self.enqueue_dirty(node_id);
+                }
+            }
+        }
+        if resized {
+            self.reemit_dirty_nodes_with_inheritance(env, inspector_heat);
+        }
+        moved
+    }
+
+    /// Zero-allocation fast path for plugin-only repaints (e.g. 120 Hz direct `Canvas::generation`
+    /// invalidations): patches `NodeChunkMeta::plugin_epoch` and its trailing `LocalPaintOp::Plugin`
+    /// in-place instead of retiring and re-appending arena ops every frame.
+    pub(super) fn try_update_plugin_epochs_in_place<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
+        &mut self,
+        env: &SceneSyncEnv<'_, L, H, P>,
+        changes: &ChangeSet,
+    ) -> bool {
+        if !changes.resources_defined.is_empty()
+            || !changes.resources_released.is_empty()
+            || env.frame_hooks.watches_changes(changes)
+            || !changes
+                .tables()
+                .iter()
+                .all(|tc| tc.detached.is_empty() && env.plugins.has_slot(tc.slot))
+        {
+            return false;
+        }
+        let has_bb = env.plugins.before_borders_mask() != 0;
+        for &id in &self.dirty_nodes_scratch {
+            let Some(cidx) = self.live_chunk_idx(id) else { return false };
+            let meta = self.chunks[cidx.index()];
+            let found = if !has_bb {
+                meta.op_len
+                    .checked_sub(1)
+                    .and_then(|d| self.arenas.ops.get(meta.op_start as usize + d as usize))
+                    .is_some_and(|op| matches!(*op, LocalPaintOp::Plugin { node_id, .. } if node_id == id))
+            } else {
+                let want_bb = env.plugins.has_before_borders_on(env.store, id);
+                let want_fg = env.plugins.has_foreground_on(env.store, id);
+                let (s, e) = (
+                    meta.op_start as usize,
+                    (meta.op_start as usize).saturating_add(meta.op_len as usize),
+                );
+                self.arenas.ops.get(s..e).is_some_and(|ops| {
+                    let (mut have_bb, mut have_fg) = (false, false);
+                    for op in ops {
+                        if let LocalPaintOp::Plugin { node_id, phase, .. } = *op
+                            && node_id == id
+                        {
+                            match phase {
+                                PluginPaintPhase::BeforeBorders => have_bb = true,
+                                PluginPaintPhase::Foreground => have_fg = true,
+                            }
+                        }
+                    }
+                    have_bb == want_bb && have_fg == want_fg && (have_bb || have_fg)
+                })
+            };
+            if !found { return false; }
+        }
+        for i in 0..self.dirty_nodes_scratch.len() {
+            let id = self.dirty_nodes_scratch[i];
+            let Some(cidx) = self.live_chunk_idx(id) else { continue };
+            let epoch = env.plugin_epoch_of(id);
+            let meta = &mut self.chunks[cidx.index()];
+            meta.plugin_epoch = epoch;
+            if !has_bb {
+                if let LocalPaintOp::Plugin { plugin_epoch, .. } = &mut self.arenas.ops[meta.op_start as usize + meta.op_len as usize - 1] {
+                    *plugin_epoch = epoch;
+                }
+            } else if let Some(ops) = self.arenas.ops.get_mut(meta.op_start as usize..(meta.op_start as usize).saturating_add(meta.op_len as usize)) {
+                for op in ops {
+                    if let LocalPaintOp::Plugin { node_id, plugin_epoch, .. } = op && *node_id == id { *plugin_epoch = epoch; }
+                }
+            }
+            self.stats.chunks_emitted += 1;
+        }
+        true
+    }
+}

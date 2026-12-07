@@ -1,11 +1,10 @@
 //! Node-local paint-chunk emission and property-node population for [`super::CompositorScene`].
 
 use nativeview_abi::{xxh64, ColorRgba, NodeId};
-use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
-    paragraph_content_insets, paragraph_runs, paragraph_text_str, StackingStyleSource,
-    StoreLayoutEngine,
+    paragraph_content_insets, paragraph_runs, paragraph_text_str, LaidOutScene,
+    StackingStyleSource, StoreLayoutEngine,
 };
 use nativeview_store::{NodeStore, Rgba};
 use nativeview_tables::snapshots::VisualSnapshot;
@@ -16,21 +15,22 @@ use nativeview_tables::transform::Transform2D;
 
 pub(crate) mod helpers;
 
-use super::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
-use super::paragraph_arena::{has_focused_inline_run, is_plain_single_run_paragraph};
-use super::property_tree::{
+use crate::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
+use crate::hooks::{
+    canonical_f32, normalize_text_align, CompositorFrameHooks, CompositorPlugins, NoFrameHooks,
+    NoPlugins, PluginPaintPhase,
+};
+use crate::paragraph_arena::{has_focused_inline_run, is_plain_single_run_paragraph};
+use crate::property_tree::{
     outline_outset_px_of, ClipNode, EffectNode, ScrollPropIdx, ScrollPropertyNode, TransformNode,
     TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
 };
-use super::sync::SkiaStackingStyleSource;
-use crate::frame_hook::SkiaFrameHooks;
-use crate::table_system::{SkiaPaintPhase, SkiaTableRegistry};
-use crate::text_cache::{canonical_f32, normalize_text_align};
+use crate::sync::CompositorStackingStyleSource;
 
 /// Deterministic `xxh64` digest of inherited text style + visibility propagated to children,
 /// used to stop-prune subtree repaints whenever a descendant overrides all changed fields.
 #[inline]
-pub(crate) fn compute_inherit_hash(text: ResolvedChunkText, effective_hidden: bool) -> u64 {
+pub fn compute_inherit_hash(text: ResolvedChunkText, effective_hidden: bool) -> u64 {
     let mut bytes = [0u8; 16];
     bytes[0..2].copy_from_slice(&text.font_weight.to_le_bytes());
     bytes[2] = normalize_text_align(text.text_align) as u8;
@@ -42,17 +42,44 @@ pub(crate) fn compute_inherit_hash(text: ResolvedChunkText, effective_hidden: bo
 }
 
 /// Shared read-only inputs threaded into chunk emission and sync passes.
-pub(crate) struct SceneSyncEnv<'a, L: StoreLayoutEngine> {
+pub struct SceneSyncEnv<
+    'a,
+    L: StoreLayoutEngine,
+    H: CompositorFrameHooks = NoFrameHooks,
+    P: CompositorPlugins = NoPlugins,
+> {
     pub store: &'a NodeStore,
-    pub layout_tree: &'a HeadlessBackend<L>,
+    pub layout_scene: &'a LaidOutScene<L>,
     pub focused_node: Option<NodeId>,
-    pub frame_hooks: &'a SkiaFrameHooks,
-    pub table_registry: &'a SkiaTableRegistry,
+    pub frame_hooks: &'a H,
+    pub plugins: &'a P,
     pub plugin_epochs: &'a [u64],
     pub base_plugin_epoch: u64,
 }
 
-impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
+impl<'a, L: StoreLayoutEngine> SceneSyncEnv<'a, L, NoFrameHooks, NoPlugins> {
+    /// Convenience constructor for renderers without custom frame hooks or table-system plugins.
+    #[inline]
+    pub const fn minimal(
+        store: &'a NodeStore,
+        layout_scene: &'a LaidOutScene<L>,
+        focused_node: Option<NodeId>,
+    ) -> Self {
+        Self {
+            store,
+            layout_scene,
+            focused_node,
+            frame_hooks: &NoFrameHooks,
+            plugins: &NoPlugins,
+            plugin_epochs: &[],
+            base_plugin_epoch: 0,
+        }
+    }
+}
+
+impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
+    SceneSyncEnv<'_, L, H, P>
+{
     #[inline]
     pub(crate) fn plugin_epoch_of(&self, id: NodeId) -> u64 {
         self.plugin_epochs
@@ -63,19 +90,18 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
     }
 
     #[inline]
-    pub(super) fn build_scroll_property_node(
+    pub(crate) fn build_scroll_property_node(
         &self,
         id: NodeId,
         fallback_w: f32,
         fallback_h: f32,
     ) -> ScrollPropertyNode {
         let (scroll_shift_x, scroll_shift_y) =
-            self.layout_tree.scene().compositor_scroll_shift(self.store, id);
-        let (scroll_raw_x, scroll_raw_y) = self.layout_tree.scene().scroll_offset(id);
-        let (overscroll_x, overscroll_y) = self.layout_tree.scene().scroll_overscroll(id);
+            self.layout_scene.compositor_scroll_shift(self.store, id);
+        let (scroll_raw_x, scroll_raw_y) = self.layout_scene.scroll_offset(id);
+        let (overscroll_x, overscroll_y) = self.layout_scene.scroll_overscroll(id);
         let (content_w, content_h) = self
-            .layout_tree
-            .scene()
+            .layout_scene
             .scroll_content_size(self.store, id)
             .unwrap_or((fallback_w, fallback_h));
         ScrollPropertyNode {
@@ -103,17 +129,17 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         effect_node: &mut EffectNode,
         scrolls: &mut Vec<ScrollPropertyNode>,
     ) {
-        let style_src = SkiaStackingStyleSource::new(self.layout_tree, self.frame_hooks);
-        let resolved_overlay = self.layout_tree.scene().resolved_overlay(id);
+        let style_src = CompositorStackingStyleSource::new(self.layout_scene, self.frame_hooks);
+        let resolved_overlay = self.layout_scene.resolved_overlay(id);
         let (stx, sty, eff_w, eff_h, is_sticky) = if let Some(ro) = resolved_overlay {
             (ro.origin_x - base_rect.x, ro.origin_y - base_rect.y, ro.width, ro.height, false)
         } else {
-            let (sx, sy) = self.layout_tree.compute_sticky_delta(self.store, id);
+            let (sx, sy) = self.layout_scene.compute_sticky_delta(self.store, id);
             (sx, sy, base_rect.width, base_rect.height, style_src.position_of(self.store, id) == Position::Sticky)
         };
         let effective_tf = self
             .frame_hooks
-            .resolve_transform(id, self.layout_tree.effective_transform(self.store, id));
+            .resolve_transform(id, self.layout_scene.effective_transform(self.store, id));
 
         let has_scroll_table = self.store.has::<Scroll>(id);
         let scroll_idx = if has_scroll_table || style_src.is_scrollable(self.store, id) {
@@ -234,7 +260,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         let op_start = arenas.ops.len() as u32;
 
         let mut painted_gradient = false;
-        if let Some(fill_res) = self.layout_tree.scene().effective_background_fill_res(self.store, id)
+        if let Some(fill_res) = self.layout_scene.effective_background_fill_res(self.store, id)
             && let Some(fill) = self.store.resource::<BackgroundFillRes>(fill_res)
         {
             let gradient_idx = arenas.push_gradient(fill.to_owned());
@@ -253,16 +279,15 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             });
         }
 
-
-        let active_plugins = self.table_registry.active_mask(self.store, id);
-        if (active_plugins & self.table_registry.before_borders_mask()) != 0 {
+        let active_plugins = self.plugins.active_mask(self.store, id);
+        if (active_plugins & self.plugins.before_borders_mask()) != 0 {
             arenas.ops.push(LocalPaintOp::Plugin {
                 node_id: id,
                 local_rect,
                 radius,
                 inherited_text_color: Rgba::from(resolved_text.text_color),
                 plugin_epoch,
-                phase: SkiaPaintPhase::BeforeBorders,
+                phase: PluginPaintPhase::BeforeBorders,
             });
         }
 
@@ -315,11 +340,11 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
 
         let fg_op_offset = ((arenas.ops.len() as u32) - op_start).min(u16::MAX as u32) as u16;
 
-        if (active_plugins & self.table_registry.suppresses_text_mask()) == 0
+        if (active_plugins & self.plugins.suppresses_text_mask()) == 0
             && self.store.has::<TextContent>(id)
         {
             let mut emitted_paragraph = false;
-            if let Some(paras) = self.layout_tree.scene().paragraphs()
+            if let Some(paras) = self.layout_scene.paragraphs()
                 && let Some(&span) = paras.paragraph_of(id)
                 && let Some(view) = paras.paragraph_view(self.store, id)
             {
@@ -386,14 +411,14 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             }
         }
 
-        if (active_plugins & self.table_registry.foreground_mask()) != 0 {
+        if (active_plugins & self.plugins.foreground_mask()) != 0 {
             arenas.ops.push(LocalPaintOp::Plugin {
                 node_id: id,
                 local_rect,
                 radius,
                 inherited_text_color: Rgba::from(resolved_text.text_color),
                 plugin_epoch,
-                phase: SkiaPaintPhase::Foreground,
+                phase: PluginPaintPhase::Foreground,
             });
         }
 

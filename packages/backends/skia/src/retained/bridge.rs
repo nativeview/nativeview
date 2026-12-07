@@ -5,7 +5,8 @@ use nativeview_abi::NodeId;
 use nativeview_layout::StoreLayoutEngine;
 use nativeview_store::{ChangeSet, NodeStore};
 
-use super::emit::SceneSyncEnv;
+use nativeview_compositor::SceneSyncEnv;
+
 use super::{CompositorScene, SceneDirtyKind};
 use crate::table_system::SkiaTableRegistry;
 use crate::{DisplayList, SkiaBackend};
@@ -14,10 +15,10 @@ macro_rules! sync_env {
     ($self:expr, $store:expr) => {
         SceneSyncEnv {
             store: $store,
-            layout_tree: &$self.layout_tree,
+            layout_scene: $self.layout_tree.scene(),
             focused_node: $self.focused_node,
             frame_hooks: &$self.frame_hooks,
-            table_registry: &$self.table_registry,
+            plugins: &$self.table_registry,
             plugin_epochs: &$self.plugin_epochs,
             base_plugin_epoch: $self.base_plugin_epoch,
         }

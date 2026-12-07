@@ -12,86 +12,27 @@ use nativeview_store::{ChangeSet, NodeId, NvTable, ResourceId};
 use nativeview_tables::semantics::is_subtree_closed_overlay;
 use nativeview_tables::tables::{Interaction, Position, TextContent, Visual};
 
-use super::SkiaStackingStyleSource;
-use crate::retained::{
-    chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText},
-    emit::{compute_inherit_hash, SceneSyncEnv},
-    paragraph_arena::lift_inline_to_paragraph,
-    property_tree::{outline_outset_px_of, ChunkIdx, TF_IS_STICKY},
-    CompositorScene, SceneDirtyKind,
+use super::CompositorStackingStyleSource;
+use crate::chunks::{NodeChunkMeta, ResolvedChunkText};
+use crate::emit::{compute_inherit_hash, SceneSyncEnv};
+use crate::hooks::{
+    is_node_display_contents_effective, is_subtree_display_none_effective, resolve_node_text_style,
+    CompositorFrameHooks, CompositorPlugins,
 };
-use crate::display_list::{
-    is_node_display_contents_effective, is_subtree_display_none_effective,
-    resolve_node_text_style,
-};
-use crate::table_system::SkiaPaintPhase;
+use crate::paragraph_arena::lift_inline_to_paragraph;
+use crate::property_tree::{outline_outset_px_of, ChunkIdx, TF_IS_STICKY};
+use crate::{CompositorScene, SceneDirtyKind};
 use nativeview_store::lru::FastBuildHasher;
 
 impl CompositorScene {
-    /// Updates top-layer overlay positions after scroll, `DebugId`, or `Transform` changes, and
-    /// re-emits any overlay chunk whose `AUTO_SIZE` bounds (`width`/`height`) changed. Returns
-    /// `true` when any overlay moved or resized.
-    pub(crate) fn refresh_top_layer_overlays<L: StoreLayoutEngine>(
-        &mut self,
-        env: &SceneSyncEnv<'_, L>,
-        inspector_heat: Option<&mut InspectorHeatTracker>,
-    ) -> bool {
-        if self.props.top_layer_chunks.is_empty() {
-            return false;
-        }
-        let mut moved = false;
-        let mut resized = false;
-        for i in 0..self.props.top_layer_chunks.len() {
-            let tcidx = self.props.top_layer_chunks[i];
-            let Some(node_id) = self
-                .chunks
-                .get(tcidx.index())
-                .filter(|m| m.is_live())
-                .map(|m| m.node_id)
-            else {
-                continue;
-            };
-            if let Some(ro) = env.layout_tree.scene().resolved_overlay(node_id)
-                && let Some(base) = env.layout_tree.layout_of(node_id)
-            {
-                let tf = &mut self.props.transforms[tcidx.index()];
-                let nx = ro.origin_x - base.x;
-                let ny = ro.origin_y - base.y;
-                if tf.sticky_x.to_bits() != nx.to_bits() || tf.sticky_y.to_bits() != ny.to_bits() {
-                    tf.sticky_x = nx;
-                    tf.sticky_y = ny;
-                    moved = true;
-                }
-                if tf.width.to_bits() != ro.width.to_bits()
-                    || tf.height.to_bits() != ro.height.to_bits()
-                {
-                    tf.width = ro.width;
-                    tf.height = ro.height;
-                    let scroll_idx = tf.scroll_idx;
-                    if scroll_idx.is_some()
-                        && let Some(sc) = self.props.scrolls.get_mut(scroll_idx.index())
-                    {
-                        *sc = env.build_scroll_property_node(node_id, ro.width, ro.height);
-                    }
-                    moved = true;
-                    if !resized {
-                        self.begin_dirty_queue();
-                        resized = true;
-                    }
-                    self.enqueue_dirty(node_id);
-                }
-            }
-        }
-        if resized {
-            self.reemit_dirty_nodes_with_inheritance(env, inspector_heat);
-        }
-        moved
-    }
-
     /// O(dirty) incremental paint update (focus, caret, IME, interaction hover/active, color anims).
-    pub(crate) fn update_dirty_paint_nodes<L: StoreLayoutEngine>(
+    pub fn update_dirty_paint_nodes<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         nodes: &[NodeId],
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) {
@@ -135,18 +76,22 @@ impl CompositorScene {
     /// Returns `true` if any queued dirty node changed its box inclusion state (`display: none`,
     /// `display: contents`, closed overlay, or missing layout rect) relative to whether it holds
     /// a live retained chunk.
-    pub(super) fn has_display_none_transition<L: StoreLayoutEngine>(
+    pub(super) fn has_display_none_transition<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
     ) -> bool {
-        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
+        let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
         for &id in &self.dirty_nodes_scratch {
-            let is_top_layer = env.layout_tree.scene().resolved_overlay(id).is_some();
-            let now_absent = is_subtree_display_none_effective(env.store, env.layout_tree, id)
+            let is_top_layer = env.layout_scene.resolved_overlay(id).is_some();
+            let now_absent = is_subtree_display_none_effective(env.store, env.layout_scene, id)
                 || is_subtree_closed_overlay(env.store, id)
                 || (!is_top_layer
-                    && is_node_display_contents_effective(env.store, env.layout_tree, id))
-                || env.layout_tree.layout_of(id).is_none();
+                    && is_node_display_contents_effective(env.store, env.layout_scene, id))
+                || env.layout_scene.layout_of(id).is_none();
             let live = self.live_chunk_idx(id);
             let prev_absent = live.is_none();
             if now_absent != prev_absent {
@@ -163,9 +108,13 @@ impl CompositorScene {
         false
     }
 
-    pub(crate) fn sync_paint_from_changes<L: StoreLayoutEngine>(
+    pub(crate) fn sync_paint_from_changes<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         changes: &ChangeSet,
         plugin_dirty_nodes: &[NodeId],
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
@@ -184,7 +133,7 @@ impl CompositorScene {
                 self.enqueue_dirty(target);
             }
         }
-        if let Some(paras) = env.layout_tree.scene().paragraphs() {
+        if let Some(paras) = env.layout_scene.paragraphs() {
             for &pid in paras.dirty_paint_paragraphs() {
                 if env.store.is_connected(pid) {
                     self.enqueue_dirty(pid);
@@ -256,9 +205,13 @@ impl CompositorScene {
 
     /// Resolves inherited `(effective_hidden, parent_text)` for `id`, folding through any
     /// intermediate `display: contents` ancestors back to `meta.parent_chunk`.
-    pub(super) fn resolve_parent_inheritance<L: StoreLayoutEngine>(
+    pub(super) fn resolve_parent_inheritance<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         id: NodeId,
         parent_chunk: ChunkIdx,
     ) -> (bool, Option<ResolvedChunkText>) {
@@ -288,14 +241,14 @@ impl CompositorScene {
             len += 1;
             cur = env.store.parent(anc).filter(|&p| p != anc);
         }
-        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
+        let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
         for &anc in chain[..len].iter().rev() {
-            let mut style = env.layout_tree.effective_visual(env.store, anc);
+            let mut style = env.layout_scene.effective_visual(env.store, anc);
             env.frame_hooks.apply_visual(anc, &mut style);
             hidden = style_src.visibility_hidden(env.store, anc, hidden);
             text = Some(resolve_node_text_style(
                 env.store,
-                env.layout_tree,
+                env.layout_scene,
                 env.frame_hooks,
                 anc,
                 &style,
@@ -305,9 +258,13 @@ impl CompositorScene {
         (hidden, text)
     }
 
-    pub(super) fn reemit_dirty_nodes_with_inheritance<L: StoreLayoutEngine>(
+    pub(super) fn reemit_dirty_nodes_with_inheritance<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         inspector_heat: Option<&mut InspectorHeatTracker>,
     ) {
         self.reemit_dirty_nodes(env, None, inspector_heat);
@@ -316,14 +273,18 @@ impl CompositorScene {
     /// Updates a chunk's transform/sticky geometry from the current layout pass and returns
     /// `(width, height, prev_size_eq)`.
     #[inline]
-    fn apply_layout_geometry<L: StoreLayoutEngine>(
+    fn apply_layout_geometry<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         id: NodeId,
         cidx: ChunkIdx,
     ) -> Option<(f32, f32, bool)> {
-        let base_rect = env.layout_tree.layout_of(id)?;
-        let resolved_overlay = env.layout_tree.scene().resolved_overlay(id);
+        let base_rect = env.layout_scene.layout_of(id)?;
+        let resolved_overlay = env.layout_scene.resolved_overlay(id);
         let (w, h) = resolved_overlay
             .map_or((base_rect.width, base_rect.height), |ro| (ro.width, ro.height));
         let tf = &mut self.props.transforms[cidx.index()];
@@ -336,7 +297,7 @@ impl CompositorScene {
             tf.sticky_x = ro.origin_x - base_rect.x;
             tf.sticky_y = ro.origin_y - base_rect.y;
         } else if tf.is_sticky() {
-            let (sx, sy) = env.layout_tree.compute_sticky_delta(env.store, id);
+            let (sx, sy) = env.layout_scene.compute_sticky_delta(env.store, id);
             tf.sticky_x = sx;
             tf.sticky_y = sy;
         }
@@ -344,14 +305,18 @@ impl CompositorScene {
     }
 
     #[inline]
-    fn enqueue_inherited_children<L: StoreLayoutEngine>(
+    fn enqueue_inherited_children<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         parent: NodeId,
         layout_delta: Option<(u64, usize)>,
     ) {
         for &cid in env.store.children(parent) {
-            if env.layout_tree.scene().resolved_overlay(cid).is_none() {
+            if env.layout_scene.resolved_overlay(cid).is_none() {
                 if let Some((cur_touched, _)) = layout_delta {
                     let ci = cid.index();
                     if ci >= self.touched_epoch_marks.len() {
@@ -364,9 +329,13 @@ impl CompositorScene {
         }
     }
 
-    pub(super) fn reemit_dirty_nodes<L: StoreLayoutEngine>(
+    pub(super) fn reemit_dirty_nodes<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         layout_delta: Option<(u64, usize)>,
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) {
@@ -374,7 +343,7 @@ impl CompositorScene {
         if !is_layout {
             self.begin_resort_scopes();
         }
-        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
+        let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
         let mut needs_stacking_rebuild = false;
         let mut cursor = 0usize;
         while cursor < self.dirty_nodes_scratch.len() {
@@ -385,7 +354,7 @@ impl CompositorScene {
             let Some(cidx) = self.live_chunk_idx(id) else {
                 if (!is_layout || propagated)
                     && env.store.is_connected(id)
-                    && is_node_display_contents_effective(env.store, env.layout_tree, id)
+                    && is_node_display_contents_effective(env.store, env.layout_scene, id)
                 {
                     self.enqueue_inherited_children(env, id, layout_delta);
                     if !is_layout {
@@ -407,7 +376,7 @@ impl CompositorScene {
                 };
                 let mut meta = self.chunks[cidx.index()];
                 if !prev_size_eq || meta.plugin_epoch != env.plugin_epoch_of(id) {
-                    let mut style = env.layout_tree.effective_visual(env.store, id);
+                    let mut style = env.layout_scene.effective_visual(env.store, id);
                     env.frame_hooks.apply_visual(id, &mut style);
                     let eff_hidden = self.props.effects[cidx.index()].effective_hidden;
                     env.emit_chunk_local_ops(
@@ -433,7 +402,7 @@ impl CompositorScene {
             let (parent_hidden, parent_text) =
                 self.resolve_parent_inheritance(env, id, meta.parent_chunk);
 
-            let mut style = env.layout_tree.effective_visual(env.store, id);
+            let mut style = env.layout_scene.effective_visual(env.store, id);
             env.frame_hooks.apply_visual(id, &mut style);
 
             let (width, height, prev_size_eq) = if is_layout {
@@ -450,7 +419,7 @@ impl CompositorScene {
             let is_top_layer = tf.is_top_layer();
             let eff_tf = env.frame_hooks.resolve_transform(
                 id,
-                env.layout_tree.effective_transform(env.store, id),
+                env.layout_scene.effective_transform(env.store, id),
             );
             tf.set_transform(eff_tf);
 
@@ -479,7 +448,7 @@ impl CompositorScene {
                     if !is_top_layer {
                         if cur_pos == Position::Sticky {
                             tf.flags |= TF_IS_STICKY;
-                            let (sx, sy) = env.layout_tree.compute_sticky_delta(env.store, id);
+                            let (sx, sy) = env.layout_scene.compute_sticky_delta(env.store, id);
                             tf.sticky_x = sx;
                             tf.sticky_y = sy;
                         } else {
@@ -490,7 +459,7 @@ impl CompositorScene {
                     }
                 }
                 let now_text_split = env.store.has::<TextContent>(id)
-                    || env.table_registry.has_foreground_on(env.store, id);
+                    || env.plugins.has_foreground_on(env.store, id);
                 let text_split_changed = meta.has_text_split() != now_text_split;
                 if text_split_changed {
                     meta.set_has_text_split(now_text_split);
@@ -515,7 +484,7 @@ impl CompositorScene {
 
             let resolved_text = resolve_node_text_style(
                 env.store,
-                env.layout_tree,
+                env.layout_scene,
                 env.frame_hooks,
                 id,
                 &style,
@@ -571,76 +540,5 @@ impl CompositorScene {
             }
         }
         self.arenas.maybe_compact(&mut self.chunks);
-    }
-
-    /// Zero-allocation fast path for plugin-only repaints (e.g. 120 Hz direct `Canvas::generation`
-    /// invalidations): patches `NodeChunkMeta::plugin_epoch` and its trailing `LocalPaintOp::Plugin`
-    /// in-place instead of retiring and re-appending arena ops every frame.
-    pub(super) fn try_update_plugin_epochs_in_place<L: StoreLayoutEngine>(
-        &mut self,
-        env: &SceneSyncEnv<'_, L>,
-        changes: &ChangeSet,
-    ) -> bool {
-        if !changes.resources_defined.is_empty()
-            || !changes.resources_released.is_empty()
-            || env.frame_hooks.watches_changes(changes)
-            || !changes
-                .tables()
-                .iter()
-                .all(|tc| tc.detached.is_empty() && env.table_registry.get(tc.slot).is_some())
-        {
-            return false;
-        }
-        let has_bb = env.table_registry.before_borders_mask() != 0;
-        for &id in &self.dirty_nodes_scratch {
-            let Some(cidx) = self.live_chunk_idx(id) else { return false };
-            let meta = self.chunks[cidx.index()];
-            let found = if !has_bb {
-                meta.op_len
-                    .checked_sub(1)
-                    .and_then(|d| self.arenas.ops.get(meta.op_start as usize + d as usize))
-                    .is_some_and(|op| matches!(*op, LocalPaintOp::Plugin { node_id, .. } if node_id == id))
-            } else {
-                let want_bb = env.table_registry.has_before_borders_on(env.store, id);
-                let want_fg = env.table_registry.has_foreground_on(env.store, id);
-                let (s, e) = (
-                    meta.op_start as usize,
-                    (meta.op_start as usize).saturating_add(meta.op_len as usize),
-                );
-                self.arenas.ops.get(s..e).is_some_and(|ops| {
-                    let (mut have_bb, mut have_fg) = (false, false);
-                    for op in ops {
-                        if let LocalPaintOp::Plugin { node_id, phase, .. } = *op
-                            && node_id == id
-                        {
-                            match phase {
-                                SkiaPaintPhase::BeforeBorders => have_bb = true,
-                                SkiaPaintPhase::Foreground => have_fg = true,
-                            }
-                        }
-                    }
-                    have_bb == want_bb && have_fg == want_fg && (have_bb || have_fg)
-                })
-            };
-            if !found { return false; }
-        }
-        for i in 0..self.dirty_nodes_scratch.len() {
-            let id = self.dirty_nodes_scratch[i];
-            let Some(cidx) = self.live_chunk_idx(id) else { continue };
-            let epoch = env.plugin_epoch_of(id);
-            let meta = &mut self.chunks[cidx.index()];
-            meta.plugin_epoch = epoch;
-            if !has_bb {
-                if let LocalPaintOp::Plugin { plugin_epoch, .. } = &mut self.arenas.ops[meta.op_start as usize + meta.op_len as usize - 1] {
-                    *plugin_epoch = epoch;
-                }
-            } else if let Some(ops) = self.arenas.ops.get_mut(meta.op_start as usize..(meta.op_start as usize).saturating_add(meta.op_len as usize)) {
-                for op in ops {
-                    if let LocalPaintOp::Plugin { node_id, plugin_epoch, .. } = op && *node_id == id { *plugin_epoch = epoch; }
-                }
-            }
-            self.stats.chunks_emitted += 1;
-        }
-        true
     }
 }

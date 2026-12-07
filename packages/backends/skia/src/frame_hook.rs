@@ -192,7 +192,7 @@ impl SkiaFrameHooks {
     }
 }
 
-impl StackingOverrides for &SkiaFrameHooks {
+impl StackingOverrides for SkiaFrameHooks {
     #[inline]
     fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
         SkiaFrameHooks::resolve_transform(self, id, base)
@@ -206,6 +206,40 @@ impl StackingOverrides for &SkiaFrameHooks {
         let mut snap = VisualSnapshot { opacity: base, ..VisualSnapshot::default() };
         self.apply_visual(id, &mut snap);
         snap.opacity
+    }
+}
+
+impl StackingOverrides for &SkiaFrameHooks {
+    #[inline]
+    fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
+        <SkiaFrameHooks as StackingOverrides>::resolve_transform(self, id, base)
+    }
+
+    #[inline]
+    fn resolve_opacity(&self, id: NodeId, base: f32) -> f32 {
+        <SkiaFrameHooks as StackingOverrides>::resolve_opacity(self, id, base)
+    }
+}
+
+impl nativeview_compositor::CompositorFrameHooks for SkiaFrameHooks {
+    #[inline]
+    fn is_empty(&self) -> bool {
+        SkiaFrameHooks::is_empty(self)
+    }
+
+    #[inline]
+    fn watches_changes(&self, changes: &ChangeSet) -> bool {
+        SkiaFrameHooks::watches_changes(self, changes)
+    }
+
+    #[inline]
+    fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) {
+        SkiaFrameHooks::apply_visual(self, node, style);
+    }
+
+    #[inline]
+    fn overrides_text_color(&self, node: NodeId) -> bool {
+        SkiaFrameHooks::overrides_text_color(self, node)
     }
 }
 

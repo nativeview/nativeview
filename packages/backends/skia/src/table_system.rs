@@ -205,14 +205,7 @@ pub(crate) fn draw_shaped_or_bitmap(
 }
 
 /// Paint phase within a node's local op sequence where a [`SkiaTableSystem`] draws.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SkiaPaintPhase {
-    /// Paints after backgrounds/images and strictly behind inset shadows, borders, and children.
-    BeforeBorders,
-    /// Paints in CSS Appendix E Step 7 foreground order (after borders and text).
-    #[default]
-    Foreground,
-}
+pub use nativeview_compositor::PluginPaintPhase as SkiaPaintPhase;
 
 /// Uniform capability plugin trait: plugins draw natively through the Skia API.
 pub trait SkiaTableSystem: Send + Sync + 'static {
@@ -589,6 +582,15 @@ impl SkiaTableRegistry {
     pub fn clear_wake_pending(&self) {
         for sys in self.slots.iter() { sys.clear_wake_pending(); }
     }
+}
+
+impl nativeview_compositor::CompositorPlugins for SkiaTableRegistry {
+    #[inline] fn is_empty(&self) -> bool { SkiaTableRegistry::is_empty(self) }
+    #[inline] fn has_slot(&self, slot: TableSlot) -> bool { self.get(slot).is_some() }
+    #[inline] fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128 { SkiaTableRegistry::active_mask(self, store, node) }
+    #[inline] fn before_borders_mask(&self) -> u128 { SkiaTableRegistry::before_borders_mask(self) }
+    #[inline] fn foreground_mask(&self) -> u128 { SkiaTableRegistry::foreground_mask(self) }
+    #[inline] fn suppresses_text_mask(&self) -> u128 { SkiaTableRegistry::suppresses_text_mask(self) }
 }
 
 /// Post-scene Skia canvas overlay hook (e.g. layout inspector, drag ghost, HUD banner).

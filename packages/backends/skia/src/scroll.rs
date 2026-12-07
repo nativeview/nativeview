@@ -7,7 +7,7 @@ use nativeview_engine::LayoutRect;
 use nativeview_layout::StoreLayoutEngine;
 use nativeview_store::NodeStore;
 
-use crate::display_list::is_subtree_display_none_effective;
+use nativeview_compositor::is_subtree_display_none_effective;
 use crate::{SkiaBackend, MAX_HIT_TEST_DEPTH};
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
@@ -80,7 +80,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         scrolled_containers: Option<&mut Vec<NodeId>>,
     ) -> bool {
         if !store.is_live(node_id)
-            || is_subtree_display_none_effective(store, &self.layout_tree, node_id)
+            || is_subtree_display_none_effective(store, self.layout_tree.scene(), node_id)
         {
             return false;
         }

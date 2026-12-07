@@ -5,17 +5,25 @@ use nativeview_layout::{InspectorHeatTracker, StackingNodeRole, StoreLayoutEngin
 use nativeview_store::ChangeSet;
 use nativeview_tables::semantics::is_subtree_closed_overlay;
 
-use super::SkiaStackingStyleSource;
-use crate::retained::{
-    chunks::NodeChunkMeta, emit::SceneSyncEnv, paragraph_arena::lift_inline_to_paragraph,
-    property_tree::TF_SHOW_SCROLLBARS, CompositorScene, SceneDirtyKind,
+use super::CompositorStackingStyleSource;
+use crate::chunks::NodeChunkMeta;
+use crate::emit::SceneSyncEnv;
+use crate::hooks::{
+    is_node_display_contents_effective, is_subtree_display_none_effective, CompositorFrameHooks,
+    CompositorPlugins,
 };
-use crate::display_list::{is_node_display_contents_effective, is_subtree_display_none_effective};
+use crate::paragraph_arena::lift_inline_to_paragraph;
+use crate::property_tree::TF_SHOW_SCROLLBARS;
+use crate::{CompositorScene, SceneDirtyKind};
 
 impl CompositorScene {
-    fn queue_touched_and_paragraphs<L: StoreLayoutEngine>(
+    fn queue_touched_and_paragraphs<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         touched: impl IntoIterator<Item = NodeId>,
     ) -> u64 {
         self.begin_dirty_queue();
@@ -36,7 +44,7 @@ impl CompositorScene {
                 mark(self, target);
             }
         }
-        if let Some(paras) = env.layout_tree.scene().paragraphs() {
+        if let Some(paras) = env.layout_scene.paragraphs() {
             for &pid in paras
                 .dirty_layout_paragraphs()
                 .iter()
@@ -53,14 +61,18 @@ impl CompositorScene {
     /// Synchronizes an interaction-driven (`:hover`/`:focus`) relayout via the O(changed) fast
     /// path when structural roles stay invariant, falling back to `sync_full_tree` without
     /// clearing `ChunkArenas` otherwise.
-    pub(crate) fn sync_layout_delta<L: StoreLayoutEngine>(
+    pub fn sync_layout_delta<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         dirty_nodes: &[NodeId],
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) {
         let resp_changed =
-            env.layout_tree.scene().responsive_epoch() != self.last_responsive_epoch;
+            env.layout_scene.responsive_epoch() != self.last_responsive_epoch;
         let cur_touched = self.queue_touched_and_paragraphs(env, dirty_nodes.iter().copied());
         let style_dirty_len = self.dirty_nodes_scratch.len();
         if self.initialized
@@ -83,14 +95,18 @@ impl CompositorScene {
 
     /// Attempts O(changed) incremental layout sync for a `LayoutOrTree` commit without tree
     /// structure or resource changes.
-    pub(crate) fn try_sync_layout_delta_commit<L: StoreLayoutEngine>(
+    pub(crate) fn try_sync_layout_delta_commit<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         changes: &ChangeSet,
         plugin_dirty_nodes: &[NodeId],
         inspector_heat: Option<&mut InspectorHeatTracker>,
     ) -> bool {
-        if env.layout_tree.scene().responsive_epoch() != self.last_responsive_epoch {
+        if env.layout_scene.responsive_epoch() != self.last_responsive_epoch {
             return false;
         }
         let touched = changes
@@ -103,21 +119,25 @@ impl CompositorScene {
         self.try_sync_layout_delta_queued(env, cur_touched, style_dirty_len, inspector_heat)
     }
 
-    fn try_sync_layout_delta_queued<L: StoreLayoutEngine>(
+    fn try_sync_layout_delta_queued<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         cur_touched: u64,
         style_dirty_len: usize,
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) -> bool {
-        let para_flip = env.layout_tree.scene().paragraphs().is_some_and(|p| {
+        let para_flip = env.layout_scene.paragraphs().is_some_and(|p| {
             !p.inline_to_box_transitions().is_empty() || !p.box_to_inline_transitions().is_empty()
         });
-        let Some(changed_rects) = env.layout_tree.changed_rects() else {
+        let Some(changed_rects) = env.layout_scene.changed_rects() else {
             return false;
         };
         if self.root.is_none()
-            || env.layout_tree.scene().top_layer().generation() != self.last_top_layer_gen
+            || env.layout_scene.top_layer().generation() != self.last_top_layer_gen
             || para_flip
         {
             return false;
@@ -128,26 +148,26 @@ impl CompositorScene {
             }
         }
         let initial_len = self.dirty_nodes_scratch.len();
-        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
+        let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
         for i in 0..initial_len {
             let id = self.dirty_nodes_scratch[i];
             if !env.store.is_connected(id) { continue; }
             let Some(cidx) = self.live_chunk_idx(id) else {
-                let absent = is_subtree_display_none_effective(env.store, env.layout_tree, id)
+                let absent = is_subtree_display_none_effective(env.store, env.layout_scene, id)
                     || is_subtree_closed_overlay(env.store, id)
-                    || env.layout_tree.layout_of(id).is_none();
-                if absent && !is_node_display_contents_effective(env.store, env.layout_tree, id) {
+                    || env.layout_scene.layout_of(id).is_none();
+                if absent && !is_node_display_contents_effective(env.store, env.layout_scene, id) {
                     continue;
                 }
                 return false;
             };
-            if env.layout_tree.layout_of(id).is_none() {
+            if env.layout_scene.layout_of(id).is_none() {
                 return false;
             }
             if i >= style_dirty_len {
                 continue;
             }
-            let is_top_layer = env.layout_tree.scene().resolved_overlay(id).is_some();
+            let is_top_layer = env.layout_scene.resolved_overlay(id).is_some();
             let meta = self.chunks[cidx.index()];
             let tf = self.props.transforms[cidx.index()];
             let clip = self.props.clips[cidx.index()];
@@ -187,9 +207,13 @@ impl CompositorScene {
         true
     }
 
-    fn refresh_affected_scroll_containers<L: StoreLayoutEngine>(
+    fn refresh_affected_scroll_containers<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         initial_len: usize,
     ) {
         if self.props.scrolls.is_empty() {
@@ -197,7 +221,7 @@ impl CompositorScene {
         }
         self.live_epoch = self.live_epoch.wrapping_add(1).max(1);
         let mark_epoch = self.live_epoch;
-        let reconciled = env.layout_tree.scene().last_reconciled_scroll_nodes();
+        let reconciled = env.layout_scene.last_reconciled_scroll_nodes();
         for i in 0..initial_len + reconciled.len() {
             let start = if i < initial_len {
                 self.dirty_nodes_scratch[i]

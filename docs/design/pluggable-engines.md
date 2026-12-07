@@ -281,3 +281,24 @@ Rank 6 completes the Tier-2 sparse-table `SlotRegistry` wiring across layout, hi
 
 - **`StyleExtensions`** (`packages/core/style/src/ext.rs`): inline `enum StyleExtensions { Empty, One(StyleExtensionBox), Many(Arc<Vec<StyleExtensionBox>>) }` (`<= 24 B` compile-time asserted, 0-alloc `Clone` via `Arc::clone`, order-independent `PartialEq` by concrete `TypeId`, automatic collapse from `Many` back to `One`/`Empty`).
 - **API & Merge/Apply/Clear Semantics**: `TypedStyle::extension_mut<T>` coexists with distinct concrete extension types without overwriting; added `TypedStyle::extension_count()` and `TypedStyle::remove_extension<T>()`; `merge_extension` keeps a 0-`Vec` fast path for 0/1 same-type extensions and merges multi-extension sets per `TypeId`; `apply_to_tx` matches `prev` per `TypeId` with O(1) `Arc::ptr_eq` skip (`CountingAlloc == 0`); `clear_diff_from` invokes `clear_from` for each extension present in `self` and absent from `next`.
+
+---
+
+## 9. Rank 7 Specification: `FontSource`, `TextMeasurer` Baseline/Caret Metrics, & Skia-Free `nativeview-compositor`
+
+Rank 7 unlocks pluggable custom/bundled font loading, baseline/caret/hit-test text geometry, and a renderer-agnostic 2D compositor (`packages/core/compositor`) that compiles cleanly for `wasm32-unknown-unknown` with zero `skia-safe` dependency.
+
+### Slice P7a — `FontSource` Seam & `TextMeasurer` Baseline/Caret/Hit-Test Extension
+
+- **Core `FontSource` (`packages/core/resources/src/font.rs`)**: `wasm32`-clean `FontFormat` (`TrueType | OpenType | Woff | Woff2 | Collection | Unknown` + `sniff`), `FontQuery`, `FontFaceData`, `pub trait FontSource: Send + Sync`, `FontSourceChain` (copy-on-write snapshot dispatch over `ArcChain`, `load_uri` falling back to `AssetSourceChain`), and lock-free `MemoryFontSource` (`CountingAlloc == 0` on steady-state lookups).
+- **Production Consumers (`[INV:extension-point-has-consumers]`)**:
+  - `BundleFontSource` (`packages/modules/assets/src/font.rs`): resolves `asset://fonts/<slug>{,-bold,-italic,-bold-italic}.{ttf,otf,ttc}` and direct `asset://` URIs via `BundleAssetSource`, plus `register_bundle_fonts()`.
+  - `CosmicFontSource` & dynamic loading (`packages/backends/skia/src/text/font_source.rs`): atomic `has_system_fonts`/`loaded_font_count`, `load_font_bytes`, `load_font_face`, `load_from_font_source`, `load_font_uri`, and `CosmicFontSource: FontSource`.
+- **`TextMeasurer` Metrics & Caret (`packages/core/layout/src/{measure,text_metrics}.rs`)**: `Copy` structs `TextMetrics` (`width`, `height`, `first_baseline`, `last_baseline`, `line_count`), `CaretRect`, and `TextHitPosition`, default zero-alloc heuristic implementations on `TextMeasurer` (forwarded by `Arc<T>`), and exact HarfBuzz implementations on `CosmicTextEngine`.
+
+### Slice P7b — Skia-Free `packages/core/compositor` (`nativeview-compositor`)
+
+- **Core Crate (`packages/core/compositor`)**: owns `CompositorScene`, flat `Copy` `PropertyTrees`, `ChunkArenas`, `SceneParagraph`, `DisplayList`/`PaintOp`, `PluginPaintPhase`, static-dispatch `CompositorFrameHooks: StackingOverrides` (ZST `NoFrameHooks`) & `CompositorPlugins` (ZST `NoPlugins`), `SceneSyncEnv<'a, L, H, P>` over `LaidOutScene<L>`, and generic `pub trait ReplaySink` + `pub fn replay_scene_into<S: ReplaySink>` (`wasm32`-clean, zero `skia-safe` or backend deps, `CountingAlloc == 0` on warm scroll + replay, Criterion `benches/replay.rs`).
+- **Consumers**:
+  - `packages/backends/skia`: consumes and re-exports `nativeview-compositor`, implementing `CompositorFrameHooks` for `SkiaFrameHooks`, `CompositorPlugins` for `SkiaTableRegistry`, and `ReplaySink` for `SkiaReplaySink` (retaining 100% pixel-oracle and `compositor_zero_alloc` parity while slashing `packages/backends/skia` production LOC and lowering its `BACKEND_PROD_LOC` ratchet).
+  - Skia-free `DisplayListSink` (`materialize_scene_display_list`) and `CountingReplaySink` (`tests/skia_free_sink.rs`) verify full `CompositorScene` sync and zero-alloc replay without linking Skia.

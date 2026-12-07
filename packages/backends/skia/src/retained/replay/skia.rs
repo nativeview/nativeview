@@ -12,9 +12,9 @@ use nativeview_engine::LayoutRect;
 use skia_safe::gpu::DirectContext;
 use skia_safe::{Canvas, FontMgr, Matrix};
 
-use super::{replay_scene_into, snap_world_rect, translate_rect, ReplaySink};
-use crate::retained::chunks::LocalPaintOp;
-use crate::retained::CompositorScene;
+use nativeview_compositor::{
+    replay_scene_into, snap_world_rect, translate_rect, CompositorScene, LocalPaintOp, ReplaySink,
+};
 use crate::gpu::paragraph_blob::paint_paragraph_cached;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::skia_graphics::draw_rounded_rect_gradient;
@@ -188,7 +188,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
             }
             LocalPaintOp::Plugin { .. } if self.plugins.is_none() => return,
             LocalPaintOp::FillRoundedRectGradient { gradient_idx, .. }
-                if scene.arenas.gradient(gradient_idx).is_none() =>
+                if scene.arenas().gradient(gradient_idx).is_none() =>
             {
                 return;
             }
@@ -276,7 +276,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 radius,
                 gradient_idx,
             } => {
-                if let Some(gradient) = scene.arenas.gradient(gradient_idx) {
+                if let Some(gradient) = scene.arenas().gradient(gradient_idx) {
                     draw_rounded_rect_gradient(
                         self.canvas,
                         translate_rect(local_rect, wx, wy),
@@ -312,7 +312,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 text_align,
                 color,
             } => {
-                let text = scene.arenas.str_slice(str_off, str_len);
+                let text = scene.arenas().str_slice(str_off, str_len);
                 draw_text_cached(
                     self.canvas,
                     self.font_mgr,
@@ -332,7 +332,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 para_slot,
                 ..
             } => {
-                if let Some(para) = scene.arenas.paragraph(para_slot) {
+                if let Some(para) = scene.arenas().paragraph(para_slot) {
                     paint_paragraph_cached(
                         self.canvas,
                         self.font_mgr,

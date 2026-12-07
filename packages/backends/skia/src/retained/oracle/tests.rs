@@ -38,7 +38,7 @@ impl XorShift64 {
 }
 
 pub(crate) fn physical_dims(logical_w: u32, logical_h: u32, scale: f32) -> (u32, u32) {
-    let s = crate::text_cache::sanitize_scale(scale);
+    let s = nativeview_compositor::sanitize_scale(scale);
     (
         ((logical_w as f32) * s).ceil().max(1.0) as u32,
         ((logical_h as f32) * s).ceil().max(1.0) as u32,
@@ -46,7 +46,7 @@ pub(crate) fn physical_dims(logical_w: u32, logical_h: u32, scale: f32) -> (u32,
 }
 
 pub(super) fn slice_rect_pixels(buf: &PixelBuffer, rect: LayoutRect, scale: f32) -> Vec<u32> {
-    let s = crate::text_cache::sanitize_scale(scale);
+    let s = nativeview_compositor::sanitize_scale(scale);
     let x0 = ((rect.x * s).floor().max(0.0) as u32).min(buf.width());
     let y0 = ((rect.y * s).floor().max(0.0) as u32).min(buf.height());
     let x1 = (((rect.x + rect.width) * s).ceil().max(0.0) as u32).min(buf.width());

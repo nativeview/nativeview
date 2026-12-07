@@ -9,12 +9,10 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-mod display_list;
 pub mod font;
 pub mod frame_hook;
 pub mod gpu;
 mod hit_test;
-mod paint_op;
 mod pixel_buffer;
 pub mod retained;
 mod scroll;
@@ -86,7 +84,7 @@ pub use nativeview_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
 pub use nativeview_tables::tables::{BoxShadow, Display};
 pub use nativeview_tables::transform::Transform2D;
 pub use nativeview_tables::{RowPatch, StylePatchExt};
-pub use paint_op::{DisplayList, PaintOp};
+pub use nativeview_compositor::{DisplayList, PaintOp};
 pub use pixel_buffer::PixelBuffer;
 pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats, SkiaStackingStyleSource};
 pub use skia_safe::Canvas as SkiaCanvas;
@@ -310,14 +308,14 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     /// overrides).
     #[inline]
     pub fn is_node_display_none_effective(&self, store: &NodeStore, id: NodeId) -> bool {
-        display_list::is_node_display_none_effective(store, &self.layout_tree, id)
+        nativeview_compositor::is_node_display_none_effective(store, self.layout_tree.scene(), id)
     }
 
     /// Returns `true` if `id` itself is effectively `display: contents` (including `StateRules`
     /// overrides) and is not root.
     #[inline]
     pub fn is_node_display_contents_effective(&self, store: &NodeStore, id: NodeId) -> bool {
-        display_list::is_node_display_contents_effective(store, &self.layout_tree, id)
+        nativeview_compositor::is_node_display_contents_effective(store, self.layout_tree.scene(), id)
     }
 
     /// Computes the visual (scroll-shifted, sticky-clamped, `Transform2D`-mapped,

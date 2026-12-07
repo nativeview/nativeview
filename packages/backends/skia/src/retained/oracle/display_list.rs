@@ -17,14 +17,14 @@ use nativeview_tables::tables::{
     TextContent, Visual,
 };
 
-use crate::display_list::{
-    for_each_scrollbar_thumb, intersect_rects, intersects_clip,
-    is_node_display_none_effective, resolve_node_text_style,
+use nativeview_compositor::{
+    for_each_scrollbar_thumb, is_node_display_none_effective, outline_outset_px_of,
+    resolve_node_text_style, ResolvedChunkText,
 };
+use nativeview_layout::{intersect_rects, intersects_clip};
+
 use crate::frame_hook::SkiaFrameHooks;
-use crate::retained::property_tree::outline_outset_px_of;
-use crate::retained::sync::SkiaStackingStyleSource;
-use crate::retained::ResolvedChunkText;
+use crate::retained::SkiaStackingStyleSource;
 use crate::table_system::SkiaTableRegistry;
 use crate::{DisplayList, PaintOp, SkiaBackend};
 
@@ -74,7 +74,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let mut resolved_text = vec![ResolvedChunkText::default(); store.capacity()];
         resolve_tree_typography(store, layout_tree, frame_hooks, NodeId::ROOT, None, &mut resolved_text, true);
         for ro in layout_tree.scene().open_overlays() {
-            if store.is_live(ro.node) && !is_node_display_none_effective(store, layout_tree, ro.node) {
+            if store.is_live(ro.node) && !is_node_display_none_effective(store, layout_tree.scene(), ro.node) {
                 resolve_tree_typography(store, layout_tree, frame_hooks, ro.node, None, &mut resolved_text, false);
             }
         }
@@ -134,7 +134,7 @@ fn resolve_tree_typography<L: StoreLayoutEngine>(
 ) {
     let mut stack = vec![(root, parent_text, true)];
     while let Some((id, pt, is_root)) = stack.pop() {
-        if !store.is_live(id) || is_node_display_none_effective(store, layout_tree, id) {
+        if !store.is_live(id) || is_node_display_none_effective(store, layout_tree.scene(), id) {
             continue;
         }
         if (!is_root || skip_overlays) && store.has::<Overlay>(id) && !is_root {
@@ -142,7 +142,7 @@ fn resolve_tree_typography<L: StoreLayoutEngine>(
         }
         let mut style = layout_tree.effective_visual(store, id);
         frame_hooks.apply_visual(id, &mut style);
-        let rt = resolve_node_text_style(store, layout_tree, frame_hooks, id, &style, pt);
+        let rt = resolve_node_text_style(store, layout_tree.scene(), frame_hooks, id, &style, pt);
         if id.index() < out.len() {
             out[id.index()] = rt;
         }
@@ -603,7 +603,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             if (active_plugins & self.table_registry.suppresses_text_mask()) == 0 {
                 if let Some(op) = crate::retained::paragraph_arena::build_oracle_paragraph_op(
                     self.store,
-                    self.layout_tree,
+                    self.layout_tree.scene(),
                     self.focused_node,
                     self.frame_hooks,
                     id,

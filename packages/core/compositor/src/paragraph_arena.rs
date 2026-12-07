@@ -6,19 +6,21 @@ use nativeview_abi::{
     NvTextRun, TextRunFlags, Xxh64Hasher, NV_BASE_DIR_AUTO, NV_LINE_HEIGHT_AUTO,
 };
 use nativeview_layout::{
-    StackingNodeRole, StoreLayoutEngine, paragraph_runs, paragraph_text_str, run_font_family,
+    LaidOutScene, MAX_TREE_DEPTH, StackingNodeRole, StoreLayoutEngine, paragraph_runs,
+    paragraph_text_str, run_font_family,
 };
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{
     FontStyle, OverflowWrap, TextAlign, VerticalAlign, Visual, WhiteSpace, WordBreak,
 };
 
-use super::chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
-use super::emit::{SceneSyncEnv, compute_inherit_hash};
-use super::sync::SkiaStackingStyleSource;
-use super::CompositorScene;
-use crate::display_list::resolve_node_text_style;
-use crate::text_cache::normalize_text_align;
+use crate::chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
+use crate::emit::{SceneSyncEnv, compute_inherit_hash};
+use crate::hooks::{
+    normalize_text_align, resolve_node_text_style, CompositorFrameHooks, CompositorPlugins,
+};
+use crate::sync::CompositorStackingStyleSource;
+use crate::CompositorScene;
 
 /// Self-contained snapshot of a compiled multi-run (or richly styled) paragraph owned by
 /// [`super::ChunkArenas`] so `CompositorScene` replays without borrowing `&NodeStore`.
@@ -181,7 +183,7 @@ pub(crate) fn compute_scene_paragraph_hash(
 
 /// Returns `true` when `candidate` equals `target` or has `target` as an inline ancestor in `store`.
 #[inline]
-pub(crate) fn is_same_or_inline_descendant(
+pub fn is_same_or_inline_descendant(
     store: &NodeStore,
     candidate: NodeId,
     target: NodeId,
@@ -190,7 +192,7 @@ pub(crate) fn is_same_or_inline_descendant(
         return true;
     }
     let mut cur = candidate;
-    for _ in 0..crate::MAX_HIT_TEST_DEPTH {
+    for _ in 0..MAX_TREE_DEPTH {
         if !store.is_inline(cur) {
             return false;
         }
@@ -296,20 +298,24 @@ pub(crate) fn is_plain_single_run_paragraph(
 /// Resolves an inline node `id` up to its owning paragraph root, or returns `id` unchanged for
 /// regular box nodes.
 #[inline]
-pub(crate) fn lift_inline_to_paragraph<L: StoreLayoutEngine>(
-    env: &SceneSyncEnv<'_, L>,
+pub(crate) fn lift_inline_to_paragraph<
+    L: StoreLayoutEngine,
+    H: CompositorFrameHooks,
+    P: CompositorPlugins,
+>(
+    env: &SceneSyncEnv<'_, L, H, P>,
     id: NodeId,
 ) -> Option<NodeId> {
     if !env.store.is_inline(id) {
         return Some(id);
     }
-    if let Some(paras) = env.layout_tree.scene().paragraphs()
+    if let Some(paras) = env.layout_scene.paragraphs()
         && let Some(owner) = paras.owner_paragraph(id)
     {
         return Some(owner);
     }
     let mut cur = env.store.parent(id);
-    for _ in 0..crate::MAX_HIT_TEST_DEPTH {
+    for _ in 0..MAX_TREE_DEPTH {
         let nid = cur?;
         if !env.store.is_inline(nid) {
             return Some(nid);
@@ -319,17 +325,16 @@ pub(crate) fn lift_inline_to_paragraph<L: StoreLayoutEngine>(
     None
 }
 
-/// Builds a fresh `SceneParagraph` for test-only `DisplayList` oracle parity.
-#[cfg(test)]
-pub(crate) fn build_oracle_paragraph<L: StoreLayoutEngine>(
+/// Builds a fresh `SceneParagraph` for fresh-traversal `DisplayList` oracle parity.
+pub fn build_oracle_paragraph<L: StoreLayoutEngine, H: CompositorFrameHooks>(
     store: &NodeStore,
-    layout_tree: &nativeview_backend_headless::HeadlessBackend<L>,
+    layout_scene: &LaidOutScene<L>,
     focused_node: Option<NodeId>,
-    frame_hooks: &crate::frame_hook::SkiaFrameHooks,
+    frame_hooks: &H,
     id: NodeId,
     resolved_text: ResolvedChunkText,
 ) -> Option<SceneParagraph> {
-    let paras = layout_tree.scene().paragraphs()?;
+    let paras = layout_scene.paragraphs()?;
     let span = *paras.paragraph_of(id)?;
     let view = paras.paragraph_view(store, id)?;
     let runs = paragraph_runs(&view);
@@ -360,17 +365,18 @@ pub(crate) fn build_oracle_paragraph<L: StoreLayoutEngine>(
     Some(snap)
 }
 
-#[cfg(test)]
-pub(crate) fn build_oracle_paragraph_op<L: StoreLayoutEngine>(
+/// Builds a fresh `PaintOp::DrawParagraph` for fresh-traversal `DisplayList` oracle parity.
+pub fn build_oracle_paragraph_op<L: StoreLayoutEngine, H: CompositorFrameHooks>(
     store: &NodeStore,
-    layout_tree: &nativeview_backend_headless::HeadlessBackend<L>,
+    layout_scene: &LaidOutScene<L>,
     focused_node: Option<NodeId>,
-    frame_hooks: &crate::frame_hook::SkiaFrameHooks,
+    frame_hooks: &H,
     id: NodeId,
     rect: nativeview_engine::LayoutRect,
     resolved_text: ResolvedChunkText,
 ) -> Option<crate::PaintOp> {
-    let para = build_oracle_paragraph(store, layout_tree, focused_node, frame_hooks, id, resolved_text)?;
+    let para =
+        build_oracle_paragraph(store, layout_scene, focused_node, frame_hooks, id, resolved_text)?;
     let (cl, ct, cr, cb) = nativeview_layout::paragraph_content_insets(store, id, rect.width);
     let content_rect = nativeview_engine::LayoutRect {
         x: rect.x + cl,
@@ -389,18 +395,22 @@ impl CompositorScene {
     /// `:focus` toggles inside a rich `text {}`): updates the existing `SceneParagraph` slot
     /// in-place and patches `paint_hash` on `LocalPaintOp::DrawParagraph` without retiring ops or
     /// triggering arena compaction.
-    pub(super) fn try_update_paragraphs_in_place<L: StoreLayoutEngine>(
+    pub(crate) fn try_update_paragraphs_in_place<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
     ) -> bool {
         if self.dirty_nodes_scratch.is_empty() {
             return false;
         }
-        let Some(paras) = env.layout_tree.scene().paragraphs() else {
+        let Some(paras) = env.layout_scene.paragraphs() else {
             return false;
         };
 
-        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
+        let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
         // Pre-validate every queued dirty node so we fall back cleanly if any node needs full
         // chunk re-emission (e.g. box background/border/visibility/z-index change or not a
         // `DrawParagraph` chunk).
@@ -420,7 +430,7 @@ impl CompositorScene {
             } else {
                 (false, None)
             };
-            let mut style = env.layout_tree.effective_visual(env.store, id);
+            let mut style = env.layout_scene.effective_visual(env.store, id);
             env.frame_hooks.apply_visual(id, &mut style);
             let tf = self.props.transforms[cidx.index()];
             let role = StackingNodeRole::resolve(env.store, &style_src, id, tf.is_top_layer(), parent_hidden);
@@ -436,7 +446,7 @@ impl CompositorScene {
             }
             let resolved_text = resolve_node_text_style(
                 env.store,
-                env.layout_tree,
+                env.layout_scene,
                 env.frame_hooks,
                 id,
                 &style,
@@ -455,10 +465,9 @@ impl CompositorScene {
                 || self.props.clips[cidx.index()].radius.to_bits() != radius.to_bits()
                 || meta.shadow_len > 0
                 || has_shadows
-                || env.table_registry.has_any_on(env.store, id)
+                || env.plugins.has_any_on(env.store, id)
                 || env
-                    .layout_tree
-                    .scene()
+                    .layout_scene
                     .effective_background_fill_res(env.store, id)
                     .is_some()
             {
@@ -558,7 +567,7 @@ impl CompositorScene {
             let meta = self.chunks[cidx.index()];
             let eff_tf = env
                 .frame_hooks
-                .resolve_transform(id, env.layout_tree.effective_transform(env.store, id));
+                .resolve_transform(id, env.layout_scene.effective_transform(env.store, id));
             self.props.transforms[cidx.index()].set_transform(eff_tf);
             let op_idx = (meta.op_start + meta.op_len - 1) as usize;
             if let Some(LocalPaintOp::DrawParagraph {

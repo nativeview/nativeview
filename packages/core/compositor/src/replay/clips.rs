@@ -3,9 +3,10 @@
 use nativeview_engine::LayoutRect;
 use nativeview_layout::ClipScrollIdx;
 
+use nativeview_layout::intersect_rects;
+
 use super::{ReplaySink, INLINE_DEPTH};
-use crate::retained::CompositorScene;
-use crate::display_list::intersect_rects;
+use crate::CompositorScene;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct ActiveClipEntry {

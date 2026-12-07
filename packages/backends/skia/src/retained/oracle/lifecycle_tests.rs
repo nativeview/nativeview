@@ -146,9 +146,9 @@ fn chunk_arena_compaction_keeps_memory_bounded_and_preserves_pixel_parity() {
         "arena must compact dead ops under sustained paint churn"
     );
     assert!(
-        backend.scene().arenas.ops.len() < 600,
+        backend.scene().arenas().ops.len() < 600,
         "compacted ops arena must stay bounded, got {}",
-        backend.scene().arenas.ops.len()
+        backend.scene().arenas().ops.len()
     );
     assert_scene_matches_fresh_display_list(
         &mut backend,

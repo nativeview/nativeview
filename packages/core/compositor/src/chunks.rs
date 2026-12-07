@@ -10,10 +10,11 @@ use nativeview_store::{NodeId, Rgba};
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::tables::{Display, Position};
 
-use super::paragraph_arena::SceneParagraph;
-use super::property_tree::ChunkIdx;
-use crate::table_system::SkiaPaintPhase;
-use crate::text::TextAlign;
+use nativeview_tables::tables::TextAlign;
+
+use crate::hooks::PluginPaintPhase;
+use crate::paragraph_arena::SceneParagraph;
+use crate::property_tree::ChunkIdx;
 
 pub(crate) const CHUNK_LIVE: u16 = 1 << 0;
 pub(crate) const CHUNK_IS_REAL_SC: u16 = 1 << 1;
@@ -108,7 +109,7 @@ pub enum LocalPaintOp {
         radius: f32,
         inherited_text_color: Rgba,
         plugin_epoch: u64,
-        phase: SkiaPaintPhase,
+        phase: PluginPaintPhase,
     },
 }
 

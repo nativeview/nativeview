@@ -43,6 +43,7 @@ nativeview-tables = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-backend-headless = { workspace = true }
+nativeview-compositor = { workspace = true }
 nativeview-layout = { workspace = true }
 nativeview-resources = { workspace = true }
 cosmic-text = { workspace = true }

@@ -1,40 +1,40 @@
 //! Incremental `COMPOSITE` and structural `LAYOUT` sync passes for [`super::CompositorScene`]
 //! backed by [`nativeview_layout::StackingPlan`]. Dirty-only `PAINT` sync lives in `sync_dirty.rs`.
 
-use nativeview_backend_headless::HeadlessBackend;
 use nativeview_layout::{
-    resolve_node_sc_state, InspectorHeatTracker, SceneStackingStyleSource,
+    resolve_node_sc_state, InspectorHeatTracker, LaidOutScene, SceneStackingStyleSource,
     ScopeIdx, ScopeKind, StackingStyleSource, StoreLayoutEngine,
 };
 use nativeview_store::{ChangeSet, NodeId};
 use nativeview_tables::tables::{is_closed_overlay, TextContent};
 
 mod dirty;
+mod fast_paths;
 mod layout;
 
-use super::chunks::{CHUNK_HAS_TEXT_SPLIT, CHUNK_IS_REAL_SC, CHUNK_LIVE};
-use super::emit::{compute_inherit_hash, SceneSyncEnv};
-use super::paragraph_arena::lift_inline_to_paragraph;
-use super::emit_helpers::get_or_alloc_chunk;
-use super::property_tree::ChunkIdx;
-use super::{CompositorScene, SceneDirtyKind};
-use crate::display_list::{
+use crate::chunks::{CHUNK_HAS_TEXT_SPLIT, CHUNK_IS_REAL_SC, CHUNK_LIVE};
+use crate::emit::helpers::get_or_alloc_chunk;
+use crate::emit::{compute_inherit_hash, SceneSyncEnv};
+use crate::hooks::{
     is_node_display_contents_effective, is_node_display_none_effective, resolve_node_text_style,
+    CompositorFrameHooks, CompositorPlugins, HookOverrides,
 };
-use crate::frame_hook::SkiaFrameHooks;
+use crate::paragraph_arena::lift_inline_to_paragraph;
+use crate::property_tree::ChunkIdx;
+use crate::{CompositorScene, SceneDirtyKind};
 
 /// Constructor returning a [`SceneStackingStyleSource`] layering `StateRules` and live
-/// [`SkiaFrameHooks`] (animated opacity & transforms) over `NodeStore`.
-pub struct SkiaStackingStyleSource;
+/// [`CompositorFrameHooks`] (animated opacity & transforms) over `NodeStore`.
+pub struct CompositorStackingStyleSource;
 
-impl SkiaStackingStyleSource {
+impl CompositorStackingStyleSource {
     #[inline]
     #[allow(clippy::new_ret_no_self)]
-    pub fn new<'a, L: StoreLayoutEngine>(
-        layout_tree: &'a HeadlessBackend<L>,
-        frame_hooks: &'a SkiaFrameHooks,
-    ) -> SceneStackingStyleSource<'a, &'a SkiaFrameHooks, L> {
-        SceneStackingStyleSource::new(layout_tree.scene().style_cascade(), frame_hooks)
+    pub fn new<'a, L: StoreLayoutEngine, H: CompositorFrameHooks>(
+        layout_scene: &'a LaidOutScene<L>,
+        frame_hooks: &'a H,
+    ) -> SceneStackingStyleSource<'a, HookOverrides<'a, H>, L> {
+        SceneStackingStyleSource::new(layout_scene.style_cascade(), HookOverrides(frame_hooks))
     }
 }
 
@@ -116,11 +116,18 @@ impl CompositorScene {
 
     /// Rebuilds [`Self::stacking`] in-place (0 steady-state allocations) and stamps
     /// `CHUNK_IS_REAL_SC` on every live chunk matching a `RealStackingContext` scope.
-    pub(super) fn rebuild_stacking_plan<L: StoreLayoutEngine>(&mut self, env: &SceneSyncEnv<'_, L>) {
+    pub(crate) fn rebuild_stacking_plan<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
+        &mut self,
+        env: &SceneSyncEnv<'_, L, H, P>,
+    ) {
         self.stats.stacking_rebuilds += 1;
-        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
+        let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
         self.stacking
-            .build(env.store, env.layout_tree.scene().open_overlays(), &style_src);
+            .build(env.store, env.layout_scene.open_overlays(), &style_src);
         for meta in &mut self.chunks {
             meta.flags &= !CHUNK_IS_REAL_SC;
         }
@@ -144,19 +151,23 @@ impl CompositorScene {
     /// Applies 120 Hz `COMPOSITE` property updates (`opacity`, `Transform`, `z_index`, `isolation`)
     /// to `nodes` with zero op emission and zero steady-state allocations, updating or rebuilding
     /// `StackingPlan` on SC/transform transitions.
-    fn apply_composite_nodes_inner<L: StoreLayoutEngine>(
+    fn apply_composite_nodes_inner<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         nodes: &[NodeId],
     ) {
         self.begin_resort_scopes();
-        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
+        let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
         let mut needs_stacking_rebuild = false;
         for &id in nodes {
             let Some(cidx) = self.live_chunk_idx(id) else {
                 continue;
             };
-            let mut style = env.layout_tree.effective_visual(env.store, id);
+            let mut style = env.layout_scene.effective_visual(env.store, id);
             env.frame_hooks.apply_visual(id, &mut style);
             self.props.effects[cidx.index()].opacity = style.opacity;
 
@@ -165,7 +176,7 @@ impl CompositorScene {
             let is_top_layer = tf.is_top_layer();
             let eff_tf = env.frame_hooks.resolve_transform(
                 id,
-                env.layout_tree.effective_transform(env.store, id),
+                env.layout_scene.effective_transform(env.store, id),
             );
             tf.set_transform(eff_tf);
 
@@ -187,9 +198,13 @@ impl CompositorScene {
         }
     }
 
-    pub(super) fn sync_composite_from_changes<L: StoreLayoutEngine>(
+    pub(crate) fn sync_composite_from_changes<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         changes: &ChangeSet,
     ) {
         self.apply_composite_nodes_inner(env, &changes.touched);
@@ -197,9 +212,13 @@ impl CompositorScene {
 
     /// O(dirty) 120 Hz property update for opacity/transform animations (zero op emission, 0 alloc),
     /// maintaining exact `StackingPlan` parity across SC/transform transitions.
-    pub(crate) fn update_composite_nodes<L: StoreLayoutEngine>(
+    pub fn update_composite_nodes<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         nodes: &[NodeId],
         refresh_overlays: bool,
     ) {
@@ -215,20 +234,28 @@ impl CompositorScene {
         self.stats.composite_fast_paths += 1;
     }
 
-    pub(super) fn sync_reconciled_scrolls<L: StoreLayoutEngine>(
+    pub(crate) fn sync_reconciled_scrolls<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
     ) {
-        let changed = env.layout_tree.scene().last_reconciled_scroll_nodes();
+        let changed = env.layout_scene.last_reconciled_scroll_nodes();
         for &sid in changed {
-            let (sx, sy) = env.layout_tree.scene().scroll_offset(sid);
+            let (sx, sy) = env.layout_scene.scroll_offset(sid);
             let _ = self.update_scroll(env, sid, sx, sy);
         }
     }
 
-    pub(super) fn sync_full_tree<L: StoreLayoutEngine>(
+    pub(crate) fn sync_full_tree<
+        L: StoreLayoutEngine,
+        H: CompositorFrameHooks,
+        P: CompositorPlugins,
+    >(
         &mut self,
-        env: &SceneSyncEnv<'_, L>,
+        env: &SceneSyncEnv<'_, L, H, P>,
         changes: &ChangeSet,
         plugin_dirty_nodes: &[NodeId],
         force_reemit: bool,
@@ -258,7 +285,7 @@ impl CompositorScene {
                 mark_touched(&mut self.touched_epoch_marks, t, cur_touched);
             }
         }
-        if let Some(paras) = env.layout_tree.scene().paragraphs() {
+        if let Some(paras) = env.layout_scene.paragraphs() {
             for &pid in paras
                 .dirty_layout_paragraphs()
                 .iter()
@@ -281,12 +308,12 @@ impl CompositorScene {
         self.resort_scopes_scratch.clear();
 
         if !env.store.is_live(NodeId::ROOT)
-            || is_node_display_none_effective(env.store, env.layout_tree, NodeId::ROOT)
-            || env.layout_tree.layout_of(NodeId::ROOT).is_none()
+            || is_node_display_none_effective(env.store, env.layout_scene, NodeId::ROOT)
+            || env.layout_scene.layout_of(NodeId::ROOT).is_none()
         {
             self.clear();
-            self.last_responsive_epoch = env.layout_tree.scene().responsive_epoch();
-            self.last_top_layer_gen = env.layout_tree.scene().top_layer().generation();
+            self.last_responsive_epoch = env.layout_scene.responsive_epoch();
+            self.last_top_layer_gen = env.layout_scene.top_layer().generation();
             self.initialized = true;
             return;
         }
@@ -307,32 +334,32 @@ impl CompositorScene {
             .push((NodeId::ROOT, ChunkIdx::NONE, false, None));
 
         let mut root_chunk = ChunkIdx::NONE;
-        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
+        let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
 
         while let Some((id, mut parent_chunk, mut inherited_hidden, mut parent_text)) =
             self.walk_scratch.pop()
         {
             if env.store.is_inline(id)
-                || is_node_display_none_effective(env.store, env.layout_tree, id)
+                || is_node_display_none_effective(env.store, env.layout_scene, id)
                 || is_closed_overlay(env.store, id)
             {
                 continue;
             }
-            let is_top_layer = env.layout_tree.scene().resolved_overlay(id).is_some();
+            let is_top_layer = env.layout_scene.resolved_overlay(id).is_some();
             if is_top_layer {
                 parent_chunk = ChunkIdx::NONE;
                 inherited_hidden = false;
                 parent_text = None;
             }
 
-            if !is_top_layer && is_node_display_contents_effective(env.store, env.layout_tree, id) {
-                let mut style = env.layout_tree.effective_visual(env.store, id);
+            if !is_top_layer && is_node_display_contents_effective(env.store, env.layout_scene, id) {
+                let mut style = env.layout_scene.effective_visual(env.store, id);
                 env.frame_hooks.apply_visual(id, &mut style);
                 let effective_hidden =
                     style_src.visibility_hidden(env.store, id, inherited_hidden);
                 let resolved_text = resolve_node_text_style(
                     env.store,
-                    env.layout_tree,
+                    env.layout_scene,
                     env.frame_hooks,
                     id,
                     &style,
@@ -349,7 +376,7 @@ impl CompositorScene {
                 continue;
             }
 
-            let Some(base_rect) = env.layout_tree.layout_of(id) else {
+            let Some(base_rect) = env.layout_scene.layout_of(id) else {
                 continue;
             };
 
@@ -380,13 +407,13 @@ impl CompositorScene {
             );
             meta.set_has_text_split(
                 env.store.has::<TextContent>(id)
-                    || env.table_registry.has_foreground_on(env.store, id),
+                    || env.plugins.has_foreground_on(env.store, id),
             );
 
             let prev_tf = self.props.transforms[cidx.index()];
             let prev_hidden = self.props.effects[cidx.index()].effective_hidden;
 
-            let mut style = env.layout_tree.effective_visual(env.store, id);
+            let mut style = env.layout_scene.effective_visual(env.store, id);
             env.frame_hooks.apply_visual(id, &mut style);
 
             let mut tf_node = prev_tf;
@@ -417,7 +444,7 @@ impl CompositorScene {
 
             let resolved_text = resolve_node_text_style(
                 env.store,
-                env.layout_tree,
+                env.layout_scene,
                 env.frame_hooks,
                 id,
                 &style,
@@ -497,8 +524,8 @@ impl CompositorScene {
         self.rebuild_stacking_plan(env);
         self.arenas.maybe_compact(&mut self.chunks);
         self.root = root_chunk.is_some().then_some(root_chunk);
-        self.last_responsive_epoch = env.layout_tree.scene().responsive_epoch();
-        self.last_top_layer_gen = env.layout_tree.scene().top_layer().generation();
+        self.last_responsive_epoch = env.layout_scene.responsive_epoch();
+        self.last_top_layer_gen = env.layout_scene.top_layer().generation();
         self.initialized = true;
     }
 }

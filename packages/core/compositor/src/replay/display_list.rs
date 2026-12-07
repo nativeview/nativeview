@@ -4,9 +4,9 @@ use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 
 use super::{replay_scene_into, snap_world_rect, translate_rect, ReplaySink};
-use crate::retained::chunks::LocalPaintOp;
-use crate::retained::CompositorScene;
-use crate::{DisplayList, PaintOp};
+use crate::chunks::LocalPaintOp;
+use crate::hooks::PluginPaintPhase;
+use crate::{CompositorScene, DisplayList, PaintOp};
 
 struct DisplayListSink<'a> {
     ops: &'a mut Vec<PaintOp>,
@@ -192,16 +192,14 @@ impl ReplaySink for DisplayListSink<'_> {
                 plugin_epoch,
                 phase,
             } => match phase {
-                crate::table_system::SkiaPaintPhase::BeforeBorders => {
-                    self.ops.push(PaintOp::PluginBeforeBorders {
-                        node_id,
-                        rect: translate_rect(local_rect, wx, wy),
-                        radius,
-                        inherited_text_color,
-                        plugin_epoch,
-                    })
-                }
-                crate::table_system::SkiaPaintPhase::Foreground => self.ops.push(PaintOp::Plugin {
+                PluginPaintPhase::BeforeBorders => self.ops.push(PaintOp::PluginBeforeBorders {
+                    node_id,
+                    rect: translate_rect(local_rect, wx, wy),
+                    radius,
+                    inherited_text_color,
+                    plugin_epoch,
+                }),
+                PluginPaintPhase::Foreground => self.ops.push(PaintOp::Plugin {
                     node_id,
                     rect: translate_rect(local_rect, wx, wy),
                     radius,
