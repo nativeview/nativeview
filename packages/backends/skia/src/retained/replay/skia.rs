@@ -34,7 +34,7 @@ const INLINE_SCOPE_DEPTH: usize = 64;
 const INLINE_CLIP_PATH_DEPTH: usize = 16;
 
 #[derive(Clone, Copy)]
-enum DeferredScope {
+pub(crate) enum DeferredScope {
     Opacity(f32),
     Transform([f32; 6]),
     Clip(LayoutRect, f32, CornerCurve),
@@ -42,7 +42,7 @@ enum DeferredScope {
     FadingEdge(LayoutRect, FadingEdgeExtents),
 }
 
-struct ScopeStack {
+pub(crate) struct ScopeStack {
     inline: [DeferredScope; INLINE_SCOPE_DEPTH],
     len: usize,
     flushed: usize,
@@ -54,7 +54,7 @@ struct ScopeStack {
 
 impl ScopeStack {
     #[inline]
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             inline: [DeferredScope::Opacity(1.0); INLINE_SCOPE_DEPTH],
             len: 0,
@@ -67,7 +67,7 @@ impl ScopeStack {
     }
 
     #[inline]
-    fn push(&mut self, scope: DeferredScope) {
+    pub(crate) fn push(&mut self, scope: DeferredScope) {
         if self.len < INLINE_SCOPE_DEPTH {
             self.inline[self.len] = scope;
         } else {
@@ -77,7 +77,7 @@ impl ScopeStack {
     }
 
     #[inline]
-    fn push_clip_path_shape(&mut self, shape: &ClipShape) -> u32 {
+    pub(crate) fn push_clip_path_shape(&mut self, shape: &ClipShape) -> u32 {
         let idx = self.clip_paths_len;
         if idx < INLINE_CLIP_PATH_DEPTH {
             self.clip_paths_inline[idx] = shape.clone();
@@ -121,8 +121,8 @@ impl ScopeStack {
     }
 
     #[inline]
-    fn flush_to_canvas(&mut self, canvas: &Canvas) {
-        while self.flushed < self.len {
+    fn flush_range(&mut self, canvas: &Canvas, end: usize) {
+        while self.flushed < end {
             match self.get(self.flushed) {
                 DeferredScope::Opacity(alpha) => {
                     if alpha >= 0.999 {
@@ -159,7 +159,65 @@ impl ScopeStack {
     }
 
     #[inline]
-    fn pop(&mut self, canvas: &Canvas, mask_paint: &mut Paint) {
+    pub(crate) fn flush_to_canvas(&mut self, canvas: &Canvas) {
+        self.flush_range(canvas, self.len);
+    }
+
+    /// Prepares `canvas` for a [`nativeview_compositor::PluginPaintPhase::BeforeBackground`] draw
+    /// (such as backdrop blur). When an unflushed translucent `Opacity` scope is pending on the
+    /// node itself, flushes scopes before it, temporarily applies any nested transforms/clips
+    /// without pushing an isolated empty opacity layer, and returns `Some((opacity, save_count))`
+    /// so the plugin can sample the live parent backdrop and composite at `opacity`.
+    #[inline]
+    pub(crate) fn flush_for_before_background(&mut self, canvas: &Canvas) -> Option<(f32, usize)> {
+        let mut first_translucent = None;
+        for i in self.flushed..self.len {
+            if let DeferredScope::Opacity(a) = self.get(i)
+                && a < 0.999
+            {
+                first_translucent = Some(i);
+                break;
+            }
+        }
+        let Some(first) = first_translucent else {
+            self.flush_to_canvas(canvas);
+            return None;
+        };
+        for i in first..self.len {
+            if matches!(self.get(i), DeferredScope::FadingEdge(_, _)) {
+                self.flush_to_canvas(canvas);
+                return None;
+            }
+        }
+        self.flush_range(canvas, first);
+        let saved = canvas.save();
+        let mut alpha = 1.0f32;
+        for i in self.flushed..self.len {
+            match self.get(i) {
+                DeferredScope::Opacity(a) => alpha *= a,
+                DeferredScope::Transform(matrix) => {
+                    if matrix.iter().all(|v| v.is_finite()) {
+                        let m = Matrix::new_all(
+                            matrix[0], matrix[2], matrix[4], matrix[1], matrix[3], matrix[5], 0.0,
+                            0.0, 1.0,
+                        );
+                        canvas.concat(&m);
+                    }
+                }
+                DeferredScope::Clip(rect, radius, curve) => {
+                    apply_clip_curved(canvas, rect, radius, curve);
+                }
+                DeferredScope::ClipPath(rect, shape_idx) => {
+                    apply_clip_path(canvas, rect, self.get_clip_path_shape(shape_idx));
+                }
+                DeferredScope::FadingEdge(_, _) => {}
+            }
+        }
+        Some((alpha.clamp(0.0, 1.0), saved))
+    }
+
+    #[inline]
+    pub(crate) fn pop(&mut self, canvas: &Canvas, mask_paint: &mut Paint) {
         if self.len == 0 {
             return;
         }
@@ -286,7 +344,18 @@ impl ReplaySink for SkiaReplaySink<'_> {
             _ => {}
         }
 
-        self.scopes.flush_to_canvas(self.canvas);
+        let before_bg_state = if matches!(
+            op,
+            LocalPaintOp::Plugin {
+                phase: nativeview_compositor::PluginPaintPhase::BeforeBackground,
+                ..
+            }
+        ) {
+            self.scopes.flush_for_before_background(self.canvas)
+        } else {
+            self.scopes.flush_to_canvas(self.canvas);
+            None
+        };
 
         match op {
             LocalPaintOp::DrawShadow {
@@ -459,6 +528,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         || nativeview_tables::tables::resolve_inherited_font(plugins.0, node_id, 14.0, crate::text::DEFAULT_FONT_WEIGHT),
                         |m| (nativeview_tables::tables::resolve_inherited_font_or_override(plugins.0, node_id, m.resolved_text.font_size, 14.0), m.resolved_text.font_weight),
                     );
+                    let opacity = before_bg_state.map_or(1.0, |(a, _)| a);
                     crate::gpu::plugin::direct::draw_plugin_op(
                         self.canvas,
                         self.font_mgr,
@@ -471,6 +541,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         translate_rect(local_rect, wx, wy),
                         radius,
                         self.scale,
+                        opacity,
                         inherited_text_color,
                         is_rtl,
                         font_size,
@@ -484,6 +555,9 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         ))]
                         self.direct_context.as_deref_mut(),
                     );
+                }
+                if let Some((_, saved)) = before_bg_state {
+                    self.canvas.restore_to_count(saved);
                 }
             }
         }

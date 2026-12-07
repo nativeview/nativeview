@@ -29,7 +29,7 @@ pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/gtk", 4_000),
     ("packages/backends/headless", 530),
     ("packages/backends/qt", 6_630),
-    ("packages/backends/skia", 16_590),
+    ("packages/backends/skia", 16_700),
     ("packages/backends/skia-desktop", 10_205),
     ("packages/backends/swiftui", 5_960),
     ("packages/backends/web", 17_260),

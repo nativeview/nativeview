@@ -1,10 +1,11 @@
 //! Skia `SkiaTableSystem` adapter for `nativeview-blur` (`nv.blur_surface`).
 //!
 //! Draws live Gaussian backdrop blur directly onto the active Skia canvas in
-//! [`SkiaPaintPhase::BeforeBorders`] via `SaveLayerRec::backdrop` + `image_filters::blur`,
-//! respecting circular `Visual::border_radius` and [`CornerCurve::Continuous`] squircles, then
-//! applies any optional translucent [`BlurSurface::tint`] inside the clipped layer while leaving
-//! borders and foreground children sharp on top.
+//! [`SkiaPaintPhase::BeforeBackground`] via `SaveLayerRec::backdrop` + `image_filters::blur`,
+//! respecting circular `Visual::border_radius`, [`CornerCurve::Continuous`] squircles, and
+//! group `Visual::opacity`, then applies any optional translucent [`BlurSurface::tint`] inside
+//! the clipped layer while leaving the node's own background, borders, and foreground children
+//! sharp on top.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![warn(missing_docs)]
@@ -114,7 +115,7 @@ impl SkiaTableSystem for BlurSkiaSystem {
     }
 
     fn paint_phase(&self) -> SkiaPaintPhase {
-        SkiaPaintPhase::BeforeBorders
+        SkiaPaintPhase::BeforeBackground
     }
 
     fn paints_directly(&self) -> bool {
@@ -217,8 +218,24 @@ impl SkiaTableSystem for BlurSkiaSystem {
             canvas.clip_rect(sk_rect, ClipOp::Intersect, true);
         }
 
+        let opacity = ctx.opacity();
+        if opacity <= 0.001 {
+            canvas.restore();
+            return;
+        }
         if let Some(ref f) = filter {
-            let rec = SaveLayerRec::default().bounds(&sk_rect).backdrop(f);
+            let mut layer_paint = Paint::default();
+            if opacity < 0.999 {
+                layer_paint.set_alpha_f(opacity);
+            }
+            let rec = if opacity < 0.999 {
+                SaveLayerRec::default()
+                    .bounds(&sk_rect)
+                    .paint(&layer_paint)
+                    .backdrop(f)
+            } else {
+                SaveLayerRec::default().bounds(&sk_rect).backdrop(f)
+            };
             canvas.save_layer(&rec);
             if let Some(t) = tint {
                 let mut paint = Paint::default();
@@ -230,12 +247,15 @@ impl SkiaTableSystem for BlurSkiaSystem {
             }
             canvas.restore();
         } else if let Some(t) = tint {
-            let mut paint = Paint::default();
-            paint
-                .set_anti_alias(false)
-                .set_style(PaintStyle::Fill)
-                .set_color(Color::from_argb(t.a(), t.r(), t.g(), t.b()));
-            canvas.draw_rect(sk_rect, &paint);
+            let eff_a = ((f32::from(t.a()) * opacity).round() as u32).min(255) as u8;
+            if eff_a > 0 {
+                let mut paint = Paint::default();
+                paint
+                    .set_anti_alias(false)
+                    .set_style(PaintStyle::Fill)
+                    .set_color(Color::from_argb(eff_a, t.r(), t.g(), t.b()));
+                canvas.draw_rect(sk_rect, &paint);
+            }
         }
 
         canvas.restore();

@@ -269,6 +269,7 @@ pub struct DirectPaintCtx<'a> {
     rect: LayoutRect,
     radius: f32,
     scale_factor: f32,
+    opacity: f32,
     inherited_text_color: Rgba,
     font_size: f32,
     font_weight: u16,
@@ -306,6 +307,14 @@ impl<'a> DirectPaintCtx<'a> {
     #[inline]
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    /// Returns the pending group opacity (`0.0..=1.0`) for [`SkiaPaintPhase::BeforeBackground`]
+    /// plugins that sample the parent backdrop prior to flushing an enclosing opacity layer.
+    /// Returns `1.0` for all other phases.
+    #[inline]
+    pub fn opacity(&self) -> f32 {
+        self.opacity
     }
 
     /// Returns the node's resolved inherited text color (`currentColor`).
@@ -402,6 +411,7 @@ impl<'a> DirectPaintCtx<'a> {
             rect: self.rect,
             radius: self.radius,
             scale_factor: self.scale_factor,
+            opacity: self.opacity,
             inherited_text_color: self.inherited_text_color,
             font_size: self.font_size,
             font_weight: self.font_weight,
@@ -508,6 +518,7 @@ pub(crate) fn draw_plugin_op(
     rect: LayoutRect,
     radius: f32,
     scale_factor: f32,
+    opacity: f32,
     inherited_text_color: Rgba,
     is_rtl: bool,
     font_size: f32,
@@ -554,6 +565,7 @@ pub(crate) fn draw_plugin_op(
                 rect,
                 radius,
                 scale_factor,
+                opacity,
                 inherited_text_color,
                 font_size,
                 font_weight,

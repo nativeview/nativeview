@@ -262,6 +262,14 @@ impl ReplaySink for DisplayListSink<'_> {
                 phase,
                 is_rtl,
             } => match phase {
+                PluginPaintPhase::BeforeBackground => self.ops.push(PaintOp::PluginBeforeBackground {
+                    node_id,
+                    rect: translate_rect(local_rect, wx, wy),
+                    radius,
+                    inherited_text_color,
+                    plugin_epoch,
+                    is_rtl,
+                }),
                 PluginPaintPhase::BeforeBorders => self.ops.push(PaintOp::PluginBeforeBorders {
                     node_id,
                     rect: translate_rect(local_rect, wx, wy),

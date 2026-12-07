@@ -14,9 +14,13 @@ use nativeview_tables::transform::Transform2D;
 
 use crate::chunks::ResolvedChunkText;
 
-/// Paint phase at which a custom table-system plugin draws relative to node borders and text.
+/// Paint phase at which a custom table-system plugin draws relative to node backgrounds, borders,
+/// and text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PluginPaintPhase {
+    /// Drawn before the node's own background fill/gradient, borders, text, and child subtrees
+    /// (CSS `backdrop-filter` layer).
+    BeforeBackground,
     /// Drawn after the node's own background fill/gradient and before inset shadows, borders,
     /// text, and child subtrees (CSS background layer).
     BeforeBorders,
@@ -102,6 +106,11 @@ pub trait CompositorPlugins {
     fn has_slot(&self, slot: nativeview_store::TableSlot) -> bool;
     /// Returns the bitmask of registered plugin table slots currently attached to `node`.
     fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128;
+    /// Returns the bitmask of plugin table slots that draw in [`PluginPaintPhase::BeforeBackground`].
+    #[inline]
+    fn before_background_mask(&self) -> u128 {
+        0
+    }
     /// Returns the bitmask of plugin table slots that draw in [`PluginPaintPhase::BeforeBorders`].
     fn before_borders_mask(&self) -> u128;
     /// Returns the bitmask of plugin table slots that draw in [`PluginPaintPhase::Foreground`].
@@ -113,6 +122,12 @@ pub trait CompositorPlugins {
     #[inline]
     fn has_any_on(&self, store: &NodeStore, node: NodeId) -> bool {
         self.active_mask(store, node) != 0
+    }
+
+    /// Returns `true` if any `BeforeBackground` plugin is attached to `node`.
+    #[inline]
+    fn has_before_background_on(&self, store: &NodeStore, node: NodeId) -> bool {
+        (self.active_mask(store, node) & self.before_background_mask()) != 0
     }
 
     /// Returns `true` if any `BeforeBorders` plugin is attached to `node`.
@@ -142,6 +157,11 @@ impl<T: CompositorPlugins + ?Sized> CompositorPlugins for &T {
     #[inline]
     fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128 {
         (**self).active_mask(store, node)
+    }
+
+    #[inline]
+    fn before_background_mask(&self) -> u128 {
+        (**self).before_background_mask()
     }
 
     #[inline]

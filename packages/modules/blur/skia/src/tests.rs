@@ -7,7 +7,7 @@ use nativeview_blur::{BlurMaterial, BlurSurface};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::tables::{
-    CornerCurve, Layout, Position, TextContent, Typography, Visual,
+    CornerCurve, Layout, Position, TextContent, Transform, Typography, Visual,
 };
 use nativeview_test_support::{install_counting_allocator, measure_allocs};
 
@@ -15,7 +15,13 @@ use super::*;
 
 install_counting_allocator!();
 
-fn render_store(store: &NodeStore, changes: &ChangeSet, w: u32, h: u32) -> PixelBuffer {
+fn render_store_scaled(
+    store: &NodeStore,
+    changes: &ChangeSet,
+    w: u32,
+    h: u32,
+    scale_factor: f32,
+) -> PixelBuffer {
     let mut backend = SkiaBackend::new();
     backend.register_table_system(BlurSkiaSystem::new());
     backend.set_viewport(
@@ -23,18 +29,25 @@ fn render_store(store: &NodeStore, changes: &ChangeSet, w: u32, h: u32) -> Pixel
         Viewport {
             width: w as f32,
             height: h as f32,
-            scale_factor: 1.0,
+            scale_factor,
         },
     );
     backend.commit(store, changes).expect("commit");
-    let mut surface = CpuSkiaSurface::new_with_scale(w, h, 1.0).expect("cpu surface");
+    let phys_w = ((w as f32) * scale_factor).round() as u32;
+    let phys_h = ((h as f32) * scale_factor).round() as u32;
+    let mut surface =
+        CpuSkiaSurface::new_with_scale(phys_w, phys_h, scale_factor).expect("cpu surface");
     let (scene, reg) = backend.scene_paint_parts();
     surface
-        .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((store, reg)))
+        .render_scene_cached_with_plugins(scene, scale_factor, ColorRgba::BLACK, Some((store, reg)))
         .expect("render scene");
-    let mut buf = PixelBuffer::new(w, h);
+    let mut buf = PixelBuffer::new(phys_w, phys_h);
     surface.copy_to_pixel_buffer(&mut buf).expect("readback");
     buf
+}
+
+fn render_store(store: &NodeStore, changes: &ChangeSet, w: u32, h: u32) -> PixelBuffer {
+    render_store_scaled(store, changes, w, h, 1.0)
 }
 
 fn build_split_backdrop_store(
@@ -259,43 +272,239 @@ fn non_finite_intensity_defaults_safely_and_filter_cache_trims() {
 
 #[test]
 fn warm_direct_blur_frame_is_zero_rust_alloc() {
-    let (store, changes) = build_split_backdrop_store(
+    for curve in [CornerCurve::Circular, CornerCurve::Continuous] {
+        let (store, changes) = build_split_backdrop_store(
+            BlurMaterial::Regular,
+            1.0,
+            Some(Rgba::new(255, 255, 255, 48)),
+            12.0,
+            curve,
+            None,
+        );
+        let mut backend = SkiaBackend::new();
+        backend.register_table_system(BlurSkiaSystem::new());
+        backend.set_viewport(
+            SurfaceId::ROOT,
+            Viewport {
+                width: 120.0,
+                height: 80.0,
+                scale_factor: 1.0,
+            },
+        );
+        backend.commit(&store, &changes).expect("commit");
+
+        let mut surface = CpuSkiaSurface::new_with_scale(120, 80, 1.0).expect("cpu surface");
+        let (scene, reg) = backend.scene_paint_parts();
+
+        // Warm up caches and GPU/CPU scratch buffers.
+        surface
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
+            .expect("warmup frame");
+
+        let (_, allocs) = measure_allocs(|| {
+            surface
+                .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
+                .expect("warm frame");
+        });
+        assert_eq!(
+            allocs.allocs, 0,
+            "warm BlurSkiaSystem render ({curve:?}) must make 0 Rust heap allocations, got {allocs:?}"
+        );
+    }
+    assert_eq!(
+        BlurSkiaSystem::new().paint_phase(),
+        SkiaPaintPhase::BeforeBackground
+    );
+    assert!(BlurSkiaSystem::new().paints_directly());
+}
+
+#[test]
+fn blur_surface_with_translucent_opacity_blends_blurred_backdrop_over_scene() {
+    let build_with_opacity = |opacity: f32| {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+
+        let left = tx.create();
+        tx.edit::<Layout>(left)
+            .position(Position::Absolute)
+            .inset_left(Length::points(0.0))
+            .inset_top(Length::points(0.0))
+            .width(Length::points(60.0))
+            .height(Length::points(80.0));
+        tx.edit::<Visual>(left).background(Rgba::new(240, 20, 20, 255));
+
+        let right = tx.create();
+        tx.edit::<Layout>(right)
+            .position(Position::Absolute)
+            .inset_left(Length::points(60.0))
+            .inset_top(Length::points(0.0))
+            .width(Length::points(60.0))
+            .height(Length::points(80.0));
+        tx.edit::<Visual>(right).background(Rgba::new(20, 40, 240, 255));
+
+        let card = tx.create();
+        tx.edit::<Layout>(card)
+            .position(Position::Absolute)
+            .inset_left(Length::points(20.0))
+            .inset_top(Length::points(16.0))
+            .width(Length::points(80.0))
+            .height(Length::points(48.0));
+        tx.edit::<Visual>(card).opacity(opacity);
+        tx.edit::<BlurSurface>(card)
+            .material(BlurMaterial::Regular)
+            .intensity(1.0);
+
+        tx.set_children(NodeId::ROOT, &[left, right, card]);
+        tx.commit_into(&mut changes);
+        (store, changes)
+    };
+
+    let (s_full, c_full) = build_with_opacity(1.0);
+    let (s_half, c_half) = build_with_opacity(0.5);
+    let full = render_store(&s_full, &c_full, 120, 80);
+    let half = render_store(&s_half, &c_half, 120, 80);
+
+    // At x=58 (just left of red/blue seam): unblurred red has b=20, full blur blends blue in,
+    // half opacity blends halfway between unblurred red (b=20) and full blur.
+    let full_px = full.get_rgb(58, 40).expect("pixel");
+    let half_px = half.get_rgb(58, 40).expect("pixel");
+    assert!(
+        half_px.2 > 40 && half_px.2 < full_px.2,
+        "opacity=0.5 must visibly blur backdrop at reduced strength (unblurred b=20, half={half_px:?}, full={full_px:?})"
+    );
+    assert!(
+        half_px.0 > full_px.0 && half_px.0 < 235,
+        "opacity=0.5 red channel must lie between full blur and sharp red (half={half_px:?}, full={full_px:?})"
+    );
+}
+
+#[test]
+fn blur_surface_paints_before_own_background_so_background_stays_sharp() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+
+    let left = tx.create();
+    tx.edit::<Layout>(left)
+        .position(Position::Absolute)
+        .inset_left(Length::points(0.0))
+        .inset_top(Length::points(0.0))
+        .width(Length::points(60.0))
+        .height(Length::points(80.0));
+    tx.edit::<Visual>(left).background(Rgba::new(240, 20, 20, 255));
+
+    let right = tx.create();
+    tx.edit::<Layout>(right)
+        .position(Position::Absolute)
+        .inset_left(Length::points(60.0))
+        .inset_top(Length::points(0.0))
+        .width(Length::points(60.0))
+        .height(Length::points(80.0));
+    tx.edit::<Visual>(right).background(Rgba::new(20, 40, 240, 255));
+
+    // Blur card with an opaque Visual::background on top: because BlurSkiaSystem runs in
+    // BeforeBackground, the node's own opaque background paints sharp over the blurred backdrop
+    // without itself being blurred into the outer edge.
+    let card = tx.create();
+    tx.edit::<Layout>(card)
+        .position(Position::Absolute)
+        .inset_left(Length::points(20.0))
+        .inset_top(Length::points(16.0))
+        .width(Length::points(80.0))
+        .height(Length::points(48.0));
+    tx.edit::<Visual>(card).background(Rgba::new(20, 220, 40, 255));
+    tx.edit::<BlurSurface>(card)
+        .material(BlurMaterial::Thick)
+        .intensity(1.0);
+
+    tx.set_children(NodeId::ROOT, &[left, right, card]);
+    tx.commit_into(&mut changes);
+
+    let buf = render_store(&store, &changes, 120, 80);
+    assert_eq!(
+        buf.get_rgb(22, 18).expect("pixel"),
+        (20, 220, 40),
+        "node's own Visual::background must render sharp on top of BeforeBackground blur"
+    );
+    assert_eq!(
+        buf.get_rgb(60, 40).expect("pixel"),
+        (20, 220, 40),
+        "opaque Visual::background must not be blurred with backdrop"
+    );
+    assert_eq!(
+        buf.get_rgb(19, 40).expect("pixel"),
+        (240, 20, 20),
+        "backdrop outside blur card must remain sharp red"
+    );
+}
+
+#[test]
+fn blur_surface_respects_hidpi_scale_factor_and_transform() {
+    let (s_hidpi, c_hidpi) = build_split_backdrop_store(
         BlurMaterial::Regular,
         1.0,
-        Some(Rgba::new(255, 255, 255, 48)),
-        12.0,
+        None,
+        0.0,
         CornerCurve::Circular,
         None,
     );
-    let mut backend = SkiaBackend::new();
-    backend.register_table_system(BlurSkiaSystem::new());
-    backend.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 120.0,
-            height: 80.0,
-            scale_factor: 1.0,
-        },
+    let hidpi = render_store_scaled(&s_hidpi, &c_hidpi, 120, 80, 2.0);
+    assert_eq!(hidpi.get_rgb(116, 8).expect("pixel"), (240, 20, 20));
+    assert_eq!(hidpi.get_rgb(124, 8).expect("pixel"), (20, 40, 240));
+    let hidpi_seam = hidpi.get_rgb(116, 80).expect("pixel");
+    assert!(
+        hidpi_seam.2 > 60 && hidpi_seam.0 < 200,
+        "2x HiDPI blur must blend seam at physical x=116, got {hidpi_seam:?}"
     );
-    backend.commit(&store, &changes).expect("commit");
 
-    let mut surface = CpuSkiaSurface::new_with_scale(120, 80, 1.0).expect("cpu surface");
-    let (scene, reg) = backend.scene_paint_parts();
+    // Transform translation shifts a card starting at x=[0..40] by +40px so it straddles x=60.
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
 
-    // Warm up caches and GPU/CPU scratch buffers.
-    surface
-        .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
-        .expect("warmup frame");
+    let left = tx.create();
+    tx.edit::<Layout>(left)
+        .position(Position::Absolute)
+        .inset_left(Length::points(0.0))
+        .inset_top(Length::points(0.0))
+        .width(Length::points(60.0))
+        .height(Length::points(80.0));
+    tx.edit::<Visual>(left).background(Rgba::new(240, 20, 20, 255));
 
-    let (_, allocs) = measure_allocs(|| {
-        surface
-            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
-            .expect("warm frame");
-    });
+    let right = tx.create();
+    tx.edit::<Layout>(right)
+        .position(Position::Absolute)
+        .inset_left(Length::points(60.0))
+        .inset_top(Length::points(0.0))
+        .width(Length::points(60.0))
+        .height(Length::points(80.0));
+    tx.edit::<Visual>(right).background(Rgba::new(20, 40, 240, 255));
+
+    let card = tx.create();
+    tx.edit::<Layout>(card)
+        .position(Position::Absolute)
+        .inset_left(Length::points(0.0))
+        .inset_top(Length::points(16.0))
+        .width(Length::points(40.0))
+        .height(Length::points(48.0));
+    tx.edit::<Transform>(card).translate_x(40.0);
+    tx.edit::<BlurSurface>(card)
+        .material(BlurMaterial::Regular)
+        .intensity(1.0);
+
+    tx.set_children(NodeId::ROOT, &[left, right, card]);
+    tx.commit_into(&mut changes);
+
+    let tf_buf = render_store(&store, &changes, 120, 80);
+    let shifted_seam = tf_buf.get_rgb(58, 40).expect("pixel");
+    assert!(
+        shifted_seam.2 > 60 && shifted_seam.0 < 200,
+        "transformed blur card must blur seam at translated position, got {shifted_seam:?}"
+    );
     assert_eq!(
-        allocs.allocs, 0,
-        "warm BlurSkiaSystem render must make 0 Rust heap allocations, got {allocs:?}"
+        tf_buf.get_rgb(20, 40).expect("pixel"),
+        (240, 20, 20),
+        "original untransformed box must remain sharp red"
     );
-    assert_eq!(BlurSkiaSystem::new().paint_phase(), SkiaPaintPhase::BeforeBorders);
-    assert!(BlurSkiaSystem::new().paints_directly());
 }

@@ -174,7 +174,7 @@ pub fn BlurShowcaseApp() -> impl View {
                 }
 
                 Text(
-                    "Declarative nv.blur_surface table driving CSS backdrop-filter on Web and native visual effect views on Apple, SwiftUI, and Flutter.",
+                    "Declarative nv.blur_surface table driving CSS backdrop-filter on Web, Skia backdrop SaveLayer on Desktop Skia, and native visual effect views on Apple, SwiftUI, and Flutter.",
                     style: move || {
                         let theme = use_theme();
                         TypedStyle::new()
