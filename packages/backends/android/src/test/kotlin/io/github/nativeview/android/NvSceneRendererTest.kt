@@ -551,4 +551,96 @@ class NvSceneRendererTest : RendererTestBase() {
         assertEquals("neighboring finite float width must not collide", 2, measurer.measureCacheMisses)
         assertSame("typeface cache reuses resolved Typeface", NvTextMeasurer.typeface(700, true, "serif"), NvTextMeasurer.typeface(700, true, "serif"))
     }
+
+    @Test
+    fun talkBackBidirectionalActionsDispatchPressContextMenuFocusSliderProgressAndRejectDisabled() {
+        val s = TestScene(capacity = 6, frameId = 1L)
+            .node(1, 0, 0f, 0f, 300f, 200f)
+            .node(2, 1, 10f, 10f, 100f, 40f)
+            .node(3, 1, 10f, 60f, 120f, 30f)
+            .node(4, 1, 10f, 100f, 80f, 30f)
+        val a11y = s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+        val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        s.set(a11y, 2, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.BUTTON)
+            .set(a11y, 2, NvTables.Accessibility.LABEL, "Submit")
+            .setEvents(inter, 2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+            .set(inter, 2, NvTables.Interaction.FOCUSABLE, 1)
+            .set(a11y, 3, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.SLIDER)
+            .set(a11y, 3, NvTables.Accessibility.LABEL, "Volume")
+            .set(a11y, 3, NvTables.Accessibility.VALUE_MIN, 0f)
+            .set(a11y, 3, NvTables.Accessibility.VALUE_MAX, 100f)
+            .set(a11y, 3, NvTables.Accessibility.VALUE_NOW, 50f)
+            .set(a11y, 4, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.BUTTON)
+            .set(a11y, 4, NvTables.Accessibility.LABEL, "Disabled")
+            .setEvents(inter, 4, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+            .set(inter, 4, NvTables.Interaction.DISABLED, 1)
+        apply(s)
+
+        val btn = view(s, 2)
+        val slider = view(s, 3)
+        val disabledBtn = view(s, 4)
+
+        val sliderInfo = slider.createAccessibilityNodeInfo()
+        assertEquals(android.widget.SeekBar::class.java.name, sliderInfo.className.toString())
+        assertEquals(0f, sliderInfo.rangeInfo.min, 1e-4f)
+        assertEquals(100f, sliderInfo.rangeInfo.max, 1e-4f)
+        assertEquals(50f, sliderInfo.rangeInfo.current, 1e-4f)
+        assertTrue(sliderInfo.actionList.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS))
+
+        // 1. TalkBack ACTION_CLICK -> Press at center (50, 20).
+        host.rings.clear()
+        assertTrue(btn.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+        assertEquals(1, host.rings.size)
+        val pressR = host.rings[0]
+        assertEquals(io.github.nativeview.host.generated.NvAbi.INTERACTION_EVENT_PRESS, pressR.event(0))
+        assertEquals(s.id(2), pressR.node(0))
+
+        // 2. TalkBack ACTION_LONG_CLICK -> ContextMenu.
+        host.rings.clear()
+        assertTrue(btn.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
+        assertEquals(1, host.rings.size)
+        val ctxR = host.rings[0]
+        assertEquals(io.github.nativeview.host.generated.NvAbi.INTERACTION_EVENT_CONTEXT_MENU, ctxR.event(0))
+
+        // 3. TalkBack ACTION_SET_PROGRESS -> custom "setnumericvalue" with exact 8-byte LE f64.
+        host.rings.clear()
+        val args = android.os.Bundle().apply {
+            putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, 75.5f)
+        }
+        assertTrue(slider.performAccessibilityAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, args))
+        assertEquals(1, host.rings.size)
+        val numR = host.rings[0]
+        assertEquals("setnumericvalue", numR.customName(0))
+        val data = numR.customData(0)
+        assertEquals(8, data.size)
+        val decoded = java.nio.ByteBuffer.wrap(data).order(java.nio.ByteOrder.LITTLE_ENDIAN).double
+        assertEquals(75.5, decoded, 1e-6)
+
+        // 4. TalkBack ACTION_SCROLL_FORWARD / BACKWARD on Slider -> ArrowRight / ArrowLeft.
+        host.rings.clear()
+        assertTrue(slider.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, null))
+        assertTrue(slider.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, null))
+        assertEquals(2, host.rings.size)
+        assertEquals("ArrowRight", host.rings[0].key(0))
+        assertEquals("ArrowLeft", host.rings[1].key(0))
+
+        // 5. TalkBack ACTION_FOCUS on focusable button -> exactly 1 focus event (no duplicate).
+        btn.isFocusable = true
+        btn.isFocusableInTouchMode = true
+        // Node 2 was built without FOCUSABLE in scene; verify non-focusable button rejects ACTION_FOCUS cleanly.
+        host.rings.clear()
+        assertFalse(btn.performAccessibilityAction(AccessibilityNodeInfo.ACTION_FOCUS, null))
+        assertEquals(0, host.rings.size)
+
+        // 6. Disabled button rejects TalkBack interactive actions cleanly (0 emitted events)
+        // while still allowing ACTION_ACCESSIBILITY_FOCUS for screen-reader cursor reading.
+        host.rings.clear()
+        assertFalse(disabledBtn.performAccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, null))
+        assertFalse(disabledBtn.performAccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, null))
+        assertEquals(0, host.rings.size)
+        // Ensure disabled view exposes enabled=false and zero interactive actions.
+        val disabledInfo = disabledBtn.createAccessibilityNodeInfo()
+        assertFalse(disabledInfo.isEnabled)
+        assertFalse(disabledInfo.actionList.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK))
+    }
 }

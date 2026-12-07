@@ -1,5 +1,8 @@
 #import <nv/apple/support.h>
+#import <nv/apple/component_host.h>
 #import <nv/apple/component_view_base.h>
+
+#include <cstring>
 #import <nv/apple/text_layout.h>
 
 #import <CoreText/CoreText.h>
@@ -7,8 +10,11 @@
 #import <nv/apple/text_core.h>
 #import <objc/runtime.h>
 
+#include <nv/host/clock.hpp>
+#include <nv/host/owned_events.hpp>
 #include <nv/host/runtime_session.hpp>
 #include <nv/host/scene_nodes.hpp>
+#include <nv/host/session.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -340,6 +346,7 @@ static NSAccessibilityRole appkit_role_for(A11yRole role) {
     case A11yRole::Switch: return NSAccessibilityCheckBoxRole;
     case A11yRole::Radio: return NSAccessibilityRadioButtonRole;
     case A11yRole::Link: return NSAccessibilityLinkRole;
+    case A11yRole::Slider: return NSAccessibilitySliderRole;
     default: return NSAccessibilityGroupRole;
   }
 }
@@ -356,12 +363,24 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
 #if TARGET_OS_OSX
   view.accessibilityElement = isElement;
   view.accessibilityRole = appkit_role_for(sem.role);
-  view.accessibilitySubrole = sem.role == A11yRole::Switch ? NSAccessibilitySwitchSubrole : nil;
+  if (sem.role == A11yRole::Switch) {
+    view.accessibilitySubrole = NSAccessibilitySwitchSubrole;
+  } else if ([view.accessibilitySubrole isEqualToString:NSAccessibilitySwitchSubrole]) {
+    view.accessibilitySubrole = nil;
+  }
   view.accessibilityLabel = labelStr;
   view.accessibilityHelp = nsstring_or_nil_from_utf8(sem.hint);
   view.accessibilityEnabled = !sem.disabled;
   view.accessibilitySelected = isSelected ? YES : NO;
+  view.accessibilityMinValue = sem.value_min.has_value() ? @(*sem.value_min) : nil;
+  view.accessibilityMaxValue = sem.value_max.has_value() ? @(*sem.value_max) : nil;
   if (sem.has_explicit_value) view.accessibilityValue = nsstring_or_nil_from_utf8(sem.value) ?: @"";
+  else if (sem.role == A11yRole::Slider && sem.value_now.has_value()) view.accessibilityValue = @(*sem.value_now);
+  else if (sem.checked.has_value() &&
+           (sem.role == A11yRole::CheckBox || sem.role == A11yRole::Switch || sem.role == A11yRole::Radio)) {
+    const int chk = *sem.checked == NV_ARIA_TRI_STATE_TRUE ? 1 : *sem.checked == NV_ARIA_TRI_STATE_MIXED ? 2 : 0;
+    view.accessibilityValue = @(chk);
+  }
   else if (![view isKindOfClass:[NSTextField class]]) view.accessibilityValue = nil;
 #else
   view.isAccessibilityElement = isElement;
@@ -369,24 +388,121 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   view.accessibilityLabel = labelStr;
   view.accessibilityHint = nsstring_or_nil_from_utf8(sem.hint);
   if (sem.has_explicit_value) view.accessibilityValue = nsstring_or_nil_from_utf8(sem.value) ?: @"";
+  else if (sem.checked.has_value() &&
+           (sem.role == A11yRole::CheckBox || sem.role == A11yRole::Switch || sem.role == A11yRole::Radio)) {
+    view.accessibilityValue = *sem.checked == NV_ARIA_TRI_STATE_TRUE ? @"1" : @"0";
+  }
   else if (![view isKindOfClass:[UIControl class]]) view.accessibilityValue = nil;
   UIAccessibilityTraits traits = UIAccessibilityTraitNone;
   switch (sem.role) {
     case A11yRole::Button:
+    case A11yRole::Radio: traits |= UIAccessibilityTraitButton; break;
     case A11yRole::CheckBox:
     case A11yRole::Switch:
-    case A11yRole::Radio: traits |= UIAccessibilityTraitButton; break;
+      if (@available(iOS 17.0, *)) traits |= UIAccessibilityTraitToggleButton;
+      else traits |= UIAccessibilityTraitButton;
+      break;
     case A11yRole::Header: traits |= UIAccessibilityTraitHeader; break;
     case A11yRole::Text: traits |= UIAccessibilityTraitStaticText; break;
     case A11yRole::Image: traits |= UIAccessibilityTraitImage; break;
     case A11yRole::Link: traits |= UIAccessibilityTraitLink; break;
+    case A11yRole::Slider: traits |= UIAccessibilityTraitAdjustable; break;
     default: break;
   }
   if (sem.disabled) traits |= UIAccessibilityTraitNotEnabled;
-  if (isSelected) traits |= UIAccessibilityTraitSelected;
+  if (isSelected || (sem.role == A11yRole::Radio && sem.checked.has_value() && *sem.checked == NV_ARIA_TRI_STATE_TRUE)) {
+    traits |= UIAccessibilityTraitSelected;
+  }
   view.accessibilityTraits = traits;
   if ([view isKindOfClass:[UIControl class]]) ((UIControl *)view).enabled = !sem.disabled;
 #endif
 }
 
+static bool dispatch_a11y_key(NvAppleComponentHost *host, uint32_t nodeId, std::string_view key,
+                              std::string_view code) {
+  if (host == nil || nodeId == 0u) return false;
+  nv::host::OwnedEvents evs;
+  const uint64_t ts = nv::host::EventFactory::now_us();
+  if (!evs.push_key(host.surfaceId, nodeId, ts, NV_INTERACTION_EVENT_KEY_DOWN, key, code, 0u, 0u) ||
+      !evs.push_key(host.surfaceId, nodeId, ts, NV_INTERACTION_EVENT_KEY_UP, key, code, 0u, 0u)) {
+    return false;
+  }
+  [host dispatchOwnedEvents:std::move(evs)];
+  return true;
+}
+
 }  // namespace nv::apple
+
+@implementation NvAppleContainerView (NvAccessibilityActions)
+#if TARGET_OS_OSX
+- (BOOL)accessibilityPerformPress {
+  NvAppleComponentHost *host = self.nvFocusHost;
+  if (host == nil || self.nvNodeId == 0u || !self.accessibilityEnabled) return NO;
+  [host dispatchPressOnNodeId:self.nvNodeId
+                            x:static_cast<float>(NSMidX(self.bounds))
+                            y:static_cast<float>(NSMidY(self.bounds))];
+  return YES;
+}
+
+- (BOOL)accessibilityPerformShowMenu {
+  NvAppleComponentHost *host = self.nvFocusHost;
+  if (host == nil || self.nvNodeId == 0u || !self.accessibilityEnabled) return NO;
+  nv::host::OwnedEvents evs;
+  if (!evs.push_context_menu(host.surfaceId, self.nvNodeId, nv::host::EventFactory::now_us(),
+                             static_cast<float>(NSMidX(self.bounds)),
+                             static_cast<float>(NSMidY(self.bounds)))) {
+    return NO;
+  }
+  [host dispatchOwnedEvents:std::move(evs)];
+  return YES;
+}
+
+- (BOOL)accessibilityPerformIncrement {
+  if (!self.accessibilityEnabled) return NO;
+  return nv::apple::dispatch_a11y_key(self.nvFocusHost, self.nvNodeId, "ArrowRight", "ArrowRight") ? YES : NO;
+}
+
+- (BOOL)accessibilityPerformDecrement {
+  if (!self.accessibilityEnabled) return NO;
+  return nv::apple::dispatch_a11y_key(self.nvFocusHost, self.nvNodeId, "ArrowLeft", "ArrowLeft") ? YES : NO;
+}
+
+- (void)setAccessibilityValue:(id)value {
+  [super setAccessibilityValue:value];
+  NvAppleComponentHost *host = self.nvFocusHost;
+  if (host == nil || host.isReconciling || self.nvNodeId == 0u || !self.accessibilityEnabled) return;
+  if (![self.accessibilityRole isEqualToString:NSAccessibilitySliderRole]) return;
+  if (![value isKindOfClass:[NSNumber class]]) return;
+  const double v = [(NSNumber *)value doubleValue];
+  if (!std::isfinite(v)) return;
+  uint8_t bytes[8];
+  std::memcpy(bytes, &v, sizeof(bytes));
+  NSData *payload = [NSData dataWithBytes:bytes length:sizeof(bytes)];
+  [host dispatchCustomEvent:@"setnumericvalue"
+               payloadBytes:payload
+                   onNodeId:self.nvNodeId
+                      flags:NV_EVENT_FLAG_NO_BUBBLE];
+}
+#else
+- (BOOL)accessibilityActivate {
+  NvAppleComponentHost *host = self.nvFocusHost;
+  if (host == nil || self.nvNodeId == 0u || (self.accessibilityTraits & UIAccessibilityTraitNotEnabled) != 0u) {
+    return NO;
+  }
+  [host dispatchPressOnNodeId:self.nvNodeId
+                            x:static_cast<float>(CGRectGetMidX(self.bounds))
+                            y:static_cast<float>(CGRectGetMidY(self.bounds))];
+  return YES;
+}
+
+- (void)accessibilityIncrement {
+  if ((self.accessibilityTraits & UIAccessibilityTraitNotEnabled) != 0u) return;
+  (void)nv::apple::dispatch_a11y_key(self.nvFocusHost, self.nvNodeId, "ArrowRight", "ArrowRight");
+}
+
+- (void)accessibilityDecrement {
+  if ((self.accessibilityTraits & UIAccessibilityTraitNotEnabled) != 0u) return;
+  (void)nv::apple::dispatch_a11y_key(self.nvFocusHost, self.nvNodeId, "ArrowLeft", "ArrowLeft");
+}
+#endif
+@end

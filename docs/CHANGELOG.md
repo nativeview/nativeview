@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Bidirectional Apple VoiceOver & Android TalkBack Screen-Reader Actions
+
+- **Apple VoiceOver (`packages/backends/apple/{include/nv/apple/support.h,SceneNodes.mm,Support.mm}`)**:
+  - Added `A11yRole::Slider` (`NSAccessibilitySliderRole` with `accessibilityMinValue`/`MaxValue`/`Value` on macOS and `UIAccessibilityTraitAdjustable` on iOS), `Switch`/`CheckBox`/`Radio` `checked` tri-state mapping (`@(0)`/`@(1)`/`@(2)` on macOS; `UIAccessibilityTraitToggleButton` + `"1"`/`"0"` on iOS), and preserved existing custom plugin `accessibilitySubrole` on non-`Switch` nodes.
+  - Added `NvAppleContainerView (NvAccessibilityActions)`: macOS `accessibilityPerformPress`, `accessibilityPerformShowMenu`, `accessibilityPerformIncrement`, `accessibilityPerformDecrement`, `setAccessibilityValue:` (`"setnumericvalue"` 8-byte LE `f64`, guarded by `!host.isReconciling`), and iOS `accessibilityActivate`, `accessibilityIncrement`, `accessibilityDecrement`, rejecting disabled subtrees cleanly.
+  - Verified live in `hosts/macos-shell/tests/basic.mm` (ASan/UBSan `-Wall -Wextra -Werror`) and `macos_conformance_test` (27/27).
+- **Android TalkBack (`packages/backends/android/src/main/java/io/github/nativeview/android/NvViewA11y.java`)**:
+  - Extracted dedicated TalkBack semantics & action delegate (`NvViewA11y`): exposes `RangeInfo`, `SeekBar` class name, `ACTION_CLICK`, `ACTION_LONG_CLICK`, `ACTION_FOCUS`, `ACTION_SET_PROGRESS`, `ACTION_SCROLL_FORWARD`/`BACKWARD`, dispatches `press`, `contextMenu`, single-emission `requestFocus()`, `"setnumericvalue"` (8-byte LE `f64`, `EVENT_FLAG_NO_BUBBLE`), and `ArrowRight`/`ArrowLeft` on Sliders while preserving native Android widget actions (`EditText`/`Switch`/`SeekBar`) and rejecting disabled interactive actions without blocking `ACTION_ACCESSIBILITY_FOCUS`.
+  - Verified live in `NvSceneRendererTest` (18/18) and `HostConformanceTest` (27/27).
+
+---
+
 ## Read-Only Cloudflare Worker Edge CDN (`packages/tools/cache-cdn`) & Zero-Auth Public `kache` Wiring
 
 - **`packages/tools/cache-cdn` (`@nativeview/cache-cdn`)**:

@@ -59,6 +59,7 @@ enum class A11yRole : uint8_t {
   Switch,
   Radio,
   Link,
+  Slider,
 };
 
 /// Accessibility and interaction semantics of one node (from `nv.accessibility`, `nv.interaction`).
@@ -70,12 +71,16 @@ struct NodeSemantics {
   std::string hint;
   std::string value;
   bool has_explicit_value{false};
+  std::optional<float> value_now;
+  std::optional<float> value_min;
+  std::optional<float> value_max;
   bool disabled{false};
   bool focusable{false};
   bool hidden{false};
   bool modal{false};
   std::optional<uint8_t> current;
   std::optional<uint8_t> selected;
+  std::optional<uint8_t> checked;
 };
 
 /// Paint style of one node resolved from `nv.visual` + inherited `nv.typography`.

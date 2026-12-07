@@ -74,6 +74,55 @@ struct ZeroAndCustomApp {
   }
 };
 
+/// Minimal test app recording VoiceOver accessibility action dispatches.
+struct A11yActionSpy {
+  struct Rec {
+    uint64_t table{0u};
+    uint32_t event{0u};
+    uint32_t node{0u};
+    bool is_custom{false};
+    std::string key;
+    std::string custom_name;
+    std::vector<uint8_t> custom_data;
+  };
+  static inline std::vector<Rec> log;
+  static inline std::vector<uint8_t> frame_buf;
+
+  static NvAppHandle create(uint32_t) { return reinterpret_cast<NvAppHandle>(1); }
+  static void destroy(NvAppHandle) {}
+  static NvBufferSlice render(NvAppHandle, uint64_t) {
+    return NvBufferSlice{frame_buf.data(), frame_buf.size()};
+  }
+  static uint32_t dispatch(NvAppHandle, NvEventBatch batch) {
+    for (const NvEvent &ev : nv::host::batch_events(batch)) {
+      Rec r{ev.table, ev.event, ev.node, nv::host::is_custom_event(ev), "", "", {}};
+      if (nv::host::is_interaction_event(ev, NV_INTERACTION_EVENT_KEY_DOWN) ||
+          nv::host::is_interaction_event(ev, NV_INTERACTION_EVENT_KEY_UP)) {
+        r.key = std::string(nv::host::event_key(ev, batch));
+      } else if (r.is_custom) {
+        r.custom_name = std::string(nv::host::event_custom_name(ev, batch));
+        const auto bytes = nv::host::event_custom_data(ev, batch);
+        r.custom_data.assign(bytes.begin(), bytes.end());
+      }
+      log.push_back(std::move(r));
+    }
+    return 0u;
+  }
+  static NvIntrinsicSize measure(NvAppHandle, NvSizeConstraints) { return NvIntrinsicSize{320.0f, 240.0f}; }
+  static uint8_t hit_test(NvAppHandle, float, float, uint8_t) { return 0u; }
+  static uint32_t set_props(NvAppHandle, const NvMapEntry *, uint32_t) { return 0u; }
+  static NvEventBatch drain_emitted(NvAppHandle) { return NvEventBatch{}; }
+  static const void *get_interface(uint32_t id) {
+    static constexpr NvSurfaceApi kSurf{&create, &destroy, &render, &dispatch, nullptr, nullptr};
+    static constexpr NvLayoutApi kLayout{&measure, &hit_test};
+    static constexpr NvComponentApi kComp{&set_props, &drain_emitted};
+    if (id == NV_IFACE_SURFACE) return &kSurf;
+    if (id == NV_IFACE_LAYOUT) return &kLayout;
+    if (id == NV_IFACE_COMPONENT) return &kComp;
+    return nullptr;
+  }
+};
+
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
@@ -921,6 +970,116 @@ int main() {
       nv::apple::apply_common_layer_style(layer, st, CGSizeMake(140, 50));
       CHECK(outline.path != initialPath);
       nv::apple::remove_outline_layer(layer);
+    }
+
+    // 12. VoiceOver bidirectional actions on NvAppleContainerView (Press, ShowMenu, Increment, Decrement, Slider value, disabled guard).
+    {
+      A11yActionSpy::log.clear();
+      auto slot = [](uint64_t key) { return Nv02FrameBuilder::core_slot(Key64{key}); };
+      auto f32_bits = [](float f) {
+        uint32_t b = 0u;
+        std::memcpy(&b, &f, sizeof b);
+        return b;
+      };
+      Nv02FrameBuilder b;
+      b.declare_core_tables();
+      b.create_nodes({1u, 2u, 3u, 4u, 5u});
+      b.set_children(1u, {2u, 3u, 4u, 5u});
+      const uint32_t btn = 2u, slider = 3u, disabled = 4u, sw = 5u;
+
+      auto set_size = [&](uint32_t id, float w, float h) {
+        std::array<uint32_t, NV_TABLE_LAYOUT_WORDS> lay{};
+        std::copy(std::begin(NV_TABLE_LAYOUT_DEFAULTS), std::end(NV_TABLE_LAYOUT_DEFAULTS), lay.begin());
+        b.patch(slot(NV_TABLE_LAYOUT_KEY), id,
+                set_field(lay, NV_TABLE_LAYOUT_WIDTH, nv::host::length_points(w)) |
+                    set_field(lay, NV_TABLE_LAYOUT_HEIGHT, nv::host::length_points(h)),
+                lay);
+      };
+      set_size(btn, 100.0f, 40.0f);
+      set_size(slider, 120.0f, 30.0f);
+      set_size(disabled, 80.0f, 30.0f);
+      set_size(sw, 60.0f, 30.0f);
+
+      std::array<uint32_t, NV_TABLE_ACCESSIBILITY_WORDS> a11y{};
+      std::copy(std::begin(NV_TABLE_ACCESSIBILITY_DEFAULTS), std::end(NV_TABLE_ACCESSIBILITY_DEFAULTS), a11y.begin());
+      b.patch(slot(NV_TABLE_ACCESSIBILITY_KEY), btn, set_field(a11y, NV_TABLE_ACCESSIBILITY_ROLE, NV_ARIA_ROLE_BUTTON), a11y);
+      b.set_string(slot(NV_TABLE_ACCESSIBILITY_KEY), btn, NV_TABLE_ACCESSIBILITY_LABEL.word, "Run");
+
+      std::copy(std::begin(NV_TABLE_ACCESSIBILITY_DEFAULTS), std::end(NV_TABLE_ACCESSIBILITY_DEFAULTS), a11y.begin());
+      b.patch(slot(NV_TABLE_ACCESSIBILITY_KEY), slider,
+              set_field(a11y, NV_TABLE_ACCESSIBILITY_ROLE, NV_ARIA_ROLE_SLIDER) |
+                  set_field(a11y, NV_TABLE_ACCESSIBILITY_VALUE_MIN, f32_bits(0.0f)) |
+                  set_field(a11y, NV_TABLE_ACCESSIBILITY_VALUE_MAX, f32_bits(100.0f)) |
+                  set_field(a11y, NV_TABLE_ACCESSIBILITY_VALUE_NOW, f32_bits(40.0f)),
+              a11y);
+      b.set_string(slot(NV_TABLE_ACCESSIBILITY_KEY), slider, NV_TABLE_ACCESSIBILITY_LABEL.word, "Volume");
+
+      std::copy(std::begin(NV_TABLE_ACCESSIBILITY_DEFAULTS), std::end(NV_TABLE_ACCESSIBILITY_DEFAULTS), a11y.begin());
+      b.patch(slot(NV_TABLE_ACCESSIBILITY_KEY), disabled, set_field(a11y, NV_TABLE_ACCESSIBILITY_ROLE, NV_ARIA_ROLE_BUTTON), a11y);
+      b.set_string(slot(NV_TABLE_ACCESSIBILITY_KEY), disabled, NV_TABLE_ACCESSIBILITY_LABEL.word, "Disabled");
+
+      std::copy(std::begin(NV_TABLE_ACCESSIBILITY_DEFAULTS), std::end(NV_TABLE_ACCESSIBILITY_DEFAULTS), a11y.begin());
+      b.patch(slot(NV_TABLE_ACCESSIBILITY_KEY), sw,
+              set_field(a11y, NV_TABLE_ACCESSIBILITY_ROLE, NV_ARIA_ROLE_SWITCH) |
+                  set_field(a11y, NV_TABLE_ACCESSIBILITY_CHECKED, NV_ARIA_TRI_STATE_TRUE),
+              a11y);
+      b.set_string(slot(NV_TABLE_ACCESSIBILITY_KEY), sw, NV_TABLE_ACCESSIBILITY_LABEL.word, "Dark mode");
+
+      std::array<uint32_t, NV_TABLE_INTERACTION_WORDS> inter{};
+      std::copy(std::begin(NV_TABLE_INTERACTION_DEFAULTS), std::end(NV_TABLE_INTERACTION_DEFAULTS), inter.begin());
+      inter[NV_TABLE_INTERACTION_EVENTS_WORD] = 1u << NV_INTERACTION_EVENT_PRESS;
+      b.patch(slot(NV_TABLE_INTERACTION_KEY), btn, 1u << NV_TABLE_INTERACTION_EVENTS_WORD, inter);
+      std::copy(std::begin(NV_TABLE_INTERACTION_DEFAULTS), std::end(NV_TABLE_INTERACTION_DEFAULTS), inter.begin());
+      inter[NV_TABLE_INTERACTION_EVENTS_WORD] = 1u << NV_INTERACTION_EVENT_PRESS;
+      b.patch(slot(NV_TABLE_INTERACTION_KEY), disabled,
+              (1u << NV_TABLE_INTERACTION_EVENTS_WORD) | set_field(inter, NV_TABLE_INTERACTION_DISABLED, 1u),
+              inter);
+      A11yActionSpy::frame_buf = b.finish();
+
+      RCTNvMacComponentView *sv = make_view();
+      CHECK([sv attachNvInterface:&A11yActionSpy::get_interface surfaceId:1u]);
+      NSView *btnView = [sv nativeViewForNodeId:btn];
+      NSView *sliderView = [sv nativeViewForNodeId:slider];
+      NSView *disView = [sv nativeViewForNodeId:disabled];
+      NSView *swView = [sv nativeViewForNodeId:sw];
+      CHECK(btnView != nil && sliderView != nil && disView != nil && swView != nil);
+      CHECK([sliderView.accessibilityRole isEqualToString:NSAccessibilitySliderRole]);
+      CHECK([sliderView.accessibilityMinValue isEqual:@0.0f]);
+      CHECK([sliderView.accessibilityMaxValue isEqual:@100.0f]);
+      CHECK([sliderView.accessibilityValue isEqual:@40.0f]);
+      CHECK([swView.accessibilitySubrole isEqualToString:NSAccessibilitySwitchSubrole]);
+      CHECK([swView.accessibilityValue isEqual:@1]);
+
+      // Verify custom plugin accessibilitySubrole is never clobbered on non-Switch nodes.
+      NSView *pluginView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 40, 20)];
+      pluginView.accessibilitySubrole = NSAccessibilitySearchFieldSubrole;
+      nv::apple::NodeSemantics textSem{};
+      textSem.role = nv::apple::A11yRole::TextBox;
+      nv::apple::apply_node_accessibility(pluginView, nv::apple::NodeKind::Container, textSem);
+      CHECK([pluginView.accessibilitySubrole isEqualToString:NSAccessibilitySearchFieldSubrole]);
+
+      CHECK([btnView accessibilityPerformPress]);
+      CHECK([btnView accessibilityPerformShowMenu]);
+      CHECK([sliderView accessibilityPerformIncrement]);
+      CHECK([sliderView accessibilityPerformDecrement]);
+      [sliderView setAccessibilityValue:@72.5];
+      CHECK(![disView accessibilityPerformPress]);
+      CHECK(![disView accessibilityPerformShowMenu]);
+
+      bool saw_press = false, saw_menu = false, saw_inc = false, saw_dec = false, saw_num = false, saw_disabled = false;
+      for (const auto &r : A11yActionSpy::log) {
+        if (r.node == disabled) saw_disabled = true;
+        if (r.node == btn && r.table == NV_TABLE_INTERACTION_KEY && r.event == NV_INTERACTION_EVENT_PRESS) saw_press = true;
+        if (r.node == btn && r.table == NV_TABLE_INTERACTION_KEY && r.event == NV_INTERACTION_EVENT_CONTEXT_MENU) saw_menu = true;
+        if (r.node == slider && r.table == NV_TABLE_INTERACTION_KEY && r.event == NV_INTERACTION_EVENT_KEY_DOWN && r.key == "ArrowRight") saw_inc = true;
+        if (r.node == slider && r.table == NV_TABLE_INTERACTION_KEY && r.event == NV_INTERACTION_EVENT_KEY_DOWN && r.key == "ArrowLeft") saw_dec = true;
+        if (r.node == slider && r.is_custom && r.custom_name == "setnumericvalue" && r.custom_data.size() == 8u) {
+          double v = 0.0;
+          std::memcpy(&v, r.custom_data.data(), sizeof(v));
+          if (std::fabs(v - 72.5) < 1e-6) saw_num = true;
+        }
+      }
+      CHECK(saw_press && saw_menu && saw_inc && saw_dec && saw_num && !saw_disabled);
     }
 
     std::printf("macos_shell_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);

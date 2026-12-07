@@ -393,7 +393,8 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         }
         NvViewStyle.applyBox(n.view, n.style, tables, s, i, density, false);
         final boolean pressable = SceneSemantics.hasPressEvent(s, tables, i);
-        NvViewStyle.applyAccessibility(n.view, n.style, tables, s, i, pressable, false);
+        final boolean focusable = s.facts().focusableAt(i) != 0;
+        NvViewA11y.apply(n.view, n.style, tables, s, i, id, surface, pressable, focusable, false);
         if (kind == Kind.TEXT) {
             final TextView tv = (TextView) n.view;
             NvViewStyle.applyText(tv, textStyle.resolve(s, tables, i), s.facts().layoutDirectionAt(i));
@@ -402,7 +403,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             NvViewStyle.applyScrollOverscroll(n, s, tables, i, axes);
         }
         bindPress(n, pressable, surface);
-        bindFocus(n, s.facts().focusableAt(i) != 0, surface);
+        bindFocus(n, focusable, surface);
         if (kind == Kind.TEXT) {
             NvViewStyle.syncLeafText((TextView) n.view, s, tables, i, density);
         } else {

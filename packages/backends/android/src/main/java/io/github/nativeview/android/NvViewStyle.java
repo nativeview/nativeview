@@ -26,13 +26,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
-import android.view.accessibility.AccessibilityNodeInfo;
-import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
-import android.widget.RadioButton;
-import android.widget.Switch;
 import android.widget.TextView;
 
 import io.github.nativeview.host.ParagraphSlabs;
@@ -44,8 +38,6 @@ import io.github.nativeview.host.SceneSemantics.TextStyle;
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
-
-import java.lang.reflect.Method;
 
 /**
  * Applies the published standard tables of one node to its Android {@link View}. Per-view
@@ -59,7 +51,7 @@ final class NvViewStyle {
     static final class ViewState {
         GradientDrawable background;
         OutlineDrawable outline;
-        final A11y a11y = new A11y();
+        final NvViewA11y.Delegate a11y = new NvViewA11y.Delegate();
         /** Non-editable text selectability last applied to a {@link TextView}. */
         boolean textSelectable;
         /** True when {@link #applyAccessibility} last applied a non-empty {@code Accessibility.LABEL}. */
@@ -460,90 +452,6 @@ final class NvViewStyle {
         }
     }
 
-    /** TalkBack node info of one view, refreshed in place each frame. */
-    static final class A11y extends View.AccessibilityDelegate {
-        int role = -1;
-        int checked = -1;
-        int current = -1;
-        String hint = "";
-        String valueText = "";
-
-        @Override
-        public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
-            super.onInitializeAccessibilityNodeInfo(host, info);
-            final String cls = className(role);
-            if (cls != null) info.setClassName(cls);
-            info.setEnabled(!isSubtreeDisabled(host, null));
-            if (checked >= 0) { info.setCheckable(true); setChecked(info, checked); }
-            if (Build.VERSION.SDK_INT >= 28 && role == NvTables.Values.AriaRole.HEADING) info.setHeading(true);
-            if (Build.VERSION.SDK_INT >= 26 && !hint.isEmpty()) info.setHintText(hint);
-            if (Build.VERSION.SDK_INT >= 30) {
-                final String sd = SceneSemantics.stateDescription(valueText, current);
-                if (!sd.isEmpty()) info.setStateDescription(sd);
-            }
-        }
-    }
-
-    // API 36 AccessibilityNodeInfo.setChecked(int) (FALSE=0, TRUE=1, PARTIAL=2); reflective for compileSdk 35.
-    private static final Method A11Y_SET_CHECKED_INT = findSetCheckedInt();
-    private static Method findSetCheckedInt() {
-        if (Build.VERSION.SDK_INT < 36) return null;
-        try { return AccessibilityNodeInfo.class.getMethod("setChecked", int.class); }
-        catch (NoSuchMethodException ignored) { return null; }
-    }
-    @SuppressWarnings("deprecation")
-    private static void setChecked(AccessibilityNodeInfo info, int checked) {
-        if (A11Y_SET_CHECKED_INT != null) {
-            int s = checked == NvTables.Values.AriaTriState.TRUE ? 1 : checked == NvTables.Values.AriaTriState.MIXED ? 2 : 0;
-            try { A11Y_SET_CHECKED_INT.invoke(info, s); return; } catch (ReflectiveOperationException ignored) {}
-        }
-        info.setChecked(checked == NvTables.Values.AriaTriState.TRUE);
-    }
-
-    /**
-     * Label, hint, role, heading, hidden, checked / selected, disabled, and test id for TalkBack.
-     * When {@code preserveDefaultLabel} is {@code true} (native view components), never clears a
-     * view's own content description unless NV previously applied an {@code Accessibility.LABEL}.
-     */
-    static void applyAccessibility(
-            View view, ViewState st, Tables t, SceneReader s, int index, boolean interactive,
-            boolean preserveDefaultLabel) {
-        final int row = s.rowOf(t.accessibility, index);
-        final int idRow = s.rowOf(t.debugId, index);
-        view.setTag(idRow < 0 ? null : s.text(t.debugId, idRow, NvTables.DebugId.TEST_ID));
-        view.setEnabled(!SceneSemantics.ownDisabled(s, t, index));
-        if (row < 0) {
-            if (!preserveDefaultLabel || st.hasA11yLabel) {
-                view.setContentDescription(null);
-                st.hasA11yLabel = false;
-            }
-            view.setAccessibilityDelegate(null);
-            view.setSelected(false);
-            view.setImportantForAccessibility(interactive ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-            return;
-        }
-        final TableReader a = t.accessibility;
-        final String label = s.text(a, row, NvTables.Accessibility.LABEL);
-        final A11y d = st.a11y;
-        d.hint = s.text(a, row, NvTables.Accessibility.HINT);
-        d.valueText = s.text(a, row, NvTables.Accessibility.VALUE_TEXT);
-        d.role = a.u32Or(row, NvTables.Accessibility.ROLE, -1);
-        d.checked = a.u32Or(row, NvTables.Accessibility.CHECKED, -1);
-        d.current = a.u32Or(row, NvTables.Accessibility.CURRENT, -1);
-        if (!label.isEmpty()) {
-            view.setContentDescription(label);
-            st.hasA11yLabel = true;
-        } else if (!preserveDefaultLabel || st.hasA11yLabel) {
-            view.setContentDescription(null);
-            st.hasA11yLabel = false;
-        }
-        view.setImportantForAccessibility(a.bool(row, NvTables.Accessibility.HIDDEN)
-                ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-        view.setSelected(a.u32Or(row, NvTables.Accessibility.SELECTED, -1) == NvTables.Values.AriaTriState.TRUE
-                || d.current >= 0);
-        view.setAccessibilityDelegate(d);
-    }
-
     /** True when {@code view} or any ancestor below {@code stopAt} (nullable) has {@code !isEnabled()}. */
     static boolean isSubtreeDisabled(View view, View stopAt) {
         for (View v = view; v != null && v != stopAt; ) {
@@ -569,17 +477,5 @@ final class NvViewStyle {
             c = ((ContextWrapper) c).getBaseContext();
         }
         return null;
-    }
-
-    private static String className(int role) {
-        switch (role) {
-            case NvTables.Values.AriaRole.BUTTON:
-            case NvTables.Values.AriaRole.LINK: return Button.class.getName();
-            case NvTables.Values.AriaRole.CHECKBOX: return CheckBox.class.getName();
-            case NvTables.Values.AriaRole.SWITCH: return Switch.class.getName();
-            case NvTables.Values.AriaRole.RADIO: return RadioButton.class.getName();
-            case NvTables.Values.AriaRole.IMAGE: return ImageView.class.getName();
-            default: return null;
-        }
     }
 }

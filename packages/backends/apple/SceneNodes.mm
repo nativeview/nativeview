@@ -22,6 +22,7 @@ static A11yRole role_for_aria(uint8_t aria) noexcept {
     case NV_ARIA_ROLE_CHECKBOX: return A11yRole::CheckBox;
     case NV_ARIA_ROLE_SWITCH: return A11yRole::Switch;
     case NV_ARIA_ROLE_RADIO: return A11yRole::Radio;
+    case NV_ARIA_ROLE_SLIDER: return A11yRole::Slider;
     case NV_ARIA_ROLE_PRESENTATION: return A11yRole::None;
     default: return A11yRole::Group;
   }
@@ -125,10 +126,14 @@ NodeView node_view(const NodeData &n) {
     a.hint = n.a11y.hint;
     a.value = n.a11y.value_text;
     a.has_explicit_value = !a.value.empty();
+    a.value_now = n.a11y.value_now;
+    a.value_min = n.a11y.value_min;
+    a.value_max = n.a11y.value_max;
     a.hidden = n.a11y.hidden;
     a.modal = n.a11y.modal;
     a.current = n.a11y.current;
     a.selected = n.a11y.selected;
+    a.checked = n.a11y.checked;
   }
   return v;
 }

@@ -455,10 +455,9 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Platform-agnostic AccessKit tree projection (AccessKitTreeBridge, exhaustive 48-role mapping shared with nativeview-tables, O(1) incremental diff, scroll transform, password masking, epoch-guarded ActionRequest translation, 0-alloc guards, wasm32-clean) wired live in skia-shell, standalone sparse nv.table_semantics (TableSemantics + AriaSortDirection) locked out of core/backends by [INV:no-table-semantics-in-core-or-backends], nativeview-accessibility-web (TableSemanticsWebSystem SSR + live DOM dirty-word sync), and standalone nativeview-accessibility-windows UIA C-ABI bridge.",
+        "summary": "Platform-agnostic AccessKit tree projection (AccessKitTreeBridge, exhaustive 48-role mapping shared with nativeview-tables, O(1) incremental diff, scroll transform, password masking, epoch-guarded ActionRequest translation, 0-alloc guards, wasm32-clean) wired live in skia-shell, bidirectional Apple VoiceOver (AppKit/UIKit Press/ShowMenu/Increment/Decrement/Slider setAccessibilityValue + Switch/CheckBox/Radio checked state) and Android TalkBack (NvViewA11y RangeInfo/SeekBar + ACTION_CLICK/LONG_CLICK/FOCUS/SET_PROGRESS/SCROLL_FORWARD/BACKWARD with disabled/native-widget guards), standalone sparse nv.table_semantics (TableSemantics + AriaSortDirection) locked out of core/backends by [INV:no-table-semantics-in-core-or-backends], nativeview-accessibility-web (TableSemanticsWebSystem SSR + live DOM dirty-word sync), and standalone nativeview-accessibility-windows UIA C-ABI bridge.",
         "gaps": [
-          "Live Win32 UIA execution of packages/modules/accessibility/windows pending Windows runner.",
-          "Full VoiceOver and TalkBack bidirectional screen-reader action parity remains open."
+          "Live Win32 UIA execution of packages/modules/accessibility/windows pending Windows runner."
         ]
       },
       {
@@ -1592,7 +1591,7 @@
                 "id": "native-a11y-tree",
                 "name": "Native OS Accessibility Tree Mapping (Semantics Layer)",
                 "status": "partial",
-                "evidence": "Web ARIA, standalone packages/modules/accessibility (AccessKitTreeBridge, 48-role parity with nativeview-tables), skia-shell accesskit_winit, and windows UIA bridge shipped; live Windows UIA verification, gtk-shell reuse, and full VoiceOver/TalkBack action parity remain open.",
+                "evidence": "Web ARIA, standalone packages/modules/accessibility (AccessKitTreeBridge, 48-role parity with nativeview-tables), skia-shell accesskit_winit, bidirectional Apple VoiceOver (AppKit/UIKit) and Android TalkBack (NvViewA11y) screen-reader actions, and windows UIA bridge shipped; live Windows UIA verification and gtk-shell reuse remain open.",
                 "edge_cases": "Bidirectional screen-reader actions (Press, Increment, ScrollIntoView); grouping composite list rows."
               },
               {
