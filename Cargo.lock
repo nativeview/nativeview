@@ -5192,15 +5192,14 @@ name = "nativeview-video-web"
 version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
- "js-sys",
  "nativeview-abi",
  "nativeview-backend-web",
  "nativeview-engine",
  "nativeview-host-services",
+ "nativeview-hybrid-web",
  "nativeview-store",
  "nativeview-test-support",
  "nativeview-video",
- "wasm-bindgen",
  "web-sys",
 ]
 
@@ -5410,15 +5409,14 @@ name = "nativeview-webview-web"
 version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
- "js-sys",
  "nativeview-abi",
  "nativeview-backend-web",
  "nativeview-engine",
  "nativeview-host-services",
+ "nativeview-hybrid-web",
  "nativeview-store",
  "nativeview-test-support",
  "nativeview-webview",
- "wasm-bindgen",
  "web-sys",
 ]
 

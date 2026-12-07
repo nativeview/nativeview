@@ -144,61 +144,78 @@ pub fn is_overlay_eligible(
 #[cfg(target_arch = "wasm32")]
 mod dom {
     use std::cell::{Cell, RefCell};
-    use wasm_bindgen::prelude::*;
+    use wasm_bindgen::closure::Closure;
+    use wasm_bindgen::{JsCast, JsValue};
 
     use super::HAPTIC_OVERLAY_POOL_CAP;
-
-    #[wasm_bindgen(inline_js = "
-const nvStop = (e) => { e.stopPropagation(); };
-
-export function nv_haptic_detect_ios_switch() {
-  if (globalThis.__NV_FORCE_IOS_HAPTIC_OVERLAY === true) return true;
-  if (globalThis.__NV_FORCE_IOS_HAPTIC_OVERLAY === false) return false;
-  try {
-    const hasSwitch = typeof HTMLInputElement !== 'undefined' && 'switch' in HTMLInputElement.prototype;
-    const hasVibrate = typeof navigator !== 'undefined' && 'vibrate' in navigator;
-    const touchPoints = (typeof navigator !== 'undefined' && typeof navigator.maxTouchPoints === 'number')
-      ? navigator.maxTouchPoints : 0;
-    return hasSwitch && !hasVibrate && touchPoints > 0;
-  } catch (_) {
-    return false;
-  }
-}
-
-export function nv_haptic_create_overlay(doc) {
-  const label = doc.createElement('label');
-  label.setAttribute('data-nv-decoration', '');
-  label.setAttribute('data-nv-haptic', '');
-  label.setAttribute('aria-hidden', 'true');
-  label.style.cssText = 'position:absolute;inset:0;touch-action:inherit;-webkit-tap-highlight-color:transparent';
-  const input = doc.createElement('input');
-  input.type = 'checkbox';
-  input.setAttribute('switch', '');
-  input.setAttribute('tabindex', '-1');
-  input.setAttribute('aria-hidden', 'true');
-  input.setAttribute('data-nv-haptic-input', '');
-  input.style.cssText = 'position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none;visibility:hidden';
-  input.addEventListener('click', nvStop);
-  input.addEventListener('input', nvStop);
-  input.addEventListener('change', nvStop);
-  label.appendChild(input);
-  return label;
-}
-
-export function nv_haptic_sync_disabled(label, disabled) {
-  const input = label && label.firstElementChild;
-  if (input) input.disabled = !!disabled;
-}
-")]
-    extern "C" {
-        fn nv_haptic_detect_ios_switch() -> bool;
-        fn nv_haptic_create_overlay(doc: &web_sys::Document) -> web_sys::Element;
-        fn nv_haptic_sync_disabled(label: &web_sys::Element, disabled: bool);
-    }
 
     thread_local! {
         static DETECTED_IOS: Cell<Option<bool>> = const { Cell::new(None) };
         static OVERLAY_POOL: RefCell<Vec<web_sys::Element>> = const { RefCell::new(Vec::new()) };
+        static STOP_PROPAGATION: Closure<dyn FnMut(web_sys::Event)> =
+            Closure::new(|e: web_sys::Event| e.stop_propagation());
+    }
+
+    fn detect_ios_switch_raw() -> bool {
+        let global = js_sys::global();
+        if let Ok(forced) =
+            js_sys::Reflect::get(&global, &JsValue::from_str("__NV_FORCE_IOS_HAPTIC_OVERLAY"))
+            && let Some(b) = forced.as_bool()
+        {
+            return b;
+        }
+        let has_switch = js_sys::Reflect::get(&global, &JsValue::from_str("HTMLInputElement"))
+            .ok()
+            .filter(|v| !v.is_undefined() && !v.is_null())
+            .and_then(|ctor| js_sys::Reflect::get(&ctor, &JsValue::from_str("prototype")).ok())
+            .filter(|v| v.is_object())
+            .is_some_and(|proto| {
+                js_sys::Reflect::has(&proto, &JsValue::from_str("switch")).unwrap_or(false)
+            });
+        let Some(nav) = js_sys::Reflect::get(&global, &JsValue::from_str("navigator"))
+            .ok()
+            .filter(|v| v.is_object())
+        else {
+            return false;
+        };
+        let has_vibrate =
+            js_sys::Reflect::has(&nav, &JsValue::from_str("vibrate")).unwrap_or(false);
+        let touch_points = js_sys::Reflect::get(&nav, &JsValue::from_str("maxTouchPoints"))
+            .ok()
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
+        has_switch && !has_vibrate && touch_points > 0.0
+    }
+
+    fn create_overlay(doc: &web_sys::Document) -> Option<web_sys::Element> {
+        let label = doc.create_element("label").ok()?;
+        let _ = label.set_attribute("data-nv-decoration", "");
+        let _ = label.set_attribute("data-nv-haptic", "");
+        let _ = label.set_attribute("aria-hidden", "true");
+        let _ = label.set_attribute(
+            "style",
+            "position:absolute;inset:0;touch-action:inherit;-webkit-tap-highlight-color:transparent",
+        );
+
+        let input = doc.create_element("input").ok()?;
+        let _ = input.set_attribute("type", "checkbox");
+        let _ = input.set_attribute("switch", "");
+        let _ = input.set_attribute("tabindex", "-1");
+        let _ = input.set_attribute("aria-hidden", "true");
+        let _ = input.set_attribute("data-nv-haptic-input", "");
+        let _ = input.set_attribute(
+            "style",
+            "position:absolute;width:1px;height:1px;margin:0;opacity:0;pointer-events:none;visibility:hidden",
+        );
+
+        STOP_PROPAGATION.with(|cb| {
+            let f: &js_sys::Function = cb.as_ref().unchecked_ref();
+            let _ = input.add_event_listener_with_callback("click", f);
+            let _ = input.add_event_listener_with_callback("input", f);
+            let _ = input.add_event_listener_with_callback("change", f);
+        });
+        let _ = label.append_child(&input);
+        Some(label)
     }
 
     #[inline]
@@ -207,7 +224,7 @@ export function nv_haptic_sync_disabled(label, disabled) {
             if let Some(v) = c.get() {
                 v
             } else {
-                let v = nv_haptic_detect_ios_switch();
+                let v = detect_ios_switch_raw();
                 c.set(Some(v));
                 v
             }
@@ -220,11 +237,11 @@ export function nv_haptic_sync_disabled(label, disabled) {
             return Some(el);
         }
         let doc = web_sys::window()?.document()?;
-        Some(nv_haptic_create_overlay(&doc))
+        create_overlay(&doc)
     }
 
     pub(super) fn recycle_overlay(el: web_sys::Element) {
-        nv_haptic_sync_disabled(&el, false);
+        sync_disabled(&el, false);
         OVERLAY_POOL.with(|p| {
             let mut pool = p.borrow_mut();
             if pool.len() < HAPTIC_OVERLAY_POOL_CAP {
@@ -235,7 +252,11 @@ export function nv_haptic_sync_disabled(label, disabled) {
 
     #[inline]
     pub(super) fn sync_disabled(el: &web_sys::Element, disabled: bool) {
-        nv_haptic_sync_disabled(el, disabled);
+        if let Some(child) = el.first_element_child()
+            && let Ok(input) = child.dyn_into::<web_sys::HtmlInputElement>()
+        {
+            input.set_disabled(disabled);
+        }
     }
 
     pub(super) fn clear_pool() {

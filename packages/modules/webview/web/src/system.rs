@@ -1,74 +1,46 @@
-//! SSR-bootstrap & zero-reload hydration `WebTableSystem` for [`WebView`] (`nv.web_view`).
+//! Zero-state SSR-bootstrap & zero-reload hydration `WebTableSystem` for [`WebView`] (`nv.web_view`).
 //!
 //! - `write_ssr_attrs` emits `sandbox="allow-scripts allow-forms"`, `referrerpolicy="no-referrer"`,
 //!   and validated `src` strictly from `initial_url` when `session_id == 0`.
-//! - `commit_node` NEVER writes `src` (zero-reload hydration); it queues Step-6 `sync_connected`.
-//! - `sync_connected` binds the live `HTMLIFrameElement` to `session_id` and adopts any existing
-//!   matching `src` without reloading.
-//! - All control-plane actions live on Direct-FFI `0x001B`.
+//! - `commit_node` NEVER writes `src` (zero-reload hydration); it writes `data-nv-webview-session`
+//!   (or validated `data-nv-webview-initial-url` when `session_id == 0`) and queues Step-6
+//!   `sync_connected`.
+//! - `sync_connected` / `sync_retagged_element` dispatches bubbling [`WEBVIEW_BIND_EVENT`] so
+//!   `js/host.js` binds the live `HTMLIFrameElement` and adopts matching SSR `src` without reload.
 
-use std::sync::Arc;
-
+use nativeview_abi::format_u32_ascii;
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_webview::{validate_webview_url, WebView};
 
-use crate::registry::WebWebViewRegistry;
-
 /// Default iframe sandbox policy — intentionally omits `allow-same-origin` so sandboxed content
 /// cannot escape the sandbox on same-origin URLs.
 pub const WEBVIEW_SANDBOX_ATTR: &str = "allow-scripts allow-forms";
+/// Bubbling DOM event dispatched on `<iframe>` elements to ask the JS host to (re)bind them.
+pub const WEBVIEW_BIND_EVENT: &str = "nvwebview";
+/// DOM attribute naming an `<iframe>` element's session id.
+pub const WEBVIEW_SESSION_ATTR: &str = "data-nv-webview-session";
+/// DOM attribute carrying a validated initial URL for a session-less `<iframe>`.
+pub const WEBVIEW_INITIAL_URL_ATTR: &str = "data-nv-webview-initial-url";
 
-use nativeview_abi::format_u32_ascii;
-
-/// `WebTableSystem` plugin for [`WebView`] (`nv.web_view`), sharing a per-surface
-/// [`WebWebViewRegistry`] with [`crate::WebWebView`].
-#[derive(Debug, Clone)]
-pub struct WebViewWebSystem {
-    registry: Arc<WebWebViewRegistry>,
-}
-
-impl Default for WebViewWebSystem {
-    fn default() -> Self {
-        Self::new(Arc::new(WebWebViewRegistry::new()))
-    }
-}
+/// Zero-state `WebTableSystem` plugin for [`WebView`] (`nv.web_view`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct WebViewWebSystem;
 
 impl WebViewWebSystem {
     #[must_use]
-    pub fn new(registry: Arc<WebWebViewRegistry>) -> Self {
-        Self { registry }
-    }
-
-    #[must_use]
-    pub fn registry(&self) -> &Arc<WebWebViewRegistry> {
-        &self.registry
+    #[inline]
+    pub const fn new() -> Self {
+        Self
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_dom_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        let Some(row) = store.try_row::<WebView>(node) else {
-            return;
-        };
-        let sid = row.session_id();
-        if let Some(prev_sid) = self.registry.detach_node_if_other(node, sid) {
-            crate::wasm_impl::detach_session_iframe(self.registry.registry_id(), prev_sid);
-        }
-        if sid == 0 {
-            if let Some(valid) = validate_webview_url(row.initial_url()) {
-                crate::wasm_impl::sync_initial_src(self.registry.registry_id(), node, el, valid);
-            }
-            return;
-        }
-        if let Some((desired_url, desired_srcdoc)) = self.registry.attach_node(node, sid) {
-            crate::wasm_impl::sync_iframe(
-                &self.registry,
-                sid,
-                el,
-                &desired_url,
-                desired_srcdoc.as_deref(),
-            );
+    fn request_bind(el: &web_sys::Element) {
+        let init = web_sys::EventInit::new();
+        init.set_bubbles(true);
+        if let Ok(event) = web_sys::Event::new_with_event_init_dict(WEBVIEW_BIND_EVENT, &init) {
+            let _ = el.dispatch_event(&event);
         }
     }
 }
@@ -83,7 +55,7 @@ impl WebTableSystem for WebViewWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::REMOVE_NODE
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS
     }
 
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
@@ -101,7 +73,7 @@ impl WebTableSystem for WebViewWebSystem {
                 }
             } else {
                 let mut buf = [0u8; 10];
-                write_attr("data-nv-webview-session", format_u32_ascii(sid, &mut buf), out);
+                write_attr(WEBVIEW_SESSION_ATTR, format_u32_ascii(sid, &mut buf), out);
             }
             if !row.scrollable() {
                 write_attr("scrolling", "no", out);
@@ -121,14 +93,16 @@ impl WebTableSystem for WebViewWebSystem {
         if let Some(row) = store.try_row::<WebView>(node) {
             let sid = row.session_id();
             if sid == 0 {
-                ctx.remove_attr(node, "data-nv-webview-session");
+                ctx.remove_attr(node, WEBVIEW_SESSION_ATTR);
+                if let Some(valid) = validate_webview_url(row.initial_url()) {
+                    ctx.set_attr(node, WEBVIEW_INITIAL_URL_ATTR, valid);
+                } else {
+                    ctx.remove_attr(node, WEBVIEW_INITIAL_URL_ATTR);
+                }
             } else {
                 let mut buf = [0u8; 10];
-                ctx.set_attr(
-                    node,
-                    "data-nv-webview-session",
-                    format_u32_ascii(sid, &mut buf),
-                );
+                ctx.set_attr(node, WEBVIEW_SESSION_ATTR, format_u32_ascii(sid, &mut buf));
+                ctx.remove_attr(node, WEBVIEW_INITIAL_URL_ATTR);
             }
             if row.scrollable() {
                 ctx.remove_attr(node, "scrolling");
@@ -136,39 +110,18 @@ impl WebTableSystem for WebViewWebSystem {
                 ctx.set_attr(node, "scrolling", "no");
             }
             // Note: `commit_node` NEVER calls `ctx.set_attr(node, "src", ...)` so SSR-hydrated
-            // iframes are never reloaded; Step 6 `sync_connected` adopts or applies `src`.
+            // iframes are never reloaded; Step 6 `sync_connected` dispatches `WEBVIEW_BIND_EVENT`.
             ctx.request_connected_sync(node);
         }
     }
 
-    fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        #[cfg(target_arch = "wasm32")]
-        crate::wasm_impl::forget_initial_src(self.registry.registry_id(), node);
-        if let Some(sid) = self.registry.detach_node(node) {
-            #[cfg(target_arch = "wasm32")]
-            crate::wasm_impl::detach_session_iframe(self.registry.registry_id(), sid);
-            #[cfg(not(target_arch = "wasm32"))]
-            let _ = sid;
-        }
-    }
-
-    fn reset(&self) {
-        let sids = self.registry.detach_all_nodes();
-        #[cfg(target_arch = "wasm32")]
-        for sid in sids {
-            crate::wasm_impl::detach_session_iframe(self.registry.registry_id(), sid);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = sids;
+    #[cfg(target_arch = "wasm32")]
+    fn sync_retagged_element(&self, _store: &NodeStore, _node: NodeId, el: &web_sys::Element) {
+        Self::request_bind(el);
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        self.sync_dom_element(store, node, el);
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn sync_connected(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        self.sync_dom_element(store, node, el);
+    fn sync_connected(&self, _store: &NodeStore, _node: NodeId, el: &web_sys::Element) {
+        Self::request_bind(el);
     }
 }

@@ -25,10 +25,15 @@ use nativeview_linking::LinkingService;
 use nativeview_linking_web::{WebLinking, web_linking_host_ops};
 use nativeview_system_env::SystemEnvService;
 use nativeview_system_env_web::{WebSystemEnv, web_system_env_host_ops};
-use nativeview_video::{VideoService, box_video_host_ops};
-use nativeview_video_web::WebVideo;
-use nativeview_webview::{WebViewService, box_web_view_host_ops};
-use nativeview_webview_web::WebWebView;
+use nativeview_video::VideoService;
+use nativeview_video_web::{
+    VideoWebSystem, WebVideo, WebVideoEvents, subscribe_web_video, web_video, web_video_host_ops,
+};
+use nativeview_webview::WebViewService;
+use nativeview_webview_web::{
+    WebViewWebSystem, WebWebView, WebWebViewEvents, subscribe_web_web_view, web_web_view,
+    web_web_view_host_ops,
+};
 
 /// Composite browser host-capability service bound to web-hosted NV apps.
 pub struct WebHostServices {
@@ -45,7 +50,9 @@ pub struct WebHostServices {
     #[cfg(target_arch = "wasm32")]
     _system_env_events: Option<nativeview_hybrid_web::EventSubscription>,
     webview: Arc<WebWebView>,
+    _webview_events: Option<WebWebViewEvents>,
     video: Arc<WebVideo>,
+    _video_events: Option<WebVideoEvents>,
     pending_inspector: Mutex<Option<Option<u8>>>,
     inspector_wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
@@ -66,9 +73,10 @@ impl WebHostServices {
 
     fn with_components(surface: SurfaceToken, app_scene: Arc<WebAppScene>, clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
         let camera = web_camera();
-        let (linking, haptics, desktop_menu, webview, video) = (
+        let webview = web_web_view();
+        let video = web_video();
+        let (linking, haptics, desktop_menu) = (
             Arc::new(WebLinking::default()), Arc::new(WebHaptics::default()), Arc::new(WebDesktopMenu::new()),
-            Arc::new(WebWebView::new()), Arc::new(WebVideo::new()),
         );
         let ops: Vec<Box<dyn DirectOpsEntry>> = vec![
             Box::new(box_app_scene_host_ops(Arc::clone(&app_scene))),
@@ -78,15 +86,16 @@ impl WebHostServices {
             Box::new(web_linking_host_ops(Arc::clone(&linking))),
             Box::new(box_haptics_host_ops(Arc::clone(&haptics))),
             Box::new(box_desktop_menu_host_ops(Arc::clone(&desktop_menu))),
-            Box::new(box_web_view_host_ops(Arc::clone(&webview))),
-            Box::new(box_video_host_ops(Arc::clone(&video))),
+            Box::new(web_web_view_host_ops(Arc::clone(&webview))),
+            Box::new(web_video_host_ops(Arc::clone(&video))),
         ];
         let direct = WebDirectState::new(surface, ops);
         let sink = Some(direct.event_sink());
         app_scene.set_event_sink(sink);
-        let camera_events = subscribe_web_camera(&camera, direct.event_sink(), direct.direct_env().surface).ok();
-        webview.set_event_sink(sink);
-        video.set_event_sink(sink);
+        let surface_tok = direct.direct_env().surface;
+        let camera_events = subscribe_web_camera(&camera, direct.event_sink(), surface_tok).ok();
+        let webview_events = subscribe_web_web_view(&webview, direct.event_sink(), surface_tok).ok();
+        let video_events = subscribe_web_video(&video, direct.event_sink(), surface_tok).ok();
         let slots = ServiceSlots::builder()
             .set_value(AppSceneService::new(Arc::clone(&app_scene)))
             .set_value(CameraService::new(Arc::clone(&camera)))
@@ -105,7 +114,7 @@ impl WebHostServices {
             registry: HostServiceRegistry::new(), direct, slots, app_scene, camera, _camera_events: camera_events, clipboard, system_env,
             #[cfg(target_arch = "wasm32")]
             _system_env_events,
-            webview, video, pending_inspector: Mutex::new(None), inspector_wake: Mutex::new(None),
+            webview, _webview_events: webview_events, video, _video_events: video_events, pending_inspector: Mutex::new(None), inspector_wake: Mutex::new(None),
         })
     }
 
@@ -180,8 +189,8 @@ impl WebHostBridgeOwner {
 impl OwnedHostBridge for WebHostBridgeOwner {
     fn cancel_before_drop(&mut self) { let _ = self.services.cancel_pending(); self.services.notify_surface_teardown(); }
     fn register_web_systems(&self, backend: &mut nativeview_backend_web::WebBackend) {
-        backend.table_registry_mut().register(self.services.webview().table_system());
-        backend.table_registry_mut().register(self.services.video().table_system());
+        backend.table_registry_mut().register(WebViewWebSystem);
+        backend.table_registry_mut().register(VideoWebSystem);
     }
 }
 

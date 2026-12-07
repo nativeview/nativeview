@@ -1,8 +1,10 @@
 //! `WebTableSystem` DOM & zero-reload SSR presentation adapter for [`VideoPlayer`] (`nv.video_player`).
+//!
+//! Renders `<video playsinline data-nv-video-session="N">` elements and dispatches bubbling
+//! [`VIDEO_BIND_EVENT`] on connect/retag so the browser video host (`js/host.js`) binds the
+//! session, adopts matching SSR `src` without reloading, and releases removed elements.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
-
+use nativeview_abi::format_u32_ascii;
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
@@ -10,9 +12,10 @@ use nativeview_video::{
     validate_media_uri, ImageSampling, MediaUriSchemePolicy, VideoPlayer, VideoResizeMode,
 };
 
-use crate::shared::WebVideoShared;
-
-static NEXT_SYSTEM_ID: AtomicU64 = AtomicU64::new(1);
+/// Bubbling DOM event dispatched on `<video>` elements to ask the JS host to (re)bind them.
+pub const VIDEO_BIND_EVENT: &str = "nvvideoplayer";
+/// DOM attribute naming a `<video>` element's session id (`0` = unbound).
+pub const VIDEO_SESSION_ATTR: &str = "data-nv-video-session";
 
 const FIT_SAMPLING_INLINE_CSS: [[&str; 2]; 3] = [
     ["object-fit:contain;", "object-fit:contain;image-rendering:pixelated;"],
@@ -31,52 +34,31 @@ const fn video_inline_css(fit: VideoResizeMode, sampling: ImageSampling) -> &'st
     FIT_SAMPLING_INLINE_CSS[fit as usize][matches!(sampling, ImageSampling::Nearest) as usize]
 }
 
-/// `WebTableSystem` plugin for [`VideoPlayer`] (`nv.video_player`, 0 commands, 0 table events).
+/// Zero-state `WebTableSystem` plugin for [`VideoPlayer`] (`nv.video_player`, 0 commands, 0 table events).
 ///
-/// Shares a per-surface [`WebVideoShared`] registry with [`crate::WebVideo`]:
-/// - `write_ssr_attrs` emits `playsinline`, `controls`, validated `poster`, and validated `src`
-///   from `initial_src` strictly when `session_id == 0`.
-/// - `commit_node` updates `controls`, validated `poster`, and `object-fit` inline CSS, and NEVER
-///   writes `src` (preserving zero-reload SSR hydration).
-/// - `sync_connected` binds the `<video>` element to `session_id`, adopting matching SSR `src`
-///   without reloading and synthesizing `ready` if `readyState >= 1`.
-pub struct VideoWebSystem {
-    system_id: u64,
-    shared: Arc<WebVideoShared>,
-}
-
-impl Default for VideoWebSystem {
-    fn default() -> Self {
-        Self::new(Arc::new(WebVideoShared::new()))
-    }
-}
+/// - `write_ssr_attrs` emits `playsinline`, `controls`, validated `poster`, `data-nv-video-session`,
+///   and validated `src` from `initial_src` strictly when `session_id == 0`.
+/// - `commit_node` updates `controls`, validated `poster`, `data-nv-video-session`, and `object-fit`
+///   inline CSS, and NEVER writes `src` (preserving zero-reload SSR hydration).
+/// - `sync_connected` / `sync_retagged_element` dispatches bubbling [`VIDEO_BIND_EVENT`] so
+///   `js/host.js` binds the `<video>` element to its session and adopts matching SSR `src`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct VideoWebSystem;
 
 impl VideoWebSystem {
-    /// Creates a [`VideoWebSystem`] wired to the per-surface [`WebVideoShared`] registry.
-    #[must_use]
-    pub fn new(shared: Arc<WebVideoShared>) -> Self {
-        let system_id = loop {
-            let id = NEXT_SYSTEM_ID.fetch_add(1, Ordering::Relaxed);
-            if id != 0 {
-                break id;
-            }
-        };
-        Self { system_id, shared }
-    }
-
     #[must_use]
     #[inline]
-    pub fn shared(&self) -> &Arc<WebVideoShared> {
-        &self.shared
+    pub const fn new() -> Self {
+        Self
     }
-}
 
-impl Drop for VideoWebSystem {
-    fn drop(&mut self) {
-        #[cfg(target_arch = "wasm32")]
-        crate::wasm_impl::detach_system(self.system_id, &self.shared);
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = (self.system_id, &self.shared);
+    #[cfg(target_arch = "wasm32")]
+    fn request_bind(el: &web_sys::Element) {
+        let init = web_sys::EventInit::new();
+        init.set_bubbles(true);
+        if let Ok(event) = web_sys::Event::new_with_event_init_dict(VIDEO_BIND_EVENT, &init) {
+            let _ = el.dispatch_event(&event);
+        }
     }
 }
 
@@ -90,10 +72,7 @@ impl WebTableSystem for VideoWebSystem {
     }
 
     fn capabilities(&self) -> WebTableCaps {
-        WebTableCaps::TAG
-            | WebTableCaps::SSR_ATTRS
-            | WebTableCaps::INLINE_CSS
-            | WebTableCaps::REMOVE_NODE
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::INLINE_CSS
     }
 
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
@@ -111,10 +90,14 @@ impl WebTableSystem for VideoWebSystem {
         if let Ok(poster) = validate_media_uri(row.poster_uri(), MediaUriSchemePolicy::Web) {
             write_attr("poster", poster, out);
         }
-        if row.session_id() == 0
-            && let Ok(src) = validate_media_uri(row.initial_src(), MediaUriSchemePolicy::Web)
-        {
-            write_attr("src", src, out);
+        let sid = row.session_id();
+        if sid == 0 {
+            if let Ok(src) = validate_media_uri(row.initial_src(), MediaUriSchemePolicy::Web) {
+                write_attr("src", src, out);
+            }
+        } else {
+            let mut buf = [0u8; 10];
+            write_attr(VIDEO_SESSION_ATTR, format_u32_ascii(sid, &mut buf), out);
         }
     }
 
@@ -147,37 +130,24 @@ impl WebTableSystem for VideoWebSystem {
         } else {
             ctx.remove_attr(node, "poster");
         }
+        let sid = row.session_id();
+        if sid == 0 {
+            ctx.remove_attr(node, VIDEO_SESSION_ATTR);
+        } else {
+            let mut buf = [0u8; 10];
+            ctx.set_attr(node, VIDEO_SESSION_ATTR, format_u32_ascii(sid, &mut buf));
+        }
         ctx.request_connected_sync(node);
     }
 
-    fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        #[cfg(target_arch = "wasm32")]
-        crate::wasm_impl::detach_node(self.system_id, node.raw(), &self.shared);
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = (self.system_id, node);
-    }
-
-    fn reset(&self) {
-        #[cfg(target_arch = "wasm32")]
-        crate::wasm_impl::detach_system(self.system_id, &self.shared);
+    #[cfg(target_arch = "wasm32")]
+    fn sync_retagged_element(&self, _store: &NodeStore, _node: NodeId, el: &web_sys::Element) {
+        Self::request_bind(el);
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        self.sync_connected(store, node, el);
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn sync_connected(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
-        if let Some(row) = store.try_row::<VideoPlayer>(node) {
-            crate::wasm_impl::sync_connected_element(
-                self.system_id,
-                node.raw(),
-                el,
-                row.session_id(),
-                &self.shared,
-            );
-        }
+    fn sync_connected(&self, _store: &NodeStore, _node: NodeId, el: &web_sys::Element) {
+        Self::request_bind(el);
     }
 }
 
@@ -186,7 +156,7 @@ mod sampling_tests {
     use super::*;
     use nativeview_backend_web::WebBackend;
     use nativeview_engine::StoreBackend;
-    use nativeview_store::{ChangeSet, NodeStore};
+    use nativeview_store::{ChangeSet, NodeId, NodeStore};
 
     #[test]
     fn video_web_system_emits_pixelated_css_only_for_nearest_sampling() {
@@ -225,10 +195,10 @@ mod sampling_tests {
         };
 
         let mut web = WebBackend::new();
-        web.table_registry_mut().register(VideoWebSystem::default());
+        web.table_registry_mut().register(VideoWebSystem);
         web.commit(&store, &changes).expect("commit nearest");
         let mut css = String::new();
-        VideoWebSystem::default().write_inline_css(&store, node, &mut css);
+        VideoWebSystem.write_inline_css(&store, node, &mut css);
         assert_eq!(css, "object-fit:contain;image-rendering:pixelated;");
         let html = web.render_html(&store);
         assert!(html.contains("image-rendering:pixelated;"), "{html}");

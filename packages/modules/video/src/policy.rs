@@ -12,6 +12,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::C,
             path: "packages/modules/video/apple/Sources/NativeViewVideoAppleCore/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::JavaScript,
+            path: "packages/modules/video/web/js/",
+        },
     ];
     /// Maximum accepted media URI byte length (before trimming optional leading ASCII spaces).
     pub const VIDEO_MAX_URI_BYTES: usize = 8 * 1024;

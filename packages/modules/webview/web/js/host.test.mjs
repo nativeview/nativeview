@@ -1,0 +1,242 @@
+// Behaviour of `webview/web/js/host.js` on Node with stubbed `HTMLIFrameElement`, `document`,
+// `window`, and `MutationObserver` (run by `nativeview-codegen`'s `web_host_js_typecheck`).
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, test } from 'node:test';
+
+import {
+  WEBVIEW_BIND_EVENT,
+  WEBVIEW_INITIAL_URL_ATTR,
+  WEBVIEW_SESSION_ATTR,
+  clampMessageBody,
+  createWebViewHost,
+  validateWebViewUrl,
+} from './host.js';
+import { NvWebviewPolicy } from './nv_webview_policy.generated.js';
+
+const S = Object.freeze({ Ok: 0, Unsupported: -2, PermissionDenied: -3, InvalidArg: -4, NotFound: -5, InternalError: -9 });
+const rt = Object.freeze({
+  ...S,
+  fail: (code, message) => Object.assign(new Error(message), { code }),
+  fromDomError: (_err, fallback) => Object.assign(new Error('dom'), { code: fallback }),
+});
+const A = 1n | (1n << 32n);
+const B = 2n | (1n << 32n);
+
+class CountingTarget extends EventTarget {
+  constructor() {
+    super();
+    this.liveListeners = 0;
+  }
+  addEventListener(type, fn, opts) {
+    this.liveListeners += 1;
+    super.addEventListener(type, fn, opts);
+  }
+  removeEventListener(type, fn, opts) {
+    this.liveListeners -= 1;
+    super.removeEventListener(type, fn, opts);
+  }
+}
+
+class FakeIframeElement extends CountingTarget {
+  constructor(attrs = {}) {
+    super();
+    this.attrs = new Map(Object.entries(attrs));
+    this.isConnected = true;
+    this.srcWrites = [];
+    this.srcdocWrites = [];
+    this.posted = [];
+    this.reloads = 0;
+    this.contentWindow = {
+      postMessage: (msg, origin) => { this.posted.push([msg, origin]); },
+      location: { reload: () => { this.reloads += 1; } },
+    };
+  }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  setAttribute(k, v) {
+    const s = String(v);
+    this.attrs.set(k, s);
+    if (k === 'src') this.srcWrites.push(s);
+    if (k === 'srcdoc') this.srcdocWrites.push(s);
+  }
+  removeAttribute(k) { this.attrs.delete(k); }
+  get src() { return this.attrs.get('src') ?? ''; }
+  set src(v) { this.setAttribute('src', v); }
+  get srcdoc() { return this.attrs.get('srcdoc') ?? ''; }
+  set srcdoc(v) { this.setAttribute('srcdoc', v); }
+}
+
+let doc;
+let win;
+let observers;
+let originalGlobals;
+
+beforeEach(() => {
+  doc = new CountingTarget();
+  doc.iframes = [];
+  doc.querySelector = (sel) => {
+    const m = /data-nv-webview-session="(\d+)"/.exec(sel);
+    if (!m) return null;
+    return doc.iframes.find((f) => f.getAttribute(WEBVIEW_SESSION_ATTR) === m[1]) ?? null;
+  };
+  win = new CountingTarget();
+  observers = [];
+  class FakeMutationObserver {
+    constructor(cb) { this.cb = cb; this.active = false; observers.push(this); }
+    observe() { this.active = true; }
+    disconnect() { this.active = false; }
+    trigger() { if (this.active) this.cb([], this); }
+  }
+  originalGlobals = {
+    document: Object.getOwnPropertyDescriptor(globalThis, 'document'),
+    window: Object.getOwnPropertyDescriptor(globalThis, 'window'),
+    HTMLIFrameElement: Object.getOwnPropertyDescriptor(globalThis, 'HTMLIFrameElement'),
+    MutationObserver: Object.getOwnPropertyDescriptor(globalThis, 'MutationObserver'),
+  };
+  Object.defineProperty(globalThis, 'document', { value: doc, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'window', { value: win, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'HTMLIFrameElement', { value: FakeIframeElement, configurable: true, writable: true });
+  Object.defineProperty(globalThis, 'MutationObserver', { value: FakeMutationObserver, configurable: true, writable: true });
+});
+
+afterEach(() => {
+  for (const [k, desc] of Object.entries(originalGlobals)) {
+    if (desc) Object.defineProperty(globalThis, k, desc);
+    else delete globalThis[k];
+  }
+});
+
+const recorder = () => {
+  const log = [];
+  const events = new Proxy({}, { get: (_t, name) => (...args) => { log.push([name, ...args]); return 0; } });
+  return { events, log };
+};
+const cfg = (over = {}) => ({
+  initialUrl: 'https://nv.dev/embed',
+  allowsBackForward: true,
+  javascriptEnabled: true,
+  userAgent: null,
+  ...over,
+});
+const errCode = (fn) => {
+  try { fn(); } catch (e) { return e.code; }
+  return 0;
+};
+const dispatchBind = (iframe) => {
+  const ev = new Event(WEBVIEW_BIND_EVENT);
+  Object.defineProperty(ev, 'target', { value: iframe });
+  doc.dispatchEvent(ev);
+};
+
+test('URL allowlist and UTF-8 message clamping enforce NvWebviewPolicy', () => {
+  assert.equal(validateWebViewUrl('  HTTPS://nv.dev/docs'), 'HTTPS://nv.dev/docs');
+  assert.equal(validateWebViewUrl('about:blank'), 'about:blank');
+  assert.equal(validateWebViewUrl('http://localhost:8080/a b'), 'http://localhost:8080/a b');
+  for (const bad of ['', '   ', 'javascript:alert(1)', 'data:text/html,hi', 'file:///etc/passwd', 'vbscript:1', '//evil.example/x', 'https://a b.com/', 'https://nv.dev/\n']) {
+    assert.equal(validateWebViewUrl(bad), null, `should reject ${JSON.stringify(bad)}`);
+  }
+  assert.equal(validateWebViewUrl(`https://nv.dev/${'a'.repeat(NvWebviewPolicy.webviewMaxUrlBytes)}`), null);
+  assert.equal(clampMessageBody('hello😀world', 7), 'hello', 'must not split 4-byte emoji');
+  assert.equal(clampMessageBody('hello😀world', 9), 'hello😀');
+});
+
+test('sandbox errors, unmounted NotFound, cross-surface oracle, and lazy window message listener', () => {
+  const { events, log } = recorder();
+  const host = createWebViewHost(events, rt);
+  assert.equal(win.liveListeners, 0, 'window message listener must stay detached when 0 sessions exist');
+
+  const caps = host.capabilities(A);
+  assert.equal(caps.supported, true);
+  assert.equal(caps.supportsPostMessage, true);
+  assert.equal(caps.supportsLoadHtml, true);
+  assert.equal(caps.supportsEvaluateScript, false);
+  assert.equal(caps.supportsHistoryQuery, false);
+
+  assert.equal(errCode(() => host.createSession(A, cfg({ initialUrl: 'data:text/html,x' }))), S.InvalidArg);
+
+  const s1 = host.createSession(A, cfg({ initialUrl: 'https://nv.dev/a' }));
+  assert.equal(win.liveListeners, 1, 'window message listener attaches lazily on first session');
+  assert.equal(log.length, 0, 'pre-mount createSession must not emit premature loadStart');
+
+  // Foreign surface gets NotFound BEFORE arg validation.
+  assert.equal(errCode(() => host.navigate(B, s1, 'javascript:alert(1)')), S.NotFound);
+  assert.equal(errCode(() => host.postMessage(B, s1, 'x'.repeat(NvWebviewPolicy.webviewMaxMessageBytes + 1))), S.NotFound);
+
+  // Unmounted session returns NotFound for postMessage, history, and evaluateScript.
+  assert.equal(errCode(() => host.postMessage(A, s1, 'hi')), S.NotFound);
+  assert.equal(errCode(() => host.goBack(A, s1)), S.NotFound);
+  assert.equal(errCode(() => host.goForward(A, s1)), S.NotFound);
+  assert.equal(errCode(() => host.evaluateScript(A, s1, '1+1', 1)), S.NotFound);
+
+  // Mount iframe with matching SSR src: zero reload!
+  const frame = new FakeIframeElement({ src: 'https://nv.dev/a', [WEBVIEW_SESSION_ATTR]: String(s1) });
+  dispatchBind(frame);
+  assert.deepEqual(frame.srcWrites, [], 'SSR-matching src must be adopted without rewriting src');
+  assert.equal(host.navigationState(A, s1).attached, true);
+  assert.equal(host.navigationState(A, s1).isLoading, false);
+
+  // Rival connected iframe cannot steal session (1-to-1 lock).
+  const rival = new FakeIframeElement({ [WEBVIEW_SESSION_ATTR]: String(s1) });
+  dispatchBind(rival);
+  assert.equal(rival.liveListeners, 0);
+
+  // Mounted sandbox-blocked ops return PermissionDenied; postMessage delivers.
+  assert.equal(errCode(() => host.goBack(A, s1)), S.PermissionDenied);
+  assert.equal(errCode(() => host.goForward(A, s1)), S.PermissionDenied);
+  assert.equal(errCode(() => host.evaluateScript(A, s1, '1+1', 2)), S.PermissionDenied);
+  host.postMessage(A, s1, 'ping');
+  assert.deepEqual(frame.posted, [['ping', '*']]);
+  assert.equal(errCode(() => host.postMessage(A, s1, 'x'.repeat(NvWebviewPolicy.webviewMaxMessageBytes + 1))), S.InvalidArg);
+
+  // Inbound window message filtered strictly by ev.source === iframe.contentWindow.
+  const foreignMsg = new Event('message');
+  Object.assign(foreignMsg, { source: {}, data: 'spoofed' });
+  win.dispatchEvent(foreignMsg);
+  const realMsg = new Event('message');
+  Object.assign(realMsg, { source: frame.contentWindow, data: { ok: true } });
+  win.dispatchEvent(realMsg);
+  assert.deepEqual(log, [['message', A, s1, '{"ok":true}']]);
+
+  // Navigate + load event updates navigation state & emits loadStart / loadEnd.
+  host.navigate(A, s1, 'https://nv.dev/b');
+  assert.equal(host.navigationState(A, s1).isLoading, true);
+  assert.deepEqual(log.at(-1), ['loadStart', A, s1, 'https://nv.dev/b']);
+  frame.dispatchEvent(new Event('load'));
+  assert.equal(host.navigationState(A, s1).isLoading, false);
+  assert.equal(host.navigationState(A, s1).progressBps, 10_000);
+  assert.deepEqual(log.at(-1), ['loadEnd', A, s1, 'https://nv.dev/b', false, false]);
+
+  // Teardown closes session, detaches listeners, and removes window message listener.
+  host.onSurfaceTeardown(A);
+  assert.equal(errCode(() => host.currentUrl(A, s1)), S.NotFound);
+  assert.equal(frame.liveListeners, 0);
+  assert.equal(win.liveListeners, 0, 'window message listener detaches when last session closes');
+  assert.ok(observers.every((o) => !o.active));
+  host.dispose();
+  assert.equal(doc.liveListeners, 0);
+});
+
+test('session-less initial URL adoption skips redundant writes and null-owner events are suppressed', () => {
+  const { events, log } = recorder();
+  const host = createWebViewHost(events, rt);
+
+  const ssrFrame = new FakeIframeElement({
+    src: 'https://nv.dev/docs',
+    [WEBVIEW_INITIAL_URL_ATTR]: 'https://nv.dev/docs',
+  });
+  dispatchBind(ssrFrame);
+  assert.deepEqual(ssrFrame.srcWrites, [], 'matching initial URL must not rewrite SSR src');
+
+  ssrFrame.setAttribute(WEBVIEW_INITIAL_URL_ATTR, 'https://nv.dev/next');
+  dispatchBind(ssrFrame);
+  assert.deepEqual(ssrFrame.srcWrites, ['https://nv.dev/next']);
+
+  const sNull = host.createSession(0n, cfg({ initialUrl: 'https://nv.dev/null' }));
+  const nullFrame = new FakeIframeElement({ [WEBVIEW_SESSION_ATTR]: String(sNull) });
+  dispatchBind(nullFrame);
+  host.navigate(0n, sNull, 'https://nv.dev/null2');
+  nullFrame.dispatchEvent(new Event('load'));
+  assert.deepEqual(log, [], 'null-owner session must never emit events');
+
+  host.dispose();
+  assert.equal(win.liveListeners, 0);
+});

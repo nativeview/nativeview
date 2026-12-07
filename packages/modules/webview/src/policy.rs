@@ -10,6 +10,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::C,
             path: "packages/modules/webview/apple/Sources/NativeViewWebViewAppleCore/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::JavaScript,
+            path: "packages/modules/webview/web/js/",
+        },
     ];
     /// Maximum accepted WebView URL byte length (after trimming optional leading ASCII spaces).
     pub const WEBVIEW_MAX_URL_BYTES: usize = 8 * 1024;

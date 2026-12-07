@@ -13,9 +13,8 @@ nativeview-store = { workspace = true }
 nativeview-video = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-js-sys = { workspace = true }
-wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["Element", "Event", "EventTarget", "HtmlMediaElement", "HtmlVideoElement", "MediaError", "TimeRanges"] }
+nativeview-hybrid-web = { workspace = true }
+web-sys = { workspace = true, features = ["Element", "Event", "EventInit"] }
 
 [dev-dependencies]
 nativeview-engine = { workspace = true }

@@ -36,13 +36,20 @@ fn classify(module: &Path, snake_names: &[String]) -> Result<WebLeaf, String> {
     let mut files = Vec::new();
     rs_files(&module.join("web/src"), &mut files);
     let mut hand_written = Vec::new();
+    let mut closure_glue = Vec::new();
     let mut generated = false;
     for f in &files {
         let src = std::fs::read_to_string(f).map_err(|e| format!("{}: {e}", f.display()))?;
         if src.contains("#[wasm_bindgen(inline_js") || src.contains("#[wasm_bindgen(module") {
             hand_written.push(f.display().to_string());
         }
+        if src.contains("wasm_bindgen::closure") {
+            closure_glue.push(f.display().to_string());
+        }
         generated |= snake_names.iter().any(|s| src.contains(&format!("export_{s}_web_host!(")));
+    }
+    if !generated && !closure_glue.is_empty() {
+        hand_written.extend(closure_glue);
     }
     match (generated, hand_written.is_empty()) {
         (true, true) => {
@@ -154,6 +161,11 @@ fn web_leaf_classifier_detects_hand_written_glue() {
     let lib = dir.join("web/src/lib.rs");
     std::fs::write(&lib, "#[wasm_bindgen(inline_js = \"export function f() {}\")]\nextern \"C\" { fn f(); }\n").unwrap();
     assert!(matches!(classify(&dir, &names), Ok(WebLeaf::HandWritten(_))));
+    std::fs::write(&lib, "use wasm_bindgen::closure::Closure;\n").unwrap();
+    assert!(
+        matches!(classify(&dir, &names), Ok(WebLeaf::HandWritten(_))),
+        "non-generated leaf using wasm_bindgen::closure must be flagged as hand-written glue"
+    );
     std::fs::write(&lib, "nativeview_clipboard::export_clipboard_web_host!(nativeview_clipboard::spec, \"/js/host.js\");\n").unwrap();
     assert!(classify(&dir, &names).is_err(), "generated binding needs a checked host module");
     std::fs::write(dir.join("web/js/host.js"), "// @ts-check\nexport const createClipboardHost = () => ({});\n").unwrap();
