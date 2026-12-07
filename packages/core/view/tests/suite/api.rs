@@ -619,8 +619,7 @@ fn reactive_anchor_fast_lane_builders_toggle_active_tab_cleanly() {
     use nativeview_tables::tables::{AnchorPlacement, AnchorSizeMatch, Responsive};
 
     let active_holder: Rc<RefCell<Option<LocalSignal<u8>>>> = Rc::new(RefCell::new(None));
-    let refs_holder: Rc<RefCell<Option<(NodeRef, NodeRef, NodeRef, NodeRef)>>> =
-        Rc::new(RefCell::new(None));
+    let refs_holder: Rc<RefCell<Option<[NodeRef; 4]>>> = Rc::new(RefCell::new(None));
     let active_out = Rc::clone(&active_holder);
     let refs_out = Rc::clone(&refs_holder);
 
@@ -631,7 +630,7 @@ fn reactive_anchor_fast_lane_builders_toggle_active_tab_cleanly() {
         let tab1_ref = use_node_ref();
         let pill_ref = use_node_ref();
         *active_out.borrow_mut() = Some(active_tab);
-        *refs_out.borrow_mut() = Some((bar_ref, tab0_ref, tab1_ref, pill_ref));
+        *refs_out.borrow_mut() = Some([bar_ref, tab0_ref, tab1_ref, pill_ref]);
 
         Node::new()
             .node_ref(bar_ref)
@@ -656,7 +655,7 @@ fn reactive_anchor_fast_lane_builders_toggle_active_tab_cleanly() {
     });
     let _ = surface.reconcile(FrameId(1));
 
-    let (bar_ref, tab0_ref, tab1_ref, pill_ref) = refs_holder.borrow().expect("refs");
+    let [bar_ref, tab0_ref, tab1_ref, pill_ref] = refs_holder.borrow().expect("refs");
     let active_tab = active_holder.borrow().expect("signal");
     let (bar, t0, t1, pill) = surface.run_in_runtime(|| {
         (
