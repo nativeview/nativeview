@@ -79,7 +79,10 @@ pub fn WebViewShowcaseApp() -> impl View {
         let _rev = host_boot.binding_revision();
         untrack(|| {
             if host_boot.peek_env().is_some() {
+                snap_boot.with_mut(|st| st.reset_webview_host_state(false));
                 query_webview_capabilities(&host_boot, &snap_boot, "Host Bound");
+            } else {
+                snap_boot.with_mut(|st| st.reset_webview_host_state(true));
             }
         });
     });
@@ -123,6 +126,7 @@ pub fn WebViewShowcaseApp() -> impl View {
                         snap_set.with_mut(|st| {
                             st.selected_preset = idx;
                             st.last_op = format!("Selected {}", preset.label);
+                            st.last_error = None;
                         });
                     },
                 ) {
@@ -420,6 +424,7 @@ pub fn WebViewShowcaseApp() -> impl View {
                                 snap_scroll_btn.with_mut(|st| {
                                     st.scrollable = !st.scrollable;
                                     st.last_op = "Toggled Scrollable".to_owned();
+                                    st.last_error = None;
                                 });
                             },
                         ) {

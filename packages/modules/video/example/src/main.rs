@@ -16,12 +16,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [flag] if flag == "--headless-smoke" => {
             let report = nativeview_video_showcase::desktop::run_video_smoke(None)?;
             println!(
-                "video-showcase headless smoke ok: non_blank={} inspector_diff={} playback_controls={} invalid_rejected={} closed={}",
+                "video-showcase headless smoke ok: non_blank={} inspector_diff={} playback_controls={} invalid_rejected={} closed={} push_events={}",
                 report.rendered_non_blank,
                 report.inspector_pixels_distinct,
                 report.playback_controls_ok,
                 report.invalid_inputs_rejected,
-                report.session_closed_cleanly
+                report.session_closed_cleanly,
+                report.push_events_delivered
             );
         }
         [flag, out] if flag == "--screenshot" => {

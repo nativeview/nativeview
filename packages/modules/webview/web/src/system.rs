@@ -26,6 +26,9 @@ pub const WEBVIEW_SESSION_ATTR: &str = "data-nv-webview-session";
 /// DOM attribute carrying a validated initial URL for a session-less `<iframe>`.
 pub const WEBVIEW_INITIAL_URL_ATTR: &str = "data-nv-webview-initial-url";
 
+const BIND_SYNC_WORDS: u32 =
+    (1u32 << WebView::SESSION_ID.word()) | (1u32 << WebView::INITIAL_URL.word());
+
 /// Zero-state `WebTableSystem` plugin for [`WebView`] (`nv.web_view`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct WebViewWebSystem;
@@ -100,7 +103,7 @@ impl WebTableSystem for WebViewWebSystem {
         ctx: &mut WebSystemCommitCtx<'_>,
         store: &NodeStore,
         node: NodeId,
-        _dirty_words: u32,
+        dirty_words: u32,
     ) {
         ctx.set_attr(node, "sandbox", WEBVIEW_SANDBOX_ATTR);
         ctx.set_attr(node, "referrerpolicy", "no-referrer");
@@ -124,8 +127,12 @@ impl WebTableSystem for WebViewWebSystem {
                 ctx.set_attr(node, "scrolling", "no");
             }
             // Note: `commit_node` NEVER calls `ctx.set_attr(node, "src", ...)` so SSR-hydrated
-            // iframes are never reloaded; Step 6 `sync_connected` dispatches `WEBVIEW_BIND_EVENT`.
-            ctx.request_connected_sync(node);
+            // iframes are never reloaded; Step 6 `sync_connected` dispatches `WEBVIEW_BIND_EVENT`
+            // only on initial commit or when `session_id` / `initial_url` changed.
+            let sync_all = dirty_words == 0 || dirty_words == u32::MAX;
+            if sync_all || (dirty_words & BIND_SYNC_WORDS) != 0 {
+                ctx.request_connected_sync(node);
+            }
         }
     }
 

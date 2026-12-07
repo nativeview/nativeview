@@ -84,6 +84,8 @@ class WebVideoHost {
     this.boundElements = new Set();
     /** @type {WeakMap<HTMLVideoElement, string>} */
     this.initialWritten = new WeakMap();
+    /** @type {WeakSet<HTMLVideoElement>} */
+    this.sessionTouched = new WeakSet();
     /** @type {MutationObserver | null} */
     this.observer = null;
     this.noSession = rt.fail(rt.NotFound, 'no such video session');
@@ -282,6 +284,7 @@ class WebVideoHost {
     s.detached = false;
     b.detachProgress();
     b.detachBase();
+    this.initialWritten.delete(b.el);
     if (this.elToSession.get(b.el) === s.id) this.elToSession.delete(b.el);
     this.boundElements.delete(b.el);
     try {
@@ -300,6 +303,7 @@ class WebVideoHost {
     const sid = this.elToSession.get(el);
     this.elToSession.delete(el);
     this.boundElements.delete(el);
+    this.initialWritten.delete(el);
     if (sid !== undefined) {
       const s = this.sessions.get(sid);
       if (s?.binding?.el === el) {
@@ -350,14 +354,22 @@ class WebVideoHost {
     }
     if (sid === 0) {
       const initialSrc = el.getAttribute(VIDEO_INITIAL_SRC_ATTR);
-      if (initialSrc) {
-        const valid = validateMediaUri(initialSrc, this.rt.utf8ByteLen);
-        if (valid !== null) {
-          const prev = this.initialWritten.get(el) ?? null;
-          const existingSrc = el.getAttribute('src');
-          const current = prev ?? (existingSrc !== null ? stripLeadingSpaces(existingSrc) : null);
-          if (current !== valid) el.src = valid;
-          this.initialWritten.set(el, valid);
+      const valid = initialSrc ? validateMediaUri(initialSrc, this.rt.utf8ByteLen) : null;
+      if (valid !== null) {
+        this.sessionTouched.delete(el);
+        const prev = this.initialWritten.get(el) ?? null;
+        const existingSrc = el.getAttribute('src');
+        const current = prev ?? (existingSrc !== null ? stripLeadingSpaces(existingSrc) : null);
+        if (current !== valid) el.src = valid;
+        this.initialWritten.set(el, valid);
+      } else {
+        const hadInitial = this.initialWritten.delete(el);
+        const hadSession = this.sessionTouched.delete(el);
+        if (prevSid !== undefined || hadInitial || hadSession) {
+          if (el.getAttribute('src') !== null) {
+            el.removeAttribute('src');
+            el.load();
+          }
         }
       }
       return;
@@ -406,6 +418,7 @@ class WebVideoHost {
     s.detached = false;
     this.elToSession.set(el, sid);
     this.boundElements.add(el);
+    this.sessionTouched.add(el);
     this.syncObserver();
 
     if (synthesizeReady) {

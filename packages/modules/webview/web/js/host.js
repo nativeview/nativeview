@@ -171,6 +171,8 @@ class WebWebViewHost {
     this.boundIframes = new Set();
     /** @type {WeakMap<HTMLIFrameElement, IframeContent>} */
     this.initialWritten = new WeakMap();
+    /** @type {WeakSet<HTMLIFrameElement>} */
+    this.sessionTouched = new WeakSet();
     /** @type {MutationObserver | null} */
     this.observer = null;
     this.messageListenerAttached = false;
@@ -264,6 +266,7 @@ class WebWebViewHost {
     if (!m) return;
     s.mounted = null;
     m.detach();
+    this.initialWritten.delete(m.iframe);
     if (this.iframeToSession.get(m.iframe) === s.id) this.iframeToSession.delete(m.iframe);
     this.boundIframes.delete(m.iframe);
     this.syncObserver();
@@ -274,6 +277,7 @@ class WebWebViewHost {
     const sid = this.iframeToSession.get(el);
     this.iframeToSession.delete(el);
     this.boundIframes.delete(el);
+    this.initialWritten.delete(el);
     if (sid !== undefined) {
       const s = this.sessions.get(sid);
       if (s?.mounted?.iframe === el) {
@@ -293,17 +297,24 @@ class WebWebViewHost {
     }
     if (sid === 0) {
       const initialUrl = el.getAttribute(WEBVIEW_INITIAL_URL_ATTR);
-      if (initialUrl) {
-        const valid = validateWebViewUrl(initialUrl, this.rt.utf8ByteLen);
-        if (valid !== null) {
-          const prev = this.initialWritten.get(el) ?? null;
-          const res = applyIframeContent(el, prev, { kind: 'src', value: valid });
-          this.initialWritten.set(el, res.written);
+      const valid = initialUrl ? validateWebViewUrl(initialUrl, this.rt.utf8ByteLen) : null;
+      if (valid !== null) {
+        this.sessionTouched.delete(el);
+        const prev = this.initialWritten.get(el) ?? null;
+        const res = applyIframeContent(el, prev, { kind: 'src', value: valid });
+        this.initialWritten.set(el, res.written);
+      } else {
+        const hadInitial = this.initialWritten.delete(el);
+        const hadSession = this.sessionTouched.delete(el);
+        if (prevSid !== undefined || hadInitial || hadSession) {
+          if (el.getAttribute('srcdoc') !== null) el.removeAttribute('srcdoc');
+          if (el.getAttribute('src') !== null) el.removeAttribute('src');
         }
       }
       return;
     }
 
+    this.initialWritten.delete(el);
     const s = this.sessions.get(sid);
     if (!s) return;
 
@@ -339,6 +350,7 @@ class WebWebViewHost {
       };
       this.iframeToSession.set(el, sid);
       this.boundIframes.add(el);
+      this.sessionTouched.add(el);
       this.syncObserver();
     }
 

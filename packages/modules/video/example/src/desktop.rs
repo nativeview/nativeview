@@ -5,10 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use nativeview_abi::{
-    get_direct_host_ops, FrameId, NvDirectHostEnv, NvModStatus, OwnedHostOps, SurfaceId,
-    SurfaceToken,
-};
+use nativeview_abi::{FrameId, NvModStatus, OwnedHostOps, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_skia::SkiaBackend;
 use nativeview_backend_skia_desktop::{
@@ -22,6 +19,7 @@ use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
 use nativeview_video::{
     box_video_host_ops, MemoryVideo, NvModVideoHostOps, VideoPlaybackState,
 };
+use nv_runtime::direct::DirectHostPump;
 use nv_runtime::nv_runtime_direct_event_sink;
 
 use crate::app::VideoShowcaseApp;
@@ -30,16 +28,6 @@ use crate::app::VideoShowcaseApp;
 pub const WINDOW_WIDTH: u32 = 780;
 /// Default desktop window height in logical pixels.
 pub const WINDOW_HEIGHT: u32 = 800;
-
-/// Returns a Direct-FFI host environment bound to the process global ops table.
-#[must_use]
-pub fn video_direct_host_env() -> NvDirectHostEnv {
-    NvDirectHostEnv {
-        surface: SurfaceToken::new(SurfaceId::ROOT, 1),
-        get_host_ops: Some(get_direct_host_ops),
-        ..NvDirectHostEnv::EMPTY
-    }
-}
 
 /// Pure-spec [`DesktopHostBridge`] registering [`MemoryVideo`] into the process Direct-FFI
 /// ops table (`NV_MOD_VIDEO_SERVICE_ID = 0x001C`) and unregistering cleanly on drop.
@@ -99,13 +87,14 @@ pub struct VideoSmokeReport {
     pub playback_controls_ok: bool,
     pub invalid_inputs_rejected: bool,
     pub session_closed_cleanly: bool,
+    pub push_events_delivered: bool,
 }
 
-fn read_video_error_text(app: &ReactiveRuntimeApp) -> Result<String, String> {
+fn read_video_text(app: &ReactiveRuntimeApp, test_id: &str) -> Result<String, String> {
     let store = app.surface().store();
     let id = store
-        .find_by_test_id("video-error-readout")
-        .ok_or_else(|| "missing video-error-readout".to_owned())?;
+        .find_by_test_id(test_id)
+        .ok_or_else(|| format!("missing {test_id}"))?;
     Ok(store
         .try_row::<TextContent>(id)
         .map(|row| row.text().to_owned())
@@ -113,8 +102,8 @@ fn read_video_error_text(app: &ReactiveRuntimeApp) -> Result<String, String> {
 }
 
 /// Executes a headless CPU-Skia verification pass against [`VideoDesktopBridge`], verifying
-/// non-blank paint, cropped inspector-card pixel diffs, playback controls, invalid URI & rate
-/// rejections (`InvalidArg`), and clean session closure.
+/// non-blank paint, cropped inspector-card pixel diffs, playback controls, live push events,
+/// invalid URI & rate rejections (`InvalidArg`), and clean session closure.
 pub fn run_video_smoke(screenshot_path: Option<&Path>) -> Result<VideoSmokeReport, String> {
     let clear = ThemeConfig::new(AppBrand::Default)
         .resolve(Appearance::DARK)
@@ -126,11 +115,13 @@ pub fn run_video_smoke(screenshot_path: Option<&Path>) -> Result<VideoSmokeRepor
         playback_controls_ok,
         invalid_inputs_rejected,
         session_closed_cleanly,
+        push_events_delivered,
     ) = {
         let bridge = VideoDesktopBridge::try_new()
             .map_err(|st| format!("VideoDesktopBridge register_global failed: {st:?}"))?;
+        let mut pump = DirectHostPump::new();
         let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, VideoShowcaseApp::new);
-        let _ = app.bind_direct_host_sync(Some(video_direct_host_env()));
+        let _ = app.bind_direct_host_sync(Some(pump.env()));
 
         let mut skia = SkiaBackend::new();
         let root_shot = render_node_interior(
@@ -169,6 +160,7 @@ pub fn run_video_smoke(screenshot_path: Option<&Path>) -> Result<VideoSmokeRepor
         press_test_id(app.surface_mut(), "btn-toggle-looping")?;
         press_test_id(app.surface_mut(), "btn-rate-150")?;
         press_test_id(app.surface_mut(), "fit-cover")?;
+        let _ = pump.drain(&mut app);
 
         let mid_card = render_node_interior(
             app.surface_mut(),
@@ -181,6 +173,9 @@ pub fn run_video_smoke(screenshot_path: Option<&Path>) -> Result<VideoSmokeRepor
             2,
         )?;
         let inspector_pixels_distinct = mid_card.rgba != initial_card.rgba;
+        let events_text = read_video_text(&app, "video-events-readout")?;
+        let push_events_delivered =
+            events_text.contains("Push Events:") && !events_text.contains("Push Events: 0");
 
         let playback_controls_ok = bridge.backend().session_info(1).is_some_and(|info| {
             info.snapshot.state == VideoPlaybackState::Playing
@@ -203,7 +198,7 @@ pub fn run_video_smoke(screenshot_path: Option<&Path>) -> Result<VideoSmokeRepor
             "video-inspector-card",
             2,
         )?;
-        let js_err = read_video_error_text(&app)?;
+        let js_err = read_video_text(&app, "video-error-readout")?;
 
         press_test_id(app.surface_mut(), "btn-rate-zero")?;
         let _ = render_node_interior(
@@ -216,12 +211,13 @@ pub fn run_video_smoke(screenshot_path: Option<&Path>) -> Result<VideoSmokeRepor
             "video-inspector-card",
             2,
         )?;
-        let rate_err = read_video_error_text(&app)?;
+        let rate_err = read_video_text(&app, "video-error-readout")?;
         let invalid_inputs_rejected =
             js_err.contains("InvalidArg") && rate_err.contains("InvalidArg");
 
         press_test_id(app.surface_mut(), "btn-pause")?;
         press_test_id(app.surface_mut(), "btn-close-session")?;
+        let _ = pump.drain(&mut app);
         let _ = render_node_interior(
             app.surface_mut(),
             &mut skia,
@@ -240,6 +236,7 @@ pub fn run_video_smoke(screenshot_path: Option<&Path>) -> Result<VideoSmokeRepor
             playback_controls_ok,
             invalid_inputs_rejected,
             session_closed_cleanly,
+            push_events_delivered,
         )
     };
 
@@ -247,9 +244,10 @@ pub fn run_video_smoke(screenshot_path: Option<&Path>) -> Result<VideoSmokeRepor
         || !playback_controls_ok
         || !invalid_inputs_rejected
         || !session_closed_cleanly
+        || !push_events_delivered
     {
         return Err(format!(
-            "video smoke invariant failed: inspector_diff={inspector_pixels_distinct} playback={playback_controls_ok} invalid={invalid_inputs_rejected} closed={session_closed_cleanly}"
+            "video smoke invariant failed: inspector_diff={inspector_pixels_distinct} playback={playback_controls_ok} invalid={invalid_inputs_rejected} closed={session_closed_cleanly} push_events={push_events_delivered}"
         ));
     }
 
@@ -271,6 +269,7 @@ pub fn run_video_smoke(screenshot_path: Option<&Path>) -> Result<VideoSmokeRepor
         playback_controls_ok,
         invalid_inputs_rejected,
         session_closed_cleanly,
+        push_events_delivered,
     })
 }
 

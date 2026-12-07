@@ -7,12 +7,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{FrameId, NvModStatus, SurfaceId, SurfaceToken};
+use nativeview_abi::{FrameId, NvModStatus, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_backend_skia_desktop::press_test_id;
 use nativeview_backend_web::{SsrDocumentOptions, WebBackend};
-use nativeview_engine::{RuntimeApp, WakeBridge};
+use nativeview_engine::RuntimeApp;
 use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 use nativeview_webview::{
@@ -21,7 +21,7 @@ use nativeview_webview::{
 use nativeview_webview_showcase::app::WebViewShowcaseApp;
 use nativeview_webview_showcase::desktop::WebViewDesktopBridge;
 use nativeview_webview_web::install_webview_web;
-use nv_runtime::direct::{next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding};
+use nv_runtime::direct::DirectHostPump;
 
 static HEADLESS_WEBVIEW_LOCK: Mutex<()> = Mutex::new(());
 
@@ -57,28 +57,21 @@ fn headless_direct_ffi_exercises_all_webview_ops_push_events_and_table_mutations
     })));
     let bridge = WebViewDesktopBridge::try_with_backend(Arc::clone(&memory))
         .expect("register webview Direct-FFI ops");
-    let surface_token = SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen());
-    let (binding, _) = DirectSurfaceBinding::new(surface_token, Arc::new(WakeBridge::new()));
-    let mut drain_scratch = DirectDrainScratch::default();
+    let mut pump = DirectHostPump::new();
 
     let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, WebViewShowcaseApp::new);
-    let _ = app.bind_direct_host_sync(Some(binding.env()));
+    let _ = app.bind_direct_host_sync(Some(pump.env()));
 
     let mut headless = HeadlessBackend::new();
     let mut frame = 1u64;
-    let mut flush = |app: &mut ReactiveRuntimeApp| {
-        let _ = binding.queue().drain_with(
-            &mut drain_scratch,
-            app,
-            |a, req_id, status, payload| a.dispatch_direct_completion(req_id, status, payload),
-            |a, svc_id, ev_id, flags, payload| a.dispatch_direct_event(svc_id, ev_id, flags, payload),
-        );
+    let mut flush = |app: &mut ReactiveRuntimeApp, pump: &mut DirectHostPump| {
+        let _ = pump.drain(app);
         app.surface_mut()
             .commit_to(FrameId(frame), &mut headless)
             .expect("commit frame");
         frame += 1;
     };
-    flush(&mut app);
+    flush(&mut app, &mut pump);
 
     // 1. Capabilities auto-queried on host bind and nv.web_view starts in SSR bootstrap mode.
     assert!(node_text(&app, "webview-capabilities-readout").contains("supported=true"));
@@ -100,7 +93,7 @@ fn headless_direct_ffi_exercises_all_webview_ops_push_events_and_table_mutations
 
     // 2. Create session -> nv.web_view table updates session_id and receives load_start/load_end.
     press_test_id(app.surface_mut(), "btn-create-session").expect("create session");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(node_text(&app, "badge-session"), "Session: #1");
     assert_eq!(
         node_text(&app, "webview-current-url-readout"),
@@ -118,7 +111,7 @@ fn headless_direct_ffi_exercises_all_webview_ops_push_events_and_table_mutations
     // 3. Navigate to about:blank, load_html, go_back, go_forward.
     press_test_id(app.surface_mut(), "preset-about").expect("select about:blank");
     press_test_id(app.surface_mut(), "btn-navigate").expect("navigate about:blank");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(
         node_text(&app, "webview-current-url-readout"),
         "Current URL: about:blank"
@@ -126,14 +119,14 @@ fn headless_direct_ffi_exercises_all_webview_ops_push_events_and_table_mutations
     assert!(node_text(&app, "webview-nav-readout").contains("back=true"));
 
     press_test_id(app.surface_mut(), "btn-load-html").expect("load html");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(
         node_text(&app, "webview-current-url-readout"),
         "Current URL: https://nativeview.org/sandbox"
     );
 
     press_test_id(app.surface_mut(), "btn-go-back").expect("go back");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(
         node_text(&app, "webview-current-url-readout"),
         "Current URL: about:blank"
@@ -141,7 +134,7 @@ fn headless_direct_ffi_exercises_all_webview_ops_push_events_and_table_mutations
     assert!(node_text(&app, "webview-nav-readout").contains("fwd=true"));
 
     press_test_id(app.surface_mut(), "btn-go-forward").expect("go forward");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(
         node_text(&app, "webview-current-url-readout"),
         "Current URL: https://nativeview.org/sandbox"
@@ -150,24 +143,41 @@ fn headless_direct_ffi_exercises_all_webview_ops_push_events_and_table_mutations
     // 4. Disable back/forward policy -> go_back surfaces exact PermissionDenied.
     press_test_id(app.surface_mut(), "btn-toggle-bf").expect("disable back/forward");
     press_test_id(app.surface_mut(), "btn-go-back").expect("blocked go back");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(
         node_text(&app, "webview-error-readout"),
         "Error: PermissionDenied"
     );
     press_test_id(app.surface_mut(), "btn-toggle-bf").expect("re-enable back/forward");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
 
-    // 5. Blocked URLs (`javascript:alert(1)` and `file:///etc/passwd`) surface exact InvalidArg.
+    // 5. Blocked URLs (`javascript:alert(1)` and `file:///etc/passwd`) surface exact InvalidArg,
+    //    and failed create_session leaves active session #1 intact.
     press_test_id(app.surface_mut(), "preset-js").expect("select javascript:");
     press_test_id(app.surface_mut(), "btn-navigate").expect("navigate blocked js");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(node_text(&app, "webview-error-readout"), "Error: InvalidArg");
 
     press_test_id(app.surface_mut(), "preset-file").expect("select file://");
+    flush(&mut app, &mut pump);
+    assert_eq!(
+        node_text(&app, "webview-error-readout"),
+        "Error: none",
+        "local preset toggle must clear stale error readout"
+    );
     press_test_id(app.surface_mut(), "btn-navigate").expect("navigate blocked file");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(node_text(&app, "webview-error-readout"), "Error: InvalidArg");
+
+    press_test_id(app.surface_mut(), "btn-create-session").expect("failed create_session");
+    flush(&mut app, &mut pump);
+    assert_eq!(node_text(&app, "webview-error-readout"), "Error: InvalidArg");
+    assert_eq!(
+        node_text(&app, "badge-session"),
+        "Session: #1",
+        "failed create_session must leave active session intact"
+    );
+    assert_eq!(memory.session_count(), 1);
 
     // 6. post_message, inbound page message push event, and async evaluate_script.
     press_test_id(app.surface_mut(), "btn-post-message").expect("post message");
@@ -175,7 +185,7 @@ fn headless_direct_ffi_exercises_all_webview_ops_push_events_and_table_mutations
         .emit_page_message(1, "pong:from-page")
         .expect("emit page message");
     press_test_id(app.surface_mut(), "btn-eval-script").expect("eval script");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(
         node_text(&app, "webview-eval-readout"),
         "Eval Result: eval#1:document.title"
@@ -186,7 +196,7 @@ fn headless_direct_ffi_exercises_all_webview_ops_push_events_and_table_mutations
     // 7. Async evaluate_script preserves exact NvModStatus on error.
     memory.set_script_evaluator(Some(Arc::new(|_, _| Err(NvModStatus::PermissionDenied))));
     press_test_id(app.surface_mut(), "btn-eval-script").expect("eval error");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(
         node_text(&app, "webview-error-readout"),
         "Error: PermissionDenied"
@@ -195,7 +205,7 @@ fn headless_direct_ffi_exercises_all_webview_ops_push_events_and_table_mutations
     // 8. Toggle scrollable table property + malformed push payload error surfacing.
     press_test_id(app.surface_mut(), "btn-toggle-scrollable").expect("toggle scrollable");
     let _ = app.dispatch_direct_event(NV_MOD_WEB_VIEW_SERVICE_ID, EVENT_MESSAGE, 0, &[0xFF]);
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert!(!app
         .surface()
         .store()
@@ -204,10 +214,11 @@ fn headless_direct_ffi_exercises_all_webview_ops_push_events_and_table_mutations
         .scrollable());
     assert!(node_text(&app, "webview-error-readout").contains("Malformed push event"));
 
-    // 9. Close session resets table session_id back to 0 and closes MemoryWebView session.
+    // 9. Close session resets table session_id back to 0, clears last_eval_result, and closes MemoryWebView session.
     press_test_id(app.surface_mut(), "btn-close-session").expect("close session");
-    flush(&mut app);
+    flush(&mut app, &mut pump);
     assert_eq!(node_text(&app, "badge-session"), "Session: none");
+    assert_eq!(node_text(&app, "webview-eval-readout"), "Eval Result: (none)");
     assert_eq!(memory.session_count(), 0);
     assert_eq!(
         app.surface()
@@ -218,7 +229,13 @@ fn headless_direct_ffi_exercises_all_webview_ops_push_events_and_table_mutations
         0
     );
 
+    // 10. Unbinding Direct-FFI host resets capabilities and session state.
     let _ = app.bind_direct_host_sync(None);
+    flush(&mut app, &mut pump);
+    assert_eq!(
+        node_text(&app, "webview-capabilities-readout"),
+        "Capabilities: (not queried)"
+    );
     drop(bridge);
 }
 

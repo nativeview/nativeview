@@ -21,6 +21,9 @@ pub const VIDEO_SESSION_ATTR: &str = "data-nv-video-session";
 /// DOM attribute carrying a validated initial media URI for a session-less `<video>` element.
 pub const VIDEO_INITIAL_SRC_ATTR: &str = "data-nv-video-initial-src";
 
+const BIND_SYNC_WORDS: u32 =
+    (1u32 << VideoPlayer::SESSION_ID.word()) | (1u32 << VideoPlayer::INITIAL_SRC.word());
+
 const FIT_SAMPLING_INLINE_CSS: [[&str; 2]; 3] = [
     ["object-fit:contain;", "object-fit:contain;image-rendering:pixelated;"],
     ["object-fit:cover;", "object-fit:cover;image-rendering:pixelated;"],
@@ -129,7 +132,7 @@ impl WebTableSystem for VideoWebSystem {
         ctx: &mut WebSystemCommitCtx<'_>,
         store: &NodeStore,
         node: NodeId,
-        _dirty_words: u32,
+        dirty_words: u32,
     ) {
         let Some(row) = store.try_row::<VideoPlayer>(node) else {
             return;
@@ -159,7 +162,10 @@ impl WebTableSystem for VideoWebSystem {
             ctx.set_attr(node, VIDEO_SESSION_ATTR, format_u32_ascii(sid, &mut buf));
             ctx.remove_attr(node, VIDEO_INITIAL_SRC_ATTR);
         }
-        ctx.request_connected_sync(node);
+        let sync_all = dirty_words == 0 || dirty_words == u32::MAX;
+        if sync_all || (dirty_words & BIND_SYNC_WORDS) != 0 {
+            ctx.request_connected_sync(node);
+        }
     }
 
     #[cfg(target_arch = "wasm32")]

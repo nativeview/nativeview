@@ -5,10 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use nativeview_abi::{
-    get_direct_host_ops, FrameId, NvDirectHostEnv, NvModStatus, OwnedHostOps, SurfaceId,
-    SurfaceToken,
-};
+use nativeview_abi::{FrameId, NvModStatus, OwnedHostOps, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_skia::SkiaBackend;
 use nativeview_backend_skia_desktop::{
@@ -16,12 +13,11 @@ use nativeview_backend_skia_desktop::{
     render_reactive_headless_screenshot_with_bridge, run_reactive_app_with_bridge,
     CoreHostServices, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions,
 };
-use nativeview_engine::{RuntimeApp, WakeBridge};
 use nativeview_tables::tables::TextContent;
 use nativeview_tables::TestIdExt;
 use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
 use nativeview_webview::{box_web_view_host_ops, MemoryWebView, NvModWebViewHostOps};
-use nv_runtime::direct::{next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding};
+use nv_runtime::direct::DirectHostPump;
 use nv_runtime::nv_runtime_direct_event_sink;
 
 use crate::app::WebViewShowcaseApp;
@@ -30,16 +26,6 @@ use crate::app::WebViewShowcaseApp;
 pub const WINDOW_WIDTH: u32 = 780;
 /// Default desktop window height in logical pixels.
 pub const WINDOW_HEIGHT: u32 = 780;
-
-/// Returns a Direct-FFI host environment bound to the process global ops table.
-#[must_use]
-pub fn webview_direct_host_env() -> NvDirectHostEnv {
-    NvDirectHostEnv {
-        surface: SurfaceToken::new(SurfaceId::ROOT, 1),
-        get_host_ops: Some(get_direct_host_ops),
-        ..NvDirectHostEnv::EMPTY
-    }
-}
 
 /// Pure-spec [`DesktopHostBridge`] registering [`MemoryWebView`] into the process Direct-FFI
 /// ops table (`NV_MOD_WEB_VIEW_SERVICE_ID = 0x001B`) and unregistering cleanly on drop.
@@ -103,6 +89,7 @@ pub struct WebViewSmokeReport {
     pub session_lifecycle_ok: bool,
     pub blocked_urls_rejected: bool,
     pub eval_script_ok: bool,
+    pub push_events_delivered: bool,
 }
 
 fn read_webview_node_text(app: &ReactiveRuntimeApp, test_id: &str) -> Result<String, String> {
@@ -125,15 +112,19 @@ pub fn run_webview_smoke(screenshot_path: Option<&Path>) -> Result<WebViewSmokeR
         .surface
         .base;
 
-    let (inspector_pixels_distinct, session_lifecycle_ok, blocked_urls_rejected, eval_script_ok) = {
+    let (
+        inspector_pixels_distinct,
+        session_lifecycle_ok,
+        blocked_urls_rejected,
+        eval_script_ok,
+        push_events_delivered,
+    ) = {
         let bridge = WebViewDesktopBridge::try_new()
             .map_err(|st| format!("WebViewDesktopBridge register_global failed: {st:?}"))?;
-        let surface_token = SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen());
-        let (binding, _) = DirectSurfaceBinding::new(surface_token, Arc::new(WakeBridge::new()));
-        let mut drain_scratch = DirectDrainScratch::default();
+        let mut pump = DirectHostPump::new();
 
         let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, WebViewShowcaseApp::new);
-        let _ = app.bind_direct_host_sync(Some(binding.env()));
+        let _ = app.bind_direct_host_sync(Some(pump.env()));
 
         let mut skia = SkiaBackend::new();
         let root_shot = render_node_interior(
@@ -172,14 +163,7 @@ pub fn run_webview_smoke(screenshot_path: Option<&Path>) -> Result<WebViewSmokeR
         press_test_id(app.surface_mut(), "btn-go-forward")?;
         press_test_id(app.surface_mut(), "btn-post-message")?;
         press_test_id(app.surface_mut(), "btn-eval-script")?;
-        let _ = binding.queue().drain_with(
-            &mut drain_scratch,
-            &mut app,
-            |a, req_id, status, payload| a.dispatch_direct_completion(req_id, status, payload),
-            |a, svc_id, ev_id, flags, payload| {
-                a.dispatch_direct_event(svc_id, ev_id, flags, payload)
-            },
-        );
+        let _ = pump.drain(&mut app);
 
         let mid_card = render_node_interior(
             app.surface_mut(),
@@ -194,6 +178,9 @@ pub fn run_webview_smoke(screenshot_path: Option<&Path>) -> Result<WebViewSmokeR
         let inspector_pixels_distinct = mid_card.rgba != initial_card.rgba;
         let eval_text = read_webview_node_text(&app, "webview-eval-readout")?;
         let eval_script_ok = eval_text.contains("eval#1:document.title");
+        let events_text = read_webview_node_text(&app, "webview-events-readout")?;
+        let push_events_delivered =
+            events_text.contains("Push Events:") && !events_text.contains("Push Events: 0");
 
         press_test_id(app.surface_mut(), "preset-js")?;
         press_test_id(app.surface_mut(), "btn-navigate")?;
@@ -226,6 +213,7 @@ pub fn run_webview_smoke(screenshot_path: Option<&Path>) -> Result<WebViewSmokeR
 
         let count_before_close = bridge.backend().session_count();
         press_test_id(app.surface_mut(), "btn-close-session")?;
+        let _ = pump.drain(&mut app);
         let _ = render_node_interior(
             app.surface_mut(),
             &mut skia,
@@ -245,6 +233,7 @@ pub fn run_webview_smoke(screenshot_path: Option<&Path>) -> Result<WebViewSmokeR
             session_lifecycle_ok,
             blocked_urls_rejected,
             eval_script_ok,
+            push_events_delivered,
         )
     };
 
@@ -252,9 +241,10 @@ pub fn run_webview_smoke(screenshot_path: Option<&Path>) -> Result<WebViewSmokeR
         || !session_lifecycle_ok
         || !blocked_urls_rejected
         || !eval_script_ok
+        || !push_events_delivered
     {
         return Err(format!(
-            "webview smoke invariant failed: inspector_diff={inspector_pixels_distinct} lifecycle={session_lifecycle_ok} blocked={blocked_urls_rejected} eval={eval_script_ok}"
+            "webview smoke invariant failed: inspector_diff={inspector_pixels_distinct} lifecycle={session_lifecycle_ok} blocked={blocked_urls_rejected} eval={eval_script_ok} push_events={push_events_delivered}"
         ));
     }
 
@@ -276,6 +266,7 @@ pub fn run_webview_smoke(screenshot_path: Option<&Path>) -> Result<WebViewSmokeR
         session_lifecycle_ok,
         blocked_urls_rejected,
         eval_script_ok,
+        push_events_delivered,
     })
 }
 
