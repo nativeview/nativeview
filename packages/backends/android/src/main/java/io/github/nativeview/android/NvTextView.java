@@ -3,6 +3,7 @@ package io.github.nativeview.android;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.os.Build;
 import android.text.Layout;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -20,12 +21,18 @@ import android.view.MotionEvent;
 import android.widget.TextView;
 
 import io.github.nativeview.host.ClipGeometry;
+import io.github.nativeview.host.FontVariations;
+import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.ParagraphSlabs;
+import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.SceneSemantics.TextStyle;
 import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
+
+import java.nio.ByteBuffer;
+import java.util.Objects;
 
 /**
  * {@link TextView} subclass that reuses off-main-thread measured {@link StaticLayout} instances
@@ -51,6 +58,8 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
     private int lastLetterSpacingBits;
     private int lastAlign = Integer.MIN_VALUE;
     private int lastBaseDir = Integer.MIN_VALUE;
+    private int lastFontVarRes;
+    private String lastFontVarSettings;
     private float resolvedFontSizeDp;
     private int resolvedFontWeight = 400;
     private boolean resolvedItalic;
@@ -74,7 +83,14 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
     }
     @Override public void draw(Canvas canvas) { clipHelper.draw(this, canvas, 0f, 0f, superDraw); }
 
+    int lastFontVarRes() { return lastFontVarRes; }
+
     boolean applyTextStyleIfChanged(TextStyle st, int layoutDir, float fontScale) {
+        return applyTextStyleIfChanged(st, layoutDir, fontScale, null, null);
+    }
+
+    boolean applyTextStyleIfChanged(
+            TextStyle st, int layoutDir, float fontScale, SceneReader s, FrameHost surface) {
         final int argb = Rgba.toArgb(st.color);
         final float effScale = Float.isFinite(fontScale) && fontScale > 0f ? fontScale : 1f;
         final float scaledDip = st.fontSize * effScale;
@@ -113,12 +129,38 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
             resolvedLetterSpacing = st.letterSpacing;
             layoutChanged = true;
         }
+        if (applyFontVariationsIfChanged(st.fontVariations, s, surface)) {
+            layoutChanged = true;
+        }
         if (applyParagraphLayoutIfChanged(st.align, baseDir)) {
             layoutChanged = true;
         }
         styleInitialized = true;
         if (layoutChanged) clearHandedOffLayout();
         return layoutChanged;
+    }
+
+    private boolean applyFontVariationsIfChanged(int fvRes, SceneReader s, FrameHost surface) {
+        if (fvRes == 0) {
+            if (lastFontVarRes == 0 && lastFontVarSettings == null) return false;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setFontVariationSettings(null);
+            lastFontVarRes = 0;
+            lastFontVarSettings = null;
+            return true;
+        }
+        if (surface == null) return false;
+        if (styleInitialized && lastFontVarRes == fvRes && (s == null || !s.isResourceDirty(fvRes))) {
+            return false;
+        }
+        final ByteBuffer raw = surface.resource(fvRes);
+        final FontVariations fv = raw != null && FontVariations.KIND.equals(surface.resourceKind())
+                ? FontVariations.decode(raw) : null;
+        final String next = fv != null ? fv.toAndroidSettings() : null;
+        lastFontVarRes = fvRes;
+        if (Objects.equals(lastFontVarSettings, next)) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setFontVariationSettings(next);
+        lastFontVarSettings = next;
+        return true;
     }
 
     boolean applyParagraphLayoutIfChanged(int align, int baseDir) {
@@ -142,6 +184,7 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
     private boolean canUseHandoffGeometry() {
         return !isTextSelectable()
                 && plainTextMode
+                && lastFontVarSettings == null
                 && getMaxLines() == Integer.MAX_VALUE
                 && getPaddingLeft() == 0 && getPaddingRight() == 0
                 && getPaddingTop() == 0 && getPaddingBottom() == 0;
@@ -177,6 +220,7 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
         styleInitialized = false;
         lastAlign = Integer.MIN_VALUE;
         lastBaseDir = Integer.MIN_VALUE;
+        lastFontVarRes = 0;
         clearHandedOffLayout();
     }
 

@@ -1,13 +1,18 @@
 package io.github.nativeview.android
 
 import android.graphics.Color as AndroidColor
+import android.graphics.ColorSpace as AndroidColorSpace
 import android.view.View
 import android.widget.TextView
+import io.github.nativeview.host.BackgroundFill
+import io.github.nativeview.host.FontVariations
 import io.github.nativeview.host.generated.NvTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.nio.ByteBuffer
 
 /** `NvSceneRenderer` / `NvViewStyle` paragraph styling and text selection (Robolectric). */
 class NvRendererTextStyleTest : RendererTestBase() {
@@ -119,5 +124,91 @@ class NvRendererTextStyleTest : RendererTestBase() {
         apply(s3)
         assertFalse("node 5 switches to NONE", label.isTextSelectable)
         assertTrue("pressable node transitioning TEXT -> NONE keeps isClickable=true", label.isClickable)
+    }
+
+    @Test
+    fun fontVariationsApplyInheritResetAndUpdateOnDirtyResource() {
+        val fv1 = FontVariations.of(
+            intArrayOf(FontVariations.TAG_WGHT, FontVariations.TAG_OPSZ),
+            floatArrayOf(650f, 24f),
+        )
+        host.resources[10] = ByteBuffer.wrap(fv1.encode())
+        host.resourceKinds[10] = FontVariations.KIND
+
+        val s1 = scene(1).also {
+            val typo = it.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+            it.set(typo, 2, NvTables.Typography.FONT_VARIATIONS, 10)
+            // Node 3 inherits 10 from parent 2; node 5 explicitly resets to 0.
+            it.set(typo, 5, NvTables.Typography.FONT_VARIATIONS, 0)
+        }
+        apply(s1)
+        val title = view(s1, 3) as TextView
+        val label = view(s1, 5) as TextView
+        assertEquals("'opsz' 24, 'wght' 650", title.fontVariationSettings)
+        assertNull("explicit 0 resets inherited font variations", label.fontVariationSettings)
+
+        // Rewrite resource 10 in place via dirty_resources without dirtying node 3.
+        val fv2 = FontVariations.of(intArrayOf(FontVariations.TAG_WGHT), floatArrayOf(800f))
+        host.resources[10] = ByteBuffer.wrap(fv2.encode())
+        val s2 = scene(2).also {
+            val typo = it.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+            it.set(typo, 2, NvTables.Typography.FONT_VARIATIONS, 10)
+            it.set(typo, 5, NvTables.Typography.FONT_VARIATIONS, 0)
+            it.dirty = IntArray(0)
+            it.dirtyResources.add(10)
+        }
+        apply(s2)
+        assertEquals("'wght' 800", title.fontVariationSettings)
+        assertNull(label.fontVariationSettings)
+
+        // Clearing resource id on parent 2 resets node 3 to null.
+        val s3 = scene(3).also {
+            val typo = it.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+            it.set(typo, 2, NvTables.Typography.FONT_VARIATIONS, 0)
+            it.dirty = intArrayOf(3)
+        }
+        apply(s3)
+        assertNull("resetting font_variations clears TextView settings", title.fontVariationSettings)
+    }
+
+    @Test
+    fun wideSolidBackgroundFillAppliesWideGamutColorAndUpdatesOnDirtyResource() {
+        val p3Red = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.DISPLAY_P3, 1f, 0f, 0f, 1f)
+        host.resources[20] = ByteBuffer.wrap(p3Red.encode())
+        host.resourceKinds[20] = BackgroundFill.KIND
+
+        val s1 = scene(1).also {
+            val vis = it.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            it.set(vis, 8, NvTables.Visual.BACKGROUND_FILL, 20)
+            it.set(vis, 8, NvTables.Visual.BORDER_RADIUS, 8f)
+        }
+        apply(s1)
+        val box = view(s1, 8)
+        val bg = box.background as NvBoxViews.ContinuousBoxDrawable
+        assertTrue("WideSolid uses wide-color fill", bg.hasWideColor())
+        assertEquals(
+            AndroidColorSpace.get(AndroidColorSpace.Named.DISPLAY_P3),
+            AndroidColor.colorSpace(bg.fillColorLong),
+        )
+        assertEquals(1f, AndroidColor.red(bg.fillColorLong), 1e-3f)
+        assertEquals(0f, AndroidColor.green(bg.fillColorLong), 1e-3f)
+        assertEquals(p3Red.toSrgbArgb(), bg.fillColorArgb)
+
+        // Rewrite resource 20 in place to LinearDisplayP3 (converted to LinearExtendedSrgb).
+        val linP3 = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.LINEAR_DISPLAY_P3, 1.5f, 0.25f, 0.1f, 0.8f)
+        host.resources[20] = ByteBuffer.wrap(linP3.encode())
+        val s2 = scene(2).also {
+            val vis = it.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            it.set(vis, 8, NvTables.Visual.BACKGROUND_FILL, 20)
+            it.set(vis, 8, NvTables.Visual.BORDER_RADIUS, 8f)
+            it.dirty = IntArray(0)
+            it.dirtyResources.add(20)
+        }
+        apply(s2)
+        assertEquals(
+            AndroidColorSpace.get(AndroidColorSpace.Named.LINEAR_EXTENDED_SRGB),
+            AndroidColor.colorSpace(bg.fillColorLong),
+        )
+        assertEquals(0.8f, AndroidColor.alpha(bg.fillColorLong), 1e-2f)
     }
 }

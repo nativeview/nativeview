@@ -4,8 +4,9 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.ColorFilter;
-import android.graphics.Outline;
+import android.graphics.ColorSpace;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
@@ -23,7 +24,9 @@ import android.view.ViewParent;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
+import io.github.nativeview.host.BackgroundFill;
 import io.github.nativeview.host.ClipGeometry;
+import io.github.nativeview.host.FontVariations;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.ParagraphSlabs;
 import io.github.nativeview.host.Rgba;
@@ -34,6 +37,9 @@ import io.github.nativeview.host.SceneSemantics.TextStyle;
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
+
+import java.nio.ByteBuffer;
+import java.util.Map;
 
 /**
  * Applies the published standard tables of one node to its Android {@link View}. Per-view
@@ -46,11 +52,12 @@ final class NvViewStyle {
     /** Reusable per-view styling state. */
     static final class ViewState {
         GradientDrawable background;
-        ContinuousBoxDrawable continuousBg;
+        NvBoxViews.ContinuousBoxDrawable continuousBg;
         OutlineDrawable outline;
         RippleDrawable ripple;
         GradientDrawable rippleMask;
         ClipGeometry.ClipShape clipShape;
+        BackgroundFill bgFill;
         final NvViewA11y.Delegate a11y = new NvViewA11y.Delegate();
         /** Non-editable text selectability last applied to a {@link TextView}. */
         boolean textSelectable;
@@ -59,7 +66,8 @@ final class NvViewStyle {
         /** True when {@link NvSceneRenderer#bindFocus} has installed an {@link View.OnFocusChangeListener}. */
         boolean focusBound;
         boolean boxStyled, hasBoxDrawable, lastClipToOutline, hasRipple, lastContinuous;
-        int lastBgArgb, lastBorderArgb, lastBorderPx, lastRadiusBits, lastPaintBorderBits, lastRippleRadiusBits, lastClipPathRes;
+        int lastBgArgb, lastBorderArgb, lastBorderPx, lastRadiusBits, lastPaintBorderBits, lastRippleRadiusBits;
+        int lastClipPathRes, lastBgFillRes;
     }
 
     /**
@@ -88,7 +96,7 @@ final class NvViewStyle {
         if (row < 0) {
             if (boxView) ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(false, 0f, 0f, false);
             if (view instanceof NvBoxViews.ClipShapeTarget) ((NvBoxViews.ClipShapeTarget) view).setClipShape(null);
-            st.clipShape = null; st.lastClipPathRes = 0; st.lastContinuous = false;
+            st.clipShape = null; st.lastClipPathRes = 0; st.bgFill = null; st.lastBgFillRes = 0; st.lastContinuous = false;
             if (!skipBackgroundAndAlpha) { clearBoxBackground(view, st, paintView, preserveDefaultBackground); if (view.getAlpha() != 1f) view.setAlpha(1f); }
             st.lastRadiusBits = 0;
             clearBoxOutline(view, st);
@@ -109,11 +117,23 @@ final class NvViewStyle {
         if (clipRes == 0) {
             st.clipShape = null; st.lastClipPathRes = 0;
         } else if (surface != null && (clipRes != st.lastClipPathRes || s.isResourceDirty(clipRes))) {
-            final java.nio.ByteBuffer bytes = surface.resource(clipRes);
+            final ByteBuffer bytes = surface.resource(clipRes);
             st.clipShape = bytes != null && ClipGeometry.CLIP_PATH_KIND.equals(surface.resourceKind())
                     ? ClipGeometry.ClipShape.decode(bytes) : null;
             st.lastClipPathRes = clipRes;
         }
+        final int bgFillRes = v.u32(row, NvTables.Visual.BACKGROUND_FILL);
+        if (bgFillRes == 0) {
+            st.bgFill = null; st.lastBgFillRes = 0;
+        } else if (surface != null && (bgFillRes != st.lastBgFillRes || s.isResourceDirty(bgFillRes))) {
+            final ByteBuffer bytes = surface.resource(bgFillRes);
+            st.bgFill = bytes != null && BackgroundFill.KIND.equals(surface.resourceKind())
+                    ? BackgroundFill.decode(bytes) : null;
+            st.lastBgFillRes = bgFillRes;
+        }
+        final BackgroundFill fill = st.bgFill;
+        final boolean hasWideBg = fill != null && fill.isWideSolid() && fill.hasVisibleAlpha();
+        final int effBg = fill != null && fill.isSolid() ? fill.solidRgba : bg;
         final boolean clipsOverflow = v.u32(row, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
                 || v.u32(row, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE;
         final int outline = v.color(row, NvTables.Visual.OUTLINE_COLOR);
@@ -122,8 +142,9 @@ final class NvViewStyle {
         final boolean stroke = Rgba.a(border) != 0 && borderWidth > 0f;
         if (skipBackgroundAndAlpha) {
             st.lastRadiusBits = Float.floatToRawIntBits(radiusPx);
-        } else if (Rgba.a(bg) != 0 || stroke || radius > 0f) {
-            final int bgArgb = Rgba.toArgb(bg);
+        } else if (hasWideBg || Rgba.a(effBg) != 0 || stroke || radius > 0f) {
+            final int bgArgb = hasWideBg ? fill.toSrgbArgb() : Rgba.toArgb(effBg);
+            final long bgWide = hasWideBg ? packWideColor(fill) : 0L;
             final int borderArgb = Rgba.toArgb(border);
             final int radiusBits = Float.floatToRawIntBits(radiusPx);
             final int strokePx = stroke ? Math.max(1, Math.round(borderWidth * density)) : 0;
@@ -131,15 +152,16 @@ final class NvViewStyle {
             final int paintStrokeBits = Float.floatToRawIntBits(paintStrokePx);
             // BoxFrameLayout clips children in dispatchDraw so HWUI ViewOverlay focus rings stay unclipped.
             final boolean clipOutline = !boxView && clipsOverflow && radius > 0f;
-            if (continuous && radius > 0f) {
-                if (st.continuousBg == null) st.continuousBg = new ContinuousBoxDrawable();
+            final boolean useContinuous = continuous && radius > 0f;
+            if (useContinuous || hasWideBg) {
+                if (st.continuousBg == null) st.continuousBg = new NvBoxViews.ContinuousBoxDrawable();
                 final int drawBorderArgb = (!paintView && stroke) ? borderArgb : 0;
                 final float drawBorderPx = (!paintView && stroke) ? Math.max(1f, borderWidth * density) : 0f;
-                st.continuousBg.update(bgArgb, drawBorderArgb, drawBorderPx, radiusPx);
+                st.continuousBg.update(bgArgb, bgWide, hasWideBg, drawBorderArgb, drawBorderPx, radiusPx, useContinuous);
                 if (view.getBackground() != st.continuousBg) view.setBackground(st.continuousBg);
                 if (paintView) {
                     final int paintColor = stroke ? borderArgb : 0;
-                    ((NvAndroidPaintView) view).setBoxBorder(paintColor, paintStrokePx, radiusPx, true);
+                    ((NvAndroidPaintView) view).setBoxBorder(paintColor, paintStrokePx, radiusPx, useContinuous);
                     st.lastBorderArgb = paintColor;
                     st.lastPaintBorderBits = paintStrokeBits;
                     st.lastBorderPx = 0;
@@ -213,60 +235,56 @@ final class NvViewStyle {
         st.lastContinuous = false;
     }
 
-    /** Fill + stroke drawable using G2 continuous squircle corners ({@code border-curve: continuous}). */
-    static final class ContinuousBoxDrawable extends Drawable {
-        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path fillPath = new Path(), strokePath = new Path();
-        private final RectF scratch = new RectF();
-        private int bgArgb, borderArgb;
-        private float borderPx, radiusPx, builtW = -1f, builtH = -1f;
-
-        ContinuousBoxDrawable() { fillPaint.setStyle(Paint.Style.FILL); strokePaint.setStyle(Paint.Style.STROKE); }
-
-        void update(int bg, int border, float bw, float r) {
-            if (bgArgb == bg && borderArgb == border && borderPx == bw && radiusPx == r) return;
-            bgArgb = bg; borderArgb = border; borderPx = bw; radiusPx = r;
-            fillPaint.setColor(bg); strokePaint.setColor(border); strokePaint.setStrokeWidth(bw);
-            builtW = -1f; invalidateSelf();
-        }
-
-        private void ensurePaths(Rect b, float w, float h) {
-            if (builtW == w && builtH == h) return;
-            NvBoxViews.buildRRectPath(fillPath, scratch, b.left, b.top, w, h, radiusPx, true);
-            if (borderPx > 0f && (borderArgb >>> 24) != 0) {
-                final float ins = borderPx * 0.5f;
-                NvBoxViews.buildRRectPath(strokePath, scratch, b.left + ins, b.top + ins,
-                        Math.max(0f, w - borderPx), Math.max(0f, h - borderPx), Math.max(0f, radiusPx - ins), true);
-            }
-            builtW = w; builtH = h;
-        }
-
-        @Override public void getOutline(Outline outline) {
-            final Rect b = getBounds();
-            final float w = b.width(), h = b.height();
-            if (!(w > 0f) || !(h > 0f)) { outline.setEmpty(); return; }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                ensurePaths(b, w, h);
-                outline.setPath(fillPath);
-            } else {
-                final float r = Math.min(Math.max(0f, radiusPx), Math.min(w, h) * 0.5f);
-                outline.setRoundRect(b, r);
+    private static long packWideColor(BackgroundFill bf) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return 0L;
+        final float a = Math.max(0f, Math.min(1f, bf.a));
+        final boolean inUnit = bf.r >= 0f && bf.r <= 1f && bf.g >= 0f && bf.g <= 1f && bf.b >= 0f && bf.b <= 1f;
+        if (inUnit) {
+            switch (bf.colorSpace) {
+                case SRGB: return Color.pack(bf.r, bf.g, bf.b, a, ColorSpace.get(ColorSpace.Named.SRGB));
+                case DISPLAY_P3: return Color.pack(bf.r, bf.g, bf.b, a, ColorSpace.get(ColorSpace.Named.DISPLAY_P3));
+                case REC2020: return Color.pack(bf.r, bf.g, bf.b, a, ColorSpace.get(ColorSpace.Named.BT2020));
+                default: break;
             }
         }
+        final float[] lin = new float[3];
+        bf.toLinearSrgb(lin);
+        final ColorSpace cs = ColorSpace.get(ColorSpace.Named.LINEAR_EXTENDED_SRGB);
+        final float r = Math.max(cs.getMinValue(0), Math.min(cs.getMaxValue(0), lin[0]));
+        final float g = Math.max(cs.getMinValue(1), Math.min(cs.getMaxValue(1), lin[1]));
+        final float b = Math.max(cs.getMinValue(2), Math.min(cs.getMaxValue(2), lin[2]));
+        return Color.pack(r, g, b, a, cs);
+    }
 
-        @Override public void draw(Canvas canvas) {
-            final Rect b = getBounds();
-            final float w = b.width(), h = b.height();
-            if (!(w > 0f) || !(h > 0f)) return;
-            ensurePaths(b, w, h);
-            if ((bgArgb >>> 24) != 0) canvas.drawPath(fillPath, fillPaint);
-            if (borderPx > 0f && (borderArgb >>> 24) != 0) canvas.drawPath(strokePath, strokePaint);
+    /** Re-applies core views (and root) whose bound resource id appears in {@code s.dirtyResources}. */
+    static void syncDirtyCoreResources(
+            SceneReader s, FrameHost surface, View root, ViewState rootStyle,
+            Map<Integer, NvViewNode> nodes, Tables t, TextStyle st, float density, float fontScale) {
+        if (s.dirtyResourceCount() == 0 || surface == null) return;
+        if ((rootStyle.lastBgFillRes != 0 && s.isResourceDirty(rootStyle.lastBgFillRes))
+                || (rootStyle.lastClipPathRes != 0 && s.isResourceDirty(rootStyle.lastClipPathRes))) {
+            applyBox(root, rootStyle, t, s, SceneSemantics.ROOT_INDEX, density, false, false, surface);
         }
-        @Override public void setAlpha(int alpha) { fillPaint.setAlpha(alpha); strokePaint.setAlpha(alpha); }
-        @Override public void setColorFilter(ColorFilter cf) { fillPaint.setColorFilter(cf); strokePaint.setColorFilter(cf); }
-        @SuppressWarnings("deprecation")
-        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        for (NvViewNode n : nodes.values()) {
+            final int idx = s.resolve(n.id);
+            if (idx <= SceneSemantics.ROOT_INDEX || s.isInline(idx)) continue;
+            if ((n.style.lastBgFillRes != 0 && s.isResourceDirty(n.style.lastBgFillRes))
+                    || (n.style.lastClipPathRes != 0 && s.isResourceDirty(n.style.lastClipPathRes))) {
+                applyBox(n.view, n.style, t, s, idx, density, false, false, surface);
+            }
+            if (n.view instanceof NvTextView) {
+                final int fvRes = ((NvTextView) n.view).lastFontVarRes();
+                if (fvRes != 0 && s.isResourceDirty(fvRes)) {
+                    applyText((TextView) n.view, st.resolve(s, t, idx), s.facts().layoutDirectionAt(idx), fontScale, s, surface);
+                }
+            }
+            if (n.ownText instanceof NvTextView) {
+                final int fvRes = ((NvTextView) n.ownText).lastFontVarRes();
+                if (fvRes != 0 && s.isResourceDirty(fvRes)) {
+                    applyText(n.ownText, st.resolve(s, t, idx), s.facts().layoutDirectionAt(idx), fontScale, s, surface);
+                }
+            }
+        }
     }
 
     static void clearBoxOutline(View view, ViewState st) {
@@ -426,7 +444,7 @@ final class NvViewStyle {
     /** Keeps a container/scroll node's owned {@link TextView} synced with its {@code nv.text} + {@code nv.typography}. */
     static void syncOwnText(
             Context context, NvViewPreallocPool prealloc, NvViewNode n, SceneReader s, Tables t,
-            int index, TextStyle st, boolean pressable, float fontScale) {
+            int index, TextStyle st, boolean pressable, float fontScale, FrameHost surface) {
         final String text = n.content != null ? SceneSemantics.ownTextOf(s, t, index) : "";
         if (text.isEmpty()) {
             if (n.ownText != null) { detach(n.ownText); n.ownText = null; }
@@ -437,7 +455,7 @@ final class NvViewStyle {
             n.ownText.setLayoutParams(new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP | Gravity.START));
         }
-        applyText(n.ownText, st.resolve(s, t, index), s.facts().layoutDirectionAt(index), fontScale);
+        applyText(n.ownText, st.resolve(s, t, index), s.facts().layoutDirectionAt(index), fontScale, s, surface);
         n.ownText.setEnabled(!SceneSemantics.disabled(s, t, index));
         n.ownText.setImportantForAccessibility(
                 n.style.hasA11yLabel ? View.IMPORTANT_FOR_ACCESSIBILITY_NO : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
@@ -455,8 +473,13 @@ final class NvViewStyle {
     }
 
     static void applyText(TextView tv, TextStyle st, int layoutDir, float fontScale) {
+        applyText(tv, st, layoutDir, fontScale, null, null);
+    }
+
+    static void applyText(
+            TextView tv, TextStyle st, int layoutDir, float fontScale, SceneReader s, FrameHost surface) {
         if (tv instanceof NvTextView) {
-            ((NvTextView) tv).applyTextStyleIfChanged(st, layoutDir, fontScale);
+            ((NvTextView) tv).applyTextStyleIfChanged(st, layoutDir, fontScale, s, surface);
             return;
         }
         final float effScale = Float.isFinite(fontScale) && fontScale > 0f ? fontScale : 1f;
@@ -464,6 +487,16 @@ final class NvViewStyle {
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, st.fontSize * effScale);  // sanitized by SceneSemantics
         tv.setTypeface(NvTextMeasurer.typeface(st.fontWeight, st.italic, ""));
         tv.setLetterSpacing(st.letterSpacing != 0f && st.fontSize > 0f ? st.letterSpacing / st.fontSize : 0f);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (st.fontVariations == 0) {
+                tv.setFontVariationSettings(null);
+            } else if (surface != null) {
+                final ByteBuffer raw = surface.resource(st.fontVariations);
+                final FontVariations fv = raw != null && FontVariations.KIND.equals(surface.resourceKind())
+                        ? FontVariations.decode(raw) : null;
+                tv.setFontVariationSettings(fv != null ? fv.toAndroidSettings() : null);
+            }
+        }
         applyParagraphLayoutRaw(tv, st.align, layoutDir == NvRuntimeAbi.LAYOUT_DIR_RTL
                 ? NvRuntimeAbi.BASE_DIR_RTL : NvRuntimeAbi.BASE_DIR_LTR);
     }

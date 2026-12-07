@@ -254,8 +254,9 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         for (int d = 0; d < s.dirtyCount(); d++) place(s, s.dirtyIndex(d), false);
         for (int m = 0; m < s.movedCount(); m++) place(s, s.movedIndex(m), false);
         sizeScrollContents(s);
-        if (s.dirtyResourceCount() > 0 && components.hasActiveComponents()) {
-            components.notifyDirtyResources(s, surface, density);
+        if (s.dirtyResourceCount() > 0) {
+            NvViewStyle.syncDirtyCoreResources(s, surface, root, rootStyle, nodes, tables, textStyle, density, fontScale);
+            if (components.hasActiveComponents()) components.notifyDirtyResources(s, surface, density);
         }
     }
 
@@ -418,7 +419,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         NvViewA11y.apply(n.view, n.style, tables, s, i, id, surface, pressable, focusable, false);
         if (kind == Kind.TEXT) {
             final TextView tv = (TextView) n.view;
-            NvViewStyle.applyText(tv, textStyle.resolve(s, tables, i), s.facts().layoutDirectionAt(i), fontScale);
+            NvViewStyle.applyText(tv, textStyle.resolve(s, tables, i), s.facts().layoutDirectionAt(i), fontScale, s, surface);
             NvViewStyle.applyTextSelectable(tv, n.style, textStyle.userSelect);
         } else if (kind == Kind.SCROLL) {
             NvViewStyle.applyScrollOverscroll(n, s, tables, i, axes, density);
@@ -428,7 +429,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (kind == Kind.TEXT) {
             NvViewStyle.syncLeafText((TextView) n.view, s, tables, i, density, fontScale);
         } else {
-            NvViewStyle.syncOwnText(context, prealloc, n, s, tables, i, textStyle, pressable, fontScale);
+            NvViewStyle.syncOwnText(context, prealloc, n, s, tables, i, textStyle, pressable, fontScale, surface);
         }
         return created;
     }
