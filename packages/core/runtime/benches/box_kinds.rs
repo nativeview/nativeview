@@ -9,7 +9,7 @@
 //! leaf, exercising incremental O(dirty subtree) re-derivation (`scene_facts.rs`).
 
 use std::hint::black_box;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use criterion::{criterion_group, criterion_main, Criterion};
 
@@ -62,17 +62,26 @@ fn bench_focusable(c: &mut Criterion) {
             })
         });
     });
+    let mut encode_toggle = |on: bool| {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(leaves[0]).focusable(on);
+        tx.commit_into(&mut changes);
+        let mut encoded = Vec::new();
+        enc.encode(&store, &changes, &mut encoded);
+        encoded
+    };
+    let buf_false = encode_toggle(false);
+    let buf_true = encode_toggle(true);
     let mut on = true;
     group.bench_function("publish/commit", |b| {
         b.iter_custom(|iters| {
-            (0..iters).fold(Duration::ZERO, |total, _| {
+            let start = Instant::now();
+            for _ in 0..iters {
                 on = !on;
-                let mut tx = store.tx();
-                tx.edit::<Interaction>(leaves[0]).focusable(on);
-                tx.commit_into(&mut changes);
-                submit(&store, &changes, &mut rt);
-                total + publish_us(&rt)
-            })
+                rt.submit_nv02(if on { &buf_true } else { &buf_false }).expect("submit");
+                black_box(&rt);
+            }
+            start.elapsed()
         });
     });
     group.finish();
