@@ -292,8 +292,9 @@ pub(crate) fn stage_web_shell_dev_bundle(
 
     let mut cmd = ProcessCommand::new("cargo");
     cmd.current_dir(repo_root)
-        .env("CARGO_TARGET_DIR", target_dir)
-        .arg("rustc");
+        .env("CARGO_TARGET_DIR", target_dir);
+    cargo_env::apply_default_public_cache_env(&mut cmd, repo_root);
+    cmd.arg("rustc");
     if repo_root.join("Cargo.lock").is_file() {
         cmd.arg("--locked");
     }

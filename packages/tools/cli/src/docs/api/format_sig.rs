@@ -228,10 +228,8 @@ fn fmt_generic_args(args: Option<&Value>) -> String {
                     .filter_map(|a| {
                         if let Some(t) = a.get("type") {
                             Some(fmt_type(t))
-                        } else if let Some(lt) = a.get("lifetime").and_then(Value::as_str) {
-                            Some(lt.to_owned())
                         } else {
-                            None
+                            a.get("lifetime").and_then(Value::as_str).map(str::to_owned)
                         }
                     })
                     .collect()

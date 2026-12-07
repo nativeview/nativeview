@@ -13,13 +13,25 @@ seed() { "$tool_target/debug/nv-repo" seed "$@"; }
 if [ "${1:-restore}" = save ]; then seed save; exit; fi
 seed restore "${@:2}"
 
-# Optional remote kache CDN pull: warms local content-addressed store when a remote is configured
-# (e.g. Cloudflare R2 via KACHE_S3_BUCKET or ~/.config/kache/config.toml). Non-fatal if offline.
-# Respects kache v2.5.0 semantics where explicitly empty `KACHE_S3_BUCKET=""` disables remote cache.
-if [ "${NV_SKIP_KACHE_SYNC:-0}" != "1" ] && command -v kache >/dev/null 2>&1; then
+# Remote kache cache setup & optional S3 CDN pull (non-fatal if offline).
+# Auto-configures the $0 public read-only GHCR OCI cache when no remote is configured yet.
+# Respects `NV_SKIP_KACHE_SYNC=1`, `NV_NO_REMOTE_CACHE=1`, and kache v2.5.0 semantics where
+# explicitly empty `KACHE_S3_BUCKET=""` disables remote cache.
+# Only runs `kache sync --pull` for S3 remotes (OCI fetches exact cache keys on demand in O(1)).
+if [ "${NV_SKIP_KACHE_SYNC:-0}" != "1" ] && [ "${NV_NO_REMOTE_CACHE:-0}" != "1" ] && command -v kache >/dev/null 2>&1; then
   if [ "${KACHE_S3_BUCKET+set}" != "set" ] || [ -n "${KACHE_S3_BUCKET}" ]; then
-    if [ -n "${KACHE_S3_BUCKET:-}" ] || [ -n "${KACHE_S3_ENDPOINT:-}" ] \
-      || kache config get cache.remote.bucket >/dev/null 2>&1; then
+    remote_type="$(kache config get cache.remote.type 2>/dev/null | tr -d '[:space:]' || true)"
+    if [ -z "${remote_type}" ] && kache config get cache.remote.bucket >/dev/null 2>&1; then
+      remote_type="s3"
+    fi
+    if [ -z "${KACHE_S3_BUCKET:-}" ] && [ -z "${KACHE_S3_ENDPOINT:-}" ] && [ -z "${remote_type}" ]; then
+      kache config set --global cache.remote_readonly true >/dev/null 2>&1 || true
+      kache config set --global cache.remote.type '"oci"' >/dev/null 2>&1 || true
+      kache config set --global cache.remote.repository '"ghcr.io/nativeview/kache-cache"' >/dev/null 2>&1 || true
+      kache config set --global cache.remote.prefix '"nativeview/v1"' >/dev/null 2>&1 || true
+      remote_type="oci"
+    fi
+    if [ "${remote_type}" = "s3" ] || [ -n "${KACHE_S3_BUCKET:-}" ] || [ -n "${KACHE_S3_ENDPOINT:-}" ]; then
       kache sync --pull --workspace --allow-partial >/dev/null 2>&1 || true
     fi
   fi

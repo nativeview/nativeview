@@ -8,7 +8,8 @@ use clap::Subcommand;
 
 use crate::cache::{
     render_rust_toolchain_toml, resolve_remote_cache_spec, resolved_pinned_rust_channel_with,
-    write_kache_config, ENV_CACHE_BUCKET, ENV_CACHE_ENDPOINT,
+    write_kache_config, SetupSpecInput, DEFAULT_PUBLIC_OCI_REPOSITORY, ENV_CACHE_BUCKET,
+    ENV_CACHE_ENDPOINT,
 };
 use crate::cargo_env::sdk::CLI_VERSION;
 
@@ -18,6 +19,7 @@ pub(crate) struct ScaffoldCacheOptions {
     pub bucket: Option<String>,
     pub region: Option<String>,
     pub prefix: Option<String>,
+    pub no_cache: bool,
 }
 
 #[derive(Subcommand, Debug, Clone)]
@@ -44,6 +46,9 @@ pub(crate) enum NewAction {
         /// Optional S3/R2 remote kache key prefix (defaults to `NV_CACHE_PREFIX` or `nativeview/v1`).
         #[arg(long)]
         cache_prefix: Option<String>,
+        /// Opt out of configuring or mentioning the public remote build cache in generated files.
+        #[arg(long, default_value_t = false)]
+        no_cache: bool,
     },
 }
 
@@ -57,6 +62,7 @@ pub(crate) fn cmd_new(action: NewAction) {
             cache_bucket,
             cache_region,
             cache_prefix,
+            no_cache,
         } => {
             let dest = dir.unwrap_or_else(|| PathBuf::from(&name));
             let cache_opts = ScaffoldCacheOptions {
@@ -64,6 +70,7 @@ pub(crate) fn cmd_new(action: NewAction) {
                 bucket: cache_bucket,
                 region: cache_region,
                 prefix: cache_prefix,
+                no_cache,
             };
             scaffold_external_app_with_options(
                 &dest,
@@ -126,20 +133,48 @@ pub(crate) fn scaffold_external_app_with_options(
     env_lookup: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), String> {
     validate_app_name(name)?;
-    let has_any_cache_hint = cache_opts.endpoint.as_deref().is_some_and(|s| !s.trim().is_empty())
-        || cache_opts.bucket.as_deref().is_some_and(|s| !s.trim().is_empty())
-        || cache_opts.region.as_deref().is_some_and(|s| !s.trim().is_empty())
-        || cache_opts.prefix.as_deref().is_some_and(|s| !s.trim().is_empty())
-        || env_lookup(ENV_CACHE_ENDPOINT).is_some_and(|s| !s.trim().is_empty())
-        || env_lookup(ENV_CACHE_BUCKET).is_some_and(|s| !s.trim().is_empty());
+    let has_any_cache_hint = !cache_opts.no_cache
+        && (cache_opts
+            .endpoint
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || cache_opts
+                .bucket
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || cache_opts
+                .region
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || cache_opts
+                .prefix
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+            || env_lookup(ENV_CACHE_ENDPOINT).is_some_and(|s| !s.trim().is_empty())
+            || env_lookup(ENV_CACHE_BUCKET).is_some_and(|s| !s.trim().is_empty()));
     let cache_spec = if has_any_cache_hint {
+        // Explicit S3/R2 scaffold hint: require both endpoint and bucket even if only `--cache-prefix` was passed.
+        let eff_region = cache_opts.region.as_deref().or_else(|| {
+            if cache_opts.endpoint.is_none()
+                && cache_opts.bucket.is_none()
+                && env_lookup(ENV_CACHE_ENDPOINT).is_none()
+                && env_lookup(ENV_CACHE_BUCKET).is_none()
+            {
+                Some("auto")
+            } else {
+                None
+            }
+        });
         Some(resolve_remote_cache_spec(
-            cache_opts.endpoint.as_deref(),
-            cache_opts.bucket.as_deref(),
-            cache_opts.region.as_deref(),
-            cache_opts.prefix.as_deref(),
-            false,
-            false,
+            SetupSpecInput {
+                oci_repository: None,
+                endpoint: cache_opts.endpoint.as_deref(),
+                bucket: cache_opts.bucket.as_deref(),
+                region: eff_region,
+                prefix: cache_opts.prefix.as_deref(),
+                read_write: false,
+                public: false,
+            },
             env_lookup,
         )?)
     } else {
@@ -264,6 +299,22 @@ pub fn web_main() {
 "#
     );
 
+    let cache_section = if cache_opts.no_cache {
+        String::new()
+    } else {
+        format!(
+            r#"
+## Build Cache
+
+When `kache` is installed, `nv dev` and `nv build` automatically enable the public read-only
+`{DEFAULT_PUBLIC_OCI_REPOSITORY}` OCI Cargo build cache (no credentials required; opt out with
+`NV_NO_REMOTE_CACHE=1`).
+
+Run `nv cache setup` once to enable it globally for plain `cargo` commands as well.
+"#
+        )
+    };
+
     let readme = format!(
         r#"# {name}
 
@@ -275,7 +326,7 @@ Standalone NativeView application scaffolded via `nv new app {name}`.
 nv dev --web
 nv build --target web
 ```
-"#
+{cache_section}"#
     );
 
     let rust_toolchain_toml =
@@ -351,7 +402,32 @@ mod tests {
         assert!(lib_rs.contains("mount_reactive_app"));
         assert!(lib_rs.contains("view!"));
         assert!(tmp.join("web/index.html").is_file());
+        let readme = fs::read_to_string(tmp.join("README.md")).unwrap();
+        assert!(readme.contains("ghcr.io/nativeview/kache-cache"), "{readme}");
+        assert!(readme.contains("nv cache setup"), "{readme}");
         let _ = fs::remove_dir_all(&tmp);
+
+        let tmp_no_cache = mk_tmp("no-cache");
+        scaffold_external_app_with_options(
+            &tmp_no_cache,
+            "quiet-app",
+            "0.1.0",
+            &ScaffoldCacheOptions {
+                no_cache: true,
+                ..ScaffoldCacheOptions::default()
+            },
+            &|k| match k {
+                "NV_CACHE_ENDPOINT" => Some("https://env-cdn.example.test".into()),
+                "NV_CACHE_BUCKET" => Some("nv-env-cdn".into()),
+                _ => None,
+            },
+        )
+        .expect("scaffold app with --no-cache");
+        assert!(!tmp_no_cache.join(".kache.toml").exists());
+        let no_cache_readme = fs::read_to_string(tmp_no_cache.join("README.md")).unwrap();
+        assert!(!no_cache_readme.contains("kache-cache"), "{no_cache_readme}");
+        assert!(!no_cache_readme.contains("nv cache setup"), "{no_cache_readme}");
+        let _ = fs::remove_dir_all(&tmp_no_cache);
     }
 
     #[test]
@@ -362,6 +438,7 @@ mod tests {
             bucket: Some("nv-cdn".into()),
             region: None,
             prefix: None,
+            no_cache: false,
         };
         scaffold_external_app_with_options(&tmp_flags, "demo-app", "0.1.0", &opts, &|_| None)
             .expect("scaffold with cache flags");
@@ -398,6 +475,7 @@ mod tests {
             bucket: None,
             region: None,
             prefix: None,
+            no_cache: false,
         };
         let err = scaffold_external_app_with_options(
             &tmp_partial,
@@ -416,6 +494,7 @@ mod tests {
             bucket: None,
             region: Some("us-east-1".into()),
             prefix: None,
+            no_cache: false,
         };
         let err_region = scaffold_external_app_with_options(
             &tmp_region_only,
@@ -435,6 +514,7 @@ mod tests {
             bucket: None,
             region: None,
             prefix: Some("custom/v1".into()),
+            no_cache: false,
         };
         let err_prefix = scaffold_external_app_with_options(
             &tmp_prefix_only,

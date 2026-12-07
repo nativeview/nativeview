@@ -201,9 +201,12 @@ pub(crate) fn run_xcframework_with_roots(
             step.target.spec().cli_name,
             step.target.spec().rust_triple
         );
-        let status = Command::new(&step.program)
-            .current_dir(app_workspace_root)
-            .args(&step.args)
+        let mut cmd = Command::new(&step.program);
+        cmd.current_dir(app_workspace_root).args(&step.args);
+        if step.program == "cargo" {
+            cargo_env::apply_default_public_cache_env(&mut cmd, app_workspace_root);
+        }
+        let status = cmd
             .envs(&step.env)
             .status()
             .map_err(|e| format!("failed to spawn {}: {e}", step.program))?;

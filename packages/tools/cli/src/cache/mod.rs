@@ -1,30 +1,48 @@
-//! `nv cache status|setup|pull` — remote Cloudflare R2 / S3-compatible `kache` CDN cache management.
+//! `nv cache status|setup|pull` — remote OCI (default: public GHCR) & S3/R2 `kache` build cache management.
 
+mod config;
 mod inspect;
 #[cfg(test)]
 mod tests;
 
 use std::env;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
 
 use clap::{Subcommand, ValueEnum};
 
+pub(crate) use config::{render_rust_toolchain_toml, write_kache_config};
+#[cfg(test)]
+pub(crate) use config::render_kache_config_toml;
+
+pub(crate) use crate::cargo_env::{
+    default_user_kache_config_path_with, is_env_truthy, DEFAULT_CACHE_PREFIX,
+    KACHE_OCI_AUTH_ENV_VARS,
+};
+#[cfg(test)]
+pub(crate) use crate::cargo_env::default_user_kache_config_path_for_os;
 use crate::doctor::probe_tool;
 
-pub(crate) use inspect::{format_cache_doctor_lines, resolve_active_remote_state, ActiveRemoteState};
+pub(crate) use inspect::{
+    detect_empty_oci_env_vars, format_cache_doctor_lines, resolve_active_remote_state,
+    ActiveRemoteState,
+};
 #[cfg(test)]
 pub(crate) use inspect::{
     check_toolchain_parity, detect_non_portable_rustflags_in_toml, read_rust_toolchain_channel,
 };
 
+/// Official public GitHub Container Registry OCI package for Native View Engine's
+/// zero-auth read-only Cargo build cache.
+pub(crate) const DEFAULT_PUBLIC_OCI_REPOSITORY: &str =
+    crate::cargo_env::DEFAULT_PUBLIC_OCI_REPOSITORY;
+
 /// Single-source pinned Rust toolchain channel matching root `rust-toolchain.toml`.
 pub(crate) const PINNED_RUST_CHANNEL: &str = "1.98.1";
 pub(crate) const DEFAULT_CACHE_REGION: &str = "auto";
-pub(crate) const DEFAULT_CACHE_PREFIX: &str = "nativeview/v1";
 
 pub(crate) const ENV_PINNED_RUST_CHANNEL: &str = "NV_PINNED_RUST_CHANNEL";
+pub(crate) const ENV_CACHE_OCI_REPOSITORY: &str = "NV_CACHE_OCI_REPOSITORY";
 pub(crate) const ENV_CACHE_ENDPOINT: &str = "NV_CACHE_ENDPOINT";
 pub(crate) const ENV_CACHE_PUBLIC_ENDPOINT: &str = "NV_CACHE_PUBLIC_ENDPOINT";
 pub(crate) const ENV_CACHE_BUCKET: &str = "NV_CACHE_BUCKET";
@@ -47,46 +65,70 @@ pub(crate) enum CacheScope {
 pub(crate) enum CacheAction {
     /// Inspect kache version, RUSTC_WRAPPER, toolchain parity, remote config, and cache-busting rustflags.
     Status,
-    /// Write a kache S3/R2 remote configuration file (read-only by default, merging into existing config keys).
+    /// Write a kache remote config (defaults to zero-auth read-only OCI `ghcr.io/nativeview/kache-cache`, or self-hosted S3/R2 when `--endpoint` + `--bucket` are supplied).
     Setup {
         /// Target config scope (`global` writes user `config.toml` for workspace + third-party deps; `project` writes `.kache.toml`).
         #[arg(long, value_enum, default_value_t = CacheScope::Global)]
         scope: CacheScope,
-        /// S3/R2 endpoint URL (falls back to `NV_CACHE_ENDPOINT`; required).
+        /// OCI repository (falls back to `NV_CACHE_OCI_REPOSITORY`, default `ghcr.io/nativeview/kache-cache` when no S3 flags/env are given).
+        #[arg(long, conflicts_with_all = ["endpoint", "bucket", "region"])]
+        oci_repository: Option<String>,
+        /// Self-hosted S3/R2 endpoint URL (falls back to `NV_CACHE_ENDPOINT`).
         #[arg(long)]
         endpoint: Option<String>,
-        /// S3/R2 bucket name (falls back to `NV_CACHE_BUCKET`; required).
+        /// Self-hosted S3/R2 bucket name (falls back to `NV_CACHE_BUCKET`).
         #[arg(long)]
         bucket: Option<String>,
-        /// S3 region (falls back to `NV_CACHE_REGION`, default `auto`).
+        /// Self-hosted S3 region (falls back to `NV_CACHE_REGION`, default `auto`).
         #[arg(long)]
         region: Option<String>,
-        /// Key prefix inside the bucket (falls back to `NV_CACHE_PREFIX`, default `nativeview/v1`).
+        /// Key prefix inside the OCI repository or S3 bucket (falls back to `NV_CACHE_PREFIX`, default `nativeview/v1`).
         #[arg(long)]
         prefix: Option<String>,
         /// Enable remote uploads (`remote_readonly = false`); defaults to read-only.
         #[arg(long, default_value_t = false, conflicts_with = "public")]
         read_write: bool,
-        /// Configure a zero-secret public read-only Edge CDN Worker endpoint (forces `remote_readonly = true`).
+        /// Configure zero-secret public read-only mode (default for OCI; for S3/R2 Worker Edge CDN, prefers `NV_CACHE_PUBLIC_ENDPOINT`).
         #[arg(long, default_value_t = false, conflicts_with = "read_write")]
         public: bool,
     },
-    /// Pull prebuilt artifacts from the configured remote kache CDN (`kache sync --pull --allow-partial`).
+    /// Pull prebuilt artifacts from the configured remote cache (on-demand info for OCI; `kache sync --pull` for S3 or `--all`).
     Pull {
-        /// Pull all remote artifacts instead of scoping to the current workspace (`--workspace`).
+        /// Pull all remote artifacts instead of scoping to the current workspace (`kache sync --pull --all --allow-partial`).
         #[arg(long, default_value_t = false)]
         all: bool,
-        /// Automatically pass dummy public credentials (`AWS_ACCESS_KEY_ID=public` / `AWS_SECRET_ACCESS_KEY=public`) when pulling from a read-only public Edge CDN with no AWS credentials in the environment (also enabled via `NV_CACHE_PUBLIC=1`).
+        /// Automatically pass dummy public credentials (`AWS_ACCESS_KEY_ID=public` / `AWS_SECRET_ACCESS_KEY=public`) when pulling from a read-only S3/Worker Edge CDN with no AWS credentials in the environment (also enabled via `NV_CACHE_PUBLIC=1`).
         #[arg(long, default_value_t = false)]
         public: bool,
     },
 }
 
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct SetupSpecInput<'a> {
+    pub oci_repository: Option<&'a str>,
+    pub endpoint: Option<&'a str>,
+    pub bucket: Option<&'a str>,
+    pub region: Option<&'a str>,
+    pub prefix: Option<&'a str>,
+    pub read_write: bool,
+    pub public: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RemoteCacheBackend {
+    Oci {
+        repository: String,
+    },
+    S3 {
+        endpoint: String,
+        bucket: String,
+        region: String,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RemoteCacheSpec {
-    pub endpoint: String,
-    pub bucket: String,
-    pub region: String,
+    pub backend: RemoteCacheBackend,
     pub prefix: String,
     pub read_only: bool,
 }
@@ -101,6 +143,8 @@ pub(crate) enum ToolchainParity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct KacheRemoteSummary {
     pub source: String,
+    pub remote_type: Option<String>,
+    pub repository: Option<String>,
     pub bucket: Option<String>,
     pub endpoint: Option<String>,
     pub region: Option<String>,
@@ -108,11 +152,32 @@ pub(crate) struct KacheRemoteSummary {
     pub read_only: Option<bool>,
 }
 
+impl KacheRemoteSummary {
+    pub(crate) fn is_oci(&self) -> bool {
+        self.remote_type
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case("oci"))
+            || (self.repository.is_some() && self.bucket.is_none())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CachePullPlan {
+    OciOnDemand {
+        repository: String,
+    },
+    InvokeKache {
+        args: Vec<&'static str>,
+        public_s3_creds: Option<(&'static str, &'static str)>,
+    },
+}
+
 pub(crate) fn cmd_cache(action: CacheAction) {
     let res = match action {
         CacheAction::Status => run_cache_status(),
         CacheAction::Setup {
             scope,
+            oci_repository,
             endpoint,
             bucket,
             region,
@@ -121,12 +186,15 @@ pub(crate) fn cmd_cache(action: CacheAction) {
             public,
         } => run_cache_setup(
             scope,
-            endpoint.as_deref(),
-            bucket.as_deref(),
-            region.as_deref(),
-            prefix.as_deref(),
-            read_write,
-            public,
+            SetupSpecInput {
+                oci_repository: oci_repository.as_deref(),
+                endpoint: endpoint.as_deref(),
+                bucket: bucket.as_deref(),
+                region: region.as_deref(),
+                prefix: prefix.as_deref(),
+                read_write,
+                public,
+            },
         ),
         CacheAction::Pull { all, public } => run_cache_pull(all, public),
     };
@@ -145,57 +213,84 @@ pub(crate) fn resolved_pinned_rust_channel_with(
         .unwrap_or_else(|| PINNED_RUST_CHANNEL.to_owned())
 }
 
-pub(crate) fn render_rust_toolchain_toml(channel: &str) -> String {
-    format!(
-        "# Pinned Rust toolchain matching Native View Engine's remote kache/R2 CDN cache key.\n\
-[toolchain]\n\
-channel = {quoted}\n\
-components = [\"clippy\", \"rustfmt\"]\n\
-targets = [\"wasm32-unknown-unknown\"]\n",
-        quoted = toml_string_literal(channel)
-    )
-}
-
 pub(crate) fn trim_non_empty(raw: Option<&str>) -> Option<String> {
     raw.map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
 }
 
-pub(crate) fn is_env_truthy(raw: Option<&str>) -> bool {
-    raw.map(str::trim).is_some_and(|v| {
-        v == "1" || v.eq_ignore_ascii_case("true") || v.eq_ignore_ascii_case("yes")
-    })
+fn validate_oci_repository(repo: &str) -> Result<(), String> {
+    if repo.is_empty()
+        || repo.contains("://")
+        || !repo.contains('/')
+        || repo.starts_with('/')
+        || repo.ends_with('/')
+        || repo.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(format!(
+            "invalid OCI repository '{repo}': expected '<registry>/<owner>/<package>' (e.g. '{DEFAULT_PUBLIC_OCI_REPOSITORY}')"
+        ));
+    }
+    Ok(())
 }
 
 pub(crate) fn resolve_remote_cache_spec(
-    endpoint: Option<&str>,
-    bucket: Option<&str>,
-    region: Option<&str>,
-    prefix: Option<&str>,
-    read_write: bool,
-    public: bool,
+    input: SetupSpecInput<'_>,
     env_lookup: &dyn Fn(&str) -> Option<String>,
 ) -> Result<RemoteCacheSpec, String> {
-    if public && read_write {
-        return Err("cannot combine `--public` with `--read-write`; public Edge CDN endpoints are strictly read-only".into());
+    if input.public && input.read_write {
+        return Err("cannot combine `--public` with `--read-write`; public remote caches are strictly read-only".into());
     }
 
-    let resolved_endpoint = trim_non_empty(endpoint).or_else(|| {
-        if public {
-            env_lookup(ENV_CACHE_PUBLIC_ENDPOINT)
-                .and_then(|v| trim_non_empty(Some(&v)))
-                .or_else(|| env_lookup(ENV_CACHE_ENDPOINT).and_then(|v| trim_non_empty(Some(&v))))
-        } else {
-            env_lookup(ENV_CACHE_ENDPOINT).and_then(|v| trim_non_empty(Some(&v)))
-        }
-    });
-    let resolved_bucket = trim_non_empty(bucket)
-        .or_else(|| env_lookup(ENV_CACHE_BUCKET).and_then(|v| trim_non_empty(Some(&v))));
+    let cli_oci = trim_non_empty(input.oci_repository);
+    let cli_endpoint = trim_non_empty(input.endpoint);
+    let cli_bucket = trim_non_empty(input.bucket);
+    let cli_region = trim_non_empty(input.region);
+    let has_s3_cli = cli_endpoint.is_some() || cli_bucket.is_some() || cli_region.is_some();
+
+    if cli_oci.is_some() && has_s3_cli {
+        return Err(
+            "cannot combine `--oci-repository` with S3/R2 flags (`--endpoint`, `--bucket`, `--region`)"
+                .into(),
+        );
+    }
+
+    let prefix = trim_non_empty(input.prefix)
+        .or_else(|| env_lookup(ENV_CACHE_PREFIX).and_then(|v| trim_non_empty(Some(&v))))
+        .unwrap_or_else(|| DEFAULT_CACHE_PREFIX.to_owned());
+    let read_only = input.public || !input.read_write;
+
+    let env_oci = env_lookup(ENV_CACHE_OCI_REPOSITORY).and_then(|v| trim_non_empty(Some(&v)));
+    let env_s3_endpoint = if input.public {
+        env_lookup(ENV_CACHE_PUBLIC_ENDPOINT)
+            .and_then(|v| trim_non_empty(Some(&v)))
+            .or_else(|| env_lookup(ENV_CACHE_ENDPOINT).and_then(|v| trim_non_empty(Some(&v))))
+    } else {
+        env_lookup(ENV_CACHE_ENDPOINT).and_then(|v| trim_non_empty(Some(&v)))
+    };
+    let env_s3_bucket = env_lookup(ENV_CACHE_BUCKET).and_then(|v| trim_non_empty(Some(&v)));
+
+    let use_s3 = cli_oci.is_none()
+        && (has_s3_cli || (env_oci.is_none() && (env_s3_endpoint.is_some() || env_s3_bucket.is_some())));
+
+    if !use_s3 {
+        let repository = cli_oci
+            .or(env_oci)
+            .unwrap_or_else(|| DEFAULT_PUBLIC_OCI_REPOSITORY.to_owned());
+        validate_oci_repository(&repository)?;
+        return Ok(RemoteCacheSpec {
+            backend: RemoteCacheBackend::Oci { repository },
+            prefix,
+            read_only,
+        });
+    }
+
+    let resolved_endpoint = cli_endpoint.or(env_s3_endpoint);
+    let resolved_bucket = cli_bucket.or(env_s3_bucket);
 
     let mut missing = Vec::new();
     if resolved_endpoint.is_none() {
-        if public {
+        if input.public {
             missing.push(format!(
                 "--endpoint <URL> (or {ENV_CACHE_PUBLIC_ENDPOINT} / {ENV_CACHE_ENDPOINT})"
             ));
@@ -208,7 +303,7 @@ pub(crate) fn resolve_remote_cache_spec(
     }
     if !missing.is_empty() {
         return Err(format!(
-            "remote cache configuration requires {}; no default endpoint or bucket is hardcoded",
+            "S3/R2 remote cache configuration requires {}; omit S3 flags to use the default public OCI cache ({DEFAULT_PUBLIC_OCI_REPOSITORY})",
             missing.join(" and ")
         ));
     }
@@ -227,19 +322,18 @@ pub(crate) fn resolve_remote_cache_spec(
         ));
     }
 
-    let region = trim_non_empty(region)
+    let region = cli_region
         .or_else(|| env_lookup(ENV_CACHE_REGION).and_then(|v| trim_non_empty(Some(&v))))
         .unwrap_or_else(|| DEFAULT_CACHE_REGION.to_owned());
-    let prefix = trim_non_empty(prefix)
-        .or_else(|| env_lookup(ENV_CACHE_PREFIX).and_then(|v| trim_non_empty(Some(&v))))
-        .unwrap_or_else(|| DEFAULT_CACHE_PREFIX.to_owned());
 
     Ok(RemoteCacheSpec {
-        endpoint,
-        bucket,
-        region,
+        backend: RemoteCacheBackend::S3 {
+            endpoint,
+            bucket,
+            region,
+        },
         prefix,
-        read_only: public || !read_write,
+        read_only,
     })
 }
 
@@ -250,6 +344,13 @@ pub(crate) fn resolve_pull_public_credentials(
 ) -> Result<Option<(&'static str, &'static str)>, String> {
     let public_requested = public_flag || is_env_truthy(env_lookup(ENV_CACHE_PUBLIC).as_deref());
     if !public_requested {
+        return Ok(None);
+    }
+
+    if let ActiveRemoteState::Configured(summary) = remote_state
+        && summary.is_oci()
+    {
+        // Public OCI pulls are truly anonymous; never inject S3 dummy credentials.
         return Ok(None);
     }
 
@@ -272,138 +373,28 @@ pub(crate) fn resolve_pull_public_credentials(
     }
 }
 
-fn toml_string_literal(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for ch in value.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if c.is_control() => {
-                let code = u32::from(c);
-                if code <= 0xFFFF {
-                    out.push_str(&format!("\\u{code:04X}"));
-                } else {
-                    out.push_str(&format!("\\U{code:08X}"));
-                }
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-pub(crate) fn render_kache_config_toml(spec: &RemoteCacheSpec) -> String {
-    let mut out = String::from(
-        "# Generated by `nv cache setup` — S3/R2 remote kache CDN configuration.\n\
-[cache]\n",
-    );
-    out.push_str(&format!("remote_readonly = {}\n\n", spec.read_only));
-    out.push_str("[cache.remote]\n");
-    out.push_str("type = \"s3\"\n");
-    out.push_str(&format!("bucket = {}\n", toml_string_literal(&spec.bucket)));
-    out.push_str(&format!("region = {}\n", toml_string_literal(&spec.region)));
-    out.push_str(&format!(
-        "endpoint = {}\n",
-        toml_string_literal(&spec.endpoint)
-    ));
-    if !spec.prefix.is_empty() {
-        out.push_str(&format!("prefix = {}\n", toml_string_literal(&spec.prefix)));
-    }
-    out
-}
-
-fn merge_kache_config_toml(existing: &str, spec: &RemoteCacheSpec) -> Result<String, String> {
-    let mut doc: toml::Table =
-        toml::from_str(existing).map_err(|e| format!("invalid existing kache TOML: {e}"))?;
-
-    let cache_val = doc
-        .entry("cache".to_owned())
-        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-    let cache_tbl = cache_val
-        .as_table_mut()
-        .ok_or_else(|| "existing `[cache]` entry is not a TOML table".to_owned())?;
-    cache_tbl.insert(
-        "remote_readonly".to_owned(),
-        toml::Value::Boolean(spec.read_only),
-    );
-
-    let remote_val = cache_tbl
-        .entry("remote".to_owned())
-        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-    let remote_tbl = remote_val
-        .as_table_mut()
-        .ok_or_else(|| "existing `[cache.remote]` entry is not a TOML table".to_owned())?;
-    remote_tbl.insert("type".to_owned(), toml::Value::String("s3".to_owned()));
-    remote_tbl.insert("bucket".to_owned(), toml::Value::String(spec.bucket.clone()));
-    remote_tbl.insert("region".to_owned(), toml::Value::String(spec.region.clone()));
-    remote_tbl.insert(
-        "endpoint".to_owned(),
-        toml::Value::String(spec.endpoint.clone()),
-    );
-    if spec.prefix.is_empty() {
-        remote_tbl.remove("prefix");
-    } else {
-        remote_tbl.insert("prefix".to_owned(), toml::Value::String(spec.prefix.clone()));
-    }
-
-    toml::to_string_pretty(&doc).map_err(|e| format!("failed to serialize kache TOML: {e}"))
-}
-
-pub(crate) fn write_kache_config(dest: &Path, spec: &RemoteCacheSpec) -> Result<(), String> {
-    if let Some(parent) = dest.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-    }
-    let body = if dest.is_file() {
-        let existing = fs::read_to_string(dest)
-            .map_err(|e| format!("failed to read '{}': {e}", dest.display()))?;
-        merge_kache_config_toml(&existing, spec)
-            .map_err(|e| format!("cannot update '{}': {e}", dest.display()))?
-    } else {
-        render_kache_config_toml(spec)
-    };
-    fs::write(dest, body).map_err(|e| format!("failed to write '{}': {e}", dest.display()))
-}
-
-pub(crate) fn default_user_kache_config_path_for_os(
-    is_windows: bool,
+pub(crate) fn plan_cache_pull(
+    all: bool,
+    public: bool,
+    remote_state: &ActiveRemoteState,
     env_lookup: &dyn Fn(&str) -> Option<String>,
-) -> PathBuf {
-    if is_windows {
-        if let Some(appdata) = env_lookup("APPDATA").and_then(|v| trim_non_empty(Some(&v))) {
-            return PathBuf::from(appdata).join("kache").join("config.toml");
-        }
-        if let Some(profile) = env_lookup("USERPROFILE").and_then(|v| trim_non_empty(Some(&v))) {
-            return PathBuf::from(profile)
-                .join("AppData")
-                .join("Roaming")
-                .join("kache")
-                .join("config.toml");
-        }
-    }
-    if let Some(xdg) = env_lookup("XDG_CONFIG_HOME").and_then(|v| trim_non_empty(Some(&v))) {
-        return PathBuf::from(xdg).join("kache").join("config.toml");
-    }
-    if let Some(home) = env_lookup("HOME")
-        .or_else(|| env_lookup("USERPROFILE"))
-        .and_then(|v| trim_non_empty(Some(&v)))
+) -> Result<CachePullPlan, String> {
+    if let ActiveRemoteState::Configured(summary) = remote_state
+        && summary.is_oci()
+        && !all
     {
-        return PathBuf::from(home).join(".config").join("kache").join("config.toml");
+        return Ok(CachePullPlan::OciOnDemand {
+            repository: summary
+                .repository
+                .clone()
+                .unwrap_or_else(|| DEFAULT_PUBLIC_OCI_REPOSITORY.to_owned()),
+        });
     }
-    PathBuf::from(".config").join("kache").join("config.toml")
-}
-
-pub(crate) fn default_user_kache_config_path_with(
-    env_lookup: &dyn Fn(&str) -> Option<String>,
-) -> PathBuf {
-    default_user_kache_config_path_for_os(cfg!(windows), env_lookup)
+    let public_s3_creds = resolve_pull_public_credentials(public, remote_state, env_lookup)?;
+    Ok(CachePullPlan::InvokeKache {
+        args: build_pull_args(all),
+        public_s3_creds,
+    })
 }
 
 pub(crate) fn resolve_global_kache_config_path() -> PathBuf {
@@ -468,25 +459,9 @@ fn run_cache_status() -> Result<(), String> {
     Ok(())
 }
 
-fn run_cache_setup(
-    scope: CacheScope,
-    endpoint: Option<&str>,
-    bucket: Option<&str>,
-    region: Option<&str>,
-    prefix: Option<&str>,
-    read_write: bool,
-    public: bool,
-) -> Result<(), String> {
+fn run_cache_setup(scope: CacheScope, input: SetupSpecInput<'_>) -> Result<(), String> {
     let env_lookup = |k: &str| env::var(k).ok();
-    let spec = resolve_remote_cache_spec(
-        endpoint,
-        bucket,
-        region,
-        prefix,
-        read_write,
-        public,
-        &env_lookup,
-    )?;
+    let spec = resolve_remote_cache_spec(input, &env_lookup)?;
     let dest = match scope {
         CacheScope::Project => env::current_dir()
             .unwrap_or_else(|_| PathBuf::from("."))
@@ -494,25 +469,42 @@ fn run_cache_setup(
         CacheScope::Global => resolve_global_kache_config_path(),
     };
     write_kache_config(&dest, &spec)?;
-    let mode = if public {
+    let mode = if input.public {
         "public read-only"
     } else if spec.read_only {
         "read-only"
     } else {
         "read-write"
     };
-    println!(
-        "Wrote {mode} kache remote config to {} (bucket={}, endpoint={}, region={}, prefix={})",
-        dest.display(),
-        spec.bucket,
-        spec.endpoint,
-        spec.region,
-        spec.prefix
-    );
-    if public {
-        println!(
-            "Zero-secret public Edge CDN usage:\n  export AWS_ACCESS_KEY_ID={PUBLIC_CDN_ACCESS_KEY} AWS_SECRET_ACCESS_KEY={PUBLIC_CDN_SECRET_KEY}\n  # Or pull directly without exporting env vars: `nv cache pull --public` (or `NV_CACHE_PUBLIC=1`)."
-        );
+    match &spec.backend {
+        RemoteCacheBackend::Oci { repository } => {
+            println!(
+                "Wrote {mode} OCI kache remote config to {} (type=oci, repository={repository}, prefix={})",
+                dest.display(),
+                spec.prefix
+            );
+            if spec.read_only {
+                println!(
+                    "Zero-auth public GHCR pulls are active automatically during `cargo build` (leave KACHE_OCI_* unset)."
+                );
+            }
+        }
+        RemoteCacheBackend::S3 {
+            endpoint,
+            bucket,
+            region,
+        } => {
+            println!(
+                "Wrote {mode} kache remote config to {} (type=s3, bucket={bucket}, endpoint={endpoint}, region={region}, prefix={})",
+                dest.display(),
+                spec.prefix
+            );
+            if input.public {
+                println!(
+                    "Zero-secret public Edge CDN usage:\n  export AWS_ACCESS_KEY_ID={PUBLIC_CDN_ACCESS_KEY} AWS_SECRET_ACCESS_KEY={PUBLIC_CDN_SECRET_KEY}\n  # Or pull directly without exporting env vars: `nv cache pull --public` (or `NV_CACHE_PUBLIC=1`)."
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -522,29 +514,48 @@ fn run_cache_pull(all: bool, public: bool) -> Result<(), String> {
     let env_lookup = |k: &str| env::var(k).ok();
     let user_kache_cfg = resolve_global_kache_config_path();
     let remote_state = resolve_active_remote_state(&cwd, Some(&user_kache_cfg), &env_lookup);
-    let public_creds = resolve_pull_public_credentials(public, &remote_state, &env_lookup)?;
 
-    let args = build_pull_args(all);
-    let mut cmd = ProcessCommand::new("kache");
-    cmd.args(&args);
-    if let Some((access_key, secret_key)) = public_creds {
-        cmd.env("AWS_ACCESS_KEY_ID", access_key)
-            .env("AWS_SECRET_ACCESS_KEY", secret_key);
+    let empty_oci = detect_empty_oci_env_vars(&env_lookup);
+    if !empty_oci.is_empty() {
+        eprintln!(
+            "warning: empty env var(s) {} break kache OCI remotes; unset them for anonymous public pulls",
+            empty_oci.join(", ")
+        );
     }
-    let status = cmd.status().map_err(|e| {
-        format!(
-            "failed to invoke `kache {}`: {e} (is `kache` installed in PATH?)",
-            args.join(" ")
-        )
-    })?;
-    if !status.success() {
-        return Err(format!(
-            "`kache {}` exited with status {}",
-            args.join(" "),
-            status
-                .code()
-                .map_or_else(|| "signal".to_owned(), |c| c.to_string())
-        ));
+
+    match plan_cache_pull(all, public, &remote_state, &env_lookup)? {
+        CachePullPlan::OciOnDemand { repository } => {
+            println!(
+                "OCI remote ({repository}) fetches exact crate artifacts automatically on demand during `cargo build` (O(1) per crate; OCI has no prefix listing).\nRun `cargo build` / `nv dev` / `nv build` directly, or pass `--all` to explicitly invoke `kache sync --pull --all --allow-partial`."
+            );
+            Ok(())
+        }
+        CachePullPlan::InvokeKache {
+            args,
+            public_s3_creds,
+        } => {
+            let mut cmd = ProcessCommand::new("kache");
+            cmd.args(&args);
+            if let Some((access_key, secret_key)) = public_s3_creds {
+                cmd.env("AWS_ACCESS_KEY_ID", access_key)
+                    .env("AWS_SECRET_ACCESS_KEY", secret_key);
+            }
+            let status = cmd.status().map_err(|e| {
+                format!(
+                    "failed to invoke `kache {}`: {e} (is `kache` installed in PATH?)",
+                    args.join(" ")
+                )
+            })?;
+            if !status.success() {
+                return Err(format!(
+                    "`kache {}` exited with status {}",
+                    args.join(" "),
+                    status
+                        .code()
+                        .map_or_else(|| "signal".to_owned(), |c| c.to_string())
+                ));
+            }
+            Ok(())
+        }
     }
-    Ok(())
 }

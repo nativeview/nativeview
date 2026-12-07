@@ -27,7 +27,7 @@
 //! | `nv sdk` | Inspect or install prebuilt NativeView C++/host SDK archives |
 //! | `nv codegen` | Generate 6-language Direct-FFI hybrid bindings (`hybrid`, `import-rn`, `export`) |
 //! | `nv docs` | Check, build, or live-preview a `nativeview-docs` documentation site |
-//! | `nv cache` | Inspect, configure, and pull from a remote Cloudflare R2 / S3 `kache` CDN cache |
+//! | `nv cache` | Inspect, configure, and pull from the remote OCI (`ghcr.io/nativeview/kache-cache`) or S3/R2 `kache` cache |
 //! | `nv doctor` | Diagnose local toolchains and platform host prerequisites |
 //!
 //! ## Library API

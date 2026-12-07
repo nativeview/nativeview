@@ -170,6 +170,7 @@ pub(crate) fn build_package_cdylib_detailed(
     if let Some(td) = &spec.target_dir {
         cmd.env("CARGO_TARGET_DIR", td);
     }
+    cargo_env::apply_default_public_cache_env(&mut cmd, &spec.working_dir);
     cmd.envs(&spec.env);
     let args = spec.cargo_args();
     cmd.args(&args);

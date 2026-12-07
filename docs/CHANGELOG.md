@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Default Public GHCR OCI Cargo Build Cache (`ghcr.io/nativeview/kache-cache`)
+
+- **CI & Workflows (`.github/actions/setup-kache/action.yml`, `.github/workflows/{ci,warm-cache}.yml`)**:
+  - Added native `kache 2.5.0` `type = "oci"` support (`oci-repository`, `oci-username`, `oci-password`, `oci-token`, output `backend = oci|s3|none`) to `setup-kache`, isolating CI config in `KACHE_CONFIG="${RUNNER_TEMP}/kache-ci.toml"`, exporting `CARGO_INCREMENTAL=0` on writable jobs, leaving `KACHE_OCI_*` unset on read-only/PR/fork jobs for anonymous public GHCR pulls (cleanly downgrading to anonymous read-only if writable credentials are absent), skipping `kache sync --pull` on OCI remotes, and preserving self-hosted S3/R2 + Cloudflare Worker overrides when `KACHE_S3_BUCKET` is set.
+  - Enabled `packages: write` and default `ghcr.io/nativeview/kache-cache` across all 4 `ci.yml` jobs (`linux`, `android-compose`, `macos`, `windows`) and `warm-cache.yml` (removing the `KACHE_S3_BUCKET` gate), flushing all dependency and workspace uploads via `kache daemon stop || true` at job end, and added a post-warm `prune-stale-oci-tags` job deleting untagged and `kache-v1-*`/`kache-v2-*` GHCR package versions older than 30 days.
+- **Developer CLI & Local Worktrees (`packages/tools/cli`, `scripts/worktree-setup.sh`, `docs/iteration-speed.md`)**:
+  - Added automatic default public OCI wiring (`cargo_env::apply_default_public_cache_env`) across `nv dev`, `nv build`, `nv run`, and `nv xcframework`: materializes `<cache_dir>/nativeview/kache-public-oci.toml` (inheriting `local_max_size` and `modified_input_guard` from global kache config) whenever `kache` is installed and no user/project/CI remote or opt-out (`NV_NO_REMOTE_CACHE=1`) is set.
+  - Updated `nv cache setup` (bare or `--public`) to default to read-only OCI `ghcr.io/nativeview/kache-cache` (cleaning stale S3 keys on switch while preserving existing keys, with `--oci-repository` or `--endpoint`+`--bucket` overrides), `nv cache status`/`nv doctor` to report OCI remotes and warn on empty `KACHE_OCI_*` env vars, `nv cache pull` to explain O(1) on-demand OCI pulls unless `--all` is passed, `nv new app`/`nv init` to document the default public cache in generated READMEs with `--no-cache` opt-out, and `scripts/worktree-setup.sh` to auto-configure global read-only OCI when unconfigured and restrict `kache sync --pull` to S3 remotes.
+
+---
+
 ## Network HTTP/HTTPS Image Fetch, Off-UI Disk Cache, `resize_multiplier` & Bucket-Aligned Prefetch (`packages/modules/image`)
 
 - **Rust core (`packages/modules/image/src/{disk_cache,http_source,policy,cache/lookup,cache/lru}.rs`)**:

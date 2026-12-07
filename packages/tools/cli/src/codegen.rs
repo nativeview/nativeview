@@ -109,7 +109,9 @@ pub fn ensure_sdk_abi_headers(sdk_root: &NvSdkRoot) -> Result<(), String> {
         ));
     }
     let mut cmd = Command::new("cargo");
-    cmd.current_dir(sdk_root.path()).args(["run"]);
+    cmd.current_dir(sdk_root.path());
+    crate::cargo_env::apply_default_public_cache_env(&mut cmd, sdk_root.path());
+    cmd.args(["run"]);
     if sdk_root.path().join("Cargo.lock").is_file() {
         cmd.arg("--locked");
     }

@@ -20,6 +20,7 @@ concurrency:
 
 permissions:
   contents: read
+  packages: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -27,7 +28,6 @@ env:
 jobs:
   warm:
     name: Warm CDN (${{ matrix.name }})
-    if: ${{ vars.KACHE_S3_BUCKET != '' || github.event_name == 'workflow_dispatch' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -50,17 +50,6 @@ jobs:
             targets: wasm32-unknown-unknown
 
     steps:
-      - name: Verify KACHE_S3_BUCKET configuration
-        shell: bash
-        env:
-          KACHE_S3_BUCKET: ${{ vars.KACHE_S3_BUCKET }}
-        run: |
-          set -euo pipefail
-          if [ -z "${KACHE_S3_BUCKET:-}" ]; then
-            echo "::error::KACHE_S3_BUCKET repository variable is unset. Configure KACHE_S3_BUCKET, KACHE_S3_ENDPOINT, and write credentials before dispatching warm-cache." >&2
-            exit 1
-          fi
-
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -98,7 +87,7 @@ jobs:
           echo "RN_REACT_COMMON_DIR=${YOGA_DIR}" >> "$GITHUB_ENV"
           echo "NV_REQUIRE_YOGA=1" >> "$GITHUB_ENV"
 
-      - name: Setup kache remote CDN cache (read-write)
+      - name: Setup kache remote cache (read-write)
         id: kache
         uses: ./.github/actions/setup-kache
         with:
@@ -107,6 +96,9 @@ jobs:
           region: ${{ vars.KACHE_S3_REGION || 'auto' }}
           access-key-id: ${{ secrets.KACHE_S3_ACCESS_KEY_ID }}
           secret-access-key: ${{ secrets.KACHE_S3_SECRET_ACCESS_KEY }}
+          oci-repository: ${{ vars.KACHE_OCI_REPOSITORY || 'ghcr.io/nativeview/kache-cache' }}
+          oci-username: ${{ github.actor }}
+          oci-password: ${{ secrets.GITHUB_TOKEN }}
           read-only: false
           sync-pull: true
 
@@ -176,10 +168,81 @@ jobs:
           # 2. CI fast-transfer profile (`CARGO_PROFILE_DEV_DEBUG=0`).
           warm_profile "ci (debug=0)" env CARGO_PROFILE_DEV_DEBUG=0
 
-      - name: Push warmed artifacts to remote CDN and print stats
+      - name: Flush warmed artifacts to remote cache and print stats
         if: always() && steps.kache.outputs.writable == 'true'
         shell: bash
+        env:
+          KACHE_BACKEND: ${{ steps.kache.outputs.backend }}
         run: |
           set -euo pipefail
-          kache sync --push --allow-partial
+          kache daemon stop || true
+          if [ "${KACHE_BACKEND}" = "s3" ]; then
+            kache sync --push --allow-partial || true
+          fi
           kache stats || true
+
+  prune-stale-oci-tags:
+    name: Prune stale GHCR OCI cache versions (>30d)
+    runs-on: ubuntu-latest
+    needs: [warm]
+    if: always() && vars.KACHE_S3_BUCKET == '' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    permissions:
+      packages: write
+    steps:
+      - name: Delete untagged and stale kache-v1/kache-v2 GHCR package versions
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OCI_REPOSITORY: ${{ vars.KACHE_OCI_REPOSITORY || 'ghcr.io/nativeview/kache-cache' }}
+        run: |
+          set -euo pipefail
+          repo="${OCI_REPOSITORY#ghcr.io/}"
+          if [ "$repo" = "$OCI_REPOSITORY" ]; then
+            echo "OCI repository '${OCI_REPOSITORY}' is not hosted on ghcr.io; skipping GHCR prune."
+            exit 0
+          fi
+          owner="${repo%%/*}"
+          pkg="${repo#*/}"
+          pkg_enc="${pkg//\//%2F}"
+          if [ -z "$owner" ] || [ -z "$pkg" ] || [ "$owner" = "$repo" ]; then
+            echo "Unable to parse GHCR owner/package from '${OCI_REPOSITORY}'; skipping prune."
+            exit 0
+          fi
+
+          cutoff="$(date -u -d '30 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+          versions_json="$(mktemp)"
+          trap 'rm -f "$versions_json"' EXIT
+
+          if ! gh api --paginate "orgs/${owner}/packages/container/${pkg_enc}/versions?per_page=100" > "$versions_json" 2>/dev/null; then
+            echo "No GHCR package found yet at orgs/${owner}/packages/container/${pkg_enc}; skipping prune."
+            exit 0
+          fi
+
+          stale_ids="$(jq -s -r --arg cutoff "$cutoff" '
+            (add // [])
+            | .[]
+            | select((.updated_at // .created_at // "") < $cutoff)
+            | select(
+                ((.metadata.container.tags // []) | length == 0)
+                or ((.metadata.container.tags // []) | all(startswith("kache-v1-") or startswith("kache-v2-")))
+              )
+            | .id
+          ' "$versions_json")"
+
+          if [ -z "$stale_ids" ]; then
+            echo "No stale OCI cache versions older than ${cutoff} found in ${OCI_REPOSITORY}."
+            exit 0
+          fi
+
+          deleted=0
+          failed=0
+          while IFS= read -r ver_id; do
+            [ -n "$ver_id" ] || continue
+            if gh api --method DELETE "orgs/${owner}/packages/container/${pkg_enc}/versions/${ver_id}" >/dev/null 2>&1; then
+              deleted=$((deleted + 1))
+            else
+              failed=$((failed + 1))
+            fi
+          done <<< "$stale_ids"
+
+          echo "Pruned ${deleted} stale OCI cache version(s) older than ${cutoff} from ${OCI_REPOSITORY} (${failed} skipped/non-fatal)."

@@ -109,7 +109,7 @@ pub(crate) fn format_doctor_cache_section(
     kache_version: Option<&str>,
     env_lookup: &dyn Fn(&str) -> Option<String>,
 ) -> String {
-    let mut out = String::from("\n  Toolchain & Remote Cache (kache / R2 CDN):\n");
+    let mut out = String::from("\n  Toolchain & Remote Cache (kache / OCI & S3 CDN):\n");
     for line in format_cache_doctor_lines(
         cwd,
         cargo_config_path,

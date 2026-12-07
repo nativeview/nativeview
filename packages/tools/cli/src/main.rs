@@ -12,7 +12,7 @@
 //! - `nv codegen`   — hybrid FFI, React Native import, and multi-target component export codegen.
 //! - `nv docs`      — validates, statically builds (SSR + WASM), and serves NV documentation sites.
 //! - `nv icons`     — compiles Iconify JSON sets / SVG directories into zero-cost binary `.nvpack`s.
-//! - `nv cache`     — inspects, configures, and pulls from the remote Cloudflare R2 / S3 `kache` CDN cache.
+//! - `nv cache`     — inspects, configures, and pulls from the remote OCI (`ghcr.io/nativeview/kache-cache`) or S3/R2 `kache` cache.
 //! - `nv doctor`    — verifies Rust targets, CMake/Ninja, Xcode/Android/Flutter/Swift SDKs, and caches.
 
 mod build;
@@ -96,6 +96,9 @@ pub(crate) enum Commands {
         /// Optional S3/R2 remote kache key prefix (defaults to `NV_CACHE_PREFIX` or `nativeview/v1`).
         #[arg(long)]
         cache_prefix: Option<String>,
+        /// Opt out of configuring or mentioning the public remote build cache in generated files.
+        #[arg(long, default_value_t = false)]
+        no_cache: bool,
     },
     /// Run the 2-tier hot-reload daemon (`nv dev`) or query/wait on a running session (`nv dev wait`, `nv dev status`).
     #[command(subcommand_precedence_over_arg = true)]
@@ -304,7 +307,7 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: IconsAction,
     },
-    /// Inspect, configure, and pull from the remote Cloudflare R2 / S3-compatible `kache` CDN cache.
+    /// Inspect, configure, and pull from the remote OCI (`ghcr.io/nativeview/kache-cache`) or S3/R2 `kache` build cache.
     Cache {
         #[command(subcommand)]
         action: CacheAction,
@@ -358,6 +361,7 @@ fn main() {
             cache_bucket,
             cache_region,
             cache_prefix,
+            no_cache,
         } => new::cmd_init(
             name,
             &sdk_version,
@@ -366,6 +370,7 @@ fn main() {
                 bucket: cache_bucket,
                 region: cache_region,
                 prefix: cache_prefix,
+                no_cache,
             },
         ),
         Commands::Dev {

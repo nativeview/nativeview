@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as ProcessCommand, Stdio};
 
 use super::{
-    absolutize_path, find_package, load_cargo_metadata, preserve_relative_cargo_target_dir,
-    select_cdylib_package, CargoMetadata,
+    absolutize_path, apply_default_public_cache_env, find_package, load_cargo_metadata,
+    preserve_relative_cargo_target_dir, select_cdylib_package, CargoMetadata,
 };
 
 /// Result of resolving and building a Cargo package's `cdylib`.
@@ -271,6 +271,7 @@ pub fn build_artifact_with_siblings_and_rustc_args(
     } else {
         preserve_relative_cargo_target_dir(&mut cmd);
     }
+    apply_default_public_cache_env(&mut cmd, &spec.working_dir);
     cmd.envs(&spec.env);
     let base_args = spec.cargo_base_args(!rustc_args.is_empty());
     cmd.args(&base_args);

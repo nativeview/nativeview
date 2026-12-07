@@ -1,12 +1,13 @@
-name: Setup kache remote CDN cache
+name: Setup kache remote build cache
 description: >-
-  Installs kunobi-ninja/kache and configures an S3-compatible (Cloudflare R2) remote build cache.
-  Supports zero-secret read-only public Edge CDN mode via `public-endpoint` (e.g. for fork PRs)
-  and skips cleanly as a no-op when unconfigured so workflows fall back to `Swatinem/rust-cache@v2`.
+  Installs kunobi-ninja/kache and configures an OCI registry (default: public GHCR) or
+  S3-compatible (Cloudflare R2 / Edge CDN Worker) remote build cache isolated via KACHE_CONFIG.
+  Supports zero-auth anonymous OCI pulls and read-only public Edge CDN mode, and skips cleanly
+  as a no-op when unconfigured so workflows fall back to `Swatinem/rust-cache@v2`.
 
 inputs:
   bucket:
-    description: S3/R2 bucket name (e.g. vars.KACHE_S3_BUCKET). Empty skips setup cleanly.
+    description: Optional S3/R2 bucket name (e.g. vars.KACHE_S3_BUCKET). When non-empty, selects S3/R2 mode over OCI.
     required: false
     default: ""
   endpoint:
@@ -22,15 +23,31 @@ inputs:
     required: false
     default: "auto"
   prefix:
-    description: Object key prefix inside the bucket.
+    description: Cache key prefix inside the OCI repository or S3 bucket.
     required: false
     default: "nativeview/v1"
   access-key-id:
-    description: S3/R2 access key ID (required by kache 2.5.0 S3 remotes; empty skips setup cleanly).
+    description: S3/R2 access key ID (required by kache 2.5.0 S3 remotes; empty skips setup cleanly unless public-endpoint is set).
     required: false
     default: ""
   secret-access-key:
-    description: S3/R2 secret access key (required by kache 2.5.0 S3 remotes; empty skips setup cleanly).
+    description: S3/R2 secret access key (required by kache 2.5.0 S3 remotes; empty skips setup cleanly unless public-endpoint is set).
+    required: false
+    default: ""
+  oci-repository:
+    description: OCI repository for kache type = "oci" remote (e.g. ghcr.io/nativeview/kache-cache). Used when bucket is empty.
+    required: false
+    default: ""
+  oci-username:
+    description: OCI registry username for writable CI jobs (leave empty on read-only/PR/fork jobs for anonymous public pulls).
+    required: false
+    default: ""
+  oci-password:
+    description: OCI registry password or GITHUB_TOKEN for writable CI jobs (leave empty on read-only/PR/fork jobs).
+    required: false
+    default: ""
+  oci-token:
+    description: OCI registry bearer token for writable CI jobs (alternative to oci-username + oci-password; leave empty on read-only jobs).
     required: false
     default: ""
   read-only:
@@ -42,7 +59,7 @@ inputs:
     required: false
     default: "2.5.0"
   sync-pull:
-    description: When "true", runs `kache sync --pull --workspace --allow-partial || true` after setup.
+    description: When "true", runs `kache sync --pull --workspace --allow-partial || true` after setup (S3 backend only; skipped on OCI where fetches are O(1) on demand).
     required: false
     default: "true"
 
@@ -54,8 +71,11 @@ outputs:
     description: '"true" when kache remote cache is active and writable (read-only != true), else "false".'
     value: ${{ steps.configure.outputs.writable }}
   public-mode:
-    description: '"true" when kache is active in zero-secret public read-only Edge CDN mode, else "false".'
+    description: '"true" when kache is active in zero-secret anonymous OCI or public read-only Edge CDN mode, else "false".'
     value: ${{ steps.configure.outputs.public_mode }}
+  backend:
+    description: 'Active remote cache backend: "oci", "s3", or "none".'
+    value: ${{ steps.configure.outputs.backend }}
 
 runs:
   using: composite
@@ -71,6 +91,10 @@ runs:
         INPUT_PREFIX: ${{ inputs.prefix }}
         INPUT_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
         INPUT_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+        INPUT_OCI_REPOSITORY: ${{ inputs.oci-repository }}
+        INPUT_OCI_USERNAME: ${{ inputs.oci-username }}
+        INPUT_OCI_PASSWORD: ${{ inputs.oci-password }}
+        INPUT_OCI_TOKEN: ${{ inputs.oci-token }}
         INPUT_READ_ONLY: ${{ inputs.read-only }}
         INPUT_KACHE_VERSION: ${{ inputs.kache-version }}
       run: |
@@ -89,6 +113,10 @@ runs:
         prefix="$(trim "${INPUT_PREFIX:-}")"
         access_key_id="$(trim "${INPUT_ACCESS_KEY_ID:-}")"
         secret_access_key="$(trim "${INPUT_SECRET_ACCESS_KEY:-}")"
+        oci_repository="$(trim "${INPUT_OCI_REPOSITORY:-}")"
+        oci_username="$(trim "${INPUT_OCI_USERNAME:-}")"
+        oci_password="$(trim "${INPUT_OCI_PASSWORD:-}")"
+        oci_token="$(trim "${INPUT_OCI_TOKEN:-}")"
         ro_raw="$(trim "${INPUT_READ_ONLY:-true}")"
         kache_ver="$(trim "${INPUT_KACHE_VERSION:-2.5.0}")"
         kache_ver="${kache_ver#v}"
@@ -105,51 +133,88 @@ runs:
             ;;
         esac
 
-        if [ -z "$bucket" ]; then
-          echo "active=false" >> "$GITHUB_OUTPUT"
-          echo "writable=false" >> "$GITHUB_OUTPUT"
-          echo "read_only=true" >> "$GITHUB_OUTPUT"
-          echo "public_mode=false" >> "$GITHUB_OUTPUT"
+        if [ -n "$bucket" ]; then
+          public_mode="false"
+          effective_endpoint="$endpoint"
+          if [ -z "$access_key_id" ] || [ -z "$secret_access_key" ]; then
+            if [ "$read_only" = "true" ] && [ -n "$public_endpoint" ]; then
+              public_mode="true"
+              effective_endpoint="$public_endpoint"
+            else
+              echo "active=false" >> "$GITHUB_OUTPUT"
+              echo "writable=false" >> "$GITHUB_OUTPUT"
+              echo "read_only=true" >> "$GITHUB_OUTPUT"
+              echo "public_mode=false" >> "$GITHUB_OUTPUT"
+              echo "backend=none" >> "$GITHUB_OUTPUT"
+              echo "kache_version=${kache_ver}" >> "$GITHUB_OUTPUT"
+              if [ "$read_only" = "false" ]; then
+                echo "kache remote cache skipped (read-only=false requires write credentials; public-endpoint is never used for writes)"
+              else
+                echo "kache remote cache skipped (S3 credentials and public-endpoint are empty)"
+              fi
+              exit 0
+            fi
+          fi
+
+          writable="false"
+          if [ "$read_only" = "false" ] && [ "$public_mode" = "false" ]; then
+            writable="true"
+          fi
+
+          echo "active=true" >> "$GITHUB_OUTPUT"
+          echo "writable=${writable}" >> "$GITHUB_OUTPUT"
+          echo "read_only=${read_only}" >> "$GITHUB_OUTPUT"
+          echo "public_mode=${public_mode}" >> "$GITHUB_OUTPUT"
+          echo "backend=s3" >> "$GITHUB_OUTPUT"
+          echo "bucket=${bucket}" >> "$GITHUB_OUTPUT"
+          echo "endpoint=${effective_endpoint}" >> "$GITHUB_OUTPUT"
+          echo "region=${region}" >> "$GITHUB_OUTPUT"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "oci_repository=" >> "$GITHUB_OUTPUT"
           echo "kache_version=${kache_ver}" >> "$GITHUB_OUTPUT"
-          echo "kache remote cache skipped (bucket input is empty)"
           exit 0
         fi
 
-        public_mode="false"
-        effective_endpoint="$endpoint"
-        if [ -z "$access_key_id" ] || [ -z "$secret_access_key" ]; then
-          if [ "$read_only" = "true" ] && [ -n "$public_endpoint" ]; then
-            public_mode="true"
-            effective_endpoint="$public_endpoint"
-          else
-            echo "active=false" >> "$GITHUB_OUTPUT"
-            echo "writable=false" >> "$GITHUB_OUTPUT"
-            echo "read_only=true" >> "$GITHUB_OUTPUT"
-            echo "public_mode=false" >> "$GITHUB_OUTPUT"
-            echo "kache_version=${kache_ver}" >> "$GITHUB_OUTPUT"
-            if [ "$read_only" = "false" ]; then
-              echo "kache remote cache skipped (read-only=false requires write credentials; public-endpoint is never used for writes)"
-            else
-              echo "kache remote cache skipped (S3 credentials and public-endpoint are empty)"
-            fi
-            exit 0
+        if [ -n "$oci_repository" ]; then
+          has_oci_creds="false"
+          if [ -n "$oci_token" ] || { [ -n "$oci_username" ] && [ -n "$oci_password" ]; }; then
+            has_oci_creds="true"
           fi
+
+          if [ "$read_only" = "false" ] && [ "$has_oci_creds" = "false" ]; then
+            echo "kache OCI remote downgraded to read-only anonymous mode (read-only=false requested without OCI credentials)"
+            read_only="true"
+            writable="false"
+            public_mode="true"
+          elif [ "$read_only" = "true" ]; then
+            writable="false"
+            public_mode="true"
+          else
+            writable="true"
+            public_mode="false"
+          fi
+
+          echo "active=true" >> "$GITHUB_OUTPUT"
+          echo "writable=${writable}" >> "$GITHUB_OUTPUT"
+          echo "read_only=${read_only}" >> "$GITHUB_OUTPUT"
+          echo "public_mode=${public_mode}" >> "$GITHUB_OUTPUT"
+          echo "backend=oci" >> "$GITHUB_OUTPUT"
+          echo "bucket=" >> "$GITHUB_OUTPUT"
+          echo "endpoint=" >> "$GITHUB_OUTPUT"
+          echo "region=" >> "$GITHUB_OUTPUT"
+          echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+          echo "oci_repository=${oci_repository}" >> "$GITHUB_OUTPUT"
+          echo "kache_version=${kache_ver}" >> "$GITHUB_OUTPUT"
+          exit 0
         fi
 
-        writable="false"
-        if [ "$read_only" = "false" ] && [ "$public_mode" = "false" ]; then
-          writable="true"
-        fi
-
-        echo "active=true" >> "$GITHUB_OUTPUT"
-        echo "writable=${writable}" >> "$GITHUB_OUTPUT"
-        echo "read_only=${read_only}" >> "$GITHUB_OUTPUT"
-        echo "public_mode=${public_mode}" >> "$GITHUB_OUTPUT"
-        echo "bucket=${bucket}" >> "$GITHUB_OUTPUT"
-        echo "endpoint=${effective_endpoint}" >> "$GITHUB_OUTPUT"
-        echo "region=${region}" >> "$GITHUB_OUTPUT"
-        echo "prefix=${prefix}" >> "$GITHUB_OUTPUT"
+        echo "active=false" >> "$GITHUB_OUTPUT"
+        echo "writable=false" >> "$GITHUB_OUTPUT"
+        echo "read_only=true" >> "$GITHUB_OUTPUT"
+        echo "public_mode=false" >> "$GITHUB_OUTPUT"
+        echo "backend=none" >> "$GITHUB_OUTPUT"
         echo "kache_version=${kache_ver}" >> "$GITHUB_OUTPUT"
+        echo "kache remote cache skipped (both bucket and oci-repository inputs are empty)"
 
     - name: Cache kache binary
       if: steps.check.outputs.active == 'true'
@@ -283,7 +348,7 @@ runs:
         export PATH="${BIN_DIR}:${PATH}"
         "$KACHE_BIN" --version
 
-    - name: Configure kache S3/R2 remote and export environment
+    - name: Configure kache remote and export environment
       id: configure
       shell: bash
       env:
@@ -291,47 +356,33 @@ runs:
         WRITABLE: ${{ steps.check.outputs.writable }}
         READ_ONLY: ${{ steps.check.outputs.read_only }}
         PUBLIC_MODE: ${{ steps.check.outputs.public_mode }}
+        BACKEND: ${{ steps.check.outputs.backend }}
         BUCKET: ${{ steps.check.outputs.bucket }}
         ENDPOINT: ${{ steps.check.outputs.endpoint }}
         REGION: ${{ steps.check.outputs.region }}
         PREFIX: ${{ steps.check.outputs.prefix }}
+        OCI_REPOSITORY: ${{ steps.check.outputs.oci_repository }}
         ACCESS_KEY_ID: ${{ inputs.access-key-id }}
         SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+        OCI_USERNAME: ${{ inputs.oci-username }}
+        OCI_PASSWORD: ${{ inputs.oci-password }}
+        OCI_TOKEN: ${{ inputs.oci-token }}
       run: |
         set -euo pipefail
         if [ "${ACTIVE}" != "true" ]; then
           echo "active=false" >> "$GITHUB_OUTPUT"
           echo "writable=false" >> "$GITHUB_OUTPUT"
           echo "public_mode=false" >> "$GITHUB_OUTPUT"
+          echo "backend=none" >> "$GITHUB_OUTPUT"
           exit 0
         fi
 
-        EFFECTIVE_ACCESS_KEY_ID="${ACCESS_KEY_ID}"
-        EFFECTIVE_SECRET_ACCESS_KEY="${SECRET_ACCESS_KEY}"
-        if [ "${PUBLIC_MODE}" = "true" ]; then
-          READ_ONLY="true"
-          WRITABLE="false"
-          EFFECTIVE_ACCESS_KEY_ID="public"
-          EFFECTIVE_SECRET_ACCESS_KEY="public"
-        fi
-
-        # Resolve platform-native user kache config path via kache itself, with OS fallback.
-        CONFIG_PATH=""
-        if CONFIG_PATH="$(kache config path --global 2>/dev/null)" && [ -n "$CONFIG_PATH" ]; then
-          if [ "${RUNNER_OS}" = "Windows" ] && command -v cygpath >/dev/null 2>&1; then
-            CONFIG_PATH="$(cygpath -u "$CONFIG_PATH")"
-          fi
-        elif [ "${RUNNER_OS}" = "Windows" ]; then
-          BASE_APPDATA="${APPDATA:-${HOME}/AppData/Roaming}"
-          if command -v cygpath >/dev/null 2>&1; then
-            BASE_APPDATA="$(cygpath -u "$BASE_APPDATA")"
-          fi
-          CONFIG_PATH="${BASE_APPDATA}/kache/config.toml"
-        else
-          CONFIG_PATH="${XDG_CONFIG_HOME:-${HOME}/.config}/kache/config.toml"
-        fi
-
-        mkdir -p "$(dirname "$CONFIG_PATH")"
+        trim() {
+          local v="$1"
+          v="${v#"${v%%[![:space:]]*}"}"
+          v="${v%"${v##*[![:space:]]}"}"
+          printf '%s' "$v"
+        }
 
         toml_escape() {
           local s="$1"
@@ -340,26 +391,13 @@ runs:
           printf '%s' "$s"
         }
 
-        # Preserve any pre-existing user config keys (e.g. `local_max_size`, `modified_input_guard`)
-        # by mutating keys in place via `kache config set --global`.
-        kache config set --global cache.remote_readonly "${READ_ONLY}"
-        if [ "${READ_ONLY}" = "false" ]; then
-          kache config set --global cache.github_writes '["schedule"]'
-        else
-          kache config unset --global cache.github_writes >/dev/null 2>&1 || true
-        fi
-        kache config set --global cache.remote.type '"s3"'
-        kache config set --global cache.remote.bucket "\"$(toml_escape "$BUCKET")\""
-        kache config set --global cache.remote.region "\"$(toml_escape "$REGION")\""
-        if [ -n "${ENDPOINT}" ]; then
-          kache config set --global cache.remote.endpoint "\"$(toml_escape "$ENDPOINT")\""
-        else
-          kache config unset --global cache.remote.endpoint >/dev/null 2>&1 || true
-        fi
-        if [ -n "${PREFIX}" ]; then
-          kache config set --global cache.remote.prefix "\"$(toml_escape "$PREFIX")\""
-        else
-          kache config unset --global cache.remote.prefix >/dev/null 2>&1 || true
+        # Isolate CI configuration outside the checkout so untrusted `.kache.toml` files
+        # cannot override remote settings or `github_writes`.
+        CI_CONFIG_PATH="${RUNNER_TEMP}/kache-ci.toml"
+        mkdir -p "$(dirname "$CI_CONFIG_PATH")"
+        CI_CONFIG_EXPORT="$CI_CONFIG_PATH"
+        if [ "${RUNNER_OS:-}" = "Windows" ] && command -v cygpath >/dev/null 2>&1; then
+          CI_CONFIG_EXPORT="$(cygpath -w "$CI_CONFIG_PATH")"
         fi
 
         RO_FLAG="1"
@@ -367,14 +405,97 @@ runs:
           RO_FLAG="0"
         fi
 
+        if [ "${BACKEND}" = "oci" ]; then
+          OCI_USERNAME_TRIMMED="$(trim "${OCI_USERNAME:-}")"
+          OCI_PASSWORD_TRIMMED="$(trim "${OCI_PASSWORD:-}")"
+          OCI_TOKEN_TRIMMED="$(trim "${OCI_TOKEN:-}")"
+
+          {
+            echo "[cache]"
+            echo "remote_readonly = ${READ_ONLY}"
+            if [ "${WRITABLE}" = "true" ]; then
+              echo 'github_writes = ["schedule"]'
+            fi
+            echo ""
+            echo "[cache.remote]"
+            echo 'type = "oci"'
+            echo "repository = \"$(toml_escape "$OCI_REPOSITORY")\""
+            if [ -n "${PREFIX}" ]; then
+              echo "prefix = \"$(toml_escape "$PREFIX")\""
+            fi
+          } > "$CI_CONFIG_PATH"
+
+          # IMPORTANT: Never export empty `KACHE_OCI_*` env vars; kache treats empty credentials
+          # as broken auth instead of anonymous public pulls.
+          {
+            echo "KACHE_CONFIG=${CI_CONFIG_EXPORT}"
+            echo "RUSTC_WRAPPER=kache"
+            echo "KACHE_REMOTE_READONLY=${RO_FLAG}"
+            # Mitigate cross-worktree build-script replay (docs/UPSTREAM.md).
+            echo "KACHE_BUILD_SCRIPT_CACHE=0"
+            if [ "${WRITABLE}" = "true" ]; then
+              echo "KACHE_GITHUB_WRITES=schedule"
+              echo "CARGO_INCREMENTAL=0"
+              if [ -n "${OCI_TOKEN_TRIMMED}" ]; then
+                echo "KACHE_OCI_TOKEN=${OCI_TOKEN_TRIMMED}"
+              else
+                echo "KACHE_OCI_USERNAME=${OCI_USERNAME_TRIMMED}"
+                echo "KACHE_OCI_PASSWORD=${OCI_PASSWORD_TRIMMED}"
+              fi
+            fi
+          } >> "$GITHUB_ENV"
+
+          echo "active=true" >> "$GITHUB_OUTPUT"
+          echo "writable=${WRITABLE}" >> "$GITHUB_OUTPUT"
+          echo "public_mode=${PUBLIC_MODE}" >> "$GITHUB_OUTPUT"
+          echo "backend=oci" >> "$GITHUB_OUTPUT"
+          if [ "${WRITABLE}" = "true" ]; then
+            echo "Configured kache writable OCI remote (repository=${OCI_REPOSITORY}, prefix=${PREFIX}) at ${CI_CONFIG_PATH}"
+          else
+            echo "Configured kache anonymous read-only OCI remote (repository=${OCI_REPOSITORY}, prefix=${PREFIX}) at ${CI_CONFIG_PATH}"
+          fi
+          exit 0
+        fi
+
+        EFFECTIVE_ACCESS_KEY_ID="$(trim "${ACCESS_KEY_ID:-}")"
+        EFFECTIVE_SECRET_ACCESS_KEY="$(trim "${SECRET_ACCESS_KEY:-}")"
+        if [ "${PUBLIC_MODE}" = "true" ]; then
+          READ_ONLY="true"
+          WRITABLE="false"
+          RO_FLAG="1"
+          EFFECTIVE_ACCESS_KEY_ID="public"
+          EFFECTIVE_SECRET_ACCESS_KEY="public"
+        fi
+
         {
+          echo "[cache]"
+          echo "remote_readonly = ${READ_ONLY}"
+          if [ "${WRITABLE}" = "true" ]; then
+            echo 'github_writes = ["schedule"]'
+          fi
+          echo ""
+          echo "[cache.remote]"
+          echo 'type = "s3"'
+          echo "bucket = \"$(toml_escape "$BUCKET")\""
+          echo "region = \"$(toml_escape "$REGION")\""
+          if [ -n "${ENDPOINT}" ]; then
+            echo "endpoint = \"$(toml_escape "$ENDPOINT")\""
+          fi
+          if [ -n "${PREFIX}" ]; then
+            echo "prefix = \"$(toml_escape "$PREFIX")\""
+          fi
+        } > "$CI_CONFIG_PATH"
+
+        {
+          echo "KACHE_CONFIG=${CI_CONFIG_EXPORT}"
           echo "RUSTC_WRAPPER=kache"
           echo "KACHE_S3_BUCKET=${BUCKET}"
           echo "KACHE_S3_REGION=${REGION}"
           echo "KACHE_S3_PREFIX=${PREFIX}"
           echo "KACHE_REMOTE_READONLY=${RO_FLAG}"
-          if [ "${READ_ONLY}" = "false" ]; then
+          if [ "${WRITABLE}" = "true" ]; then
             echo "KACHE_GITHUB_WRITES=schedule"
+            echo "CARGO_INCREMENTAL=0"
           fi
           # Mitigate cross-worktree build-script replay (docs/UPSTREAM.md).
           echo "KACHE_BUILD_SCRIPT_CACHE=0"
@@ -388,14 +509,15 @@ runs:
         echo "active=true" >> "$GITHUB_OUTPUT"
         echo "writable=${WRITABLE}" >> "$GITHUB_OUTPUT"
         echo "public_mode=${PUBLIC_MODE}" >> "$GITHUB_OUTPUT"
+        echo "backend=s3" >> "$GITHUB_OUTPUT"
         if [ "${PUBLIC_MODE}" = "true" ]; then
-          echo "Configured kache public read-only Edge CDN remote (bucket=${BUCKET}, endpoint=${ENDPOINT}, region=${REGION}, prefix=${PREFIX}) at ${CONFIG_PATH}"
+          echo "Configured kache public read-only Edge CDN remote (bucket=${BUCKET}, endpoint=${ENDPOINT}, region=${REGION}, prefix=${PREFIX}) at ${CI_CONFIG_PATH}"
         else
-          echo "Configured kache S3 remote (bucket=${BUCKET}, region=${REGION}, prefix=${PREFIX}, readonly=${READ_ONLY}) at ${CONFIG_PATH}"
+          echo "Configured kache S3 remote (bucket=${BUCKET}, region=${REGION}, prefix=${PREFIX}, readonly=${READ_ONLY}) at ${CI_CONFIG_PATH}"
         fi
 
-    - name: Pre-warm local kache from remote CDN
-      if: steps.configure.outputs.active == 'true' && inputs.sync-pull == 'true'
+    - name: Pre-warm local kache from remote S3 CDN
+      if: steps.configure.outputs.active == 'true' && steps.configure.outputs.backend == 's3' && inputs.sync-pull == 'true'
       shell: bash
       run: |
         set -euo pipefail

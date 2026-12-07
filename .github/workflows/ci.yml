@@ -15,6 +15,7 @@ concurrency:
 
 permissions:
   contents: read
+  packages: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -55,6 +56,9 @@ jobs:
           endpoint: ${{ vars.KACHE_S3_ENDPOINT }}
           public-endpoint: ${{ vars.KACHE_PUBLIC_ENDPOINT }}
           region: ${{ vars.KACHE_S3_REGION || 'auto' }}
+          oci-repository: ${{ vars.KACHE_OCI_REPOSITORY || 'ghcr.io/nativeview/kache-cache' }}
+          oci-username: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.actor || '' }}
+          oci-password: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.GITHUB_TOKEN || '' }}
           read-only: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
           access-key-id: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_RO_ACCESS_KEY_ID }}
           secret-access-key: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_RO_SECRET_ACCESS_KEY }}
@@ -252,11 +256,16 @@ jobs:
           cmake --build build/android-shell
           ctest --test-dir build/android-shell --output-on-failure
 
-      - name: Push kache remote cache
+      - name: Flush and push kache remote cache
         if: always() && steps.kache.outputs.writable == 'true'
         shell: bash
+        env:
+          KACHE_BACKEND: ${{ steps.kache.outputs.backend }}
         run: |
-          kache sync --push --allow-partial || true
+          kache daemon stop || true
+          if [ "${KACHE_BACKEND}" = "s3" ]; then
+            kache sync --push --allow-partial || true
+          fi
           kache stats || true
 
   android-compose:
@@ -279,6 +288,9 @@ jobs:
           endpoint: ${{ vars.KACHE_S3_ENDPOINT }}
           public-endpoint: ${{ vars.KACHE_PUBLIC_ENDPOINT }}
           region: ${{ vars.KACHE_S3_REGION || 'auto' }}
+          oci-repository: ${{ vars.KACHE_OCI_REPOSITORY || 'ghcr.io/nativeview/kache-cache' }}
+          oci-username: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.actor || '' }}
+          oci-password: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.GITHUB_TOKEN || '' }}
           read-only: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
           access-key-id: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_RO_ACCESS_KEY_ID }}
           secret-access-key: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_RO_SECRET_ACCESS_KEY }}
@@ -313,11 +325,16 @@ jobs:
       - name: Run Android & Compose backend, pack, and module unit tests
         run: ./scripts/test-android.sh --no-daemon --console=plain
 
-      - name: Push kache remote cache
+      - name: Flush and push kache remote cache
         if: always() && steps.kache.outputs.writable == 'true'
         shell: bash
+        env:
+          KACHE_BACKEND: ${{ steps.kache.outputs.backend }}
         run: |
-          kache sync --push --allow-partial || true
+          kache daemon stop || true
+          if [ "${KACHE_BACKEND}" = "s3" ]; then
+            kache sync --push --allow-partial || true
+          fi
           kache stats || true
 
   macos:
@@ -345,6 +362,9 @@ jobs:
           endpoint: ${{ vars.KACHE_S3_ENDPOINT }}
           public-endpoint: ${{ vars.KACHE_PUBLIC_ENDPOINT }}
           region: ${{ vars.KACHE_S3_REGION || 'auto' }}
+          oci-repository: ${{ vars.KACHE_OCI_REPOSITORY || 'ghcr.io/nativeview/kache-cache' }}
+          oci-username: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.actor || '' }}
+          oci-password: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.GITHUB_TOKEN || '' }}
           read-only: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
           access-key-id: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_RO_ACCESS_KEY_ID }}
           secret-access-key: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_RO_SECRET_ACCESS_KEY }}
@@ -521,11 +541,16 @@ jobs:
             (cd "packages/modules/$fcap/flutter" && flutter pub get && flutter analyze --fatal-infos && flutter test)
           done
 
-      - name: Push kache remote cache
+      - name: Flush and push kache remote cache
         if: always() && steps.kache.outputs.writable == 'true'
         shell: bash
+        env:
+          KACHE_BACKEND: ${{ steps.kache.outputs.backend }}
         run: |
-          kache sync --push --allow-partial || true
+          kache daemon stop || true
+          if [ "${KACHE_BACKEND}" = "s3" ]; then
+            kache sync --push --allow-partial || true
+          fi
           kache stats || true
 
   windows:
@@ -553,6 +578,9 @@ jobs:
           endpoint: ${{ vars.KACHE_S3_ENDPOINT }}
           public-endpoint: ${{ vars.KACHE_PUBLIC_ENDPOINT }}
           region: ${{ vars.KACHE_S3_REGION || 'auto' }}
+          oci-repository: ${{ vars.KACHE_OCI_REPOSITORY || 'ghcr.io/nativeview/kache-cache' }}
+          oci-username: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && github.actor || '' }}
+          oci-password: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && secrets.GITHUB_TOKEN || '' }}
           read-only: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/v') }}
           access-key-id: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_ACCESS_KEY_ID || secrets.KACHE_S3_RO_ACCESS_KEY_ID }}
           secret-access-key: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.KACHE_S3_SECRET_ACCESS_KEY || secrets.KACHE_S3_RO_SECRET_ACCESS_KEY }}
@@ -597,9 +625,14 @@ jobs:
           cmake --build build/windows-shell-nomod
           ctest --test-dir build/windows-shell-nomod --output-on-failure
 
-      - name: Push kache remote cache
+      - name: Flush and push kache remote cache
         if: always() && steps.kache.outputs.writable == 'true'
         shell: bash
+        env:
+          KACHE_BACKEND: ${{ steps.kache.outputs.backend }}
         run: |
-          kache sync --push --allow-partial || true
+          kache daemon stop || true
+          if [ "${KACHE_BACKEND}" = "s3" ]; then
+            kache sync --push --allow-partial || true
+          fi
           kache stats || true

@@ -250,15 +250,35 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
             action: crate::cache::CacheAction::Status
         }
     ));
-    // Default `nv cache setup` scope must be `global` (so kache caches `$CARGO_HOME` third-party deps).
+    // Default `nv cache setup` with no flags configures global public OCI cache.
+    match Cli::try_parse_from(["nv", "cache", "setup"]).unwrap().command {
+        Commands::Cache {
+            action:
+                crate::cache::CacheAction::Setup {
+                    scope,
+                    oci_repository,
+                    endpoint,
+                    bucket,
+                    read_write,
+                    public,
+                    ..
+                },
+        } => {
+            assert_eq!(scope, crate::cache::CacheScope::Global);
+            assert!(oci_repository.is_none());
+            assert!(endpoint.is_none());
+            assert!(bucket.is_none());
+            assert!(!read_write);
+            assert!(!public);
+        }
+        _ => panic!("expected bare Cache::Setup default global"),
+    }
     match Cli::try_parse_from([
         "nv",
         "cache",
         "setup",
-        "--endpoint",
-        "https://cdn.example.test",
-        "--bucket",
-        "nv-cache",
+        "--oci-repository",
+        "ghcr.io/acme/cache",
     ])
     .unwrap()
     .command
@@ -266,16 +286,29 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
         Commands::Cache {
             action:
                 crate::cache::CacheAction::Setup {
+                    oci_repository,
                     scope,
-                    read_write,
                     ..
                 },
         } => {
             assert_eq!(scope, crate::cache::CacheScope::Global);
-            assert!(!read_write);
+            assert_eq!(oci_repository.as_deref(), Some("ghcr.io/acme/cache"));
         }
-        _ => panic!("expected Cache::Setup default global"),
+        _ => panic!("expected Cache::Setup --oci-repository"),
     }
+    assert!(
+        Cli::try_parse_from([
+            "nv",
+            "cache",
+            "setup",
+            "--oci-repository",
+            "ghcr.io/acme/cache",
+            "--bucket",
+            "nv-cache",
+        ])
+        .is_err(),
+        "--oci-repository must conflict with S3 flags"
+    );
     match Cli::try_parse_from([
         "nv",
         "cache",
@@ -299,6 +332,7 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
             action:
                 crate::cache::CacheAction::Setup {
                     scope,
+                    oci_repository,
                     endpoint,
                     bucket,
                     region,
@@ -308,6 +342,7 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
                 },
         } => {
             assert_eq!(scope, crate::cache::CacheScope::Project);
+            assert!(oci_repository.is_none());
             assert_eq!(endpoint.as_deref(), Some("https://cdn.example.test"));
             assert_eq!(bucket.as_deref(), Some("nv-cache"));
             assert_eq!(region.as_deref(), Some("auto"));
@@ -395,8 +430,21 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
             action: crate::new::NewAction::App {
                 cache_endpoint: Some(_),
                 cache_bucket: Some(_),
+                no_cache: false,
                 ..
             }
         }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["nv", "new", "app", "demo-app", "--no-cache"])
+            .unwrap()
+            .command,
+        Commands::New {
+            action: crate::new::NewAction::App { no_cache: true, .. }
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["nv", "init", "--no-cache"]).unwrap().command,
+        Commands::Init { no_cache: true, .. }
     ));
 }

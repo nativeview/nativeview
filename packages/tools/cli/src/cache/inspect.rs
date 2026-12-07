@@ -3,9 +3,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::cargo_env::find_ancestor_file;
+
 use super::{
-    is_env_truthy, resolved_pinned_rust_channel_with, trim_non_empty, ENV_CACHE_PUBLIC,
-    KacheRemoteSummary, PUBLIC_CDN_ACCESS_KEY, PUBLIC_CDN_SECRET_KEY, ToolchainParity,
+    is_env_truthy, resolved_pinned_rust_channel_with, trim_non_empty,
+    DEFAULT_PUBLIC_OCI_REPOSITORY, ENV_CACHE_PUBLIC, KACHE_OCI_AUTH_ENV_VARS, KacheRemoteSummary,
+    PUBLIC_CDN_ACCESS_KEY, PUBLIC_CDN_SECRET_KEY, ToolchainParity,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,16 +18,26 @@ pub(crate) enum ActiveRemoteState {
     Unconfigured,
 }
 
-pub(crate) fn find_ancestor_file(start: &Path, filename: &str) -> Option<PathBuf> {
-    let mut cur = Some(start);
-    while let Some(dir) = cur {
-        let candidate = dir.join(filename);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-        cur = dir.parent();
-    }
-    None
+pub(crate) fn detect_empty_oci_env_vars(
+    env_lookup: &dyn Fn(&str) -> Option<String>,
+) -> Vec<&'static str> {
+    KACHE_OCI_AUTH_ENV_VARS
+        .into_iter()
+        .filter(|var| env_lookup(var).as_deref().is_some_and(|v| v.trim().is_empty()))
+        .collect()
+}
+
+pub(crate) fn is_oci_authenticated(env_lookup: &dyn Fn(&str) -> Option<String>) -> bool {
+    let has_token = env_lookup("KACHE_OCI_TOKEN")
+        .and_then(|v| trim_non_empty(Some(&v)))
+        .is_some();
+    let has_user = env_lookup("KACHE_OCI_USERNAME")
+        .and_then(|v| trim_non_empty(Some(&v)))
+        .is_some();
+    let has_pass = env_lookup("KACHE_OCI_PASSWORD")
+        .and_then(|v| trim_non_empty(Some(&v)))
+        .is_some();
+    has_token || (has_user && has_pass)
 }
 
 pub(crate) fn read_rust_toolchain_channel(dir: &Path) -> Option<(PathBuf, String)> {
@@ -85,6 +98,14 @@ pub(crate) fn parse_kache_config_summary(path: &Path) -> Option<KacheRemoteSumma
     let cache = doc.get("cache")?;
     let read_only = cache.get("remote_readonly").and_then(toml::Value::as_bool);
     let remote = cache.get("remote");
+    let remote_type = remote
+        .and_then(|r| r.get("type"))
+        .and_then(toml::Value::as_str)
+        .map(ToOwned::to_owned);
+    let repository = remote
+        .and_then(|r| r.get("repository"))
+        .and_then(toml::Value::as_str)
+        .map(ToOwned::to_owned);
     let bucket = remote
         .and_then(|r| r.get("bucket"))
         .and_then(toml::Value::as_str)
@@ -101,11 +122,18 @@ pub(crate) fn parse_kache_config_summary(path: &Path) -> Option<KacheRemoteSumma
         .and_then(|r| r.get("prefix"))
         .and_then(toml::Value::as_str)
         .map(ToOwned::to_owned);
-    if bucket.is_none() && endpoint.is_none() && read_only.is_none() {
+    if remote_type.is_none()
+        && repository.is_none()
+        && bucket.is_none()
+        && endpoint.is_none()
+        && read_only.is_none()
+    {
         return None;
     }
     Some(KacheRemoteSummary {
         source: path.display().to_string(),
+        remote_type,
+        repository,
         bucket,
         endpoint,
         region,
@@ -223,24 +251,37 @@ pub(crate) fn resolve_active_remote_state(
     let env_ro = env_lookup("KACHE_REMOTE_READONLY")
         .and_then(|v| trim_non_empty(Some(&v)))
         .map(|v| v != "0" && !v.eq_ignore_ascii_case("false"));
-    let project_cfg = find_ancestor_file(cwd, ".kache.toml")
-        .and_then(|p| parse_kache_config_summary(&p));
-    let user_cfg = user_kache_config_path.and_then(parse_kache_config_summary);
-    let file_cfg = project_cfg.or(user_cfg);
 
-    let has_env_override = env_bucket.is_some()
+    let explicit_kache_cfg = env_lookup("KACHE_CONFIG")
+        .and_then(|v| trim_non_empty(Some(&v)))
+        .and_then(|p| parse_kache_config_summary(Path::new(&p)));
+    let file_cfg = explicit_kache_cfg.or_else(|| {
+        let project_cfg =
+            find_ancestor_file(cwd, ".kache.toml").and_then(|p| parse_kache_config_summary(&p));
+        let user_cfg = user_kache_config_path.and_then(parse_kache_config_summary);
+        project_cfg.or(user_cfg)
+    });
+
+    let has_s3_env = env_bucket.is_some()
         || env_endpoint.is_some()
         || env_region.is_some()
-        || env_prefix.is_some()
-        || env_ro.is_some();
+        || env_prefix.is_some();
+    let has_env_override = has_s3_env || env_ro.is_some();
     if env_bucket.is_some() || env_endpoint.is_some() || file_cfg.is_some() {
         let source = match (&file_cfg, has_env_override) {
             (Some(cfg), true) => format!("env + {}", cfg.source),
             (Some(cfg), false) => cfg.source.clone(),
             (None, _) => "env".to_owned(),
         };
+        let remote_type = if env_bucket.is_some() || env_endpoint.is_some() {
+            Some("s3".to_owned())
+        } else {
+            file_cfg.as_ref().and_then(|c| c.remote_type.clone())
+        };
         ActiveRemoteState::Configured(KacheRemoteSummary {
             source,
+            remote_type,
+            repository: file_cfg.as_ref().and_then(|c| c.repository.clone()),
             bucket: env_bucket.or_else(|| file_cfg.as_ref().and_then(|c| c.bucket.clone())),
             endpoint: env_endpoint
                 .or_else(|| file_cfg.as_ref().and_then(|c| c.endpoint.clone())),
@@ -257,7 +298,7 @@ pub(crate) fn is_public_cdn_mode_active(
     summary: &KacheRemoteSummary,
     env_lookup: &dyn Fn(&str) -> Option<String>,
 ) -> bool {
-    if summary.read_only != Some(true) {
+    if summary.is_oci() || summary.read_only != Some(true) {
         return false;
     }
     let ak = env_lookup("AWS_ACCESS_KEY_ID").and_then(|v| trim_non_empty(Some(&v)));
@@ -316,6 +357,8 @@ pub(crate) fn format_cache_doctor_lines(
         )),
     }
 
+    let empty_oci_vars = detect_empty_oci_env_vars(env_lookup);
+
     match resolve_active_remote_state(cwd, user_kache_config_path, env_lookup) {
         ActiveRemoteState::DisabledByEmptyEnv => {
             lines.push(
@@ -323,30 +366,65 @@ pub(crate) fn format_cache_doctor_lines(
             );
         }
         ActiveRemoteState::Configured(summary) => {
-            let bucket = summary.bucket.as_deref().unwrap_or("<unset>");
-            let endpoint = summary.endpoint.as_deref().unwrap_or("<default s3>");
-            let public_cdn = is_public_cdn_mode_active(&summary, env_lookup);
-            let mode = match (summary.read_only, public_cdn) {
-                (Some(true), true) => "read-only, public CDN",
-                (Some(true), false) => "read-only",
-                (Some(false), _) => "read-write",
-                (None, _) => "default",
-            };
-            lines.push(format!(
-                "  [OK]   Remote Cache   bucket={bucket} endpoint={endpoint} ({mode}, source: {})",
-                summary.source
-            ));
-            if public_cdn {
-                lines.push(
-                    "  [OK]   Cache Auth     public read-only Edge CDN mode (zero-secret dummy credentials)".into(),
-                );
+            if summary.is_oci() {
+                let repo = summary.repository.as_deref().unwrap_or("<unset>");
+                let prefix = summary.prefix.as_deref().unwrap_or("<none>");
+                let auth = if is_oci_authenticated(env_lookup) {
+                    "authenticated"
+                } else {
+                    "anonymous"
+                };
+                let access = match summary.read_only {
+                    Some(true) => "read-only",
+                    Some(false) => "read-write",
+                    None => "default",
+                };
+                lines.push(format!(
+                    "  [OK]   Remote Cache   type=oci repository={repo} prefix={prefix} ({access}, {auth}, source: {})",
+                    summary.source
+                ));
+                if auth == "anonymous" {
+                    lines.push(
+                        "  [OK]   Cache Auth     anonymous public OCI pull mode (zero credentials required)".into(),
+                    );
+                } else {
+                    lines.push(
+                        "  [OK]   Cache Auth     authenticated OCI credentials present in environment".into(),
+                    );
+                }
+            } else {
+                let bucket = summary.bucket.as_deref().unwrap_or("<unset>");
+                let endpoint = summary.endpoint.as_deref().unwrap_or("<default s3>");
+                let public_cdn = is_public_cdn_mode_active(&summary, env_lookup);
+                let mode = match (summary.read_only, public_cdn) {
+                    (Some(true), true) => "read-only, public CDN",
+                    (Some(true), false) => "read-only",
+                    (Some(false), _) => "read-write",
+                    (None, _) => "default",
+                };
+                lines.push(format!(
+                    "  [OK]   Remote Cache   bucket={bucket} endpoint={endpoint} ({mode}, source: {})",
+                    summary.source
+                ));
+                if public_cdn {
+                    lines.push(
+                        "  [OK]   Cache Auth     public read-only Edge CDN mode (zero-secret dummy credentials)".into(),
+                    );
+                }
             }
         }
         ActiveRemoteState::Unconfigured => {
-            lines.push(
-                "  [WARN] Remote Cache   not configured (run `nv cache setup --public --endpoint <URL> --bucket <NAME>` or set NV_CACHE_ENDPOINT + NV_CACHE_BUCKET)".into(),
-            );
+            lines.push(format!(
+                "  [WARN] Remote Cache   not configured globally (`nv dev`/`nv build` auto-enable public OCI {DEFAULT_PUBLIC_OCI_REPOSITORY}; run `nv cache setup` to enable for plain `cargo` too)"
+            ));
         }
+    }
+
+    if !empty_oci_vars.is_empty() {
+        lines.push(format!(
+            "  [WARN] Cache Auth     empty env var(s) {} break kache OCI remotes (unset them for anonymous public pulls)",
+            empty_oci_vars.join(", ")
+        ));
     }
 
     if let Some(cfg_path) = cargo_config_path

@@ -2,6 +2,7 @@
 
 pub mod app_context;
 pub mod artifact;
+pub mod public_cache;
 pub mod sdk;
 
 use std::collections::HashMap;
@@ -19,6 +20,13 @@ pub use artifact::{
     build_package_cdylib, build_package_cdylib_in, build_workspace_bin_in,
     parse_cdylib_artifact_from_json, run_cargo_json_command, ArtifactKind, BuildArtifactSpec,
     BuiltCdylib,
+};
+pub use public_cache::{
+    apply_default_public_cache_env, default_user_kache_config_path_for_os,
+    default_user_kache_config_path_with, find_ancestor_file, is_env_truthy,
+    prepare_default_public_cache_env_with, PublicCacheEnv, DEFAULT_CACHE_PREFIX,
+    DEFAULT_PUBLIC_OCI_REPOSITORY, ENV_NO_REMOTE_CACHE, KACHE_OCI_AUTH_ENV_VARS,
+    PUBLIC_OCI_CONFIG_FILENAME,
 };
 #[cfg(test)]
 pub use artifact::parse_bin_artifact_from_json;
