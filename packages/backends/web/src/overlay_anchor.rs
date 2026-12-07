@@ -434,7 +434,7 @@ export function nv_supports_css_anchor() {
 
         pub(crate) fn reposition_all(&self) {
             let entries = self.entries.borrow();
-            reposition_entries(&entries);
+            reposition_entries(&entries, None);
         }
 
         fn ensure_listeners(&mut self) {
@@ -445,16 +445,19 @@ export function nv_supports_css_anchor() {
                 return;
             };
             let target: web_sys::EventTarget = win.into();
-            let make = |name: &'static str, capture: bool| {
+            let make = |name: &'static str, capture: bool, filter_scroll: bool| {
                 let entries = Rc::clone(&self.entries);
-                let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |_| {
+                let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
                     if let Ok(map) = entries.try_borrow() {
-                        reposition_entries(&map);
+                        let scroll_el = filter_scroll
+                            .then(|| ev.target().and_then(|t| t.dyn_into::<web_sys::Element>().ok()))
+                            .flatten();
+                        reposition_entries(&map, scroll_el.as_ref());
                     }
                 });
                 DomListenerGuard::attach(target.clone(), name, capture, cb)
             };
-            self.listeners = Some([make("scroll", true), make("resize", false)]);
+            self.listeners = Some([make("scroll", true, true), make("resize", false, false)]);
         }
     }
 
@@ -467,24 +470,45 @@ export function nv_supports_css_anchor() {
     }
 
     /// Three-phase batched fallback pass eliminating read-after-write layout thrashing across
-    /// multiple open overlays and clearing stale `AUTO_SIZE` constraints before re-measuring.
-    fn reposition_entries(entries: &HashMap<NodeId, FallbackEntry>) {
-        if entries.is_empty() {
-            return;
-        }
-        let Some(win) = web_sys::window() else {
+    /// multiple open overlays, ignoring scrolls that do not affect any anchor, and clearing
+    /// CSS `position-area` + stale `AUTO_SIZE` bounds before reading natural rects.
+    fn reposition_entries(
+        entries: &HashMap<NodeId, FallbackEntry>,
+        scroll_target: Option<&web_sys::Element>,
+    ) {
+        let Some(win) = (!entries.is_empty()).then(web_sys::window).flatten() else {
             return;
         };
-        // Phase 0: clear stale `AUTO_SIZE` `min-width`/`max-width`/`max-height` before reading natural rects.
-        for entry in entries.values() {
-            if entry.opts.auto_size
-                && entry.el.is_connected()
-                && let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>()
-            {
-                let style = html_el.style();
-                let _ = style.remove_property("min-width");
-                let _ = style.remove_property("max-width");
-                let _ = style.remove_property("max-height");
+        let active: Vec<_> = entries
+            .values()
+            .filter_map(|entry| {
+                let anchor_el = entry
+                    .el
+                    .is_connected()
+                    .then(|| scoped_anchor(&entry.el, &entry.anchor_id))??;
+                if let Some(st) = scroll_target
+                    && (st.is_same_node(Some(&anchor_el)) || !st.contains(Some(&anchor_el)))
+                {
+                    return None;
+                }
+                let html_el = entry.el.dyn_ref::<web_sys::HtmlElement>()?.clone();
+                Some((entry, anchor_el, html_el, (entry.el.scroll_top(), entry.el.scroll_left())))
+            })
+            .collect();
+        if active.is_empty() {
+            return;
+        }
+
+        // Phase 0: disable CSS `position-area` and clear stale `AUTO_SIZE` bounds before
+        // measuring natural rects so Pass 1 flips identically to subsequent passes.
+        for (entry, _, html_el, _) in &active {
+            let style = html_el.style();
+            let _ = style.set_property("position-area", "none");
+            let _ = style.set_property("margin", "0");
+            if entry.opts.auto_size {
+                for prop in ["min-width", "max-width", "max-height"] {
+                    let _ = style.remove_property(prop);
+                }
             }
         }
 
@@ -492,75 +516,44 @@ export function nv_supports_css_anchor() {
         let vp_w = win.inner_width().ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
         let vp_h = win.inner_height().ok().and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
         let viewport = OverlayViewport::new(vp_w, vp_h);
-        let mut updates = Vec::with_capacity(entries.len());
-        for entry in entries.values() {
-            if !entry.el.is_connected() {
-                continue;
-            }
-            let Some(anchor_el) = scoped_anchor(&entry.el, &entry.anchor_id) else {
-                continue;
-            };
-            let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>() else {
-                continue;
-            };
+        let mut updates = Vec::with_capacity(active.len());
+        for &(entry, ref anchor_el, ref html_el, scroll_pos) in &active {
             let ar = anchor_el.get_bounding_client_rect();
             let or = entry.el.get_bounding_client_rect();
             let anchor_w = (ar.width() as f32).max(0.0);
-            let eff_overlay_w = if entry.opts.auto_size {
-                (or.width() as f32).max(anchor_w)
-            } else {
-                or.width() as f32
-            };
+            let eff_overlay_w = if entry.opts.auto_size { (or.width() as f32).max(anchor_w) } else { or.width() as f32 };
             let pos = compute_overlay_position(
-                Rect::new(
-                    ar.left() as f32,
-                    ar.top() as f32,
-                    anchor_w,
-                    ar.height() as f32,
-                ),
+                Rect::new(ar.left() as f32, ar.top() as f32, anchor_w, ar.height() as f32),
                 Size::new(eff_overlay_w, or.height() as f32),
                 viewport,
                 &entry.opts,
             );
             let min_w = (entry.opts.auto_size && anchor_w > 0.0)
                 .then(|| pos.max_width.map_or(anchor_w, |mw| anchor_w.min(mw)));
-            updates.push((html_el.clone(), pos, min_w));
+            updates.push((html_el.clone(), pos, min_w, scroll_pos));
         }
 
-        // Phase 2: write-all inline positioning styles in one batch.
+        // Phase 2: write-all inline positioning styles in one batch and restore scroll offset.
         let mut buf = String::with_capacity(16);
-        for (html_el, pos, min_w) in updates {
+        let set_opt_px = |style: &web_sys::CssStyleDeclaration, buf: &mut String, prop: &str, v: Option<f32>| {
+            if let Some(px) = v {
+                buf.clear();
+                write_px(px, buf);
+                let _ = style.set_property(prop, buf);
+            } else {
+                let _ = style.remove_property(prop);
+            }
+        };
+        for (html_el, pos, min_w, (st, sl)) in updates {
             let style = html_el.style();
             let _ = style.set_property("position", "fixed");
-            let _ = style.set_property("position-area", "none");
-            let _ = style.set_property("margin", "0");
-            buf.clear();
-            write_px(pos.x, &mut buf);
-            let _ = style.set_property("left", &buf);
-            buf.clear();
-            write_px(pos.y, &mut buf);
-            let _ = style.set_property("top", &buf);
-            if let Some(mw) = min_w {
-                buf.clear();
-                write_px(mw, &mut buf);
-                let _ = style.set_property("min-width", &buf);
-            } else {
-                let _ = style.remove_property("min-width");
-            }
-            if let Some(mw) = pos.max_width {
-                buf.clear();
-                write_px(mw, &mut buf);
-                let _ = style.set_property("max-width", &buf);
-            } else {
-                let _ = style.remove_property("max-width");
-            }
-            if let Some(mh) = pos.max_height {
-                buf.clear();
-                write_px(mh, &mut buf);
-                let _ = style.set_property("max-height", &buf);
-            } else {
-                let _ = style.remove_property("max-height");
-            }
+            set_opt_px(&style, &mut buf, "left", Some(pos.x));
+            set_opt_px(&style, &mut buf, "top", Some(pos.y));
+            set_opt_px(&style, &mut buf, "min-width", min_w);
+            set_opt_px(&style, &mut buf, "max-width", pos.max_width);
+            set_opt_px(&style, &mut buf, "max-height", pos.max_height);
+            if st != 0 { html_el.set_scroll_top(st); }
+            if sl != 0 { html_el.set_scroll_left(sl); }
         }
     }
 }

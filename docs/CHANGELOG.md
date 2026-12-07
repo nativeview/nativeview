@@ -4,6 +4,23 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `examples/kitchen-sink` (`L2` → `L3`): Visual, Mobile Form, Overlay Anchor & Live Inspector Dogfooding
+
+- **Engine & UI root-cause fixes exposed by dogfooding**:
+  - `packages/backends/web/src/overlay_anchor.rs`: Fixed two anchored-overlay bugs in `OverlayAnchorFallbackManager::reposition_entries`: (1) filtered the window capture `scroll` listener to only reposition entries whose anchor is inside the scrolled element (`st.contains(anchor) && st != anchor`) and preserved `scrollTop`/`scrollLeft` across passes, preventing scrolling inside an `AUTO_SIZE` `Select`/`Combobox` popover from resetting `scrollTop` to `0`; (2) cleared CSS `position-area: none` and `margin: 0` in Phase 0 before Phase 1 `getBoundingClientRect()` reads so Pass 1 flips cleanly when space below is insufficient.
+  - `packages/framework/ui/src/components/inputs/slider.rs`: Sized vertical `Slider` root containers to content (`align_items(FlexAlign::Center)`) instead of forcing `width_pct(100.0)` so vertical sliders pair cleanly beside horizontal controls without wrapping or track overlap.
+  - `packages/core/tables/src/style/ext.rs`: Added independent `overflow_x(Overflow)` and `overflow_y(Overflow)` patch helpers on `StylePatchExt`.
+  - `packages/core/engine/src/persistence/mod.rs` & `packages/core/runtime/src/module.rs`: Documented `wasm32` persistence and module-loading stubs for clean `wasm32` `-D missing-docs` builds.
+- **`examples/kitchen-sink` (`nativeview-example-kitchen-sink-app` `L2` → `L3`)**:
+  - `src/shell.rs`, `src/sidebar.rs`, `src/toolbar.rs`: Switched mobile (`max_width(899)`) to natural full-page vertical scroll (`overflow_y(Overflow::Auto)` on root + `Overflow::Visible` on `ks-main-scroll`), reset scroll to `y = 0` on every section switch via `table_effect` + `Scroll::requested_scroll_seq`, widened desktop sidebar to `276px` (preventing label/badge wrapping and resolving `parity_yoga` desktop+mobile parity), added `AriaRole::Navigation` landmark on sidebar nav (preserving TV spatial-nav arrows), tightened mobile toolbar spacing, and added explicit accessibility labels on search and inspector controls.
+  - `src/sections/{forms,core_controls_card,layout,overlays,portal_clip_card}.rs`: Initialized and reset `FormState` with `validate_all()` so initial/reset validity badges honestly report `Needs Fix`, wired `on_blur`/`on_submit`/`required`/`input_type: "email"` + `AriaRole::Status`/`AriaLive::Polite` semantic form banners, balanced desktop 2-column Forms cards, removed the clipping `140px` height override on `ks-slider-vertical`, constrained `ks-cq-size` and `ks-portal-clip-box` to `max_width_pct(100.0)` for 320px/390px reflow, and wired `previous_focus` opener restoration across `ks-dialog`, `ks-modal`, `ks-sticky-dialog`, `ks-portal-clipped-dialog`, and `ks-cc-dialog`.
+- **Verification & E2E coverage**:
+  - Added `examples/kitchen-sink/tests/dogfood.rs` (FormState lifecycle + scroll reset, Skia distinct frames across Dark/Light/HC + 200% Dynamic Type `ScaledRow` reflow, a11y labels & Dialog/Modal close) and `hosts/skia-shell/src/window/kitchen_sink_dogfood_tests.rs` (live `DesktopSession` `F12` Inspector + `PICKER_MODE` click-to-pin RGBA pixel diff + `Escape` unpin, Theme polarity pixels, Forms validation flow).
+  - Extended `hosts/web-shell/e2e/kitchen_sink_behavioral.mjs` with desktop Dialog `Escape` focus restore, mobile SplitPane no-clip, mobile Forms validation/fill/submit/reset + autofill + a11y + Theme polarity assertions, and hardened `hosts/web-shell/e2e/camera.mjs` photo dimension checks for non-640x480 fake cameras (`1920x1080` PNG).
+  - Verified 20/20 `nativeview-example-kitchen-sink-app` tests (incl. `NV_REQUIRE_YOGA=1` `parity_yoga`), 5/5 Skia `DesktopSession` Kitchen Sink + Inspector tests, 0-warning native + `wasm32` `clippy --no-deps ... -D warnings`, all 8 live Chrome CDP suites (`core-controls`, `kitchen-sink`, `tv-gamepad`, `close-requests`, `camera`, `forced-colors`, `container-queries`, `vector`) with 0 console errors, visual inspection of desktop & mobile screenshots, and promoted `examples.kitchen-sink` to `L3` in `docs/progress.json`.
+
+---
+
 ## Standalone `modules/tv` & `modules/accessibility` Showcase Example Apps
 
 - **`packages/modules/tv/example/` (`nativeview-example-tv-showcase`)**:

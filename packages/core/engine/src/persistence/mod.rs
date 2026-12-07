@@ -301,6 +301,7 @@ pub fn create_file_atomic_if_absent(
     }
 }
 
+/// Writes `bytes` to `path` atomically (unsupported on `wasm32`).
 #[cfg(target_arch = "wasm32")]
 pub fn write_file_atomic(_path: &Path, _bytes: &[u8], _sync: bool) -> Result<(), PersistenceError> {
     Err(PersistenceError::Io(io::Error::new(
@@ -309,6 +310,7 @@ pub fn write_file_atomic(_path: &Path, _bytes: &[u8], _sync: bool) -> Result<(),
     )))
 }
 
+/// Atomically creates `path` with `bytes` if absent (unsupported on `wasm32`).
 #[cfg(target_arch = "wasm32")]
 pub fn create_file_atomic_if_absent(
     _path: &Path,

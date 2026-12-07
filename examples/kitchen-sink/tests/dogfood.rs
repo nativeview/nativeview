@@ -1,0 +1,311 @@
+//! Deep Kitchen Sink dogfooding suite covering:
+//! 1. Honest `FormState` lifecycle (initial invalid without premature errors, submit error
+//!    reporting + `AriaRole::Status`, `Fill Sample` + submit success, `Reset` back to clean).
+//! 2. Controlled `ks-main-scroll` reset (`requested_scroll_seq` + `requested_scroll_y == Some(0.0)`)
+//!    when navigating across sections.
+//! 3. Distinct rendered Skia CPU frames across Dark/Light/HighContrast polarity switches,
+//!    section changes, and Dynamic Type 200% `ScaledRow` reflow.
+//! 4. Accessibility roles & labels (`TabList`, `ks-search-input`, `ks-inspector-toggle`,
+//!    `ks-chat-composer`) and `Dialog` close lifecycle.
+
+mod common;
+
+use nativeview_abi::{ColorRgba, ColorScheme, ContrastLevel, FrameId, SurfaceId};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
+use nativeview_canvas_skia::CanvasSkiaSystem;
+use nativeview_engine::{NvApp, StoreBackend, Viewport};
+use nativeview_example_kitchen_sink_app::{create_surface, KitchenSinkModule};
+use nativeview_svg_skia::SvgSkiaSystem;
+use nativeview_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID};
+use nativeview_tables::tables::{Accessibility, AriaLive, AriaRole, Scroll};
+use nativeview_tables::TestIdExt;
+
+use common::press_test_id;
+
+fn rgb_l1(a: (u8, u8, u8), b: (u8, u8, u8)) -> i32 {
+    (a.0 as i32 - b.0 as i32).abs()
+        + (a.1 as i32 - b.1 as i32).abs()
+        + (a.2 as i32 - b.2 as i32).abs()
+}
+
+fn new_skia_with_systems(vp: Viewport) -> SkiaBackend {
+    let mut skia = SkiaBackend::new();
+    skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::new());
+    skia.register_table_system(CanvasSkiaSystem::new());
+    skia.register_table_system(SvgSkiaSystem);
+    skia.register_table_system(nativeview_text_input_skia::TextInputSkiaSystem::new());
+    skia.set_viewport(SurfaceId::ROOT, vp);
+    skia
+}
+
+#[test]
+fn forms_validation_lifecycle_and_scroll_reset_on_section_switch() {
+    let mut app = create_surface(SurfaceId::ROOT);
+    let mut headless = HeadlessBackend::new();
+    headless.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 1280.0,
+            height: 840.0,
+            scale_factor: 1.0,
+        },
+    );
+
+    app.commit_to(FrameId(1), &mut headless).unwrap();
+
+    // Baseline scroll seq is 0 before any section switch.
+    let sc_id = app
+        .surface()
+        .store()
+        .get_by_test_id("ks-main-scroll")
+        .expect("ks-main-scroll mounted");
+    assert_eq!(
+        app.surface()
+            .store()
+            .try_row::<Scroll>(sc_id)
+            .map_or(0, |s| s.requested_scroll_seq()),
+        0
+    );
+
+    // Navigate to Forms -> must advance requested_scroll_seq and request y=0.0.
+    press_test_id(&mut app, &mut headless, "ks-nav-forms", 2);
+    let sc_after_forms = app
+        .surface()
+        .store()
+        .try_row::<Scroll>(sc_id)
+        .expect("Scroll row on ks-main-scroll");
+    let seq1 = sc_after_forms.requested_scroll_seq();
+    assert!(seq1 >= 1, "section switch must advance requested_scroll_seq");
+    assert_eq!(sc_after_forms.requested_scroll_y(), Some(0.0));
+
+    // Initial FormState must honestly show Clean + Needs Fix with zero premature visible errors.
+    let initial_tree = headless.render_ascii_tree(app.surface().store());
+    assert!(initial_tree.contains("Clean"), "initial form must be Clean");
+    assert!(
+        initial_tree.contains("Needs Fix"),
+        "empty required form must honestly report Needs Fix, not Valid"
+    );
+    assert!(
+        app.surface()
+            .store()
+            .get_by_test_id("ks-input-email-error")
+            .is_err(),
+        "untouched empty form must not show premature red errors"
+    );
+
+    // Submitting empty form surfaces errors and announces first invalid field with AriaRole::Status.
+    press_test_id(&mut app, &mut headless, "ks-form-submit", 3);
+    assert!(app
+        .surface()
+        .store()
+        .get_by_test_id("ks-input-email-error")
+        .is_ok());
+    let status_id = app
+        .surface()
+        .store()
+        .get_by_test_id("ks-form-status")
+        .expect("ks-form-status mounted");
+    let status_a11y = app
+        .surface()
+        .store()
+        .try_row::<Accessibility>(status_id)
+        .expect("ks-form-status accessibility row");
+    assert_eq!(status_a11y.role(), Some(AriaRole::Status));
+    assert_eq!(status_a11y.live(), Some(AriaLive::Polite));
+    let err_tree = headless.render_ascii_tree(app.surface().store());
+    assert!(err_tree.contains("Email address is required"));
+    assert!(err_tree.contains("first: email"));
+
+    // Fill Sample populates valid values -> badge flips to Valid & Dirty (4), submit succeeds!
+    press_test_id(&mut app, &mut headless, "ks-form-fill-valid", 4);
+    let filled_tree = headless.render_ascii_tree(app.surface().store());
+    assert!(filled_tree.contains("Dirty (4)"));
+    assert!(filled_tree.contains("Valid"));
+    assert!(app
+        .surface()
+        .store()
+        .get_by_test_id("ks-input-email-error")
+        .is_err());
+
+    press_test_id(&mut app, &mut headless, "ks-form-submit", 5);
+    let submitted_tree = headless.render_ascii_tree(app.surface().store());
+    assert!(submitted_tree.contains("Form validated and submitted cleanly!"));
+
+    // Reset returns cleanly to Clean + Needs Fix and clears status banner.
+    press_test_id(&mut app, &mut headless, "ks-form-reset", 6);
+    let reset_tree = headless.render_ascii_tree(app.surface().store());
+    assert!(reset_tree.contains("Clean") && reset_tree.contains("Needs Fix"));
+    assert!(app.surface().store().get_by_test_id("ks-form-status").is_err());
+
+    // Navigating to Layout advances scroll_reset_seq again.
+    press_test_id(&mut app, &mut headless, "ks-nav-layout", 7);
+    let seq2 = app
+        .surface()
+        .store()
+        .try_row::<Scroll>(sc_id)
+        .map_or(0, |s| s.requested_scroll_seq());
+    assert!(seq2 > seq1, "subsequent section switch must increment scroll seq ({seq1} -> {seq2})");
+}
+
+#[test]
+fn skia_renders_distinct_frames_across_theme_polarities_sections_and_dynamic_type() {
+    let vp = Viewport {
+        width: 1280.0,
+        height: 840.0,
+        scale_factor: 1.0,
+    };
+    let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
+    let mut headless = HeadlessBackend::new();
+    headless.set_viewport(SurfaceId::ROOT, vp);
+    let mut skia = new_skia_with_systems(vp);
+
+    let render_both = |m: &mut KitchenSinkModule,
+                       h: &mut HeadlessBackend,
+                       s: &mut SkiaBackend,
+                       frame: u64|
+     -> PixelBuffer {
+        m.commit_to(FrameId(frame), h).expect("headless commit");
+        let store = m.surface().store();
+        let changes = m.surface().last_changes();
+        s.commit(store, changes).expect("skia commit");
+        let mut buf = PixelBuffer::new(1280, 840);
+        s.rasterize_with_store(store, &mut buf, ColorRgba::BLACK);
+        buf
+    };
+
+    let buf_dark = render_both(&mut module, &mut headless, &mut skia, 1);
+
+    // Switch OS polarity to Light via Direct SystemEnv event -> distinct Skia frame!
+    let light_raw = ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Light),
+        contrast: ContrastLevel::Standard,
+        ..ThemeSnapshot::default()
+    }
+    .to_repr_c_bytes();
+    assert!(module.dispatch_direct_event(
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        nativeview_abi::NV_DIRECT_EVENT_FLAG_RETAINED,
+        &light_raw,
+    ));
+    let buf_light = render_both(&mut module, &mut headless, &mut skia, 2);
+
+    // Root background sample (bottom-right gallery area) must brighten significantly in Light mode.
+    let px_dark = buf_dark.get_rgb(1200, 800).unwrap();
+    let px_light = buf_light.get_rgb(1200, 800).unwrap();
+    assert!(
+        rgb_l1(px_dark, px_light) > 150,
+        "Dark ({px_dark:?}) vs Light ({px_light:?}) Skia frames must be clearly distinct"
+    );
+
+    // Switch to High Contrast Dark -> distinct from both standard Dark and Light.
+    let hc_dark_raw = ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Dark),
+        contrast: ContrastLevel::High,
+        ..ThemeSnapshot::default()
+    }
+    .to_repr_c_bytes();
+    assert!(module.dispatch_direct_event(
+        NV_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        nativeview_abi::NV_DIRECT_EVENT_FLAG_RETAINED,
+        &hc_dark_raw,
+    ));
+    let buf_hc = render_both(&mut module, &mut headless, &mut skia, 3);
+    assert_ne!(buf_hc.pixels(), buf_dark.pixels());
+    assert_ne!(buf_hc.pixels(), buf_light.pixels());
+
+    // Dynamic Type 200%: ScaledRow switches from inline horizontal row to stacked vertical column!
+    let lbl_id = module
+        .surface()
+        .store()
+        .get_by_test_id("ks-scaled-row-label")
+        .expect("ks-scaled-row-label");
+    let val_id = module
+        .surface()
+        .store()
+        .get_by_test_id("ks-scaled-row-value")
+        .expect("ks-scaled-row-value");
+    let lbl_100 = skia.layout_of(lbl_id).expect("label rect 100%");
+    let val_100 = skia.layout_of(val_id).expect("value rect 100%");
+    assert!(
+        val_100.x > lbl_100.x + lbl_100.width - 2.0,
+        "at 100% ScaledRow must be inline horizontal (lbl={lbl_100:?}, val={val_100:?})"
+    );
+
+    common::dispatch_press(module.runtime_app_mut(), &headless, "ks-text-scale-200", 4);
+    let buf_200 = render_both(&mut module, &mut headless, &mut skia, 4);
+    assert_ne!(buf_200.pixels(), buf_hc.pixels());
+    let lbl_200 = skia.layout_of(lbl_id).expect("label rect 200%");
+    let val_200 = skia.layout_of(val_id).expect("value rect 200%");
+    assert!(
+        val_200.y >= lbl_200.y + lbl_200.height - 1.0,
+        "at 200% ScaledRow must stack vertically (lbl={lbl_200:?}, val={val_200:?})"
+    );
+}
+
+#[test]
+fn accessibility_labels_navigation_and_dialog_close_lifecycle() {
+    let mut app = create_surface(SurfaceId::ROOT);
+    let mut headless = HeadlessBackend::new();
+    headless.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 1280.0,
+            height: 840.0,
+            scale_factor: 1.0,
+        },
+    );
+    app.commit_to(FrameId(1), &mut headless).unwrap();
+
+    let store = app.surface().store();
+    for (tid, expected_label) in [
+        ("ks-search-input", "Filter gallery components"),
+        ("ks-inspector-toggle", "Toggle visual layout inspector"),
+    ] {
+        let id = store.get_by_test_id(tid).expect("labeled control mounted");
+        let a11y = store
+            .try_row::<Accessibility>(id)
+            .expect("accessibility row");
+        assert_eq!(a11y.label(), expected_label, "a11y label mismatch for {tid}");
+    }
+
+    // Desktop sidebar nav items sit inside a Navigation landmark container (not TabList, so
+    // ArrowDown/ArrowRight remain available to TV spatial navigation).
+    let nav_ov = store.get_by_test_id("ks-nav-overview").expect("ks-nav-overview");
+    let nav_parent = store.parent(nav_ov).expect("sidebar navigation parent");
+    assert_eq!(
+        store
+            .try_row::<Accessibility>(nav_parent)
+            .and_then(|a| a.role()),
+        Some(AriaRole::Navigation)
+    );
+
+    // Chat composer in Layout carries an explicit accessible label.
+    press_test_id(&mut app, &mut headless, "ks-nav-layout", 2);
+    let composer = app
+        .surface()
+        .store()
+        .get_by_test_id("ks-chat-composer")
+        .expect("ks-chat-composer");
+    assert_eq!(
+        app.surface()
+            .store()
+            .try_row::<Accessibility>(composer)
+            .map(|a| a.label()),
+        Some("Message composer")
+    );
+
+    // Overlays: open Dialog & Modal and close cleanly via their close buttons.
+    press_test_id(&mut app, &mut headless, "ks-nav-overlays", 3);
+    press_test_id(&mut app, &mut headless, "ks-open-dialog", 4);
+    assert!(app.surface().store().get_by_test_id("ks-dialog").is_ok());
+    press_test_id(&mut app, &mut headless, "ks-dialog-close", 5);
+    assert!(app.surface().store().get_by_test_id("ks-dialog").is_err());
+
+    press_test_id(&mut app, &mut headless, "ks-open-modal", 6);
+    assert!(app.surface().store().get_by_test_id("ks-modal").is_ok());
+    press_test_id(&mut app, &mut headless, "ks-modal-close", 7);
+    assert!(app.surface().store().get_by_test_id("ks-modal").is_err());
+}

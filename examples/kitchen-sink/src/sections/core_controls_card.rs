@@ -111,14 +111,19 @@ pub fn CoreControlsCard(pseudo: Prop<bool>) -> impl View {
                 value: thirds,
                 on_change: move |v: f64| thirds.set(v),
             )
-            Node(style: TypedStyle::new().flex_row().gap(24.0).align_items(FlexAlign::Center)) {
+            Node(
+                style: TypedStyle::new()
+                    .flex_row()
+                    .flex_wrap(FlexWrap::Wrap)
+                    .gap(24.0)
+                    .align_items(FlexAlign::Center),
+            ) {
                 Slider(
                     test_id: "ks-slider-vertical",
                     label: move || Some(copy("Gain (vertical)", pseudo.get())),
                     orientation: Orientation::Vertical,
                     value: vertical,
                     on_change: move |v: f64| vertical.set(v),
-                    nv_style: TypedStyle::new().height_px(140.0),
                 )
                 Slider(
                     test_id: "ks-slider-rtl",
@@ -126,7 +131,7 @@ pub fn CoreControlsCard(pseudo: Prop<bool>) -> impl View {
                     direction: LayoutDirection::Rtl,
                     value: rtl,
                     on_change: move |v: f64| rtl.set(v),
-                    nv_style: TypedStyle::new().flex_grow(1.0),
+                    nv_style: TypedStyle::new().flex_grow(1.0).min_width_px(160.0),
                 )
             }
             RangeSlider(
@@ -162,6 +167,7 @@ pub fn CoreControlsCard(pseudo: Prop<bool>) -> impl View {
                     }
                 }
                 Button(
+                    id: "ks-cc-dialog-open",
                     test_id: "ks-cc-dialog-open",
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
@@ -187,6 +193,7 @@ pub fn CoreControlsCard(pseudo: Prop<bool>) -> impl View {
             Dialog(
                 test_id: "ks-cc-dialog",
                 open: dialog_open,
+                previous_focus: "ks-cc-dialog-open",
                 title: move || Some(copy("Language in a dialog", pseudo.get())),
                 on_open_change: move |next: bool| dialog_open.set(next),
                 on_close: move |()| dialog_open.set(false),

@@ -66,6 +66,17 @@ pub(crate) fn KitchenSinkToolbar(
                     .padding_insets(toolbar_insets)
                     .bg(theme.surface.raised)
                     .flex_shrink(0.0)
+                    .at(
+                        MediaQuery::max_width(639),
+                        RowPatch::new()
+                            .padding_insets(EdgeInsets {
+                                top: 8.0 + safe.top,
+                                right: 12.0 + safe.right,
+                                bottom: 8.0,
+                                left: 12.0 + safe.left,
+                            })
+                            .gap(6.0),
+                    )
             },
         ) {
             // Brand & title
@@ -136,6 +147,7 @@ pub(crate) fn KitchenSinkToolbar(
                 ) {
                     Input(
                         test_id: "ks-search-input",
+                        accessibility_label: "Filter gallery components",
                         value: move || search_query.get(),
                         placeholder: move || copy("Filter components...", pseudo_memo.get()),
                         on_change: move |v: String| search_query.set(v),
@@ -284,6 +296,8 @@ pub(crate) fn KitchenSinkToolbar(
                 // Live Visual Layout Inspector toggle (routes via SERVICE_WINDOW on Web & Skia)
                 Button(
                     test_id: "ks-inspector-toggle",
+                    accessibility_label: "Toggle visual layout inspector",
+                    accessibility_hint: "Shortcut: F12 or Cmd/Ctrl+Shift+I",
                     variant: ButtonVariant::Outline,
                     size: ButtonSize::Sm,
                     on_press: move |()| handle.toggle_inspector(),

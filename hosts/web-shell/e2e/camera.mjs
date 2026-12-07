@@ -266,10 +266,13 @@ export async function runCameraWebSuite({
   );
   if (
     !photoVerify.ok ||
-    photoVerify.bmpWidth !== 640 ||
-    photoVerify.bmpHeight !== 480 ||
+    !(photoVerify.bmpWidth > 0) ||
+    !(photoVerify.bmpHeight > 0) ||
+    photoVerify.bmpWidth !== photoVerify.width ||
+    photoVerify.bmpHeight !== photoVerify.height ||
     !(photoVerify.ts > 0) ||
-    !(photoVerify.bytes > 100)
+    !(photoVerify.bytes > 100) ||
+    !(photoVerify.contentType === "image/jpeg" || photoVerify.contentType === "image/png")
   ) {
     throw new Error(`Camera photo capture verification failed: ${JSON.stringify(photoVerify)}`);
   }

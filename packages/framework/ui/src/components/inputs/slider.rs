@@ -6,7 +6,7 @@
 
 use std::borrow::Cow;
 
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{FlexAlign, InteractionEvent};
 use nativeview_reactive::{untrack, Callback, CopyProp};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
@@ -237,12 +237,20 @@ pub fn Slider(
         .with(with)
         .style(move || {
             let theme = use_theme();
-            TypedStyle::new()
-                .flex_col()
-                .gap(theme.spacing.xs)
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .merge_opt(nv_style_copy.get().as_ref())
+            let base = if orientation_copy.get() == Orientation::Vertical {
+                TypedStyle::new()
+                    .flex_col()
+                    .gap(theme.spacing.xs)
+                    .align_items(FlexAlign::Center)
+                    .min_width_px(0.0)
+            } else {
+                TypedStyle::new()
+                    .flex_col()
+                    .gap(theme.spacing.xs)
+                    .width_pct(100.0)
+                    .min_width_px(0.0)
+            };
+            base.merge_opt(nv_style_copy.get().as_ref())
         })
         .child(header_view)
         .child(

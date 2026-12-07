@@ -150,6 +150,7 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                 test_id: "ks-cq-size",
                 style: TypedStyle::new()
                     .width_px(160.0)
+                    .max_width_pct(100.0)
                     .height_px(64.0)
                     .container_size(),
             ) {
@@ -562,6 +563,7 @@ pub fn LayoutSection(handle: AppHandle) -> impl View {
                                 ) {
                                     Input(
                                         test_id: "ks-chat-composer",
+                                        accessibility_label: "Message composer",
                                         placeholder: "Message composer above mobile keyboard...",
                                         value: chat_draft,
                                         on_change: move |v: String| chat_draft.set(v),

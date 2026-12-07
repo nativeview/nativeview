@@ -51,7 +51,7 @@ fn visible_band(session: &KitchenSinkSession, id: NodeId) -> (f32, f32, Option<N
 
 /// Wheel-scrolls `tid`'s innermost scroll ancestor until `tid`'s center lies inside its visible
 /// clip band (not merely the window), so clicks never land on chrome occluding a clipped node.
-fn ensure_visible_in_viewport(session: &mut KitchenSinkSession, tid: &str) -> (NodeId, LayoutRect) {
+pub(super) fn ensure_visible_in_viewport(session: &mut KitchenSinkSession, tid: &str) -> (NodeId, LayoutRect) {
     for _ in 0..12 {
         let (id, r) = visual_rect(session, tid);
         let (top, bottom, scroll) = visible_band(session, id);
@@ -85,7 +85,7 @@ fn visual_rect_of_id(session: &KitchenSinkSession, id: NodeId) -> LayoutRect {
 /// Clicks `tid`'s center after asserting the topmost hit box there is `tid` or a descendant: a
 /// click landing on occluding chrome fails here with a precise message instead of a downstream
 /// symptom (regression guard for clicks on nodes clipped by their scroll container).
-fn click_test_id(session: &mut KitchenSinkSession, tid: &str) {
+pub(super) fn click_test_id(session: &mut KitchenSinkSession, tid: &str) {
     let (id, r) = ensure_visible_in_viewport(session, tid);
     let (cx, cy) = (r.x + r.width * 0.5, r.y + r.height * 0.5);
     let store = session.store();
