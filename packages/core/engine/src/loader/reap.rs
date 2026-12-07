@@ -20,7 +20,7 @@ pub(crate) fn parse_staged_pid(file_name: &str) -> Option<u32> {
         return None;
     }
     let (base, ext) = file_name.rsplit_once('.')?;
-    if ext.is_empty() {
+    if !matches!(ext, "dylib" | "so" | "dll") {
         return None;
     }
     let (before_seq, seq_str) = base.rsplit_once('_')?;
@@ -53,12 +53,57 @@ fn is_process_alive(pid: u32) -> bool {
         // Only `ESRCH` proves no process with `pid` exists (`EPERM` means it exists under another uid).
         std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        // On Windows, a DLL mapped by a live process holds an exclusive kernel image lock so
-        // `remove_file` fails atomically; unmapped orphans from crashed processes succeed.
-        false
+        is_windows_process_alive(pid)
     }
+    #[cfg(not(any(unix, windows)))]
+    {
+        // Conservatively treat unknown platforms as alive so we never delete active files.
+        true
+    }
+}
+
+#[cfg(windows)]
+fn is_windows_process_alive(pid: u32) -> bool {
+    use std::ffi::c_void;
+
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> *mut c_void;
+        fn GetExitCodeProcess(process: *mut c_void, exit_code: *mut u32) -> i32;
+        fn CloseHandle(object: *mut c_void) -> i32;
+    }
+
+    struct ProcessHandle(*mut c_void);
+    impl Drop for ProcessHandle {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is a valid non-null process handle returned by `OpenProcess`.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+
+    // SAFETY: `OpenProcess` with `PROCESS_QUERY_LIMITED_INFORMATION` is read-only and returns NULL on failure.
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() {
+        // Only `ERROR_INVALID_PARAMETER` (no process with `pid`) proves the PID is dead;
+        // `ERROR_ACCESS_DENIED` or any other failure conservatively treats the PID as alive.
+        return std::io::Error::last_os_error().raw_os_error() != Some(ERROR_INVALID_PARAMETER);
+    }
+    let handle = ProcessHandle(raw);
+    let mut exit_code: u32 = 0;
+    // SAFETY: `handle.0` is a live process handle and `exit_code` points to valid `u32` storage.
+    let ok = unsafe { GetExitCodeProcess(handle.0, &raw mut exit_code) };
+    if ok == 0 {
+        return true;
+    }
+    exit_code == STILL_ACTIVE
 }
 
 /// Reaps orphaned staged copies in `dir` at most once per process for each distinct `dir` path.
@@ -94,9 +139,19 @@ pub(crate) fn reap_stale_in_dir(dir: &Path) -> usize {
 
 #[cfg(unix)]
 fn reap_stale_in_dir_unix(dir: &Path) -> usize {
-    use std::ffi::CString;
+    use std::ffi::{CStr, CString};
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::ffi::OsStrExt;
+
+    struct DirStream(*mut libc::DIR);
+    impl Drop for DirStream {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is a non-null `DIR*` returned by `fdopendir`, closed exactly once.
+            unsafe {
+                libc::closedir(self.0);
+            }
+        }
+    }
 
     let Ok(c_dir) = CString::new(dir.as_os_str().as_bytes()) else {
         return 0;
@@ -129,13 +184,34 @@ fn reap_stale_in_dir_unix(dir: &Path) -> usize {
         return 0;
     }
 
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    // Duplicate `dir_fd` (preserving `FD_CLOEXEC`) for `fdopendir` so `dir_fd` stays open for
+    // `fstatat`/`unlinkat` and directory enumeration never re-resolves `dir` by path (zero TOCTOU).
+    // SAFETY: `dir_fd` is a valid open directory fd.
+    let dup_fd = unsafe { libc::fcntl(dir_fd.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 0) };
+    if dup_fd < 0 {
         return 0;
-    };
+    }
+    // SAFETY: `dup_fd` is a valid owned directory fd; `fdopendir` takes ownership only on success.
+    let raw_dir = unsafe { libc::fdopendir(dup_fd) };
+    if raw_dir.is_null() {
+        // SAFETY: `fdopendir` failed, so we still own `dup_fd` and must close it.
+        unsafe {
+            libc::close(dup_fd);
+        }
+        return 0;
+    }
+    let dir_stream = DirStream(raw_dir);
+
     let mut removed = 0usize;
-    for entry in entries.flatten() {
-        let os_name = entry.file_name();
-        let Some(name) = os_name.to_str() else {
+    loop {
+        // SAFETY: `dir_stream.0` is an exclusively owned live `DIR*`.
+        let entry = unsafe { libc::readdir(dir_stream.0) };
+        if entry.is_null() {
+            break;
+        }
+        // SAFETY: `d_name` is a NUL-terminated string inside `*entry`, valid until the next `readdir`/`closedir`.
+        let c_name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
+        let Ok(name) = c_name.to_str() else {
             continue;
         };
         let Some(pid) = parse_staged_pid(name) else {
@@ -144,9 +220,6 @@ fn reap_stale_in_dir_unix(dir: &Path) -> usize {
         if is_process_alive(pid) {
             continue;
         }
-        let Ok(c_name) = CString::new(os_name.as_bytes()) else {
-            continue;
-        };
         let mut entry_st = std::mem::MaybeUninit::<libc::stat>::uninit();
         // SAFETY: `dir_fd` is a verified private directory fd and `c_name` is a single entry name;
         // `AT_SYMLINK_NOFOLLOW` guarantees symlinks are never followed or mistaken for regular files.
@@ -229,6 +302,11 @@ mod tests {
         assert_eq!(parse_staged_pid("libapp_gen1_123_1."), None);
         assert_eq!(parse_staged_pid("libapp_gen1_123_1"), None);
         assert_eq!(parse_staged_pid("sub/libapp_gen1_123_1.dylib"), None);
+        // Non-dylib extensions must never be mistaken for staged libraries.
+        assert_eq!(parse_staged_pid("libapp_gen1_12345_1.log"), None);
+        assert_eq!(parse_staged_pid("libapp_gen1_12345_1.txt"), None);
+        assert_eq!(parse_staged_pid("libapp_gen1_12345_1.json"), None);
+        assert_eq!(parse_staged_pid("libapp_gen1_12345_1.DYLIB"), None);
     }
 
     #[cfg(unix)]
@@ -251,6 +329,7 @@ mod tests {
         let orphan = dir.join(format!("libapp_gen1_{dead_pid}_1.dylib"));
         let live = dir.join(format!("libapp_gen1_{live_pid}_2.dylib"));
         let unrelated = dir.join("keep_me.txt");
+        let dead_log = dir.join(format!("libapp_gen1_{dead_pid}_5.log"));
         let subdir = dir.join(format!("libapp_gen1_{dead_pid}_3.dylib"));
         let outside = root.join("outside.dylib");
         let link = dir.join(format!("libapp_gen1_{dead_pid}_4.dylib"));
@@ -258,6 +337,7 @@ mod tests {
         std::fs::write(&orphan, b"stale").expect("write orphan");
         std::fs::write(&live, b"live").expect("write live");
         std::fs::write(&unrelated, b"keep").expect("write unrelated");
+        std::fs::write(&dead_log, b"keep log").expect("write dead_log");
         std::fs::create_dir(&subdir).expect("mkdir subdir");
         std::fs::write(&outside, b"outside").expect("write outside");
         std::os::unix::fs::symlink(&outside, &link).expect("symlink");
@@ -267,6 +347,7 @@ mod tests {
         assert!(!orphan.exists(), "dead-PID orphan must be removed");
         assert!(live.exists(), "live-PID copy must be preserved");
         assert!(unrelated.exists(), "unrelated file must be preserved");
+        assert!(dead_log.exists(), "non-dylib extension matching staged pattern must be preserved");
         assert!(subdir.is_dir(), "directory with staged-like name must not be unlinked");
         assert!(link.symlink_metadata().is_ok(), "symlink must never be unlinked or followed");
         assert!(outside.exists(), "symlink target outside dir must stay untouched");
