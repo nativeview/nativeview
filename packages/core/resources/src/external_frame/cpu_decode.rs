@@ -13,17 +13,25 @@ use super::{
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CpuPixelLayout {
+    /// 8-bit premultiplied BGRA pixels (`[B, G, R, A]`).
     Bgra8Premul = 0,
+    /// 8-bit premultiplied RGBA pixels (`[R, G, B, A]`).
     Rgba8Premul = 1,
+    /// 8-bit opaque BGRA pixels (`[B, G, R, 255]`), e.g. decoded from YUV/P010 planes.
     Bgra8Opaque = 2,
 }
 
 /// Decoded CPU pixel view borrowing either a mapped frame plane or caller-owned scratch buffer.
 pub struct DecodedCpuFrame<'a> {
+    /// Frame width in pixels.
     pub width: u32,
+    /// Frame height in pixels.
     pub height: u32,
+    /// Row stride in bytes (`>= width * 4`).
     pub stride: usize,
+    /// Pixel byte order and alpha semantics.
     pub layout: CpuPixelLayout,
+    /// Borrowed pixel buffer covering `height` rows.
     pub bytes: &'a [u8],
 }
 

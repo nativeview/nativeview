@@ -18,18 +18,22 @@ use nativeview_tables::transform::Transform2D;
 pub struct ChunkIdx(pub u32);
 
 impl ChunkIdx {
+    /// Sentinel value representing "no chunk".
     pub const NONE: Self = Self(u32::MAX);
 
+    /// Returns `true` if this index is [`Self::NONE`].
     #[inline]
     pub const fn is_none(self) -> bool {
         self.0 == u32::MAX
     }
 
+    /// Returns `true` if this index refers to a valid chunk slot.
     #[inline]
     pub const fn is_some(self) -> bool {
         self.0 != u32::MAX
     }
 
+    /// Returns the raw zero-based slice index.
     #[inline]
     pub const fn index(self) -> usize {
         self.0 as usize
@@ -42,18 +46,22 @@ impl ChunkIdx {
 pub struct ScrollPropIdx(pub u32);
 
 impl ScrollPropIdx {
+    /// Sentinel value representing "no scroll property node".
     pub const NONE: Self = Self(u32::MAX);
 
+    /// Returns `true` if this index is [`Self::NONE`].
     #[inline]
     pub const fn is_none(self) -> bool {
         self.0 == u32::MAX
     }
 
+    /// Returns `true` if this index refers to a valid scroll node slot.
     #[inline]
     pub const fn is_some(self) -> bool {
         self.0 != u32::MAX
     }
 
+    /// Returns the raw zero-based slice index into [`PropertyTrees::scrolls`].
     #[inline]
     pub const fn index(self) -> usize {
         self.0 as usize
@@ -68,14 +76,23 @@ pub(crate) const TF_SHOW_SCROLLBARS: u8 = 1 << 3;
 /// Hot transform, layout origin, and sticky-offset property node (strictly `Copy` POD, <= 64 B).
 #[derive(Debug, Clone, Copy)]
 pub struct TransformNode {
+    /// Unscrolled layout X origin in world coordinates.
     pub base_x: f32,
+    /// Unscrolled layout Y origin in world coordinates.
     pub base_y: f32,
+    /// Border-box width in logical pixels.
     pub width: f32,
+    /// Border-box height in logical pixels.
     pub height: f32,
+    /// Dynamic sticky-positioning X offset applied during replay.
     pub sticky_x: f32,
+    /// Dynamic sticky-positioning Y offset applied during replay.
     pub sticky_y: f32,
+    /// Optional sparse index into [`PropertyTrees::scrolls`] (`ScrollPropIdx::NONE` if non-scroll).
     pub scroll_idx: ScrollPropIdx,
+    /// Local 2D affine transform around the node's transform origin.
     pub local_transform: Transform2D,
+    /// Packed `TF_*` property bitflags.
     pub flags: u8,
 }
 
@@ -96,32 +113,38 @@ impl Default for TransformNode {
 }
 
 impl TransformNode {
+    /// Returns `true` if a non-identity 2D transform is active on this node.
     #[inline]
     pub const fn has_transform(&self) -> bool {
         (self.flags & TF_HAS_TRANSFORM) != 0
     }
 
+    /// Returns `true` if this node owns a sparse [`ScrollPropertyNode`].
     #[inline]
     pub const fn has_scroll(&self) -> bool {
         self.scroll_idx.is_some()
     }
 
+    /// Returns `true` if this node uses CSS `position: sticky`.
     #[inline]
     pub const fn is_sticky(&self) -> bool {
         (self.flags & TF_IS_STICKY) != 0
     }
 
+    /// Returns `true` if this node is a top-layer `Overlay` root.
     #[inline]
     pub const fn is_top_layer(&self) -> bool {
         (self.flags & TF_IS_TOP_LAYER) != 0
     }
 
+    /// Returns `true` if this node's `(width, height)` bit patterns match `rect`.
     #[inline]
     pub const fn size_eq(&self, rect: LayoutRect) -> bool {
         self.width.to_bits() == rect.width.to_bits()
             && self.height.to_bits() == rect.height.to_bits()
     }
 
+    /// Sets or clears `local_transform` and synchronizes the internal transform flag.
     #[inline]
     pub fn set_transform(&mut self, tf: Option<Transform2D>) {
         match tf {
@@ -140,34 +163,42 @@ impl TransformNode {
 /// Cold scroll geometry & offset state stored sparsely only for `Scroll` containers.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ScrollPropertyNode {
-    /// Compositor scroll shift subtracted from descendants (accounts for `virtual_top_spacer` + overscroll).
+    /// Compositor horizontal scroll shift subtracted from descendants (includes overscroll).
     pub scroll_shift_x: f32,
+    /// Compositor vertical scroll shift subtracted from descendants (includes virtual spacer + overscroll).
     pub scroll_shift_y: f32,
-    /// Raw clamped scroll offset used to position overlay scrollbar thumbs.
+    /// Raw clamped horizontal scroll offset used to position overlay scrollbar thumbs.
     pub scroll_raw_x: f32,
+    /// Raw clamped vertical scroll offset used to position overlay scrollbar thumbs.
     pub scroll_raw_y: f32,
-    /// Cached content dimensions of the `Scroll` container (O(1) clamp & scrollbar thumbs).
+    /// Cached horizontal content extent of the `Scroll` container.
     pub content_w: f32,
+    /// Cached vertical content extent of the `Scroll` container.
     pub content_h: f32,
-    /// Active rubber-band overscroll stretch (used for scrollbar thumb compression).
+    /// Active horizontal rubber-band overscroll stretch.
     pub overscroll_x: f32,
+    /// Active vertical rubber-band overscroll stretch.
     pub overscroll_y: f32,
 }
 
 /// Overflow clipping property node (strictly `Copy` POD, 1:1 with [`ChunkIdx`]).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ClipNode {
+    /// Corner radius of the clip rectangle in logical pixels.
     pub radius: f32,
+    /// `true` when descendant painting is clipped to this node's border/padding box.
     pub clips_children: bool,
 }
 
 /// Opacity, outline visual-bounds expansion & CSS visibility property node (strictly `Copy` POD, 1:1 with [`ChunkIdx`]).
 #[derive(Debug, Clone, Copy)]
 pub struct EffectNode {
+    /// Group opacity multiplier in `[0.0, 1.0]`.
     pub opacity: f32,
     /// Outward visual/damage bounds inflation in logical pixels caused by `Visual::outline_*`
     /// (`ceil(max(0, outline_offset + outline_width))`, 0 when outline is absent or inset).
     pub outline_outset_px: u16,
+    /// Effective resolved `visibility: hidden` state after inheritance.
     pub effective_hidden: bool,
 }
 
@@ -203,18 +234,22 @@ const _: () = assert!(std::mem::size_of::<EffectNode>() <= 8);
 /// SoA property-tree storage owned by [`super::CompositorScene`].
 #[derive(Debug, Clone, Default)]
 pub struct PropertyTrees {
+    /// Parallel transform/geometry nodes indexed 1:1 by [`ChunkIdx`].
     pub transforms: Vec<TransformNode>,
+    /// Parallel overflow-clip nodes indexed 1:1 by [`ChunkIdx`].
     pub clips: Vec<ClipNode>,
+    /// Parallel opacity/outline/visibility nodes indexed 1:1 by [`ChunkIdx`].
     pub effects: Vec<EffectNode>,
     /// Sparse scroll state referenced by `TransformNode::scroll_idx`.
     pub scrolls: Vec<ScrollPropertyNode>,
     /// Live nodes with `Position::Sticky`, refreshed in O(#sticky) when any scroll offset changes.
     pub sticky_chunks: Vec<(NodeId, ChunkIdx)>,
-    /// Live open top-layer [`Overlay`] chunk roots in document paint order (replayed after root).
+    /// Live open top-layer `Overlay` chunk roots in document paint order (replayed after root).
     pub top_layer_chunks: Vec<ChunkIdx>,
 }
 
 impl PropertyTrees {
+    /// Clears all property vectors while retaining allocated capacities.
     pub fn clear(&mut self) {
         self.transforms.clear();
         self.clips.clear();
@@ -232,6 +267,7 @@ impl PropertyTrees {
         self.effects.push(effect);
     }
 
+    /// Resets the transform, clip, and effect slots at `cidx` back to defaults.
     #[inline]
     pub fn reset_slot(&mut self, cidx: ChunkIdx) {
         let i = cidx.index();

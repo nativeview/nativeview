@@ -25,12 +25,28 @@ const MAX_DAMPING_RATIO: f64 = 1e10;
 const CRITICAL_EPS: f64 = 1e-6;
 
 /// Physical spring parameters for an interruptible damped harmonic oscillator.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_physics::{SpringSpec, SpringState};
+///
+/// let spec = SpringSpec::from_duration_bounce(0.35, 0.15);
+/// let mut state = SpringState::new(0.0, 1.0);
+/// while !state.step(&spec, 1.0 / 60.0) {}
+/// assert_eq!(state.value, 1.0);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpringSpec {
+    /// Spring stiffness constant `k` (higher values snap faster).
     pub stiffness: f32,
+    /// Viscous damping coefficient `c` (higher values reduce oscillation).
     pub damping: f32,
+    /// Effective oscillator mass `m` (defaults to `1.0`).
     pub mass: f32,
+    /// Positional tolerance below which the spring snaps to `target`.
     pub rest_displacement: f32,
+    /// Velocity tolerance (units/sec) below which the spring snaps to `target`.
     pub rest_velocity: f32,
 }
 
@@ -270,8 +286,11 @@ impl SpringSpec {
 /// Live scalar spring state (`value`, `velocity`, `target`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SpringState {
+    /// Current scalar value.
     pub value: f32,
+    /// Current scalar velocity (units/sec).
     pub velocity: f32,
+    /// Target equilibrium value.
     pub target: f32,
 }
 

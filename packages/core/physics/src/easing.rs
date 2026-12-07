@@ -6,11 +6,24 @@ use crate::finite_or;
 use crate::spring::{SpringSpec, SpringState};
 
 /// Standard CSS `cubic-bezier(x1, y1, x2, y2)` control points.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_physics::CubicBezier;
+///
+/// assert_eq!(CubicBezier::LINEAR.evaluate(0.25), 0.25);
+/// assert!(CubicBezier::EASE_OUT.evaluate(0.5) > 0.6);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CubicBezier {
+    /// First control point X coordinate (clamped to `[0.0, 1.0]` during evaluation).
     pub x1: f32,
+    /// First control point Y coordinate.
     pub y1: f32,
+    /// Second control point X coordinate (clamped to `[0.0, 1.0]` during evaluation).
     pub x2: f32,
+    /// Second control point Y coordinate.
     pub y2: f32,
 }
 
@@ -51,26 +64,31 @@ impl CubicBezier {
         [self.x1, self.y1, self.x2, self.y2]
     }
 
+    /// Returns [`Self::LINEAR`].
     #[inline]
     pub const fn linear() -> Self {
         Self::LINEAR
     }
 
+    /// Returns [`Self::EASE`].
     #[inline]
     pub const fn ease() -> Self {
         Self::EASE
     }
 
+    /// Returns [`Self::EASE_IN`].
     #[inline]
     pub const fn ease_in() -> Self {
         Self::EASE_IN
     }
 
+    /// Returns [`Self::EASE_OUT`].
     #[inline]
     pub const fn ease_out() -> Self {
         Self::EASE_OUT
     }
 
+    /// Returns [`Self::EASE_IN_OUT`].
     #[inline]
     pub const fn ease_in_out() -> Self {
         Self::EASE_IN_OUT
@@ -111,10 +129,14 @@ impl CubicBezier {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum StepPosition {
+    /// Jumps immediately at `t = 0.0` (`jump-start` / `start`).
     JumpStart = 0,
+    /// Holds initial value until the first interval ends (`jump-end` / `end`).
     #[default]
     JumpEnd = 1,
+    /// Neither jumps at `t = 0.0` nor at `t = 1.0` (`jump-none`; requires `count >= 2`).
     JumpNone = 2,
+    /// Jumps at both `t = 0.0` and `t = 1.0` (`jump-both`).
     JumpBoth = 3,
 }
 
@@ -129,19 +151,36 @@ impl StepPosition {
 }
 
 /// Timing function mapping normalized progress `t in [0, 1]` to eased progress.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_physics::{EasingCurve, StepPosition};
+///
+/// let steps = EasingCurve::steps(4, StepPosition::JumpEnd);
+/// assert_eq!(steps.evaluate(0.24), 0.0);
+/// assert_eq!(steps.evaluate(0.25), 0.25);
+/// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub enum EasingCurve {
+    /// Constant-rate linear interpolation (`f(t) = t`).
     Linear,
+    /// CSS `ease` (`cubic-bezier(0.25, 0.1, 0.25, 1.0)`).
     #[default]
     Ease,
+    /// CSS `ease-in` (`cubic-bezier(0.42, 0.0, 1.0, 1.0)`).
     EaseIn,
+    /// CSS `ease-out` (`cubic-bezier(0.0, 0.0, 0.58, 1.0)`).
     EaseOut,
+    /// CSS `ease-in-out` (`cubic-bezier(0.42, 0.0, 0.58, 1.0)`).
     EaseInOut,
     /// Standard CSS `cubic-bezier(x1, y1, x2, y2)` with `x1, x2` clamped to `[0.0, 1.0]`.
     CubicBezier(f32, f32, f32, f32),
     /// Discrete CSS `steps(count, position)` timing function.
     Step {
+        /// Number of discrete step intervals (`>= 1`, or `>= 2` for [`StepPosition::JumpNone`]).
         count: u32,
+        /// Jump placement relative to interval boundaries.
         position: StepPosition,
     },
     /// Damped spring step response from `0` to `1`, time-scaled so `t = 1` is the spring's

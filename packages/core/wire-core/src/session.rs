@@ -15,10 +15,23 @@ use crate::handshake::{
 /// Lifecycle state of a sans-I/O `NvWireClientSession`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NvWireClientState {
+    /// Idle before [`NvWireClientSession::build_hello`] or after reconnect reset.
     Disconnected,
+    /// `Hello` has been emitted and the session is awaiting `HelloAck` or `Reject`.
     Connecting,
-    Connected { session_id: u32 },
-    Rejected { reason: NvWireRejectReason, detail: String },
+    /// Handshake succeeded with a server-assigned session ID.
+    Connected {
+        /// Non-zero session ID assigned by the server in `HelloAck`.
+        session_id: u32,
+    },
+    /// Server rejected the handshake.
+    Rejected {
+        /// Structured rejection reason code.
+        reason: NvWireRejectReason,
+        /// Human-readable server diagnostic message.
+        detail: String,
+    },
+    /// Session was closed gracefully via `Bye`.
     Closed,
 }
 
@@ -37,16 +50,27 @@ impl PartialEq<u32> for WireSessionId {
 /// Telemetry counters tracked by [`NvWireClientSession`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NvWireMetrics {
+    /// Active server-assigned session ID (`0` before handshake completes).
     pub session_id: WireSessionId,
+    /// Total UI scene frames received (`keyframes_received + command_deltas_received`).
     pub frames_received: u64,
+    /// Number of full `SceneKeyframe` frames received.
     pub keyframes_received: u64,
+    /// Number of incremental `CommandDelta` frames received.
     pub command_deltas_received: u64,
+    /// Number of `CrdtDelta` state-sync frames received.
     pub crdt_deltas_received: u64,
+    /// Number of ephemeral `Presence` frames received.
     pub presence_received: u64,
+    /// Number of `Rpc` and `Push` frames received.
     pub rpc_frames_received: u64,
+    /// Number of upstream `EventBatch` frames encoded.
     pub events_sent: u64,
+    /// Cumulative inbound wire bytes processed.
     pub wire_bytes_rx: u64,
+    /// Cumulative outbound wire bytes encoded.
     pub wire_bytes_tx: u64,
+    /// Sequence number of the most recently ingested inbound frame.
     pub last_sequence: u32,
 }
 
@@ -54,19 +78,39 @@ pub struct NvWireMetrics {
 /// `&'a [u8]` for zero-copy [`NvWireIngestRef`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NvWireIngestEvent<P> {
-    Connected { session_id: u32, server_capabilities: u32 },
-    Rejected { reason: NvWireRejectReason, detail: String },
+    /// Handshake succeeded (`HelloAck`).
+    Connected {
+        /// Non-zero session ID assigned by the server.
+        session_id: u32,
+        /// Negotiated server capability flags (`NV_WIRE_CAP_*`).
+        server_capabilities: u32,
+    },
+    /// Handshake was rejected by the server (`Reject`).
+    Rejected {
+        /// Structured rejection reason code.
+        reason: NvWireRejectReason,
+        /// Human-readable server diagnostic message.
+        detail: String,
+    },
+    /// Complete `NV02` scene keyframe payload.
     SceneKeyframe(P),
+    /// Incremental `NV02` command delta payload.
     CommandDelta(P),
+    /// Binary CRDT synchronization delta payload.
     CrdtDelta(P),
+    /// Ephemeral peer presence / cursor payload.
     Presence(P),
+    /// Tier-1 live hot-reload patch payload.
     HotPatch(P),
     /// Opaque `Rpc` (request/reply) payload for a framework adapter.
     Rpc(P),
     /// Opaque `Push` (server-push) payload for a framework adapter.
     Push(P),
+    /// Inbound `Ping` (a matching `Pong` frame is queued in [`NvWireClientSession::pop_outbound`]).
     Ping,
+    /// Inbound `Pong` heartbeat reply.
     Pong,
+    /// Graceful remote shutdown (`Bye`).
     Bye,
 }
 
@@ -90,6 +134,7 @@ pub struct NvWireClientSession {
 }
 
 impl NvWireClientSession {
+    /// Creates a new disconnected client session using `bearer_token` and `client_name`.
     pub fn new(bearer_token: impl Into<String>, client_name: impl Into<String>) -> Self {
         Self {
             bearer_token: bearer_token.into(),
@@ -103,21 +148,25 @@ impl NvWireClientSession {
         }
     }
 
+    /// Overrides the maximum accepted inbound frame payload size in bytes.
     pub fn with_max_frame_bytes(mut self, max_frame_bytes: usize) -> Self {
         self.max_frame_bytes = max_frame_bytes;
         self
     }
 
+    /// Returns the current lifecycle state of this session.
     #[inline]
     pub fn state(&self) -> &NvWireClientState {
         &self.state
     }
 
+    /// Returns `true` when the handshake has completed and the session is connected.
     #[inline]
     pub fn is_connected(&self) -> bool {
         matches!(self.state, NvWireClientState::Connected { .. })
     }
 
+    /// Returns the server-assigned session ID when connected, else `None`.
     #[inline]
     pub fn session_id(&self) -> Option<u32> {
         match self.state {
@@ -126,11 +175,13 @@ impl NvWireClientSession {
         }
     }
 
+    /// Returns a snapshot of cumulative session telemetry counters.
     #[inline]
     pub fn metrics(&self) -> NvWireMetrics {
         self.metrics
     }
 
+    /// Pops the next automatically generated outbound control frame (e.g. `Pong`), if any.
     #[inline]
     pub fn pop_outbound(&mut self) -> Option<Vec<u8>> {
         self.outbound.pop_front()

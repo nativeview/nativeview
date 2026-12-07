@@ -20,6 +20,7 @@ use crate::CompositorScene;
 
 pub(super) const INLINE_DEPTH: usize = 64;
 
+/// Translates a node-local `LayoutRect` by world-space origin `(wx, wy)`.
 #[inline]
 pub fn translate_rect(local: LayoutRect, wx: f32, wy: f32) -> LayoutRect {
     LayoutRect {
@@ -169,12 +170,19 @@ type ReplayStack = InlineStack<ReplayFrame, INLINE_DEPTH>;
 /// Renderer-agnostic 2D paint sink driven by [`replay_scene_into`] in exact CSS 2.1 Appendix E
 /// stacking order with zero heap allocations.
 pub trait ReplaySink {
+    /// Pushes a translucent group layer with opacity `alpha` in `[0.0, 1.0]`.
     fn push_opacity(&mut self, alpha: f32);
+    /// Pops the most recently pushed opacity group layer.
     fn pop_opacity(&mut self);
+    /// Pushes a 2D affine transform matrix (`[a, b, c, d, tx, ty]`).
     fn push_transform(&mut self, matrix: [f32; 6]);
+    /// Pops the most recently pushed 2D transform matrix.
     fn pop_transform(&mut self);
+    /// Pushes a world-space rounded rectangle clip region.
     fn push_clip(&mut self, rect: LayoutRect, radius: f32);
+    /// Pops the most recently pushed clip region.
     fn pop_clip(&mut self);
+    /// Paints one node-local [`LocalPaintOp`] anchored at world origin `(wx, wy)` with size `(width, height)`.
     fn paint_local_op(
         &mut self,
         scene: &CompositorScene,
@@ -184,7 +192,9 @@ pub trait ReplaySink {
         width: f32,
         height: f32,
     );
+    /// Paints an overlay scrollbar thumb in world coordinates.
     fn paint_scrollbar_thumb(&mut self, rect: LayoutRect, radius: f32, color: ColorRgba);
+    /// Paints a modal top-layer backdrop fill over `rect`.
     fn paint_backdrop(&mut self, rect: LayoutRect, color: ColorRgba);
 }
 

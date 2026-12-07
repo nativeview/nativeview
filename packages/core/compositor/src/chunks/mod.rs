@@ -4,15 +4,14 @@
 //! node's own `base_rect`, so scrolling ancestors, moving siblings, or animating transforms and
 //! opacity never re-emit any paint op.
 
-use nativeview_abi::ColorRgba;
-use nativeview_engine::LayoutRect;
-use nativeview_store::{NodeId, Rgba};
+mod op;
+
+pub use op::{LocalPaintOp, OpCount, ResolvedChunkText};
+
+use nativeview_store::NodeId;
 use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::tables::{Display, Position};
 
-use nativeview_tables::tables::TextAlign;
-
-use crate::hooks::PluginPaintPhase;
 use crate::paragraph_arena::SceneParagraph;
 use crate::property_tree::ChunkIdx;
 
@@ -24,134 +23,33 @@ pub(crate) const CHUNK_HAS_TEXT_SPLIT: u16 = 1 << 9;
 pub(crate) const CHUNK_HAS_OUTLINE: u16 = 1 << 10;
 pub(crate) const CHUNK_IS_RTL: u16 = 1 << 11;
 
-/// Resolved typography fields cached per chunk for inherited-typography stop-pruning.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ResolvedChunkText {
-    pub font_weight: u16,
-    pub text_align: TextAlign,
-    pub text_color: ColorRgba,
-    pub font_size: f32,
-}
-
-impl Default for ResolvedChunkText {
-    fn default() -> Self {
-        Self {
-            font_weight: 400,
-            text_align: TextAlign::Left,
-            text_color: ColorRgba::BLACK,
-            font_size: 16.0,
-        }
-    }
-}
-
-/// Strictly `Copy` node-local paint op (all coordinates relative to `(0, 0)` of the owning node).
-///
-/// Variable-length strings and gradients live in [`ChunkArenas`], so chunks contain zero heap
-/// pointers or per-op allocations.
-#[derive(Debug, Clone, Copy)]
-pub enum LocalPaintOp {
-    DrawShadow {
-        radius: f32,
-        offset_x: f32,
-        offset_y: f32,
-        blur_radius: f32,
-        spread_radius: f32,
-        color: ColorRgba,
-        border_width: f32,
-        inset: bool,
-    },
-    FillRoundedRect {
-        local_rect: LayoutRect,
-        radius: f32,
-        color: ColorRgba,
-    },
-    /// Caret rectangle whose translated world coordinates snap to the physical pixel grid at
-    /// replay time (`(v * scale).round() / scale`), clamped horizontally inside `[min_local_x,
-    /// max_local_x]` so snapped carets never overhang their clip box.
-    FillSnappedRect {
-        local_rect: LayoutRect,
-        min_local_x: f32,
-        max_local_x: f32,
-        color: ColorRgba,
-    },
-    FillRoundedRectGradient {
-        local_rect: LayoutRect,
-        radius: f32,
-        gradient_idx: u32,
-    },
-    StrokeRoundedRect {
-        local_rect: LayoutRect,
-        radius: f32,
-        width: f32,
-        color: ColorRgba,
-    },
-    PushLocalClip {
-        local_rect: LayoutRect,
-        radius: f32,
-    },
-    PopLocalClip,
-    DrawText {
-        local_rect: LayoutRect,
-        str_off: u32,
-        str_len: u32,
-        font_size: f32,
-        font_weight: u16,
-        text_align: TextAlign,
-        color: ColorRgba,
-    },
-    /// Rich multi-run (or styled/decorated/focused) paragraph backed by [`ChunkArenas::paragraphs`].
-    DrawParagraph {
-        local_rect: LayoutRect,
-        para_slot: u32,
-        paint_hash: u64,
-    },
-    Plugin {
-        node_id: NodeId,
-        local_rect: LayoutRect,
-        radius: f32,
-        inherited_text_color: Rgba,
-        plugin_epoch: u64,
-        phase: PluginPaintPhase,
-        is_rtl: bool,
-    },
-}
-
-/// Strongly-typed count of [`LocalPaintOp`] entries in a node chunk slice (zero-cost `u32`).
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct OpCount(pub u32);
-
-impl OpCount {
-    pub const ZERO: Self = Self(0);
-
-    #[inline]
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-
-    #[inline]
-    pub const fn as_usize(self) -> usize {
-        self.0 as usize
-    }
-}
-
 /// Per-node retained chunk header (strictly `Copy` POD, <= 64 B single cache line, zero heap fields).
 ///
 /// Parallel transform, clip, and effect nodes live at the same [`ChunkIdx`] in `PropertyTrees`.
 #[derive(Debug, Clone, Copy)]
 pub struct NodeChunkMeta {
+    /// Owning `NodeStore` node identifier.
     pub node_id: NodeId,
+    /// Parent chunk index (`ChunkIdx::NONE` for the root chunk).
     pub parent_chunk: ChunkIdx,
+    /// Start index of shadow ops in [`ChunkArenas::ops`].
     pub shadow_start: u32,
+    /// Number of shadow ops starting at `shadow_start`.
     pub shadow_len: OpCount,
+    /// Start index of body ops in [`ChunkArenas::ops`].
     pub op_start: u32,
+    /// Number of body ops (including any trailing outline op) starting at `op_start`.
     pub op_len: OpCount,
+    /// Last plugin invalidation epoch emitted for this node.
     pub plugin_epoch: u64,
+    /// `xxh64` digest of inherited typography, visibility, and direction propagated to children.
     pub child_inherit_hash: u64,
+    /// Resolved typography values cached for incremental repaint pruning.
     pub resolved_text: ResolvedChunkText,
     /// Offset within `op_slice` where foreground ops (`TextContent`/`Plugin`) begin,
     /// separating CSS 2.1 Appendix E Step 1/3 background/border from Step 7 foreground.
     pub fg_op_offset: u16,
+    /// Packed `CHUNK_*` flags plus encoded `(Position, Display)` bits.
     pub flags: u16,
     /// Contiguous capacity (shadow + body ops) reserved at `shadow_start` in `ChunkArenas::ops`
     /// so asymmetric state-rule toggles (e.g. borderless <-> bordered `:drag-over`) reuse the
@@ -192,11 +90,13 @@ impl NodeChunkMeta {
         self.flags &= !CHUNK_HAS_OUTLINE;
     }
 
+    /// Returns `true` if this chunk ends with a post-children CSS outline op.
     #[inline]
     pub const fn has_outline(&self) -> bool {
         (self.flags & CHUNK_HAS_OUTLINE) != 0
     }
 
+    /// Sets or clears the trailing CSS outline marker flag.
     #[inline]
     pub fn set_has_outline(&mut self, v: bool) {
         if v {
@@ -213,26 +113,31 @@ impl NodeChunkMeta {
         self.op_len.get().saturating_sub(self.has_outline() as u32)
     }
 
+    /// Returns `true` if this chunk slot belongs to a currently live node.
     #[inline]
     pub const fn is_live(&self) -> bool {
         (self.flags & CHUNK_LIVE) != 0
     }
 
+    /// Returns `true` if this node establishes a real CSS stacking context.
     #[inline]
     pub const fn is_real_sc(&self) -> bool {
         (self.flags & CHUNK_IS_REAL_SC) != 0
     }
 
+    /// Returns `true` if background and foreground ops are split for CSS 2.1 Appendix E Step 7.
     #[inline]
     pub const fn has_text_split(&self) -> bool {
         (self.flags & CHUNK_HAS_TEXT_SPLIT) != 0
     }
 
+    /// Returns `true` if the node's resolved layout direction is right-to-left.
     #[inline]
     pub const fn is_rtl(&self) -> bool {
         (self.flags & CHUNK_IS_RTL) != 0
     }
 
+    /// Sets or clears the resolved RTL direction flag.
     #[inline]
     pub fn set_is_rtl(&mut self, v: bool) {
         if v {
@@ -242,6 +147,7 @@ impl NodeChunkMeta {
         }
     }
 
+    /// Sets or clears the foreground/background text-split flag.
     #[inline]
     pub fn set_has_text_split(&mut self, v: bool) {
         if v {
@@ -251,16 +157,19 @@ impl NodeChunkMeta {
         }
     }
 
+    /// Packs `(Position, Display)` discriminants into a 7-bit bitfield for change detection.
     #[inline]
     pub const fn encode_pos_display(pos: Position, display: Display) -> u16 {
         ((pos as u16) & 0x7) | (((display as u16) & 0xF) << 3)
     }
 
+    /// Extracts the packed 7-bit `(Position, Display)` field from `self.flags`.
     #[inline]
     pub const fn pos_display_bits(&self) -> u16 {
         (self.flags >> CHUNK_POS_DISP_SHIFT) & CHUNK_POS_DISP_MASK
     }
 
+    /// Updates the packed `(Position, Display)` bits in `self.flags`.
     #[inline]
     pub fn set_pos_display(&mut self, pos: Position, display: Display) {
         self.flags = (self.flags & !(CHUNK_POS_DISP_MASK << CHUNK_POS_DISP_SHIFT))
@@ -268,28 +177,38 @@ impl NodeChunkMeta {
     }
 }
 
-const _: () = assert!(std::mem::size_of::<LocalPaintOp>() == 40);
 const _: () = assert!(std::mem::size_of::<NodeChunkMeta>() <= 64);
 
 /// Contiguous backing arenas for all retained node-local paint ops, strings, gradients,
 /// and pooled multi-run paragraphs, with amortized compaction.
 #[derive(Debug, Clone, Default)]
 pub struct ChunkArenas {
+    /// Flat arena holding all node-local shadow and body [`LocalPaintOp`] slices.
     pub ops: Vec<LocalPaintOp>,
     /// Reusable scratch buffer for emitting one chunk's ops before committing in-place or appending.
     pub(crate) ops_scratch: Vec<LocalPaintOp>,
+    /// Concatenated UTF-8 arena referenced by [`LocalPaintOp::DrawText`].
     pub str_arena: String,
+    /// Arena of optional gradient fills referenced by [`LocalPaintOp::FillRoundedRectGradient`].
     pub grad_arena: Vec<Option<BackgroundFill>>,
+    /// Pooled multi-run [`SceneParagraph`] snapshots referenced by [`LocalPaintOp::DrawParagraph`].
     pub paragraphs: Vec<SceneParagraph>,
+    /// Free list of recyclable indices into `self.paragraphs`.
     pub paragraph_free: Vec<u32>,
+    /// Count of retired ops awaiting compaction.
     pub dead_ops: usize,
+    /// Count of retired UTF-8 bytes in `str_arena` awaiting compaction.
     pub dead_str_bytes: usize,
+    /// Count of retired gradient slots in `grad_arena` awaiting compaction.
     pub dead_grads: usize,
+    /// Current count of live ops referenced by live chunks.
     pub live_op_count: usize,
+    /// Cumulative number of arena compactions performed.
     pub compactions: u64,
 }
 
 impl ChunkArenas {
+    /// Clears all arena contents and dead counters while retaining allocated capacities.
     pub fn clear(&mut self) {
         self.ops.clear();
         self.ops_scratch.clear();
@@ -303,6 +222,7 @@ impl ChunkArenas {
         self.live_op_count = 0;
     }
 
+    /// Allocates or reuses a slot index in [`Self::paragraphs`].
     #[inline]
     pub fn alloc_paragraph_slot(&mut self) -> u32 {
         if let Some(reused) = self.paragraph_free.pop() {
@@ -314,10 +234,13 @@ impl ChunkArenas {
         }
     }
 
+    /// Returns the pooled [`SceneParagraph`] at `slot`, or `None` if out of bounds.
     #[inline]
     pub fn paragraph(&self, slot: u32) -> Option<&SceneParagraph> {
         self.paragraphs.get(slot as usize)
     }
+
+    /// Appends `s` to [`Self::str_arena`] and returns its `(offset, byte_len)` span.
     #[inline]
     pub fn push_str(&mut self, s: &str) -> (u32, u32) {
         let off = self.str_arena.len() as u32;
@@ -325,6 +248,7 @@ impl ChunkArenas {
         (off, s.len() as u32)
     }
 
+    /// Borrows the UTF-8 slice `(off, len)` from [`Self::str_arena`] (`""` if out of bounds).
     #[inline]
     pub fn str_slice(&self, off: u32, len: u32) -> &str {
         let start = off as usize;
@@ -332,6 +256,7 @@ impl ChunkArenas {
         self.str_arena.get(start..end).unwrap_or("")
     }
 
+    /// Appends a [`BackgroundFill`] gradient to [`Self::grad_arena`] and returns its index.
     #[inline]
     pub fn push_gradient(&mut self, fill: BackgroundFill) -> u32 {
         let idx = self.grad_arena.len() as u32;
@@ -339,12 +264,13 @@ impl ChunkArenas {
         idx
     }
 
+    /// Returns the [`BackgroundFill`] at `idx`, or `None` if absent or retired.
     #[inline]
     pub fn gradient(&self, idx: u32) -> Option<&BackgroundFill> {
         self.grad_arena.get(idx as usize).and_then(Option::as_ref)
     }
 
-
+    /// Returns the shadow op slice belonging to `meta`.
     #[inline]
     pub fn shadow_slice(&self, meta: &NodeChunkMeta) -> &[LocalPaintOp] {
         let start = meta.shadow_start as usize;
@@ -352,6 +278,7 @@ impl ChunkArenas {
         self.ops.get(start..end).unwrap_or(&[])
     }
 
+    /// Returns the full body op slice (including any trailing outline) belonging to `meta`.
     #[inline]
     pub fn op_slice(&self, meta: &NodeChunkMeta) -> &[LocalPaintOp] {
         let start = meta.op_start as usize;

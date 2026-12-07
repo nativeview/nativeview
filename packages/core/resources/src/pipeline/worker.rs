@@ -48,9 +48,13 @@ impl Default for ResourceWorkerConfig {
 /// One queued or executing work item inside [`ResourceWorkerPool`].
 #[derive(Debug)]
 pub struct ResourceWorkerJob<K, J> {
+    /// Cache key used for in-flight deduplication.
     pub key: K,
+    /// Cache generation at enqueue time, used to fence stale completions after purges.
     pub generation: ResourceGeneration,
+    /// Monotonic frame epoch used for LIFO newest-frame scheduling priority.
     pub frame_epoch: u64,
+    /// Caller-defined work payload passed to the pool handler.
     pub payload: J,
 }
 
@@ -416,11 +420,13 @@ where
         Self { inner }
     }
 
+    /// Returns the current timestamp in milliseconds from the pool's [`ResourceClock`].
     #[inline]
     pub fn now_ms(&self) -> u64 {
         self.inner.now_ms()
     }
 
+    /// Replaces the pool's [`ResourceClock`] and notifies waiting workers.
     pub fn set_clock(&self, clock: ResourceClock) {
         *self.inner.clock.write().unwrap_or_else(|e| e.into_inner()) = clock;
         self.notify_time_advanced();
@@ -453,15 +459,18 @@ where
         }
     }
 
+    /// Returns `true` if a wake callback sink is currently installed.
     #[inline]
     pub fn has_wake_sink(&self) -> bool {
         self.inner.wake.has_sink()
     }
 
+    /// Installs or clears the coalesced wake callback sink.
     pub fn set_wake_sink(&self, sink: Option<FrameWakeFn>) {
         self.inner.wake.set(sink);
     }
 
+    /// Clears the pending wake flag after the host has consumed a frame wake.
     #[inline]
     pub fn clear_wake_pending(&self) {
         self.inner.wake.clear_pending();
@@ -548,14 +557,17 @@ where
         self.inner.lock().wake_at_ms
     }
 
+    /// Returns the number of keys currently tracked as queued or executing.
     pub fn in_flight_count(&self) -> usize {
         self.inner.lock().in_flight.len()
     }
 
+    /// Returns the number of jobs currently executing on worker threads.
     pub fn active_count(&self) -> usize {
         self.inner.lock().active_jobs
     }
 
+    /// Returns the number of jobs waiting in the pending queue.
     pub fn queued_count(&self) -> usize {
         self.inner.lock().queue.len()
     }

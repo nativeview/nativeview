@@ -98,7 +98,11 @@ pub(super) fn emit_value(t: &Table) -> String {
         let n = &f.name;
         let base = base_ty(f);
         let ty = if t.inherited { format!("::core::option::Option<{base}>") } else { base.clone() };
-        let doc: String = f.doc.iter().map(|d| format!("#[doc = {}]", crate::emit::quote_str(d))).collect();
+        let doc: String = if f.doc.is_empty() {
+            format!("#[doc = {}]", crate::emit::quote_str(&format!("Table field `{n}`.")))
+        } else {
+            f.doc.iter().map(|d| format!("#[doc = {}]", crate::emit::quote_str(d))).collect()
+        };
         fields.push_str(&format!("{doc} pub {n}: {ty},"));
         let def = if t.inherited { "::core::option::Option::None".into() } else { default_expr(id, idx, f) };
         defaults.push_str(&format!("{n}: {def},"));

@@ -1,28 +1,62 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-abi-macros`
 
-Zero-dependency proc-macro crate (`packages/core/abi-macros`, **Core Foundation layer**) implementing `#[derive(NvAbi)]` for single-source-of-truth C ABI schema metadata and compile-time layout assertions (`size_of`, `align_of`, `offset_of!`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-abi-macros.svg)](https://crates.io/crates/nativeview-abi-macros)
+[![docs.rs](https://docs.rs/nativeview-abi-macros/badge.svg)](https://docs.rs/nativeview-abi-macros)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Public API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `#[derive(NvAbi)]` (`derive_nv_abi`) with struct/enum attributes `#[nativeview_abi(size = N, size_64 = N, align = N)]` and field attributes `#[nativeview_abi(offset = N, offset64 = N, c_type = "...")]`.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-abi-macros) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/core/abi-macros)
 
-```rust,ignore
-// Expanded against `nativeview_abi::schema` in downstream crates (verified by `nativeview-abi` schema_derive tests).
-use nativeview_abi::NvAbi;
+Zero-dependency procedural macros powering Native View Engine's single-source C ABI schemas,
+data-oriented `NodeStore` word tables, Tier-2 binary codecs, and integer-backed enums.
 
-#[derive(NvAbi)]
-#[repr(C)]
-#[nativeview_abi(size = 8, align = 4)]
-pub struct Point { pub x: f32, pub y: f32 }
+![NodeStore Data-Oriented Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+
+Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+crate (which re-exports the derive macros through `nativeview::abi`, `nativeview::codec`, and
+`nativeview::store`). Depend on `nativeview-abi-macros` directly only when authoring low-level
+schema crates or custom ABI definitions without pulling in `syn` or `quote`.
+
+## Quick Start
+
+[`ReprEnum`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=ReprEnum) expands strictly to `::core::*` items and works with zero runtime dependencies:
+
+```rust
+use nativeview_abi_macros::ReprEnum;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ReprEnum)]
+#[repr(u8)]
+#[repr_enum(fallback = Standard)]
+pub enum Contrast {
+    Standard = 0,
+    High = 1,
+}
+
+assert_eq!(Contrast::COUNT, 2);
+assert_eq!(Contrast::ALL, [Contrast::Standard, Contrast::High]);
+assert_eq!(Contrast::High.as_u8(), 1);
+assert_eq!(Contrast::try_from_u8(1), Some(Contrast::High));
+assert_eq!(Contrast::try_from_u8(99), None);
+assert_eq!(Contrast::from_u8(99), Contrast::Standard);
 ```
 
-## Dependency Invariants
+## Macro Overview
 
-- **Depends on**: `proc_macro` only (zero third-party crate dependencies for minimal compile time).
-- **Must NOT depend on**: `syn`, `quote`, `serde_json`, `web-sys`, `skia-safe`, or any `packages/modules/*` crate.
+| Macro | Kind | Purpose |
+| :--- | :--- | :--- |
+| [`NvAbi`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=NvAbi) | Derive | Emits `Nv*Schema` + `NvSchema` descriptors and compile-time size/align/offset asserts for C ABI types |
+| [`abi_consts!`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=abi_consts) | Function-like | Declares ABI constants alongside a `const &[AbiConstDescriptor]` slice |
+| [`abi_aliases!`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=abi_aliases) | Function-like | Declares ABI `pub type` aliases alongside a `const &[AbiAliasDescriptor]` slice |
+| [`abi_callbacks!`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=abi_callbacks) | Function-like | Declares ABI `extern "C" fn` typedefs alongside a `const &[AbiCallbackDescriptor]` slice |
+| [`NvTable`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=NvTable) | Derive | Bin-packs a word-table schema into `NvTable` + zero-copy `<T>Ref`, `<T>Mut`, and `<T>Value` |
+| [`NvCodec`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=NvCodec) | Derive | Generates bounds-checked little-endian `NvEncode` and `NvDecode` implementations |
+| [`ReprEnum`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=ReprEnum) | Derive | Emits `COUNT`, `ALL`, `as_<repr>`, `try_from_<repr>`, and optional `from_<repr>` on integer enums |
+| [`WordEnum`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=WordEnum) | Derive | Packs contiguous `0..N` `#[repr(u8)]` enums into `NvTable` bitfields (`WordValue` + `OptWord`) |
+| [`EventEnum`](https://docs.rs/nativeview-abi-macros/latest/nativeview_abi_macros/?search=EventEnum) | Derive | Derives `EventEnum`, `EventSet` bitmask helpers, and `BitOr` combinators for `0..N` (`<= 32`) event enums |
 
-## Verification
+## License
 
-```bash
-cargo test -p nativeview-abi-macros
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

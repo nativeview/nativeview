@@ -59,8 +59,11 @@ pub fn ensure_crypto_provider() -> Arc<CryptoProvider> {
 #[cfg(feature = "server")]
 #[derive(Clone)]
 pub struct NvDevCertificate {
+    /// DER-encoded X.509 leaf certificate.
     pub cert_der: CertificateDer<'static>,
+    /// PKCS#8 DER-encoded ECDSA P-256 private key bytes.
     pub key_der: Vec<u8>,
+    /// SHA-256 digest of `cert_der` for client certificate pinning.
     pub sha256: [u8; 32],
 }
 
@@ -113,14 +116,17 @@ impl NvDevCertificate {
         })
     }
 
+    /// Returns a `rustls` PKCS#8 [`PrivateKeyDer`] cloned from `self.key_der`.
     pub fn private_key(&self) -> PrivateKeyDer<'static> {
         PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(self.key_der.clone()))
     }
 
+    /// Formats `self.sha256` as 64 lowercase hexadecimal characters.
     pub fn sha256_hex(&self) -> String {
         format_cert_hash_hex(&self.sha256)
     }
 
+    /// Formats `self.sha256` as standard Base64 (for browser WebTransport `serverCertificateHashes`).
     pub fn sha256_base64(&self) -> String {
         base64::engine::general_purpose::STANDARD.encode(self.sha256)
     }

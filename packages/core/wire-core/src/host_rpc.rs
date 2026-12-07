@@ -36,24 +36,38 @@ pub enum HostRpcTag {
 pub enum HostRpcMsg {
     /// Tag `1`: `[1u8][call_id: u64 LE][service_id: u32 LE][method_id: u32 LE][req_len: u32 LE][req]`
     CallReq {
+        /// Caller-assigned correlation identifier for matching the response or cancellation.
         call_id: u64,
+        /// Target host capability service identifier.
         service_id: u32,
+        /// Method identifier within `service_id`.
         method_id: u32,
+        /// Encoded binary request payload.
         req: Vec<u8>,
     },
     /// Tag `2`: `[2u8][call_id: u64 LE][status: i32 LE][resp_len: u32 LE][payload]`
     CallResp {
+        /// Correlation identifier matching the original [`Self::CallReq`].
         call_id: u64,
+        /// Host `NvModStatus` result code (`0` for success).
         status: i32,
+        /// Encoded binary response payload.
         payload: Vec<u8>,
     },
     /// Tag `3`: `[3u8][call_id: u64 LE]`
-    CallCancel { call_id: u64 },
+    CallCancel {
+        /// Correlation identifier of the in-flight request to cancel.
+        call_id: u64,
+    },
     /// Tag `4`: `[4u8][service_id: u32 LE][event_id: u32 LE][flags: u32 LE][payload_len: u32 LE][payload]`
     EventPush {
+        /// Originating host capability service identifier.
         service_id: u32,
+        /// Event identifier within `service_id`.
         event_id: u32,
+        /// Event flags bitmask.
         flags: u32,
+        /// Encoded binary event payload.
         payload: Vec<u8>,
     },
 }

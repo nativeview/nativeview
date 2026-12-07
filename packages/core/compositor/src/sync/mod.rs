@@ -28,6 +28,7 @@ use crate::{CompositorScene, SceneDirtyKind};
 pub struct CompositorStackingStyleSource;
 
 impl CompositorStackingStyleSource {
+    /// Constructs a [`SceneStackingStyleSource`] combining `layout_scene`'s style cascade with `frame_hooks`.
     #[inline]
     #[allow(clippy::new_ret_no_self)]
     pub fn new<'a, L: StoreLayoutEngine, H: CompositorFrameHooks>(

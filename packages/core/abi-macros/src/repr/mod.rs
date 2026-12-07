@@ -305,13 +305,13 @@ pub(crate) fn emit(e: &ParsedReprEnum) -> String {
 
     let _ = writeln!(
         out,
-        "#[allow(dead_code, missing_docs)]\nimpl {id} {{\n    /// Total number of enum variants.\n    pub const COUNT: usize = {count};\n    /// All enum variants in declaration order.\n    pub const ALL: [Self; {count}] = [{all_items}];\n\n    /// Converts this enum variant into its underlying `{r}` representation.\n    #[inline(always)]\n    pub const fn as_{r}(self) -> {r} {{\n        self as {r}\n    }}\n\n    /// Converts a raw `{r}` value into a variant, returning `None` if unrecognized.\n    #[inline]\n    pub const fn try_from_{r}(__nv_raw: {r}) -> ::core::option::Option<Self> {{\n        match __nv_raw {{\n            {try_arms}_ => ::core::option::Option::None,\n        }}\n    }}"
+        "#[allow(dead_code, missing_docs)]\nimpl {id} {{\n    /// Total number of declared variants.\n    pub const COUNT: usize = {count};\n    /// All declared variants in definition order.\n    pub const ALL: [Self; {count}] = [{all_items}];\n\n    /// Returns the raw `{r}` discriminant of this variant.\n    #[inline(always)]\n    pub const fn as_{r}(self) -> {r} {{\n        self as {r}\n    }}\n\n    /// Converts a raw `{r}` discriminant into a variant, returning `None` if unknown.\n    #[inline]\n    pub const fn try_from_{r}(__nv_raw: {r}) -> ::core::option::Option<Self> {{\n        match __nv_raw {{\n            {try_arms}_ => ::core::option::Option::None,\n        }}\n    }}"
     );
 
     if let Some(ref fb) = e.fallback {
         let _ = writeln!(
             out,
-            "\n    /// Converts a raw `{r}` value into a variant, falling back to `Self::{fb}`.\n    #[inline]\n    pub const fn from_{r}(__nv_raw: {r}) -> Self {{\n        match Self::try_from_{r}(__nv_raw) {{\n            ::core::option::Option::Some(__nv_v) => __nv_v,\n            ::core::option::Option::None => Self::{fb},\n        }}\n    }}"
+            "\n    /// Converts a raw `{r}` discriminant into a variant, falling back to `Self::{fb}` when unknown.\n    #[inline]\n    pub const fn from_{r}(__nv_raw: {r}) -> Self {{\n        match Self::try_from_{r}(__nv_raw) {{\n            ::core::option::Option::Some(__nv_v) => __nv_v,\n            ::core::option::Option::None => Self::{fb},\n        }}\n    }}"
         );
     }
 

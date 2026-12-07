@@ -1,16 +1,61 @@
-//! Unified QUIC (`nv-wire-2`) + HTTP/3 WebTransport (`h3`) + TLS WebSocket (`wss://`)
+//! Unified QUIC (`nv-wire-2`), HTTP/3 WebTransport (`h3`), and TLS WebSocket (`wss://`)
 //! Happy-Eyeballs wire transport for Native View Engine.
 //!
-//! Feature split:
-//! - `client`: [`NvWireClient`], [`ReconnectingWireClient`], client TLS SHA-256 pinning (embedded in `nativeview-runtime`).
-//! - `server`: [`NvWireServer`], [`NvDevCertificate`], Bearer token generation (`nv pair` CLI / dev servers).
+//! ![Fullstack Wire & RPC Flow](https://nativeview.org/assets/docs/fullstack-flow.svg)
 //!
-//! `Rpc | Push` channel frames never share the lossy 256-slot UI queue: they ride a lossless
-//! bounded lane ([`RpcLane`] on clients, [`NvWirePeerEvent`] + [`NvWireRpcHandle`] on servers)
-//! and, when both peers advertise `NV_WIRE_CAP_DEDICATED_RPC_STREAM`, a dedicated second
-//! QUIC / WebTransport bidi stream so multi-MB keyframes never head-of-line-block them.
+//! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+//! crate (which re-exports this crate as `nativeview::wire` when `rpc-wire` or `sync-server` is
+//! enabled). Depend on `nativeview-wire` directly when embedding the native QUIC / WebTransport /
+//! WebSocket client or server transport for live device pairing (`nv pair`), multiplayer CRDT
+//! rooms, or streaming RPC.
+//!
+//! ## Quick Start
+//!
+//! Generate a Bearer token and resolve a pairing URI before launching [`NvWireServer`] or
+//! connecting [`NvWireClient`]:
+//!
+//! ```rust
+//! # #[cfg(all(feature = "client", feature = "server"))]
+//! # fn main() {
+//! use nativeview_wire::{
+//!     generate_bearer_token, verify_bearer_token, NvWireTransportKind, PairConnectConfig,
+//! };
+//!
+//! let token = generate_bearer_token();
+//! assert!(verify_bearer_token(&token, &token));
+//!
+//! let cfg = PairConnectConfig::new("127.0.0.1:8091", &token, NvWireTransportKind::Auto);
+//! let uri = cfg.resolve_uri().expect("valid pairing URI");
+//! assert_eq!(uri.host, "127.0.0.1");
+//! assert_eq!(uri.quic_port, Some(8091));
+//! # }
+//! # #[cfg(not(all(feature = "client", feature = "server")))]
+//! # fn main() {}
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Enables |
+//! | :--- | :---: | :--- |
+//! | `client` | Yes | [`NvWireClient`], [`ReconnectingWireClient`], [`RpcLane`], [`WireResyncState`], client SHA-256 TLS pinning |
+//! | `server` | Yes | [`NvWireServer`], [`NvDevCertificate`], [`NvWireRpcHandle`], [`WsUpgradePolicy`], Bearer token generation |
+//!
+//! ## Architecture & Key Types
+//!
+//! - [`client`] & [`reconnect`] — Single-connection [`NvWireClient`] and auto-reconnecting
+//!   [`ReconnectingWireClient`] with Happy-Eyeballs QUIC-to-WSS racing (`250ms`).
+//! - [`server`] — Dual-ALPN (`h3` + `nv-wire-2`) QUIC/WebTransport and WSS [`NvWireServer`] with
+//!   bounded per-peer lanes and slow-peer eviction.
+//! - [`rpc_lane`] — Lossless `Rpc | Push` channel demuxed off the lossy UI queue (riding a
+//!   dedicated QUIC/WebTransport bidi stream when negotiated).
+//! - [`tls`] — 13-day ECDSA P-256 self-signed dev certificates (`<= 14 days` browser WebTransport
+//!   rule) and constant-time SHA-256 certificate pinning.
+//! - Re-exports all sans-I/O framing primitives from [`nativeview_wire_core`].
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod auth;
 #[cfg(feature = "client")]
@@ -84,11 +129,17 @@ pub(crate) const KEYFRAME_REQ_RECONNECT_INIT: u8 = 1;
 /// Errors returned by `nativeview-wire` server/client transport operations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NvWireTransportError {
+    /// Underlying `NvWireFrame` protocol decode/validation error.
     Wire(NvWireError),
+    /// TLS configuration, certificate generation, or SHA-256 pin verification failure.
     Tls(String),
+    /// Handshake authentication or Bearer-token rejection.
     Auth(String),
+    /// Connection establishment, URI validation, or timeout failure.
     Connect(String),
+    /// Bounded outbound queue or RPC lane is full.
     Backpressure(String),
+    /// Underlying socket, stream, or channel I/O failure.
     Io(String),
 }
 
@@ -121,12 +172,16 @@ pub type TokenVerifier = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 #[cfg(feature = "server")]
 #[derive(Clone)]
 pub struct NvWireServerConfig {
+    /// UDP bind address for dual-ALPN QUIC (`nv-wire-2`) and HTTP/3 WebTransport (`h3`).
     pub quic_bind_addr: SocketAddr,
+    /// TCP bind address for TLS WebSocket (`wss://`) / loopback `ws://` fallback.
     pub wss_bind_addr: SocketAddr,
+    /// Shared Bearer token checked in constant time when `token_verifier` is `None`.
     pub bearer_token: String,
     /// Optional custom `Hello` token verifier; `None` keeps the constant-time comparison against
     /// `bearer_token` (`nv pair`).
     pub token_verifier: Option<TokenVerifier>,
+    /// Extra Subject Alternative Names (hostnames or LAN IPs) embedded in the dev certificate.
     pub cert_sans: Vec<String>,
     /// Per-frame payload limit, clamped to `MIN_WIRE_FRAME_BYTES..=MAX_WIRE_FRAME_BYTES`.
     pub max_frame_bytes: usize,
@@ -165,6 +220,7 @@ impl fmt::Debug for NvWireServerConfig {
 
 #[cfg(feature = "server")]
 impl NvWireServerConfig {
+    /// Creates a server configuration bound to `quic_bind_addr` and `wss_bind_addr` with `bearer_token`.
     pub fn new(
         quic_bind_addr: SocketAddr,
         wss_bind_addr: SocketAddr,
@@ -229,21 +285,31 @@ impl NvWireServerConfig {
 pub enum NvWireServerEvent {
     /// A peer completed the `Hello` / `HelloAck` handshake (always precedes its frames).
     PeerConnected {
+        /// Server-assigned session identifier for this peer.
         session_id: u32,
+        /// Negotiated transport protocol (`Quic`, `WebTransport`, `Wss`, or `Ws`).
         transport: NvWireTransportKind,
+        /// Verified Bearer token presented in the client's `Hello`.
         bearer_token: String,
+        /// Capability flags advertised by the client (`NV_WIRE_CAP_*`).
         client_capabilities: u32,
         /// Optional auth principal / metadata attached by [`WsUpgradePolicy`].
         upgrade_context: Option<Arc<dyn std::any::Any + Send + Sync>>,
     },
     /// One authenticated non-RPC frame (`UiScene`, `InputEvents`, `StateSync`, `Presence`, `Control`).
     Frame {
+        /// Session identifier of the sending peer.
         session_id: u32,
+        /// Transport over which the frame arrived.
         transport: NvWireTransportKind,
+        /// Decoded wire frame.
         frame: NvWireFrame,
     },
     /// The peer disconnected (clean `Bye`, abrupt drop, or `slow_peer_timeout` eviction).
-    PeerDisconnected { session_id: u32 },
+    PeerDisconnected {
+        /// Session identifier of the disconnected peer.
+        session_id: u32,
+    },
 }
 
 /// Lossless peer lifecycle and `Rpc | Push` frame event from [`NvWireServer::take_peer_events`].
@@ -252,28 +318,46 @@ pub enum NvWireServerEvent {
 pub enum NvWirePeerEvent {
     /// A peer completed the `Hello` / `HelloAck` handshake (always precedes its frames).
     PeerConnected {
+        /// Server-assigned session identifier for this peer.
         session_id: u32,
+        /// Negotiated transport protocol.
         transport: NvWireTransportKind,
         /// The verified `Hello` Bearer token (resolve per-user principals from it).
         bearer_token: String,
+        /// Capability flags advertised by the client (`NV_WIRE_CAP_*`).
         client_capabilities: u32,
     },
     /// One `NvWireChannel::Rpc | Push` frame, in per-peer order.
-    Frame { session_id: u32, frame: NvWireFrame },
+    Frame {
+        /// Session identifier of the sending peer.
+        session_id: u32,
+        /// Decoded RPC or Push wire frame.
+        frame: NvWireFrame,
+    },
     /// The peer disconnected; drop its subscriptions and abort its in-flight RPC tasks.
-    PeerDisconnected { session_id: u32 },
+    PeerDisconnected {
+        /// Session identifier of the disconnected peer.
+        session_id: u32,
+    },
 }
 
 /// Configuration for connecting an [`NvWireClient`].
 #[cfg(feature = "client")]
 #[derive(Debug, Clone)]
 pub struct NvWireClientConfig {
+    /// Bearer token sent inside the initial TLS 1.3 `Hello` frame.
     pub bearer_token: String,
+    /// Human-readable client identifier advertised during handshake.
     pub client_name: String,
+    /// TLS SNI server name (defaults to `"localhost"`).
     pub server_name: String,
+    /// Optional pinned server leaf certificate SHA-256 digest.
     pub cert_sha256: Option<[u8; 32]>,
+    /// Maximum accepted inbound frame payload size in bytes.
     pub max_frame_bytes: usize,
+    /// Maximum wait time for initial connection + handshake.
     pub connect_timeout: Duration,
+    /// Happy-Eyeballs head-start delay before racing `wss://` alongside QUIC.
     pub fallback_delay: Duration,
     /// Optional extra HTTP headers attached on WebSocket (`ws://`/`wss://`) upgrade requests
     /// (e.g. `Origin`, `Sec-Fetch-Site`, `Cookie`).
@@ -286,6 +370,7 @@ pub struct NvWireClientConfig {
 
 #[cfg(feature = "client")]
 impl NvWireClientConfig {
+    /// Creates a client configuration with default timeouts, frame cap, and Happy-Eyeballs delay.
     pub fn new(bearer_token: impl Into<String>, client_name: impl Into<String>) -> Self {
         Self {
             bearer_token: bearer_token.into(),
@@ -301,11 +386,13 @@ impl NvWireClientConfig {
         }
     }
 
+    /// Pins TLS verification to the server certificate with SHA-256 digest `sha256`.
     pub fn with_cert_sha256(mut self, sha256: [u8; 32]) -> Self {
         self.cert_sha256 = Some(sha256);
         self
     }
 
+    /// Appends an HTTP header to WebSocket (`ws://`/`wss://`) upgrade requests.
     pub fn with_ws_header(
         mut self,
         name: impl Into<String>,
@@ -315,11 +402,13 @@ impl NvWireClientConfig {
         self
     }
 
+    /// Overrides the QUIC keep-alive ping interval (`None` uses the transport default).
     pub fn with_quic_keep_alive(mut self, interval: Option<Duration>) -> Self {
         self.quic_keep_alive_interval = interval;
         self
     }
 
+    /// Overrides the QUIC maximum idle timeout (`None` uses the transport default).
     pub fn with_quic_idle_timeout(mut self, timeout: Option<Duration>) -> Self {
         self.quic_max_idle_timeout = timeout;
         self
@@ -330,8 +419,11 @@ impl NvWireClientConfig {
 #[cfg(feature = "server")]
 #[derive(Debug, Clone)]
 pub struct NvWireInboundMessage {
+    /// Session identifier of the sending peer.
     pub session_id: nativeview_wire_core::WireSessionId,
+    /// Transport protocol over which the frame arrived.
     pub transport: NvWireTransportKind,
+    /// Decoded wire frame.
     pub frame: NvWireFrame,
 }
 
@@ -339,15 +431,25 @@ pub struct NvWireInboundMessage {
 #[cfg(feature = "server")]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NvWireServerMetrics {
+    /// Number of currently authenticated active peers.
     pub connected_peers: usize,
+    /// Cumulative reliable frames queued/sent across all peers.
     pub frames_sent: u64,
+    /// Cumulative unreliable datagrams sent across all peers.
     pub datagrams_sent: u64,
+    /// Cumulative authenticated inbound frames received.
     pub frames_received: u64,
+    /// Cumulative outbound wire bytes transmitted.
     pub wire_bytes_tx: u64,
+    /// Cumulative inbound wire bytes received.
     pub wire_bytes_rx: u64,
+    /// Number of handshakes rejected due to auth or schema mismatch.
     pub rejected_handshakes: u64,
+    /// Number of outbound frames dropped due to full per-peer bounded queues.
     pub dropped_outbound: u64,
+    /// Number of presence updates coalesced/overwritten for WebSocket peers.
     pub coalesced_presence: u64,
+    /// Number of stalled peers evicted past `slow_peer_timeout`.
     pub slow_peers_evicted: u64,
 }
 
@@ -468,6 +570,7 @@ pub struct PairConnectConfig {
 
 #[cfg(feature = "client")]
 impl PairConnectConfig {
+    /// Creates a pairing config targeting `addr` with Bearer `token` and preferred `transport`.
     pub fn new(
         addr: impl Into<String>,
         token: impl Into<String>,
@@ -483,11 +586,13 @@ impl PairConnectConfig {
         }
     }
 
+    /// Pins TLS verification to the server certificate with SHA-256 digest `sha256`.
     pub fn with_cert_sha256(mut self, sha256: [u8; 32]) -> Self {
         self.cert_sha256 = Some(sha256);
         self
     }
 
+    /// Parses and validates the target pairing endpoint URI via [`resolve_pair_uri`].
     pub fn resolve_uri(&self) -> Result<NvWireUri, NvWireTransportError> {
         resolve_pair_uri(
             &self.addr,

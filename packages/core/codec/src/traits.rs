@@ -6,7 +6,18 @@ use crate::{
 };
 
 /// Trait for Tier-2 little-endian binary serialization into any [`ByteSink`].
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_codec::{NvDecode, NvEncode};
+///
+/// let bytes = (42u32, String::from("hi")).encode_to_vec().unwrap();
+/// let decoded = <(u32, String)>::decode_exact(&bytes).unwrap();
+/// assert_eq!(decoded, (42, String::from("hi")));
+/// ```
 pub trait NvEncode {
+    /// Encodes `self` into the little-endian sink `w`.
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError>;
 
     #[doc(hidden)]
@@ -37,6 +48,7 @@ pub trait NvEncode {
         Ok(())
     }
 
+    /// Convenience helper encoding `self` into a newly allocated `Vec<u8>`.
     #[inline]
     fn encode_to_vec(&self) -> Result<Vec<u8>, CodecError> {
         let mut w = ByteWriter::new();
@@ -50,6 +62,7 @@ pub trait NvDecode: Sized {
     /// Conservative minimum encoded byte size used to bound vector pre-allocation.
     const MIN_ENCODED_BYTES: usize;
 
+    /// Decodes a value of type `Self` from `r`.
     fn decode(r: &mut ByteReader<'_>) -> Result<Self, CodecError>;
 
     #[doc(hidden)]
@@ -81,6 +94,7 @@ pub trait NvDecode: Sized {
         Ok(arr.map(|slot| slot.expect("every array element decoded without error")))
     }
 
+    /// Decodes `Self` from `bytes` and verifies that zero trailing bytes remain.
     #[inline]
     fn decode_exact(bytes: &[u8]) -> Result<Self, CodecError> {
         let mut r = ByteReader::new(bytes);

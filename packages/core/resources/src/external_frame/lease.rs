@@ -68,12 +68,14 @@ pub struct CpuPlanesGuard<'a> {
 }
 
 impl<'a> CpuPlanesGuard<'a> {
+    /// Returns the number of mapped planes (`1..=NV_VIDEO_FRAME_MAX_PLANES`).
     #[must_use]
     #[inline]
     pub const fn plane_count(&self) -> usize {
         self.plane_count
     }
 
+    /// Returns the read-only byte slice for plane `index`, or `None` if out of bounds.
     #[must_use]
     #[inline]
     pub fn plane(&self, index: usize) -> Option<&[u8]> {
@@ -91,12 +93,14 @@ impl<'a> CpuPlanesGuard<'a> {
         Some(unsafe { slice::from_raw_parts(p.data, p.len) })
     }
 
+    /// Returns the row stride in bytes for plane `index`, or `None` if out of bounds.
     #[must_use]
     #[inline]
     pub fn plane_stride(&self, index: usize) -> Option<u32> {
         (index < self.plane_count).then(|| self.planes[index].stride_bytes)
     }
 
+    /// Returns the inter-sample pixel stride in bytes for plane `index`, or `None` if out of bounds.
     #[must_use]
     #[inline]
     pub fn plane_pixel_stride(&self, index: usize) -> Option<u16> {
@@ -182,17 +186,29 @@ unsafe extern "C" fn cpu_backing_unmap(_ctx: *mut c_void) {}
 /// Parameters for safely constructing a CPU-backed [`ExternalFrameLease`].
 #[derive(Debug, Clone, Copy)]
 pub struct CpuFrameDesc {
+    /// Frame width in pixels (`> 0`).
     pub width: u32,
+    /// Frame height in pixels (`> 0`).
     pub height: u32,
+    /// Pixel format describing plane layout and bit depth.
     pub pixel_format: FramePixelFormat,
+    /// Color primaries / YUV matrix space.
     pub color_space: FrameColorSpace,
+    /// Electro-optical transfer function (sRGB, Linear, PQ, HLG).
     pub transfer: FrameTransfer,
+    /// Sample quantization range (video/limited vs full).
     pub color_range: FrameColorRange,
+    /// Clockwise display rotation in degrees (`0`, `90`, `180`, `270`).
     pub rotation_deg: u16,
+    /// `true` if the frame should be mirrored horizontally (e.g. front camera preview).
     pub mirrored: bool,
+    /// Producer-defined source identifier.
     pub source_id: u32,
+    /// Presentation timestamp in nanoseconds.
     pub timestamp_ns: u64,
+    /// Monotonic frame sequence number.
     pub frame_seq: u64,
+    /// Per-plane offsets, row strides, and pixel strides within the backing buffer.
     pub planes: [NvFramePlane; NV_VIDEO_FRAME_MAX_PLANES],
 }
 
@@ -319,6 +335,7 @@ impl ExternalFrameLease {
         Ok(Self { frame })
     }
 
+    /// Returns a reference to the underlying C ABI [`NvVideoFrame`] descriptor.
     #[must_use]
     #[inline]
     pub const fn frame(&self) -> &NvVideoFrame {

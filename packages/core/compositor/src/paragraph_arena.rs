@@ -26,9 +26,13 @@ use crate::CompositorScene;
 /// [`super::ChunkArenas`] so `CompositorScene` replays without borrowing `&NodeStore`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SceneParagraph {
+    /// Styled inline text runs referencing slices of `self.text` and `self.families`.
     pub runs: Vec<NvTextRun>,
+    /// Concatenated UTF-8 paragraph text shared by all runs.
     pub text: String,
+    /// Concatenated font-family names referenced by `NvTextRun::font_family_off/len`.
     pub families: String,
+    /// Paragraph-level layout and wrapping span metadata.
     pub span: NvParagraphSpan,
     /// Bitmask of runs (`bit i = run i` for `i < 128`) belonging to the currently focused inline
     /// node (e.g. a keyboard-focused inline `Link`).
@@ -122,6 +126,7 @@ impl SceneParagraph {
         }
     }
 
+    /// Returns `true` if the inline text run at `run_idx` currently has keyboard focus.
     #[inline]
     pub fn is_run_focused(&self, run_idx: usize) -> bool {
         if run_idx < 128 {

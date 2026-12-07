@@ -1,14 +1,63 @@
-//! Zero-unsafe, zero-runtime-dependency Tier-2 little-endian binary codec primitives
-//! (`ByteReader`, `ByteWriter`, `SliceWriter`, `ByteSink`, `ByteBuf`, `CodecError`, `NvEncode`,
-//! `NvDecode`) and `#[derive(NvCodec)]`.
+//! Zero-unsafe, zero-runtime-dependency Tier-2 little-endian binary codec primitives,
+//! stack-first transport writers, and `#[derive(NvCodec)]`.
 //!
-//! Sits strictly below `nativeview-abi` in the workspace dependency DAG (depends only on zero-dep
-//! `nativeview-abi-macros`) so every core, framework, backend, and module crate shares one canonical,
-//! bounds-checked, DoS-hardened Tier-2 codec.
+//! ![NodeStore Data-Oriented Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+//!
+//! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+//! crate (which re-exports this crate as `nativeview::codec`). Depend on `nativeview-codec`
+//! directly when building bounds-checked binary wire formats, IPC transports, or flat word-op
+//! stream codecs without pulling in `serde` or `unsafe` code.
+//!
+//! ## Quick Start
+//!
+//! Derive [`NvCodec`] for automatic little-endian [`NvEncode`] / [`NvDecode`] or use
+//! [`ByteWriter`] / [`ByteReader`] directly:
+//!
+//! ```rust
+//! use nativeview_codec::{ByteReader, ByteWriter, NvCodec, NvDecode, NvEncode};
+//!
+//! #[derive(Debug, PartialEq, NvCodec)]
+//! struct Point {
+//!     x: f32,
+//!     y: f32,
+//!     label: String,
+//! }
+//!
+//! let point = Point { x: 12.5, y: -4.0, label: "origin".into() };
+//! let bytes = point.encode_to_vec().expect("encode");
+//! let decoded = Point::decode_exact(&bytes).expect("decode");
+//! assert_eq!(decoded, point);
+//!
+//! // Low-level streaming reader/writer with strict bounds checks:
+//! let mut w = ByteWriter::new();
+//! w.write_u32(42);
+//! w.write_str("nv").expect("write str");
+//! let mut r = ByteReader::new(w.as_slice());
+//! assert_eq!(r.read_u32().unwrap(), 42);
+//! assert_eq!(r.read_str(64).unwrap(), "nv");
+//! r.finish().unwrap();
+//! ```
+//!
+//! ## Architecture & Key Types
+//!
+//! - [`ByteReader`] — Strictly bounds-checked, DoS-hardened little-endian reader with nesting
+//!   depth limits ([`DEFAULT_MAX_DEPTH`]) and zero-byte amplification budgets.
+//! - [`ByteSink`], [`ByteWriter`], [`SliceWriter`], and [`StackWriter`] — Shared writing trait
+//!   covering heap buffers, fixed-size stack slices ([`write_fixed`]), and stack-first spill
+//!   writers ([`with_stack_writer`]).
+//! - [`NvEncode`], [`NvDecode`], and [`NvCodec`] — Deterministic binary serialization traits and
+//!   derive macro (canonicalizing `-0.0` and `NaN` floats via [`canonical_f32_bits`] /
+//!   [`canonical_f64_bits`]).
+//! - [`transport`] — Framework-agnostic [`ByteTransport`] trait and [`TransportError`].
+//! - [`FlatOpStreamDesc`] & `flat_op_str` helpers — Schema descriptors and 4-byte-aligned word
+//!   string codecs for flat `u32` operation streams.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 #![forbid(unsafe_code)]
 #![deny(clippy::let_underscore_must_use)]
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod flat_op;
 mod flat_op_str;
@@ -27,6 +76,18 @@ mod tests_words;
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 
+pub use flat_op::{
+    flat_op_bit_flags_mask, validate_flat_op_bit_flags, FlatOpDesc, FlatOpFieldDesc,
+    FlatOpFieldType, FlatOpFlagBitDesc, FlatOpScopeDesc, FlatOpStreamDesc, FlatOpZeroMask,
+    FloatConstraint,
+};
+pub use flat_op_str::{
+    check_flat_op_bytes_words, flat_op_str_pad_mask, flat_op_str_padded_bytes,
+    flat_op_str_word_len, for_each_padded_le_word, read_flat_op_padded_bytes,
+    read_flat_op_str_bytes, read_flat_op_str_words, read_flat_op_str_words_into,
+    validate_flat_op_str_bytes, validate_flat_op_str_words, write_flat_op_bytes_words,
+    write_flat_op_str_bytes, write_flat_op_str_words, FlatOpStrError,
+};
 /// Derives [`NvEncode`] and [`NvDecode`] for Tier-2 little-endian structs and enums.
 ///
 /// # Compile-Time Guards
@@ -126,18 +187,8 @@ use core::ops::{Deref, DerefMut};
 ///     A = 1,
 /// }
 /// ```
-pub use flat_op::{
-    flat_op_bit_flags_mask, validate_flat_op_bit_flags, FlatOpDesc, FlatOpFieldDesc,
-    FlatOpFieldType, FlatOpFlagBitDesc, FlatOpScopeDesc, FlatOpStreamDesc, FlatOpZeroMask,
-    FloatConstraint,
-};
-pub use flat_op_str::{
-    check_flat_op_bytes_words, flat_op_str_pad_mask, for_each_padded_le_word, flat_op_str_padded_bytes,
-    flat_op_str_word_len, read_flat_op_padded_bytes, read_flat_op_str_bytes, read_flat_op_str_words,
-    read_flat_op_str_words_into, validate_flat_op_str_bytes, validate_flat_op_str_words,
-    write_flat_op_bytes_words, write_flat_op_str_bytes, write_flat_op_str_words, FlatOpStrError,
-};
-pub use nativeview_abi_macros::{NvCodec, ReprEnum};
+pub use nativeview_abi_macros::NvCodec;
+pub use nativeview_abi_macros::ReprEnum;
 pub use reader::{ByteReader, DEFAULT_MAX_DEPTH};
 pub use transport::{
     call_sync_decode, decode_opt_raw_str, encode_f32_stack, encode_f64_stack, encode_opt_raw_str,
@@ -198,25 +249,43 @@ pub const fn hex_nibble(b: u8) -> Option<u8> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CodecError {
     /// Input ended before the required number of bytes could be read (or destination slice was full).
-    Truncated { needed: usize, remaining: usize },
+    Truncated {
+        /// Number of bytes required for the operation.
+        needed: usize,
+        /// Number of bytes still available in the buffer.
+        remaining: usize,
+    },
     /// Expected fixed magic prefix did not match.
     BadMagic,
     /// Unsupported wire or archive format version.
     BadVersion(u32),
     /// Unknown enum discriminant or tag (stored as `i64` so both `u32::MAX` and `i32::MIN` are exact).
-    BadEnum { ty: &'static str, raw: i64 },
+    BadEnum {
+        /// Rust name of the target enum type.
+        ty: &'static str,
+        /// Invalid raw discriminant encountered on the wire.
+        raw: i64,
+    },
     /// Boolean byte was neither `0` nor `1`.
     BadBool(u8),
     /// Reserved / padding field was non-zero.
     NonZeroReserved(u64),
     /// Length or element count exceeded its configured upper bound or wire integer capacity.
-    LenOverflow { len: usize, max: usize },
+    LenOverflow {
+        /// Observed length or count.
+        len: usize,
+        /// Maximum permitted length or count.
+        max: usize,
+    },
     /// Unexpected unread bytes remained at [`ByteReader::finish`] / [`SliceWriter::finish`].
     TrailingBytes(usize),
     /// Length-prefixed string slice was not valid UTF-8.
     InvalidUtf8,
     /// Recursive container nesting (`read_vec`/`read_opt`) exceeded `ByteReader`'s max depth.
-    DepthExceeded { max: usize },
+    DepthExceeded {
+        /// Configured maximum nesting depth that was exceeded.
+        max: usize,
+    },
 }
 
 impl fmt::Display for CodecError {
@@ -250,11 +319,13 @@ impl std::error::Error for CodecError {}
 pub struct ByteBuf(pub Vec<u8>);
 
 impl ByteBuf {
+    /// Creates an empty [`ByteBuf`] without allocating.
     #[inline]
     pub const fn new() -> Self {
         Self(Vec::new())
     }
 
+    /// Consumes this buffer and returns the underlying `Vec<u8>`.
     #[inline]
     pub fn into_vec(self) -> Vec<u8> {
         self.0

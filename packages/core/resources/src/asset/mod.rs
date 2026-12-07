@@ -26,7 +26,9 @@ pub const DEFAULT_MAX_ASSET_BYTES: usize = 32 * 1024 * 1024;
 /// decoded `data:` URIs), so neither path copies the payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AssetBytes {
+    /// Reference-counted immutable byte slice shared with the originating source.
     Shared(Arc<[u8]>),
+    /// Caller-owned byte buffer.
     Owned(Vec<u8>),
 }
 
@@ -68,16 +70,20 @@ impl From<Arc<[u8]>> for AssetBytes {
 /// `image/rgba;width=2;height=2`) returned by an [`AssetSource`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssetPayload {
+    /// Raw asset payload bytes.
     pub bytes: AssetBytes,
+    /// Optional MIME media type reported by the source.
     pub media_type: Option<Arc<str>>,
 }
 
 impl AssetPayload {
+    /// Creates an [`AssetPayload`] without a media type.
     #[inline]
     pub fn new(bytes: impl Into<AssetBytes>) -> Self {
         Self { bytes: bytes.into(), media_type: None }
     }
 
+    /// Creates an [`AssetPayload`] carrying `bytes` and an explicit `media_type`.
     #[inline]
     pub fn with_media_type(bytes: impl Into<AssetBytes>, media_type: impl Into<Arc<str>>) -> Self {
         Self { bytes: bytes.into(), media_type: Some(media_type.into()) }
@@ -87,15 +93,26 @@ impl AssetPayload {
 /// Errors produced by an [`AssetSource`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AssetError {
+    /// Requested asset or file does not exist.
     NotFound,
+    /// URI syntax or authority was invalid.
     InvalidUri(String),
     /// The URI's payload or path is not validly encoded (bad base64, non-UTF-8 path).
     InvalidEncoding,
+    /// Relative path escaped its allowed root directory or contained forbidden traversal segments.
     PathTraversal,
     /// The path names a FIFO, device, or directory rather than a regular file.
     NotRegularFile,
-    TooLarge { size: usize, limit: usize },
+    /// Asset byte length exceeded the configured upper bound.
+    TooLarge {
+        /// Observed asset size in bytes.
+        size: usize,
+        /// Configured maximum size in bytes.
+        limit: usize,
+    },
+    /// Underlying filesystem or transport I/O error.
     Io(String),
+    /// URI scheme or operation is not supported by the source.
     Unsupported,
 }
 
@@ -156,6 +173,7 @@ impl fmt::Debug for AssetSourceChain {
 }
 
 impl AssetSourceChain {
+    /// Creates an empty [`AssetSourceChain`].
     pub fn new() -> Self {
         Self::with_sources([])
     }
@@ -188,10 +206,12 @@ impl AssetSourceChain {
         self.sources.unregister_named(name)
     }
 
+    /// Returns the number of registered sources in this chain.
     pub fn len(&self) -> usize {
         self.sources.len()
     }
 
+    /// Returns `true` if no sources are registered in this chain.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

@@ -33,6 +33,7 @@ pub enum NvWireTransportKind {
 }
 
 impl NvWireTransportKind {
+    /// Parses a case-insensitive transport selector string (`"auto"`, `"quic"`, `"wt"`, `"wss"`, `"ws"`).
     pub fn parse(raw: &str) -> Result<Self, NvWireError> {
         let s = raw.trim();
         if s.is_empty()
@@ -59,6 +60,7 @@ impl NvWireTransportKind {
         }
     }
 
+    /// Returns the canonical lowercase string name for this transport mode.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",
@@ -73,14 +75,23 @@ impl NvWireTransportKind {
 /// Parsed pairing / wire endpoint URI (`nv://pair?...`, `quic://`, `https://`, `wss://`, `ws://`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NvWireUri {
+    /// Target hostname or IP literal (without IPv6 brackets).
     pub host: String,
+    /// Optional UDP port for QUIC / WebTransport.
     pub quic_port: Option<u16>,
+    /// Optional TCP port for TLS/plain WebSocket fallback.
     pub wss_port: Option<u16>,
+    /// HTTP/WebSocket/WebTransport request path (defaults to [`DEFAULT_WIRE_WSS_PATH`]).
     pub path: String,
+    /// Selected transport preference mode.
     pub transport: NvWireTransportKind,
+    /// Optional Bearer authentication token extracted from query parameters.
     pub token: String,
+    /// Optional pinned server leaf certificate SHA-256 digest.
     pub cert_sha256: Option<[u8; 32]>,
+    /// Optional initial viewport width hint in logical pixels.
     pub width: Option<u32>,
+    /// Optional initial viewport height hint in logical pixels.
     pub height: Option<u32>,
 }
 

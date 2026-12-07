@@ -11,6 +11,7 @@ pub struct WireResyncState {
 }
 
 impl WireResyncState {
+    /// Creates a fresh synchronized state (`waiting_for_keyframe = false`).
     #[inline]
     pub const fn new() -> Self {
         Self {
@@ -20,6 +21,7 @@ impl WireResyncState {
         }
     }
 
+    /// Returns `true` while non-keyframe deltas should be dropped awaiting a fresh keyframe.
     #[inline]
     pub const fn is_waiting_for_keyframe(&self) -> bool {
         self.waiting_for_keyframe

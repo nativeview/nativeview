@@ -28,6 +28,7 @@ impl Default for FrameBackpressureGate {
 }
 
 impl FrameBackpressureGate {
+    /// Creates a gate capping concurrent in-flight frames to `max_in_flight` (clamped to `1..=3`).
     #[must_use]
     #[inline]
     pub const fn new(max_in_flight: u32) -> Self {
@@ -45,18 +46,21 @@ impl FrameBackpressureGate {
         }
     }
 
+    /// Returns the clamped maximum concurrent in-flight frame cap (`1..=3`).
     #[must_use]
     #[inline]
     pub const fn max_in_flight(&self) -> u32 {
         self.max_in_flight
     }
 
+    /// Returns the number of currently active in-flight frame permits.
     #[must_use]
     #[inline]
     pub fn in_flight(&self) -> u32 {
         self.in_flight.load(Ordering::Acquire)
     }
 
+    /// Returns the cumulative number of frames dropped due to gate saturation.
     #[must_use]
     #[inline]
     pub fn dropped_frames(&self) -> u64 {
@@ -201,6 +205,7 @@ impl LatestFrameSlot {
         slot
     }
 
+    /// Creates an empty [`LatestFrameSlot`] with no wake callback.
     #[must_use]
     pub fn new() -> Self {
         Self::from_state(LatestSlotState {
@@ -209,6 +214,7 @@ impl LatestFrameSlot {
         })
     }
 
+    /// Creates an empty [`LatestFrameSlot`] that invokes `waker` after each published frame.
     #[must_use]
     pub fn with_waker(waker: FrameWakeFn) -> Self {
         Self::from_state(LatestSlotState {
@@ -289,18 +295,21 @@ impl LatestFrameSlot {
         drop(evicted);
     }
 
+    /// Returns `true` if a published frame is currently held in the slot.
     #[must_use]
     #[inline]
     pub fn has_frame(&self) -> bool {
         self.has_frame.load(Ordering::Acquire)
     }
 
+    /// Returns the total number of frames published to this slot.
     #[must_use]
     #[inline]
     pub fn published_count(&self) -> u64 {
         self.published_count.load(Ordering::Relaxed)
     }
 
+    /// Returns the number of frames overwritten before being consumed.
     #[must_use]
     #[inline]
     pub fn overwritten_count(&self) -> u64 {

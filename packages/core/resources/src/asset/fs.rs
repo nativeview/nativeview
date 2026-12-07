@@ -107,11 +107,13 @@ impl FileAssetSource {
         Self::with_max_bytes(DEFAULT_MAX_ASSET_BYTES)
     }
 
+    /// Creates a [`FileAssetSource`] capped at `max_bytes` per file read.
     #[inline]
     pub const fn with_max_bytes(max_bytes: usize) -> Self {
         Self { max_bytes }
     }
 
+    /// Returns the configured maximum bytes read per file.
     #[inline]
     pub const fn max_bytes(&self) -> usize {
         self.max_bytes

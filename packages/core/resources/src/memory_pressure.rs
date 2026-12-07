@@ -216,6 +216,7 @@ impl MemoryPressureHub {
         self.entries.len()
     }
 
+    /// Returns `true` if no participants are currently tracked.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0

@@ -21,6 +21,7 @@ static NEXT_SOURCE_HANDLE: AtomicU64 = AtomicU64::new(1);
 pub struct ExternalSourceHandle(u64);
 
 impl ExternalSourceHandle {
+    /// Returns the non-zero numeric handle identifier.
     #[must_use]
     #[inline(always)]
     pub const fn raw(self) -> u64 {
@@ -64,6 +65,7 @@ impl fmt::Debug for ExternalFrameRegistry {
 }
 
 impl ExternalFrameRegistry {
+    /// Creates an empty [`ExternalFrameRegistry`] with its internal lock pre-warmed.
     #[must_use]
     pub fn new() -> Self {
         let reg = Self {
@@ -118,12 +120,14 @@ impl ExternalFrameRegistry {
         drop(drained);
     }
 
+    /// Returns the number of registered frame sources.
     #[must_use]
     #[inline]
     pub fn len(&self) -> usize {
         self.source_count.load(Ordering::Acquire)
     }
 
+    /// Returns `true` if no frame sources are registered.
     #[must_use]
     #[inline]
     pub fn is_empty(&self) -> bool {
@@ -189,6 +193,7 @@ impl ExternalFrameHub {
         hub
     }
 
+    /// Creates an empty [`ExternalFrameHub`] without a wake callback.
     #[must_use]
     pub fn new() -> Self {
         Self::from_state(HubState {
@@ -197,6 +202,7 @@ impl ExternalFrameHub {
         })
     }
 
+    /// Creates an empty [`ExternalFrameHub`] whose slots invoke `waker` on every published frame.
     #[must_use]
     pub fn with_waker(waker: FrameWakeFn) -> Self {
         Self::from_state(HubState {
@@ -314,12 +320,14 @@ impl ExternalFrameHub {
         }
     }
 
+    /// Returns the number of active texture slots in this hub.
     #[must_use]
     #[inline]
     pub fn len(&self) -> usize {
         self.slot_count.load(Ordering::Acquire)
     }
 
+    /// Returns `true` if this hub holds no texture slots.
     #[must_use]
     #[inline]
     pub fn is_empty(&self) -> bool {

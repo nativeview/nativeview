@@ -10,11 +10,13 @@ use crate::positive_or;
 pub struct VelocityMs(pub u64);
 
 impl VelocityMs {
+    /// Wraps a raw millisecond value.
     #[inline]
     pub const fn new(ms: u64) -> Self {
         Self(ms)
     }
 
+    /// Returns the underlying millisecond value as `u64`.
     #[inline]
     pub const fn as_u64(self) -> u64 {
         self.0

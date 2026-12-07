@@ -14,49 +14,16 @@ use nativeview_wire_core::{NvWireFrame, NvWireMetrics, NvWireTransportKind, NvWi
 use tokio::sync::{mpsc, Notify};
 
 use super::loop_task::{activate_session, reconnect_loop, OutboundCmd};
+pub use super::types::{ReconnectConfig, WireInboundItem, WireWakeCallback};
 use crate::rpc_lane::{
     RpcLane, RpcLaneEvent, RpcLaneSender, RpcOutbound, RPC_LANE_EVENTS_CAP, RPC_OUTBOUND_CAP,
 };
 use crate::{NvWireClient, NvWireClientConfig, NvWireTransportError};
 
-/// Callback fired on inbound frames and connection state transitions.
-pub type WireWakeCallback = Arc<dyn Fn() + Send + Sync>;
-
 /// Bounded capacity for inbound items exposed by [`ReconnectingWireClient`].
 pub(crate) const RECONNECT_INBOUND_CAP: usize = 256;
 /// Bounded capacity for outbound commands queued into [`ReconnectingWireClient`].
 pub(crate) const RECONNECT_OUTBOUND_CAP: usize = 256;
-
-/// Inbound event emitted by [`ReconnectingWireClient`] in delivery order.
-#[derive(Debug, Clone)]
-pub enum WireInboundItem {
-    /// A transport connection was established under monotonic local `session_id` (`1, 2, ...`).
-    SessionStarted { session_id: u64, reconnected: bool },
-    /// An `NvWireFrame` received on `session_id`.
-    Frame {
-        session_id: u64,
-        frame: NvWireFrame,
-    },
-    /// The bounded inbound queue overflowed on `session_id`; stale deltas were dropped and
-    /// consumers must reset / wait for a fresh `SceneKeyframe` (or `frame == 1`).
-    Overflowed { session_id: u64 },
-}
-
-/// Exponential backoff configuration for [`ReconnectingWireClient`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReconnectConfig {
-    pub initial_backoff: Duration,
-    pub max_backoff: Duration,
-}
-
-impl Default for ReconnectConfig {
-    fn default() -> Self {
-        Self {
-            initial_backoff: Duration::from_millis(100),
-            max_backoff: Duration::from_secs(5),
-        }
-    }
-}
 
 #[derive(Default)]
 struct RpcLaneState {
@@ -404,6 +371,7 @@ impl ReconnectingWireClient {
         })
     }
 
+    /// Returns `true` while an active transport connection is established.
     #[inline]
     pub fn is_connected(&self) -> bool {
         self.shared.connected.load(Ordering::Acquire)
@@ -436,6 +404,7 @@ impl ReconnectingWireClient {
         Arc::clone(&self.shared.connected)
     }
 
+    /// Returns the transport kind negotiated by the active connection.
     #[inline]
     pub fn transport_kind(&self) -> NvWireTransportKind {
         NvWireTransportKind::from_u8(self.shared.transport.load(Ordering::Acquire))
@@ -453,21 +422,25 @@ impl ReconnectingWireClient {
         self.shared.active_session_id.load(Ordering::Acquire)
     }
 
+    /// Returns the total number of reconnect attempts completed since startup.
     #[inline]
     pub fn reconnect_count(&self) -> u64 {
         self.shared.reconnect_count.load(Ordering::Acquire)
     }
 
+    /// Returns the total number of terminal authentication rejections observed.
     #[inline]
     pub fn auth_rejections(&self) -> u64 {
         self.shared.auth_rejections.load(Ordering::Acquire)
     }
 
+    /// Returns the number of outbound frames dropped due to disconnect or backpressure.
     #[inline]
     pub fn dropped_outbound(&self) -> u64 {
         self.shared.dropped_outbound.load(Ordering::Acquire)
     }
 
+    /// Returns the cumulative number of inbound frames dropped across queue overflows.
     #[inline]
     pub fn dropped_inbound(&self) -> u64 {
         // Load `cur` BEFORE `base` to pair with `checkpoint_metrics` (`base += cur` then `cur = 0`).
@@ -486,6 +459,7 @@ impl ReconnectingWireClient {
             .saturating_add(cur)
     }
 
+    /// Returns the most recent connection or handshake error message, if any.
     pub fn last_error(&self) -> Option<String> {
         self.shared
             .last_error
@@ -494,26 +468,31 @@ impl ReconnectingWireClient {
             .clone()
     }
 
+    /// Returns cumulative transport metrics aggregated across reconnects.
     #[inline]
     pub fn metrics(&self) -> NvWireMetrics {
         *self.shared.metrics.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Returns the number of inbound items currently buffered in the receiver queue.
     #[inline]
     pub fn pending_items(&self) -> usize {
         self.inbound_rx.len()
     }
 
+    /// Non-blocking pop of the next [`WireInboundItem`], if any.
     #[inline]
     pub fn try_recv_item(&self) -> Option<WireInboundItem> {
         self.inbound_rx.try_recv().ok()
     }
 
+    /// Blocks up to `timeout` waiting for the next [`WireInboundItem`].
     #[inline]
     pub fn recv_item_timeout(&self, timeout: Duration) -> Option<WireInboundItem> {
         self.inbound_rx.recv_timeout(timeout).ok()
     }
 
+    /// Non-blocking pop of the next [`NvWireFrame`], skipping lifecycle/overflow markers.
     pub fn try_recv_frame(&self) -> Option<NvWireFrame> {
         while let Ok(item) = self.inbound_rx.try_recv() {
             if let WireInboundItem::Frame { frame, .. } = item {
@@ -523,6 +502,7 @@ impl ReconnectingWireClient {
         None
     }
 
+    /// Blocks up to `timeout` waiting for the next [`NvWireFrame`].
     pub fn recv_frame_timeout(&self, timeout: Duration) -> Option<NvWireFrame> {
         let deadline = Instant::now() + timeout;
         loop {
@@ -581,14 +561,17 @@ impl ReconnectingWireClient {
         })
     }
 
+    /// Queues a reliable [`NvWireFrame`] onto the active session.
     pub fn send_frame(&self, frame: NvWireFrame) -> Result<(), NvWireTransportError> {
         self.try_enqueue_outbound(true, |session_id| OutboundCmd::Frame { session_id, frame })
     }
 
+    /// Queues an unreliable RFC 9221 datagram [`NvWireFrame`] onto the active session.
     pub fn send_datagram(&self, frame: NvWireFrame) -> Result<(), NvWireTransportError> {
         self.try_enqueue_outbound(true, |session_id| OutboundCmd::Datagram { session_id, frame })
     }
 
+    /// Queues an explicit `KeyframeRequest` on the active session.
     pub fn request_keyframe(&self) -> Result<(), NvWireTransportError> {
         self.try_enqueue_outbound(false, |session_id| OutboundCmd::RequestKeyframe { session_id })
     }

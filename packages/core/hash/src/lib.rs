@@ -1,25 +1,70 @@
-//! Canonical zero-dependency, `no_std`, 100% safe **XXH64** for every NV crate and host.
+//! Zero-dependency, `no_std`, 100% safe **XXH64** hashing and compile-time identity keys shared
+//! across every Native View Engine crate and foreign-language host.
 //!
-//! - [`xxh64`] is a `const fn`: table keys, schema hashes, interface ids and static string keys are
-//!   baked at compile time (`const KEY: Key64 = Key64::of("com.acme.map_view");`) and resolve to
-//!   dense runtime slots once.
-//! - [`Xxh64Hasher`] streams the same digest for runtime data (wire trailers, resource dedup,
-//!   persisted snapshots).
-//! - [`Key64`] splits into `(lo, hi)` `u32` halves so Dart-web / JavaScript hosts (53-bit safe
-//!   integers) compare keys without `BigInt`. The host ports live in the static
-//!   `packages/core/host-*` runtimes, checked against golden vectors `nv codegen abi` generates
-//!   from this crate.
+//! ![NodeStore Data-Oriented Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+//!
+//! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+//! crate (which re-exports this crate as `nativeview::hash`). Depend on `nativeview-hash` directly
+//! when building low-level schema tables, binary wire protocols, or host bindings that need
+//! deterministic 64-bit identities at compile time.
+//!
+//! ## Quick Start
+//!
+//! Compute deterministic `const` table/schema keys and stream runtime digests with identical
+//! Cyan4973 XXH64 output:
+//!
+//! ```rust
+//! use nativeview_hash::{const_id, xxh64, AnchorKey, Key64, Xxh64Hasher};
+//!
+//! // Compile-time identity keys (resolved once at build time):
+//! const VISUAL_TABLE: Key64 = Key64::of("nv.visual");
+//! const RAW_ID: u64 = const_id("nv.visual");
+//! assert_eq!(VISUAL_TABLE.0, RAW_ID);
+//!
+//! // Split into 32-bit halves for 53-bit JavaScript / Dart-web hosts:
+//! assert_eq!(Key64::from_halves(VISUAL_TABLE.lo(), VISUAL_TABLE.hi()), VISUAL_TABLE);
+//!
+//! // Streaming hasher produces the exact same digest as one-shot `xxh64`:
+//! let mut hasher = Xxh64Hasher::new(0);
+//! hasher.update(b"native");
+//! hasher.update(b"view");
+//! assert_eq!(hasher.digest(), xxh64(b"nativeview", 0));
+//!
+//! // Cross-platform AST anchor key for hot-reload patching:
+//! let a = AnchorKey::compute("./src\\app.rs", 0, &[1, 2]);
+//! let b = AnchorKey::compute("src/app.rs", 0, &[1, 2]);
+//! assert_eq!(a, b);
+//! assert!(a.is_some());
+//! ```
+//!
+//! ## Architecture & Key Types
+//!
+//! - [`xxh64`] & [`const_id`] — `const fn` Cyan4973-compatible 64-bit XXH64 over `&[u8]` and `&str`.
+//! - [`Key64`] — `#[repr(transparent)]` 64-bit identity key with [`Key64::lo`] / [`Key64::hi`]
+//!   32-bit halves so 53-bit JavaScript and Dart-web runtimes compare keys without `BigInt`.
+//! - [`AnchorKey`] — Collision-free 64-bit AST site anchor normalized across Windows/POSIX paths
+//!   (`0` maps to `1`; [`AnchorKey::NONE`] marks unkeyed patches).
+//! - [`Xxh64Hasher`] — Streaming `const`-capable hasher implementing [`core::hash::Hasher`] with
+//!   canonical float hashing ([`Xxh64Hasher::update_f32`]).
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 #![no_std]
 
 use core::fmt;
 use core::hash::Hasher;
 
+/// XXH64 reference prime constant `PRIME64_1`.
 pub const PRIME1: u64 = 0x9E37_79B1_85EB_CA87;
+/// XXH64 reference prime constant `PRIME64_2`.
 pub const PRIME2: u64 = 0xC2B2_AE3D_27D4_EB4F;
+/// XXH64 reference prime constant `PRIME64_3`.
 pub const PRIME3: u64 = 0x1656_67B1_9E37_79F9;
+/// XXH64 reference prime constant `PRIME64_4`.
 pub const PRIME4: u64 = 0x85EB_CA77_C2B2_AE63;
+/// XXH64 reference prime constant `PRIME64_5`.
 pub const PRIME5: u64 = 0x27D4_EB2F_1656_67C5;
 
 #[inline(always)]
@@ -113,6 +158,16 @@ const fn finalize(mut h: u64, b: &[u8], mut i: usize, end: usize) -> u64 {
 }
 
 /// Canonical 64-bit **XXH64** digest of `bytes` with `seed` (Cyan4973 reference compatible).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_hash::xxh64;
+///
+/// // Empty input with seed 0 matches the Cyan4973 reference vector:
+/// assert_eq!(xxh64(b"", 0), 0xEF46_DB37_51D8_E999);
+/// assert_ne!(xxh64(b"hello", 0), xxh64(b"hello", 1));
+/// ```
 #[inline]
 pub const fn xxh64(bytes: &[u8], seed: u64) -> u64 {
     let len = bytes.len();
@@ -143,6 +198,15 @@ pub const fn xxh64_words(words: &[u32], seed: u64) -> u64 {
 }
 
 /// Compile-time identity of a UTF-8 name: `xxh64(name, 0)`.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_hash::{const_id, xxh64};
+///
+/// const LAYOUT_ID: u64 = const_id("nv.layout");
+/// assert_eq!(LAYOUT_ID, xxh64(b"nv.layout", 0));
+/// ```
 #[inline]
 pub const fn const_id(name: &str) -> u64 {
     xxh64(name.as_bytes(), 0)
@@ -151,6 +215,16 @@ pub const fn const_id(name: &str) -> u64 {
 /// 64-bit compile-time identity key (table keys, schema hashes, interface ids, static keys).
 ///
 /// Crosses every ABI as two `u32` halves so 53-bit JavaScript / Dart-web integers stay exact.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_hash::Key64;
+///
+/// const KEY: Key64 = Key64::of("com.acme.map_view");
+/// let roundtrip = Key64::from_halves(KEY.lo(), KEY.hi());
+/// assert_eq!(roundtrip, KEY);
+/// ```
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct Key64(pub u64);
@@ -162,16 +236,19 @@ impl Key64 {
         Self(const_id(name))
     }
 
+    /// Reconstructs a [`Key64`] from its little-endian low and high 32-bit halves.
     #[inline]
     pub const fn from_halves(lo: u32, hi: u32) -> Self {
         Self((hi as u64) << 32 | lo as u64)
     }
 
+    /// Returns the lower 32 bits of this key.
     #[inline]
     pub const fn lo(self) -> u32 {
         self.0 as u32
     }
 
+    /// Returns the upper 32 bits of this key.
     #[inline]
     pub const fn hi(self) -> u32 {
         (self.0 >> 32) as u32
@@ -183,6 +260,17 @@ impl Key64 {
 ///
 /// `AnchorKey::NONE` (`0`) is reserved for unkeyed patches (e.g. `target_test_id` or untargeted
 /// exact `text_replacements`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_hash::AnchorKey;
+///
+/// let key = AnchorKey::compute("src/views/card.rs", 0, &[0, 3]);
+/// assert!(key.is_some());
+/// assert_eq!(AnchorKey::from_raw(key.raw()), Some(key));
+/// assert_eq!(AnchorKey::from_raw(0), None);
+/// ```
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct AnchorKey(pub u64);
@@ -191,26 +279,31 @@ impl AnchorKey {
     /// Sentinel value meaning "no anchor key".
     pub const NONE: Self = Self(0);
 
+    /// Wraps a raw `u64` value as an [`AnchorKey`] (where `0` represents [`Self::NONE`]).
     #[inline]
     pub const fn new(raw: u64) -> Self {
         Self(raw)
     }
 
+    /// Converts a non-zero raw `u64` into `Some(AnchorKey)`, returning `None` for `0`.
     #[inline]
     pub const fn from_raw(raw: u64) -> Option<Self> {
         if raw == 0 { None } else { Some(Self(raw)) }
     }
 
+    /// Returns the underlying raw `u64` value (`0` for [`Self::NONE`]).
     #[inline]
     pub const fn raw(self) -> u64 {
         self.0
     }
 
+    /// Returns `true` if this key is [`Self::NONE`] (`0`).
     #[inline]
     pub const fn is_none(self) -> bool {
         self.0 == 0
     }
 
+    /// Returns `true` if this key is non-zero.
     #[inline]
     pub const fn is_some(self) -> bool {
         self.0 != 0
@@ -281,6 +374,26 @@ struct StreamByteLen(u64);
 struct StripeBufLen(usize);
 
 /// Streaming **XXH64** producing digests identical to [`xxh64`] for any chunking.
+///
+/// All core update methods are `const fn`, allowing compile-time schema hashes and runtime wire
+/// digests to share one implementation.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_hash::{xxh64, Xxh64Hasher};
+///
+/// let mut h = Xxh64Hasher::new(0);
+/// h.update(b"hello ");
+/// h.update(b"world");
+/// assert_eq!(h.digest(), xxh64(b"hello world", 0));
+///
+/// // Canonical float hashing treats -0.0 and +0.0 identically:
+/// let (mut a, mut b) = (Xxh64Hasher::default(), Xxh64Hasher::default());
+/// a.update_f32(-0.0);
+/// b.update_f32(0.0);
+/// assert_eq!(a.digest(), b.digest());
+/// ```
 #[derive(Debug, Clone)]
 pub struct Xxh64Hasher {
     total_len: StreamByteLen,
@@ -291,6 +404,7 @@ pub struct Xxh64Hasher {
 }
 
 impl Xxh64Hasher {
+    /// Creates a new streaming XXH64 hasher initialized with `seed`.
     #[inline]
     pub const fn new(seed: u64) -> Self {
         Self {

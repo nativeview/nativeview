@@ -1,11 +1,60 @@
 //! Zero-dependency, zero-allocation closed-form physics and timing-curve solvers shared across
-//! `nativeview-layout`, `nativeview-motion`, `nativeview-ui`, and pluggable scroll/animation
-//! engines.
+//! Native View Engine's layout, scroll, motion, and UI layers.
 //!
-//! All value types are small `Copy` structs evaluated internally in `f64` for unconditional
-//! numerical stability across arbitrary frame deltas while exposing ergonomic `f32` APIs.
+//! ![SVG & Motion Pipeline](https://nativeview.org/assets/docs/module-svg-motion.svg)
+//!
+//! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+//! crate (which re-exports this crate as `nativeview::physics`). Depend on `nativeview-physics`
+//! directly when building custom animations, inertial scroll controllers, or gesture recognizers
+//! that need unconditionally stable analytical solvers with zero heap allocations.
+//!
+//! All value types are small `Copy` structs evaluated internally in `f64` for step-size-invariant
+//! numerical stability across arbitrary frame deltas (`1ms`, `8.3ms`, `16.6ms`, or `250ms` hitches)
+//! while exposing ergonomic `f32` APIs.
+//!
+//! ## Quick Start
+//!
+//! ```rust
+//! use nativeview_physics::{
+//!     CubicBezier, DecaySpec, DecayState, RubberBandSpec, SpringSpec, SpringState,
+//! };
+//!
+//! // Closed-form interruptible spring:
+//! let spec = SpringSpec::snappy();
+//! let mut spring = SpringState::new(0.0, 100.0);
+//! spring.step(&spec, 1.0 / 60.0);
+//! assert!(spring.value > 0.0);
+//!
+//! // Inertial scroll momentum with exact stopping projection:
+//! let decay = DecaySpec::apple();
+//! let projected = decay.projected_distance(1200.0);
+//! let mut momentum = DecayState::new(0.0, 1200.0);
+//! momentum.step(&decay, 0.1);
+//! assert!(momentum.value > 0.0 && momentum.value < projected);
+//!
+//! // Apple-style rubber-band overscroll and CSS cubic-bezier easing:
+//! let damped = RubberBandSpec::APPLE.forward(80.0, 400.0);
+//! assert!(damped > 0.0 && damped < 80.0);
+//! assert!(CubicBezier::EASE_OUT.evaluate(0.5) > 0.5);
+//! ```
+//!
+//! ## Architecture & Key Types
+//!
+//! - [`SpringSpec`] & [`SpringState`] — Analytical damped harmonic oscillator covering
+//!   under-damped, critically-damped, and over-damped regimes with velocity-preserving retargeting.
+//! - [`DecaySpec`] & [`DecayState`] — Exponential scroll deceleration with exact boundary
+//!   intersection ([`DecaySpec::time_to_reach`]) and snap-target launch velocity inversion.
+//! - [`RubberBandSpec`] — Asymptotic overscroll resistance with exact forward/inverse mapping.
+//! - [`SmoothWheelSpec`] — Step-size-invariant exponential smoothing for discrete wheel detents.
+//! - [`VelocityTracker`] & [`VelocityTrackerConfig`] — Zero-allocation EMA gesture velocity
+//!   estimator.
+//! - [`EasingCurve`], [`CubicBezier`], & [`StepPosition`] — CSS timing functions and normalized
+//!   spring curves.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 mod decay;
 mod easing;

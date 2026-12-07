@@ -319,7 +319,7 @@ pub(crate) fn expand_consts_tokens(tokens: &[Tok]) -> Result<String, String> {
 
     let _ = writeln!(
         items_out,
-        "{} const {}: &[{}::AbiConstDescriptor] = &[\n{descs_out}];\n{asserts_out}",
+        "/// Compile-time ABI constant descriptor slice emitted by `abi_consts!`.\n{} const {}: &[{}::AbiConstDescriptor] = &[\n{descs_out}];\n{asserts_out}",
         hdr.vis, hdr.const_name, hdr.crate_path
     );
     Ok(items_out)
@@ -394,7 +394,7 @@ pub(crate) fn expand_aliases_tokens(tokens: &[Tok]) -> Result<String, String> {
 
     let _ = writeln!(
         items_out,
-        "{} const {}: &[{}::AbiAliasDescriptor] = &[\n{descs_out}];",
+        "/// Compile-time ABI type-alias descriptor slice emitted by `abi_aliases!`.\n{} const {}: &[{}::AbiAliasDescriptor] = &[\n{descs_out}];",
         hdr.vis, hdr.const_name, hdr.crate_path
     );
     Ok(items_out)
@@ -479,7 +479,7 @@ pub(crate) fn expand_callbacks_tokens(tokens: &[Tok]) -> Result<String, String> 
 
     let _ = writeln!(
         items_out,
-        "{} const {}: &[{}::AbiCallbackDescriptor] = &[\n{descs_out}];",
+        "/// Compile-time ABI callback descriptor slice emitted by `abi_callbacks!`.\n{} const {}: &[{}::AbiCallbackDescriptor] = &[\n{descs_out}];",
         hdr.vis, hdr.const_name, hdr.crate_path
     );
     Ok(items_out)

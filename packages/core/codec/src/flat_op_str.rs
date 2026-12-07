@@ -16,7 +16,12 @@ pub enum FlatOpStrError {
     /// Input ended before the length prefix or padded payload words.
     Truncated,
     /// Encoded byte length exceeded the field's `max_bytes` bound.
-    ExceedsMaxBytes { len: u32, max_bytes: u32 },
+    ExceedsMaxBytes {
+        /// Encoded byte length encountered in the header word.
+        len: u32,
+        /// Configured upper bound in bytes.
+        max_bytes: u32,
+    },
     /// Trailing padding byte(s) in the final 4-byte word were non-zero.
     NonZeroPadding,
     /// Payload bytes were not valid UTF-8.

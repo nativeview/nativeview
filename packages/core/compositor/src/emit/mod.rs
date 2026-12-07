@@ -64,12 +64,19 @@ pub struct SceneSyncEnv<
     H: CompositorFrameHooks = NoFrameHooks,
     P: CompositorPlugins = NoPlugins,
 > {
+    /// Backing `NodeStore` containing all node tables and text/resource arenas.
     pub store: &'a NodeStore,
+    /// Synchronized layout engine and computed style cascade.
     pub layout_scene: &'a LaidOutScene<L>,
+    /// Currently keyboard-focused node, if any (used for inline focus rings and run styling).
     pub focused_node: Option<NodeId>,
+    /// Static-dispatch animation and visual-override hooks.
     pub frame_hooks: &'a H,
+    /// Static-dispatch table-system paint plugin provider.
     pub plugins: &'a P,
+    /// Per-node plugin invalidation epochs indexed by `NodeId::index()`.
     pub plugin_epochs: &'a [u64],
+    /// Global baseline plugin invalidation epoch.
     pub base_plugin_epoch: u64,
 }
 

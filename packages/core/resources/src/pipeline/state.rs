@@ -35,6 +35,8 @@ impl ResourceGeneration {
     }
 }
 
+/// Byte-bounded async resource cache state with generation fencing, failure backoff, and
+/// in-flight load coalescing.
 pub struct AsyncResourceState<K, V, S = FastBuildHasher> {
     lru: SlabLru<K, V, S>,
     generation: ResourceGeneration,
@@ -62,6 +64,7 @@ impl<K, V> AsyncResourceState<K, V, FastBuildHasher>
 where
     K: Eq + Hash + Clone,
 {
+    /// Creates an [`AsyncResourceState`] capped at `max_entries` and `max_bytes` using [`FastBuildHasher`].
     pub fn new(max_entries: usize, max_bytes: usize, failed_retry: DurationMs) -> Self {
         Self::with_hasher(max_entries, max_bytes, max_entries.min(64), failed_retry, FastBuildHasher)
     }
@@ -72,6 +75,7 @@ where
     K: Eq + Hash + Clone,
     S: BuildHasher + Clone,
 {
+    /// Creates an [`AsyncResourceState`] with an explicit initial capacity and custom `hasher`.
     pub fn with_hasher(
         max_entries: usize,
         max_bytes: usize,
@@ -94,11 +98,13 @@ where
         &self.lru
     }
 
+    /// Mutable access to the resident [`SlabLru`] cache.
     #[inline]
     pub fn lru_mut(&mut self) -> &mut SlabLru<K, V, S> {
         &mut self.lru
     }
 
+    /// Returns the current cache [`ResourceGeneration`].
     #[inline]
     pub fn generation(&self) -> ResourceGeneration {
         self.generation

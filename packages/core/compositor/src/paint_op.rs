@@ -12,77 +12,136 @@ use nativeview_tables::tables::TextAlign;
 
 use crate::paragraph_arena::SceneParagraph;
 
+/// One world-space 2D paint command materialized by [`crate::materialize_scene_display_list`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum PaintOp {
+    /// Saves a translucent layer with group opacity in `[0.0, 1.0]`.
     SaveOpacity(f32),
+    /// Restores the most recently saved opacity layer.
     Restore,
+    /// Pushes a world-space rounded rectangle clip region.
     PushClip {
+        /// World-space clip bounds.
         rect: LayoutRect,
+        /// Corner radius in logical pixels.
         radius: f32,
     },
+    /// Pops the most recently pushed clip region.
     PopClip,
+    /// Pushes a 2D affine transform matrix (`[a, b, c, d, tx, ty]`).
     PushTransform {
+        /// 2D affine matrix coefficients in column-major order.
         matrix: [f32; 6],
     },
+    /// Pops the most recently pushed 2D transform.
     PopTransform,
+    /// Draws a CSS outset or inset box shadow.
     DrawShadow {
+        /// World-space box rectangle casting the shadow.
         rect: LayoutRect,
+        /// Box corner radius in logical pixels.
         radius: f32,
+        /// Horizontal shadow offset in logical pixels.
         offset_x: f32,
+        /// Vertical shadow offset in logical pixels.
         offset_y: f32,
+        /// Gaussian blur radius in logical pixels.
         blur_radius: f32,
+        /// Spread expansion radius in logical pixels.
         spread_radius: f32,
+        /// Shadow RGBA color.
         color: ColorRgba,
+        /// Border width (used to offset inset shadows inside the padding edge).
         border_width: f32,
+        /// `true` for CSS `inset` shadows, `false` for drop shadows.
         inset: bool,
     },
+    /// Fills a solid-color rounded rectangle.
     FillRoundedRect {
+        /// World-space rectangle bounds.
         rect: LayoutRect,
+        /// Corner radius in logical pixels.
         radius: f32,
+        /// Fill RGBA color.
         color: ColorRgba,
     },
+    /// Fills a rounded rectangle with a CSS linear/radial/conic gradient.
     FillRoundedRectGradient {
+        /// World-space rectangle bounds.
         rect: LayoutRect,
+        /// Corner radius in logical pixels.
         radius: f32,
+        /// Resolved gradient fill description.
         gradient: BackgroundFill,
     },
+    /// Strokes a rounded rectangle border or outline.
     StrokeRoundedRect {
+        /// World-space rectangle bounds.
         rect: LayoutRect,
+        /// Corner radius in logical pixels.
         radius: f32,
+        /// Stroke width in logical pixels.
         width: f32,
+        /// Stroke RGBA color.
         color: ColorRgba,
     },
+    /// Draws a plain single-run UTF-8 text label.
     DrawText {
+        /// World-space text box bounds.
         rect: LayoutRect,
+        /// UTF-8 text content.
         text: String,
+        /// Font size in logical pixels.
         font_size: f32,
+        /// CSS numeric font weight (`100..=900`).
         font_weight: u16,
+        /// Horizontal text alignment.
         text_align: TextAlign,
+        /// Text RGBA color.
         color: ColorRgba,
     },
+    /// Draws a rich multi-run shaped paragraph snapshot.
     DrawParagraph {
+        /// World-space paragraph bounds.
         rect: LayoutRect,
+        /// Shared self-contained paragraph snapshot.
         paragraph: Arc<SceneParagraph>,
     },
+    /// Invokes table-system paint plugins in the `BeforeBorders` background phase.
     PluginBeforeBorders {
+        /// Owning node identifier.
         node_id: NodeId,
+        /// World-space node border box.
         rect: LayoutRect,
+        /// Node corner radius in logical pixels.
         radius: f32,
+        /// Inherited foreground text color for `currentColor` plugins.
         inherited_text_color: Rgba,
+        /// Monotonic plugin invalidation epoch for caching.
         plugin_epoch: u64,
+        /// `true` when the node's resolved layout direction is RTL.
         is_rtl: bool,
     },
+    /// Invokes table-system paint plugins in the `Foreground` (Step 7) content phase.
     Plugin {
+        /// Owning node identifier.
         node_id: NodeId,
+        /// World-space node border box.
         rect: LayoutRect,
+        /// Node corner radius in logical pixels.
         radius: f32,
+        /// Inherited foreground text color for `currentColor` plugins.
         inherited_text_color: Rgba,
+        /// Monotonic plugin invalidation epoch for caching.
         plugin_epoch: u64,
+        /// `true` when the node's resolved layout direction is RTL.
         is_rtl: bool,
     },
 }
 
+/// Flat materialized sequence of world-space [`PaintOp`]s in CSS 2.1 Appendix E paint order.
 #[derive(Debug, Clone, Default)]
 pub struct DisplayList {
+    /// Ordered paint operations for one frame.
     pub ops: Vec<PaintOp>,
 }

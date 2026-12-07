@@ -40,12 +40,12 @@ pub struct NvWireServer {
     quic_addr: SocketAddr,
     wss_addr: SocketAddr,
     cert: NvDevCertificate,
-    state: Arc<SharedServerState>,
-    inbound_rx: Receiver<NvWireInboundMessage>,
-    quic_endpoint: quinn::Endpoint,
+    pub(super) state: Arc<SharedServerState>,
+    pub(super) inbound_rx: Receiver<NvWireInboundMessage>,
+    pub(super) quic_endpoint: quinn::Endpoint,
     runtime_handle: tokio::runtime::Handle,
     runtime: Option<Arc<tokio::runtime::Runtime>>,
-    _shutdown_tx: tokio::sync::watch::Sender<bool>,
+    pub(super) _shutdown_tx: tokio::sync::watch::Sender<bool>,
 }
 
 impl NvWireServer {
@@ -226,18 +226,42 @@ impl NvWireServer {
         NvWireRpcHandle::new(Arc::clone(&self.state), self.runtime_handle.clone())
     }
 
-    pub fn quic_addr(&self) -> SocketAddr { self.quic_addr }
-    pub fn wss_addr(&self) -> SocketAddr { self.wss_addr }
-    pub fn cert_sha256(&self) -> [u8; 32] { self.cert.sha256 }
-    pub fn cert_sha256_hex(&self) -> String { self.cert.sha256_hex() }
-    pub fn cert_sha256_base64(&self) -> String { self.cert.sha256_base64() }
-    pub fn dev_certificate(&self) -> &NvDevCertificate { &self.cert }
+    /// Returns the bound UDP socket address for QUIC / HTTP/3 WebTransport connections.
+    pub fn quic_addr(&self) -> SocketAddr {
+        self.quic_addr
+    }
+
+    /// Returns the bound TCP socket address for WSS / loopback WS connections.
+    pub fn wss_addr(&self) -> SocketAddr {
+        self.wss_addr
+    }
+
+    /// Returns the server leaf certificate's raw 32-byte SHA-256 fingerprint.
+    pub fn cert_sha256(&self) -> [u8; 32] {
+        self.cert.sha256
+    }
+
+    /// Returns the server leaf certificate's SHA-256 fingerprint as 64 lowercase hex chars.
+    pub fn cert_sha256_hex(&self) -> String {
+        self.cert.sha256_hex()
+    }
+
+    /// Returns the server leaf certificate's SHA-256 fingerprint encoded as standard Base64.
+    pub fn cert_sha256_base64(&self) -> String {
+        self.cert.sha256_base64()
+    }
+
+    /// Returns the generated [`NvDevCertificate`] used by both QUIC and WSS listeners.
+    pub fn dev_certificate(&self) -> &NvDevCertificate {
+        &self.cert
+    }
 
     /// Live remote socket address for `session_id` (reflects QUIC NAT-rebinding migrations).
     pub fn peer_remote_addr(&self, session_id: u32) -> Option<SocketAddr> {
         self.state.peer_remote_addr(session_id)
     }
 
+    /// Returns the number of currently connected authenticated peers.
     pub fn peer_count(&self) -> usize {
         self.state
             .peers
@@ -247,6 +271,7 @@ impl NvWireServer {
             .len()
     }
 
+    /// Returns `true` if at least one connected peer uses QUIC or WebTransport.
     pub fn has_quic_peers(&self) -> bool {
         self.state
             .peers
@@ -262,6 +287,7 @@ impl NvWireServer {
             })
     }
 
+    /// Polls until at least `min_peers` peers are connected or `timeout` elapses.
     pub fn wait_for_peers(&self, min_peers: usize, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
@@ -273,6 +299,7 @@ impl NvWireServer {
         self.peer_count() >= min_peers
     }
 
+    /// Returns an aggregate snapshot of server traffic and peer telemetry counters.
     pub fn metrics(&self) -> NvWireServerMetrics {
         NvWireServerMetrics {
             connected_peers: self.peer_count(),
@@ -288,6 +315,7 @@ impl NvWireServer {
         }
     }
 
+    /// Checks and clears the one-shot `needs_digest` flag for `session_id`.
     pub fn take_peer_needs_digest(&self, session_id: u32) -> bool {
         let mut table = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
         let Some(peer) = table.active.get_mut(&session_id) else {
@@ -298,6 +326,7 @@ impl NvWireServer {
         flag
     }
 
+    /// Returns `true` if `session_id` is currently waiting for a fresh `SceneKeyframe`.
     pub fn peer_needs_keyframe(&self, session_id: u32) -> bool {
         self.state
             .peers
@@ -570,69 +599,5 @@ impl NvWireServer {
                 .fetch_add(coalesced, Ordering::Relaxed);
         }
         delivered
-    }
-
-    /// Broadcasts an unreliable RFC 9221 datagram (direct on QUIC/WT, 1-slot coalesced on WSS/WS).
-    pub fn broadcast_datagram(&self, frame: &NvWireFrame) -> Result<usize, NvWireTransportError> {
-        let mut dgram_frame = frame.clone();
-        dgram_frame.flags |= NV_WIRE_FLAG_DATAGRAM;
-        let encoded = Bytes::from(dgram_frame.encode()?);
-        Ok(self.broadcast_raw_datagram(encoded))
-    }
-
-    pub fn broadcast_scene_keyframe(
-        &self,
-        sequence: u32,
-        nv02_keyframe: &[u8],
-    ) -> Result<usize, NvWireTransportError> {
-        let frame = NvWireFrame::new(NvWireKind::SceneKeyframe, sequence, nv02_keyframe.to_vec())
-            .with_channel(NvWireChannel::UiScene);
-        self.broadcast_frame(&frame)
-    }
-
-    pub fn broadcast_command_delta(
-        &self,
-        sequence: u32,
-        command_bytes: &[u8],
-    ) -> Result<usize, NvWireTransportError> {
-        let frame = NvWireFrame::new(NvWireKind::CommandDelta, sequence, command_bytes.to_vec())
-            .with_channel(NvWireChannel::UiScene);
-        self.broadcast_frame(&frame)
-    }
-
-    pub fn try_recv_inbound(&self) -> Option<NvWireInboundMessage> {
-        self.inbound_rx.try_recv().ok()
-    }
-
-    pub fn recv_inbound_timeout(&self, timeout: Duration) -> Option<NvWireInboundMessage> {
-        self.inbound_rx.recv_timeout(timeout).ok()
-    }
-
-    pub async fn recv_inbound_async(&self, timeout: Duration) -> Option<NvWireInboundMessage> {
-        let deadline = tokio::time::Instant::now() + timeout;
-        loop {
-            let notified = self.state.inbound_notify.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            if let Ok(msg) = self.inbound_rx.try_recv() {
-                return Some(msg);
-            }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                return self.inbound_rx.try_recv().ok();
-            }
-        }
-    }
-
-    pub fn shutdown(&self) {
-        self.state.shutdown.store(true, Ordering::Release);
-        self.state.shutdown_notify.notify_waiters();
-        let _ = self._shutdown_tx.send(true);
-        self.quic_endpoint.close(0u32.into(), b"server shutdown");
-    }
-}
-
-impl Drop for NvWireServer {
-    fn drop(&mut self) {
-        self.shutdown();
     }
 }

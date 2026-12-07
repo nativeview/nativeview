@@ -13,11 +13,14 @@ use crate::chain::ArcChain;
 /// Decoded resource value paired with its approximate resident memory footprint in bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedResource<T> {
+    /// Decoded domain value.
     pub value: T,
+    /// Approximate resident memory footprint in bytes for LRU budgeting.
     pub cost_bytes: usize,
 }
 
 impl<T> DecodedResource<T> {
+    /// Pairs a decoded `value` with its estimated `cost_bytes` footprint.
     #[inline]
     pub const fn new(value: T, cost_bytes: usize) -> Self {
         Self { value, cost_bytes }
@@ -27,9 +30,18 @@ impl<T> DecodedResource<T> {
 /// Errors produced by a [`ResourceDecoder`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResourceDecodeError {
+    /// Input bytes did not match any supported format.
     UnsupportedFormat,
+    /// Input bytes were malformed or failed integrity validation.
     Corrupt(String),
-    TooLarge { size: usize, limit: usize },
+    /// Decoded output or input exceeded the configured size cap.
+    TooLarge {
+        /// Observed size in bytes.
+        size: usize,
+        /// Configured upper bound in bytes.
+        limit: usize,
+    },
+    /// Catch-all decoder error message.
     Other(String),
 }
 
@@ -80,6 +92,7 @@ impl<T: Send + Sync + 'static, P: Send + Sync + 'static, E: 'static> fmt::Debug 
 type GlobalChains = RwLock<HashMap<TypeId, &'static (dyn Any + Send + Sync)>>;
 
 impl<T: Send + Sync + 'static, P: Send + Sync + 'static, E: 'static> DecoderChain<T, P, E> {
+    /// Creates an empty [`DecoderChain`].
     pub fn new() -> Self {
         Self::with_decoders([])
     }
@@ -129,10 +142,12 @@ impl<T: Send + Sync + 'static, P: Send + Sync + 'static, E: 'static> DecoderChai
         self.decoders.unregister(|d| d.name() == name)
     }
 
+    /// Returns the number of registered decoders in this chain.
     pub fn len(&self) -> usize {
         self.decoders.len()
     }
 
+    /// Returns `true` if no decoders are registered in this chain.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }

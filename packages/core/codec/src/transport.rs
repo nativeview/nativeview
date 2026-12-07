@@ -29,7 +29,12 @@ pub enum TransportError {
     /// Underlying I/O or link-layer failure.
     Io(String),
     /// Payload exceeded the configured or negotiated buffer capacity.
-    BufferOverflow { needed: usize, capacity: usize },
+    BufferOverflow {
+        /// Number of bytes required.
+        needed: usize,
+        /// Available buffer capacity in bytes.
+        capacity: usize,
+    },
     /// Binary codec serialization or deserialization failed.
     Codec(CodecError),
     /// Transport-specific non-zero status code (for raw foreign/C-ABI errors).
@@ -277,9 +282,27 @@ where
 
 /// Stack-first binary writer backed by [`SliceWriter`] on the fast path, spilling seamlessly into
 /// a heap [`ByteWriter`] (`Vec<u8>`) only when the encoded payload exceeds the stack buffer.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_codec::with_stack_writer;
+///
+/// let len = with_stack_writer::<64, _>(
+///     |w| {
+///         w.write_u32(7)?;
+///         w.write_str("fast-path")
+///     },
+///     |bytes| bytes.len(),
+/// )
+/// .unwrap();
+/// assert_eq!(len, 4 + 4 + 9);
+/// ```
 #[derive(Debug)]
 pub enum StackWriter<'a> {
+    /// Fast path writing directly into a caller-supplied stack buffer.
     Stack(SliceWriter<'a>),
+    /// Spilled heap path used once written bytes exceed the stack buffer.
     Heap(ByteWriter),
 }
 
@@ -293,18 +316,21 @@ impl StackWriter<'static> {
 }
 
 impl<'a> StackWriter<'a> {
+    /// Creates a stack-backed writer over `buf` that spills to heap only on overflow.
     #[must_use]
     #[inline]
     pub fn new(buf: &'a mut [u8]) -> Self {
         Self::Stack(SliceWriter::new(buf))
     }
 
+    /// Returns `true` if this writer has spilled from its stack buffer to the heap.
     #[must_use]
     #[inline]
     pub fn is_spilled(&self) -> bool {
         matches!(self, Self::Heap(_))
     }
 
+    /// Returns the number of bytes written so far.
     #[must_use]
     #[inline]
     pub fn len(&self) -> usize {
@@ -314,12 +340,14 @@ impl<'a> StackWriter<'a> {
         }
     }
 
+    /// Returns `true` if zero bytes have been written.
     #[must_use]
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    /// Returns the written bytes as a contiguous slice.
     #[must_use]
     #[inline]
     pub fn as_slice(&self) -> &[u8] {
@@ -347,6 +375,7 @@ impl<'a> StackWriter<'a> {
         }
     }
 
+    /// Consumes the writer and returns the written bytes as an owned `Vec<u8>`.
     #[must_use]
     #[inline]
     pub fn into_vec(self) -> Vec<u8> {

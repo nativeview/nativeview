@@ -1,56 +1,68 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-physics`
 
-Zero-dependency, zero-allocation closed-form physics and timing-curve primitives shared across `nativeview-layout`, `nativeview-motion`, `nativeview-ui`, and pluggable scroll/animation engines.
+[![crates.io](https://img.shields.io/crates/v/nativeview-physics.svg)](https://crates.io/crates/nativeview-physics)
+[![docs.rs](https://docs.rs/nativeview-physics/badge.svg)](https://docs.rs/nativeview-physics)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Primitives
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- **Springs (`SpringSpec`, `SpringState`)**: Unconditionally stable `f64` closed-form damped harmonic oscillator covering under-damped, critically-damped, and over-damped regimes with velocity-preserving mid-flight retargeting.
-- **Exponential Decay (`DecaySpec`, `DecayState`)**: Closed-form inertial deceleration, exact boundary hit-time intersection, projected resting distance, and inverse launch velocity for snap targeting.
-- **Rubber-Band Resistance (`RubberBandSpec`)**: Apple-style asymptotic drag resistance with exact forward and inverse transforms.
-- **Smooth Wheel (`SmoothWheelSpec`)**: Closed-form exponential smoothing for discrete wheel detents.
-- **Velocity Tracking (`VelocityTracker`, `VelocityTrackerConfig`)**: `Copy`, zero-heap EMA gesture velocity estimator with pause reset and clamping.
-- **Easing Curves (`CubicBezier`, `StepPosition`, `EasingCurve`)**: Bracketed Newton-Raphson / bisection CSS `cubic-bezier`, `steps()`, and spring step-response curves.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-physics) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/core/physics)
 
-## Example
+Zero-dependency, zero-allocation closed-form physics and timing-curve solvers shared across
+Native View Engine's layout, scroll, motion, and UI layers.
+
+![SVG & Motion Pipeline](https://nativeview.org/assets/docs/module-svg-motion.svg)
+
+Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+crate (which re-exports this crate as `nativeview::physics`). Depend on `nativeview-physics`
+directly when building custom animations, inertial scroll controllers, or gesture recognizers
+that need unconditionally stable analytical solvers with zero heap allocations.
+
+All value types are small `Copy` structs evaluated internally in `f64` for step-size-invariant
+numerical stability across arbitrary frame deltas (`1ms`, `8.3ms`, `16.6ms`, or `250ms` hitches)
+while exposing ergonomic `f32` APIs.
+
+## Quick Start
 
 ```rust
 use nativeview_physics::{
-    CubicBezier, DecaySpec, EasingCurve, RubberBandSpec, SmoothWheelSpec, SpringSpec, SpringState,
-    VelocityTracker, VelocityTrackerConfig,
+    CubicBezier, DecaySpec, DecayState, RubberBandSpec, SpringSpec, SpringState,
 };
 
+// Closed-form interruptible spring:
 let spec = SpringSpec::snappy();
 let mut spring = SpringState::new(0.0, 100.0);
-for _ in 0..300 {
-    if spring.step(&spec, 1.0 / 60.0) {
-        break;
-    }
-}
-assert_eq!(spring.value, 100.0);
+spring.step(&spec, 1.0 / 60.0);
+assert!(spring.value > 0.0);
 
+// Inertial scroll momentum with exact stopping projection:
 let decay = DecaySpec::apple();
-let dist = decay.projected_distance(1200.0);
-let v0 = decay.initial_velocity_for_distance(dist);
-assert!((v0 - 1200.0).abs() < 1e-2);
+let projected = decay.projected_distance(1200.0);
+let mut momentum = DecayState::new(0.0, 1200.0);
+momentum.step(&decay, 0.1);
+assert!(momentum.value > 0.0 && momentum.value < projected);
 
-let rb = RubberBandSpec::APPLE;
-let vis = rb.forward(120.0, 400.0);
-assert!((rb.inverse(vis, 400.0) - 120.0).abs() < 1e-3);
-
-let (next_pos, _) = SmoothWheelSpec::apple().step(0.0, 120.0, 1.0 / 60.0);
-assert!(next_pos > 0.0 && next_pos < 120.0);
-
-let mut tracker = VelocityTracker::new(VelocityTrackerConfig::SCROLL);
-tracker.record_dt(16.0, 16);
-assert!((tracker.velocity() - 1000.0).abs() < 1e-2);
-
-assert!((CubicBezier::EASE_IN_OUT.evaluate(0.5) - 0.5).abs() < 1e-4);
-assert_eq!(EasingCurve::Linear.evaluate(0.25), 0.25);
+// Apple-style rubber-band overscroll and CSS cubic-bezier easing:
+let damped = RubberBandSpec::APPLE.forward(80.0, 400.0);
+assert!(damped > 0.0 && damped < 80.0);
+assert!(CubicBezier::EASE_OUT.evaluate(0.5) > 0.5);
 ```
 
-## Verification
+## Architecture & Key Types
 
-```bash
-cargo test --locked -p nativeview-physics
-cargo bench --locked -p nativeview-physics --no-run
-```
+- [`SpringSpec`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=SpringSpec) & [`SpringState`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=SpringState) — Analytical damped harmonic oscillator covering
+  under-damped, critically-damped, and over-damped regimes with velocity-preserving retargeting.
+- [`DecaySpec`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=DecaySpec) & [`DecayState`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=DecayState) — Exponential scroll deceleration with exact boundary
+  intersection ([`DecaySpec::time_to_reach`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=DecaySpec%3A%3Atime_to_reach)) and snap-target launch velocity inversion.
+- [`RubberBandSpec`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=RubberBandSpec) — Asymptotic overscroll resistance with exact forward/inverse mapping.
+- [`SmoothWheelSpec`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=SmoothWheelSpec) — Step-size-invariant exponential smoothing for discrete wheel detents.
+- [`VelocityTracker`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=VelocityTracker) & [`VelocityTrackerConfig`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=VelocityTrackerConfig) — Zero-allocation EMA gesture velocity
+  estimator.
+- [`EasingCurve`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=EasingCurve), [`CubicBezier`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=CubicBezier), & [`StepPosition`](https://docs.rs/nativeview-physics/latest/nativeview_physics/?search=StepPosition) — CSS timing functions and normalized
+  spring curves.
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

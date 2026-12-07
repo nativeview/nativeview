@@ -25,6 +25,7 @@ pub struct LatestBytesSlot {
 }
 
 impl LatestBytesSlot {
+    /// Creates an empty 1-slot presence mailbox.
     #[inline]
     pub fn new() -> Self {
         Self::default()
@@ -68,7 +69,12 @@ pub enum WsUpgradeDecision {
     Accept(Option<Arc<dyn Any + Send + Sync>>),
     /// Reject the HTTP Upgrade BEFORE `101 Switching Protocols` (e.g. `403 Forbidden` CSWSH or
     /// `401 Unauthorized`).
-    Reject { status: u16, reason: String },
+    Reject {
+        /// HTTP status code returned to the client (e.g. `401` or `403`).
+        status: u16,
+        /// Human-readable rejection reason text.
+        reason: String,
+    },
 }
 
 /// Boxed async verification future returned by [`WsUpgradePolicy::verify_async`].

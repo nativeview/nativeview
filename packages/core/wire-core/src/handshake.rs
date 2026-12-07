@@ -38,14 +38,20 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum NvWireRejectReason {
+    /// Bearer token was missing or did not match the server's active token.
     Unauthorized = 1,
+    /// Client and server wire schema versions are incompatible.
     SchemaVersionMismatch = 2,
+    /// Client requested an unsupported wire protocol version.
     UnsupportedVersion = 3,
+    /// Server reached its active peer limit or is temporarily overloaded.
     ServerBusy = 4,
+    /// Client sent a frame exceeding the server's configured size cap.
     FrameTooLarge = 5,
 }
 
 impl NvWireRejectReason {
+    /// Encodes this rejection reason and a UTF-8 `detail` message (clipped safely to <= 256 bytes).
     pub fn encode(self, detail: &str) -> Vec<u8> {
         let mut clipped_len = detail.len().min(256);
         while clipped_len > 0 && !detail.is_char_boundary(clipped_len) {
@@ -60,6 +66,7 @@ impl NvWireRejectReason {
         w.into_bytes()
     }
 
+    /// Decodes a `Reject` payload into `(reason, detail)`.
     pub fn decode(bytes: &[u8]) -> Result<(Self, String), NvWireError> {
         if bytes.len() < 4 {
             return Err(NvWireError::Truncated {
@@ -85,13 +92,18 @@ impl NvWireRejectReason {
 /// Client `Hello` payload carrying the real Bearer token over TLS 1.3 (never derived from a hash).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NvWireHello {
+    /// Wire schema version requested by the client (defaults to [`DEFAULT_WIRE_SCHEMA_VERSION`]).
     pub schema_version: u16,
+    /// Bitmask of `NV_WIRE_CAP_*` capabilities advertised by the client.
     pub capabilities: u32,
+    /// Bearer authentication token presented over TLS 1.3 (max 512 bytes).
     pub bearer_token: String,
+    /// Human-readable client label for diagnostics and logs (max 128 bytes).
     pub client_name: String,
 }
 
 impl NvWireHello {
+    /// Creates a new `Hello` payload with default schema version and standard client capabilities.
     pub fn new(bearer_token: impl Into<String>, client_name: impl Into<String>) -> Self {
         Self {
             schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
@@ -104,6 +116,7 @@ impl NvWireHello {
         }
     }
 
+    /// Encodes this `Hello` payload into little-endian wire bytes.
     pub fn encode(&self) -> Result<Vec<u8>, NvWireError> {
         let token = self.bearer_token.as_bytes();
         let name = self.client_name.as_bytes();
@@ -123,6 +136,7 @@ impl NvWireHello {
         Ok(w.into_bytes())
     }
 
+    /// Decodes and validates a `Hello` payload from raw frame payload bytes.
     pub fn decode(bytes: &[u8]) -> Result<Self, NvWireError> {
         if bytes.len() < 10 {
             return Err(NvWireError::Truncated {
@@ -159,12 +173,16 @@ impl NvWireHello {
 /// Server `HelloAck` payload confirming session ID and negotiated capabilities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NvWireHelloAck {
+    /// Non-zero server-assigned session identifier.
     pub session_id: u32,
+    /// Negotiated wire schema version.
     pub schema_version: u16,
+    /// Bitmask of `NV_WIRE_CAP_*` capabilities supported by the server.
     pub server_capabilities: u32,
 }
 
 impl NvWireHelloAck {
+    /// Exact encoded byte length of a `HelloAck` payload (`12` bytes).
     pub const ENCODED_LEN: usize = 12;
 
     #[inline]
@@ -175,6 +193,7 @@ impl NvWireHelloAck {
         w.put_u32(self.server_capabilities)
     }
 
+    /// Writes this `HelloAck` payload directly into a fixed 12-byte buffer without allocating.
     #[inline]
     pub fn write_into(&self, dst: &mut [u8; Self::ENCODED_LEN]) -> Result<(), CodecError> {
         let mut w = SliceWriter::new(dst);
@@ -182,11 +201,13 @@ impl NvWireHelloAck {
         w.finish()
     }
 
+    /// Encodes this `HelloAck` payload into a fixed 12-byte stack array.
     #[inline]
     pub fn encode(&self) -> [u8; Self::ENCODED_LEN] {
         write_fixed::<{ Self::ENCODED_LEN }>(|w| self.write_to_sink(w))
     }
 
+    /// Decodes and validates a 12-byte `HelloAck` payload.
     pub fn decode(bytes: &[u8]) -> Result<Self, NvWireError> {
         if bytes.len() != Self::ENCODED_LEN {
             return Err(NvWireError::Truncated {

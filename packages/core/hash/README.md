@@ -1,19 +1,64 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-hash`
 
-Pure `no_std` compile-time and streaming 64-bit XXH64 hashing crate for `native-view-engine`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-hash.svg)](https://crates.io/crates/nativeview-hash)
+[![docs.rs](https://docs.rs/nativeview-hash/badge.svg)](https://docs.rs/nativeview-hash)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Provides `pub const fn xxh64(bytes: &[u8], seed: u64) -> u64`, `const_id`, `Key64`, and streaming `Xxh64Hasher`.
-- Single source of truth for compile-time `TableKey`, `ResourceKind`, `NV_CORE_ABI_SCHEMA_HASH`, `NV_RUNTIME_SCHEMA_HASH`, and `nativeview-rpc` (`ProcId`, `Tag64`) digests across Rust and generated foreign host bindings.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-hash) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/core/hash)
 
-## Invariants
+Zero-dependency, `no_std`, 100% safe **XXH64** hashing and compile-time identity keys shared
+across every Native View Engine crate and foreign-language host.
 
-- Strictly `#![no_std]` with zero dependencies and a single canonical XXH64 implementation across Rust and foreign bindings.
-- Golden vectors locked against the canonical XXH64 reference specification and C++/Swift/Dart/Kotlin/TypeScript host mirrors.
+![NodeStore Data-Oriented Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
 
-## Verification
+Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+crate (which re-exports this crate as `nativeview::hash`). Depend on `nativeview-hash` directly
+when building low-level schema tables, binary wire protocols, or host bindings that need
+deterministic 64-bit identities at compile time.
 
-```bash
-cargo test --locked -p nativeview-hash
+## Quick Start
+
+Compute deterministic `const` table/schema keys and stream runtime digests with identical
+Cyan4973 XXH64 output:
+
+```rust
+use nativeview_hash::{const_id, xxh64, AnchorKey, Key64, Xxh64Hasher};
+
+// Compile-time identity keys (resolved once at build time):
+const VISUAL_TABLE: Key64 = Key64::of("nv.visual");
+const RAW_ID: u64 = const_id("nv.visual");
+assert_eq!(VISUAL_TABLE.0, RAW_ID);
+
+// Split into 32-bit halves for 53-bit JavaScript / Dart-web hosts:
+assert_eq!(Key64::from_halves(VISUAL_TABLE.lo(), VISUAL_TABLE.hi()), VISUAL_TABLE);
+
+// Streaming hasher produces the exact same digest as one-shot `xxh64`:
+let mut hasher = Xxh64Hasher::new(0);
+hasher.update(b"native");
+hasher.update(b"view");
+assert_eq!(hasher.digest(), xxh64(b"nativeview", 0));
+
+// Cross-platform AST anchor key for hot-reload patching:
+let a = AnchorKey::compute("./src\\app.rs", 0, &[1, 2]);
+let b = AnchorKey::compute("src/app.rs", 0, &[1, 2]);
+assert_eq!(a, b);
+assert!(a.is_some());
 ```
+
+## Architecture & Key Types
+
+- [`xxh64`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=xxh64) & [`const_id`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=const_id) — `const fn` Cyan4973-compatible 64-bit XXH64 over `&[u8]` and `&str`.
+- [`Key64`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=Key64) — `#[repr(transparent)]` 64-bit identity key with [`Key64::lo`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=Key64%3A%3Alo) / [`Key64::hi`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=Key64%3A%3Ahi)
+  32-bit halves so 53-bit JavaScript and Dart-web runtimes compare keys without `BigInt`.
+- [`AnchorKey`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=AnchorKey) — Collision-free 64-bit AST site anchor normalized across Windows/POSIX paths
+  (`0` maps to `1`; [`AnchorKey::NONE`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=AnchorKey%3A%3ANONE) marks unkeyed patches).
+- [`Xxh64Hasher`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=Xxh64Hasher) — Streaming `const`-capable hasher implementing [`core::hash::Hasher`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=core%3A%3Ahash%3A%3AHasher) with
+  canonical float hashing ([`Xxh64Hasher::update_f32`](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=Xxh64Hasher%3A%3Aupdate_f32)).
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -109,6 +109,9 @@ fn emit_field_default(idx: usize, f: &Field, def_consts: &mut String) -> (String
 }
 
 fn docs(f: &Field) -> String {
+    if f.doc.is_empty() {
+        return format!("#[doc = {}]", quote_str(&format!("Table field `{}`.", f.name)));
+    }
     f.doc
         .iter()
         .map(|d| format!("#[doc = {}]", quote_str(d)))

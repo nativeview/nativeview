@@ -1,33 +1,64 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-wire`
 
-Unified QUIC (`nv-wire-2`), HTTP/3 WebTransport (`h3`), and TLS WebSocket (`wss://`) Happy-Eyeballs transport (`packages/core/wire`, **Core Wire Transport layer**) built on `nativeview-wire-core`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-wire.svg)](https://crates.io/crates/nativeview-wire)
+[![docs.rs](https://docs.rs/nativeview-wire/badge.svg)](https://docs.rs/nativeview-wire)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Feature Split
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `client` (default): `NvWireClient`, `ReconnectingWireClient` (single `current_thread` Tokio runtime + exponential backoff `100ms..=5s` + automatic `KeyframeRequest` recovery), SHA-256 cert pinning — embedded directly inside `nativeview-runtime`.
-- `server` (default): `NvWireServer`, `NvDevCertificate` (`rcgen`), Bearer token generation (`getrandom`) — used by `nv pair` CLI and dev servers.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-wire) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/core/wire)
 
-## Key Public API
+Unified QUIC (`nv-wire-2`), HTTP/3 WebTransport (`h3`), and TLS WebSocket (`wss://`)
+Happy-Eyeballs wire transport for Native View Engine.
 
-- `NvWireServer`, `NvWireClient`, `ReconnectingWireClient`, `auth::{generate_bearer_token, verify_bearer_token}`
-- `tls`, `framing`, `reconnect`, plus full re-export of `nativeview_wire_core::*`
+![Fullstack Wire & RPC Flow](https://nativeview.org/assets/docs/fullstack-flow.svg)
+
+Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+crate (which re-exports this crate as `nativeview::wire` when `rpc-wire` or `sync-server` is
+enabled). Depend on `nativeview-wire` directly when embedding the native QUIC / WebTransport /
+WebSocket client or server transport for live device pairing (`nv pair`), multiplayer CRDT
+rooms, or streaming RPC.
+
+## Quick Start
+
+Generate a Bearer token and resolve a pairing URI before launching [`NvWireServer`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=NvWireServer) or
+connecting [`NvWireClient`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=NvWireClient):
 
 ```rust
-use nativeview_wire::{generate_bearer_token, verify_bearer_token};
+use nativeview_wire::{
+    generate_bearer_token, verify_bearer_token, NvWireTransportKind, PairConnectConfig,
+};
 
 let token = generate_bearer_token();
 assert!(verify_bearer_token(&token, &token));
+
+let cfg = PairConnectConfig::new("127.0.0.1:8091", &token, NvWireTransportKind::Auto);
+let uri = cfg.resolve_uri().expect("valid pairing URI");
+assert_eq!(uri.host, "127.0.0.1");
+assert_eq!(uri.quic_port, Some(8091));
 ```
 
-## Dependency Invariants
+## Feature Flags
 
-- **Key dependencies**: `nativeview-wire-core`, `quinn`, `web-transport-quinn`, `rustls`, `tokio`, `tokio-rustls`, `tokio-tungstenite`, `futures-util`, `subtle`, `bytes`, `crossbeam-channel`, plus optional `url` (`client`) and `rcgen`/`base64`/`getrandom` (`server`).
-- **Must NOT depend on**: `web-sys`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
+| Feature | Default | Enables |
+| :--- | :---: | :--- |
+| `client` | Yes | [`NvWireClient`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=NvWireClient), [`ReconnectingWireClient`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=ReconnectingWireClient), [`RpcLane`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=RpcLane), [`WireResyncState`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=WireResyncState), client SHA-256 TLS pinning |
+| `server` | Yes | [`NvWireServer`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=NvWireServer), [`NvDevCertificate`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=NvDevCertificate), [`NvWireRpcHandle`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=NvWireRpcHandle), [`WsUpgradePolicy`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=WsUpgradePolicy), Bearer token generation |
 
-## Verification
+## Architecture & Key Types
 
-```bash
-cargo test -p nativeview-wire
-cargo check -p nativeview-wire --no-default-features --features client
-cargo check -p nativeview-wire --no-default-features --features server
-```
+- [`client`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=client) & [`reconnect`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=reconnect) — Single-connection [`NvWireClient`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=NvWireClient) and auto-reconnecting
+  [`ReconnectingWireClient`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=ReconnectingWireClient) with Happy-Eyeballs QUIC-to-WSS racing (`250ms`).
+- [`server`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=server) — Dual-ALPN (`h3` + `nv-wire-2`) QUIC/WebTransport and WSS [`NvWireServer`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=NvWireServer) with
+  bounded per-peer lanes and slow-peer eviction.
+- [`rpc_lane`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=rpc_lane) — Lossless `Rpc | Push` channel demuxed off the lossy UI queue (riding a
+  dedicated QUIC/WebTransport bidi stream when negotiated).
+- [`tls`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=tls) — 13-day ECDSA P-256 self-signed dev certificates (`<= 14 days` browser WebTransport
+  rule) and constant-time SHA-256 certificate pinning.
+- Re-exports all sans-I/O framing primitives from [`nativeview_wire_core`](https://docs.rs/nativeview-wire/latest/nativeview_wire/?search=nativeview_wire_core).
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

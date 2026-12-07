@@ -28,24 +28,38 @@ use crate::DisplayList;
 /// Frame commit inputs passed to [`CompositorScene::sync_commit`].
 #[derive(Debug, Clone, Copy)]
 pub struct SyncCommitParams<'a> {
+    /// Diff produced by the latest `NodeStore` transaction commit.
     pub changes: &'a ChangeSet,
+    /// Active viewport dimensions and display scale factor.
     pub viewport: Viewport,
+    /// `true` when viewport dimensions or scale factor changed since the previous sync.
     pub viewport_dirty: bool,
+    /// `true` when layout ran on this commit (requiring transform/geometry synchronization).
     pub layout_ran: bool,
+    /// Extra node IDs dirtied out-of-band by table-system paint plugins (e.g. async image decode).
     pub plugin_dirty_nodes: &'a [NodeId],
+    /// `true` when the global plugin base epoch incremented (triggering plugin chunk refresh).
     pub plugin_base_epoch_changed: bool,
 }
 
 /// Cumulative diagnostic counters recording which synchronization paths [`CompositorScene`] took.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SceneSyncStats {
+    /// Synchronization tier chosen on the most recent commit.
     pub last_dirty_kind: Option<SceneDirtyKind>,
+    /// Number of commits handled via the zero-reemit `COMPOSITE` fast path.
     pub composite_fast_paths: u64,
+    /// Number of commits handled via dirty-only incremental `PAINT` chunk rebuilds.
     pub paint_incremental_paths: u64,
+    /// Number of commits handled via incremental structural `LAYOUT` updates.
     pub layout_incremental_paths: u64,
+    /// Number of full layout-tree rebuilds performed.
     pub layout_tree_syncs: u64,
+    /// Number of CSS 2.1 Appendix E stacking-plan rebuilds performed.
     pub stacking_rebuilds: u64,
+    /// Total node paint chunks emitted across all commits.
     pub chunks_emitted: u64,
+    /// Number of commits satisfied by O(dirty) scroll-offset fast paths.
     pub scroll_fast_paths: u64,
 }
 
@@ -84,30 +98,36 @@ pub struct CompositorScene {
 }
 
 impl CompositorScene {
+    /// Creates an empty, uninitialized [`CompositorScene`].
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Returns `true` after the scene has completed at least one full layout/paint sync.
     #[inline]
     pub fn is_initialized(&self) -> bool {
         self.initialized
     }
 
+    /// Returns cumulative synchronization statistics for profiling and tests.
     #[inline]
     pub fn stats(&self) -> SceneSyncStats {
         self.stats
     }
 
+    /// Returns the slice of all retained [`NodeChunkMeta`] slots.
     #[inline]
     pub fn chunks(&self) -> &[NodeChunkMeta] {
         &self.chunks
     }
 
+    /// Returns the backing [`ChunkArenas`] holding ops, strings, gradients, and paragraphs.
     #[inline]
     pub fn arenas(&self) -> &ChunkArenas {
         &self.arenas
     }
 
+    /// Returns the SoA [`PropertyTrees`] aligned 1:1 with `self.chunks()`.
     #[inline]
     pub fn props(&self) -> &PropertyTrees {
         &self.props
@@ -128,36 +148,43 @@ impl CompositorScene {
         })
     }
 
+    /// Zeroes all cumulative [`SceneSyncStats`] counters.
     #[inline]
     pub fn reset_stats(&mut self) {
         self.stats = SceneSyncStats::default();
     }
 
+    /// Returns the number of live paint ops across all active node chunks.
     #[inline]
     pub fn live_op_count(&self) -> usize {
         self.arenas.live_op_count
     }
 
+    /// Returns the total number of arena compactions performed so far.
     #[inline]
     pub fn arena_compactions(&self) -> u64 {
         self.arenas.compactions
     }
 
+    /// Returns the embedded CSS 2.1 Appendix E [`StackingPlan`].
     #[inline]
     pub fn stacking_plan(&self) -> &StackingPlan {
         &self.stacking
     }
 
+    /// Returns `true` if this scene's stacking plan matches `store`'s instance ID and commit epoch.
     #[inline]
     pub fn matches_store(&self, store: &NodeStore) -> bool {
         self.stacking_store_key == (store.instance_id(), store.commit_epoch())
     }
 
+    /// Returns the number of ordered items in the embedded [`StackingPlan`].
     #[inline]
     pub fn ordered_items_len(&self) -> usize {
         self.stacking.ordered_items.len()
     }
 
+    /// Returns the last synchronized `(viewport_width, viewport_height)` in logical pixels.
     #[inline]
     pub fn viewport_size(&self) -> (f32, f32) {
         (self.viewport_width, self.viewport_height)
@@ -175,24 +202,28 @@ impl CompositorScene {
         (meta.is_live() && meta.node_id == id).then_some(cidx)
     }
 
+    /// Returns the live [`NodeChunkMeta`] for `id`, or `None` if not present.
     #[inline]
     pub fn chunk_for_node(&self, id: NodeId) -> Option<&NodeChunkMeta> {
         let cidx = self.live_chunk_idx(id)?;
         self.chunks.get(cidx.index())
     }
 
+    /// Returns the live [`TransformNode`] for `id`, or `None` if not present.
     #[inline]
     pub fn transform_for_node(&self, id: NodeId) -> Option<&TransformNode> {
         let cidx = self.live_chunk_idx(id)?;
         self.props.transforms.get(cidx.index())
     }
 
+    /// Returns the live [`EffectNode`] for `id`, or `None` if not present.
     #[inline]
     pub fn effect_for_node(&self, id: NodeId) -> Option<&EffectNode> {
         let cidx = self.live_chunk_idx(id)?;
         self.props.effects.get(cidx.index())
     }
 
+    /// Returns the live [`ClipNode`] for `id`, or `None` if not present.
     #[inline]
     pub fn clip_for_node(&self, id: NodeId) -> Option<&ClipNode> {
         let cidx = self.live_chunk_idx(id)?;
@@ -214,6 +245,7 @@ impl CompositorScene {
         Some((tf.width, tf.height, sc.content_w, sc.content_h))
     }
 
+    /// Resets the scene to an empty uninitialized state while retaining backing buffer capacities.
     pub fn clear(&mut self) {
         self.initialized = false;
         self.root = None;

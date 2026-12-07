@@ -94,11 +94,13 @@ impl NvWireClient {
         self._runtime = Some(rt);
     }
 
+    /// Returns the server-assigned `HelloAck.session_id` for this connection.
     #[inline]
     pub fn session_id(&self) -> u32 {
         self.session_id.0
     }
 
+    /// Returns the negotiated transport kind (`Quic`, `WebTransport`, `Wss`, or `Ws`).
     #[inline]
     pub fn transport_kind(&self) -> NvWireTransportKind {
         self.transport_kind
@@ -110,11 +112,13 @@ impl NvWireClient {
         self.dedicated_rpc_stream
     }
 
+    /// Returns `true` while the underlying transport stream is still live.
     #[inline]
     pub fn is_connected(&self) -> bool {
         self.stats.connected.load(Ordering::Acquire)
     }
 
+    /// Returns a snapshot of cumulative client traffic and frame metrics.
     #[inline]
     pub fn metrics(&self) -> NvWireMetrics {
         self.stats.snapshot(self.session_id.0)
@@ -171,12 +175,14 @@ impl NvWireClient {
         Ok(())
     }
 
+    /// Encodes and queues a reliable [`NvWireFrame`] onto the primary stream.
     pub fn send_frame(&self, frame: &NvWireFrame) -> Result<(), NvWireTransportError> {
         let bytes = Bytes::from(frame.encode()?);
         let len = bytes.len() as u64;
         self.send_outbound(ClientOut::Stream(bytes), len)
     }
 
+    /// Encodes and queues an unreliable RFC 9221 datagram [`NvWireFrame`].
     pub fn send_datagram(&self, frame: &NvWireFrame) -> Result<(), NvWireTransportError> {
         let mut df = frame.clone();
         df.flags |= NV_WIRE_FLAG_DATAGRAM;
@@ -185,6 +191,7 @@ impl NvWireClient {
         self.send_outbound(ClientOut::Datagram(bytes), len)
     }
 
+    /// Wraps `event_ring_bytes` in an `EventBatch` frame on `InputEvents` and queues it.
     pub fn send_events(
         &self,
         event_ring_bytes: impl Into<Vec<u8>>,
@@ -200,6 +207,7 @@ impl NvWireClient {
         Ok(())
     }
 
+    /// Queues an explicit `KeyframeRequest` asking the server for a fresh `SceneKeyframe`.
     pub fn request_keyframe(&self) -> Result<(), NvWireTransportError> {
         let frame = NvWireFrame::new(NvWireKind::KeyframeRequest, self.alloc_seq(), Vec::new());
         self.send_frame(&frame)
@@ -252,10 +260,12 @@ impl NvWireClient {
         Ok(())
     }
 
+    /// Non-blocking pop of the next inbound [`NvWireFrame`], if one is queued.
     pub fn try_recv_frame(&self) -> Option<NvWireFrame> {
         self.inbound_rx.try_recv().ok()
     }
 
+    /// Blocks up to `timeout` waiting for the next inbound [`NvWireFrame`].
     pub fn recv_frame_timeout(&self, timeout: Duration) -> Option<NvWireFrame> {
         self.inbound_rx.recv_timeout(timeout).ok()
     }
@@ -281,6 +291,7 @@ impl NvWireClient {
         }
     }
 
+    /// Awaits the next inbound [`NvWireFrame`], returning `None` once disconnected and drained.
     pub async fn next_frame(&self) -> Option<NvWireFrame> {
         loop {
             match self.next_inbound_event().await? {
@@ -290,6 +301,7 @@ impl NvWireClient {
         }
     }
 
+    /// Awaits the next inbound [`NvWireFrame`] up to `timeout`.
     pub async fn recv_frame_async(&self, timeout: Duration) -> Option<NvWireFrame> {
         let deadline = tokio::time::Instant::now() + timeout;
         loop {
@@ -342,6 +354,7 @@ impl NvWireClient {
         self.router.on_disconnect_sync();
     }
 
+    /// Best-effort synchronous close sending `Bye`, aborting transport tasks, and closing the RPC lane.
     pub fn close(&self) {
         if self.closed.swap(true, Ordering::AcqRel) {
             return;

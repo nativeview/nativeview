@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use crate::external_frame::FrameWakeFn;
 
+/// Coalesced frame-wake sink that collapses bursts of async completions into one wake callback.
 #[derive(Default)]
 pub struct CoalescedWake {
     sink: Mutex<Option<FrameWakeFn>>,
@@ -31,6 +32,7 @@ impl CoalescedWake {
         *guard = sink;
     }
 
+    /// Returns `true` if a wake callback sink is currently installed.
     #[inline]
     pub fn has_sink(&self) -> bool {
         self.has_sink.load(Ordering::Acquire)

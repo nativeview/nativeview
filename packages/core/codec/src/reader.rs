@@ -7,6 +7,23 @@ use crate::{canonical_f32_bits, canonical_f64_bits, CodecError, NvDecode};
 pub const DEFAULT_MAX_DEPTH: usize = 64;
 
 /// Strictly bounds-checked little-endian binary reader.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_codec::{ByteReader, ByteWriter};
+///
+/// let mut w = ByteWriter::new();
+/// w.write_raw(b"NV02");
+/// w.write_u16(7);
+/// w.write_str("ok").unwrap();
+///
+/// let mut r = ByteReader::new(w.as_slice());
+/// r.expect_magic(b"NV02").unwrap();
+/// assert_eq!(r.read_u16().unwrap(), 7);
+/// assert_eq!(r.read_str(16).unwrap(), "ok");
+/// r.finish().unwrap();
+/// ```
 #[derive(Debug, Clone)]
 pub struct ByteReader<'a> {
     data: &'a [u8],
@@ -17,6 +34,7 @@ pub struct ByteReader<'a> {
 }
 
 impl<'a> ByteReader<'a> {
+    /// Creates a new reader starting at offset `0` over `data`.
     #[inline]
     pub const fn new(data: &'a [u8]) -> Self {
         Self {
@@ -46,21 +64,25 @@ impl<'a> ByteReader<'a> {
         Ok(())
     }
 
+    /// Returns the current byte offset into the input slice.
     #[inline]
     pub const fn pos(&self) -> usize {
         self.pos
     }
 
+    /// Returns the number of unread bytes remaining.
     #[inline]
     pub const fn remaining(&self) -> usize {
         self.data.len() - self.pos
     }
 
+    /// Returns the unread tail slice without advancing the cursor.
     #[inline]
     pub fn remaining_slice(&self) -> &'a [u8] {
         &self.data[self.pos..]
     }
 
+    /// Verifies that at least `needed` unread bytes remain, else returns [`CodecError::Truncated`].
     #[inline]
     pub fn ensure_remaining(&self, needed: usize) -> Result<(), CodecError> {
         let remaining = self.remaining();
@@ -71,6 +93,7 @@ impl<'a> ByteReader<'a> {
         }
     }
 
+    /// Reads and borrows exactly `len` bytes, advancing the cursor.
     #[inline]
     pub fn read_exact(&mut self, len: usize) -> Result<&'a [u8], CodecError> {
         self.ensure_remaining(len)?;
@@ -79,6 +102,7 @@ impl<'a> ByteReader<'a> {
         Ok(&self.data[start..self.pos])
     }
 
+    /// Reads a fixed-size `[u8; N]` byte array, advancing the cursor.
     #[inline]
     pub fn read_array<const N: usize>(&mut self) -> Result<[u8; N], CodecError> {
         let slice = self.read_exact(N)?;
@@ -93,6 +117,7 @@ impl<'a> ByteReader<'a> {
         self.read_exact(len).map(|_| ())
     }
 
+    /// Reads `N` bytes and verifies they match `magic`, else returns [`CodecError::BadMagic`].
     #[inline]
     pub fn expect_magic<const N: usize>(&mut self, magic: &[u8; N]) -> Result<(), CodecError> {
         let got = self.read_exact(N)?;
@@ -103,6 +128,7 @@ impl<'a> ByteReader<'a> {
         }
     }
 
+    /// Reads `len` reserved/padding bytes and verifies every byte is `0`.
     #[inline]
     pub fn expect_zero(&mut self, len: usize) -> Result<(), CodecError> {
         let slice = self.read_exact(len)?;
@@ -114,11 +140,13 @@ impl<'a> ByteReader<'a> {
         Ok(())
     }
 
+    /// Reads one unsigned byte (`u8`).
     #[inline]
     pub fn read_u8(&mut self) -> Result<u8, CodecError> {
         Ok(self.read_exact(1)?[0])
     }
 
+    /// Reads one signed byte (`i8`).
     #[inline]
     pub fn read_i8(&mut self) -> Result<i8, CodecError> {
         Ok(self.read_u8()? as i8)
@@ -134,11 +162,13 @@ impl<'a> ByteReader<'a> {
         }
     }
 
+    /// Reads a little-endian `u16`.
     #[inline]
     pub fn read_u16(&mut self) -> Result<u16, CodecError> {
         Ok(u16::from_le_bytes(self.read_array::<2>()?))
     }
 
+    /// Reads a little-endian `i16`.
     #[inline]
     pub fn read_i16(&mut self) -> Result<i16, CodecError> {
         Ok(i16::from_le_bytes(self.read_array::<2>()?))
@@ -151,21 +181,25 @@ impl<'a> ByteReader<'a> {
         Ok(u32::from_le_bytes([b0, b1, b2, 0]))
     }
 
+    /// Reads a little-endian `u32`.
     #[inline]
     pub fn read_u32(&mut self) -> Result<u32, CodecError> {
         Ok(u32::from_le_bytes(self.read_array::<4>()?))
     }
 
+    /// Reads a little-endian `i32`.
     #[inline]
     pub fn read_i32(&mut self) -> Result<i32, CodecError> {
         Ok(i32::from_le_bytes(self.read_array::<4>()?))
     }
 
+    /// Reads a little-endian `u64`.
     #[inline]
     pub fn read_u64(&mut self) -> Result<u64, CodecError> {
         Ok(u64::from_le_bytes(self.read_array::<8>()?))
     }
 
+    /// Reads a little-endian `i64`.
     #[inline]
     pub fn read_i64(&mut self) -> Result<i64, CodecError> {
         Ok(i64::from_le_bytes(self.read_array::<8>()?))

@@ -1,11 +1,71 @@
-//! Sans-I/O core wire framing (`NvWireFrame` v2), Bearer-token handshake, URI parser, and
-//! client state machine.
+//! Sans-I/O `NvWireFrame` v2 binary network protocol, Bearer-token handshake, pairing URI
+//! parser, host-capability RPC sub-protocol, and client session state machine.
 //!
-//! Zero async/runtime dependencies (`tokio`/`quinn`/`rustls`-free) and 100% `wasm32`-clean so
-//! browser WebTransport/WebSocket clients, native QUIC/WSS peers, and C/Swift/Dart FFI adapters
-//! share a single canonical wire format.
+//! ![Fullstack Wire & RPC Flow](https://nativeview.org/assets/docs/fullstack-flow.svg)
+//!
+//! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+//! crate (which re-exports this crate as `nativeview::wire_core` when `rpc-wire` or `sync` is
+//! enabled). Depend on `nativeview-wire-core` directly when embedding Native View Engine's
+//! transport-agnostic binary framing on `wasm32` browsers, FFI hosts, or custom sockets without
+//! pulling in `tokio`, `quinn`, or `rustls`.
+//!
+//! ## Quick Start
+//!
+//! Encode and validate an `XXH64`-checksummed [`NvWireFrame`], parse a pairing [`NvWireUri`], and
+//! drive a sans-I/O [`NvWireClientSession`]:
+//!
+//! ```rust
+//! use nativeview_wire_core::{
+//!     parse_wire_uri, NvWireClientSession, NvWireFrame, NvWireFrameRef, NvWireHelloAck,
+//!     NvWireIngestRef, NvWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES, DEFAULT_WIRE_SCHEMA_VERSION,
+//!     NV_WIRE_CAP_SCENE_ARCHIVE,
+//! };
+//!
+//! // Frame round-trip with automatic XXH64 integrity trailer:
+//! let wire = NvWireFrame::new(NvWireKind::Ping, 1, b"hi".to_vec()).encode().unwrap();
+//! let decoded = NvWireFrameRef::decode(&wire, DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
+//! assert_eq!(decoded.header.kind, NvWireKind::Ping);
+//! assert_eq!(decoded.payload, b"hi");
+//!
+//! // Sans-I/O client session handshake:
+//! let mut client = NvWireClientSession::new("secret-token", "demo-client");
+//! let _hello_bytes = client.build_hello().unwrap();
+//! let ack_payload = NvWireHelloAck {
+//!     session_id: 7,
+//!     schema_version: DEFAULT_WIRE_SCHEMA_VERSION,
+//!     server_capabilities: NV_WIRE_CAP_SCENE_ARCHIVE,
+//! }
+//! .encode();
+//! let ack_frame = NvWireFrame::new(NvWireKind::HelloAck, 1, ack_payload.to_vec())
+//!     .encode()
+//!     .unwrap();
+//! match client.ingest_frame_ref(&ack_frame).unwrap() {
+//!     NvWireIngestRef::Connected { session_id, .. } => assert_eq!(session_id, 7),
+//!     other => panic!("unexpected event: {other:?}"),
+//! }
+//! assert!(client.is_connected());
+//!
+//! // Pairing URI parser:
+//! let uri = parse_wire_uri("nv://pair?host=127.0.0.1&quic=8091&wss=8092&token=abc").unwrap();
+//! assert_eq!(uri.host, "127.0.0.1");
+//! assert_eq!(uri.quic_port, Some(8091));
+//! ```
+//!
+//! ## Architecture & Key Modules
+//!
+//! - [`frame`] — 16-byte fixed little-endian [`NvWireHeader`], [`NvWireFrame`], zero-copy
+//!   [`NvWireFrameRef`], [`NvWireChannel`], [`NvWireKind`], and `FrameAck` helpers.
+//! - [`handshake`] — [`NvWireHello`], [`NvWireHelloAck`], [`NvWireRejectReason`], and
+//!   [`constant_time_eq`] Bearer-token comparison.
+//! - [`session`] — Sans-I/O [`NvWireClientSession`] state machine and [`NvWireMetrics`].
+//! - [`host_rpc`] — Remote host capability [`HostRpcMsg`] framing over `Rpc` / `Push` lanes.
+//! - [`uri`] — [`NvWireUri`], [`parse_wire_uri`], [`format_wire_uri`], and SHA-256 cert-hash
+//!   pinning helpers.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod frame;
 pub mod handshake;

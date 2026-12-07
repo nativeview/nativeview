@@ -417,7 +417,7 @@ fn derive_nv_table_emits_value_type_with_mapped_fields_defaults_and_writer() {
         }"#,
     );
     for snippet in [
-        "pub struct TValue { pub total: f32, pub tint: Option<Rgba>, pub wide: Option<f64>, pub label: ::std::string::String, pub pic: ::core::option::Option<Pic>, }",
+        r#"pub struct TValue { #[doc = "Table field `total`."] pub total: f32, #[doc = "Table field `tint`."] pub tint: Option<Rgba>, #[doc = "Table field `wide`."] pub wide: Option<f64>, #[doc = "Table field `label`."] pub label: ::std::string::String, #[doc = "Table field `pic`."] pub pic: ::core::option::Option<Pic>, }"#,
         // Defaults: scalars decode the table's default words; Str / Res start empty.
         "<f32 as ::nativeview_store::ScalarField>::read_row(<T as ::nativeview_store::NvTable>::DESC.defaults",
         "label: ::std::string::String::new(),",
@@ -462,7 +462,7 @@ fn derive_nv_table_value_is_copy_for_scalar_tables_and_optional_for_inherited_ta
         }"#,
     );
     for snippet in [
-        "struct IValue { pub size: ::core::option::Option<f32>, pub tint: ::core::option::Option<Option<f32>>, pub family: ::core::option::Option<::std::string::String>, }",
+        r#"struct IValue { #[doc = "Table field `size`."] pub size: ::core::option::Option<f32>, #[doc = "Table field `tint`."] pub tint: ::core::option::Option<Option<f32>>, #[doc = "Table field `family`."] pub family: ::core::option::Option<::std::string::String>, }"#,
         "size: ::core::option::Option::None,",
         "self.size.map(f32::to_bits) == other.size.map(f32::to_bits)",
         "self.tint.map(|__v: ::core::option::Option<f32>| __v.map(f32::to_bits))",

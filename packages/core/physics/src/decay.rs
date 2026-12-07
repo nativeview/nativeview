@@ -20,11 +20,13 @@ const MAX_DECELERATION: f64 = 0.999_99;
 pub struct DecelerationPerMs(pub f32);
 
 impl DecelerationPerMs {
+    /// Wraps a per-millisecond velocity retention factor in `(0.0, 1.0)`.
     #[inline]
     pub const fn new(factor: f32) -> Self {
         Self(factor)
     }
 
+    /// Returns the underlying `f32` retention factor.
     #[inline]
     pub const fn as_f32(self) -> f32 {
         self.0
@@ -222,9 +224,23 @@ impl DecaySpec {
 }
 
 /// Live scalar exponential-decay state (`value`, `velocity`).
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_physics::{DecaySpec, DecayState};
+///
+/// let spec = DecaySpec::apple();
+/// let mut state = DecayState::new(0.0, 1000.0);
+/// while !state.step(&spec, 1.0 / 60.0) {}
+/// assert!(state.is_settled(&spec));
+/// assert!(state.value > 0.0);
+/// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct DecayState {
+    /// Current scalar position.
     pub value: f32,
+    /// Current scalar velocity (units/sec).
     pub velocity: f32,
 }
 

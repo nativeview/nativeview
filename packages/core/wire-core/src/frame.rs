@@ -40,10 +40,15 @@ pub const NV_WIRE_FLAG_DATAGRAM: u8 = 1 << 1;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum NvWireChannel {
+    /// Handshake, heartbeats, acks, hot-patch, and session teardown.
     Control = 0,
+    /// Full `NV02` keyframes and incremental scene command deltas.
     UiScene = 1,
+    /// Upstream input event batches from client to host.
     InputEvents = 3,
+    /// CRDT document synchronization deltas.
     StateSync = 4,
+    /// Low-latency ephemeral presence / cursor updates.
     Presence = 5,
     /// Lossless request/reply RPC lane (opaque payload owned by framework adapters).
     Rpc = 6,
@@ -55,8 +60,11 @@ pub enum NvWireChannel {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NvCodec)]
 pub enum NvWireKind {
+    /// Client-to-server handshake carrying schema version, capabilities, and Bearer token.
     Hello = 1,
+    /// Server-to-client handshake confirmation carrying session ID and negotiated capabilities.
     HelloAck = 2,
+    /// Server-to-client handshake rejection with reason code and detail message.
     Reject = 3,
     /// Complete `NV02` full scene keyframe (protected by the trailing `XXH64` checksum).
     SceneKeyframe = 4,
@@ -70,9 +78,13 @@ pub enum NvWireKind {
     Presence = 10,
     /// Tier-1 live hot-patch payload.
     HotPatch = 11,
+    /// Keepalive / latency probe request.
     Ping = 12,
+    /// Keepalive / latency probe reply echoing the `Ping` payload.
     Pong = 13,
+    /// Client request asking the server to emit a fresh `SceneKeyframe`.
     KeyframeRequest = 14,
+    /// Graceful session shutdown notice.
     Bye = 15,
     /// Opaque request/reply RPC payload (sub-protocol owned by framework adapters).
     Rpc = 16,
@@ -178,16 +190,42 @@ impl NvWireChannel {
 /// Errors produced while decoding, validating, or building `NvWireFrame` v2 messages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NvWireError {
-    Truncated { expected: usize, actual: usize },
+    /// Input ended before the required header, payload, or trailer length.
+    Truncated {
+        /// Minimum number of bytes required.
+        expected: usize,
+        /// Actual number of bytes provided.
+        actual: usize,
+    },
+    /// First two bytes did not match [`NV_WIRE_MAGIC`].
     InvalidMagic([u8; 2]),
+    /// Wire protocol version byte did not match [`NV_WIRE_VERSION`].
     UnsupportedVersion(u8),
+    /// Unknown channel byte in the header.
     UnknownChannel(u8),
+    /// Unknown message kind byte in the header.
     UnknownKind(u8),
+    /// Reserved 16-bit header field was non-zero.
     NonZeroReserved(u16),
-    FrameTooLarge { len: usize, max: usize },
-    ChecksumMismatch { expected: u64, actual: u64 },
+    /// Frame payload exceeded the configured `max_frame_bytes` or [`MAX_WIRE_FRAME_BYTES`].
+    FrameTooLarge {
+        /// Observed payload length in bytes.
+        len: usize,
+        /// Maximum permitted payload length in bytes.
+        max: usize,
+    },
+    /// Trailing `XXH64` checksum did not match the header + payload bytes.
+    ChecksumMismatch {
+        /// Expected digest read from the trailer.
+        expected: u64,
+        /// Digest computed over the received header and payload.
+        actual: u64,
+    },
+    /// Unexpected extra bytes followed the end of the frame.
     TrailingBytes(usize),
+    /// UTF-8 decoding failed for a string field inside a control payload.
     InvalidUtf8,
+    /// Semantic validation failed on a control or handshake payload.
     InvalidPayload(&'static str),
 }
 
@@ -242,19 +280,26 @@ impl std::error::Error for NvWireError {}
 /// Decoded 16-byte fixed little-endian `NvWireFrame` header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NvWireHeader {
+    /// Logical channel carrying this frame.
     pub channel: NvWireChannel,
+    /// Message kind discriminator.
     pub kind: NvWireKind,
+    /// Header flag bitmask (`NV_WIRE_FLAG_*`).
     pub flags: u8,
+    /// Monotonic per-direction frame sequence number.
     pub sequence: u32,
+    /// Payload length in bytes (excluding the 16-byte header and optional 8-byte trailer).
     pub payload_len: u32,
 }
 
 impl NvWireHeader {
+    /// Returns `true` if [`NV_WIRE_FLAG_XXH64`] is set and an 8-byte trailer follows the payload.
     #[inline]
     pub const fn has_xxh64(&self) -> bool {
         (self.flags & NV_WIRE_FLAG_XXH64) != 0
     }
 
+    /// Returns `true` if [`NV_WIRE_FLAG_DATAGRAM`] is set (intended for unreliable datagrams).
     #[inline]
     pub const fn is_datagram(&self) -> bool {
         (self.flags & NV_WIRE_FLAG_DATAGRAM) != 0
@@ -339,7 +384,9 @@ impl NvWireHeader {
 /// Zero-copy borrowed view of one validated `NvWireFrame`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NvWireFrameRef<'a> {
+    /// Validated 16-byte wire header.
     pub header: NvWireHeader,
+    /// Borrowed slice referencing the frame's raw payload bytes.
     pub payload: &'a [u8],
 }
 
@@ -371,6 +418,7 @@ impl<'a> NvWireFrameRef<'a> {
         })
     }
 
+    /// Clones the borrowed payload into an owned [`NvWireFrame`].
     pub fn to_owned(&self) -> NvWireFrame {
         NvWireFrame {
             channel: self.header.channel,
@@ -383,12 +431,30 @@ impl<'a> NvWireFrameRef<'a> {
 }
 
 /// Owned `NvWireFrame` v2 packet ready to encode onto QUIC streams, WebTransport, or WSS.
+///
+/// # Examples
+///
+/// ```rust
+/// use nativeview_wire_core::{NvWireFrame, NvWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES};
+///
+/// let encoded = NvWireFrame::new(NvWireKind::Ping, 42, b"echo".to_vec())
+///     .encode()
+///     .unwrap();
+/// let decoded = NvWireFrame::decode(&encoded, DEFAULT_MAX_WIRE_FRAME_BYTES).unwrap();
+/// assert_eq!(decoded.sequence, 42);
+/// assert_eq!(decoded.payload, b"echo");
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NvWireFrame {
+    /// Logical channel carrying this frame.
     pub channel: NvWireChannel,
+    /// Message kind discriminator.
     pub kind: NvWireKind,
+    /// Header flag bitmask (`NV_WIRE_FLAG_*`).
     pub flags: u8,
+    /// Monotonic per-direction frame sequence number.
     pub sequence: u32,
+    /// Owned frame payload bytes.
     pub payload: Vec<u8>,
 }
 
@@ -405,11 +471,13 @@ impl NvWireFrame {
         }
     }
 
+    /// Overrides the logical [`NvWireChannel`] for this frame.
     pub fn with_channel(mut self, channel: NvWireChannel) -> Self {
         self.channel = channel;
         self
     }
 
+    /// Enables or disables the trailing 8-byte `XXH64` integrity checksum flag.
     pub fn with_xxh64(mut self, enabled: bool) -> Self {
         if enabled {
             self.flags |= NV_WIRE_FLAG_XXH64;
@@ -419,6 +487,7 @@ impl NvWireFrame {
         self
     }
 
+    /// Enables or disables [`NV_WIRE_FLAG_DATAGRAM`] for RFC 9221 datagram delivery.
     pub fn with_datagram(mut self, enabled: bool) -> Self {
         if enabled {
             self.flags |= NV_WIRE_FLAG_DATAGRAM;
@@ -428,6 +497,7 @@ impl NvWireFrame {
         self
     }
 
+    /// Builds a validated [`NvWireHeader`] for this frame's current metadata and payload length.
     pub fn header(&self) -> Result<NvWireHeader, NvWireError> {
         let payload_len = u32::try_from(self.payload.len()).map_err(|_| {
             NvWireError::FrameTooLarge {

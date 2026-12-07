@@ -1,46 +1,69 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-codec`
 
-Zero-unsafe (`#![forbid(unsafe_code)]`), zero-runtime-dependency Tier-2 little-endian binary framing primitives (`ByteReader`, `ByteWriter`, `CodecError`, `NvEncode`, `NvDecode`) and `#[derive(NvCodec)]` (`packages/core/codec`, **Core Foundation layer**, strictly below `nativeview-abi`).
+[![crates.io](https://img.shields.io/crates/v/nativeview-codec.svg)](https://crates.io/crates/nativeview-codec)
+[![docs.rs](https://docs.rs/nativeview-codec/badge.svg)](https://docs.rs/nativeview-codec)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Public API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `ByteReader<'a>` — strictly bounds-checked LE reader (strict `0|1` bools, canonical LE floats, bounded `read_bytes`/`read_str`/`read_vec`, `expect_magic`, `expect_zero`, `finish()`).
-- `ByteWriter` — reusable LE writer (`clear()`, `with_buf()`, checked `patch_u32` / `write_zeroes`, length-prefixed slices/strings/sequences).
-- `SliceWriter<'a>` — zero-allocation fixed-slice LE writer over `&mut [u8]` with exact-fill `finish()`.
-- `StackWriter<'a>`, `with_stack_writer<N>`, `try_with_stack_writer<N>`, and canonical float stack encoders (`encode_f32_stack`, `encode_f64_stack`) — zero-allocation fast-path encoding into `[u8; N]` spilling to `Vec<u8>` only on overflow.
-- `ByteTransport` & `TransportError` — pluggable binary sync/async byte transport with zero-copy borrowed reply delivery (`call_sync_decode`).
-- `CodecError` — typed, allocation-free binary framing error (`Truncated`, `BadMagic`, `BadVersion`, `BadEnum`, `BadBool`, `NonZeroReserved`, `LenOverflow`, `TrailingBytes`, `InvalidUtf8`).
-- `NvEncode` / `NvDecode` and `#[derive(NvCodec)]`.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-codec) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/core/codec)
+
+Zero-unsafe, zero-runtime-dependency Tier-2 little-endian binary codec primitives,
+stack-first transport writers, and `#[derive(NvCodec)]`.
+
+![NodeStore Data-Oriented Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+
+Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+crate (which re-exports this crate as `nativeview::codec`). Depend on `nativeview-codec`
+directly when building bounds-checked binary wire formats, IPC transports, or flat word-op
+stream codecs without pulling in `serde` or `unsafe` code.
+
+## Quick Start
+
+Derive [`NvCodec`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=NvCodec) for automatic little-endian [`NvEncode`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=NvEncode) / [`NvDecode`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=NvDecode) or use
+[`ByteWriter`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=ByteWriter) / [`ByteReader`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=ByteReader) directly:
 
 ```rust
 use nativeview_codec::{ByteReader, ByteWriter, NvCodec, NvDecode, NvEncode};
 
 #[derive(Debug, PartialEq, NvCodec)]
-struct Ping {
-    seq: u32,
-    ok: bool,
+struct Point {
+    x: f32,
+    y: f32,
     label: String,
 }
 
-let msg = Ping { seq: 7, ok: true, label: "nv".into() };
-let bytes = msg.encode_to_vec().unwrap();
-assert_eq!(Ping::decode_exact(&bytes).unwrap(), msg);
+let point = Point { x: 12.5, y: -4.0, label: "origin".into() };
+let bytes = point.encode_to_vec().expect("encode");
+let decoded = Point::decode_exact(&bytes).expect("decode");
+assert_eq!(decoded, point);
 
-let mut w = ByteWriter::with_capacity(16);
+// Low-level streaming reader/writer with strict bounds checks:
+let mut w = ByteWriter::new();
 w.write_u32(42);
+w.write_str("nv").expect("write str");
 let mut r = ByteReader::new(w.as_slice());
 assert_eq!(r.read_u32().unwrap(), 42);
+assert_eq!(r.read_str(64).unwrap(), "nv");
 r.finish().unwrap();
 ```
 
-## Dependency Invariants
+## Architecture & Key Types
 
-- **Depends ONLY on**: `nativeview-abi-macros` (zero-dependency proc-macro crate), keeping the core DAG strictly acyclic below `nativeview-abi`.
-- **Must NOT depend on**: `nativeview-abi`, `serde*`, platform crates, or `packages/modules/*`.
+- [`ByteReader`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=ByteReader) — Strictly bounds-checked, DoS-hardened little-endian reader with nesting
+  depth limits ([`DEFAULT_MAX_DEPTH`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=DEFAULT_MAX_DEPTH)) and zero-byte amplification budgets.
+- [`ByteSink`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=ByteSink), [`ByteWriter`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=ByteWriter), [`SliceWriter`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=SliceWriter), and [`StackWriter`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=StackWriter) — Shared writing trait
+  covering heap buffers, fixed-size stack slices ([`write_fixed`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=write_fixed)), and stack-first spill
+  writers ([`with_stack_writer`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=with_stack_writer)).
+- [`NvEncode`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=NvEncode), [`NvDecode`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=NvDecode), and [`NvCodec`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=NvCodec) — Deterministic binary serialization traits and
+  derive macro (canonicalizing `-0.0` and `NaN` floats via [`canonical_f32_bits`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=canonical_f32_bits) /
+  [`canonical_f64_bits`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=canonical_f64_bits)).
+- [`transport`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=transport) — Framework-agnostic [`ByteTransport`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=ByteTransport) trait and [`TransportError`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=TransportError).
+- [`FlatOpStreamDesc`](https://docs.rs/nativeview-codec/latest/nativeview_codec/?search=FlatOpStreamDesc) & `flat_op_str` helpers — Schema descriptors and 4-byte-aligned word
+  string codecs for flat `u32` operation streams.
 
-## Verification
+## License
 
-```bash
-cargo test -p nativeview-codec
-cargo bench -p nativeview-codec --no-run
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

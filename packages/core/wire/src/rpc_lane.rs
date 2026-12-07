@@ -22,11 +22,17 @@ pub const RPC_OUTBOUND_CAP: usize = 512;
 pub enum RpcLaneEvent {
     /// A connection epoch started (`1, 2, ...`; standalone clients only ever report `1`).
     /// May repeat for the same epoch; consumers treat it idempotently.
-    Connected { epoch: u64 },
+    Connected {
+        /// Monotonic client-local connection epoch.
+        epoch: u64,
+    },
     /// One `NvWireChannel::Rpc | Push` frame received on the current epoch.
     Frame(NvWireFrame),
     /// The connection epoch ended; every in-flight call on it must fail fast.
-    Disconnected { epoch: u64 },
+    Disconnected {
+        /// Monotonic connection epoch that ended.
+        epoch: u64,
+    },
 }
 
 /// Outbound frame tagged with the connection epoch it was encoded for.
@@ -95,8 +101,12 @@ fn try_send_error<T>(err: mpsc::error::TrySendError<T>) -> NvWireTransportError 
 /// driving the connection (spawn lane consumers onto it).
 #[derive(Debug)]
 pub struct RpcLane {
+    /// Cloneable lossless outbound sender for `Rpc | Push` frames.
     pub sender: RpcLaneSender,
+    /// Ordered inbound connection lifecycle and `Rpc | Push` frame receiver.
     pub events: mpsc::Receiver<RpcLaneEvent>,
+    /// Connection epoch already active when the lane was taken (`0` if not yet connected).
     pub initial_epoch: u64,
+    /// Tokio runtime handle driving the underlying transport connection.
     pub runtime: tokio::runtime::Handle,
 }

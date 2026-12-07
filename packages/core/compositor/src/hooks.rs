@@ -83,23 +83,32 @@ impl CompositorFrameHooks for NoFrameHooks {}
 /// Static-dispatch plugin table-mask provider consumed by [`crate::CompositorScene`] when emitting
 /// [`crate::LocalPaintOp::Plugin`] placeholders.
 pub trait CompositorPlugins {
+    /// Returns `true` if no paint plugins are registered.
     fn is_empty(&self) -> bool;
+    /// Returns `true` if a paint plugin is registered for table `slot`.
     fn has_slot(&self, slot: nativeview_store::TableSlot) -> bool;
+    /// Returns the bitmask of registered plugin table slots currently attached to `node`.
     fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128;
+    /// Returns the bitmask of plugin table slots that draw in [`PluginPaintPhase::BeforeBorders`].
     fn before_borders_mask(&self) -> u128;
+    /// Returns the bitmask of plugin table slots that draw in [`PluginPaintPhase::Foreground`].
     fn foreground_mask(&self) -> u128;
+    /// Returns the bitmask of plugin table slots that suppress default text painting on a node.
     fn suppresses_text_mask(&self) -> u128;
 
+    /// Returns `true` if any registered plugin table is attached to `node`.
     #[inline]
     fn has_any_on(&self, store: &NodeStore, node: NodeId) -> bool {
         self.active_mask(store, node) != 0
     }
 
+    /// Returns `true` if any `BeforeBorders` plugin is attached to `node`.
     #[inline]
     fn has_before_borders_on(&self, store: &NodeStore, node: NodeId) -> bool {
         (self.active_mask(store, node) & self.before_borders_mask()) != 0
     }
 
+    /// Returns `true` if any `Foreground` plugin is attached to `node`.
     #[inline]
     fn has_foreground_on(&self, store: &NodeStore, node: NodeId) -> bool {
         (self.active_mask(store, node) & self.foreground_mask()) != 0

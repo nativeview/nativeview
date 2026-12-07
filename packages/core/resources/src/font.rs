@@ -78,6 +78,7 @@ impl<'a> FontQuery<'a> {
         }
     }
 
+    /// Sets the requested numeric CSS font weight (`100..=900`).
     #[must_use]
     #[inline]
     pub const fn with_weight(mut self, weight: u16) -> Self {
@@ -85,6 +86,7 @@ impl<'a> FontQuery<'a> {
         self
     }
 
+    /// Sets whether an italic/oblique face is requested.
     #[must_use]
     #[inline]
     pub const fn with_italic(mut self, italic: bool) -> Self {
@@ -99,8 +101,10 @@ impl<'a> FontQuery<'a> {
 pub struct FaceIndex(pub u32);
 
 impl FaceIndex {
+    /// Default face index (`0`) for single-face font files.
     pub const ZERO: Self = Self(0);
 
+    /// Returns the raw zero-based face index.
     #[inline]
     pub const fn get(self) -> u32 {
         self.0
@@ -113,9 +117,13 @@ impl FaceIndex {
 /// zero heap allocations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FontFaceData {
+    /// Font family name (e.g. `"Inter"`).
     pub family: Arc<str>,
+    /// CSS numeric weight (`100..=900`; `400` = normal, `700` = bold).
     pub weight: u16,
+    /// `true` for italic/oblique faces, `false` for upright faces.
     pub italic: bool,
+    /// Raw SFNT or WOFF container bytes.
     pub bytes: AssetBytes,
     /// Face index inside a font collection (`0` for single-face `.ttf`/`.otf` files).
     pub face_index: FaceIndex,
@@ -134,6 +142,7 @@ impl FontFaceData {
         }
     }
 
+    /// Overrides the numeric CSS font weight.
     #[must_use]
     #[inline]
     pub const fn with_weight(mut self, weight: u16) -> Self {
@@ -141,6 +150,7 @@ impl FontFaceData {
         self
     }
 
+    /// Overrides the italic flag.
     #[must_use]
     #[inline]
     pub const fn with_italic(mut self, italic: bool) -> Self {
@@ -148,6 +158,7 @@ impl FontFaceData {
         self
     }
 
+    /// Overrides the collection [`FaceIndex`].
     #[must_use]
     #[inline]
     pub const fn with_face_index(mut self, face_index: u32) -> Self {
@@ -209,6 +220,7 @@ impl fmt::Debug for FontSourceChain {
 }
 
 impl FontSourceChain {
+    /// Creates an empty [`FontSourceChain`].
     pub fn new() -> Self {
         Self::with_sources([])
     }
@@ -241,16 +253,19 @@ impl FontSourceChain {
         self.sources.unregister_named(name)
     }
 
+    /// Returns the number of registered font sources in this chain.
     #[inline]
     pub fn len(&self) -> usize {
         self.sources.len()
     }
 
+    /// Returns `true` if no font sources are registered in this chain.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    /// Returns `true` if a source with `name` is currently registered.
     pub fn contains(&self, name: &str) -> bool {
         self.sources.any(|existing| existing.name() == name)
     }
@@ -322,12 +337,15 @@ impl fmt::Debug for MemoryFontSource {
 }
 
 impl MemoryFontSource {
+    /// Default source name (`"memory-font"`).
     pub const DEFAULT_NAME: &'static str = "memory-font";
 
+    /// Creates a new [`MemoryFontSource`] with [`Self::DEFAULT_NAME`].
     pub fn new() -> Self {
         Self::named(Self::DEFAULT_NAME)
     }
 
+    /// Creates a new [`MemoryFontSource`] with an explicit stable `name`.
     pub fn named(name: &'static str) -> Self {
         Self {
             name,
@@ -371,6 +389,7 @@ impl MemoryFontSource {
         self.uris.update(Vec::clear);
     }
 
+    /// Returns the number of registered font faces.
     #[inline]
     pub fn face_count(&self) -> usize {
         self.faces.len()
