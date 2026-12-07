@@ -256,11 +256,21 @@ pub fn check_host_runtime_mirrors(idx: &RepoIndex) -> Vec<Violation> {
         &mut out,
     );
 
-    let unit = |l: Length| i64::from(l.to_word() & 3);
+    let unit = |l: Length| {
+        let w = l.to_word();
+        match w & nativeview_abi::table::NV_LENGTH_TAG_MASK {
+            nativeview_abi::table::NV_LENGTH_TAG_EXT => 2 + i64::from((w >> 2) & 0x07),
+            tag => i64::from(tag),
+        }
+    };
     let units = vec![
         ("Points".to_owned(), unit(Length::points(1.0))),
         ("Percent".to_owned(), unit(Length::percent(50.0))),
         ("Auto".to_owned(), unit(Length::AUTO)),
+        ("Cqw".to_owned(), unit(Length::cqw(10.0))),
+        ("Cqh".to_owned(), unit(Length::cqh(10.0))),
+        ("Cqi".to_owned(), unit(Length::cqi(10.0))),
+        ("Cqb".to_owned(), unit(Length::cqb(10.0))),
     ];
     check_set(
         idx,

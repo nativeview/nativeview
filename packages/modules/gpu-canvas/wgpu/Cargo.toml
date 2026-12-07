@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "wgpu", "canvas", "2d", "sdf"]
 categories = ["graphics", "rendering", "gui"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
 [dependencies]
 bytemuck = { workspace = true }
@@ -17,7 +17,12 @@ nativeview-gpu-canvas = { workspace = true }
 wgpu = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
 futures-lite = "2"
+
+[[bench]]
+name = "render"
+harness = false
 
 [lints]
 workspace = true

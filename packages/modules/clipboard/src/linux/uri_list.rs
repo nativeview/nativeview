@@ -90,12 +90,14 @@ fn push_pct(out: &mut Vec<u8>, b: u8) {
 }
 
 #[inline]
-const fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
+const fn decode_hex_nibble(b: u8) -> Option<u8> {
+    if b.is_ascii_hexdigit() {
+        Some(match b {
+            b'0'..=b'9' => b - b'0',
+            _ => (b | 0x20) - b'a' + 10,
+        })
+    } else {
+        None
     }
 }
 
@@ -131,7 +133,9 @@ fn percent_decode_utf8(input: &str) -> Result<String, ServiceError> {
                     "truncated percent-escape in file URI".to_owned(),
                 ));
             }
-            let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) else {
+            let (Some(hi), Some(lo)) =
+                (decode_hex_nibble(bytes[i + 1]), decode_hex_nibble(bytes[i + 2]))
+            else {
                 return Err(ServiceError::Codec(
                     "invalid hex digit in file URI percent-escape".to_owned(),
                 ));
@@ -165,7 +169,7 @@ mod tests {
     fn uri_list_roundtrip_spaces_unicode_comments_and_localhost() {
         let paths = vec![
             "/tmp/simple.png".to_owned(),
-            "/Users/me/My Photos/café 🚀 100%.png".to_owned(),
+            "/tmp/My Photos/café 🚀 100%.png".to_owned(),
             "file:///var/data/pre%20encoded.txt".to_owned(),
         ];
         let encoded = encode_uri_list(&paths);
@@ -179,7 +183,7 @@ mod tests {
             decoded,
             vec![
                 "/tmp/simple.png".to_owned(),
-                "/Users/me/My Photos/café 🚀 100%.png".to_owned(),
+                "/tmp/My Photos/café 🚀 100%.png".to_owned(),
                 "/var/data/pre encoded.txt".to_owned(),
             ]
         );

@@ -450,14 +450,18 @@ final class NvViewStyle {
         }
     }
 
+    private static void drawViewportClipped(View v, Canvas c, Runnable drawSuper) {
+        final int s = c.save();
+        c.clipRect(v.getScrollX(), v.getScrollY(), v.getScrollX() + v.getWidth(), v.getScrollY() + v.getHeight());
+        drawSuper.run();
+        c.restoreToCount(s);
+    }
+
     /** ScrollView that clips to its viewport box even under a {@code setClipChildren(false)} parent. */
     static ScrollView newScrollView(Context context) {
         return new ScrollView(context) {
             @Override public void draw(Canvas c) {
-                final int s = c.save();
-                c.clipRect(getScrollX(), getScrollY(), getScrollX() + getWidth(), getScrollY() + getHeight());
-                super.draw(c);
-                c.restoreToCount(s);
+                drawViewportClipped(this, c, () -> super.draw(c));
             }
         };
     }
@@ -465,10 +469,7 @@ final class NvViewStyle {
     static HorizontalScrollView newHorizontalScrollView(Context context) {
         return new HorizontalScrollView(context) {
             @Override public void draw(Canvas c) {
-                final int s = c.save();
-                c.clipRect(getScrollX(), getScrollY(), getScrollX() + getWidth(), getScrollY() + getHeight());
-                super.draw(c);
-                c.restoreToCount(s);
+                drawViewportClipped(this, c, () -> super.draw(c));
             }
         };
     }
