@@ -228,7 +228,11 @@ impl TaffyStoreLayout {
                     .map_or(PaddingBorder::default(), |r| r.padding_border);
                 let name_key = container_name_key_of(store, id);
                 let cw = (b.w - padding_border.x).max(0.0);
-                let ch = (b.h - padding_border.y).max(0.0);
+                let ch = if ct == ContainerType::Size {
+                    (b.h - padding_border.y).max(0.0)
+                } else {
+                    0.0
+                };
                 let inner = scope.nested(id, ct, b.w, b.h, padding_border, name_key);
                 self.container_records.set(
                     id,

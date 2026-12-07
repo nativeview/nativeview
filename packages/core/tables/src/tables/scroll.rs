@@ -12,6 +12,19 @@ pub enum ScrollAxes {
     None = 3,
 }
 
+impl ScrollAxes {
+    /// Returns `(allow_x, allow_y)` permitted scroll axes.
+    #[inline]
+    pub const fn allow(self) -> (bool, bool) {
+        match self {
+            Self::Vertical => (false, true),
+            Self::Horizontal => (true, false),
+            Self::Both => (true, true),
+            Self::None => (false, false),
+        }
+    }
+}
+
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum Scrollbars {

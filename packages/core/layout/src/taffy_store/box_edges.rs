@@ -360,4 +360,13 @@ impl StoreLayoutEngine for TaffyStoreLayout {
         self.responsive_node_count() > 0
             && super::responsive::is_node_show_on_hidden(store, id, &self.media_env())
     }
+
+    fn committed_cq_basis(&self, id: NodeId) -> (f32, f32) {
+        let (vw, vh) = self.last_viewport.map_or((0.0, 0.0), |(_, w, h)| (w, h));
+        let env = self.resolved_container_env(id);
+        (
+            env.inline_pt.unwrap_or(vw),
+            env.size_pt.map_or(vh, |(_, h)| h),
+        )
+    }
 }

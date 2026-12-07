@@ -194,7 +194,11 @@ impl<'s> LayoutView<'s> {
                 let enclosing = tree.scope_for(id);
                 let name_key = container_name_key_of(tree.store, id);
                 let cw = (contained.size.width - padding_border.x).max(0.0);
-                let ch = (contained.size.height - padding_border.y).max(0.0);
+                let ch = if p_ct == ContainerType::Size {
+                    (contained.size.height - padding_border.y).max(0.0)
+                } else {
+                    0.0
+                };
                 let inner = enclosing.nested(
                     id,
                     p_ct,

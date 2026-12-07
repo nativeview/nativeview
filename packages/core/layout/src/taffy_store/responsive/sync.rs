@@ -201,6 +201,8 @@ impl TaffyStoreLayout {
                 self.responsive_node_count = self.responsive_node_count.saturating_sub(1);
             }
             self.responsive_tree_dirty = true;
+        } else if flipped(NodeStyleFlags::HAS_CQ_UNIT) {
+            self.responsive_tree_dirty = true;
         }
         if flipped(NodeStyleFlags::CONTAINER) {
             if now.contains(NodeStyleFlags::CONTAINER) {

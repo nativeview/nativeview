@@ -437,18 +437,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         // explicit viewport insets (`inset_bottom: 0`, `inset_left: 0`, `inset_right: 0`, …)
         // directly against the viewport so bottom sheets & corner overlays dock identically to Web.
         let l = self.style_cascade().overlay_box_layout(store, id);
+        let (cq_w, cq_h) = {
+            let (cw, ch) = self.layout.committed_cq_basis(id);
+            (
+                if cw > 0.0 { cw } else { vp_w },
+                if ch > 0.0 { ch } else { vp_h },
+            )
+        };
         let resolve_len = |len: nativeview_store::Length, ref_size: f32| -> Option<f32> {
-            let v = len.value();
-            if !v.is_finite() {
-                return None;
-            }
-            if len.is_points() {
-                Some(v)
-            } else if len.is_percent() {
-                Some(v * 0.01 * ref_size)
-            } else {
-                None
-            }
+            len.resolve_with_container(ref_size, cq_w, cq_h)
+                .filter(|v| v.is_finite())
         };
         let (inset_top, inset_right, inset_bottom, inset_left) = (
             resolve_len(l.inset_top, vp_h),
@@ -461,15 +459,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             || inset_bottom.is_some()
             || inset_left.is_some();
 
-        let mut w = l
-            .width
-            .is_percent()
+        let mut w = (l.width.is_percent() || l.width.is_container_relative())
             .then(|| resolve_len(l.width, vp_w))
             .flatten()
             .map_or(base_rect.width, |pw| pw.max(0.0));
-        let mut h = l
-            .height
-            .is_percent()
+        let mut h = (l.height.is_percent() || l.height.is_container_relative())
             .then(|| resolve_len(l.height, vp_h))
             .flatten()
             .map_or(base_rect.height, |ph| ph.max(0.0));

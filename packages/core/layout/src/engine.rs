@@ -183,6 +183,12 @@ pub trait StoreLayoutEngine: Send {
     fn responsive_epoch(&self) -> u64 {
         0
     }
+
+    /// Committed container-query length basis `(cq_w, cq_h)` for `id`, falling back to the last
+    /// laid-out viewport dimensions when an axis is uncontained (`(0.0, 0.0)` when unlaid-out).
+    fn committed_cq_basis(&self, _id: NodeId) -> (f32, f32) {
+        (0.0, 0.0)
+    }
 }
 
 /// Type alias for a runtime-switchable boxed `NodeStore` layout engine.
@@ -302,5 +308,9 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
 
     fn responsive_epoch(&self) -> u64 {
         (**self).responsive_epoch()
+    }
+
+    fn committed_cq_basis(&self, id: NodeId) -> (f32, f32) {
+        (**self).committed_cq_basis(id)
     }
 }

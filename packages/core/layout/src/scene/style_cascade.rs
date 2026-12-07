@@ -13,7 +13,7 @@ use nativeview_tables::semantics::SemanticStyleOracle;
 use nativeview_tables::snapshots::transform_from_patch_view;
 use nativeview_tables::tables::{
     ContainerType, Direction, Display, GridItem, GridLayout, Interaction, Isolation, Layout,
-    LayoutRef, Overflow, Position, Scroll, ScrollAxes, StateRules, StateRulesView,
+    LayoutRef, Overflow, Position, Scroll, StateRules, StateRulesView,
     Transform as TransformTable, Typography, Visibility, Visual, is_closed_overlay,
 };
 use nativeview_tables::transform::Transform2D;
@@ -33,6 +33,13 @@ pub trait ResponsivePatches {
 
     /// `id`'s `show_on` gate fails (`display: none` beating every rule, like Web's `!important`).
     fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool;
+
+    /// Committed container-query length basis `(cq_w, cq_h)` for `id`, falling back to the
+    /// viewport on uncontained axes (`(0.0, 0.0)` when unavailable).
+    #[inline]
+    fn committed_cq_basis(&self, _id: NodeId) -> (f32, f32) {
+        (0.0, 0.0)
+    }
 }
 
 impl<L: StoreLayoutEngine + ?Sized> ResponsivePatches for L {
@@ -49,6 +56,11 @@ impl<L: StoreLayoutEngine + ?Sized> ResponsivePatches for L {
     #[inline]
     fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
         StoreLayoutEngine::is_show_on_hidden(self, store, id)
+    }
+
+    #[inline]
+    fn committed_cq_basis(&self, id: NodeId) -> (f32, f32) {
+        StoreLayoutEngine::committed_cq_basis(self, id)
     }
 }
 
@@ -336,7 +348,12 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             }
         });
         let bw = if bw.is_finite() && bw > 0.0 { bw } else { 0.0 };
-        let res = |len: Length| len.resolve(box_w).unwrap_or(0.0).max(0.0);
+        let (cq_w, cq_h) = self.responsive.committed_cq_basis(id);
+        let res = |len: Length| {
+            len.resolve_with_container(box_w, cq_w, cq_h)
+                .unwrap_or(0.0)
+                .max(0.0)
+        };
         (res(pl) + bw, res(pt) + bw, res(pr) + bw, res(pb) + bw)
     }
 
@@ -363,10 +380,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
             }
         });
         match axes {
-            Some(ScrollAxes::Vertical) => (false, true),
-            Some(ScrollAxes::Horizontal) => (true, false),
-            Some(ScrollAxes::Both) => (true, true),
-            Some(ScrollAxes::None) => (false, false),
+            Some(a) => a.allow(),
             None => (
                 matches!(ox, Overflow::Scroll | Overflow::Auto),
                 matches!(oy, Overflow::Scroll | Overflow::Auto),

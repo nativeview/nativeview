@@ -270,3 +270,127 @@ fn container_units_outside_container_update_on_viewport_resize_through_fixed_wra
     assert_eq!(h.rect(leaf).width, 200.0); // 25% of 800
     assert_eq!(h.rect(leaf).height, 150.0); // 25% of 600
 }
+
+#[test]
+fn mutating_existing_responsive_node_to_add_cq_unit_rebuilds_subtree_flag() {
+    use nativeview_tables::media::{MediaQuery, ResponsiveRule};
+    use nativeview_tables::tables::ResponsiveRules;
+
+    let mut h = Harness::default();
+    let leaf = h.commit(|tx| {
+        let wrapper = tx.create();
+        tx.edit::<Layout>(wrapper)
+            .width(Length::points(400.0))
+            .height(Length::points(400.0));
+        let leaf = tx.create();
+        tx.edit::<Layout>(leaf)
+            .width(Length::points(50.0))
+            .height(Length::points(50.0));
+        // Node already has a `Responsive` row before gaining `cqw`.
+        tx.edit::<Responsive>(leaf)
+            .rules(Some(&ResponsiveRules::new(vec![ResponsiveRule::new(
+                MediaQuery::min_width(1200),
+                RowPatch::new().opacity(0.5),
+            )])));
+        tx.set_children(wrapper, &[leaf]);
+        tx.set_children(NodeId::ROOT, &[wrapper]);
+        leaf
+    });
+    assert_eq!(h.rect(leaf).width, 50.0);
+
+    // Mutate existing Responsive node to use 25cqw, then resize viewport without crossing media breakpoint.
+    h.commit(|tx| {
+        tx.edit::<Layout>(leaf).width(Length::cqw(25.0));
+    });
+    assert_eq!(h.rect(leaf).width, 250.0); // 25% of 1000
+    assert!(h.relayout(vp(800.0, 600.0)));
+    assert_eq!(h.rect(leaf).width, 200.0); // 25% of 800 (wrapper cache must not be stale)
+}
+
+#[test]
+fn named_inline_size_container_content_height_change_does_not_bump_responsive_epoch() {
+    use nativeview_layout::StoreLayoutEngine;
+
+    let mut h = Harness::default();
+    let child = h.commit(|tx| {
+        let c = container(tx, ContainerType::InlineSize, Length::points(600.0));
+        tx.edit::<Responsive>(c).container_name("shell");
+        let child = tx.create();
+        tx.edit::<Layout>(child)
+            .width(Length::points(100.0))
+            .height(Length::points(50.0));
+        tx.edit::<Responsive>(child).container_rules(Some(&ContainerRules::new(vec![
+            ContainerRule::named(
+                "shell",
+                ContainerQuery::min_width(500),
+                RowPatch::new().opacity(0.8),
+            ),
+        ])));
+        tx.set_children(c, &[child]);
+        tx.set_children(NodeId::ROOT, &[c]);
+        child
+    });
+
+    let epoch_before = h.layout.responsive_epoch();
+    // Changing uncontained content height inside a named `InlineSize` container must NOT bump responsive_epoch.
+    h.commit(|tx| {
+        tx.edit::<Layout>(child).height(Length::points(180.0));
+    });
+    assert_eq!(h.layout.responsive_epoch(), epoch_before);
+}
+
+#[test]
+fn paragraph_content_insets_and_unanchored_overlay_resolve_container_units() {
+    use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer, TextContent};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+
+    // Paragraph inside a 400x300 size container with `10cqw` / `5cqh` padding.
+    let size_c = tx.create();
+    tx.edit::<Layout>(size_c)
+        .container_type(ContainerType::Size)
+        .width(Length::points(400.0))
+        .height(Length::points(300.0));
+    let para = tx.create();
+    tx.edit::<Layout>(para)
+        .width(Length::points(200.0))
+        .padding_left(Length::cqw(10.0))
+        .padding_top(Length::cqh(5.0))
+        .padding_right(Length::cqi(2.5))
+        .padding_bottom(Length::cqb(10.0));
+    tx.edit::<TextContent>(para).text("hello");
+    tx.set_children(size_c, &[para]);
+
+    // Unanchored modal overlay sized/inset with `cqw`/`cqh` (viewport fallback 1000x800).
+    let modal = tx.create();
+    tx.edit::<Layout>(modal)
+        .width(Length::cqw(50.0))
+        .height(Length::cqh(25.0))
+        .inset_left(Length::cqw(10.0))
+        .inset_top(Length::cqh(10.0));
+    tx.edit::<Overlay>(modal)
+        .layer(OverlayLayer::Modal)
+        .options(OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM);
+
+    tx.set_children(NodeId::ROOT, &[size_c, modal]);
+    tx.commit_into(&mut changes);
+
+    let mut scene = LaidOutScene::default();
+    scene.set_viewport(VIEWPORT);
+    scene.commit_frame(&store, &changes);
+
+    let (l, t, r, b) = scene.paragraph_content_insets(&store, para, 200.0);
+    assert_eq!((l, t, r, b), (40.0, 15.0, 10.0, 30.0));
+
+    let ro = scene
+        .open_overlays()
+        .iter()
+        .find(|ro| ro.node == modal)
+        .expect("open modal resolved");
+    assert_eq!(ro.origin_x, 100.0);
+    assert_eq!(ro.origin_y, 80.0);
+    assert_eq!(ro.width, 500.0);
+    assert_eq!(ro.height, 200.0);
+}

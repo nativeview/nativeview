@@ -148,12 +148,20 @@ impl ContainerScope {
             return self;
         }
         let cw = (w - pb.x).max(0.0);
-        let ch = (h - pb.y).max(0.0);
+        let ch = if ct == ContainerType::Size {
+            (h - pb.y).max(0.0)
+        } else {
+            0.0
+        };
         let env = self.env.nested(ct, cw, ch);
         let mut chain = container_env_hash(self.chain, env);
         if name_key.0 != 0 {
             let cw_bits = u64::from(if cw == 0.0 { 0.0f32.to_bits() } else { cw.to_bits() });
-            let ch_bits = u64::from(if ch == 0.0 { 0.0f32.to_bits() } else { ch.to_bits() });
+            let ch_bits = if ct == ContainerType::Size {
+                u64::from(if ch == 0.0 { 0.0f32.to_bits() } else { ch.to_bits() })
+            } else {
+                0
+            };
             chain = mix64(mix64(chain, name_key.0), cw_bits | (ch_bits << 32));
         }
         Self {

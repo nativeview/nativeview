@@ -143,55 +143,65 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
             out.push(';');
         }
     }
+    let emit_patch_edge = |name: &str, len: nativeview_store::Length, clamp_non_neg: bool, out: &mut String| {
+        out.push_str(name);
+        if len.is_points() {
+            let v = canonical_f32(len.value());
+            crate::css::write_px(if clamp_non_neg { v.max(0.0) } else { v }, out);
+        } else {
+            write_compact_length(len, out);
+        }
+        out.push(';');
+    };
     let has_pt = prop_written(lm, Layout::PADDING_TOP);
     let has_pr = prop_written(lm, Layout::PADDING_RIGHT);
     let has_pb = prop_written(lm, Layout::PADDING_BOTTOM);
     let has_pl = prop_written(lm, Layout::PADDING_LEFT);
     let pad_logical =
         prop_written(lm, Layout::PADDING_INLINE_LOGICAL) && Layout::PADDING_INLINE_LOGICAL.get(lw);
-    if pad_logical {
-        if has_pt {
-            out.push_str("padding-top:");
-            crate::css::write_px(canonical_f32(Layout::PADDING_TOP.get(lw).value()).max(0.0), out);
-            out.push(';');
-        }
-        if has_pb {
-            out.push_str("padding-bottom:");
-            crate::css::write_px(canonical_f32(Layout::PADDING_BOTTOM.get(lw).value()).max(0.0), out);
-            out.push(';');
-        }
-        if has_pl {
-            out.push_str("padding-inline-start:");
-            crate::css::write_px(canonical_f32(Layout::PADDING_LEFT.get(lw).value()).max(0.0), out);
-            out.push(';');
-        }
-        if has_pr {
-            out.push_str("padding-inline-end:");
-            crate::css::write_px(canonical_f32(Layout::PADDING_RIGHT.get(lw).value()).max(0.0), out);
-            out.push(';');
-        }
-    } else if has_pt && has_pr && has_pb && has_pl {
+    let (pt, pr, pb, pl) = (
+        Layout::PADDING_TOP.get(lw),
+        Layout::PADDING_RIGHT.get(lw),
+        Layout::PADDING_BOTTOM.get(lw),
+        Layout::PADDING_LEFT.get(lw),
+    );
+    if !pad_logical
+        && has_pt
+        && has_pr
+        && has_pb
+        && has_pl
+        && pt.is_points()
+        && pr.is_points()
+        && pb.is_points()
+        && pl.is_points()
+    {
         write_override_edges(
             "padding",
             EdgeInsets {
-                top: Layout::PADDING_TOP.get(lw).value(),
-                right: Layout::PADDING_RIGHT.get(lw).value(),
-                bottom: Layout::PADDING_BOTTOM.get(lw).value(),
-                left: Layout::PADDING_LEFT.get(lw).value(),
+                top: pt.value(),
+                right: pr.value(),
+                bottom: pb.value(),
+                left: pl.value(),
             },
             out,
         );
     } else {
-        for (name, written, val) in [
-            ("padding-top:", has_pt, Layout::PADDING_TOP.get(lw).value()),
-            ("padding-right:", has_pr, Layout::PADDING_RIGHT.get(lw).value()),
-            ("padding-bottom:", has_pb, Layout::PADDING_BOTTOM.get(lw).value()),
-            ("padding-left:", has_pl, Layout::PADDING_LEFT.get(lw).value()),
+        for (name, written, len) in [
+            ("padding-top:", has_pt, pt),
+            (
+                if pad_logical { "padding-inline-end:" } else { "padding-right:" },
+                has_pr,
+                pr,
+            ),
+            ("padding-bottom:", has_pb, pb),
+            (
+                if pad_logical { "padding-inline-start:" } else { "padding-left:" },
+                has_pl,
+                pl,
+            ),
         ] {
             if written {
-                out.push_str(name);
-                crate::css::write_px(canonical_f32(val).max(0.0), out);
-                out.push(';');
+                emit_patch_edge(name, len, true, out);
             }
         }
     }
@@ -201,49 +211,49 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
     let has_ml = prop_written(lm, Layout::MARGIN_LEFT);
     let mar_logical =
         prop_written(lm, Layout::MARGIN_INLINE_LOGICAL) && Layout::MARGIN_INLINE_LOGICAL.get(lw);
-    if mar_logical {
-        if has_mt {
-            out.push_str("margin-top:");
-            crate::css::write_px(canonical_f32(Layout::MARGIN_TOP.get(lw).value()), out);
-            out.push(';');
-        }
-        if has_mb {
-            out.push_str("margin-bottom:");
-            crate::css::write_px(canonical_f32(Layout::MARGIN_BOTTOM.get(lw).value()), out);
-            out.push(';');
-        }
-        if has_ml {
-            out.push_str("margin-inline-start:");
-            crate::css::write_px(canonical_f32(Layout::MARGIN_LEFT.get(lw).value()), out);
-            out.push(';');
-        }
-        if has_mr {
-            out.push_str("margin-inline-end:");
-            crate::css::write_px(canonical_f32(Layout::MARGIN_RIGHT.get(lw).value()), out);
-            out.push(';');
-        }
-    } else if has_mt && has_mr && has_mb && has_ml {
+    let (mt, mr, mb, ml) = (
+        Layout::MARGIN_TOP.get(lw),
+        Layout::MARGIN_RIGHT.get(lw),
+        Layout::MARGIN_BOTTOM.get(lw),
+        Layout::MARGIN_LEFT.get(lw),
+    );
+    if !mar_logical
+        && has_mt
+        && has_mr
+        && has_mb
+        && has_ml
+        && mt.is_points()
+        && mr.is_points()
+        && mb.is_points()
+        && ml.is_points()
+    {
         write_override_edges(
             "margin",
             EdgeInsets {
-                top: Layout::MARGIN_TOP.get(lw).value(),
-                right: Layout::MARGIN_RIGHT.get(lw).value(),
-                bottom: Layout::MARGIN_BOTTOM.get(lw).value(),
-                left: Layout::MARGIN_LEFT.get(lw).value(),
+                top: mt.value(),
+                right: mr.value(),
+                bottom: mb.value(),
+                left: ml.value(),
             },
             out,
         );
     } else {
-        for (name, written, val) in [
-            ("margin-top:", has_mt, Layout::MARGIN_TOP.get(lw).value()),
-            ("margin-right:", has_mr, Layout::MARGIN_RIGHT.get(lw).value()),
-            ("margin-bottom:", has_mb, Layout::MARGIN_BOTTOM.get(lw).value()),
-            ("margin-left:", has_ml, Layout::MARGIN_LEFT.get(lw).value()),
+        for (name, written, len) in [
+            ("margin-top:", has_mt, mt),
+            (
+                if mar_logical { "margin-inline-end:" } else { "margin-right:" },
+                has_mr,
+                mr,
+            ),
+            ("margin-bottom:", has_mb, mb),
+            (
+                if mar_logical { "margin-inline-start:" } else { "margin-left:" },
+                has_ml,
+                ml,
+            ),
         ] {
             if written {
-                out.push_str(name);
-                crate::css::write_px(canonical_f32(val), out);
-                out.push(';');
+                emit_patch_edge(name, len, false, out);
             }
         }
     }

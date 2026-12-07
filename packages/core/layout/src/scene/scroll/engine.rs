@@ -9,7 +9,7 @@
 //! [`LaidOutScene::set_scroll_physics`](crate::LaidOutScene::set_scroll_physics).
 
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{OverscrollBehavior, Scroll, ScrollAxes};
+use nativeview_tables::tables::OverscrollBehavior;
 
 use super::ScrollOffsets;
 
@@ -153,15 +153,7 @@ pub trait ScrollBoundsLookup {
     fn scroll_bounds(&self, store: &NodeStore, node: NodeId) -> Option<(f32, f32, f32, f32)>;
 
     /// Returns `(allow_x, allow_y)` permitted scroll axes for `node` through the scene style cascade.
-    #[inline]
-    fn scroll_axes_allow(&self, store: &NodeStore, node: NodeId) -> (bool, bool) {
-        match store.try_row::<Scroll>(node).map(|s| s.axes()) {
-            Some(ScrollAxes::Vertical) => (false, true),
-            Some(ScrollAxes::Horizontal) => (true, false),
-            Some(ScrollAxes::Both) => (true, true),
-            Some(ScrollAxes::None) | None => (false, false),
-        }
-    }
+    fn scroll_axes_allow(&self, store: &NodeStore, node: NodeId) -> (bool, bool);
 
     /// Returns `true` when `node` is an open top-layer overlay root whose scroll chain must not
     /// cross into DOM ancestors behind it.

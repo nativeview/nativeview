@@ -526,8 +526,8 @@ pub fn write_store_node_css_scoped(
             write_compact_length(l.column_gap(), out);
             out.push(';');
         }
-        let emit_edge = |prop: &str, len: Length, out: &mut String| {
-            if !len.is_auto() && len.value() != 0.0 {
+        let emit_edge = |prop: &str, len: Length, allow_auto: bool, out: &mut String| {
+            if (allow_auto && len.is_auto()) || (!len.is_auto() && len.value() != 0.0) {
                 out.push_str(prop);
                 write_compact_length(len, out);
                 out.push(';');
@@ -535,11 +535,11 @@ pub fn write_store_node_css_scoped(
         };
         let px = |len: Length| if len.is_points() { len.value() } else { 0.0 };
         let pad_lens = [l.padding_top(), l.padding_right(), l.padding_bottom(), l.padding_left()];
-        if l.padding_inline_logical() || pad_lens.iter().any(|x| x.is_container_relative() || x.is_percent()) {
-            emit_edge("padding-top:", pad_lens[0], out);
-            emit_edge("padding-bottom:", pad_lens[2], out);
-            emit_edge(if l.padding_inline_logical() { "padding-inline-start:" } else { "padding-left:" }, pad_lens[3], out);
-            emit_edge(if l.padding_inline_logical() { "padding-inline-end:" } else { "padding-right:" }, pad_lens[1], out);
+        if l.padding_inline_logical() || pad_lens.iter().any(|x| !x.is_points()) {
+            emit_edge("padding-top:", pad_lens[0], false, out);
+            emit_edge("padding-bottom:", pad_lens[2], false, out);
+            emit_edge(if l.padding_inline_logical() { "padding-inline-start:" } else { "padding-left:" }, pad_lens[3], false, out);
+            emit_edge(if l.padding_inline_logical() { "padding-inline-end:" } else { "padding-right:" }, pad_lens[1], false, out);
         } else {
             let pad = EdgeInsets { top: px(pad_lens[0]), right: px(pad_lens[1]), bottom: px(pad_lens[2]), left: px(pad_lens[3]) };
             if pad.top != 0.0 || pad.right != 0.0 || pad.bottom != 0.0 || pad.left != 0.0 {
@@ -549,37 +549,18 @@ pub fn write_store_node_css_scoped(
             }
         }
         let mar_lens = [l.margin_top(), l.margin_right(), l.margin_bottom(), l.margin_left()];
-        let mar = EdgeInsets { top: px(mar_lens[0]), right: px(mar_lens[1]), bottom: px(mar_lens[2]), left: px(mar_lens[3]) };
-        if mar_lens.iter().any(|x| x.is_container_relative() || x.is_percent()) {
-            emit_edge("margin-top:", mar_lens[0], out);
-            emit_edge("margin-bottom:", mar_lens[2], out);
-            emit_edge(if l.margin_inline_logical() { "margin-inline-start:" } else { "margin-left:" }, mar_lens[3], out);
-            emit_edge(if l.margin_inline_logical() { "margin-inline-end:" } else { "margin-right:" }, mar_lens[1], out);
-        } else if l.margin_inline_logical() {
-            if mar.top != 0.0 {
-                out.push_str("margin-top:");
-                crate::css::write_px(mar.top, out);
+        if l.margin_inline_logical() || mar_lens.iter().any(|x| !x.is_points()) {
+            emit_edge("margin-top:", mar_lens[0], true, out);
+            emit_edge("margin-bottom:", mar_lens[2], true, out);
+            emit_edge(if l.margin_inline_logical() { "margin-inline-start:" } else { "margin-left:" }, mar_lens[3], true, out);
+            emit_edge(if l.margin_inline_logical() { "margin-inline-end:" } else { "margin-right:" }, mar_lens[1], true, out);
+        } else {
+            let mar = EdgeInsets { top: px(mar_lens[0]), right: px(mar_lens[1]), bottom: px(mar_lens[2]), left: px(mar_lens[3]) };
+            if mar.top != 0.0 || mar.right != 0.0 || mar.bottom != 0.0 || mar.left != 0.0 {
+                out.push_str("margin:");
+                write_compact_edges(mar, out);
                 out.push(';');
             }
-            if mar.bottom != 0.0 {
-                out.push_str("margin-bottom:");
-                crate::css::write_px(mar.bottom, out);
-                out.push(';');
-            }
-            if mar.left != 0.0 {
-                out.push_str("margin-inline-start:");
-                crate::css::write_px(mar.left, out);
-                out.push(';');
-            }
-            if mar.right != 0.0 {
-                out.push_str("margin-inline-end:");
-                crate::css::write_px(mar.right, out);
-                out.push(';');
-            }
-        } else if mar.top != 0.0 || mar.right != 0.0 || mar.bottom != 0.0 || mar.left != 0.0 {
-            out.push_str("margin:");
-            write_compact_edges(mar, out);
-            out.push(';');
         }
     }
 

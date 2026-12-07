@@ -31,6 +31,12 @@ pub fn is_valid_container_name(name: &str) -> bool {
         && !name.eq_ignore_ascii_case("and")
         && !name.eq_ignore_ascii_case("not")
         && !name.eq_ignore_ascii_case("or")
+        && !name.eq_ignore_ascii_case("initial")
+        && !name.eq_ignore_ascii_case("inherit")
+        && !name.eq_ignore_ascii_case("unset")
+        && !name.eq_ignore_ascii_case("revert")
+        && !name.eq_ignore_ascii_case("revert-layer")
+        && !name.eq_ignore_ascii_case("default")
 }
 
 /// Deterministic `Key64` of a valid `container-name` (`Key64(0)` when empty or invalid).

@@ -242,3 +242,39 @@ fn named_containers_and_container_units_emit_valid_injection_free_css() {
     );
     assert!(css.contains("{width:75cqw;opacity:0.8;}"), "{css}");
 }
+
+#[test]
+fn container_patch_edges_and_base_auto_margins_emit_exact_units() {
+    let mut patch = RowPatch::new();
+    patch.set(Layout::PADDING_LEFT, Length::cqi(10.0));
+    patch.set(Layout::PADDING_RIGHT, Length::percent(4.0));
+    patch.set(Layout::MARGIN_TOP, Length::cqb(5.0));
+    patch.set(Layout::MARGIN_LEFT, Length::AUTO);
+    let mut words = Vec::new();
+    assert!(patch.write_words(&mut words));
+    let mut decls = String::new();
+    write_row_patch_view_decls(
+        nativeview_store::RowPatchView::from_validated_words(&words),
+        None,
+        &mut decls,
+    );
+    assert_eq!(
+        decls,
+        "padding-right:4%;padding-left:10cqi;margin-top:5cqb;margin-left:auto;"
+    );
+
+    // Base row combining `cqb` margin with `margin: auto` must preserve `auto`.
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let box_node = tx.create();
+    tx.set_children(NodeId::ROOT, &[box_node]);
+    tx.edit::<Layout>(box_node)
+        .margin_top(Length::cqb(5.0))
+        .margin_left(Length::AUTO)
+        .margin_right(Length::AUTO);
+    tx.commit_into(&mut ChangeSet::default());
+    let css = WebBackend::new().render_ssr(&store).style_css;
+    assert!(css.contains("margin-top:5cqb;"), "{css}");
+    assert!(css.contains("margin-left:auto;"), "{css}");
+    assert!(css.contains("margin-right:auto;"), "{css}");
+}
