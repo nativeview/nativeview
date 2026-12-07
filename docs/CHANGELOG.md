@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.12: `backends/swiftui` `webview`/`video` Overlays (`L3`), `hosts/web-shell` Decoupling (`L3`), & Linux/Windows `linking` Inbound Hooks
+
+- **`packages/backends/swiftui` (`L2` → `L3`), `packages/modules/{webview,video}/swiftui`, & `packages/packs/standard-swift`**:
+  - Extracted reusable `NvClippedOverlayHost` + `NvOverlayGeometry` (`packages/backends/swiftui/Sources/NativeViewSwiftUI/ClippedOverlayHost.swift`) sharing scroll-clip offsetting, true border-box corner-radius clamping, and crisp foreground-child/border compositing across `blur`, `webview`, and `video` (deduplicating `NvBlurForegroundCanvas` from `packages/modules/blur/swiftui`).
+  - Added Swift-6-strict `NativeViewWebViewSwiftUI` (`NvWebViewOverlayComponent` / `NvWebViewHostView`, driven by generated `NvWebviewTables.WebView` and `NativeViewWebViewAppleCore` `WKWebView` sessions) and `NativeViewVideoSwiftUI` (`NvVideoOverlayComponent`, driven by generated `NvVideoTables.VideoPlayer` and `NativeViewVideoAppleCore` `NvAppleVideoPlayerView` / `AVPlayerLayer` + `NativeViewMediaFit` sampling), wired both into `packages/packs/standard-swift` (`NvStandardComponents`: 7 paint + 4 overlay = 11), and verified live macOS `NSHostingView` mount/update/clip/child-z-order/detach tests + iOS Simulator `xcodebuild` `-warnings-as-errors` builds.
+
+---
+
 ## Wave 3.10: `backends/flutter` Live Keyboard/IME E2E & Benchmarks (`L3`), `modules/motion` C-ABI Hook & Reduced-Motion (`L3`), `tools/scaffold` All-Host Roundtrip (`L3`), & DRY Baseline Elimination
 
 - **`packages/modules/motion` (`L2` → `L3`) — module-free C-ABI tick-hook plugin & OS `prefers-reduced-motion` forwarding across all native hosts**:

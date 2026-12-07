@@ -52,14 +52,15 @@ public enum NvSceneRenderer {
                              skipTextIds: skipTexts, displayScale: scale, asyncAllowed: asyncAllowed, into: &childCtx)
                 }
             }
-            if hasArea {
-                let bw = t.borderWidth(i)
-                if bw > 0, let border = color(t.borderColor(i)) {
-                    let inset = bw / 2, sr = rect.width > bw && rect.height > bw ? rect.insetBy(dx: inset, dy: inset) : rect
-                    ctx.stroke(radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset)) : Path(sr), with: .color(border), lineWidth: bw)
-                }
-            }
+            if hasArea { strokeBorder(t, i, rect: rect, radius: radius, into: &ctx) }
         }
+    }
+
+    private static func strokeBorder(_ t: NvRuntimeTables, _ i: Int, rect: CGRect, radius: CGFloat, into ctx: inout GraphicsContext) {
+        let bw = t.borderWidth(i)
+        guard bw > 0, let border = color(t.borderColor(i)) else { return }
+        let inset = bw / 2, sr = rect.width > bw && rect.height > bw ? rect.insetBy(dx: inset, dy: inset) : rect
+        ctx.stroke(radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset)) : Path(sr), with: .color(border), lineWidth: bw)
     }
 
     /// Paints node `i` and its paint-ordered descendants (shared by Pass 1 and top-layer Pass 2).
@@ -77,12 +78,7 @@ public enum NvSceneRenderer {
         guard !t.isDisplayNone(i) else { return }
         let opacity = t.opacity(i)
         guard opacity > 0, let id = t.scene.nodeId(at: i) else { return }
-        let visible: Bool
-        switch t.visibility(i) {
-        case .visible: visible = true
-        case .hidden: visible = false
-        case .inherit: visible = inheritedVisible
-        }
+        let visible: Bool = switch t.visibility(i) { case .visible: true; case .hidden: false; case .inherit: inheritedVisible }
         var ctx = context
         if opacity < 1 { ctx.opacity *= opacity }
 
@@ -115,14 +111,7 @@ public enum NvSceneRenderer {
             } else if let text = t.text(i), !text.isEmpty {
                 if !skipTextIds.contains(id) { drawText(text, style: t.textStyle(i), in: rect, into: &ctx) }
             }
-            if !overlayOwnsChildren {
-                let bw = t.borderWidth(i)
-                if bw > 0, let border = color(t.borderColor(i)) {
-                    let inset = bw / 2
-                    let sr = rect.width > bw && rect.height > bw ? rect.insetBy(dx: inset, dy: inset) : rect
-                    ctx.stroke(radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset)) : Path(sr), with: .color(border), lineWidth: bw)
-                }
-            }
+            if !overlayOwnsChildren { strokeBorder(t, i, rect: rect, radius: radius, into: &ctx) }
         }
 
         let children = overlayOwnsChildren ? [] : t.paintOrderedChildren(i)
@@ -150,24 +139,15 @@ public enum NvSceneRenderer {
             if ow.isFinite && ow > 0, let oc = color(t.outlineColor(i)),
                rect.origin.x.isFinite && rect.origin.y.isFinite && rect.width.isFinite && rect.height.isFinite
             {
-                let rawOff = t.outlineOffset(i)
-                let off = rawOff.isFinite ? rawOff : 0
-                let outset = off + ow
-                let mid = off + ow / 2
-                let ox = rect.origin.x - mid
-                let oy = rect.origin.y - mid
-                let sw = rect.width + 2 * mid
-                let sh = rect.height + 2 * mid
+                let rawOff = t.outlineOffset(i), off = rawOff.isFinite ? rawOff : 0, outset = off + ow, mid = off + ow / 2
+                let ox = rect.origin.x - mid, oy = rect.origin.y - mid, sw = rect.width + 2 * mid, sh = rect.height + 2 * mid
                 if outset.isFinite && (rect.origin.x - outset).isFinite && (rect.origin.y - outset).isFinite
                     && (rect.width + 2 * outset).isFinite && (rect.height + 2 * outset).isFinite
                     && mid.isFinite && ox.isFinite && oy.isFinite && sw.isFinite && sh.isFinite && sw > 0 && sh > 0
                 {
                     let oRect = CGRect(x: ox, y: oy, width: sw, height: sh)
                     let oRadius = radius > 0 ? min(max(0, radius + mid), min(sw, sh) / 2) : 0
-                    if oRadius.isFinite {
-                        let path = oRadius > 0 ? Path(roundedRect: oRect, cornerRadius: oRadius) : Path(oRect)
-                        ctx.stroke(path, with: .color(oc), lineWidth: ow)
-                    }
+                    if oRadius.isFinite { ctx.stroke(oRadius > 0 ? Path(roundedRect: oRect, cornerRadius: oRadius) : Path(oRect), with: .color(oc), lineWidth: ow) }
                 }
             }
         }
@@ -175,15 +155,8 @@ public enum NvSceneRenderer {
 
     public static func swiftUIWeight(_ w: UInt16) -> Font.Weight {
         switch w {
-        case ..<150: return .ultraLight
-        case ..<250: return .thin
-        case ..<350: return .light
-        case ..<450: return .regular
-        case ..<550: return .medium
-        case ..<650: return .semibold
-        case ..<750: return .bold
-        case ..<850: return .heavy
-        default: return .black
+        case ..<150: .ultraLight; case ..<250: .thin; case ..<350: .light; case ..<450: .regular
+        case ..<550: .medium; case ..<650: .semibold; case ..<750: .bold; case ..<850: .heavy; default: .black
         }
     }
 

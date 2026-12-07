@@ -5,7 +5,10 @@ let osModules = [
     "clipboard", "filesystem", "secure-store", "linking", "system-env",
     "haptics", "desktop-menu", "camera", "app-scene",
 ]
-let visualModules = ["media-fit", "svg", "image", "toggle", "gauge", "progress", "date-text", "charts", "text-input", "blur"]
+let visualModules = [
+    "media-fit", "svg", "image", "toggle", "gauge", "progress", "date-text", "charts",
+    "text-input", "blur", "webview", "video",
+]
 
 let sharedTargetDeps: [Target.Dependency] = [
     .product(name: "NativeViewSwiftUI", package: "swiftui"),
@@ -33,6 +36,8 @@ let sharedTargetDeps: [Target.Dependency] = [
     .product(name: "NativeViewChartsSwiftUI", package: "charts"),
     .product(name: "NativeViewTextInputSwiftUI", package: "text-input"),
     .product(name: "NativeViewBlurSwiftUI", package: "blur"),
+    .product(name: "NativeViewWebViewSwiftUI", package: "webview"),
+    .product(name: "NativeViewVideoSwiftUI", package: "video"),
 ]
 
 let testOnlyVisualAppleDeps: [Target.Dependency] = [
@@ -48,6 +53,12 @@ let testOnlyVisualAppleDeps: [Target.Dependency] = [
     .product(name: "NativeViewChartsApple", package: "charts"),
     .product(name: "NativeViewTextInputApple", package: "text-input"),
     .product(name: "NativeViewBlurApple", package: "blur"),
+    .product(name: "NativeViewWebViewApple", package: "webview"),
+    .product(name: "NativeViewWebViewAppleCore", package: "webview"),
+    .product(name: "WebviewHybridAbi", package: "webview"),
+    .product(name: "NativeViewVideoApple", package: "video"),
+    .product(name: "NativeViewVideoAppleCore", package: "video"),
+    .product(name: "VideoHybridAbi", package: "video"),
 ]
 
 let package = Package(

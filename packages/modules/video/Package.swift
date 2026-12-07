@@ -6,6 +6,7 @@ import PackageDescription
 let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 for generated in [
     "apple/Sources/NativeViewVideoApple/VideoHybridSpec.generated.swift",
+    "apple/Sources/NativeViewVideoApple/NvVideoTables.generated.swift",
 ] where !FileManager.default.fileExists(atPath: packageDir.appendingPathComponent(generated).path) {
     fatalError("\(generated) is missing: run `cargo run --locked -p nativeview-cli -- codegen abi` from the repository root")
 }
@@ -17,9 +18,13 @@ let package = Package(
         .library(name: "VideoHybridAbi", targets: ["VideoHybridAbi"]),
         .library(name: "NativeViewVideoAppleCore", targets: ["NativeViewVideoAppleCore"]),
         .library(name: "NativeViewVideoApple", targets: ["NativeViewVideoApple"]),
+        .library(name: "NativeViewVideoSwiftUI", targets: ["NativeViewVideoSwiftUI"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
+        .package(path: "../media-fit"),
+        .package(path: "../../backends/swiftui"),
+        .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
         .target(
@@ -54,6 +59,18 @@ let package = Package(
             ],
             path: "apple/Sources/NativeViewVideoApple"
         ),
+        .target(
+            name: "NativeViewVideoSwiftUI",
+            dependencies: [
+                "NativeViewVideoApple",
+                "NativeViewVideoAppleCore",
+                .product(name: "NativeViewMediaFit", package: "media-fit"),
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
+            path: "swiftui/Sources/NativeViewVideoSwiftUI"
+        ),
         .testTarget(
             name: "NativeViewVideoAppleTests",
             dependencies: [
@@ -65,6 +82,21 @@ let package = Package(
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
             path: "apple/Tests/NativeViewVideoAppleTests"
+        ),
+        .testTarget(
+            name: "NativeViewVideoSwiftUITests",
+            dependencies: [
+                "NativeViewVideoSwiftUI",
+                "NativeViewVideoApple",
+                "NativeViewVideoAppleCore",
+                "VideoHybridAbi",
+                .product(name: "NativeViewMediaFit", package: "media-fit"),
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+            ],
+            path: "swiftui/Tests/NativeViewVideoSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

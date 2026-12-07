@@ -24,8 +24,19 @@ import NativeViewTextInputApple
 import NativeViewTextInputSwiftUI
 import NativeViewToggleApple
 import NativeViewToggleSwiftUI
+import NativeViewVideoApple
+import NativeViewVideoAppleCore
+import NativeViewVideoSwiftUI
+import NativeViewWebViewApple
+import NativeViewWebViewAppleCore
+import NativeViewWebViewSwiftUI
 import SwiftUI
 import XCTest
+
+#if os(macOS)
+import AppKit
+import WebKit
+#endif
 
 final class NvStandardComponentsTests: XCTestCase {
     override func setUp() {
@@ -33,15 +44,15 @@ final class NvStandardComponentsTests: XCTestCase {
         NvSwiftUISceneDouble.shared.reset()
     }
 
-    func testStandardComponentsRegistersAllNineComponents() {
+    func testStandardComponentsRegistersAllElevenComponents() {
         let registry = NvStandardComponents.makeRegistry()
         XCTAssertEqual(registry.paintCount, 7)
-        XCTAssertEqual(registry.overlayCount, 2)
-        XCTAssertEqual(registry.count, 9)
+        XCTAssertEqual(registry.overlayCount, 4)
+        XCTAssertEqual(registry.count, 11)
         NvStandardComponents.register(on: registry)
         XCTAssertEqual(registry.paintCount, 7)
-        XCTAssertEqual(registry.overlayCount, 2)
-        XCTAssertEqual(registry.count, 9)
+        XCTAssertEqual(registry.overlayCount, 4)
+        XCTAssertEqual(registry.count, 11)
     }
 
     @MainActor
@@ -123,6 +134,112 @@ final class NvStandardComponentsTests: XCTestCase {
         let redOutside = nvCountPixels(cg, in: CGRect(x: 2, y: 2, width: 12, height: 12)) { r, _, b, _ in r > 180 && b < 60 }
         XCTAssertGreaterThan(redOutside, 100, "backdrop outside blur bounds stays red")
     }
+
+    #if os(macOS)
+    @MainActor
+    private static func findViews<T: NSView>(_ type: T.Type, in root: NSView) -> [T] {
+        var out: [T] = []
+        if let hit = root as? T { out.append(hit) }
+        for sub in root.subviews { out.append(contentsOf: findViews(type, in: sub)) }
+        return out
+    }
+
+    @MainActor
+    func testStandardComponentsMountsWebViewAndVideoLiveInHostingView() throws {
+        let _ = NSApplication.shared
+        let d = NvSwiftUISceneDouble.shared
+        let webHost = AppleWebViewHost(isolated: false)
+        let videoHost = AppleVideoHost(isolated: false)
+        let surface = NvSurfaceToken(surface_id: 56, reload_gen: 1)
+        let webSid = try webHost.createSession(
+            surface: surface,
+            config: WebViewConfig(initialUrl: "about:blank", allowsBackForward: true, javascriptEnabled: true, userAgent: nil)
+        )
+        let vidSid = try videoHost.createSession(
+            surface: surface,
+            config: VideoPlayerConfig(
+                sourceUri: "https://example.com/demo.mp4", autoplay: false, muted: true,
+                looping: false, allowBackgroundAudio: false, volume: 0.5, playbackRate: 1.0, progressIntervalMs: 0
+            )
+        )
+        defer {
+            try? webHost.closeSession(surface: surface, sessionId: webSid)
+            try? videoHost.closeSession(surface: surface, sessionId: vidSid)
+        }
+
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 420, height: 200))
+        let wvNode = d.addNode(parent: root, rect: CGRect(x: 10, y: 10, width: 190, height: 180))
+        let vidNode = d.addNode(parent: root, rect: CGRect(x: 210, y: 10, width: 190, height: 180))
+        d.setChildren(root, [wvNode, vidNode])
+        d.edit(NvTables.Visual.key, words: NvTables.Visual.words, sparse: false, defaults: NvTables.Visual.defaults, wvNode) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.borderRadius, Float(12).bitPattern)
+        }
+        d.edit(NvTables.Visual.key, words: NvTables.Visual.words, sparse: false, defaults: NvTables.Visual.defaults, vidNode) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.borderRadius, Float(10).bitPattern)
+        }
+        d.edit(
+            NvWebviewTables.WebView.key, words: NvWebviewTables.WebView.words,
+            sparse: true, defaults: NvWebviewTables.WebView.defaults, wvNode, primary: true
+        ) {
+            NvSwiftUISceneDouble.put(&$0, NvWebviewTables.WebView.sessionId, webSid)
+            NvSwiftUISceneDouble.put(&$0, NvWebviewTables.WebView.scrollable, 1)
+        }
+        d.edit(
+            NvVideoTables.VideoPlayer.key, words: NvVideoTables.VideoPlayer.words,
+            sparse: true, defaults: NvVideoTables.VideoPlayer.defaults, vidNode, primary: true
+        ) {
+            NvSwiftUISceneDouble.put(&$0, NvVideoTables.VideoPlayer.sessionId, vidSid)
+            NvSwiftUISceneDouble.put(&$0, NvVideoTables.VideoPlayer.fit, NvVideoResizeMode.cover.rawValue)
+            NvSwiftUISceneDouble.put(&$0, NvVideoTables.VideoPlayer.controls, 0)
+            NvSwiftUISceneDouble.put(&$0, NvVideoTables.VideoPlayer.sampling, NvImageSampling.nearest.rawValue)
+        }
+
+        let controller = try d.makeController(surfaceId: 56, components: NvStandardComponents.makeRegistry())
+        controller.store.sync()
+
+        XCTAssertEqual(controller.store.webViews().count, 1)
+        XCTAssertEqual(controller.store.webViews()[0].props.sessionId, webSid)
+        XCTAssertEqual(controller.store.videoPlayers().count, 1)
+        XCTAssertEqual(controller.store.videoPlayers()[0].props.sessionId, vidSid)
+        XCTAssertEqual(controller.store.videoPlayers()[0].props.fit, .cover)
+
+        let hosting = NSHostingView(rootView: NvSceneCanvasView(controller: controller))
+        hosting.frame = CGRect(x: 0, y: 0, width: 420, height: 200)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 420, height: 200),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+
+        let wvHosts = Self.findViews(NvWebViewHostView.self, in: hosting)
+        XCTAssertEqual(wvHosts.count, 1)
+        XCTAssertEqual(wvHosts[0].nvSessionId, webSid)
+        XCTAssertTrue(wvHosts[0].nvAttached)
+        XCTAssertEqual(Self.findViews(WKWebView.self, in: hosting).count, 1)
+        XCTAssertTrue(try webHost.navigationState(surface: surface, sessionId: webSid).attached)
+
+        let vidViews = Self.findViews(NvAppleVideoPlayerView.self, in: hosting)
+        XCTAssertEqual(vidViews.count, 1)
+        XCTAssertEqual(vidViews[0].nvSessionId, vidSid)
+        XCTAssertNotNil(vidViews[0].nvPlayerLayer.player)
+        XCTAssertEqual(vidViews[0].nvPlayerLayer.videoGravity, .resizeAspectFill)
+        XCTAssertEqual(vidViews[0].nvPlayerLayer.minificationFilter, .nearest)
+
+        // Unmount both nodes cleanly.
+        d.setChildren(root, [])
+        d.frameId += 1
+        controller.store.sync()
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+
+        XCTAssertTrue(Self.findViews(NvWebViewHostView.self, in: hosting).isEmpty)
+        XCTAssertTrue(Self.findViews(NvAppleVideoPlayerView.self, in: hosting).isEmpty)
+        XCTAssertFalse(try webHost.navigationState(surface: surface, sessionId: webSid).attached)
+        window.contentView = nil
+    }
+    #endif
 
     @MainActor
     func testStandardComponentsEndToEndSvgRenderingAndPostInitRegistration() throws {

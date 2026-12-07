@@ -160,6 +160,8 @@ public final class AppleWebViewHost: HybridWebViewHost, @unchecked Sendable {
         }
     }
 
+    public var registryRef: OpaquePointer { registry }
+
     public func setEventSink(_ sink: NvDirectEventSink) {
         sinkBox.set(sink)
         if sink.emit_fn != nil {

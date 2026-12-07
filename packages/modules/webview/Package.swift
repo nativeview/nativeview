@@ -7,6 +7,7 @@ import PackageDescription
 let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 for generated in [
     "apple/Sources/NativeViewWebViewApple/WebviewHybridSpec.generated.swift",
+    "apple/Sources/NativeViewWebViewApple/NvWebviewTables.generated.swift",
     "cxx/include/nv/webview/nv_webview_policy.generated.h",
 ] where !FileManager.default.fileExists(atPath: packageDir.appendingPathComponent(generated).path) {
     fatalError("\(generated) is missing: run `cargo run --locked -p nativeview-cli -- codegen abi` from the repository root")
@@ -19,9 +20,12 @@ let package = Package(
         .library(name: "WebviewHybridAbi", targets: ["WebviewHybridAbi"]),
         .library(name: "NativeViewWebViewAppleCore", targets: ["NativeViewWebViewAppleCore"]),
         .library(name: "NativeViewWebViewApple", targets: ["NativeViewWebViewApple"]),
+        .library(name: "NativeViewWebViewSwiftUI", targets: ["NativeViewWebViewSwiftUI"]),
     ],
     dependencies: [
         .package(path: "../../core/host-swift"),
+        .package(path: "../../backends/swiftui"),
+        .package(path: "../../tools/test-support/swift"),
     ],
     targets: [
         .target(
@@ -53,6 +57,31 @@ let package = Package(
                 .product(name: "NativeViewHostAbi", package: "host-swift"),
             ],
             path: "apple/Sources/NativeViewWebViewApple"
+        ),
+        .target(
+            name: "NativeViewWebViewSwiftUI",
+            dependencies: [
+                "NativeViewWebViewApple",
+                "NativeViewWebViewAppleCore",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
+            ],
+            path: "swiftui/Sources/NativeViewWebViewSwiftUI"
+        ),
+        .testTarget(
+            name: "NativeViewWebViewSwiftUITests",
+            dependencies: [
+                "NativeViewWebViewSwiftUI",
+                "NativeViewWebViewApple",
+                "NativeViewWebViewAppleCore",
+                "WebviewHybridAbi",
+                .product(name: "NativeViewSwiftUI", package: "swiftui"),
+                .product(name: "NativeViewHost", package: "host-swift"),
+                .product(name: "CNvAbi", package: "host-swift"),
+                .product(name: "NativeViewSwiftUITestSupport", package: "swift"),
+            ],
+            path: "swiftui/Tests/NativeViewWebViewSwiftUITests"
         ),
     ],
     swiftLanguageModes: [.v6]

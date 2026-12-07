@@ -109,31 +109,6 @@ private struct NvPlatformBlurView: UIViewRepresentable {
 }
 #endif
 
-#if !os(watchOS)
-private struct NvBlurForegroundCanvas: View {
-    @ObservedObject var store: NvSceneStore
-    let nodeId: NodeId
-    @Environment(\.displayScale) private var displayScale
-
-    var body: some View {
-        let rev = (store.frameId, store.componentRevision, store.paintRevision)
-        let scale = displayScale
-        Canvas { context, _ in
-            _ = rev
-            NvSceneRenderer.drawOverlayChildren(
-                of: nodeId,
-                store: store,
-                displayScale: scale,
-                asyncAllowed: true,
-                into: &context
-            )
-        }
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
-    }
-}
-#endif
-
 /// Opt-in SwiftUI `NvSwiftUIOverlayComponent` realizing `nv.blur_surface`
 /// (`NvBlurTables.BlurSurface.key`): mounts native AppKit `NSVisualEffectView` / UIKit
 /// `UIVisualEffectView` via `NativeViewBlurAppleCore` on macOS/iOS/tvOS/visionOS, paints its
@@ -167,8 +142,8 @@ public final class NvBlurOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
         let clipped = visibleClip.map { borderBox.intersection($0) } ?? borderBox
         guard !clipped.isNull, clipped.width > 0, clipped.height > 0 else { return nil }
         let props = NvBlurSurfaceProps.decode(table: table, row: rowIndex)
-        let radius = NvBlurMaterial.clampCornerRadius(tables.borderRadius(nodeIndex), in: borderBox.size)
-        let hasForeground = !tables.paintOrderedChildren(nodeIndex).isEmpty || tables.borderWidth(nodeIndex) > 0
+        let radius = NvOverlayGeometry.clampedCornerRadius(tables.borderRadius(nodeIndex), in: borderBox.size)
+        let hasForeground = NvOverlayGeometry.hasForegroundContent(tables: tables, nodeIndex: nodeIndex)
         let payload = NvBlurSurfaceDescriptor(
             id: nodeId,
             frame: borderBox,
@@ -221,28 +196,19 @@ public final class NvBlurOverlayComponent: NvSwiftUIOverlayComponent, Sendable {
         guard let desc = descriptor.payload(as: NvBlurSurfaceDescriptor.self) else {
             return AnyView(EmptyView())
         }
-        let outer = desc.visibleClip.map { desc.frame.intersection($0) } ?? desc.frame
-        let dx = desc.frame.minX - outer.minX
-        let dy = desc.frame.minY - outer.minY
         return AnyView(
-            Color.clear
-                .frame(width: outer.width, height: outer.height)
-                .overlay(alignment: .topLeading) {
-                    ZStack(alignment: .topLeading) {
-                        NvPlatformBlurView(descriptor: desc)
-                            .frame(width: desc.frame.width, height: desc.frame.height)
-                            .clipShape(RoundedRectangle(cornerRadius: desc.cornerRadius))
-                        if desc.hasForegroundContent {
-                            NvBlurForegroundCanvas(store: controller.store, nodeId: desc.id)
-                                .frame(width: desc.frame.width, height: desc.frame.height)
-                                .opacity(desc.baseOpacity)
-                        }
-                    }
-                    .offset(x: dx, y: dy)
-                }
-                .clipped()
-                .allowsHitTesting(false)
-                .id(desc.id)
+            NvClippedOverlayHost(
+                nodeId: desc.id,
+                frame: desc.frame,
+                visibleClip: desc.visibleClip,
+                cornerRadius: desc.cornerRadius,
+                store: controller.store,
+                hasForegroundContent: desc.hasForegroundContent,
+                foregroundOpacity: desc.baseOpacity,
+                allowsHitTesting: false
+            ) {
+                NvPlatformBlurView(descriptor: desc)
+            }
         )
         #endif
     }

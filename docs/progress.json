@@ -299,12 +299,9 @@
       },
       {
         "id": "swiftui",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Module-free Swift 6 C-ABI FFI SwiftUI backend + pluggable 128-slot NvSwiftUIPaintComponent & NvSwiftUIOverlayComponent registry + live NvSurfaceRepresentable with intrinsic size measurement, shared NativeViewAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, and passing macOS Swift 6 + iOS Simulator builds (all 7 visual PaintComponents, TextInput + BlurSurface overlays, and optional Apple Direct-FFI OS modules compose in packages/packs/standard-swift).",
-        "gaps": [
-          "Typed NvTable-driven SwiftUI native views remain to be wired onto webview/video Apple leaves (nv.blur_surface is wired via NativeViewBlurSwiftUI in standard-swift)."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Module-free Swift 6 C-ABI FFI SwiftUI backend + pluggable 128-slot NvSwiftUIPaintComponent & NvSwiftUIOverlayComponent registry + shared NvClippedOverlayHost + live NvSurfaceRepresentable with intrinsic size measurement, shared NativeViewAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, and passing macOS Swift 6 + iOS Simulator builds (all 7 visual PaintComponents, all 4 native overlays — TextInput, BlurSurface, WebView, VideoPlayer — and optional Apple Direct-FFI OS modules compose in packages/packs/standard-swift)."
       },
       {
         "id": "web",
