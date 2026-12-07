@@ -17,7 +17,7 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
     const setup = await evalJs(
       cdp,
       `(() => {
-        window.__nvNcDisconnected = 0;
+        window.__nvNativeCompDisconnected = 0;
         if (!customElements.get('nv-test-dial')) {
           class NvTestDial extends HTMLElement {
             constructor() {
@@ -25,7 +25,7 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
               this._propsLog = [];
             }
             disconnectedCallback() {
-              window.__nvNcDisconnected = (window.__nvNcDisconnected || 0) + 1;
+              window.__nvNativeCompDisconnected = (window.__nvNativeCompDisconnected || 0) + 1;
             }
             set nvProps(v) {
               this._propsLog.push(Array.from(v));
@@ -48,9 +48,9 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
           }
           customElements.define('nv-test-box', NvTestBox);
         }
-        if (window.__nvNcProbe) {
-          try { window.__nvNcProbe.destroy(); window.__nvNcProbe.free(); } catch {}
-          window.__nvNcProbe = null;
+        if (window.__nvNativeCompProbe) {
+          try { window.__nvNativeCompProbe.destroy(); window.__nvNativeCompProbe.free(); } catch {}
+          window.__nvNativeCompProbe = null;
         }
         document.getElementById(${JSON.stringify(MOUNT_ID)})?.remove();
         const root = document.createElement('div');
@@ -58,14 +58,14 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
         root.style.cssText = 'position:fixed;left:0;top:0;width:400px;height:240px;z-index:2147483647;background:#fff;';
         document.body.appendChild(root);
         const probe = new window.__nvWasmMod.NvNativeComponentWebProbe(${JSON.stringify(MOUNT_ID)});
-        window.__nvNcProbe = probe;
+        window.__nvNativeCompProbe = probe;
         const dialId = probe.dial_node_id();
         const missingId = probe.missing_node_id();
         const outerId = probe.outer_node_id();
         const innerId = probe.inner_node_id();
         const dialEl = root.querySelector('[data-nv-id="' + dialId + '"]');
         const missingEl = root.querySelector('[data-nv-id="' + missingId + '"]');
-        window.__nvNcInitialDialEl = dialEl;
+        window.__nvNativeCompInitialDialEl = dialEl;
         return {
           dialId,
           missingId,
@@ -106,11 +106,11 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
     const updated = await evalJs(
       cdp,
       `(() => {
-        window.__nvNcProbe.update_dial_props(99n, 'Gain', false);
+        window.__nvNativeCompProbe.update_dial_props(99n, 'Gain', false);
         const root = document.getElementById(${JSON.stringify(MOUNT_ID)});
-        const dialEl = root.querySelector('[data-nv-id="' + window.__nvNcProbe.dial_node_id() + '"]');
+        const dialEl = root.querySelector('[data-nv-id="' + window.__nvNativeCompProbe.dial_node_id() + '"]');
         return {
-          sameElement: dialEl === window.__nvNcInitialDialEl,
+          sameElement: dialEl === window.__nvNativeCompInitialDialEl,
           propsLog: dialEl?.propsLog ?? null,
         };
       })()`
@@ -131,9 +131,9 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
       cdp,
       `(() => {
         const root = document.getElementById(${JSON.stringify(MOUNT_ID)});
-        const dialEl = root.querySelector('[data-nv-id="' + window.__nvNcProbe.dial_node_id() + '"]');
-        const outerEl = root.querySelector('[data-nv-id="' + window.__nvNcProbe.outer_node_id() + '"]');
-        const innerEl = root.querySelector('[data-nv-id="' + window.__nvNcProbe.inner_node_id() + '"]');
+        const dialEl = root.querySelector('[data-nv-id="' + window.__nvNativeCompProbe.dial_node_id() + '"]');
+        const outerEl = root.querySelector('[data-nv-id="' + window.__nvNativeCompProbe.outer_node_id() + '"]');
+        const innerEl = root.querySelector('[data-nv-id="' + window.__nvNativeCompProbe.inner_node_id() + '"]');
         const payload = new Uint8Array(${JSON.stringify(payloadBytes)});
         const bodySeen = [];
         const onBody = (ev) => bodySeen.push(ev.detail?.name ?? null);
@@ -163,7 +163,7 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
         }
         return {
           bodySeen,
-          events: window.__nvNcProbe.take_custom_events().map(([node, name, data, bubbles]) => ({
+          events: window.__nvNativeCompProbe.take_custom_events().map(([node, name, data, bubbles]) => ({
             node,
             name,
             data: Array.from(data),
@@ -196,11 +196,11 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
     const cleared = await evalJs(
       cdp,
       `(() => {
-        window.__nvNcProbe.clear_dial_props();
+        window.__nvNativeCompProbe.clear_dial_props();
         const root = document.getElementById(${JSON.stringify(MOUNT_ID)});
-        const dialEl = root.querySelector('[data-nv-id="' + window.__nvNcProbe.dial_node_id() + '"]');
+        const dialEl = root.querySelector('[data-nv-id="' + window.__nvNativeCompProbe.dial_node_id() + '"]');
         return {
-          sameElement: dialEl === window.__nvNcInitialDialEl,
+          sameElement: dialEl === window.__nvNativeCompInitialDialEl,
           propsLog: dialEl?.propsLog ?? null,
         };
       })()`
@@ -210,7 +210,7 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
     assert.deepEqual(cleared.propsLog[2], [], "clearing props to None must pass empty Uint8Array");
 
     // Restore non-empty props before rename so recreated element verifies prop redelivery.
-    await evalJs(cdp, `window.__nvNcProbe.update_dial_props(99n, 'Gain', false)`);
+    await evalJs(cdp, `window.__nvNativeCompProbe.update_dial_props(99n, 'Gain', false)`);
 
     // Component rename transitions between registered Custom Element and unregistered placeholder,
     // adding/removing placeholder CSS and invoking disconnectedCallback on replacement.
@@ -218,18 +218,18 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
       cdp,
       `(() => {
         const root = document.getElementById(${JSON.stringify(MOUNT_ID)});
-        window.__nvNcProbe.rename_dial('UnknownNow');
-        const placeholder = root.querySelector('[data-nv-id="' + window.__nvNcProbe.dial_node_id() + '"]');
+        window.__nvNativeCompProbe.rename_dial('UnknownNow');
+        const placeholder = root.querySelector('[data-nv-id="' + window.__nvNativeCompProbe.dial_node_id() + '"]');
         const mid = {
           tag: placeholder?.tagName?.toLowerCase() ?? null,
           component: placeholder?.getAttribute('data-nv-component') ?? null,
           unregistered: placeholder?.hasAttribute('data-nv-unregistered') ?? null,
           text: placeholder?.textContent ?? null,
           style: placeholder?.getAttribute('style') ?? '',
-          disconnected: window.__nvNcDisconnected,
+          disconnected: window.__nvNativeCompDisconnected,
         };
-        window.__nvNcProbe.rename_dial('TestDial');
-        const restored = root.querySelector('[data-nv-id="' + window.__nvNcProbe.dial_node_id() + '"]');
+        window.__nvNativeCompProbe.rename_dial('TestDial');
+        const restored = root.querySelector('[data-nv-id="' + window.__nvNativeCompProbe.dial_node_id() + '"]');
         return {
           mid,
           restored: {
@@ -237,7 +237,7 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
             component: restored?.getAttribute('data-nv-component') ?? null,
             unregistered: restored?.hasAttribute('data-nv-unregistered') ?? null,
             style: restored?.getAttribute('style') ?? '',
-            recreated: restored !== window.__nvNcInitialDialEl,
+            recreated: restored !== window.__nvNativeCompInitialDialEl,
             propsLog: restored?.propsLog ?? null,
           },
         };
@@ -266,10 +266,10 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
       cdp,
       `(() => {
         const root = document.getElementById(${JSON.stringify(MOUNT_ID)});
-        window.__nvNcProbe.remove_dial();
+        window.__nvNativeCompProbe.remove_dial();
         return {
-          stillPresent: Boolean(root.querySelector('[data-nv-id="' + window.__nvNcProbe.dial_node_id() + '"]')),
-          disconnected: window.__nvNcDisconnected,
+          stillPresent: Boolean(root.querySelector('[data-nv-id="' + window.__nvNativeCompProbe.dial_node_id() + '"]')),
+          disconnected: window.__nvNativeCompDisconnected,
         };
       })()`
     );
@@ -281,11 +281,11 @@ export async function runNativeComponentWebSuite({ cdp, evalJs }) {
     await evalJs(
       cdp,
       `(() => {
-        if (window.__nvNcProbe) {
-          try { window.__nvNcProbe.destroy(); window.__nvNcProbe.free(); } catch {}
-          window.__nvNcProbe = null;
+        if (window.__nvNativeCompProbe) {
+          try { window.__nvNativeCompProbe.destroy(); window.__nvNativeCompProbe.free(); } catch {}
+          window.__nvNativeCompProbe = null;
         }
-        window.__nvNcInitialDialEl = null;
+        window.__nvNativeCompInitialDialEl = null;
         document.getElementById(${JSON.stringify(MOUNT_ID)})?.remove();
       })()`
     );
