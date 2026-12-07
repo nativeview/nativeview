@@ -8,7 +8,7 @@
 //! [`StudioPanel`] subscribes to the `style` domain; [`SyncCard`] to `sync` and
 //! [`TimeTravelCard`] to `inspector`, so telemetry ticks and history scrubs update only their card.
 
-use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_app::{DirectHostHandle, use_direct_host};
 use nativeview_style::TypedStyle;
 use nativeview_sync::RoomStatus;
@@ -39,23 +39,21 @@ fn segment_style(s: &StudioStyle, selected: bool) -> TypedStyle {
     s.compact_control(flex_dims(20.0), 2, s.m.pill_radius, Some(selected))
 }
 
-/// One group of mutually exclusive Studio toggle buttons (the active one exposes
-/// `aria-pressed="true"` and its >=3:1 accent boundary); pressing one updates the workspace and
-/// fires a selection haptic.
-fn option_row<T: Copy + PartialEq + 'static>(
+/// One flex row of mutually exclusive Studio toggle buttons (`role="button"` + `aria-pressed`,
+/// pointer press + keyboard `Enter`/`Space` activation + selection haptic).
+fn option_row_buttons<T: Copy + PartialEq + 'static>(
     choices: &'static [(T, &'static str, &'static str)],
     current: impl Fn() -> T + Copy + 'static,
     store: StudioStore,
     host: DirectHostHandle,
     set: fn(&mut WorkspaceState, T),
 ) -> impl View {
-    let mut group = Node::new()
-        .aria(AriaProps::new().role(AriaRole::Group))
-        .style(TypedStyle::new().width_pct(100.0).flex_row().gap(4.0));
+    let mut row = Node::new().style(TypedStyle::new().width_pct(100.0).flex_row().gap(4.0));
 
     for &(value, tid, label) in choices {
-        let h = host.clone();
-        group = group.child(
+        let h_press = host.clone();
+        let h_key = host.clone();
+        row = row.child(
             Node::new()
                 .test_id(tid)
                 .with(pressable_mod())
@@ -74,7 +72,15 @@ fn option_row<T: Copy + PartialEq + 'static>(
                 .on_press(move |_| {
                     store.update(|st| set(st, value));
                     let services = store.services();
-                    direct_host::haptic_selection(Some(&h), Some(services.slots()));
+                    direct_host::haptic_selection(Some(&h_press), Some(services.slots()));
+                })
+                .on_key(InteractionEvent::KeyDown, move |cx| {
+                    if matches!(cx.event().key(), "Enter" | " " | "Space") {
+                        cx.stop_propagation();
+                        store.update(|st| set(st, value));
+                        let services = store.services();
+                        direct_host::haptic_selection(Some(&h_key), Some(services.slots()));
+                    }
                 })
                 .child(Text(label).style(move || {
                     let s = use_studio_style();
@@ -83,7 +89,22 @@ fn option_row<T: Copy + PartialEq + 'static>(
         );
     }
 
-    group
+    row
+}
+
+/// One labeled `role="group"` of mutually exclusive Studio toggle buttons.
+fn option_group<T: Copy + PartialEq + 'static>(
+    group_label: &'static str,
+    choices: &'static [(T, &'static str, &'static str)],
+    current: impl Fn() -> T + Copy + 'static,
+    store: StudioStore,
+    host: DirectHostHandle,
+    set: fn(&mut WorkspaceState, T),
+) -> impl View {
+    Node::new()
+        .aria(AriaProps::new().role(AriaRole::Group).label(group_label))
+        .style(TypedStyle::new().width_pct(100.0).flex_col())
+        .child(option_row_buttons(choices, current, store, host, set))
 }
 
 const ACCENTS: &[(AccentTheme, &str, &str)] = &[
@@ -190,20 +211,26 @@ pub(crate) fn StudioPanel(mobile: bool) -> impl View {
                     "ACCENT",
                     style: move || text_style(use_studio_style().t.text.tertiary, 9.0),
                 );
-                {option_row(
-                    &ACCENTS[..2],
-                    move || store.style.with(|s| s.config.accent),
-                    store,
-                    h_acc1,
-                    WorkspaceState::set_accent,
-                )}
-                {option_row(
-                    &ACCENTS[2..],
-                    move || store.style.with(|s| s.config.accent),
-                    store,
-                    h_acc2,
-                    WorkspaceState::set_accent,
-                )}
+                Node(
+                    test_id: "studio-accent-group",
+                    aria: AriaProps::new().role(AriaRole::Group).label("Accent color"),
+                    style: TypedStyle::new().width_pct(100.0).flex_col().gap(3.0),
+                ) {
+                    {option_row_buttons(
+                        &ACCENTS[..2],
+                        move || store.style.with(|s| s.config.accent),
+                        store,
+                        h_acc1,
+                        WorkspaceState::set_accent,
+                    )}
+                    {option_row_buttons(
+                        &ACCENTS[2..],
+                        move || store.style.with(|s| s.config.accent),
+                        store,
+                        h_acc2,
+                        WorkspaceState::set_accent,
+                    )}
+                }
             }
 
             Card(
@@ -216,7 +243,8 @@ pub(crate) fn StudioPanel(mobile: bool) -> impl View {
                     "RADIUS (0 / 12 / 18)",
                     style: move || text_style(use_studio_style().t.text.tertiary, 9.0),
                 );
-                {option_row(
+                {option_group(
+                    "Corner radius",
                     RADII,
                     move || store.style.with(|s| s.config.radius),
                     store,
@@ -227,7 +255,8 @@ pub(crate) fn StudioPanel(mobile: bool) -> impl View {
                     "DENSITY",
                     style: move || text_style(use_studio_style().t.text.tertiary, 9.0),
                 );
-                {option_row(
+                {option_group(
+                    "Density",
                     DENSITIES,
                     move || store.style.with(|s| s.config.density),
                     store,
@@ -246,7 +275,8 @@ pub(crate) fn StudioPanel(mobile: bool) -> impl View {
                     "LAYOUT ENGINE",
                     style: move || text_style(use_studio_style().t.text.tertiary, 9.0),
                 );
-                {option_row(
+                {option_group(
+                    "Layout engine",
                     ENGINES,
                     move || store.style.with(|s| s.config.layout_engine),
                     store,

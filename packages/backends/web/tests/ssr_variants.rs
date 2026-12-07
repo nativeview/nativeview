@@ -464,35 +464,80 @@ fn round_trip_base_plus_overrides_equals_variant_for_every_node() {
         backend.set_css_class_naming(naming);
         backend.table_registry_mut().register(TintPlugin);
         let ssr = backend.render_ssr(store);
-        // Parse `@layer nv-s{ .cls{decls} ... }` class rules emitted by SSR.
-        let mut rest = ssr.style_css.as_str();
-        while let Some(dot) = rest.find('.') {
-            rest = &rest[dot + 1..];
-            let Some(brace) = rest.find('{') else { break };
-            let cls = rest[..brace].trim();
-            if cls.is_empty() || cls.contains([' ', '>', ',', ':', '@', '{', '}']) {
-                rest = &rest[brace + 1..];
-                continue;
-            }
-            let body = &rest[brace + 1..];
-            let (mut depth, mut end) = (1usize, None);
-            for (idx, b) in body.bytes().enumerate() {
-                match b {
-                    b'{' => depth += 1,
-                    b'}' => {
-                        depth -= 1;
-                        if depth == 0 {
-                            end = Some(idx);
+        // Walk top-level balanced CSS blocks inside `@layer nv-s { ... }` directly so decimal
+        // values like `0.5` inside skipped rules never fool a `.` scan.
+        fn parse_class_rules(css: &str, out: &mut BTreeMap<String, String>) {
+            let bytes = css.as_bytes();
+            let mut i = 0usize;
+            let mut quote = 0u8;
+            while i < bytes.len() {
+                let start = i;
+                let mut open = None;
+                while i < bytes.len() {
+                    let b = bytes[i];
+                    if quote != 0 {
+                        if b == quote && bytes.get(i.wrapping_sub(1)) != Some(&b'\\') {
+                            quote = 0;
+                        }
+                        i += 1;
+                        continue;
+                    }
+                    match b {
+                        b'"' | b'\'' => quote = b,
+                        b'{' => {
+                            open = Some(i);
+                            i += 1;
                             break;
                         }
+                        b';' => {
+                            i += 1;
+                            break;
+                        }
+                        _ => {}
                     }
-                    _ => {}
+                    i += 1;
+                }
+                let Some(brace) = open else { continue };
+                let prelude = css[start..brace].trim();
+                let body_start = i;
+                let mut depth = 1usize;
+                while i < bytes.len() && depth > 0 {
+                    let b = bytes[i];
+                    if quote != 0 {
+                        if b == quote && bytes.get(i.wrapping_sub(1)) != Some(&b'\\') {
+                            quote = 0;
+                        }
+                        i += 1;
+                        continue;
+                    }
+                    match b {
+                        b'"' | b'\'' => quote = b,
+                        b'{' => depth += 1,
+                        b'}' => depth -= 1,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                if depth != 0 {
+                    break;
+                }
+                let body = &css[body_start..i - 1];
+                if prelude.starts_with("@layer") {
+                    parse_class_rules(body, out);
+                } else if !prelude.starts_with('@') {
+                    for sel in prelude.split(',') {
+                        let s = sel.trim();
+                        if let Some(cls) = s.strip_prefix('.')
+                            && !cls.is_empty()
+                            && !cls.contains(['.', ' ', '>', ',', ':', '@', '[', '{', '}'])
+                        {
+                            out.insert(cls.to_owned(), body.to_owned());
+                        }
+                    }
                 }
             }
-            let Some(end) = end else { break };
-            rules_by_class.insert(cls.to_owned(), body[..end].to_owned());
-            rest = &body[end + 1..];
         }
+        parse_class_rules(&ssr.style_css, &mut rules_by_class);
 
         // Parse each element's `data-nv-id="N"` and `class="..."` from the rendered HTML.
         let mut h = ssr.html.as_str();
@@ -587,8 +632,14 @@ fn round_trip_base_plus_overrides_equals_variant_for_every_node() {
             for &n in &[nodes[0], nodes[1]] {
                 tx.edit::<Visual>(n).background(Rgba::rgb(DARK.0, DARK.1, DARK.2)).border_radius(4.0);
             }
-            tx.edit::<Visual>(nodes[2]).background(Rgba::rgb(ACCENT.0, ACCENT.1, ACCENT.2)).border_radius(8.0);
-            tx.edit::<Visual>(nodes[3]).background(Rgba::rgb(ACCENT.0, ACCENT.1, ACCENT.2)).border_radius(8.0);
+            tx.edit::<Visual>(nodes[2])
+                .background(Rgba::rgb(ACCENT.0, ACCENT.1, ACCENT.2))
+                .border_radius(8.0)
+                .opacity(0.5);
+            tx.edit::<Visual>(nodes[3])
+                .background(Rgba::rgb(ACCENT.0, ACCENT.1, ACCENT.2))
+                .border_radius(8.0)
+                .opacity(0.5);
             tx.edit::<Visual>(nodes[4]).background(Rgba::rgb(DARK.0, DARK.1, DARK.2)).border_radius(4.0);
             tx.edit::<DebugId>(nodes[4]).slot("#38bdf8");
             // nodes[5]: intentionally classless in base
@@ -596,9 +647,14 @@ fn round_trip_base_plus_overrides_equals_variant_for_every_node() {
             for &n in &[nodes[0], nodes[1]] {
                 tx.edit::<Visual>(n).background(Rgba::rgb(LIGHT.0, LIGHT.1, LIGHT.2)).border_radius(4.0);
             }
-            // n2 drops border_radius & switches bg; n3 stays identical to base
-            tx.edit::<Visual>(nodes[2]).background(Rgba::rgb(LIGHT.0, LIGHT.1, LIGHT.2));
-            tx.edit::<Visual>(nodes[3]).background(Rgba::rgb(ACCENT.0, ACCENT.1, ACCENT.2)).border_radius(8.0);
+            // n2 drops border_radius & switches bg + opacity; n3 stays identical to base
+            tx.edit::<Visual>(nodes[2])
+                .background(Rgba::rgb(LIGHT.0, LIGHT.1, LIGHT.2))
+                .opacity(0.75);
+            tx.edit::<Visual>(nodes[3])
+                .background(Rgba::rgb(ACCENT.0, ACCENT.1, ACCENT.2))
+                .border_radius(8.0)
+                .opacity(0.5);
             // n4 keeps DARK bg (collides with n0/n1 base class!) and changes plugin tint
             tx.edit::<Visual>(nodes[4]).background(Rgba::rgb(DARK.0, DARK.1, DARK.2)).border_radius(4.0);
             tx.edit::<DebugId>(nodes[4]).slot("#0284c7");

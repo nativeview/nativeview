@@ -200,12 +200,14 @@ fn decode_snapshot(r: &mut BinReader<'_>) -> Option<WorkspaceSnapshot> {
     let mobile_nav_open = r.read_bool()?;
     let mobile_studio_open = r.read_bool()?;
 
+    let active_tasks = super::models::count_active_tasks(&tasks);
     Some(WorkspaceSnapshot {
         active_view,
         board_filter,
         board_search_query,
         new_task_draft,
         tasks: tasks.into(),
+        active_tasks,
         next_task_id,
         eng_messages: eng_messages.into(),
         design_messages: design_messages.into(),

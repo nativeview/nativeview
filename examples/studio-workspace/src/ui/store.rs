@@ -21,7 +21,7 @@ use crate::routes::StudioRoute;
 use crate::sdk::StudioHostServices;
 use crate::state::{
     ActiveView, BoardFilter, ChatMessage, DocBlockKind, Shared, Stream100kState, StudioConfig,
-    SyncTelemetryState, TaskItem, TaskStatus, WorkbenchState, WorkspaceDoc, WorkspaceState,
+    SyncTelemetryState, TaskItem, WorkbenchState, WorkspaceDoc, WorkspaceState,
 };
 use crate::traits::{StudioCompactModeTrait, sync_reactive_trait_store};
 
@@ -235,12 +235,12 @@ studio_domains! {
     islands: IslandsDomain [ISLANDS] {
         snapshot: IslandsSnapshot = |s| &s.current.islands,
     }
-    /// Live metrics view (O(1) projection via copy-on-write `Shared` handles; active task count
-    /// is computed lazily in [`MetricsDomain::active_tasks`] on render).
+    /// Live metrics view (O(1) projection via cached `active_tasks` counter and copy-on-write
+    /// `Shared<u32>` telemetry samples; never scans `tasks` or republishes on task metadata edits).
     metrics: MetricsDomain [METRICS] {
         stress_rows: usize = |s| &s.current.stress_rows,
         telemetry_samples_us: Shared<u32> = |s| &s.current.telemetry_samples_us,
-        tasks: Shared<TaskItem> = |s| &s.current.tasks,
+        active_tasks: usize = |s| &s.current.active_tasks,
         total_messages: usize = |s| &s.total_message_count(),
     }
     /// Meta workbench presets and host selection, plus the content its previews summarize.
@@ -277,15 +277,6 @@ studio_domains! {
         state: CommandPaletteState = |s| &s.palette,
         tasks: Shared<TaskItem> = |s| &s.current.tasks,
         commit_seq: u64 = |s| &s.commit_seq,
-    }
-}
-
-impl MetricsDomain {
-    pub fn active_tasks(&self) -> usize {
-        self.tasks
-            .iter()
-            .filter(|t| t.status != TaskStatus::Done)
-            .count()
     }
 }
 
@@ -391,19 +382,74 @@ pub fn use_studio() -> StudioStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::islands::IslandSandboxRuntime;
+    use nativeview_abi::SurfaceId;
+    use nativeview_interop::InteropError;
 
     #[test]
-    fn metrics_domain_shares_tasks_and_telemetry_in_o1_across_unrelated_updates() {
-        let state = WorkspaceState::default();
+    fn metrics_domain_is_o1_and_ignores_unrelated_task_metadata_edits() {
+        let mut state = WorkspaceState::default();
         let before = MetricsDomain::project(&state);
-        assert_eq!(before.active_tasks(), state.active_task_count());
+        assert_eq!(before.active_tasks, state.active_task_count());
 
-        let mut next = state.clone();
-        next.set_channel_draft(crate::state::ChannelKind::Engineering, "typing in channel");
-        let after = MetricsDomain::project(&next);
+        // 1. Unrelated draft edit shares telemetry samples by pointer and does not change MetricsDomain.
+        state.set_channel_draft(crate::state::ChannelKind::Engineering, "typing in channel");
+        let after_draft = MetricsDomain::project(&state);
+        assert_eq!(before, after_draft);
+        assert!(before.telemetry_samples_us.ptr_eq(&after_draft.telemetry_samples_us));
 
-        assert_eq!(before, after);
-        assert!(before.tasks.ptr_eq(&after.tasks));
-        assert!(before.telemetry_samples_us.ptr_eq(&after.telemetry_samples_us));
+        // 2. Editing a task's title/assignee/tag without changing status does NOT change MetricsDomain.
+        state.current.tasks.make_mut()[0].title = "Renamed without status change".into();
+        let after_meta_edit = MetricsDomain::project(&state);
+        assert_eq!(before, after_meta_edit);
+
+        // 3. Cycling an active task (InProgress -> Done) decrements cached active_tasks in O(1);
+        //    creating a new task (Todo) increments it.
+        let initial_active = state.active_task_count();
+        state.cycle_task_status(1); // InProgress -> Done
+        assert_eq!(state.active_task_count(), initial_active - 1);
+        state.cycle_task_status(1); // Done -> Todo
+        assert_eq!(state.active_task_count(), initial_active);
+        state.create_new_task();
+        assert_eq!(state.active_task_count(), initial_active + 1);
+    }
+
+    #[test]
+    fn island_actions_surface_boot_errors_without_incrementing_broadcast_count() {
+        let failed_rt = || {
+            IslandSandboxRuntime::from_boot_result(
+                Err(InteropError::SurfaceNotFound(SurfaceId::ROOT)),
+                SurfaceId::NULL,
+                SurfaceId::NULL,
+            )
+        };
+        let mut state = WorkspaceState::default();
+        assert_eq!(state.current.islands.bus_broadcast_count, 0);
+
+        state.toggle_island_lifecycle_with_runtime("rn", failed_rt());
+        assert!(
+            state.current.islands.last_bus_summary.starts_with("Islands unavailable: "),
+            "toggle must surface boot_error: {:?}",
+            state.current.islands.last_bus_summary
+        );
+        assert_eq!(state.current.islands.bus_broadcast_count, 0);
+
+        state.broadcast_island_theme_with_runtime(failed_rt());
+        assert!(
+            state.current.islands.last_bus_summary.starts_with("Islands unavailable: "),
+            "broadcast_theme must surface boot_error: {:?}",
+            state.current.islands.last_bus_summary
+        );
+        assert_eq!(state.current.islands.bus_broadcast_count, 0);
+        assert_eq!(state.current.islands.bus_total_deliveries, 0);
+
+        state.broadcast_island_sync_with_runtime(failed_rt());
+        assert!(
+            state.current.islands.last_bus_summary.starts_with("Islands unavailable: "),
+            "broadcast_sync must surface boot_error: {:?}",
+            state.current.islands.last_bus_summary
+        );
+        assert_eq!(state.current.islands.bus_broadcast_count, 0);
+        assert_eq!(state.current.islands.bus_total_deliveries, 0);
     }
 }

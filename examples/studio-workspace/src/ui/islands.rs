@@ -202,7 +202,7 @@ impl IslandSandboxRuntime {
 
     /// Wraps a boot result, retaining any failure message so snapshots surface
     /// `"Islands unavailable: …"` instead of silently claiming an idle bus.
-    fn from_boot_result(
+    pub(crate) fn from_boot_result(
         result: Result<Self, InteropError>,
         root_id: SurfaceId,
         rail_id: SurfaceId,

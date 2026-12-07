@@ -427,6 +427,13 @@ impl Default for StudioConfig {
     }
 }
 
+pub fn count_active_tasks(tasks: &[TaskItem]) -> usize {
+    tasks
+        .iter()
+        .filter(|t| t.status != TaskStatus::Done)
+        .count()
+}
+
 /// Complete serializable snapshot of the workspace & live studio configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceSnapshot {
@@ -435,6 +442,7 @@ pub struct WorkspaceSnapshot {
     pub board_search_query: String,
     pub new_task_draft: String,
     pub tasks: Shared<TaskItem>,
+    pub active_tasks: usize,
     pub next_task_id: u32,
     pub eng_messages: Shared<ChatMessage>,
     pub design_messages: Shared<ChatMessage>,
@@ -466,12 +474,7 @@ pub struct WorkspaceSnapshot {
 impl Default for WorkspaceSnapshot {
     fn default() -> Self {
         let (docs, active_doc_id, next_doc_id, next_block_id) = default_seed_docs();
-        Self {
-            active_view: ActiveView::Board,
-            board_filter: BoardFilter::All,
-            board_search_query: String::new(),
-            new_task_draft: String::new(),
-            tasks: vec![
+        let tasks = vec![
                 TaskItem {
                     id: 1,
                     key: "AET-101".into(),
@@ -508,8 +511,15 @@ impl Default for WorkspaceSnapshot {
                     priority: Priority::P1,
                     status: TaskStatus::Todo,
                 },
-            ]
-            .into(),
+            ];
+        let active_tasks = count_active_tasks(&tasks);
+        Self {
+            active_view: ActiveView::Board,
+            board_filter: BoardFilter::All,
+            board_search_query: String::new(),
+            new_task_draft: String::new(),
+            tasks: tasks.into(),
+            active_tasks,
             next_task_id: 5,
             eng_messages: vec![
                 ChatMessage {

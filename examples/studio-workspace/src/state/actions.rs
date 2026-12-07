@@ -145,7 +145,14 @@ impl WorkspaceState {
         let label = format!("Status -> {}", next_status.label());
         self.commit_action(label, |s| {
             if let Some(task) = s.tasks.make_mut().iter_mut().find(|t| t.id == task_id) {
+                let was_active = task.status != TaskStatus::Done;
+                let now_active = next_status != TaskStatus::Done;
                 task.status = next_status;
+                if was_active && !now_active {
+                    s.active_tasks = s.active_tasks.saturating_sub(1);
+                } else if !was_active && now_active {
+                    s.active_tasks = s.active_tasks.saturating_add(1);
+                }
             }
         });
     }
@@ -169,6 +176,7 @@ impl WorkspaceState {
                     status: TaskStatus::Todo,
                 },
             );
+            s.active_tasks = s.active_tasks.saturating_add(1);
             s.next_task_id = id.saturating_add(1);
             s.active_view = ActiveView::Board;
             if s.board_filter == BoardFilter::Done {
@@ -387,6 +395,7 @@ impl WorkspaceState {
                     status: TaskStatus::Todo,
                 },
             );
+            s.active_tasks = s.active_tasks.saturating_add(1);
             s.next_task_id = id.saturating_add(1);
             s.new_task_draft.clear();
             s.active_view = ActiveView::Board;
@@ -537,7 +546,22 @@ impl WorkspaceState {
     // ---- Multi-Host <Island> Sandbox (real nativeview_interop orchestrator, bus) ----
 
     pub fn toggle_island_lifecycle(&mut self, slug: &str) {
-        let mut rt = IslandSandboxRuntime::from_snapshot(&self.current.islands);
+        let rt = IslandSandboxRuntime::from_snapshot(&self.current.islands);
+        self.toggle_island_lifecycle_with_runtime(slug, rt);
+    }
+
+    pub(crate) fn toggle_island_lifecycle_with_runtime(
+        &mut self,
+        slug: &str,
+        mut rt: IslandSandboxRuntime,
+    ) {
+        if let Some(err) = rt.boot_error() {
+            let msg = format!("Islands unavailable: {err}");
+            self.commit_action("Islands unavailable", |s| {
+                s.islands.last_bus_summary = msg;
+            });
+            return;
+        }
         let Some((sid, next_state)) = rt.toggle_island_lifecycle(slug) else {
             return;
         };
@@ -552,8 +576,19 @@ impl WorkspaceState {
     }
 
     pub fn broadcast_island_theme(&mut self) {
+        let rt = IslandSandboxRuntime::from_snapshot(&self.current.islands);
+        self.broadcast_island_theme_with_runtime(rt);
+    }
+
+    pub(crate) fn broadcast_island_theme_with_runtime(&mut self, mut rt: IslandSandboxRuntime) {
+        if let Some(err) = rt.boot_error() {
+            let msg = format!("Islands unavailable: {err}");
+            self.commit_action("Islands unavailable", |s| {
+                s.islands.last_bus_summary = msg;
+            });
+            return;
+        }
         let accent = self.current.studio.accent;
-        let mut rt = IslandSandboxRuntime::from_snapshot(&self.current.islands);
         let delivered = rt.broadcast_theme(accent);
         let label = format!("Bus theme -> {delivered} islands");
         self.commit_action(label, |s| {
@@ -576,9 +611,20 @@ impl WorkspaceState {
     }
 
     pub fn broadcast_island_sync(&mut self) {
+        let rt = IslandSandboxRuntime::from_snapshot(&self.current.islands);
+        self.broadcast_island_sync_with_runtime(rt);
+    }
+
+    pub(crate) fn broadcast_island_sync_with_runtime(&mut self, mut rt: IslandSandboxRuntime) {
+        if let Some(err) = rt.boot_error() {
+            let msg = format!("Islands unavailable: {err}");
+            self.commit_action("Islands unavailable", |s| {
+                s.islands.last_bus_summary = msg;
+            });
+            return;
+        }
         let frame_count = self.frame_count;
         let task_count = self.current.tasks.len();
-        let mut rt = IslandSandboxRuntime::from_snapshot(&self.current.islands);
         let delivered = rt.broadcast_sync(frame_count, task_count);
         let label = format!("Bus sync -> {delivered} islands");
         self.commit_action(label, |s| {

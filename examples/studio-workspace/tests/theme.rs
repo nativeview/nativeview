@@ -362,3 +362,89 @@ fn xray_overlay_keeps_text_and_indicators_readable() {
         totals.violations.join("\n")
     );
 }
+
+#[test]
+fn studio_option_groups_are_labeled_and_activate_with_enter_and_space() {
+    use nativeview_abi::{EventBatchBuf, EventFlags, TimestampUs};
+    use nativeview_engine::RuntimeApp;
+    use nativeview_tables::TestIdExt;
+    use nativeview_tables::tables::AriaRole;
+
+    let state = Arc::new(Mutex::new(WorkspaceState::default()));
+    let mut app = create_surface_with_services(
+        SurfaceId::ROOT,
+        Arc::clone(&state),
+        services(ColorScheme::Dark, ContrastLevel::Standard),
+    );
+    app.reconcile(FrameId(1));
+
+    let store = app.surface().store();
+    // Both accent rows sit inside one labeled `role="group"`.
+    let accent_group = store
+        .find_by_test_id("studio-accent-group")
+        .expect("studio-accent-group");
+    let group_a11y = store
+        .try_row::<Accessibility>(accent_group)
+        .expect("group accessibility");
+    assert_eq!(group_a11y.role(), Some(AriaRole::Group));
+    assert_eq!(group_a11y.label(), "Accent color");
+
+    // All 4 option groups carry explicit accessible labels.
+    let group_labels: Vec<String> = store
+        .live_nodes()
+        .filter_map(|id| {
+            let a = store.try_row::<Accessibility>(id)?;
+            (a.role() == Some(AriaRole::Group) && !a.label().is_empty())
+                .then(|| a.label().to_owned())
+        })
+        .collect();
+    for expected in ["Accent color", "Corner radius", "Density", "Layout engine"] {
+        assert!(
+            group_labels.iter().any(|l| l == expected),
+            "missing labeled AriaRole::Group {expected:?}, saw {group_labels:?}"
+        );
+    }
+
+    // Keyboard Enter on `accent-violet` switches accent and updates `aria-pressed`.
+    let violet = store.find_by_test_id("accent-violet").expect("accent-violet");
+    let mut batch = EventBatchBuf::new();
+    batch.push_key_down(
+        SurfaceId::ROOT,
+        violet,
+        TimestampUs(1_000),
+        "Enter",
+        "Enter",
+        EventFlags::default(),
+        13,
+    );
+    assert!(app.dispatch_events(batch.as_validated()));
+    app.reconcile(FrameId(2));
+    assert_eq!(state.lock().unwrap().current.studio.accent, AccentTheme::Violet);
+    assert_eq!(
+        app.surface()
+            .store()
+            .try_row::<Accessibility>(violet)
+            .and_then(|a| a.pressed()),
+        Some(AriaTriState::True)
+    );
+
+    // Keyboard Space on `accent-green` switches accent again.
+    let green = app
+        .surface()
+        .store()
+        .find_by_test_id("accent-green")
+        .expect("accent-green");
+    let mut batch = EventBatchBuf::new();
+    batch.push_key_down(
+        SurfaceId::ROOT,
+        green,
+        TimestampUs(2_000),
+        " ",
+        "Space",
+        EventFlags::default(),
+        32,
+    );
+    assert!(app.dispatch_events(batch.as_validated()));
+    app.reconcile(FrameId(3));
+    assert_eq!(state.lock().unwrap().current.studio.accent, AccentTheme::Green);
+}
