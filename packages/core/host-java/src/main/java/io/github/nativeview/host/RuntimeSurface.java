@@ -1,11 +1,7 @@
 package io.github.nativeview.host;
 
-import io.github.nativeview.host.generated.NvAbi;
-import io.github.nativeview.host.generated.NvJniFrame;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
-import java.nio.BufferOverflowException;
 import java.nio.ByteBuffer;
-import java.util.Arrays;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -59,10 +55,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     /** Initial compact JNI frame array table capacity; grows lazily if a surface publishes more tables. */
     static final int INITIAL_TABLE_CAPACITY = 16;
 
-    private long[] header = new long[NvJniFrame.headerLen(INITIAL_TABLE_CAPACITY)];
-    private ByteBuffer[] slabs = new ByteBuffer[NvJniFrame.slabsLen(INITIAL_TABLE_CAPACITY)];
-    private final SceneReader reader = new SceneReader();
-    private final int surfaceId;
+    private final SurfaceBuffers buffers;
     private final Executor ownerThread;
     /** The thread that created the native surface: the only one allowed to free it. */
     private final Thread owner = Thread.currentThread();
@@ -71,12 +64,6 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     final Object handleLock = new Object();
     private final HostIngress hostIngress = new HostIngress(this);
     private final int[] out = new int[1];
-    private final int[] tickOut = new int[3];
-    private final long[] kind = new long[1];
-    private final float[] scrollOut = new float[2];
-    private final float[] measureOut = new float[4];
-    private EventRingWriter ring;
-    private final DirectScratch scratch = new DirectScratch();
     volatile long handle;
     private FrameConsumer consumer;
     private EmittedEventConsumer emittedEventConsumer;
@@ -91,16 +78,8 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     private String frameError;
     /** Events go to an {@code nv pair} server (answered asynchronously), not a local app. */
     private boolean paired;
-    private final long clockOriginNanos = System.nanoTime();
-    private long lastTickNanos;
-    private boolean hasLastTick;
-    private FrameScheduler frameScheduler;
     private final Runnable scheduledTickTask = this::onScheduledTick;
     private final Runnable wakeFallbackTask = this::onWake;
-    // Scrolls made inside `onFrame`, replayed after release (typed: node ids are raw u32 bits).
-    private int[] deferredScrollIds = new int[4];
-    private float[] deferredScrollDeltas = new float[8];
-    private int deferredScrolls;
 
     /** @throws IllegalStateException when the runtime cannot create the surface */
     public RuntimeSurface(int surfaceId, float width, float height, float scaleFactor, Executor ownerThread) {
@@ -117,40 +96,26 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
             FrameScheduler frameScheduler) {
         this.handle = NativeRuntime.create(surfaceId, width, height, scaleFactor);
         if (handle == 0L) throw new IllegalStateException("nv runtime surface creation failed");
-        this.surfaceId = surfaceId;
         this.ownerThread = ownerThread;
-        this.frameScheduler = frameScheduler;
-        this.ring = new EventRingWriter(ByteBuffer.allocateDirect(INITIAL_RING_BYTES), surfaceId);
+        this.buffers = new SurfaceBuffers(surfaceId, frameScheduler);
         NativeRuntime.setWakeListener(handle, this::onWake);
     }
 
     /** Replaces ({@code null} clears) the platform {@link FrameScheduler}, canceling any prior pending tick. */
-    public void setFrameScheduler(FrameScheduler scheduler) {
-        if (this.frameScheduler != null) this.frameScheduler.cancel();
-        this.frameScheduler = scheduler;
-    }
+    public void setFrameScheduler(FrameScheduler scheduler) { buffers.setFrameScheduler(scheduler); }
 
     /** Cancels any pending scheduled frame or delayed tick (e.g. when a host view detaches). */
-    public void cancelPendingTicks() {
-        if (frameScheduler != null) frameScheduler.cancel();
-    }
+    public void cancelPendingTicks() { buffers.cancelPendingTicks(); }
 
-    public long handle() {
-        return handle;
-    }
+    public long handle() { return handle; }
 
     public void setFrameConsumer(FrameConsumer consumer) {
         this.consumer = consumer;
         needsFrame = true;
     }
 
-    /**
-     * Installs ({@code null} removes) the listener receiving outbound app events drained after
-     * every tick, event dispatch, prop update, and hot patch.
-     */
-    public void setEmittedEventConsumer(EmittedEventConsumer listener) {
-        this.emittedEventConsumer = listener;
-    }
+    /** Installs ({@code null} removes) the listener receiving outbound app events drained after ticks/dispatches. */
+    public void setEmittedEventConsumer(EmittedEventConsumer listener) { this.emittedEventConsumer = listener; }
 
     /** The runtime's last error, else why the last frame was rejected, else {@code ""}. */
     public String lastError() {
@@ -229,16 +194,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
      * {@code NvAbi.MEMORY_PRESSURE_*} constant, or {@code 0} when below trim threshold.
      */
     public static int mapTrimMemoryLevel(int androidTrimLevel) {
-        if (androidTrimLevel >= 80 || androidTrimLevel == 15) {
-            return NvAbi.MEMORY_PRESSURE_CRITICAL;
-        }
-        if (androidTrimLevel >= 20) {
-            return NvAbi.MEMORY_PRESSURE_BACKGROUND;
-        }
-        if (androidTrimLevel >= 5) {
-            return NvAbi.MEMORY_PRESSURE_MODERATE;
-        }
-        return 0;
+        return SurfaceBuffers.mapTrimMemoryLevel(androidTrimLevel);
     }
 
     /** Cross-thread safe: broadcasts OS memory pressure without racing {@link #close}. */
@@ -282,10 +238,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
      * (direct buffer {@code [0..length)}). When {@code outChanged} is non-null with length {@code >= 1},
      * {@code outChanged[0]} receives whether the app reported a change.
      */
-    public int setProps(ByteBuffer binMap, int length, boolean[] outChanged) {
-        structural("setProps");
-        out[0] = 0;
-        final int st = NativeRuntime.setProps(handle, binMap, length, out);
+    private int finishChangedCall(int st, boolean[] outChanged) {
         final boolean changed = st == NvRuntimeAbi.STATUS_OK && out[0] != 0;
         if (outChanged != null && outChanged.length >= 1) outChanged[0] = changed;
         if (st == NvRuntimeAbi.STATUS_OK) {
@@ -295,12 +248,17 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return st;
     }
 
+    public int setProps(ByteBuffer binMap, int length, boolean[] outChanged) {
+        structural("setProps");
+        out[0] = 0;
+        return finishChangedCall(NativeRuntime.setProps(handle, binMap, length, out), outChanged);
+    }
+
     public int setProps(ByteBuffer binMap, int length) { return setProps(binMap, length, null); }
 
     public int setProps(byte[] binMap, boolean[] outChanged) {
         structural("setProps");
-        final int len = binMap == null ? 0 : binMap.length;
-        return setProps(scratch.of(binMap), len, outChanged);
+        return setProps(buffers.stageBytes(binMap), binMap == null ? 0 : binMap.length, outChanged);
     }
 
     public int setProps(byte[] binMap) { return setProps(binMap, null); }
@@ -328,8 +286,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     /** Restores a state snapshot into the attached app. */
     public int restoreState(byte[] state) {
         structural("restoreState");
-        final int len = state == null ? 0 : state.length;
-        return restoreState(scratch.of(state), len);
+        return restoreState(buffers.stageBytes(state), state == null ? 0 : state.length);
     }
 
     public int saveStateFile(String path, int schemaVersion) {
@@ -364,43 +321,24 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     public int bootFrame0Bytes(byte[] envelope, long appBuildId, long envHash) {
         structural("bootFrame0Bytes");
-        final int len = envelope == null ? 0 : envelope.length;
-        return bootFrame0Bytes(scratch.of(envelope), len, appBuildId, envHash);
-    }
-
-    /**
-     * Applies a binary hot patch (direct buffer {@code [0..length)}); sets {@code needsFrame} when
-     * changed and writes {@code outChanged[0]} when non-null.
-     */
-    public int applyHotPatch(ByteBuffer patch, int length, boolean[] outChanged) {
-        structural("applyHotPatch");
-        out[0] = 0;
-        final int st = NativeRuntime.applyHotPatch(handle, patch, length, out);
-        final boolean changed = st == NvRuntimeAbi.STATUS_OK && out[0] != 0;
-        if (outChanged != null && outChanged.length >= 1) outChanged[0] = changed;
-        if (st == NvRuntimeAbi.STATUS_OK) {
-            if (changed) needsFrame = true;
-            drainEmittedIfListening();
-        }
-        return st;
+        return bootFrame0Bytes(buffers.stageBytes(envelope), envelope == null ? 0 : envelope.length, appBuildId, envHash);
     }
 
     /** Applies a binary hot patch (direct buffer {@code [0..length)}); sets {@code needsFrame} when changed. */
-    public int applyHotPatch(ByteBuffer patch, int length) {
-        return applyHotPatch(patch, length, null);
+    public int applyHotPatch(ByteBuffer patch, int length, boolean[] outChanged) {
+        structural("applyHotPatch");
+        out[0] = 0;
+        return finishChangedCall(NativeRuntime.applyHotPatch(handle, patch, length, out), outChanged);
     }
 
-    /** Applies a binary hot patch; sets {@code needsFrame} when changed and writes {@code outChanged[0]} when non-null. */
+    public int applyHotPatch(ByteBuffer patch, int length) { return applyHotPatch(patch, length, null); }
+
     public int applyHotPatch(byte[] patch, boolean[] outChanged) {
         structural("applyHotPatch");
-        final int len = patch == null ? 0 : patch.length;
-        return applyHotPatch(scratch.of(patch), len, outChanged);
+        return applyHotPatch(buffers.stageBytes(patch), patch == null ? 0 : patch.length, outChanged);
     }
 
-    /** Applies a binary hot patch; sets {@code needsFrame} when changed. */
-    public int applyHotPatch(byte[] patch) {
-        return applyHotPatch(patch, null);
-    }
+    public int applyHotPatch(byte[] patch) { return applyHotPatch(patch, null); }
 
     /** Measures the surface into caller-owned {@code outMeasure[0..4)} ({@code [w, h, firstBaseline, lastBaseline]}). */
     public int measureSurface(
@@ -412,10 +350,8 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     /** Measures the surface, returning {@code null} on failure (see {@link #lastError}). */
     public SurfaceMeasure measureSurface(
             float minWidth, float minHeight, float maxWidth, float maxHeight, int flags) {
-        if (measureSurface(minWidth, minHeight, maxWidth, maxHeight, flags, measureOut) != NvRuntimeAbi.STATUS_OK) {
-            return null;
-        }
-        return new SurfaceMeasure(measureOut[0], measureOut[1], measureOut[2], measureOut[3]);
+        structural("measureSurface");
+        return buffers.measureSurface(handle, minWidth, minHeight, maxWidth, maxHeight, flags);
     }
 
     /** Installs ({@code null} removes; idempotent no-op when closed) the intrinsic-size invalidation callback. */
@@ -449,11 +385,6 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         if (batch != null && batch.length > 0) listener.onEmittedEvents(batch);
     }
 
-    /**
-     * Writes events with {@code writer} and dispatches them (rendering when the app changed), or,
-     * inside {@code onFrame}, right after the frame is released. A batch that does not fit flushes
-     * the pending events and grows the ring (up to 16 MiB). Returns a {@code STATUS_*} code.
-     */
     @Override
     public int send(EventWriter writer) {
         return sendInternal(writer, false, null);
@@ -461,56 +392,21 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     @Override
     public int sendEx(EventWriter writer, int[] outDisposition) {
-        if (outDisposition != null && outDisposition.length > 0) {
-            outDisposition[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
-            if (outDisposition.length > 1) outDisposition[1] = 0;
-        }
+        SurfaceBuffers.resetDisposition(outDisposition);
         if (writer == null) return NvRuntimeAbi.STATUS_INVALID_ARG;
         final int st = sendInternal(writer, true, outDisposition);
-        if (outDisposition != null && outDisposition.length > 0) {
-            // The C ABI word carries the disposition in its low byte and `POINTER_OUTCOME_*` above it.
-            final int word = outDisposition[0];
-            outDisposition[0] = word & NvRuntimeAbi.INPUT_DISPOSITION_MASK;
-            if (outDisposition.length > 1) outDisposition[1] = word & ~NvRuntimeAbi.INPUT_DISPOSITION_MASK;
-        }
+        SurfaceBuffers.splitDispositionWord(outDisposition);
         return st;
     }
 
     private int sendInternal(EventWriter writer, boolean useEx, int[] outDisposition) {
         if (handle == 0L) return NvRuntimeAbi.STATUS_INVALID_ARG;
-        final int count = ring.count();
-        final int arenaLength = ring.arenaLength();
-        try {
-            writer.write(ring);
-        } catch (BufferOverflowException e) {
-            ring.truncate(count, arenaLength);  // the batch is all-or-nothing
-            final int st = inFrame || count == 0 ? NvRuntimeAbi.STATUS_OK : dispatchPending(false, null);
-            if (st != NvRuntimeAbi.STATUS_OK) return st;
-            if (!growAndRetry(writer)) return NvRuntimeAbi.STATUS_INVALID_ARG;
-        } catch (RuntimeException e) {
-            ring.truncate(count, arenaLength);
-            throw e;
-        }
+        final int writeSt = buffers.writeEventBatch(writer, inFrame, () -> dispatchPending(false, null));
+        if (writeSt != NvRuntimeAbi.STATUS_OK) return writeSt;
         if (inFrame) return NvRuntimeAbi.STATUS_OK;
         final int st = dispatchPending(useEx, outDisposition);
         if (needsFrame) render();
         return st;
-    }
-
-    private boolean growAndRetry(EventWriter writer) {
-        for (int cap = ring.capacity() * 2; cap <= MAX_RING_BYTES; cap *= 2) {
-            final EventRingWriter grown = ring.copyTo(ByteBuffer.allocateDirect(cap));
-            final int count = grown.count();
-            final int arenaLength = grown.arenaLength();
-            try {
-                writer.write(grown);
-                ring = grown;
-                return true;
-            } catch (BufferOverflowException retry) {
-                grown.truncate(count, arenaLength);  // still too small: double again
-            }
-        }
-        return false;
     }
 
     private int dispatchPending() {
@@ -519,7 +415,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     /** Dispatches and clears the pending ring; a changed app schedules a frame ({@code needsFrame}). */
     private int dispatchPending(boolean useEx, int[] outDisposition) {
-        if (ring.count() == 0) return NvRuntimeAbi.STATUS_OK;
+        if (buffers.ring().count() == 0) return NvRuntimeAbi.STATUS_OK;
         out[0] = 0;
         // Guard against synchronous `onWake()` re-entering `render()`/`dispatchPending()` before
         // `ring.reset()` (e.g. inline Direct-FFI async completions on a synchronous executor).
@@ -527,12 +423,8 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         rendering = true;
         final int st;
         try {
-            st = useEx
-                    ? NativeRuntime.dispatchEventsEx(
-                            handle, ring.buffer(), ring.length(), out, outDisposition)
-                    : NativeRuntime.dispatchEvents(handle, ring.buffer(), ring.length(), out);
+            st = buffers.dispatchRing(handle, useEx, out, outDisposition);
         } finally {
-            ring.reset();
             rendering = wasRendering;
         }
         if (st == NvRuntimeAbi.STATUS_OK) {
@@ -571,16 +463,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     @Override
     public int scrollBy(int nodeId, float dx, float dy) {
         if (handle == 0L) return NvRuntimeAbi.STATUS_INVALID_ARG;
-        if (!inFrame) return NativeRuntime.scrollBy(handle, nodeId, dx, dy, scrollOut);
-        if (deferredScrolls == deferredScrollIds.length) {
-            deferredScrollIds = Arrays.copyOf(deferredScrollIds, deferredScrolls * 2);
-            deferredScrollDeltas = Arrays.copyOf(deferredScrollDeltas, deferredScrolls * 4);
-        }
-        deferredScrollIds[deferredScrolls] = nodeId;
-        deferredScrollDeltas[deferredScrolls * 2] = dx;
-        deferredScrollDeltas[deferredScrolls * 2 + 1] = dy;
-        deferredScrolls++;
-        return NvRuntimeAbi.STATUS_OK;
+        return buffers.scrollBy(handle, inFrame, nodeId, dx, dy);
     }
 
     /**
@@ -622,38 +505,13 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
      * {@link #lastError} says why, and the next published frame is read as a gap.
      */
     private boolean deliverFrame() {
-        tickOut[0] = 0;
-        tickOut[1] = NvRuntimeAbi.TICK_DEMAND_IDLE;
-        tickOut[2] = 0;
-        final long nowNanos = System.nanoTime();
-        final int st = NativeRuntime.tickEx(
-                handle, tickSeconds(nowNanos), elapsedMs(clockOriginNanos, nowNanos), tickOut);
-        if (st != NvRuntimeAbi.STATUS_OK) {
-            hasLastTick = false;
-            if (frameScheduler != null) frameScheduler.cancel();
-            return false;
-        }
-        final int demand = tickOut[1];
-        if (demand != NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME) hasLastTick = false;
-        dispatchTickDemand(demand, tickOut[2], frameScheduler, scheduledTickTask, wakeFallbackTask);
-        if ((tickOut[0] == 0 && !needsFrame) || consumer == null) {
+        final int changed = buffers.tickAndSchedule(handle, scheduledTickTask, wakeFallbackTask);
+        if (changed < 0) return false;
+        if ((changed == 0 && !needsFrame) || consumer == null) {
             drainEmittedIfListening();
             return false;
         }
-        header[NvJniFrame.H_TABLE_COUNT] = 0L;
-        int acq = NativeRuntime.acquireScene(handle, header, slabs);
-        if (acq == NvRuntimeAbi.STATUS_INVALID_ARG) {
-            final int needed = (int) Math.min(header[NvJniFrame.H_TABLE_COUNT], NvJniFrame.MAX_TABLES);
-            if (needed > 0
-                    && (header.length < NvJniFrame.headerLen(needed)
-                            || slabs.length < NvJniFrame.slabsLen(needed))) {
-                final int cap = Math.min(NvJniFrame.MAX_TABLES, Math.max(needed, INITIAL_TABLE_CAPACITY));
-                header = new long[NvJniFrame.headerLen(cap)];
-                slabs = new ByteBuffer[NvJniFrame.slabsLen(cap)];
-                acq = NativeRuntime.acquireScene(handle, header, slabs);
-            }
-        }
-        if (acq != NvRuntimeAbi.STATUS_OK) {
+        if (buffers.acquireScene(handle) != NvRuntimeAbi.STATUS_OK) {
             return false;
         }
         inFrame = true;
@@ -661,19 +519,16 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         try {
             needsFrame = false;  // retrying a rejected frame would fail the same way
             try {
-                reader.attach(header, slabs);
+                buffers.reader().attach(buffers.header(), buffers.slabs());
             } catch (SceneException e) {
                 frameError = "rejected a malformed frame: " + e.getMessage();
                 return false;
             }
             frameError = null;
-            consumer.onFrame(reader, this);
+            consumer.onFrame(buffers.reader(), this);
             ok = true;
         } finally {
-            final int packedTables = (int) Math.max(0L, Math.min(header[NvJniFrame.H_TABLE_COUNT], NvJniFrame.MAX_TABLES));
-            reader.detach();
-            Arrays.fill(slabs, 0, Math.min(slabs.length, NvJniFrame.slabsLen(packedTables)), null);
-            NativeRuntime.releaseScene(handle);
+            buffers.detachAndReleaseScene(handle);
             inFrame = false;
         }
         drainEmittedIfListening();
@@ -681,48 +536,20 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     }
 
     /** Non-negative milliseconds elapsed since {@code originNanos} (safe for negative/wrapped {@code System.nanoTime}). */
-    public static long elapsedMs(long originNanos, long nowNanos) {
-        final long diff = nowNanos - originNanos;
-        return diff <= 0L ? 0L : diff / 1_000_000L;
-    }
+    public static long elapsedMs(long originNanos, long nowNanos) { return SurfaceBuffers.elapsedMs(originNanos, nowNanos); }
 
     /** Clamps elapsed nanoseconds to {@code [0, MAX_TICK_SECONDS]}. */
-    public static float clampTickSeconds(long deltaNanos) {
-        if (deltaNanos <= 0L) return 0f;
-        return Math.min(deltaNanos / 1e9f, MAX_TICK_SECONDS);
-    }
+    public static float clampTickSeconds(long deltaNanos) { return SurfaceBuffers.clampTickSeconds(deltaNanos); }
 
     /** Applies one {@code tickEx} demand outcome to {@code scheduler}. */
     public static void dispatchTickDemand(int demand, int nextTickMs, FrameScheduler scheduler, Runnable task) {
-        dispatchTickDemand(demand, nextTickMs, scheduler, task, null);
+        SurfaceBuffers.dispatchTickDemand(demand, nextTickMs, scheduler, task, null);
     }
 
     /** Applies one {@code tickEx} demand outcome, falling back to {@code fallbackWake} when {@code scheduler} is null. */
     public static void dispatchTickDemand(
             int demand, int nextTickMs, FrameScheduler scheduler, Runnable task, Runnable fallbackWake) {
-        if (scheduler == null) {
-            if (demand == NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME && fallbackWake != null) {
-                fallbackWake.run();
-            }
-            return;
-        }
-        if (demand == NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME) {
-            scheduler.postNextFrame(task);
-        } else if (demand == NvRuntimeAbi.TICK_DEMAND_AFTER_MS) {
-            scheduler.postDelayed(task, Math.max(1L, Integer.toUnsignedLong(nextTickMs)));
-        } else {
-            scheduler.cancel();
-        }
-    }
-
-    /** Seconds since the previous tick, clamped to {@code [0, MAX_TICK_SECONDS]} (0 on the first). */
-    private float tickSeconds(long now) {
-        final boolean hadPrev = hasLastTick;
-        final long prev = lastTickNanos;
-        lastTickNanos = now;
-        hasLastTick = true;
-        if (!hadPrev) return 0f;
-        return clampTickSeconds(now - prev);
+        SurfaceBuffers.dispatchTickDemand(demand, nextTickMs, scheduler, task, fallbackWake);
     }
 
     private void onScheduledTick() {
@@ -736,12 +563,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     /** Replays deferred scrolls and dispatches deferred events; {@code true} when a scroll ran. */
     private boolean replayDeferred() {
-        final boolean scrolled = deferredScrolls > 0;
-        for (int i = 0; i < deferredScrolls; i++) {
-            NativeRuntime.scrollBy(handle, deferredScrollIds[i], deferredScrollDeltas[i * 2],
-                    deferredScrollDeltas[i * 2 + 1], scrollOut);
-        }
-        deferredScrolls = 0;
+        final boolean scrolled = buffers.replayDeferredScrolls(handle);
         dispatchPending();
         return scrolled;
     }
@@ -752,17 +574,10 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
      * lands in {@link #resourceKind}.
      */
     @Override
-    public ByteBuffer resource(int id) {
-        kind[0] = 0L;
-        if (!inFrame || handle == 0L) return null;
-        final ByteBuffer b = NativeRuntime.resource(handle, id, kind);
-        return b == null ? null : b.duplicate();
-    }
+    public ByteBuffer resource(int id) { return buffers.resource(handle, inFrame, id); }
 
     @Override
-    public Key64 resourceKind() {
-        return Key64.of(kind[0]);
-    }
+    public Key64 resourceKind() { return buffers.resourceKind(); }
 
     private void onWake() {
         if (renderPosted.compareAndSet(false, true)) ownerThread.execute(this::runPostedRender);
@@ -807,7 +622,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         // (which synchronize on `handleLock`), so draining outside the lock prevents AB-BA
         // deadlock against `NativeRuntime.destroy`. Only the owner thread can install callbacks
         // or close, so no new callback can start once cleared here.
-        if (frameScheduler != null) frameScheduler.cancel();
+        buffers.cancelPendingTicks();
         NativeRuntime.setWakeListener(h, null);
         NativeRuntime.setIntrinsicSizeInvalidatedListener(h, null);
         NativeRuntime.setHostCallbackBridge(h, null);

@@ -26,62 +26,6 @@ export 'scene_view_ffi.dart' show readScene;
 
 part 'ingress.dart';
 
-/// Snapshot of `NvRuntimeMetrics`.
-final class RuntimeMetrics {
-  const RuntimeMetrics({
-    required this.frameId,
-    required this.reconcileUs,
-    required this.layoutUs,
-    required this.publishUs,
-    required this.wireBytesRx,
-    required this.wireBytesTx,
-    required this.liveNodes,
-    required this.dirtyNodes,
-    required this.pairConnected,
-  });
-
-  final int frameId, reconcileUs, layoutUs, publishUs, wireBytesRx, wireBytesTx;
-  final int liveNodes, dirtyNodes;
-  final bool pairConnected;
-}
-
-/// Snapshot of `NvSurfaceMeasure` returned by `RuntimeSession.measureSurface`.
-final class SurfaceMeasure {
-  const SurfaceMeasure({
-    required this.width,
-    required this.height,
-    required this.firstBaseline,
-    required this.lastBaseline,
-  });
-
-  final double width, height, firstBaseline, lastBaseline;
-}
-
-/// Snapshot of `NvTickOutcome` returned by `RuntimeSession.tickEx`.
-final class TickOutcome {
-  const TickOutcome({
-    required this.changed,
-    required this.demand,
-    required this.nextTickMs,
-    this.flags = 0,
-  });
-
-  final bool changed;
-  final int demand, nextTickMs, flags;
-}
-
-/// Snapshot of `NvMemoryTrimReport` returned by `RuntimeSession.notifyMemoryPressure`.
-final class MemoryTrimReport {
-  const MemoryTrimReport({
-    required this.participantsNotified,
-    required this.bytesFreed,
-    required this.entriesEvicted,
-  });
-
-  final int participantsNotified, bytesFreed, entriesEvicted;
-}
-
-
 final class RuntimeSession {
   /// Creates a surface; throws [RuntimeException] when `create` returns NULL.
   factory RuntimeSession(

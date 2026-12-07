@@ -1,0 +1,256 @@
+package io.github.nativeview.compose
+
+import io.github.nativeview.host.BinReader
+import io.github.nativeview.host.EventSink
+import io.github.nativeview.host.FrameHost
+import io.github.nativeview.host.FrameScheduler
+import io.github.nativeview.host.NativeRuntime
+import io.github.nativeview.host.RuntimeSurface
+import io.github.nativeview.host.SceneReader
+import io.github.nativeview.host.SurfaceMeasure
+import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvRuntimeAbi
+import java.util.concurrent.Executor
+
+/** Thin raw callback bridge for `NV_IFACE_HOST = 5` (passthrough to [NativeRuntime.HostCallbackBridge]). */
+typealias NvHostBridge = NativeRuntime.HostCallbackBridge
+
+/** One outbound event drained from an attached app via `NvComponentApi::drain_emitted_events`. */
+class NvEmittedEvent(
+    val tableBits: Long,
+    val eventId: Int,
+    val nodeId: Int,
+    val timestampUs: Long,
+    val flags: Int,
+    val name: String,
+    val payloadBytes: ByteArray,
+) {
+    /** `true` when this event is a named `nv.custom` event (`TABLE_CUSTOM` + `EVENT_FLAG_CUSTOM_NAMED`). */
+    val isCustom: Boolean
+        get() = tableBits == NvAbi.TABLE_CUSTOM.value() && (flags and NvAbi.EVENT_FLAG_CUSTOM_NAMED) != 0
+
+    /** Opens a bounds-checked [BinReader] over [payloadBytes]. */
+    fun payloadReader(): BinReader = BinReader(payloadBytes)
+}
+
+/** What a surface shows: a local app `.so` (hot-reloadable) or a paired `nv pair` server. */
+sealed interface NvSource {
+    /** [carryState]: a hot reload restoring the running app's state into the new module. */
+    data class App(val soPath: String, val carryState: Boolean = false) : NvSource
+
+    data class Paired(val uri: String, val token: String = "") : NvSource
+}
+
+/** The runtime behind a [NvSurfaceController]: [NativeRuntimeHost] in apps, fakes in JVM tests. */
+interface NvRuntimeHost : AutoCloseable, EventSink {
+    /** Receives every new frame while it is acquired (resources readable only during the call). */
+    fun setFrameListener(listener: (SceneReader, NvResourceLookup) -> Unit)
+
+    /** Receives raw `NV0V` v2 batches drained after renders, event dispatches, prop updates, and hot patches. */
+    fun setEmittedEventListener(listener: ((ByteArray) -> Unit)?)
+
+    fun start(source: NvSource): Int
+
+    fun setViewport(widthDp: Float, heightDp: Float, density: Float): Int
+
+    fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?): Int
+
+    /** Ticks and delivers a changed frame; `true` when one was delivered. */
+    fun render(): Boolean
+
+    /**
+     * Writes events with [write] and dispatches them (rendering a changed frame); inside a frame
+     * callback the batch is deferred until the frame is released.
+     */
+    override fun send(write: FrameHost.EventWriter): Int
+
+    fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int
+
+    /**
+     * Deepest painted raw `NodeId` at surface point ([xDp], [yDp]) (unsigned, `0`: nothing painted),
+     * or [io.github.nativeview.host.FrameHost.PRESS_HIT_UNKNOWN]: the top-layer press hit.
+     */
+    fun pressHit(xDp: Float, yDp: Float): Long
+
+    fun focusTraverse(
+        currentFocused: Int,
+        direction: Int,
+        flags: Int,
+        outTarget: IntArray,
+        outFlags: IntArray,
+    ): Int {
+        if (outTarget.isNotEmpty()) outTarget[0] = 0
+        if (outFlags.isNotEmpty()) outFlags[0] = 0
+        return NvRuntimeAbi.STATUS_UNSUPPORTED
+    }
+
+    /**
+     * Forwards embedding-host props encoded as a single `BinWriter` `NvBinValue` map. When
+     * [outChanged] is non-null (length >= 1), `outChanged[0]` receives whether the app changed.
+     */
+    fun setProps(binMap: ByteArray, outChanged: BooleanArray? = null): Int
+
+    /** Manually drains outbound app events as an `NV0V` v2 byte array (`null` when empty/unsupported). */
+    fun drainEmittedEvents(): ByteArray?
+
+    /** Snapshots the attached app's state (`null` on error). */
+    fun snapshotState(): ByteArray?
+
+    /** Restores a state snapshot into the attached app. */
+    fun restoreState(state: ByteArray): Int
+
+    fun saveStateFile(path: String, schemaVersion: Int): Int
+
+    fun restoreStateFile(path: String, schemaVersion: Int): Int
+
+    fun clearStateFile(path: String): Int
+
+    fun saveFrame0File(path: String, appBuildId: Long = 0L, envHash: Long = 0L): Int
+
+    fun bootFrame0File(path: String, appBuildId: Long = 0L, envHash: Long = 0L): Int
+
+    fun bootFrame0Bytes(envelope: ByteArray, appBuildId: Long = 0L, envHash: Long = 0L): Int
+
+    /**
+     * Applies a Tier-1 binary hot patch. When [outChanged] is non-null (length >= 1),
+     * `outChanged[0]` receives whether the app changed.
+     */
+    fun applyHotPatch(patch: ByteArray, outChanged: BooleanArray? = null): Int
+
+    fun measureSurface(
+        minWidthDp: Float,
+        minHeightDp: Float,
+        maxWidthDp: Float,
+        maxHeightDp: Float,
+        flags: Int = NvRuntimeAbi.MEASURE_FLAG_DRY_RUN,
+    ): SurfaceMeasure?
+
+    fun setIntrinsicSizeInvalidatedListener(listener: Runnable?): Int
+
+    fun setHostCallbackBridge(bridge: NvHostBridge?): Int
+
+    fun completeHostRequest(requestId: Long, hostStatus: Int, payload: ByteArray? = null): Int
+
+    fun pushHostEvent(serviceId: Int, eventId: Int, payload: ByteArray? = null): Int
+
+    fun publishHostChannel(channelId: Int, flags: Int = 0, payload: ByteArray? = null): Int
+
+    fun notifyMemoryPressure(level: Int): Int = NvRuntimeAbi.STATUS_OK
+
+    /** `true` when dispatched events render synchronously (local app); `false` while paired. */
+    val dispatchIsSynchronous: Boolean
+
+    val lastError: String
+}
+
+/** [NvRuntimeHost] over `libnv_android_shell` + `libnv_runtime` ([RuntimeSurface]). */
+class NativeRuntimeHost(
+    surfaceId: Int,
+    widthDp: Float,
+    heightDp: Float,
+    density: Float,
+    ownerThread: Executor,
+    frameScheduler: FrameScheduler? = null,
+) : NvRuntimeHost {
+    private val surface = RuntimeSurface(surfaceId, widthDp, heightDp, density, ownerThread, frameScheduler)
+
+    override fun setFrameListener(listener: (SceneReader, NvResourceLookup) -> Unit) {
+        surface.setFrameConsumer { scene, sf ->
+            listener(scene) { id ->
+                sf.resource(id)?.let { NvResource(sf.resourceKind(), it) }
+            }
+        }
+    }
+
+    override fun setEmittedEventListener(listener: ((ByteArray) -> Unit)?) {
+        surface.setEmittedEventConsumer(listener?.let { cb -> RuntimeSurface.EmittedEventConsumer { cb(it) } })
+    }
+
+    override fun start(source: NvSource): Int = when (source) {
+        is NvSource.App -> surface.attachApp(source.soPath, source.carryState)
+        is NvSource.Paired -> surface.pair(source.uri, source.token)
+    }
+
+    override fun setViewport(widthDp: Float, heightDp: Float, density: Float): Int =
+        surface.setViewport(widthDp, heightDp, density)
+
+    override fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?): Int = surface.setTextMeasurer(measurer)
+
+    override fun render(): Boolean = surface.render()
+
+    override fun send(write: FrameHost.EventWriter): Int = surface.send(write)
+
+    override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = surface.scrollBy(nodeId, dxDp, dyDp)
+
+    override fun pressHit(xDp: Float, yDp: Float): Long = surface.pressHit(xDp, yDp)
+
+    override fun focusTraverse(
+        currentFocused: Int,
+        direction: Int,
+        flags: Int,
+        outTarget: IntArray,
+        outFlags: IntArray,
+    ): Int = surface.focusTraverse(currentFocused, direction, flags, outTarget, outFlags)
+
+    override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int = surface.setProps(binMap, outChanged)
+
+    override fun drainEmittedEvents(): ByteArray? = surface.drainEmittedEvents()
+
+    override fun snapshotState(): ByteArray? = surface.snapshotState()
+
+    override fun restoreState(state: ByteArray): Int = surface.restoreState(state)
+
+    override fun saveStateFile(path: String, schemaVersion: Int): Int = surface.saveStateFile(path, schemaVersion)
+
+    override fun restoreStateFile(path: String, schemaVersion: Int): Int =
+        surface.restoreStateFile(path, schemaVersion)
+
+    override fun clearStateFile(path: String): Int = surface.clearStateFile(path)
+
+    override fun saveFrame0File(path: String, appBuildId: Long, envHash: Long): Int =
+        surface.saveFrame0File(path, appBuildId, envHash)
+
+    override fun bootFrame0File(path: String, appBuildId: Long, envHash: Long): Int =
+        surface.bootFrame0File(path, appBuildId, envHash)
+
+    override fun bootFrame0Bytes(envelope: ByteArray, appBuildId: Long, envHash: Long): Int =
+        surface.bootFrame0Bytes(envelope, appBuildId, envHash)
+
+    override fun applyHotPatch(patch: ByteArray, outChanged: BooleanArray?): Int = surface.applyHotPatch(patch, outChanged)
+
+    override fun measureSurface(
+        minWidthDp: Float,
+        minHeightDp: Float,
+        maxWidthDp: Float,
+        maxHeightDp: Float,
+        flags: Int,
+    ): SurfaceMeasure? = surface.measureSurface(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp, flags)
+
+    override fun setIntrinsicSizeInvalidatedListener(listener: Runnable?): Int =
+        surface.setIntrinsicSizeInvalidatedListener(listener)
+
+    override fun setHostCallbackBridge(bridge: NvHostBridge?): Int = surface.setHostCallbackBridge(bridge)
+
+    override fun completeHostRequest(requestId: Long, hostStatus: Int, payload: ByteArray?): Int =
+        surface.hostIngress().completeHostRequest(requestId, hostStatus, payload)
+
+    override fun pushHostEvent(serviceId: Int, eventId: Int, payload: ByteArray?): Int =
+        surface.hostIngress().pushHostEvent(serviceId, eventId, payload)
+
+    override fun publishHostChannel(channelId: Int, flags: Int, payload: ByteArray?): Int =
+        surface.hostIngress().publishHostChannel(channelId, flags, payload)
+
+    override fun notifyMemoryPressure(level: Int): Int = surface.notifyMemoryPressure(level)
+
+    override val dispatchIsSynchronous: Boolean get() = surface.dispatchesSynchronously()
+
+    override val lastError: String get() = surface.lastError()
+
+    override fun close() = surface.close()
+
+    companion object {
+        init {
+            System.loadLibrary("nv_android_shell")
+        }
+    }
+}
