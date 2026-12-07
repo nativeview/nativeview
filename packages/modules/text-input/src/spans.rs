@@ -50,6 +50,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::Java,
             path: "packages/modules/text-input/android/src/main/java/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::Dart,
+            path: "packages/modules/text-input/dart/lib/",
+        },
     ];
     /// Maximum number of styled spans encoded in a single `TextInputSpans` resource.
     pub const MAX_TEXT_INPUT_SPANS: usize = 2_048;
