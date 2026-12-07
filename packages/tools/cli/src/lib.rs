@@ -1,5 +1,7 @@
 //! Developer CLI (`nv`) and reusable workspace/manifest tooling for **Native View Engine**.
 //!
+//! ![Native View Engine Architecture](https://nativeview.org/assets/docs/arch-overview.svg)
+//!
 //! Install the `nv` binary from crates.io to scaffold apps, run sub-second hot reload across
 //! Skia desktop, Web WASM, iOS, and Android, manage SDKs, and generate multi-language FFI bindings:
 //!
