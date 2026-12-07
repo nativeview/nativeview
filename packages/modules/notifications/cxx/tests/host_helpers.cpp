@@ -58,6 +58,47 @@ int main() {
   assert(drained.back().id == "ev-" + std::to_string(NV_MAX_NOTIFICATION_PENDING_EVENTS + 4u));
   assert(ring.drain().empty());
 
+  // 2b. PendingEventRing push event sink emits clicked & dismissed while keeping FIFO drain intact.
+  struct PushCapture {
+    int clicked = 0;
+    int dismissed = 0;
+    std::string last_clicked_id;
+    std::optional<uint32_t> last_action;
+    std::string last_dismissed_id;
+  } cap;
+  auto emit_cb = +[](void* ctx, NvSurfaceToken, NvHostServiceId svc, uint32_t ev_id, uint32_t,
+                     const uint8_t* ptr, size_t len) -> int32_t {
+    if (svc != NV_MOD_NOTIFICATIONS_SERVICE_ID) return NV_MOD_INVALID_ARG;
+    auto* c = static_cast<PushCapture*>(ctx);
+    if (ev_id == NV_MOD_NOTIFICATIONS_EVENT_CLICKED) {
+      nv::host::WireReader r(len ? std::span<const uint8_t>(ptr, len) : std::span<const uint8_t>{});
+      auto ev = NotificationsClickedEvent::decode_wire(r);
+      assert(r.require_end());
+      c->clicked += 1;
+      c->last_clicked_id = ev.id;
+      c->last_action = ev.actionIndex;
+    } else if (ev_id == NV_MOD_NOTIFICATIONS_EVENT_DISMISSED) {
+      c->dismissed += 1;
+      c->last_dismissed_id.assign(reinterpret_cast<const char*>(ptr), len);
+    }
+    return NV_MOD_OK;
+  };
+  ring.set_event_sink(NvDirectEventSink{&cap, emit_cb});
+  const std::string click_id = "push-click-1";
+  const std::string dismiss_id = "push-dismiss-1";
+  ring.push(static_cast<uint8_t>(NotificationEventKind::Clicked),
+            reinterpret_cast<const uint8_t*>(click_id.data()), click_id.size(), 2u, 0xFFFFFFFFu);
+  ring.push(static_cast<uint8_t>(NotificationEventKind::Dismissed),
+            reinterpret_cast<const uint8_t*>(dismiss_id.data()), dismiss_id.size(), 0xFFFFFFFFu,
+            0xFFFFFFFFu);
+  assert(cap.clicked == 1 && cap.last_clicked_id == click_id && cap.last_action == 2u);
+  assert(cap.dismissed == 1 && cap.last_dismissed_id == dismiss_id);
+  auto pushed_drained = ring.drain();
+  assert(pushed_drained.size() == 2u);
+  assert(pushed_drained[0].id == click_id && pushed_drained[0].actionIndex == 2u);
+  assert(pushed_drained[1].id == dismiss_id && !pushed_drained[1].actionIndex.has_value());
+  ring.set_event_sink(NvDirectEventSink{nullptr, nullptr});
+
   // 3. PermCancelTracker active + tombstone cancellation + mark_destroyed.
   PermCancelTracker tracker;
   tracker.cancel(77u);

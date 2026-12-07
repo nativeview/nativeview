@@ -8,10 +8,17 @@ import NotificationsPolicy
 private final class AppleNotificationsEventQueue: @unchecked Sendable {
     private let lock = NSLock()
     private var events: [NotificationEventRecord] = []
+    private var eventSink = NvDirectEventSink(sink_ctx: nil, emit_fn: nil)
     private let maxPending: Int
 
     init(maxPending: Int = Int(NV_MAX_NOTIFICATION_PENDING_EVENTS)) {
         self.maxPending = max(1, maxPending)
+    }
+
+    func setEventSink(_ sink: NvDirectEventSink) {
+        lock.lock()
+        eventSink = sink
+        lock.unlock()
     }
 
     func push(kindRaw: UInt8, id: String, actionIndexRaw: UInt32) {
@@ -25,7 +32,19 @@ private final class AppleNotificationsEventQueue: @unchecked Sendable {
             events.removeFirst(events.count - maxPending + 1)
         }
         events.append(record)
+        let sink = eventSink
         lock.unlock()
+        if sink.emit_fn != nil {
+            let broadcast = NvSurfaceToken(surface_id: 0, reload_gen: 0)
+            switch kind {
+            case .clicked:
+                _ = NotificationsHostRegistration.emitClicked(
+                    sink: sink, target: broadcast, id: id, actionIndex: actionIndex)
+            case .dismissed:
+                _ = NotificationsHostRegistration.emitDismissed(
+                    sink: sink, target: broadcast, id: id)
+            }
+        }
     }
 
     func drain() -> [NotificationEventRecord] {
@@ -174,10 +193,16 @@ public final class AppleNotificationsHost: HybridNotificationsHost, @unchecked S
     }
 
     deinit {
+        eventQueue.setEventSink(NvDirectEventSink(sink_ctx: nil, emit_fn: nil))
         cancelState.markDestroyed()
         // Blocks until all in-flight delegate callbacks finish before releasing `eventQueueCtx`.
         nv_notifications_apple_destroy(raw)
         Unmanaged<AppleNotificationsEventQueue>.fromOpaque(eventQueueCtx).release()
+    }
+
+    /// Attaches or detaches the Direct-FFI push event sink notified on click/dismiss events.
+    public func setEventSink(_ sink: NvDirectEventSink) {
+        eventQueue.setEventSink(sink)
     }
 
     public func checkPermission(surface: NvSurfaceToken) throws -> NotificationPermission {

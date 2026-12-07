@@ -55,25 +55,48 @@ struct ActionSlicePack {
   }
 };
 
-/// Thread-safe bounded FIFO event ring shared by Apple, Linux, and Windows C++ notification hosts.
+/// Thread-safe bounded FIFO event ring + optional Direct-FFI push event sink shared by Apple,
+/// Linux, and Windows C++ notification hosts.
 class PendingEventRing final {
  public:
+  void set_event_sink(NvDirectEventSink sink) noexcept {
+    std::lock_guard<std::mutex> lock(mu_);
+    sink_ = sink;
+  }
+
   void push(uint8_t kind_raw, const uint8_t* id_ptr, size_t id_len, uint32_t action_index_raw,
             uint32_t no_action_sentinel) noexcept {
     if (id_ptr == nullptr || id_len == 0u) return;
     if (!nv::hybrid::is_valid_NotificationEventKind(kind_raw)) return;
     try {
-      nv::hybrid::NotificationEventRecord rec{};
-      rec.kind = static_cast<nv::hybrid::NotificationEventKind>(kind_raw);
-      rec.id.assign(reinterpret_cast<const char*>(id_ptr), id_len);
+      const auto kind = static_cast<nv::hybrid::NotificationEventKind>(kind_raw);
+      std::string id_str(reinterpret_cast<const char*>(id_ptr), id_len);
+      std::optional<uint32_t> action_idx;
       if (action_index_raw != no_action_sentinel) {
-        rec.actionIndex = action_index_raw;
+        action_idx = action_index_raw;
       }
-      std::lock_guard<std::mutex> lock(mu_);
-      while (queue_.size() >= NV_MAX_NOTIFICATION_PENDING_EVENTS) {
-        queue_.pop_front();
+      NvDirectEventSink sink{nullptr, nullptr};
+      {
+        std::lock_guard<std::mutex> lock(mu_);
+        sink = sink_;
+        nv::hybrid::NotificationEventRecord rec{};
+        rec.kind = kind;
+        rec.id = id_str;
+        rec.actionIndex = action_idx;
+        while (queue_.size() >= NV_MAX_NOTIFICATION_PENDING_EVENTS) {
+          queue_.pop_front();
+        }
+        queue_.push_back(std::move(rec));
       }
-      queue_.push_back(std::move(rec));
+      if (sink.emit_fn != nullptr) {
+        constexpr NvSurfaceToken kBroadcast{0u, 0u};
+        if (kind == nv::hybrid::NotificationEventKind::Clicked) {
+          (void)nv::hybrid::NotificationsHostRegistration::pushClicked(
+              sink, kBroadcast, id_str, action_idx);
+        } else if (kind == nv::hybrid::NotificationEventKind::Dismissed) {
+          (void)nv::hybrid::NotificationsHostRegistration::pushDismissed(sink, kBroadcast, id_str);
+        }
+      }
     } catch (...) {
       // Never propagate C++ exceptions across C callback boundaries.
     }
@@ -96,6 +119,7 @@ class PendingEventRing final {
 
  private:
   std::mutex mu_;
+  NvDirectEventSink sink_{nullptr, nullptr};
   std::deque<nv::hybrid::NotificationEventRecord> queue_;
 };
 

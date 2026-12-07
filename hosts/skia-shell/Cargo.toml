@@ -59,6 +59,7 @@ nativeview-secure-store = { workspace = true, features = ["native"] }
 nativeview-linking = { workspace = true, features = ["native"] }
 nativeview-system-env = { workspace = true, features = ["native"] }
 nativeview-haptics = { workspace = true, features = ["native"] }
+nativeview-notifications = { workspace = true, features = ["native"] }
 nativeview-desktop-menu = { workspace = true, features = ["native"] }
 nativeview-app-scene = { workspace = true, features = ["native"] }
 nativeview-camera = { workspace = true, features = ["native"] }

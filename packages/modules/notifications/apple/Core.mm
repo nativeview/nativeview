@@ -67,6 +67,7 @@ AppleNotificationsHost::AppleNotificationsHost()
 }
 
 AppleNotificationsHost::~AppleNotificationsHost() {
+  events_.set_event_sink(NvDirectEventSink{nullptr, nullptr});
   cancel_tracker_->mark_destroyed();
   if (raw_ != nullptr) {
     // Blocks until all in-flight delegate callbacks return before `events_` is destroyed.

@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNV_MODULES="" for zero-plugin builds).
-set(NV_MODULES "image;text-input;button;svg;canvas;toggle;checkbox;slider;gauge;progress;date-text;charts" CACHE STRING "Semicolon-separated NV modules linked into nv-windows-shell")
+set(NV_MODULES "image;text-input;button;svg;canvas;toggle;checkbox;slider;gauge;progress;date-text;charts;notifications" CACHE STRING "Semicolon-separated NV modules linked into nv-windows-shell")
 
 option(NV_WITH_RNW_FABRIC "Build the react-native-windows 0.83+ Composition Fabric component (nv_rnw_component)" OFF)
 set(RNW_GENERATED_DIR "" CACHE PATH "react-native-windows C++/WinRT generated headers (winrt/Microsoft.ReactNative.Composition.h)")

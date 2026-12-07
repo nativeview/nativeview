@@ -5099,6 +5099,7 @@ dependencies = [
  "nativeview-layout-yoga",
  "nativeview-linking",
  "nativeview-motion-skia",
+ "nativeview-notifications",
  "nativeview-progress",
  "nativeview-progress-skia",
  "nativeview-reactive",

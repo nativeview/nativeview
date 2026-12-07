@@ -38,6 +38,7 @@ LinuxNotificationsHost::LinuxNotificationsHost() {
 }
 
 LinuxNotificationsHost::~LinuxNotificationsHost() {
+  events_.set_event_sink(NvDirectEventSink{nullptr, nullptr});
   cancel_tracker_.mark_destroyed();
   if (raw_ != nullptr) {
     nv_notifications_linux_destroy(raw_);
