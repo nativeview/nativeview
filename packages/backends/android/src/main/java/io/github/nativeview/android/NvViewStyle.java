@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
@@ -85,10 +86,8 @@ final class NvViewStyle {
         final boolean paintView = view instanceof NvAndroidPaintView, boxView = view instanceof NvBoxViews.BoxFrameLayout;
         NvBoxViews.applyPointerEvents(view, SceneSemantics.pointerEventsNone(s, t, index));
         if (row < 0) {
-            if (boxView) {
-                ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(false, 0f, 0f, false);
-                ((NvBoxViews.BoxFrameLayout) view).setClipShape(null);
-            }
+            if (boxView) ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(false, 0f, 0f, false);
+            if (view instanceof NvBoxViews.ClipShapeTarget) ((NvBoxViews.ClipShapeTarget) view).setClipShape(null);
             st.clipShape = null; st.lastClipPathRes = 0; st.lastContinuous = false;
             if (!skipBackgroundAndAlpha) { clearBoxBackground(view, st, paintView, preserveDefaultBackground); if (view.getAlpha() != 1f) view.setAlpha(1f); }
             st.lastRadiusBits = 0;
@@ -132,12 +131,23 @@ final class NvViewStyle {
             final int paintStrokeBits = Float.floatToRawIntBits(paintStrokePx);
             // BoxFrameLayout clips children in dispatchDraw so HWUI ViewOverlay focus rings stay unclipped.
             final boolean clipOutline = !boxView && clipsOverflow && radius > 0f;
-            if (continuous && radius > 0f && !paintView) {
+            if (continuous && radius > 0f) {
                 if (st.continuousBg == null) st.continuousBg = new ContinuousBoxDrawable();
-                st.continuousBg.update(bgArgb, stroke ? borderArgb : 0, stroke ? Math.max(1f, borderWidth * density) : 0f, radiusPx);
+                final int drawBorderArgb = (!paintView && stroke) ? borderArgb : 0;
+                final float drawBorderPx = (!paintView && stroke) ? Math.max(1f, borderWidth * density) : 0f;
+                st.continuousBg.update(bgArgb, drawBorderArgb, drawBorderPx, radiusPx);
                 if (view.getBackground() != st.continuousBg) view.setBackground(st.continuousBg);
-                st.lastBgArgb = bgArgb; st.lastBorderArgb = borderArgb; st.lastBorderPx = strokePx;
-                st.lastRadiusBits = radiusBits; st.hasBoxDrawable = true; st.lastContinuous = true;
+                if (paintView) {
+                    final int paintColor = stroke ? borderArgb : 0;
+                    ((NvAndroidPaintView) view).setBoxBorder(paintColor, paintStrokePx, radiusPx, true);
+                    st.lastBorderArgb = paintColor;
+                    st.lastPaintBorderBits = paintStrokeBits;
+                    st.lastBorderPx = 0;
+                } else {
+                    st.lastBorderArgb = borderArgb;
+                    st.lastBorderPx = strokePx;
+                }
+                st.lastBgArgb = bgArgb; st.lastRadiusBits = radiusBits; st.hasBoxDrawable = true; st.lastContinuous = true;
             } else {
                 if (st.background == null) { st.background = new GradientDrawable(); st.hasBoxDrawable = false; }
                 final GradientDrawable d = st.background;
@@ -149,7 +159,7 @@ final class NvViewStyle {
                     final int paintColor = stroke ? borderArgb : 0;
                     if (!wasStyled || st.lastBorderArgb != paintColor
                             || st.lastPaintBorderBits != paintStrokeBits || st.lastRadiusBits != radiusBits) {
-                        ((NvAndroidPaintView) view).setBoxBorder(paintColor, paintStrokePx, radiusPx);
+                        ((NvAndroidPaintView) view).setBoxBorder(paintColor, paintStrokePx, radiusPx, false);
                         st.lastBorderArgb = paintColor;
                         st.lastPaintBorderBits = paintStrokeBits;
                     }
@@ -175,7 +185,9 @@ final class NvViewStyle {
         if (boxView) {
             final NvBoxViews.BoxFrameLayout bf = (NvBoxViews.BoxFrameLayout) view;
             bf.setClipOverflow(clipsOverflow, radiusPx, stroke ? Math.max(1, Math.round(borderWidth * density)) : 0f, continuous);
-            bf.setClipShape(st.clipShape);
+        }
+        if (view instanceof NvBoxViews.ClipShapeTarget) {
+            ((NvBoxViews.ClipShapeTarget) view).setClipShape(st.clipShape);
         }
         if (!skipBackgroundAndAlpha) {
             final float alpha = Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f)));
@@ -194,8 +206,8 @@ final class NvViewStyle {
             view.setBackground(null);
         }
         if (!st.boxStyled || st.lastClipToOutline) { view.setClipToOutline(false); st.lastClipToOutline = false; }
-        if (paintView && (!st.boxStyled || st.lastBorderArgb != 0 || st.lastPaintBorderBits != 0)) {
-            ((NvAndroidPaintView) view).setBoxBorder(0, 0f, 0f); st.lastBorderArgb = 0; st.lastPaintBorderBits = 0;
+        if (paintView && (!st.boxStyled || st.lastBorderArgb != 0 || st.lastPaintBorderBits != 0 || st.lastContinuous)) {
+            ((NvAndroidPaintView) view).setBoxBorder(0, 0f, 0f, false); st.lastBorderArgb = 0; st.lastPaintBorderBits = 0;
         }
         st.hasBoxDrawable = false;
         st.lastContinuous = false;
@@ -219,18 +231,35 @@ final class NvViewStyle {
             builtW = -1f; invalidateSelf();
         }
 
+        private void ensurePaths(Rect b, float w, float h) {
+            if (builtW == w && builtH == h) return;
+            NvBoxViews.buildRRectPath(fillPath, scratch, b.left, b.top, w, h, radiusPx, true);
+            if (borderPx > 0f && (borderArgb >>> 24) != 0) {
+                final float ins = borderPx * 0.5f;
+                NvBoxViews.buildRRectPath(strokePath, scratch, b.left + ins, b.top + ins,
+                        Math.max(0f, w - borderPx), Math.max(0f, h - borderPx), Math.max(0f, radiusPx - ins), true);
+            }
+            builtW = w; builtH = h;
+        }
+
+        @Override public void getOutline(Outline outline) {
+            final Rect b = getBounds();
+            final float w = b.width(), h = b.height();
+            if (!(w > 0f) || !(h > 0f)) { outline.setEmpty(); return; }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                ensurePaths(b, w, h);
+                outline.setPath(fillPath);
+            } else {
+                final float r = Math.min(Math.max(0f, radiusPx), Math.min(w, h) * 0.5f);
+                outline.setRoundRect(b, r);
+            }
+        }
+
         @Override public void draw(Canvas canvas) {
             final Rect b = getBounds();
             final float w = b.width(), h = b.height();
             if (!(w > 0f) || !(h > 0f)) return;
-            if (builtW != w || builtH != h) {
-                NvBoxViews.buildRRectPath(fillPath, scratch, b.left, b.top, w, h, radiusPx, true);
-                if (borderPx > 0f && (borderArgb >>> 24) != 0) {
-                    final float ins = borderPx * 0.5f;
-                    NvBoxViews.buildRRectPath(strokePath, scratch, b.left + ins, b.top + ins, Math.max(0f, w - borderPx), Math.max(0f, h - borderPx), Math.max(0f, radiusPx - ins), true);
-                }
-                builtW = w; builtH = h;
-            }
+            ensurePaths(b, w, h);
             if ((bgArgb >>> 24) != 0) canvas.drawPath(fillPath, fillPaint);
             if (borderPx > 0f && (borderArgb >>> 24) != 0) canvas.drawPath(strokePath, strokePaint);
         }
@@ -245,7 +274,9 @@ final class NvViewStyle {
             st.outline.detach();
             view.getOverlay().remove(st.outline);
             st.outline = null;
-            if (view instanceof NvBoxViews.BoxFrameLayout && view.getBackground() == null && view.getForeground() == null) {
+            if (view instanceof NvBoxViews.BoxFrameLayout
+                    && (st.clipShape == null || !st.clipShape.isActive())
+                    && view.getBackground() == null && view.getForeground() == null) {
                 view.setWillNotDraw(true);
             }
         }

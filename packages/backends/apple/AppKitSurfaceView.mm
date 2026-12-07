@@ -43,6 +43,16 @@ using nv::apple::NodeView;
 
 - (BOOL)wantsUpdateLayer { return YES; }
 - (void)updateLayer { [super updateLayer]; self.layer.backgroundColor = _nvBackgroundColor.CGColor; }
+- (void)layout {
+  [super layout];
+  if (self.nvFadingEdgeLength > 0.0f) [self nvSyncFadingEdgeMask];
+}
+- (NSView *)hitTest:(NSPoint)point {
+  if (self.hidden || self.superview == nil) return nil;
+  const NSPoint local = [self convertPoint:point fromView:self.superview];
+  if (!nv::apple::clip_path_contains_point(self.layer, local, self.bounds.size)) return nil;
+  return [super hitTest:point];
+}
 - (void)nvSyncFadingEdgeMask {
   self.contentView.wantsLayer = YES;
   const NSSize doc = self.documentView != nil ? self.documentView.frame.size : NSZeroSize;
@@ -353,7 +363,9 @@ using nv::apple::NodeView;
                               ? ((NvAppleContainerView *)recognizer.view).nvNodeId
                               : [self.nvHost nodeIdForNativeView:recognizer.view];
   if (nodeId == 0u || _disabledNodes.contains(nodeId)) return;
-  [self simulatePressOnNodeId:nodeId atPoint:[recognizer locationInView:recognizer.view]];
+  const NSPoint pt = [recognizer locationInView:recognizer.view];
+  if (!nv::apple::clip_path_contains_point(recognizer.view.layer, pt, recognizer.view.bounds.size)) return;
+  [self simulatePressOnNodeId:nodeId atPoint:pt];
 }
 
 @end

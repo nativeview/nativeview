@@ -19,6 +19,7 @@ import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.widget.TextView;
 
+import io.github.nativeview.host.ClipGeometry;
 import io.github.nativeview.host.ParagraphSlabs;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.SceneSemantics.TextStyle;
@@ -32,7 +33,9 @@ import io.github.nativeview.host.generated.NvTables;
  * {@code StaticLayout.Builder} work on first measure/draw) and dirty-gates style setters so
  * unchanged truncated or selectable text avoids redundant relayouts on attach/update.
  */
-final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarget {
+final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarget, NvBoxViews.ClipShapeTarget {
+    private final java.util.function.Consumer<Canvas> superDraw = super::draw;
+    private final NvBoxViews.ClipShapeHelper clipHelper = new NvBoxViews.ClipShapeHelper();
     private boolean pointerEventsNone;
     private StaticLayout handedOffLayout;
     private int handedOffEpoch = -1;
@@ -65,7 +68,11 @@ final class NvTextView extends TextView implements NvBoxViews.PointerEventsTarge
 
     @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
     @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
-    @Override public boolean dispatchTouchEvent(MotionEvent ev) { return !pointerEventsNone && super.dispatchTouchEvent(ev); }
+    @Override public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
+    @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+        return !pointerEventsNone && clipHelper.containsTouch(this, ev) && super.dispatchTouchEvent(ev);
+    }
+    @Override public void draw(Canvas canvas) { clipHelper.draw(this, canvas, 0f, 0f, superDraw); }
 
     boolean applyTextStyleIfChanged(TextStyle st, int layoutDir, float fontScale) {
         final int argb = Rgba.toArgb(st.color);

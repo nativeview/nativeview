@@ -41,6 +41,49 @@ final class NvBoxViews {
         boolean isPointerEventsNone();
     }
 
+    interface ClipShapeTarget {
+        void setClipShape(ClipGeometry.ClipShape shape);
+    }
+
+    static final class ClipShapeHelper {
+        private ClipGeometry.ClipShape shape;
+        private Path path;
+        private RectF scratch;
+        private boolean valid;
+        private float lastOx, lastOy, lastW, lastH;
+
+        boolean isActive() { return shape != null; }
+
+        void set(View view, ClipGeometry.ClipShape next) {
+            final ClipGeometry.ClipShape clean = next != null && next.isActive() ? next : null;
+            if ((shape == null && clean == null) || (shape != null && shape.equals(clean))) return;
+            shape = clean;
+            valid = false;
+            if (clean != null) view.setWillNotDraw(false);
+            view.invalidate();
+        }
+
+        boolean containsTouch(View view, MotionEvent ev) {
+            if (shape == null || ev.getActionMasked() != MotionEvent.ACTION_DOWN) return true;
+            return shape.containsPoint(ev.getX(), ev.getY(), view.getWidth(), view.getHeight(),
+                    view.getResources().getDisplayMetrics().density);
+        }
+
+        void draw(View view, Canvas c, float ox, float oy, Consumer<Canvas> drawSuper) {
+            if (shape == null) { drawSuper.accept(c); return; }
+            final float w = view.getWidth(), h = view.getHeight();
+            if (!valid || path == null || lastOx != ox || lastOy != oy || lastW != w || lastH != h) {
+                if (path == null) path = new Path();
+                if (scratch == null) scratch = new RectF();
+                buildClipShapePath(path, scratch, shape, ox, oy, w, h, view.getResources().getDisplayMetrics().density);
+                lastOx = ox; lastOy = oy; lastW = w; lastH = h; valid = true;
+            }
+            final int s = c.save();
+            c.clipPath(path);
+            try { drawSuper.accept(c); } finally { c.restoreToCount(s); }
+        }
+    }
+
     private NvBoxViews() {}
 
     static void applyPointerEvents(View view, boolean none) {
@@ -118,7 +161,9 @@ final class NvBoxViews {
     static void clearPressRipple(View view, NvViewStyle.ViewState st) {
         if (st.hasRipple && st.ripple != null && view.getForeground() == st.ripple) view.setForeground(null);
         st.hasRipple = false;
-        if (view instanceof BoxFrameLayout && st.outline == null && view.getBackground() == null && view.getForeground() == null) {
+        if (view instanceof BoxFrameLayout && st.outline == null
+                && (st.clipShape == null || !st.clipShape.isActive())
+                && view.getBackground() == null && view.getForeground() == null) {
             view.setWillNotDraw(true);
         }
     }
@@ -150,13 +195,13 @@ final class NvBoxViews {
     static void buildClipShapePath(Path out, RectF scratch, ClipGeometry.ClipShape s, float ox, float oy, float w, float h, float density) {
         out.rewind();
         if (s == null || !s.isActive() || !(w > 0f) || !(h > 0f)) return;
+        out.setFillType(s.kind == ClipGeometry.ClipShape.KIND_POLYGON ? Path.FillType.EVEN_ODD : Path.FillType.WINDING);
         switch (s.kind) {
             case ClipGeometry.ClipShape.KIND_INSET: {
-                final float l = ox + s.d * density, t = oy + s.a * density, r = ox + w - s.b * density, b = oy + h - s.c * density;
-                if (!(r > l) || !(b > t)) return;
-                scratch.set(l, t, r, b);
-                final float cr = Math.min(Math.max(0f, s.radius * density), Math.min(r - l, b - t) * 0.5f);
-                if (cr > 0f) out.addRoundRect(scratch, cr, cr, Path.Direction.CW);
+                final ClipGeometry.ClipShape.InsetRect ir = s.resolveInsetRect(w, h, density);
+                if (ir == null) return;
+                scratch.set(ox + ir.x, oy + ir.y, ox + ir.x + ir.w, oy + ir.y + ir.h);
+                if (ir.radius > 0f) out.addRoundRect(scratch, ir.radius, ir.radius, Path.Direction.CW);
                 else out.addRect(scratch, Path.Direction.CW);
                 break;
             }
@@ -187,21 +232,18 @@ final class NvBoxViews {
         }
     }
 
-    static class BoxFrameLayout extends FrameLayout implements PointerEventsTarget {
-        private final Consumer<Canvas> superDispatch = super::dispatchDraw;
+    static class BoxFrameLayout extends FrameLayout implements PointerEventsTarget, ClipShapeTarget {
+        private final Consumer<Canvas> superDraw = super::draw;
+        private final ClipShapeHelper clipHelper = new ClipShapeHelper();
         private Path clipPath;
-        private Path shapeClipPath;
         private RectF clipRect;
         private boolean clipOverflow;
         private boolean continuousCorners;
-        private ClipGeometry.ClipShape clipShape;
         private boolean pointerEventsNone;
         private float clipRadiusPx;
         private float clipBorderPx;
         private boolean clipPathValid;
-        private boolean shapeClipValid;
         private float cachedSx, cachedSy, cachedW, cachedH, cachedRadius, cachedBorder;
-        private float shapeW, shapeH;
         private View touchTarget;
         private boolean touchSelf;
         private OnTouchListener selfTouchListener;
@@ -228,16 +270,10 @@ final class NvBoxViews {
             }
         }
 
-        void setClipShape(ClipGeometry.ClipShape shape) {
-            final ClipGeometry.ClipShape next = shape != null && shape.isActive() ? shape : null;
-            if ((clipShape == null && next == null) || (clipShape != null && clipShape.equals(next))) return;
-            clipShape = next;
-            shapeClipValid = false;
-            if (next != null) setWillNotDraw(false);
-            invalidate();
-        }
+        @Override
+        public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
 
-        boolean clipsOverflow() { return clipOverflow || clipShape != null; }
+        boolean clipsOverflow() { return clipOverflow || clipHelper.isActive(); }
 
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
@@ -260,6 +296,7 @@ final class NvBoxViews {
                 final float y = ev.getY();
                 final boolean inSelf = x >= 0f && y >= 0f && x < getWidth() && y < getHeight();
                 if (clipOverflow && !inSelf) return false;
+                if (!clipHelper.containsTouch(this, ev)) return false;
                 if (dispatchDownToChildren(ev, x, y)) return true;
                 if (!inSelf || pointerEventsNone || getVisibility() != View.VISIBLE) return false;
                 final boolean handled = dispatchToSelf(ev);
@@ -348,22 +385,7 @@ final class NvBoxViews {
         }
 
         @Override
-        public void draw(Canvas c) {
-            if (clipShape == null) {
-                super.draw(c);
-                return;
-            }
-            final float w = getWidth(), h = getHeight();
-            if (!shapeClipValid || shapeClipPath == null || shapeW != w || shapeH != h) {
-                if (shapeClipPath == null) shapeClipPath = new Path();
-                if (clipRect == null) clipRect = new RectF();
-                buildClipShapePath(shapeClipPath, clipRect, clipShape, 0f, 0f, w, h, getResources().getDisplayMetrics().density);
-                shapeW = w; shapeH = h; shapeClipValid = true;
-            }
-            final int s = c.save();
-            c.clipPath(shapeClipPath);
-            try { super.draw(c); } finally { c.restoreToCount(s); }
-        }
+        public void draw(Canvas c) { clipHelper.draw(this, c, 0f, 0f, superDraw); }
 
         @Override
         protected void dispatchDraw(Canvas c) {
@@ -407,27 +429,37 @@ final class NvBoxViews {
 
     static BoxFrameLayout newBoxView(Context context) { return new BoxFrameLayout(context); }
 
-    private static final class NvScrollView extends ScrollView implements PointerEventsTarget {
+    private static final class NvScrollView extends ScrollView implements PointerEventsTarget, ClipShapeTarget {
+        private final Consumer<Canvas> superDraw = super::draw;
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
+        private final ClipShapeHelper clipHelper = new ClipShapeHelper();
         private boolean pointerEventsNone;
         NvScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
+        @Override public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+            if (!clipHelper.containsTouch(this, ev)) return false;
             return pointerEventsNone ? dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
         }
+        @Override public void draw(Canvas c) { clipHelper.draw(this, c, getScrollX(), getScrollY(), superDraw); }
         @Override protected void dispatchDraw(Canvas c) { drawViewportClipped(this, c, superDispatch); }
     }
 
-    private static final class NvHorizontalScrollView extends HorizontalScrollView implements PointerEventsTarget {
+    private static final class NvHorizontalScrollView extends HorizontalScrollView implements PointerEventsTarget, ClipShapeTarget {
+        private final Consumer<Canvas> superDraw = super::draw;
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
+        private final ClipShapeHelper clipHelper = new ClipShapeHelper();
         private boolean pointerEventsNone;
         NvHorizontalScrollView(Context c) { super(c); }
         @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
         @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
+        @Override public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+            if (!clipHelper.containsTouch(this, ev)) return false;
             return pointerEventsNone ? dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
         }
+        @Override public void draw(Canvas c) { clipHelper.draw(this, c, getScrollX(), getScrollY(), superDraw); }
         @Override protected void dispatchDraw(Canvas c) { drawViewportClipped(this, c, superDispatch); }
     }
 

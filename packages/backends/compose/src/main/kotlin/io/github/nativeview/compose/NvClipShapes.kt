@@ -1,21 +1,29 @@
 package io.github.nativeview.compose
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.LinearGradientShader
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shader
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.host.ClipGeometry
 
@@ -44,11 +52,10 @@ internal fun nvClipPathShape(shape: ClipGeometry.ClipShape, density: Float): Sha
     if (w <= 0f || h <= 0f) return@GenericShape
     when (shape.kind) {
         ClipGeometry.ClipShape.KIND_INSET -> {
-            val l = shape.d * density; val t = shape.a * density; val r = w - shape.b * density; val b = h - shape.c * density
-            if (r > l && b > t) {
-                val cr = minOf(maxOf(0f, shape.radius * density), minOf(r - l, b - t) * 0.5f)
-                if (cr > 0f) addRoundRect(RoundRect(l, t, r, b, CornerRadius(cr, cr)))
-                else addRect(Rect(l, t, r, b))
+            val ir = shape.resolveInsetRect(w, h, density)
+            if (ir != null) {
+                if (ir.radius > 0f) addRoundRect(RoundRect(ir.x, ir.y, ir.x + ir.w, ir.y + ir.h, CornerRadius(ir.radius, ir.radius)))
+                else addRect(Rect(ir.x, ir.y, ir.x + ir.w, ir.y + ir.h))
             }
         }
         ClipGeometry.ClipShape.KIND_CIRCLE -> {
@@ -66,6 +73,7 @@ internal fun nvClipPathShape(shape: ClipGeometry.ClipShape, density: Float): Sha
             }
         }
         ClipGeometry.ClipShape.KIND_POLYGON -> {
+            fillType = PathFillType.EvenOdd
             val pts = shape.points
             if (pts != null && pts.size >= 6) {
                 moveTo(pts[0] * w, pts[1] * h)
@@ -77,38 +85,86 @@ internal fun nvClipPathShape(shape: ClipGeometry.ClipShape, density: Float): Sha
     }
 }
 
-/** Offscreen-composited `BlendMode.DstIn` fading-edge mask on a scroll viewport. */
+/** Click handler that gates native taps against an active `clip-path` shape without consuming outside hits. */
+internal fun Modifier.nvClickable(node: NvNode, visible: Boolean, density: Float, onClick: () -> Unit): Modifier {
+    if (!visible || node.pointerEventsNone || !node.pressable) return this
+    val clip = node.box.clipPath
+    if (clip == null || !clip.isActive()) return clickable(onClick = onClick)
+    return pointerInput(node.id, clip, density) {
+        awaitPointerEventScope {
+            while (true) {
+                val down = awaitPointerEvent(PointerEventPass.Main).primaryPressDown() ?: continue
+                if (!clip.containsPoint(down.position.x, down.position.y, size.width.toFloat(), size.height.toFloat(), density)) continue
+                down.consume()
+                while (true) {
+                    val ev = awaitPointerEvent(PointerEventPass.Main)
+                    val cur = ev.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!cur.pressed) {
+                        if (!cur.isConsumed && cur.position.x >= 0f && cur.position.y >= 0f &&
+                            cur.position.x <= size.width && cur.position.y <= size.height &&
+                            clip.containsPoint(cur.position.x, cur.position.y, size.width.toFloat(), size.height.toFloat(), density)
+                        ) {
+                            cur.consume()
+                            onClick()
+                        }
+                        break
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Offscreen-composited `BlendMode.DstIn` fading-edge mask on an overflowing scroll viewport. */
 internal fun Modifier.nvFadingEdges(node: NvNode, across: ScrollState, down: ScrollState, density: Float): Modifier {
-    if (node.fadingEdgeLength <= 0f || (!node.scrollsHorizontally && !node.scrollsVertically)) return this
-    val ext = FloatArray(2)
+    val canScrollY = node.scrollsVertically && node.scrollContentHeight > node.height + 0.5f
+    val canScrollX = node.scrollsHorizontally && node.scrollContentWidth > node.width + 0.5f
+    if (node.fadingEdgeLength <= 0f || (!canScrollX && !canScrollY)) return this
     val pos = FloatArray(4)
     val alp = FloatArray(4)
+    val colors = ArrayList<Color>(4).apply { repeat(4) { add(Color.Black) } }
+    val stops = ArrayList<Float>(4).apply { repeat(4) { add(0f) } }
+    val paint = Paint().apply { blendMode = BlendMode.DstIn }
+    var yW = -1f; var yH = -1f; var yScroll = Float.NaN; var yContent = -1f; var yLen = -1f
+    var yShader: Shader? = null
+    var xW = -1f; var xH = -1f; var xScroll = Float.NaN; var xContent = -1f; var xLen = -1f
+    var xShader: Shader? = null
+    fun buildShader(horiz: Boolean, scrollPx: Float, contentPx: Float, vpPx: Float, lenPx: Float): Shader? {
+        if (!ClipGeometry.FadingEdge.resolveAxisStops(scrollPx, contentPx, vpPx, lenPx, pos, alp)) return null
+        for (k in 0 until 4) {
+            stops[k] = pos[k]
+            colors[k] = if (alp[k] > 0.5f) Color.Black else Color.Transparent
+        }
+        return LinearGradientShader(
+            from = Offset.Zero,
+            to = if (horiz) Offset(vpPx, 0f) else Offset(0f, vpPx),
+            colors = colors,
+            colorStops = stops,
+            tileMode = TileMode.Clamp,
+        )
+    }
     return graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
         drawContent()
         val lenPx = node.fadingEdgeLength * density
-        if (node.scrollsVertically) {
-            ClipGeometry.FadingEdge.computeExtents(down.value.toFloat(), node.scrollContentHeight * density, size.height, lenPx, ext)
-            if (ClipGeometry.FadingEdge.maskStops(ext[0], ext[1], size.height, pos, alp)) {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        pos[0] to Color.Black.copy(alpha = alp[0]), pos[1] to Color.Black.copy(alpha = alp[1]),
-                        pos[2] to Color.Black.copy(alpha = alp[2]), pos[3] to Color.Black.copy(alpha = alp[3]),
-                    ),
-                    blendMode = BlendMode.DstIn,
-                )
+        val canvas = drawContext.canvas
+        if (canScrollY) {
+            val sy = down.value.toFloat()
+            val ch = node.scrollContentHeight * density
+            if (yW != size.width || yH != size.height || yScroll != sy || yContent != ch || yLen != lenPx) {
+                yW = size.width; yH = size.height; yScroll = sy; yContent = ch; yLen = lenPx
+                yShader = buildShader(false, sy, ch, size.height, lenPx)
             }
+            yShader?.let { sh -> paint.shader = sh; canvas.drawRect(0f, 0f, size.width, size.height, paint) }
         }
-        if (node.scrollsHorizontally) {
-            ClipGeometry.FadingEdge.computeExtents(across.value.toFloat(), node.scrollContentWidth * density, size.width, lenPx, ext)
-            if (ClipGeometry.FadingEdge.maskStops(ext[0], ext[1], size.width, pos, alp)) {
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        pos[0] to Color.Black.copy(alpha = alp[0]), pos[1] to Color.Black.copy(alpha = alp[1]),
-                        pos[2] to Color.Black.copy(alpha = alp[2]), pos[3] to Color.Black.copy(alpha = alp[3]),
-                    ),
-                    blendMode = BlendMode.DstIn,
-                )
+        if (canScrollX) {
+            val sx = across.value.toFloat()
+            val cw = node.scrollContentWidth * density
+            if (xW != size.width || xH != size.height || xScroll != sx || xContent != cw || xLen != lenPx) {
+                xW = size.width; xH = size.height; xScroll = sx; xContent = cw; xLen = lenPx
+                xShader = buildShader(true, sx, cw, size.width, lenPx)
             }
+            xShader?.let { sh -> paint.shader = sh; canvas.drawRect(0f, 0f, size.width, size.height, paint) }
         }
+        paint.shader = null
     }
 }

@@ -2,10 +2,13 @@ package io.github.nativeview.android;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.content.Context;
 import android.view.MotionEvent;
 import android.widget.FrameLayout;
+
+import io.github.nativeview.host.ClipGeometry;
 
 /**
  * Shared, container-capable Android View hosting any {@link NvAndroidPaintComponent}.
@@ -17,9 +20,12 @@ import android.widget.FrameLayout;
  * stacking order). {@link NvPaintLayer#FOREGROUND} components paint in {@link #onDrawForeground}
  * above children and borders. Child nodes lay out natively inside this {@link FrameLayout}.
  */
-public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.PointerEventsTarget {
+public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.PointerEventsTarget, NvBoxViews.ClipShapeTarget {
+    private final java.util.function.Consumer<Canvas> superDraw = super::draw;
+    private final NvBoxViews.ClipShapeHelper clipHelper = new NvBoxViews.ClipShapeHelper();
     private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF borderRect = new RectF();
+    private final Path borderPath = new Path();
     private boolean pointerEventsNone;
 
     private int nodeId;
@@ -28,6 +34,7 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
     private int borderArgb;
     private float borderWidthPx;
     private float borderRadiusPx;
+    private boolean borderContinuous;
 
     public NvAndroidPaintView(Context context) {
         super(context);
@@ -47,23 +54,28 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
 
     @Override public void setPointerEventsNone(boolean none) { pointerEventsNone = none; }
     @Override public boolean isPointerEventsNone() { return pointerEventsNone; }
+    @Override public void setClipShape(ClipGeometry.ClipShape shape) { clipHelper.set(this, shape); }
     @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (!clipHelper.containsTouch(this, ev)) return false;
         return pointerEventsNone ? NvBoxViews.dispatchPointerNoneGroup(this, ev) : super.dispatchTouchEvent(ev);
     }
+    @Override public void draw(Canvas canvas) { clipHelper.draw(this, canvas, 0f, 0f, superDraw); }
 
     public NvAndroidPaintComponent component() { return component; }
     public int nodeId() { return nodeId; }
 
     /** Updates the border stroke drawn after {@link NvPaintLayer#BEFORE_BORDERS} paint. */
-    void setBoxBorder(int borderArgb, float borderWidthPx, float borderRadiusPx) {
+    void setBoxBorder(int borderArgb, float borderWidthPx, float borderRadiusPx, boolean continuous) {
         final float w = Float.isFinite(borderWidthPx) && borderWidthPx > 0f ? borderWidthPx : 0f;
         final float r = Float.isFinite(borderRadiusPx) && borderRadiusPx > 0f ? borderRadiusPx : 0f;
         if (this.borderArgb == borderArgb
+                && this.borderContinuous == continuous
                 && Float.floatToRawIntBits(this.borderWidthPx) == Float.floatToRawIntBits(w)
                 && Float.floatToRawIntBits(this.borderRadiusPx) == Float.floatToRawIntBits(r)) return;
         this.borderArgb = borderArgb;
         this.borderWidthPx = w;
         this.borderRadiusPx = r;
+        this.borderContinuous = continuous;
         invalidate();
     }
 
@@ -90,7 +102,13 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
         borderPaint.setStrokeWidth(borderWidthPx);
         if (borderRadiusPx > 0f) {
             final float r = Math.max(0f, borderRadiusPx - inset);
-            canvas.drawRoundRect(borderRect, r, r, borderPaint);
+            if (borderContinuous && r > 0f) {
+                NvBoxViews.buildRRectPath(borderPath, borderRect, inset, inset,
+                        Math.max(0f, w - borderWidthPx), Math.max(0f, h - borderWidthPx), r, true);
+                canvas.drawPath(borderPath, borderPaint);
+            } else {
+                canvas.drawRoundRect(borderRect, r, r, borderPaint);
+            }
         } else {
             canvas.drawRect(borderRect, borderPaint);
         }

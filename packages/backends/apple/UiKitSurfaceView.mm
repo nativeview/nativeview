@@ -94,7 +94,12 @@ using nv::apple::NodeView;
 }
 - (void)layoutSubviews {
   [super layoutSubviews];
-  if (self.nvFadingEdgeLength > 0.0f) [self nvSyncFadingEdgeMask];
+  [self nvSyncFadingEdgeMask];
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+  const CGPoint viewportPt = CGPointMake(point.x - self.contentOffset.x, point.y - self.contentOffset.y);
+  if (!nv::apple::clip_path_contains_point(self.layer, viewportPt, self.bounds.size)) return nil;
+  return [super hitTest:point withEvent:event];
 }
 @end
 
@@ -333,7 +338,9 @@ using nv::apple::NodeView;
 
 - (void)_handleNodeTap:(UITapGestureRecognizer *)recognizer {
   if (recognizer.view == nil || [self.nvHost _consumeRawPointerRelease]) return;
-  [self simulatePressOnNodeId:static_cast<uint32_t>(recognizer.view.tag) atPoint:[recognizer locationInView:recognizer.view]];
+  const CGPoint pt = [recognizer locationInView:recognizer.view];
+  if (!nv::apple::clip_path_contains_point(recognizer.view.layer, pt, recognizer.view.bounds.size)) return;
+  [self simulatePressOnNodeId:static_cast<uint32_t>(recognizer.view.tag) atPoint:pt];
 }
 
 @end

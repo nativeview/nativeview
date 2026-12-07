@@ -10,7 +10,6 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -390,7 +389,7 @@ private fun NvNodeContent(
                 .nvLayer(node.box)
                 .nvPaintBox(node.box, density.density, comp.paintLayer) { painter.draw(this, snapshot) }
                 .nvSemantics(node, visible)
-                .then(if (visible && !node.pointerEventsNone && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
+                .nvClickable(node, visible, density.density) { controller.clickFromNative(id, node.width / 2f, node.height / 2f) }
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             Box(mod) { for (child in node.children) NvNodeContent(scene, child, controller, visible) }
         } else if (comp is NvComposeNativeViewComponent && snapshot != null) {
@@ -399,7 +398,7 @@ private fun NvNodeContent(
                 .nvLayer(node.box)
                 .then(if (ownChrome) Modifier.nvOutline(node.box) else Modifier.nvBox(node.box, density.density))
                 .nvSemantics(node, visible)
-                .then(if (!ownChrome && visible && !node.pointerEventsNone && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
+                .then(if (!ownChrome) Modifier.nvClickable(node, visible, density.density) { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             comp.Content(node, snapshot, base, controller, visible) {
                 for (child in node.children) NvNodeContent(scene, child, controller, visible)
@@ -409,7 +408,7 @@ private fun NvNodeContent(
                 .nvLayer(node.box)
                 .nvBox(node.box, density.density)
                 .nvSemantics(node, visible)
-                .then(if (visible && !node.pointerEventsNone && node.pressable) Modifier.clickable { controller.clickFromNative(id, node.width / 2f, node.height / 2f) } else Modifier)
+                .nvClickable(node, visible, density.density) { controller.clickFromNative(id, node.width / 2f, node.height / 2f) }
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             when (node.kind) {
                 NvNodeKind.TEXT -> NvLeafText(node, base, visible, density, controller.fontScale)

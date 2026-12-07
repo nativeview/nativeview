@@ -47,6 +47,7 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
   const BOOL inside = NSPointInRect(point, self.frame);  // both in the superview's coordinates
   if (!inside && nv::apple::clips_overflow(self)) return nil;
   const NSPoint local = [self convertPoint:point fromView:superview];
+  if (!nv::apple::clip_path_contains_point(self.layer, local, self.bounds.size)) return nil;
   for (NSView *sub in self.subviews.reverseObjectEnumerator) {
     if (NSView *hit = [sub hitTest:local]) return hit;
   }
@@ -57,6 +58,7 @@ BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint
   if (!self.userInteractionEnabled || self.hidden) return nil;
   const BOOL inside = [self pointInside:point withEvent:event];
   if (!inside && nv::apple::clips_overflow(self)) return nil;
+  if (!nv::apple::clip_path_contains_point(self.layer, point, self.bounds.size)) return nil;
   for (UIView *sub in self.subviews.reverseObjectEnumerator) {
     if (UIView *hit = [sub hitTest:[self convertPoint:point toView:sub] withEvent:event]) return hit;
   }

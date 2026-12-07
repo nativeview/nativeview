@@ -12,6 +12,7 @@ if(NOT TARGET nv_backend_apple)
     "${_nv_apple_core_dir}/text.m"
     "${CMAKE_CURRENT_SOURCE_DIR}/ValueBridge.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/Support.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/MaskSupport.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/TextLayout.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/KeyboardObserver.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/PaintHostView.mm"

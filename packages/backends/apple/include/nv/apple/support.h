@@ -250,12 +250,22 @@ void remove_outline_layer(CALayer *_Nullable layer);
 /// all for a larger radius, so a pill (`radius.full` = 999) would vanish. Re-applied on resize.
 void apply_corner_radius(CALayer *_Nullable layer, float border_radius, CGSize box);
 
+/// Creates a circular or G2 continuous rounded-rectangle `CGPathRef` (caller owns and releases).
+CGPathRef _Nonnull create_rrect_path(CGRect r, CGFloat radius, uint8_t curve);
+
+/// Applies or clears `clip-path` masking on `layer`, composing cleanly with any active fading-edge mask.
+void apply_clip_path_mask(CALayer *_Nullable layer, const std::optional<nv::host::ClipShape> &clip, CGSize box);
+
 /// Re-computes an attached `clip-path` `CAShapeLayer` mask after a geometry-only resize.
 void sync_clip_path_mask(CALayer *_Nullable layer, CGSize box);
 
-/// Applies or removes a viewport-pinned `CAGradientLayer` fading-edge mask on a scroll layer.
+/// Applies or removes a viewport-pinned `CAGradientLayer` fading-edge mask on a scroll layer,
+/// composing cleanly with any active `clip-path` mask on the same layer.
 void apply_scroll_fading_edge_mask(CALayer *_Nullable layer, uint8_t axes, float length,
                                    CGSize viewport, CGPoint offset, CGSize content);
+
+/// Returns `true` when `localPoint` passes any active `clip-path` mask attached to `layer`.
+bool clip_path_contains_point(CALayer *_Nullable layer, CGPoint localPoint, CGSize box) noexcept;
 
 /// Native AppKit (`NSAccessibility`) / UIKit (`UIAccessibility`) semantics for a mounted view.
 void apply_node_accessibility(NvPlatformView *_Nullable view, NodeKind kind, const NodeSemantics &sem);
