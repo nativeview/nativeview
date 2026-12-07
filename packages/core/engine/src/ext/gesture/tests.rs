@@ -1,4 +1,4 @@
-use nativeview_abi::NodeId;
+use nativeview_abi::{NodeId, TimestampUs};
 
 use super::{CoreRecognizer as R, GestureArenas, MemberState, PointerArena};
 use crate::ext::frame::TickDemand;
@@ -10,8 +10,12 @@ const LIST: NodeId = NodeId::new(3, 0);
 const MENU: NodeId = NodeId::new(4, 0);
 const SLOP: f32 = 8.0;
 
+const fn ts(ms: u64) -> TimestampUs {
+    TimestampUs(ms * 1_000)
+}
+
 fn arena<'a>(arenas: &'a mut GestureArenas, members: &[(R, NodeId, usize)], pan: (bool, bool)) -> &'a mut PointerArena {
-    let a = arenas.begin(TOUCH, [100.0, 100.0], 0, SLOP, pan).unwrap();
+    let a = arenas.begin(TOUCH, [100.0, 100.0], ts(0), SLOP, pan).unwrap();
     for &(kind, node, rank) in members {
         a.add(kind, node, rank);
     }
@@ -32,7 +36,7 @@ fn sole_member_wins_at_close() {
     let a = arena(&mut arenas, &[(R::Tap, HIT, 0)], (true, true));
     assert_eq!(a.close().won.map(|m| m.kind), Some(R::Tap));
     // Post-accept slop: the won tap still stops being a tap.
-    let d = a.on_move([100.0, 120.0], 16, |_, _| unreachable!("no scroll member"));
+    let d = a.on_move([100.0, 120.0], ts(16), |_, _| unreachable!("no scroll member"));
     assert!(d.tap_rejected && d.won.is_none());
 }
 
@@ -43,7 +47,7 @@ fn capture_pan_is_the_eager_sole_winner() {
     let d = a.close();
     assert_eq!(d.won.map(|m| m.kind), Some(R::CapturePan));
     assert!(!a.taken_over());
-    assert!(a.on_move([300.0, 300.0], 16, |_, _| true).won.is_none());
+    assert!(a.on_move([300.0, 300.0], ts(16), |_, _| true).won.is_none());
 }
 
 #[test]
@@ -51,8 +55,8 @@ fn tap_wins_a_release_within_slop() {
     let mut arenas = GestureArenas::default();
     let a = arena(&mut arenas, &[(R::Tap, HIT, 0), (R::ScrollDrag, HIT, 2)], (true, true));
     assert!(a.close().won.is_none());
-    assert!(a.on_move([104.0, 103.0], 16, |_, _| unreachable!("within slop")).won.is_none());
-    let d = a.on_up([104.0, 103.0], 32);
+    assert!(a.on_move([104.0, 103.0], ts(16), |_, _| unreachable!("within slop")).won.is_none());
+    let d = a.on_up([104.0, 103.0], ts(32));
     assert_eq!(d.won.map(|m| m.kind), Some(R::Tap));
     assert!(!d.tap_rejected);
 }
@@ -63,7 +67,7 @@ fn scroll_wins_past_slop_when_the_chain_can_consume() {
     let a = arena(&mut arenas, &[(R::Tap, HIT, 0), (R::ScrollDrag, HIT, 2)], (true, true));
     let _ = a.close();
     let mut asked = None;
-    let d = a.on_move([103.0, 80.0], 16, |dx, dy| {
+    let d = a.on_move([103.0, 80.0], ts(16), |dx, dy| {
         asked = Some((dx, dy));
         true
     });
@@ -72,7 +76,7 @@ fn scroll_wins_past_slop_when_the_chain_can_consume() {
     assert_eq!(d.won.map(|m| m.kind), Some(R::ScrollDrag));
     assert!(d.tap_rejected && a.taken_over() && a.scrolling());
     // Asked once: no mid-gesture re-arbitration.
-    assert!(a.on_move([103.0, 20.0], 32, |_, _| unreachable!("asked once")).won.is_none());
+    assert!(a.on_move([103.0, 20.0], ts(32), |_, _| unreachable!("asked once")).won.is_none());
 }
 
 #[test]
@@ -81,7 +85,7 @@ fn scroll_rejects_when_the_chain_cannot_consume_or_touch_action_forbids_the_axis
         let mut arenas = GestureArenas::default();
         let a = arena(&mut arenas, &[(R::Tap, HIT, 0), (R::ScrollDrag, HIT, 2)], pan);
         let _ = a.close();
-        let d = a.on_move([100.0, 60.0], 16, |_, _| can);
+        let d = a.on_move([100.0, 60.0], ts(16), |_, _| can);
         assert!(d.won.is_none_or(|m| m.kind == R::Tap), "{pan:?}: {d:?}");
         assert!(d.tap_rejected);
         assert!(!a.taken_over());
@@ -92,15 +96,18 @@ fn scroll_rejects_when_the_chain_cannot_consume_or_touch_action_forbids_the_axis
 #[test]
 fn long_press_arms_on_the_frame_clock_and_wins_at_its_deadline() {
     let mut arenas = GestureArenas::default();
-    let a = arena(&mut arenas, &[(R::Tap, HIT, 0), (R::ContextMenu, MENU, 1)], (true, true));
+    let a = arenas.begin(TOUCH, [100.0, 100.0], ts(200), SLOP, (true, true)).unwrap();
+    a.add(R::Tap, HIT, 0);
+    a.add(R::ContextMenu, MENU, 1);
     a.start_long_press(500);
     assert!(a.close().won.is_none());
     assert_eq!(arenas.demand(1_000), TickDemand::NextFrame);
     arenas.arm(1_000);
     assert_eq!(arenas.demand(1_100), TickDemand::AfterMs(400));
     assert!(arenas.fire_due(1_499).is_none());
-    let (key, d) = arenas.fire_due(1_500).unwrap();
+    let (key, d, fired_ts) = arenas.fire_due(1_500).unwrap();
     assert_eq!(key, TOUCH);
+    assert_eq!(fired_ts, ts(700), "event-clock timestamp advances by elapsed wait, not frame clock");
     assert_eq!(d.won, Some(super::ArenaMember { kind: R::ContextMenu, node: MENU, state: MemberState::Accepted }));
     assert!(d.tap_rejected);
     assert_eq!(arenas.demand(1_500), TickDemand::Idle);
@@ -114,7 +121,7 @@ fn slop_and_release_disarm_the_long_press() {
         let a = arena(&mut arenas, &[(R::Tap, HIT, 0), (R::ContextMenu, MENU, 1)], (true, true));
         a.start_long_press(500);
         let _ = a.close();
-        let d = if slop_first { a.on_move([100.0, 130.0], 16, |_, _| true) } else { a.on_up([100.0, 100.0], 16) };
+        let d = if slop_first { a.on_move([100.0, 130.0], ts(16), |_, _| true) } else { a.on_up([100.0, 100.0], ts(16)) };
         // Past the slop the menu rejects (a default tap win is no takeover); a quick release taps.
         assert!(!d.won.is_some_and(|m| m.kind == R::ContextMenu));
         assert_eq!(arenas.demand(0), TickDemand::Idle);
@@ -130,7 +137,7 @@ fn a_sole_takeover_member_never_wins_by_default() {
     a.start_long_press(500);
     let _ = a.close();
     // The scroll cannot consume: it rejects, then the menu and the tap; nothing takes over.
-    let d = a.on_move([100.0, 60.0], 16, |_, _| false);
+    let d = a.on_move([100.0, 60.0], ts(16), |_, _| false);
     assert!(!a.taken_over(), "{d:?}");
 }
 
@@ -153,7 +160,7 @@ fn release_velocity_follows_the_finger() {
     let a = arena(&mut arenas, &[(R::Tap, HIT, 0), (R::ScrollDrag, HIT, 2)], (true, true));
     let _ = a.close();
     for (i, y) in [90.0, 70.0, 50.0, 30.0].into_iter().enumerate() {
-        let _ = a.on_move([100.0, y], 16 * (i as u64 + 1), |_, _| true);
+        let _ = a.on_move([100.0, y], ts(16 * (i as u64 + 1)), |_, _| true);
     }
     let (vx, vy) = a.velocity_at(64);
     assert_eq!(vx, 0.0);
@@ -166,9 +173,9 @@ fn release_velocity_follows_the_finger() {
 fn table_is_fixed_capacity() {
     let mut arenas = GestureArenas::default();
     for id in 0..crate::tracker::MAX_ACTIVE_POINTERS as u32 {
-        assert!(arenas.begin(PointerKey::new(PointerType::Touch, id), [0.0; 2], 0, SLOP, (true, true)).is_some());
+        assert!(arenas.begin(PointerKey::new(PointerType::Touch, id), [0.0; 2], ts(0), SLOP, (true, true)).is_some());
     }
-    assert!(arenas.begin(PointerKey::new(PointerType::Touch, 99), [0.0; 2], 0, SLOP, (true, true)).is_none());
+    assert!(arenas.begin(PointerKey::new(PointerType::Touch, 99), [0.0; 2], ts(0), SLOP, (true, true)).is_none());
     // Re-beginning a live key reuses its slot.
-    assert!(arenas.begin(PointerKey::new(PointerType::Touch, 3), [0.0; 2], 0, SLOP, (true, true)).is_some());
+    assert!(arenas.begin(PointerKey::new(PointerType::Touch, 3), [0.0; 2], ts(0), SLOP, (true, true)).is_some());
 }

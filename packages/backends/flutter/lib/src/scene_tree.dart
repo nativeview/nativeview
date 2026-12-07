@@ -159,13 +159,6 @@ final class NvSceneTree {
     return r < 0 ? null : _deepestAt(w, r, point, Offset.zero, accept);
   }
 
-  /// Outcome of a primary pointer DOWN at [point] on press hit [hit] (raw `NodeId`, `0`: nothing
-  /// painted; the runtime's `hit_test_painted`, never a Dart hit test) against the open overlays
-  /// (the shared [OverlaySlab.pressOutcome] policy); [dismiss] receives every overlay a light
-  /// dismiss closes, front to back.
-  TopLayerPress topLayerPress(Offset point, int hit, [void Function(int nodeId)? dismiss]) =>
-      s.overlays.pressOutcome(point.dx, point.dy, hit, dismiss);
-
   /// `true` when [point] lands on a modal or scrim backdrop that blocks background scroll.
   bool isBlockedByModalBackdrop(Offset point, {NvTreeWalk? walk}) {
     final ov = s.overlays;

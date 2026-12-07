@@ -318,8 +318,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     return true;
                 }
                 let keeps = |b: OverscrollBehavior| b != OverscrollBehavior::Auto;
-                if (dx.abs() > 1e-4 && ax && (keeps(sc.overscroll_behavior_x()) || sc.bounce()))
-                    || (dy.abs() > 1e-4 && ay && (keeps(sc.overscroll_behavior_y()) || sc.bounce()))
+                if (dx.abs() > 1e-4 && ax && (keeps(sc.overscroll_behavior_x()) || (sc.bounce() && max_x > 1e-3)))
+                    || (dy.abs() > 1e-4 && ay && (keeps(sc.overscroll_behavior_y()) || (sc.bounce() && max_y > 1e-3)))
                 {
                     return true;
                 }

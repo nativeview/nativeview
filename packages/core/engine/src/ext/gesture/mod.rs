@@ -5,10 +5,9 @@
 //! The rules are Flutter's `GestureArena`, one arena per active pointer:
 //!
 //! - members join on down, innermost first (the pointer stage walks the hit chain);
-//! - a member that accepts while the arena is still open becomes the *eager* winner, applied when
-//!   the arena closes; a member that accepts after close wins at once;
-//! - after close, the last member standing wins (every other member rejected);
-//! - on up, an unresolved arena is swept: its first (innermost) live member wins.
+//! - at close, a sole non-takeover member wins;
+//! - after close, the first member to accept wins at once, or the last non-takeover member
+//!   standing wins once every other member rejects.
 //!
 //! The recognizer set is closed ([`CoreRecognizer`], dispatched by `match`, no `Box<dyn>` until a
 //! module brings two consumers). Their behavior:

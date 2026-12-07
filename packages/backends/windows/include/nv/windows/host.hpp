@@ -126,7 +126,7 @@ class NvWinHost {
   /// the `NV_POINTER_OUTCOME_*` bits.
   uint32_t pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id = 1u,
                    uint8_t pointer_type = NV_POINTER_TYPE_MOUSE, uint8_t button = 0u, uint16_t buttons = 0u,
-                   const NvPointerExt* ext = nullptr);
+                   const NvPointerExt* ext = nullptr, uint64_t timestamp_us = 0u);
   /// Focus target at `(x, y)`: the nearest non-disabled focusable ancestor-or-self, or 0.
   [[nodiscard]] uint32_t focus_target(float x, float y) const;
   /// True when `node_id` or any of its ancestors is disabled.

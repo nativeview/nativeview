@@ -412,3 +412,60 @@ test('raw pointer samples, isPrimary and NvPointerExt round-trip', () => {
   assert.equal(cancel.pointerId, NV_POINTER_ID_ALL);
   assert.ok(cancel.isRawPointer && (cancel.flags & NV_EVENT_FLAG_POINTER_EXT) === 0, 'no record, no POINTER_EXT');
 });
+
+test('NvPointerExt and pointer ingress validation parity with Rust', () => {
+  const makeWire = (
+    eventId: number, node: number, flags: number, p: readonly [number, number, number, number, number, number],
+    arena: Uint8Array = new Uint8Array(0), tsLo = 100, tsHi = 0,
+  ): Uint8Array => {
+    const out = new Uint8Array(14 + 64 + arena.byteLength);
+    const v = new DataView(out.buffer);
+    v.setUint32(0, 0x5630_564e, true); v.setUint16(4, 2, true); v.setUint32(6, 1, true); v.setUint32(10, arena.byteLength, true);
+    const b = 14;
+    v.setUint32(b, tsLo, true); v.setUint32(b + 4, tsHi, true);
+    v.setUint32(b + 8, NV_TABLE_INTERACTION.lo, true); v.setUint32(b + 12, NV_TABLE_INTERACTION.hi, true);
+    v.setUint32(b + 16, 1, true); v.setUint32(b + 20, node, true);
+    v.setUint32(b + 24, eventId, true); v.setUint32(b + 28, flags, true);
+    p.forEach((w, i) => v.setUint32(b + 32 + i * 4, w >>> 0, true));
+    v.setUint32(b + 56, 0, true); v.setUint32(b + 60, arena.byteLength, true);
+    out.set(arena, 14 + 64);
+    return out;
+  };
+  const extBuf = (
+    fields: [number, number, number, number, number, number, number],
+    samples: Array<[number, number, number, number]> = [],
+  ): Uint8Array => {
+    const buf = new Uint8Array(NV_POINTER_EXT_SIZE + samples.length * 24);
+    const v = new DataView(buf.buffer);
+    fields.forEach((x, i) => v.setFloat32(i * 4, x, true));
+    v.setUint32(28, samples.length, true);
+    samples.forEach(([ts, x, y, pr], i) => {
+      const o = NV_POINTER_EXT_SIZE + i * 24;
+      v.setUint32(o, ts, true); v.setUint32(o + 4, 0, true);
+      v.setFloat32(o + 8, x, true); v.setFloat32(o + 12, y, true); v.setFloat32(o + 16, pr, true);
+    });
+    return buf;
+  };
+  const expectKind = (raw: Uint8Array, kind: string) => {
+    assert.throws(() => EventBatchReader.decodeWire(raw), (err: unknown) => err instanceof EventError && err.kind === kind);
+  };
+  // Pointer flag on non-pointer event (Wheel).
+  expectKind(makeWire(NV_INTERACTION_EVENT.WHEEL, 0, NV_EVENT_FLAG_RAW_POINTER, [0, 0, 0, 0, 0, 0]), 'invalidPointer');
+  // Reserved payload[3] bits, unknown pointer type, non-finite coord, targeted RAW_POINTER, non-raw RAW_POINTER.
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_DOWN, 1, 0, [0, 0, 1, 0x0200_0000, 0, 0]), 'invalidPointer');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_DOWN, 1, 0, [0, 0, 1, 3 << 16, 0, 0]), 'invalidPointer');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_DOWN, 1, 0, [0x7fc0_0000, 0, 1, 0, 0, 0]), 'invalidPointer');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_DOWN, 5, NV_EVENT_FLAG_RAW_POINTER, [0, 0, 1, 0, 0, 0]), 'invalidPointer');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_ENTER, 0, NV_EVENT_FLAG_RAW_POINTER, [0, 0, 1, 0, 0, 0]), 'invalidPointer');
+  // POINTER_EXT: short buffer, out-of-range pressure/twist, clashing UTF8 flag, bad coalesced order/future/pressure.
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_POINTER_EXT, [0, 0, 1, 0, 0, 0], new Uint8Array(16)), 'invalidPointerExt');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_POINTER_EXT, [0, 0, 1, 0, 0, 0], extBuf([1.5, 0, 0, 0, 0, 0, 0])), 'invalidPointerExt');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_POINTER_EXT, [0, 0, 1, 0, 0, 0], extBuf([0.5, 0, 0, 0, 360, 0, 0])), 'invalidPointerExt');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_POINTER_EXT | NV_EVENT_FLAG_UTF8_BYTES, [0, 0, 1, 0, 0, 0], extBuf([0.5, 0, 0, 0, 0, 0, 0])), 'invalidPointerExt');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_POINTER_EXT, [0, 0, 1, 0, 0, 0], extBuf([0.5, 0, 0, 0, 0, 0, 0], [[50, 1, 2, 0.5], [40, 2, 3, 0.5]]), 100), 'invalidPointerExt');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_POINTER_EXT, [0, 0, 1, 0, 0, 0], extBuf([0.5, 0, 0, 0, 0, 0, 0], [[101, 1, 2, 0.5]]), 100), 'invalidPointerExt');
+  expectKind(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_POINTER_EXT, [0, 0, 1, 0, 0, 0], extBuf([0.5, 0, 0, 0, 0, 0, 0], [[50, 1, 2, 1.2]]), 100), 'invalidPointerExt');
+  // Valid POINTER_EXT with ordered coalesced samples passes.
+  const ok = EventBatchReader.decodeWire(makeWire(NV_INTERACTION_EVENT.POINTER_MOVE, 1, NV_EVENT_FLAG_POINTER_EXT, [0, 0, 1, 0, 0, 0], extBuf([0.5, -0.5, -90, 90, 359, 4, 6], [[20, 1, 2, 0.25], [80, 3, 4, 0.75]]), 100));
+  assert.equal(ok.get(0).pointerExt()?.pressure, 0.5);
+});

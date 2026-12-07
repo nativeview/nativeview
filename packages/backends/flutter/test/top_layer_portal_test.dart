@@ -4,13 +4,6 @@ import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/support.dart';
 
-/// The top-layer policy on a fixture press at [p]: the hit is the deepest node under it (these
-/// fixtures carry no `pointer-events`, `visibility` or transforms; live hosts ask the runtime).
-TopLayerPress _press(NvSceneTree t, Offset p) {
-  final i = t.deepestAt(p, (_) => true);
-  return t.topLayerPress(p, i == null ? 0 : t.s.nodeId(i));
-}
-
 void main() {
   test('open overlay escapes clipped overflow-hidden ancestor and paints backdrop scrim', () async {
     final b = SceneBuilder();
@@ -68,20 +61,7 @@ void main() {
     expect(pixelAt(rgba, 100, 10, 10), (255, 0, 0, 255));
   });
 
-  test('light dismiss never fires on the anchor; elsewhere it closes the popover', () {
-    final b = SceneBuilder();
-    final root = b.node(const Rect.fromLTWH(0, 0, 200, 200));
-    final anchor = b.node(const Rect.fromLTWH(10, 10, 40, 20), parent: root);
-    final pop = b.node(const Rect.fromLTWH(0, 0, 60, 40), parent: root);
-    b.attach(overlayShape, pop);
-    b.overlay(pop, const Rect.fromLTWH(10, 40, 60, 40), flags: nvOverlayFlagLightDismiss, layer: 0, anchor: anchor);
-    final t = b.tree();
-    expect(_press(t, const Offset(20, 20)).outcome, OverlayPress.inside, reason: 'the anchor toggles the popover itself');
-    expect(_press(t, const Offset(30, 50)).outcome, OverlayPress.inside);
-    expect(_press(t, const Offset(150, 150)), (outcome: OverlayPress.lightDismiss, target: pop, modalBarrier: false));
-  });
-
-  test('top-layer hit-testing, scroll isolation, light-dismiss, alert modal, manual toast, and semantics', () {
+  test('top-layer hit-testing, scroll isolation, visualRect, and semantics', () {
     final b = SceneBuilder();
     final root = b.node(const Rect.fromLTWH(0, 0, 200, 200));
     final scroller = b.node(const Rect.fromLTWH(0, 0, 200, 200), parent: root);
@@ -123,14 +103,6 @@ void main() {
     expect(tree.isBlockedByModalBackdrop(const Offset(15, 15)), isTrue);
     expect(tree.isBlockedByModalBackdrop(const Offset(80, 80)), isFalse);
 
-    // Pressing on backdrop passes through MANUAL toast and light-dismisses the modal below it.
-    expect(_press(tree, const Offset(15, 15)), (outcome: OverlayPress.lightDismiss, target: modal, modalBarrier: true));
-
-    // Pressing inside the modal reaches it; a manual toast takes no part in light dismiss (HTML
-    // `closedby="any"`): a press on it still closes the modal, and the toast is no barrier.
-    expect(_press(tree, const Offset(80, 75)).outcome, OverlayPress.inside);
-    expect(_press(tree, const Offset(160, 160)), (outcome: OverlayPress.lightDismiss, target: modal, modalBarrier: false));
-
     // Semantics omits background button behind modal, exposes modal + toast above it.
     final sem = NvCanvasSemanticsAssembler().build(tree, const Rect.fromLTWH(0, 0, 200, 200), (_, __) {});
     final labels = [for (final n in sem) n.label];
@@ -138,18 +110,8 @@ void main() {
     expect(labels, containsAll(<String>['Confirm', 'Saved']));
   });
 
-  test('alert modal blocks backdrop without light-dismiss and manual-only toast passes through', () {
-    // Alert modal (isModal, !lightDismiss).
-    final b1 = SceneBuilder();
-    final root1 = b1.node(const Rect.fromLTWH(0, 0, 200, 200));
-    final alert = b1.node(const Rect.fromLTWH(0, 0, 80, 40), parent: root1);
-    b1.attach(overlayShape, alert);
-    b1.overlay(alert, const Rect.fromLTWH(60, 60, 80, 40), flags: nvOverlayFlagModal | nvOverlayFlagBackdropScrim);
-    b1.topmostModal = alert; // the fact the runtime publishes; the press never reads the MODAL flag
-    final t1 = b1.tree();
-    expect(_press(t1, const Offset(10, 10)), (outcome: OverlayPress.blockedByModal, target: 0, modalBarrier: true));
-
-    // MANUAL toast alone: non-blocking, not Escape-dismissible, background scroll still reachable.
+  test('manual-only toast does not block background scroll', () {
+    // MANUAL toast alone: non-blocking, background scroll still reachable.
     final b2 = SceneBuilder();
     final root2 = b2.node(const Rect.fromLTWH(0, 0, 200, 200));
     final scroller2 = b2.node(const Rect.fromLTWH(0, 0, 200, 200), parent: root2);
@@ -158,7 +120,6 @@ void main() {
     b2.attach(overlayShape, toast);
     b2.overlay(toast, const Rect.fromLTWH(150, 170, 40, 20), flags: 0, layer: 0);
     final t2 = b2.tree();
-    expect(_press(t2, const Offset(10, 10)), (outcome: OverlayPress.none, target: 0, modalBarrier: false));
     expect(t2.isBlockedByModalBackdrop(const Offset(10, 10)), isFalse);
     expect(t2.deepestAt(const Offset(10, 10), t2.isScrollContainer), scroller2);
   });

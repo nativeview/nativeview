@@ -155,8 +155,13 @@ vector_templates! {
     CxxTopLayer: "c/top_layer_vectors.hpp";
     SwiftTopLayer: "swift/TopLayerVectors.swift";
     JavaTopLayer: "java/TopLayerVectors.java";
-    DartTopLayer: "dart/top_layer_vectors.dart";
     TsTopLayer: "ts/top_layer_vectors.ts";
+}
+
+#[derive(Template)]
+#[template(path = "dart/top_layer_vectors.dart", escape = "none")]
+struct DartTopLayer<'a> {
+    keys: &'a [(&'static str, bool)],
 }
 
 /// The five host suites' vector files.
@@ -192,7 +197,7 @@ pub fn generate_top_layer_vector_files(v: &TopLayerVectors) -> Result<Vec<Genera
             CAP,
         )?,
         render_with_cap(
-            &DartTopLayer { trees, cases, keys },
+            &DartTopLayer { keys },
             format!("{DART}/test/src/top_layer_vectors.generated.dart"),
             CAP,
         )?,

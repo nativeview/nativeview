@@ -93,6 +93,8 @@ final class MockRuntime: @unchecked Sendable {
         state = []; emitted = EventBatchBuilder()
         creates = 0; destroys = 0; acquires = 0; releases = 0; ticks = 0; attaches = 0; detaches = 0; loads = []
         propCounts = []; dispatched = []; tickExCalls = []
+        gestureSettings = nil; gestureSettingsCalls = 0
+        dispatchExChanged = 1; dispatchExDisposition = UInt32(NV_INPUT_DISPOSITION_PASS_THROUGH)
         tickExOutcome = NvTickOutcome(changed: 1, demand: UInt32(NV_TICK_DEMAND_IDLE), next_tick_ms: 0, flags: 0)
         viewports = []; pairedUri = ""; paired = false; restored = []; patches = []
         wake = (nil, nil); intrinsicSize = (nil, nil); measurer = (nil, nil, nil)

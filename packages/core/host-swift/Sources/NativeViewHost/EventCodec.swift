@@ -93,10 +93,21 @@ public struct EventBatchReader {
         let hasInlineKey = (flags & nvEventFlagInlineKeyUtf8) != 0
         let hasSplitKey = (flags & nvEventFlagKeySplitBytes) != 0
         let hasCustom = (flags & nvEventFlagCustomNamed) != 0
+        let hasTargetNorm = (flags & nvEventFlagTargetLocalNorm) != 0
 
-        if (hasInlineKey && hasSplitKey) || (hasCustom && (hasInlineKey || hasSplitKey)) {
+        if (hasInlineKey && hasSplitKey) || (hasCustom && (hasInlineKey || hasSplitKey))
+            || (hasTargetNorm && hasInlineKey)
+        {
             throw .conflictingFlags(index: index)
         }
+        if hasTargetNorm {
+            let nx = Float(bitPattern: UInt32(littleEndian: records.loadUnaligned(fromByteOffset: base + 48, as: UInt32.self)))
+            let ny = Float(bitPattern: UInt32(littleEndian: records.loadUnaligned(fromByteOffset: base + 52, as: UInt32.self)))
+            if !nx.isFinite || !ny.isFinite {
+                throw .invalidTargetLocalNorm(index: index)
+            }
+        }
+        try PointerValidation.validate(index: index, base: base, records: records, flags: flags, slice: slice)
         if hasUtf8 && !Utf8.isValid(slice) {
             throw .invalidUtf8(index: index)
         }

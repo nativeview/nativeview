@@ -32,7 +32,7 @@ final class NvScenePointerForwarder {
     /// Forwards one sample of contact `key`; first sample is down, `ended`/`cancelled` end it.
     @discardableResult
     func sample(_ key: AnyHashable, kind: Kind, at p: CGPoint, ended: Bool = false, cancelled: Bool = false,
-                button: Int = 0, buttons: UInt16? = nil, pressure: CGFloat? = nil) -> UInt32 {
+                button: Int = 0, buttons: UInt16? = nil, pressure: CGFloat? = nil, timestampUs: UInt64? = nil) -> UInt32 {
         let (id, isNew): (UInt32, Bool) = {
             if let contact = active[key] { return (contact.id, false) }
             if kind == .mouse { return (1, true) }
@@ -47,7 +47,8 @@ final class NvScenePointerForwarder {
         } else { event = cancelled ? .pointerCancel : (ended ? .pointerUp : .pointerMove) }
         if ended || cancelled { active[key] = nil }
         let mask: UInt16 = event == .pointerUp || event == .pointerCancel ? 0 : (buttons ?? Self.w3cButtons(for: button))
-        let outcome = send(event, at: p, id: id, kind: kind, button: button, buttons: mask, pressure: pressure)
+        let outcome = send(event, at: p, id: id, kind: kind, button: button, buttons: mask, pressure: pressure,
+                           timestampUs: timestampUs)
         if active.isEmpty { isClaimingStream = false } else if (outcome & Self.keepStreamMask) != 0 { isClaimingStream = true }
         return outcome
     }
@@ -55,22 +56,27 @@ final class NvScenePointerForwarder {
     /// Mouse hover (no button): moves `:hover`; `nil` = the mouse left the canvas.
     func hover(_ p: CGPoint?) {
         guard !active.values.contains(where: { $0.kind == .mouse }) else { return }
-        _ = send(p == nil ? .pointerLeave : .pointerMove, at: p ?? .zero, id: 1, kind: .mouse, button: 0, buttons: 0, pressure: nil)
+        _ = send(p == nil ? .pointerLeave : .pointerMove, at: p ?? .zero, id: 1, kind: .mouse, button: 0, buttons: 0,
+                 pressure: nil, timestampUs: nil)
     }
 
     /// Cancels every active contact (the view went away or the OS took the gesture).
     func cancelAll() {
         isClaimingStream = false
-        for (_, c) in active { _ = send(.pointerCancel, at: .zero, id: c.id, kind: c.kind, button: 0, buttons: 0, pressure: nil) }
+        for (_, c) in active {
+            _ = send(.pointerCancel, at: .zero, id: c.id, kind: c.kind, button: 0, buttons: 0, pressure: nil,
+                     timestampUs: nil)
+        }
         active.removeAll()
     }
 
     private func send(_ event: InteractionEventId, at p: CGPoint, id: UInt32, kind: Kind, button: Int, buttons: UInt16,
-                      pressure: CGFloat?) -> UInt32 {
+                      pressure: CGFloat?, timestampUs: UInt64?) -> UInt32 {
         let code: UInt32 = kind == .mouse ? nvPointerTypeMouse : (kind == .pen ? nvPointerTypePen : nvPointerTypeTouch)
         let ext = pressure.map { PointerExt(pressure: Float(min(max($0, 0), 1))) }
         return controller?.dispatchPointerRaw(event, x: Float(p.x), y: Float(p.y), pointerId: id,
-                                              button: button, buttons: buttons, pointerType: UInt8(code), ext: ext) ?? 0
+                                              button: button, buttons: buttons, pointerType: UInt8(code), ext: ext,
+                                              timestampUs: timestampUs) ?? 0
     }
 }
 
@@ -81,12 +87,12 @@ extension NvSurfaceController {
     @discardableResult
     public func dispatchPointerRaw(
         _ event: InteractionEventId, x: Float, y: Float, pointerId: UInt32, button: Int = 0, buttons: UInt16 = 0,
-        pointerType: UInt8, ext: PointerExt? = nil
+        pointerType: UInt8, ext: PointerExt? = nil, timestampUs: UInt64? = nil
     ) -> UInt32 {
         var batch = EventBatchBuilder()
         swap(&batch, &inboundBatch)
         batch.clear()
-        batch.pushPointerRaw(surface: surfaceId, timestamp: NvEvent.nowUs(), event: event, x: x, y: y,
+        batch.pushPointerRaw(surface: surfaceId, timestamp: timestampUs ?? NvEvent.nowUs(), event: event, x: x, y: y,
                              pointerId: pointerId, flags: EventFlags().withPointerButton(UInt8(button & 7)),
                              buttons: buttons, pointerType: pointerType, ext: ext)
         let outcome = (try? batch.withRawBatch { try session.dispatchEx($0) })?.pointerOutcome ?? 0
@@ -121,7 +127,12 @@ private struct NvScenePointerInputModifier: ViewModifier {
             }
             .onChange(of: gestureActive) { if !$0 { forwarder.cancelAll() } }
             .onDisappear { forwarder.cancelAll() }
-        if #available(iOS 18, macOS 15, visionOS 1, watchOS 11, *) {
+        #if os(macOS)
+        // AppKit handles left/right/middle mouse buttons and OS `NSEvent.timestamp` across all
+        // macOS versions (SwiftUI's `SpatialEventGesture` drops right/middle mouse clicks).
+        hovering.overlay(NvPointerForwardingView(forwarder: forwarder))
+        #else
+        if #available(iOS 18, visionOS 1, watchOS 11, *) {
             hovering.gesture(
                 SpatialEventGesture(coordinateSpace: .local)
                     .updating($gestureActive) { _, active, _ in active = true }
@@ -129,17 +140,18 @@ private struct NvScenePointerInputModifier: ViewModifier {
                     .onEnded { Self.forward($0, forwarder, final: true) }
             )
         } else {
-            #if (canImport(UIKit) && !os(watchOS)) || canImport(AppKit)
+            #if canImport(UIKit) && !os(watchOS)
             hovering.overlay(NvPointerForwardingView(forwarder: forwarder))
             #else
             hovering.gesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .local)
                     .updating($gestureActive) { _, active, _ in active = true }
-                    .onChanged { forwarder.sample(0, kind: .touch, at: $0.location) }
-                    .onEnded { forwarder.sample(0, kind: .touch, at: $0.location, ended: true) }
+                    .onChanged { forwarder.sample(0, kind: .touch, at: $0.location, timestampUs: UInt64(max(0, $0.time.timeIntervalSince1970) * 1_000_000)) }
+                    .onEnded { forwarder.sample(0, kind: .touch, at: $0.location, ended: true, timestampUs: UInt64(max(0, $0.time.timeIntervalSince1970) * 1_000_000)) }
             )
             #endif
         }
+        #endif
     }
 
     @available(iOS 18, macOS 15, visionOS 1, watchOS 11, *)
@@ -187,8 +199,9 @@ struct NvPointerForwardingView: UIViewRepresentable {
             for t in touches {
                 let kind: NvScenePointerForwarder.Kind = t.type == .pencil ? .pen : (t.type == .indirectPointer ? .mouse : .touch)
                 let pressure = t.maximumPossibleForce > 0 ? t.force / t.maximumPossibleForce : nil
+                let tsUs = t.timestamp > 0 ? UInt64(t.timestamp * 1_000_000) : nil
                 forwarder.sample(ObjectIdentifier(t), kind: kind, at: t.location(in: self), ended: ended,
-                                 cancelled: cancelled, pressure: kind == .mouse ? nil : pressure)
+                                 cancelled: cancelled, pressure: kind == .mouse ? nil : pressure, timestampUs: tsUs)
             }
         }
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { forward(touches) }
@@ -230,8 +243,9 @@ struct NvPointerForwardingView: NSViewRepresentable {
             } else if ended {
                 pressedMask &= ~bit
             }
+            let tsUs = e.timestamp > 0 ? UInt64(e.timestamp * 1_000_000) : nil
             forwarder.sample(0, kind: .mouse, at: convert(e.locationInWindow, from: nil),
-                             ended: ended && pressedMask == 0, button: button, buttons: pressedMask)
+                             ended: ended && pressedMask == 0, button: button, buttons: pressedMask, timestampUs: tsUs)
         }
         override func mouseDown(with e: NSEvent) { forward(e, down: true) }
         override func mouseDragged(with e: NSEvent) { forward(e) }

@@ -12,7 +12,8 @@ import {
   NV_EVENT_FLAG_MOD_ALT, NV_EVENT_FLAG_MOD_CTRL, NV_EVENT_FLAG_MOD_META, NV_EVENT_FLAG_MOD_REPEAT,
   NV_EVENT_FLAG_MOD_SHIFT, NV_EVENT_FLAG_NO_BUBBLE, NV_EVENT_FLAG_POINTER_EXT, NV_EVENT_FLAG_RAW_POINTER,
   NV_EVENT_FLAG_TARGET_LOCAL_NORM, NV_EVENT_FLAG_UTF8_BYTES, NV_EVENT_INLINE_KEY_CAP, NV_POINTER_EXT_SIZE,
-  NV_POINTER_PRIMARY_BIT, NV_POINTER_TYPE_SHIFT,
+  NV_POINTER_MAX_COALESCED, NV_POINTER_PRIMARY_BIT, NV_POINTER_RESERVED_MASK, NV_POINTER_SAMPLE_SIZE,
+  NV_POINTER_TYPE_SHIFT, NV_POINTER_TYPE_TOUCH,
   NV_EVENT_LAYOUT, NV_EVENT_SIZE,
   NV_INTERACTION_EVENT, NV_LAYOUT_EVENT, NV_SCROLL_EVENT, NV_TABLE_CUSTOM, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT,
   NV_TABLE_SCROLL, RAW_EVENT_BYTES_LAYOUT,
@@ -79,7 +80,8 @@ const ZERO_PAYLOAD: readonly [number, number, number, number, number, number] = 
 
 export type EventErrorKind =
   | 'truncated' | 'invalidMagic' | 'unsupportedVersion' | 'trailingBytes' | 'spanOutOfBounds'
-  | 'invalidUtf8' | 'invalidInlineKeyLen' | 'invalidSplitKeyLen' | 'invalidCustomNameLen' | 'conflictingFlags' | 'overflow';
+  | 'invalidUtf8' | 'invalidInlineKeyLen' | 'invalidSplitKeyLen' | 'invalidCustomNameLen' | 'conflictingFlags'
+  | 'invalidTargetLocalNorm' | 'invalidPointer' | 'invalidPointerExt' | 'overflow';
 
 export class EventError extends Error {
   readonly kind: EventErrorKind;
@@ -112,6 +114,79 @@ function canonicalHandle(raw: number): number {
   return (raw & NODE_INDEX_MASK) === 0 ? 0 : raw >>> 0;
 }
 
+function isPointerKind(ev: number): boolean {
+  return (ev >= NV_INTERACTION_EVENT.POINTER_DOWN && ev <= NV_INTERACTION_EVENT.POINTER_LEAVE)
+    || ev === NV_INTERACTION_EVENT.POINTER_CANCEL
+    || ev === NV_INTERACTION_EVENT.GOT_POINTER_CAPTURE
+    || ev === NV_INTERACTION_EVENT.LOST_POINTER_CAPTURE;
+}
+
+function isRawPointerKind(ev: number): boolean {
+  return ev === NV_INTERACTION_EVENT.POINTER_DOWN || ev === NV_INTERACTION_EVENT.POINTER_MOVE
+    || ev === NV_INTERACTION_EVENT.POINTER_UP || ev === NV_INTERACTION_EVENT.POINTER_LEAVE
+    || ev === NV_INTERACTION_EVENT.POINTER_CANCEL;
+}
+
+function cmpU64(aLo: number, aHi: number, bLo: number, bHi: number): number {
+  return aHi !== bHi ? (aHi < bHi ? -1 : 1) : (aLo === bLo ? 0 : (aLo < bLo ? -1 : 1));
+}
+
+function validatePointerEvent(
+  index: number, base: number, evView: DataView, flags: number, arena: Uint8Array, off: number, len: number,
+): void {
+  const isRaw = (flags & NV_EVENT_FLAG_RAW_POINTER) !== 0;
+  const hasExt = (flags & NV_EVENT_FLAG_POINTER_EXT) !== 0;
+  const tableLo = evView.getUint32(base + EV.table, true);
+  const tableHi = evView.getUint32(base + EV.table + 4, true);
+  const eventId = evView.getUint32(base + EV.event, true);
+  const pointerKind = tableLo === NV_TABLE_INTERACTION.lo && tableHi === NV_TABLE_INTERACTION.hi && isPointerKind(eventId);
+  if (!pointerKind) {
+    if (isRaw || hasExt) throw new EventError('invalidPointer', `event ${index} pointer flags on non-pointer event`);
+    return;
+  }
+  const word3 = evView.getUint32(base + EV.payload + 12, true);
+  const x = f32FromBits(evView.getUint32(base + EV.payload, true));
+  const y = f32FromBits(evView.getUint32(base + EV.payload + 4, true));
+  if ((word3 & NV_POINTER_RESERVED_MASK) !== 0 || ((word3 >>> NV_POINTER_TYPE_SHIFT) & 0xff) > NV_POINTER_TYPE_TOUCH
+    || !Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new EventError('invalidPointer', `event ${index} malformed pointer payload`);
+  }
+  if (isRaw && (!isRawPointerKind(eventId) || canonicalHandle(evView.getUint32(base + EV.node, true)) !== 0)) {
+    throw new EventError('invalidPointer', `event ${index} invalid raw pointer kind or non-null node`);
+  }
+  if (!hasExt) return;
+  if ((flags & INTERNAL_FRAMING_MASK) !== 0 || len < NV_POINTER_EXT_SIZE) {
+    throw new EventError('invalidPointerExt', `event ${index} malformed POINTER_EXT header`);
+  }
+  const v = new DataView(arena.buffer, arena.byteOffset + off, len);
+  const pressure = v.getFloat32(0, true), tang = v.getFloat32(4, true);
+  const tiltX = v.getFloat32(8, true), tiltY = v.getFloat32(12, true);
+  const twist = v.getFloat32(16, true), width = v.getFloat32(20, true), height = v.getFloat32(24, true);
+  const coalesced = v.getUint32(28, true);
+  const validRec = Number.isFinite(pressure) && pressure >= 0 && pressure <= 1
+    && Number.isFinite(tang) && tang >= -1 && tang <= 1
+    && Number.isFinite(tiltX) && tiltX >= -90 && tiltX <= 90
+    && Number.isFinite(tiltY) && tiltY >= -90 && tiltY <= 90
+    && Number.isFinite(twist) && twist >= 0 && twist < 360
+    && Number.isFinite(width) && width >= 0 && Number.isFinite(height) && height >= 0
+    && coalesced <= NV_POINTER_MAX_COALESCED
+    && len === NV_POINTER_EXT_SIZE + coalesced * NV_POINTER_SAMPLE_SIZE;
+  if (!validRec) throw new EventError('invalidPointerExt', `event ${index} NvPointerExt out of range`);
+  const evTsLo = evView.getUint32(base + EV.timestamp, true);
+  const evTsHi = evView.getUint32(base + EV.timestamp + 4, true);
+  let prevLo = 0, prevHi = 0;
+  for (let i = 0; i < coalesced; i++) {
+    const so = NV_POINTER_EXT_SIZE + i * NV_POINTER_SAMPLE_SIZE;
+    const sLo = v.getUint32(so, true), sHi = v.getUint32(so + 4, true);
+    const sx = v.getFloat32(so + 8, true), sy = v.getFloat32(so + 12, true), sp = v.getFloat32(so + 16, true);
+    if (cmpU64(prevLo, prevHi, sLo, sHi) > 0 || cmpU64(sLo, sHi, evTsLo, evTsHi) > 0
+      || !Number.isFinite(sx) || !Number.isFinite(sy) || !Number.isFinite(sp) || sp < 0 || sp > 1) {
+      throw new EventError('invalidPointerExt', `event ${index} coalesced sample ${i} invalid`);
+    }
+    prevLo = sLo; prevHi = sHi;
+  }
+}
+
 function validateOneEvent(index: number, events: Uint8Array, evView: DataView, arena: Uint8Array): void {
   const base = index * NV_EVENT_SIZE;
   const off = evView.getUint32(base + EV.bytes + RB.offset, true);
@@ -125,9 +200,18 @@ function validateOneEvent(index: number, events: Uint8Array, evView: DataView, a
   const hasInlineKey = (flags & NV_EVENT_FLAG_INLINE_KEY_UTF8) !== 0;
   const hasSplitKey = (flags & NV_EVENT_FLAG_KEY_SPLIT_BYTES) !== 0;
   const hasCustom = (flags & NV_EVENT_FLAG_CUSTOM_NAMED) !== 0;
-  if ((hasInlineKey && hasSplitKey) || (hasCustom && (hasInlineKey || hasSplitKey))) {
+  const hasTargetNorm = (flags & NV_EVENT_FLAG_TARGET_LOCAL_NORM) !== 0;
+  if ((hasInlineKey && hasSplitKey) || (hasCustom && (hasInlineKey || hasSplitKey)) || (hasTargetNorm && hasInlineKey)) {
     throw new EventError('conflictingFlags', `event ${index} flags 0x${flags.toString(16)}`);
   }
+  if (hasTargetNorm) {
+    const nx = f32FromBits(evView.getUint32(base + EV.payload + 16, true));
+    const ny = f32FromBits(evView.getUint32(base + EV.payload + 20, true));
+    if (!Number.isFinite(nx) || !Number.isFinite(ny)) {
+      throw new EventError('invalidTargetLocalNorm', `event ${index} non-finite norm`);
+    }
+  }
+  validatePointerEvent(index, base, evView, flags, arena, off, len);
   if (hasUtf8 && !isValidUtf8(arena, off, end)) throw new EventError('invalidUtf8', `event ${index} bytes`);
   if (hasInlineKey) {
     const klen = evView.getUint32(base + EV.payload + 4, true);

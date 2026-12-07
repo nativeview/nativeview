@@ -67,12 +67,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         self.gestures.arm(now_ms);
         let truncated = Cell::new(false);
-        while let Some((key, d)) = self.gestures.fire_due(now_ms) {
+        while let Some((key, d, timestamp)) = self.gestures.fire_due(now_ms) {
             let (at, primary) = match (self.gestures.get(key), self.interaction.pointers().get(key)) {
                 (Some(a), Some(s)) => (a.last(), s.primary),
                 _ => continue,
             };
-            let timestamp = TimestampUs(now_ms.saturating_mul(1_000));
             let em = Emit { store, ev: None, surface, timestamp, at, key, primary, extra_emit: nativeview_abi::EventSet::EMPTY, truncated: &truncated };
             self.apply_arena_decision(store, &em, out, d, &mut r);
         }
@@ -125,7 +124,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return;
         }
         let at = [p.x, p.y];
-        let (ts, slop) = (ms(p.timestamp), self.gesture.touch_slop_dp);
+        let (ts, slop) = (p.timestamp, self.gesture.touch_slop_dp);
         if let Some(owner) = owner {
             if let Some(a) = self.gestures.begin(p.key, at, ts, slop, (false, false)) {
                 a.add(CoreRecognizer::CapturePan, owner, 0);
@@ -191,7 +190,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return false;
         };
         let start = a.members().iter().find(|m| m.kind == CoreRecognizer::ScrollDrag).map(|m| m.node);
-        let d = a.on_move([p.x, p.y], ms(p.timestamp), |dx, dy| {
+        let d = a.on_move([p.x, p.y], p.timestamp, |dx, dy| {
             start.is_some_and(|s| self.scroll_chain_can_consume(store, s, dx, dy))
         });
         self.store_arena(a);
@@ -202,7 +201,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// `:active`, so the release clicks nothing).
     pub(super) fn arena_up(&mut self, store: &NodeStore, p: &PointerProbe, r: &mut PointerResolution) {
         if let Some(mut a) = self.gestures.end(p.key)
-            && a.on_up([p.x, p.y], ms(p.timestamp)).tap_rejected
+            && a.on_up([p.x, p.y], p.timestamp).tap_rejected
         {
             let _ = self.interaction.clear_active_of(p.key);
             self.sync_tracker(store, r);
@@ -247,7 +246,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let start = a.winner().map_or(NodeId::NULL, |m| m.node);
         match p.phase {
             InteractionEvent::PointerMove => {
-                let _ = a.on_move(at, ts, |_, _| false);
+                let _ = a.on_move(at, p.timestamp, |_, _| false);
                 self.store_arena(a);
                 if a.scrolling() {
                     let phase = ScrollTouchPhase::Moved;
@@ -262,8 +261,28 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
                 let cancelled = p.phase == InteractionEvent::PointerCancel;
                 if !cancelled {
-                    let _ = a.on_up(at, ts);
+                    let _ = a.on_up(at, p.timestamp);
                     self.scroll_drag(store, em, out, &a, start, (prev[0] - at[0], prev[1] - at[1]), ScrollTouchPhase::Moved, r);
+                    // Multi-finger touch scroll handoff: if another unblocked contact of the same
+                    // device kind is active inside the same scroll container, hand the drag over
+                    // instead of stopping or flinging prematurely.
+                    if let Some(next) = self.find_scroll_handoff(store, p.key.kind, start) {
+                        let next_em = Emit {
+                            store,
+                            ev: None,
+                            surface: em.surface,
+                            timestamp: p.timestamp,
+                            at: next.last_xy,
+                            key: next.key,
+                            primary: next.primary,
+                            extra_emit: em.extra_emit,
+                            truncated: em.truncated,
+                        };
+                        let _ = self.cancel_for_takeover(store, &next_em, out, r);
+                        if self.gestures.insert_rekeyed(a, next.key, next.last_xy, p.timestamp) {
+                            return;
+                        }
+                    }
                 }
                 let release_velocity = (!cancelled).then(|| self.release_velocity(&a, ts));
                 let o = self.end_scroll_gesture(store, ts, ScrollGestureEnd { cancelled, release_velocity });
@@ -271,6 +290,42 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
             _ => {}
         }
+    }
+
+    /// Finds an active unblocked contact of `kind` inside the scroll container that owns `start`
+    /// so lifting the scrolling finger can hand the drag off seamlessly without jumping.
+    fn find_scroll_handoff(
+        &self,
+        store: &NodeStore,
+        kind: PointerType,
+        start: NodeId,
+    ) -> Option<nativeview_engine::tracker::PointerSlot> {
+        let mut scroller = None;
+        let mut cur = start;
+        for _ in 0..MAX_TREE_DEPTH {
+            if cur.is_null() {
+                break;
+            }
+            if store.has::<Scroll>(cur) {
+                scroller = Some(cur);
+                break;
+            }
+            match store.parent(cur) {
+                Some(parent) if parent != cur => cur = parent,
+                _ => break,
+            }
+        }
+        let scroller = scroller?;
+        self.interaction
+            .pointers()
+            .iter()
+            .find(|s| {
+                s.key.kind == kind
+                    && !s.blocked
+                    && !s.last_target.is_null()
+                    && nativeview_engine::is_within_subtree(store, s.last_target, scroller)
+            })
+            .copied()
     }
 
     /// The content velocity of a finished drag: the finger's, reversed, on the allowed axes, and

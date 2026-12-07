@@ -388,13 +388,28 @@ class HostSession {
   /// `NV_POINTER_OUTCOME_*` bits (`0` on failure): `CLAIMED | CONSUMED` means the scene keeps the
   /// stream (stop native interception). Allocation-free once warm.
   uint32_t dispatch_pointer_raw(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
-                                uint8_t button = 0u, uint16_t buttons = 0u, const NvPointerExt* ext = nullptr) {
+                                uint8_t button = 0u, uint16_t buttons = 0u, const NvPointerExt* ext = nullptr,
+                                uint64_t timestamp_us = 0u) {
     raw_.clear();
     const uint32_t flags = (static_cast<uint32_t>(button & 7u) << NV_EVENT_FLAG_BUTTON_SHIFT) & NV_EVENT_FLAG_BUTTON_MASK;
-    if (!raw_.push_pointer_raw(events_.surface_id, EventFactory::now_us(), kind, x, y, pointer_id, flags, buttons,
+    const uint64_t ts = timestamp_us != 0u ? timestamp_us : EventFactory::now_us();
+    if (!raw_.push_pointer_raw(events_.surface_id, ts, kind, x, y, pointer_id, flags, buttons,
                                pointer_type, ext)) {
       return 0u;
     }
+    uint32_t outcome = 0u;
+    if (runtime_.dispatch_events_ex(raw_.batch(), nullptr, nullptr, &outcome) != NV_RUNTIME_OK) return 0u;
+    (void)pump();
+    return outcome;
+  }
+
+  /// Dispatches one wheel delta starting at `node` through the core scroll chain
+  /// (`apply_scroll_chain` + `ScrollEvent::Scroll`) and pumps; returns `NV_POINTER_OUTCOME_*`
+  /// (`CONSUMED` when any container consumed the delta). Allocation-free once warm.
+  uint32_t dispatch_wheel(uint32_t node, float dx, float dy, uint32_t flags = 0u, uint64_t timestamp_us = 0u) {
+    raw_.clear();
+    const uint64_t ts = timestamp_us != 0u ? timestamp_us : EventFactory::now_us();
+    if (!raw_.push_wheel(events_.surface_id, node, ts, dx, dy, flags)) return 0u;
     uint32_t outcome = 0u;
     if (runtime_.dispatch_events_ex(raw_.batch(), nullptr, nullptr, &outcome) != NV_RUNTIME_OK) return 0u;
     (void)pump();

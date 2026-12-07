@@ -277,6 +277,94 @@ final class EventCodecTests: XCTestCase {
             XCTAssertEqual(r.customName(at: 0), "ping")
             XCTAssertEqual(Array(r.customData(at: 0)), Array("data".utf8))
         }
+
+        // Pointer & NvPointerExt ingress validation parity with Rust.
+        func makePointerWire(
+            event: InteractionEventId, node: UInt32 = 1, flags: UInt32 = 0,
+            p0: UInt32 = 0, p1: UInt32 = 0, p3: UInt32 = 0, ts: UInt64 = 100, arena: [UInt8] = []
+        ) -> [UInt8] {
+            var out: [UInt8] = [0x4E, 0x56, 0x30, 0x56, 0x02, 0x00, 1, 0, 0, 0]
+            withUnsafeBytes(of: UInt32(arena.count).littleEndian) { out.append(contentsOf: $0) }
+            var rec = [UInt8](repeating: 0, count: 64)
+            rec.withUnsafeMutableBytes { buf in
+                buf.storeBytes(of: ts.littleEndian, toByteOffset: 0, as: UInt64.self)
+                buf.storeBytes(of: nvTableInteraction.littleEndian, toByteOffset: 8, as: UInt64.self)
+                buf.storeBytes(of: UInt32(1).littleEndian, toByteOffset: 16, as: UInt32.self)
+                buf.storeBytes(of: node.littleEndian, toByteOffset: 20, as: UInt32.self)
+                buf.storeBytes(of: event.rawValue.littleEndian, toByteOffset: 24, as: UInt32.self)
+                buf.storeBytes(of: flags.littleEndian, toByteOffset: 28, as: UInt32.self)
+                buf.storeBytes(of: p0.littleEndian, toByteOffset: 32, as: UInt32.self)
+                buf.storeBytes(of: p1.littleEndian, toByteOffset: 36, as: UInt32.self)
+                buf.storeBytes(of: UInt32(1).littleEndian, toByteOffset: 40, as: UInt32.self)
+                buf.storeBytes(of: p3.littleEndian, toByteOffset: 44, as: UInt32.self)
+                buf.storeBytes(of: UInt32(arena.count).littleEndian, toByteOffset: 60, as: UInt32.self)
+            }
+            out.append(contentsOf: rec)
+            out.append(contentsOf: arena)
+            return out
+        }
+        func makeExtArena(
+            _ vals: [Float], samples: [(UInt64, Float, Float, Float)] = []
+        ) -> [UInt8] {
+            var buf = [UInt8](repeating: 0, count: Int(nvPointerExtSize) + samples.count * Int(nvPointerSampleSize))
+            buf.withUnsafeMutableBytes { raw in
+                for (i, v) in vals.enumerated() { raw.storeBytes(of: v.bitPattern.littleEndian, toByteOffset: i * 4, as: UInt32.self) }
+                raw.storeBytes(of: UInt32(samples.count).littleEndian, toByteOffset: 28, as: UInt32.self)
+                for (i, s) in samples.enumerated() {
+                    let o = Int(nvPointerExtSize) + i * Int(nvPointerSampleSize)
+                    raw.storeBytes(of: s.0.littleEndian, toByteOffset: o, as: UInt64.self)
+                    raw.storeBytes(of: s.1.bitPattern.littleEndian, toByteOffset: o + 8, as: UInt32.self)
+                    raw.storeBytes(of: s.2.bitPattern.littleEndian, toByteOffset: o + 12, as: UInt32.self)
+                    raw.storeBytes(of: s.3.bitPattern.littleEndian, toByteOffset: o + 16, as: UInt32.self)
+                }
+            }
+            return buf
+        }
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .wheel, node: 0, flags: nvEventFlagRawPointer)
+        )) { XCTAssertEqual($0 as? EventValidationError, .invalidPointer(index: 0)) }
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .pointerDown, p3: 0x0200_0000)
+        )) { XCTAssertEqual($0 as? EventValidationError, .invalidPointer(index: 0)) }
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .pointerDown, p3: 3 << 16)
+        )) { XCTAssertEqual($0 as? EventValidationError, .invalidPointer(index: 0)) }
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .pointerDown, p0: Float.nan.bitPattern)
+        )) { XCTAssertEqual($0 as? EventValidationError, .invalidPointer(index: 0)) }
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .pointerDown, node: 5, flags: nvEventFlagRawPointer)
+        )) { XCTAssertEqual($0 as? EventValidationError, .invalidPointer(index: 0)) }
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .pointerEnter, node: 0, flags: nvEventFlagRawPointer)
+        )) { XCTAssertEqual($0 as? EventValidationError, .invalidPointer(index: 0)) }
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .pointerMove, flags: nvEventFlagPointerExt, arena: [UInt8](repeating: 0, count: 16))
+        )) { XCTAssertEqual($0 as? EventValidationError, .invalidPointerExt(index: 0)) }
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .pointerMove, flags: nvEventFlagPointerExt, arena: makeExtArena([1.5, 0, 0, 0, 0, 0, 0]))
+        )) { XCTAssertEqual($0 as? EventValidationError, .invalidPointerExt(index: 0)) }
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .pointerMove, flags: nvEventFlagPointerExt, arena: makeExtArena([0.5, 0, 0, 0, 360, 0, 0]))
+        )) { XCTAssertEqual($0 as? EventValidationError, .invalidPointerExt(index: 0)) }
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .pointerMove, flags: nvEventFlagPointerExt | nvEventFlagUtf8Bytes, arena: makeExtArena([0.5, 0, 0, 0, 0, 0, 0]))
+        )) { XCTAssertEqual($0 as? EventValidationError, .invalidPointerExt(index: 0)) }
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .pointerMove, flags: nvEventFlagPointerExt, ts: 100,
+                            arena: makeExtArena([0.5, 0, 0, 0, 0, 0, 0], samples: [(50, 1, 2, 0.5), (40, 2, 3, 0.5)]))
+        )) { XCTAssertEqual($0 as? EventValidationError, .invalidPointerExt(index: 0)) }
+        XCTAssertThrowsError(try EventBatchBuilder.decodeWire(
+            makePointerWire(event: .pointerMove, flags: nvEventFlagPointerExt, ts: 100,
+                            arena: makeExtArena([0.5, 0, 0, 0, 0, 0, 0], samples: [(101, 1, 2, 0.5)]))
+        )) { XCTAssertEqual($0 as? EventValidationError, .invalidPointerExt(index: 0)) }
+        let validExt = makePointerWire(
+            event: .pointerMove, flags: nvEventFlagPointerExt, ts: 100,
+            arena: makeExtArena([0.5, -0.5, -90, 90, 359, 4, 6], samples: [(20, 1, 2, 0.25), (80, 3, 4, 0.75)])
+        )
+        try EventBatchReader.withValidatedWire(validExt) { r in
+            XCTAssertEqual(r.pointerExt(at: 0)?.pressure, 0.5)
+        }
     }
 
     func testWarmEventBuildWireAndValidateDoNotAllocate() throws {

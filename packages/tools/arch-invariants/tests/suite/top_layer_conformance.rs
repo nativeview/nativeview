@@ -58,7 +58,6 @@ fn every_port_runs_the_generated_vectors() {
         ("packages/core/host-swift/Tests/NativeViewHostTests/TopLayerPolicy.swift", "closeKeyVectors"),
         ("packages/core/host-java/src/test/java/io/github/nativeview/host/OverlaySlabTest.java", "TopLayerVectors.press()"),
         ("packages/core/host-java/src/test/java/io/github/nativeview/host/OverlaySlabTest.java", "TopLayerVectors.closeKeys()"),
-        ("packages/core/host-dart/test/src/overlay_slab_suite.dart", "topLayerPressVectors"),
         ("packages/core/host-dart/test/src/overlay_slab_suite.dart", "closeKeyVectors"),
         ("packages/core/host-ts/test/overlay_slab.test.ts", "TOP_LAYER_PRESS_VECTORS"),
         ("packages/core/host-ts/test/overlay_slab.test.ts", "CLOSE_KEY_VECTORS"),

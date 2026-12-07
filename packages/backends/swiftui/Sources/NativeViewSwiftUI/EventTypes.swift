@@ -24,6 +24,8 @@ public enum NvEventKind: UInt8, Sendable, Hashable {
     case pointerLeave = 19
     case wheel = 20
     case pointerCancel = 21
+    case gotPointerCapture = 22
+    case lostPointerCapture = 23
 }
 
 /// Gesture arbitration outcome mirroring `GestureDisposition` in `packages/core/interop`.
@@ -124,7 +126,8 @@ public extension EventBatchBuilder {
             } else {
                 pushKey(surface: s, node: n, timestamp: ts, event: id, key: "")
             }
-        case .pointerDown, .pointerMove, .pointerUp, .pointerEnter, .pointerLeave, .pointerCancel:
+        case .pointerDown, .pointerMove, .pointerUp, .pointerEnter, .pointerLeave, .pointerCancel,
+             .gotPointerCapture, .lostPointerCapture:
             let id: InteractionEventId
             switch event.kind {
             case .pointerDown: id = .pointerDown
@@ -132,6 +135,8 @@ public extension EventBatchBuilder {
             case .pointerUp: id = .pointerUp
             case .pointerEnter: id = .pointerEnter
             case .pointerCancel: id = .pointerCancel
+            case .gotPointerCapture: id = .gotPointerCapture
+            case .lostPointerCapture: id = .lostPointerCapture
             default: id = .pointerLeave
             }
             if case let .pointer(x, y, modifiers, pflags) = event.payload {
@@ -233,13 +238,16 @@ public extension EventBatchReader {
                     keyCode: rec.keyCode,
                     isComposing: rec.flags.isComposing
                 )
-            case .pointerDown, .pointerMove, .pointerUp, .pointerEnter, .pointerLeave, .pointerCancel:
+            case .pointerDown, .pointerMove, .pointerUp, .pointerEnter, .pointerLeave, .pointerCancel,
+                 .gotPointerCapture, .lostPointerCapture:
                 switch id {
                 case .pointerDown: kind = .pointerDown
                 case .pointerMove: kind = .pointerMove
                 case .pointerUp: kind = .pointerUp
                 case .pointerEnter: kind = .pointerEnter
                 case .pointerCancel: kind = .pointerCancel
+                case .gotPointerCapture: kind = .gotPointerCapture
+                case .lostPointerCapture: kind = .lostPointerCapture
                 default: kind = .pointerLeave
                 }
                 let pflags = rec.flags.pointerButton | (rec.flags.isCapture ? 0x08 : 0)

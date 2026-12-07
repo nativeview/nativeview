@@ -106,9 +106,6 @@ final class RuntimeSession {
   SceneReader? _reader;
   final Uint8List _readerView = Uint8List(ffi.sizeOf<NvSceneView>());
 
-  /// Reused by every frame's overlay tree capture (grow-only; no per-frame allocation).
-  final TopLayerTreeScratch _treeScratch = TopLayerTreeScratch();
-
   bool get isDisposed => _handle.address == 0;
 
   NvRuntimeHandle get _live {
@@ -564,7 +561,7 @@ final class RuntimeSession {
       return cached;
     }
     _reader = null;
-    final reader = readScene(_view.ref, treeScratch: _treeScratch);
+    final reader = readScene(_view.ref);
     _readerView.setAll(0, bytes);
     return _reader = reader;
   }

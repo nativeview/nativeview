@@ -152,13 +152,13 @@ class NvQtQuickItem::Impl final : public QtHost {
   /// Forwards one OS sample to the core pointer stage as an untargeted raw sample; returns the
   /// `NV_POINTER_OUTCOME_*` bits.
   uint32_t pointer(NvInteractionEvent kind, QPointF pos, uint32_t id, uint8_t type, uint8_t button,
-                   uint16_t buttons);
+                   uint16_t buttons, uint64_t timestamp_us = 0u);
   /// Press focus of a primary press the core did not stop at a modal.
   void press_focus(QPointF pos);
   /// Cancels every active touch in the core (the OS cancelled or another item took the grab).
   void cancel_touches();
   void update_cursor(QPointF pos, bool inside);
-  bool wheel(QPointF pos, QPointF delta);
+  bool wheel(QPointF pos, QPointF delta, uint64_t timestamp_us = 0u);
   bool key(QKeyEvent& event);
   bool key_release(QKeyEvent& event);
   void ime(QInputMethodEvent& event);

@@ -53,7 +53,7 @@ int encodeUtf8Into(String s, Uint8List out, int o) {
 ///
 /// Throws [SceneException] for null slabs with non-zero counts, invalid table word counts, or
 /// any [SceneReader] validation failure.
-SceneReader readScene(NvSceneView v, {TopLayerTreeScratch? treeScratch}) {
+SceneReader readScene(NvSceneView v) {
   // A non-empty slab must be non-NULL, aligned for its element type, and its byte size must fit
   // the ABI's 32-bit lengths: a hostile `count * stride` never reaches `asTypedList`.
   ffi.Pointer<T> require<T extends ffi.NativeType>(ffi.Pointer<T> p, int count, int elemBytes, String what,
@@ -167,7 +167,6 @@ SceneReader readScene(NvSceneView v, {TopLayerTreeScratch? treeScratch}) {
     paragraphText: v.paragraphTextLen == 0
         ? null
         : require(v.paragraphText, v.paragraphTextLen, 1, 'paragraphText', align: 1).asTypedList(v.paragraphTextLen),
-    treeScratch: treeScratch,
     overlays: v.overlayCount == 0
         ? null
         : require(v.overlays, v.overlayCount, overlayItemWords * 4, 'overlays')

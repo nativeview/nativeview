@@ -2,10 +2,10 @@
 //! the runtime input funnel, plus the live OS gesture settings.
 
 use nativeview_abi::runtime::NvGestureSettings;
-use nativeview_abi::{EventBatchBuf, SurfaceId, TimestampUs, ValidatedEvents};
-use nativeview_engine::ext::input::{annotate_pointer_norms, needs_pointer_norms};
+use nativeview_abi::{EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs, ValidatedEvents};
+use nativeview_engine::ext::input::{annotate_pointer_norms, has_ancestor_listener, needs_pointer_norms};
 use nativeview_engine::tracker::PointerCaptureRequests;
-use nativeview_layout::PointerOutcomeFlags;
+use nativeview_layout::{PointerOutcomeFlags, ScrollInputKind, ScrollTouchPhase};
 
 use crate::builder::RuntimeError;
 use crate::state::RuntimeInner;
@@ -28,6 +28,9 @@ impl RuntimeInner {
     /// pointer events lacking a norm.
     pub(crate) fn prepare_pointer_batch(&mut self, events: ValidatedEvents<'_>) -> PreparedPointers {
         let raw = events.iter().any(|ev| ev.is_raw_pointer());
+        let has_wheel = events
+            .iter()
+            .any(|ev| ev.interaction() == Some(InteractionEvent::Wheel) && !ev.node().is_null());
         let has_scene = self.state.scene.is_some();
         let mut prepared = PreparedPointers {
             batch: None,
@@ -35,26 +38,60 @@ impl RuntimeInner {
             scene_dirty: false,
             gesture_pending: false,
         };
-        if !raw && !(has_scene && needs_pointer_norms(events)) {
+        if !raw && !has_wheel && !(has_scene && needs_pointer_norms(events)) {
             return prepared;
         }
         let mut out = std::mem::take(&mut self.state.pointer_scratch);
         out.clear();
         let (store, _, state) = self.split_store_and_state();
-        if raw {
+        if raw || has_wheel {
             let extra_emit = state.input_interceptors.kinds_mask();
             for ev in events.iter() {
-                if !ev.is_raw_pointer() {
+                if ev.is_raw_pointer() {
+                    if let Some(scene) = state.scene.as_mut()
+                        && let Some(r) = scene.resolve_pointer_with_extra(store, &ev, extra_emit, &mut out)
+                    {
+                        prepared.outcome.insert(r.outcome);
+                        prepared.scene_dirty |= r.changed || r.scrolled;
+                        prepared.gesture_pending |= r.animating;
+                    }
+                } else if ev.interaction() == Some(InteractionEvent::Wheel) && !ev.node().is_null() {
+                    if let Some(scene) = state.scene.as_mut() {
+                        let o = scene.apply_scroll_chain(
+                            store,
+                            ev.node(),
+                            ev.delta_x(),
+                            ev.delta_y(),
+                            ScrollInputKind::SmoothPixels {
+                                phase: ScrollTouchPhase::None,
+                                timestamp_ms: ev.timestamp().0 / 1_000,
+                            },
+                        );
+                        if o.consumed_x || o.consumed_y || o.any_visual_changed {
+                            prepared.outcome.insert(PointerOutcomeFlags::CONSUMED);
+                        }
+                        prepared.scene_dirty |= o.any_visual_changed;
+                        prepared.gesture_pending |= o.active_physics;
+                        scene.push_scroll_events(
+                            store,
+                            ev.surface(),
+                            ev.timestamp(),
+                            scene.last_scroll_chain_clamped_changed(),
+                            &mut out,
+                        );
+                    }
+                    if extra_emit.contains(InteractionEvent::Wheel)
+                        || has_ancestor_listener(store, ev.node(), InteractionEvent::Wheel)
+                    {
+                        out.push_validated(ev);
+                    }
+                } else {
                     out.push_validated(ev);
-                } else if let Some(scene) = state.scene.as_mut()
-                    && let Some(r) = scene.resolve_pointer_with_extra(store, &ev, extra_emit, &mut out)
-                {
-                    prepared.outcome.insert(r.outcome);
-                    prepared.scene_dirty |= r.changed || r.scrolled;
-                    prepared.gesture_pending |= r.animating;
                 }
             }
-            prepared.gesture_pending |= state.scene.as_ref().is_some_and(|s| !s.gesture_demand(0).is_idle());
+            if raw {
+                prepared.gesture_pending |= state.scene.as_ref().is_some_and(|s| !s.gesture_demand(0).is_idle());
+            }
         } else {
             out.extend_from_validated(events);
         }

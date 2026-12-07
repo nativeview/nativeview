@@ -1,17 +1,7 @@
-/// The frame's top-layer overlays (`NvSceneView::overlays`, back to front) and
-/// their `top_layer_states` scene fact, validated once, plus the one overlay check that needs the
-/// host's hit node: the pointer-press outcome ([topLayerPress]), the HTML "hide popovers until"
-/// rule of the Rust reference `nativeview_layout::hide_popovers_until`, pinned by the generated
-/// conformance vectors ([INV:top-layer-policy-conformance]). The topmost modal and the
-/// close-request target are runtime scene facts ([SceneReader.facts]), never derived here. Items
-/// are read by index, never decoded into objects.
-///
-/// The items and, while an overlay is open, the scene tree's parent links are copied at
-/// construction (the links into a grow-only [TopLayerTreeScratch] a session reuses for every
-/// frame), so [OverlaySlab.pressOutcome] / [OverlaySlab.isWithin] stay valid after the zero-copy
-/// frame is released (`RuntimeSession.withScene`), until the next slab built over the same
-/// scratch. [OverlaySlab.topLayerState] and
-/// [OverlaySlab.resolveVisualOffset] read the frame and are valid only while it is.
+/// The frame's top-layer overlays (`NvSceneView::overlays`, back to front) and their
+/// `top_layer_states` scene fact, validated once. The topmost modal and the close-request target
+/// are runtime scene facts ([SceneReader.facts]), and top-layer press / light-dismiss runs in the
+/// core pointer resolver (`push_pointer_raw`). Items are read by index, never decoded into objects.
 library;
 
 import 'dart:typed_data';
@@ -35,114 +25,11 @@ const int overlayItemWords = nvOverlayItemSize ~/ 4;
 // backdrop_color, anchor_node_id.
 const int _wNode = 0, _wX = 1, _wY = 2, _wW = 3, _wH = 4, _wBits = 5, _wColor = 6, _wAnchor = 7;
 
-/// Outcome kind of [topLayerPress].
-enum OverlayPress {
-  /// No open overlay reacts; the press reaches the scene.
-  none,
-
-  /// The press lands inside an open overlay or on an active anchor.
-  inside,
-
-  /// Send `close` to every dismissed overlay, one batch.
-  lightDismiss,
-
-  /// Outside a modal without light dismiss: the press is swallowed.
-  blockedByModal,
-}
-
-/// The decision of [topLayerPress]: `target` is the backmost overlay a light dismiss closes (`0`
-/// otherwise); `modalBarrier` means the press must not reach anything below (a modal stopped it).
-typedef TopLayerPress = ({OverlayPress outcome, int target, bool modalBarrier});
-
-/// Inclusive scene-tree containment: [isWithin] is `true` when `node` is `ancestor` or lies within
-/// its subtree.
-abstract interface class TopLayerTree {
-  bool isWithin(int node, int ancestor);
-}
-
-/// The "hide popovers until" outcome of a primary pointer DOWN at viewport `(x, y)` on hit node
-/// [hit] (`0`: none; the deepest painted node) over the `NvOverlayItem` words of [items] (back to
-/// front), with the `topmost_modal` fact [topmostModal] (`0`, or a node not open: none; the MODAL
-/// flags are never read). Only
-/// light-dismiss overlays and the topmost modal take part; a manual overlay never stops the walk
-/// and never closes, but a press inside it lands in an open overlay (`inside` when nothing closes,
-/// never blocked by the modal below it). The walk stops at the first overlay taking part that
-/// contains the press (hit within it, or inside its box), at the first light-dismiss overlay whose
-/// active anchor holds the hit (an anchor made inert by a modal is no anchor), and at the topmost
-/// modal. [dismiss] receives every overlay to close, front to back.
-TopLayerPress topLayerPress(Uint32List items, int topmostModal, double x, double y, int hit, TopLayerTree tree,
-    [void Function(int nodeId)? dismiss]) {
-  final f = Float32List.sublistView(items);
-  final count = items.length ~/ overlayItemWords;
-  int flags(int i) => items[i * overlayItemWords + _wBits] & 0xFFFF;
-  int node(int i) => items[i * overlayItemWords + _wNode];
-  bool within(int n) => hit != 0 && n != 0 && tree.isWithin(hit, n);
-  var modal = count;
-  for (var i = count - 1; topmostModal != 0 && i >= 0; i--) {
-    if (node(i) == topmostModal) {
-      modal = i;
-      break;
-    }
-  }
-  bool hitActive() {
-    for (var i = modal; i < count; i++) {
-      if (within(node(i))) return true;
-    }
-    return modal == count;
-  }
-
-  var from = count;
-  var barrier = false;
-  var inside = false;
-  for (var i = count - 1; i >= 0; i--) {
-    final b = i * overlayItemWords;
-    final light = flags(i) & nvOverlayFlagLightDismiss != 0;
-    final rx = f[b + _wX], ry = f[b + _wY], w = f[b + _wW], h = f[b + _wH];
-    final contained = within(node(i)) || (w > 0 && h > 0 && x >= rx && y >= ry && x <= rx + w && y <= ry + h);
-    if (i != modal && !light) {
-      inside = inside || contained;
-      continue;
-    }
-    if (contained) {
-      inside = true;
-      break;
-    }
-    if (i == modal) {
-      barrier = !inside;
-      if (light) from = i;
-      break;
-    }
-    if (within(items[b + _wAnchor]) && hitActive()) {
-      inside = true;
-      break;
-    }
-    from = i;
-  }
-  if (from == count) {
-    final outcome = barrier ? OverlayPress.blockedByModal : (inside ? OverlayPress.inside : OverlayPress.none);
-    return (outcome: outcome, target: 0, modalBarrier: barrier);
-  }
-  for (var i = count - 1; i >= from; i--) {
-    if (flags(i) & nvOverlayFlagLightDismiss != 0) dismiss?.call(node(i));
-  }
-  return (outcome: OverlayPress.lightDismiss, target: node(from), modalBarrier: barrier);
-}
-
-/// Grow-only buffers for an [OverlaySlab]'s scene-tree capture (live node id and parent id per
-/// slot), reused across one session's frames: no per-frame `nodeCapacity` allocation while an
-/// overlay is open. A slab captured into it is valid until the next slab captured into it.
-final class TopLayerTreeScratch {
-  Uint32List _ids = Uint32List(0);
-  Uint32List _parents = Uint32List(0);
-}
-
-final class OverlaySlab implements TopLayerTree {
+final class OverlaySlab {
   /// Validates [overlays] (whole `NvOverlayItem` words) against [scene]'s rows and its
   /// `top_layer_states` scene fact (already validated by `SceneFacts.resolve`); throws
-  /// [SceneException] on the first invalid entry. The tree capture goes into [treeScratch]
-  /// (a fresh one when `null`).
-  OverlaySlab(this._scene, Uint32List overlays, Uint8List topLayerStates, this._topmostModal,
-      [TopLayerTreeScratch? treeScratch])
+  /// [SceneException] on the first invalid entry.
+  OverlaySlab(this._scene, Uint32List overlays, Uint8List topLayerStates)
       : _items = overlays.isEmpty ? overlays : Uint32List.fromList(overlays),
         _states = topLayerStates {
     if (overlays.length % overlayItemWords != 0) {
@@ -174,37 +61,12 @@ final class OverlaySlab implements TopLayerTree {
         throw SceneException(SceneErrorKind.invalidTopLayerState, 'overlay $i node $nid not hoisted');
       }
     }
-    if (count > 0) {
-      final s = treeScratch ?? TopLayerTreeScratch();
-      if (s._ids.length < cap) {
-        s._ids = Uint32List(cap);
-        s._parents = Uint32List(cap);
-      }
-      _treeIds = s._ids;
-      _treeParents = s._parents;
-      _treeLen = cap;
-      for (var i = 0; i < cap; i++) {
-        final live = i > 0 && _scene.isLive(i);
-        _treeIds[i] = live ? _scene.nodeId(i) : 0;
-        _treeParents[i] = live ? _scene.parentId(i) : 0;
-      }
-    }
   }
 
   final SceneReader _scene;
   final Uint32List _items;
   late final Float32List _itemsF = Float32List.sublistView(_items);
   final Uint8List _states;
-
-  /// The `topmost_modal` fact the press reads (`0`: none), captured with the items.
-  final int _topmostModal;
-
-  /// Captured live node id per slot (`0`: dead) and its parent id, while an overlay is open.
-  Uint32List _treeIds = Uint32List(0);
-  Uint32List _treeParents = Uint32List(0);
-
-  /// Slots of the capture (the scratch may be longer, from a bigger earlier frame).
-  int _treeLen = 0;
 
   static Never _invalid(int i, String why) => throw SceneException(SceneErrorKind.invalidOverlay, 'overlay $i $why');
 
@@ -252,7 +114,7 @@ final class OverlaySlab implements TopLayerTree {
     return i * overlayItemWords;
   }
 
-  // ---- policy ------------------------------------------------------------------------------
+  // ---- queries -----------------------------------------------------------------------------
 
   /// Index of open overlay [nodeId], or `-1`.
   int find(int nodeId) {
@@ -271,23 +133,6 @@ final class OverlaySlab implements TopLayerTree {
     final index = _scene.indexOf(nodeId);
     return index <= 0 ? nvTopLayerStateNone : _states[index];
   }
-
-  /// Inclusive containment over the captured tree (valid after the frame is released). O(depth).
-  @override
-  bool isWithin(int node, int ancestor) {
-    var cur = node;
-    for (var depth = 0; cur != 0 && depth <= _treeLen; depth++) {
-      final idx = cur & 0xFFFFFF;
-      if (idx >= _treeLen || _treeIds[idx] != cur) return false;
-      if (cur == ancestor) return true;
-      cur = _treeParents[idx];
-    }
-    return false;
-  }
-
-  /// [topLayerPress] over the captured items, `topmost_modal` fact and tree; stateless.
-  TopLayerPress pressOutcome(double x, double y, int hit, [void Function(int nodeId)? dismiss]) =>
-      topLayerPress(_items, _topmostModal, x, y, hit, this, dismiss);
 
   /// Viewport-space offset of live slot [index]'s published (pre-scroll) rect: minus every
   /// scrolled ancestor's shift, re-based onto the published origin of the open top-layer root it

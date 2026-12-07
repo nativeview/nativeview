@@ -1,12 +1,17 @@
 //! [`PointerArena`] (one pointer's arena and its recognizers) and [`GestureArenas`] (the
 //! fixed-capacity table of them, the long-press deadlines and the click counter).
 
-use nativeview_abi::NodeId;
+use nativeview_abi::{NodeId, TimestampUs};
 use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
 
 use super::{ArenaMember, CoreRecognizer, MemberState, PanAxes};
 use crate::ext::frame::TickDemand;
 use crate::tracker::{PointerKey, MAX_ACTIVE_POINTERS};
+
+#[inline]
+const fn to_ms(ts: TimestampUs) -> u64 {
+    ts.0 / 1_000
+}
 
 /// Members per arena: one per [`CoreRecognizer`] kind.
 pub const MAX_ARENA_MEMBERS: usize = 4;
@@ -28,8 +33,8 @@ enum Deadline {
     None,
     /// Waiting for the frame clock: fires `delay_ms` after [`GestureArenas::arm`].
     Unarmed { delay_ms: u32 },
-    /// Fires at this frame-clock millisecond.
-    At(u64),
+    /// Armed at frame-clock `arm_ms`; fires at `fire_ms`.
+    At { arm_ms: u64, fire_ms: u64 },
 }
 
 /// One active pointer's arena (see the module docs for the rules).
@@ -41,10 +46,10 @@ pub struct PointerArena {
     ranks: [u16; MAX_ARENA_MEMBERS],
     len: u8,
     open: bool,
-    eager: Option<u8>,
     winner: Option<u8>,
     down: [f32; 2],
     last: [f32; 2],
+    last_ts: TimestampUs,
     slop: f32,
     pan: PanAxes,
     /// The drag keeps both axes after the slop (a two-axis scroller); otherwise it locks to the
@@ -56,8 +61,9 @@ pub struct PointerArena {
 }
 
 impl PointerArena {
-    fn new(key: PointerKey, at: [f32; 2], ts_ms: u64, slop: f32, pan: PanAxes) -> Self {
+    fn new(key: PointerKey, at: [f32; 2], ts: TimestampUs, slop: f32, pan: PanAxes) -> Self {
         let mut velocity = [VelocityTracker::new(VelocityTrackerConfig::DRAG); 2];
+        let ts_ms = to_ms(ts);
         for v in &mut velocity {
             v.start(ts_ms);
         }
@@ -66,6 +72,7 @@ impl PointerArena {
             open: true,
             down: at,
             last: at,
+            last_ts: ts,
             slop: slop.max(0.0),
             pan,
             velocity,
@@ -159,28 +166,28 @@ impl PointerArena {
         self.long_press = Deadline::Unarmed { delay_ms };
     }
 
-    /// Closes the arena after the down: the sole member, else the eager winner, wins.
+    /// Closes the arena after the down: a sole non-takeover member wins immediately.
     pub fn close(&mut self) -> ArenaDecision {
         let mut d = ArenaDecision::default();
         self.open = false;
-        if self.winner.is_none() {
-            if let Some(i) = self.sole_live() {
-                self.win(i, &mut d);
-            } else if let Some(i) = self.eager {
-                self.win(i as usize, &mut d);
-            }
+        if self.winner.is_none()
+            && let Some(i) = self.sole_live()
+        {
+            self.win(i, &mut d);
         }
         d
     }
 
-    /// One move to `at` (event clock `ts_ms`). Past the slop, the tap and the long press reject
+    /// One move to `at` (event clock `ts`). Past the slop, the tap and the long press reject
     /// and the scroll drag asks `can_scroll(dx, dy)` (the *scroll* delta: opposite to the finger,
     /// restricted to the allowed dominant axis) once.
-    pub fn on_move(&mut self, at: [f32; 2], ts_ms: u64, can_scroll: impl FnOnce(f32, f32) -> bool) -> ArenaDecision {
+    pub fn on_move(&mut self, at: [f32; 2], ts: TimestampUs, can_scroll: impl FnOnce(f32, f32) -> bool) -> ArenaDecision {
         let mut d = ArenaDecision::default();
+        let ts_ms = to_ms(ts);
         self.velocity[0].record_at(at[0] - self.last[0], ts_ms);
         self.velocity[1].record_at(at[1] - self.last[1], ts_ms);
         self.last = at;
+        self.last_ts = ts;
         let (dx, dy) = (at[0] - self.down[0], at[1] - self.down[1]);
         if self.beyond_slop || dx * dx + dy * dy <= self.slop * self.slop {
             return d;
@@ -216,13 +223,14 @@ impl PointerArena {
         (0..self.len as usize).find(|&i| self.members[i].kind == kind && self.members[i].state == MemberState::Pending)
     }
 
-    /// The release: pending scroll drag / long press reject, a pending tap accepts, then an
-    /// unresolved arena is swept.
-    pub fn on_up(&mut self, at: [f32; 2], ts_ms: u64) -> ArenaDecision {
+    /// The release: pending scroll drag / long press reject and a pending tap accepts.
+    pub fn on_up(&mut self, at: [f32; 2], ts: TimestampUs) -> ArenaDecision {
         let mut d = ArenaDecision::default();
+        let ts_ms = to_ms(ts);
         self.velocity[0].record_at(at[0] - self.last[0], ts_ms);
         self.velocity[1].record_at(at[1] - self.last[1], ts_ms);
         self.last = at;
+        self.last_ts = ts;
         self.long_press = Deadline::None;
         for i in 0..self.len as usize {
             if self.members[i].state != MemberState::Pending {
@@ -233,11 +241,6 @@ impl PointerArena {
             } else {
                 self.reject(i, &mut d);
             }
-        }
-        if self.winner.is_none()
-            && let Some(i) = (0..self.len as usize).find(|&i| self.members[i].state != MemberState::Rejected)
-        {
-            self.win(i, &mut d);
         }
         d
     }
@@ -256,17 +259,38 @@ impl PointerArena {
         d
     }
 
-    /// The long-press deadline passed (frame clock `now_ms`): the ContextMenu member accepts.
-    fn on_deadline(&mut self, now_ms: u64) -> ArenaDecision {
+    /// The long-press deadline passed (frame clock `now_ms`): the ContextMenu member accepts,
+    /// returning its decision and event-clock timestamp (the pointer's latest event timestamp
+    /// advanced by the elapsed frame-clock wait).
+    fn on_deadline(&mut self, now_ms: u64) -> (ArenaDecision, TimestampUs) {
         let mut d = ArenaDecision::default();
-        if !matches!(self.long_press, Deadline::At(t) if now_ms >= t) {
-            return d;
+        let Deadline::At { arm_ms, fire_ms } = self.long_press else {
+            return (d, self.last_ts);
+        };
+        if now_ms < fire_ms {
+            return (d, self.last_ts);
         }
         self.long_press = Deadline::None;
+        let elapsed_us = now_ms.saturating_sub(arm_ms).saturating_mul(1_000);
+        let ts = TimestampUs(self.last_ts.0.saturating_add(elapsed_us));
+        self.last_ts = ts;
         if let Some(i) = self.pending(CoreRecognizer::ContextMenu) {
             self.accept(i, &mut d);
         }
-        d
+        (d, ts)
+    }
+
+    /// Re-keys a live arena onto replacement pointer `new_key` at position `at` (multi-finger
+    /// touch-scroll handoff), preserving pan axes and winner without introducing a position jump.
+    fn rekey(&mut self, new_key: PointerKey, at: [f32; 2], ts: TimestampUs) {
+        self.key = new_key;
+        self.down = at;
+        self.last = at;
+        self.last_ts = ts;
+        let ts_ms = to_ms(ts);
+        for v in &mut self.velocity {
+            v.start(ts_ms);
+        }
     }
 
     /// The last member standing, when it may win by default: a takeover member (scroll, long
@@ -282,12 +306,7 @@ impl PointerArena {
         if self.winner.is_some() || self.members[i].state == MemberState::Rejected {
             return;
         }
-        self.members[i].state = MemberState::Accepted;
-        if self.open {
-            self.eager.get_or_insert(i as u8);
-        } else {
-            self.win(i, d);
-        }
+        self.win(i, d);
     }
 
     fn reject(&mut self, i: usize, d: &mut ArenaDecision) {
@@ -297,9 +316,6 @@ impl PointerArena {
         }
         m.state = MemberState::Rejected;
         d.tap_rejected |= m.kind == CoreRecognizer::Tap;
-        if self.eager == Some(i as u8) {
-            self.eager = None;
-        }
         if !self.open
             && self.winner.is_none()
             && let Some(last) = self.sole_live()
@@ -353,13 +369,28 @@ impl GestureArenas {
     }
 
     /// Opens `key`'s arena at down position `at` (replacing a stale one); `None` when full.
-    pub fn begin(&mut self, key: PointerKey, at: [f32; 2], ts_ms: u64, slop: f32, pan: PanAxes) -> Option<&mut PointerArena> {
+    pub fn begin(&mut self, key: PointerKey, at: [f32; 2], ts: TimestampUs, slop: f32, pan: PanAxes) -> Option<&mut PointerArena> {
         let i = self
             .index_of(key)
             .or_else(|| (0..MAX_ACTIVE_POINTERS).find(|&i| self.live & (1 << i) == 0))?;
         self.live |= 1 << i;
-        self.arenas[i] = PointerArena::new(key, at, ts_ms, slop, pan);
+        self.arenas[i] = PointerArena::new(key, at, ts, slop, pan);
         Some(&mut self.arenas[i])
+    }
+
+    /// Re-keys an already-removed arena `arena` onto `to` (replacing any stale arena on `to`) so
+    /// a running gesture hands off seamlessly to another active contact; `false` when full.
+    pub fn insert_rekeyed(&mut self, mut arena: PointerArena, to: PointerKey, at: [f32; 2], ts: TimestampUs) -> bool {
+        let Some(i) = self
+            .index_of(to)
+            .or_else(|| (0..MAX_ACTIVE_POINTERS).find(|&i| self.live & (1 << i) == 0))
+        else {
+            return false;
+        };
+        arena.rekey(to, at, ts);
+        self.live |= 1 << i;
+        self.arenas[i] = arena;
+        true
     }
 
     /// Drops `key`'s arena, returning it.
@@ -385,7 +416,10 @@ impl GestureArenas {
             if self.live & (1 << i) != 0
                 && let Deadline::Unarmed { delay_ms } = self.arenas[i].long_press
             {
-                self.arenas[i].long_press = Deadline::At(now_ms.saturating_add(u64::from(delay_ms)));
+                self.arenas[i].long_press = Deadline::At {
+                    arm_ms: now_ms,
+                    fire_ms: now_ms.saturating_add(u64::from(delay_ms)),
+                };
             }
         }
     }
@@ -398,18 +432,21 @@ impl GestureArenas {
             demand = demand.merge(match self.arenas[i].long_press {
                 Deadline::None => TickDemand::Idle,
                 Deadline::Unarmed { .. } => TickDemand::NextFrame,
-                Deadline::At(t) => TickDemand::AfterMs(u32::try_from(t.saturating_sub(now_ms)).unwrap_or(u32::MAX)),
+                Deadline::At { fire_ms, .. } => TickDemand::AfterMs(u32::try_from(fire_ms.saturating_sub(now_ms)).unwrap_or(u32::MAX)),
             });
         }
         demand
     }
 
-    /// Fires the first deadline due at `now_ms`, returning its pointer and decision (call until
-    /// `None`).
-    pub fn fire_due(&mut self, now_ms: u64) -> Option<(PointerKey, ArenaDecision)> {
+    /// Fires the first deadline due at `now_ms`, returning its pointer, decision, and event-clock
+    /// timestamp (call until `None`).
+    pub fn fire_due(&mut self, now_ms: u64) -> Option<(PointerKey, ArenaDecision, TimestampUs)> {
         for i in 0..MAX_ACTIVE_POINTERS {
-            if self.live & (1 << i) != 0 && matches!(self.arenas[i].long_press, Deadline::At(t) if now_ms >= t) {
-                return Some((self.arenas[i].key, self.arenas[i].on_deadline(now_ms)));
+            if self.live & (1 << i) != 0
+                && matches!(self.arenas[i].long_press, Deadline::At { fire_ms, .. } if now_ms >= fire_ms)
+            {
+                let (d, ts) = self.arenas[i].on_deadline(now_ms);
+                return Some((self.arenas[i].key, d, ts));
             }
         }
         None

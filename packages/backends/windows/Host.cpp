@@ -244,10 +244,11 @@ bool NvWinHost::dispatch_table_event_text(uint64_t table, uint32_t node_id, uint
 }
 
 uint32_t NvWinHost::pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
-                            uint8_t button, uint16_t buttons, const NvPointerExt* ext) {
+                            uint8_t button, uint16_t buttons, const NvPointerExt* ext, uint64_t timestamp_us) {
   if (syncing_) return 0u;
   const auto alive = alive_;  // the event sink may destroy this host during the dispatch
-  const uint32_t outcome = session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, ext);
+  const uint32_t outcome =
+      session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, ext, timestamp_us);
   if (alive->load(std::memory_order_acquire)) sync_views();
   return outcome;
 }
@@ -326,39 +327,12 @@ bool NvWinHost::scrolled(const WinNodeVisual& node, float x, float y) {
 
 bool NvWinHost::wheel_at(float x, float y, float dx, float dy) {
   if (syncing_ || !std::isfinite(dx) || !std::isfinite(dy)) return false;
-  const auto scrollable = [](const WinNodeVisual& v) { return v.scrollable(); };
-  float rem_x = dx;
-  float rem_y = dy;
-  bool any_moved = false;  // `hit_test` already stops at a modal / scrim barrier
-  for (const WinNodeVisual* c = tree_.nearest(tree_.hit_test(x, y), scrollable); c != nullptr;
-       c = tree_.nearest(tree_.parent_in_layer(c), scrollable)) {
-    if (std::abs(rem_x) <= 1e-4f && std::abs(rem_y) <= 1e-4f) break;
-    const uint8_t axes = (c->has_scroll || c->kind == host::NodeKind::Scroll) ? c->scroll.axes
-                         : (c->visual.overflow_x >= NV_OVERFLOW_SCROLL && c->visual.overflow_y >= NV_OVERFLOW_SCROLL)
-                             ? NV_SCROLL_AXES_BOTH
-                         : c->visual.overflow_x >= NV_OVERFLOW_SCROLL ? NV_SCROLL_AXES_HORIZONTAL
-                                                                       : NV_SCROLL_AXES_VERTICAL;
-    const bool allow_x = axes == NV_SCROLL_AXES_HORIZONTAL || axes == NV_SCROLL_AXES_BOTH;
-    const bool allow_y = axes == NV_SCROLL_AXES_VERTICAL || axes == NV_SCROLL_AXES_BOTH;
-    const float try_x = allow_x ? rem_x : 0.0f;
-    const float try_y = allow_y ? rem_y : 0.0f;
-    if (std::abs(try_x) > 1e-4f || std::abs(try_y) > 1e-4f) {
-      host::RuntimeSession& rt = session_->runtime();
-      float bx = 0.0f, by = 0.0f, nx = 0.0f, ny = 0.0f;
-      if (rt.scroll_by(c->id, 0.0f, 0.0f, &bx, &by) == NV_RUNTIME_OK &&
-          rt.scroll_by(c->id, try_x, try_y, &nx, &ny) == NV_RUNTIME_OK && (nx != bx || ny != by)) {
-        if (nx != bx) rem_x = 0.0f;
-        if (ny != by) rem_y = 0.0f;
-        const uint32_t cid = c->id;
-        any_moved = scrolled(*c, nx, ny) || any_moved;
-        c = tree_.find(cid);
-        if (c == nullptr) break;
-      }
-    }
-    if (allow_x && c->scroll.overscroll_behavior_x != NV_OVERSCROLL_BEHAVIOR_AUTO) rem_x = 0.0f;
-    if (allow_y && c->scroll.overscroll_behavior_y != NV_OVERSCROLL_BEHAVIOR_AUTO) rem_y = 0.0f;
-  }
-  return any_moved;
+  const WinNodeVisual* hit = tree_.hit_test(x, y);
+  if (hit == nullptr) return false;
+  const auto alive = alive_;
+  const uint32_t outcome = session_->dispatch_wheel(hit->id, dx, dy);
+  if (alive->load(std::memory_order_acquire)) sync_views();
+  return (outcome & NV_POINTER_OUTCOME_CONSUMED) != 0u;
 }
 
 bool NvWinHost::scroll_axis(uint32_t node_id, bool vertical, float offset) {

@@ -86,9 +86,9 @@ QuickNodeView* NvQtQuickItem::Impl::pick(QPointF item_pos) {
 // keeps only press focus and the cursor.
 
 uint32_t NvQtQuickItem::Impl::pointer(NvInteractionEvent kind, QPointF pos, uint32_t id, uint8_t type,
-                                      uint8_t button, uint16_t buttons) {
+                                      uint8_t button, uint16_t buttons, uint64_t timestamp_us) {
   return dispatch_pointer_raw(kind, static_cast<float>(pos.x()), static_cast<float>(pos.y()), id, type, button,
-                              buttons);
+                              buttons, timestamp_us);
 }
 
 void NvQtQuickItem::Impl::press_focus(QPointF pos) {
@@ -124,38 +124,10 @@ void NvQtQuickItem::Impl::update_cursor(QPointF pos, bool inside) {
   if (owner_->cursor().shape() != shape) owner_->setCursor(shape);
 }
 
-bool NvQtQuickItem::Impl::wheel(QPointF pos, QPointF delta) {
-  float rem_x = static_cast<float>(-delta.x());
-  float rem_y = static_cast<float>(-delta.y());
-  bool consumed_any = false;
-  // Walk innermost -> outermost, honoring `scroll_axes` and per-axis `overscroll-behavior`.
-  for (QuickNodeView* v = pick(pos); v != nullptr && v != &root_; v = v->top_layer ? nullptr : v->parent) {
-    if (std::abs(rem_x) <= 1e-4f && std::abs(rem_y) <= 1e-4f) break;
-    if (!v->scrollable) continue;
-    const bool allow_x = v->scroll_axes == NV_SCROLL_AXES_HORIZONTAL || v->scroll_axes == NV_SCROLL_AXES_BOTH;
-    const bool allow_y = v->scroll_axes == NV_SCROLL_AXES_VERTICAL || v->scroll_axes == NV_SCROLL_AXES_BOTH;
-    const float try_x = allow_x ? rem_x : 0.0f;
-    const float try_y = allow_y ? rem_y : 0.0f;
-    const QPointF prev = v->scroll;
-    if (std::abs(try_x) > 1e-4f || std::abs(try_y) > 1e-4f) {
-      if (const std::optional<QPointF> now = scroll_by(v->id, try_x, try_y); now && *now != prev) {
-        if (now->x() != prev.x()) rem_x = 0.0f;
-        if (now->y() != prev.y()) rem_y = 0.0f;
-        v->scroll = *now;
-        mark_dirty(*v);
-        QSizeF extent = v->local.size();
-        for (const QuickNodeView* c : v->children) {
-          extent = extent.expandedTo(QSizeF(c->local.right(), c->local.bottom()));
-        }
-        (void)dispatch_scroll(v->id, static_cast<float>(now->x()), static_cast<float>(now->y()),
-                              static_cast<float>(extent.width()), static_cast<float>(extent.height()));
-        consumed_any = true;
-      }
-    }
-    if (allow_x && v->overscroll_behavior_x != NV_OVERSCROLL_BEHAVIOR_AUTO) rem_x = 0.0f;
-    if (allow_y && v->overscroll_behavior_y != NV_OVERSCROLL_BEHAVIOR_AUTO) rem_y = 0.0f;
-  }
-  return consumed_any;
+bool NvQtQuickItem::Impl::wheel(QPointF pos, QPointF delta, uint64_t timestamp_us) {
+  QuickNodeView* hit = pick(pos);
+  if (hit == nullptr || hit == &root_) return false;
+  return dispatch_wheel(hit->id, static_cast<float>(-delta.x()), static_cast<float>(-delta.y()), 0u, timestamp_us);
 }
 
 // --- Focus & keyboard --------------------------------------------------------------------------
@@ -282,6 +254,10 @@ uint16_t w3c_buttons(Qt::MouseButtons b) {
                                (b & Qt::MiddleButton ? 4u : 0u));
 }
 
+uint64_t qt_timestamp_us(const QInputEvent* event) noexcept {
+  return event != nullptr ? static_cast<uint64_t>(event->timestamp()) * 1000ULL : 0u;
+}
+
 constexpr uint32_t kMouseId = 1u;  // the W3C mouse pointer id every host reports
 constexpr uint32_t kKeepStream = NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
 
@@ -292,7 +268,7 @@ void NvQtQuickItem::mousePressEvent(QMouseEvent* event) {
   impl_->mouse_pressed_ = true;
   const uint32_t outcome = impl_->pointer(NV_INTERACTION_EVENT_POINTER_DOWN, event->position(), kMouseId,
                                           NV_POINTER_TYPE_MOUSE, w3c_button(event->button()),
-                                          w3c_buttons(event->buttons()));
+                                          w3c_buttons(event->buttons()), qt_timestamp_us(event));
   if (event->button() == Qt::LeftButton && (outcome & NV_POINTER_OUTCOME_MODAL_BARRIER) == 0u) {
     impl_->press_focus(event->position());
   }
@@ -302,7 +278,8 @@ void NvQtQuickItem::mousePressEvent(QMouseEvent* event) {
 
 void NvQtQuickItem::mouseMoveEvent(QMouseEvent* event) {
   const uint32_t outcome = impl_->pointer(NV_INTERACTION_EVENT_POINTER_MOVE, event->position(), kMouseId,
-                                          NV_POINTER_TYPE_MOUSE, 0u, w3c_buttons(event->buttons()));
+                                          NV_POINTER_TYPE_MOUSE, 0u, w3c_buttons(event->buttons()),
+                                          qt_timestamp_us(event));
   if ((outcome & kKeepStream) != 0u) setKeepMouseGrab(true);
   impl_->update_cursor(event->position(), contains(event->position()));
 }
@@ -311,7 +288,7 @@ void NvQtQuickItem::mouseReleaseEvent(QMouseEvent* event) {
   event->accept();
   impl_->mouse_pressed_ = event->buttons() != Qt::NoButton;
   (void)impl_->pointer(NV_INTERACTION_EVENT_POINTER_UP, event->position(), kMouseId, NV_POINTER_TYPE_MOUSE,
-                       w3c_button(event->button()), w3c_buttons(event->buttons()));
+                       w3c_button(event->button()), w3c_buttons(event->buttons()), qt_timestamp_us(event));
   setKeepMouseGrab(false);
 }
 
@@ -323,13 +300,14 @@ void NvQtQuickItem::mouseUngrabEvent() {
 }
 
 void NvQtQuickItem::hoverMoveEvent(QHoverEvent* event) {
-  (void)impl_->pointer(NV_INTERACTION_EVENT_POINTER_MOVE, event->position(), kMouseId, NV_POINTER_TYPE_MOUSE, 0u, 0u);
+  (void)impl_->pointer(NV_INTERACTION_EVENT_POINTER_MOVE, event->position(), kMouseId, NV_POINTER_TYPE_MOUSE, 0u, 0u,
+                       qt_timestamp_us(event));
   impl_->update_cursor(event->position(), true);
 }
 
 void NvQtQuickItem::hoverLeaveEvent(QHoverEvent* event) {
   (void)impl_->pointer(NV_INTERACTION_EVENT_POINTER_LEAVE, event->position(), kMouseId, NV_POINTER_TYPE_MOUSE, 0u,
-                       0u);
+                       0u, qt_timestamp_us(event));
   impl_->update_cursor(event->position(), false);
 }
 
@@ -343,6 +321,7 @@ void NvQtQuickItem::touchEvent(QTouchEvent* event) {
   const bool pen = event->pointingDevice() != nullptr &&
                    event->pointingDevice()->type() == QInputDevice::DeviceType::Stylus;
   const uint8_t type = pen ? NV_POINTER_TYPE_PEN : NV_POINTER_TYPE_TOUCH;
+  const uint64_t ts = qt_timestamp_us(event);
   uint32_t outcome = 0u;
   for (const QEventPoint& p : event->points()) {
     const auto id = static_cast<uint32_t>(p.id());
@@ -356,8 +335,9 @@ void NvQtQuickItem::touchEvent(QTouchEvent* event) {
     const bool first = impl_->touches_.empty();
     if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) impl_->touches_.emplace_back(id, type);
     if (kind == NV_INTERACTION_EVENT_POINTER_UP) std::erase_if(impl_->touches_, [id](auto t) { return t.first == id; });
+    const uint64_t pt_ts = p.timestamp() != 0u ? static_cast<uint64_t>(p.timestamp()) * 1000ULL : ts;
     const uint32_t o = impl_->pointer(kind, p.position(), id, type, 0u,
-                                      kind == NV_INTERACTION_EVENT_POINTER_UP ? 0u : 1u);
+                                      kind == NV_INTERACTION_EVENT_POINTER_UP ? 0u : 1u, pt_ts);
     if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && first && (o & NV_POINTER_OUTCOME_MODAL_BARRIER) == 0u) {
       impl_->press_focus(p.position());
     }
@@ -383,7 +363,7 @@ void NvQtQuickItem::wheelEvent(QWheelEvent* event) {
       std::abs(delta.x()) < 1e-4 && std::abs(delta.y()) >= 1e-4) {
     delta = QPointF(delta.y(), 0.0);
   }
-  event->setAccepted(impl_->wheel(event->position(), delta));
+  event->setAccepted(impl_->wheel(event->position(), delta, qt_timestamp_us(event)));
 }
 
 void NvQtQuickItem::keyPressEvent(QKeyEvent* event) {

@@ -101,6 +101,15 @@ public final class NvSurfaceController: ObservableObject {
         let weakSelf = WeakController(self)
         try session.setWakeHandler { DispatchQueue.main.async { weakSelf.value?.schedulePump() } }
         try installIntrinsicSizeInvalidationCallback()
+        #if os(macOS)
+        let doubleTapMs = UInt32(max(0, NSEvent.doubleClickInterval * 1_000.0))
+        if doubleTapMs > 0 {
+            try? session.setGestureSettings(NvGestureSettings(
+                touch_slop_dp: 0, mouse_drag_slop_px: 0, long_press_ms: 0,
+                double_tap_ms: doubleTapMs, min_fling_dp_s: 0, max_pointers: 0
+            ))
+        }
+        #endif
         memoryPressureObserver = NvMemoryPressureObserver { level in _ = weakSelf.value?.notifyMemoryPressure(level) }
         if getInterface == nil, let dylibPath, !dylibPath.isEmpty {
             try load(dylibPath: dylibPath)

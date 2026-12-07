@@ -369,9 +369,9 @@ final class NvRuntimeHostTests: XCTestCase {
         XCTAssertEqual(store.scrollTarget(at: CGPoint(x: 20, y: 150)), ids.scroll)
         XCTAssertNil(store.scrollTarget(at: CGPoint(x: 20, y: 20)))
         m.hitResult = ids.card.raw
-        XCTAssertEqual(store.hitTest(at: CGPoint(x: 20, y: 20)), ids.card)
+        XCTAssertEqual(try session.hitTest(CGPoint(x: 20, y: 20)), ids.card)
         m.hitResult = 0
-        XCTAssertNil(store.hitTest(at: CGPoint(x: 1, y: 1)))
+        XCTAssertTrue(try session.hitTest(CGPoint(x: 1, y: 1)).isNull)
 
         let elements = store.accessibilityElements()
         let byId = Dictionary(uniqueKeysWithValues: elements.map { ($0.id, $0) })

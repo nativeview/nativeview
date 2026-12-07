@@ -105,7 +105,6 @@ final class SceneReader {
     Uint32List? paragraphRuns,
     Uint8List? paragraphText,
     Uint32List? overlays,
-    TopLayerTreeScratch? treeScratch,
   })  : _rows = rows,
         movedIndices = movedIndices ?? Uint32List(0),
         dirtyResources = dirtyResources ?? Uint32List(0),
@@ -236,8 +235,7 @@ final class SceneReader {
     } on SceneFactException catch (e) {
       throw SceneException(SceneErrorKind.invalidSceneFact, e.toString());
     }
-    this.overlays =
-        OverlaySlab(this, overlays ?? Uint32List(0), this.facts.topLayerStates, this.facts.topmostModal, treeScratch);
+    this.overlays = OverlaySlab(this, overlays ?? Uint32List(0), this.facts.topLayerStates);
     // The close target and the topmost modal are open overlays (liveness checked by resolve).
     _requireHoisted(this.facts.closeTarget, 'close target');
     _requireHoisted(this.facts.topmostModal, 'topmost modal');

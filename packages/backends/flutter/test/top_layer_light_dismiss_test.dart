@@ -67,10 +67,20 @@ void main() {
       if (!(Offset.zero & liveSurface).contains(center)) continue;
       final hit = c.pressHit(center)!;
       final ok = c.withTree((t) {
+        bool within(int node, int ancestor) {
+          var cur = node;
+          for (var depth = 0; cur != 0 && depth <= t.s.nodeCapacity; depth++) {
+            if (cur == ancestor) return true;
+            final idx = t.s.indexOf(cur);
+            if (idx <= 0) return false;
+            cur = t.s.parentId(idx);
+          }
+          return false;
+        }
         final ov = t.s.overlays;
         for (var k = 0; k < ov.count; k++) {
-          if (ov.isWithin(hit, ov.nodeId(k)) || Rect.fromLTWH(ov.x(k), ov.y(k), ov.width(k), ov.height(k)).contains(center) ||
-              ov.isWithin(hit, ov.anchorNodeId(k))) {
+          if (within(hit, ov.nodeId(k)) || Rect.fromLTWH(ov.x(k), ov.y(k), ov.width(k), ov.height(k)).contains(center) ||
+              within(hit, ov.anchorNodeId(k))) {
             return false;
           }
         }

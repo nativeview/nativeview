@@ -448,3 +448,69 @@ fn scroll_drag_and_touch_action_use_deepest_painted_under_ancestor_listener() {
     assert_eq!(f.offset(f.list).1, before);
     f.touch(Up, 132, 200.0, 480.0);
 }
+
+#[test]
+fn tick_fired_long_press_uses_event_clock_timestamp() {
+    let mut f = Fx::new();
+    // Pointer down at event clock t = 200 ms; frame clock is at 50_000 ms.
+    f.touch(Down, 200, 50.0, 250.0);
+    f.tick(50_000);
+    let r = f.tick(50_500);
+    assert!(r.outcome.contains(O::CONSUMED));
+    let ctx = f
+        .out
+        .as_validated()
+        .iter()
+        .find(|e| e.interaction() == Some(ContextMenu))
+        .expect("ContextMenu emitted");
+    assert_eq!(ctx.timestamp(), TimestampUs(700_000), "must use pointer event clock (200ms + 500ms)");
+}
+
+#[test]
+fn lifting_scrolling_finger_hands_off_to_second_finger_on_same_scroller() {
+    let mut f = Fx::new();
+    // Finger 1 starts scrolling `list`.
+    f.send(Down, NV_POINTER_TYPE_TOUCH, 10, 0, 50.0, 80.0);
+    f.send(Move, NV_POINTER_TYPE_TOUCH, 10, 16, 50.0, 60.0);
+    let after_first = f.offset(f.list).1;
+    assert_eq!(after_first, 12.0);
+    // Finger 2 lands inside `list` (on `f.button`, viewport y = 50 -> content y = 62).
+    f.send(Down, NV_POINTER_TYPE_TOUCH, 11, 24, 50.0, 50.0);
+    // Finger 1 lifts: scroll hands off to Finger 2 (no jump, Finger 2 cancelled from app).
+    let r = f.send(Up, NV_POINTER_TYPE_TOUCH, 10, 32, 50.0, 60.0);
+    assert!(r.outcome.contains(O::CONSUMED));
+    assert!(f.kinds().contains(&(Some(Cancel), f.button)), "Finger 2 handed off: {:?}", f.kinds());
+    assert_eq!(f.offset(f.list).1, after_first, "handoff must not jump");
+    // Moving Finger 2 continues scrolling `list`.
+    let r = f.send(Move, NV_POINTER_TYPE_TOUCH, 11, 48, 50.0, 20.0);
+    assert!(r.outcome.contains(O::CONSUMED));
+    assert_eq!(f.offset(f.list).1, after_first + 30.0);
+    // Lifting Finger 2 ends the scroll gesture cleanly.
+    let r = f.send(Up, NV_POINTER_TYPE_TOUCH, 11, 64, 50.0, 20.0);
+    assert!(r.outcome.contains(O::CONSUMED));
+}
+
+#[test]
+fn bounce_container_without_overflow_does_not_claim_scroll_drag() {
+    let mut f = Fx::new();
+    // Add a non-overflowing vertical scroll container with bounce=true outside `list`.
+    let mut changes = ChangeSet::default();
+    let mut tx = f.store.tx();
+    let short_scroller = boxed(&mut tx, 520.0, 0.0, 200.0, 200.0);
+    tx.edit::<Scroll>(short_scroller).axes(ScrollAxes::Vertical).bounce(true);
+    let child = boxed(&mut tx, 0.0, 0.0, 200.0, 50.0);
+    tx.edit::<Interaction>(child).listeners(listeners());
+    tx.set_children(short_scroller, &[child]);
+    tx.set_children(NodeId::ROOT, &[f.list, f.outside, short_scroller]);
+    tx.commit_into(&mut changes);
+    f.scene.commit_frame(&f.store, &changes);
+
+    assert!(
+        !f.scene.scroll_chain_can_consume(&f.store, child, 0.0, 20.0),
+        "non-overflowing bounce container must not report consumable"
+    );
+    f.touch(Down, 0, 550.0, 25.0);
+    let r = f.touch(Move, 16, 550.0, 5.0);
+    assert!(!r.outcome.contains(O::CONSUMED), "non-overflowing bounce container must not take over drag");
+    f.touch(Up, 32, 550.0, 5.0);
+}

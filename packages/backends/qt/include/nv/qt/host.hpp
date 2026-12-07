@@ -137,7 +137,10 @@ class QtHost {
   /// One untargeted OS pointer sample through the core pointer stage
   /// (`HostSession::dispatch_pointer_raw`), re-syncing views; returns `NV_POINTER_OUTCOME_*`.
   uint32_t dispatch_pointer_raw(NvInteractionEvent kind, float x, float y, uint32_t pointer_id, uint8_t pointer_type,
-                                uint8_t button = 0u, uint16_t buttons = 0u);
+                                uint8_t button = 0u, uint16_t buttons = 0u, uint64_t timestamp_us = 0u);
+  /// Routes a wheel delta starting at `node_id` through the core scroll chain (`apply_scroll_chain`),
+  /// re-syncing views; returns `true` when any container consumed the delta.
+  bool dispatch_wheel(uint32_t node_id, float dx, float dy, uint32_t flags = 0u, uint64_t timestamp_us = 0u);
   /// Dispatches custom event `name` with payload `data` (e.g. `nv.native_component` events) and re-syncs views.
   bool dispatch_custom(uint32_t node_id, std::string_view name, std::span<const uint8_t> data = {},
                        uint32_t flags = NV_EVENT_FLAG_NO_BUBBLE);

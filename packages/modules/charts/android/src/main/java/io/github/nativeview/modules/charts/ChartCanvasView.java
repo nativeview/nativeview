@@ -7,9 +7,9 @@ import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.util.DisplayMetrics;
+import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 
 /**
  * Zero-AndroidX Android {@link View} and reusable {@link Canvas} chart renderer supporting all 7
@@ -29,15 +29,38 @@ public final class ChartCanvasView extends View {
 
     private ChartModel model;
     private OnSelectListener onSelectListener;
-    private float touchDownX = Float.NaN;
-    private float touchDownY = Float.NaN;
-    private boolean trackingTap;
-    private boolean tapCancelled;
+    private final GestureDetector tapDetector;
     private final ChartRenderCache.DrawScratch scratch = new ChartRenderCache.DrawScratch();
     private ChartRenderCache cachedLayout;
 
     public ChartCanvasView(Context context) {
         super(context);
+        tapDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDown(MotionEvent e) {
+                return true;
+            }
+
+            @Override
+            public boolean onSingleTapUp(MotionEvent e) {
+                final OnSelectListener listener = onSelectListener;
+                final ChartModel m = model;
+                final int w = getWidth();
+                final int h = getHeight();
+                if (listener == null || m == null || w <= 0 || h <= 0) {
+                    return false;
+                }
+                final ChartModel.Selection hit = ChartLayout.hitTestChart(
+                        m.spec, w, h, e.getX(), e.getY(), resolveDensity());
+                if (hit == null) {
+                    return false;
+                }
+                performClick();
+                listener.onSelect(hit);
+                return true;
+            }
+        });
+        tapDetector.setIsLongpressEnabled(false);
     }
 
     public void setModel(ChartModel model) {
@@ -89,55 +112,12 @@ public final class ChartCanvasView extends View {
         if (w <= 0 || h <= 0) {
             return super.onTouchEvent(event);
         }
-        switch (event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                touchDownX = event.getX();
-                touchDownY = event.getY();
-                trackingTap = true;
-                tapCancelled = false;
-                return true;
-            case MotionEvent.ACTION_MOVE:
-                if (trackingTap && !tapCancelled) {
-                    final float slop = resolveTouchSlop();
-                    final float dx = event.getX() - touchDownX;
-                    final float dy = event.getY() - touchDownY;
-                    if (dx * dx + dy * dy > slop * slop) {
-                        tapCancelled = true;
-                    }
-                }
-                return true;
-            case MotionEvent.ACTION_CANCEL:
-                trackingTap = false;
-                tapCancelled = true;
-                return true;
-            case MotionEvent.ACTION_UP: {
-                final boolean wasTracking = trackingTap;
-                final boolean cancelled = tapCancelled;
-                trackingTap = false;
-                tapCancelled = false;
-                if (wasTracking && !cancelled) {
-                    final ChartModel.Selection hit = ChartLayout.hitTestChart(
-                            m.spec, w, h, event.getX(), event.getY(), resolveDensity());
-                    if (hit != null) {
-                        performClick();
-                        listener.onSelect(hit);
-                        return true;
-                    }
-                }
-                return super.onTouchEvent(event);
-            }
-            default:
-                return super.onTouchEvent(event);
+        final boolean handled = tapDetector.onTouchEvent(event);
+        final int action = event.getActionMasked();
+        if (handled || action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_CANCEL) {
+            return true;
         }
-    }
-
-    private float resolveTouchSlop() {
-        final Context ctx = getContext();
-        if (ctx != null) {
-            final int slop = ViewConfiguration.get(ctx).getScaledTouchSlop();
-            if (slop > 0) return slop;
-        }
-        return 8f * resolveDensity();
+        return super.onTouchEvent(event);
     }
 
     private float resolveDensity() {

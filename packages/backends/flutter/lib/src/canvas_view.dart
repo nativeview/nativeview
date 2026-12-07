@@ -465,22 +465,24 @@ class RenderNvCanvas extends RenderBox implements MouseTrackerAnnotation {
     switch (event) {
       case PointerScrollEvent(:final scrollDelta):
         // Through the signal resolver: only the innermost scrollable (this canvas or an
-        // enclosing Flutter scroll view) consumes one wheel event.
+        // enclosing Flutter scroll view) consumes one wheel event; core `apply_scroll_chain`
+        // handles chaining, `Scroll::axes`, `OverscrollBehavior`, and `Scroll` events.
         final scroller = c.scrollableAt(p);
         if (scroller != null) {
+          final ts = event.timeStamp.inMicroseconds;
           GestureBinding.instance.pointerSignalResolver
-              .register(event, (_) => c.isDisposed ? null : c.scrollBy(scroller, scrollDelta));
+              .register(event, (_) => c.isDisposed ? null : c.dispatchWheel(scroller, scrollDelta, timestampUs: ts));
         } else if (c.isBlockedByModalBackdrop(p)) {
           GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
         }
       case PointerPanZoomStartEvent(:final pointer):
-        // Trackpad two-finger scroll (desktop): pan deltas scroll the container under the start.
+        // Trackpad two-finger scroll (desktop): pan deltas route through core `apply_scroll_chain`.
         if (c.scrollableAt(p) case final scroller?) {
           _panZoom[pointer] = scroller;
         }
       case PointerPanZoomUpdateEvent(:final pointer, :final localPanDelta):
         if (_panZoom[pointer] case final scroller?) {
-          c.scrollBy(scroller, -localPanDelta);
+          c.dispatchWheel(scroller, -localPanDelta, timestampUs: event.timeStamp.inMicroseconds);
         }
       case PointerPanZoomEndEvent(:final pointer):
         _panZoom.remove(pointer);

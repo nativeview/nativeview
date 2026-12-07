@@ -71,7 +71,7 @@ public struct EventFlags: OptionSet, Hashable, Sendable {
 public enum InteractionEventId: UInt32, Sendable, CaseIterable {
     case press = 0, contextMenu = 1, focus = 2, blur = 3, keyDown = 4, keyUp = 5
     case pointerDown = 6, pointerMove = 7, pointerUp = 8, pointerEnter = 9, pointerLeave = 10, wheel = 11
-    case pointerCancel = 12
+    case pointerCancel = 12, gotPointerCapture = 13, lostPointerCapture = 14
 
     /// Corresponding bit in `NvTables.Interaction.eventsWord` (`NvInteractionEventSet`).
     public var eventBit: UInt32 { UInt32(1) << rawValue }
@@ -119,6 +119,9 @@ public enum EventValidationError: Error, Equatable, Sendable {
     case invalidSplitKeyLen(index: Int, keyLen: UInt32, bytesLen: Int)
     case invalidCustomNameLen(index: Int, nameLen: UInt32, bytesLen: Int)
     case conflictingFlags(index: Int)
+    case invalidTargetLocalNorm(index: Int)
+    case invalidPointer(index: Int)
+    case invalidPointerExt(index: Int)
 }
 
 /// Canonicalizes a raw generational handle (`SurfaceId` / `NodeId`) so index `0` is always `0`.

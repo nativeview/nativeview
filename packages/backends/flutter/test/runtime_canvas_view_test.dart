@@ -89,7 +89,7 @@ void main() {
                 center,
         ]);
     expect(targets, isNotEmpty, reason: 'kitchen sink exposes visible press targets');
-    expect(c.hitTest(targets.first), isNotNull, reason: 'runtime hit-test agrees');
+    expect(c.session.hitTest(targets.first.dx, targets.first.dy), isNotNull, reason: 'runtime hit-test agrees');
     // Idle for 2 s: the first tick after it must not advance animations by the wall-clock gap.
     await tester.pump(const Duration(seconds: 2));
     final before = c.withTree(_texts);
@@ -412,7 +412,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     other.dispose();
     expect(other.isDisposed, isTrue);
-    expect(other.hitTest(Offset.zero), isNull);
+    expect(other.pressHit(Offset.zero), isNull);
     other.scheduleTick();
     expect(other.tick(), isFalse);
   });

@@ -256,26 +256,17 @@ class NvCanvasController extends ChangeNotifier {
     return outcome;
   }
 
-  /// Scrolls container [nodeId] by [delta]; returns the clamped offset, reports it to the app as
-  /// a `Scroll` event, and schedules the tick that publishes it.
-  Offset? scrollBy(int nodeId, Offset delta) {
-    final (double, double) at;
-    try {
-      at = session.scrollBy(nodeId, delta.dx, delta.dy);
-    } on RuntimeException catch (e, st) {
-      _report(e, st);
-      return null;
+  /// Routes a wheel or trackpad pan-zoom scroll delta through the core scroll chain
+  /// (`apply_scroll_chain` + `ScrollEvent::Scroll`), returning `true` when any container consumed
+  /// the delta.
+  bool dispatchWheel(int nodeId, Offset delta, {int timestampUs = 0}) {
+    if (isDisposed || nodeId == 0) {
+      return false;
     }
-    final content = withTree((t) {
-      final i = t.s.indexOf(nodeId);
-      return i < 0 ? Size.zero : t.contentSize(i);
-    });
-    dispatch([RuntimeEvent.scroll(nodeId, at.$1, at.$2, content.width, content.height, timestampUs: _nowUs())]);
-    return Offset(at.$1, at.$2);
+    final ts = timestampUs != 0 ? timestampUs : _nowUs();
+    final outcome = dispatchPointer(RuntimeEvent.wheel(nodeId, delta.dx, delta.dy, timestampUs: ts));
+    return (outcome & nvPointerOutcomeConsumed) != 0;
   }
-
-  /// Raw `NodeId` of the runtime's deepest event target under [point], or `null`.
-  int? hitTest(Offset point) => isDisposed ? null : session.hitTest(point.dx, point.dy);
 
   /// Raw `NodeId` of the deepest scroll container under [point], or `null`.
   int? scrollableAt(Offset point) => withTree((t) {

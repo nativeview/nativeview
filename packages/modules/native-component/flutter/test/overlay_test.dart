@@ -53,9 +53,6 @@ final class _FakeController extends ChangeNotifier implements NvCanvasController
   @override
   int? pressHit(Offset point) => 0;
   @override
-  TopLayerPress topLayerPress(Offset point, int hit, [void Function(int nodeId)? dismiss]) =>
-      (outcome: OverlayPress.none, target: 0, modalBarrier: false);
-  @override
   void dispatchClose(List<int> nodeIds) {}
   @override
   void focusOnPress(int hit) {}

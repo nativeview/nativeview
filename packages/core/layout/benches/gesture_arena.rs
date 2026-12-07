@@ -88,13 +88,30 @@ mod native {
             });
         });
         g.bench_function("touch_scroll_drag_64", |b| {
+            let mut t_ms: u64 = 1_000;
+            // Verify the benchmark actually drives a ScrollDrag takeover before timing.
+            f.touch(Down, t_ms, 580.0);
+            for i in 1..63 {
+                f.touch(Move, t_ms + i, 580.0 - i as f32 * 4.0);
+            }
+            f.touch(Up, t_ms + 64, 332.0);
+            assert!(
+                f.scene.scroll_offset(f.list).1 > 0.0,
+                "touch_scroll_drag_64 must actually scroll the list"
+            );
+            f.scene.cancel_scroll_physics(f.list);
+            f.scene.set_scroll_offset_raw(f.list, 0.0, 0.0);
+            t_ms += 1_000;
+
             b.iter(|| {
-                f.touch(Down, 0, 580.0);
+                f.touch(Down, t_ms, 580.0);
                 for i in 1..63 {
-                    f.touch(Move, i, 580.0 - i as f32 * 4.0);
+                    f.touch(Move, t_ms + i, 580.0 - i as f32 * 4.0);
                 }
-                f.touch(Up, 64, 332.0);
+                f.touch(Up, t_ms + 64, 332.0);
+                f.scene.cancel_scroll_physics(f.list);
                 f.scene.set_scroll_offset_raw(f.list, 0.0, 0.0);
+                t_ms += 1_000;
             });
         });
         g.bench_function("long_press", |b| {

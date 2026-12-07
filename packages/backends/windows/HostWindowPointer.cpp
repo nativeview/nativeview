@@ -38,6 +38,7 @@ LRESULT NvWinHostWindow::on_mouse(UINT msg, WPARAM wparam, LPARAM lparam) {
   if (promoted_from_touch_or_pen()) return 0;
   const float x = dip(GET_X_LPARAM(lparam)), y = dip(GET_Y_LPARAM(lparam));
   const uint16_t buttons = mouse_buttons(wparam);
+  const uint64_t ts_us = static_cast<uint64_t>(static_cast<uint32_t>(::GetMessageTime())) * 1000ULL;
   switch (msg) {
     case WM_LBUTTONDOWN:
     case WM_RBUTTONDOWN:
@@ -49,7 +50,7 @@ LRESULT NvWinHostWindow::on_mouse(UINT msg, WPARAM wparam, LPARAM lparam) {
       ::SetCapture(hwnd_);  // the release arrives here even outside the window
       if (button == 0u && host_->scrollbar_press(x, y)) return 0;  // overlay thumb / track drag
       const uint32_t outcome = host_->pointer(NV_INTERACTION_EVENT_POINTER_DOWN, x, y, 1u, NV_POINTER_TYPE_MOUSE,
-                                              button, buttons);
+                                              button, buttons, nullptr, ts_us);
       if (!alive->load(std::memory_order_acquire)) return 0;
       if (button == 0u && (outcome & NV_POINTER_OUTCOME_MODAL_BARRIER) == 0u) press_focus(x, y);
       return 0;
@@ -62,7 +63,8 @@ LRESULT NvWinHostWindow::on_mouse(UINT msg, WPARAM wparam, LPARAM lparam) {
       const bool thumb_drag = button == 0u && host_->scrollbar_release();
       if (buttons == 0u) ::ReleaseCapture();
       if (thumb_drag) return 0;  // its press never reached the pointer stage
-      (void)host_->pointer(NV_INTERACTION_EVENT_POINTER_UP, x, y, 1u, NV_POINTER_TYPE_MOUSE, button, buttons);
+      (void)host_->pointer(NV_INTERACTION_EVENT_POINTER_UP, x, y, 1u, NV_POINTER_TYPE_MOUSE, button, buttons, nullptr,
+                           ts_us);
       return 0;
     }
     case WM_MOUSEMOVE:
@@ -71,11 +73,12 @@ LRESULT NvWinHostWindow::on_mouse(UINT msg, WPARAM wparam, LPARAM lparam) {
         tracking_leave_ = ::TrackMouseEvent(&tme) != FALSE;
       }
       if (host_->scrollbar_drag(x, y)) return 0;
-      (void)host_->pointer(NV_INTERACTION_EVENT_POINTER_MOVE, x, y, 1u, NV_POINTER_TYPE_MOUSE, 0u, buttons);
+      (void)host_->pointer(NV_INTERACTION_EVENT_POINTER_MOVE, x, y, 1u, NV_POINTER_TYPE_MOUSE, 0u, buttons, nullptr,
+                           ts_us);
       return 0;
     case WM_MOUSELEAVE:
       tracking_leave_ = false;
-      (void)host_->pointer(NV_INTERACTION_EVENT_POINTER_LEAVE, x, y, 1u, NV_POINTER_TYPE_MOUSE);
+      (void)host_->pointer(NV_INTERACTION_EVENT_POINTER_LEAVE, x, y, 1u, NV_POINTER_TYPE_MOUSE, 0u, 0u, nullptr, ts_us);
       return 0;
     default: return 0;
   }
@@ -118,8 +121,9 @@ bool NvWinHostWindow::on_pointer(UINT msg, WPARAM wparam) {
     default: break;  // WM_POINTERUPDATE: a move (a hovering pen moves `:hover`)
   }
   const auto alive = alive_;
-  const uint32_t outcome =
-      host_->pointer(kind, x, y, id, pointer_type, 0u, contact ? 1u : 0u, type == PT_PEN || contact ? &ext : nullptr);
+  const uint64_t ts_us = static_cast<uint64_t>(info.dwTime) * 1000ULL;
+  const uint32_t outcome = host_->pointer(kind, x, y, id, pointer_type, 0u, contact ? 1u : 0u,
+                                          type == PT_PEN || contact ? &ext : nullptr, ts_us);
   if (!alive->load(std::memory_order_acquire)) return true;
   if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && IS_POINTER_PRIMARY_WPARAM(wparam) &&
       (outcome & NV_POINTER_OUTCOME_MODAL_BARRIER) == 0u) {

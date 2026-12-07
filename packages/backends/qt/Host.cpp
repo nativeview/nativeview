@@ -8,6 +8,7 @@
 #include <QMetaObject>
 #include <QObject>
 #include <QScreen>
+#include <QStyleHints>
 #include <QTimer>
 
 #include <algorithm>
@@ -63,6 +64,22 @@ void QtHost::create_session() {
   }
   (void)session_->runtime().set_paragraph_measurer(&QtHost::measure_trampoline, &QtHost::hit_test_trampoline, this);
   session_->set_event_sink(sink_);
+  auto report_gestures = [this] {
+    if (!session_) return;
+    if (const QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr) {
+      NvGestureSettings s{};
+      s.mouse_drag_slop_px = static_cast<float>(std::max(0, hints->startDragDistance()));
+      s.double_tap_ms = static_cast<NvDurationMs>(std::max(0, hints->mouseDoubleClickInterval()));
+      s.long_press_ms = static_cast<NvDurationMs>(std::max(0, hints->mousePressAndHoldInterval()));
+      (void)session_->set_gesture_settings(&s);
+    }
+  };
+  report_gestures();
+  if (QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr && ui_ != nullptr) {
+    QObject::connect(hints, &QStyleHints::startDragDistanceChanged, ui_, [report_gestures](int) { report_gestures(); });
+    QObject::connect(hints, &QStyleHints::mouseDoubleClickIntervalChanged, ui_, [report_gestures](int) { report_gestures(); });
+    QObject::connect(hints, &QStyleHints::mousePressAndHoldIntervalChanged, ui_, [report_gestures](int) { report_gestures(); });
+  }
   // Runtime wakes (paired frames, timers) arrive on any thread, also the owner thread in the
   // middle of `attach` / `restore_state`: always queue a pump on the UI thread (never run it
   // inline, which would re-enter the session), dropped once the host is gone.
@@ -382,12 +399,21 @@ bool QtHost::dispatch_scroll(uint32_t node_id, float offset_x, float offset_y, f
 }
 
 uint32_t QtHost::dispatch_pointer_raw(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
-                                      uint8_t pointer_type, uint8_t button, uint16_t buttons) {
+                                      uint8_t pointer_type, uint8_t button, uint16_t buttons, uint64_t timestamp_us) {
   if (syncing_) return 0u;
   const auto alive = alive_;
-  const uint32_t outcome = session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons);
+  const uint32_t outcome =
+      session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, nullptr, timestamp_us);
   if (alive->load(std::memory_order_acquire)) (void)sync();
   return outcome;
+}
+
+bool QtHost::dispatch_wheel(uint32_t node_id, float dx, float dy, uint32_t flags, uint64_t timestamp_us) {
+  if (syncing_ || node_id == 0u) return false;
+  const auto alive = alive_;
+  const uint32_t outcome = session_->dispatch_wheel(node_id, dx, dy, flags, timestamp_us);
+  if (alive->load(std::memory_order_acquire)) (void)sync();
+  return (outcome & NV_POINTER_OUTCOME_CONSUMED) != 0u;
 }
 
 bool QtHost::dispatch_pointer(uint32_t node_id, NvInteractionEvent kind, float x, float y) {
