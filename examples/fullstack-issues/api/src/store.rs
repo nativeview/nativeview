@@ -1,8 +1,9 @@
-//! Pure-Rust in-memory [`CoreIssueStore`] shared by both the native Hyper server
+//! Pure-Rust [`CoreIssueStore`] shared by both the native Hyper server
 //! (`examples/fullstack-issues/server`) and the WASI Preview 2 component fixture
 //! (`examples/fullstack-issues/wasip2`), eliminating store drift and duplicate logic.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::sync::{Arc, RwLock};
 
 use nativeview_rpc::FieldErrors;
@@ -12,6 +13,81 @@ use crate::{
     IssueFilter, IssueId, IssueState, RenameIssueInput, WorkspaceStats,
 };
 
+/// Integer-keyed CBOR snapshot of the entire [`CoreIssueStore`] state for crash-atomic persistence.
+#[derive(Debug, Clone, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
+#[cbor(map)]
+pub struct IssueStoreSnapshot {
+    #[n(0)]
+    pub issues: Vec<Issue>,
+    #[n(1)]
+    pub comments: Vec<Comment>,
+    #[n(2)]
+    pub next_issue_id: u64,
+    #[n(3)]
+    pub next_comment_id: u64,
+}
+
+/// Structural integrity error returned when loading a malformed [`IssueStoreSnapshot`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SnapshotError {
+    DuplicateIssueId(IssueId),
+    DuplicateCommentId(CommentId),
+    OrphanComment { comment_id: CommentId, issue_id: IssueId },
+    InvalidNextIssueId { next_issue_id: u64, min_required: u64 },
+    InvalidNextCommentId { next_comment_id: u64, min_required: u64 },
+    CommentCountMismatch { issue_id: IssueId, recorded: u32, actual: usize },
+}
+
+impl fmt::Display for SnapshotError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::DuplicateIssueId(id) => write!(f, "duplicate issue id {}", id.0),
+            Self::DuplicateCommentId(id) => write!(f, "duplicate comment id {}", id.0),
+            Self::OrphanComment {
+                comment_id,
+                issue_id,
+            } => write!(
+                f,
+                "comment {} references missing issue {}",
+                comment_id.0, issue_id.0
+            ),
+            Self::InvalidNextIssueId {
+                next_issue_id,
+                min_required,
+            } => write!(
+                f,
+                "next_issue_id {next_issue_id} must be >= {min_required}"
+            ),
+            Self::InvalidNextCommentId {
+                next_comment_id,
+                min_required,
+            } => write!(
+                f,
+                "next_comment_id {next_comment_id} must be >= {min_required}"
+            ),
+            Self::CommentCountMismatch {
+                issue_id,
+                recorded,
+                actual,
+            } => write!(
+                f,
+                "issue {} comment_count {recorded} does not match {actual} comments",
+                issue_id.0
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SnapshotError {}
+
+/// Outcome of a transactional mutate-and-persist operation on [`CoreIssueStore`].
+#[derive(Debug)]
+pub enum PersistMutationError<E> {
+    Domain(ApiError),
+    Persist(E),
+}
+
+#[derive(Clone)]
 struct StoreData {
     issues: BTreeMap<IssueId, Issue>,
     comments: BTreeMap<IssueId, Vec<Comment>>,
@@ -19,21 +95,17 @@ struct StoreData {
     next_comment_id: u64,
 }
 
-/// Thread-safe, zero-Tokio in-memory store for `examples/fullstack-issues`.
-#[derive(Clone)]
-pub struct CoreIssueStore {
-    inner: Arc<RwLock<StoreData>>,
-}
-
-impl Default for CoreIssueStore {
-    fn default() -> Self {
-        Self::seeded()
+impl StoreData {
+    fn empty() -> Self {
+        Self {
+            issues: BTreeMap::new(),
+            comments: BTreeMap::new(),
+            next_issue_id: 1,
+            next_comment_id: 1,
+        }
     }
-}
 
-impl CoreIssueStore {
-    #[must_use]
-    pub fn seeded() -> Self {
+    fn seeded() -> Self {
         let mut issues = BTreeMap::new();
         let mut comments = BTreeMap::new();
 
@@ -80,13 +152,211 @@ impl CoreIssueStore {
         );
 
         Self {
-            inner: Arc::new(RwLock::new(StoreData {
-                issues,
-                comments,
-                next_issue_id: 4,
-                next_comment_id: 2,
-            })),
+            issues,
+            comments,
+            next_issue_id: 4,
+            next_comment_id: 2,
         }
+    }
+
+    fn from_snapshot(snapshot: IssueStoreSnapshot) -> Result<Self, SnapshotError> {
+        let mut issues = BTreeMap::new();
+        let mut max_issue_id = 0u64;
+        for issue in snapshot.issues {
+            if issues.insert(issue.id, issue.clone()).is_some() {
+                return Err(SnapshotError::DuplicateIssueId(issue.id));
+            }
+            max_issue_id = max_issue_id.max(issue.id.0);
+        }
+        let min_next_issue = max_issue_id.saturating_add(1);
+        if snapshot.next_issue_id < min_next_issue {
+            return Err(SnapshotError::InvalidNextIssueId {
+                next_issue_id: snapshot.next_issue_id,
+                min_required: min_next_issue,
+            });
+        }
+
+        let mut comments: BTreeMap<IssueId, Vec<Comment>> = BTreeMap::new();
+        let mut seen_comment_ids = BTreeSet::new();
+        let mut max_comment_id = 0u64;
+        for comment in snapshot.comments {
+            if !seen_comment_ids.insert(comment.id) {
+                return Err(SnapshotError::DuplicateCommentId(comment.id));
+            }
+            if !issues.contains_key(&comment.issue_id) {
+                return Err(SnapshotError::OrphanComment {
+                    comment_id: comment.id,
+                    issue_id: comment.issue_id,
+                });
+            }
+            max_comment_id = max_comment_id.max(comment.id.0);
+            comments.entry(comment.issue_id).or_default().push(comment);
+        }
+        let min_next_comment = max_comment_id.saturating_add(1);
+        if snapshot.next_comment_id < min_next_comment {
+            return Err(SnapshotError::InvalidNextCommentId {
+                next_comment_id: snapshot.next_comment_id,
+                min_required: min_next_comment,
+            });
+        }
+
+        for (&issue_id, issue) in &issues {
+            let actual = comments.get(&issue_id).map_or(0, Vec::len);
+            if actual != issue.comment_count as usize {
+                return Err(SnapshotError::CommentCountMismatch {
+                    issue_id,
+                    recorded: issue.comment_count,
+                    actual,
+                });
+            }
+        }
+
+        Ok(Self {
+            issues,
+            comments,
+            next_issue_id: snapshot.next_issue_id,
+            next_comment_id: snapshot.next_comment_id,
+        })
+    }
+
+    fn snapshot(&self) -> IssueStoreSnapshot {
+        let issues = self.issues.values().cloned().collect();
+        let comments = self
+            .comments
+            .values()
+            .flat_map(|list| list.iter().cloned())
+            .collect();
+        IssueStoreSnapshot {
+            issues,
+            comments,
+            next_issue_id: self.next_issue_id,
+            next_comment_id: self.next_comment_id,
+        }
+    }
+
+    fn create(&mut self, input: &CreateIssueInput) -> Result<Issue, ApiError> {
+        input.validate().map_err(ApiError::Validation)?;
+        let trimmed = input.title.trim();
+        let trimmed_lower = trimmed.to_lowercase();
+        if self
+            .issues
+            .values()
+            .any(|existing| existing.title.to_lowercase() == trimmed_lower)
+        {
+            let mut errs = FieldErrors::new();
+            errs.push("title", "an issue with this title already exists");
+            return Err(ApiError::Validation(errs));
+        }
+        let id = IssueId(self.next_issue_id);
+        self.next_issue_id = self.next_issue_id.saturating_add(1);
+        let issue = Issue {
+            id,
+            title: trimmed.to_owned(),
+            state: IssueState::Open,
+            priority: input.priority,
+            comment_count: 0,
+        };
+        self.issues.insert(id, issue.clone());
+        Ok(issue)
+    }
+
+    fn close(&mut self, input: &CloseIssueInput) -> Result<Issue, ApiError> {
+        let issue = self
+            .issues
+            .get_mut(&input.id)
+            .ok_or(ApiError::NotFound(input.id))?;
+        issue.state = IssueState::Closed;
+        Ok(issue.clone())
+    }
+
+    fn rename(&mut self, input: &RenameIssueInput) -> Result<Issue, ApiError> {
+        input.validate().map_err(ApiError::Validation)?;
+        let trimmed = input.title.trim();
+        let trimmed_lower = trimmed.to_lowercase();
+        if !self.issues.contains_key(&input.id) {
+            return Err(ApiError::NotFound(input.id));
+        }
+        if self
+            .issues
+            .values()
+            .any(|existing| existing.id != input.id && existing.title.to_lowercase() == trimmed_lower)
+        {
+            let mut errs = FieldErrors::new();
+            errs.push("title", "an issue with this title already exists");
+            return Err(ApiError::Validation(errs));
+        }
+        let issue = self
+            .issues
+            .get_mut(&input.id)
+            .ok_or(ApiError::NotFound(input.id))?;
+        issue.title = trimmed.to_owned();
+        Ok(issue.clone())
+    }
+
+    fn add_comment(&mut self, author: &str, input: &AddCommentInput) -> Result<Comment, ApiError> {
+        input.validate().map_err(ApiError::Validation)?;
+        if !self.issues.contains_key(&input.issue_id) {
+            return Err(ApiError::NotFound(input.issue_id));
+        }
+        let cid = CommentId(self.next_comment_id);
+        self.next_comment_id = self.next_comment_id.saturating_add(1);
+        let comment = Comment {
+            id: cid,
+            issue_id: input.issue_id,
+            author: author.to_owned(),
+            body: input.body.trim().to_owned(),
+        };
+        self.comments
+            .entry(input.issue_id)
+            .or_default()
+            .push(comment.clone());
+        if let Some(issue) = self.issues.get_mut(&input.issue_id) {
+            issue.comment_count = issue.comment_count.saturating_add(1);
+        }
+        Ok(comment)
+    }
+}
+
+/// Thread-safe, zero-Tokio store for `examples/fullstack-issues`.
+#[derive(Clone)]
+pub struct CoreIssueStore {
+    inner: Arc<RwLock<StoreData>>,
+}
+
+impl Default for CoreIssueStore {
+    fn default() -> Self {
+        Self::seeded()
+    }
+}
+
+impl CoreIssueStore {
+    /// Constructs an empty store with monotonic ID counters starting at `1`.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            inner: Arc::new(RwLock::new(StoreData::empty())),
+        }
+    }
+
+    #[must_use]
+    pub fn seeded() -> Self {
+        Self {
+            inner: Arc::new(RwLock::new(StoreData::seeded())),
+        }
+    }
+
+    /// Validates and restores a [`CoreIssueStore`] from a decoded [`IssueStoreSnapshot`].
+    pub fn from_snapshot(snapshot: IssueStoreSnapshot) -> Result<Self, SnapshotError> {
+        Ok(Self {
+            inner: Arc::new(RwLock::new(StoreData::from_snapshot(snapshot)?)),
+        })
+    }
+
+    /// Captures a consistent point-in-time [`IssueStoreSnapshot`] under the read lock.
+    #[must_use]
+    pub fn snapshot(&self) -> IssueStoreSnapshot {
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        guard.snapshot()
     }
 
     /// Computes live aggregate issue and comment counters across the workspace.
@@ -138,89 +408,71 @@ impl CoreIssueStore {
     }
 
     pub fn create(&self, input: &CreateIssueInput) -> Result<Issue, ApiError> {
-        input.validate().map_err(ApiError::Validation)?;
-        let trimmed = input.title.trim();
-        let trimmed_lower = trimmed.to_lowercase();
         let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        if guard
-            .issues
-            .values()
-            .any(|existing| existing.title.to_lowercase() == trimmed_lower)
-        {
-            let mut errs = FieldErrors::new();
-            errs.push("title", "an issue with this title already exists");
-            return Err(ApiError::Validation(errs));
-        }
-        let id = IssueId(guard.next_issue_id);
-        guard.next_issue_id = guard.next_issue_id.saturating_add(1);
-        let issue = Issue {
-            id,
-            title: trimmed.to_owned(),
-            state: IssueState::Open,
-            priority: input.priority,
-            comment_count: 0,
-        };
-        guard.issues.insert(id, issue.clone());
-        Ok(issue)
+        guard.create(input)
     }
 
     pub fn close(&self, input: &CloseIssueInput) -> Result<Issue, ApiError> {
         let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        let issue = guard
-            .issues
-            .get_mut(&input.id)
-            .ok_or(ApiError::NotFound(input.id))?;
-        issue.state = IssueState::Closed;
-        Ok(issue.clone())
+        guard.close(input)
     }
 
     pub fn rename(&self, input: &RenameIssueInput) -> Result<Issue, ApiError> {
-        input.validate().map_err(ApiError::Validation)?;
-        let trimmed = input.title.trim();
-        let trimmed_lower = trimmed.to_lowercase();
         let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        if !guard.issues.contains_key(&input.id) {
-            return Err(ApiError::NotFound(input.id));
-        }
-        if guard
-            .issues
-            .values()
-            .any(|existing| existing.id != input.id && existing.title.to_lowercase() == trimmed_lower)
-        {
-            let mut errs = FieldErrors::new();
-            errs.push("title", "an issue with this title already exists");
-            return Err(ApiError::Validation(errs));
-        }
-        let issue = guard
-            .issues
-            .get_mut(&input.id)
-            .ok_or(ApiError::NotFound(input.id))?;
-        issue.title = trimmed.to_owned();
-        Ok(issue.clone())
+        guard.rename(input)
     }
 
     pub fn add_comment(&self, author: &str, input: &AddCommentInput) -> Result<Comment, ApiError> {
-        input.validate().map_err(ApiError::Validation)?;
         let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        if !guard.issues.contains_key(&input.issue_id) {
-            return Err(ApiError::NotFound(input.issue_id));
-        }
-        let cid = CommentId(guard.next_comment_id);
-        guard.next_comment_id = guard.next_comment_id.saturating_add(1);
-        let comment = Comment {
-            id: cid,
-            issue_id: input.issue_id,
-            author: author.to_owned(),
-            body: input.body.trim().to_owned(),
-        };
-        guard
-            .comments
-            .entry(input.issue_id)
-            .or_default()
-            .push(comment.clone());
-        if let Some(issue) = guard.issues.get_mut(&input.issue_id) {
-            issue.comment_count = issue.comment_count.saturating_add(1);
-        }
-        Ok(comment)
+        guard.add_comment(author, input)
+    }
+
+    /// Serializes a mutation with a persistence hook under the write lock, committing in-memory
+    /// state only if `persist` succeeds (atomic rollback on error, zero lost updates).
+    fn mutate_and_persist<T, E>(
+        &self,
+        op: impl FnOnce(&mut StoreData) -> Result<T, ApiError>,
+        persist: impl FnOnce(&IssueStoreSnapshot) -> Result<(), E>,
+    ) -> Result<T, PersistMutationError<E>> {
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        let mut staged = guard.clone();
+        let out = op(&mut staged).map_err(PersistMutationError::Domain)?;
+        let snapshot = staged.snapshot();
+        persist(&snapshot).map_err(PersistMutationError::Persist)?;
+        *guard = staged;
+        Ok(out)
+    }
+
+    pub fn create_and_persist<E>(
+        &self,
+        input: &CreateIssueInput,
+        persist: impl FnOnce(&IssueStoreSnapshot) -> Result<(), E>,
+    ) -> Result<Issue, PersistMutationError<E>> {
+        self.mutate_and_persist(|d| d.create(input), persist)
+    }
+
+    pub fn close_and_persist<E>(
+        &self,
+        input: &CloseIssueInput,
+        persist: impl FnOnce(&IssueStoreSnapshot) -> Result<(), E>,
+    ) -> Result<Issue, PersistMutationError<E>> {
+        self.mutate_and_persist(|d| d.close(input), persist)
+    }
+
+    pub fn rename_and_persist<E>(
+        &self,
+        input: &RenameIssueInput,
+        persist: impl FnOnce(&IssueStoreSnapshot) -> Result<(), E>,
+    ) -> Result<Issue, PersistMutationError<E>> {
+        self.mutate_and_persist(|d| d.rename(input), persist)
+    }
+
+    pub fn add_comment_and_persist<E>(
+        &self,
+        author: &str,
+        input: &AddCommentInput,
+        persist: impl FnOnce(&IssueStoreSnapshot) -> Result<(), E>,
+    ) -> Result<Comment, PersistMutationError<E>> {
+        self.mutate_and_persist(|d| d.add_comment(author, input), persist)
     }
 }

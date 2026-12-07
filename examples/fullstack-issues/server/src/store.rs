@@ -1,15 +1,76 @@
-//! Thread-safe in-memory store backing `examples/fullstack-issues/server`, wrapping shared
-//! [`nativeview_example_issues_api::CoreIssueStore`] with Tokio-based streaming E2E delay/gate hooks.
+//! Thread-safe store backing `examples/fullstack-issues/server`, wrapping shared
+//! [`nativeview_example_issues_api::CoreIssueStore`] with optional crash-atomic binary persistence
+//! (reusing `nativeview-engine`'s `NV_STATE` XXH64 envelope + `write_file_atomic`) and Tokio-based
+//! streaming E2E delay/gate hooks.
 
+use std::fmt;
+use std::io::{self, Read as _};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use nativeview_engine::{
+    write_file_atomic, PersistenceError, StateFile, MAX_STATE_FILE_BYTES, STATE_FILE_HEADER_SIZE,
+};
 use nativeview_example_issues_api::{
     AddCommentInput, ApiError, CloseIssueInput, Comment, CoreIssueStore, CreateIssueInput, Issue,
-    IssueFilter, IssueId, RenameIssueInput, WorkspaceStats,
+    IssueFilter, IssueId, IssueStoreSnapshot, PersistMutationError, RenameIssueInput,
+    SnapshotError, WorkspaceStats,
 };
 use tokio::sync::watch;
+
+/// On-disk `StateFile` schema version for `examples/fullstack-issues` binary snapshots.
+pub const ISSUES_STORE_SCHEMA_VERSION: u32 = 1;
+
+/// Failure returned by [`IssueStore::open`] when opening, verifying, or decoding a persistent
+/// backing file fails. Corrupt or incompatible files are never silently overwritten.
+#[derive(Debug)]
+pub enum StoreError {
+    Persistence(PersistenceError),
+    Encode(String),
+    Decode(String),
+    InvalidSnapshot(SnapshotError),
+}
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Persistence(e) => write!(f, "{e}"),
+            Self::Encode(msg) => write!(f, "failed to encode issues snapshot: {msg}"),
+            Self::Decode(msg) => write!(f, "failed to decode issues snapshot: {msg}"),
+            Self::InvalidSnapshot(e) => write!(f, "invalid issues snapshot: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+impl From<PersistenceError> for StoreError {
+    fn from(e: PersistenceError) -> Self {
+        Self::Persistence(e)
+    }
+}
+
+impl From<SnapshotError> for StoreError {
+    fn from(e: SnapshotError) -> Self {
+        Self::InvalidSnapshot(e)
+    }
+}
+
+fn persist_snapshot(path: &Path, snapshot: &IssueStoreSnapshot) -> Result<(), StoreError> {
+    let payload = minicbor::to_vec(snapshot).map_err(|e| StoreError::Encode(e.to_string()))?;
+    let envelope = StateFile::encode_envelope(ISSUES_STORE_SCHEMA_VERSION, &payload)?;
+    write_file_atomic(path, &envelope, true)?;
+    Ok(())
+}
+
+fn map_persist_error(err: PersistMutationError<StoreError>) -> ApiError {
+    match err {
+        PersistMutationError::Domain(api) => api,
+        PersistMutationError::Persist(store_err) => ApiError::Storage(store_err.to_string()),
+    }
+}
 
 struct StreamControl {
     stats_delay_ms: AtomicU64,
@@ -44,6 +105,7 @@ impl Drop for WaitingCounterGuard<'_> {
 #[derive(Clone)]
 pub struct IssueStore {
     core: CoreIssueStore,
+    backing_path: Option<Arc<PathBuf>>,
     stream_control: Arc<StreamControl>,
 }
 
@@ -54,11 +116,86 @@ impl Default for IssueStore {
 }
 
 impl IssueStore {
+    /// Constructs an empty ephemeral in-memory store for isolated unit tests.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            core: CoreIssueStore::new(),
+            backing_path: None,
+            stream_control: Arc::new(StreamControl::new()),
+        }
+    }
+
+    /// Constructs a seeded ephemeral in-memory store with the 3 demo issues.
+    #[must_use]
     pub fn seeded() -> Self {
         Self {
             core: CoreIssueStore::seeded(),
+            backing_path: None,
             stream_control: Arc::new(StreamControl::new()),
         }
+    }
+
+    /// Opens a crash-atomic file-backed store at `path`.
+    ///
+    /// - When `path` does not exist yet, seeds the initial demo issues and persists the initial
+    ///   snapshot atomically (`NV_STATE` XXH64 envelope + CBOR payload via `write_file_atomic`).
+    /// - When `path` exists, verifies size bounds, magic, schema version, XXH64 checksum, CBOR
+    ///   framing (rejecting trailing bytes), and snapshot structural invariants. Fails closed
+    ///   without modifying or overwriting corrupt/incompatible files.
+    pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
+        let path = path.as_ref().to_path_buf();
+        if path.file_name().is_none() {
+            return Err(StoreError::Persistence(PersistenceError::Io(
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "issues data file path must include a file name",
+                ),
+            )));
+        }
+        let core = match std::fs::File::open(&path) {
+            Ok(file) => {
+                let max_bytes = MAX_STATE_FILE_BYTES + STATE_FILE_HEADER_SIZE;
+                let mut raw = Vec::new();
+                file.take((max_bytes as u64).saturating_add(1))
+                    .read_to_end(&mut raw)
+                    .map_err(PersistenceError::Io)?;
+                if raw.len() > max_bytes {
+                    return Err(StoreError::Persistence(PersistenceError::PayloadTooLarge(
+                        raw.len(),
+                    )));
+                }
+                let payload = StateFile::decode_envelope(&raw, ISSUES_STORE_SCHEMA_VERSION)?;
+                let mut decoder = minicbor::Decoder::new(payload);
+                let snapshot: IssueStoreSnapshot = decoder
+                    .decode()
+                    .map_err(|e| StoreError::Decode(e.to_string()))?;
+                if decoder.position() != payload.len() {
+                    return Err(StoreError::Decode(format!(
+                        "unexpected {} trailing byte(s) after CBOR snapshot",
+                        payload.len() - decoder.position()
+                    )));
+                }
+                CoreIssueStore::from_snapshot(snapshot)?
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let seeded = CoreIssueStore::seeded();
+                persist_snapshot(&path, &seeded.snapshot())?;
+                seeded
+            }
+            Err(e) => return Err(StoreError::Persistence(PersistenceError::Io(e))),
+        };
+        Ok(Self {
+            core,
+            backing_path: Some(Arc::new(path)),
+            stream_control: Arc::new(StreamControl::new()),
+        })
+    }
+
+    /// Returns the backing file path when opened via [`Self::open`], or `None` for ephemeral stores.
+    #[must_use]
+    pub fn path(&self) -> Option<&Path> {
+        self.backing_path.as_deref().map(PathBuf::as_path)
     }
 
     /// Configures an optional artificial delay on [`nativeview_example_issues_api::GetWorkspaceStats`] for streaming SSR tests.
@@ -131,25 +268,63 @@ impl IssueStore {
     }
 
     pub fn create(&self, input: &CreateIssueInput) -> Result<Issue, ApiError> {
-        self.core.create(input)
+        match self.backing_path.as_deref() {
+            Some(path) => self
+                .core
+                .create_and_persist(input, |snap| persist_snapshot(path, snap))
+                .map_err(map_persist_error),
+            None => self.core.create(input),
+        }
     }
 
     pub fn close(&self, input: &CloseIssueInput) -> Result<Issue, ApiError> {
-        self.core.close(input)
+        match self.backing_path.as_deref() {
+            Some(path) => self
+                .core
+                .close_and_persist(input, |snap| persist_snapshot(path, snap))
+                .map_err(map_persist_error),
+            None => self.core.close(input),
+        }
     }
 
     pub fn rename(&self, input: &RenameIssueInput) -> Result<Issue, ApiError> {
-        self.core.rename(input)
+        match self.backing_path.as_deref() {
+            Some(path) => self
+                .core
+                .rename_and_persist(input, |snap| persist_snapshot(path, snap))
+                .map_err(map_persist_error),
+            None => self.core.rename(input),
+        }
     }
 
     pub fn add_comment(&self, author: &str, input: &AddCommentInput) -> Result<Comment, ApiError> {
-        self.core.add_comment(author, input)
+        match self.backing_path.as_deref() {
+            Some(path) => self
+                .core
+                .add_comment_and_persist(author, input, |snap| persist_snapshot(path, snap))
+                .map_err(map_persist_error),
+            None => self.core.add_comment(author, input),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_store_starts_empty_and_increments_from_one() {
+        let store = IssueStore::new();
+        assert_eq!(store.stats(), WorkspaceStats::default());
+        assert_eq!(store.path(), None);
+        let first = store
+            .create(&CreateIssueInput {
+                title: "First".into(),
+                priority: Some(1),
+            })
+            .unwrap();
+        assert_eq!(first.id, IssueId(1));
+    }
 
     #[test]
     fn stats_reflects_seeded_and_mutated_counts() {

@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.13: `examples/fullstack-issues` Crash-Atomic Store (`L3`) & Standalone `modules/canvas` Example App
+
+- **`examples/fullstack-issues` (`L2` → `L3`) — crash-atomic binary persistence**:
+  - Added versioned CBOR `IssueStoreSnapshot` with full structural validation (`SnapshotError`), `CoreIssueStore::new` / `from_snapshot` / `snapshot`, transactional `*_and_persist` hooks (write-lock serialization + atomic rollback on disk error), and `ApiError::Storage` (`RpcStatus::Internal`) in `examples/fullstack-issues/api`.
+  - Upgraded `IssueStore` in `examples/fullstack-issues/server` with `IssueStore::open(path)` and `IssueStore::new()`, reusing `nativeview-engine`'s `StateFile::encode_envelope` / `decode_envelope` (`NV_STATE` schema v1 + XXH64 checksum) and `write_file_atomic` (`create_new` sibling temp + `sync_all` + atomic rename + parent dir sync), failing closed without modifying corrupt/truncated/wrong-schema/trailing-byte/invalid-snapshot files.
+  - Wired `--data-file <path>` / `ISSUES_DATA_FILE` in `examples/fullstack-issues/server/src/main.rs` (defaulting to ephemeral seeded in-memory when omitted so E2E stays isolated) and added 5 integration tests (`examples/fullstack-issues/server/tests/persistence.rs`) covering full CRUD restart durability, monotonic IDs, fail-closed corruption, 8-thread concurrent mutations with zero leftover temp files, atomic rollback, and real server binary restart across `--data-file` and `ISSUES_DATA_FILE`.
+
+---
+
 ## Wave 3.12: `backends/swiftui` `webview`/`video` Overlays (`L3`), `hosts/web-shell` Decoupling (`L3`), & Linux/Windows `linking` Inbound Hooks
 
 - **`hosts/web-shell` app-agnostic decoupling (`L2` → `L3`)**:

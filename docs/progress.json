@@ -1406,12 +1406,9 @@
       },
       {
         "id": "fullstack-issues",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep-and-harden",
-        "summary": "End-to-end fullstack issue tracker (api, server, client, wasip2): integer-keyed CBOR RPC with Tag64 invalidation, 0-JS HTML form fallback, streaming nativeview-ssr DSD slots with strict zero-inline-JS CSP nonces, optimistic actions, and 9-suite live Chrome CDP E2E.",
-        "gaps": [
-          "Uses an in-memory backend store only."
-        ]
+        "summary": "End-to-end fullstack issue tracker (api, server, client, wasip2): integer-keyed CBOR RPC with Tag64 invalidation, crash-atomic file-backed IssueStore (--data-file / ISSUES_DATA_FILE, NV_STATE XXH64 envelope + write_file_atomic, fail-closed corruption handling, rollback on write error), 0-JS HTML form fallback, streaming nativeview-ssr DSD slots with strict zero-inline-JS CSP nonces, optimistic actions, and 9-suite live Chrome CDP E2E."
       },
       {
         "id": "kitchen-sink",

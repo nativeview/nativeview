@@ -6,7 +6,7 @@
 //! into decode failures.
 
 pub mod store;
-pub use store::CoreIssueStore;
+pub use store::{CoreIssueStore, IssueStoreSnapshot, PersistMutationError, SnapshotError};
 
 use minicbor::decode::Error as DecodeError;
 use minicbor::encode::{Error as EncodeError, Write as EncodeWrite};
@@ -380,6 +380,7 @@ impl FormDecode for AddCommentInput {
 pub enum ApiError {
     NotFound(IssueId),
     Validation(FieldErrors),
+    Storage(String),
     Unknown(u32),
 }
 
@@ -398,10 +399,14 @@ impl<C> Encode<C> for ApiError {
                 e.array(2)?.u32(1)?;
                 errs.encode(e, ctx)?;
             }
+            Self::Storage(msg) => {
+                e.array(2)?.u32(2)?;
+                e.str(msg)?;
+            }
             Self::Unknown(code) => {
-                if *code <= 1 {
+                if *code <= 2 {
                     return Err(EncodeError::message(
-                        "ApiError::Unknown must carry an unrecognized variant code (>= 2)",
+                        "ApiError::Unknown must carry an unrecognized variant code (>= 3)",
                     ));
                 }
                 e.array(2)?.u32(*code)?.null()?;
@@ -441,6 +446,16 @@ impl<'b, C> Decode<'b, C> for ApiError {
                 }
                 Self::Validation(errs)
             }
+            2 => {
+                if len < 2 {
+                    return Err(DecodeError::message("ApiError::Storage missing message"));
+                }
+                let msg = d.str()?.to_owned();
+                for _ in 2..len {
+                    d.skip()?;
+                }
+                Self::Storage(msg)
+            }
             other => {
                 for _ in 1..len {
                     d.skip()?;
@@ -457,13 +472,14 @@ impl DomainStatus for ApiError {
         match self {
             Self::NotFound(_) => RpcStatus::NotFound,
             Self::Validation(_) | Self::Unknown(_) => RpcStatus::Unprocessable,
+            Self::Storage(_) => RpcStatus::Internal,
         }
     }
 
     fn field_errors(&self) -> Option<&FieldErrors> {
         match self {
             Self::Validation(errs) => Some(errs),
-            Self::NotFound(_) | Self::Unknown(_) => None,
+            Self::NotFound(_) | Self::Storage(_) | Self::Unknown(_) => None,
         }
     }
 }
