@@ -8,10 +8,13 @@ use nativeview_abi::{
     DragDropEvent, DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind,
     EventBatchBuf, EventFlags, InteractionEvent, NodeId, TimestampUs,
 };
+use nativeview_engine::drag::{
+    find_drag_listener_ancestor, has_drag_listener, infer_ghost_label, resolve_drop_target,
+};
 use nativeview_engine::tracker::PointerKey;
 use nativeview_backend_skia::{CursorKind, PaintLayer};
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::{DragAcceptMask, DragDrop, DropEffect, TextContent};
+use nativeview_tables::tables::{DragDrop, DropEffect};
 use winit::keyboard::ModifiersState;
 
 use crate::drag_os::{write_ghost_overlay, DragGhostLayer};
@@ -144,113 +147,6 @@ pub(crate) fn drag_flags(mods: ModifiersState, extra: EventFlags) -> EventFlags 
         mods.alt_key(),
         false,
     ) | extra
-}
-
-#[inline]
-pub(crate) fn has_drag_listener(store: &NodeStore, id: NodeId, ev: DragDropEvent) -> bool {
-    store
-        .try_row::<DragDrop>(id)
-        .is_some_and(|d| d.listeners().contains(ev))
-}
-
-pub(crate) fn find_drag_listener_ancestor(
-    store: &NodeStore,
-    start: NodeId,
-    ev: DragDropEvent,
-) -> Option<NodeId> {
-    let mut cur = start;
-    for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
-        if store.is_connected(cur) && has_drag_listener(store, cur, ev) {
-            return Some(cur);
-        }
-        let parent = store.parent(cur)?;
-        if parent == cur {
-            break;
-        }
-        cur = parent;
-    }
-    None
-}
-
-pub(crate) fn drag_node_accepts(
-    store: &NodeStore,
-    target: NodeId,
-    source_kind: DragSourceKind,
-    payload: &DragPayload,
-) -> Option<DropEffect> {
-    if !store.is_connected(target) || is_subtree_disabled(store, target) {
-        return None;
-    }
-    let row = store.try_row::<DragDrop>(target)?;
-    let accept = row.accept();
-    if accept.is_empty() {
-        return None;
-    }
-    let ok = match source_kind {
-        DragSourceKind::Internal => {
-            accept.contains(DragAcceptMask::INTERNAL)
-                || (accept.contains(DragAcceptMask::TEXT) && payload.text.is_some())
-                || (accept.contains(DragAcceptMask::URI_LIST) && !payload.uris.is_empty())
-                || (accept.contains(DragAcceptMask::CUSTOM) && !payload.custom.is_empty())
-        }
-        DragSourceKind::ExternalOs => {
-            (accept.contains(DragAcceptMask::FILES) && !payload.files.is_empty())
-                || (accept.contains(DragAcceptMask::URI_LIST) && !payload.uris.is_empty())
-                || (accept.contains(DragAcceptMask::TEXT) && payload.text.is_some())
-        }
-    };
-    if !ok {
-        return None;
-    }
-    Some(match row.drop_effect() {
-        DropEffect::None => DropEffect::Copy,
-        other => other,
-    })
-}
-
-pub(crate) fn resolve_drop_target(
-    store: &NodeStore,
-    hit: Option<NodeId>,
-    source_kind: DragSourceKind,
-    payload: &DragPayload,
-) -> (Option<NodeId>, DropEffect) {
-    let Some(mut cur) = hit else {
-        return (None, DropEffect::None);
-    };
-    for _ in 0..nativeview_layout::MAX_TREE_DEPTH {
-        if let Some(effect) = drag_node_accepts(store, cur, source_kind, payload) {
-            return (Some(cur), effect);
-        }
-        let Some(parent) = store.parent(cur) else {
-            break;
-        };
-        if parent == cur {
-            break;
-        }
-        cur = parent;
-    }
-    (None, DropEffect::None)
-}
-
-fn infer_ghost_label(store: &NodeStore, source: NodeId, drag_data: &str) -> String {
-    let mut stack = vec![source];
-    while let Some(id) = stack.pop() {
-        if let Some(t) = store.try_row::<TextContent>(id) {
-            let s = t.text().trim();
-            if !s.is_empty() {
-                return s.chars().take(28).collect();
-            }
-        }
-        for &cid in store.children(id).iter().rev() {
-            stack.push(cid);
-        }
-    }
-    let trimmed = drag_data.trim();
-    if !trimmed.is_empty() {
-        trimmed.chars().take(28).collect()
-    } else {
-        "Dragging".to_owned()
-    }
 }
 
 fn build_internal_payload<L: nativeview_layout::StoreLayoutEngine>(

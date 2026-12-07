@@ -2,8 +2,14 @@
 //! handle registry (`max 256`), and non-flickering ancestor enter/leave diffing.
 
 mod contributor;
+mod store;
 
 pub use contributor::{DragPayloadContributor, DragPayloadRegistry};
+pub use store::{
+    build_os_files_payload, drag_node_accepts, find_drag_listener_ancestor,
+    find_first_files_drop_zone, has_drag_listener, infer_ghost_label, infer_mime_from_path,
+    resolve_drop_target,
+};
 
 use std::collections::VecDeque;
 

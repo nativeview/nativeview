@@ -1,115 +1,21 @@
 //! External OS file drag-and-drop (`winit 0.30` `HoveredFile`/`HoveredFileCancelled`/
 //! `DroppedFile` multi-file coalescing + macOS `[NSEvent mouseLocation]` coordinate lookup).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use nativeview_abi::{
-    DragDropEvent, DragEventMeta, DragFileEntry, DragFileHandle, DragOutcomeFlags, DragPayload,
-    DragSourceKind, EventFlags, NodeId, TimestampUs, MAX_DRAG_FILES,
+    DragDropEvent, DragEventMeta, DragOutcomeFlags, DragSourceKind, EventFlags, NodeId,
+    TimestampUs, MAX_DRAG_FILES,
 };
-use nativeview_store::NodeStore;
-use nativeview_tables::tables::{DragAcceptMask, DragDrop, DropEffect};
+use nativeview_engine::drag::{
+    build_os_files_payload, drag_node_accepts, find_drag_listener_ancestor,
+    find_first_files_drop_zone, has_drag_listener, resolve_drop_target,
+};
+use nativeview_tables::tables::DropEffect;
 
-use crate::drag::{
-    drag_flags, drag_node_accepts, find_drag_listener_ancestor, has_drag_listener,
-    resolve_drop_target, DragPhase,
-};
-use nativeview_engine::focus_query::is_subtree_disabled;
+use crate::drag::{drag_flags, DragPhase};
 use crate::session::{now_us, DesktopSession};
 use crate::{DesktopApp, DesktopHostError};
-
-/// Infers a standard MIME type from a file extension for OS file drops.
-pub(crate) fn infer_mime_from_path(path: &Path) -> &'static str {
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return "application/octet-stream";
-    };
-    let bytes = ext.as_bytes();
-    if bytes.is_empty() || bytes.len() > 16 {
-        return "application/octet-stream";
-    }
-    let mut lower = [0u8; 16];
-    for (dst, &src) in lower.iter_mut().zip(bytes) {
-        *dst = src.to_ascii_lowercase();
-    }
-    match &lower[..bytes.len()] {
-        b"txt" | b"log" => "text/plain",
-        b"md" | b"markdown" => "text/markdown",
-        b"csv" => "text/csv",
-        b"html" | b"htm" => "text/html",
-        b"css" => "text/css",
-        b"js" | b"mjs" => "text/javascript",
-        b"ts" | b"tsx" => "text/typescript",
-        b"json" => "application/json",
-        b"xml" => "application/xml",
-        b"rs" => "text/x-rust",
-        b"png" => "image/png",
-        b"jpg" | b"jpeg" => "image/jpeg",
-        b"gif" => "image/gif",
-        b"webp" => "image/webp",
-        b"svg" => "image/svg+xml",
-        b"pdf" => "application/pdf",
-        b"zip" => "application/zip",
-        b"mp3" => "audio/mpeg",
-        b"wav" => "audio/wav",
-        b"mp4" => "video/mp4",
-        _ => "application/octet-stream",
-    }
-}
-
-fn find_first_files_drop_zone(store: &NodeStore) -> Option<(NodeId, DropEffect)> {
-    let mut stack = vec![NodeId::ROOT];
-    while let Some(id) = stack.pop() {
-        if !store.is_connected(id) || is_subtree_disabled(store, id) {
-            continue;
-        }
-        if let Some(row) = store.try_row::<DragDrop>(id)
-            && row.accept().contains(DragAcceptMask::FILES)
-        {
-            let eff = match row.drop_effect() {
-                DropEffect::None => DropEffect::Copy,
-                other => other,
-            };
-            return Some((id, eff));
-        }
-        for &cid in store.children(id).iter().rev() {
-            stack.push(cid);
-        }
-    }
-    None
-}
-
-fn build_os_files_payload(paths: &[PathBuf]) -> (DragPayload, Vec<u8>) {
-    let cap = paths.len().min(MAX_DRAG_FILES);
-    let mut files = Vec::with_capacity(cap);
-    let mut uris = Vec::with_capacity(cap);
-    for path in paths.iter().take(cap) {
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or_default()
-            .to_owned();
-        let path_str = path.to_string_lossy().into_owned();
-        let size_bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-        let mime = infer_mime_from_path(path).to_owned();
-        uris.push(format!("file://{path_str}"));
-        files.push(DragFileEntry {
-            handle_id: DragFileHandle::NONE,
-            name,
-            path: Some(path_str),
-            mime,
-            size_bytes,
-        });
-    }
-    let payload = DragPayload {
-        mime: "text/uri-list".to_owned(),
-        text: None,
-        uris,
-        custom: Vec::new(),
-        files,
-    };
-    let bytes = payload.encode_to_vec_bounded().unwrap_or_default();
-    (payload, bytes)
-}
 
 /// Queries live macOS cursor coordinates relative to `window`'s content view via
 /// `[NSEvent mouseLocation]`, compensating for `winit` omitting `CursorMoved` during OS file drags.
