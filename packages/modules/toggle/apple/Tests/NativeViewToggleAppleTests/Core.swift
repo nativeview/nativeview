@@ -105,8 +105,20 @@ final class NativeViewToggleAppleTests: XCTestCase {
         let rects = [ToggleTestLayoutRect](repeating: ToggleTestLayoutRect(), count: nodeRows.count)
 
         func encodeRow(checked: Bool, disabled: Bool, label: (UInt32, UInt32), tint: Rgba?) -> [UInt32] {
-            let word0: UInt32 = (checked ? 1 : 0) | (disabled ? 2 : 0) | (tint != nil ? 4 : 0)
-            return [word0, label.0, label.1, tint?.packed ?? 0]
+            var row = NvToggleTables.Toggle.defaults
+            if checked {
+                row[Int(NvToggleTables.Toggle.checked.word)] |= UInt32(1) << UInt32(NvToggleTables.Toggle.checked.shift)
+            }
+            if disabled {
+                row[Int(NvToggleTables.Toggle.disabled.word)] |= UInt32(1) << UInt32(NvToggleTables.Toggle.disabled.shift)
+            }
+            row[Int(NvToggleTables.Toggle.label.word)] = label.0
+            row[Int(NvToggleTables.Toggle.label.word) + 1] = label.1
+            if let tint {
+                row[Int(NvToggleTables.Toggle.tint.word)] |= UInt32(1) << UInt32(NvToggleTables.Toggle.tint.shift)
+                row[Int(NvToggleTables.Toggle.tint.valWord)] = tint.packed
+            }
+            return row
         }
 
         var tableWords: [UInt32] = []
