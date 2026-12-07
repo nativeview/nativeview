@@ -33,7 +33,7 @@ const int nvKnownTextInputSpanFlagsMask = nvTextInputSpanFlagItalic |
 
 /// Packs 8-bit sRGB channels `(r, g, b, a)` into wire little-endian RGBA `u32` (exact on VM + `dart2js`).
 int packTextInputSpanRgba(int r, int g, int b, [int a = 255]) =>
-    ((r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | ((a & 0xFF) << 24)) >>> 0;
+    ((r & 0xFF) | ((g & 0xFF) << 8) | ((b & 0xFF) << 16) | ((a & 0xFF) << 24)) & 0xFFFFFFFF;
 
 /// One decoded styled UTF-8 byte span from `nv.res.text_input_spans`.
 final class NvTextInputSpan {
@@ -248,8 +248,8 @@ NvTextInputSpans? decodeTextInputSpans(Uint8List? bytes) {
 Uint8List encodeTextInputSpans(Iterable<NvTextInputSpan> spans) {
   final filtered = <NvTextInputSpan>[];
   for (final s in spans) {
-    final start = s.startByte >>> 0;
-    final end = s.endByte >>> 0;
+    final start = s.startByte & 0xFFFFFFFF;
+    final end = s.endByte & 0xFFFFFFFF;
     if (start >= end) continue;
     final weight = s.fontWeight < 0
         ? 0
@@ -259,8 +259,8 @@ Uint8List encodeTextInputSpans(Iterable<NvTextInputSpan> spans) {
       NvTextInputSpan(
         startByte: start,
         endByte: end,
-        colorRgba: s.colorRgba >>> 0,
-        backgroundRgba: s.backgroundRgba >>> 0,
+        colorRgba: s.colorRgba & 0xFFFFFFFF,
+        backgroundRgba: s.backgroundRgba & 0xFFFFFFFF,
         fontWeight: weight,
         flags: flags,
       ),

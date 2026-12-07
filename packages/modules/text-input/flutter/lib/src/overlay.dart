@@ -109,6 +109,16 @@ final class NvTextInputOverlaySnapshot extends NvOverlayNodeSnapshot {
 final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlaySnapshot> {
   const NvTextInputFlutterOverlay();
 
+  static final Expando<NvTextInputSpansCache> _spansCacheByResources =
+      Expando<NvTextInputSpansCache>('NvTextInputFlutterOverlay.spansCache');
+
+  static NvTextInputSpansCache _spansCacheFor(NvSceneResources resources) =>
+      _spansCacheByResources[resources] ??= NvTextInputSpansCache();
+
+  @visibleForTesting
+  static int debugDecodeCountFor(NvSceneResources resources) =>
+      _spansCacheByResources[resources]?.decodeCount ?? 0;
+
   @override
   Key64 get tableKey => TextInputTable.key;
 
@@ -132,9 +142,13 @@ final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlayS
     final inputKind = table.enumValue(row, TextInputTable.inputKind);
     final masked = isSecureInput(secure, inputKind);
     final spansId = masked ? 0 : table.resource(row, TextInputTable.spans);
-    final spans = (spansId != 0 && resources != null)
-        ? decodeTextInputSpans(resources.payload(spansId, expectedKind: TextInputTable.spansResourceKind))
-        : null;
+    NvTextInputSpans? spans;
+    if (resources != null) {
+      final cache = _spansCacheFor(resources)..observeFrame(s, resources);
+      if (spansId != 0) {
+        spans = cache.resolve(s, resources, spansId);
+      }
+    }
     return NvTextInputOverlaySnapshot(
       nodeId: s.nodeId(index),
       rect: visualRect,

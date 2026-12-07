@@ -2,7 +2,67 @@
 library;
 
 import 'package:flutter/widgets.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart' show NvSceneResources, ResourceVersions, SceneReader;
 import 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
+
+/// Bounded LRU cache of decoded [NvTextInputSpans] keyed by `(spansId, version)` via
+/// per-[NvSceneResources] [ResourceVersions], avoiding repeated wire decode + XXH64 hashing on
+/// unchanged frames while eagerly retiring entries on `dirty_resources`, frame gaps, or epoch resets.
+final class NvTextInputSpansCache {
+  NvTextInputSpansCache({this.maxEntries = 64})
+      : assert(maxEntries > 0, 'maxEntries must be positive');
+
+  final int maxEntries;
+  final Map<(int, int), NvTextInputSpans?> _entries = <(int, int), NvTextInputSpans?>{};
+  final Expando<ResourceVersions> _versionsByResources =
+      Expando<ResourceVersions>('NvTextInputSpansCache.versions');
+  int _decodeCount = 0;
+
+  int get decodeCount => _decodeCount;
+
+  int get length => _entries.length;
+
+  ResourceVersions _versionsFor(NvSceneResources resources) =>
+      _versionsByResources[resources] ??= ResourceVersions();
+
+  void _evictVersion(int retiredVersion) {
+    _entries.removeWhere((key, _) => key.$2 == retiredVersion);
+  }
+
+  /// Folds [scene]'s frame id, epoch, and `dirty_resources` into [resources]' version table.
+  void observeFrame(SceneReader scene, NvSceneResources? resources) {
+    if (resources != null) {
+      _versionsFor(resources).observeScene(scene, onRetired: _evictVersion);
+    }
+  }
+
+  /// Returns cached decoded [NvTextInputSpans] for [spansId], decoding only on version miss.
+  NvTextInputSpans? resolve(SceneReader scene, NvSceneResources? resources, int spansId) {
+    if (spansId == 0 || resources == null) {
+      return null;
+    }
+    final versions = _versionsFor(resources)..observeScene(scene, onRetired: _evictVersion);
+    final key = (spansId, versions.versionOf(spansId));
+    if (_entries.containsKey(key)) {
+      final hit = _entries.remove(key);
+      _entries[key] = hit;
+      return hit;
+    }
+    _decodeCount++;
+    final decoded = decodeTextInputSpans(
+      resources.payload(spansId, expectedKind: TextInputTable.spansResourceKind),
+    );
+    if (_entries.length >= maxEntries) {
+      _entries.remove(_entries.keys.first);
+    }
+    _entries[key] = decoded;
+    return decoded;
+  }
+
+  void clear() {
+    _entries.clear();
+  }
+}
 
 /// Maps a CSS font weight (`1..=1000`) to Flutter's nearest [FontWeight] step, matching
 /// `packages/backends/flutter`'s `NvTextStyle` weight quantization.

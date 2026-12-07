@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
@@ -97,6 +98,7 @@ SceneReader _spansScene({
   int spansId = 0,
   bool secure = false,
   int inputKind = NvInputKind.text,
+  List<int> dirtyResources = const <int>[],
 }) {
   final b = SceneBuilder();
   final root = b.node(const Rect.fromLTWH(0, 0, 300, 120));
@@ -109,7 +111,7 @@ SceneReader _spansScene({
   if (spansId != 0) {
     b.bits(_textInputShape, input, TextInputTable.spans, spansId);
   }
-  return b.build(frameId: Key64(frameId, 0));
+  return b.build(frameId: Key64(frameId, 0), dirtyResources: dirtyResources);
 }
 
 void main() {
@@ -320,5 +322,180 @@ void main() {
     await tester.pump();
     expect(ctrl().spans, isNull);
     expect(ctrl().secure, isFalse);
+  });
+
+  testWidgets('NvTextInputFlutterOverlay caches decoded spans, refreshes on in-place dirty mutation, and updates RenderEditable.text',
+      (tester) async {
+    final blue = packTextInputSpanRgba(37, 99, 235, 255);
+    final green = packTextInputSpanRgba(22, 163, 74, 255);
+    final res = InMemorySceneResources(<int, (Key64, Uint8List)>{
+      10: (
+        TextInputTable.spansResourceKind,
+        encodeTextInputSpans(<NvTextInputSpan>[
+          NvTextInputSpan(startByte: 0, endByte: 5, colorRgba: blue, fontWeight: 700),
+        ]),
+      ),
+    });
+
+    final c = _SpansFakeController(_spansScene(frameId: 1, value: 'Hello world', spansId: 10), res);
+    addTearDown(c.dispose);
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          width: 300,
+          height: 120,
+          child: NvCanvasView(
+            controller: c,
+            tablePainters: <NvTablePainter>[NvTextInputTablePainter()],
+            overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvTextInputFlutterOverlay()],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    RenderEditable renderEditable() => tester.state<EditableTextState>(find.byType(EditableText)).renderEditable;
+
+    expect(NvTextInputFlutterOverlay.debugDecodeCountFor(res), 1);
+    final initialSpan = renderEditable().text! as TextSpan;
+    expect(initialSpan.children, isNotNull);
+    final initialChildren = initialSpan.children!.cast<TextSpan>();
+    expect(initialChildren.map((s) => s.text).toList(), <String>['Hello', ' world']);
+    expect(initialChildren[0].style?.color, const Color.fromARGB(255, 37, 99, 235));
+
+    // Frame 2: unchanged resource 10 hits cache (zero extra decode).
+    c.publish(_spansScene(frameId: 2, value: 'Hello world', spansId: 10));
+    await tester.pump();
+    expect(NvTextInputFlutterOverlay.debugDecodeCountFor(res), 1);
+
+    // Frame 3: mutate resource 10 in place with dirtyResources = [10] and same value/spansId.
+    res.map[10] = (
+      TextInputTable.spansResourceKind,
+      encodeTextInputSpans(<NvTextInputSpan>[
+        NvTextInputSpan(startByte: 6, endByte: 11, colorRgba: green, flags: nvTextInputSpanFlagItalic),
+      ]),
+    );
+    c.publish(_spansScene(frameId: 3, value: 'Hello world', spansId: 10, dirtyResources: const <int>[10]));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(NvTextInputFlutterOverlay.debugDecodeCountFor(res), 2);
+
+    // RenderEditable.text must reflect the newly mutated spans immediately.
+    final updatedSpan = renderEditable().text! as TextSpan;
+    expect(updatedSpan.children, isNotNull);
+    final updatedChildren = updatedSpan.children!.cast<TextSpan>();
+    expect(updatedChildren.map((s) => s.text).toList(), <String>['Hello ', 'world']);
+    expect(updatedChildren[0].style, isNull);
+    expect(updatedChildren[1].style?.color, const Color.fromARGB(255, 22, 163, 74));
+    expect(updatedChildren[1].style?.fontStyle, FontStyle.italic);
+  });
+
+  testWidgets('buildTextSpan composing overlap covers 0 spans, multiple spans, underlined spans, and collapsed/OOB ranges',
+      (tester) async {
+    late BuildContext capturedContext;
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Builder(
+          builder: (ctx) {
+            capturedContext = ctx;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+    const baseStyle = TextStyle(fontSize: 15);
+
+    // 1. 0 spans: buildTextInputStyledSpan returns null; controller delegates to super with composing underline.
+    final emptySpans = decodeTextInputSpans(encodeTextInputSpans(const <NvTextInputSpan>[]))!;
+    expect(
+      buildTextInputStyledSpan(
+        text: 'Hello',
+        baseStyle: baseStyle,
+        spans: emptySpans,
+        composing: const TextRange(start: 1, end: 4),
+      ),
+      isNull,
+    );
+    final zeroCtrl = NvRichTextEditingController(text: 'Hello', spans: emptySpans);
+    addTearDown(zeroCtrl.dispose);
+    zeroCtrl.value = const TextEditingValue(
+      text: 'Hello',
+      composing: TextRange(start: 1, end: 4),
+    );
+    final zeroBuilt = zeroCtrl.buildTextSpan(context: capturedContext, style: baseStyle, withComposing: true);
+    expect(zeroBuilt.children, isNotNull);
+    final zeroSegs = zeroBuilt.children!.cast<TextSpan>();
+    expect(zeroSegs.map((s) => s.text).toList(), <String>['H', 'ell', 'o']);
+    expect(zeroSegs[1].style?.decoration, TextDecoration.underline);
+
+    // 2. Single composing range [2, 8) overlapping multiple spans [0, 4) and [6, 10) with an unstyled gap [4, 6).
+    final blue = packTextInputSpanRgba(37, 99, 235, 255);
+    final red = packTextInputSpanRgba(220, 38, 38, 255);
+    final multiSpans = decodeTextInputSpans(
+      encodeTextInputSpans(<NvTextInputSpan>[
+        NvTextInputSpan(startByte: 0, endByte: 4, colorRgba: blue, flags: nvTextInputSpanFlagUnderline),
+        NvTextInputSpan(
+          startByte: 6,
+          endByte: 10,
+          colorRgba: red,
+          flags: nvTextInputSpanFlagUnderline | nvTextInputSpanFlagStrikethrough,
+        ),
+      ]),
+    )!;
+    final multiBuilt = buildTextInputStyledSpan(
+      text: '0123456789',
+      baseStyle: baseStyle,
+      spans: multiSpans,
+      composing: const TextRange(start: 2, end: 8),
+    )!;
+    final multiSegs = multiBuilt.children!.cast<TextSpan>();
+    expect(multiSegs.map((s) => s.text).toList(), <String>['01', '23', '45', '67', '89']);
+    // Already-underlined span [0, 4) overlapped at [2, 4) keeps clean single underline decoration.
+    expect(multiSegs[0].style?.color, const Color.fromARGB(255, 37, 99, 235));
+    expect(multiSegs[0].style?.decoration, TextDecoration.underline);
+    expect(multiSegs[1].style?.color, const Color.fromARGB(255, 37, 99, 235));
+    expect(multiSegs[1].style?.decoration, TextDecoration.underline);
+    // Unstyled gap [4, 6) inside composing gets underline alone.
+    expect(multiSegs[2].style?.color, isNull);
+    expect(multiSegs[2].style?.decoration, TextDecoration.underline);
+    // Already-underlined + strikethrough span [6, 10) overlapped at [6, 8) keeps combined underline + lineThrough.
+    final combined = TextDecoration.combine(const <TextDecoration>[TextDecoration.underline, TextDecoration.lineThrough]);
+    expect(multiSegs[3].style?.color, const Color.fromARGB(255, 220, 38, 38));
+    expect(multiSegs[3].style?.decoration, combined);
+    expect(multiSegs[4].style?.color, const Color.fromARGB(255, 220, 38, 38));
+    expect(multiSegs[4].style?.decoration, combined);
+
+    // 3. Collapsed composing range adds no underline and does not split segments.
+    final collapsed = buildTextInputStyledSpan(
+      text: '0123456789',
+      baseStyle: baseStyle,
+      spans: multiSpans,
+      composing: const TextRange.collapsed(5),
+    )!;
+    final collapsedSegs = collapsed.children!.cast<TextSpan>();
+    expect(collapsedSegs.map((s) => s.text).toList(), <String>['0123', '45', '6789']);
+    expect(collapsedSegs[1].style, isNull);
+
+    // 4. Out-of-bounds composing ranges clamp safely without throwing.
+    final clampedOob = buildTextInputStyledSpan(
+      text: '0123456789',
+      baseStyle: baseStyle,
+      spans: multiSpans,
+      composing: const TextRange(start: 8, end: 999),
+    )!;
+    expect(clampedOob.children!.cast<TextSpan>().map((s) => s.text).join(), '0123456789');
+
+    final pastEndOob = buildTextInputStyledSpan(
+      text: '0123456789',
+      baseStyle: baseStyle,
+      spans: multiSpans,
+      composing: const TextRange(start: 50, end: 60),
+    )!;
+    final pastEndSegs = pastEndOob.children!.cast<TextSpan>();
+    expect(pastEndSegs.map((s) => s.text).toList(), <String>['0123', '45', '6789']);
+    expect(pastEndSegs[1].style, isNull);
   });
 }

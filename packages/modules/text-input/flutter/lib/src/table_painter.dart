@@ -25,12 +25,27 @@ final class NvTextInputTablePainter extends NvTablePainter {
   final Map<_PainterCacheKey, TextPainter> _cache = <_PainterCacheKey, TextPainter>{};
   final Set<_PainterCacheKey> _used = <_PainterCacheKey>{};
   final Map<int, _PainterCacheKey> _nodeKeys = <int, _PainterCacheKey>{};
+  final NvTextInputSpansCache _spansCache = NvTextInputSpansCache();
 
   @visibleForTesting
   int get cachedPainterCount => _cache.length;
 
   @visibleForTesting
+  int get spansDecodeCount => _spansCache.decodeCount;
+
+  @visibleForTesting
+  int get cachedSpansCount => _spansCache.length;
+
+  @visibleForTesting
   bool containsCachedText(String text) => _cache.keys.any((k) => k.$1 == text);
+
+  @visibleForTesting
+  InlineSpan? debugCachedTextSpan(String text) {
+    for (final entry in _cache.entries) {
+      if (entry.key.$1 == text) return entry.value.text;
+    }
+    return null;
+  }
 
   void _evictNodeKey(int nodeId) {
     final prev = _nodeKeys.remove(nodeId);
@@ -46,6 +61,7 @@ final class NvTextInputTablePainter extends NvTablePainter {
 
   @override
   void onFrame(NvSceneTree tree, NvSceneResources? resources) {
+    _spansCache.observeFrame(tree.s, resources);
     if (_cache.isNotEmpty) {
       _cache.removeWhere((k, p) {
         final stale = !_used.contains(k);
@@ -57,6 +73,13 @@ final class NvTextInputTablePainter extends NvTablePainter {
       _nodeKeys.removeWhere((_, k) => !_used.contains(k));
     }
     _used.clear();
+  }
+
+  @override
+  void onMemoryPressure(NvMemoryPressureLevel level) {
+    if (level != NvMemoryPressureLevel.moderate) {
+      _spansCache.clear();
+    }
   }
 
   @override
@@ -125,9 +148,7 @@ final class NvTextInputTablePainter extends NvTablePainter {
       return;
     }
     final spansId = (secure || value.isEmpty) ? 0 : table.resource(row, TextInputTable.spans);
-    final spans = (spansId != 0 && ctx.resources != null)
-        ? decodeTextInputSpans(ctx.resources!.payload(spansId, expectedKind: TextInputTable.spansResourceKind))
-        : null;
+    final spans = _spansCache.resolve(s, ctx.resources, spansId);
     final baseTextStyle = style.toTextStyle(colorOverride: colorOverride);
     final key = (shown, style, inner.width, maxLines, colorOverride, spans?.contentHash);
     _nodeKeys[nodeId] = key;
@@ -161,5 +182,6 @@ final class NvTextInputTablePainter extends NvTablePainter {
     _cache.clear();
     _used.clear();
     _nodeKeys.clear();
+    _spansCache.clear();
   }
 }

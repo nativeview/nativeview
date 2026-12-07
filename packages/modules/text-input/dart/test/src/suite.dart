@@ -317,4 +317,34 @@ void _runTextInputSpansSuite(TextInputCheck c) {
   c.eq(visited.length, 2, 'forEachClamped count');
   c.eq(visited[0], (2, 3), 'forEachClamped[0]');
   c.eq(visited[1], (3, 5), 'forEachClamped[1]');
+
+  // Unsigned 32-bit masking parity (Dart VM vs dart2js): negative (-1), high-bit (0x80000000+),
+  // and >32-bit out-of-range (0x100000005) offsets and colors mask identically via `& 0xFFFFFFFF`.
+  final u32Encoded = encodeTextInputSpans(const <NvTextInputSpan>[
+    // -1 masks to 0xFFFFFFFF >= 5 -> dropped
+    NvTextInputSpan(startByte: -1, endByte: 5, colorRgba: -1),
+    // 0x100000002..0x100000005 masks to 2..5, color masks to 0xFF112233, bg masks to 0xFFFFFFFF
+    NvTextInputSpan(startByte: 0x100000002, endByte: 0x100000005, colorRgba: 0x2FF112233, backgroundRgba: -1),
+    // 0x100000005..0x100000002 masks to 5..2 (start >= end) -> dropped
+    NvTextInputSpan(startByte: 0x100000005, endByte: 0x100000002),
+    // High-bit unsigned 32-bit range 0x80000000..0x80000004
+    NvTextInputSpan(startByte: 0x80000000, endByte: 0x80000004, colorRgba: 0x80AABBCC),
+    // Near-max unsigned 32-bit range ending at -1 (0xFFFFFFFF)
+    NvTextInputSpan(startByte: 0xFFFFFFF0, endByte: -1, backgroundRgba: 0x80000001),
+  ]);
+  final u32Decoded = decodeTextInputSpans(u32Encoded);
+  c.ok(u32Decoded != null, 'u32 masked spans decode cleanly');
+  if (u32Decoded != null) {
+    c.eq(u32Decoded.length, 3, 'u32 masked count');
+    c.eq(u32Decoded[0].startByte, 2, 'u32[0].start');
+    c.eq(u32Decoded[0].endByte, 5, 'u32[0].end');
+    c.eq(u32Decoded[0].colorRgba, 0xFF112233, 'u32[0].color masked');
+    c.eq(u32Decoded[0].backgroundRgba, 0xFFFFFFFF, 'u32[0].bg -1 masked');
+    c.eq(u32Decoded[1].startByte, 0x80000000, 'u32[1].start high-bit');
+    c.eq(u32Decoded[1].endByte, 0x80000004, 'u32[1].end high-bit');
+    c.eq(u32Decoded[1].colorRgba, 0x80AABBCC, 'u32[1].color high-bit');
+    c.eq(u32Decoded[2].startByte, 0xFFFFFFF0, 'u32[2].start near-max');
+    c.eq(u32Decoded[2].endByte, 0xFFFFFFFF, 'u32[2].end -1 masked');
+    c.eq(u32Decoded[2].backgroundRgba, 0x80000001, 'u32[2].bg high-bit');
+  }
 }
