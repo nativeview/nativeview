@@ -1726,8 +1726,8 @@
               {
                 "id": "hidpi-multi-monitor",
                 "name": "HiDPI / Fractional Scaling & Multi-Monitor Live DPI Changes",
-                "status": "partial",
-                "evidence": "ScaleFactor trait and DPI scaling shipped across skia-shell, Apple, Windows, Android, and Web; live monitor drag across 1x/1.25x/1.5x/2x displays still needs automated verification.",
+                "status": "done",
+                "evidence": "ScaleFactor trait, apply_physical_size, ScaleReconcile, and DPI scaling shipped across skia-desktop, Apple, Windows, Android, Flutter, and Web, with automated 1x -> 1.25x -> 1.5x -> 2x -> 1.25x -> 1x integration verification (skia-desktop/tests/dpi_and_chrome.rs) locking physical framebuffer dimensions, painted pixels, logical pointer hit-testing, and WindowManager bounds.",
                 "edge_cases": "Physical px vs logical pt separation in hit-testing, texture sizing, and resize events."
               },
               {
@@ -1740,8 +1740,8 @@
               {
                 "id": "off-thread-image-caching",
                 "name": "Off-Thread Image Decoding & Bounded Memory Caching",
-                "status": "partial",
-                "evidence": "Byte-budgeted ImageCache in packages/modules/image (X9 C ABI), NativeViewAppleImageCore, and packages/modules/image/android shipped; off-thread downscale-to-layout decode and OS onTrimMemory hooks across remaining Qt/Flutter hosts remain open.",
+                "status": "done",
+                "evidence": "Streaming downscale-to-layout PNG/RGBA/codec decoding (4000x3000 peak RAM < 256 KiB), byte-budgeted SlabLru ImageCache (packages/modules/image), off-thread async decode workers, and MemoryPressureHub / OS onTrimMemory / notify_memory_pressure / trimMemory hooks shipped across Skia, Apple, SwiftUI, Android, Compose, Flutter, GTK4, Qt6, and Windows.",
                 "edge_cases": "Decode to target display dimensions (not raw 4000x3000 RGBA); byte-budget LRU eviction."
               },
               {
@@ -1912,7 +1912,7 @@
                 "id": "desktop-os-integration",
                 "name": "Desktop OS Integration",
                 "status": "partial",
-                "evidence": "Multi-surface app-scene + WindowManager (ADR-015), filesystem, clipboard, internal + external OS file drag-and-drop, Direct-FFI desktop-menu v2 (Apple AppKit, Win32 NOTIFYICON_VERSION_4, pure-GIO Linux SNI + com.canonical.dbusmenu, GTK4, Qt6, Skia, Web), and Direct-FFI native OS notifications (Apple UNUserNotificationCenter, Linux GIO D-Bus org.freedesktop.Notifications, Win32 Shell_NotifyIconW, Android NotificationManager, Web Notification API) shipped; frameless titlebar drag and Windows 11 Snap Layouts remain open.",
+                "evidence": "Multi-surface app-scene + WindowManager (ADR-015), filesystem, clipboard, internal + external OS file drag-and-drop, Direct-FFI desktop-menu v2 (Apple AppKit, Win32 NOTIFYICON_VERSION_4, pure-GIO Linux SNI + com.canonical.dbusmenu, GTK4, Qt6, Skia, Web), Direct-FFI native OS notifications (Apple UNUserNotificationCenter, Linux GIO D-Bus, Win32 Shell_NotifyIconW, Android NotificationManager, Web Notification API), and frameless titlebar chrome (ChromeRect, WindowChromeHit + Windows 11 Snap Layout HTMAXBUTTON, TitlebarInsets, WindowTitlebar, skia-desktop winit drag/resize commands) shipped; live Win32 WM_NCHITTEST verification on Windows remains off-machine.",
                 "edge_cases": "Shared multi-window engine state; Windows 11 Snap Layouts and macOS traffic-light geometry; drag cursors."
               },
               {
@@ -1999,14 +1999,16 @@
               {
                 "id": "hdr-wide-gamut-vrr",
                 "name": "Display P3 / HDR (RGBA16F) & 120 Hz ProMotion VRR + Input Prediction",
-                "status": "planned",
-                "evidence": "CICP PQ/HLG/Linear/sRGB external-texture color spaces shipped in Skia Metal; full UI wide-gamut/HDR render targets and VRR prediction remain planned."
+                "status": "partial",
+                "evidence": "WideColor / BackgroundFill::WideSolid (Display P3, Rec.2020, extended linear HDR) shipped across tables, style, Web CSS Color 4, Skia RGBA16F CICP readback, Flutter ColorSpace.displayP3/extendedSRGB, Apple/SwiftUI CGColorSpace, GTK4, Qt6, Windows D2D scRGB, Android Color.pack, and Compose ColorSpaces; DisplayCapabilities/DisplayHdrHeadroom/DisplayRefreshRate traits and unified VrrFramePacer + TouchInputPredictor + VrrVsyncController shipped; physical HDR10/ProMotion hardware display QA remains open.",
+                "edge_cases": "Preserving out-of-sRGB primaries and > 1.0 HDR headroom without clipping; VRR cooldown step-down and touch reversal confidence."
               },
               {
                 "id": "variable-fonts-runtime-shaders",
                 "name": "Analytical Squircles, Variable Fonts & Lottie/Rive/Runtime Shaders",
                 "status": "partial",
-                "evidence": "Analytical squircles (`CornerCurve::Continuous`) and standalone portable fragment shaders (`packages/modules/shader`, `nativeview-shader-skia` SkRuntimeEffect with pixel parity vs 0-alloc CPU reference, `nativeview-shader-web` WebGL2/Canvas2D/SSR) are shipped; variable fonts, Lottie/Rive, and Apple/Android/GTK/Qt/Windows/Flutter shader leaves remain planned."
+                "evidence": "Analytical squircles (CornerCurve::Continuous), OpenType variable fonts (Typography::font_variations across Web, Skia, Flutter, Apple/SwiftUI, Android/Compose, GTK4, Qt6, Windows + @media/@container/StateRules cascade), and standalone portable fragment shaders (packages/modules/shader, Skia SkRuntimeEffect, Web WebGL2/Canvas2D/SSR) are shipped; native host shader leaves (Apple Metal/SwiftUI, Android RuntimeShader/Compose, Dart/Flutter, C++/GTK/Qt/Windows) and Lottie/Rive remain open.",
+                "edge_cases": "Multi-axis variation cache keys and dirty_resources invalidation; bounded LRU shader compilation caches with negative caching."
               }
             ]
           },

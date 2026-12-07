@@ -4,6 +4,35 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.49 — Wide-Gamut Display P3 / HDR `BackgroundFill::WideSolid` & OpenType Variable Fonts (`Typography::font_variations`) Across All Platforms
+
+- **Core Tables, Style, Layout & Compositor (`nativeview-tables`, `nativeview-style`, `nativeview-layout`, `nativeview-compositor`)**:
+  - Added `BackgroundFill::WideSolid(WideColor)` (`tag = 3`, 6 words) with zero dense `Visual` table word growth, `WideColor::write_css` (CSS Color 4 `color(display-p3 ...)`, `color(srgb-linear ...)`, `color(rec2020 ...)`), and `TypedStyle::{background_wide, background_display_p3}` + `PendingStylePatch` overrides.
+  - Added inherited `Typography::font_variations: Res<FontVariations>` (`nv.res.font_variations`: strictly ascending FourCC tags, finite non-`-0.0`, `<= 32` axes), `TypedStyle::{font_variations, font_variation}`, `@media`/`@container`/`StateRules` propagation in `ResolvedTextStyle` and `SceneParagraph`, and CSS Syntax Level 3 tag escaping.
+- **All-Platform Renderers & Native Hosts**:
+  - **Web**: CSS Color 4 `background-color:color(...)` and inherited/patched `font-variation-settings:` emission.
+  - **Skia**: `OnceLock`-cached `ColorSpace::new_cicp` + `Paint::set_color4f` verified via `RGBA16F` readback (Display P3 out-of-sRGB primaries + unclipped HDR `> 1.0`), plus multi-axis OpenType `VariationPosition` glyph runs (`'wght'` + `'wdth'` measured live on `Skia.ttf`).
+  - **Dart & Flutter**: `NvBackgroundFillView.wideSolid` (`Color.from(..., colorSpace: ColorSpace.displayP3 / extendedSRGB)`) and `NvFontVariationsView` (`FontVariation` with `ResourceVersions` cache invalidation).
+  - **C++20 / Swift / Apple / SwiftUI / GTK4 / Qt6 / Windows**: Shared `host-cxx` & `host-swift` codecs + OKLab sRGB gamut-mapped fallbacks; CoreText `kCTFontVariationAttribute` + cached `CGColorSpaceRef` (`DisplayP3`/`ExtendedLinearSRGB`/`ITUR_2020`); SwiftUI `Color(.displayP3, ...)` & variable fonts; GTK4 `pango_font_description_set_variations` + GTK 4.16+ CSS Color 4; Qt 6.7+ `QFont::setVariableAxis` + `QColorSpace`/`QRgbaFloat32`; Windows DirectWrite `IDWriteTextFormat3::SetFontAxisValues` + Direct2D FP16 scRGB.
+  - **Java / Android Views / Jetpack Compose**: Shared `host-java` `FontVariations` & `BackgroundFill` codecs; Android API 26+ `TextView.setFontVariationSettings` + `Color.pack`/`Paint.setColor(long)`; Compose `FontVariation.Settings` + `ColorSpaces.{DisplayP3, LinearExtendedSrgb, Bt2020}` with `dirty_resources` recomposition tracking.
+
+---
+
+## VRR Frame Pacing, `DisplayCapabilities`, Frameless Titlebar Chrome & Multi-DPI Verification (`nativeview-physics`, `nativeview-engine`, `nativeview-interop`, `nativeview-ui`, `skia-desktop`)
+
+- **VRR Pacing & Input Prediction**: Unified `VrrFramePacer` (display-Hz clamping, single-tier cooldown step-down, monotonic clock parity) and `TouchInputPredictor` (spike capping, reversal zero-confidence) onto `VsyncPacer` via zero-alloc `Copy` `VrrVsyncController` and monotonic `FrameRateHint::{Idle, Low, Default, High, Ultra}`.
+- **`DisplayCapabilities` & Frameless Titlebar Chrome**: Added NaN/`-0.0`-idempotent `DisplayCapabilities` / `DisplayHdrHeadroom` / `DisplayRefreshRate` traits with atomic store updates; added zero-alloc `ChromeRect`, `WindowChromeHit` (`to_win32_nchittest()` returning `HTMAXBUTTON=9` for Windows 11 Snap Layouts), `TitlebarInsets`, `classify_window_chrome_hit`, and zero-remount `WindowTitlebar` (`use_titlebar_insets`, RTL-aware physical edge placement, hardened double-click zoom).
+- **`skia-desktop` Frameless Drag/Resize & Multi-DPI Verification**: Wired `DesktopSceneCommand::{SetDecorations, StartDragWindow, StartDragResizeWindow}` + `chrome_hit_to_resize_direction` to `winit`, and added automated `1x → 1.25x → 1.5x → 2x → 1.25x → 1x` integration tests (`dpi_and_chrome.rs`) verifying physical `PixelBuffer` sizing, painted RGBA pixels, logical pointer hit-testing, and invariant `WindowManager` bounds.
+
+---
+
+## Wave 3.45 — Apple & Android Idle-Time View Preallocation & CoreText Warmup (`abi`, `host-cxx`, `host-java`, `apple`, `android`)
+
+- Declared single-source `VIEW_PREALLOC_POLICY` via `nv_policy!` (`16` containers, `16` texts, `4` scrolls, `3ms` idle slack, `2` items/slice), shared C++20 `IdlePreallocPlanner`/`ViewPool<T>` and Java `IdlePreallocPlanner` with overrun cooldown gating.
+- Added idempotent utility-QoS CoreText warmup (`nv::apple::prewarm_text_stack_async`) and `CFRunLoopObserver` idle preallocation in Apple AppKit/UIKit, plus `MessageQueue.IdleHandler` view preallocation with `onTrimMemory`/teardown drain in Android Views (all 13 adversarial review findings resolved).
+
+---
+
 ## Standalone Portable Shader Effects Module (`packages/modules/shader`)
 
 - **Core Pure-Spec Crate (`nativeview-shader`)**:
