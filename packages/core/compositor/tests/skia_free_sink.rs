@@ -279,3 +279,141 @@ fn skia_free_replay_sink_parity_and_zero_alloc_composite_replay() {
     );
     let _ = label;
 }
+
+#[test]
+fn ancestor_layout_direction_flip_invalidates_cached_descendant_plugin_is_rtl() {
+    use nativeview_compositor::{CompositorPlugins, NoFrameHooks, PluginPaintPhase};
+    use nativeview_tables::tables::Direction;
+
+    struct DummyPlugin {
+        target: NodeId,
+    }
+    impl CompositorPlugins for DummyPlugin {
+        fn is_empty(&self) -> bool { false }
+        fn has_slot(&self, _slot: nativeview_store::TableSlot) -> bool { true }
+        fn active_mask(&self, _store: &NodeStore, id: NodeId) -> u128 {
+            if id == self.target { 1 } else { 0 }
+        }
+        fn before_borders_mask(&self) -> u128 { 1 }
+        fn foreground_mask(&self) -> u128 { 0 }
+        fn suppresses_text_mask(&self) -> u128 { 0 }
+    }
+
+    #[derive(Default)]
+    struct PluginRtlSink {
+        seen: Vec<(NodeId, PluginPaintPhase, bool)>,
+    }
+    impl ReplaySink for PluginRtlSink {
+        fn push_opacity(&mut self, _: f32) {}
+        fn pop_opacity(&mut self) {}
+        fn push_transform(&mut self, _: [f32; 6]) {}
+        fn pop_transform(&mut self) {}
+        fn push_clip(&mut self, _: LayoutRect, _: f32) {}
+        fn pop_clip(&mut self) {}
+        fn paint_local_op(
+            &mut self,
+            _: &CompositorScene,
+            op: LocalPaintOp,
+            _: f32,
+            _: f32,
+            _: f32,
+            _: f32,
+        ) {
+            if let LocalPaintOp::Plugin { node_id, phase, is_rtl, .. } = op {
+                self.seen.push((node_id, phase, is_rtl));
+            }
+        }
+        fn paint_scrollbar_thumb(&mut self, _: LayoutRect, _: f32, _: ColorRgba) {}
+        fn paint_backdrop(&mut self, _: LayoutRect, _: ColorRgba) {}
+    }
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (anc, _mid, icon) = {
+        let mut tx = store.tx();
+        let anc = tx.create();
+        let mid = tx.create();
+        let icon = tx.create();
+        tx.edit::<Layout>(anc)
+            .width(Length::points(200.0))
+            .height(Length::points(100.0))
+            .direction(Direction::Ltr);
+        tx.edit::<Layout>(mid)
+            .width(Length::points(100.0))
+            .height(Length::points(50.0));
+        tx.edit::<Layout>(icon)
+            .width(Length::points(24.0))
+            .height(Length::points(24.0));
+        tx.set_children(mid, &[icon]);
+        tx.set_children(anc, &[mid]);
+        tx.set_children(NodeId::ROOT, &[anc]);
+        tx.commit_into(&mut changes);
+        (anc, mid, icon)
+    };
+
+    let viewport = Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 };
+    let mut layout_scene = LaidOutScene::new(TaffyStoreLayout::new());
+    layout_scene.set_viewport(viewport);
+    let mut comp = CompositorScene::default();
+    let plugins = DummyPlugin { target: icon };
+
+    let sync_and_read = |store: &NodeStore,
+                         changes: &ChangeSet,
+                         layout_scene: &mut LaidOutScene<TaffyStoreLayout>,
+                         comp: &mut CompositorScene| {
+        let outcome = layout_scene.commit_frame(store, changes);
+        let env = SceneSyncEnv {
+            store,
+            layout_scene,
+            focused_node: None,
+            frame_hooks: &NoFrameHooks,
+            plugins: &plugins,
+            plugin_epochs: &[],
+            base_plugin_epoch: 0,
+        };
+        comp.sync_commit(
+            &env,
+            SyncCommitParams {
+                changes,
+                viewport,
+                viewport_dirty: false,
+                layout_ran: outcome.layout_ran,
+                plugin_dirty_nodes: &[],
+                plugin_base_epoch_changed: false,
+            },
+            None,
+        );
+        let mut sink = PluginRtlSink::default();
+        replay_scene_into(comp, &mut sink);
+        sink.seen
+    };
+
+    assert_eq!(
+        sync_and_read(&store, &changes, &mut layout_scene, &mut comp),
+        vec![(icon, PluginPaintPhase::BeforeBorders, false)]
+    );
+
+    // Flip ONLY ancestor `Layout::direction` to RTL (descendant `icon` is untouched & same size).
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(anc).direction(Direction::Rtl);
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(
+        sync_and_read(&store, &changes, &mut layout_scene, &mut comp),
+        vec![(icon, PluginPaintPhase::BeforeBorders, true)],
+        "flipping ancestor direction to RTL must re-emit cached descendant plugin op with is_rtl = true"
+    );
+
+    // Flip back to LTR.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(anc).direction(Direction::Ltr);
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(
+        sync_and_read(&store, &changes, &mut layout_scene, &mut comp),
+        vec![(icon, PluginPaintPhase::BeforeBorders, false)],
+        "flipping ancestor direction back to LTR must re-emit cached descendant plugin op with is_rtl = false"
+    );
+}

@@ -14,7 +14,7 @@ use nativeview_tables::tables::{Interaction, Position, TextContent, Visual};
 
 use super::CompositorStackingStyleSource;
 use crate::chunks::{NodeChunkMeta, ResolvedChunkText};
-use crate::emit::{compute_inherit_hash, SceneSyncEnv};
+use crate::emit::{compute_inherit_hash, resolve_node_is_rtl, SceneSyncEnv};
 use crate::hooks::{
     is_node_display_contents_effective, is_subtree_display_none_effective, resolve_node_text_style,
     CompositorFrameHooks, CompositorPlugins,
@@ -203,7 +203,7 @@ impl CompositorScene {
         self.reemit_dirty_nodes_with_inheritance(env, inspector_heat);
     }
 
-    /// Resolves inherited `(effective_hidden, parent_text)` for `id`, folding through any
+    /// Resolves inherited `(effective_hidden, is_rtl, parent_text)` for `id`, folding through any
     /// intermediate `display: contents` ancestors back to `meta.parent_chunk`.
     pub(super) fn resolve_parent_inheritance<
         L: StoreLayoutEngine,
@@ -214,20 +214,25 @@ impl CompositorScene {
         env: &SceneSyncEnv<'_, L, H, P>,
         id: NodeId,
         parent_chunk: ChunkIdx,
-    ) -> (bool, Option<ResolvedChunkText>) {
+    ) -> (bool, bool, Option<ResolvedChunkText>) {
         if parent_chunk.is_none() {
-            return (false, None);
+            let parent_rtl = env
+                .store
+                .parent(id)
+                .is_some_and(|p| env.layout_scene.style_cascade().is_rtl(env.store, p));
+            return (false, parent_rtl, None);
         }
         let pmeta = self.chunks[parent_chunk.index()];
         let peff = self.props.effects[parent_chunk.index()];
         let mut hidden = peff.effective_hidden;
+        let mut is_rtl = pmeta.is_rtl();
         let mut text = Some(pmeta.resolved_text);
 
         let Some(direct_parent) = env.store.parent(id) else {
-            return (hidden, text);
+            return (hidden, is_rtl, text);
         };
         if direct_parent == pmeta.node_id {
-            return (hidden, text);
+            return (hidden, is_rtl, text);
         }
 
         let mut chain = [NodeId::NULL; 32];
@@ -246,6 +251,7 @@ impl CompositorScene {
             let mut style = env.layout_scene.effective_visual(env.store, anc);
             env.frame_hooks.apply_visual(anc, &mut style);
             hidden = style_src.visibility_hidden(env.store, anc, hidden);
+            is_rtl = resolve_node_is_rtl(env.store, env.layout_scene, anc, is_rtl);
             text = Some(resolve_node_text_style(
                 env.store,
                 env.layout_scene,
@@ -255,7 +261,7 @@ impl CompositorScene {
                 text,
             ));
         }
-        (hidden, text)
+        (hidden, is_rtl, text)
     }
 
     pub(super) fn reemit_dirty_nodes_with_inheritance<
@@ -399,7 +405,7 @@ impl CompositorScene {
                 continue;
             }
             let mut meta = self.chunks[cidx.index()];
-            let (parent_hidden, parent_text) =
+            let (parent_hidden, parent_rtl, parent_text) =
                 self.resolve_parent_inheritance(env, id, meta.parent_chunk);
 
             let mut style = env.layout_scene.effective_visual(env.store, id);
@@ -490,7 +496,8 @@ impl CompositorScene {
                 &style,
                 parent_text,
             );
-            let new_inherit_hash = compute_inherit_hash(resolved_text, effective_hidden);
+            let is_rtl = resolve_node_is_rtl(env.store, env.layout_scene, id, parent_rtl);
+            let new_inherit_hash = compute_inherit_hash(resolved_text, effective_hidden, is_rtl);
             let inherit_changed = new_inherit_hash != meta.child_inherit_hash;
             let node_needs_emit = !is_layout
                 || !prev_size_eq
@@ -498,6 +505,7 @@ impl CompositorScene {
                 || meta.plugin_epoch != env.plugin_epoch_of(id)
                 || was_touched
                 || propagated;
+            meta.set_is_rtl(is_rtl);
             meta.resolved_text = resolved_text;
             meta.child_inherit_hash = new_inherit_hash;
 

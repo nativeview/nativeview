@@ -14,7 +14,7 @@ mod layout;
 
 use crate::chunks::{CHUNK_HAS_TEXT_SPLIT, CHUNK_IS_REAL_SC, CHUNK_LIVE};
 use crate::emit::helpers::get_or_alloc_chunk;
-use crate::emit::{compute_inherit_hash, SceneSyncEnv};
+use crate::emit::{compute_inherit_hash, resolve_node_is_rtl, SceneSyncEnv};
 use crate::hooks::{
     is_node_display_contents_effective, is_node_display_none_effective, resolve_node_text_style,
     CompositorFrameHooks, CompositorPlugins, HookOverrides,
@@ -331,13 +331,18 @@ impl CompositorScene {
         }
 
         self.walk_scratch
-            .push((NodeId::ROOT, ChunkIdx::NONE, false, None));
+            .push((NodeId::ROOT, ChunkIdx::NONE, false, false, None));
 
         let mut root_chunk = ChunkIdx::NONE;
         let style_src = CompositorStackingStyleSource::new(env.layout_scene, env.frame_hooks);
 
-        while let Some((id, mut parent_chunk, mut inherited_hidden, mut parent_text)) =
-            self.walk_scratch.pop()
+        while let Some((
+            id,
+            mut parent_chunk,
+            mut inherited_hidden,
+            inherited_rtl,
+            mut parent_text,
+        )) = self.walk_scratch.pop()
         {
             if env.store.is_inline(id)
                 || is_node_display_none_effective(env.store, env.layout_scene, id)
@@ -357,6 +362,7 @@ impl CompositorScene {
                 env.frame_hooks.apply_visual(id, &mut style);
                 let effective_hidden =
                     style_src.visibility_hidden(env.store, id, inherited_hidden);
+                let is_rtl = resolve_node_is_rtl(env.store, env.layout_scene, id, inherited_rtl);
                 let resolved_text = resolve_node_text_style(
                     env.store,
                     env.layout_scene,
@@ -370,6 +376,7 @@ impl CompositorScene {
                         child_id,
                         parent_chunk,
                         effective_hidden,
+                        is_rtl,
                         Some(resolved_text),
                     ));
                 }
@@ -450,8 +457,9 @@ impl CompositorScene {
                 &style,
                 parent_text,
             );
+            let is_rtl = resolve_node_is_rtl(env.store, env.layout_scene, id, inherited_rtl);
             let new_inherit_hash =
-                compute_inherit_hash(resolved_text, effect_node.effective_hidden);
+                compute_inherit_hash(resolved_text, effect_node.effective_hidden, is_rtl);
             let cur_plugin_epoch = env.plugin_epoch_of(id);
             let was_touched = self
                 .touched_epoch_marks
@@ -471,6 +479,7 @@ impl CompositorScene {
                 || (changes.is_empty() && !include_dirty_scratch)
                 || was_touched;
 
+            meta.set_is_rtl(is_rtl);
             meta.resolved_text = resolved_text;
             meta.child_inherit_hash = new_inherit_hash;
 
@@ -498,6 +507,7 @@ impl CompositorScene {
                         child_id,
                         cidx,
                         effect_node.effective_hidden,
+                        is_rtl,
                         Some(resolved_text),
                     ));
                 }

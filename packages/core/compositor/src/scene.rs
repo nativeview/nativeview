@@ -69,7 +69,7 @@ pub struct CompositorScene {
     pub(crate) last_responsive_epoch: u64,
     pub(crate) last_top_layer_gen: u64,
     pub(crate) stats: SceneSyncStats,
-    pub(crate) walk_scratch: Vec<(NodeId, ChunkIdx, bool, Option<ResolvedChunkText>)>,
+    pub(crate) walk_scratch: Vec<(NodeId, ChunkIdx, bool, bool, Option<ResolvedChunkText>)>,
     pub(crate) dirty_nodes_scratch: Vec<NodeId>,
     pub(crate) resort_scopes_scratch: Vec<ScopeIdx>,
     pub(crate) live_epoch_marks: Vec<u64>,

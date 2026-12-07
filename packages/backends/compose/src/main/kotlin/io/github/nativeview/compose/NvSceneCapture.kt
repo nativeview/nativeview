@@ -94,15 +94,11 @@ object NvSceneCapture {
                 markScrollParent(pIdx)
             }
             val typo = if (hasTypoWatchers) t.typography else null
-            val layoutTbl = if (hasTypoWatchers) t.layout else null
-            var typoChanged = (typo != null && (typo.dirtyCount() > 0 || typo.detachedCount() > 0)) ||
-                (layoutTbl != null && (layoutTbl.dirtyCount() > 0 || layoutTbl.detachedCount() > 0))
+            var typoChanged = typo != null && (typo.dirtyCount() > 0 || typo.detachedCount() > 0)
             val typoSlot = typo?.slot() ?: -1
-            val layoutSlot = layoutTbl?.slot() ?: -1
             for (d in 0 until s.dirtyCount()) {
                 val i = s.dirtyIndex(d)
-                if (hasTypoWatchers && !typoChanged &&
-                    ((typoSlot >= 0 && s.hasTable(i, typoSlot)) || (layoutSlot >= 0 && s.hasTable(i, layoutSlot)))) {
+                if (hasTypoWatchers && !typoChanged && typoSlot >= 0 && s.hasTable(i, typoSlot)) {
                     typoChanged = true
                 }
                 if (i == root) {
@@ -148,12 +144,14 @@ object NvSceneCapture {
                     into.put(node(s, t, i, resources, components, into[id], reusable, style))
                     markScrollParent(i)
                 }
-                if (typoChanged && comp?.watchesTypography == true) {
+                if (comp?.watchesTypography == true) {
                     for (r in 0 until tr.rowCount()) {
                         val id = if (tr.isSparse()) tr.owner(r) else s.nodeId(r)
                         if (id == 0) continue
                         val i = if (tr.isSparse()) s.resolve(id) else r
-                        if (i <= root || s.isInline(i) || components.resolveSlot(s, i) != slot || !rebuilt.add(id)) continue
+                        if (i <= root || s.isInline(i) || components.resolveSlot(s, i) != slot) continue
+                        if (!typoChanged && into[id]?.layoutDirection == s.facts().layoutDirectionAt(i)) continue
+                        if (!rebuilt.add(id)) continue
                         into.put(node(s, t, i, resources, components, into[id], reusable, style))
                         markScrollParent(i)
                     }
@@ -360,6 +358,7 @@ object NvSceneCapture {
             overscrollBehaviorX = overscrollBehaviorX, overscrollBehaviorY = overscrollBehaviorY,
             requestedScrollSeq = requestedScrollSeq, scrollOffset = scrollOffset,
             scrollContentWidth = scrollContentWidth, scrollContentHeight = scrollContentHeight,
+            layoutDirection = s.facts().layoutDirectionAt(i),
         )
     }
 

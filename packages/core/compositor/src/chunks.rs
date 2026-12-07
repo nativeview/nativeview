@@ -22,6 +22,7 @@ const CHUNK_POS_DISP_SHIFT: u16 = 2;
 const CHUNK_POS_DISP_MASK: u16 = 0x7F;
 pub(crate) const CHUNK_HAS_TEXT_SPLIT: u16 = 1 << 9;
 pub(crate) const CHUNK_HAS_OUTLINE: u16 = 1 << 10;
+pub(crate) const CHUNK_IS_RTL: u16 = 1 << 11;
 
 /// Resolved typography fields cached per chunk for inherited-typography stop-pruning.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -206,6 +207,20 @@ impl NodeChunkMeta {
     #[inline]
     pub const fn has_text_split(&self) -> bool {
         (self.flags & CHUNK_HAS_TEXT_SPLIT) != 0
+    }
+
+    #[inline]
+    pub const fn is_rtl(&self) -> bool {
+        (self.flags & CHUNK_IS_RTL) != 0
+    }
+
+    #[inline]
+    pub fn set_is_rtl(&mut self, v: bool) {
+        if v {
+            self.flags |= CHUNK_IS_RTL;
+        } else {
+            self.flags &= !CHUNK_IS_RTL;
+        }
     }
 
     #[inline]

@@ -22,6 +22,7 @@ public final class ResourcePaintTableCache<E extends ResourcePaintTableCache.Ent
     public abstract static class Entry {
         int resourceId;
         int boundPass;
+        int lastDirection = -1;
 
         public final int resourceId() { return resourceId; }
     }
@@ -69,14 +70,13 @@ public final class ResourcePaintTableCache<E extends ResourcePaintTableCache.Ent
             for (int r = 0; r < table.rowCount(); r++) {
                 final int nodeId = table.isSparse() ? table.owner(r) : scene.nodeId(r);
                 if (nodeId == 0 || (!table.isSparse() && scene.isInline(r))) continue;
-                if (table.isSparse()) {
-                    final int idx = scene.resolve(nodeId);
-                    if (idx <= 0 || scene.isInline(idx)) continue;
-                }
+                final int nodeIdx = table.isSparse() ? scene.resolve(nodeId) : r;
+                if (table.isSparse() && (nodeIdx <= 0 || scene.isInline(nodeIdx))) continue;
                 final E reused = prev.get(nodeId);
                 final E entry = reused != null ? reused : factory.get();
                 entry.resourceId = 0;
                 entry.boundPass = pass;
+                entry.lastDirection = scene.facts().layoutDirectionAt(nodeIdx);
                 entries.put(nodeId, entry);
                 if (binder.bind(entry, nodeId, table, r, scene, host, true)) invalidate.accept(nodeId);
             }
@@ -106,25 +106,26 @@ public final class ResourcePaintTableCache<E extends ResourcePaintTableCache.Ent
         }
         if (watchesTypography) {
             final TableReader typo = scene.findTable(NvTables.Typography.KEY);
-            final TableReader layout = scene.findTable(NvTables.Layout.KEY);
-            if (NvComponentSync.typographyChanged(scene, typo) || NvComponentSync.typographyChanged(scene, layout)) {
-                final Iterator<Map.Entry<Integer, E>> it = entries.entrySet().iterator();
-                while (it.hasNext()) {
-                    final Map.Entry<Integer, E> kv = it.next();
-                    final E entry = kv.getValue();
-                    if (entry.boundPass == pass) continue;
-                    final int nodeId = kv.getKey();
-                    final int idx = scene.resolve(nodeId);
-                    final int row = (idx > 0 && !scene.isInline(idx)) ? scene.rowOf(table, idx) : -1;
-                    if (row < 0) {
-                        it.remove();
-                        indexResource(entry, nodeId, 0);
-                        invalidate.accept(nodeId);
-                        continue;
-                    }
-                    entry.boundPass = pass;
-                    if (binder.bind(entry, nodeId, table, row, scene, host, false)) invalidate.accept(nodeId);
+            final boolean typoChanged = NvComponentSync.typographyChanged(scene, typo);
+            final Iterator<Map.Entry<Integer, E>> it = entries.entrySet().iterator();
+            while (it.hasNext()) {
+                final Map.Entry<Integer, E> kv = it.next();
+                final E entry = kv.getValue();
+                if (entry.boundPass == pass) continue;
+                final int nodeId = kv.getKey();
+                final int idx = scene.resolve(nodeId);
+                final int row = (idx > 0 && !scene.isInline(idx)) ? scene.rowOf(table, idx) : -1;
+                if (row < 0) {
+                    it.remove();
+                    indexResource(entry, nodeId, 0);
+                    invalidate.accept(nodeId);
+                    continue;
                 }
+                final int dir = scene.facts().layoutDirectionAt(idx);
+                if (!typoChanged && dir == entry.lastDirection) continue;
+                entry.boundPass = pass;
+                entry.lastDirection = dir;
+                if (binder.bind(entry, nodeId, table, row, scene, host, false)) invalidate.accept(nodeId);
             }
         }
     }
@@ -144,6 +145,7 @@ public final class ResourcePaintTableCache<E extends ResourcePaintTableCache.Ent
             entries.put(nodeId, entry);
         }
         entry.boundPass = pass;
+        entry.lastDirection = scene.facts().layoutDirectionAt(idx);
         if (binder.bind(entry, nodeId, table, row, scene, host, force || created)) invalidate.accept(nodeId);
     }
 

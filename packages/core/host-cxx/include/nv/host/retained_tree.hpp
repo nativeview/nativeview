@@ -149,8 +149,9 @@ class RetainedTree {
     incremental_ = !full;
 
     if (full) {
-      users_.reset();  // every live view re-registers below; stale epochs' ids are dropped
+      users_.reset(); typo_watchers_.clear();
       for (uint32_t i = 0; i < entries_.size(); ++i) {
+        entries_[i].watches_typo = false;
         const NvNodeRow* row = scene.is_live(i) && !scene.is_inline(i) ? scene.row(i) : nullptr;
         if (entries_[i].mirrored() && (row == nullptr || node_generation(entries_[i].id) != row->generation)) {
           queue_destroy(i, adapter);
@@ -171,6 +172,12 @@ class RetainedTree {
           const uint32_t parent = scene.row(i) != nullptr ? scene.row(i)->parent : 0u;
           queue_destroy(i, adapter);
           if (parent != 0u) relink_.push_back(node_index(parent));
+        }
+      }
+      if constexpr (TableWatchAdapter<Adapter>) if (adapter.has_typography_watchers()) {
+        for (const uint32_t i : typo_watchers_) {
+          if (i < entries_.size() && entries_[i].live && scene.is_live(i) && !scene.is_inline(i) &&
+              entries_[i].applied_dir != scene.layout_direction(i)) work_.push_back(i);
         }
       }
     }
@@ -324,7 +331,7 @@ class RetainedTree {
   struct Entry {
     uint32_t id = 0u, tag = 0u, stamp = 0u, resolved = 0u, linked = 0u, batch_stamp = 0u;
     uint32_t table_set[4]{};
-    bool live = false, contents = false, batch_mounted = false;
+    bool live = false, contents = false, batch_mounted = false, watches_typo = false;
     [[nodiscard]] bool mirrored() const noexcept { return live || contents; }
     Handle handle{};
     TextStyle style, applied;
@@ -431,13 +438,15 @@ class RetainedTree {
 
   void note_children_watchers(const SceneReader& scene, const Adapter& adapter, uint32_t idx, const NvNodeRow& row) {
     if constexpr (TableWatchAdapter<Adapter>) {
+      if (adapter.has_typography_watchers() && !entries_[idx].watches_typo) {
+        bool hit = false; adapter.for_each_typography_watcher(row, [&](uint8_t) { hit = true; });
+        if (hit) { entries_[idx].watches_typo = true; typo_watchers_.push_back(idx); }
+      }
       if (!incremental_ || !adapter.has_children_watchers()) return;
       const uint32_t nid = make_node_id(idx, row.generation);
       adapter.for_each_children_watcher(row, [&](uint8_t s) { batch_.extra_dirty.push(s, nid); });
-      if (const uint32_t pidx = node_index(row.parent);
-          row.parent != 0u && scene.is_live(pidx) && scene.node_id(pidx) == row.parent) {
-        note_children_watcher_node(scene, adapter, pidx);
-      }
+      const uint32_t pidx = node_index(row.parent);
+      if (row.parent != 0u && scene.is_live(pidx) && scene.node_id(pidx) == row.parent) note_children_watcher_node(scene, adapter, pidx);
     }
   }
 
@@ -501,18 +510,14 @@ class RetainedTree {
               const uint8_t dir = scene.layout_direction(i);
               if (!was_live || !same_applied(e, style, dir)) {
                 store_applied(e, style, dir);
-                if constexpr (TableWatchAdapter<Adapter>) {
-                  if (incremental_ && adapter.has_typography_watchers()) {
-                    if (const NvNodeRow* r = scene.row(i)) {
-                      const uint32_t nid = make_node_id(i, r->generation);
-                      adapter.for_each_typography_watcher(*r, [&](uint8_t s) { batch_.extra_dirty.push(s, nid); });
-                    }
+                if constexpr (TableWatchAdapter<Adapter>) if (incremental_ && adapter.has_typography_watchers()) {
+                  if (const NvNodeRow* r = scene.row(i)) {
+                    const uint32_t nid = make_node_id(i, r->generation);
+                    adapter.for_each_typography_watcher(*r, [&](uint8_t s) { batch_.extra_dirty.push(s, nid); });
                   }
                 }
-                if (scene.paragraph_of(i) == nullptr) {
-                  if (const auto kids = scene.node_children(i)) {
-                    for (const uint32_t child : *kids) cascade_.push_back(node_index(child));
-                  }
+                if (scene.paragraph_of(i) == nullptr) if (const auto kids = scene.node_children(i)) {
+                  for (const uint32_t child : *kids) cascade_.push_back(node_index(child));
                 }
               }
             })) {
@@ -524,12 +529,10 @@ class RetainedTree {
     const NodeData node = read_node(scene, tables, i, style);
     const uint8_t dir = scene.layout_direction(i);
     const bool style_changed = !e.live || !same_applied(e, style, dir);
-    if constexpr (TableWatchAdapter<Adapter>) {
-      if (const NvNodeRow* r = scene.row(i)) {
-        note_children_watchers(scene, adapter, i, *r);
-        if (incremental_ && style_changed && adapter.has_typography_watchers()) {
-          adapter.for_each_typography_watcher(*r, [&](uint8_t s) { batch_.extra_dirty.push(s, node.id); });
-        }
+    if constexpr (TableWatchAdapter<Adapter>) if (const NvNodeRow* r = scene.row(i)) {
+      note_children_watchers(scene, adapter, i, *r);
+      if (incremental_ && style_changed && adapter.has_typography_watchers()) {
+        adapter.for_each_typography_watcher(*r, [&](uint8_t s) { batch_.extra_dirty.push(s, node.id); });
       }
     }
     if (i == kRootIndex) {
@@ -629,7 +632,7 @@ class RetainedTree {
   TreeSyncMode mode_ = TreeSyncMode::RetainedView;
   std::vector<Entry> entries_;
   ResourceUsers users_;
-  std::vector<uint32_t> work_, resource_work_, cascade_, move_work_, relink_, chain_;
+  std::vector<uint32_t> work_, resource_work_, cascade_, move_work_, relink_, chain_, typo_watchers_;
   std::vector<std::span<const uint32_t>> flat_;
   std::vector<Handle*> kids_;
   BatchSyncState<Handle> batch_;

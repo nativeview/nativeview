@@ -27,10 +27,10 @@ use crate::property_tree::{
 };
 use crate::sync::CompositorStackingStyleSource;
 
-/// Deterministic `xxh64` digest of inherited text style + visibility propagated to children,
-/// used to stop-prune subtree repaints whenever a descendant overrides all changed fields.
+/// Deterministic `xxh64` digest of inherited text style + visibility + layout direction propagated
+/// to children, used to stop-prune subtree repaints whenever a descendant overrides all changed fields.
 #[inline]
-pub fn compute_inherit_hash(text: ResolvedChunkText, effective_hidden: bool) -> u64 {
+pub fn compute_inherit_hash(text: ResolvedChunkText, effective_hidden: bool, is_rtl: bool) -> u64 {
     let mut bytes = [0u8; 16];
     bytes[0..2].copy_from_slice(&text.font_weight.to_le_bytes());
     bytes[2] = normalize_text_align(text.text_align) as u8;
@@ -38,7 +38,23 @@ pub fn compute_inherit_hash(text: ResolvedChunkText, effective_hidden: bool) -> 
     bytes[4..8].copy_from_slice(&text.text_color.to_u32().to_le_bytes());
     let font_size_bits = canonical_f32(text.font_size).to_bits();
     bytes[8..12].copy_from_slice(&font_size_bits.to_le_bytes());
+    bytes[12] = u8::from(is_rtl);
     xxh64(&bytes, 0)
+}
+
+/// Resolves `id`'s inherited layout direction from `inherited_rtl` and its cascaded `Layout::DIRECTION`.
+#[inline]
+pub(crate) fn resolve_node_is_rtl<L: StoreLayoutEngine>(
+    store: &NodeStore,
+    layout_scene: &LaidOutScene<L>,
+    id: NodeId,
+    inherited_rtl: bool,
+) -> bool {
+    match layout_scene.style_cascade().own_direction(store, id) {
+        nativeview_tables::tables::Direction::Ltr => false,
+        nativeview_tables::tables::Direction::Rtl => true,
+        nativeview_tables::tables::Direction::Inherit => inherited_rtl,
+    }
 }
 
 /// Shared read-only inputs threaded into chunk emission and sync passes.

@@ -119,6 +119,8 @@ data class NvNode(
     /** Precomputed scroll content extent (dp) for `SCROLL` nodes so `NvScrollContainer` reads only its own slot. */
     val scrollContentWidth: Float = width,
     val scrollContentHeight: Float = height,
+    /** Resolved per-node layout direction (`NvTables.Values.LayoutDirection`, 0 = LTR, 1 = RTL). */
+    val layoutDirection: Int = 0,
 ) {
     val scrollsHorizontally: Boolean
         get() = scrollAxes == NvTables.Values.ScrollAxes.HORIZONTAL || scrollAxes == NvTables.Values.ScrollAxes.BOTH

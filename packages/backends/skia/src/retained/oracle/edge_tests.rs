@@ -494,6 +494,7 @@ fn z_index_on_nodes_with_children_and_inplace_composite_reorder() {
             ..Default::default()
         },
         false,
+        false,
     );
     let h_neg = crate::retained::emit::compute_inherit_hash(
         crate::retained::chunks::ResolvedChunkText {
@@ -501,6 +502,16 @@ fn z_index_on_nodes_with_children_and_inplace_composite_reorder() {
             ..Default::default()
         },
         false,
+        false,
     );
     assert_eq!(h_pos, h_neg, "compute_inherit_hash must canonicalize -0.0 == 0.0");
+    let h_rtl = crate::retained::emit::compute_inherit_hash(
+        crate::retained::chunks::ResolvedChunkText {
+            font_size: 0.0,
+            ..Default::default()
+        },
+        false,
+        true,
+    );
+    assert_ne!(h_pos, h_rtl, "compute_inherit_hash must distinguish LTR vs RTL");
 }
