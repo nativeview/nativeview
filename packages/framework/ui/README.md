@@ -116,7 +116,7 @@ assert_eq!(form.visible_error("name"), Some("Name is required"));
   [`ShortcutScope`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=ShortcutScope), [`use_shortcut`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=use_shortcut), [`ShortcutHint`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=ShortcutHint)).
 - [`surface`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=surface) — Zero-allocation atomic [`TypedSurfaceStyle`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=TypedSurfaceStyle) and [`TypedTextStyle`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=TypedTextStyle) helpers on
   [`TypedStyle`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=TypedStyle).
-- [`history`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=history) — Bounded, coalescing, transactional [`UndoRedoStack`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=UndoRedoStack).
+- [`undo_redo`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=undo_redo) — Bounded, coalescing, transactional [`UndoRedoStack`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=UndoRedoStack) and reactive [`use_undo_redo`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=use_undo_redo).
 - [`audit`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=audit) — Rendered-tree WCAG contrast and Forced Colors accessibility audits.
 - [`prelude`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=prelude) — Curated re-exports for ergonomic imports in application views.
 

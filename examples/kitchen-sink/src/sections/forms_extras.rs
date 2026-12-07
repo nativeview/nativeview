@@ -7,8 +7,9 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{OverflowWrap, UserSelect};
 use nativeview_tables::FlexWrap;
 use nativeview_ui::{
-    use_theme, AutofillHint, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
-    CardVariant, Input, InputMode, ScaledRow, Separator, UndoRedoStack,
+    use_theme, use_undo_redo_with, AutofillHint, Badge, BadgeVariant, Button, ButtonSize,
+    ButtonVariant, Card, CardVariant, Input, InputMode, ScaledRow, Separator,
+    DEFAULT_COALESCE_WINDOW_MS,
 };
 use nativeview_view::{component, view, Prop, View};
 
@@ -19,7 +20,7 @@ use crate::shell::AppHandle;
 pub fn UndoRedoHistoryCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
     let pseudo = pseudo.into_copy();
     let initial_notes = handle.peek_state().notes;
-    let history = LocalSignal::new(UndoRedoStack::new(initial_notes, 32));
+    let history = use_undo_redo_with(initial_notes, 32, DEFAULT_COALESCE_WINDOW_MS);
 
     view! {
         Card(
@@ -45,11 +46,7 @@ pub fn UndoRedoHistoryCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                     },
                 )
                 Badge(
-                    label: move || {
-                        history.with(|h| {
-                            format!("Undo {} · Redo {}", h.undo_count(), h.redo_count())
-                        })
-                    },
+                    label: move || format!("Undo {} · Redo {}", history.undo_len(), history.redo_len()),
                     variant: BadgeVariant::Accent,
                 )
             }
@@ -57,10 +54,10 @@ pub fn UndoRedoHistoryCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
             Input(
                 test_id: "ks-notes-input",
                 label: move || Some(copy("Persisted Notes (pushed to UndoRedoStack)", pseudo.get())),
-                value: move || history.with(|h| h.current().clone()),
+                value: move || history.current(),
                 multiline: true,
                 on_change: move |v: String| {
-                    history.with_mut(|h| h.push(v.clone()));
+                    history.push(v.clone());
                     handle.update(|st| st.notes = v);
                 },
             )
@@ -71,10 +68,10 @@ pub fn UndoRedoHistoryCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                     variant: ButtonVariant::Secondary,
                     size: ButtonSize::Sm,
                     on_press: move |()| {
-                        let next = history.with(|h| {
-                            format!("{} [step {}]", h.current(), h.undo_count() + 1)
+                        let next = history.with_current(|cur| {
+                            format!("{cur} [step {}]", history.undo_len() + 1)
                         });
-                        history.with_mut(|h| h.push(next.clone()));
+                        history.push(next.clone());
                         handle.update(|st| st.notes = next);
                     },
                 ) {
@@ -84,10 +81,10 @@ pub fn UndoRedoHistoryCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                     test_id: "ks-history-undo",
                     variant: ButtonVariant::Outline,
                     size: ButtonSize::Sm,
-                    disabled: move || !history.with(|h| h.can_undo()),
+                    disabled: move || !history.can_undo(),
                     on_press: move |()| {
-                        let maybe = history.with_mut(|h| h.undo().cloned());
-                        if let Some(prev) = maybe {
+                        if history.undo() {
+                            let prev = history.peek_current(Clone::clone);
                             handle.update(|st| st.notes = prev);
                         }
                     },
@@ -98,10 +95,10 @@ pub fn UndoRedoHistoryCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                     test_id: "ks-history-redo",
                     variant: ButtonVariant::Outline,
                     size: ButtonSize::Sm,
-                    disabled: move || !history.with(|h| h.can_redo()),
+                    disabled: move || !history.can_redo(),
                     on_press: move |()| {
-                        let maybe = history.with_mut(|h| h.redo().cloned());
-                        if let Some(next) = maybe {
+                        if history.redo() {
+                            let next = history.peek_current(Clone::clone);
                             handle.update(|st| st.notes = next);
                         }
                     },

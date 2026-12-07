@@ -107,7 +107,8 @@
 //!   [`ShortcutScope`], [`use_shortcut`], [`ShortcutHint`]).
 //! - [`surface`] — Zero-allocation atomic [`TypedSurfaceStyle`] and [`TypedTextStyle`] helpers on
 //!   [`TypedStyle`].
-//! - [`history`] — Bounded, coalescing, transactional [`UndoRedoStack`].
+//! - [`undo_redo`] — Bounded, coalescing, transactional [`UndoRedoStack`] and reactive
+//!   [`use_undo_redo`] / [`UndoRedoHandle`].
 //! - [`audit`] — Rendered-tree WCAG contrast and Forced Colors accessibility audits.
 //! - [`prelude`] — Curated re-exports for ergonomic imports in application views.
 
@@ -123,7 +124,6 @@ pub mod focus;
 pub mod form;
 pub use form::controller as form_controller;
 pub use form::draft as form_draft;
-pub mod history;
 #[cfg(feature = "overlays")]
 pub mod positioning;
 pub mod shortcuts;
@@ -139,6 +139,7 @@ pub mod spatial_focus {
 pub mod surface;
 pub mod theme;
 pub mod typeahead;
+pub mod undo_redo;
 
 #[cfg(feature = "virtual-list")]
 pub use components::{
@@ -191,7 +192,9 @@ pub use components::{
     TextSpanTone, ToggleAction, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
     TooltipTriggerContext, UiError, UiErrorReport, ZStack,
 };
-pub use nativeview_accessibility::{AriaSortDirection, TableSemantics, TableSortDirection};
+pub use nativeview_accessibility::{
+    AriaSortDirection, SetSemantics, TableSemantics, TableSortDirection,
+};
 pub use nativeview_style::TypedStyle;
 pub use nativeview_view::{AnyModifier, AnyView, ChildrenFn, Modifier, ModifierList};
 pub use typeahead::{
@@ -211,7 +214,11 @@ pub use form_draft::{
     StringKeyValueDraftBackend, StringKeyValueFormDraftStorage, DEFAULT_MAX_FORM_DRAFT_BYTES,
     FORM_DRAFT_KEY_PREFIX, FORM_DRAFT_MAGIC, FORM_DRAFT_SCHEMA_VERSION,
 };
-pub use history::UndoRedoStack;
+pub use undo_redo::{
+    coalesce_key, handle_undo_redo_key, match_undo_redo_key, use_undo_redo, use_undo_redo_with,
+    UndoRedoHandle, UndoRedoKeyAction, UndoRedoStack, DEFAULT_COALESCE_WINDOW_MS,
+    DEFAULT_UNDO_MAX_DEPTH,
+};
 #[cfg(feature = "overlays")]
 pub use positioning::{
     compute_overlay_position, point_in_safe_polygon, Alignment, ComputedPosition, Placement, Point,
@@ -297,7 +304,9 @@ pub mod prelude {
         TextSpanTone, ToggleAction, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
         TooltipTriggerContext, UiError, UiErrorReport, ZStack,
     };
-    pub use nativeview_accessibility::{AriaSortDirection, TableSemantics, TableSortDirection};
+    pub use nativeview_accessibility::{
+    AriaSortDirection, SetSemantics, TableSemantics, TableSortDirection,
+};
     pub use crate::typeahead::{TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS};
     pub use crate::components::{AutofillHint, InputKind, InputMode};
     pub use crate::focus::{
@@ -312,7 +321,11 @@ pub mod prelude {
         FormDraftStore, MemoryFormDraftStorage, NativeFileFormDraftStorage,
         StringKeyValueDraftBackend, StringKeyValueFormDraftStorage,
     };
-    pub use crate::history::UndoRedoStack;
+    pub use crate::undo_redo::{
+        coalesce_key, handle_undo_redo_key, match_undo_redo_key, use_undo_redo, use_undo_redo_with,
+        UndoRedoHandle, UndoRedoKeyAction, UndoRedoStack, DEFAULT_COALESCE_WINDOW_MS,
+        DEFAULT_UNDO_MAX_DEPTH,
+    };
     #[cfg(feature = "overlays")]
     pub use crate::positioning::{
         compute_overlay_position, point_in_safe_polygon, Alignment, ComputedPosition, Placement,
