@@ -79,6 +79,31 @@ final class NvMobileHintsInsetsSelectionTests: XCTestCase {
         XCTAssertEqual(hidden.height, 0)
         XCTAssertEqual(hidden.flags & UInt16(nvKeyboardInsetFlagVisible), 0)
 
+        // 4b. Empty-frame / zero-size show notifications normalize to hide (RN #59559).
+        for emptyFrame in [
+            CGRect.zero,
+            CGRect.null,
+            CGRect(x: 0, y: 844, width: 390, height: 0),
+            CGRect(x: 0, y: 508, width: 0, height: 336),
+        ] {
+            let emptyShow = NvWindowInsetsGeometry.computeKeyboard(
+                viewBounds: CGRect(x: 0, y: 0, width: 390, height: 844),
+                keyboardFrameInView: emptyFrame,
+                isHide: false,
+                animationDurationSeconds: 0.25
+            )
+            XCTAssertEqual(emptyShow.height, 0)
+            XCTAssertEqual(emptyShow.flags & UInt16(nvKeyboardInsetFlagVisible), 0)
+        }
+        let encodedZeroShow = NvWindowInsetsGeometry.encodeKeyboardLE(NvKeyboardInsetsPayload(
+            height: 0,
+            animationDurationMs: 250,
+            flags: UInt16(nvKeyboardInsetFlagVisible | nvKeyboardInsetFlagInteractiveDismiss)
+        ))
+        let zeroShowFlags = encodedZeroShow.withUnsafeBytes { $0.load(fromByteOffset: 6, as: UInt16.self).littleEndian }
+        XCTAssertEqual(zeroShowFlags, UInt16(nvKeyboardInsetFlagInteractiveDismiss),
+                       "encodeKeyboardLE clears VISIBLE when height <= 0")
+
         // 5. Controller pushes SERVICE_WINDOW payloads directly into runtime with zero frame churn.
         let controller = try NvSurfaceController(surfaceId: 11, getInterface: noApp, runtimeApi: MockRuntime.api)
         controller.pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowKeyboardInsets, payload: kbBytes)

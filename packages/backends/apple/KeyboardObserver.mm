@@ -38,7 +38,9 @@ KeyboardGeometryResult compute_keyboard_geometry(const KeyboardGeometryInput &in
   res.flags = interactive_bit;
 
   if (in.is_hide || CGRectIsNull(in.view_bounds) || CGRectIsEmpty(in.view_bounds) ||
-      CGRectIsNull(in.kb_frame_in_view) || CGRectIsEmpty(in.kb_frame_in_view)) {
+      CGRectIsNull(in.kb_frame_in_view) || CGRectIsEmpty(in.kb_frame_in_view) ||
+      !std::isfinite(in.kb_frame_in_view.size.width) || !std::isfinite(in.kb_frame_in_view.size.height) ||
+      in.kb_frame_in_view.size.width <= 0.0 || in.kb_frame_in_view.size.height <= 0.0) {
     return res;
   }
 
@@ -76,9 +78,12 @@ void encode_keyboard_insets_le(
     uint16_t animation_duration_ms,
     uint16_t flags,
     uint8_t out[NV_WINDOW_KEYBOARD_INSETS_BYTES]) noexcept {
-  store_non_negative_f32_le(out, height);
+  const float h = sanitize_non_negative(height);
+  const uint16_t eff_flags =
+      h > 0.0f ? flags : static_cast<uint16_t>(flags & ~static_cast<uint16_t>(NV_KEYBOARD_INSET_FLAG_VISIBLE));
+  nv_store_u32_le(out, std::bit_cast<uint32_t>(h));
   nv_store_u16_le(out + 4, animation_duration_ms);
-  nv_store_u16_le(out + 6, flags);
+  nv_store_u16_le(out + 6, eff_flags);
 }
 
 void encode_safe_area_insets_le(
@@ -118,6 +123,14 @@ void encode_safe_area_insets_le(
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self
            selector:@selector(_handleKeyboardNotification:)
+               name:UIKeyboardWillShowNotification
+             object:nil];
+    [nc addObserver:self
+           selector:@selector(_handleKeyboardNotification:)
+               name:UIKeyboardDidShowNotification
+             object:nil];
+    [nc addObserver:self
+           selector:@selector(_handleKeyboardNotification:)
                name:UIKeyboardWillChangeFrameNotification
              object:nil];
     [nc addObserver:self
@@ -127,6 +140,10 @@ void encode_safe_area_insets_le(
     [nc addObserver:self
            selector:@selector(_handleKeyboardHideNotification:)
                name:UIKeyboardWillHideNotification
+             object:nil];
+    [nc addObserver:self
+           selector:@selector(_handleKeyboardHideNotification:)
+               name:UIKeyboardDidHideNotification
              object:nil];
   }
   return self;
@@ -171,18 +188,28 @@ void encode_safe_area_insets_le(
   NSDictionary *info = note.userInfo;
   NSNumber *durNum = info[UIKeyboardAnimationDurationUserInfoKey];
   CGRect localEnd = CGRectZero;
+  bool effectiveHide = isHide;
   if (!isHide) {
     NSValue *endVal = info[UIKeyboardFrameEndUserInfoKey];
-    if (endVal == nil) return;
-    const CGRect screenEnd = endVal.CGRectValue;
-    const CGRect windowEnd = [view.window convertRect:screenEnd fromWindow:nil];
-    localEnd = [view convertRect:windowEnd fromView:view.window];
+    if (endVal == nil) {
+      // Treat missing/empty-frame keyboard show notifications as hide (RN #59559).
+      effectiveHide = true;
+    } else {
+      const CGRect screenEnd = endVal.CGRectValue;
+      if (CGRectIsNull(screenEnd) || CGRectIsEmpty(screenEnd) ||
+          screenEnd.size.width <= 0.0 || screenEnd.size.height <= 0.0) {
+        effectiveHide = true;
+      } else {
+        const CGRect windowEnd = [view.window convertRect:screenEnd fromWindow:nil];
+        localEnd = [view convertRect:windowEnd fromView:view.window];
+      }
+    }
   }
 
   nv::apple::KeyboardGeometryInput input{};
   input.view_bounds = view.bounds;
   input.kb_frame_in_view = localEnd;
-  input.is_hide = isHide;
+  input.is_hide = effectiveHide;
   input.animation_duration_s = durNum != nil ? durNum.doubleValue : 0.0;
   input.interactive_dismiss = true;
   [self _pushKeyboardResult:nv::apple::compute_keyboard_geometry(input)];
@@ -193,7 +220,14 @@ void encode_safe_area_insets_le(
   if (view == nil || view.window == nil) return;
   if (@available(iOS 15.0, *)) {
     const CGRect guideFrame = view.keyboardLayoutGuide.layoutFrame;
-    if (CGRectIsEmpty(guideFrame)) return;
+    if (CGRectIsNull(guideFrame) || CGRectIsEmpty(guideFrame)) {
+      if (_hasLastKb && _lastKeyboardHeight > 0.0f) {
+        nv::apple::KeyboardGeometryResult hide{};
+        hide.flags = static_cast<uint16_t>(NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS);
+        [self _pushKeyboardResult:hide];
+      }
+      return;
+    }
     nv::apple::KeyboardGeometryInput input{};
     input.view_bounds = view.bounds;
     input.kb_frame_in_view = guideFrame;

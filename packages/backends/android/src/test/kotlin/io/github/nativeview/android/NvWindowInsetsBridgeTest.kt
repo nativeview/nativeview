@@ -93,6 +93,32 @@ class NvWindowInsetsBridgeTest : RendererTestBase() {
         val endBb = ByteBuffer.wrap(pushes[4].third).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(320f, endBb.getFloat(0), 0.01f)
 
+        // Empty-frame keyboard show (`isVisible(IME) == true`, `Insets.NONE`) must transition open
+        // keyboard to hidden (`height == 0`, `VISIBLE` bit cleared — RN #59559).
+        val emptyShow = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.statusBars(), AndroidInsets.of(0, 96, 0, 0))
+            .setInsets(WindowInsets.Type.navigationBars(), AndroidInsets.of(0, 0, 0, 68))
+            .setInsets(WindowInsets.Type.ime(), AndroidInsets.NONE)
+            .setVisible(WindowInsets.Type.ime(), true)
+            .build()
+        bridge.applyInsetsApi30(root, emptyShow, 200)
+        assertEquals(6, pushes.size)
+        val emptyShowBb = ByteBuffer.wrap(pushes[5].third).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(0f, emptyShowBb.getFloat(0), 0.01f)
+        assertEquals(0, emptyShowBb.getShort(6).toInt() and NvAbi.KEYBOARD_INSET_FLAG_VISIBLE)
+
+        // Encoder itself clears VISIBLE when height <= 0.
+        val rawBuf = ByteArray(NvAbi.WINDOW_KEYBOARD_INSETS_BYTES)
+        NvWindowInsetsBridge.encodeKeyboardInsetsLe(
+            0f,
+            250,
+            NvAbi.KEYBOARD_INSET_FLAG_VISIBLE or NvAbi.KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE,
+            rawBuf,
+        )
+        val rawBb = ByteBuffer.wrap(rawBuf).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(0f, rawBb.getFloat(0), 0.01f)
+        assertEquals(NvAbi.KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE, rawBb.getShort(6).toInt() and 0xFFFF)
+
         // Legacy API 28+ DisplayCutout merge preserves notch safe-area insets.
         val legacyPushes = ArrayList<Triple<Int, Int, ByteArray>>()
         val legacyBridge = NvWindowInsetsBridge(root, 2f, false) { svc, ev, bytes ->

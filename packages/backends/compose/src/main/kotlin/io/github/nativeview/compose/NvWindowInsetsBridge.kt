@@ -42,9 +42,10 @@ internal object NvWindowInsetsBridge {
     fun encodeKeyboardInsetsLe(heightDp: Float, durationMs: Int, flags: Int, out: ByteArray) {
         val h = if (heightDp.isFinite() && heightDp > 0f) heightDp else 0f
         val dur = durationMs.coerceIn(0, 65535)
+        val effFlags = if (h > 0f) flags else (flags and NvAbi.KEYBOARD_INSET_FLAG_VISIBLE.inv())
         writeF32Le(out, 0, h)
         writeU16Le(out, 4, dur)
-        writeU16Le(out, 6, flags)
+        writeU16Le(out, 6, effFlags)
     }
 
     /** Encodes canonical 16-byte LE `NV_EVENT_WINDOW_SAFE_AREA_INSETS` payload into [out]. */

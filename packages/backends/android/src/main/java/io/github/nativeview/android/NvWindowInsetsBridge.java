@@ -89,9 +89,10 @@ final class NvWindowInsetsBridge {
     static void encodeKeyboardInsetsLe(float heightDp, int durationMs, int flags, byte[] out) {
         final float h = (Float.isFinite(heightDp) && heightDp > 0f) ? heightDp : 0f;
         final int clampedDur = Math.max(0, Math.min(65535, durationMs));
+        final int effFlags = h > 0f ? flags : (flags & ~NvAbi.KEYBOARD_INSET_FLAG_VISIBLE);
         writeF32Le(out, 0, h);
         writeU16Le(out, 4, clampedDur);
-        writeU16Le(out, 6, flags);
+        writeU16Le(out, 6, effFlags);
     }
 
     /** Encodes canonical 16-byte LE {@code NV_EVENT_WINDOW_SAFE_AREA_INSETS} payload in place. */

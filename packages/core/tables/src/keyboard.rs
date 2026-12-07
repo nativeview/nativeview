@@ -146,7 +146,8 @@ impl KeyboardInsets {
         flags: KeyboardInsetFlags::NONE,
     };
 
-    /// Constructs a [`KeyboardInsets`] value, clamping negative or non-finite heights to `0.0`
+    /// Constructs a [`KeyboardInsets`] value, clamping negative or non-finite heights to `0.0`,
+    /// clearing [`KeyboardInsetFlags::VISIBLE`] whenever the sanitized height is `0.0` (RN #59559),
     /// and truncating unknown reserved flag bits.
     #[inline]
     pub const fn new(height: f32, animation_duration_ms: u16, flags: KeyboardInsetFlags) -> Self {
@@ -155,10 +156,14 @@ impl KeyboardInsets {
         } else {
             0.0
         };
+        let mut bits = flags.bits();
+        if sanitized <= 0.0 {
+            bits &= !KeyboardInsetFlags::VISIBLE.bits();
+        }
         Self {
             height: sanitized,
             animation_duration_ms: AnimationDurationMs(animation_duration_ms),
-            flags: KeyboardInsetFlags::from_bits_truncate(flags.bits()),
+            flags: KeyboardInsetFlags::from_bits_truncate(bits),
         }
     }
 
@@ -323,7 +328,24 @@ mod tests {
         assert!(android_open.os_adjusts_resize());
         assert_eq!(effective_bottom_inset(24.0, android_open), 0.0);
 
-        // Non-finite & negative inputs sanitize cleanly to 0.0.
+        // Non-finite, negative & zero-height show notifications normalize to hidden (`!visible()`, RN #59559).
+        let zero_show = KeyboardInsets::new(
+            0.0,
+            250,
+            KeyboardInsetFlags::VISIBLE | KeyboardInsetFlags::INTERACTIVE_DISMISS,
+        );
+        assert_eq!(zero_show.height, 0.0);
+        assert!(!zero_show.visible());
+        assert!(zero_show.interactive_dismiss());
+        assert_eq!(effective_bottom_inset(34.0, zero_show), 34.0);
+
+        let mut raw_empty_show = [0u8; 8];
+        raw_empty_show[4..6].copy_from_slice(&250u16.to_le_bytes());
+        raw_empty_show[6..8].copy_from_slice(&KeyboardInsetFlags::VISIBLE.bits().to_le_bytes());
+        let decoded_empty = KeyboardInsets::from_le_bytes(raw_empty_show);
+        assert_eq!(decoded_empty.height, 0.0);
+        assert!(!decoded_empty.visible());
+
         assert_eq!(
             effective_bottom_inset(
                 f32::NAN,

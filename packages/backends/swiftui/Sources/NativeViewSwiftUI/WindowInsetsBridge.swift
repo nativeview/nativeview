@@ -44,7 +44,9 @@ public enum NvWindowInsetsGeometry {
         let durMs = clampDurationMs(animationDurationSeconds)
         let interactiveBit: UInt16 = interactiveDismiss ? UInt16(nvKeyboardInsetFlagInteractiveDismiss) : 0
         guard !isHide, !viewBounds.isNull, !viewBounds.isEmpty,
-              !keyboardFrameInView.isNull, !keyboardFrameInView.isEmpty
+              !keyboardFrameInView.isNull, !keyboardFrameInView.isEmpty,
+              keyboardFrameInView.width.isFinite, keyboardFrameInView.height.isFinite,
+              keyboardFrameInView.width > 0, keyboardFrameInView.height > 0
         else {
             return NvKeyboardInsetsPayload(height: 0, animationDurationMs: durMs, flags: interactiveBit)
         }
@@ -74,9 +76,11 @@ public enum NvWindowInsetsGeometry {
     /// Encodes `NvKeyboardInsetsPayload` into the canonical 8-byte little-endian wire payload.
     public static func encodeKeyboardLE(_ payload: NvKeyboardInsetsPayload) -> Data {
         var bytes = Data(capacity: Int(nvWindowKeyboardInsetsBytes))
-        var hBits = sanitize(payload.height).bitPattern.littleEndian
+        let h = sanitize(payload.height)
+        var hBits = h.bitPattern.littleEndian
         var dur = payload.animationDurationMs.littleEndian
-        var fl = payload.flags.littleEndian
+        let effFlags: UInt16 = h > 0 ? payload.flags : (payload.flags & ~UInt16(nvKeyboardInsetFlagVisible))
+        var fl = effFlags.littleEndian
         withUnsafeBytes(of: &hBits) { bytes.append(contentsOf: $0) }
         withUnsafeBytes(of: &dur) { bytes.append(contentsOf: $0) }
         withUnsafeBytes(of: &fl) { bytes.append(contentsOf: $0) }
@@ -139,9 +143,12 @@ private final class NvUIKitWindowInsetsHostView: UIView {
         guard !observersInstalled else { return }
         observersInstalled = true
         let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(onKeyboardChange(_:)), name: UIResponder.keyboardWillShowNotification, object: nil)
+        nc.addObserver(self, selector: #selector(onKeyboardChange(_:)), name: UIResponder.keyboardDidShowNotification, object: nil)
         nc.addObserver(self, selector: #selector(onKeyboardChange(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         nc.addObserver(self, selector: #selector(onKeyboardChange(_:)), name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
         nc.addObserver(self, selector: #selector(onKeyboardHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+        nc.addObserver(self, selector: #selector(onKeyboardHide(_:)), name: UIResponder.keyboardDidHideNotification, object: nil)
     }
 
     func removeObservers() {
@@ -180,20 +187,25 @@ private final class NvUIKitWindowInsetsHostView: UIView {
         guard let window else { return }
         let info = note.userInfo
         let localEnd: CGRect
+        let effectiveHide: Bool
         if isHide {
             localEnd = .zero
-        } else {
-            guard let screenEnd = (info?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else {
-                return
-            }
+            effectiveHide = true
+        } else if let screenEnd = (info?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
+                  !screenEnd.isNull, !screenEnd.isEmpty, screenEnd.width > 0, screenEnd.height > 0 {
             let windowEnd = window.convert(screenEnd, from: nil)
             localEnd = convert(windowEnd, from: window)
+            effectiveHide = false
+        } else {
+            // Treat missing/empty-frame keyboard show notifications as hide (RN #59559).
+            localEnd = .zero
+            effectiveHide = true
         }
         let dur = (info?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
         let payload = NvWindowInsetsGeometry.computeKeyboard(
             viewBounds: bounds,
             keyboardFrameInView: localEnd,
-            isHide: isHide,
+            isHide: effectiveHide,
             animationDurationSeconds: dur,
             interactiveDismiss: true
         )
@@ -203,7 +215,16 @@ private final class NvUIKitWindowInsetsHostView: UIView {
     private func syncInteractiveGuide() {
         guard window != nil else { return }
         let guideFrame = keyboardLayoutGuide.layoutFrame
-        guard !guideFrame.isEmpty else { return }
+        guard !guideFrame.isNull, !guideFrame.isEmpty else {
+            if lastKeyboardHeight > 0 {
+                pushKeyboard(NvKeyboardInsetsPayload(
+                    height: 0,
+                    animationDurationMs: 0,
+                    flags: UInt16(nvKeyboardInsetFlagInteractiveDismiss)
+                ))
+            }
+            return
+        }
         let payload = NvWindowInsetsGeometry.computeKeyboard(
             viewBounds: bounds,
             keyboardFrameInView: guideFrame,

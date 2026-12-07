@@ -11,11 +11,25 @@ use std::sync::Mutex;
 
 use nativeview_abi::{
     NvHostEventBatchBuilder, NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
-    NV_WINDOW_KEYBOARD_INSETS_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
+    NV_KEYBOARD_INSET_FLAG_VISIBLE, NV_WINDOW_KEYBOARD_INSETS_BYTES,
+    NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
 
 const KEYBOARD_LEN: usize = NV_WINDOW_KEYBOARD_INSETS_BYTES as usize;
 const SAFE_AREA_LEN: usize = NV_WINDOW_SAFE_AREA_INSETS_BYTES as usize;
+
+/// Normalizes an 8-byte LE `NV_EVENT_WINDOW_KEYBOARD_INSETS` payload so empty / zero / non-finite
+/// heights are always treated as hide events (`height = 0.0`, `VISIBLE` bit cleared, RN #59559).
+#[inline]
+fn sanitize_keyboard_payload(mut bytes: [u8; KEYBOARD_LEN]) -> [u8; KEYBOARD_LEN] {
+    let h = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    if !h.is_finite() || h <= 0.0 {
+        bytes[0..4].copy_from_slice(&0.0f32.to_le_bytes());
+        let flags = u16::from_le_bytes([bytes[6], bytes[7]]) & !(NV_KEYBOARD_INSET_FLAG_VISIBLE as u16);
+        bytes[6..8].copy_from_slice(&flags.to_le_bytes());
+    }
+    bytes
+}
 
 /// Result of attempting to intercept a host push event in [`WindowInsetsLatch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,9 +84,10 @@ impl WindowInsetsLatch {
         }
         match event_id {
             NV_EVENT_WINDOW_KEYBOARD_INSETS => {
-                let Ok(bytes) = <[u8; KEYBOARD_LEN]>::try_from(payload) else {
+                let Ok(raw) = <[u8; KEYBOARD_LEN]>::try_from(payload) else {
                     return LatchIntercept::IgnoredInvalid;
                 };
+                let bytes = sanitize_keyboard_payload(raw);
                 let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if g.keyboard == Some(bytes) {
                     return LatchIntercept::Unchanged;
@@ -166,5 +181,53 @@ impl WindowInsetsLatch {
         g.safe_area = None;
         g.safe_area_dirty = false;
         self.has_dirty.store(false, Ordering::Release);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nativeview_abi::NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS;
+
+    #[test]
+    fn empty_frame_keyboard_show_normalizes_to_hide_in_latch() {
+        let latch = WindowInsetsLatch::new();
+        let mut open = [0u8; KEYBOARD_LEN];
+        open[0..4].copy_from_slice(&320.0f32.to_le_bytes());
+        open[4..6].copy_from_slice(&250u16.to_le_bytes());
+        open[6..8].copy_from_slice(
+            &((NV_KEYBOARD_INSET_FLAG_VISIBLE | NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS) as u16)
+                .to_le_bytes(),
+        );
+        assert_eq!(
+            latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &open),
+            LatchIntercept::Updated
+        );
+
+        // Show payload with height=0 and VISIBLE bit set must transition to hide (`VISIBLE` cleared).
+        let mut empty_show = [0u8; KEYBOARD_LEN];
+        empty_show[0..4].copy_from_slice(&0.0f32.to_le_bytes());
+        empty_show[4..6].copy_from_slice(&250u16.to_le_bytes());
+        empty_show[6..8].copy_from_slice(
+            &((NV_KEYBOARD_INSET_FLAG_VISIBLE | NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS) as u16)
+                .to_le_bytes(),
+        );
+        assert_eq!(
+            latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &empty_show),
+            LatchIntercept::Updated
+        );
+        let latched = latch.state.lock().unwrap().keyboard.expect("latched");
+        assert_eq!(f32::from_le_bytes(latched[0..4].try_into().unwrap()), 0.0);
+        assert_eq!(
+            u16::from_le_bytes(latched[6..8].try_into().unwrap()),
+            NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS as u16
+        );
+        // Subsequent explicit hide deduplicates identically.
+        let mut explicit_hide = empty_show;
+        explicit_hide[6..8].copy_from_slice(&(NV_KEYBOARD_INSET_FLAG_INTERACTIVE_DISMISS as u16).to_le_bytes());
+        assert_eq!(
+            latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_KEYBOARD_INSETS, &explicit_hide),
+            LatchIntercept::Unchanged
+        );
     }
 }
