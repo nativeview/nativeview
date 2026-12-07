@@ -7,6 +7,7 @@ pub mod components;
 pub mod directives;
 pub mod inlines;
 pub mod live_demo;
+pub mod markdown;
 
 pub use blocks::BlocksView;
 pub use code_block::{CodeBlockView, HighlightedCodeView};
@@ -14,6 +15,10 @@ pub use components::{ComponentBlockView, InlineComponentView};
 pub use directives::DirectiveBlockView;
 pub use inlines::InlinesView;
 pub use live_demo::LiveDemoView;
+pub use markdown::{
+    try_use_markdown_callbacks, MarkdownCallbacks, MarkdownView, StreamingMarkdownHandle,
+    StreamingMarkdownView,
+};
 
 use nativeview_mdx::{Block, CompiledPage};
 use nativeview_style::TypedStyle;

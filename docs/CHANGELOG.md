@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Standalone `<MarkdownView>` & Incremental `<StreamingMarkdownView>` (`nativeview-docs`)
+
+- **`packages/framework/docs/src/render/markdown.rs` & shared renderer decoupling**:
+  - Upgraded `BlocksView`, `InlinesView`, `HighlightedCodeView`, `TabsDirectiveView`, `CardsGridView`, and `LiveDemoView` from panicking `use_docs_state()` to `try_use_docs_state()` so the full CommonMark + GFM + MDX + `limn-hl` renderer works identically inside `DocsShell` and standalone inside any `ThemeProvider` with zero duplicated rendering code.
+  - Added `MarkdownCallbacks` (`with_on_link`, `with_on_copy_code`, `with_custom_block`), `MarkdownView` (static/reactive Markdown string renderer), and `StreamingMarkdownHandle` + `StreamingMarkdownView` (separate committed-prefix and active-tail reactive regions backed by `StreamingMarkdownParser` so token-by-token LLM chunks update strictly the active tail without rebuilding committed blocks).
+  - Verified with end-to-end headless reactive tests exercising GFM tables, task lists, strikethrough, syntax-highlighted code Copy callback, link press callback, custom block overrides, and incremental streaming tail-only revisions.
+
+---
+
 ## Cross-Platform Remote `kache` / R2 Cargo CDN Cache (CI, Warmer & `nv` CLI)
 
 - **GitHub Actions (`.github/actions/setup-kache/action.yml`, `.github/workflows/warm-cache.yml`, `.github/workflows/ci.yml`)**:

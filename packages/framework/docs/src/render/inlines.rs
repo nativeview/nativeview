@@ -9,10 +9,11 @@ use nativeview_ui::{link_href_modifier, use_theme, with_subtle_nav_states, Image
 use nativeview_view::{component, AnyView, AriaProps, Match, Node, OptProp, Prop, Text, View};
 use nativeview_web_html::SemanticElement;
 
+use crate::hooks::try_use_docs_state;
 use crate::render::components::InlineComponentView;
+use crate::render::markdown::dispatch_markdown_link;
 use crate::render::{focusable_mod, html_hard_nav_mod, html_semantic};
 use crate::route::DocsRoute;
-use crate::state::{navigate_to_target, use_docs_state};
 
 /// Flatten inline nodes to plain text (used for accessible labels and link hints).
 pub fn inlines_plain_text(inlines: &[Inline]) -> String {
@@ -91,7 +92,7 @@ fn InlineNodeView(
     color_override: Option<ColorRgba>,
     use_link_color: bool,
 ) -> impl View {
-    let state = use_docs_state();
+    let state = try_use_docs_state();
     let font_size = font_size.into_copy();
 
     let resolve_color = move || {
@@ -220,18 +221,23 @@ fn InlineNodeView(
         } => {
             let label = inlines_plain_text(&link_children);
             let display = if label.is_empty() { url.clone() } else { label };
-            let config = state.config();
-            let internal_target = DocsRoute::parse_link_target(&url).map(|(route, anchor)| {
-                let mapped = route.map(|r| config.docs_route_for_content(r.as_str()));
-                (mapped, anchor)
-            });
-            let href = match &internal_target {
-                Some((Some(route), Some(anchor))) => {
-                    format!("{}#{anchor}", config.resolve_href(route.as_str()))
-                }
-                Some((Some(route), None)) => config.resolve_href(route.as_str()),
-                Some((None, Some(anchor))) => format!("#{anchor}"),
-                _ => url.clone(),
+            let (internal_target, href) = if let Some(s) = state {
+                let config = s.config();
+                let target = DocsRoute::parse_link_target(&url).map(|(route, anchor)| {
+                    let mapped = route.map(|r| config.docs_route_for_content(r.as_str()));
+                    (mapped, anchor)
+                });
+                let resolved = match &target {
+                    Some((Some(route), Some(anchor))) => {
+                        format!("{}#{anchor}", config.resolve_href(route.as_str()))
+                    }
+                    Some((Some(route), None)) => config.resolve_href(route.as_str()),
+                    Some((None, Some(anchor))) => format!("#{anchor}"),
+                    _ => url.clone(),
+                };
+                (target, resolved)
+            } else {
+                (None, url.clone())
             };
             let tid = internal_target.as_ref().and_then(|(route, _)| {
                 route.as_ref().map(|r| {
@@ -242,8 +248,7 @@ fn InlineNodeView(
                 })
             });
             let is_hard_nav = internal_target.is_none();
-            #[cfg(not(target_arch = "wasm32"))]
-            let external_href = is_hard_nav.then(|| href.clone());
+            let press_href = href.clone();
             let a11y_label = title.unwrap_or_else(|| display.clone());
 
             let child_view: AnyView = if !link_children.is_empty() {
@@ -293,24 +298,20 @@ fn InlineNodeView(
                         )
                     })
                     .on_press(move |_| {
-                        if let Some((route, anchor)) = internal_target.clone() {
-                            navigate_to_target(state, route, anchor);
-                        } else {
-                            #[cfg(not(target_arch = "wasm32"))]
-                            if let Some(ref ext_url) = external_href {
-                                nativeview_ui::open_external_url(ext_url);
-                            }
-                        }
+                        dispatch_markdown_link(state, internal_target.clone(), &press_href);
                     })
                     .child(child_view),
             )
         }
         Inline::Autolink { url, .. } => {
-            let internal_target = DocsRoute::parse_link_target(&url);
+            let internal_target = if state.is_some() {
+                DocsRoute::parse_link_target(&url)
+            } else {
+                None
+            };
             let href = url.clone();
             let is_hard_nav = internal_target.is_none();
-            #[cfg(not(target_arch = "wasm32"))]
-            let external_href = is_hard_nav.then(|| href.clone());
+            let press_href = href.clone();
 
             AnyView::new(
                 Node::new()
@@ -332,14 +333,7 @@ fn InlineNodeView(
                         )
                     })
                     .on_press(move |_| {
-                        if let Some((route, anchor)) = internal_target.clone() {
-                            navigate_to_target(state, route, anchor);
-                        } else {
-                            #[cfg(not(target_arch = "wasm32"))]
-                            if let Some(ref ext_url) = external_href {
-                                nativeview_ui::open_external_url(ext_url);
-                            }
-                        }
+                        dispatch_markdown_link(state, internal_target.clone(), &press_href);
                     })
                     .child(Text(url).style(move || {
                         let theme = use_theme();
@@ -356,7 +350,9 @@ fn InlineNodeView(
             } else {
                 title.unwrap_or_else(|| "Embedded image".to_string())
             };
-            let base_path = state.with_untracked(|s| s.config.base_path.clone());
+            let base_path = state
+                .map(|s| s.with_untracked(|st| st.config.base_path.clone()))
+                .unwrap_or_default();
             let resolved = resolve_image_url(&base_path, &url);
             if let Some((dark_url, light_url)) = themed_docs_svg_variants(&resolved) {
                 return AnyView::new(Match::new(

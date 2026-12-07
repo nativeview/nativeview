@@ -17,7 +17,8 @@ use crate::render::components::ComponentBlockView;
 use crate::render::directives::DirectiveBlockView;
 use crate::render::inlines::InlinesView;
 use crate::render::{focusable_mod, html_data_attrs};
-use crate::state::{navigate_to_target, use_docs_state};
+use crate::hooks::try_use_docs_state;
+use crate::render::markdown::{dispatch_anchor_link, try_use_markdown_callbacks};
 
 /// Renders an ordered list of [`Block`] AST nodes with stable scope keys.
 #[component]
@@ -36,7 +37,10 @@ pub fn BlocksView(blocks: Vec<Block>, scope_prefix: String) -> impl View {
 
 #[component]
 fn BlockView(block: Block, scope_key: String) -> impl View {
-    let state = use_docs_state();
+    let state = try_use_docs_state();
+    if let Some(custom) = try_use_markdown_callbacks().and_then(|c| c.render_custom_block(&block)) {
+        return custom;
+    }
 
     match block {
         Block::Heading {
@@ -78,7 +82,7 @@ fn BlockView(block: Block, scope_key: String) -> impl View {
                         )
                     })
                     .on_press(move |_| {
-                        navigate_to_target(state, None, Some(anchor_id.clone()));
+                        dispatch_anchor_link(state, anchor_id.clone());
                     })
                     .child(Text("#").style(move || {
                         let theme = use_theme();
@@ -112,7 +116,9 @@ fn BlockView(block: Block, scope_key: String) -> impl View {
             }
             if let Some(hid) = layout_heading_id {
                 container = container.on_layout(move |cx| {
-                    state.record_heading_layout(&hid, cx.event().y());
+                if let Some(s) = state {
+                    s.record_heading_layout(&hid, cx.event().y());
+                }
                 });
             }
             AnyView::new(

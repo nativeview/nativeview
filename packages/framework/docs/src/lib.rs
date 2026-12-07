@@ -58,8 +58,9 @@
 //!   [`DocsAppState`], fine-grained [`DocsState`], host-thread-safe [`DocsStateHandle`], and
 //!   cross-platform [`DocsScrollSpyState`].
 //! - **Shell & AST Rendering** ([`shell`], [`render`], [`registry`], [`theme`]): [`DocsShell`],
-//!   [`DocsNavbar`], [`DocsSidebar`], [`DocsToc`], [`SearchModal`], [`PlaygroundRegistry`],
-//!   [`CustomPageRegistry`], and [`DocsHostServices`].
+//!   [`DocsNavbar`], [`DocsSidebar`], [`DocsToc`], [`SearchModal`], [`MarkdownView`],
+//!   [`StreamingMarkdownView`], [`StreamingMarkdownHandle`], [`MarkdownCallbacks`],
+//!   [`PlaygroundRegistry`], [`CustomPageRegistry`], and [`DocsHostServices`].
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
@@ -95,6 +96,10 @@ pub use hooks::{try_use_docs_state, DocsUiSignals, DocsUiSignalsStore};
 pub use registry::{
     default_component_registry, CustomPageRegistry, CustomPageRenderer, PlaygroundEntry,
     PlaygroundMeta, PlaygroundRegistry, PlaygroundRenderer,
+};
+pub use render::{
+    try_use_markdown_callbacks, MarkdownCallbacks, MarkdownView, StreamingMarkdownHandle,
+    StreamingMarkdownView,
 };
 pub use route::DocsRoute;
 pub use scroll_spy::{

@@ -5,13 +5,14 @@
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_island::{IslandRegionValue, IslandTrigger};
 use nativeview_mdx::{highlight_code, Block};
+use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, FlexWrap, Overflow};
 use nativeview_ui::{use_theme, Separator, TabList, TabPanel, TabTrigger, TabsRoot};
 use nativeview_view::{component, table_value, AnyView, AriaProps, Node, Text, View};
 
+use crate::hooks::try_use_docs_state;
 use crate::render::code_block::HighlightedCodeView;
-use crate::state::use_docs_state;
 
 /// Interactive playground frame rendered for `:::demo{id="..."}` and `<LiveDemo id="..." />`.
 #[component]
@@ -24,9 +25,10 @@ pub fn LiveDemoView(
     fallback_blocks: Vec<Block>,
     scope_key: String,
 ) -> impl View {
-    let state = use_docs_state();
+    let state = try_use_docs_state();
+    let local_tab = LocalSignal::new("preview".to_owned());
     let tab_group = format!("demo-mode-{id}-{scope_key}");
-    let entry = state.playground(&id);
+    let entry = state.and_then(|s| s.playground(&id));
 
     let display_title = title
         .or_else(|| entry.as_ref().map(|e| e.meta.title.clone()))
@@ -197,14 +199,21 @@ pub fn LiveDemoView(
         .child(
             TabsRoot::new()
                 .value(move || {
-                    let mode = state.active_tab(&group_for_value, "preview");
+                    let mode = state.map_or_else(
+                        || local_tab.get(),
+                        |s| s.active_tab(&group_for_value, "preview"),
+                    );
                     Some(if mode == "code" { "code" } else { "preview" })
                 })
                 .default_value("preview")
                 .id_prefix(format!("docs-demo-{id}"))
                 .nv_style(TypedStyle::new().width_pct(100.0).gap(0.0))
                 .on_change(move |next: String| {
-                    state.set_active_tab(group_for_change.clone(), next);
+                    if let Some(s) = state {
+                        s.set_active_tab(group_for_change.clone(), next);
+                    } else {
+                        local_tab.set(next);
+                    }
                 })
                 .children((header, Separator::new(), preview_panel, code_panel)),
         )
