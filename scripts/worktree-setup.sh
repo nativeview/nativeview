@@ -12,5 +12,23 @@ CARGO_TARGET_DIR="$tool_target" cargo build --locked --quiet -p nativeview-repo-
 seed() { "$tool_target/debug/nv-repo" seed "$@"; }
 if [ "${1:-restore}" = save ]; then seed save; exit; fi
 seed restore "${@:2}"
-cargo run --locked -p nativeview-xtask -- codegen abi
+
+# Optional remote kache CDN pull: warms local content-addressed store when a remote is configured
+# (e.g. Cloudflare R2 via KACHE_S3_BUCKET or ~/.config/kache/config.toml). Non-fatal if offline.
+if [ "${NV_SKIP_KACHE_SYNC:-0}" != "1" ] && command -v kache >/dev/null 2>&1; then
+  if [ -n "${KACHE_S3_BUCKET:-}" ] || [ -n "${KACHE_REMOTE_ENDPOINT:-}" ]; then
+    kache sync --pull --workspace --allow-partial >/dev/null 2>&1 || true
+  fi
+fi
+
+# Fast path: when the seeded `nativeview-xtask` binary is present and none of its tracked codegen
+# inputs changed since the seed, run it directly instead of invoking `cargo run` (which previously
+# took ~2-3 min and dirtied `nativeview-abi`'s fingerprint before `seed sync`).
+target_dir="${CARGO_TARGET_DIR:-$PWD/target}"
+xtask_bin="$target_dir/debug/nativeview-xtask"
+if seed xtask-fresh && "$xtask_bin" codegen abi; then
+  :
+else
+  cargo run --locked -p nativeview-xtask -- codegen abi
+fi
 seed sync
