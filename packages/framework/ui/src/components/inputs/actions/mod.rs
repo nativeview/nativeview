@@ -1,29 +1,29 @@
-//! Action and display components: [`ControlAction`], [`PressAction`], [`ToggleAction`],
-//! [`Button`], [`IconButton`], and [`Badge`].
+//! Action and display components: [`Pressable`], [`NativeButton`], [`Button`], [`IconButton`],
+//! [`Badge`], [`ControlAction`], [`PressAction`], and [`ToggleAction`].
 
+mod native_button;
+mod pressable;
 mod types;
 
-use std::rc::Rc;
-
-use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
-use nativeview_reactive::{untrack, Callback, CopyProp};
-use nativeview_store::ValidatedEvent;
+use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_reactive::{Callback, CopyProp};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, Interaction, TextAlign};
+use nativeview_tables::tables::{AriaRole, AriaTriState, TextAlign};
 use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    TextProp, TypedEventModifier, View,
+    TextProp, View,
 };
 
-use crate::components::interactive::{with_pressable_states, InteractionProps};
+use crate::components::interactive::with_pressable_states;
 use crate::components::roles::{badge_colors, badge_subtle_colors, button_colors, ControlColors};
-use crate::components::tooltip::{
-    apply_tooltip_disabled_pointer_events, merge_aria_describedby, use_tooltip_trigger,
-};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Theme};
+pub use native_button::NativeButton;
+pub(crate) use pressable::is_activation_key;
+pub use pressable::Pressable;
 pub use types::{
-    BadgeVariant, ButtonSize, ButtonVariant, ControlAction, PressAction, ToggleAction,
+    BadgeVariant, ButtonRole, ButtonSize, ButtonValue, ButtonVariant, ControlAction, PressAction,
+    PressableValue, ToggleAction,
 };
 
 fn button_metrics(theme: &Theme, size: ButtonSize) -> (f32, f32, f32, f32, f32) {
@@ -57,9 +57,9 @@ fn button_metrics(theme: &Theme, size: ButtonSize) -> (f32, f32, f32, f32, f32) 
     }
 }
 
-/// Accessible button supporting 5 variants, 3 sizes, loading/disabled guards, focus ring,
-/// declarative [`PressAction`] / `with: ModifierList` composition, and `Enter`/`Space` keyboard
-/// activation.
+/// Accessible styled button built on [`Pressable`] supporting 5 variants, 3 sizes, loading/disabled
+/// guards, focus ring, declarative [`PressAction`] / `with: ModifierList` composition, and
+/// `Enter`/`Space` keyboard activation.
 ///
 /// # Examples
 ///
@@ -159,175 +159,40 @@ pub fn Button(
             })
     };
 
-    let mut mods = crate::components::html_tables::html_invoker_mod(
-        button_type,
-        name,
-        value,
-        command,
-        commandfor,
-        popovertarget,
-        popovertargetaction,
-    );
-    let action_invoke = if let Some(act) = action {
-        let (act_mod, invoke) = act.into_parts();
-        mods.push(act_mod);
-        invoke
-    } else {
-        None
-    };
-    mods.extend_list(with);
-
     let loading_view = Show::new(loading, move || Text("...").style(make_text_style));
     let label_node = Node::new().style(make_text_style).child(children);
 
-    let mut pressable = ButtonPressable::builder()
+    let mut pressable = Pressable::builder()
         .id(id)
         .test_id(test_id)
-        .with(mods)
+        .with(with)
+        .disabled(disabled)
+        .loading(loading)
+        .button_type(button_type)
+        .name(name)
+        .value(value)
+        .command(command)
+        .commandfor(commandfor)
+        .popovertarget(popovertarget)
+        .popovertargetaction(popovertargetaction)
         .accessibility_label(accessibility_label)
         .accessibility_hint(accessibility_hint)
         .aria_expanded(aria_expanded)
         .aria_controls(aria_controls)
         .aria_describedby(aria_describedby)
-        .blocked(blocked)
-        .nv_style(btn_style)
+        .nv_style(OptProp::Derived(Box::new(move || Some(btn_style()))))
         .children((loading_view, label_node));
     if let Some(cb) = on_press {
         pressable = pressable.on_press(cb);
     }
-    if let Some(cb) = action_invoke {
-        pressable = pressable.action_invoke(cb);
+    if let Some(act) = action {
+        pressable = pressable.action(act);
     }
     pressable.build()
 }
 
-#[inline]
-fn fire_press(on_press: Option<Callback<()>>, action_invoke: Option<Callback<()>>) {
-    if let Some(handler) = on_press {
-        let _ = handler.try_call(());
-    }
-    if let Some(act) = action_invoke {
-        let _ = act.try_call(());
-    }
-}
-
-#[inline]
-pub(crate) fn is_activation_key(ev: &ValidatedEvent<'_>) -> bool {
-    !ev.is_composing()
-        && !ev.meta()
-        && !ev.ctrl()
-        && !ev.alt()
-        && matches!(ev.key(), "Enter" | " " | "Space")
-}
-
-/// Shared button `Node` primitive: attaches `on_press`/`on_key` only when an in-process
-/// handler (`on_press` or `action_invoke`) exists and `!blocked`, so inert / declarative-action
-/// buttons keep `InteractionEvent::Press` unsubscribed, and attaches `KeyDown` (`Enter`/`Space` +
-/// `stop_propagation`) strictly on non-WASM targets so `wasm32` relies on native `<button>`.
-#[component]
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn ButtonPressable(
-    #[prop(default)] id: OptTextProp,
-    #[prop(default)] test_id: OptTextProp,
-    #[prop(default)] with: ModifierList,
-    #[prop(default)] accessibility_label: OptTextProp,
-    #[prop(default)] accessibility_hint: OptTextProp,
-    #[prop(default)] aria_expanded: OptProp<AriaTriState>,
-    #[prop(default)] aria_controls: OptTextProp,
-    #[prop(default)] aria_describedby: OptTextProp,
-    #[prop(default = false)] blocked: Prop<bool>,
-    nv_style: Prop<TypedStyle>,
-    #[prop(optional, strip_option, into)] on_press: Option<Callback<()>>,
-    #[prop(optional, strip_option, into)] action_invoke: Option<Callback<()>>,
-    children: AnyView,
-) -> impl View {
-    let tip_ctx = use_tooltip_trigger();
-    let blocked = blocked.into_copy();
-    let nv_style = nv_style.into_copy();
-    let aria_desc = aria_describedby.into_copy();
-
-    let merged_desc = OptTextProp::Derived(Box::new(move || {
-        merge_aria_describedby(aria_desc.get().map(|c| c.into_owned()), tip_ctx)
-            .map(std::borrow::Cow::Owned)
-    }));
-
-    let has_handler = on_press.is_some() || action_invoke.is_some();
-
-    let mut node = Node::new()
-        .debug_id(id)
-        .test_id(test_id)
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::Button)
-                .label(accessibility_label)
-                .hint(accessibility_hint)
-                .expanded(aria_expanded)
-                .controls(aria_controls)
-                .described_by(merged_desc),
-        )
-        .with(
-            InteractionProps::new()
-                .disabled(blocked)
-                .focusable(true)
-                .tab_index(move || Some(if blocked.get() { -1i16 } else { 0i16 })),
-        )
-        .style(move || {
-            let base = nv_style.get();
-            apply_tooltip_disabled_pointer_events(base, blocked.get(), tip_ctx)
-        })
-        .with(with);
-
-    if let Some(tip) = tip_ctx {
-        node = node
-            .on_blur(move |_| {
-                let _ = tip.on_blur.try_call(());
-            })
-            .when(
-                move || !blocked.get(),
-                move || TypedEventModifier::<Interaction> {
-                    event: InteractionEvent::Focus,
-                    listener: Rc::new(move |_| {
-                        let _ = tip.on_focus.try_call(());
-                    }),
-                },
-            );
-    }
-
-    if has_handler {
-        let press_active = Prop::Derived(Box::new(move || !blocked.get()));
-        node = node.when(press_active, move || {
-            let press_mod = TypedEventModifier::<Interaction> {
-                event: InteractionEvent::Press,
-                listener: Rc::new(move |_| {
-                    if !untrack(|| blocked.get()) {
-                        fire_press(on_press, action_invoke);
-                    }
-                }),
-            };
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let key_mod = TypedEventModifier::<Interaction> {
-                    event: InteractionEvent::KeyDown,
-                    listener: Rc::new(move |cx| {
-                        if !untrack(|| blocked.get()) && is_activation_key(cx.event()) {
-                            cx.stop_propagation();
-                            fire_press(on_press, action_invoke);
-                        }
-                    }),
-                };
-                (press_mod, key_mod)
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                press_mod
-            }
-        });
-    }
-
-    node.child(children)
-}
-
-/// Square icon-only button that **requires** `accessibility_label` for screen-reader clarity.
+/// Square icon-only button built on [`Pressable`] that **requires** `accessibility_label` for
+/// screen-reader clarity.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn IconButton(
@@ -430,24 +295,6 @@ pub fn IconButton(
             })
     };
 
-    let mut mods = crate::components::html_tables::html_invoker_mod(
-        button_type,
-        name,
-        value,
-        command,
-        commandfor,
-        popovertarget,
-        popovertargetaction,
-    );
-    let action_invoke = if let Some(act) = action {
-        let (act_mod, invoke) = act.into_parts();
-        mods.push(act_mod);
-        invoke
-    } else {
-        None
-    };
-    mods.extend_list(with);
-
     let a11y_label = accessibility_label.into_copy();
     let icon_copy = icon.into_copy();
 
@@ -476,23 +323,31 @@ pub fn IconButton(
         )
     };
 
-    let mut pressable = ButtonPressable::builder()
+    let mut pressable = Pressable::builder()
         .id(id)
         .test_id(test_id)
-        .with(mods)
+        .with(with)
+        .disabled(disabled)
+        .loading(loading)
+        .button_type(button_type)
+        .name(name)
+        .value(value)
+        .command(command)
+        .commandfor(commandfor)
+        .popovertarget(popovertarget)
+        .popovertargetaction(popovertargetaction)
         .accessibility_label(OptTextProp::Derived(Box::new(move || Some(a11y_label.get()))))
         .accessibility_hint(accessibility_hint)
         .aria_expanded(aria_expanded)
         .aria_controls(aria_controls)
         .aria_describedby(aria_describedby)
-        .blocked(blocked)
-        .nv_style(btn_style)
+        .nv_style(OptProp::Derived(Box::new(move || Some(btn_style()))))
         .children(body);
     if let Some(cb) = on_press {
         pressable = pressable.on_press(cb);
     }
-    if let Some(cb) = action_invoke {
-        pressable = pressable.action_invoke(cb);
+    if let Some(act) = action {
+        pressable = pressable.action(act);
     }
     pressable.build()
 }
@@ -525,7 +380,11 @@ pub fn Badge(
             let theme = use_theme();
             let v = variant.get();
             let is_hairline = subtle.get() || matches!(v, BadgeVariant::Hairline);
-            let colors = if is_hairline { badge_subtle_colors(&theme, v) } else { badge_colors(&theme, v) };
+            let colors = if is_hairline {
+                badge_subtle_colors(&theme, v)
+            } else {
+                badge_colors(&theme, v)
+            };
             TypedStyle::new()
                 .flex_row()
                 .align_items(FlexAlign::Center)
@@ -537,7 +396,11 @@ pub fn Badge(
                     background: colors.bg,
                     border_width: 1.0,
                     border_color: colors.border,
-                    border_radius: if is_hairline { theme.radius.sm } else { theme.radius.full },
+                    border_radius: if is_hairline {
+                        theme.radius.sm
+                    } else {
+                        theme.radius.full
+                    },
                     opacity: 1.0,
                     box_shadow: None,
                 })
@@ -547,7 +410,11 @@ pub fn Badge(
             let theme = use_theme();
             let v = variant.get();
             let is_hairline = subtle.get() || matches!(v, BadgeVariant::Hairline);
-            let fg = if is_hairline { badge_subtle_colors(&theme, v).fg } else { badge_colors(&theme, v).fg };
+            let fg = if is_hairline {
+                badge_subtle_colors(&theme, v).fg
+            } else {
+                badge_colors(&theme, v).fg
+            };
             let sb = TypedStyle::new()
                 .flex_shrink(1.0)
                 .min_width_px(0.0)
@@ -559,6 +426,10 @@ pub fn Badge(
                     text_align: TextAlign::Center,
                     opacity: 1.0,
                 });
-            if is_hairline { sb.letter_spacing(0.8) } else { sb }
+            if is_hairline {
+                sb.letter_spacing(0.8)
+            } else {
+                sb
+            }
         }))
 }

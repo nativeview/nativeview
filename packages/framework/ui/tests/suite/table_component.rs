@@ -371,7 +371,7 @@ fn table_sort_and_row_dispatch_press_and_keyboard_and_clear_aria_sort() {
             .store()
             .children(th)
             .first()
-            .expect("sortable TableHeaderCell must contain inner ButtonPressable")
+            .expect("sortable TableHeaderCell must contain inner Pressable")
     };
 
     let th = h.find("th-sort");

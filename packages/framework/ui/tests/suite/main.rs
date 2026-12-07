@@ -10,6 +10,7 @@ mod common;
 
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "web-html"))]
 mod arrow_ownership_guard;
+mod button_pressable;
 #[cfg(feature = "overlays")]
 mod close_request;
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "web-html"))]

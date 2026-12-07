@@ -118,7 +118,7 @@ fn node_style_rules(
     let resolved = resolve_store_node_style_with_naming(store, id, systems, true, None, naming, |_| true);
     let mut classes = Vec::new();
     let mut decls = String::new();
-    for (cls, d) in resolved.structural_rule.into_iter().chain(resolved.class_rules) {
+    for (cls, d) in resolved.base_class_rules.into_iter().chain(resolved.structural_rule).chain(resolved.class_rules) {
         if !classes.contains(&cls) {
             classes.push(cls);
         }

@@ -19,6 +19,8 @@ use nativeview_backend_skia_desktop::{
 };
 #[cfg(target_os = "macos")]
 use nativeview_backend_skia_desktop::DesktopSurfaceRole;
+use nativeview_button::{Button as ButtonTable, ButtonMeasureHook};
+use nativeview_button_skia::ButtonSkiaSystem;
 use nativeview_camera::{register_camera_wire_bridge, CameraPreviewTable, NativeCamera};
 use nativeview_camera_skia::{register_camera_skia, CameraFrameHub};
 use nativeview_canvas_skia::CanvasSkiaSystem;
@@ -69,9 +71,10 @@ pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
         .register_table_system(ImageSkiaSystem::new()).register_table_system(CanvasSkiaSystem::new())
         .register_table_system(ChartSkiaSystem).register_table_system(ProgressSkiaSystem::new())
         .register_table_system(GaugeSkiaSystem).register_table_system(SvgSkiaSystem)
-        .register_table_system(TextInputSkiaSystem::new());
+        .register_table_system(TextInputSkiaSystem::new()).register_table_system(ButtonSkiaSystem);
     backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
     backend.register_measure_hook(SvgTable::slot(), Arc::new(SvgMeasureHook));
+    backend.register_measure_hook(ButtonTable::slot(), Arc::new(ButtonMeasureHook));
     backend.register_hit_test_hook(SvgTable::slot(), Arc::new(SvgHitTestHook));
     backend.register_drag_contributor(Link::slot(), Arc::new(LinkDragContributor));
     backend.register_drag_contributor(Image::slot(), Arc::new(ImageDragContributor));

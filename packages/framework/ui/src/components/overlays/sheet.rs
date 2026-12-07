@@ -238,14 +238,14 @@ pub fn Sheet(
                     move || close_copy.get().is_some(),
                     move || {
                         let c_tid = c_tid.clone();
-                        crate::components::actions::ButtonPressable::builder()
+                        crate::components::actions::Pressable::builder()
                             .test_id(c_tid)
                             .accessibility_label(OptTextProp::Derived(Box::new(move || {
                                 close_a11y_copy.get().or_else(|| close_copy.get())
                             })))
-                            .nv_style(move || {
+                            .nv_style(OptProp::Derived(Box::new(move || {
                                 let theme = use_theme();
-                                with_pressable_states(
+                                Some(with_pressable_states(
                                     TypedStyle::new()
                                         .flex_shrink(0.0)
                                         .min_height_px(theme.scaled_control_px(30.0))
@@ -263,8 +263,8 @@ pub fn Sheet(
                                     &theme,
                                     theme.surface.subtle,
                                     false,
-                                )
-                            })
+                                ))
+                            })))
                             .on_press(dismiss)
                             .children(
                                 Text(move || close_copy.get().unwrap_or(Cow::Borrowed(""))).style(

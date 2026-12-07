@@ -8,8 +8,7 @@ use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text,
 };
 
-use crate::components::actions::ButtonPressable;
-use crate::components::html_tables::html_invoker_mod;
+use crate::components::actions::Pressable;
 use crate::theme::use_theme;
 
 #[cfg(feature = "web-html")]
@@ -107,15 +106,7 @@ pub fn TableHeaderCell(
     };
 
     let inner: AnyView = if let Some(handler) = on_sort {
-        let mut btn_mods = html_invoker_mod(
-            OptTextProp::Static(Some(std::borrow::Cow::Borrowed("button"))),
-            OptTextProp::default(),
-            OptTextProp::default(),
-            OptTextProp::default(),
-            OptTextProp::default(),
-            OptTextProp::default(),
-            OptTextProp::default(),
-        );
+        let mut btn_mods = ModifierList::new();
         push_tag_mod(&mut btn_mods, TableTag::Button);
 
         let glyph = Text(move || sort_glyph(sort.get()))
@@ -134,12 +125,13 @@ pub fn TableHeaderCell(
             });
 
         AnyView::new(
-            ButtonPressable::builder()
+            Pressable::builder()
+                .button_type("button")
                 .with(btn_mods)
-                .nv_style(move || {
+                .nv_style(nativeview_view::OptProp::Derived(Box::new(move || {
                     let theme = use_theme();
-                    sort_button_style(&theme, align.get())
-                })
+                    Some(sort_button_style(&theme, align.get()))
+                })))
                 .on_press(handler)
                 .children((children, glyph))
                 .build(),

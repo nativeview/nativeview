@@ -1,11 +1,14 @@
-//! Shared action handles and visual variant/size enums for [`super::Button`],
-//! [`super::IconButton`], and [`super::Badge`].
+//! Shared action handles and visual variant/size enums for [`super::Pressable`],
+//! [`super::NativeButton`], [`super::Button`], [`super::IconButton`], and [`super::Badge`].
 
 use nativeview_reactive::Callback;
 use nativeview_view::{AnyModifier, Modifier};
 
-/// Declarative action bound to an interactive control (`Button`, `IconButton`, `Checkbox`,
-/// `Switch`), pairing a node [`AnyModifier`] with an optional in-process [`Callback<Arg>`].
+pub use nativeview_button::{ButtonRole, ButtonSize, ButtonValue, ButtonVariant, PressableValue};
+
+/// Declarative action bound to an interactive control (`Pressable`, `NativeButton`, `Button`,
+/// `IconButton`, `Checkbox`, `Switch`), pairing a node [`AnyModifier`] with an optional in-process
+/// [`Callback<Arg>`].
 ///
 /// - [`Self::from_modifier`] attaches declarative node table rows (for example `nv.widget.action`
 ///   for host-dispatched WidgetKit/AppIntent actions) without subscribing to in-process press/key
@@ -19,7 +22,8 @@ pub struct ControlAction<Arg: 'static = ()> {
     pub invoke: Option<Callback<Arg>>,
 }
 
-/// Press action bound to [`super::Button`] / [`super::IconButton`].
+/// Press action bound to [`super::Pressable`] / [`super::NativeButton`] / [`super::Button`] /
+/// [`super::IconButton`].
 pub type PressAction = ControlAction<()>;
 
 /// Toggle action bound to [`crate::Checkbox`] / [`crate::Switch`].
@@ -66,34 +70,6 @@ impl<Arg: 'static> ControlAction<Arg> {
             let _ = cb.try_call(arg);
         }
     }
-}
-
-/// Visual hierarchy variants for [`super::Button`] and [`super::IconButton`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ButtonVariant {
-    /// High-emphasis solid accent fill.
-    #[default]
-    Primary,
-    /// Medium-emphasis subtle filled surface.
-    Secondary,
-    /// Low-emphasis borderless transparent button.
-    Ghost,
-    /// High-emphasis danger tone for destructive actions.
-    Destructive,
-    /// Transparent surface with a visible border outline.
-    Outline,
-}
-
-/// Control sizing tokens for [`super::Button`] and [`super::IconButton`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ButtonSize {
-    /// Compact control size for dense toolbars and inline actions.
-    Sm,
-    /// Standard default control size.
-    #[default]
-    Md,
-    /// Prominent large control size for hero calls to action.
-    Lg,
 }
 
 /// Semantic status tone for [`super::Badge`].

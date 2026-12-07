@@ -39,8 +39,8 @@ pub use layout::disclosure;
 pub use layout::{collapsible, keyboard_avoiding, navbar, split_pane, split_pane_state, tabs};
 
 pub use actions::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, ControlAction, IconButton, PressAction,
-    ToggleAction,
+    Badge, BadgeVariant, Button, ButtonRole, ButtonSize, ButtonValue, ButtonVariant, ControlAction,
+    IconButton, NativeButton, PressAction, Pressable, PressableValue, ToggleAction,
 };
 #[cfg(feature = "overlays")]
 pub use bottom_sheet::{

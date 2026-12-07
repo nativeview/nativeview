@@ -13,6 +13,8 @@ use nativeview_backend_skia_desktop::{
     CoreHostServices, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions,
     MinimalDesktopHostBridge, ShellSkiaBackend,
 };
+use nativeview_button::{Button as ButtonTable, ButtonMeasureHook};
+use nativeview_button_skia::ButtonSkiaSystem;
 use nativeview_canvas::DirectCanvasRegistry;
 use nativeview_canvas_skia::CanvasSkiaSystem;
 #[cfg(feature = "gpu-canvas-skia")]
@@ -33,10 +35,12 @@ type BackendConfigureHook = Arc<dyn Fn(&mut ShellSkiaBackend) + Send + Sync>;
 pub fn register_standard_skia_systems<L: StoreLayoutEngine>(backend: &mut SkiaBackend<L>) {
     backend
         .register_table_system(TextInputSkiaSystem::new())
+        .register_table_system(ButtonSkiaSystem)
         .register_table_system(ImageSkiaSystem::new())
         .register_table_system(CanvasSkiaSystem::new())
         .register_table_system(ProgressSkiaSystem::new());
     backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
+    backend.register_measure_hook(ButtonTable::slot(), Arc::new(ButtonMeasureHook));
 }
 
 /// Composable builder constructing a [`StandardSkiaDesktopBridge`] with standard NativeView module
@@ -162,10 +166,12 @@ impl DesktopHostBridge for StandardSkiaDesktopBridge {
         };
         backend
             .register_table_system(TextInputSkiaSystem::new())
+            .register_table_system(ButtonSkiaSystem)
             .register_table_system(ImageSkiaSystem::new())
             .register_table_system(canvas_sys)
             .register_table_system(ProgressSkiaSystem::new());
         backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
+        backend.register_measure_hook(ButtonTable::slot(), Arc::new(ButtonMeasureHook));
 
         #[cfg(feature = "gpu-canvas-skia")]
         if let Some(hub) = &self.gpu_surface_hub {

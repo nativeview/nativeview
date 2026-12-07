@@ -47,7 +47,7 @@ pub(crate) use ssr::direction_attr;
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) use ssr::effective_tab_index;
 #[cfg(feature = "ssr")]
-pub(crate) use ssr::{ssr_attrs_has_non_empty_href, write_core_ssr_attrs};
+pub(crate) use ssr::{ssr_attrs_has_non_empty_href, write_core_ssr_attrs, write_plugin_ssr_attrs};
 pub use overlay::{DomOverlayCommitCtx, DomOverlayLayer};
 pub(crate) use overlay::OverlaySlot;
 pub use registry::{WebTableCaps, WebTableRegistry, WebTableSystem, DECORATION_ATTR};

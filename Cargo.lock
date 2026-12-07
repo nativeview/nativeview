@@ -2807,6 +2807,9 @@ dependencies = [
  "nativeview-backend-skia-desktop",
  "nativeview-backend-web",
  "nativeview-backend-web-runtime",
+ "nativeview-button",
+ "nativeview-button-skia",
+ "nativeview-button-web",
  "nativeview-canvas",
  "nativeview-canvas-skia",
  "nativeview-charts",
@@ -3253,6 +3256,50 @@ dependencies = [
  "nativeview-backend-web",
  "nativeview-blur",
  "nativeview-store",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-button"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-button",
+ "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-button-skia"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-backend-skia",
+ "nativeview-button",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+ "skia-safe",
+]
+
+[[package]]
+name = "nativeview-button-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-backend-web",
+ "nativeview-button",
+ "nativeview-engine",
+ "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
  "nativeview-workspace-hack",
 ]
 
@@ -4884,6 +4931,8 @@ dependencies = [
  "nativeview-assets",
  "nativeview-backend-skia",
  "nativeview-backend-skia-desktop",
+ "nativeview-button",
+ "nativeview-button-skia",
  "nativeview-camera",
  "nativeview-camera-skia",
  "nativeview-canvas",
@@ -5433,6 +5482,9 @@ dependencies = [
  "nativeview-backend-headless",
  "nativeview-backend-skia",
  "nativeview-backend-web",
+ "nativeview-button",
+ "nativeview-button-skia",
+ "nativeview-button-web",
  "nativeview-charts",
  "nativeview-codec",
  "nativeview-date-text",
@@ -5657,6 +5709,7 @@ dependencies = [
  "nativeview-backend-web",
  "nativeview-backend-web-runtime",
  "nativeview-blur-web",
+ "nativeview-button-web",
  "nativeview-camera",
  "nativeview-camera-web",
  "nativeview-canvas",
@@ -5956,6 +6009,7 @@ dependencies = [
  "nativeview-backend-web",
  "nativeview-bench-schema",
  "nativeview-blur",
+ "nativeview-button",
  "nativeview-camera",
  "nativeview-canvas",
  "nativeview-charts",

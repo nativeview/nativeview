@@ -34,6 +34,7 @@ pub const INCREMENTAL_RULE_BATCH_THRESHOLD: usize = 32;
 /// Registration position in a [`StyleSheetCache`] ([`StyleSheetCache::watermark`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CssWatermark {
+    base: usize,
     structural: usize,
     media: usize,
     state: [usize; STATE_TIER_COUNT],
@@ -51,6 +52,8 @@ pub struct ResolvedNodeStyle {
     pub structural_rule: Option<(String, String)>,
     /// Optional `(class_name, cursor_keyword)` base cursor rule.
     pub cursor_rule: Option<(&'static str, &'static str)>,
+    /// Plugin base-layer rules (`class`, `decls`) emitted into `@layer nv-base` (always overridden by `@layer nv-s`).
+    pub base_class_rules: Vec<(String, String)>,
     /// Plugin class rules (`class`, `decls`) contributed via `WebTableSystem::resolve_style`.
     pub class_rules: Vec<(String, String)>,
     /// Compiled `@media` and `@container` conditional rules attached to this node.
@@ -66,6 +69,11 @@ impl ResolvedNodeStyle {
     pub fn class_naming(&self) -> CssClassNaming {
         self.naming
     }
+
+    /// Applies a base-layer class (`@layer nv-base`), always overridden by `@layer nv-s`.
+    pub fn push_base_class_rule(&mut self, class: String, decls: String) { self.push_class(&class); self.base_class_rules.push((class, decls)); }
+    /// Formats a plugin content-addressed base-layer class under [`Self::class_naming`] and applies it.
+    pub fn push_hashed_base_class_rule(&mut self, readable_prefix: &str, decls: String) { let c = format_plugin_class(self.naming, readable_prefix, &[decls.as_bytes()]); self.push_base_class_rule(c, decls); }
 
     /// Applies the content-addressed class `class` (rule body `decls`) to this node.
     pub fn push_class_rule(&mut self, class: String, decls: String) {
@@ -117,24 +125,26 @@ impl ResolvedNodeStyle {
     /// new `@media` rules.
     fn enforce_rule_budget(
         &mut self,
-        since: (usize, usize),
+        since: (usize, usize, usize),
         allow_new: bool,
         has_rule: &impl Fn(&str) -> bool,
     ) {
         if allow_new {
             return;
         }
-        let rejected: Vec<String> = self.class_rules[since.0..]
+        let rejected: Vec<String> = self.base_class_rules[since.0..]
             .iter()
+            .chain(&self.class_rules[since.1..])
             .filter(|(cls, _)| !has_rule(cls))
             .map(|(cls, _)| cls.clone())
-            .chain(self.media_rules[since.1..].iter().map(|m| m.class_name.clone()))
+            .chain(self.media_rules[since.2..].iter().map(|m| m.class_name.clone()))
             .collect();
         for cls in &rejected {
             self.remove_class(cls);
         }
+        self.base_class_rules.retain(|(cls, _)| !rejected.contains(cls));
         self.class_rules.retain(|(cls, _)| !rejected.contains(cls));
-        self.media_rules.truncate(since.1);
+        self.media_rules.truncate(since.2);
     }
 }
 
@@ -145,6 +155,8 @@ pub struct StyleSheetCache {
     pub(crate) id_scope: Option<String>,
     pub(crate) class_naming: CssClassNaming,
     pub(crate) naming_explicit: bool,
+    /// Base-layer `(class, decls)` rules emitted into `@layer nv-base` before `@layer nv-s`.
+    pub(crate) base: Vec<(Rc<str>, String)>,
     /// Structural `(class, decls)` rules with non-empty decls in registration order, so
     /// [`Self::serialize_css_since`] can emit only rules added after a [`CssWatermark`].
     pub(crate) structural: Vec<(Rc<str>, String)>,
@@ -194,6 +206,7 @@ impl StyleSheetCache {
 
     /// Clears all cached structural, media/container, and state rules.
     pub fn clear(&mut self) {
+        self.base.clear();
         self.structural.clear();
         self.structural_known.clear();
         self.media.clear();
@@ -223,6 +236,7 @@ impl StyleSheetCache {
     /// mixed debug/release SSR + WASM builds stay in lockstep.
     pub fn seed_ssr_hashes<'a>(&mut self, hashes: impl IntoIterator<Item = &'a str>) {
         let can_infer = !self.naming_explicit
+            && self.base.is_empty()
             && self.structural.is_empty()
             && self.media.is_empty()
             && self.state.iter().all(Vec::is_empty);
@@ -293,18 +307,11 @@ impl StyleSheetCache {
             naming,
             |cls| self.knows_structural(cls),
         );
-        if let Some((cls, decls)) = resolved.structural_rule.take() {
-            self.register_structural(&cls, decls);
-        }
+        if let Some((cls, decls)) = resolved.structural_rule.take() { self.register_layered(false, &cls, decls); }
         // Cursor classes are a tiny closed set: known hits must not allocate the declarations.
-        if let Some((cls, decls)) = resolved.cursor_rule.take()
-            && !self.knows_structural(cls)
-        {
-            self.register_structural(cls, decls.to_owned());
-        }
-        for (cls, decls) in std::mem::take(&mut resolved.class_rules) {
-            self.register_structural(&cls, decls);
-        }
+        if let Some((cls, decls)) = resolved.cursor_rule.take() && !self.knows_structural(cls) { self.register_layered(false, cls, decls.to_owned()); }
+        for (cls, decls) in std::mem::take(&mut resolved.base_class_rules) { self.register_layered(true, &cls, decls); }
+        for (cls, decls) in std::mem::take(&mut resolved.class_rules) { self.register_layered(false, &cls, decls); }
         for mr in std::mem::take(&mut resolved.media_rules) {
             if self.media_seen.insert(mr.class_name.clone()) {
                 #[cfg(target_arch = "wasm32")]
@@ -324,25 +331,20 @@ impl StyleSheetCache {
         resolved
     }
 
-    /// Registers a structural rule unless its class is already known (registered or seeded):
-    /// one shared class allocation, `decls` moved in.
-    fn register_structural(&mut self, cls: &str, decls: String) {
-        if self.structural_known.contains(cls) {
-            return;
-        }
+    fn register_layered(&mut self, is_base: bool, cls: &str, decls: String) {
+        if self.structural_known.contains(cls) { return; }
         let cls: Rc<str> = Rc::from(cls);
         self.structural_known.insert(Rc::clone(&cls));
-        if decls.is_empty() {
-            return;
-        }
+        if decls.is_empty() { return; }
         #[cfg(target_arch = "wasm32")]
-        self.pending_structural.push(format!("@layer nv-s{{.{cls}{{{decls}}}}}"));
-        self.structural.push((cls, decls));
+        self.pending_structural.push(format!("@layer {}{{.{cls}{{{decls}}}}}", if is_base { "nv-base" } else { "nv-s" }));
+        if is_base { &mut self.base } else { &mut self.structural }.push((cls, decls));
     }
 
     /// Position after every rule registered so far (see [`Self::serialize_css_since`]).
     pub fn watermark(&self) -> CssWatermark {
         CssWatermark {
+            base: self.base.len(),
             structural: self.structural.len(),
             media: self.media.len(),
             state: core::array::from_fn(|t| self.state[t].len()),
@@ -362,17 +364,10 @@ impl StyleSheetCache {
         use core::fmt::Write as _;
         let mut css = String::new();
         let mut hashes = Vec::new();
-        let structural = self.structural.get(mark.structural..).unwrap_or_default();
-        if !structural.is_empty() {
-            css.push_str("@layer nv-s{");
-            for (cls, decls) in structural {
-                css.push('.');
-                css.push_str(cls);
-                css.push('{');
-                css.push_str(decls);
-                css.push('}');
-                hashes.push(String::from(&**cls));
-            }
+        for (layer, rules) in [("nv-base", self.base.get(mark.base..).unwrap_or_default()), ("nv-s", self.structural.get(mark.structural..).unwrap_or_default())] {
+            if rules.is_empty() { continue; }
+            let _ = write!(css, "@layer {layer}{{");
+            for (cls, decls) in rules { let _ = write!(css, ".{cls}{{{decls}}}"); hashes.push(String::from(&**cls)); }
             css.push('}');
         }
         let conditional = self.media.get(mark.media..).unwrap_or_default();
@@ -600,7 +595,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
 
     let style_mask = active & systems.style_providers_mask();
     if style_mask != 0 {
-        let since = (out.class_rules.len(), out.media_rules.len());
+        let since = (out.base_class_rules.len(), out.class_rules.len(), out.media_rules.len());
         systems.for_each_in_mask(style_mask, |sys| {
             sys.resolve_style(store, id, id_scope, &mut out);
         });

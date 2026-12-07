@@ -272,6 +272,15 @@ pub mod modules {
     /// Adaptive system paint colors and semantic tones across platforms.
     #[cfg(feature = "ui")]
     pub use nativeview_adaptive_paint as adaptive_paint;
+    /// Native button (`nv.button`) and unstyled pressable (`nv.pressable`) module.
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
+    pub use nativeview_button as button;
+    /// Skia leaf adapter painting standalone `nv.button` nodes (`ButtonSkiaSystem`).
+    #[cfg(feature = "desktop")]
+    pub use nativeview_button_skia as button_skia;
+    /// Web DOM & SSR leaf adapters for `nv.button` and `nv.pressable`.
+    #[cfg(feature = "web")]
+    pub use nativeview_button_web as button_web;
     /// Declarative 2D Canvas table (`nv.canvas`), `CanvasPainter`, and `DrawList`.
     #[cfg(feature = "desktop")]
     pub use nativeview_canvas as canvas;

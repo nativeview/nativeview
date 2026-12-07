@@ -63,6 +63,23 @@ pub(crate) const fn direction_attr(dir: Direction) -> Option<&'static str> {
     }
 }
 
+pub(crate) fn write_plugin_ssr_attrs(registry: &crate::table_system::WebTableRegistry, store: &NodeStore, id: NodeId, active: u128, id_scope: Option<&str>, out: &mut String) {
+    let attrs_mask = active & registry.ssr_attrs_mask();
+    if attrs_mask == 0 { return; }
+    if attrs_mask.is_power_of_two() { registry.for_each_in_mask(attrs_mask, |s| s.write_ssr_attrs(store, id, id_scope, out)); return; }
+    let (start, mut buf, mut filtered) = (out.len(), String::new(), String::new());
+    registry.for_each_in_mask(attrs_mask, |sys| {
+        buf.clear();
+        sys.write_ssr_attrs(store, id, id_scope, &mut buf);
+        if buf.is_empty() { return; }
+        if out.len() == start { out.push_str(&buf); return; }
+        let existing = &out[start..];
+        filtered.clear();
+        crate::html::push_attrs_where(&buf, |name| !crate::html::serialized_attrs(existing).any(|(p, _)| p.eq_ignore_ascii_case(name)), &mut filtered);
+        out.push_str(&filtered);
+    });
+}
+
 /// Emits shared core HTML attributes (`DebugId`, `Interaction`, `Accessibility`) for a
 /// single `NodeStore` node, used by both [`crate::WebBackend::render_ssr`] and
 /// [`WebStoreRenderer::render_ssr`].
@@ -163,12 +180,7 @@ impl WebStoreRenderer {
         // Uniform plugin SSR attributes (emitted before core attrs so `effective_tab_index` sees
         // plugin-supplied `href="..."` on `<a>` with zero module coupling).
         let plugin_attrs_start = out.len();
-        let attrs_mask = active & self.registry.ssr_attrs_mask();
-        if attrs_mask != 0 {
-            self.registry.for_each_in_mask(attrs_mask, |sys| {
-                sys.write_ssr_attrs(store, node, id_scope, out);
-            });
-        }
+        write_plugin_ssr_attrs(&self.registry, store, node, active, id_scope, out);
         let has_href = tag.eq_ignore_ascii_case("a")
             && ssr_attrs_has_non_empty_href(&out[plugin_attrs_start..]);
 

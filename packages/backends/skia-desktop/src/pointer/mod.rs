@@ -11,7 +11,7 @@ use nativeview_layout::PointerResolution;
 use winit::keyboard::ModifiersState;
 
 use crate::input::press_focus_at;
-pub(crate) use crate::pointer_helpers::mouse_button_code;
+pub(crate) use crate::pointer_helpers::pointer_btn_code;
 
 pub(crate) mod helpers;
 #[cfg(test)]
@@ -23,7 +23,7 @@ mod top_layer_press_tests;
 #[cfg(test)]
 mod touch_tests;
 
-use crate::pointer_helpers::{button_mask, pointer_flags};
+use crate::pointer_helpers::{pointer_btn_mask, pointer_flags};
 use crate::session::{now_us, DesktopSession};
 use crate::{DesktopApp, DesktopHostError};
 
@@ -151,7 +151,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     ) -> Result<bool, DesktopHostError> {
         self.cursor_logical = (x, y);
         self.modifiers = modifiers;
-        self.pointer_buttons |= button_mask(button);
+        self.pointer_buttons |= pointer_btn_mask(button);
 
         if self.debug_overlay.is_pick_mode() {
             if button == 0 {
@@ -295,7 +295,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     ) -> Result<bool, DesktopHostError> {
         self.cursor_logical = (x, y);
         self.modifiers = modifiers;
-        self.pointer_buttons &= !button_mask(button);
+        self.pointer_buttons &= !pointer_btn_mask(button);
 
         if button == 0 && self.picker_suppress_up {
             self.picker_suppress_up = false;

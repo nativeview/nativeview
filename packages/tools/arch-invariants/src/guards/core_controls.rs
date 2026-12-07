@@ -24,7 +24,8 @@ const SKIA_A11Y_FILE: &str = "packages/backends/skia-desktop/src/a11y.rs";
 
 /// Component files whose focusable `#[component]`s must consume `TooltipTriggerContext`.
 const TOOLTIP_CONSUMERS: &[&str] = &[
-    "inputs/actions/mod.rs",
+    "inputs/actions/pressable.rs",
+    "inputs/actions/native_button.rs",
     "inputs/forms.rs",
     "inputs/input.rs",
     "inputs/radio.rs",
@@ -252,22 +253,22 @@ fn is_focusable_chunk(chunk: &str) -> bool {
     contains_any_code(chunk, &["tab_index:", ".tab_index("])
 }
 
-fn delegates_to_button_pressable(chunk: &str) -> bool {
+fn delegates_to_pressable(chunk: &str) -> bool {
     code_lines(chunk).any(|(_, line)| {
-        !line.contains("fn ButtonPressable")
-            && (line.contains("ButtonPressable {")
-                || line.contains("ButtonPressable(")
-                || line.contains("ButtonPressable::"))
+        !line.contains("fn Pressable")
+            && (line.contains("Pressable {")
+                || line.contains("Pressable(")
+                || line.contains("Pressable::"))
     })
 }
 
 /// Scans every focusable `#[component]` of a tooltip-aware file: a component rendering a
 /// `tab_index` must consume the tooltip context itself, unless it delegates to the shared
-/// `ButtonPressable` (which does).
+/// `Pressable` (which does).
 pub fn scan_tooltip_components(rel: &str, src: &str, out: &mut Vec<Violation>) -> usize {
     let mut focusable = 0;
     for chunk in component_chunks(src) {
-        if !is_focusable_chunk(chunk) || delegates_to_button_pressable(chunk) {
+        if !is_focusable_chunk(chunk) || delegates_to_pressable(chunk) {
             continue;
         }
         focusable += 1;
@@ -402,7 +403,7 @@ mod tests {
         let consumer = "let t = use_tooltip_trigger();\nmerge_aria_describedby(d, t);\nTooltipTriggerContext::notify_focus(t, d);\nTooltipTriggerContext::notify_blur(t);\n";
         // One compliant and one non-consuming focusable component in the same file.
         let src = format!(
-            "#[component]\npub fn Good() {{\n{consumer}tab_index: 0,\n}}\n#[component]\nfn Leaky() {{\ntab_index: 0,\n}}\n#[component]\nfn Delegates() {{\nButtonPressable {{ tab_index: 0 }}\n}}\n#[component]\nfn Static() {{\ntext {{}}\n}}\n"
+            "#[component]\npub fn Good() {{\n{consumer}tab_index: 0,\n}}\n#[component]\nfn Leaky() {{\ntab_index: 0,\n}}\n#[component]\nfn Delegates() {{\nPressable {{ tab_index: 0 }}\n}}\n#[component]\nfn Static() {{\ntext {{}}\n}}\n"
         );
         let mut out = Vec::new();
         assert_eq!(scan_tooltip_components(rel, &src, &mut out), 2);
@@ -456,7 +457,7 @@ mod tests {
         let rel = "packages/framework/ui/src/components/inputs/actions.rs";
         let good_view = "\
 #[nativeview_view::component]
-pub(crate) fn ButtonPressable() -> impl View {
+pub fn Pressable() -> impl View {
     let tip = use_tooltip_trigger();
     let desc = merge_aria_ids(aria_describedby.as_deref(), tip.map(|t| t.id));
     view! {
@@ -484,7 +485,7 @@ pub fn ViewSwitch() -> impl View {
 #[nativeview_view::component]
 pub fn ViewDelegatedButton() -> impl View {
     view! {
-        ButtonPressable(tab_index: 0) { Text(\"Go\") }
+        Pressable(tab_index: 0) { Text(\"Go\") }
     }
 }
 #[component]

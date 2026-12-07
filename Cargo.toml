@@ -79,6 +79,9 @@ members = [
     "packages/modules/assets",
     "packages/modules/blur",
     "packages/modules/blur/web",
+    "packages/modules/button",
+    "packages/modules/button/skia",
+    "packages/modules/button/web",
     "packages/modules/camera",
     "packages/modules/camera/skia",
     "packages/modules/camera/web",
@@ -266,6 +269,9 @@ nativeview-app-scene-web = { path = "packages/modules/app-scene/web" }
 nativeview-assets = { path = "packages/modules/assets" }
 nativeview-blur = { path = "packages/modules/blur" }
 nativeview-blur-web = { path = "packages/modules/blur/web" }
+nativeview-button = { version = "0.1.0-rc.1", path = "packages/modules/button" }
+nativeview-button-skia = { version = "0.1.0-rc.1", path = "packages/modules/button/skia" }
+nativeview-button-web = { version = "0.1.0-rc.1", path = "packages/modules/button/web" }
 nativeview-camera = { path = "packages/modules/camera" }
 nativeview-camera-skia = { path = "packages/modules/camera/skia" }
 nativeview-camera-web = { path = "packages/modules/camera/web" }

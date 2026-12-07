@@ -54,6 +54,7 @@ ui = [
     "dep:nativeview-ui",
     "dep:nativeview-accessibility",
     "dep:nativeview-adaptive-paint",
+    "dep:nativeview-button",
     "dep:nativeview-charts",
     "dep:nativeview-date-text",
     "dep:nativeview-gauge",
@@ -91,6 +92,9 @@ desktop = [
     "dep:nativeview-backend-skia-desktop",
     "dep:nativeview-scroll-physics",
     "dep:nativeview-text-input-skia",
+    "dep:nativeview-button",
+    "nativeview-button/layout",
+    "dep:nativeview-button-skia",
     "dep:nativeview-image",
     "dep:nativeview-image-skia",
     "dep:nativeview-canvas",
@@ -113,6 +117,8 @@ web = [
     "dep:nativeview-island",
     "dep:nativeview-web-html",
     "dep:nativeview-web-html-web",
+    "dep:nativeview-button",
+    "dep:nativeview-button-web",
 ]
 
 ssr = [
@@ -278,6 +284,9 @@ nativeview-ui = { workspace = true, optional = true }
 # Wave 1 capability modules
 nativeview-accessibility = { workspace = true, optional = true }
 nativeview-adaptive-paint = { workspace = true, optional = true }
+nativeview-button = { workspace = true, optional = true }
+nativeview-button-skia = { workspace = true, optional = true }
+nativeview-button-web = { workspace = true, optional = true }
 nativeview-canvas = { workspace = true, optional = true }
 nativeview-canvas-skia = { workspace = true, optional = true }
 nativeview-charts = { workspace = true, optional = true }

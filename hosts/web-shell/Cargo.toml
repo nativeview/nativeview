@@ -78,6 +78,7 @@ dev = [
     "nativeview-backend-web-runtime/dev",
     "dep:nativeview-accessibility-web",
     "dep:nativeview-blur-web",
+    "dep:nativeview-button-web",
     "dep:nativeview-canvas",
     "dep:nativeview-canvas-web",
     "dep:nativeview-date-text-web",
@@ -98,6 +99,7 @@ nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true }
 nativeview-accessibility-web = { workspace = true, optional = true }
 nativeview-blur-web = { workspace = true, optional = true }
+nativeview-button-web = { workspace = true, optional = true }
 nativeview-canvas = { workspace = true, optional = true }
 nativeview-canvas-web = { workspace = true, optional = true }
 nativeview-charts = { workspace = true, optional = true }

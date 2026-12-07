@@ -24,6 +24,8 @@ yoga = ["dep:nativeview-layout-yoga"]
 nativeview-abi = { workspace = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
+nativeview-button = { workspace = true, features = ["layout"] }
+nativeview-button-skia = { workspace = true }
 nativeview-canvas-skia = { workspace = true }
 nativeview-charts-skia = { workspace = true }
 nativeview-gauge-skia = { workspace = true }

@@ -27,6 +27,7 @@ nativeview-abi = { workspace = true }
 nativeview-accessibility = { workspace = true }
 nativeview-adaptive-paint = { workspace = true, features = ["view"] }
 nativeview-app = { workspace = true }
+nativeview-button = { workspace = true }
 nativeview-charts = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-date-text = { workspace = true }
@@ -65,6 +66,7 @@ nativeview-accessibility-web = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-backend-headless = { workspace = true }
 nativeview-backend-web = { workspace = true }
+nativeview-button-web = { workspace = true }
 nativeview-image = { workspace = true }
 nativeview-linking = { workspace = true }
 nativeview-tables = { workspace = true }
@@ -77,6 +79,7 @@ nativeview-web-html-web = { workspace = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 nativeview-backend-skia = { workspace = true }
+nativeview-button-skia = { workspace = true }
 accesskit = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 

@@ -19,6 +19,7 @@ pub const POLICIES: &[&Policy] = &[
     &nativeview_clipboard::contract::CLIPBOARD_POLICY,
     &nativeview_haptics::policy::HAPTICS_WEB_POLICY,
     &nativeview_native_component::policy::NATIVE_COMPONENT_POLICY,
+    &nativeview_button::policy::BUTTON_POLICY,
 ];
 
 /// The registered families `nv codegen abi` renders beyond the core ABI files: every family but

@@ -34,6 +34,7 @@ nativeview-cli = { path = "../cli" }
 nativeview-adaptive-paint = { workspace = true }
 nativeview-app-scene = { workspace = true }
 nativeview-blur = { workspace = true }
+nativeview-button = { workspace = true }
 nativeview-camera = { workspace = true }
 nativeview-canvas = { workspace = true }
 nativeview-charts = { workspace = true }

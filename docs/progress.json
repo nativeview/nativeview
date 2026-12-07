@@ -534,6 +534,21 @@
         ]
       },
       {
+        "id": "button",
+        "category": "ui-primitive",
+        "level": "L1",
+        "direct_spec": false,
+        "leaves": {
+          "skia": "verified",
+          "web": "verified"
+        },
+        "disposition": "implement",
+        "summary": "Native button (`nv.button`) and unstyled pressable (`nv.pressable`) schemas, `BUTTON_POLICY`, `ButtonMeasureHook`, Web (`ButtonWebSystem`, `PressableWebSystem`), Skia (`ButtonSkiaSystem`), and `nativeview-ui` `Pressable` / `NativeButton`.",
+        "gaps": [
+          "Native OS leaves (Apple/SwiftUI, Android/Compose, GTK, Qt, Windows, Dart/Flutter) remain open for Slice 2."
+        ]
+      },
+      {
         "id": "camera",
         "category": "media",
         "level": "L2",

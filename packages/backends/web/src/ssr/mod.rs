@@ -23,7 +23,9 @@ use crate::html::{
 use crate::ssr_stream::{AncestorTag, StreamShellState};
 use crate::streaming::StreamingError;
 use crate::stylesheet::StyleSheetCache;
-use crate::table_system::{ssr_attrs_has_non_empty_href, write_core_ssr_attrs};
+use crate::table_system::{
+    ssr_attrs_has_non_empty_href, write_core_ssr_attrs, write_plugin_ssr_attrs,
+};
 use crate::WebBackend;
 
 /// Output produced by [`WebBackend::render_ssr`].
@@ -276,12 +278,7 @@ impl WebBackend {
         // sees plugin-supplied `href="..."` on `<a>` with zero module coupling.
         let id_scope = self.id_scope.as_deref();
         let plugin_attrs_start = out.len();
-        let attrs_mask = active & registry.ssr_attrs_mask();
-        if attrs_mask != 0 {
-            registry.for_each_in_mask(attrs_mask, |sys| {
-                sys.write_ssr_attrs(store, id, id_scope, out);
-            });
-        }
+        write_plugin_ssr_attrs(registry, store, id, active, id_scope, out);
         let has_href = tag.eq_ignore_ascii_case("a")
             && ssr_attrs_has_non_empty_href(&out[plugin_attrs_start..]);
 

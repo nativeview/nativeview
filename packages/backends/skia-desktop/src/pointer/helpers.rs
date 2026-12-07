@@ -29,7 +29,7 @@ pub fn cursor_kind_to_winit(kind: CursorKind) -> CursorIcon {
 }
 
 #[inline]
-pub(crate) fn mouse_button_code(button: MouseButton) -> u8 {
+pub(crate) fn pointer_btn_code(button: MouseButton) -> u8 {
     match button {
         MouseButton::Left => 0,
         MouseButton::Middle => 1,
@@ -41,7 +41,7 @@ pub(crate) fn mouse_button_code(button: MouseButton) -> u8 {
 }
 
 #[inline]
-pub(crate) fn button_mask(button: u8) -> u16 {
+pub(crate) fn pointer_btn_mask(button: u8) -> u16 {
     match button {
         0 => 1 << 0,
         1 => 1 << 2,

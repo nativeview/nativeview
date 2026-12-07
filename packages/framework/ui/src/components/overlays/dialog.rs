@@ -286,10 +286,10 @@ pub fn Dialog(
                     OptTextProp::default(),
                     OptTextProp::default(),
                 );
-                crate::components::actions::ButtonPressable::builder()
+                crate::components::actions::Pressable::builder()
                     .test_id(cbtn)
                     .with(cinv)
-                    .nv_style(make_trigger_style)
+                    .nv_style(OptProp::Derived(Box::new(move || Some(make_trigger_style()))))
                     .on_press(dismiss)
                     .children(
                         Text(move || close_copy.get().unwrap_or(Cow::Borrowed("")))
@@ -392,11 +392,11 @@ pub fn Dialog(
                     OptTextProp::default(),
                     OptTextProp::default(),
                 );
-                let mut pb = crate::components::actions::ButtonPressable::builder()
+                let mut pb = crate::components::actions::Pressable::builder()
                     .id(tid.clone())
                     .test_id(tid)
                     .with(tinv)
-                    .nv_style(make_trigger_style)
+                    .nv_style(OptProp::Derived(Box::new(move || Some(make_trigger_style()))))
                     .children(
                         Text(move || trigger_copy.get().unwrap_or(Cow::Borrowed("")))
                             .style(make_trigger_text_style),

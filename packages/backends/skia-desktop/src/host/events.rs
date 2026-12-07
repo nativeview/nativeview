@@ -13,7 +13,7 @@ use winit::window::WindowId;
 use crate::host_bridge::DesktopCloseAction;
 use crate::multi_window::{SurfaceWindow, WindowPresenter};
 use crate::physical_size::{apply_physical_size, scale_change_extent, Extent, ScaleReconcile};
-use crate::pointer::mouse_button_code;
+use crate::pointer::pointer_btn_code;
 use crate::window::DesktopWindowHost;
 use crate::DesktopApp;
 
@@ -276,7 +276,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     match sw.session.handle_pointer_down_logical(
                         x,
                         y,
-                        mouse_button_code(button),
+                        pointer_btn_code(button),
                         mods,
                     ) {
                         Ok(true) => {
@@ -311,7 +311,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     match sw.session.handle_pointer_up_logical_ex(
                         x,
                         y,
-                        mouse_button_code(button),
+                        pointer_btn_code(button),
                         mods,
                     ) {
                         Ok(true) => {
