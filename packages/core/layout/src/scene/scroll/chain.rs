@@ -13,7 +13,7 @@ use super::engine::{
     ScrollInputKind, ScrollTimestampMs, ScrollTouchPhase,
 };
 use super::extent::compute_scroll_content_size;
-use super::{ScrollChainOutcome, scroll_axes_allow};
+use super::ScrollChainOutcome;
 
 /// Appends `id` to `buf` if not already present (O(n) deduplication for tiny dirty lists).
 #[inline]
@@ -67,7 +67,7 @@ impl<L: StoreLayoutEngine> ScrollBoundsLookup for SceneScrollBounds<'_, L> {
             id,
         )
         .unwrap_or((rect.width, rect.height));
-        let (allow_x, allow_y) = scroll_axes_allow(store, id);
+        let (allow_x, allow_y) = cascade.scroll_axes_allow(store, id);
         let max_x = if allow_x {
             (cw - rect.width).max(0.0)
         } else {
@@ -79,6 +79,11 @@ impl<L: StoreLayoutEngine> ScrollBoundsLookup for SceneScrollBounds<'_, L> {
             0.0
         };
         Some((rect.width.max(1.0), rect.height.max(1.0), max_x, max_y))
+    }
+
+    #[inline]
+    fn scroll_axes_allow(&self, store: &NodeStore, id: NodeId) -> (bool, bool) {
+        cascade_of(self.layout, self.interaction).scroll_axes_allow(store, id)
     }
 
     #[inline]
@@ -158,7 +163,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 && let Some((vw, vh, max_x, max_y)) = self.scroll_bounds(store, id)
                 && let Some(sc) = store.try_row::<Scroll>(id)
             {
-                let allow_axes = scroll_axes_allow(store, id);
+                let allow_axes = self.scroll_axes_allow(store, id);
                 let overscroll_behavior = (sc.overscroll_behavior_x(), sc.overscroll_behavior_y());
                 let offset = self.scroll.get(id);
                 let ctx = ScrollContainerCtx {
@@ -312,7 +317,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 && let Some(sc) = store.try_row::<Scroll>(id)
                 && let Some((_, _, max_x, max_y)) = self.scroll_bounds(store, id)
             {
-                let (ax, ay) = scroll_axes_allow(store, id);
+                let (ax, ay) = self.scroll_axes_allow(store, id);
                 let (ox, oy) = self.scroll.get(id);
                 if (ax && wants(dx, ox, max_x)) || (ay && wants(dy, oy, max_y)) {
                     return true;

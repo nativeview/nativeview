@@ -5,7 +5,7 @@ mod engine_impl;
 
 use nativeview_layout::{
     MAX_TREE_DEPTH, ScrollBoundsLookup, ScrollContainerCtx, ScrollInputKind, ScrollOffsets,
-    ScrollTimestampMs, ScrollTouchPhase, scroll_axes_allow,
+    ScrollTimestampMs, ScrollTouchPhase,
 };
 use nativeview_store::{NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{OverscrollBehavior, Scroll};
@@ -407,7 +407,7 @@ impl<B: ScrollBehavior> PooledScrollPhysics<B> {
                 && store.has::<Scroll>(id)
                 && let Some((_, _, max_x, max_y)) = bounds.scroll_bounds(store, id)
             {
-                let (allow_x, allow_y) = scroll_axes_allow(store, id);
+                let (allow_x, allow_y) = bounds.scroll_axes_allow(store, id);
                 let (cx, cy) = scroll.get(id);
                 let (allow, cur_v, max_v) = if is_y {
                     (allow_y, cy, max_y)

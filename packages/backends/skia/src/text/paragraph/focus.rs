@@ -422,8 +422,10 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         inline_id: NodeId,
     ) -> Option<LayoutRect> {
         let para_rect = self.visual_rect_of(store, paragraph_id)?;
-        let (cl, ct, cr, _) =
-            nativeview_layout::paragraph_content_insets(store, paragraph_id, para_rect.width);
+        let (cl, ct, cr, _) = self
+            .layout_tree
+            .scene()
+            .paragraph_content_insets(store, paragraph_id, para_rect.width);
         let content_w = (para_rect.width - cl - cr).max(0.0);
         let paras = self.layout_tree.scene().paragraphs()?;
         let view = paras.paragraph_view(store, paragraph_id)?;

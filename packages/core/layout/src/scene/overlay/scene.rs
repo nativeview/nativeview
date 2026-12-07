@@ -436,7 +436,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         // Unanchored overlay: center modals when no explicit inset overrides are set; resolve
         // explicit viewport insets (`inset_bottom: 0`, `inset_left: 0`, `inset_right: 0`, …)
         // directly against the viewport so bottom sheets & corner overlays dock identically to Web.
-        let layout = store.try_row::<NvLayout>(id);
+        let l = self.style_cascade().overlay_box_layout(store, id);
         let resolve_len = |len: nativeview_store::Length, ref_size: f32| -> Option<f32> {
             let v = len.value();
             if !v.is_finite() {
@@ -450,63 +450,52 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 None
             }
         };
-        let (inset_top, inset_right, inset_bottom, inset_left) =
-            layout.as_ref().map_or((None, None, None, None), |l| {
-                (
-                    resolve_len(l.inset_top(), vp_h),
-                    resolve_len(l.inset_right(), vp_w),
-                    resolve_len(l.inset_bottom(), vp_h),
-                    resolve_len(l.inset_left(), vp_w),
-                )
-            });
+        let (inset_top, inset_right, inset_bottom, inset_left) = (
+            resolve_len(l.inset_top, vp_h),
+            resolve_len(l.inset_right, vp_w),
+            resolve_len(l.inset_bottom, vp_h),
+            resolve_len(l.inset_left, vp_w),
+        );
         let has_explicit_inset = inset_top.is_some()
             || inset_right.is_some()
             || inset_bottom.is_some()
             || inset_left.is_some();
 
-        let mut w = layout
-            .as_ref()
-            .and_then(|l| {
-                l.width()
-                    .is_percent()
-                    .then(|| resolve_len(l.width(), vp_w))
-                    .flatten()
-            })
+        let mut w = l
+            .width
+            .is_percent()
+            .then(|| resolve_len(l.width, vp_w))
+            .flatten()
             .map_or(base_rect.width, |pw| pw.max(0.0));
-        let mut h = layout
-            .as_ref()
-            .and_then(|l| {
-                l.height()
-                    .is_percent()
-                    .then(|| resolve_len(l.height(), vp_h))
-                    .flatten()
-            })
+        let mut h = l
+            .height
+            .is_percent()
+            .then(|| resolve_len(l.height, vp_h))
+            .flatten()
             .map_or(base_rect.height, |ph| ph.max(0.0));
         if has_explicit_inset {
             if let (Some(lv), Some(rv)) = (inset_left, inset_right)
-                && layout.as_ref().is_none_or(|l| l.width().is_auto())
+                && l.width.is_auto()
             {
                 w = (vp_w - lv - rv).max(0.0);
             }
             if let (Some(tv), Some(bv)) = (inset_top, inset_bottom)
-                && layout.as_ref().is_none_or(|l| l.height().is_auto())
+                && l.height.is_auto()
             {
                 h = (vp_h - tv - bv).max(0.0);
             }
         }
-        if let Some(ref l) = layout {
-            if let Some(min_w) = resolve_len(l.min_width(), vp_w) {
-                w = w.max(min_w.max(0.0));
-            }
-            if let Some(max_w) = resolve_len(l.max_width(), vp_w) {
-                w = w.min(max_w.max(0.0));
-            }
-            if let Some(min_h) = resolve_len(l.min_height(), vp_h) {
-                h = h.max(min_h.max(0.0));
-            }
-            if let Some(max_h) = resolve_len(l.max_height(), vp_h) {
-                h = h.min(max_h.max(0.0));
-            }
+        if let Some(min_w) = resolve_len(l.min_width, vp_w) {
+            w = w.max(min_w.max(0.0));
+        }
+        if let Some(max_w) = resolve_len(l.max_width, vp_w) {
+            w = w.min(max_w.max(0.0));
+        }
+        if let Some(min_h) = resolve_len(l.min_height, vp_h) {
+            h = h.max(min_h.max(0.0));
+        }
+        if let Some(max_h) = resolve_len(l.max_height, vp_h) {
+            h = h.min(max_h.max(0.0));
         }
         if opts.contains(OverlayFlags::AUTO_SIZE)
             || opts.contains(OverlayFlags::SHIFT)

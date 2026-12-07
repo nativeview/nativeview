@@ -91,7 +91,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 let p_rect = self.layout.layout_of(pid)?;
                 let para = paras.paragraph_view(store, pid)?;
                 let (cl, ct, cr, _) =
-                    crate::paragraph_content_insets(store, pid, p_rect.width);
+                    self.paragraph_content_insets(store, pid, p_rect.width);
                 let cw = (p_rect.width - cl - cr).max(0.0);
                 let (rx, ry, rw, rh) =
                     self.text_measurer()

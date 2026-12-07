@@ -11,7 +11,7 @@ use nativeview_layout::{
 };
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{
-    FontStyle, OverflowWrap, TextAlign, VerticalAlign, Visual, WhiteSpace, WordBreak,
+    FontStyle, OverflowWrap, TextAlign, VerticalAlign, WhiteSpace, WordBreak,
 };
 
 use crate::chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
@@ -377,7 +377,7 @@ pub fn build_oracle_paragraph_op<L: StoreLayoutEngine, H: CompositorFrameHooks>(
 ) -> Option<crate::PaintOp> {
     let para =
         build_oracle_paragraph(store, layout_scene, focused_node, frame_hooks, id, resolved_text)?;
-    let (cl, ct, cr, cb) = nativeview_layout::paragraph_content_insets(store, id, rect.width);
+    let (cl, ct, cr, cb) = layout_scene.paragraph_content_insets(store, id, rect.width);
     let content_rect = nativeview_engine::LayoutRect {
         x: rect.x + cl,
         y: rect.y + ct,
@@ -457,9 +457,9 @@ impl CompositorScene {
             }
             let radius = style.border_radius.max(0.0);
             let has_shadows = env
-                .store
-                .try_row::<Visual>(id)
-                .is_some_and(|v| !v.box_shadows().is_none());
+                .layout_scene
+                .effective_box_shadows_res(env.store, id)
+                .is_some();
             if env.frame_hooks.overrides_text_color(id)
                 || role.clips_children != self.props.clips[cidx.index()].clips_children
                 || self.props.clips[cidx.index()].radius.to_bits() != radius.to_bits()

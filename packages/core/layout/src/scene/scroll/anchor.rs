@@ -18,7 +18,7 @@ use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::super::LaidOutScene;
 use super::super::style_cascade::StackingStyle;
-use super::{ScrollOffsets, scroll_axes_allow};
+use super::ScrollOffsets;
 use nativeview_tables::semantics::is_subtree_closed_overlay;
 
 const ANCHOR_AXIS_X: u8 = 1 << 0;
@@ -157,7 +157,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if sc.overflow_anchor() == OverflowAnchor::None {
                 continue;
             }
-            let (allow_x, allow_y) = scroll_axes_allow(store, container);
+            let (allow_x, allow_y) = self.scroll_axes_allow(store, container);
             let scrolled_x = allow_x && sx > 0.5;
             let scrolled_y = allow_y && sy > 0.5;
             if !scrolled_x && !scrolled_y {

@@ -140,6 +140,7 @@ fn scene_consumers_read_style_only_through_the_cascade() {
     ];
     /// Scene consumers: base-only `display` reads are forbidden here.
     const SCENE_CONSUMERS: &[&str] = &[
+        "packages/core/compositor/src/",
         "packages/core/layout/src/scene/",
         "packages/core/engine/src/",
         "packages/backends/headless/src/",
@@ -173,15 +174,6 @@ fn scene_consumers_read_style_only_through_the_cascade() {
         ("packages/core/layout/src/scene/snapshot.rs", 1),
         // Background fill: cascade visit first, base row only when no patch set it (`effective_background_fill_res`).
         ("packages/core/layout/src/scene/interaction.rs", 1),
-        // BACKLOG (base-row style bypasses): box shadows, paragraph insets, overlay insets,
-        // scroll-axis overflow, text-input padding.
-        ("packages/backends/skia/src/retained/oracle/display_list.rs", 1),
-        ("packages/backends/skia/src/retained/emit/mod.rs", 1),
-        ("packages/backends/skia/src/retained/paragraph_arena.rs", 1),
-        ("packages/core/layout/src/scene/hit/helpers.rs", 2),
-        ("packages/core/layout/src/scene/overlay/scene.rs", 1),
-        ("packages/core/layout/src/scene/scroll/mod.rs", 1),
-        ("packages/backends/skia/src/text/input.rs", 1),
     ];
     const BASE_ROW_READS: &[&str] = &[
         "try_row::<Layout>",

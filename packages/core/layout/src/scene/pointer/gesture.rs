@@ -146,7 +146,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     touch_action &= i.touch_action();
                 }
                 if store.has::<Scroll>(cur) {
-                    let two_d = crate::scene::scroll_axes_allow(store, cur) == (true, true);
+                    let two_d = self.scroll_axes_allow(store, cur) == (true, true);
                     scroll = Some((rank, touch_action.pan_axes(), two_d));
                 }
             }

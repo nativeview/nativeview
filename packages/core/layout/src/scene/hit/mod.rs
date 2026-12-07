@@ -19,7 +19,7 @@ use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 pub(crate) mod helpers;
 mod walk;
 
-use helpers::{bubble_dom_ancestors, paragraph_content_insets};
+use helpers::bubble_dom_ancestors;
 use walk::PlanHitWalk;
 use super::stacking::{SceneStackingStyleSource, StackingPlan};
 use super::LaidOutScene;
@@ -168,7 +168,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     ) -> Option<NodeId> {
         let para = self.paragraphs()?.paragraph_view(store, para_id)?;
         let rect = self.layout.layout_of(para_id)?;
-        let (cl, _, cr, _) = paragraph_content_insets(store, para_id, rect.width);
+        let (cl, _, cr, _) = self.paragraph_content_insets(store, para_id, rect.width);
         let content_w = (rect.width - cl - cr).max(0.0);
         self.text_measurer()
             .hit_test_paragraph(&para, content_w, local_x, local_y)

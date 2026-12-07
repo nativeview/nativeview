@@ -14,7 +14,7 @@ use nativeview_layout::{
 use nativeview_store::{NodeStore, Rgba};
 use nativeview_tables::tables::{
     is_translucent_opacity, BackgroundFillRes, BoxShadows, OutlineOuterBox, Overlay, Scroll,
-    TextContent, Visual,
+    TextContent,
 };
 
 use nativeview_compositor::{
@@ -509,10 +509,9 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         }
         let radius = style.border_radius.max(0.0);
         let shadow_view = self
-            .store
-            .try_row::<Visual>(id)
-            .map(|v| v.box_shadows())
-            .filter(|rid| !rid.is_none())
+            .layout_tree
+            .scene()
+            .effective_box_shadows_res(self.store, id)
             .and_then(|rid| self.store.resource::<BoxShadows>(rid));
 
         if phase != ItemPaintPhase::FgOnly {

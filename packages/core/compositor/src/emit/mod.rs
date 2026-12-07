@@ -3,7 +3,7 @@
 use nativeview_abi::{xxh64, ColorRgba, NodeId};
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{
-    paragraph_content_insets, paragraph_runs, paragraph_text_str, LaidOutScene,
+    paragraph_runs, paragraph_text_str, LaidOutScene,
     StackingStyleSource, StoreLayoutEngine,
 };
 use nativeview_store::{NodeStore, Rgba};
@@ -225,10 +225,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         }
 
         let shadow_view = self
-            .store
-            .try_row::<Visual>(id)
-            .map(|v| v.box_shadows())
-            .filter(|rid| !rid.is_none())
+            .layout_scene
+            .effective_box_shadows_res(self.store, id)
             .and_then(|rid| self.store.resource::<BoxShadows>(rid));
 
         // Emit into `ops_scratch` by swapping with `ops`, then overwrite the chunk's prior slot
@@ -344,7 +342,8 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                         has_focused,
                         text_color_hooked,
                     ) {
-                        let (cl, ct, cr, cb) = paragraph_content_insets(self.store, id, width);
+                        let (cl, ct, cr, cb) =
+                            self.layout_scene.paragraph_content_insets(self.store, id, width);
                         let content_rect = LayoutRect {
                             x: cl,
                             y: ct,

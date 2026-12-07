@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::{Overflow, Scroll, ScrollAxes, Visual};
+use nativeview_tables::tables::Scroll;
 
 use crate::StoreLayoutEngine;
 
@@ -32,23 +32,6 @@ const EMPTY_SEQ_SLOT: SeqSlot = SeqSlot {
     node: NodeId::NULL,
     seq: 0,
 };
-
-/// Returns `(allow_x, allow_y)` permitted scroll axes for `id`.
-#[inline]
-pub fn scroll_axes_allow(store: &NodeStore, id: NodeId) -> (bool, bool) {
-    match store.try_row::<Scroll>(id).map(|s| s.axes()) {
-        Some(ScrollAxes::Vertical) => (false, true),
-        Some(ScrollAxes::Horizontal) => (true, false),
-        Some(ScrollAxes::Both) => (true, true),
-        Some(ScrollAxes::None) => (false, false),
-        None => store.try_row::<Visual>(id).map_or((false, false), |v| {
-            (
-                matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto),
-                matches!(v.overflow_y(), Overflow::Scroll | Overflow::Auto),
-            )
-        }),
-    }
-}
 
 /// Summary outcome of [`LaidOutScene::apply_scroll_chain`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -346,7 +329,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let (cw, ch) = self
             .scroll_content_size(store, id)
             .unwrap_or((rect.width, rect.height));
-        let (allow_x, allow_y) = scroll_axes_allow(store, id);
+        let (allow_x, allow_y) = self.scroll_axes_allow(store, id);
         let max_x = if allow_x {
             (cw - rect.width).max(0.0)
         } else {
@@ -398,7 +381,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         cw: f32,
         ch: f32,
     ) -> (f32, f32, bool) {
-        let (allow_x, allow_y) = scroll_axes_allow(store, node_id);
+        let (allow_x, allow_y) = self.scroll_axes_allow(store, node_id);
         let max_x = if allow_x { (cw - vw).max(0.0) } else { 0.0 };
         let max_y = if allow_y { (ch - vh).max(0.0) } else { 0.0 };
         self.set_scroll_offset_clamped_max(node_id, x, y, max_x, max_y)
@@ -550,7 +533,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let (cw, ch) = self
             .scroll_content_size(store, id)
             .unwrap_or((rect.width, rect.height));
-        let (allow_x, allow_y) = scroll_axes_allow(store, id);
+        let (allow_x, allow_y) = self.scroll_axes_allow(store, id);
         let max_x = if allow_x {
             (cw - rect.width).max(0.0)
         } else {

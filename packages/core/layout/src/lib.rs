@@ -68,8 +68,7 @@ pub use scene::{
     classify_node_sc_with_parent_display, compute_scroll_content_size, default_px_per_line,
     for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip, layout_snapshot_of,
     scrollbar_thumb_drag_offset, scrollbar_thumbs, SCROLLBAR_THUMB_COLOR,
-    normalize_shift_wheel, paragraph_content_insets, push_unique_node, resolve_node_sc_state,
-    scroll_axes_allow, visual_snapshot_of,
+    normalize_shift_wheel, push_unique_node, resolve_node_sc_state, visual_snapshot_of,
 };
 pub use taffy_store::TaffyStoreLayout;
 pub use taffy_store::responsive::text::ResponsiveTextEnv;

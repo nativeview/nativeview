@@ -12,7 +12,7 @@ use nativeview_tables::transform::Transform2D;
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::super::LaidOutScene;
-use super::helpers::{HitFrame, HitStack, paragraph_content_insets, point_in_text_foreground};
+use super::helpers::{HitFrame, HitStack, point_in_text_foreground};
 use super::super::stacking::{ClipScrollIdx, ScopeIdx, ScopeKind, StackingPlan};
 
 const MAX_INLINE_CLIP_CHAIN: usize = 64;
@@ -227,7 +227,7 @@ impl<L: StoreLayoutEngine, T: Fn(NodeId, Option<Transform2D>) -> Option<Transfor
         };
         let wx = rect.x + offset.0 + delta.0;
         let wy = rect.y + offset.1 + delta.1;
-        let (cl, ct, cr, _) = paragraph_content_insets(self.store, id, rect.width);
+        let (cl, ct, cr, _) = self.scene.paragraph_content_insets(self.store, id, rect.width);
         let lx = point.0 - wx - cl;
         let ly = point.1 - wy - ct;
         let cw = (rect.width - cl - cr).max(0.0);

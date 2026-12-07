@@ -230,6 +230,32 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         (layout, paint_of_box(store, id, visual))
     }
 
+    /// Resolves the effective `BoxShadows` resource id for `id`, respecting responsive and
+    /// state-rule patches.
+    #[inline]
+    pub fn effective_box_shadows_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
+        self.style_cascade().box_shadows_res(store, id)
+    }
+
+    /// Resolves the effective `(left, top, right, bottom)` paragraph content insets
+    /// (`padding + border_width`) at width `box_w` through the full style cascade.
+    #[inline]
+    pub fn paragraph_content_insets(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        box_w: f32,
+    ) -> (f32, f32, f32, f32) {
+        self.style_cascade()
+            .paragraph_content_insets(store, id, box_w)
+    }
+
+    /// Resolves `(allow_x, allow_y)` permitted scroll axes for `id` through the full style cascade.
+    #[inline]
+    pub fn scroll_axes_allow(&self, store: &NodeStore, id: NodeId) -> (bool, bool) {
+        self.style_cascade().scroll_axes_allow(store, id)
+    }
+
     /// Resolves the effective `BackgroundFillRes` resource id for `id`, respecting responsive and
     /// state-rule patches (including solid `background` overrides clearing a base gradient).
     #[inline]

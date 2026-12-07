@@ -6,15 +6,15 @@
 //! `TopLayerIndex` with the committed ones (`DisplayEnv`).
 
 use nativeview_engine::InteractionTracker;
-use nativeview_store::{NodeId, NodeStore, NvTable, Prop, RowPatchView, ScalarField};
+use nativeview_store::{Length, NodeId, NodeStore, NvTable, Prop, ResourceId, RowPatchView, ScalarField};
 use nativeview_tables::interaction::visit_state_rules_in_cascade;
 use nativeview_tables::media::{ConditionalTier, cascade_display};
 use nativeview_tables::semantics::SemanticStyleOracle;
 use nativeview_tables::snapshots::transform_from_patch_view;
 use nativeview_tables::tables::{
     ContainerType, Direction, Display, GridItem, GridLayout, Interaction, Isolation, Layout,
-    LayoutRef, Overflow, Position, StateRules, StateRulesView, Transform as TransformTable,
-    Typography, Visibility, Visual, is_closed_overlay,
+    LayoutRef, Overflow, Position, Scroll, ScrollAxes, StateRules, StateRulesView,
+    Transform as TransformTable, Typography, Visibility, Visual, is_closed_overlay,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -85,6 +85,21 @@ pub(crate) struct StackingStyle {
     pub(crate) visibility: Option<Visibility>,
     pub(crate) overflow_x: Option<Overflow>,
     pub(crate) overflow_y: Option<Overflow>,
+}
+
+/// Cascaded box-sizing and viewport-inset fields for unanchored top-layer overlays.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct OverlayBoxLayout {
+    pub(crate) inset_top: Length,
+    pub(crate) inset_right: Length,
+    pub(crate) inset_bottom: Length,
+    pub(crate) inset_left: Length,
+    pub(crate) width: Length,
+    pub(crate) height: Length,
+    pub(crate) min_width: Length,
+    pub(crate) max_width: Length,
+    pub(crate) min_height: Length,
+    pub(crate) max_height: Length,
 }
 
 impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
@@ -260,6 +275,138 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         } else {
             Direction::Inherit
         }
+    }
+
+    /// Effective `Visual::BOX_SHADOWS` resource id through the full cascade (`None` when unset).
+    #[inline]
+    pub fn box_shadows_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
+        let mut patched: Option<ResourceId> = None;
+        self.visit(store, id, |_, pv| {
+            if let Some(rid) = pv.get_res_id(Visual::BOX_SHADOWS) {
+                patched = Some(rid);
+            }
+        });
+        let rid = patched.unwrap_or_else(|| {
+            if store.is_live(id) {
+                store.row::<Visual>(id).box_shadows()
+            } else {
+                ResourceId::NONE
+            }
+        });
+        (!rid.is_none()).then_some(rid)
+    }
+
+    /// Effective `(left, top, right, bottom)` content insets (`padding + border_width`) of
+    /// paragraph box `id` at width `box_w`, folding `@media` / `@container` / state overrides.
+    #[inline]
+    pub fn paragraph_content_insets(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        box_w: f32,
+    ) -> (f32, f32, f32, f32) {
+        let (mut bw, mut pl, mut pt, mut pr, mut pb) = if store.is_live(id) {
+            let v = store.row::<Visual>(id);
+            let l = store.row::<Layout>(id);
+            (
+                v.border_width(),
+                l.padding_left(),
+                l.padding_top(),
+                l.padding_right(),
+                l.padding_bottom(),
+            )
+        } else {
+            (0.0, Length::ZERO, Length::ZERO, Length::ZERO, Length::ZERO)
+        };
+        self.visit(store, id, |_, pv| {
+            if let Some(v) = pv.get_prop(Visual::BORDER_WIDTH) {
+                bw = v;
+            }
+            if let Some(v) = pv.get_prop(Layout::PADDING_LEFT) {
+                pl = v;
+            }
+            if let Some(v) = pv.get_prop(Layout::PADDING_TOP) {
+                pt = v;
+            }
+            if let Some(v) = pv.get_prop(Layout::PADDING_RIGHT) {
+                pr = v;
+            }
+            if let Some(v) = pv.get_prop(Layout::PADDING_BOTTOM) {
+                pb = v;
+            }
+        });
+        let bw = if bw.is_finite() && bw > 0.0 { bw } else { 0.0 };
+        let res = |len: Length| len.resolve(box_w).unwrap_or(0.0).max(0.0);
+        (res(pl) + bw, res(pt) + bw, res(pr) + bw, res(pb) + bw)
+    }
+
+    /// Effective `(allow_x, allow_y)` permitted scroll axes for `id`, folding `Scroll::AXES` and
+    /// `Visual::OVERFLOW_{X,Y}` through the cascade.
+    #[inline]
+    pub fn scroll_axes_allow(&self, store: &NodeStore, id: NodeId) -> (bool, bool) {
+        let mut axes = store.try_row::<Scroll>(id).map(|s| s.axes());
+        let (mut ox, mut oy) = if store.is_live(id) {
+            let v = store.row::<Visual>(id);
+            (v.overflow_x(), v.overflow_y())
+        } else {
+            (Overflow::Visible, Overflow::Visible)
+        };
+        self.visit(store, id, |_, pv| {
+            if let Some(a) = pv.get_prop(Scroll::AXES) {
+                axes = Some(a);
+            }
+            if let Some(x) = pv.get_prop(Visual::OVERFLOW_X) {
+                ox = x;
+            }
+            if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) {
+                oy = y;
+            }
+        });
+        match axes {
+            Some(ScrollAxes::Vertical) => (false, true),
+            Some(ScrollAxes::Horizontal) => (true, false),
+            Some(ScrollAxes::Both) => (true, true),
+            Some(ScrollAxes::None) => (false, false),
+            None => (
+                matches!(ox, Overflow::Scroll | Overflow::Auto),
+                matches!(oy, Overflow::Scroll | Overflow::Auto),
+            ),
+        }
+    }
+
+    /// Effective viewport-sizing box fields of an unanchored overlay, folded through the cascade.
+    #[inline]
+    pub(crate) fn overlay_box_layout(&self, store: &NodeStore, id: NodeId) -> OverlayBoxLayout {
+        let mut out = if store.is_live(id) {
+            let l = store.row::<Layout>(id);
+            OverlayBoxLayout {
+                inset_top: l.inset_top(),
+                inset_right: l.inset_right(),
+                inset_bottom: l.inset_bottom(),
+                inset_left: l.inset_left(),
+                width: l.width(),
+                height: l.height(),
+                min_width: l.min_width(),
+                max_width: l.max_width(),
+                min_height: l.min_height(),
+                max_height: l.max_height(),
+            }
+        } else {
+            OverlayBoxLayout::default()
+        };
+        self.visit(store, id, |_, pv| {
+            if let Some(v) = pv.get_prop(Layout::INSET_TOP) { out.inset_top = v; }
+            if let Some(v) = pv.get_prop(Layout::INSET_RIGHT) { out.inset_right = v; }
+            if let Some(v) = pv.get_prop(Layout::INSET_BOTTOM) { out.inset_bottom = v; }
+            if let Some(v) = pv.get_prop(Layout::INSET_LEFT) { out.inset_left = v; }
+            if let Some(v) = pv.get_prop(Layout::WIDTH) { out.width = v; }
+            if let Some(v) = pv.get_prop(Layout::HEIGHT) { out.height = v; }
+            if let Some(v) = pv.get_prop(Layout::MIN_WIDTH) { out.min_width = v; }
+            if let Some(v) = pv.get_prop(Layout::MAX_WIDTH) { out.max_width = v; }
+            if let Some(v) = pv.get_prop(Layout::MIN_HEIGHT) { out.min_height = v; }
+            if let Some(v) = pv.get_prop(Layout::MAX_HEIGHT) { out.max_height = v; }
+        });
+        out
     }
 
     /// Resolved inherited layout direction (`true` = RTL, `false` = LTR) of `id`, walking
