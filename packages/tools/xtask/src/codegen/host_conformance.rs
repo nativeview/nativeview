@@ -1,21 +1,34 @@
 //! Evaluates the host conformance spec (`nativeview-host-conformance`,
-//! [INV:host-conformance-single-source]) into the plain data `nativeview-codegen` renders for the C++
-//! and Java host runners. Nothing here decides a verdict.
+//! [INV:host-conformance-single-source]) into the plain data `nativeview-codegen` renders for the C++,
+//! Java, and JS host runners. Nothing here decides a verdict.
 
-use nativeview_abi::NodeId;
+use std::mem::size_of;
+
+use nativeview_abi::table::{NV_ROW_INDEX_PAGE_LEN, NvTableView};
+use nativeview_abi::{
+    Key64, NodeId, NvLayoutRect, NvNodeRow, NvOverlayItem, NvParagraphSpan, NvSceneFact,
+    NvSceneView, NvScrollOffset, NvTextRun, SceneFact, SurfaceId,
+};
+use nativeview_codec::ByteWriter;
 use nativeview_codegen::{ConformanceCase, ConformanceCheck, HostConformanceVectors};
+use nativeview_engine::Viewport;
 use nativeview_host_conformance::{Check, FRAME_TOLERANCE, Host, PIXEL_TOLERANCE, SKIPS, WATCHED_EVENTS, cases};
+use nv_runtime::SurfaceRuntime;
 
 pub(crate) fn host_conformance_vectors() -> HostConformanceVectors {
     HostConformanceVectors {
         cases: cases()
             .into_iter()
-            .map(|c| ConformanceCase {
-                name: c.name,
-                width: c.viewport.0,
-                height: c.viewport.1,
-                checks: c.checks.iter().map(flatten).collect(),
-                frames: c.frames,
+            .map(|c| {
+                let packed_jni_frames = pack_case_jni_frames(c.viewport.0, c.viewport.1, &c.frames);
+                ConformanceCase {
+                    name: c.name,
+                    width: c.viewport.0,
+                    height: c.viewport.1,
+                    checks: c.checks.iter().map(flatten).collect(),
+                    frames: c.frames,
+                    packed_jni_frames,
+                }
             })
             .collect(),
         skips: SKIPS.iter().map(|s| (s.host.id(), s.case, s.reason)).collect(),
@@ -24,6 +37,136 @@ pub(crate) fn host_conformance_vectors() -> HostConformanceVectors {
         pixel_tolerance: PIXEL_TOLERANCE,
         watched_events: WATCHED_EVENTS.iter().map(|&e| e as u32).collect(),
     }
+}
+
+/// Runs `frames` through a real `SurfaceRuntime` and packs each acquired `NvSceneView` into the
+/// exact `NvJniFrame` `(header, slabs)` order using `nativeview-codec::ByteWriter`.
+fn pack_case_jni_frames(width: f32, height: f32, frames: &[Vec<u8>]) -> Vec<Vec<u8>> {
+    let mut rt = SurfaceRuntime::new(SurfaceId::ROOT, Viewport { width, height, scale_factor: 1.0 });
+    frames
+        .iter()
+        .map(|frame| {
+            rt.submit_nv02(frame).expect("conformance NV02 frame submits cleanly to SurfaceRuntime");
+            let guard = rt.acquire_scene().expect("conformance SurfaceRuntime scene acquires cleanly");
+            encode_jni_scene_view(guard.view())
+        })
+        .collect()
+}
+
+/// # Safety
+/// `ptr` must be valid for `count` contiguous `T` elements (or `count == 0`).
+unsafe fn raw_bytes<'a, T>(ptr: *const T, count: usize) -> &'a [u8] {
+    if ptr.is_null() || count == 0 {
+        return &[];
+    }
+    let len = count.checked_mul(size_of::<T>()).expect("slab byte length overflow");
+    // SAFETY: caller holds `SceneReadGuard` keeping the published `NvSceneView` slabs immutable.
+    unsafe { core::slice::from_raw_parts(ptr.cast::<u8>(), len) }
+}
+
+fn encode_jni_scene_view(v: &NvSceneView) -> Vec<u8> {
+    let tables_n = v.table_count as usize;
+    let tables: &[NvTableView] = if v.tables.is_null() || tables_n == 0 {
+        &[]
+    } else {
+        // SAFETY: `v` comes from a live `SceneReadGuard` with `table_count` contiguous `NvTableView`s.
+        unsafe { core::slice::from_raw_parts(v.tables, tables_n) }
+    };
+    let facts: &[NvSceneFact] = if v.facts.is_null() || v.fact_count == 0 {
+        &[]
+    } else {
+        // SAFETY: `v` carries `fact_count` contiguous `NvSceneFact`s for the guard's lifetime.
+        unsafe { core::slice::from_raw_parts(v.facts, v.fact_count as usize) }
+    };
+
+    let mut header = Vec::with_capacity(16 + tables_n * 8);
+    header.extend_from_slice(&[
+        v.schema_hash as i64,
+        v.frame_id as i64,
+        i64::from(v.node_capacity),
+        i64::from(v.dirty_count),
+        i64::from(v.moved_count),
+        i64::from(v.removed_count),
+        i64::from(v.text_slab_len),
+        i64::from(v.children_slab_len),
+        i64::from(v.table_count),
+        i64::from(v.scroll_count),
+        i64::from(v.scene_epoch),
+        i64::from(v.dirty_resource_count),
+        i64::from(v.paragraph_count),
+        i64::from(v.paragraph_run_count),
+        i64::from(v.paragraph_text_len.raw()),
+        i64::from(v.overlay_count),
+    ]);
+    for tv in tables {
+        let key = ((u64::from(tv.key_hi)) << 32) | u64::from(tv.key_lo);
+        header.extend_from_slice(&[
+            key as i64,
+            i64::from(tv.slot),
+            i64::from(tv.words),
+            i64::from(tv.row_count),
+            i64::from(tv.dirty_count),
+            i64::from(tv.detached_count),
+            i64::from(tv.row_index_dir_len),
+            i64::from(tv.row_index_page_count),
+        ]);
+    }
+
+    let n2p_count = if v.node_to_paragraph.is_null() { 0 } else { v.node_capacity as usize };
+    // SAFETY: every pointer/count pair is validated by `SurfaceRuntime::acquire_scene` and held alive.
+    let mut slabs: Vec<&[u8]> = unsafe {
+        vec![
+            raw_bytes::<NvNodeRow>(v.rows, v.node_capacity as usize),
+            raw_bytes::<NvLayoutRect>(v.rects, v.node_capacity as usize),
+            raw_bytes::<u8>(v.text_slab, v.text_slab_len as usize),
+            raw_bytes::<u32>(v.children_slab, v.children_slab_len as usize),
+            raw_bytes::<u32>(v.dirty_indices, v.dirty_count as usize),
+            raw_bytes::<u32>(v.moved_indices, v.moved_count as usize),
+            raw_bytes::<u32>(v.removed_ids, v.removed_count as usize),
+            raw_bytes::<u32>(v.dirty_resources, v.dirty_resource_count as usize),
+            raw_bytes::<NvScrollOffset>(v.scroll_offsets, v.scroll_count as usize),
+            raw_bytes::<u32>(v.node_to_paragraph, n2p_count),
+            raw_bytes::<NvParagraphSpan>(v.paragraphs, v.paragraph_count as usize),
+            raw_bytes::<NvTextRun>(v.paragraph_runs, v.paragraph_run_count as usize),
+            raw_bytes::<u8>(v.paragraph_text, v.paragraph_text_len.as_usize()),
+            raw_bytes::<NvOverlayItem>(v.overlays, v.overlay_count as usize),
+        ]
+    };
+    for sf in SceneFact::ALL {
+        let bytes = facts
+            .iter()
+            .find(|f| f.fact_id == Key64(sf.id()))
+            .map_or(&[][..], |f| {
+                // SAFETY: `f.data` covers `f.count * f.stride` bytes for the `SceneReadGuard` lifetime.
+                unsafe { raw_bytes::<u8>(f.data, (f.count as usize) * (f.stride as usize)) }
+            });
+        slabs.push(bytes);
+    }
+    for tv in tables {
+        let row_words = (tv.row_count as usize) * (tv.words as usize);
+        let owners_n = if tv.owners.is_null() { 0 } else { tv.row_count as usize };
+        let page_words = (tv.row_index_page_count as usize) * (NV_ROW_INDEX_PAGE_LEN as usize);
+        // SAFETY: `tv` table slabs are valid for the `SceneReadGuard` lifetime.
+        unsafe {
+            slabs.push(raw_bytes::<u32>(tv.rows, row_words));
+            slabs.push(raw_bytes::<NodeId>(tv.owners, owners_n));
+            slabs.push(raw_bytes::<NodeId>(tv.dirty_owners, tv.dirty_count as usize));
+            slabs.push(raw_bytes::<NodeId>(tv.detached_owners, tv.detached_count as usize));
+            slabs.push(raw_bytes::<u32>(tv.row_index_dir, tv.row_index_dir_len as usize));
+            slabs.push(raw_bytes::<u32>(tv.row_index_pages, page_words));
+        }
+    }
+
+    let mut w = ByteWriter::new();
+    w.write_u32(u32::try_from(header.len()).expect("header len fits u32"));
+    for h in header {
+        w.write_i64(h);
+    }
+    w.write_u32(u32::try_from(slabs.len()).expect("slab count fits u32"));
+    for s in slabs {
+        w.write_bytes(s).expect("packed JNI frame slab fits ByteWriter");
+    }
+    w.into_bytes()
 }
 
 fn flatten(check: &Check) -> ConformanceCheck {

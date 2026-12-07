@@ -31,6 +31,8 @@ pub struct ConformanceCase {
     pub width: f32,
     pub height: f32,
     pub frames: Vec<Vec<u8>>,
+    /// Packed `NvJniFrame` blobs (`header` + `slabs`) produced by `SurfaceRuntime` for JVM View runners.
+    pub packed_jni_frames: Vec<Vec<u8>>,
     pub checks: Vec<ConformanceCheck>,
 }
 
@@ -173,7 +175,7 @@ pub fn generate_host_conformance_files(v: &HostConformanceVectors) -> Result<Vec
         .collect();
     let kinds: Vec<(String, String)> = KINDS.iter().map(|k| (camel(k), k.to_ascii_uppercase())).collect();
     let (cases, kinds, frame_tolerance) = (cases.as_slice(), kinds.as_slice(), F(v.frame_tolerance));
-    const CAP: usize = 256 * 1024;
+    const CAP: usize = 512 * 1024;
     Ok(vec![
         render_with_cap(
             &CxxConformance { v, cases, kinds, frame_tolerance },
@@ -182,7 +184,7 @@ pub fn generate_host_conformance_files(v: &HostConformanceVectors) -> Result<Vec
         )?,
         render_with_cap(
             &JavaConformance { v, cases, kinds, frame_tolerance },
-            format!("{JAVA}/test/java/io/github/nativeview/host/generated/HostConformance.java"),
+            format!("{JAVA}/testFixtures/java/io/github/nativeview/host/generated/HostConformance.java"),
             CAP,
         )?,
         render_with_cap(

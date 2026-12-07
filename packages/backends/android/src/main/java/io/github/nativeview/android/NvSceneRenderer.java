@@ -103,6 +103,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             return ((NvAndroidNativeViewComponent) n.component).focus(n.view);
         }
         if (!n.view.isFocusable()) n.view.setFocusable(true);
+        if (!n.view.isFocusableInTouchMode()) n.view.setFocusableInTouchMode(true);
         return n.view.requestFocus();
     }
 
@@ -484,7 +485,20 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             if (!n.style.textSelectable) n.view.setClickable(false);
             return;
         }
-        n.view.setOnClickListener(v -> surface.send(r -> r.press(n.id, now(), n.w * 0.5f, n.h * 0.5f)));
+        n.view.setOnClickListener(v -> {
+            if (!isSubtreeDisabled(v)) {
+                surface.send(r -> r.press(n.id, now(), n.w * 0.5f, n.h * 0.5f));
+            }
+        });
+    }
+
+    private boolean isSubtreeDisabled(View view) {
+        for (View v = view; v != null && v != root; ) {
+            if (!v.isEnabled()) return true;
+            final ViewParent p = v.getParent();
+            v = p instanceof View ? (View) p : null;
+        }
+        return false;
     }
 
     private void reconcileChildren(SceneReader s, int i) {

@@ -194,18 +194,20 @@ final class RuntimeSceneTest {
     }
 
     static void semantics(Check c) {
-        final PackedSceneBuilder b = new PackedSceneBuilder(9, 1L, 1)
+        final PackedSceneBuilder b = new PackedSceneBuilder(10, 1L, 1)
                 .node(2, 1, 0, 0, 100, 40)
                 .node(3, 2, 0, 0, 80, 20)
                 .node(4, 1, 0, 0, 50, 20)
                 .node(5, 1, 0, 0, 50, 20)
                 .node(6, 1, 0, 0, 50, 20)
                 .node(7, 1, 0, 0, 50, 20)
-                .node(8, 1, 0, 0, 50, 20);
+                .node(8, 1, 0, 0, 50, 20)
+                .node(9, 4, 0, 0, 20, 10);
         b.table(NvTables.Interaction.KEY, 0, NvTables.Interaction.WORDS, NvTables.Interaction.DENSE)
                 .setEvents(2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
                 .setEvents(4, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
-                .set(4, NvTables.Interaction.DISABLED, true);
+                .set(4, NvTables.Interaction.DISABLED, true)
+                .setEvents(9, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS);
         b.table(NvTables.Typography.KEY, 1, NvTables.Typography.WORDS, NvTables.Typography.DENSE)
                 .set(1, NvTables.Typography.COLOR, 0xFF112233)
                 .set(1, NvTables.Typography.FONT_SIZE, 20f)
@@ -228,6 +230,7 @@ final class RuntimeSceneTest {
         final SceneSemantics.Tables t = new SceneSemantics.Tables().bind(s);
         c.that(SceneSemantics.pressable(s, t, 2), "press event bit without disabled is pressable");
         c.that(!SceneSemantics.pressable(s, t, 4) && SceneSemantics.disabled(s, t, 4), "disabled overrides press bit");
+        c.that(!SceneSemantics.pressable(s, t, 9) && SceneSemantics.disabled(s, t, 9), "disabled ancestor disables pressable child");
         c.that(!SceneSemantics.pressable(s, t, 3), "node without interaction row is not pressable");
         c.that(SceneSemantics.kindOf(s, t, 3) == SceneSemantics.Kind.TEXT, "leaf text node kind");
         c.that(!SceneSemantics.displayNone(s, 2), "default node is not displayNone");

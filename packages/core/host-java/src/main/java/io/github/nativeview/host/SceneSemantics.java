@@ -84,18 +84,25 @@ public final class SceneSemantics {
         return Kind.CONTAINER;
     }
 
-    /** {@code nv.interaction.disabled}. */
+    /** True when {@code index} or any ancestor sets {@code nv.interaction.disabled}. */
     public static boolean disabled(SceneReader s, Tables t, int index) {
-        final int r = s.rowOf(t.interaction, index);
-        return r >= 0 && t.interaction.bool(r, NvTables.Interaction.DISABLED);
+        if (s == null || t == null || t.interaction == null || index <= 0) return false;
+        for (int i = index, steps = 0; i > 0 && steps < s.nodeCapacity(); steps++) {
+            final int r = s.rowOf(t.interaction, i);
+            if (r >= 0 && t.interaction.bool(r, NvTables.Interaction.DISABLED)) return true;
+            final int parent = s.parent(i);
+            i = parent == 0 ? 0 : s.resolve(parent);
+        }
+        return false;
     }
 
-    /** Subscribed to presses ({@code InteractionEventSet.PRESS}) and not disabled. */
+    /** Subscribed to presses ({@code InteractionEventSet.PRESS}) and not in a disabled subtree. */
     public static boolean pressable(SceneReader s, Tables t, int index) {
         final int r = s.rowOf(t.interaction, index);
-        return r >= 0 && !t.interaction.bool(r, NvTables.Interaction.DISABLED)
+        return r >= 0
                 && (t.interaction.events(r, NvTables.Interaction.EVENTS_WORD)
-                        & NvTables.Values.InteractionEventSet.PRESS) != 0;
+                        & NvTables.Values.InteractionEventSet.PRESS) != 0
+                && !disabled(s, t, index);
     }
 
     /** {@code v} when finite, else {@code fallback} (hostile / corrupt rows never reach the UI as NaN). */

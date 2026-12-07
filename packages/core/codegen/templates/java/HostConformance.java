@@ -2,6 +2,10 @@
 // `nativeview-host-conformance` ([INV:host-conformance-single-source]). DO NOT EDIT.
 package io.github.nativeview.host.generated;
 
+import io.github.nativeview.host.SceneReader;
+import io.github.nativeview.host.WireCodec;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -51,13 +55,15 @@ public final class HostConformance {
         public final float width;
         public final float height;
         private final String[] framesHex;
+        private final String[] packedHex;
         public final Check[] checks;
 
-        Case(String name, float width, float height, String[] framesHex, Check[] checks) {
+        Case(String name, float width, float height, String[] framesHex, String[] packedHex, Check[] checks) {
             this.name = name;
             this.width = width;
             this.height = height;
             this.framesHex = framesHex;
+            this.packedHex = packedHex;
             this.checks = checks;
         }
 
@@ -67,7 +73,31 @@ public final class HostConformance {
 
         /** {@code NV02} frame {@code i}. */
         public byte[] frame(int i) {
-            final String hex = framesHex[i];
+            return decodeHex(framesHex[i]);
+        }
+
+        /** Packed {@code NvJniFrame} scene produced by {@code SurfaceRuntime} for frame {@code i}. */
+        public SceneReader attachPacked(int i, SceneReader dst) {
+            final WireCodec.Reader r = new WireCodec.Reader(decodeHex(packedHex[i]));
+            final int hLen = r.readU32();
+            final long[] header = new long[hLen];
+            for (int k = 0; k < hLen; k++) header[k] = r.readI64();
+            final int sLen = r.readU32();
+            final ByteBuffer[] slabs = new ByteBuffer[sLen];
+            for (int k = 0; k < sLen; k++) {
+                final byte[] bytes = r.readBytes();
+                if (bytes.length > 0) {
+                    final ByteBuffer buf = ByteBuffer.allocateDirect(bytes.length).order(ByteOrder.LITTLE_ENDIAN);
+                    buf.put(bytes);
+                    buf.flip();
+                    slabs[k] = buf;
+                }
+            }
+            r.requireEnd();
+            return dst.attach(header, slabs);
+        }
+
+        private static byte[] decodeHex(String hex) {
             final byte[] out = new byte[hex.length() / 2];
             for (int b = 0; b < out.length; b++) out[b] = (byte) Integer.parseInt(hex.substring(2 * b, 2 * b + 2), 16);
             return out;
@@ -89,6 +119,10 @@ public final class HostConformance {
     public interface Probe extends AutoCloseable {
         /** Delivers one {@code NV02} frame; the first delivery attaches the replay app. */
         void deliver(byte[] frame);
+        /** Delivers frame {@code index} of {@code c} (defaults to {@link #deliver(byte[])}). */
+        default void deliverFrame(Case c, int index) {
+            deliver(c.frame(index));
+        }
         /** {@code [x, y, width, height]} of the node's native object, {@code null} when it has none. */
         float[] frame(int node);
         /** Deepest node whose native object contains the point (0: none). */
@@ -128,6 +162,7 @@ public final class HostConformance {
 {%- for c in cases %}
         new Case("{{ c.c.name }}", {{ c.width.java() }}, {{ c.height.java() }},
                 new String[] { {% for f in c.c.frames %}"{% for b in f %}{{ "{:02x}"|format(b) }}{% endfor %}", {% endfor %}},
+                new String[] { {% for f in c.c.packed_jni_frames %}"{% for b in f %}{{ "{:02x}"|format(b) }}{% endfor %}", {% endfor %}},
                 new Check[] {
 {%- for k in c.checks %}
                     new Check({{ k.screaming }}, {{ k.node_hex() }}, {{ k.x.java() }}, {{ k.y.java() }}, new float[] { {{- k.rect[0].java() }}, {{ k.rect[1].java() }}, {{ k.rect[2].java() }}, {{ k.rect[3].java() }}}, {{ k.value_hex() }}, "{{ k.c.text }}", new int[] { {{- k.events_hex() -}} }),
@@ -160,7 +195,7 @@ public final class HostConformance {
     private static String runCheck(Probe p, Case c, Check k) {
         switch (k.kind) {
             case FRAME:
-                p.deliver(c.frame(k.value));
+                p.deliverFrame(c, k.value);
                 return null;
             case EXPECT_FRAME: {
                 final float[] r = p.frame(k.node);

@@ -5548,6 +5548,7 @@ dependencies = [
  "nativeview-charts",
  "nativeview-cli",
  "nativeview-clipboard",
+ "nativeview-codec",
  "nativeview-codegen",
  "nativeview-date-text",
  "nativeview-desktop-menu",
