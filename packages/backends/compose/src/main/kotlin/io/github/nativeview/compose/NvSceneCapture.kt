@@ -355,6 +355,13 @@ object NvSceneCapture {
             }
             else -> Unit
         }
+        if (compSlot < 0 && kind != NvNodeKind.TEXT) {
+            val own = SceneSemantics.ownTextOf(s, t, i)
+            if (own.isNotEmpty()) {
+                text = own
+                textStyle = textStyle(s, t, i, style)
+            }
+        }
         return NvNode(
             id = s.nodeId(i), kind = kind, x = g[0], y = g[1], width = g[2], height = g[3],
             box = box(s, t, i), semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),

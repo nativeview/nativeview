@@ -14,6 +14,7 @@ android {
 
     defaultConfig {
         minSdk = 24
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     compileOptions {
@@ -31,6 +32,7 @@ android {
     }
 
     testOptions {
+        targetSdk = 36
         unitTests {
             isReturnDefaultValues = true
             isIncludeAndroidResources = true
@@ -72,6 +74,14 @@ dependencies {
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+
+    // On-device / Android Emulator (`connectedDebugAndroidTest`) Compose instrumentation
+    androidTestImplementation(testFixtures("io.github.nativeview:nativeview-host-java"))
+    androidTestImplementation(composeBom)
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
 }
 
 val nvRepoRoot = projectDir.resolve("../../..").canonicalFile

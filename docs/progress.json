@@ -239,12 +239,9 @@
       },
       {
         "id": "compose",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Module-free Jetpack Compose backend (io.github.nativeview:nativeview-backend-compose) over io.github.nativeview:nativeview-host-java and io.github.nativeview:nativeview-backend-android: O(changed) immutable scene snapshots, NvSurfaceController, Compose TextMeasurer, pairing, hot reload, and passing JVM + Robolectric suites; 7 Direct-FFI Android OS modules + NvHostActivity live in packages/packs/standard-android.",
-        "gaps": [
-          "No on-device Android Emulator instrumentation run in CI yet."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Module-free Jetpack Compose backend (io.github.nativeview:nativeview-backend-compose) over io.github.nativeview:nativeview-host-java and io.github.nativeview:nativeview-backend-android: O(changed) immutable scene snapshots, NvSurfaceController, mixed text-with-child-elements rendering, Compose TextMeasurer, pairing, hot reload, passing JVM + Robolectric suites, and live Pixel_10 (arm64-v8a) ART + Skia/HWUI connectedDebugAndroidTest instrumentation (NvSurfaceInstrumentedTest + NvNativeComponentComposeInstrumentedTest); 7 Direct-FFI Android OS modules + NvHostActivity live in packages/packs/standard-android."
       },
       {
         "id": "flutter",

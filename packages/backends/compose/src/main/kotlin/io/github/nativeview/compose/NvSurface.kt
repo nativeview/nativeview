@@ -430,7 +430,10 @@ private fun NvNodeContent(
                     }
                 }
                 NvNodeKind.SCROLL -> NvScrollContainer(scene, node, base, controller, visible)
-                else -> Box(base) { for (child in node.children) NvNodeContent(scene, child, controller, visible) }
+                else -> Box(base) {
+                    if (node.text.isNotEmpty()) BasicText(node.text, Modifier.fillMaxSize(), style = node.textStyle.toCompose(density))
+                    for (child in node.children) NvNodeContent(scene, child, controller, visible)
+                }
             }
         }
     }
