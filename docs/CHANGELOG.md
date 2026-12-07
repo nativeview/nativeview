@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Standalone Cross-Platform Native OS Notifications Module (`packages/modules/notifications`, `packages/modules/notifications/web`)
+
+- **Direct-FFI Spec, Policy & Deterministic Memory Backend (`packages/modules/notifications`)**:
+  - Re-introduced `nativeview-notifications` (`SLOT_NOTIFICATIONS`, `interface_id = 0x0015`) via single-source `#[nativeview_hybrid_spec]` with `NotificationPermission`, `NotificationUrgency`, `NotificationRequest`, `NotificationEventRecord`, `NotificationEvent`, sync/async operations (`check_permission`, `request_permission`, `schedule_or_show`, `cancel_notification`, `cancel_all`, `poll_events`), and push events (`clicked`, `dismissed`).
+  - Added single-sourced `NOTIFICATIONS_POLICY` (`nv_policy!`), zero-allocation validation & control-character sanitization (`NotificationsRules`), bounded 64-entry FIFO `PendingNotificationEventQueue`, and deterministic `MemoryNotifications` for headless tests.
+- **Native OS Cores (Zero Stubs, Zero `libnotify`, Zero GTK3, Zero AndroidX)**:
+  - **Apple (`apple/Sources/NativeViewNotificationsAppleCore/`)**: ARC Objective-C `UNUserNotificationCenter` core (`UserNotifications.framework`) with category action buttons, interruption levels, foreground presentation delegate, and safe unbundled/headless process detection preventing `NSInternalInconsistencyException` aborts in CLI/test binaries.
+  - **Linux (`linux/core.c`)**: Pure C11 `org.freedesktop.Notifications` D-Bus client over `GIO` (`GDBusConnection`, `Notify`, `CloseNotification`, `ActionInvoked`, `NotificationClosed`) with deterministic ID-to-D-Bus-ID replacement tracking.
+  - **Windows (`windows/core.c`)**: Pure C11 Win32 `Shell_NotifyIconW` (`NIF_INFO`, `NIIF_INFO`/`NIIF_WARNING`/`NIIF_NONE`/`NIIF_NOSOUND`) over a hidden `HWND_MESSAGE` thread handling `NIN_BALLOONUSERCLICK` and `NIN_BALLOONTIMEOUT` with zero MSIX package identity requirement.
+  - **Android (`android/`)**: Pure framework `NotificationManager` / `NotificationChannel` (API 26+) / `Notification.Builder` / `BroadcastReceiver` Java host with zero AndroidX dependencies.
+  - **Web (`packages/modules/notifications/web`)**: Browser `Notification` Web API leaf wired through generated `export_notifications_web_host!` bindings (`js/host.js` + `js/host.test.mjs`).
+
+---
+
 ## Native OS Widgets for `toggle` & `progress` Across All Platforms (`packages/modules/{toggle,progress}`, `nativeview-ui`)
 
 - **Intrinsic Layout & UI Framework (`packages/modules/{toggle,progress}`, `packages/framework/ui`)**:

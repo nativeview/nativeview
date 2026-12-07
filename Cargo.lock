@@ -4623,6 +4623,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-notifications"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-host-services",
+ "nativeview-hybrid-macros",
+ "nativeview-module-build",
+ "nativeview-notifications",
+ "nativeview-test-support",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
+name = "nativeview-notifications-web"
+version = "0.1.0-rc.1"
+dependencies = [
+ "criterion",
+ "nativeview-abi",
+ "nativeview-host-services",
+ "nativeview-hybrid-web",
+ "nativeview-notifications",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-physics"
 version = "0.1.0-rc.1"
 dependencies = [
@@ -6062,6 +6088,7 @@ dependencies = [
  "nativeview-linking",
  "nativeview-media-fit",
  "nativeview-native-component",
+ "nativeview-notifications",
  "nativeview-progress",
  "nativeview-progress-schema",
  "nativeview-reactive",

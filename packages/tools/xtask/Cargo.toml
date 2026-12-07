@@ -48,6 +48,7 @@ nativeview-image = { workspace = true }
 nativeview-linking = { workspace = true }
 nativeview-media-fit = { workspace = true }
 nativeview-native-component = { workspace = true }
+nativeview-notifications = { workspace = true }
 nativeview-progress = { workspace = true }
 nativeview-secure-store = { workspace = true }
 nativeview-svg = { workspace = true }

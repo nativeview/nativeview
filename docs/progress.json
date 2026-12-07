@@ -955,6 +955,25 @@
         ]
       },
       {
+        "id": "notifications",
+        "category": "os-service",
+        "level": "L1",
+        "direct_spec": true,
+        "interface_id": "0x0015",
+        "leaves": {
+          "android": "cross-verified",
+          "apple": "verified",
+          "linux": "cross-verified",
+          "web": "verified",
+          "windows": "cross-verified"
+        },
+        "disposition": "keep",
+        "summary": "Standalone Direct-FFI native OS notifications capability (SLOT_NOTIFICATIONS, NOTIFICATIONS_POLICY) with zero-alloc validation & control-character sanitization, deterministic MemoryNotifications, Apple UNUserNotificationCenter core with unbundled/headless process guard, pure-C11 Linux org.freedesktop.Notifications GIO D-Bus core (zero libnotify/GTK3), Win32 Shell_NotifyIconW NIF_INFO core (no MSIX identity required), zero-AndroidX Android NotificationManager/NotificationChannel Java host, and Browser Notification Web API leaf (nativeview-notifications-web).",
+        "gaps": [
+          "Live bundled macOS/iOS app, live Linux D-Bus desktop daemon, live Windows desktop, and Android Emulator runtime notification delivery QA remain for target-host verification."
+        ]
+      },
+      {
         "id": "progress",
         "category": "ui-primitive",
         "level": "L3",
@@ -1478,10 +1497,6 @@
       "reason": "Deleted pure-L0 stub with hardcoded coordinates; re-introduce only with real CoreLocation/FusedLocation/Geolocation backends."
     },
     {
-      "id": "notifications",
-      "reason": "Deleted pure-L0 stub; re-introduce only with real UNUserNotificationCenter/WinRT Toast/NotificationManagerCompat/Web Notifications backends."
-    },
-    {
       "id": "sensors",
       "reason": "Deleted pure-L0 stub; re-introduce only with real CoreMotion/SensorManager backends."
     },
@@ -1830,7 +1845,7 @@
                 "id": "desktop-os-integration",
                 "name": "Desktop OS Integration",
                 "status": "partial",
-                "evidence": "Multi-surface app-scene + WindowManager (ADR-015), filesystem, clipboard, internal + external OS file drag-and-drop, and Direct-FFI desktop-menu v2 (Apple AppKit, Win32 NOTIFYICON_VERSION_4, pure-GIO Linux SNI + com.canonical.dbusmenu, GTK4, Qt6, Skia, Web) shipped; frameless titlebar drag/Snap Layouts and native OS notifications remain open.",
+                "evidence": "Multi-surface app-scene + WindowManager (ADR-015), filesystem, clipboard, internal + external OS file drag-and-drop, Direct-FFI desktop-menu v2 (Apple AppKit, Win32 NOTIFYICON_VERSION_4, pure-GIO Linux SNI + com.canonical.dbusmenu, GTK4, Qt6, Skia, Web), and Direct-FFI native OS notifications (Apple UNUserNotificationCenter, Linux GIO D-Bus org.freedesktop.Notifications, Win32 Shell_NotifyIconW, Android NotificationManager, Web Notification API) shipped; frameless titlebar drag and Windows 11 Snap Layouts remain open.",
                 "edge_cases": "Shared multi-window engine state; Windows 11 Snap Layouts and macOS traffic-light geometry; drag cursors."
               },
               {

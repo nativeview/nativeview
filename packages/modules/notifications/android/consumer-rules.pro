@@ -1,0 +1,2 @@
+-keep class io.github.nativeview.notifications.NativeNotificationsHost { *; }
+-keep class io.github.nativeview.notifications.NotificationActionReceiver { *; }

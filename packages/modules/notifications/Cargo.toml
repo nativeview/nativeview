@@ -1,0 +1,44 @@
+[package]
+name = "nativeview-notifications"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone opt-in NV native OS notifications capability module (NV_MOD_NOTIFICATIONS_SERVICE_ID = 0x0015)"
+publish = false
+
+[features]
+default = ["spec"]
+spec = []
+# Opt-in native OS notification cores (Apple UNUserNotificationCenter, Linux GIO D-Bus
+# org.freedesktop.Notifications, Windows Win32 Shell_NotifyIconW) and Rust FFI wrapper
+# (`NativeNotifications`). Leave disabled on pure-spec clients and dynamically loaded app dylibs
+# so only the host process links the OS core.
+native = []
+
+[dependencies]
+nativeview-abi = { workspace = true }
+nativeview-host-services = { workspace = true }
+nativeview-hybrid-macros = { workspace = true }
+
+[build-dependencies]
+nativeview-module-build = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
+
+[[bench]]
+name = "bench"
+harness = false
+
+[dev-dependencies]
+nativeview-notifications = { path = ".", features = ["native"] }
+nativeview-test-support = { workspace = true }
+
+[lints]
+workspace = true
+
+# `nv codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nativeview]
+swift_target = "NativeViewNotificationsApple"
+java_package = "io.github.nativeview.notifications"

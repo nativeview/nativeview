@@ -129,6 +129,8 @@ members = [
     "packages/modules/native-component",
     "packages/modules/native-component/skia",
     "packages/modules/native-component/web",
+    "packages/modules/notifications",
+    "packages/modules/notifications/web",
     "packages/modules/progress",
     "packages/modules/progress/skia",
     "packages/modules/progress/web",
@@ -318,6 +320,8 @@ nativeview-motion-web = { path = "packages/modules/motion/web" }
 nativeview-native-component = { version = "0.1.0-rc.1", path = "packages/modules/native-component" }
 nativeview-native-component-skia = { version = "0.1.0-rc.1", path = "packages/modules/native-component/skia" }
 nativeview-native-component-web = { version = "0.1.0-rc.1", path = "packages/modules/native-component/web" }
+nativeview-notifications = { path = "packages/modules/notifications" }
+nativeview-notifications-web = { path = "packages/modules/notifications/web" }
 nativeview-progress = { version = "0.1.0-rc.1", path = "packages/modules/progress" }
 nativeview-progress-skia = { version = "0.1.0-rc.1", path = "packages/modules/progress/skia" }
 nativeview-progress-web = { version = "0.1.0-rc.1", path = "packages/modules/progress/web" }
