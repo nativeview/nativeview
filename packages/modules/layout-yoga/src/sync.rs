@@ -13,6 +13,7 @@ use crate::ffi::{
 use crate::measure::{
     YogaNodeEntry, node_depth_within_limit, preserve_scroll_child_intrinsic_size,
 };
+use crate::overlay_sync::has_yoga_box_children;
 use crate::real::YogaLayoutEngine;
 
 impl YogaLayoutEngine {
@@ -99,10 +100,13 @@ impl YogaLayoutEngine {
         }
 
         let is_para = store.is_inline_context_root(id);
+        let has_box_children = has_yoga_box_children(
+            store, &self.top_layer, self.dry_run, self.active_root, &self.hoisted_overlays, id,
+        );
         let has_leaf_hook = !is_para
+            && !has_box_children
             && !self.measure_hooks.is_empty()
-            && (store.node_tables(id).raw() & self.measure_hooks.registered_mask()) != 0
-            && store.children(id).is_empty();
+            && (store.node_tables(id).raw() & self.measure_hooks.registered_mask()) != 0;
         if is_para {
             if !entry.is_paragraph {
                 // SAFETY: `entry.yg_node` is a live owned Yoga node.
@@ -299,7 +303,10 @@ impl YogaLayoutEngine {
                 entry.children_synced_epoch = epoch;
             }
             if has_children {
-                entry.measure_attached = false;
+                entry.is_paragraph = false;
+                if entry.measure_attached || entry.measure_hook.is_some() {
+                    entry.detach_and_free_measure_state();
+                }
             } else if is_para && !entry.measure_attached {
                 entry.is_paragraph = true;
                 entry.attach_measure_hook(parent);

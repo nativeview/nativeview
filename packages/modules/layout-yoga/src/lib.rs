@@ -100,6 +100,10 @@ mod unavailable_impl {
         pub fn hoist_reconcile_count(&self) -> u64 {
             match self._uninhabited {}
         }
+
+        pub fn has_measure_hook_allocated(&self, _id: NodeId) -> bool {
+            match self._uninhabited {}
+        }
     }
 
     impl StoreLayoutEngine for YogaLayoutEngine {

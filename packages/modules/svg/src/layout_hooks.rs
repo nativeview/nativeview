@@ -98,5 +98,35 @@ mod tests {
         assert!((rect.width - 48.0).abs() < 0.01);
         assert!((rect.height - 24.0).abs() < 0.01);
         assert!(scene.has_leaf_foreground(&store, node));
+
+        // P0-3: swapping `Svg::picture` alone (`#[effect(measure)]`) must trigger incremental
+        // relayout without touching `Layout`.
+        let pic2 = SvgPicture::new(
+            (0.0, 0.0, 120.0, 30.0),
+            vec![VectorShape {
+                path: vec![
+                    VectorPathCmd::MoveTo(0.0, 0.0),
+                    VectorPathCmd::LineTo(120.0, 30.0),
+                    VectorPathCmd::Close,
+                ]
+                .into(),
+                fill: Some(Paint::CurrentColor { alpha: 255 }),
+                stroke: None,
+                stroke_width: 0.0,
+                stroke_cap: StrokeCap::Round,
+                stroke_join: StrokeJoin::Round,
+                fill_rule: FillRule::NonZero,
+            }],
+        );
+        {
+            let mut tx = store.tx();
+            tx.edit::<Svg>(node).picture(Some(&pic2));
+            tx.commit_into(&mut changes);
+        }
+        let outcome = scene.commit_frame(&store, &changes);
+        assert!(outcome.layout_ran, "Svg::picture swap must mark layout dirty");
+        let rect2 = scene.layout_of(node).expect("updated svg rect");
+        assert!((rect2.width - 120.0).abs() < 0.01, "rect2={rect2:?}");
+        assert!((rect2.height - 30.0).abs() < 0.01, "rect2={rect2:?}");
     }
 }

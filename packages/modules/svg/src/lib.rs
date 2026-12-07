@@ -52,7 +52,7 @@ use nativeview_store::{NvTable, Res, Rgba};
 #[derive(NvTable)]
 #[nv_table(name = "nv.svg", storage = "sparse", flags = "publish", priority = 110)]
 pub struct Svg {
-    #[effect(realize, paint)]
+    #[effect(realize, measure, paint)]
     pub picture: Res<SvgPicture>,
     /// The CSS `color` for `currentColor` paints ([`Paint::CurrentColor`], keeping their opacity);
     /// fixed colors never change. `None` inherits the node's resolved text color (`Typography::color`,

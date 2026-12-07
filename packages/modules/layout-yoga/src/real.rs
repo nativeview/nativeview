@@ -147,6 +147,12 @@ impl YogaLayoutEngine {
         self.nodes.contains_key(&id)
     }
 
+    /// Whether `id` currently holds a heap-allocated `YogaMeasureHook` (for transition leak tests).
+    #[inline]
+    pub fn has_measure_hook_allocated(&self, id: NodeId) -> bool {
+        self.nodes.get(&id).is_some_and(|e| e.measure_hook.is_some())
+    }
+
     /// Re-attaches and dirties Yoga measure hooks on existing childless leaf nodes after
     /// [`StoreLayoutEngine::register_measure_hook`] mutates `self.measure_hooks`.
     pub(crate) fn reconcile_leaf_measure_hooks(&mut self, store: &NodeStore) {
@@ -158,7 +164,14 @@ impl YogaLayoutEngine {
             if entry.is_paragraph || !store.is_live(id) || store.is_inline(id) {
                 continue;
             }
-            if !store.children(id).is_empty() {
+            if crate::overlay_sync::has_yoga_box_children(
+                store,
+                &self.top_layer,
+                self.dry_run,
+                self.active_root,
+                &self.hoisted_overlays,
+                id,
+            ) {
                 continue;
             }
             if (store.node_tables(id).raw() & mask) != 0 {

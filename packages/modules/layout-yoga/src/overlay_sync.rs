@@ -5,6 +5,27 @@ use nativeview_store::{NodeId, NodeStore};
 
 use crate::real::YogaLayoutEngine;
 
+/// Single source of truth for whether `id` has at least one Yoga box child: excludes inline nodes
+/// and hoisted top-layer overlays from their DOM parent, and counts hoisted overlays attached
+/// directly to `active_root` when not in `dry_run`.
+#[inline]
+pub(crate) fn has_yoga_box_children(
+    store: &NodeStore,
+    top_layer: &nativeview_layout::TopLayerIndex,
+    dry_run: bool,
+    active_root: NodeId,
+    hoisted_overlays: &[NodeId],
+    id: NodeId,
+) -> bool {
+    if !dry_run && id == active_root && !hoisted_overlays.is_empty() {
+        return true;
+    }
+    store
+        .children(id)
+        .iter()
+        .any(|&cid| !store.is_inline(cid) && !top_layer.is_hoisted(cid))
+}
+
 impl YogaLayoutEngine {
     /// Whether `cid` is a top-layer root that leaves its DOM parent's Yoga child list.
     #[inline]
