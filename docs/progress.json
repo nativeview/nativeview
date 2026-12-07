@@ -1977,8 +1977,8 @@
               {
                 "id": "pagination-printing-pdf",
                 "name": "Document Pagination, Native Printing & Vector PDF Export",
-                "status": "planned",
-                "evidence": "Tracked as Flagship / Vision items in docs/BACKLOG.md."
+                "status": "done",
+                "evidence": "Shipped pure-Rust, zero-dependency DocumentSpec/PageSpec pagination engine (A4/Letter/Legal/A5, widow/orphan line control, keep_with_next headings, repeating multi-page table headers, callouts, 2-pass {page}/{total} headers & footers), ISO 32000 / PDF 1.4 vector exporter with verified xref byte-offsets, and interactive PrintPreview component in nativeview-ui across all targets including wasm32."
               }
             ]
           },

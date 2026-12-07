@@ -8,6 +8,7 @@ pub(crate) mod control_chrome;
 pub mod data_grid;
 #[cfg(feature = "overlays")]
 pub mod date;
+pub mod document;
 pub mod feedback;
 pub(crate) mod html_tables;
 pub mod inputs;
@@ -68,6 +69,11 @@ pub use dock::{
     hit_test_drop_zone, use_dock_state, DockAction, DockGroupId, DockHandle, DockLayout, DockNode,
     DockPanel, DockPanelRenderer, DockSplitId, DockTreeState, DockZone, MAX_DOCK_DEPTH,
     MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
+};
+pub use document::{
+    estimate_text_width, export_document_pdf, export_pdf, paginate_document, wrap_text_lines,
+    DocumentBlock, DocumentSpec, PageMargins, PagePrimitive, PageSpec, PageTextAlign,
+    PaginatedDocument, PaginatedPage, PdfFont, PrintPreview,
 };
 
 pub use canvas_viewport::{

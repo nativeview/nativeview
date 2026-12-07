@@ -3,17 +3,20 @@
 //! the track / rail / fill / thumb geometry shared by [`super::slider::Slider`] and
 //! [`super::range_slider::RangeSlider`].
 
+use std::rc::Rc;
+
 use nativeview_abi::{ColorRgba, Dimension, FlexAlign, FlexJustify};
 use nativeview_interop::traits::{use_trait, Locale};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{CursorKind, TextAlign};
+use nativeview_tables::tables::{AriaRole, CursorKind, TextAlign};
 use nativeview_tables::LayoutDirection;
+use nativeview_view::{AnyView, AriaProps, Node, Text};
 
-use crate::components::interactive::with_pressable_states;
+use crate::components::interactive::{with_pressable_states, InteractionProps};
 use crate::components::roles::{error_text, slider_colors};
 use crate::components::tooltip::{apply_tooltip_disabled_pointer_events, TooltipTriggerContext};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
-use crate::theme::Theme;
+use crate::theme::{use_theme, Theme};
 
 /// Effective RTL: an explicit `direction` prop wins over the ambient [`Locale`].
 pub(crate) fn use_is_rtl(direction: Option<LayoutDirection>) -> bool {
@@ -216,4 +219,70 @@ pub(crate) fn slider_thumb_style(
         disabled,
         tip,
     )
+}
+
+/// Shared accessible compact toolbar button with reactive disabled state, used by
+/// `TimeTravelInspector` and `PrintPreview`.
+pub(crate) fn compact_toolbar_button(
+    id: Option<String>,
+    label: &'static str,
+    aria_label: &'static str,
+    enabled: impl Fn() -> bool + 'static,
+    on_press: impl Fn() + 'static,
+) -> AnyView {
+    let enabled = Rc::new(enabled);
+    let en_inter = Rc::clone(&enabled);
+    let en_style = Rc::clone(&enabled);
+    let en_press = Rc::clone(&enabled);
+
+    let mut btn = Node::new()
+        .aria(AriaProps::new().role(AriaRole::Button).label(aria_label))
+        .with(
+            InteractionProps::new()
+                .focusable(true)
+                .tab_index(0i16)
+                .disabled(move || !en_inter()),
+        )
+        .on_press(move |_| {
+            if en_press() {
+                on_press();
+            }
+        })
+        .style(move || {
+            let theme = use_theme();
+            let active = en_style();
+            let bg = theme.surface.subtle;
+            with_pressable_states(
+                TypedStyle::new()
+                    .padding_xy(theme.spacing.sm, theme.spacing.xs)
+                    .cursor(if active {
+                        CursorKind::Pointer
+                    } else {
+                        CursorKind::Default
+                    })
+                    .surface(TypedSurfaceStyle {
+                        background: bg,
+                        border_width: 1.0,
+                        border_color: theme.border.subtle,
+                        border_radius: theme.radius.sm,
+                        opacity: if active { 1.0 } else { 0.45 },
+                        box_shadow: None,
+                    })
+                    .color(if active {
+                        theme.text.primary
+                    } else {
+                        theme.text.tertiary
+                    })
+                    .font_size(theme.typography.label.size)
+                    .font_weight(theme.typography.label.weight),
+                &theme,
+                bg,
+                !active,
+            )
+        })
+        .child(Text(label));
+    if let Some(tid) = id {
+        btn = btn.test_id(tid);
+    }
+    AnyView::new(btn)
 }

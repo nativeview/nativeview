@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Pure-Rust Document Pagination, Vector PDF 1.4 Export & `PrintPreview` (`nativeview-ui`)
+
+- **Deterministic Document Pagination (`packages/framework/ui/src/components/document/{types,layout}.rs`)**:
+  - Added `PageSpec` (`A4`, `LETTER`, `LEGAL`, `A5`, custom, `.landscape()`, margins, widow/orphan bounds), `DocumentSpec`, `DocumentBlock::{Heading, Paragraph, Rule, Table, Callout, PageBreak}`, `PaginatedPage`, `PaginatedDocument`, UTF-8-safe `wrap_text_lines`, and `paginate_document` enforcing widow/orphan line control, `keep_with_next` headings, automatic repeating multi-page table headers, atomic keep-together callouts, and 2-pass `{page}`/`{total}` running headers & footers.
+- **Zero-Dependency Vector PDF 1.4 Exporter (`packages/framework/ui/src/components/document/pdf.rs`)**:
+  - Added `export_pdf` / `export_document_pdf` emitting spec-compliant PDF 1.4 (`%PDF-1.4`, binary header marker, Standard 14 Type 1 fonts `/Helvetica`, `/Helvetica-Bold`, `/Courier` with WinAnsiEncoding and literal string escaping, vector rectangles/lines/text in PDF bottom-left coordinates, `/Info` metadata, exact 10-digit `xref` byte offsets, and `%%EOF` trailer) across all targets including `wasm32`.
+- **Interactive `PrintPreview` & DRY Chrome (`packages/framework/ui/src/components/document/preview.rs`, `control_chrome.rs`)**:
+  - Added accessible `PrintPreview` with page navigation, zoom scaling, sheet framing, and Web SSR parity; deduplicated compact toolbar buttons into shared `control_chrome::compact_toolbar_button` reused by `TimeTravelInspector` and `PrintPreview`.
+- **Verification**: `cargo test -p nativeview-ui --test suite -- document_pdf workbench_time_travel` (incl. widow/orphan & `keep_with_next`, multi-page table header repetition, byte-exact `xref` offset verification for all PDF objects, `PrintPreview` navigation, and Web SSR), `wasm32-unknown-unknown`, 0-warning `clippy --lib`, and `cargo xtask progress check`; marked `pagination-printing-pdf` done in `docs/progress.json`.
+
+---
+
 ## Declarative Compositor Scroll-Driven Animations Across Native, C-ABI, Skia, & Web
 
 - **Shared Timeline Solvers & Declarative `ScrollAnimations` Resource (`packages/core/physics`, `packages/modules/motion`)**:
