@@ -274,7 +274,15 @@ double _linToSrgb(double x) {
   return s * (a <= 0.0031308 ? 12.92 * a : 1.055 * math.pow(a, 1.0 / 2.4) - 0.055);
 }
 
-/// Converts a wide-solid fill into `(r, g, b, a, useDisplayP3)` channels for extended-sRGB or
+double _rec2020ToLin(double x) {
+  const alpha = 1.09929682680944;
+  const beta = 0.018053968510807;
+  final s = x < 0.0 ? -1.0 : 1.0;
+  final a = x.abs();
+  return s * (a < 4.5 * beta ? a / 4.5 : math.pow((a + alpha - 1.0) / alpha, 1.0 / 0.45));
+}
+
+/// Converts a wide-solid fill into `(r, g, b, a, isDisplayP3)` channels for extended-sRGB or
 /// Display P3 host color APIs (e.g. Flutter `Color.from`).
 ({double r, double g, double b, double a, bool isDisplayP3}) wideSolidToHostChannels(NvBackgroundFillView fill) {
   switch (fill.wideSpace) {
@@ -285,8 +293,19 @@ double _linToSrgb(double x) {
     case NvColorSpace.linearSrgb:
       return (r: _linToSrgb(fill.wideR), g: _linToSrgb(fill.wideG), b: _linToSrgb(fill.wideB), a: fill.wideA, isDisplayP3: false);
     case NvColorSpace.srgb:
-    case NvColorSpace.rec2020:
       return (r: fill.wideR, g: fill.wideG, b: fill.wideB, a: fill.wideA, isDisplayP3: false);
+    case NvColorSpace.rec2020:
+      final lr = _rec2020ToLin(fill.wideR);
+      final lg = _rec2020ToLin(fill.wideG);
+      final lb = _rec2020ToLin(fill.wideB);
+      // CSS Color 4 D65 matrices: linear Rec.2020 -> XYZ -> linear sRGB -> extended sRGB.
+      final x = 0.6369580483012914 * lr + 0.14461690358620832 * lg + 0.1688809751641721 * lb;
+      final y = 0.2627002120112671 * lr + 0.6779980715188708 * lg + 0.05930171646986196 * lb;
+      final z = 0.028072693049087428 * lg + 1.060985057710791 * lb;
+      final sr = 3.2409699419045213 * x - 1.5373831775700935 * y - 0.4986107602930033 * z;
+      final sg = -0.9692436362808798 * x + 1.8759675015077206 * y + 0.04155505740717561 * z;
+      final sb = 0.05563007969699361 * x - 0.20397695888897657 * y + 1.0569715142428786 * z;
+      return (r: _linToSrgb(sr), g: _linToSrgb(sg), b: _linToSrgb(sb), a: fill.wideA, isDisplayP3: false);
   }
 }
 

@@ -5,14 +5,15 @@ import 'package:flutter/painting.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 
 import 'scene_style.dart';
+import 'scene_tree.dart' show NvSceneResources;
 
-typedef NvRunKey = (String, int, int, double, int, bool, String?, double, double, int, int, bool);
+typedef NvRunKey = (String, int, int, double, int, bool, String?, double, double, int, int, bool, int, int);
 
 typedef NvTextKey = (String, NvTextStyle, double, int?, int?, int);
 
 extension NvRunKeySpan on NvRunKey {
-  TextSpan toSpan({List<FontVariation>? fontVariations}) {
-    final (text, color, bg, size, weight, italic, family, letter, lh, lhUnit, dec, hidden) = this;
+  TextSpan toSpan(NvSceneResources? resources) {
+    final (text, color, bg, size, weight, italic, family, letter, lh, lhUnit, dec, hidden, fvResId, _) = this;
     final lhPts = switch (lhUnit) {
       lineHeightPoints when lh > 0 => lh,
       lineHeightPercent when lh > 0 => size * lh / 100.0,
@@ -27,7 +28,7 @@ extension NvRunKeySpan on NvRunKey {
         fontWeight: FontWeight.values[((weight.clamp(100, 900) + 50) ~/ 100) - 1],
         fontStyle: italic ? FontStyle.italic : FontStyle.normal,
         fontFamily: family,
-        fontVariations: fontVariations,
+        fontVariations: nvDecodeFontVariations(fvResId, resources),
         letterSpacing: letter != 0.0 ? letter : null,
         height: lhPts != null && size > 0 ? lhPts / size : null,
         decoration: TextDecoration.combine([
@@ -41,18 +42,28 @@ extension NvRunKeySpan on NvRunKey {
 }
 
 final class NvParagraphKey {
-  NvParagraphKey(this.runs, this.align, this.textDirection, this.maxLines, this.width, this.fontVariationsVersion);
+  NvParagraphKey(
+    this.runs,
+    this.align,
+    this.textDirection,
+    this.maxLines,
+    this.width,
+    this.fontVariationsResId,
+    this.fontVariationsVersion,
+  );
   final List<NvRunKey> runs;
   final TextAlign align;
   final TextDirection textDirection;
   final int? maxLines;
   final double width;
+  final int fontVariationsResId;
   final int fontVariationsVersion;
 
   @override
   bool operator ==(Object other) {
     if (other is! NvParagraphKey || other.align != align || other.textDirection != textDirection ||
-        other.maxLines != maxLines || other.width != width || other.fontVariationsVersion != fontVariationsVersion ||
+        other.maxLines != maxLines || other.width != width ||
+        other.fontVariationsResId != fontVariationsResId || other.fontVariationsVersion != fontVariationsVersion ||
         other.runs.length != runs.length) {
       return false;
     }
@@ -65,6 +76,6 @@ final class NvParagraphKey {
   }
 
   @override
-  int get hashCode =>
-      Object.hash(Object.hashAll(runs), align, textDirection, maxLines, width, fontVariationsVersion);
+  int get hashCode => Object.hash(
+      Object.hashAll(runs), align, textDirection, maxLines, width, fontVariationsResId, fontVariationsVersion);
 }

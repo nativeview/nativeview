@@ -236,15 +236,17 @@ final class SceneBuilder {
   void paragraph(
     int ownerIndex,
     String text,
-    List<({int textOff, int textLen, int nodeId, int color, int background, double fontSize, int fontWeight, int runFlags})> runs,
-  ) {
+    List<({int textOff, int textLen, int nodeId, int color, int background, double fontSize, int fontWeight, int runFlags})> runs, {
+    List<int>? runFontVariations,
+  }) {
     final textOff = _paragraphText.length;
     final bytes = utf8.encode(text);
     _paragraphText.add(bytes);
     final runOff = _paragraphRuns.length ~/ textRunWords;
     final tmp = Uint32List(textRunWords);
     final tmpF = Float32List.sublistView(tmp);
-    for (final r in runs) {
+    for (var i = 0; i < runs.length; i++) {
+      final r = runs[i];
       tmp.fillRange(0, textRunWords, 0);
       tmp[0] = r.textOff;
       tmp[1] = r.textLen;
@@ -254,6 +256,9 @@ final class SceneBuilder {
       tmpF[5] = r.fontSize;
       tmp[10] = r.fontWeight & 0xFFFF;
       tmp[11] = (r.runFlags & 0xFF) << 16;
+      if (runFontVariations != null && i < runFontVariations.length) {
+        tmp[12] = runFontVariations[i];
+      }
       _paragraphRuns.addAll(tmp);
     }
     final slot = _paragraphs.length ~/ paragraphSpanWords;

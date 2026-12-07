@@ -92,7 +92,7 @@ final class NvFontVariationsView {
       }
       final v = value(i);
       final normalized = v == 0.0 ? 0.0 : v;
-      final numStr = normalized == normalized.truncateToDouble()
+      final numStr = normalized.abs() < 1e7 && normalized == normalized.truncateToDouble()
           ? normalized.truncate().toString()
           : normalized.toString();
       buf

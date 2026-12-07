@@ -67,6 +67,35 @@ void runCoreResources(Check c) {
   ByteData.sublistView(negZeroWide).setUint32(8, 0x80000000, Endian.little);
   c.that(NvBackgroundFillView.tryDecode(negZeroWide) == null, 'background_fill wideSolid rejects -0.0');
 
+  // Rec.2020 -> extended-sRGB transfer + D65 matrix conversion (Finding #3).
+  final rec2020Red = NvBackgroundFillView.tryDecode(encodeWideSolidBackgroundFill(NvColorSpace.rec2020, 1.0, 0.0, 0.0, 0.9))!;
+  final rec2020RedCh = wideSolidToHostChannels(rec2020Red);
+  c.that(!rec2020RedCh.isDisplayP3, 'rec2020 outputs extended-sRGB');
+  c.that((rec2020RedCh.r - 1.24822).abs() < 1e-4, 'rec2020 red r > 1 in extended-sRGB');
+  c.that((rec2020RedCh.g - (-0.38791)).abs() < 1e-4, 'rec2020 red g < 0 in extended-sRGB');
+  c.that((rec2020RedCh.b - (-0.14351)).abs() < 1e-4, 'rec2020 red b < 0 in extended-sRGB');
+  c.that((rec2020RedCh.a - 0.9).abs() < 1e-5, 'rec2020 preserves alpha');
+  final rec2020Green = NvBackgroundFillView.tryDecode(encodeWideSolidBackgroundFill(NvColorSpace.rec2020, 0.0, 1.0, 0.0, 1.0))!;
+  final rec2020GreenCh = wideSolidToHostChannels(rec2020Green);
+  c.that((rec2020GreenCh.r - (-0.79037)).abs() < 1e-4 && (rec2020GreenCh.g - 1.05630).abs() < 1e-4 && (rec2020GreenCh.b - (-0.35016)).abs() < 1e-4,
+      'rec2020 green maps to exact extended-sRGB');
+  final rec2020Blue = NvBackgroundFillView.tryDecode(encodeWideSolidBackgroundFill(NvColorSpace.rec2020, 0.0, 0.0, 1.0, 1.0))!;
+  final rec2020BlueCh = wideSolidToHostChannels(rec2020Blue);
+  c.that((rec2020BlueCh.r - (-0.29921)).abs() < 1e-4 && (rec2020BlueCh.g - (-0.08864)).abs() < 1e-4 && (rec2020BlueCh.b - 1.05049).abs() < 1e-4,
+      'rec2020 blue maps to exact extended-sRGB');
+  final rec2020White = NvBackgroundFillView.tryDecode(encodeWideSolidBackgroundFill(NvColorSpace.rec2020, 1.0, 1.0, 1.0, 1.0))!;
+  final rec2020WhiteCh = wideSolidToHostChannels(rec2020White);
+  c.that((rec2020WhiteCh.r - 1.0).abs() < 1e-4 && (rec2020WhiteCh.g - 1.0).abs() < 1e-4 && (rec2020WhiteCh.b - 1.0).abs() < 1e-4,
+      'rec2020 white maps to sRGB white');
+  final rec2020Gray = NvBackgroundFillView.tryDecode(encodeWideSolidBackgroundFill(NvColorSpace.rec2020, 0.5, 0.5, 0.5, 1.0))!;
+  final rec2020GrayCh = wideSolidToHostChannels(rec2020Gray);
+  c.that((rec2020GrayCh.r - 0.54658).abs() < 1e-4 && (rec2020GrayCh.g - 0.54658).abs() < 1e-4,
+      'rec2020 mid-gray applies BT.2020 EOTF -> sRGB OETF');
+  final rec2020Hdr = NvBackgroundFillView.tryDecode(encodeWideSolidBackgroundFill(NvColorSpace.rec2020, 2.0, 0.5, 0.0, 1.0))!;
+  final rec2020HdrCh = wideSolidToHostChannels(rec2020Hdr);
+  c.that(rec2020HdrCh.r.isFinite && rec2020HdrCh.r > 2.0 && rec2020HdrCh.g.isFinite && rec2020HdrCh.b.isFinite,
+      'rec2020 HDR channels remain finite extended-sRGB');
+
   final linear = NvBackgroundFillView.tryDecode(encodeLinearBackgroundFill(90, const [
     (1.0, 0xFF0000FF),
     (0.0, 0xFFFF0000),
@@ -142,6 +171,19 @@ void runCoreResources(Check c) {
   c.that(emptyFv != null && emptyFv.isEmpty && emptyFv.toCssString() == 'normal', 'empty font_variations -> normal');
   final trickyFv = NvFontVariationsView.tryDecode(encodeFontVariations(const [(r'a"\z', 1.0)]))!;
   c.eq(trickyFv.toCssString(), r'"a\"\\z" 1', 'CSS escapes quotes and backslashes');
+
+  // Extreme finite float values must not throw UnsupportedError from double.truncate() (Finding #4).
+  final extremeFv = NvFontVariationsView.tryDecode(encodeFontVariations(const [
+    ('aaaa', 1e20),
+    ('bbbb', -1e20),
+    ('cccc', 1e7),
+    ('dddd', 400.0),
+    ('eeee', -0.0),
+  ]))!;
+  final extremeCss = extremeFv.toCssString();
+  c.that(extremeCss.contains('"dddd" 400') && extremeCss.contains('"eeee" 0'), 'small integers format without decimal');
+  c.that(extremeCss.contains('"aaaa" ') && extremeCss.contains('"bbbb" ') && extremeCss.contains('"cccc" '),
+      'large finite values format without truncate overflow');
 
   // >32 unique axes cap at nvMaxFontVariationAxes (32).
   final manyAxes = <(String, double)>[

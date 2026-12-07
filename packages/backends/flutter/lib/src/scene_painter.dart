@@ -572,6 +572,7 @@ final class NvScenePainter {
         continue;
       }
       final family = s.runFontFamily(r);
+      final fvRes = r.fontVariations;
       runKeys.add((
         runText, r.color, r.background,
         r.fontSize.isFinite && r.fontSize > 0 ? r.fontSize : style.fontSize,
@@ -580,6 +581,7 @@ final class NvScenePainter {
         r.letterSpacing.isFinite ? r.letterSpacing : 0.0,
         r.lineHeight.isFinite ? r.lineHeight : 0.0,
         r.lineHeightUnit, r.textDecoration, (r.runFlags & textRunFlagHidden) != 0,
+        fvRes, nvFontVariationsVersion(fvRes, _resources),
       ));
     }
     if (runKeys.isEmpty) {
@@ -587,18 +589,15 @@ final class NvScenePainter {
     }
     final dir = span.baseDirection == baseDirRtl ? TextDirection.rtl : TextDirection.ltr;
     final fvVer = nvFontVariationsVersion(style.fontVariations, _resources);
-    final key = NvParagraphKey(runKeys, align, dir, maxLines, rect.width, fvVer);
+    final key = NvParagraphKey(runKeys, align, dir, maxLines, rect.width, style.fontVariations, fvVer);
     _usedParagraphs.add(key);
-    final painter = _paragraphs[key] ??= () {
-      final fvs = nvDecodeFontVariations(style.fontVariations, _resources);
-      return TextPainter(
-        text: TextSpan(children: [for (final rk in runKeys) rk.toSpan(fontVariations: fvs)]),
-        textAlign: align,
-        textDirection: dir,
-        maxLines: maxLines == null || maxLines == 0 ? null : maxLines,
-        ellipsis: maxLines == null || maxLines == 0 ? null : '…',
-      )..layout(maxWidth: math.max(0.0, rect.width + 0.5));
-    }();
+    final painter = _paragraphs[key] ??= TextPainter(
+      text: TextSpan(children: [for (final rk in runKeys) rk.toSpan(_resources)]),
+      textAlign: align,
+      textDirection: dir,
+      maxLines: maxLines == null || maxLines == 0 ? null : maxLines,
+      ellipsis: maxLines == null || maxLines == 0 ? null : '…',
+    )..layout(maxWidth: math.max(0.0, rect.width + 0.5));
     painter.paint(_canvas, rect.topLeft);
   }
 
