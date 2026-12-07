@@ -77,7 +77,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config \
-            libgtk-4-dev
+            libgtk-4-dev \
+            mingw-w64
 
       - name: Cache pinned Yoga sources
         if: runner.os == 'Linux' || runner.os == 'macOS'

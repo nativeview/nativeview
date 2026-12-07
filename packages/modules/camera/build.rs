@@ -199,6 +199,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "windowscodecs",
             "strmiids",
             "advapi32",
+            "user32",
         ] {
             println!("cargo:rustc-link-lib={lib}");
         }
