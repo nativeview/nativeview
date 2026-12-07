@@ -10,16 +10,18 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.CheckBox
-import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.RadioButton
 import android.widget.Switch
 import android.widget.TextView
-import io.github.nativeview.host.AndroidKeys
-import io.github.nativeview.host.KeySend
+import io.github.nativeview.host.FrameHost
+import io.github.nativeview.host.NativeRuntime
+import io.github.nativeview.host.RuntimeSurface
 import io.github.nativeview.host.SceneReader
+import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.HostConformance
 import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,27 +31,63 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.nio.ByteBuffer
 import kotlin.math.ceil
 
 /**
  * Android Views host conformance runner ([INV:host-conformance-single-source]): runs every case
- * from the single-sourced generated spec against real Android {@link View}s reconciled by
- * {@link NvSceneRenderer} under Robolectric native Skia graphics (`@GraphicsMode(NATIVE)`).
+ * from the single-sourced generated spec against a real {@link NvAndroidViewSurface} (real
+ * {@link NvSceneRenderer}, real {@link KeyEvent} dispatch, focus lookup, and close-key routing)
+ * under Robolectric native Skia graphics (`@GraphicsMode(NATIVE)`).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HostConformanceTest {
+    private class ConformanceSurfaceBackend(val host: FakeFrameHost) : NvAndroidViewSurface.SurfaceBackend {
+        var activeFrameListener: NvAndroidViewSurface.SurfaceBackend.FrameListener? = null
+
+        override fun setFrameListener(listener: NvAndroidViewSurface.SurfaceBackend.FrameListener?) {
+            activeFrameListener = listener
+        }
+        override fun setEmittedEventConsumer(consumer: RuntimeSurface.EmittedEventConsumer?) {}
+        override fun attachApp(libraryPath: String?, carryState: Boolean): Int = NvRuntimeAbi.STATUS_OK
+        override fun attachAppSymbol(libraryPath: String?, symbolName: String?, carryState: Boolean): Int = NvRuntimeAbi.STATUS_OK
+        override fun detachApp(): Int = NvRuntimeAbi.STATUS_OK
+        override fun pair(uri: String?, token: String?): Int = NvRuntimeAbi.STATUS_OK
+        override fun unpair(): Int = NvRuntimeAbi.STATUS_OK
+        override fun isPaired(): Boolean = false
+        override fun setViewport(widthDp: Float, heightDp: Float, density: Float): Int = NvRuntimeAbi.STATUS_OK
+        override fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?): Int = NvRuntimeAbi.STATUS_OK
+        override fun setProps(binMap: ByteArray?, outChanged: BooleanArray?): Int = NvRuntimeAbi.STATUS_OK
+        override fun drainEmittedEvents(): ByteArray? = null
+        override fun measureSurface(minW: Float, minH: Float, maxW: Float, maxH: Float, flags: Int, out: FloatArray): Int =
+            NvRuntimeAbi.STATUS_UNSUPPORTED
+        override fun measureSurface(minW: Float, minH: Float, maxW: Float, maxH: Float, flags: Int): SurfaceMeasure? = null
+        override fun setIntrinsicSizeInvalidatedListener(listener: Runnable?): Int = NvRuntimeAbi.STATUS_OK
+        override fun pushHostEvent(serviceId: Int, eventId: Int, payload: ByteArray?): Int = NvRuntimeAbi.STATUS_OK
+        override fun render(): Boolean = false
+        override fun lastError(): String = ""
+        override fun runtimeSurface(): RuntimeSurface? = null
+        override fun close() {}
+        override fun send(writer: FrameHost.EventWriter): Int = host.send(writer)
+        override fun dispatchesSynchronously(): Boolean = host.dispatchesSynchronously()
+        override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = host.scrollBy(nodeId, dx, dy)
+        override fun pressHit(x: Float, y: Float): Long = host.pressHit(x, y)
+        override fun resource(id: Int): ByteBuffer? = host.resource(id)
+        override fun resourceKind() = host.resourceKind()
+    }
+
     private class AndroidViewProbe(c: HostConformance.Case) : HostConformance.Probe {
         private val activityController = Robolectric.buildActivity(Activity::class.java).setup()
         private val activity = activityController.get()
         private val widthPx = ceil(c.width).toInt().coerceAtLeast(1)
         private val heightPx = ceil(c.height).toInt().coerceAtLeast(1)
-        private val root = FrameLayout(activity).also { activity.setContentView(it) }
-        private val renderer = NvSceneRenderer(activity, root, 1f)
         private val host = FakeFrameHost()
+        private val backend = ConformanceSurfaceBackend(host)
+        private val surface = NvAndroidViewSurface(activity, 1, backend).also { activity.setContentView(it) }
+        private val renderer: NvSceneRenderer = surface.renderer()
         private val reader = SceneReader()
-        private val keySend = KeySend()
 
         override fun deliver(frame: ByteArray) {
             throw UnsupportedOperationException("AndroidViewProbe uses packed SurfaceRuntime frames via deliverFrame")
@@ -57,23 +95,23 @@ class HostConformanceTest {
 
         override fun deliverFrame(c: HostConformance.Case, index: Int) {
             c.attachPacked(index, reader)
-            renderer.apply(reader, host)
+            backend.activeFrameListener?.onFrame(reader, backend)
             relayout()
         }
 
         private fun relayout() {
-            root.measure(
+            surface.measure(
                 View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(heightPx, View.MeasureSpec.EXACTLY),
             )
-            root.layout(0, 0, widthPx, heightPx)
+            surface.layout(0, 0, widthPx, heightPx)
         }
 
         private fun isEffectivelyVisible(v: View): Boolean {
             var cur: View? = v
             while (cur != null) {
                 if (cur.visibility != View.VISIBLE) return false
-                if (cur === root) return true
+                if (cur === surface) return true
                 cur = cur.parent as? View
             }
             return false
@@ -83,7 +121,7 @@ class HostConformanceTest {
             var x = 0f
             var y = 0f
             var cur: View? = v
-            while (cur != null && cur !== root) {
+            while (cur != null && cur !== surface) {
                 x += cur.left + cur.translationX
                 y += cur.top + cur.translationY
                 cur = cur.parent as? View
@@ -114,13 +152,13 @@ class HostConformanceTest {
         }
 
         override fun hit(x: Float, y: Float): Int {
-            val v = hitView(root, x, y) ?: return 0
+            val v = hitView(surface, x, y) ?: return 0
             return renderer.nodeIdOf(v)
         }
 
         override fun click(x: Float, y: Float) {
-            var cur = hitView(root, x, y)
-            while (cur != null && cur !== root) {
+            var cur = hitView(surface, x, y)
+            while (cur != null && cur !== surface) {
                 if (cur.isClickable && cur.hasOnClickListeners()) {
                     if (cur.isEnabled) cur.performClick()
                     return
@@ -132,11 +170,11 @@ class HostConformanceTest {
         override fun key(node: Int, key: String) {
             if (!renderer.focusNode(node)) return
             val keyCode = keyCodeFor(key)
-            val unicodeChar = if (key.length == 1) key.codePointAt(0) else 0
-            val w3cKey = AndroidKeys.key(keyCode, unicodeChar)
-            val w3cCode = AndroidKeys.code(keyCode)
-            keySend.send(host, NvAbi.INTERACTION_EVENT_KEY_DOWN, node, NvSceneRenderer.now(), w3cKey, w3cCode, 0, keyCode)
-            keySend.send(host, NvAbi.INTERACTION_EVENT_KEY_UP, node, NvSceneRenderer.now(), w3cKey, w3cCode, 0, keyCode)
+            val meta = if (key.length == 1 && key[0].isUpperCase()) KeyEvent.META_SHIFT_ON else 0
+            val down = KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, keyCode, 0, meta)
+            val up = KeyEvent(0L, 0L, KeyEvent.ACTION_UP, keyCode, 0, meta)
+            surface.dispatchKeyEvent(down)
+            surface.dispatchKeyEvent(up)
         }
 
         override fun takeEvents(): IntArray {
@@ -171,7 +209,7 @@ class HostConformanceTest {
             if (px < 0 || py < 0 || px >= widthPx || py >= heightPx) return null
             val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
             try {
-                root.draw(Canvas(bmp))
+                surface.draw(Canvas(bmp))
                 val argb = bmp.getPixel(px, py)
                 val r = (argb ushr 16) and 0xFF
                 val g = (argb ushr 8) and 0xFF
@@ -184,7 +222,7 @@ class HostConformanceTest {
         }
 
         override fun close() {
-            renderer.clear()
+            surface.destroy()
             reader.detach()
             activityController.destroy()
             shadowOf(Looper.getMainLooper()).idle()

@@ -356,6 +356,11 @@ public final class NvAndroidViewSurface extends FrameLayout {
         return renderer.viewOf(nodeId);
     }
 
+    /** Package-private renderer accessor for Robolectric conformance tests. */
+    NvSceneRenderer renderer() {
+        return renderer;
+    }
+
     /**
      * Handles close-request keys ({@code Back} / {@code Escape}) and forwards plain W3C key events
      * to the focused node. Called automatically by {@link #dispatchKeyEvent}, and directly by

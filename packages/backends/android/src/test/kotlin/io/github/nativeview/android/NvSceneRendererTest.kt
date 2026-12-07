@@ -304,6 +304,107 @@ class NvSceneRendererTest : RendererTestBase() {
     }
 
     @Test
+    fun deltaAncestorDisableUpdatesTalkBackRootDisablesContentRootAndFocusNodeRejectsDisabledOrHidden() {
+        fun nodeInfo(v: View): AccessibilityNodeInfo = v.createAccessibilityNodeInfo()
+
+        // Frame 1: column(2) -> child(4) pressable + accessible button, child(5) visible text.
+        val s1 = scene(1)
+        val i1 = s1.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        s1.setEvents(i1, 4, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        val a1 = s1.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+        s1.set(a1, 4, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.BUTTON)
+            .set(a1, 4, NvTables.Accessibility.LABEL, "Action")
+        apply(s1)
+        assertTrue(nodeInfo(view(s1, 4)).isEnabled)
+        assertTrue(renderer.contentRoot().isEnabled)
+
+        // Frame 2 (delta): ONLY ancestor column(2) toggles disabled=1 (child 4 is NOT in dirty).
+        val s2 = scene(2).also { it.dirty = intArrayOf(2) }
+        val i2 = s2.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        s2.setEvents(i2, 4, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+            .set(i2, 2, NvTables.Interaction.DISABLED, 1)
+        val a2 = s2.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+        s2.set(a2, 4, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.BUTTON)
+            .set(a2, 4, NvTables.Accessibility.LABEL, "Action")
+        apply(s2)
+        assertFalse("delta ancestor disable must immediately update descendant TalkBack isEnabled", nodeInfo(view(s2, 4)).isEnabled)
+        assertFalse("focusNode must reject descendant of disabled ancestor", renderer.focusNode(s2.id(4)))
+
+        // Frame 3 (delta): re-enable column(2), disable NodeId::ROOT (index 1).
+        val s3 = scene(3).also { it.dirty = intArrayOf(1, 2) }
+        val i3 = s3.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        s3.setEvents(i3, 4, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+            .set(i3, 1, NvTables.Interaction.DISABLED, 1)
+        val a3 = s3.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+        s3.set(a3, 4, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.BUTTON)
+            .set(a3, 4, NvTables.Accessibility.LABEL, "Action")
+        apply(s3)
+        assertFalse("NodeId::ROOT disabled must disable overlayLayer.contentRoot()", renderer.contentRoot().isEnabled)
+        assertFalse("disabled ROOT must propagate to descendant TalkBack isEnabled", nodeInfo(view(s3, 4)).isEnabled)
+        assertFalse("focusNode must reject descendant under disabled ROOT", renderer.focusNode(s3.id(4)))
+        host.rings.clear()
+        view(s3, 4).performClick()
+        assertTrue("disabled ROOT must suppress descendant press dispatch", host.rings.isEmpty())
+
+        // Frame 4 (delta): re-enable ROOT, hide node 5 via visibility:hidden and node 8 via display:none.
+        val s4 = scene(4).also { it.dirty = intArrayOf(1, 5, 8) }
+        val i4 = s4.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        s4.setEvents(i4, 4, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        val a4 = s4.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+        s4.set(a4, 4, NvTables.Accessibility.ROLE, NvTables.Values.AriaRole.BUTTON)
+            .set(a4, 4, NvTables.Accessibility.LABEL, "Action")
+        val v4 = s4.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+        s4.set(v4, 5, NvTables.Visual.VISIBILITY, NvTables.Values.Visibility.HIDDEN)
+            .set(v4, 5, NvTables.Visual.OPACITY, 1f)
+        s4.boxKind(8, io.github.nativeview.host.generated.NvRuntimeAbi.BOX_KIND_NONE)
+        apply(s4)
+        assertTrue(renderer.contentRoot().isEnabled)
+        assertTrue(nodeInfo(view(s4, 4)).isEnabled)
+        host.rings.clear()
+        view(s4, 4).performClick()
+        assertEquals("re-enabled ROOT must restore descendant press dispatch", 1, host.rings.size)
+        assertFalse("focusNode must reject visibility:hidden view", renderer.focusNode(s4.id(5)))
+        assertFalse("focusNode must reject display:none view", renderer.focusNode(s4.id(8)))
+
+        // clear() must also restore contentRoot().isEnabled even if ROOT was disabled.
+        val s5 = scene(5).also { it.dirty = intArrayOf(1) }
+        s5.set(s5.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS), 1, NvTables.Interaction.DISABLED, 1)
+        apply(s5)
+        assertFalse(renderer.contentRoot().isEnabled)
+        renderer.clear()
+        assertTrue("renderer.clear() must reset contentRoot().isEnabled", renderer.contentRoot().isEnabled)
+    }
+
+    @Test
+    fun ariaCurrentCombinesWithValueTextAndClearsBackAcrossFrames() {
+        fun nodeInfo(v: View): AccessibilityNodeInfo = v.createAccessibilityNodeInfo()
+
+        val s1 = scene(1)
+        val a1 = s1.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+        s1.set(a1, 5, NvTables.Accessibility.CURRENT, NvTables.Values.AriaCurrent.PAGE)
+            .set(a1, 5, NvTables.Accessibility.VALUE_TEXT, "Step 2 of 4")
+        apply(s1)
+        assertTrue("aria-current marks view selected", view(s1, 5).isSelected)
+        assertEquals("Step 2 of 4, current page", nodeInfo(view(s1, 5)).stateDescription?.toString())
+
+        // Frame 2 (delta): clear valueText, keep current=STEP.
+        val s2 = scene(2).also { it.dirty = intArrayOf(5) }
+        val a2 = s2.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+        s2.set(a2, 5, NvTables.Accessibility.CURRENT, NvTables.Values.AriaCurrent.STEP)
+        apply(s2)
+        assertTrue(view(s2, 5).isSelected)
+        assertEquals("current step", nodeInfo(view(s2, 5)).stateDescription?.toString())
+
+        // Frame 3 (delta): clear current while keeping Accessibility row (LABEL only).
+        val s3 = scene(3).also { it.dirty = intArrayOf(5) }
+        val a3 = s3.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+        s3.set(a3, 5, NvTables.Accessibility.LABEL, "Settings")
+        apply(s3)
+        assertFalse("clearing aria-current clears isSelected", view(s3, 5).isSelected)
+        assertEquals(null, nodeInfo(view(s3, 5)).stateDescription)
+    }
+
+    @Test
     fun outlineOnTransparentViewReusesDrawableAndUpdatesBoundsOnLayout() {
         val state = NvViewStyle.ViewState()
         val v = FrameLayout(renderer.contentRoot().context)

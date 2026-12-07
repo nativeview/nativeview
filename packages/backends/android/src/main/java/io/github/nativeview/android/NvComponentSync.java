@@ -39,7 +39,7 @@ final class NvComponentSync {
             return false;
         }
         NvViewStyle.applyBox(n.view, n.style, r.tables(), s, i, r.density(), isNative);
-        final boolean pressable = SceneSemantics.pressable(s, r.tables(), i);
+        final boolean pressable = SceneSemantics.hasPressEvent(s, r.tables(), i);
         NvViewStyle.applyAccessibility(n.view, n.style, r.tables(), s, i, pressable, isNative);
         r.bindPress(n, pressable, surface);
         if (isNative) {

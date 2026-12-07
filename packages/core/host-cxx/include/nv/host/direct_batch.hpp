@@ -1,8 +1,5 @@
-// NV host runtime: Direct-First Phase 5 (`#[batchable]`) Command-Buffer Runtime Support
-// (`BatchError`, `BatchReplyToken`, `BatchReplyTable`, `OwnedBatchReplies`, `BatchReplyWriter`,
-// `write_batch_header`, `read_batch_header`). Included by `nv/host/direct_hybrid.hpp`.
+// NV host runtime: Direct-First Phase 5 (`#[batchable]`) command-buffer runtime support.
 #pragma once
-
 #include "direct_hybrid.hpp"
 
 namespace nv::host {
@@ -10,10 +7,7 @@ namespace nv::host {
 /// Allocates a process-unique non-zero batch generation token (`0` is skipped on wrap).
 [[nodiscard]] inline uint32_t next_batch_gen() noexcept {
   static std::atomic<uint32_t> next_gen{1u};
-  for (;;) {
-    const uint32_t g = next_gen.fetch_add(1u, std::memory_order_relaxed);
-    if (g != 0u) return g;
-  }
+  for (;;) { if (const uint32_t g = next_gen.fetch_add(1u, std::memory_order_relaxed); g != 0u) return g; }
 }
 
 /// Lossless fail-fast exception thrown by generated C++20 `#[batchable]` clients and reply readers.

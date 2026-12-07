@@ -10,6 +10,7 @@ use nativeview_abi::{
     NvSceneView, NvScrollOffset, NvTextRun, SceneFact, SurfaceId,
 };
 use nativeview_codec::ByteWriter;
+use nativeview_codegen::abi::jni_frame;
 use nativeview_codegen::{ConformanceCase, ConformanceCheck, HostConformanceVectors};
 use nativeview_engine::Viewport;
 use nativeview_host_conformance::{Check, FRAME_TOLERANCE, Host, PIXEL_TOLERANCE, SKIPS, WATCHED_EVENTS, cases};
@@ -79,59 +80,74 @@ fn encode_jni_scene_view(v: &NvSceneView) -> Vec<u8> {
         unsafe { core::slice::from_raw_parts(v.facts, v.fact_count as usize) }
     };
 
-    let mut header = Vec::with_capacity(16 + tables_n * 8);
-    header.extend_from_slice(&[
-        v.schema_hash as i64,
-        v.frame_id as i64,
-        i64::from(v.node_capacity),
-        i64::from(v.dirty_count),
-        i64::from(v.moved_count),
-        i64::from(v.removed_count),
-        i64::from(v.text_slab_len),
-        i64::from(v.children_slab_len),
-        i64::from(v.table_count),
-        i64::from(v.scroll_count),
-        i64::from(v.scene_epoch),
-        i64::from(v.dirty_resource_count),
-        i64::from(v.paragraph_count),
-        i64::from(v.paragraph_run_count),
-        i64::from(v.paragraph_text_len.raw()),
-        i64::from(v.overlay_count),
-    ]);
+    let mut header = Vec::with_capacity(jni_frame::HEADER.len() + tables_n * jni_frame::TABLE_HEADER.len());
+    for &slot in jni_frame::HEADER {
+        let word = match slot {
+            "schema" => v.schema_hash as i64,
+            "frame_id" => v.frame_id as i64,
+            "node_capacity" => i64::from(v.node_capacity),
+            "dirty_count" => i64::from(v.dirty_count),
+            "moved_count" => i64::from(v.moved_count),
+            "removed_count" => i64::from(v.removed_count),
+            "text_len" => i64::from(v.text_slab_len),
+            "children_len" => i64::from(v.children_slab_len),
+            "table_count" => i64::from(v.table_count),
+            "scroll_count" => i64::from(v.scroll_count),
+            "scene_epoch" => i64::from(v.scene_epoch),
+            "dirty_resource_count" => i64::from(v.dirty_resource_count),
+            "paragraph_count" => i64::from(v.paragraph_count),
+            "paragraph_run_count" => i64::from(v.paragraph_run_count),
+            "paragraph_text_len" => i64::from(v.paragraph_text_len.raw()),
+            "overlay_count" => i64::from(v.overlay_count),
+            other => panic!("unmapped NvJniFrame::HEADER slot `{other}`"),
+        };
+        header.push(word);
+    }
     for tv in tables {
         let key = ((u64::from(tv.key_hi)) << 32) | u64::from(tv.key_lo);
-        header.extend_from_slice(&[
-            key as i64,
-            i64::from(tv.slot),
-            i64::from(tv.words),
-            i64::from(tv.row_count),
-            i64::from(tv.dirty_count),
-            i64::from(tv.detached_count),
-            i64::from(tv.row_index_dir_len),
-            i64::from(tv.row_index_page_count),
-        ]);
+        for &slot in jni_frame::TABLE_HEADER {
+            let word = match slot {
+                "key" => key as i64,
+                "slot" => i64::from(tv.slot),
+                "words" => i64::from(tv.words),
+                "row_count" => i64::from(tv.row_count),
+                "dirty_count" => i64::from(tv.dirty_count),
+                "detached_count" => i64::from(tv.detached_count),
+                "row_index_dir_len" => i64::from(tv.row_index_dir_len),
+                "row_index_page_count" => i64::from(tv.row_index_page_count),
+                other => panic!("unmapped NvJniFrame::TABLE_HEADER slot `{other}`"),
+            };
+            header.push(word);
+        }
     }
 
     let n2p_count = if v.node_to_paragraph.is_null() { 0 } else { v.node_capacity as usize };
+    let mut slabs: Vec<&[u8]> = Vec::with_capacity(
+        jni_frame::SLABS.len() + SceneFact::ALL.len() + tables_n * jni_frame::TABLE_SLABS.len(),
+    );
     // SAFETY: every pointer/count pair is validated by `SurfaceRuntime::acquire_scene` and held alive.
-    let mut slabs: Vec<&[u8]> = unsafe {
-        vec![
-            raw_bytes::<NvNodeRow>(v.rows, v.node_capacity as usize),
-            raw_bytes::<NvLayoutRect>(v.rects, v.node_capacity as usize),
-            raw_bytes::<u8>(v.text_slab, v.text_slab_len as usize),
-            raw_bytes::<u32>(v.children_slab, v.children_slab_len as usize),
-            raw_bytes::<u32>(v.dirty_indices, v.dirty_count as usize),
-            raw_bytes::<u32>(v.moved_indices, v.moved_count as usize),
-            raw_bytes::<u32>(v.removed_ids, v.removed_count as usize),
-            raw_bytes::<u32>(v.dirty_resources, v.dirty_resource_count as usize),
-            raw_bytes::<NvScrollOffset>(v.scroll_offsets, v.scroll_count as usize),
-            raw_bytes::<u32>(v.node_to_paragraph, n2p_count),
-            raw_bytes::<NvParagraphSpan>(v.paragraphs, v.paragraph_count as usize),
-            raw_bytes::<NvTextRun>(v.paragraph_runs, v.paragraph_run_count as usize),
-            raw_bytes::<u8>(v.paragraph_text, v.paragraph_text_len.as_usize()),
-            raw_bytes::<NvOverlayItem>(v.overlays, v.overlay_count as usize),
-        ]
-    };
+    for &slot in jni_frame::SLABS {
+        let bytes = unsafe {
+            match slot {
+                "rows" => raw_bytes::<NvNodeRow>(v.rows, v.node_capacity as usize),
+                "rects" => raw_bytes::<NvLayoutRect>(v.rects, v.node_capacity as usize),
+                "text" => raw_bytes::<u8>(v.text_slab, v.text_slab_len as usize),
+                "children" => raw_bytes::<u32>(v.children_slab, v.children_slab_len as usize),
+                "dirty" => raw_bytes::<u32>(v.dirty_indices, v.dirty_count as usize),
+                "moved" => raw_bytes::<u32>(v.moved_indices, v.moved_count as usize),
+                "removed" => raw_bytes::<u32>(v.removed_ids, v.removed_count as usize),
+                "dirty_resources" => raw_bytes::<u32>(v.dirty_resources, v.dirty_resource_count as usize),
+                "scroll_offsets" => raw_bytes::<NvScrollOffset>(v.scroll_offsets, v.scroll_count as usize),
+                "node_to_paragraph" => raw_bytes::<u32>(v.node_to_paragraph, n2p_count),
+                "paragraphs" => raw_bytes::<NvParagraphSpan>(v.paragraphs, v.paragraph_count as usize),
+                "paragraph_runs" => raw_bytes::<NvTextRun>(v.paragraph_runs, v.paragraph_run_count as usize),
+                "paragraph_text" => raw_bytes::<u8>(v.paragraph_text, v.paragraph_text_len.as_usize()),
+                "overlays" => raw_bytes::<NvOverlayItem>(v.overlays, v.overlay_count as usize),
+                other => panic!("unmapped NvJniFrame::SLABS slot `{other}`"),
+            }
+        };
+        slabs.push(bytes);
+    }
     for sf in SceneFact::ALL {
         let bytes = facts
             .iter()
@@ -147,13 +163,19 @@ fn encode_jni_scene_view(v: &NvSceneView) -> Vec<u8> {
         let owners_n = if tv.owners.is_null() { 0 } else { tv.row_count as usize };
         let page_words = (tv.row_index_page_count as usize) * (NV_ROW_INDEX_PAGE_LEN as usize);
         // SAFETY: `tv` table slabs are valid for the `SceneReadGuard` lifetime.
-        unsafe {
-            slabs.push(raw_bytes::<u32>(tv.rows, row_words));
-            slabs.push(raw_bytes::<NodeId>(tv.owners, owners_n));
-            slabs.push(raw_bytes::<NodeId>(tv.dirty_owners, tv.dirty_count as usize));
-            slabs.push(raw_bytes::<NodeId>(tv.detached_owners, tv.detached_count as usize));
-            slabs.push(raw_bytes::<u32>(tv.row_index_dir, tv.row_index_dir_len as usize));
-            slabs.push(raw_bytes::<u32>(tv.row_index_pages, page_words));
+        for &slot in jni_frame::TABLE_SLABS {
+            let bytes = unsafe {
+                match slot {
+                    "rows" => raw_bytes::<u32>(tv.rows, row_words),
+                    "owners" => raw_bytes::<NodeId>(tv.owners, owners_n),
+                    "dirty_owners" => raw_bytes::<NodeId>(tv.dirty_owners, tv.dirty_count as usize),
+                    "detached_owners" => raw_bytes::<NodeId>(tv.detached_owners, tv.detached_count as usize),
+                    "row_index_dir" => raw_bytes::<u32>(tv.row_index_dir, tv.row_index_dir_len as usize),
+                    "row_index_pages" => raw_bytes::<u32>(tv.row_index_pages, page_words),
+                    other => panic!("unmapped NvJniFrame::TABLE_SLABS slot `{other}`"),
+                }
+            };
+            slabs.push(bytes);
         }
     }
 

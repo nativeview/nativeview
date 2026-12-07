@@ -98,7 +98,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     /** Requests native focus for realized node {@code nodeId}, delegating to native-view components when present. */
     public boolean focusNode(int nodeId) {
         final NvViewNode n = nodes.get(nodeId);
-        if (n == null) return false;
+        if (n == null || isSubtreeDisabled(n.view) || !isSubtreeVisible(n.view)) return false;
         if (n.component instanceof NvAndroidNativeViewComponent) {
             return ((NvAndroidNativeViewComponent) n.component).focus(n.view);
         }
@@ -303,6 +303,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         nodes.clear();
         byView.clear();
         overlayLayer.clear();
+        overlayLayer.contentRoot().setEnabled(true);
         components.clearComponents();
         scrolled.clear();
         lastFrameId = 0L;
@@ -355,6 +356,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (!s.isLive(i) || s.isInline(i)) return false;
         if (i == SceneSemantics.ROOT_INDEX) {
             NvViewStyle.applyBox(root, rootStyle, tables, s, i, density, false);
+            overlayLayer.contentRoot().setEnabled(!SceneSemantics.ownDisabled(s, tables, i));
             return false;
         }
         final int id = s.nodeId(i);
@@ -369,7 +371,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             n = install(id, create(kind, axes, id, surface));
         }
         NvViewStyle.applyBox(n.view, n.style, tables, s, i, density, false);
-        final boolean pressable = SceneSemantics.pressable(s, tables, i);
+        final boolean pressable = SceneSemantics.hasPressEvent(s, tables, i);
         NvViewStyle.applyAccessibility(n.view, n.style, tables, s, i, pressable, false);
         if (kind == Kind.TEXT) {
             final TextView tv = (TextView) n.view;
@@ -493,13 +495,14 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         });
     }
 
-    private boolean isSubtreeDisabled(View view) {
-        for (View v = view; v != null && v != root; ) {
-            if (!v.isEnabled()) return true;
-            final ViewParent p = v.getParent();
-            v = p instanceof View ? (View) p : null;
+    private boolean isSubtreeDisabled(View view) { return NvViewStyle.isSubtreeDisabled(view, root); }
+
+    private boolean isSubtreeVisible(View view) {
+        for (View v = view; v != null; v = v.getParent() instanceof View ? (View) v.getParent() : null) {
+            if (v.getVisibility() != View.VISIBLE) return false;
+            if (v == root) return true;
         }
-        return false;
+        return true;
     }
 
     private void reconcileChildren(SceneReader s, int i) {

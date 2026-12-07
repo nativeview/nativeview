@@ -84,6 +84,13 @@ public final class SceneSemantics {
         return Kind.CONTAINER;
     }
 
+    /** True when node {@code index} itself sets {@code nv.interaction.disabled}. */
+    public static boolean ownDisabled(SceneReader s, Tables t, int index) {
+        if (s == null || t == null || t.interaction == null || index <= 0) return false;
+        final int r = s.rowOf(t.interaction, index);
+        return r >= 0 && t.interaction.bool(r, NvTables.Interaction.DISABLED);
+    }
+
     /** True when {@code index} or any ancestor sets {@code nv.interaction.disabled}. */
     public static boolean disabled(SceneReader s, Tables t, int index) {
         if (s == null || t == null || t.interaction == null || index <= 0) return false;
@@ -96,13 +103,42 @@ public final class SceneSemantics {
         return false;
     }
 
-    /** Subscribed to presses ({@code InteractionEventSet.PRESS}) and not in a disabled subtree. */
-    public static boolean pressable(SceneReader s, Tables t, int index) {
+    /** True when node {@code index} subscribes to presses ({@code InteractionEventSet.PRESS}). */
+    public static boolean hasPressEvent(SceneReader s, Tables t, int index) {
+        if (s == null || t == null || t.interaction == null || index <= 0) return false;
         final int r = s.rowOf(t.interaction, index);
         return r >= 0
                 && (t.interaction.events(r, NvTables.Interaction.EVENTS_WORD)
-                        & NvTables.Values.InteractionEventSet.PRESS) != 0
-                && !disabled(s, t, index);
+                        & NvTables.Values.InteractionEventSet.PRESS) != 0;
+    }
+
+    /** Subscribed to presses ({@code InteractionEventSet.PRESS}) and not in a disabled subtree. */
+    public static boolean pressable(SceneReader s, Tables t, int index) {
+        return hasPressEvent(s, t, index) && !disabled(s, t, index);
+    }
+
+    /** Human-readable screen-reader phrase for {@code NvTables.Values.AriaCurrent} ({@code < 0} = none). */
+    public static String ariaCurrentLabel(int current) {
+        if (current < 0) return "";
+        switch (current) {
+            case NvTables.Values.AriaCurrent.PAGE: return "current page";
+            case NvTables.Values.AriaCurrent.STEP: return "current step";
+            case NvTables.Values.AriaCurrent.LOCATION: return "current location";
+            case NvTables.Values.AriaCurrent.DATE: return "current date";
+            case NvTables.Values.AriaCurrent.TIME: return "current time";
+            default: return "current";
+        }
+    }
+
+    /**
+     * Combines {@code nv.accessibility.value_text} and {@code nv.accessibility.current} into one
+     * Android/Compose {@code stateDescription} without discarding either when both are present.
+     */
+    public static String stateDescription(String valueText, int current) {
+        final boolean hasVal = valueText != null && !valueText.isEmpty();
+        final String cur = ariaCurrentLabel(current);
+        if (hasVal && !cur.isEmpty()) return valueText + ", " + cur;
+        return hasVal ? valueText : cur;
     }
 
     /** {@code v} when finite, else {@code fallback} (hostile / corrupt rows never reach the UI as NaN). */
