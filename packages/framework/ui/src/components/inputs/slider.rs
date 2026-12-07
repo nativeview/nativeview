@@ -284,7 +284,7 @@ pub fn Slider(
                     let is_vertical = orientation_copy.get() == Orientation::Vertical;
                     let focus_border = theme.border.focus;
                     slider_track_style(&theme, m, is_vertical, disabled_copy.get(), tip_ctx)
-                        .on_focus_visible_with(|p| p.border(2.0, focus_border))
+                        .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
                 })
                 .on_focus(move |_| {
                     TooltipTriggerContext::notify_focus(tip_ctx, untrack(|| disabled_copy.get()));

@@ -15,7 +15,7 @@ use nativeview_tables::tables::{
     Typography, Visual,
 };
 
-use crate::builders::PendingStylePatch;
+use crate::pending_patch::PendingStylePatch;
 use crate::mask::{
     E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
     E_GRID_COL_ITEM, E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM,

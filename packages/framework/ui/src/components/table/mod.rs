@@ -308,7 +308,7 @@ pub fn TableRow(
                 .cursor(CursorKind::Pointer)
                 .on_hover_with(|p| p.bg(hover))
                 .on_active_with(|p| p.bg(active))
-                .on_focus_visible_with(|p| p.border_color(focus_border));
+                .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(-2.0));
         }
         nv_style.with(|extra| style.merge_opt(extra.as_ref()))
     };

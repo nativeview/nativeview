@@ -222,7 +222,7 @@ pub fn BottomSheet(
                     .cursor(CursorKind::Grab)
                     .on_hover_with(|p| p.bg(handle_hover))
                     .on_active_with(|p| p.bg(handle_active).cursor(CursorKind::Grabbing))
-                    .on_focus_visible_with(|p| p.border(2.0, focus_border))
+                    .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
             })
             .on_pointer(InteractionEvent::PointerDown, move |cx| {
                 let ev = cx.event();

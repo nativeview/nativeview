@@ -259,6 +259,9 @@ pub(crate) fn render_calendar_dialog(
                             bg,
                             border_width: border_w,
                             border: border_col,
+                            outline_width: outline_w,
+                            outline_color: outline_col,
+                            outline_offset: outline_off,
                             ..
                         } = calendar_day_colors(
                             &theme,
@@ -290,7 +293,9 @@ pub(crate) fn render_calendar_dialog(
                                         1.0
                                     },
                                     box_shadow: None,
-                                }),
+                                })
+                                .outline(outline_w, outline_col)
+                                .outline_offset(outline_off),
                             &theme,
                             bg,
                             cell_disabled,

@@ -56,7 +56,7 @@ pub fn with_pressable_states(
         })
         .on_hover_with(|p| p.bg(hover))
         .on_active_with(|p| p.bg(active))
-        .on_focus_visible_with(|p| p.border(2.0, focus_border))
+        .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
         .on_disabled_with(|p| p.opacity(0.5).cursor(CursorKind::NotAllowed))
 }
 
@@ -76,7 +76,7 @@ pub fn with_subtle_nav_states(style: TypedStyle, theme: &Theme, active: bool) ->
         .cursor(CursorKind::Pointer)
         .on_hover_with(|p| p.bg(hover))
         .on_active_with(|p| p.bg(pressed))
-        .on_focus_visible_with(|p| p.border(2.0, focus_border))
+        .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
 }
 
 /// Attaches declarative `:hover`, `:focus`, `:focus-visible`, `:disabled`, and `CursorKind::Text`
@@ -102,8 +102,8 @@ pub fn with_input_states(
             CursorKind::Text
         })
         .on_hover_with(|p| p.bg(hover).border_color(focus_border))
-        .on_focus_with(|p| p.border(2.0, focus_border))
-        .on_focus_visible_with(|p| p.border(2.0, focus_border))
+        .on_focus_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
+        .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
         .on_disabled_with(|p| p.opacity(0.55).cursor(CursorKind::NotAllowed))
 }
 

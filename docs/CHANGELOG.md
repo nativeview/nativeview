@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Layout-Neutral `outline` Focus-Ring Primitive & `[INV:ui-focus-ring-outline]`
+
+- **Core tables, style, cascade & 6-language ABI**: added paint-only `outline_color`, `outline_width`, and `outline_offset` to `Visual` (`#[effect(paint)]`, zero layout impact, zero per-node heap allocations), `VisualSnapshot`, `StylePatchExt`, `TypedStyle` / `StyleMask` / `nativeview-view` fast lanes, `motion` interpolation, `host-cxx` `VisualStyle` + `outline_stroke_shape`, and regenerated all 269 ABI/table mirrors across C/C++, Swift, Java/Kotlin, Dart, TypeScript, and Rust.
+- **All-platforms rendering parity**: implemented layout-neutral outline rendering across Web (CSS `outline` / `outline-offset` across base styles, `:focus-visible` / `:focus` / `@media` / `@container` patches, and Option-5 SSR), Skia (concentric rounded/square rings for positive and negative offsets, `EffectNode::outline_outset_px` visual/damage bounds & clip-culling inflation, 0-alloc `CountingAlloc` steady-state `:focus-visible` toggles), Apple AppKit/UIKit (`CAShapeLayer`), SwiftUI (`SceneCanvasView`), Android Views (`ViewOverlay` `OutlineDrawable`), Jetpack Compose (`Modifier.nvOutline`), GTK4 (native CSS `outline`/`outline-offset`), Qt 6 Widgets + Quick (`paint_box_outline` + `outer_decoration_margins`), Windows Direct2D (inflated `shadow_reach` + `D2DRenderer::leave`), and Flutter (`ScenePainter._boxOutline`).
+- **`nativeview-ui` migration & guard promotion**: migrated `ControlColors::focused`, `interactive.rs`, `calendar.rs`, `slider.rs`, `tooltip.rs`, `bottom_sheet.rs`, `split_pane.rs`, and `table` focus rings off border-width hacks onto `.outline(…)`, removed the temporary focus exemption in `packages/tools/arch-invariants/src/guards/state_border.rs`, and promoted `[INV:ui-focus-ring-outline]`.
+
+---
+
 ## Generic Retained Instanced GPU 2D Canvas (`packages/modules/gpu-canvas` over `wgpu`)
 
 - **Retained instanced 2D scene (`nativeview-gpu-canvas`, zero Skia)**: added opt-in `wgpu`-powered 2D canvas targeting Metal (Apple), Vulkan/D3D12/GLES (Windows/Linux/Android), and WebGPU/WebGL2 (`wasm32`), using 64-byte 16-byte-aligned `bytemuck` instance buffers (`CircleInstance`, `RoundedRectInstance`, `EdgeInstance` for straight lines & quadratic Bézier curves, zero `serde_json`).

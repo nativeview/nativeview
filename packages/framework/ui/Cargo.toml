@@ -85,6 +85,10 @@ name = "date_picker"
 required-features = ["overlays"]
 
 [[test]]
+name = "focus_ring_outline"
+required-features = ["overlays"]
+
+[[test]]
 name = "dynamic_type_reflow"
 required-features = ["overlays", "motion"]
 

@@ -143,13 +143,13 @@ fn inv_controls_form_draft_safe() {
     );
 }
 
-/// Enforces `[INV:ui-state-invariant-border-width]` across `packages/framework/ui/src/components/`
-/// (focus is temporarily exempt; see `state_border_guard` module docs).
+/// Enforces `[INV:ui-state-invariant-border-width]` and `[INV:ui-focus-ring-outline]` across
+/// `packages/framework/ui/src/components/` (focus rings must use layout-neutral `.outline(…)`).
 #[test]
 fn inv_ui_state_invariant_border_width() {
     let violations = state_border_guard::check_ui_state_invariant_border_width(repo_index());
     assert_no_violations(
-        "nativeview-ui border width identical in every non-focus state ([INV:ui-state-invariant-border-width])",
+        "nativeview-ui border width identical in every state including focus ([INV:ui-state-invariant-border-width], [INV:ui-focus-ring-outline])",
         &violations,
     );
 }

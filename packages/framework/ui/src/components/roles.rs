@@ -18,9 +18,22 @@ pub struct ControlColors {
     pub fg: ColorRgba,
     pub border_width: f32,
     pub border: ColorRgba,
+    pub outline_width: f32,
+    pub outline_color: ColorRgba,
+    pub outline_offset: f32,
 }
 
 impl ControlColors {
+    const BASE: Self = Self {
+        bg: ColorRgba::TRANSPARENT,
+        fg: ColorRgba::TRANSPARENT,
+        border_width: 0.0,
+        border: ColorRgba::TRANSPARENT,
+        outline_width: 0.0,
+        outline_color: ColorRgba::TRANSPARENT,
+        outline_offset: 0.0,
+    };
+
     /// Filled tone: `solid` background with its paired `on_solid` ink. Where the fill alone falls
     /// below the non-text bar on any surface (e.g. light accents in Light mode), it gets the
     /// tone's `border` as its boundary.
@@ -32,18 +45,25 @@ impl ControlColors {
             && wcag_contrast(tone.solid, s.raised) >= min
             && wcag_contrast(tone.solid, s.overlay) >= min;
         let border = if stands_out { tone.solid } else { tone.border };
-        Self { bg: tone.solid, fg: tone.on_solid, border_width: 1.0, border }
+        Self { bg: tone.solid, fg: tone.on_solid, border_width: 1.0, border, ..Self::BASE }
     }
 
     /// Filled state indicator (checked box, on switch, selected day): `solid` fill with its
     /// `on_solid` ink, outlined in the tone's `text` so the state clears the non-text bar against
     /// any surface even where `solid` alone does not.
     pub const fn indicator(tone: Tone) -> Self {
-        Self { bg: tone.solid, fg: tone.on_solid, border_width: 1.0, border: tone.text }
+        Self { bg: tone.solid, fg: tone.on_solid, border_width: 1.0, border: tone.text, ..Self::BASE }
     }
 
+    /// Applies a layout-neutral focus outline without changing `border_width`
+    /// (`[INV:ui-focus-ring-outline]`).
     const fn focused(self, theme: &Theme) -> Self {
-        Self { border_width: 2.0, border: theme.border.focus, ..self }
+        Self {
+            outline_width: 2.0,
+            outline_color: theme.border.focus,
+            outline_offset: 2.0,
+            ..self
+        }
     }
 }
 
@@ -65,18 +85,21 @@ pub const fn button_colors(theme: &Theme, variant: ButtonVariant, focused: bool,
             fg: theme.text.primary,
             border_width: 1.0,
             border: theme.border.default,
+            ..ControlColors::BASE
         },
         ButtonVariant::Ghost => ControlColors {
             bg: ColorRgba::TRANSPARENT,
             fg: theme.text.primary,
             border_width: 1.0,
             border: ColorRgba::TRANSPARENT,
+            ..ControlColors::BASE
         },
         ButtonVariant::Outline => ControlColors {
             bg: theme.surface.base,
             fg: theme.text.primary,
             border_width: if hc { 2.0 } else { 1.0 },
             border: theme.border.default,
+            ..ControlColors::BASE
         },
     };
     if focused && !disabled { base.focused(theme) } else { base }
@@ -90,6 +113,7 @@ pub const fn badge_colors(theme: &Theme, variant: BadgeVariant) -> ControlColors
             fg: theme.text.secondary,
             border_width: 1.0,
             border: theme.border.default,
+            ..ControlColors::BASE
         },
         BadgeVariant::Accent => ControlColors::solid(theme, theme.status.accent),
         BadgeVariant::Success => ControlColors::solid(theme, theme.status.success),
@@ -106,6 +130,7 @@ pub const fn tab_colors(theme: &Theme, selected: bool, focused: bool) -> Control
             fg: theme.status.accent.text,
             border_width: 1.0,
             border: accent_indicator(theme),
+            ..ControlColors::BASE
         }
     } else {
         ControlColors {
@@ -115,6 +140,7 @@ pub const fn tab_colors(theme: &Theme, selected: bool, focused: bool) -> Control
             // paints this reserved transparent border with `ButtonBorder`.
             border_width: 1.0,
             border: ColorRgba::TRANSPARENT,
+            ..ControlColors::BASE
         }
     };
     if focused { base.focused(theme) } else { base }
@@ -132,6 +158,7 @@ pub const fn checkbox_colors(theme: &Theme, active: bool, focused: bool) -> Cont
             fg: theme.text.primary,
             border_width,
             border: theme.border.strong,
+            ..ControlColors::BASE
         }
     };
     if focused { base.focused(theme) } else { base }
@@ -147,6 +174,7 @@ pub const fn switch_colors(theme: &Theme, checked: bool, focused: bool) -> (Cont
             fg: theme.text.primary,
             border_width: 1.0,
             border: theme.border.strong,
+            ..ControlColors::BASE
         };
         (off, theme.surface.base)
     };
@@ -164,6 +192,7 @@ pub const fn calendar_day_colors(theme: &Theme, endpoint: bool, in_range: bool, 
             fg: if muted { theme.text.tertiary } else { theme.text.primary },
             border_width: 1.0,
             border: if today { accent_indicator(theme) } else { ColorRgba::TRANSPARENT },
+            ..ControlColors::BASE
         }
     };
     if focused { base.focused(theme) } else { base }
@@ -212,6 +241,7 @@ pub const fn radio_colors(theme: &Theme, selected: bool) -> (ControlColors, Colo
                 fg: accent,
                 border_width: 2.0,
                 border: accent,
+                ..ControlColors::BASE
             },
             accent,
         )
@@ -222,6 +252,7 @@ pub const fn radio_colors(theme: &Theme, selected: bool) -> (ControlColors, Colo
                 fg: theme.text.primary,
                 border_width: if theme.is_high_contrast() { 2.0 } else { 1.5 },
                 border: theme.border.strong,
+                ..ControlColors::BASE
             },
             ColorRgba::TRANSPARENT,
         )
@@ -236,12 +267,14 @@ pub const fn slider_colors(theme: &Theme) -> (ControlColors, ControlColors, Colo
         fg: theme.text.primary,
         border_width: 1.0,
         border: theme.border.strong,
+        ..ControlColors::BASE
     };
     let thumb = ControlColors {
         bg: theme.surface.base,
         fg: accent,
         border_width: 2.0,
         border: accent,
+        ..ControlColors::BASE
     };
     (track, thumb, accent)
 }
@@ -262,5 +295,6 @@ pub const fn select_colors(theme: &Theme, open: bool, has_error: bool) -> Contro
         fg: theme.text.primary,
         border_width,
         border,
+        ..ControlColors::BASE
     }
 }

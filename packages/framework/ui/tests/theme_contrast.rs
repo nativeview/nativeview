@@ -168,8 +168,12 @@ fn every_component_variant_pairing_is_readable_in_every_preset() {
                     let ctx = format!("{name} Calendar end={endpoint} range={in_range} today={today} focus={focused}@{sn}");
                     let c = calendar_day_colors(&t, endpoint, in_range, today, focused, false);
                     rep.text(&ctx, c.fg, composite(c.bg, on), bar.readable);
-                    if endpoint || today || focused {
+                    if endpoint || today {
                         rep.non_text(&format!("{ctx} boundary"), c.border, on, bar.non_text);
+                    }
+                    if focused {
+                        assert_eq!(c.outline_width, 2.0, "{ctx} must use layout-neutral 2px outline");
+                        rep.non_text(&format!("{ctx} focus outline"), c.outline_color, on, bar.non_text);
                     }
                 }
             }
@@ -462,29 +466,56 @@ fn layout_tokens_are_consistent() {
 /// literals): every role paint keeps ONE border width across all non-focus states, per theme.
 /// Focus (`focused: true`) is exempt until the layout-neutral `outline` primitive lands (BACKLOG).
 #[test]
-fn role_paint_border_width_is_identical_in_every_non_focus_state() {
+fn role_paint_border_width_is_identical_in_every_state_including_focus() {
     fn same(name: &str, what: &str, widths: impl IntoIterator<Item = f32>) {
         let w: Vec<f32> = widths.into_iter().collect();
         assert!(
             w.windows(2).all(|p| (p[0] - p[1]).abs() < 1e-6),
-            "{name} {what}: border width must not depend on state, got {w:?}"
+            "{name} {what}: border width must not depend on state ([INV:ui-state-invariant-border-width], [INV:ui-focus-ring-outline]), got {w:?}"
         );
     }
     const B: [bool; 2] = [false, true];
     for (name, t) in all_themes() {
         for v in [ButtonVariant::Primary, ButtonVariant::Secondary, ButtonVariant::Ghost, ButtonVariant::Outline, ButtonVariant::Destructive] {
-            same(&name, &format!("Button::{v:?} disabled"), B.map(|d| button_colors(&t, v, false, d).border_width));
+            let mut widths = Vec::new();
+            for focused in B {
+                for disabled in B {
+                    let c = button_colors(&t, v, focused, disabled);
+                    widths.push(c.border_width);
+                    assert_eq!(c.outline_width > 0.0, focused && !disabled);
+                }
+            }
+            same(&name, &format!("Button::{v:?} focus/disabled"), widths);
         }
-        same(&name, "Tab selected", B.map(|s| tab_colors(&t, s, false).border_width));
+        same(
+            &name,
+            "Tab selected/focus",
+            [(false, false), (false, true), (true, false), (true, true)]
+                .map(|(s, f)| tab_colors(&t, s, f).border_width),
+        );
         same(&name, "Select open/error", [(false, false), (true, false), (false, true), (true, true)].map(|(o, e)| select_colors(&t, o, e).border_width));
-        same(&name, "Checkbox checked", B.map(|a| checkbox_colors(&t, a, false).border_width));
-        same(&name, "Switch checked", B.map(|c| switch_colors(&t, c, false).0.border_width));
+        same(
+            &name,
+            "Checkbox checked/focus",
+            [(false, false), (false, true), (true, false), (true, true)]
+                .map(|(a, f)| checkbox_colors(&t, a, f).border_width),
+        );
+        same(
+            &name,
+            "Switch checked/focus",
+            [(false, false), (false, true), (true, false), (true, true)]
+                .map(|(c, f)| switch_colors(&t, c, f).0.border_width),
+        );
         let mut day = Vec::new();
         for endpoint in B {
             for in_range in B {
                 for today in B {
-                    for muted in B {
-                        day.push(calendar_day_colors(&t, endpoint, in_range, today, false, muted).border_width);
+                    for focused in B {
+                        for muted in B {
+                            let c = calendar_day_colors(&t, endpoint, in_range, today, focused, muted);
+                            day.push(c.border_width);
+                            assert_eq!(c.outline_width > 0.0, focused);
+                        }
                     }
                 }
             }

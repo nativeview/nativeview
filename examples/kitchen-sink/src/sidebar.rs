@@ -84,7 +84,9 @@ pub(crate) fn SidebarNavItem(
                     .bg(bg)
                     .cursor(CursorKind::Pointer)
                     .on_hover_with(|patch| patch.bg(hover_bg))
-                    .on_focus_visible_with(|patch| patch.border(2.0, theme.border.focus))
+                    .on_focus_visible_with(|patch| {
+                        patch.outline(2.0, theme.border.focus).outline_offset(2.0)
+                    })
             },
             on_press: move |_| on_select.call(()),
             with: TypedEventModifier::<Interaction> {

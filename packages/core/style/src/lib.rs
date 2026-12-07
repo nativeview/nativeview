@@ -21,10 +21,11 @@ mod mask;
 mod merge;
 mod override_mask;
 mod paint;
+mod pending_patch;
 
-pub use builders::{
-    parse_flex_align, parse_flex_direction, parse_flex_justify, PendingContainerRule,
-    PendingResponsiveRule, PendingStateRule, PendingStylePatch,
+pub use builders::{parse_flex_align, parse_flex_direction, parse_flex_justify};
+pub use pending_patch::{
+    PendingContainerRule, PendingResponsiveRule, PendingStateRule, PendingStylePatch,
 };
 pub use ext::{StyleExtension, STYLE_COLOR_BG, STYLE_COLOR_BORDER, STYLE_COLOR_TEXT};
 pub use mask::{

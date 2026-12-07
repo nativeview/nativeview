@@ -1,24 +1,22 @@
-//! Mechanical `syn` AST guard enforcing `[INV:ui-state-invariant-border-width]`: `nativeview-ui`
-//! components keep the same border width in every interaction/data state (selected,
-//! highlighted, active, open, error, today, hover, pressed, drag-over, disabled, …). A state that
-//! changes border width shifts layout by the delta and leaves no reserved border for Forced
-//! Colors to paint; reserve the width (transparent when idle) and vary only the color.
+//! Mechanical `syn` AST guard enforcing `[INV:ui-state-invariant-border-width]` and
+//! `[INV:ui-focus-ring-outline]`: `nativeview-ui` components keep the same border width in every
+//! interaction/data state (selected, highlighted, active, open, error, today, hover, pressed,
+//! drag-over, disabled, focus, focus-visible, …). A state that changes border width shifts layout
+//! by the delta and leaves no reserved border for Forced Colors to paint; reserve the width
+//! (transparent when idle) and vary only the color, or use the layout-neutral `.outline(…)`
+//! primitive for focus rings.
 //!
 //! Checked: every expression flowing into a `border_width:` field (also shorthand), a
 //! `.border(w, _)` or a `.border_width(w)` call. The value is resolved through same-function
 //! `let` bindings (including tuple destructuring), `if`/`else if`/`else` chains, `match` arms and
 //! blocks; when the leaf values differ (literal or not), every identifier of every condition that
-//! selects between them must be a theme identifier or focus-related. Also flagged:
-//! `.on_<state>_with(|p| … .border(…) / .border_width(…) …)` state-rule patches.
+//! selects between them must be a theme or configuration identifier. Also flagged: every
+//! `.on_<state>_with(|p| … .border(…) / .border_width(…) …)` state-rule patch (including
+//! `on_focus_with` and `on_focus_visible_with`).
 //!
 //! Allowed: theme-level (not state) conditions on high contrast (`hc`, `theme.is_high_contrast()`)
 //! and per-instance configuration props fixed for a component's lifetime (`variant`, e.g. a
 //! borderless `CardVariant::Subtle`), which are not interaction/data states.
-//! FOCUS EXEMPTION (temporary): conditions whose non-theme identifiers are all focus-related
-//! (`focused`, `is_focus_visible`, …) and `on_focus_with` / `on_focus_visible_with` patches may
-//! still widen the border, because the engine has no layout-neutral `outline` primitive yet.
-//! Tracked by the "Layout-neutral `outline` focus-ring primitive" item in `docs/BACKLOG.md`;
-//! delete this exemption when that slice lands.
 
 use std::collections::HashMap;
 
@@ -33,10 +31,6 @@ const UI_COMPONENTS_DIR: &str = "packages/framework/ui/src/components";
 const NON_STATE_IDENTS: &[&str] = &["theme", "hc", "is_high_contrast", "variant"];
 /// `let` → `if`/`match` → `let` resolution depth; deeper chains are treated as opaque values.
 const MAX_RESOLVE_DEPTH: u8 = 8;
-
-fn is_focus_ident(ident: &str) -> bool {
-    ident.contains("focus")
-}
 
 /// Identifiers (paths, fields, method names) of a condition expression or pattern.
 fn idents_of<'ast>(node: impl FnOnce(&mut dyn Visit<'ast>)) -> Vec<String> {
@@ -139,7 +133,7 @@ fn resolve(expr: &syn::Expr, index: Option<usize>, bindings: &Bindings<'_>, dept
 }
 
 /// `Some(state identifiers)` when the width resolves to differing leaves selected by a
-/// condition with at least one identifier that is neither theme-level nor focus-related.
+/// condition with at least one identifier that is not theme-level or per-instance config.
 fn state_dependent_width(expr: &syn::Expr, bindings: &Bindings<'_>) -> Option<Vec<String>> {
     let mut choice = WidthChoice::default();
     resolve(expr, None, bindings, 0, &mut choice);
@@ -150,7 +144,7 @@ fn state_dependent_width(expr: &syn::Expr, bindings: &Bindings<'_>) -> Option<Ve
     let mut state: Vec<String> = choice
         .conditions
         .into_iter()
-        .filter(|i| !NON_STATE_IDENTS.contains(&i.as_str()) && !is_focus_ident(i))
+        .filter(|i| !NON_STATE_IDENTS.contains(&i.as_str()))
         .collect();
     state.dedup();
     (!state.is_empty()).then_some(state)
@@ -189,7 +183,7 @@ pub fn scan_state_border_width(rel: &str, raw: &str, ast: &syn::File, out: &mut 
             if let Some(state) = state_dependent_width(expr, &self.bindings) {
                 let state = state.join(", ");
                 self.push(line, format!(
-                    "border width depends on state `{state}` ([INV:ui-state-invariant-border-width]); reserve one width (transparent when idle) and vary only the color"
+                    "border width depends on state `{state}` ([INV:ui-state-invariant-border-width], [INV:ui-focus-ring-outline]); reserve one width (transparent when idle) and vary only the color, or use layout-neutral `.outline(…)` for focus rings"
                 ));
             }
         }
@@ -265,11 +259,10 @@ pub fn scan_state_border_width(rel: &str, raw: &str, ast: &syn::File, out: &mut 
                 }
                 m if m.starts_with("on_")
                     && m.ends_with("_with")
-                    && !is_focus_ident(m)
                     && call.args.iter().any(sets_border_width) =>
                 {
                     self.push(line, format!(
-                        "`.{m}(…)` state rule changes the border width ([INV:ui-state-invariant-border-width]); set the width in the base style and use `.border_color(…)` in the patch"
+                        "`.{m}(…)` state rule changes the border width ([INV:ui-state-invariant-border-width], [INV:ui-focus-ring-outline]); set the width in the base style and use `.border_color(…)` or layout-neutral `.outline(…)` in the patch"
                     ));
                 }
                 _ => {}
@@ -329,12 +322,16 @@ mod tests {
     }
 
     #[test]
-    fn focus_or_theme_does_not_hide_a_state_identifier_in_the_same_condition() {
+    fn flags_focus_border_width_changes_under_ui_focus_ring_outline() {
         assert_each_fn_flagged_once(
             r#"
-            fn a() { S { border_width: if focused || selected { 2.0 } else { 1.0 } } }
-            fn b() { S { border_width: if hc || selected { 2.0 } else { 1.0 } } }
-            fn c() { S { border_width: if has_error || open || theme.is_high_contrast() { 2.0 } else { 1.0 } } }
+            fn a() { S { border_width: if focused { 2.0 } else { 1.0 } } }
+            fn b() { S { border_width: if hc && is_focus_visible { 3.0 } else if hc { 2.0 } else { 1.0 } } }
+            fn c() { TypedStyle::new().on_focus_visible_with(|p| p.border(2.0, f)) }
+            fn d() { TypedStyle::new().on_focus_with(|p| p.border_width(2.0)) }
+            fn e() { S { border_width: if focused || selected { 2.0 } else { 1.0 } } }
+            fn f() { S { border_width: if hc || selected { 2.0 } else { 1.0 } } }
+            fn g() { S { border_width: if has_error || open || theme.is_high_contrast() { 2.0 } else { 1.0 } } }
         "#,
         );
     }
@@ -360,16 +357,15 @@ mod tests {
     }
 
     #[test]
-    fn allows_theme_focus_constant_and_identical_choices() {
+    fn allows_theme_outline_focus_constant_and_identical_choices() {
         let ok = r#"
             fn a() { TypedSurfaceStyle { border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 }, ..x } }
             fn b() { ControlColors { border_width: if hc { 2.0 } else { 1.0 }, ..y } }
             fn c() { TypedSurfaceStyle { border_width: 1.0, ..z } }
             fn d() { TypedStyle::new().on_hover_with(|p| p.bg(h).border_color(f)) }
-            fn e() { TypedStyle::new().on_focus_visible_with(|p| p.border(2.0, f)) }
+            fn e() { TypedStyle::new().on_focus_visible_with(|p| p.outline(2.0, f).outline_offset(2.0)) }
             fn f() { TypedSurfaceStyle { border_width: if is_sel { 1.0 } else { 1.0 }, ..z } }
-            fn g() { S { border_width: if focused { 2.0 } else { 1.0 } } }
-            fn h() { S { border_width: if hc && is_focus_visible { 3.0 } else if hc { 2.0 } else { 1.0 } } }
+            fn g() { TypedStyle::new().on_focus_with(|p| p.outline(2.0, f)) }
             fn i() { S { border_width: if hc { theme.border.hc_width } else { theme.border.width } } }
             fn j() { let w = if theme.is_high_contrast() { 2.0 } else { 1.0 }; S { border_width: w } }
             fn k() { S { border_width: match v { V::A => 1.0, _ => 1.0 } } }

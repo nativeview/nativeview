@@ -230,7 +230,9 @@ pub fn SplitPane(
                         .on_hover_with(|p| p.bg(divider_hover))
                         .on_active_with(|p| p.bg(divider_active))
                         .on_focus_visible_with(|p| {
-                            p.bg(divider_active).border(2.0, divider_active)
+                            p.bg(divider_active)
+                                .outline(2.0, divider_active)
+                                .outline_offset(1.0)
                         })
                 })
                 .on_pointer(InteractionEvent::PointerDown, move |cx| {

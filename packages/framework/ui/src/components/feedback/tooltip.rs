@@ -442,7 +442,7 @@ pub fn Tooltip(
                     if ctx_wrapper_trigger.get() {
                         TypedStyle::new()
                             .radius(theme.radius.md)
-                            .on_focus_visible_with(|p| p.border(2.0, focus_border))
+                            .on_focus_visible_with(|p| p.outline(2.0, focus_border).outline_offset(2.0))
                     } else {
                         TypedStyle::new().radius(theme.radius.md)
                     }
