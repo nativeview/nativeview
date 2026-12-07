@@ -697,15 +697,19 @@
           "android": "verified",
           "apple": "verified",
           "compose": "verified",
+          "cxx": "verified",
           "dart": "verified",
           "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
-          "web": "verified"
+          "web": "verified",
+          "windows": "cross-verified"
         },
         "disposition": "implement",
-        "summary": "Native date picker (`nv.date_picker`) schema, packed YYYYMMDD calendar math and zero-alloc ISO-8601 formatting/parsing, `DatePickerEvent` ABI, `DATE_PICKER_POLICY`, zero-alloc `DatePickerMeasureHook`, Web (`DatePickerWebSystem` emitting `<input type=\"date\">` with controlled snapback), Skia (`DatePickerSkiaSystem`), Apple AppKit/UIKit (`nv::date_picker_apple` UTC Gregorian `NSDatePicker`/`UIDatePicker`) + SwiftUI (`NvDatePickerOverlayComponent`), Android Views (`Button` + `DatePickerDialog`), Jetpack Compose (Material3 `DatePickerDialog` + `DatePicker`), pure Dart, Flutter (`showDatePicker` overlay + canvas fallback), and `nativeview-ui` `NativeDatePicker`.",
+        "summary": "Native date picker (`nv.date_picker`) schema, packed YYYYMMDD calendar math and zero-alloc ISO-8601 formatting/parsing, `DatePickerEvent` ABI, `DATE_PICKER_POLICY`, zero-alloc `DatePickerMeasureHook`, Web (`DatePickerWebSystem` emitting `<input type=\"date\">` with controlled snapback), Skia (`DatePickerSkiaSystem`), Apple AppKit/UIKit (`nv::date_picker_apple` UTC Gregorian `NSDatePicker`/`UIDatePicker`) + SwiftUI (`NvDatePickerOverlayComponent`), Android Views (`Button` + `DatePickerDialog`), Jetpack Compose (Material3 `DatePickerDialog` + `DatePicker`), pure Dart, Flutter (`showDatePicker` overlay + canvas fallback), shared C++20 core (`nv::date_picker_cxx`), GTK4 (`GtkMenuButton` + `GtkPopover` + `GtkCalendar`), Qt 6 Widgets (`QDateEdit`) & Quick (`QQuickPaintedItem`), Windows Win32 (`DATETIMEPICK_CLASSW`) & Direct2D fallback, and `nativeview-ui` `NativeDatePicker`.",
         "gaps": [
-          "Native host widget leaves (C++/GTK4/Qt 6/Windows) remain open for follow-up slices."
+          "Live Windows hardware execution remains pending off-machine."
         ]
       },
       {
@@ -1083,15 +1087,19 @@
           "android": "verified",
           "apple": "verified",
           "compose": "verified",
+          "cxx": "verified",
           "dart": "verified",
           "flutter": "verified",
+          "gtk": "verified",
+          "qt": "verified",
           "skia": "verified",
-          "web": "verified"
+          "web": "verified",
+          "windows": "cross-verified"
         },
         "disposition": "implement",
-        "summary": "Native select (`nv.select`) schema, zero-copy `SelectOptions` FlatResource (`nv.res.select_options`), `SelectEvent` ABI, `SELECT_POLICY`, zero-alloc `SelectMeasureHook`, Web (`SelectWebSystem` emitting `<select>` + `<option>` with controlled snapback), Skia (`SelectSkiaSystem`), Apple AppKit/UIKit (`nv::select_apple` `NSPopUpButton`/`UIButton`+`UIMenu`) + SwiftUI (`NvSelectOverlayComponent`), Android Views (`Spinner` + custom `BaseAdapter`), Jetpack Compose (Material3 `ExposedDropdownMenuBox`), pure Dart, Flutter (`DropdownButton` overlay + canvas fallback), and `nativeview-ui` `NativeSelect`.",
+        "summary": "Native select (`nv.select`) schema, zero-copy `SelectOptions` FlatResource (`nv.res.select_options`), `SelectEvent` ABI, `SELECT_POLICY`, zero-alloc `SelectMeasureHook`, Web (`SelectWebSystem` emitting `<select>` + `<option>` with controlled snapback), Skia (`SelectSkiaSystem`), Apple AppKit/UIKit (`nv::select_apple` `NSPopUpButton`/`UIButton`+`UIMenu`) + SwiftUI (`NvSelectOverlayComponent`), Android Views (`Spinner` + custom `BaseAdapter`), Jetpack Compose (Material3 `ExposedDropdownMenuBox`), pure Dart, Flutter (`DropdownButton` overlay + canvas fallback), shared C++20 core (`nv::select_cxx`), GTK4 (`GtkDropDown` + `GtkStringList`), Qt 6 Widgets (`QComboBox`) & Quick (`QQuickPaintedItem`), Windows Win32 (`WC_COMBOBOXW`) & Direct2D fallback, and `nativeview-ui` `NativeSelect`.",
         "gaps": [
-          "Native host widget leaves (C++/GTK4/Qt 6/Windows) remain open for follow-up slices."
+          "Live Windows hardware execution remains pending off-machine."
         ]
       },
       {

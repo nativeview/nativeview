@@ -368,6 +368,7 @@ void nv_test_win_svg();
 void nv_test_win_components();
 void nv_test_win_toggle_progress();
 void nv_test_win_checkbox_slider();
+void nv_test_win_select_date_picker();
 void nv_test_win_keyboard_ime_and_frame0();
 void nv_test_win_text_input_spans();
 void nv_test_win_top_layer();
@@ -391,6 +392,7 @@ int main() {
   nv_test_win_components();
   nv_test_win_toggle_progress();
   nv_test_win_checkbox_slider();
+  nv_test_win_select_date_picker();
   nv_test_win_keyboard_ime_and_frame0();
   nv_test_win_text_input_spans();
   nv_test_win_top_layer();

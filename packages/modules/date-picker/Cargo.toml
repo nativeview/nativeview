@@ -36,6 +36,27 @@ header = "<nv/date_picker/apple/plugin.h>"
 objc = true
 factory = "nv::date_picker::apple::make_date_picker_view_component"
 
+[package.metadata.nativeview.component.gtk]
+subdir = "date-picker/gtk"
+target = "nv::date_picker_gtk"
+raw_targets = ["nv_date_picker_gtk"]
+header = "<nv/date_picker/gtk/component.hpp>"
+factory = "nv::date_picker_gtk::make_date_picker_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "date-picker/qt"
+target = "nv::date_picker_qt"
+raw_targets = ["nv_date_picker_qt"]
+header = "<nv/date_picker/qt/component.hpp>"
+factory = "nv::date_picker_qt::make_date_picker_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "date-picker/windows"
+target = "nv::date_picker_windows"
+raw_targets = ["nv_date_picker_windows"]
+header = "<nv/date_picker/windows/component.hpp>"
+factory = "nv::date_picker_windows::make_date_picker_component"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }

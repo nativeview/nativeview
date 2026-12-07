@@ -189,4 +189,67 @@ class ResolvedPaintState {
   std::unordered_map<uint32_t, Entry> entries_;
 };
 
+/// Resolved trigger-box fallback paint geometry shared by dropdown/picker controls (`select`, `date-picker`).
+struct TriggerBoxLayout {
+  float width = 0.0f;
+  float height = 0.0f;
+  float radius = 0.0f;
+  bool draw_bg = false;
+  bool draw_border = false;
+  float border_width = 1.0f;
+  float icon_cx = 0.0f;
+  float icon_cy = 0.0f;
+  float icon_size = 0.0f;
+  float text_left = 0.0f;
+  float text_right = 0.0f;
+  Rgba bg_color{};
+  Rgba border_color{};
+  Rgba text_color{};
+  Rgba icon_color{};
+};
+
+/// Computes RTL-aware trigger-box layout, single-layer disabled alpha, and trailing/leading icon slot.
+[[nodiscard]] inline std::optional<TriggerBoxLayout> compute_trigger_box_layout(
+    float w, float h, bool defer_to_children, bool disabled, bool rtl, bool is_placeholder,
+    const std::optional<Rgba>& tint, const ControlStyleOverrides& style, float default_radius,
+    float default_pad_x, float default_icon_size, float icon_height_ratio, Rgba default_bg,
+    Rgba default_border, Rgba default_text, Rgba default_placeholder, float disabled_alpha) noexcept {
+  if (defer_to_children || !std::isfinite(w) || !std::isfinite(h) || w <= 0.0f || h <= 0.0f) {
+    return std::nullopt;
+  }
+  const float alpha = (disabled && !style.has_explicit_opacity) ? disabled_alpha : 1.0f;
+  const float raw_radius = style.visual_border_radius.value_or(default_radius);
+  const float exp_bw = style.visual_border_width.value_or(0.0f);
+
+  TriggerBoxLayout g{};
+  g.width = w;
+  g.height = h;
+  g.radius = std::min({std::max(0.0f, raw_radius), w * 0.5f, h * 0.5f});
+  g.draw_bg = !style.visual_background.has_value();
+  g.draw_border = !style.has_visual_border();
+  g.border_width = std::min({1.0f, w * 0.25f, h * 0.25f});
+  g.bg_color = scale_rgba_alpha(default_bg, alpha);
+  g.border_color = scale_rgba_alpha(tint.value_or(default_border), alpha);
+  const Rgba base_text = is_placeholder ? default_placeholder : style.text_color.value_or(default_text);
+  g.text_color = scale_rgba_alpha(base_text, alpha);
+  g.icon_color = scale_rgba_alpha(tint.value_or(default_text), alpha);
+
+  const float inset_l = std::min(default_pad_x + exp_bw, w * 0.5f);
+  const float inset_r = std::min(default_pad_x + exp_bw, w * 0.5f);
+  const float avail = std::max(0.0f, w - inset_l - inset_r);
+  g.icon_size = std::min({default_icon_size, h * icon_height_ratio, avail});
+  const float gap = std::min(6.0f, w * 0.1f);
+  g.icon_cy = h * 0.5f;
+  if (rtl) {
+    g.icon_cx = inset_l + g.icon_size * 0.5f;
+    g.text_left = std::min(inset_l + g.icon_size + gap, w - inset_r);
+    g.text_right = std::max(w - inset_r, g.text_left);
+  } else {
+    g.icon_cx = w - inset_r - g.icon_size * 0.5f;
+    g.text_left = inset_l;
+    g.text_right = std::max(w - inset_r - g.icon_size - gap, inset_l);
+  }
+  return g;
+}
+
 }  // namespace nv::host

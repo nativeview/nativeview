@@ -1,0 +1,271 @@
+// C++20 unit tests for `nv::select`: generated policy/tables/events, zero-copy `SelectOptions`
+// validation & decoding (bounds/flags/padding/UTF-8), index payload codec, RTL trigger geometry,
+// scene resolution, `SelectOptionsCache` / `SelectPaintState`, and visual-child deferral.
+#include <nv/generated/nv_abi.generated.h>
+#include <nv/generated/nv_tables.generated.h>
+#include <nv/select/nv_select_policy.generated.h>
+#include <nv/select/nv_select_tables.generated.h>
+#include <nv/select/state.hpp>
+#include <nv/testing/synthetic_scene.hpp>
+
+#include <array>
+#include <cassert>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+using namespace nv::select;
+using nv::testing::SyntheticTable;
+using nv::testing::write_field_bits;
+using nv::testing::write_field_str;
+
+void test_policy_codec_and_options_validation() {
+  assert(policy_default_width_px() == static_cast<float>(NV_SELECT_DEFAULT_WIDTH_PX));
+  assert(policy_default_height_px() == static_cast<float>(NV_SELECT_DEFAULT_HEIGHT_PX));
+  assert(policy_min_width_px() == static_cast<float>(NV_SELECT_MIN_WIDTH_PX));
+  assert(policy_corner_radius_px() == static_cast<float>(NV_SELECT_CORNER_RADIUS_PX));
+  assert(policy_padding_x_px() == static_cast<float>(NV_SELECT_PADDING_X_PX));
+  assert(policy_chevron_size_px() == static_cast<float>(NV_SELECT_CHEVRON_SIZE_PX));
+  assert(policy_bg_color().packed == static_cast<uint32_t>(NV_SELECT_BG_RGBA));
+  assert(policy_border_color().packed == static_cast<uint32_t>(NV_SELECT_BORDER_RGBA));
+  assert(policy_text_color().packed == static_cast<uint32_t>(NV_SELECT_TEXT_RGBA));
+  assert(policy_placeholder_color().packed == static_cast<uint32_t>(NV_SELECT_PLACEHOLDER_RGBA));
+  assert(policy_tint_color().packed == static_cast<uint32_t>(NV_SELECT_TINT_RGBA));
+  assert(std::fabs(policy_disabled_alpha() - 0.5f) < 1e-6f);
+  assert(NV_SELECT_EVENT_CHANGE == 0);
+
+  // Index payload codec.
+  assert(encode_select_index(std::nullopt) == kSelectNone);
+  assert(encode_select_index(0u) == 0u);
+  assert(encode_select_index(42u) == 42u);
+  assert(!decode_select_index(kSelectNone).has_value());
+  assert(decode_select_index(0u) == 0u);
+  assert(decode_select_index(42u) == 42u);
+
+  // Valid roundtrip including disabled option and multibyte UTF-8.
+  const std::array<SelectOptionView, 3> items{{
+      {"a", "Alpha", false},
+      {"b", "Beta", true},
+      {"c", "\xCE\x93\xCE\xAC\xCE\xBC\xCE\xBC\xCE\xB1", false},
+  }};
+  const std::vector<uint8_t> bytes = encode_select_options_bytes(items);
+  assert(!bytes.empty() && (bytes.size() % 4u) == 0u);
+
+  const auto view = SelectOptions::from_bytes(bytes);
+  assert(view.has_value() && view->size() == 3u && !view->empty());
+  assert(view->get(0u) == items[0]);
+  assert(view->get(1u) == items[1]);
+  assert(view->get(2u) == items[2]);
+  assert(!view->get(3u).has_value());
+
+  size_t count = 0u;
+  view->for_each([&](SelectOptionView v) {
+    assert(v == items[count]);
+    ++count;
+  });
+  assert(count == 3u);
+
+  // Valid empty options buffer (`[0]`).
+  const std::array<uint32_t, 1> zero_words{0u};
+  const auto empty_view = SelectOptions::from_words(zero_words);
+  assert(empty_view.has_value() && empty_view->empty());
+
+  // Malformed buffers rejected strictly.
+  assert(!SelectOptions::from_bytes({}).has_value());
+  const std::array<uint8_t, 3> short_buf{0u, 0u, 0u};
+  assert(!SelectOptions::from_bytes(short_buf).has_value());
+
+  // Count > MAX_SELECT_OPTIONS rejected.
+  const std::array<uint32_t, 1> too_many{static_cast<uint32_t>(kMaxSelectOptions + 1u)};
+  assert(!SelectOptions::from_words(too_many).has_value());
+
+  // Upper flag bits rejected (word 1 = flags of option 0).
+  std::vector<uint8_t> bad_flags = bytes;
+  bad_flags[4] = 0x02u;
+  assert(!SelectOptions::from_bytes(bad_flags).has_value());
+
+  // Non-zero trailing padding byte rejected (option 0 value is "a" -> len=1 at word 2, data at bytes[12..15]).
+  std::vector<uint8_t> bad_pad = bytes;
+  bad_pad[13] = 0xFFu;
+  assert(!SelectOptions::from_bytes(bad_pad).has_value());
+
+  // Invalid UTF-8 rejected.
+  std::vector<uint8_t> bad_utf8 = bytes;
+  bad_utf8[12] = 0xFFu;
+  assert(!SelectOptions::from_bytes(bad_utf8).has_value());
+
+  // Trailing extra word rejected.
+  std::vector<uint8_t> extra = bytes;
+  extra.insert(extra.end(), 4u, 0u);
+  assert(!SelectOptions::from_bytes(extra).has_value());
+
+  // Truncated buffer rejected.
+  assert(!SelectOptions::from_bytes(std::span<const uint8_t>(bytes.data(), bytes.size() - 4u)).has_value());
+}
+
+void test_geometry_and_scene_resolution() {
+  // LTR vs RTL chevron placement + disabled alpha + deferral.
+  SelectEntry e{};
+  e.display_text = "Alpha";
+  e.is_placeholder = false;
+  const auto g_ltr = compute_select_geometry(e, 180.0f, 36.0f);
+  assert(g_ltr.has_value() && g_ltr->draw_chevron && g_ltr->box.draw_bg && g_ltr->box.draw_border);
+  assert(g_ltr->box.icon_cx > 150.0f && g_ltr->box.text_left < g_ltr->box.icon_cx);
+  assert(g_ltr->p1y > g_ltr->p0y && g_ltr->p2x > g_ltr->p0x);
+
+  SelectEntry e_rtl = e;
+  e_rtl.rtl = true;
+  e_rtl.disabled = true;
+  const auto g_rtl = compute_select_geometry(e_rtl, 180.0f, 36.0f);
+  assert(g_rtl.has_value() && g_rtl->draw_chevron);
+  assert(g_rtl->box.icon_cx < 30.0f && g_rtl->box.text_left > g_rtl->box.icon_cx);
+  assert(g_rtl->box.text_color.a() == 128u);
+
+  e_rtl.defer_to_children = true;
+  assert(!compute_select_geometry(e_rtl, 180.0f, 36.0f).has_value());
+
+  // Synthetic scene decoding + `SelectPaintState` resource binding.
+  const std::string slab = "Pick oneCountry";
+  constexpr uint32_t kCap = 10u;
+  std::array<NvNodeRow, kCap> rows{};
+  std::array<NvLayoutRect, kCap> rects{};
+  for (uint32_t i = 1u; i <= 7u; ++i) {
+    rows[i].flags = NV_NODE_ROW_FLAG_LIVE;
+    rows[i].primary_slot = NV_PRIMARY_SLOT_NONE;
+    rows[i].parent = (i == 1u) ? 0u : 1u;
+  }
+  rows[3].parent = 2u;  // under disabled parent 2
+  rows[5].parent = 4u;  // live visual child of node 4
+  rows[7].parent = 6u;  // display:none child of node 6
+  const uint32_t children_slab[3] = {3u, 5u, 7u};
+  rows[2].child_off = 0u;
+  rows[2].child_len = 1u;
+  rows[4].child_off = 1u;
+  rows[4].child_len = 1u;
+  rows[6].child_off = 2u;
+  rows[6].child_len = 1u;
+
+  SyntheticTable sel_tbl, visual_tbl, typo_tbl, inter_tbl;
+  sel_tbl.init(NV_TABLE_SELECT_DESC, 0u);
+  visual_tbl.init(NV_TABLE_VISUAL_DESC, 1u);
+  typo_tbl.init(NV_TABLE_TYPOGRAPHY_DESC, 2u);
+  inter_tbl.init(NV_TABLE_INTERACTION_DESC, 3u);
+
+  {
+    uint32_t* ir = inter_tbl.add_row(NV_TABLE_INTERACTION_DESC, 2u, rows.data());
+    write_field_bits(ir, NV_TABLE_INTERACTION_DISABLED, 1u);
+  }
+  const auto custom_tint = nv::host::rgba_color(37u, 99u, 235u, 255u);
+  {
+    uint32_t* r = sel_tbl.add_row(NV_TABLE_SELECT_DESC, 3u, rows.data());
+    write_field_bits(r, NV_TABLE_SELECT_OPTIONS, 10u);
+    write_field_bits(r, NV_TABLE_SELECT_SELECTED_INDEX, 1u);
+    write_field_str(r, NV_TABLE_SELECT_PLACEHOLDER, 0u, 8u);  // "Pick one"
+    write_field_str(r, NV_TABLE_SELECT_LABEL, 8u, 7u);        // "Country"
+    write_field_bits(r, NV_TABLE_SELECT_TINT, custom_tint.packed);
+  }
+  {
+    uint32_t* r = sel_tbl.add_row(NV_TABLE_SELECT_DESC, 4u, rows.data());
+    write_field_bits(r, NV_TABLE_SELECT_OPTIONS, 10u);
+  }
+  {
+    uint32_t* r = sel_tbl.add_row(NV_TABLE_SELECT_DESC, 6u, rows.data());
+    write_field_bits(r, NV_TABLE_SELECT_OPTIONS, 10u);
+    write_field_bits(r, NV_TABLE_SELECT_SELECTED_INDEX, static_cast<uint32_t>(-1));
+    write_field_str(r, NV_TABLE_SELECT_PLACEHOLDER, 0u, 8u);  // "Pick one"
+  }
+
+  const NvTableView views[4] = {sel_tbl.view(), visual_tbl.view(), typo_tbl.view(), inter_tbl.view()};
+  NvSceneView sv{};
+  sv.schema_hash = NV_RUNTIME_SCHEMA_HASH;
+  sv.node_capacity = kCap;
+  sv.rows = rows.data();
+  sv.rects = rects.data();
+  sv.children_slab = children_slab;
+  sv.children_slab_len = 3u;
+  sv.text_slab = reinterpret_cast<const uint8_t*>(slab.data());
+  sv.text_slab_len = static_cast<uint32_t>(slab.size());
+  sv.tables = views;
+  sv.table_count = 4u;
+
+  nv::host::SceneFactsTable facts{};
+  facts.top_layer_states.assign(kCap, 0u);
+  facts.box_kinds.assign(kCap, NV_BOX_KIND_BOX);
+  facts.box_kinds[7u] = NV_BOX_KIND_NONE;
+  facts.layout_direction.assign(kCap, NV_LAYOUT_DIR_LTR);
+  facts.layout_direction[6u] = NV_LAYOUT_DIR_RTL;
+  facts.bind(sv);
+
+  const auto reader = nv::host::SceneReader::open(&sv);
+  assert(reader.has_value());
+  nv::host::SceneTables tables;
+  tables.bind(*reader);
+  const auto tbl = reader->find_table(nv::host::Key64{NV_TABLE_SELECT_KEY});
+  assert(tbl.has_value());
+
+  const std::array<SelectOptionView, 2> opt_views{{{"us", "United States", false}, {"de", "Germany", true}}};
+  std::unordered_map<uint32_t, std::vector<uint8_t>> res_map;
+  res_map[10u] = encode_select_options_bytes(opt_views);
+  const nv::host::ResourceLookup res_lookup{
+      [](void* ctx, uint32_t id, nv::host::Key64 kind) noexcept -> std::span<const uint8_t> {
+        if (kind != kSelectOptionsKind) return {};
+        const auto* m = static_cast<const std::unordered_map<uint32_t, std::vector<uint8_t>>*>(ctx);
+        const auto it = m->find(id);
+        return it == m->end() ? std::span<const uint8_t>{} : std::span<const uint8_t>(it->second);
+      },
+      &res_map,
+  };
+
+  nv::host::ResourceUsers users;
+  nv::host::ResourceBinder binder(users, 0u);
+  SelectOptionsCache cache;
+  const uint32_t dirty[] = {3u, 4u, 6u};
+  cache.prepare_batch(*reader, *tbl, dirty, {}, {}, binder, res_lookup, true);
+
+  SelectResolvedState s3;
+  assert(resolve_select_state(*reader, tables, *tbl, 3u, cache.find(3u), s3));
+  assert(s3.core_disabled && s3.effective_disabled());
+  assert(s3.options.size() == 2u && s3.is_option_disabled(1u) && !s3.is_option_disabled(0u));
+  assert(s3.display_text().first == "Germany" && !s3.display_text().second);
+  assert(s3.label == "Country" && s3.tint.has_value() && s3.tint->packed == custom_tint.packed);
+  assert(select_subtag(*reader, 3u) == 0u);
+
+  SelectResolvedState s4;
+  assert(resolve_select_state(*reader, tables, *tbl, 4u, cache.find(4u), s4));
+  assert(s4.defer_to_children() && select_subtag(*reader, 4u) == 1u);
+
+  SelectResolvedState s6;
+  assert(resolve_select_state(*reader, tables, *tbl, 6u, cache.find(6u), s6));
+  assert(!s6.defer_to_children() && s6.rtl && select_subtag(*reader, 6u) == 0u);
+  assert(s6.display_text().first == "Pick one" && s6.display_text().second);
+
+  SelectPaintState paint_state;
+  size_t invalidations = 0u;
+  nv::host::PaintInvalidator inv{[](void* u, uint32_t) noexcept { ++(*static_cast<size_t*>(u)); }, &invalidations};
+  paint_state.prepare_batch(*reader, tables, *tbl, dirty, {}, {}, binder, res_lookup, inv, true);
+  assert(paint_state.size() == 3u && invalidations == 3u);
+  assert(paint_state.find(3u) != nullptr && paint_state.find(3u)->display_text == "Germany");
+  assert(paint_state.find(6u) != nullptr && paint_state.find(6u)->display_text == "Pick one" &&
+         paint_state.find(6u)->is_placeholder);
+
+  // In-place resource mutation routed through `resource_dirty_owners` invalidates painted text.
+  const std::array<SelectOptionView, 2> updated_opts{{{"us", "USA", false}, {"de", "Deutschland", false}}};
+  res_map[10u] = encode_select_options_bytes(updated_opts);
+  const uint32_t res_dirty[] = {3u};
+  paint_state.prepare_batch(*reader, tables, *tbl, {}, {}, res_dirty, binder, res_lookup, inv, false);
+  assert(paint_state.find(3u)->display_text == "Deutschland" && invalidations == 4u);
+}
+
+}  // namespace
+
+int main() {
+  test_policy_codec_and_options_validation();
+  test_geometry_and_scene_resolution();
+  std::puts("nv_select_cxx_test: ok");
+  return 0;
+}

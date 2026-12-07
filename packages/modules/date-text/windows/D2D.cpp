@@ -9,6 +9,7 @@
 #if defined(_WIN32)
 #include <dwrite.h>
 #include <nv/host/utf16.hpp>
+#include <nv/win_d2d_helpers.hpp>
 #endif
 
 namespace nv::date_text_windows {
@@ -16,48 +17,7 @@ namespace nv::date_text_windows {
 #if defined(_WIN32)
 namespace {
 
-class DWriteDateFormatCache {
- public:
-  ~DWriteDateFormatCache() noexcept { clear(); }
-  [[nodiscard]] IDWriteTextFormat* get(IDWriteFactory* dwrite, float fs, DWRITE_FONT_WEIGHT weight,
-                                       DWRITE_TEXT_ALIGNMENT align) noexcept {
-    if (dwrite == nullptr) return nullptr;
-    const int sq = std::max(4, static_cast<int>(std::lround(static_cast<double>(fs) * 4.0)));
-    for (const auto& e : entries_) {
-      if (e.size_q == sq && e.weight == weight && e.align == align) return e.fmt;
-    }
-    IDWriteTextFormat* fmt = nullptr;
-    if (FAILED(dwrite->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
-                                        DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(sq) / 4.0f, L"", &fmt)) ||
-        fmt == nullptr) {
-      return nullptr;
-    }
-    (void)fmt->SetTextAlignment(align);
-    (void)fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    (void)fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    try {
-      if (entries_.size() >= 16u) clear();
-      entries_.push_back({sq, weight, align, fmt});
-    } catch (...) {
-      fmt->Release();
-      return nullptr;
-    }
-    return fmt;
-  }
-  void clear() noexcept {
-    for (const auto& e : entries_) e.fmt->Release();
-    entries_.clear();
-  }
-
- private:
-  struct Entry {
-    int size_q = 0;
-    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
-    DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING;
-    IDWriteTextFormat* fmt = nullptr;
-  };
-  std::vector<Entry> entries_;
-};
+using DWriteDateFormatCache = nv::win_d2d::DWriteLineFormatCache;
 
 bool paint_date_text_d2d_impl(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, IDWriteFactory* dwrite,
                               DWriteDateFormatCache& formats, const D2D1_RECT_F& bounds,

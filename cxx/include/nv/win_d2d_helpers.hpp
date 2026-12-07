@@ -1,0 +1,151 @@
+// Shared Direct2D / DirectWrite fallback trigger-box and single-line text painting helpers for
+// Windows `WinPaintComponent` control leaves (`select`, `date-picker`).
+#pragma once
+
+#include <nv/paint_helpers.hpp>
+
+#if defined(_WIN32)
+
+#include <nv/host/utf16.hpp>
+
+#include <d2d1.h>
+#include <dwrite.h>
+
+#include <algorithm>
+#include <cmath>
+#include <string_view>
+#include <vector>
+
+namespace nv::win_d2d {
+
+[[nodiscard]] inline D2D1_COLOR_F to_d2d_color(host::Rgba c) noexcept {
+  return D2D1::ColorF(c.r() / 255.0f, c.g() / 255.0f, c.b() / 255.0f, c.a() / 255.0f);
+}
+
+/// Small bounded cache of single-line DirectWrite `IDWriteTextFormat` objects keyed by size/weight/align.
+class DWriteLineFormatCache {
+ public:
+  ~DWriteLineFormatCache() noexcept { clear(); }
+
+  [[nodiscard]] IDWriteTextFormat* get(IDWriteFactory* dwrite, float fs, DWRITE_FONT_WEIGHT weight,
+                                       DWRITE_TEXT_ALIGNMENT align) noexcept {
+    if (dwrite == nullptr) return nullptr;
+    const int sq = std::max(4, static_cast<int>(std::lround(static_cast<double>(fs) * 4.0)));
+    for (const auto& e : entries_) {
+      if (e.size_q == sq && e.weight == weight && e.align == align) return e.fmt;
+    }
+    IDWriteTextFormat* fmt = nullptr;
+    if (FAILED(dwrite->CreateTextFormat(L"Segoe UI", nullptr, weight, DWRITE_FONT_STYLE_NORMAL,
+                                        DWRITE_FONT_STRETCH_NORMAL, static_cast<float>(sq) / 4.0f, L"", &fmt)) ||
+        fmt == nullptr) {
+      return nullptr;
+    }
+    (void)fmt->SetTextAlignment(align);
+    (void)fmt->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    (void)fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    try {
+      if (entries_.size() >= 16u) clear();
+      entries_.push_back({sq, weight, align, fmt});
+    } catch (...) {
+      fmt->Release();
+      return nullptr;
+    }
+    return fmt;
+  }
+
+  void clear() noexcept {
+    for (const auto& e : entries_) e.fmt->Release();
+    entries_.clear();
+  }
+
+ private:
+  struct Entry {
+    int size_q = 0;
+    DWRITE_FONT_WEIGHT weight = DWRITE_FONT_WEIGHT_NORMAL;
+    DWRITE_TEXT_ALIGNMENT align = DWRITE_TEXT_ALIGNMENT_LEADING;
+    IDWriteTextFormat* fmt = nullptr;
+  };
+  std::vector<Entry> entries_;
+};
+
+/// Paints trigger-box background, border, and clipped single-line DirectWrite text in local `[0..w, 0..h]`.
+inline void paint_trigger_box_base_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, IDWriteFactory* dwrite,
+                                       DWriteLineFormatCache& formats, const host::TriggerBoxLayout& g,
+                                       std::string_view text, float font_size, uint16_t font_weight,
+                                       bool rtl) noexcept {
+  if (g.draw_bg && g.bg_color.a() > 0u) {
+    brush->SetColor(to_d2d_color(g.bg_color));
+    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(0.0f, 0.0f, g.width, g.height), g.radius, g.radius),
+                             brush);
+  }
+  if (g.draw_border && g.border_width > 0.0f && g.border_color.a() > 0u) {
+    const float half = g.border_width * 0.5f;
+    const float ir = std::max(0.0f, g.radius - half);
+    brush->SetColor(to_d2d_color(g.border_color));
+    rt->DrawRoundedRectangle(
+        D2D1::RoundedRect(D2D1::RectF(half, half, std::max(half, g.width - half), std::max(half, g.height - half)),
+                          ir, ir),
+        brush, g.border_width);
+  }
+  if (!text.empty() && g.text_right > g.text_left && g.text_color.a() > 0u && dwrite != nullptr) {
+    const std::wstring wide = host::utf8_to_wstring_lossy(text);
+    if (!wide.empty()) {
+      const float fs = (std::isfinite(font_size) && font_size > 0.0f) ? font_size : 14.0f;
+      const auto weight = static_cast<DWRITE_FONT_WEIGHT>(std::clamp<int>(font_weight > 0u ? font_weight : 400, 100, 950));
+      const DWRITE_TEXT_ALIGNMENT align = rtl ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING;
+      if (IDWriteTextFormat* fmt = formats.get(dwrite, fs, weight, align)) {
+        const D2D1_RECT_F text_rc = D2D1::RectF(g.text_left, 0.0f, g.text_right, g.height);
+        rt->PushAxisAlignedClip(text_rc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        brush->SetColor(to_d2d_color(g.text_color));
+        rt->DrawText(wide.c_str(), static_cast<UINT32>(wide.size()), fmt, text_rc, brush);
+        rt->PopAxisAlignedClip();
+      }
+    }
+  }
+}
+
+/// Shared DirectWrite + rounded-cap `ID2D1StrokeStyle` cache for Windows D2D control painters.
+struct D2DControlResources {
+  IDWriteFactory* dwrite = nullptr;
+  DWriteLineFormatCache formats;
+  ID2D1Factory* cached_factory = nullptr;
+  ID2D1StrokeStyle* round_stroke = nullptr;
+
+  ~D2DControlResources() noexcept { reset(); }
+
+  void ensure(ID2D1Factory* factory) noexcept {
+    if (dwrite == nullptr) {
+      (void)::DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                  reinterpret_cast<IUnknown**>(&dwrite));
+    }
+    if (factory != cached_factory) {
+      if (round_stroke != nullptr) {
+        round_stroke->Release();
+        round_stroke = nullptr;
+      }
+      cached_factory = factory;
+      if (cached_factory != nullptr) {
+        const D2D1_STROKE_STYLE_PROPERTIES props = D2D1::StrokeStyleProperties(
+            D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND);
+        (void)cached_factory->CreateStrokeStyle(&props, nullptr, 0u, &round_stroke);
+      }
+    }
+  }
+
+  void reset() noexcept {
+    formats.clear();
+    if (dwrite != nullptr) {
+      dwrite->Release();
+      dwrite = nullptr;
+    }
+    if (round_stroke != nullptr) {
+      round_stroke->Release();
+      round_stroke = nullptr;
+    }
+    cached_factory = nullptr;
+  }
+};
+
+}  // namespace nv::win_d2d
+
+#endif  // defined(_WIN32)

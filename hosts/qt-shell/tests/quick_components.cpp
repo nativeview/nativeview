@@ -19,6 +19,13 @@
 #if NV_MOD_SLIDER
 #include <nv/slider/nv_slider_tables.generated.h>
 #endif
+#if NV_MOD_SELECT
+#include <nv/select/nv_select_tables.generated.h>
+#include <nv/select/state.hpp>
+#endif
+#if NV_MOD_DATE_PICKER
+#include <nv/date_picker/nv_date_picker_tables.generated.h>
+#endif
 #if NV_MOD_TEXT_INPUT
 #include <nv/text_input/qt/component.hpp>
 #endif
@@ -314,6 +321,76 @@ void test_quick_checkbox_and_slider() {
 }
 #endif
 
+#if NV_MOD_SELECT && NV_MOD_DATE_PICKER
+void test_quick_select_and_date_picker() {
+  constexpr uint32_t kSel = 2u, kDp = 3u, kOptsRes = 55u;
+  const std::array<nv::select::SelectOptionView, 2> opts{{{"a", "Alpha", false}, {"b", "Beta", false}}};
+
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NV_TABLE_VISUAL_DESC, NV_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  w.set(1u, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_FLEX_DIRECTION, NV_FLEX_DIRECTION_COLUMN);
+
+  w.create(kSel);
+  size_node(w, kSel, 180.0f, 36.0f);
+  w.define_resource(kOptsRes, nv::select::kSelectOptionsKind, nv::select::encode_select_options_bytes(opts));
+  w.set(kSel, NV_TABLE_SELECT_DESC, NV_TABLE_SELECT_OPTIONS, kOptsRes);
+  w.set(kSel, NV_TABLE_SELECT_DESC, NV_TABLE_SELECT_SELECTED_INDEX, 0u);
+  (void)w.set_str(kSel, NV_TABLE_SELECT_DESC, NV_TABLE_SELECT_LABEL, "Choice");
+  w.set(kSel, NV_TABLE_SELECT_DESC, NV_TABLE_SELECT_TINT, h::rgba(220, 38, 38));
+
+  w.create(kDp);
+  size_node(w, kDp, 180.0f, 36.0f);
+  w.set(kDp, NV_TABLE_DATE_PICKER_DESC, NV_TABLE_DATE_PICKER_VALUE, 20261207u);
+  (void)w.set_str(kDp, NV_TABLE_DATE_PICKER_DESC, NV_TABLE_DATE_PICKER_LABEL, "Date");
+  w.set(kDp, NV_TABLE_DATE_PICKER_DESC, NV_TABLE_DATE_PICKER_TINT, h::rgba(16, 185, 129));
+  w.set(kDp, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL);
+
+  const uint32_t kids[] = {kSel, kDp};
+  w.set_children(1u, kids);
+
+  QuickHarness q(QSize(200, 96));
+  ProbeItem& item = *q.item;
+  nv::host_modules::register_component_plugins(item.host());
+  NV_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
+  const QImage img = q.grab();
+
+  // Select red tinted border/chevron in rows [0..36] (LTR chevron near right edge x > 140).
+  size_t red_sel_px = 0u;
+  for (int y = 0; y < 36; ++y) {
+    for (int x = 140; x < 180; ++x) {
+      const QColor c = img.pixelColor(x, y);
+      if (c.red() > 160 && c.green() < 110) ++red_sel_px;
+    }
+  }
+  NV_CHECK(red_sel_px > 20u);
+
+  // DatePicker green tinted RTL calendar icon in rows [36..72] near left edge (x < 40).
+  size_t green_dp_px = 0u;
+  for (int y = 36; y < 72; ++y) {
+    for (int x = 0; x < 40; ++x) {
+      const QColor c = img.pixelColor(x, y);
+      if (c.green() > 140 && c.red() < 100) ++green_dp_px;
+    }
+  }
+  NV_CHECK(green_dp_px > 20u);
+
+  const auto sel_a11y = item.accessibilityInfoForNodeId(kSel);
+  NV_CHECK(sel_a11y.has_value() && sel_a11y->role == QAccessible::ComboBox && sel_a11y->label == "Choice" &&
+           sel_a11y->value_text == "Alpha");
+  const auto dp_a11y = item.accessibilityInfoForNodeId(kDp);
+  NV_CHECK(dp_a11y.has_value() && dp_a11y->role == QAccessible::EditableText && dp_a11y->label == "Date" &&
+           dp_a11y->value_text == "2026-12-07");
+
+  // Resource mutation updates SelectQuickItem value_text in place.
+  const std::array<nv::select::SelectOptionView, 2> opts2{{{"a", "Alphas", false}, {"b", "Betas", false}}};
+  w.define_resource(kOptsRes, nv::select::kSelectOptionsKind, nv::select::encode_select_options_bytes(opts2));
+  flush(item.host());
+  NV_CHECK(item.accessibilityInfoForNodeId(kSel)->value_text == "Alphas");
+}
+#endif
+
 }  // namespace
 
 void nv_test_qt_quick_components() {
@@ -325,5 +402,8 @@ void nv_test_qt_quick_components() {
 #endif
 #if NV_MOD_CHECKBOX && NV_MOD_SLIDER
   test_quick_checkbox_and_slider();
+#endif
+#if NV_MOD_SELECT && NV_MOD_DATE_PICKER
+  test_quick_select_and_date_picker();
 #endif
 }

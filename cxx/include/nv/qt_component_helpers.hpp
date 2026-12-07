@@ -3,6 +3,7 @@
 #pragma once
 
 #include <nv/host/scene_nodes.hpp>
+#include <nv/paint_helpers.hpp>
 #include <nv/qt/host.hpp>
 #include <nv/qt/paint.hpp>
 #include <nv/qt/text.hpp>
@@ -12,7 +13,9 @@
 #include <QFocusEvent>
 #include <QFont>
 #include <QKeyEvent>
+#include <QPainter>
 #include <QPalette>
+#include <QPen>
 #include <QPointer>
 #include <QString>
 #include <QWidget>
@@ -229,5 +232,42 @@ class NvFocusableDeferredContainer final : public NvForwardingWidget<QWidget, En
     QWidget::keyPressEvent(event);
   }
 };
+
+/// Paints trigger-box background, border, and clipped single-line text in local `[0..w, 0..h]`.
+inline void paint_trigger_box_base_qt(QPainter& p, const host::TriggerBoxLayout& g, std::string_view text,
+                                      const std::string& font_family, std::optional<float> font_size,
+                                      std::optional<uint16_t> font_weight, bool rtl) {
+  const auto to_qcolor = [](host::Rgba c) noexcept { return QColor(c.r(), c.g(), c.b(), c.a()); };
+  if (g.draw_bg && g.bg_color.a() > 0u) {
+    p.setPen(Qt::NoPen);
+    p.setBrush(to_qcolor(g.bg_color));
+    p.drawRoundedRect(QRectF(0.0, 0.0, g.width, g.height), g.radius, g.radius);
+  }
+  if (g.draw_border && g.border_width > 0.0f && g.border_color.a() > 0u) {
+    const float half = g.border_width * 0.5f;
+    const float ir = std::max(0.0f, g.radius - half);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(to_qcolor(g.border_color), g.border_width));
+    p.drawRoundedRect(QRectF(half, half, std::max(0.0f, g.width - g.border_width),
+                             std::max(0.0f, g.height - g.border_width)),
+                      ir, ir);
+  }
+  if (!text.empty() && g.text_right > g.text_left && g.text_color.a() > 0u) {
+    QFont font;
+    if (!font_family.empty()) font.setFamily(nv::qt::scene_string(font_family));
+    font.setPixelSize(std::max(1, static_cast<int>(std::lround(font_size.value_or(14.0f)))));
+    if (font_weight.has_value()) {
+      font.setWeight(static_cast<QFont::Weight>(std::clamp<int>(*font_weight, 100, 900)));
+    }
+    p.save();
+    const QRectF text_rc(g.text_left, 0.0, g.text_right - g.text_left, g.height);
+    p.setClipRect(text_rc, Qt::IntersectClip);
+    p.setFont(font);
+    p.setPen(to_qcolor(g.text_color));
+    const int align = Qt::AlignVCenter | (rtl ? Qt::AlignRight : Qt::AlignLeft);
+    p.drawText(text_rc, align | Qt::TextSingleLine, nv::qt::scene_string(text));
+    p.restore();
+  }
+}
 
 }  // namespace nv::qt_util

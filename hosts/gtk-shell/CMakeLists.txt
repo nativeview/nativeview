@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNV_MODULES="" for zero-plugin builds).
-set(NV_MODULES "image;text-input;button;svg;canvas;toggle;checkbox;slider;gauge;progress;date-text;charts;notifications" CACHE STRING "Semicolon-separated NV modules linked into nv-gtk-shell")
+set(NV_MODULES "image;text-input;button;svg;canvas;toggle;checkbox;slider;select;date-picker;gauge;progress;date-text;charts;notifications" CACHE STRING "Semicolon-separated NV modules linked into nv-gtk-shell")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvDesktopToolkits.cmake")
 nv_enable_apple_objc_if_needed()
@@ -40,6 +40,7 @@ add_executable(nv_gtk_shell_test
   tests/button.cpp
   tests/toggle_progress.cpp
   tests/checkbox_slider.cpp
+  tests/select_date_picker.cpp
   tests/input_parity.cpp
   tests/text_input_spans.cpp
   tests/top_layer.cpp
@@ -73,6 +74,12 @@ endif()
 if(NOT TARGET nv::slider_cxx)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/slider/cxx" "${CMAKE_BINARY_DIR}/nv_slider_cxx")
 endif()
+if(NOT TARGET nv::select_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/select/cxx" "${CMAKE_BINARY_DIR}/nv_select_cxx")
+endif()
+if(NOT TARGET nv::date_picker_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/date-picker/cxx" "${CMAKE_BINARY_DIR}/nv_date_picker_cxx")
+endif()
 target_link_libraries(nv_gtk_shell_test PRIVATE
   nv::backend_gtk
   nv::image_cxx
@@ -82,6 +89,8 @@ target_link_libraries(nv_gtk_shell_test PRIVATE
   nv::progress_cxx
   nv::checkbox_cxx
   nv::slider_cxx
+  nv::select_cxx
+  nv::date_picker_cxx
   nv::canvas_cxx
   nv::svg_cxx
   nv::host_test_support

@@ -36,6 +36,27 @@ header = "<nv/select/apple/plugin.h>"
 objc = true
 factory = "nv::select::apple::make_select_view_component"
 
+[package.metadata.nativeview.component.gtk]
+subdir = "select/gtk"
+target = "nv::select_gtk"
+raw_targets = ["nv_select_gtk"]
+header = "<nv/select/gtk/component.hpp>"
+factory = "nv::select_gtk::make_select_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "select/qt"
+target = "nv::select_qt"
+raw_targets = ["nv_select_qt"]
+header = "<nv/select/qt/component.hpp>"
+factory = "nv::select_qt::make_select_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "select/windows"
+target = "nv::select_windows"
+raw_targets = ["nv_select_windows"]
+header = "<nv/select/windows/component.hpp>"
+factory = "nv::select_windows::make_select_component"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }

@@ -479,6 +479,7 @@ void nv_test_gtk_components();
 void nv_test_gtk_button();
 void nv_test_gtk_toggle_progress();
 void nv_test_gtk_checkbox_slider();
+void nv_test_gtk_select_date_picker();
 void nv_test_gtk_input_parity();
 void nv_test_gtk_text_input_spans();
 void nv_test_gtk_top_layer();
@@ -495,6 +496,7 @@ int main(int argc, char** argv) {
     nv_test_gtk_button();
     nv_test_gtk_toggle_progress();
     nv_test_gtk_checkbox_slider();
+    nv_test_gtk_select_date_picker();
     std::cout << "nv_gtk_shell_test (--only components): ok\n";
     return 0;
   }
@@ -520,6 +522,7 @@ int main(int argc, char** argv) {
   nv_test_gtk_button();
   nv_test_gtk_toggle_progress();
   nv_test_gtk_checkbox_slider();
+  nv_test_gtk_select_date_picker();
   nv_test_gtk_input_parity();
   nv_test_gtk_text_input_spans();
   nv_test_gtk_top_layer();

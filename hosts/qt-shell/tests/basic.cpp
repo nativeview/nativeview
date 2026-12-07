@@ -616,6 +616,7 @@ void nv_test_qt_components();
 void nv_test_qt_button();
 void nv_test_qt_toggle_progress();
 void nv_test_qt_checkbox_slider();
+void nv_test_qt_select_date_picker();
 void nv_test_qt_conformance();
 
 int main(int argc, char** argv) {
@@ -624,7 +625,7 @@ int main(int argc, char** argv) {
     if (argc == 3 && std::string_view(argv[1]) == "--only") {
       const std::string_view only(argv[2]);
       if (only == "canvas") { nv_test_qt_canvas_and_pair(); std::cout << "nv_qt_shell_test (--only canvas): ok\n"; return 0; }
-      if (only == "components") { nv_test_qt_components(); nv_test_qt_button(); nv_test_qt_toggle_progress(); nv_test_qt_checkbox_slider(); std::cout << "nv_qt_shell_test (--only components): ok\n"; return 0; }
+      if (only == "components") { nv_test_qt_components(); nv_test_qt_button(); nv_test_qt_toggle_progress(); nv_test_qt_checkbox_slider(); nv_test_qt_select_date_picker(); std::cout << "nv_qt_shell_test (--only components): ok\n"; return 0; }
       if (only == "conformance") { nv_test_qt_conformance(); std::cout << "nv_qt_shell_test (--only conformance): ok\n"; return 0; }
       if (only == "text_input_spans") { nv_test_qt_text_input_spans(); std::cout << "nv_qt_shell_test (--only text_input_spans): ok\n"; return 0; }
     }
@@ -641,7 +642,7 @@ int main(int argc, char** argv) {
   test_shadow_alignment_and_fast_paths();
   nv_test_qt_input_and_scroll(); nv_test_qt_text_input_spans(); nv_test_qt_widget_top_layer(); nv_test_qt_shadows();
   nv_test_qt_a11y_and_media(); nv_test_qt_canvas_and_pair(); nv_test_qt_svg();
-  nv_test_qt_components(); nv_test_qt_button(); nv_test_qt_toggle_progress(); nv_test_qt_checkbox_slider(); nv_test_qt_window_manager(); nv_test_qt_direct_modules();
+  nv_test_qt_components(); nv_test_qt_button(); nv_test_qt_toggle_progress(); nv_test_qt_checkbox_slider(); nv_test_qt_select_date_picker(); nv_test_qt_window_manager(); nv_test_qt_direct_modules();
   nv_test_qt_desktop_menu(); nv_test_qt_conformance();
   std::cout << "nv_qt_shell_test: ok\n";
   return 0;
