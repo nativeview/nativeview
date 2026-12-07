@@ -2,6 +2,7 @@ package io.github.nativeview.android
 
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import io.github.nativeview.host.FrameHost
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.NativeRuntime
@@ -9,6 +10,7 @@ import io.github.nativeview.host.RuntimeSurface
 import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -90,5 +92,67 @@ class NvAndroidFrameSchedulerTest {
         val surface = NvAndroidViewSurface(RuntimeEnvironment.getApplication(), 1, backend)
         surface.onDetachedFromWindow()
         assertEquals(1, cancelCalls)
+    }
+
+    @Test
+    fun adpfHintBurstLifecycleReportsWorkAndTearsDownOnIdle() {
+        val main = Handler(Looper.getMainLooper())
+        val burstTransitions = mutableListOf<Boolean>()
+        val reportedWorkNs = mutableListOf<Long>()
+        val spy = object : NvAndroidFrameScheduler.FrameHintBridge {
+            override fun setBurstActive(highRate: Boolean, targetFrameNanos: Long) {
+                burstTransitions.add(highRate)
+            }
+            override fun reportWorkDurationNanos(actualWorkNanos: Long) {
+                reportedWorkNs.add(actualWorkNanos)
+            }
+        }
+        val scheduler = NvAndroidFrameScheduler(main, spy)
+
+        // Multi-frame NEXT_FRAME burst: 3 frames keep hint session open with zero churn,
+        // report positive work duration for every frame, then tear down immediately on idle.
+        var frames = 0
+        lateinit var tick: Runnable
+        tick = Runnable {
+            frames++
+            if (frames < 3) {
+                RuntimeSurface.dispatchTickDemand(NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME, 0, scheduler, tick)
+            } else {
+                RuntimeSurface.dispatchTickDemand(NvRuntimeAbi.TICK_DEMAND_IDLE, 0, scheduler, tick)
+            }
+        }
+        RuntimeSurface.dispatchTickDemand(NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME, 0, scheduler, tick)
+        assertEquals(listOf(true), burstTransitions)
+
+        repeat(4) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20)) }
+        assertEquals(3, frames)
+        assertEquals(3, reportedWorkNs.size)
+        assertTrue(reportedWorkNs.all { it >= 1L })
+        assertEquals(listOf(true, false), burstTransitions)
+
+        // NEXT_FRAME cancelled by AFTER_MS immediately tears down the burst session.
+        RuntimeSurface.dispatchTickDemand(NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME, 0, scheduler, tick)
+        assertEquals(listOf(true, false, true), burstTransitions)
+        RuntimeSurface.dispatchTickDemand(NvRuntimeAbi.TICK_DEMAND_AFTER_MS, 50, scheduler, Runnable {})
+        assertEquals(listOf(true, false, true, false), burstTransitions)
+    }
+
+    @Test
+    fun refreshRateBudgetAndContextBoundSchedulerOnSdk34() {
+        assertEquals(16_666_666L, NvAndroidFrameScheduler.targetFrameNanosForRefreshRate(60f))
+        assertEquals(8_333_333L, NvAndroidFrameScheduler.targetFrameNanosForRefreshRate(120f))
+        assertEquals(NvAndroidFrameScheduler.DEFAULT_FRAME_BUDGET_NANOS, NvAndroidFrameScheduler.targetFrameNanosForRefreshRate(0f))
+        assertEquals(NvAndroidFrameScheduler.DEFAULT_FRAME_BUDGET_NANOS, NvAndroidFrameScheduler.targetFrameNanosForRefreshRate(Float.NaN))
+        assertEquals(1_000_000L, NvAndroidFrameScheduler.targetFrameNanosForRefreshRate(2000f))
+
+        val app = RuntimeEnvironment.getApplication()
+        val main = Handler(Looper.getMainLooper())
+        val scheduler = NvAndroidFrameScheduler(main, app)
+        scheduler.attachFrameRateTarget(View(app))
+        var ran = 0
+        scheduler.postNextFrame { ran++ }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+        assertEquals(1, ran)
+        scheduler.cancel()
     }
 }

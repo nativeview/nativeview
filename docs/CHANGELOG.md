@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## 120 Hz ProMotion `CAFrameRateRange` & Android ADPF Performance Hints (`RN #60525, #51775`)
+
+- **Core `VsyncPacer` & Skia Desktop (`packages/core/engine/src/ext/vsync.rs`, `packages/backends/skia-desktop`)**:
+  - Added single-source `FrameRateHint::{Idle, Default, High}` (`for_demand`, `preferred_hz_range`) and zero-cost default no-op hooks `VsyncPacer::{set_frame_rate_hint, report_actual_work_duration_ns}`, plus 0-alloc atomic telemetry on `ManualVsyncPacer` / `ManualVsyncHandle`.
+  - Wired macOS `CADisplayLink::setPreferredFrameRateRange` (`80–120 Hz`, preferred `120 Hz`) on active `NextFrame` ticks and per-frame redraw work-duration reporting in `DesktopWindowHost`.
+- **Apple Native (`packages/backends/apple/ComponentHost+Session.mm`)**:
+  - Configured `CADisplayLink.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120)` on iOS 15+ / tvOS 15+ / macOS 14+ while `NV_TICK_DEMAND_NEXT_FRAME` display links are armed (invalidated immediately on idle / `AFTER_MS`).
+- **Android Views & Jetpack Compose (`packages/backends/android`, `packages/backends/compose`)**:
+  - Extended shared `NvAndroidFrameScheduler` to lazily open an API 31+ ADPF `PerformanceHintManager.Session` on `NEXT_FRAME` bursts (reporting per-frame `reportActualWorkDuration` against display refresh budget) and set API 35+ `View.REQUESTED_FRAME_RATE_CATEGORY_HIGH`, tearing both down immediately when returning to `AFTER_MS` or `IDLE` (0% idle power drain).
+  - Wired `Context` and host `View` target attachment in `RuntimeSurfaceBackend` / `NvAndroidViewSurface` and `NvSurfaceController`, verified in Robolectric `NvAndroidFrameSchedulerTest` and Compose unit tests.
+
+---
+
 ## Default Public GHCR OCI Cargo Build Cache (`ghcr.io/nativeview/kache-cache`)
 
 - **CI & Workflows (`.github/actions/setup-kache/action.yml`, `.github/workflows/{ci,warm-cache}.yml`)**:

@@ -444,6 +444,9 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
     target.host = self;
 #if !TARGET_OS_OSX
     CADisplayLink *link = [CADisplayLink displayLinkWithTarget:target selector:@selector(onDisplayLink:)];
+    if (@available(iOS 15.0, tvOS 15.0, *)) {
+      link.preferredFrameRateRange = CAFrameRateRangeMake(80.0f, 120.0f, 120.0f);
+    }
     [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
     _displayLink = link;
 #else
@@ -451,6 +454,7 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
     if (@available(macOS 14.0, *)) {
       if (root.window != nil) {
         CADisplayLink *link = [root displayLinkWithTarget:target selector:@selector(onDisplayLink:)];
+        link.preferredFrameRateRange = CAFrameRateRangeMake(80.0f, 120.0f, 120.0f);
         [link addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
         _displayLink = link;
         return;

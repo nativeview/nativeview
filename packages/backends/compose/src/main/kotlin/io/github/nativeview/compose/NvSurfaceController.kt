@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import io.github.nativeview.host.AndroidKeys
 import io.github.nativeview.host.BinCodecException
 import io.github.nativeview.host.BinWriter
@@ -44,6 +45,7 @@ fun rememberNvSurfaceController(
     components: NvComposeComponentRegistry = NvComposeComponentRegistry.EMPTY,
 ): NvSurfaceController {
     val context = LocalContext.current
+    val hostView = LocalView.current
     val density = LocalDensity.current.density.let { if (it > 0f) it else 1f }
     val controller = remember(surfaceId, components, hostFactory) {
         val metrics = context.resources.displayMetrics
@@ -51,8 +53,9 @@ fun rememberNvSurfaceController(
         val hDp = if (metrics.heightPixels > 0) metrics.heightPixels / density else 915f
         val main = Handler(Looper.getMainLooper())
         val executor = Executor { main.post(it) }
+        val scheduler = NvAndroidFrameScheduler(main, context).apply { attachFrameRateTarget(hostView) }
         val host = hostFactory?.invoke(surfaceId, wDp, hDp, density, executor)
-            ?: NativeRuntimeHost(surfaceId, wDp, hDp, density, executor, NvAndroidFrameScheduler(main))
+            ?: NativeRuntimeHost(surfaceId, wDp, hDp, density, executor, scheduler)
         NvSurfaceController(host, components)
     }
     DisposableEffect(controller) {

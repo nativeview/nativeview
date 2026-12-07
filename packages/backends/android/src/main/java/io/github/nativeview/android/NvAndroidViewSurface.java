@@ -81,6 +81,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         default int notifyMemoryPressure(int level) { return NvRuntimeAbi.STATUS_OK; }
         boolean render();
         default void cancelPendingTicks() {}
+        default void attachFrameRateTarget(View view) {}
         String lastError();
         RuntimeSurface runtimeSurface();
 
@@ -182,6 +183,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
             reducedMotionObserver.sync();
         }
         backend.setIntrinsicSizeInvalidatedListener(this::scheduleIntrinsicLayout);
+        backend.attachFrameRateTarget(this);
     }
 
     public int getSurfaceId() { return surfaceId; }

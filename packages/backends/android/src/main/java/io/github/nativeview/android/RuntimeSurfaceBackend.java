@@ -3,7 +3,7 @@ package io.github.nativeview.android;
 import android.content.Context;
 import android.os.Handler;
 import android.util.DisplayMetrics;
-import io.github.nativeview.host.FrameScheduler;
+import android.view.View;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.RuntimeSurface;
@@ -18,8 +18,14 @@ final class RuntimeSurfaceBackend implements NvAndroidViewSurface.SurfaceBackend
     private static volatile boolean nativeLoaded;
 
     private final RuntimeSurface surface;
+    private final NvAndroidFrameScheduler scheduler;
 
-    RuntimeSurfaceBackend(RuntimeSurface surface) { this.surface = surface; }
+    RuntimeSurfaceBackend(RuntimeSurface surface) { this(surface, null); }
+
+    private RuntimeSurfaceBackend(RuntimeSurface surface, NvAndroidFrameScheduler scheduler) {
+        this.surface = surface;
+        this.scheduler = scheduler;
+    }
 
     static NvAndroidViewSurface.SurfaceBackend createNative(Context context, int surfaceId, Handler mainHandler) {
         ensureNativeLoaded();
@@ -30,8 +36,8 @@ final class RuntimeSurfaceBackend implements NvAndroidViewSurface.SurfaceBackend
         final float heightDp = metrics != null && metrics.heightPixels > 0 ? metrics.heightPixels / d : DEFAULT_HEIGHT_DP;
         final Executor ownerThread = mainHandler::post;
         final int id = surfaceId > 0 ? surfaceId : 1;
-        final FrameScheduler scheduler = new NvAndroidFrameScheduler(mainHandler);
-        return new RuntimeSurfaceBackend(new RuntimeSurface(id, widthDp, heightDp, d, ownerThread, scheduler));
+        final NvAndroidFrameScheduler scheduler = new NvAndroidFrameScheduler(mainHandler, context);
+        return new RuntimeSurfaceBackend(new RuntimeSurface(id, widthDp, heightDp, d, ownerThread, scheduler), scheduler);
     }
 
     private static void ensureNativeLoaded() {
@@ -76,6 +82,7 @@ final class RuntimeSurfaceBackend implements NvAndroidViewSurface.SurfaceBackend
     @Override public int notifyMemoryPressure(int level) { return surface.notifyMemoryPressure(level); }
     @Override public boolean render() { return surface.render(); }
     @Override public void cancelPendingTicks() { surface.cancelPendingTicks(); }
+    @Override public void attachFrameRateTarget(View view) { if (scheduler != null) scheduler.attachFrameRateTarget(view); }
     @Override public String lastError() { return surface.lastError(); }
     @Override public RuntimeSurface runtimeSurface() { return surface; }
     @Override public int send(EventWriter writer) { return surface.send(writer); }
