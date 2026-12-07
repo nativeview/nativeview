@@ -1305,13 +1305,9 @@
     "hosts": [
       {
         "id": "android-shell",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "JNI native shell for io.github.nativeview.host.NativeRuntime over libnv_runtime ABI v14: RuntimeSession, Frame-0 save/boot, measure_surface, Direct-FFI bridges (incl. app-scene and camera 4/4 -Xcheck:jni CTest), packed NvJniFrame, NV0V v2 EventRing, Java text measurer, pairing, hot reload, deep links, and NDK arm64 build.",
-        "gaps": [
-          "No Android Emulator or physical-device instrumentation run in CI yet.",
-          "Text nodes with child elements render as containers."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "JNI native shell for io.github.nativeview.host.NativeRuntime over libnv_runtime ABI v17: RuntimeSession, Frame-0 save/boot, measure_surface, Direct-FFI bridges (incl. app-scene and camera 4/4 -Xcheck:jni CTest), packed NvJniFrame, NV0V v2 EventRing, Java text measurer, pairing, hot reload, deep links, mixed text-with-child-elements rendering in NvSceneRenderer/SceneSemantics, NDK arm64 build, and live Pixel_10 (arm64-v8a) Android Emulator instrumentation (`hosts/android-shell/e2e/run-android.sh`) verifying real libnv_android_shell.so JNI, leaf + mixed text-with-children, pointer click dispatch, scroll offset, modal overlay Back close-request, and NvNativeComponentAndroidComponent lifecycle."
       },
       {
         "id": "gtk-shell",

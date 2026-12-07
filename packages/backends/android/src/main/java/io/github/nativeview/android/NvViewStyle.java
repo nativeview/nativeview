@@ -230,6 +230,31 @@ final class NvViewStyle {
         @Override protected void onBoundsChange(Rect bounds) { super.onBoundsChange(bounds); }
     }
 
+    static TextView createTextView(Context context) {
+        final TextView tv = new TextView(context);
+        tv.setIncludeFontPadding(false);
+        tv.setPadding(0, 0, 0, 0);
+        return tv;
+    }
+
+    /** Keeps a container/scroll node's owned {@link TextView} synced with its {@code nv.text} + {@code nv.typography}. */
+    static void syncOwnText(Context context, NvViewNode n, SceneReader s, Tables t, int index, TextStyle st) {
+        final String text = n.content != null ? SceneSemantics.ownTextOf(s, t, index) : "";
+        if (text.isEmpty()) {
+            if (n.ownText != null) { detach(n.ownText); n.ownText = null; }
+            return;
+        }
+        if (n.ownText == null) {
+            n.ownText = createTextView(context);
+            n.ownText.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP | Gravity.START));
+        }
+        applyText(n.ownText, st.resolve(s, t, index));
+        final boolean sel = st.userSelect == NvTables.Values.UserSelect.TEXT || st.userSelect == NvTables.Values.UserSelect.ALL;
+        if (n.ownText.isTextSelectable() != sel) n.ownText.setTextIsSelectable(sel);
+        if (!text.contentEquals(n.ownText.getText())) n.ownText.setText(text);
+    }
+
     static void applyText(TextView tv, TextStyle st) {
         tv.setTextColor(Rgba.toArgb(st.color));
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, st.fontSize);  // sanitized by SceneSemantics

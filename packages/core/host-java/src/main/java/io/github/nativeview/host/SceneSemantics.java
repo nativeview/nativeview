@@ -84,6 +84,13 @@ public final class SceneSemantics {
         return Kind.CONTAINER;
     }
 
+    /** Own {@code nv.text} on a non-paragraph container/scroll node (mixed text + child elements), or {@code ""}. */
+    public static String ownTextOf(SceneReader s, Tables t, int index) {
+        if (s == null || t == null || t.text == null || index <= 0 || s.paragraphSlot(index) >= 0) return "";
+        final int r = s.rowOf(t.text, index);
+        return r >= 0 ? s.text(t.text, r, NvTables.Text.TEXT) : "";
+    }
+
     /** True when node {@code index} itself sets {@code nv.interaction.disabled}. */
     public static boolean ownDisabled(SceneReader s, Tables t, int index) {
         if (s == null || t == null || t.interaction == null || index <= 0) return false;

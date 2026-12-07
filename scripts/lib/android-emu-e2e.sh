@@ -41,6 +41,180 @@ nv_android_find_java_home() {
   return 1
 }
 
+nv_android_find_ndk() {
+  local sdk_dir="$1"
+  if [ -n "${ANDROID_NDK_HOME:-}" ] && [ -d "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" ]; then
+    printf '%s\n' "$ANDROID_NDK_HOME"
+    return 0
+  fi
+  local latest=""
+  local cand
+  shopt -s nullglob
+  for cand in "$sdk_dir"/ndk/*; do
+    if [ -d "$cand/toolchains/llvm/prebuilt" ]; then
+      latest="$cand"
+    fi
+  done
+  shopt -u nullglob
+  if [ -n "$latest" ]; then
+    printf '%s\n' "$latest"
+    return 0
+  fi
+  echo "error: Android NDK not found under '$sdk_dir/ndk' (set ANDROID_NDK_HOME)" >&2
+  return 1
+}
+
+nv_android_ndk_host_tag() {
+  case "$(uname -s)" in
+    Darwin) printf 'darwin-x86_64\n' ;;
+    Linux) printf 'linux-x86_64\n' ;;
+    *) echo "error: unsupported host OS '$(uname -s)' for Android NDK" >&2; return 1 ;;
+  esac
+}
+
+NV_ANDROID_SERIAL=""
+NV_ANDROID_WE_BOOTED_EMU=0
+NV_ANDROID_EMU_PID=""
+
+# Ensures an Android emulator/device is online; boots AVD `$2` (default `Pixel_10`) headless if none.
+nv_android_ensure_emulator() {
+  local sdk_dir="$1"
+  local avd="${2:-Pixel_10}"
+  local adb_bin="$sdk_dir/platform-tools/adb"
+  local emu_bin="$sdk_dir/emulator/emulator"
+  NV_ANDROID_WE_BOOTED_EMU=0
+  NV_ANDROID_EMU_PID=""
+
+  local serial="${ANDROID_SERIAL:-}"
+  if [ -z "$serial" ]; then
+    serial="$("$adb_bin" devices | awk '$2 == "device" { print $1; exit }')"
+  fi
+  if [ -n "$serial" ]; then
+    NV_ANDROID_SERIAL="$serial"
+    return 0
+  fi
+  if [ ! -x "$emu_bin" ]; then
+    echo "error: Android emulator binary not found at $emu_bin" >&2
+    return 1
+  fi
+  echo "Booting Android Emulator AVD '$avd' headless..."
+  "$emu_bin" -avd "$avd" -no-window -no-audio -no-boot-anim -no-snapshot-save -gpu swiftshader_indirect \
+    >"${TMPDIR:-/tmp}/nv-android-emu-${avd}.log" 2>&1 &
+  NV_ANDROID_EMU_PID=$!
+  NV_ANDROID_WE_BOOTED_EMU=1
+
+  local elapsed=0
+  local timeout_sec="${NV_ANDROID_EMU_BOOT_TIMEOUT_SEC:-180}"
+  while [ "$elapsed" -lt "$timeout_sec" ]; do
+    serial="$("$adb_bin" devices | awk '$2 == "device" { print $1; exit }')"
+    if [ -n "$serial" ]; then
+      local completed
+      completed="$("$adb_bin" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n' || true)"
+      if [ "$completed" = "1" ]; then
+        NV_ANDROID_SERIAL="$serial"
+        "$adb_bin" -s "$serial" shell svc power stayon true >/dev/null 2>&1 || true
+        "$adb_bin" -s "$serial" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
+        "$adb_bin" -s "$serial" shell wm dismiss-keyguard >/dev/null 2>&1 || true
+        "$adb_bin" -s "$serial" shell settings put global window_animation_scale 0 >/dev/null 2>&1 || true
+        "$adb_bin" -s "$serial" shell settings put global transition_animation_scale 0 >/dev/null 2>&1 || true
+        "$adb_bin" -s "$serial" shell settings put global animator_duration_scale 0 >/dev/null 2>&1 || true
+        echo "Android Emulator '$avd' ready on $NV_ANDROID_SERIAL (${elapsed}s)"
+        return 0
+      fi
+    fi
+    if ! kill -0 "$NV_ANDROID_EMU_PID" 2>/dev/null; then
+      echo "error: Android Emulator '$avd' exited before boot completed" >&2
+      tail -n 40 "${TMPDIR:-/tmp}/nv-android-emu-${avd}.log" >&2 || true
+      return 1
+    fi
+    sleep 2
+    elapsed=$((elapsed + 2))
+  done
+  echo "error: timed out after ${timeout_sec}s waiting for Android Emulator '$avd'" >&2
+  return 1
+}
+
+nv_android_shutdown_emulator() {
+  local sdk_dir="$1"
+  local adb_bin="$sdk_dir/platform-tools/adb"
+  if [ "${NV_ANDROID_WE_BOOTED_EMU:-0}" -eq 1 ]; then
+    if [ -n "${NV_ANDROID_SERIAL:-}" ] && [ -x "$adb_bin" ]; then
+      "$adb_bin" -s "$NV_ANDROID_SERIAL" emu kill >/dev/null 2>&1 || true
+    fi
+    if [ -n "${NV_ANDROID_EMU_PID:-}" ]; then
+      wait "$NV_ANDROID_EMU_PID" >/dev/null 2>&1 || true
+      NV_ANDROID_EMU_PID=""
+    fi
+    NV_ANDROID_WE_BOOTED_EMU=0
+  fi
+}
+
+# Cross-compiles `libnv_runtime.a`, `libnativeview_image.so`, and `libnv_android_shell.so` for `$3` (`arm64-v8a`).
+nv_android_build_shell_libs() {
+  local repo_root="$1"
+  local sdk_dir="$2"
+  local abi="$3"
+  local out_jni_abi_dir="$4"
+  local min_sdk="${5:-24}"
+
+  local ndk_root host_tag triple clang_prefix
+  ndk_root="$(nv_android_find_ndk "$sdk_dir")"
+  host_tag="$(nv_android_ndk_host_tag)"
+  case "$abi" in
+    arm64-v8a) triple="aarch64-linux-android"; clang_prefix="aarch64-linux-android${min_sdk}" ;;
+    x86_64) triple="x86_64-linux-android"; clang_prefix="x86_64-linux-android${min_sdk}" ;;
+    *) echo "error: unsupported Android ABI '$abi'" >&2; return 1 ;;
+  esac
+
+  local bin_dir="$ndk_root/toolchains/llvm/prebuilt/$host_tag/bin"
+  local cc="$bin_dir/${clang_prefix}-clang"
+  local cxx="$bin_dir/${clang_prefix}-clang++"
+  local ar="$bin_dir/llvm-ar"
+  local target_root="${CARGO_TARGET_DIR:-$repo_root/target}"
+  local triple_up
+  triple_up="$(printf '%s' "$triple" | tr '[:lower:]-' '[:upper:]_')"
+
+  echo "==> Building nativeview-runtime + nativeview-image + libnv_android_shell.so ($abi)..."
+  env \
+    RUSTC_WRAPPER= \
+    CARGO_INCREMENTAL=0 \
+    "CC_${triple//-/_}=$cc" \
+    "CXX_${triple//-/_}=$cxx" \
+    "AR_${triple//-/_}=$ar" \
+    "CARGO_TARGET_${triple_up}_LINKER=$cc" \
+    cargo rustc --locked -p nativeview-runtime --lib --crate-type staticlib --target "$triple" --manifest-path "$repo_root/Cargo.toml"
+
+  env \
+    RUSTC_WRAPPER= \
+    CARGO_INCREMENTAL=0 \
+    "CC_${triple//-/_}=$cc" \
+    "CXX_${triple//-/_}=$cxx" \
+    "AR_${triple//-/_}=$ar" \
+    "CARGO_TARGET_${triple_up}_LINKER=$cc" \
+    cargo rustc --locked -p nativeview-image --features c-api --lib --crate-type cdylib --target "$triple" --manifest-path "$repo_root/Cargo.toml" -- -C link-arg=-Wl,-soname,libnativeview_image.so
+
+  local rt_lib="$target_root/$triple/debug/libnv_runtime.a"
+  local img_so="$target_root/$triple/debug/libnativeview_image.so"
+  local build_dir="$target_root/nv-hosts/android-shell-${abi}-debug"
+  local gen_args=()
+  if command -v ninja >/dev/null 2>&1; then gen_args=(-G Ninja); fi
+
+  cmake -S "$repo_root/hosts/android-shell" -B "$build_dir" \
+    "${gen_args[@]}" \
+    "-DCMAKE_TOOLCHAIN_FILE=$ndk_root/build/cmake/android.toolchain.cmake" \
+    "-DANDROID_ABI=$abi" \
+    "-DANDROID_PLATFORM=android-${min_sdk}" \
+    -DCMAKE_BUILD_TYPE=Debug \
+    -DNV_SKIP_CODEGEN=ON \
+    "-DNV_RUNTIME_PREBUILT_LIB=$rt_lib" \
+    "-DNV_IMAGE_CACHE_PREBUILT_LIB=$img_so"
+  cmake --build "$build_dir" --target nv_android_shell --parallel
+
+  mkdir -p "$out_jni_abi_dir"
+  cp "$build_dir/libnv_android_shell.so" "$out_jni_abi_dir/libnv_android_shell.so"
+  cp "$img_so" "$out_jni_abi_dir/libnativeview_image.so"
+}
+
 # Usage: nv_android_kit_e2e_run <repo_root> <kit_label> <app_id> <java_src_dir> <kit_jni_dir> <embed_card_so>
 nv_android_kit_e2e_run() {
   local repo_root="$1"

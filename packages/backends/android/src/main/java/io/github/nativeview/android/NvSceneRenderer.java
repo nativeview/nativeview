@@ -316,6 +316,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     public void clear() {
         for (NvViewNode n : nodes.values()) {
             NvComponentSync.unmountIfNative(n);
+            if (n.ownText != null) { NvViewStyle.detach(n.ownText); n.ownText = null; }
             NvViewStyle.detach(n.view);
         }
         nodes.clear();
@@ -362,6 +363,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (n.style.focusBound) { n.view.setOnFocusChangeListener(null); n.style.focusBound = false; }
         NvViewStyle.clearBoxOutline(n.view, n.style);
         NvComponentSync.unmountIfNative(n);
+        if (n.ownText != null) { NvViewStyle.detach(n.ownText); n.ownText = null; }
         NvViewStyle.detach(n.view);
     }
 
@@ -429,6 +431,8 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
                 final String text = s.text(tables.text, s.rowOf(tables.text, i), NvTables.Text.TEXT);
                 if (!text.contentEquals(tv.getText())) tv.setText(text);
             }
+        } else {
+            NvViewStyle.syncOwnText(context, n, s, tables, i, textStyle);
         }
         return created;
     }
@@ -441,12 +445,8 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     private NvViewNode create(Kind kind, int axes, int id, FrameHost surface) {
         switch (kind) {
-            case TEXT: {
-                final TextView tv = new TextView(context);
-                tv.setIncludeFontPadding(false);
-                tv.setPadding(0, 0, 0, 0);
-                return new NvViewNode(id, kind, tv, null, 0);
-            }
+            case TEXT:
+                return new NvViewNode(id, kind, NvViewStyle.createTextView(context), null, 0);
             case SCROLL:
                 return scroll(id, axes, surface);
             default: {
@@ -547,9 +547,11 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     private void reconcileChildren(SceneReader s, int i) {
-        final ViewGroup host = i == SceneSemantics.ROOT_INDEX ? overlayLayer.contentRoot() : contentOf(s.nodeId(i));
+        final NvViewNode parent = i == SceneSemantics.ROOT_INDEX ? null : nodes.get(s.nodeId(i));
+        final ViewGroup host = i == SceneSemantics.ROOT_INDEX ? overlayLayer.contentRoot() : (parent == null ? null : parent.content);
         if (host == null) return;
         desired.clear();
+        if (parent != null && parent.ownText != null) desired.add(parent.ownText);
         if (s.paragraphSlot(i) < 0) {
             for (int k = 0; k < s.childCount(i); k++) {
                 final int cid = s.childId(i, k);
@@ -570,8 +572,6 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         }
         while (host.getChildCount() > desired.size()) host.removeViewAt(host.getChildCount() - 1);
     }
-
-    private ViewGroup contentOf(int nodeId) { final NvViewNode n = nodes.get(nodeId); return n == null ? null : n.content; }
 
     /**
      * Absolute rects → position relative to the parent's content (scroll content is unscrolled);

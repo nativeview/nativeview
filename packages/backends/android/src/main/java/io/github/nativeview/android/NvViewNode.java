@@ -2,6 +2,7 @@ package io.github.nativeview.android;
 
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.TextView;
 
 import io.github.nativeview.host.SceneSemantics.Kind;
 
@@ -12,6 +13,8 @@ final class NvViewNode {
     final View view;
     /** Children host (the scroll content for scroll containers, else the view itself). */
     final ViewGroup content;
+    /** Owned text child when a container/scroll node also carries non-empty {@code nv.text}. */
+    TextView ownText;
     /** `nv.scroll.axes` the scroll view was built for. */
     final int axes;
     /** Runtime scroll offset (dp) last applied to a scroll view. */
