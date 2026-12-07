@@ -10,15 +10,6 @@ import 'package:nativeview_host/nativeview_host.dart'
 import 'nv_text_input_spans_policy.generated.dart';
 import 'nv_text_input_tables.generated.dart';
 
-/// Number of little-endian 32-bit words in the `nv.res.text_input_spans` header (`[count, hash_lo, hash_hi]`).
-const int nvTextInputSpansHeaderWords = 3;
-
-/// Number of little-endian 32-bit words per span entry.
-const int nvTextInputSpanEntryWords = 5;
-
-/// Maximum valid explicit CSS font weight (`0` = inherit, `1..=1000` = explicit weight).
-const int nvMaxTextInputSpanFontWeight = 1000;
-
 /// Maximum span count permitted by [NvTextInputSpansPolicy].
 const int nvMaxTextInputSpans = NvTextInputSpansPolicy.maxTextInputSpans;
 
@@ -113,6 +104,15 @@ final class NvTextInputSpan {
 
 /// Decoded, validated `nv.res.text_input_spans` payload plus its 64-bit `XXH64` [contentHash].
 final class NvTextInputSpans {
+  /// Number of little-endian 32-bit words in the resource header (`[count, hash_lo, hash_hi]`).
+  static const int headerWords = 3;
+
+  /// Number of little-endian 32-bit words per span entry.
+  static const int entryWords = 5;
+
+  /// Maximum valid explicit CSS font weight (`0` = inherit, `1..=1000` = explicit weight).
+  static const int maxFontWeight = 1000;
+
   NvTextInputSpans({
     required this.contentHash,
     required List<NvTextInputSpan> spans,
@@ -191,7 +191,7 @@ final class NvTextInputSpans {
 NvTextInputSpans? decodeTextInputSpans(Uint8List? bytes) {
   if (bytes == null) return null;
   final byteLen = bytes.length;
-  if (byteLen < nvTextInputSpansHeaderWords * 4 || (byteLen & 3) != 0) {
+  if (byteLen < NvTextInputSpans.headerWords * 4 || (byteLen & 3) != 0) {
     return null;
   }
   final wordCount = byteLen >>> 2;
@@ -199,7 +199,7 @@ NvTextInputSpans? decodeTextInputSpans(Uint8List? bytes) {
   if (count > nvMaxTextInputSpans) {
     return null;
   }
-  final expectedWords = nvTextInputSpansHeaderWords + count * nvTextInputSpanEntryWords;
+  final expectedWords = NvTextInputSpans.headerWords + count * NvTextInputSpans.entryWords;
   if (wordCount != expectedWords) {
     return null;
   }
@@ -208,7 +208,7 @@ NvTextInputSpans? decodeTextInputSpans(Uint8List? bytes) {
   final decoded = <NvTextInputSpan>[];
   var prevEnd = 0;
   for (var i = 0; i < count; i++) {
-    final base = (nvTextInputSpansHeaderWords + i * nvTextInputSpanEntryWords) << 2;
+    final base = (NvTextInputSpans.headerWords + i * NvTextInputSpans.entryWords) << 2;
     final startByte = read32LE(bytes, base);
     final endByte = read32LE(bytes, base + 4);
     final colorRgba = read32LE(bytes, base + 8);
@@ -218,7 +218,7 @@ NvTextInputSpans? decodeTextInputSpans(Uint8List? bytes) {
     final flags = (styleWord >>> 16) & 0xFFFF;
     if (startByte >= endByte ||
         (i > 0 && startByte < prevEnd) ||
-        fontWeight > nvMaxTextInputSpanFontWeight ||
+        fontWeight > NvTextInputSpans.maxFontWeight ||
         (flags & ~nvKnownTextInputSpanFlagsMask) != 0) {
       return null;
     }
@@ -253,7 +253,7 @@ Uint8List encodeTextInputSpans(Iterable<NvTextInputSpan> spans) {
     if (start >= end) continue;
     final weight = s.fontWeight < 0
         ? 0
-        : (s.fontWeight > nvMaxTextInputSpanFontWeight ? nvMaxTextInputSpanFontWeight : s.fontWeight);
+        : (s.fontWeight > NvTextInputSpans.maxFontWeight ? NvTextInputSpans.maxFontWeight : s.fontWeight);
     final flags = s.flags & nvKnownTextInputSpanFlagsMask;
     filtered.add(
       NvTextInputSpan(
@@ -281,11 +281,11 @@ Uint8List encodeTextInputSpans(Iterable<NvTextInputSpan> spans) {
   }
 
   final count = canonical.length;
-  final out = Uint8List((nvTextInputSpansHeaderWords + count * nvTextInputSpanEntryWords) << 2);
+  final out = Uint8List((NvTextInputSpans.headerWords + count * NvTextInputSpans.entryWords) << 2);
   write32LE(out, 0, count);
   for (var i = 0; i < count; i++) {
     final s = canonical[i];
-    final base = (nvTextInputSpansHeaderWords + i * nvTextInputSpanEntryWords) << 2;
+    final base = (NvTextInputSpans.headerWords + i * NvTextInputSpans.entryWords) << 2;
     write32LE(out, base, s.startByte);
     write32LE(out, base + 4, s.endByte);
     write32LE(out, base + 8, s.colorRgba);

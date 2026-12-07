@@ -174,7 +174,7 @@ Uint8List _rawSpanWordsWithHash(List<int> words) {
   for (var i = 0; i < words.length; i++) {
     write32LE(bytes, i * 4, words[i]);
   }
-  if (words.length >= nvTextInputSpansHeaderWords) {
+  if (words.length >= NvTextInputSpans.headerWords) {
     final hash = (Xxh64Hasher(TextInputTable.spansResourceKind)..update(bytes, 12, bytes.length)).digest();
     write32LE(bytes, 4, hash.lo);
     write32LE(bytes, 8, hash.hi);
@@ -277,10 +277,10 @@ void _runTextInputSpansSuite(TextInputCheck c) {
   );
 
   final overCount = nvMaxTextInputSpans + 1;
-  final overWords = List<int>.filled(nvTextInputSpansHeaderWords + overCount * nvTextInputSpanEntryWords, 0);
+  final overWords = List<int>.filled(NvTextInputSpans.headerWords + overCount * NvTextInputSpans.entryWords, 0);
   overWords[0] = overCount;
   for (var i = 0; i < overCount; i++) {
-    final base = nvTextInputSpansHeaderWords + i * nvTextInputSpanEntryWords;
+    final base = NvTextInputSpans.headerWords + i * NvTextInputSpans.entryWords;
     overWords[base] = i * 2;
     overWords[base + 1] = i * 2 + 1;
   }
