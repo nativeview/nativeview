@@ -11,7 +11,7 @@ use nativeview_tables::semantics::{self, NativeRole, ResolvedRole};
 use nativeview_tables::tables::AriaRole;
 use nativeview_text_input::{InputKind, TextInput, TextInputRef};
 
-/// Exhaustive 50-variant mapping from [`AriaRole`] to [`accesskit::Role`].
+/// Exhaustive 52-variant mapping from [`AriaRole`] to [`accesskit::Role`].
 #[inline]
 pub const fn aria_role_to_accesskit(role: AriaRole) -> Role {
     match role {
@@ -63,6 +63,8 @@ pub const fn aria_role_to_accesskit(role: AriaRole) -> Role {
         AriaRole::GridCell => Role::GridCell,
         AriaRole::RadioGroup => Role::RadioGroup,
         AriaRole::Meter => Role::Meter,
+        AriaRole::Tree => Role::Tree,
+        AriaRole::TreeItem => Role::TreeItem,
         AriaRole::Presentation => Role::GenericContainer,
     }
 }

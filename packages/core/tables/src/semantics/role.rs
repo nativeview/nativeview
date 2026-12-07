@@ -171,6 +171,7 @@ impl ResolvedRole {
                     | AriaRole::Tooltip
                     | AriaRole::Text
                     | AriaRole::ListItem
+                    | AriaRole::TreeItem
                     | AriaRole::Code
                     | AriaRole::CodeBlock
             )

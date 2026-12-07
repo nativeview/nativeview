@@ -8,7 +8,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_text_input::TextInput;
 
-use crate::TableSemantics;
+use crate::{SetSemantics, TableSemantics};
 
 /// O(1) dense epoch mark counter replacing per-frame `HashSet` allocations.
 #[repr(transparent)]
@@ -33,10 +33,11 @@ impl MarkEpoch {
 
 /// Single source of truth for non-structural tables eligible for O(dirty) targeted AccessKit sync.
 #[inline]
-fn a11y_targeted_slots() -> [TableSlot; 7] {
+fn a11y_targeted_slots() -> [TableSlot; 8] {
     [
         Accessibility::slot(),
         TableSemantics::slot(),
+        SetSemantics::slot(),
         TextContent::slot(),
         TextInput::slot(),
         Interaction::slot(),

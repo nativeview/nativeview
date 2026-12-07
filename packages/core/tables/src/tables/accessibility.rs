@@ -109,17 +109,21 @@ pub enum AriaRole {
     RadioGroup = 48,
     /// Scalar gauge/meter (`role="meter"`).
     Meter = 49,
+    /// Hierarchical tree container (`role="tree"`).
+    Tree = 50,
+    /// Item inside a [`AriaRole::Tree`] (`role="treeitem"`).
+    TreeItem = 51,
 }
 
 impl AriaRole {
-    const ARIA_STRS: [&'static str; 50] = [
+    const ARIA_STRS: [&'static str; 52] = [
         "button", "link", "heading", "text", "img", "textbox", "searchbox", "region", "checkbox",
         "switch", "radio", "slider", "tab", "tablist", "tabpanel", "dialog", "alertdialog",
         "alert", "status", "tooltip", "navigation", "main", "article", "complementary", "banner",
         "contentinfo", "form", "region", "group", "list", "listitem", "listbox", "option", "menu",
         "menuitem", "separator", "presentation", "table", "row", "cell", "columnheader",
         "rowheader", "code", "codeblock", "progressbar", "combobox", "grid", "gridcell",
-        "radiogroup", "meter",
+        "radiogroup", "meter", "tree", "treeitem",
     ];
 
     /// Canonical WAI-ARIA role token.
@@ -190,6 +194,8 @@ impl AriaRole {
             ("gridcell", AriaRole::GridCell),
             ("radiogroup", AriaRole::RadioGroup),
             ("meter", AriaRole::Meter),
+            ("tree", AriaRole::Tree),
+            ("treeitem", AriaRole::TreeItem),
         ];
         TABLE
             .iter()

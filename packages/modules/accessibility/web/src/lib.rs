@@ -10,7 +10,8 @@
 
 use nativeview_abi::num::format_u64;
 pub use nativeview_accessibility::{
-    ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics, TableSortDirection,
+    ALL_SET_SEMANTICS_ATTRS, ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, SetSemantics,
+    TableSemantics, TableSortDirection,
 };
 use nativeview_backend_web::html::write_attr;
 use nativeview_backend_web::{
@@ -26,6 +27,21 @@ const ROW_SPAN_MASK: u32 = 1u32 << TableSemantics::ROW_SPAN.word();
 const COL_SPAN_MASK: u32 = 1u32 << TableSemantics::COL_SPAN.word();
 const SORT_MASK: u32 = 1u32 << TableSemantics::SORT.word();
 
+const POS_IN_SET_MASK: u32 = 1u32 << SetSemantics::POS_IN_SET.word();
+const SET_SIZE_MASK: u32 = 1u32 << SetSemantics::SET_SIZE.word();
+
+/// [`WebTableSystem`] plugin for [`SetSemantics`] (`nv.set_semantics`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SetSemanticsWebSystem;
+
+impl SetSemanticsWebSystem {
+    #[must_use]
+    #[inline]
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
 /// [`WebTableSystem`] plugin for [`TableSemantics`] (`nv.table_semantics`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TableSemanticsWebSystem;
@@ -38,16 +54,76 @@ impl TableSemanticsWebSystem {
     }
 }
 
-/// Registers [`TableSemanticsWebSystem`] into a [`WebTableRegistry`].
+/// Registers [`TableSemanticsWebSystem`] and [`SetSemanticsWebSystem`] into a [`WebTableRegistry`].
 #[inline]
 pub fn register_accessibility_web_tables(registry: &mut WebTableRegistry) {
     registry.register(TableSemanticsWebSystem);
+    registry.register(SetSemanticsWebSystem);
 }
 
-/// Installs [`TableSemanticsWebSystem`] on a [`WebBackend`].
+/// Installs [`TableSemanticsWebSystem`] and [`SetSemanticsWebSystem`] on a [`WebBackend`].
 #[inline]
 pub fn install_accessibility_web(backend: &mut WebBackend) {
     backend.register_table_system(TableSemanticsWebSystem);
+    backend.register_table_system(SetSemanticsWebSystem);
+}
+
+impl WebTableSystem for SetSemanticsWebSystem {
+    #[inline]
+    fn slot(&self) -> TableSlot {
+        SetSemantics::slot()
+    }
+
+    #[inline]
+    fn priority(&self) -> u8 {
+        10
+    }
+
+    #[inline]
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::SSR_ATTRS
+    }
+
+    fn write_ssr_attrs(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        _id_scope: Option<&str>,
+        out: &mut String,
+    ) {
+        if let Some(ss) = store.try_row::<SetSemantics>(node) {
+            ss.visit_aria_attrs(|name, val| write_attr(name, val, out));
+        }
+    }
+
+    fn commit_node(
+        &self,
+        ctx: &mut WebSystemCommitCtx<'_>,
+        store: &NodeStore,
+        node: NodeId,
+        dirty_words: u32,
+    ) {
+        let Some(ss) = store.try_row::<SetSemantics>(node) else {
+            for attr in ALL_SET_SEMANTICS_ATTRS {
+                ctx.remove_attr(node, attr);
+            }
+            return;
+        };
+        let sync_all = dirty_words == 0 || dirty_words == u32::MAX;
+        let mut buf = [0u8; 24];
+        for (mask, attr, val) in [
+            (POS_IN_SET_MASK, "aria-posinset", ss.pos_in_set()),
+            (SET_SIZE_MASK, "aria-setsize", ss.set_size()),
+        ] {
+            if sync_all || (dirty_words & mask) != 0 {
+                if val > 0 {
+                    ctx.set_attr(node, attr, format_u64(&mut buf, u64::from(val)));
+                } else {
+                    ctx.remove_attr(node, attr);
+                }
+            }
+        }
+    }
 }
 
 impl WebTableSystem for TableSemanticsWebSystem {

@@ -453,6 +453,7 @@ pub(crate) fn build_a11y_node(
     }
 
     crate::table_semantics::apply_table_semantics(store, id, &mut node, &mut h);
+    crate::set_semantics::apply_set_semantics(store, id, &mut node, &mut h);
 
     if let Some(dbg) = store.try_row::<DebugId>(id) {
         let dom_id = dbg.id();

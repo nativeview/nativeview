@@ -89,6 +89,8 @@ pub mod node_build;
 pub mod overlay;
 /// Exhaustive ARIA / native / `TextInput` role projection to `accesskit::Role`.
 pub mod role;
+/// Sparse cross-platform collection/set ARIA & AccessKit metadata (`nv.set_semantics`).
+pub mod set_semantics;
 /// Sparse cross-platform table/grid ARIA & AccessKit metadata (`nv.table_semantics`).
 pub mod table_semantics;
 /// Stateful incremental [`AccessKitTreeBridge`] syncing `NodeStore` updates to AccessKit.
@@ -106,6 +108,9 @@ pub use id::{
 };
 pub use role::{
     aria_role_to_accesskit, resolve_node_role, resolved_role_to_accesskit, text_input_role,
+};
+pub use set_semantics::{
+    ALL_SET_SEMANTICS_ATTRS, SetSemantics, SetSemanticsMut, SetSemanticsRef,
 };
 pub use table_semantics::{
     ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics, TableSemanticsMut,
