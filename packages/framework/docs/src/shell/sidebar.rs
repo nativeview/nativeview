@@ -1,7 +1,7 @@
 //! Left navigation sidebar (`AriaRole::Navigation`, `260px` desktop / `nativeview_ui::Sheet`
 //! mobile slide-over drawer).
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nativeview_abi::{ColorRgba, EdgeInsets, FlexAlign, FlexJustify};
 use nativeview_mdx::NavNode;
 use nativeview_style::TypedStyle;
 use nativeview_tables::media::MediaQuery;
@@ -225,7 +225,6 @@ pub fn DocsSidebar(mobile_overlay: bool) -> impl View {
 fn SidebarNodeView(node: NavNode, depth: usize) -> impl View {
     let state = use_docs_state();
     let config = state.config();
-    let indent_px = (depth as u32).saturating_mul(12) as f32;
 
     match node {
         NavNode::Separator { title } => {
@@ -284,7 +283,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> impl View {
                                 .flex_row()
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::SpaceBetween)
-                                .padding_xy(8.0, 6.0)
+                                .padding_xy(10.0, 6.0)
                                 .gap(8.0)
                                 .radius(6.0)
                                 .bg(bg)
@@ -304,22 +303,24 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> impl View {
                                     .align_items(FlexAlign::Center)
                                     .gap(8.0)
                                     .flex_grow(1.0)
-                                    .min_width_px(0.0)
-                                    .padding_x(indent_px),
+                                    .min_width_px(0.0),
                             )
-                            .child(Node::new().style(move || {
-                                let theme = use_theme();
-                                let is_active = state.active_route() == target_rail;
-                                let rail_color = if is_active {
-                                    accent_indicator(&theme)
-                                } else {
-                                    ColorRgba::TRANSPARENT
-                                };
-                                TypedStyle::new()
-                                    .width_px(2.0)
-                                    .height_px(16.0)
-                                    .radius(2.0)
-                                    .bg(rail_color)
+                            .child((depth > 0).then(move || {
+                                Node::new().style(move || {
+                                    let theme = use_theme();
+                                    let is_active = state.active_route() == target_rail;
+                                    let rail_color = if is_active {
+                                        accent_indicator(&theme)
+                                    } else {
+                                        ColorRgba::TRANSPARENT
+                                    };
+                                    TypedStyle::new()
+                                        .width_px(2.0)
+                                        .height_px(14.0)
+                                        .flex_shrink(0.0)
+                                        .radius(2.0)
+                                        .bg(rail_color)
+                                })
                             }))
                             .child(Text(title).style(move || {
                                 let theme = use_theme();
@@ -390,105 +391,183 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> impl View {
             let slug_for_toggle = slug.clone();
             let slug_for_exp = slug.clone();
             let slug_for_chev = slug.clone();
-            let slug_for_vis = slug.clone();
-            let slug_for_title = slug;
+            let slug_for_vis = slug;
+            let badge_view = badge.map(sidebar_badge);
 
-            let title_button: AnyView = if let (Some(route), Some(href)) =
+            let chevron = Text(move || {
+                if state.is_folder_collapsed(&slug_for_chev) {
+                    "▸"
+                } else {
+                    "▾"
+                }
+            })
+            .style(move || {
+                let theme = use_theme();
+                TypedStyle::new()
+                    .font_size(12.0)
+                    .color(theme.text.secondary)
+            });
+
+            let header_row: AnyView = if let (Some(route), Some(href)) =
                 (mapped_index_route, index_href)
             {
                 let route_sel = route.clone();
                 let route_style = route.clone();
                 let route_fg = route.clone();
-                let badge_view = badge.map(sidebar_badge);
                 AnyView::new(
                     Node::new()
-                        .aria(AriaProps::new().role(AriaRole::Link).current(move || {
-                            (state.active_route() == route_sel).then_some(AriaCurrent::Page)
-                        }))
-                        .with(focusable_mod())
-                        .with(link_href_modifier(href))
-                        .style(move || {
-                            let theme = use_theme();
-                            let is_active = state.active_route() == route_style;
-                            let title_bg = if is_active {
-                                theme.status.accent.subtle
-                            } else {
-                                ColorRgba::TRANSPARENT
-                            };
-                            with_subtle_nav_states(
-                                TypedStyle::new()
-                                    .flex_grow(1.0)
-                                    .min_width_px(0.0)
-                                    .flex_row()
-                                    .align_items(FlexAlign::Center)
-                                    .justify_content(FlexJustify::SpaceBetween)
-                                    .padding_xy(6.0, 6.0)
-                                    .gap(6.0)
-                                    .radius(6.0)
-                                    .bg(title_bg),
-                                &theme,
-                                is_active,
-                            )
-                        })
-                        .on_press(move |_| {
-                            navigate_to(state, route.clone());
-                        })
-                        .child(Text(title.clone()).style(move || {
-                            let theme = use_theme();
-                            let is_active = state.active_route() == route_fg;
-                            let header_fg = if is_active {
-                                theme.text.link
-                            } else {
-                                theme.text.primary
-                            };
+                        .test_id(folder_tid)
+                        .style(
                             TypedStyle::new()
-                                .font_size(theme.typography.label.size)
-                                .font_weight(700)
-                                .color(header_fg)
-                        }))
-                        .child(badge_view),
+                                .width_pct(100.0)
+                                .flex_row()
+                                .align_items(FlexAlign::Center)
+                                .gap(2.0),
+                        )
+                        .child(
+                            Node::new()
+                                .aria(AriaProps::new().role(AriaRole::Link).current(move || {
+                                    (state.active_route() == route_sel).then_some(AriaCurrent::Page)
+                                }))
+                                .with(focusable_mod())
+                                .with(link_href_modifier(href))
+                                .style(move || {
+                                    let theme = use_theme();
+                                    let is_active = state.active_route() == route_style;
+                                    let title_bg = if is_active {
+                                        theme.status.accent.subtle
+                                    } else {
+                                        ColorRgba::TRANSPARENT
+                                    };
+                                    with_subtle_nav_states(
+                                        TypedStyle::new()
+                                            .flex_grow(1.0)
+                                            .min_width_px(0.0)
+                                            .flex_row()
+                                            .align_items(FlexAlign::Center)
+                                            .justify_content(FlexJustify::SpaceBetween)
+                                            .padding_xy(10.0, 6.0)
+                                            .gap(6.0)
+                                            .radius(6.0)
+                                            .bg(title_bg),
+                                        &theme,
+                                        is_active,
+                                    )
+                                })
+                                .on_press(move |_| {
+                                    navigate_to(state, route.clone());
+                                })
+                                .child(Text(title.clone()).style(move || {
+                                    let theme = use_theme();
+                                    let is_active = state.active_route() == route_fg;
+                                    let header_fg = if is_active {
+                                        theme.text.link
+                                    } else {
+                                        theme.text.primary
+                                    };
+                                    TypedStyle::new()
+                                        .font_size(theme.typography.ui.size)
+                                        .font_weight(600)
+                                        .color(header_fg)
+                                }))
+                                .child(badge_view),
+                        )
+                        .child(
+                            Node::new()
+                                .test_id(toggle_tid)
+                                .aria(
+                                    AriaProps::new()
+                                        .role(AriaRole::Button)
+                                        .label(format!("Toggle {title} section"))
+                                        .expanded(move || {
+                                            Some(if state.is_folder_collapsed(&slug_for_exp) {
+                                                AriaTriState::False
+                                            } else {
+                                                AriaTriState::True
+                                            })
+                                        }),
+                                )
+                                .with(focusable_mod())
+                                .style(move || {
+                                    let theme = use_theme();
+                                    with_subtle_nav_states(
+                                        TypedStyle::new()
+                                            .padding_xy(8.0, 6.0)
+                                            .radius(6.0)
+                                            .flex_shrink(0.0)
+                                            .justify_content(FlexJustify::Center)
+                                            .align_items(FlexAlign::Center),
+                                        &theme,
+                                        false,
+                                    )
+                                })
+                                .on_press(move |_| {
+                                    state.toggle_folder(&slug_for_toggle);
+                                })
+                                .child(chevron),
+                        ),
                 )
             } else {
-                let slug_title_exp = slug_for_title.clone();
-                let badge_view = badge.map(sidebar_badge);
                 AnyView::new(
                     Node::new()
-                        .aria(AriaProps::new().role(AriaRole::Button).expanded(move || {
-                            Some(if state.is_folder_collapsed(&slug_title_exp) {
-                                AriaTriState::False
-                            } else {
-                                AriaTriState::True
-                            })
-                        }))
-                        .with(focusable_mod())
-                        .style(move || {
-                            let theme = use_theme();
-                            with_subtle_nav_states(
-                                TypedStyle::new()
-                                    .flex_grow(1.0)
-                                    .min_width_px(0.0)
-                                    .flex_row()
-                                    .align_items(FlexAlign::Center)
-                                    .justify_content(FlexJustify::SpaceBetween)
-                                    .padding_xy(6.0, 6.0)
-                                    .gap(6.0)
-                                    .radius(6.0)
-                                    .bg(ColorRgba::TRANSPARENT),
-                                &theme,
-                                false,
-                            )
-                        })
-                        .on_press(move |_| {
-                            state.toggle_folder(&slug_for_title);
-                        })
-                        .child(Text(title.clone()).style(move || {
-                            let theme = use_theme();
-                            TypedStyle::new()
-                                .font_size(theme.typography.label.size)
-                                .font_weight(700)
-                                .color(theme.text.primary)
-                        }))
-                        .child(badge_view),
+                        .test_id(folder_tid)
+                        .style(TypedStyle::new().width_pct(100.0))
+                        .child(
+                            Node::new()
+                                .test_id(toggle_tid)
+                                .aria(
+                                    AriaProps::new()
+                                        .role(AriaRole::Button)
+                                        .label(format!("Toggle {title} section"))
+                                        .expanded(move || {
+                                            Some(if state.is_folder_collapsed(&slug_for_exp) {
+                                                AriaTriState::False
+                                            } else {
+                                                AriaTriState::True
+                                            })
+                                        }),
+                                )
+                                .with(focusable_mod())
+                                .style(move || {
+                                    let theme = use_theme();
+                                    with_subtle_nav_states(
+                                        TypedStyle::new()
+                                            .width_pct(100.0)
+                                            .flex_row()
+                                            .align_items(FlexAlign::Center)
+                                            .justify_content(FlexJustify::SpaceBetween)
+                                            .padding_xy(10.0, 6.0)
+                                            .gap(8.0)
+                                            .radius(6.0)
+                                            .bg(ColorRgba::TRANSPARENT),
+                                        &theme,
+                                        false,
+                                    )
+                                })
+                                .on_press(move |_| {
+                                    state.toggle_folder(&slug_for_toggle);
+                                })
+                                .child(
+                                    Node::new()
+                                        .style(
+                                            TypedStyle::new()
+                                                .flex_row()
+                                                .align_items(FlexAlign::Center)
+                                                .gap(6.0)
+                                                .flex_grow(1.0)
+                                                .min_width_px(0.0),
+                                        )
+                                        .child(Text(title).style(move || {
+                                            let theme = use_theme();
+                                            TypedStyle::new()
+                                                .font_size(theme.typography.ui.size)
+                                                .font_weight(600)
+                                                .color(theme.text.primary)
+                                        }))
+                                        .child(badge_view),
+                                )
+                                .child(chevron),
+                        ),
                 )
             };
 
@@ -505,83 +584,26 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> impl View {
                         .style(
                             TypedStyle::new()
                                 .width_pct(100.0)
-                                .flex_col()
-                                .gap(2.0)
-                                .padding_x(4.0),
+                                .flex_row()
+                                .padding_insets(EdgeInsets { top: 2.0, right: 0.0, bottom: 4.0, left: 14.0 })
+                                .gap(6.0),
                         )
-                        .children(sub_views)
+                        .child(Node::new().style(move || {
+                            let theme = use_theme();
+                            TypedStyle::new().width_px(1.0).flex_shrink(0.0).bg(theme.border.default)
+                        }))
+                        .child(
+                            Node::new()
+                                .style(TypedStyle::new().flex_grow(1.0).min_width_px(0.0).flex_col().gap(2.0))
+                                .children(sub_views),
+                        )
                 },
             );
 
             AnyView::new(
                 Node::new()
-                    .style(
-                        TypedStyle::new()
-                            .width_pct(100.0)
-                            .flex_col()
-                            .gap(2.0)
-                            .padding_y(4.0),
-                    )
-                    .child(
-                        Node::new()
-                            .test_id(folder_tid)
-                            .style(
-                                TypedStyle::new()
-                                    .width_pct(100.0)
-                                    .flex_row()
-                                    .align_items(FlexAlign::Center)
-                                    .gap(2.0),
-                            )
-                            .child(
-                                Node::new()
-                                    .test_id(toggle_tid)
-                                    .aria(
-                                        AriaProps::new()
-                                            .role(AriaRole::Button)
-                                            .label(format!("Toggle {title} section"))
-                                            .expanded(move || {
-                                                Some(if state.is_folder_collapsed(&slug_for_exp) {
-                                                    AriaTriState::False
-                                                } else {
-                                                    AriaTriState::True
-                                                })
-                                            }),
-                                    )
-                                    .with(focusable_mod())
-                                    .style(move || {
-                                        let theme = use_theme();
-                                        with_subtle_nav_states(
-                                            TypedStyle::new()
-                                                .padding_xy(6.0, 5.0)
-                                                .radius(6.0)
-                                                .flex_shrink(0.0)
-                                                .justify_content(FlexJustify::Center)
-                                                .align_items(FlexAlign::Center),
-                                            &theme,
-                                            false,
-                                        )
-                                    })
-                                    .on_press(move |_| {
-                                        state.toggle_folder(&slug_for_toggle);
-                                    })
-                                    .child(
-                                        Text(move || {
-                                            if state.is_folder_collapsed(&slug_for_chev) {
-                                                "▸"
-                                            } else {
-                                                "▾"
-                                            }
-                                        })
-                                        .style(move || {
-                                            let theme = use_theme();
-                                            TypedStyle::new()
-                                                .font_size(theme.typography.caption.size)
-                                                .color(theme.text.secondary)
-                                        }),
-                                    ),
-                            )
-                            .child(title_button),
-                    )
+                    .style(TypedStyle::new().width_pct(100.0).flex_col().gap(2.0).padding_y(2.0))
+                    .child(header_row)
                     .child(children_view),
             )
         }
