@@ -45,10 +45,6 @@ void on_scrim_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer
 
 gboolean on_scrim_scroll(GtkEventControllerScroll*, gdouble, gdouble, gpointer) { return TRUE; }
 
-void on_gtk_gesture_setting_changed(GObject*, GParamSpec*, gpointer data) {
-  static_cast<NvGtkHost*>(data)->report_gesture_settings();
-}
-
 uint16_t buttons_from_gdk_state(GdkModifierType state) noexcept {
   uint16_t b = 0u;
   if ((state & GDK_BUTTON1_MASK) != 0) b |= 1u;
@@ -206,8 +202,11 @@ void NvGtkHost::install_top_layer_press() {
   gtk_widget_add_controller(overlay_wrapper_, press_gesture_);
   report_gesture_settings();
   if (GtkSettings* settings = gtk_settings_get_default(); settings != nullptr) {
-    g_signal_connect(settings, "notify::gtk-dnd-drag-threshold", host::to_gcallback(&on_gtk_gesture_setting_changed), this);
-    g_signal_connect(settings, "notify::gtk-double-click-time", host::to_gcallback(&on_gtk_gesture_setting_changed), this);
+    const auto on_changed = +[](GObject*, GParamSpec*, gpointer data) {
+      static_cast<NvGtkHost*>(data)->report_gesture_settings();
+    };
+    g_signal_connect(settings, "notify::gtk-dnd-drag-threshold", host::to_gcallback(on_changed), this);
+    g_signal_connect(settings, "notify::gtk-double-click-time", host::to_gcallback(on_changed), this);
   }
 }
 

@@ -213,10 +213,9 @@ bool NvQtWidget::Impl::press_top_layer(float x, float y, uint32_t hit) {
 uint32_t NvQtWidget::Impl::dispatch_raw_pointer(NvInteractionEvent kind, float x, float y, uint32_t pointer_id,
                                                 uint8_t pointer_type, uint8_t button, uint16_t buttons,
                                                 const NvPointerExt* ext, uint64_t timestamp_us) {
-  if (tearing_down_ || !session_ || !session_->has_app()) return 0u;
+  if (tearing_down_ || !is_loaded()) return 0u;
   const auto alive = alive_token();
-  const uint32_t outcome =
-      session_->dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, ext, timestamp_us);
+  const uint32_t outcome = session().dispatch_pointer_raw(kind, x, y, pointer_id, pointer_type, button, buttons, ext, timestamp_us);
   if (!alive->load(std::memory_order_acquire)) return outcome;
   constexpr uint32_t kSwallow =
       NV_POINTER_OUTCOME_MODAL_BARRIER | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED;
