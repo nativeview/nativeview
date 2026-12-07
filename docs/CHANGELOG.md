@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Generic Retained Instanced GPU 2D Canvas (`packages/modules/gpu-canvas` over `wgpu`)
+
+- **Retained instanced 2D scene (`nativeview-gpu-canvas`, zero Skia)**: added opt-in `wgpu`-powered 2D canvas targeting Metal (Apple), Vulkan/D3D12/GLES (Windows/Linux/Android), and WebGPU/WebGL2 (`wasm32`), using 64-byte 16-byte-aligned `bytemuck` instance buffers (`CircleInstance`, `RoundedRectInstance`, `EdgeInstance` for straight lines & quadratic Bézier curves, zero `serde_json`).
+- **O(1) camera & retained GPU buffers (`camera.rs`, `renderer.rs`, `shaders.rs`)**: `Camera2D` / 32-byte `CameraUniform` updates pan, cursor-anchored zoom, and viewport without CPU geometry replay or GPU vertex buffer re-upload; three portable WGSL anti-aliased SDF pipelines (`CIRCLES_WGSL`, `ROUNDED_RECTS_WGSL`, `EDGES_WGSL`) draw 10k–100k primitives in 3 instanced draw calls.
+- **CPU spatial index, culling & LOD (`spatial.rs`, `lod.rs`, `scene.rs`)**: pure-Rust deterministic CSR `SpatialGrid2D` for fast exact-SDF hover/click picking and viewport frustum culling, `LodPolicy` pixel/bundle/label thresholds, and `XXH64` geometry digest (`nativeview-hash`).
+- **Optional layout bridge (`bridge.rs`, `feature = "graph-layout"`)**: domain-agnostic `Scene2DTarget` trait plus one-pass `upload_overview_layout` (with LOD `Bundle` support) and `upload_focus_layout` adapters.
+
+---
+
 ## Rich Multi-Format Clipboard (`packages/modules/clipboard`)
 
 - **Spec & contract (`src/spec.rs`, `src/contract.rs`, `src/cf_html.rs`)**: extended `ClipboardSpec` (`#[nativeview_hybrid_spec]`, `interface_id = 0x0010`) with `ClipboardFormat::{PlainText, Html, Rtf}`, `RichClipboardPayload`, `read_rich`, `write_rich`, `has_format`, `read_rich_async`, and `write_rich_async`; regenerated Direct-FFI C/C++/Swift/Kotlin/JNI/Dart/TS bindings via `cargo xtask codegen abi`; added portable Windows `CF_HTML` (`HTML Format`) encoder/decoder (`cf_html::{encode_cf_html, decode_cf_html}`) with exact 10-digit UTF-8 byte offsets and NUL/bounds validation.

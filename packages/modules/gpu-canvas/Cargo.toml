@@ -1,0 +1,34 @@
+[package]
+name = "nativeview-gpu-canvas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Generic retained instanced 2D GPU canvas over wgpu (anti-aliased SDF circles, rounded rectangles, quadratic Bezier edges, O(1) Camera2D uniform, spatial index, frustum culling, and LOD helpers)."
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "wgpu", "canvas", "2d", "sdf"]
+categories = ["graphics", "rendering", "gui"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**"]
+
+[features]
+default = ["wgpu-renderer"]
+# Enables the cross-platform `wgpu` instanced SDF renderer (Metal, Vulkan, D3D12, GLES, WebGPU/WebGL2).
+wgpu-renderer = ["dep:wgpu"]
+# Optional zero-coupling adapter uploading `nativeview-graph-layout` layouts in one pass.
+graph-layout = ["dep:nativeview-graph-layout"]
+
+[dependencies]
+bytemuck = { workspace = true }
+nativeview-hash = { workspace = true }
+wgpu = { workspace = true, optional = true }
+nativeview-graph-layout = { workspace = true, optional = true }
+
+[dev-dependencies]
+nativeview-graph-layout = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+futures-lite = "2"
+
+[lints]
+workspace = true

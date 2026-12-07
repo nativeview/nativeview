@@ -767,6 +767,18 @@
         "summary": "Standalone pure-spec nv.gauge NvTable (Circular, CircularCapacity, Linear, LinearCapacity) with clamped normalized_fraction, accessible <meter>/SVG web leaf, 0-alloc Skia leaf, verified Dart (VM + dart2js) & Flutter leaves (nativeview_gauge_dart/nativeview_gauge_flutter in standard-flutter), Apple UIKit/AppKit PaintComponent (nv::gauge_apple) + SwiftUI PaintComponent (NativeViewGaugeSwiftUI) + Swift 6 Gauge leaf, Android Views/Compose paint & RemoteViews leaves, shared C++20 paint state (nv_gauge_cxx), GTK4/Qt/Windows PaintComponent plugins (nv::gauge_{gtk,qt,windows}), and C++20 Adaptive Cards 1.5 Windows leaf."
       },
       {
+        "id": "gpu-canvas",
+        "category": "graphics",
+        "level": "L2",
+        "direct_spec": false,
+        "leaves": {},
+        "disposition": "keep",
+        "summary": "Opt-in generic retained instanced 2D GPU canvas over wgpu (Metal/Vulkan/D3D12/GLES/WebGPU/WebGL2, zero Skia): 64-byte bytemuck CircleInstance, RoundedRectInstance, and EdgeInstance (line + quadratic Bezier) SDF WGSL shaders, O(1) Camera2D uniform updates without geometry re-upload, deterministic CSR SpatialGrid2D picking & frustum culling, LodPolicy helpers, and optional one-pass nativeview-graph-layout bridge.",
+        "gaps": [
+          "MSDF / SDF text label atlas pass for GPU-instanced node and container labels remains open."
+        ]
+      },
+      {
         "id": "graph-layout",
         "category": "layout",
         "level": "L2",

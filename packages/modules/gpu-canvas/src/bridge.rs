@@ -1,0 +1,259 @@
+//! Generic one-pass upload trait ([`Scene2DTarget`]) and optional `feature = "graph-layout"`
+//! adapter for uploading [`nativeview_graph_layout::OverviewLayout`] / [`FocusLayout`] directly
+//! into [`GpuScene2D`].
+
+use crate::primitives::{CircleInstance, EdgeInstance, RoundedRectInstance};
+use crate::scene::GpuScene2D;
+
+/// Domain-agnostic sink trait implemented by [`GpuScene2D`] so external layout engines can stream
+/// circles, rounded rectangles, and Bézier edges in a single pass without coupling to `wgpu`.
+pub trait Scene2DTarget {
+    fn reset_scene(&mut self, circles: usize, rects: usize, edges: usize);
+    fn add_circle(&mut self, circle: CircleInstance);
+    fn add_rounded_rect(&mut self, rect: RoundedRectInstance);
+    fn add_edge(&mut self, edge: EdgeInstance);
+}
+
+impl Scene2DTarget for GpuScene2D {
+    fn reset_scene(&mut self, circles: usize, rects: usize, edges: usize) {
+        self.clear();
+        self.reserve(circles, rects, edges);
+    }
+
+    fn add_circle(&mut self, circle: CircleInstance) {
+        let _ = self.push_circle(circle);
+    }
+
+    fn add_rounded_rect(&mut self, rect: RoundedRectInstance) {
+        let _ = self.push_rounded_rect(rect);
+    }
+
+    fn add_edge(&mut self, edge: EdgeInstance) {
+        let _ = self.push_edge(edge);
+    }
+}
+
+/// Optional adapter bridging `nativeview-graph-layout` into any [`Scene2DTarget`].
+#[cfg(feature = "graph-layout")]
+pub mod graph_layout {
+    use nativeview_graph_layout::{Bundle, FocusLayout, Forest, Graph, OverviewLayout};
+
+    use super::Scene2DTarget;
+    use crate::primitives::{CircleInstance, ColorRgba32, EdgeInstance, PrimitiveId};
+
+    /// Visual styling parameters for uploading an [`OverviewLayout`].
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct OverviewStyle {
+        pub leaf_fill: ColorRgba32,
+        pub leaf_stroke: ColorRgba32,
+        pub leaf_stroke_width: f32,
+        pub cluster_fill: ColorRgba32,
+        pub cluster_stroke: ColorRgba32,
+        pub cluster_stroke_width: f32,
+        pub edge_color: ColorRgba32,
+        pub edge_width: f32,
+        pub edge_opacity: f32,
+        pub curve_bend: f32,
+    }
+
+    impl Default for OverviewStyle {
+        fn default() -> Self {
+            Self {
+                leaf_fill: ColorRgba32::from_hex(0x4F8EF7, 1.0),
+                leaf_stroke: ColorRgba32::from_hex(0xB8D4FF, 0.85),
+                leaf_stroke_width: 0.12,
+                cluster_fill: ColorRgba32::from_hex(0x1E2636, 0.35),
+                cluster_stroke: ColorRgba32::from_hex(0x52658A, 0.7),
+                cluster_stroke_width: 0.25,
+                edge_color: ColorRgba32::from_hex(0x8FA7D6, 1.0),
+                edge_width: 0.2,
+                edge_opacity: 0.45,
+                curve_bend: 0.14,
+            }
+        }
+    }
+
+    /// Visual styling parameters for uploading a [`FocusLayout`].
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct FocusStyle {
+        pub focus_fill: ColorRgba32,
+        pub node_fill: ColorRgba32,
+        pub node_stroke: ColorRgba32,
+        pub node_stroke_width: f32,
+        pub edge_color: ColorRgba32,
+        pub edge_width: f32,
+        pub edge_opacity: f32,
+    }
+
+    impl Default for FocusStyle {
+        fn default() -> Self {
+            Self {
+                focus_fill: ColorRgba32::from_hex(0xF59E0B, 1.0),
+                node_fill: ColorRgba32::from_hex(0x3B82F6, 1.0),
+                node_stroke: ColorRgba32::from_hex(0xDBEAFE, 0.9),
+                node_stroke_width: 0.14,
+                edge_color: ColorRgba32::from_hex(0x94A3B8, 1.0),
+                edge_width: 0.18,
+                edge_opacity: 0.75,
+            }
+        }
+    }
+
+    /// Uploads a full [`OverviewLayout`] (cluster rings, leaf nodes, and either cluster LOD
+    /// `bundles` or raw graph edges) into `target` in one pass.
+    pub fn upload_overview_layout(
+        target: &mut impl Scene2DTarget,
+        graph: &Graph,
+        forest: &Forest,
+        layout: &OverviewLayout,
+        bundles: Option<&[Bundle]>,
+        style: &OverviewStyle,
+    ) {
+        let n = layout.pos.len().min(layout.radius.len()).min(forest.len());
+        let edge_est = bundles.map_or_else(|| graph.edge_count(), <[Bundle]>::len);
+        target.reset_scene(n, 0, edge_est);
+
+        if let Some(bundle_list) = bundles {
+            for (idx, b) in bundle_list.iter().enumerate() {
+                let (a, c) = (b.from.index(), b.to.index());
+                if a >= n || c >= n {
+                    continue;
+                }
+                let p0 = [layout.pos[a].x, layout.pos[a].y];
+                let p2 = [layout.pos[c].x, layout.pos[c].y];
+                let p1 = curved_control(p0, p2, style.curve_bend);
+                let width = style.edge_width * (1.0 + (b.count as f32).ln().max(0.0) * 0.5);
+                let opacity = (style.edge_opacity * (1.0 + (b.count as f32).ln() * 0.25)).min(0.95);
+                target.add_edge(EdgeInstance::quad_bezier(
+                    PrimitiveId(idx as u32),
+                    p0,
+                    p1,
+                    p2,
+                    width,
+                    style.edge_color,
+                    opacity,
+                ));
+            }
+        } else {
+            for (edge_idx, e) in graph.edges() {
+                let (a, c) = (e.from.index(), e.to.index());
+                if a >= n || c >= n {
+                    continue;
+                }
+                let p0 = [layout.pos[a].x, layout.pos[a].y];
+                let p2 = [layout.pos[c].x, layout.pos[c].y];
+                let p1 = curved_control(p0, p2, style.curve_bend);
+                target.add_edge(EdgeInstance::quad_bezier(
+                    PrimitiveId(edge_idx.raw()),
+                    p0,
+                    p1,
+                    p2,
+                    style.edge_width,
+                    style.edge_color,
+                    style.edge_opacity,
+                ));
+            }
+        }
+
+        // Upload clusters first (lower z_order), then leaf nodes on top.
+        for i in 0..n {
+            let is_cluster = !forest.children[i].is_empty();
+            let p = layout.pos[i];
+            let r = layout.radius[i];
+            let mut circle = if is_cluster {
+                CircleInstance::new(
+                    PrimitiveId(i as u32),
+                    [p.x, p.y],
+                    r,
+                    style.cluster_fill,
+                    style.cluster_stroke,
+                    style.cluster_stroke_width,
+                )
+            } else {
+                CircleInstance::new(
+                    PrimitiveId(i as u32),
+                    [p.x, p.y],
+                    r,
+                    style.leaf_fill,
+                    style.leaf_stroke,
+                    style.leaf_stroke_width,
+                )
+            };
+            circle.z_order = if is_cluster { 0.0 } else { 1.0 };
+            target.add_circle(circle);
+        }
+    }
+
+    /// Uploads a layered [`FocusLayout`] (nodes + routed polyline edges) into `target` in one pass.
+    pub fn upload_focus_layout(
+        target: &mut impl Scene2DTarget,
+        layout: &FocusLayout,
+        style: &FocusStyle,
+    ) {
+        let seg_est: usize = layout
+            .edges
+            .iter()
+            .map(|e| e.points.len().saturating_sub(1))
+            .sum();
+        target.reset_scene(layout.nodes.len(), 0, seg_est);
+
+        for edge in &layout.edges {
+            if edge.points.len() == 2 {
+                let p0 = [edge.points[0].x, edge.points[0].y];
+                let p2 = [edge.points[1].x, edge.points[1].y];
+                target.add_edge(EdgeInstance::quad_bezier(
+                    PrimitiveId(edge.edge.raw()),
+                    p0,
+                    [0.5 * (p0[0] + p2[0]), 0.5 * (p0[1] + p2[1])],
+                    p2,
+                    style.edge_width,
+                    style.edge_color,
+                    style.edge_opacity,
+                ));
+            } else if edge.points.len() >= 3 {
+                // Emit smooth quadratic spline segments through intermediate waypoints.
+                for win in edge.points.windows(2) {
+                    let p0 = [win[0].x, win[0].y];
+                    let p2 = [win[1].x, win[1].y];
+                    target.add_edge(EdgeInstance::quad_bezier(
+                        PrimitiveId(edge.edge.raw()),
+                        p0,
+                        [0.5 * (p0[0] + p2[0]), 0.5 * (p0[1] + p2[1])],
+                        p2,
+                        style.edge_width,
+                        style.edge_color,
+                        style.edge_opacity,
+                    ));
+                }
+            }
+        }
+
+        for (i, &node_id) in layout.nodes.iter().enumerate() {
+            let p = layout.pos[i];
+            let r = layout.radius[i];
+            let fill = if node_id == layout.focus {
+                style.focus_fill
+            } else {
+                style.node_fill
+            };
+            let mut c = CircleInstance::new(
+                PrimitiveId(node_id.raw()),
+                [p.x, p.y],
+                r,
+                fill,
+                style.node_stroke,
+                style.node_stroke_width,
+            );
+            c.z_order = if node_id == layout.focus { 2.0 } else { 1.0 };
+            target.add_circle(c);
+        }
+    }
+
+    fn curved_control(p0: [f32; 2], p2: [f32; 2], bend: f32) -> [f32; 2] {
+        let dx = p2[0] - p0[0];
+        let dy = p2[1] - p0[1];
+        let mid_x = 0.5 * (p0[0] + p2[0]);
+        let mid_y = 0.5 * (p0[1] + p2[1]);
+        [mid_x - dy * bend, mid_y + dx * bend]
+    }
+}

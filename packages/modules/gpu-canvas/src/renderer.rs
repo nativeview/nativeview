@@ -1,0 +1,376 @@
+//! `wgpu`-powered instanced 2D SDF renderer (`GpuCanvasRenderer`) with retained grow-only GPU
+//! buffers and O(1) camera uniform updates.
+
+use core::mem::size_of;
+
+use wgpu::util::DeviceExt as _;
+
+use crate::camera::CameraUniform;
+use crate::primitives::{CircleInstance, EdgeInstance, RoundedRectInstance};
+use crate::scene::GpuScene2D;
+use crate::shaders::{CIRCLES_WGSL, EDGES_WGSL, ROUNDED_RECTS_WGSL};
+
+/// Configuration for creating a [`GpuCanvasRenderer`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RendererConfig {
+    pub target_format: wgpu::TextureFormat,
+    pub sample_count: u32,
+}
+
+impl RendererConfig {
+    #[must_use]
+    pub const fn new(target_format: wgpu::TextureFormat) -> Self {
+        Self {
+            target_format,
+            sample_count: 1,
+        }
+    }
+}
+
+/// Statistics returned by [`GpuCanvasRenderer::sync`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RenderStats {
+    pub circle_count: u32,
+    pub rect_count: u32,
+    pub edge_count: u32,
+    /// `true` iff retained GPU instance buffers were re-uploaded this frame; `false` on pure
+    /// pan/zoom frames where only the 32-byte camera uniform updated.
+    pub geometry_uploaded: bool,
+}
+
+struct GrowBuffer {
+    buf: wgpu::Buffer,
+    capacity_bytes: u64,
+    count: u32,
+}
+
+impl GrowBuffer {
+    fn new(device: &wgpu::Device, label: &str, min_bytes: u64) -> Self {
+        let cap = min_bytes.max(64);
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: cap,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            buf,
+            capacity_bytes: cap,
+            count: 0,
+        }
+    }
+
+    fn upload<T: bytemuck::Pod>(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        label: &str,
+        items: &[T],
+    ) {
+        self.count = items.len().min(u32::MAX as usize) as u32;
+        if items.is_empty() {
+            return;
+        }
+        let bytes: &[u8] = bytemuck::cast_slice(items);
+        let needed = bytes.len() as u64;
+        if needed > self.capacity_bytes {
+            let next_cap = needed.next_power_of_two().max(64);
+            self.buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: next_cap,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.capacity_bytes = next_cap;
+        }
+        queue.write_buffer(&self.buf, 0, bytes);
+    }
+}
+
+/// Retained instanced 2D GPU renderer over `wgpu`.
+///
+/// Draws edges -> rounded rectangles -> circles in 3 instanced draw calls per frame.
+pub struct GpuCanvasRenderer {
+    camera_buf: wgpu::Buffer,
+    camera_bind_group: wgpu::BindGroup,
+    circles_pipeline: wgpu::RenderPipeline,
+    rects_pipeline: wgpu::RenderPipeline,
+    edges_pipeline: wgpu::RenderPipeline,
+    circles: GrowBuffer,
+    rects: GrowBuffer,
+    edges: GrowBuffer,
+    uploaded_geometry_gen: u64,
+}
+
+impl GpuCanvasRenderer {
+    /// Compiles all three instanced SDF pipelines and allocates the camera uniform buffer.
+    #[must_use]
+    pub fn new(device: &wgpu::Device, config: RendererConfig) -> Self {
+        let camera_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("nv_gpu_canvas_camera"),
+            contents: bytemuck::bytes_of(&CameraUniform::default()),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nv_gpu_canvas_camera_bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(size_of::<CameraUniform>() as u64),
+                },
+                count: None,
+            }],
+        });
+
+        let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nv_gpu_canvas_camera_bg"),
+            layout: &bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: camera_buf.as_entire_binding(),
+            }],
+        });
+
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("nv_gpu_canvas_pipeline_layout"),
+            bind_group_layouts: &[Some(&bind_group_layout)],
+            immediate_size: 0,
+        });
+
+        let circles_pipeline = create_instanced_pipeline(
+            device,
+            &pipeline_layout,
+            "nv_gpu_canvas_circles",
+            CIRCLES_WGSL,
+            circle_vertex_layout(),
+            config,
+        );
+        let rects_pipeline = create_instanced_pipeline(
+            device,
+            &pipeline_layout,
+            "nv_gpu_canvas_rects",
+            ROUNDED_RECTS_WGSL,
+            rect_vertex_layout(),
+            config,
+        );
+        let edges_pipeline = create_instanced_pipeline(
+            device,
+            &pipeline_layout,
+            "nv_gpu_canvas_edges",
+            EDGES_WGSL,
+            edge_vertex_layout(),
+            config,
+        );
+
+        Self {
+            camera_buf,
+            camera_bind_group,
+            circles_pipeline,
+            rects_pipeline,
+            edges_pipeline,
+            circles: GrowBuffer::new(device, "nv_gpu_canvas_circles_vb", 64),
+            rects: GrowBuffer::new(device, "nv_gpu_canvas_rects_vb", 64),
+            edges: GrowBuffer::new(device, "nv_gpu_canvas_edges_vb", 64),
+            uploaded_geometry_gen: 0,
+        }
+    }
+
+    /// Synchronizes the GPU camera uniform (O(1)) and uploads instance buffers ONLY if
+    /// `scene.geometry_generation()` changed since the last sync.
+    pub fn sync(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &GpuScene2D,
+    ) -> RenderStats {
+        let uniform = scene.camera().to_uniform();
+        queue.write_buffer(&self.camera_buf, 0, bytemuck::bytes_of(&uniform));
+
+        let mut geometry_uploaded = false;
+        let geo_gen = scene.geometry_generation();
+        if geo_gen != self.uploaded_geometry_gen {
+            self.circles
+                .upload(device, queue, "nv_gpu_canvas_circles_vb", scene.circles());
+            self.rects
+                .upload(device, queue, "nv_gpu_canvas_rects_vb", scene.rects());
+            self.edges
+                .upload(device, queue, "nv_gpu_canvas_edges_vb", scene.edges());
+            self.uploaded_geometry_gen = geo_gen;
+            geometry_uploaded = true;
+        }
+
+        RenderStats {
+            circle_count: self.circles.count,
+            rect_count: self.rects.count,
+            edge_count: self.edges.count,
+            geometry_uploaded,
+        }
+    }
+
+    /// Records the retained instanced draw calls (edges -> rounded rects -> circles) into `pass`.
+    pub fn render<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        pass.set_bind_group(0, &self.camera_bind_group, &[]);
+
+        if self.edges.count > 0 {
+            pass.set_pipeline(&self.edges_pipeline);
+            pass.set_vertex_buffer(0, self.edges.buf.slice(..));
+            pass.draw(0..6, 0..self.edges.count);
+        }
+        if self.rects.count > 0 {
+            pass.set_pipeline(&self.rects_pipeline);
+            pass.set_vertex_buffer(0, self.rects.buf.slice(..));
+            pass.draw(0..6, 0..self.rects.count);
+        }
+        if self.circles.count > 0 {
+            pass.set_pipeline(&self.circles_pipeline);
+            pass.set_vertex_buffer(0, self.circles.buf.slice(..));
+            pass.draw(0..6, 0..self.circles.count);
+        }
+    }
+}
+
+fn create_instanced_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    label: &str,
+    wgsl: &str,
+    vertex_layout: wgpu::VertexBufferLayout<'static>,
+    config: RendererConfig,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: wgpu::ShaderSource::Wgsl(wgsl.into()),
+    });
+
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(label),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            buffers: &[Some(vertex_layout)],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: config.target_format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+        }),
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            strip_index_format: None,
+            front_face: wgpu::FrontFace::Ccw,
+            cull_mode: None,
+            polygon_mode: wgpu::PolygonMode::Fill,
+            unclipped_depth: false,
+            conservative: false,
+        },
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState {
+            count: config.sample_count.max(1),
+            mask: !0,
+            alpha_to_coverage_enabled: false,
+        },
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn circle_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRS: [wgpu::VertexAttribute; 4] = [
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 0,
+            shader_location: 0,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 16,
+            shader_location: 1,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 32,
+            shader_location: 2,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: 48,
+            shader_location: 3,
+        },
+    ];
+    wgpu::VertexBufferLayout {
+        array_stride: size_of::<CircleInstance>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &ATTRS,
+    }
+}
+
+fn rect_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRS: [wgpu::VertexAttribute; 4] = [
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 0,
+            shader_location: 0,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: 16,
+            shader_location: 1,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 32,
+            shader_location: 2,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 48,
+            shader_location: 3,
+        },
+    ];
+    wgpu::VertexBufferLayout {
+        array_stride: size_of::<RoundedRectInstance>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &ATTRS,
+    }
+}
+
+fn edge_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRS: [wgpu::VertexAttribute; 4] = [
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 0,
+            shader_location: 0,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 16,
+            shader_location: 1,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 32,
+            shader_location: 2,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: 48,
+            shader_location: 3,
+        },
+    ];
+    wgpu::VertexBufferLayout {
+        array_stride: size_of::<EdgeInstance>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &ATTRS,
+    }
+}
