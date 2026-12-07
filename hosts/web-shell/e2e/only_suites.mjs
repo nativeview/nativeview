@@ -6,6 +6,7 @@
 import { runCameraWebSuite } from "./camera.mjs";
 import { runCanvasLiveDprSuite } from "./canvas_dpr.mjs";
 import { runCanvasParitySuite } from "./canvas_parity.mjs";
+import { runChartsParitySuite } from "./charts_parity.mjs";
 import { runClipboardWebSuite } from "./clipboard.mjs";
 import { runCloseRequestSuite } from "./close_request.mjs";
 import { runHostConformanceWebSuite } from "./conformance.mjs";
@@ -78,6 +79,12 @@ const ONLY_SUITES = {
     url: "?app=studio&ws=off&bundle=dev",
     ready: STUDIO_DEV_READY,
     run: (ctx) => runCanvasParitySuite(ctx),
+  },
+  "charts-parity": {
+    bundle: "dev",
+    url: "?app=studio&ws=off&bundle=dev",
+    ready: STUDIO_DEV_READY,
+    run: (ctx) => runChartsParitySuite(ctx),
   },
   linking: {
     bundle: "dev",

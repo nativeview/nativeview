@@ -195,7 +195,7 @@ final class NvChartPaintComponentTests: XCTestCase {
             b.append(contentsOf: [NvChartSpecOpcode.heatmapCell.rawValue, 0, 0, Float(99).bitPattern, 2, 0]); nvEncodeStrWords(&b, "99")
         }
         let hmImg = try renderChart(try XCTUnwrap(NvChartSpecModel.decode(bytes: hmBytes)), width: 140, height: 100)
-        XCTAssertGreaterThan(nvCountPixels(hmImg) { r, g, b, a in a > 200 && r > 150 && g > 110 && b < 80 }, 200)
+        XCTAssertGreaterThan(nvCountPixels(hmImg) { r, g, b, a in a > 200 && r > 60 && g > 45 && b < 40 && r > b + 40 }, 200)
         let hmLeftLabels = nvCountPixels(hmImg, in: CGRect(x: 0, y: 10, width: 62, height: 70)) { r, g, b, a in a > 200 && r > 40 && g > 40 && b > 40 }
         XCTAssertGreaterThan(hmLeftLabels, 15, "Heatmap must draw yLabels in reserved left margin")
 
@@ -342,5 +342,88 @@ final class NvChartPaintComponentTests: XCTestCase {
             NvChartLayout.hitTestChart(spec: hmSpec, width: 200, height: 120, x: cell01.x + cell01.w * 0.5, y: cell01.y + cell01.h * 0.5),
             hmSel
         )
+    }
+
+    @MainActor
+    func testCanonical160x96CrossHostChartParityMatrix() throws {
+        func blendOver(_ dst: Rgba, _ src: Rgba, _ alpha: Double) -> (UInt8, UInt8, UInt8, UInt8) {
+            let a = Int((255.0 * alpha).rounded())
+            let inv = 255 - a
+            let mix = { (s: UInt8, d: UInt8) -> UInt8 in UInt8((Int(s) * a + Int(d) * inv + 127) / 255) }
+            return (mix(src.r, dst.r), mix(src.g, dst.g), mix(src.b, dst.b), 255)
+        }
+        func rgba(_ c: Rgba) -> (UInt8, UInt8, UInt8, UInt8) { (c.r, c.g, c.b, c.a) }
+        func checkProbes(_ name: String, _ img: CGImage, _ probes: [(String, Int, Int, (UInt8, UInt8, UInt8, UInt8))], tol: Int = 4) {
+            let w = img.width
+            let h = img.height
+            var buf = [UInt8](repeating: 0, count: w * h * 4)
+            let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+            let ctx = CGContext(data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+            for (label, x, y, exp) in probes {
+                let off = (y * w + x) * 4
+                let a = Int(buf[off + 3])
+                let un = { (c: UInt8) -> Int in a == 0 ? 0 : min(255, (Int(c) * 255 + a / 2) / a) }
+                let got = (un(buf[off]), un(buf[off + 1]), un(buf[off + 2]), a)
+                XCTAssertTrue(
+                    abs(got.0 - Int(exp.0)) <= tol && abs(got.1 - Int(exp.1)) <= tol &&
+                        abs(got.2 - Int(exp.2)) <= tol && abs(got.3 - Int(exp.3)) <= tol,
+                    "\(name) probe '\(label)' at (\(x),\(y)): got \(got) expected \(exp) +/-\(tol)"
+                )
+            }
+        }
+
+        let pal = NvChartPalette.defaultDark
+        let bg = rgba(pal.bg)
+        let s0 = rgba(pal.series[0])
+        let s1 = rgba(pal.series[1])
+        let th = rgba(pal.threshold)
+        let boundsFlags = NvChartSpecModel.flagHasYMin | NvChartSpecModel.flagHasYMax
+
+        let barBytes = buildChartSpecBytes(kind: .stackedBar, flags: NvChartSpecModel.flagShowGrid | boundsFlags, opCount: 7) { b in
+            b.append(contentsOf: [NvChartSpecOpcode.seriesMeta.rawValue, 0, 0, 0]); nvEncodeStrWords(&b, "")
+            b.append(contentsOf: [NvChartSpecOpcode.seriesMeta.rawValue, 1, 1, 0]); nvEncodeStrWords(&b, "")
+            b.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, 0, Float(0).bitPattern, Float(40).bitPattern]); nvEncodeStrWords(&b, "")
+            b.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, 0, Float(1).bitPattern, Float(20).bitPattern]); nvEncodeStrWords(&b, "")
+            b.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, 1, Float(0).bitPattern, Float(40).bitPattern]); nvEncodeStrWords(&b, "")
+            b.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, 1, Float(1).bitPattern, Float(60).bitPattern]); nvEncodeStrWords(&b, "")
+            b.append(contentsOf: [NvChartSpecOpcode.referenceLine.rawValue, NvChartSpecModel.axisY, Float(90).bitPattern, 13, 0]); nvEncodeStrWords(&b, "")
+        }
+        let barImg = try renderChart(try XCTUnwrap(NvChartSpecModel.decode(bytes: barBytes)), palette: pal, width: 160, height: 96)
+        checkProbes("stacked_bar_160x96", barImg, [
+            ("corner_transparent", 0, 0, (0, 0, 0, 0)), ("top_bg_strip", 80, 4, bg), ("sky_above_bars", 43, 15, bg),
+            ("cat0_series0", 43, 71, s0), ("cat0_series1", 43, 41, s1), ("cat1_series0", 110, 79, s0),
+            ("cat1_series1", 110, 49, s1), ("inter_bar_bg", 77, 60, bg), ("threshold_line", 110, 19, th),
+        ])
+
+        let areaBytes = buildChartSpecBytes(kind: .area, flags: boundsFlags, opCount: 4) { b in
+            b.append(contentsOf: [NvChartSpecOpcode.seriesMeta.rawValue, 0, 0, NvChartSpecModel.seriesFlagAreaFill]); nvEncodeStrWords(&b, "")
+            b.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, 0, Float(0).bitPattern, Float(20).bitPattern]); nvEncodeStrWords(&b, "")
+            b.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, 0, Float(1).bitPattern, Float(80).bitPattern]); nvEncodeStrWords(&b, "")
+            b.append(contentsOf: [NvChartSpecOpcode.dataPoint.rawValue, 0, Float(2).bitPattern, Float(80).bitPattern]); nvEncodeStrWords(&b, "")
+        }
+        let areaImg = try renderChart(try XCTUnwrap(NvChartSpecModel.decode(bytes: areaBytes)), palette: pal, width: 160, height: 96)
+        checkProbes("area_160x96", areaImg, [
+            ("corner_transparent", 0, 0, (0, 0, 0, 0)), ("top_bg_strip", 80, 4, bg), ("above_ramp_bg", 24, 20, bg),
+            ("flat_top_stroke", 110, 26, s0), ("area_fill_interior", 110, 56, blendOver(pal.bg, pal.series[0], 0.16)),
+            ("below_plot_bg", 110, 91, bg),
+        ])
+
+        let hmBytes = buildChartSpecBytes(kind: .heatmap, flags: 0, opCount: 4) { b in
+            b.append(contentsOf: [NvChartSpecOpcode.heatmapCell.rawValue, 0, 0, Float(1).bitPattern, 0, 0]); nvEncodeStrWords(&b, "")
+            b.append(contentsOf: [NvChartSpecOpcode.heatmapCell.rawValue, 0, 1, Float(2).bitPattern, 1, 0]); nvEncodeStrWords(&b, "")
+            b.append(contentsOf: [NvChartSpecOpcode.heatmapCell.rawValue, 1, 0, Float(3).bitPattern, 2, 0]); nvEncodeStrWords(&b, "")
+            b.append(contentsOf: [NvChartSpecOpcode.heatmapCell.rawValue, 1, 1, Float(4).bitPattern, 4, 0]); nvEncodeStrWords(&b, "")
+        }
+        let hmImg = try renderChart(try XCTUnwrap(NvChartSpecModel.decode(bytes: hmBytes)), palette: pal, width: 160, height: 96)
+        checkProbes("heatmap_160x96", hmImg, [
+            ("corner_transparent", 0, 0, (0, 0, 0, 0)), ("top_bg_strip", 80, 4, bg),
+            ("cell_0_0_series0", 45, 29, blendOver(pal.bg, pal.series[0], 0.28)),
+            ("cell_0_1_series1", 114, 29, blendOver(pal.bg, pal.series[1], 0.28)),
+            ("cell_1_0_series2", 45, 66, blendOver(pal.bg, pal.series[2], 0.28)),
+            ("cell_1_1_series4", 114, 66, blendOver(pal.bg, pal.series[4], 0.28)),
+            ("center_gap_bg", 79, 47, bg),
+        ])
     }
 }

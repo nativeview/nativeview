@@ -87,7 +87,7 @@ public final class NvChartsAndroidComponentTest {
             final View v = renderer.viewOf(s1.id(2 + i));
             assertTrue("kind " + kinds[i] + " uses NvAndroidPaintView", v instanceof NvAndroidPaintView);
             final Bitmap bmp = drawBitmap(v, 200, 90);
-            assertEquals("bg pixel matches palette for " + kinds[i], bgArgb, bmp.getPixel(1, 1));
+            assertEquals("bg pixel matches palette for " + kinds[i], bgArgb, bmp.getPixel(10, 1));
             final ChartLayout.Rect plot = ChartLayout.computePlotRect(decodedSpecs[i], 200f, 90f, 1f);
             final int nonBg = ChartTestFixtures.countPlotPixels(bmp, plot, bgArgb, 0);
             final int expectedS0;
@@ -132,7 +132,7 @@ public final class NvChartsAndroidComponentTest {
         s2.getDirtyResources().add(palResId);
         renderer.apply(s2.reader(), host);
         final Bitmap updated = drawBitmap(renderer.viewOf(s2.id(2)), 200, 90);
-        assertEquals(Rgba.toArgb(bg2Rgba), updated.getPixel(1, 1));
+        assertEquals(Rgba.toArgb(bg2Rgba), updated.getPixel(10, 1));
         final ChartLayout.Rect barPlot = ChartLayout.computePlotRect(decodedSpecs[0], 200f, 90f, 1f);
         assertTrue(ChartTestFixtures.countPlotPixels(updated, barPlot, Rgba.toArgb(bg2Rgba), Rgba.toArgb(s0AltRgba)) > 20);
 
@@ -175,7 +175,7 @@ public final class NvChartsAndroidComponentTest {
         s4.getDirtyResources().add(11);
         renderer.apply(s4.reader(), host);
         assertEquals(kinds.length - 1, comp.paletteIndexSizeForTest(palResId));
-        assertEquals(0, drawBitmap(renderer.viewOf(s4.id(3)), 200, 90).getPixel(1, 1));
+        assertEquals(0, drawBitmap(renderer.viewOf(s4.id(3)), 200, 90).getPixel(10, 1));
 
         // Frame gap (fullSync) drops all removed charts and prunes secondary palette index completely.
         final TestScene s5 = new TestScene(16, 10L, 1);
@@ -377,5 +377,39 @@ public final class NvChartsAndroidComponentTest {
                 drawBitmap(renderer.viewOf(s3.id(2)), 200, 100), tmPlot, bgArgb, focusArgb));
         assertEquals(0, ChartTestFixtures.countPlotPixels(
                 drawBitmap(renderer.viewOf(s3.id(3)), 200, 100), hmPlot, bgArgb, focusArgb));
+    }
+
+    @Test
+    public void matchesCanonical160x96CrossHostChartParityMatrix() {
+        final Context context = RuntimeEnvironment.getApplication();
+        final NvChartsAndroidComponent comp = new NvChartsAndroidComponent();
+        final NvSceneRenderer renderer = new NvSceneRenderer(
+                context, new FrameLayout(context), 1f, new NvAndroidComponentRegistry().register(comp));
+        final TestResourceHost host = new TestResourceHost();
+        final String[] names = {"stacked_bar", "area", "heatmap"};
+        final byte[][] specs = {
+            ChartTestFixtures.canonicalStackedBarSpec(),
+            ChartTestFixtures.canonicalAreaSpec(),
+            ChartTestFixtures.canonicalHeatmapSpec(),
+        };
+        host.put(99, NvChartsTables.Chart.PALETTE_RESOURCE_KIND,
+                ByteBuffer.wrap(ChartTestFixtures.canonicalDarkPaletteBytes()));
+        final TestScene s = new TestScene(8, 1L, 1);
+        final PackedTable tbl = s.table(NvChartsTables.Chart.KEY, NvChartsTables.Chart.WORDS, false);
+        for (int i = 0; i < names.length; i++) {
+            final int node = 2 + i;
+            host.put(10 + i, NvChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(specs[i]));
+            s.node(node, 1, 0f, i * 100f, ChartTestFixtures.PARITY_WIDTH, ChartTestFixtures.PARITY_HEIGHT);
+            tbl.set(node, NvChartsTables.Chart.SPEC, 10 + i).set(node, NvChartsTables.Chart.PALETTE, 99);
+            s.primary(node, 0);
+        }
+        renderer.apply(s.reader(), host);
+        for (int i = 0; i < names.length; i++) {
+            final Bitmap bmp = drawBitmap(
+                    renderer.viewOf(s.id(2 + i)),
+                    ChartTestFixtures.PARITY_WIDTH,
+                    ChartTestFixtures.PARITY_HEIGHT);
+            ChartTestFixtures.verifyCanonicalChartParity(names[i], bmp);
+        }
     }
 }

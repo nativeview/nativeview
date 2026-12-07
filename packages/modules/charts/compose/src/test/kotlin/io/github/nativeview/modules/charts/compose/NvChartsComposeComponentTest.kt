@@ -1,8 +1,10 @@
 package io.github.nativeview.modules.charts.compose
 
+import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
@@ -123,7 +125,7 @@ class NvChartsComposeComponentTest {
                 painter.draw(this, snap)
             }
             val plot = ChartLayout.computePlotRect(decodedSpecs[kind]!!, 200f, 90f, 1f)
-            assertEquals("bg pixel matches palette for $kind", bg1Argb, img.toPixelMap()[1, 1].toArgb())
+            assertEquals("bg pixel matches palette for $kind", bg1Argb, img.toPixelMap()[10, 1].toArgb())
             val (expectedS0, tol) = when (kind) {
                 ChartModel.Kind.TREEMAP -> ChartTestFixtures.blendOver(surfaceArgb, s0Argb, 0.22f) to 2
                 ChartModel.Kind.HEATMAP -> ChartTestFixtures.blendOver(bg1Argb, s0Argb, 0.28f) to 2
@@ -172,7 +174,7 @@ class NvChartsComposeComponentTest {
         CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(imgPal), Size(200f, 90f)) {
             painter.draw(this, snapPal)
         }
-        assertEquals(Rgba.toArgb(bg2), imgPal.toPixelMap()[1, 1].toArgb())
+        assertEquals(Rgba.toArgb(bg2), imgPal.toPixelMap()[10, 1].toArgb())
         val barPlot = ChartLayout.computePlotRect(decodedSpecs[ChartModel.Kind.BAR]!!, 200f, 90f, 1f)
         assertTrue(countPlotPixels(imgPal, barPlot, Rgba.toArgb(bg2), Rgba.toArgb(s0Alt)) > 20)
 
@@ -318,5 +320,52 @@ class NvChartsComposeComponentTest {
         assertEquals(1, tmPainter.paletteDecodeCount)
         assertEquals(1, hmPainter.specDecodeCount)
         assertEquals(1, hmPainter.paletteDecodeCount)
+    }
+
+    @Test
+    fun matchesCanonical160x96CrossHostChartParityMatrix() {
+        val comp = NvChartsComposeComponent()
+        val registry = NvComposeComponentRegistry().register(comp)
+        val state = NvSceneState()
+        val cases = listOf(
+            "stacked_bar" to ChartTestFixtures.canonicalStackedBarSpec(),
+            "area" to ChartTestFixtures.canonicalAreaSpec(),
+            "heatmap" to ChartTestFixtures.canonicalHeatmapSpec(),
+        )
+        val palBytes = ChartTestFixtures.canonicalDarkPaletteBytes()
+        val lookup = { id: Int ->
+            when {
+                id == 99 -> NvResource(NvChartsTables.Chart.PALETTE_RESOURCE_KIND, ByteBuffer.wrap(palBytes))
+                id - 10 in cases.indices ->
+                    NvResource(NvChartsTables.Chart.SPEC_RESOURCE_KIND, ByteBuffer.wrap(cases[id - 10].second))
+                else -> null
+            }
+        }
+        val scene = TestScene(capacity = 8, frameId = 1L, epoch = 1)
+        val tbl = scene.table(NvChartsTables.Chart.KEY, NvChartsTables.Chart.WORDS)
+        cases.indices.forEach { i ->
+            val node = 2 + i
+            scene.node(node, 1, 0f, i * 100f, ChartTestFixtures.PARITY_WIDTH.toFloat(), ChartTestFixtures.PARITY_HEIGHT.toFloat())
+            tbl.set(node, NvChartsTables.Chart.SPEC, 10 + i).set(node, NvChartsTables.Chart.PALETTE, 99)
+            scene.primary(node, 0)
+        }
+        NvSceneCapture.capture(scene.reader(), lookup, state, registry)
+
+        val painter = comp.createPainter()
+        cases.forEachIndexed { i, (name, _) ->
+            val snap = state[scene.id(2 + i)]?.component as NvChartsSnapshot
+            val img = ImageBitmap(ChartTestFixtures.PARITY_WIDTH, ChartTestFixtures.PARITY_HEIGHT)
+            val drawScope = CanvasDrawScope()
+            drawScope.draw(
+                Density(1f),
+                LayoutDirection.Ltr,
+                Canvas(img),
+                Size(ChartTestFixtures.PARITY_WIDTH.toFloat(), ChartTestFixtures.PARITY_HEIGHT.toFloat()),
+            ) {
+                painter.draw(this, snap)
+            }
+            val bmp: Bitmap = img.asAndroidBitmap()
+            ChartTestFixtures.verifyCanonicalChartParity(name, bmp)
+        }
     }
 }

@@ -66,6 +66,8 @@ dev-probes = [
     "dep:nativeview-canvas",
     "dep:nativeview-canvas-web",
     "nativeview-canvas-web/e2e-probe",
+    "dep:nativeview-charts-web",
+    "nativeview-charts-web/e2e-probe",
     "dep:nativeview-native-component",
     "dep:nativeview-native-component-web",
     "dep:nativeview-tv-web",
@@ -99,6 +101,7 @@ nativeview-accessibility-web = { workspace = true, optional = true }
 nativeview-blur-web = { workspace = true, optional = true }
 nativeview-canvas = { workspace = true, optional = true }
 nativeview-canvas-web = { workspace = true, optional = true }
+nativeview-charts-web = { workspace = true, optional = true }
 nativeview-date-text-web = { workspace = true, optional = true }
 nativeview-image-web = { workspace = true, optional = true }
 nativeview-svg-web = { workspace = true, optional = true }

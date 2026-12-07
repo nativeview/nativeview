@@ -14,6 +14,7 @@ mod desc;
 mod flat;
 pub mod geometry;
 pub mod palette;
+pub mod parity;
 pub mod svg;
 pub mod treemap;
 

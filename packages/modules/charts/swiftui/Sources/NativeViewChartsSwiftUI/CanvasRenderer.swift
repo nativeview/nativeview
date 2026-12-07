@@ -323,7 +323,7 @@ public enum NvChartCanvasRenderer {
                 for p in pts { area.addLine(to: p) }
                 area.addLine(to: CGPoint(x: pts[pts.count - 1].x, y: plot.maxY))
                 area.closeSubpath()
-                ctx.fill(area, with: .color(color(baseRgba, alphaScale: 0.18)))
+                ctx.fill(area, with: .color(color(baseRgba, alphaScale: 0.16)))
             }
             if pts.count >= 2 {
                 var line = Path()
@@ -351,7 +351,7 @@ public enum NvChartCanvasRenderer {
             let gr = CGRect(x: plot.minX + CGFloat(g.rect.x) * plot.width, y: plot.minY + CGFloat(g.rect.y) * plot.height,
                             width: CGFloat(g.rect.w) * plot.width, height: CGFloat(g.rect.h) * plot.height)
             guard gr.width >= 1, gr.height >= 1 else { continue }
-            let path = Path(roundedRect: gr, cornerRadius: 5)
+            let path = Path(roundedRect: gr, cornerRadius: 6)
             ctx.fill(path, with: .color(color(palette.surface)))
             ctx.stroke(path, with: .color(color(palette.grid)), lineWidth: 1)
         }
@@ -373,12 +373,12 @@ public enum NvChartCanvasRenderer {
                     hp.addLine(to: CGPoint(x: tr.minX + offset + tr.height, y: tr.minY))
                     offset += 10
                 }
-                hatchCtx.stroke(hp, with: .color(color(rgba, alphaScale: 0.65)), lineWidth: 1.5)
+                hatchCtx.stroke(hp, with: .color(color(rgba, alphaScale: 0.38)), lineWidth: 1.5)
             }
             if isSelected {
                 ctx.stroke(path, with: .color(color(palette.focus)), lineWidth: 2.25)
             } else {
-                ctx.stroke(path, with: .color(color(rgba, alphaScale: 0.9)), lineWidth: 1)
+                ctx.stroke(path, with: .color(color(rgba, alphaScale: 0.75)), lineWidth: 1)
             }
         }
     }
@@ -404,12 +404,12 @@ public enum NvChartCanvasRenderer {
             let cr = CGRect(x: CGFloat(cell.x), y: CGFloat(cell.y), width: CGFloat(cell.w), height: CGFloat(cell.h))
             let isSelected = selected.map { Int($0.groupIdx) == cell.row && Int($0.itemIdx) == cell.col } ?? false
             let rgba = palette.color(cell.colorSlot)
-            let path = Path(roundedRect: cr, cornerRadius: 3)
+            let path = Path(roundedRect: cr, cornerRadius: 4)
             ctx.fill(path, with: .color(color(rgba, alphaScale: isSelected ? 0.42 : 0.28)))
             if isSelected {
                 ctx.stroke(path, with: .color(color(palette.focus)), lineWidth: 2.25)
             } else {
-                ctx.stroke(path, with: .color(color(rgba)), lineWidth: 1)
+                ctx.stroke(path, with: .color(color(rgba, alphaScale: 0.80)), lineWidth: 1)
             }
         }
         let xStep = max(1, Int(ceil(Double(cols) / max(1.0, Double(plot.width / 44.0)))))

@@ -37,7 +37,11 @@ final class ChartMatrixDrawer {
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(pal.colorArgb(ChartModel.ColorSlot.SURFACE));
             s.rectF.set(gx, gy, gx + gw, gy + gh);
-            canvas.drawRoundRect(s.rectF, 4f * d, 4f * d, paint);
+            canvas.drawRoundRect(s.rectF, 6f * d, 6f * d, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1f * d);
+            paint.setColor(pal.colorArgb(ChartModel.ColorSlot.GRID));
+            canvas.drawRoundRect(s.rectF, 6f * d, 6f * d, paint);
             if (g.showHeader) {
                 final String hdr = layout.treemapGroupLabels[i];
                 if (!hdr.isEmpty()) {
@@ -52,7 +56,7 @@ final class ChartMatrixDrawer {
             }
         }
         final float hatchStep = 10f * d;
-        final float tileRadius = 3f * d;
+        final float tileRadius = 4f * d;
         final int focusArgb = pal.colorArgb(ChartModel.ColorSlot.FOCUS);
         final int tc = tm.tiles.size();
         for (int i = 0; i < tc; i++) {
@@ -152,7 +156,7 @@ final class ChartMatrixDrawer {
         }
 
         // Cells + clipped/truncated text
-        final float r = 3f * d;
+        final float r = 4f * d;
         final int focusArgb = pal.colorArgb(ChartModel.ColorSlot.FOCUS);
         final int cc = layout.heatmap.size();
         for (int i = 0; i < cc; i++) {

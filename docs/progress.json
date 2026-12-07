@@ -631,7 +631,7 @@
       {
         "id": "charts",
         "category": "graphics",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -647,9 +647,9 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Standalone pure-spec nv.chart NvTable + ChartSpec (CHART_SPEC_CODEC_DESC with StrSlice generating C++20/Swift/Java/Dart/TS decoders) + ChartPalette, linear/log10 nice-tick axes, Bruls-Huizing-van Wijk nested squarified treemaps, dual-mode GitHub-safe standalone & CSP-safe Web SVG emitter, 4-polarity SSR diffed nativeview-charts-web leaf, 0-alloc warm-frame nativeview-charts-skia leaf over PluginCanvas text, verified Dart (VM + dart2js) & cached Flutter Canvas leaves (nativeview_charts_dart/nativeview_charts_flutter in standard-flutter), Apple UIKit/AppKit CoreGraphics PaintComponent (nv::charts_apple) + SwiftUI PaintComponent (NativeViewChartsSwiftUI, wired into standard-swift) + Swift Charts (NativeViewChartsApple), Android Views/Compose paint components (io.github.nativeview.modules.charts), zero-copy C++20 (nv_charts_cxx) host leaf, and GTK4/Qt/Windows PaintComponent plugins (nv::charts_{gtk,qt,windows}).",
+        "summary": "Standalone pure-spec nv.chart NvTable + ChartSpec (CHART_SPEC_CODEC_DESC with StrSlice generating C++20/Swift/Java/Dart/TS decoders) + ChartPalette, linear/log10 nice-tick axes, Bruls-Huizing-van Wijk nested squarified treemaps, dual-mode GitHub-safe standalone & CSP-safe Web SVG emitter, 4-polarity SSR diffed nativeview-charts-web leaf, 0-alloc warm-frame nativeview-charts-skia leaf over PluginCanvas text, verified Dart (VM + dart2js) & cached Flutter Canvas leaves (nativeview_charts_dart/nativeview_charts_flutter in standard-flutter), Apple UIKit/AppKit CoreGraphics PaintComponent (nv::charts_apple) + SwiftUI PaintComponent (NativeViewChartsSwiftUI, wired into standard-swift) + Swift Charts (NativeViewChartsApple), Android Views/Compose paint components (io.github.nativeview.modules.charts), zero-copy C++20 (nv_charts_cxx) host leaf, GTK4/Qt/Windows PaintComponent plugins (nv::charts_{gtk,qt,windows}), and single-sourced canonical 160x96 cross-host visual parity goldens (StackedBar, Area, Heatmap <= 1.7 KiB each) verified live across Skia (nativeview-golden), Apple CoreGraphics, SwiftUI, Flutter Canvas, Web SVG (headless Chrome CDP), Android Views (Robolectric NATIVE), Jetpack Compose (Robolectric NATIVE), GTK4 Cairo, and Qt 6 QPainter.",
         "gaps": [
-          "Cross-host pixel parity goldens remain open for L3-L4."
+          "Live Windows Direct2D pixel parity run (reusing shared nv/charts/testing/parity.hpp) remains open on Windows hardware."
         ]
       },
       {

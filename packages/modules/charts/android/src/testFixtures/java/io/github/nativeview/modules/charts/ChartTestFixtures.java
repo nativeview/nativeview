@@ -1,8 +1,10 @@
 package io.github.nativeview.modules.charts;
 
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import io.github.nativeview.host.Xxh64;
 import io.github.nativeview.modules.charts.generated.NvChartSpec;
+import java.io.File;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -216,5 +218,161 @@ public final class ChartTestFixtures {
             }
         }
         return count;
+    }
+
+    public static final int PARITY_WIDTH = 160;
+    public static final int PARITY_HEIGHT = 96;
+
+    /** Canonical {@code ChartPalette::DEFAULT_DARK} wire bytes matching Rust/C++/Swift/Dart. */
+    public static byte[] canonicalDarkPaletteBytes() {
+        final ByteBuffer buf = ByteBuffer.allocate(ChartModel.Palette.BYTE_COUNT).order(ByteOrder.LITTLE_ENDIAN);
+        final int[] words = {
+            packRgba(0x09, 0x09, 0x0b, 0xff), // bg
+            packRgba(0x18, 0x18, 0x1b, 0xff), // surface
+            packRgba(0xfa, 0xfa, 0xfa, 0x24), // grid
+            packRgba(0x52, 0x52, 0x5b, 0xff), // axis
+            packRgba(0xf4, 0xf4, 0xf5, 0xff), // text
+            packRgba(0xa1, 0xa1, 0xaa, 0xff), // textMuted
+            packRgba(0x38, 0xbd, 0xf8, 0xff), // focus
+            packRgba(0xf5, 0x9e, 0x0b, 0xff), // threshold
+            packRgba(0x38, 0xbd, 0xf8, 0xff), // series0
+            packRgba(0x34, 0xd3, 0x99, 0xff), // series1
+            packRgba(0xfb, 0xbf, 0x24, 0xff), // series2
+            packRgba(0xa7, 0x8b, 0xfa, 0xff), // series3
+            packRgba(0xfb, 0x71, 0x85, 0xff), // series4
+            packRgba(0x94, 0xa3, 0xb8, 0xff), // series5
+        };
+        for (int i = 0; i < words.length; i++) buf.putInt(i * 4, words[i]);
+        return buf.array();
+    }
+
+    /** Canonical 160x96 {@code StackedBar} spec matching {@code nativeview_charts::parity}. */
+    public static byte[] canonicalStackedBarSpec() {
+        final List<Integer> ops = new ArrayList<>();
+        ops.add(NvChartSpec.OP_SERIES_META); ops.add(0); ops.add(ChartModel.ColorSlot.SERIES0.wireValue); ops.add(0); appendStr(ops, "");
+        ops.add(NvChartSpec.OP_SERIES_META); ops.add(1); ops.add(ChartModel.ColorSlot.SERIES1.wireValue); ops.add(0); appendStr(ops, "");
+        ops.add(NvChartSpec.OP_DATA_POINT); ops.add(0); ops.add(f(0f)); ops.add(f(40f)); appendStr(ops, "");
+        ops.add(NvChartSpec.OP_DATA_POINT); ops.add(0); ops.add(f(1f)); ops.add(f(20f)); appendStr(ops, "");
+        ops.add(NvChartSpec.OP_DATA_POINT); ops.add(1); ops.add(f(0f)); ops.add(f(40f)); appendStr(ops, "");
+        ops.add(NvChartSpec.OP_DATA_POINT); ops.add(1); ops.add(f(1f)); ops.add(f(60f)); appendStr(ops, "");
+        ops.add(NvChartSpec.OP_REFERENCE_LINE); ops.add(ChartModel.AXIS_Y); ops.add(f(90f)); ops.add(ChartModel.ColorSlot.THRESHOLD.wireValue); ops.add(0); appendStr(ops, "");
+        final int flags = ChartModel.FLAG_SHOW_GRID | ChartModel.FLAG_HAS_Y_MIN | ChartModel.FLAG_HAS_Y_MAX;
+        return encodeSpec(ChartModel.Kind.STACKED_BAR.wireValue, flags, ChartModel.AxisScale.LINEAR.wireValue,
+                ChartModel.AxisFormat.AUTO.wireValue, ChartModel.TreemapWeighting.SQRT.wireValue, 0f, 100f, 7, ops);
+    }
+
+    /** Canonical 160x96 {@code Area} spec matching {@code nativeview_charts::parity}. */
+    public static byte[] canonicalAreaSpec() {
+        final List<Integer> ops = new ArrayList<>();
+        ops.add(NvChartSpec.OP_SERIES_META); ops.add(0); ops.add(ChartModel.ColorSlot.SERIES0.wireValue); ops.add(ChartModel.SERIES_FLAG_AREA_FILL); appendStr(ops, "");
+        ops.add(NvChartSpec.OP_DATA_POINT); ops.add(0); ops.add(f(0f)); ops.add(f(20f)); appendStr(ops, "");
+        ops.add(NvChartSpec.OP_DATA_POINT); ops.add(0); ops.add(f(1f)); ops.add(f(80f)); appendStr(ops, "");
+        ops.add(NvChartSpec.OP_DATA_POINT); ops.add(0); ops.add(f(2f)); ops.add(f(80f)); appendStr(ops, "");
+        final int flags = ChartModel.FLAG_HAS_Y_MIN | ChartModel.FLAG_HAS_Y_MAX;
+        return encodeSpec(ChartModel.Kind.AREA.wireValue, flags, ChartModel.AxisScale.LINEAR.wireValue,
+                ChartModel.AxisFormat.AUTO.wireValue, ChartModel.TreemapWeighting.SQRT.wireValue, 0f, 100f, 4, ops);
+    }
+
+    /** Canonical 160x96 {@code Heatmap} spec matching {@code nativeview_charts::parity}. */
+    public static byte[] canonicalHeatmapSpec() {
+        final List<Integer> ops = new ArrayList<>();
+        ops.add(NvChartSpec.OP_HEATMAP_CELL); ops.add(0); ops.add(0); ops.add(f(1f)); ops.add(ChartModel.ColorSlot.SERIES0.wireValue); ops.add(0); appendStr(ops, "");
+        ops.add(NvChartSpec.OP_HEATMAP_CELL); ops.add(0); ops.add(1); ops.add(f(2f)); ops.add(ChartModel.ColorSlot.SERIES1.wireValue); ops.add(0); appendStr(ops, "");
+        ops.add(NvChartSpec.OP_HEATMAP_CELL); ops.add(1); ops.add(0); ops.add(f(3f)); ops.add(ChartModel.ColorSlot.SERIES2.wireValue); ops.add(0); appendStr(ops, "");
+        ops.add(NvChartSpec.OP_HEATMAP_CELL); ops.add(1); ops.add(1); ops.add(f(4f)); ops.add(ChartModel.ColorSlot.SERIES4.wireValue); ops.add(0); appendStr(ops, "");
+        return encodeSpec(ChartModel.Kind.HEATMAP.wireValue, 0, ChartModel.AxisScale.LINEAR.wireValue,
+                ChartModel.AxisFormat.AUTO.wireValue, ChartModel.TreemapWeighting.SQRT.wireValue, 0f, 0f, 4, ops);
+    }
+
+    private static void checkProbe(String chart, String label, Bitmap bmp, int x, int y, int expArgb, int tol) {
+        final int got = bmp.getPixel(x, y);
+        final int da = Math.abs(((got >>> 24) & 0xFF) - ((expArgb >>> 24) & 0xFF));
+        final int dr = Math.abs(((got >>> 16) & 0xFF) - ((expArgb >>> 16) & 0xFF));
+        final int dg = Math.abs(((got >>> 8) & 0xFF) - ((expArgb >>> 8) & 0xFF));
+        final int db = Math.abs((got & 0xFF) - (expArgb & 0xFF));
+        if (da > tol || dr > tol || dg > tol || db > tol) {
+            throw new AssertionError(chart + " probe '" + label + "' at (" + x + "," + y + "): got 0x"
+                    + Integer.toHexString(got) + " expected 0x" + Integer.toHexString(expArgb) + " +/-" + tol);
+        }
+    }
+
+    /** Verifies probes and full-image pixel parity against Skia's blessed {@code <kind>_160x96.png}. */
+    public static void verifyCanonicalChartParity(String kind, Bitmap bmp) {
+        if (bmp.getWidth() != PARITY_WIDTH || bmp.getHeight() != PARITY_HEIGHT) {
+            throw new AssertionError(kind + ": expected 160x96, got " + bmp.getWidth() + "x" + bmp.getHeight());
+        }
+        final int bg = 0xFF09090B;
+        final int s0 = 0xFF38BDF8;
+        final int s1 = 0xFF34D399;
+        final int s2 = 0xFFFBBF24;
+        final int s4 = 0xFFFB7185;
+        final int th = 0xFFF59E0B;
+        checkProbe(kind, "corner_transparent", bmp, 0, 0, 0x00000000, 4);
+        checkProbe(kind, "top_bg_strip", bmp, 80, 4, bg, 4);
+        if ("stacked_bar".equals(kind)) {
+            checkProbe(kind, "sky_above_bars", bmp, 43, 15, bg, 4);
+            checkProbe(kind, "cat0_series0", bmp, 43, 71, s0, 4);
+            checkProbe(kind, "cat0_series1", bmp, 43, 41, s1, 4);
+            checkProbe(kind, "cat1_series0", bmp, 110, 79, s0, 4);
+            checkProbe(kind, "cat1_series1", bmp, 110, 49, s1, 4);
+            checkProbe(kind, "inter_bar_bg", bmp, 77, 60, bg, 4);
+            checkProbe(kind, "threshold_line", bmp, 110, 19, th, 4);
+        } else if ("area".equals(kind)) {
+            checkProbe(kind, "above_ramp_bg", bmp, 24, 20, bg, 4);
+            checkProbe(kind, "flat_top_stroke", bmp, 110, 26, s0, 4);
+            checkProbe(kind, "area_fill_interior", bmp, 110, 56, blendOver(bg, s0, 0.16f), 4);
+            checkProbe(kind, "below_plot_bg", bmp, 110, 91, bg, 4);
+        } else if ("heatmap".equals(kind)) {
+            checkProbe(kind, "cell_0_0_series0", bmp, 45, 29, blendOver(bg, s0, 0.28f), 4);
+            checkProbe(kind, "cell_0_1_series1", bmp, 114, 29, blendOver(bg, s1, 0.28f), 4);
+            checkProbe(kind, "cell_1_0_series2", bmp, 45, 66, blendOver(bg, s2, 0.28f), 4);
+            checkProbe(kind, "cell_1_1_series4", bmp, 114, 66, blendOver(bg, s4, 0.28f), 4);
+            checkProbe(kind, "center_gap_bg", bmp, 79, 47, bg, 4);
+        } else {
+            throw new IllegalArgumentException("Unknown canonical chart kind: " + kind);
+        }
+        final File golden = findGoldenPng(kind + "_160x96.png");
+        if (golden == null) {
+            throw new AssertionError("Missing Skia golden PNG for " + kind + "_160x96.png");
+        }
+        final Bitmap ref = BitmapFactory.decodeFile(golden.getAbsolutePath());
+        if (ref == null || ref.getWidth() != PARITY_WIDTH || ref.getHeight() != PARITY_HEIGHT) {
+            throw new AssertionError("Failed decoding golden PNG: " + golden.getAbsolutePath());
+        }
+        int diffPx = 0, major = 0;
+        long sumAbs = 0;
+        final int total = PARITY_WIDTH * PARITY_HEIGHT;
+        for (int y = 0; y < PARITY_HEIGHT; y++) {
+            for (int x = 0; x < PARITY_WIDTH; x++) {
+                final int a = bmp.getPixel(x, y);
+                final int b = ref.getPixel(x, y);
+                final int da = Math.abs(((a >>> 24) & 0xFF) - ((b >>> 24) & 0xFF));
+                final int dr = Math.abs(((a >>> 16) & 0xFF) - ((b >>> 16) & 0xFF));
+                final int dg = Math.abs(((a >>> 8) & 0xFF) - ((b >>> 8) & 0xFF));
+                final int db = Math.abs((a & 0xFF) - (b & 0xFF));
+                final int maxCh = Math.max(Math.max(da, dr), Math.max(dg, db));
+                if (maxCh > 2) diffPx++;
+                if (maxCh > 32) major++;
+                sumAbs += da + dr + dg + db;
+            }
+        }
+        final double diffRatio = (double) diffPx / total;
+        final double meanAbs = (double) sumAbs / (total * 4.0);
+        if (diffRatio > 0.04 || major > 128 || meanAbs > 2.0) {
+            throw new AssertionError(kind + " Skia golden diff exceeded budget: diffRatio=" + diffRatio
+                    + " (" + diffPx + "/" + total + "), major=" + major + ", meanAbs=" + meanAbs);
+        }
+    }
+
+    private static File findGoldenPng(String filename) {
+        File dir = new File(System.getProperty("user.dir", ".")).getAbsoluteFile();
+        for (int i = 0; i < 6 && dir != null; i++) {
+            final File direct = new File(dir, "skia/tests/goldens/" + filename);
+            if (direct.isFile()) return direct;
+            final File fromRoot = new File(dir, "packages/modules/charts/skia/tests/goldens/" + filename);
+            if (fromRoot.isFile()) return fromRoot;
+            dir = dir.getParentFile();
+        }
+        return null;
     }
 }

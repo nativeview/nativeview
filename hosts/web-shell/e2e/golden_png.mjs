@@ -18,12 +18,12 @@ function paeth(a, b, c) {
   return pb <= pc ? b : c;
 }
 
-/** Decodes an 8-bit non-interlaced RGB/RGBA/Grayscale/Grayscale+Alpha PNG into tight RGBA8. */
-export function decodePngRgba(filePath) {
-  const buf = fs.readFileSync(filePath);
+/** Decodes an 8-bit non-interlaced RGB/RGBA/Grayscale/Grayscale+Alpha PNG buffer into tight RGBA8. */
+export function decodePngBuffer(buf, label = "buffer") {
   if (buf.length < 33 || !buf.subarray(0, 8).equals(PNG_SIG)) {
-    throw new Error(`Invalid PNG signature in ${filePath}`);
+    throw new Error(`Invalid PNG signature in ${label}`);
   }
+  const filePath = label;
   let width = 0;
   let height = 0;
   let bitDepth = 0;
@@ -91,6 +91,11 @@ export function decodePngRgba(filePath) {
   return { width, height, rgba };
 }
 
+/** Decodes an 8-bit PNG file from disk into tight RGBA8. */
+export function decodePngRgba(filePath) {
+  return decodePngBuffer(fs.readFileSync(filePath), filePath);
+}
+
 /**
  * Compares tight RGBA8 `actual` against a blessed golden PNG at `goldenPath`.
  * Returns `{ diffPixels, diffRatio, majorOutliers, meanAbs, total }`.
@@ -114,13 +119,24 @@ export function compareRgbaToGoldenPng(actual, width, height, goldenPath, limits
   let diffPixels = 0;
   let majorOutliers = 0;
   let sumAbs = 0;
+  const samples = [];
   for (let i = 0; i < actual.length; i += 4) {
     const dr = Math.abs(actual[i] - ref.rgba[i]);
     const dg = Math.abs(actual[i + 1] - ref.rgba[i + 1]);
     const db = Math.abs(actual[i + 2] - ref.rgba[i + 2]);
     const da = Math.abs(actual[i + 3] - ref.rgba[i + 3]);
     const maxCh = Math.max(dr, dg, db, da);
-    if (maxCh > channelTol) diffPixels++;
+    if (maxCh > channelTol) {
+      diffPixels++;
+      if (samples.length < 8) {
+        const px = i >> 2;
+        const x = px % width;
+        const y = Math.floor(px / width);
+        samples.push(
+          `(${x},${y}) got=[${actual[i]},${actual[i + 1]},${actual[i + 2]},${actual[i + 3]}] ref=[${ref.rgba[i]},${ref.rgba[i + 1]},${ref.rgba[i + 2]},${ref.rgba[i + 3]}]`
+        );
+      }
+    }
     if (maxCh > majorDelta) majorOutliers++;
     sumAbs += dr + dg + db + da;
   }
@@ -128,7 +144,7 @@ export function compareRgbaToGoldenPng(actual, width, height, goldenPath, limits
   const meanAbs = sumAbs / (total * 4);
   if (diffRatio > maxDiffRatio || majorOutliers > maxMajorOutliers || meanAbs > maxMeanAbs) {
     throw new Error(
-      `Golden parity mismatch (${path.basename(goldenPath)}): diffRatio=${diffRatio.toFixed(4)} (${diffPixels}/${total}, max=${maxDiffRatio}), majorOutliers=${majorOutliers} (max=${maxMajorOutliers}), meanAbs=${meanAbs.toFixed(3)} (max=${maxMeanAbs})`
+      `Golden parity mismatch (${path.basename(goldenPath)}): diffRatio=${diffRatio.toFixed(4)} (${diffPixels}/${total}, max=${maxDiffRatio}), majorOutliers=${majorOutliers} (max=${maxMajorOutliers}), meanAbs=${meanAbs.toFixed(3)} (max=${maxMeanAbs}); samples: ${samples.join("; ")}`
     );
   }
   return { diffPixels, diffRatio, majorOutliers, meanAbs, total };

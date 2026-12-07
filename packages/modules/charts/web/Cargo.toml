@@ -5,16 +5,21 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+default = []
+e2e-probe = ["dep:nativeview-engine"]
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-charts = { workspace = true }
+nativeview-engine = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
 nativeview-tables = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["Element", "Event", "KeyboardEvent", "NodeList"] }
+web-sys = { workspace = true, features = ["Document", "Element", "Event", "HtmlElement", "KeyboardEvent", "NodeList", "Window"] }
 
 [dev-dependencies]
 nativeview-engine = { workspace = true }

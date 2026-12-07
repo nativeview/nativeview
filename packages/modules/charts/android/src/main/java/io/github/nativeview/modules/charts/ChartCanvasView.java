@@ -30,6 +30,7 @@ public final class ChartCanvasView extends View {
     private ChartModel model;
     private OnSelectListener onSelectListener;
     private final GestureDetector tapDetector;
+    private boolean touchActive;
     private final ChartRenderCache.DrawScratch scratch = new ChartRenderCache.DrawScratch();
     private ChartRenderCache cachedLayout;
 
@@ -65,6 +66,7 @@ public final class ChartCanvasView extends View {
 
     public void setModel(ChartModel model) {
         this.model = model;
+        this.touchActive = false;
         if (this.cachedLayout != null && (model == null || this.cachedLayout.spec != model.spec)) {
             this.cachedLayout = null;
         }
@@ -112,8 +114,16 @@ public final class ChartCanvasView extends View {
         if (w <= 0 || h <= 0) {
             return super.onTouchEvent(event);
         }
-        final boolean handled = tapDetector.onTouchEvent(event);
         final int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            touchActive = true;
+        } else if (!touchActive) {
+            return super.onTouchEvent(event);
+        }
+        final boolean handled = tapDetector.onTouchEvent(event);
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            touchActive = false;
+        }
         if (handled || action == MotionEvent.ACTION_MOVE || action == MotionEvent.ACTION_CANCEL) {
             return true;
         }
@@ -174,11 +184,13 @@ public final class ChartCanvasView extends View {
         textPaint.setTextSize(11f * d);
         textPaint.setColor(pal.colorArgb(ChartModel.ColorSlot.TEXT_MUTED));
 
-        // Background
+        // Background (rounded rect matching Skia, SVG, C++, Apple, SwiftUI, and Flutter)
         paint.setPathEffect(null);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(pal.colorArgb(ChartModel.ColorSlot.BG));
-        canvas.drawRect(0f, 0f, layout.width, layout.height, paint);
+        final float bgRadius = Math.min(6f * d, Math.min(layout.width, layout.height) * 0.5f);
+        s.rectF.set(0f, 0f, layout.width, layout.height);
+        canvas.drawRoundRect(s.rectF, bgRadius, bgRadius, paint);
 
         if (layout.hasLegend) {
             drawLegend(canvas, layout, pal, s);
@@ -387,13 +399,14 @@ public final class ChartCanvasView extends View {
 
     private static void drawBars(Canvas canvas, ChartRenderCache layout, ChartModel.Palette pal, ChartRenderCache.DrawScratch s) {
         drawAxesAndGrid(canvas, layout, pal, s);
-        final float r = 2f * layout.density;
+        final float maxRadius = 3f * layout.density;
         final Paint paint = s.paint;
         paint.setStyle(Paint.Style.FILL);
         paint.setPathEffect(null);
         final int bc = layout.bars.size();
         for (int i = 0; i < bc; i++) {
             final ChartLayout.BarRect b = layout.bars.get(i);
+            final float r = Math.min(Math.min(b.rect.w, b.rect.h), maxRadius);
             paint.setColor(pal.colorArgb(b.colorSlot));
             s.rectF.set(b.rect.x, b.rect.y, b.rect.right(), b.rect.bottom());
             canvas.drawRoundRect(s.rectF, r, r, paint);
@@ -456,7 +469,7 @@ public final class ChartCanvasView extends View {
                 areaPath.close();
                 paint.setStyle(Paint.Style.FILL);
                 paint.setPathEffect(null);
-                paint.setColor((argb & 0x00FF_FFFF) | 0x3800_0000);
+                paint.setColor(ChartMatrixDrawer.scaleAlpha(argb, 0.16f));
                 canvas.drawPath(areaPath, paint);
             }
             paint.setStyle(Paint.Style.STROKE);

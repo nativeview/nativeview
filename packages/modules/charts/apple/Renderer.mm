@@ -125,22 +125,23 @@ ChartFrame compute_frame(const ChartSpecModelView &spec, CGRect bounds) noexcept
   const bool cartesian = spec.kind == ChartKind::Bar || spec.kind == ChartKind::StackedBar ||
                          spec.kind == ChartKind::Line || spec.kind == ChartKind::Area;
   const bool has_legend = spec.show_legend && !spec.series.empty() && cartesian;
-  const CGFloat top = has_legend ? 26.0 : 12.0;
-  std::optional<CGFloat> legend_y = has_legend ? std::optional<CGFloat>(bounds.origin.y + 13.0) : std::nullopt;
-  CGFloat left = 10.0, right = 12.0, bottom = 10.0;
+  const CGFloat top = has_legend ? 28.0 : 12.0;
+  std::optional<CGFloat> legend_y = has_legend ? std::optional<CGFloat>(bounds.origin.y + 14.0) : std::nullopt;
+  CGFloat left = 10.0, right = 16.0, bottom = 10.0;
   if (spec.kind == ChartKind::Treemap) {
     left = right = bottom = 4.0;
   } else if (spec.kind == ChartKind::Heatmap) {
-    left = (spec.y_labels.empty() ? 12.0 : 56.0) + (spec.y_title.empty() ? 0.0 : 14.0);
-    bottom = (spec.x_labels.empty() ? 12.0 : 22.0) + (spec.x_title.empty() ? 0.0 : 14.0);
+    left = (spec.y_labels.empty() ? 12.0 : 72.0) + (spec.y_title.empty() ? 0.0 : 14.0);
+    right = 12.0;
+    bottom = (spec.x_labels.empty() ? 12.0 : 26.0) + (spec.x_title.empty() ? 0.0 : 14.0);
   } else if (spec.horizontal && (spec.kind == ChartKind::Bar || spec.kind == ChartKind::StackedBar)) {
-    left = (spec.show_axes ? (spec.x_labels.empty() ? 40.0 : 64.0) : 12.0) +
+    left = (spec.show_axes ? (spec.x_labels.empty() ? 44.0 : 84.0) : 12.0) +
            (spec.show_axes && !spec.y_title.empty() ? 14.0 : 0.0);
-    right = 16.0;
-    bottom = spec.show_axes ? (spec.x_title.empty() ? 22.0 : 34.0) : 10.0;
+    right = 20.0;
+    bottom = spec.show_axes ? (spec.x_title.empty() ? 26.0 : 40.0) : 10.0;
   } else if (spec.show_axes) {
-    left = spec.y_title.empty() ? 44.0 : 58.0;
-    bottom = spec.x_title.empty() ? 22.0 : 34.0;
+    left = spec.y_title.empty() ? 54.0 : 68.0;
+    bottom = spec.x_title.empty() ? 28.0 : 40.0;
   }
   return {CGRectMake(bounds.origin.x + left, bounds.origin.y + top,
                      std::fmax(1.0, w - left - right), std::fmax(1.0, h - top - bottom)),
@@ -399,7 +400,7 @@ void draw_lines(CGContextRef ctx, const ChartSpecModelView &spec, const ChartPal
     if (scratch.points.empty()) continue;
     const uint32_t col = pal.color(s.color_slot);
     if ((spec.kind == ChartKind::Area || s.area_fill) && scratch.points.size() >= 2u) {
-      set_chart_rgba(ctx, col, false, 0.18);
+      set_chart_rgba(ctx, col, false, 0.16);
       CGContextBeginPath(ctx);
       CGContextMoveToPoint(ctx, scratch.points.front().x, CGRectGetMaxY(plot));
       for (const CGPoint &p : scratch.points) CGContextAddLineToPoint(ctx, p.x, p.y);
@@ -443,8 +444,8 @@ void draw_treemap(CGContextRef ctx, const ChartSpecModelView &spec, const ChartP
                                  plot.origin.y + g.rect.y * plot.size.height,
                                  g.rect.w * plot.size.width, g.rect.h * plot.size.height);
     if (gr.size.width < 1.0 || gr.size.height < 1.0) continue;
-    fill_rounded_rect(ctx, gr, 5.0, pal.surface);
-    stroke_rounded_rect(ctx, gr, 5.0, 1.0, pal.grid);
+    fill_rounded_rect(ctx, gr, 6.0, pal.surface);
+    stroke_rounded_rect(ctx, gr, 6.0, 1.0, pal.grid);
     if (g.show_header && !g.label.empty()) {
       const CGFloat hy = plot.origin.y + (g.header_rect.y + g.header_rect.h * 0.5) * plot.size.height;
       draw_label(ctx, g.label, CGPointMake(gr.origin.x + 5.0, hy), 9.0, true, pal.text_muted, LabelAnchor::Leading);
@@ -501,11 +502,11 @@ void draw_heatmap(CGContextRef ctx, const ChartSpecModelView &spec, const ChartP
                              selected->group_idx == static_cast<uint16_t>(cell.row) &&
                              selected->item_idx == static_cast<uint16_t>(cell.col);
     const uint32_t col = pal.color(cell.color_slot);
-    fill_rounded_rect(ctx, cr, 3.0, col, is_selected ? 0.42 : 0.28);
+    fill_rounded_rect(ctx, cr, 4.0, col, is_selected ? 0.42 : 0.28);
     if (is_selected) {
-      stroke_rounded_rect(ctx, cr, 3.0, 2.25, pal.focus, 1.0);
+      stroke_rounded_rect(ctx, cr, 4.0, 2.25, pal.focus, 1.0);
     } else {
-      stroke_rounded_rect(ctx, cr, 3.0, 1.0, col, 0.8);
+      stroke_rounded_rect(ctx, cr, 4.0, 1.0, col, 0.8);
     }
   }
   const size_t x_step = std::max<size_t>(1u, static_cast<size_t>(std::ceil(static_cast<double>(cols) / std::max(1.0, plot.size.width / 44.0))));

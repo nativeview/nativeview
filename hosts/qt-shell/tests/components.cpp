@@ -7,6 +7,7 @@
 
 #if NV_MOD_CHARTS
 #include <nv/charts/spec_encoder.hpp>
+#include <nv/charts/testing/parity.hpp>
 #endif
 
 #include <cstdint>
@@ -534,6 +535,49 @@ void test_qt_full_sync_pruning() {
 }
 #endif
 
+#if NV_MOD_CHARTS
+void test_qt_charts_canonical_parity() {
+  namespace ct = nv::charts::testing;
+  constexpr uint32_t kChart = 2u, kSpec = 701u, kPal = 702u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kChart);
+  size_node(w, kChart, float(ct::kParityWidth), float(ct::kParityHeight));
+  w.define_resource(kSpec, nv::charts::kChartSpecKind, ct::canonical_stacked_bar_spec_bytes());
+  w.define_resource(kPal, nv::charts::kChartPaletteKind, ct::canonical_parity_palette_bytes());
+  w.set(kChart, NV_TABLE_CHART_DESC, NV_TABLE_CHART_SPEC, kSpec);
+  w.set(kChart, NV_TABLE_CHART_DESC, NV_TABLE_CHART_PALETTE, kPal);
+  const uint32_t kids[] = {kChart};
+  w.set_children(1u, kids);
+
+  NvQtWidget widget;
+  QtHost& host = widget.host();
+  nv::host_modules::register_component_plugins(host);
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  auto* node = dynamic_cast<NvQtNodeWidget*>(widget.nativeWidgetForNodeId(kChart));
+  NV_CHECK(node != nullptr);
+  auto sample = [](const QImage& img) {
+    return [&img](int x, int y) -> ct::Rgba8 {
+      const QColor c = img.pixelColor(x, y);
+      return {static_cast<uint8_t>(c.red()), static_cast<uint8_t>(c.green()),
+              static_cast<uint8_t>(c.blue()), static_cast<uint8_t>(c.alpha())};
+    };
+  };
+  std::string err;
+  const QImage img_bar = render(node);
+  NV_CHECK(ct::verify_canonical_stacked_bar(sample(img_bar), 4, &err));
+  w.define_resource(kSpec, nv::charts::kChartSpecKind, ct::canonical_area_spec_bytes());
+  flush(host);
+  const QImage img_area = render(node);
+  NV_CHECK(ct::verify_canonical_area(sample(img_area), 4, &err));
+  w.define_resource(kSpec, nv::charts::kChartSpecKind, ct::canonical_heatmap_spec_bytes());
+  flush(host);
+  const QImage img_heat = render(node);
+  NV_CHECK(ct::verify_canonical_heatmap(sample(img_heat), 4, &err));
+}
+#endif
+
 }  // namespace
 
 void nv_test_qt_components() {
@@ -551,6 +595,7 @@ void nv_test_qt_components() {
 #endif
 #if NV_MOD_CHARTS
   test_qt_charts();
+  test_qt_charts_canonical_parity();
 #endif
 #if NV_MOD_TOGGLE && NV_MOD_GAUGE && NV_MOD_PROGRESS && NV_MOD_DATE_TEXT && NV_MOD_CHARTS
   test_qt_full_sync_pruning();

@@ -6,6 +6,7 @@
 
 #if NV_MOD_CHARTS
 #include <nv/charts/spec_encoder.hpp>
+#include <nv/charts/testing/parity.hpp>
 #endif
 
 #include <cstdint>
@@ -581,6 +582,45 @@ void test_gtk_full_sync_pruning() {
 }
 #endif
 
+#if NV_MOD_CHARTS
+void test_gtk_charts_canonical_parity() {
+  namespace ct = nv::charts::testing;
+  constexpr uint32_t kChart = 2u, kSpec = 701u, kPal = 702u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kChart);
+  size_node(w, kChart, float(ct::kParityWidth), float(ct::kParityHeight));
+  w.define_resource(kSpec, nv::charts::kChartSpecKind, ct::canonical_stacked_bar_spec_bytes());
+  w.define_resource(kPal, nv::charts::kChartPaletteKind, ct::canonical_parity_palette_bytes());
+  w.set(kChart, NV_TABLE_CHART_DESC, NV_TABLE_CHART_SPEC, kSpec);
+  w.set(kChart, NV_TABLE_CHART_DESC, NV_TABLE_CHART_PALETTE, kPal);
+  const uint32_t kids[] = {kChart};
+  w.set_children(1u, kids);
+
+  NvGtkHost host;
+  nv::host_modules::register_component_plugins(host);
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  auto sample = [](const Surface& s) {
+    return [&s](int x, int y) -> ct::Rgba8 {
+      const Rgba8 c = s.at(x, y);
+      return {c.r, c.g, c.b, c.a};
+    };
+  };
+  std::string err;
+  const Surface s_bar = paint_node(host, kChart, ct::kParityWidth, ct::kParityHeight);
+  NV_CHECK(s_bar.drawn && ct::verify_canonical_stacked_bar(sample(s_bar), 4, &err));
+  w.define_resource(kSpec, nv::charts::kChartSpecKind, ct::canonical_area_spec_bytes());
+  flush(host);
+  const Surface s_area = paint_node(host, kChart, ct::kParityWidth, ct::kParityHeight);
+  NV_CHECK(s_area.drawn && ct::verify_canonical_area(sample(s_area), 4, &err));
+  w.define_resource(kSpec, nv::charts::kChartSpecKind, ct::canonical_heatmap_spec_bytes());
+  flush(host);
+  const Surface s_heat = paint_node(host, kChart, ct::kParityWidth, ct::kParityHeight);
+  NV_CHECK(s_heat.drawn && ct::verify_canonical_heatmap(sample(s_heat), 4, &err));
+}
+#endif
+
 }  // namespace
 
 void nv_test_gtk_components() {
@@ -598,6 +638,7 @@ void nv_test_gtk_components() {
 #endif
 #if NV_MOD_CHARTS
   test_gtk_charts();
+  test_gtk_charts_canonical_parity();
 #endif
 #if NV_MOD_TOGGLE && NV_MOD_GAUGE && NV_MOD_PROGRESS && NV_MOD_DATE_TEXT && NV_MOD_CHARTS
   test_gtk_full_sync_pruning();

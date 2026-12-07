@@ -14,6 +14,7 @@ skia-safe = { workspace = true }
 [dev-dependencies]
 nativeview-abi = { workspace = true }
 nativeview-engine = { workspace = true }
+nativeview-golden = { workspace = true }
 nativeview-layout = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-test-support = { workspace = true }

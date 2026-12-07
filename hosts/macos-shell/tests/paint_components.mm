@@ -14,6 +14,7 @@
 #import <nv/macos_shell/component_view.h>
 
 #include <nv/charts/model.hpp>
+#include <nv/charts/testing/parity.hpp>
 #include <nv/date_text/nv_date_text_tables.generated.h>
 #include <nv/gauge/nv_gauge_tables.generated.h>
 #include <nv/host/nv02_builder.hpp>
@@ -594,6 +595,29 @@ void test_charts_all_seven_kinds_log10_dirty_palette_and_malformed() {
   badSpec[4] ^= 0xFFu;
   NSBitmapImageRep *badRep = swap_and_render(badSpec);
   CHECK(!view.hasPaintPayload && rep_at(badRep, 80, 50).a == 0u);
+
+  // Canonical 160x96 cross-host pixel parity matrix (StackedBar, Area, Heatmap).
+  namespace ct = nv::charts::testing;
+  auto parity_px = [](NSBitmapImageRep *rep) {
+    return [rep](int x, int y) -> ct::Rgba8 {
+      const Rgba8 c = rep_at(rep, x, y);
+      return {c.r, c.g, c.b, c.a};
+    };
+  };
+  {
+    Nv02FrameBuilder fb(frame++);
+    set_layout(fb, 2u, float(ct::kParityWidth), float(ct::kParityHeight));
+    fb.define_resource(kPalRes, nv::charts::kChartPaletteKind, ct::canonical_parity_palette_bytes());
+    fb.define_resource(kSpecRes, nv::charts::kChartSpecKind, ct::canonical_stacked_bar_spec_bytes());
+    CHECK(submit(host, fb.finish()));
+    std::string err;
+    CHECK(ct::verify_canonical_stacked_bar(parity_px(render_view(view)), 4, &err));
+    if (!err.empty()) std::fprintf(stderr, "Apple CG chart parity: %s\n", err.c_str());
+    CHECK(ct::verify_canonical_area(parity_px(swap_and_render(ct::canonical_area_spec_bytes())), 4, &err));
+    if (!err.empty()) std::fprintf(stderr, "Apple CG chart parity: %s\n", err.c_str());
+    CHECK(ct::verify_canonical_heatmap(parity_px(swap_and_render(ct::canonical_heatmap_spec_bytes())), 4, &err));
+    if (!err.empty()) std::fprintf(stderr, "Apple CG chart parity: %s\n", err.c_str());
+  }
 }
 
 }  // namespace
