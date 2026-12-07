@@ -3,7 +3,7 @@ Pod::Spec.new do |s|
   s.version          = '0.1.0-rc.1'
   s.summary          = 'Darwin (iOS & macOS) Flutter Video plugin backing FlutterVideoChannelBackend and PlatformViews with AVPlayer/AVPlayerLayer.'
   s.homepage         = 'https://nativeview.github.io/nativeview'
-  s.license          = { :type => 'MIT' }
+  s.license          = { :type => 'MIT', :file => '../LICENSE' }
   s.author           = 'NativeView'
   s.source           = { :path => '.' }
 

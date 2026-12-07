@@ -9,6 +9,21 @@ public typealias NvWebViewNativeView = UIView
 import AppKit
 import FlutterMacOS
 public typealias NvWebViewNativeView = NSView
+
+/// macOS `WKWebView` subclass that gates trackpad/mouse wheel scrolling cleanly when
+/// `scrollable == false` and forwards blocked scroll events to `nextResponder` (e.g. a parent
+/// Flutter scrollable).
+final class ScrollControlledWebView: WKWebView {
+    var scrollingEnabled: Bool = true
+
+    override func scrollWheel(with event: NSEvent) {
+        if scrollingEnabled {
+            super.scrollWheel(with: event)
+        } else {
+            nextResponder?.scrollWheel(with: event)
+        }
+    }
+}
 #endif
 
 /// PlatformView host container that mounts a session's `WKWebView` and detaches cleanly on
@@ -19,7 +34,7 @@ final class WebViewContainerView: NvWebViewNativeView {
     private weak var mountedWebView: WKWebView?
     private var scrollable: Bool
 
-    init(frame: CGRect, sessionId: Int, scrollable: Bool, plugin: NvWebViewFlutterPlugin) {
+    init(frame: CGRect, sessionId: Int, scrollable: Bool, plugin: NvWebViewFlutterPlugin?) {
         self.sessionId = sessionId
         self.scrollable = scrollable
         self.plugin = plugin
@@ -28,6 +43,9 @@ final class WebViewContainerView: NvWebViewNativeView {
         clipsToBounds = true
         #elseif os(macOS)
         wantsLayer = true
+        if #available(macOS 14.0, *) {
+            clipsToBounds = true
+        }
         layer?.masksToBounds = true
         #endif
     }
@@ -38,14 +56,14 @@ final class WebViewContainerView: NvWebViewNativeView {
     }
 
     deinit {
+        let sid = sessionId
+        let weakPlugin = plugin
         if Thread.isMainThread {
             detachWebView()
-            plugin?.unregisterContainer(self, sessionId: sessionId)
+            weakPlugin?.unregisterContainer(self, sessionId: sid)
         } else {
-            let sid = sessionId
-            let weakPlugin = plugin
             DispatchQueue.main.async {
-                weakPlugin?.unregisterContainerByAddress(sessionId: sid)
+                weakPlugin?.pruneContainer(sessionId: sid)
             }
         }
     }
@@ -78,9 +96,8 @@ final class WebViewContainerView: NvWebViewNativeView {
         webView.scrollView.isScrollEnabled = enabled
         webView.scrollView.bounces = enabled
         #elseif os(macOS)
-        if let enclosing = webView.enclosingScrollView {
-            enclosing.hasVerticalScroller = enabled
-            enclosing.hasHorizontalScroller = enabled
+        if let controlled = webView as? ScrollControlledWebView {
+            controlled.scrollingEnabled = enabled
         }
         #endif
     }
@@ -95,11 +112,35 @@ final class WebViewContainerView: NvWebViewNativeView {
     var currentScrollable: Bool { scrollable }
 
     #if os(iOS)
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil, window != nil {
+            detachWebView()
+            plugin?.unregisterContainer(self, sessionId: sessionId)
+        }
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         mountedWebView?.frame = bounds
     }
     #elseif os(macOS)
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil, window != nil {
+            detachWebView()
+            plugin?.unregisterContainer(self, sessionId: sessionId)
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        if scrollable {
+            super.scrollWheel(with: event)
+        } else {
+            nextResponder?.scrollWheel(with: event)
+        }
+    }
+
     override func layout() {
         super.layout()
         mountedWebView?.frame = bounds
@@ -163,7 +204,7 @@ final class WebViewPlatformViewFactory: NSObject, FlutterPlatformViewFactory {
             frame: frame,
             sessionId: sid,
             scrollable: scrollable,
-            plugin: owner ?? NvWebViewFlutterPlugin.fallbackPlaceholder()
+            plugin: owner
         )
         owner?.registerContainer(container, sessionId: sid, scrollable: scrollable)
         return container

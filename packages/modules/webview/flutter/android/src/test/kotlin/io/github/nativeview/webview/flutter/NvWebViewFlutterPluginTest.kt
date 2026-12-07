@@ -1,13 +1,15 @@
 package io.github.nativeview.webview.flutter
 
+import android.app.Activity
 import android.content.Context
+import android.net.Uri
 import android.webkit.ValueCallback
-import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.widget.FrameLayout
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -15,19 +17,25 @@ import io.flutter.plugin.common.StandardMethodCodec
 import io.flutter.plugin.platform.PlatformViewFactory
 import io.flutter.plugin.platform.PlatformViewRegistry
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.NvWebviewPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 private class RecordingBinaryMessenger : BinaryMessenger {
     val outgoingCalls = ArrayList<MethodCall>()
@@ -60,6 +68,8 @@ private class RecordingPlatformViewRegistry : PlatformViewRegistry {
 }
 
 private class RecordingResult : MethodChannel.Result {
+    var successCount = 0
+    var errorCount = 0
     var successCalled = false
     var successValue: Any? = null
     var errorCode: String? = null
@@ -67,11 +77,13 @@ private class RecordingResult : MethodChannel.Result {
     var notImplementedCalled = false
 
     override fun success(result: Any?) {
+        successCount++
         successCalled = true
         successValue = result
     }
 
     override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+        errorCount++
         this.errorCode = errorCode
         this.errorMessage = errorMessage
     }
@@ -149,6 +161,26 @@ private class CapturingWebView(context: Context) : WebView(context) {
     }
 }
 
+private fun fakeRequest(url: String, mainFrame: Boolean): WebResourceRequest = object : WebResourceRequest {
+    override fun getUrl(): Uri = Uri.parse(url)
+    override fun isForMainFrame(): Boolean = mainFrame
+    override fun isRedirect(): Boolean = false
+    override fun hasGesture(): Boolean = false
+    override fun getMethod(): String = "GET"
+    override fun getRequestHeaders(): MutableMap<String, String> = HashMap()
+}
+
+private fun fakeActivityBinding(activity: Activity): ActivityPluginBinding =
+    Proxy.newProxyInstance(
+        ActivityPluginBinding::class.java.classLoader,
+        arrayOf(ActivityPluginBinding::class.java),
+    ) { _, method, _ ->
+        when (method.name) {
+            "getActivity" -> activity
+            else -> null
+        }
+    } as ActivityPluginBinding
+
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class NvWebViewFlutterPluginTest {
@@ -179,6 +211,7 @@ class NvWebViewFlutterPluginTest {
             null,
         ) as FlutterPlugin.FlutterPluginBinding
         plugin.onAttachedToEngine(binding)
+        shadowOf(context.mainLooper).idle()
     }
 
     private fun invoke(method: String, args: Map<String, Any?>? = null): RecordingResult {
@@ -263,7 +296,7 @@ class NvWebViewFlutterPluginTest {
     }
 
     @Test
-    fun mountsPlatformViewBeforeAndAfterCreateSessionAndPreservesSessionOnDispose() {
+    fun mountsPlatformViewPreservesExplicitScrollableAndGuardsViewIdRemountOrder() {
         val factory = registry.factories[NvWebViewFlutterPlugin.PLATFORM_VIEW_TYPE]!!
         // Mount PlatformView BEFORE createSession arrives (async channel race).
         val pv = factory.create(context, 10, mapOf("sessionId" to 7, "scrollable" to false))
@@ -288,77 +321,164 @@ class NvWebViewFlutterPluginTest {
         assertEquals(1, plugin.activeSessionCount())
         assertFalse(wv.destroyedFlag)
 
-        // Mounting a second PlatformView AFTER createSession mounts immediately.
-        val pv2 = factory.create(context, 11, mapOf("sessionId" to 7, "scrollable" to true))
+        // Explicit session scrollable=true MUST NOT be clobbered by a new PV's creationParams scrollable=false.
+        val pv2 = factory.create(context, 11, mapOf("sessionId" to 7, "scrollable" to false))
         shadowOf(context.mainLooper).idle()
         assertEquals(1, (pv2.view as FrameLayout).childCount)
         assertEquals(pv2.view, wv.parent)
+        assertTrue(wv.isVerticalScrollBarEnabled)
+
+        // Distinct viewId remount ordering: stale detachView(viewId=1) must NOT detach newer viewId=2.
+        assertTrue(invoke("attachView", mapOf("sessionId" to 7, "viewId" to 1L, "scrollable" to true)).successCalled)
+        assertTrue(invoke("attachView", mapOf("sessionId" to 7, "viewId" to 2L, "scrollable" to false)).successCalled)
+        assertFalse(wv.isVerticalScrollBarEnabled)
+
+        assertTrue(invoke("detachView", mapOf("sessionId" to 7, "viewId" to 1L)).successCalled)
+        assertEquals("stale detachView for old viewId must be ignored", pv2.view, wv.parent)
+        assertEquals(1, (pv2.view as FrameLayout).childCount)
+
+        assertTrue(invoke("detachView", mapOf("sessionId" to 7, "viewId" to 2L)).successCalled)
+        assertNull("matching detachView for active viewId detaches WebView", wv.parent)
+        assertEquals(0, (pv2.view as FrameLayout).childCount)
     }
 
     @Test
-    fun handlesPostMessageEvaluateScriptCancellationAndReverseCallbacks() {
+    fun enforcesOversizedPostMessageJavascriptDisabledAndZeroRequestIdCancellation() {
         assertTrue(
-            invoke(
-                "createSession",
-                mapOf("sessionId" to 2, "initialUrl" to "", "javascriptEnabled" to true),
-            ).successCalled,
+            invoke("createSession", mapOf("sessionId" to 2, "initialUrl" to "", "javascriptEnabled" to true))
+                .successCalled,
         )
-        val wv = createdViews.single()
+        val wv = createdViews.last()
 
-        assertTrue(invoke("postMessage", mapOf("sessionId" to 2, "message" to "hello \"world\"")).successCalled)
-        assertTrue(wv.evaluatedScripts.single().contains("MessageEvent"))
+        // Oversized outbound postMessage (> 256 KiB) rejected with NV_-4 without invoking JS.
+        val oversized = "a".repeat(NvWebviewPolicy.WEBVIEW_MAX_MESSAGE_BYTES + 1)
+        val oversizedRes = invoke("postMessage", mapOf("sessionId" to 2, "message" to oversized))
+        assertEquals("NV_${WireCodec.ModStatus.INVALID_ARG.code}", oversizedRes.errorCode)
+        assertTrue(wv.evaluatedScripts.isEmpty())
 
-        // Pre-cancelled tombstone.
-        assertTrue(invoke("cancelEvaluateScript", mapOf("requestId" to 99L)).successCalled)
-        val preCancelled = invoke(
+        // requestId == 0 evaluation MUST be tracked and cancelled on destroySession.
+        val zeroEvalDestroy = invoke(
             "evaluateScript",
-            mapOf("sessionId" to 2, "script" to "1+1", "requestId" to 99L),
+            mapOf("sessionId" to 2, "script" to "slowZero()", "requestId" to 0L),
         )
-        assertEquals("NV_${WireCodec.ModStatus.CANCELLED.code}", preCancelled.errorCode)
+        assertFalse(zeroEvalDestroy.successCalled)
+        assertNull(zeroEvalDestroy.errorCode)
+        val lateCallback = wv.pendingEvalCallback
+        assertNotNull(lateCallback)
 
-        // In-flight cancel.
-        val inFlight = invoke(
-            "evaluateScript",
-            mapOf("sessionId" to 2, "script" to "slow()", "requestId" to 100L),
-        )
-        assertFalse(inFlight.successCalled)
-        assertTrue(invoke("cancelEvaluateScript", mapOf("requestId" to 100L)).successCalled)
-        assertEquals("NV_${WireCodec.ModStatus.CANCELLED.code}", inFlight.errorCode)
-
-        // Successful evaluation with JSON string unwrapping.
-        wv.autoEvalResult = "\"42\""
-        val evalOk = invoke(
-            "evaluateScript",
-            mapOf("sessionId" to 2, "script" to "'42'", "requestId" to 101L),
-        )
-        assertTrue(evalOk.successCalled)
-        assertEquals("42", evalOk.successValue)
-
-        // Reverse callbacks: navigation start, progress, finish, error, script message.
-        wv.canBackFlag = true
-        wv.webViewClient.onPageStarted(wv, "https://cb.example", null)
-        wv.webChromeClient?.onProgressChanged(wv, 50)
-        wv.webViewClient.onPageFinished(wv, "https://cb.example")
-        wv.webViewClient.onReceivedHttpError(
-            wv,
-            null,
-            WebResourceResponse("text/html", "utf-8", 404, "Not Found", emptyMap(), null),
-        )
-        plugin.dispatchScriptMessageForTest(2, "from-js")
+        assertTrue(invoke("destroySession", mapOf("sessionId" to 2)).successCalled)
+        assertEquals("NV_${WireCodec.ModStatus.CANCELLED.code}", zeroEvalDestroy.errorCode)
+        assertEquals(1, zeroEvalDestroy.errorCount)
+        // Late callback firing after destroy must NOT double-complete result.
+        lateCallback?.onReceiveValue("\"late\"")
         shadowOf(context.mainLooper).idle()
+        assertEquals(0, zeroEvalDestroy.successCount)
+        assertEquals(1, zeroEvalDestroy.errorCount)
 
-        val methods = messenger.outgoingCalls.map { it.method }
-        assertTrue(methods.containsAll(listOf("onNavigationStarted", "onProgressChanged", "onNavigationFinished", "onNavigationError", "onScriptMessage")))
-        val finishedArgs = messenger.outgoingCalls.first { it.method == "onNavigationFinished" }.arguments as Map<*, *>
-        assertEquals(true, finishedArgs["canGoBack"])
-        assertEquals("https://cb.example", finishedArgs["url"])
-        val progressArgs = messenger.outgoingCalls.first { it.method == "onProgressChanged" }.arguments as Map<*, *>
-        assertEquals(5000, progressArgs["progressBps"])
+        // javascriptEnabled == false blocks postMessage, evaluateScript, and inbound bridge messages.
+        assertTrue(
+            invoke("createSession", mapOf("sessionId" to 3, "initialUrl" to "", "javascriptEnabled" to false))
+                .successCalled,
+        )
+        assertEquals(
+            "NV_${WireCodec.ModStatus.PERMISSION_DENIED.code}",
+            invoke("postMessage", mapOf("sessionId" to 3, "message" to "hi")).errorCode,
+        )
+        assertEquals(
+            "NV_${WireCodec.ModStatus.PERMISSION_DENIED.code}",
+            invoke("evaluateScript", mapOf("sessionId" to 3, "script" to "1+1", "requestId" to 1L)).errorCode,
+        )
+        plugin.dispatchScriptMessageForTest(3, "blocked-inbound")
+        shadowOf(context.mainLooper).idle()
+        assertTrue(messenger.outgoingCalls.none { it.method == "onScriptMessage" })
 
-        // Detach cleans up all sessions cleanly.
+        // requestId == 0 evaluation MUST also be cancelled on onDetachedFromEngine.
+        assertTrue(
+            invoke("createSession", mapOf("sessionId" to 4, "initialUrl" to "", "javascriptEnabled" to true))
+                .successCalled,
+        )
+        val zeroEvalDetach = invoke(
+            "evaluateScript",
+            mapOf("sessionId" to 4, "script" to "slowDetach()", "requestId" to 0L),
+        )
+        assertNull(zeroEvalDetach.errorCode)
         plugin.onDetachedFromEngine(binding)
         shadowOf(context.mainLooper).idle()
-        assertEquals(0, plugin.activeSessionCount())
-        assertTrue(wv.destroyedFlag)
+        assertEquals("NV_${WireCodec.ModStatus.CANCELLED.code}", zeroEvalDetach.errorCode)
+        assertEquals("NV_${WireCodec.ModStatus.NULL_HANDLE.code}", invoke("capabilities").errorCode)
+    }
+
+    @Test
+    fun handlesShouldOverrideUrlLoadingOnReceivedErrorMainVsSubframeAndBackgroundPostMessageRace() {
+        assertTrue(
+            invoke("createSession", mapOf("sessionId" to 8, "initialUrl" to "", "javascriptEnabled" to true))
+                .successCalled,
+        )
+        val wv = createdViews.single()
+        val client = wv.webViewClient
+
+        // shouldOverrideUrlLoading allows safe URLs, blocks unsafe URLs, and blocks everything after destroy.
+        assertFalse(client.shouldOverrideUrlLoading(wv, fakeRequest("https://example.com/page", mainFrame = true)))
+        assertTrue(client.shouldOverrideUrlLoading(wv, fakeRequest("javascript:alert(1)", mainFrame = true)))
+        assertTrue(client.shouldOverrideUrlLoading(wv, fakeRequest("file:///etc/passwd", mainFrame = true)))
+
+        // onReceivedError reports both main-frame and sub-frame errors with accurate isMainFrame flag.
+        client.onReceivedError(wv, fakeRequest("https://example.com/main", mainFrame = true), null)
+        client.onReceivedError(wv, fakeRequest("https://example.com/img.png", mainFrame = false), null)
+        client.onReceivedHttpError(
+            wv,
+            fakeRequest("https://example.com/missing", mainFrame = false),
+            WebResourceResponse("text/html", "utf-8", 404, "Not Found", emptyMap(), null),
+        )
+        shadowOf(context.mainLooper).idle()
+
+        val errors = messenger.outgoingCalls.filter { it.method == "onNavigationError" }
+        assertEquals(3, errors.size)
+        assertEquals(true, (errors[0].arguments as Map<*, *>)["isMainFrame"])
+        assertEquals(false, (errors[1].arguments as Map<*, *>)["isMainFrame"])
+        assertEquals(404, (errors[2].arguments as Map<*, *>)["code"])
+        assertEquals(false, (errors[2].arguments as Map<*, *>)["isMainFrame"])
+
+        // Background-thread postMessage queued right before destroySession MUST be dropped when main runs.
+        messenger.outgoingCalls.clear()
+        val posted = CountDownLatch(1)
+        val bgThread = Thread {
+            plugin.dispatchScriptMessageForTest(8, "race-from-bg")
+            posted.countDown()
+        }
+        bgThread.start()
+        assertTrue(posted.await(5, TimeUnit.SECONDS))
+        bgThread.join(5_000)
+
+        // Destroy BEFORE idling the queued main-looper runnable from the background thread.
+        val destroyRes = RecordingResult()
+        plugin.onMethodCall(MethodCall("destroySession", mapOf("sessionId" to 8)), destroyRes)
+        shadowOf(context.mainLooper).idle()
+        assertTrue(destroyRes.successCalled)
+        assertTrue(
+            "queued background postMessage must be dropped after session.destroyed",
+            messenger.outgoingCalls.none { it.method == "onScriptMessage" },
+        )
+        assertTrue(
+            "shouldOverrideUrlLoading must fail closed when session is destroyed",
+            client.shouldOverrideUrlLoading(wv, fakeRequest("https://example.com/after-destroy", mainFrame = true)),
+        )
+    }
+
+    @Test
+    fun updatesMutableContextWrapperAcrossActivityLifecycle() {
+        assertTrue(
+            invoke("createSession", mapOf("sessionId" to 9, "initialUrl" to "")).successCalled,
+        )
+        assertSame(context, plugin.sessionContextBaseForTest(9))
+
+        val activity = Robolectric.buildActivity(Activity::class.java).create().get()
+        plugin.onAttachedToActivity(fakeActivityBinding(activity))
+        shadowOf(context.mainLooper).idle()
+        assertSame(activity, plugin.sessionContextBaseForTest(9))
+
+        plugin.onDetachedFromActivity()
+        shadowOf(context.mainLooper).idle()
+        assertSame(context, plugin.sessionContextBaseForTest(9))
     }
 }

@@ -11,6 +11,10 @@ nativeview_abi::nv_policy! {
             path: "packages/modules/webview/apple/Sources/NativeViewWebViewAppleCore/",
         },
         PolicyConsumer {
+            lang: PolicyLang::Swift,
+            path: "packages/modules/webview/flutter/darwin/Classes/",
+        },
+        PolicyConsumer {
             lang: PolicyLang::JavaScript,
             path: "packages/modules/webview/web/js/",
         },

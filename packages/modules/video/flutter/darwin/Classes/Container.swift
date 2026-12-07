@@ -24,6 +24,10 @@ func nvVideoGravity(for resizeMode: Int) -> AVLayerVideoGravity {
 }
 
 /// Native iOS/macOS `AVPlayerLayer` host view mounted by Flutter PlatformViews for `nv.video_player`.
+///
+/// Renders the hardware-decoded video surface directly via `AVPlayerLayer`. Presentation metadata
+/// (`controlsEnabled`, `posterUri`, `sampling`) is recorded on the container for synchronization
+/// while transport controls and poster chrome are rendered by the Flutter/NV overlay UI layer.
 final class VideoContainerView: NvVideoNativeView {
     let sessionId: Int
     private weak var plugin: NvVideoFlutterPlugin?
@@ -51,7 +55,7 @@ final class VideoContainerView: NvVideoNativeView {
         controls: Bool,
         posterUri: String,
         sampling: Int,
-        plugin: NvVideoFlutterPlugin
+        plugin: NvVideoFlutterPlugin?
     ) {
         self.sessionId = sessionId
         self.resizeMode = resizeMode
@@ -66,7 +70,14 @@ final class VideoContainerView: NvVideoNativeView {
         super.init(frame: frame)
         self.layer = pl
         self.wantsLayer = true
+        if #available(macOS 14.0, *) {
+            self.clipsToBounds = true
+        }
+        pl.masksToBounds = true
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         pl.frame = bounds
+        CATransaction.commit()
         #elseif os(iOS)
         super.init(frame: frame)
         self.clipsToBounds = true
@@ -120,7 +131,10 @@ final class VideoContainerView: NvVideoNativeView {
 
     override func layout() {
         super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         playerLayer.frame = bounds
+        CATransaction.commit()
     }
     #endif
 }
@@ -186,7 +200,7 @@ final class VideoPlatformViewFactory: NSObject, FlutterPlatformViewFactory {
             controls: controls,
             posterUri: posterUri,
             sampling: sampling,
-            plugin: owner ?? NvVideoFlutterPlugin.fallbackPlaceholder()
+            plugin: owner
         )
         owner?.registerContainer(container, sessionId: sid)
         return container

@@ -21,8 +21,12 @@ dependencyResolutionManagement {
 
 rootProject.name = "nativeview-video-flutter-android"
 
-if (gradle.parent == null) {
-    includeBuild("../../../../core/host-java")
-    includeBuild("../../../../backends/android")
-    includeBuild("../../android")
+gradle.beforeProject {
+    extensions.extraProperties["nativeviewStandaloneGradleTest"] = "true"
+}
+
+if (gradle.parent == null && providers.gradleProperty("nativeviewLocalDev").orNull?.toBoolean() != true) {
+    includeBuild("../../../../core/host-java") { name = "nativeview-host-java-build" }
+    includeBuild("../../../../backends/android") { name = "nativeview-backend-android-build" }
+    includeBuild("../../android") { name = "nativeview-video-android-build" }
 }

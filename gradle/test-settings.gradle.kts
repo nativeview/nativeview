@@ -33,6 +33,10 @@ rootProject.name = "nativeview-android-tests"
 rootProject.projectDir = repoRoot
 rootProject.buildFileName = "gradle/test-build.gradle.kts"
 
+gradle.beforeProject {
+    extensions.extraProperties["nativeviewStandaloneGradleTest"] = "true"
+}
+
 // All Android & Compose library projects plus internal `io.github.nativeview:*` dependencies
 // required for local project/testFixtures substitution.
 val testProjects = linkedMapOf(

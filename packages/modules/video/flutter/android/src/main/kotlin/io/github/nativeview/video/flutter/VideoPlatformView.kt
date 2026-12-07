@@ -9,13 +9,17 @@ import android.widget.FrameLayout
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
-import io.github.nativeview.video.VideoPlayerContainerView
+import io.github.nativeview.video.SurfaceSizing
 import io.github.nativeview.video.generated.NvVideoTables.Values.VideoResizeMode
 
 /**
  * Flutter [PlatformView] hosting a [SurfaceView] whose bounds are computed via single-source
- * [VideoPlayerContainerView.computeSurfaceSize] while forwarding [SurfaceHolder.Callback] events
+ * [SurfaceSizing.computeSurfaceSize] while forwarding [SurfaceHolder.Callback] events
  * to [NvVideoFlutterPlugin].
+ *
+ * Presentation metadata (`controlsEnabled`, `posterUri`, `sampling`) is recorded on the view for
+ * synchronization while transport controls and poster chrome are rendered by the Flutter/NV
+ * overlay UI layer.
  */
 internal class VideoPlatformView(
     context: Context,
@@ -136,7 +140,7 @@ internal class VideoPlatformView(
             surfaceView.layout(padL, padT, padL, padT)
             return
         }
-        val (targetW, targetH) = VideoPlayerContainerView.computeSurfaceSize(
+        val (targetW, targetH) = SurfaceSizing.computeSurfaceSize(
             availW,
             availH,
             videoWidth,

@@ -730,6 +730,9 @@ suite_flutter_plugin() {
       (cd "$REPO_ROOT/packages/modules/$fcap/flutter" && (flutter pub get --offline || flutter pub get) && flutter analyze --fatal-infos && flutter test) || status=1
     done
   fi
+  if [ "$status" -eq 0 ] && [ "$OS_NAME" = "Darwin" ]; then
+    "$REPO_ROOT/scripts/test-flutter-darwin.sh" || status=1
+  fi
   rm -rf "$generated"
   cleanup_flutter_build_dirs
   return "$status"

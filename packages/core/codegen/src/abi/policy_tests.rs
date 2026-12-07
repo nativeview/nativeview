@@ -258,3 +258,20 @@ fn table_only_module_metadata_resolves_policy_home_without_spec_rs() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn flutter_darwin_swift_consumer_emits_inside_pod_classes_dir() {
+    nativeview_abi::nv_policy! {
+        /// Flutter Darwin pod policy.
+        pub policy FLUTTER_POD = "sample" in PolicyHome::Module("sample"), consumers [
+            PolicyConsumer { lang: PolicyLang::Swift, path: "packages/modules/sample/flutter/darwin/Classes/" },
+        ];
+        /// Max bytes.
+        pub const SAMPLE_MAX_BYTES: usize = 4096;
+    }
+
+    let files = generate_policy_files(&[&FLUTTER_POD], &[spec()]).expect("render flutter darwin swift policy");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].relative_path, "packages/modules/sample/flutter/darwin/Classes/NvSamplePolicy.generated.swift");
+    assert!(files[0].content.contains("public static let sampleMaxBytes: Int = 4096"));
+}

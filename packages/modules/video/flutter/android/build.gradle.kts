@@ -4,12 +4,31 @@ plugins {
 }
 
 group = "io.github.nativeview"
-version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0-rc.1")
+
+val nvVideoFlutterLocalDev =
+    findProperty("nativeviewLocalDev")?.toString()?.toBoolean() == true
+
+val nvVideoStandaloneGradleTest =
+    findProperty("nativeviewStandaloneGradleTest")?.toString()?.toBoolean() == true
+
+val nvVideoFlutterVersion: String = providers.gradleProperty("nativeviewVersion").orNull
+    ?.takeIf { it.isNotBlank() }
+    ?: run {
+        val pubspec = file("../pubspec.yaml")
+        val match = if (pubspec.isFile) {
+            Regex("""(?m)^version:\s*([^\s#]+)""").find(pubspec.readText())
+        } else {
+            null
+        }
+        match?.groupValues?.get(1)?.trim('"', '\'')
+            ?: throw GradleException("Failed to resolve nativeview_video_flutter version from ../pubspec.yaml")
+    }
+
+version = nvVideoFlutterVersion
 
 val nvVideoFlutterEmbeddingVersion =
     providers.gradleProperty("flutterEmbeddingVersion")
         .getOrElse("1.0.0-5f77625673248ee5846fbcaf5d3e1a3878386fd7")
-val nvVideoFlutterPluginManaged = project.findProperty("flutter.sdk") != null
 
 android {
     namespace = "io.github.nativeview.video.flutter"
@@ -33,6 +52,21 @@ android {
         buildConfig = false
     }
 
+    sourceSets {
+        getByName("main") {
+            if (nvVideoFlutterLocalDev) {
+                java.srcDirs(
+                    "src/main/kotlin",
+                    "../../android/src/main/kotlin",
+                    "../../android/src/main/java",
+                    "../../../../core/host-java/src/main/java",
+                )
+            } else {
+                java.srcDirs("src/main/kotlin")
+            }
+        }
+    }
+
     testOptions {
         unitTests {
             isReturnDefaultValues = true
@@ -48,11 +82,20 @@ android {
     }
 }
 
-dependencies {
-    implementation("io.github.nativeview:nativeview-video-android:$version")
-    implementation("io.github.nativeview:nativeview-host-java:$version")
+if (nvVideoFlutterLocalDev) {
+    // Flutter hosts Video via PlatformView rather than nativeview-backend-android's Component binder.
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+        exclude("**/io/github/nativeview/video/Component.kt")
+    }
+}
 
-    if (!nvVideoFlutterPluginManaged) {
+dependencies {
+    if (!nvVideoFlutterLocalDev) {
+        implementation("io.github.nativeview:nativeview-video-android:$nvVideoFlutterVersion")
+        implementation("io.github.nativeview:nativeview-host-java:$nvVideoFlutterVersion")
+    }
+
+    if (nvVideoStandaloneGradleTest) {
         compileOnly("io.flutter:flutter_embedding_debug:$nvVideoFlutterEmbeddingVersion")
         testImplementation("io.flutter:flutter_embedding_debug:$nvVideoFlutterEmbeddingVersion")
     }

@@ -17,7 +17,6 @@ import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.VideoPlayerConfig
 import io.github.nativeview.video.generated.NvVideoTables.Values.VideoResizeMode
 import io.github.nativeview.video.generated.NvVideoTables.VideoPlayer
-import kotlin.math.roundToInt
 
 /**
  * Container [FrameLayout] hosting a [SurfaceView] that stays strictly bounded within container
@@ -244,22 +243,7 @@ class VideoPlayerContainerView(
             videoW: Int,
             videoH: Int,
             fitMode: Int,
-        ): Pair<Int, Int> {
-            val safeW = containerW.coerceAtLeast(0)
-            val safeH = containerH.coerceAtLeast(0)
-            if (fitMode == VideoResizeMode.FILL || fitMode == VideoResizeMode.COVER ||
-                videoW <= 0 || videoH <= 0 || safeW == 0 || safeH == 0
-            ) {
-                return safeW to safeH
-            }
-            val containerAspect = safeW.toDouble() / safeH.toDouble()
-            val videoAspect = videoW.toDouble() / videoH.toDouble()
-            return if (videoAspect > containerAspect) {
-                safeW to (safeW / videoAspect).roundToInt().coerceIn(1, safeH)
-            } else {
-                (safeH * videoAspect).roundToInt().coerceIn(1, safeW) to safeH
-            }
-        }
+        ): Pair<Int, Int> = SurfaceSizing.computeSurfaceSize(containerW, containerH, videoW, videoH, fitMode)
     }
 }
 

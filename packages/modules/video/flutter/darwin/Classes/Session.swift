@@ -3,30 +3,41 @@ import CoreMedia
 import Foundation
 
 final class VideoPlayerSession: NSObject {
+    private enum SourceLifecycle {
+        case idle
+        case loading
+        case prepared
+        case failed
+    }
+
     let sessionId: Int
     let player: AVPlayer
     weak var plugin: NvVideoFlutterPlugin?
 
     private(set) var sourceGen: Int = 0
     private(set) var resizeMode: Int = 0
+    private(set) var resizeModeExplicitlySet: Bool = false
     private(set) var controlsEnabled: Bool = true
     private(set) var posterUri: String = ""
     private(set) var sampling: Int = 0
+    private(set) var presentationExplicitlySet: Bool = false
     private(set) var playbackRate: Float = 1.0
     private(set) var isPlaying: Bool = false
     private(set) var released: Bool = false
+    private(set) var buffering: Bool = false
 
     private var observedItem: AVPlayerItem?
+    private var sourceLifecycle: SourceLifecycle = .idle
     private var statusObs: NSKeyValueObservation?
     private var sizeObs: NSKeyValueObservation?
     private var loadedRangesObs: NSKeyValueObservation?
     private var bufferEmptyObs: NSKeyValueObservation?
     private var likelyKeepUpObs: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
+    private var failedObserver: NSObjectProtocol?
     private var timeObserver: Any?
     private var lastVideoWidth: Int = 0
     private var lastVideoHeight: Int = 0
-    private var buffering: Bool = false
     private var seekSerial: UInt64 = 0
 
     init(sessionId: Int, player: AVPlayer, plugin: NvVideoFlutterPlugin) {
@@ -37,10 +48,35 @@ final class VideoPlayerSession: NSObject {
         player.actionAtItemEnd = .pause
     }
 
+    deinit {
+        statusObs?.invalidate()
+        sizeObs?.invalidate()
+        loadedRangesObs?.invalidate()
+        bufferEmptyObs?.invalidate()
+        likelyKeepUpObs?.invalidate()
+        if let obs = endObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        if let obs = failedObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        if let obs = timeObserver {
+            let targetPlayer = player
+            if Thread.isMainThread {
+                targetPlayer.removeTimeObserver(obs)
+            } else {
+                DispatchQueue.main.async {
+                    targetPlayer.removeTimeObserver(obs)
+                }
+            }
+        }
+    }
+
     func loadSource(sourceGen: Int, url: URL) {
         detachItemObservers()
         stopPositionObserver()
         self.sourceGen = sourceGen
+        self.sourceLifecycle = .loading
         self.isPlaying = false
         self.buffering = false
         self.lastVideoWidth = 0
@@ -51,7 +87,7 @@ final class VideoPlayerSession: NSObject {
         self.observedItem = item
         let capturedGen = sourceGen
 
-        statusObs = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+        statusObs = item.observe(\.status, options: [.initial, .new]) { [weak self] observed, _ in
             DispatchQueue.main.async {
                 self?.handleItemStatus(observed, gen: capturedGen)
             }
@@ -83,20 +119,30 @@ final class VideoPlayerSession: NSObject {
         ) { [weak self] _ in
             guard let self, !self.released, self.sourceGen == capturedGen, self.observedItem === item else { return }
             self.isPlaying = false
+            self.buffering = false
             self.stopPositionObserver()
             self.plugin?.emitVideoEvent(
                 "onCompletion",
                 arguments: ["sessionId": self.sessionId, "sourceGen": capturedGen]
             )
         }
+        failedObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemFailedToPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self, !self.released, self.sourceGen == capturedGen, self.observedItem === item else { return }
+            let err = notification.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            self.emitTerminalError(gen: capturedGen, error: err)
+        }
 
         player.replaceCurrentItem(with: item)
-        handleItemStatus(item, gen: capturedGen)
     }
 
     func reset() {
         detachItemObservers()
         stopPositionObserver()
+        sourceLifecycle = .idle
         isPlaying = false
         buffering = false
         lastVideoWidth = 0
@@ -116,6 +162,7 @@ final class VideoPlayerSession: NSObject {
     func pause() {
         guard !released else { return }
         isPlaying = false
+        buffering = false
         player.pause()
         stopPositionObserver()
         emitCurrentPosition()
@@ -156,9 +203,23 @@ final class VideoPlayerSession: NSObject {
 
     func setResizeMode(_ mode: Int) {
         resizeMode = mode
+        resizeModeExplicitlySet = true
+    }
+
+    func adoptInitialResizeMode(_ mode: Int) {
+        guard !resizeModeExplicitlySet else { return }
+        resizeMode = mode
     }
 
     func setPresentation(controls: Bool, posterUri: String, sampling: Int) {
+        self.controlsEnabled = controls
+        self.posterUri = posterUri
+        self.sampling = sampling
+        self.presentationExplicitlySet = true
+    }
+
+    func adoptInitialPresentation(controls: Bool, posterUri: String, sampling: Int) {
+        guard !presentationExplicitlySet else { return }
         self.controlsEnabled = controls
         self.posterUri = posterUri
         self.sampling = sampling
@@ -170,46 +231,86 @@ final class VideoPlayerSession: NSObject {
         reset()
     }
 
-    private func handleItemStatus(_ item: AVPlayerItem, gen: Int) {
-        guard !released, sourceGen == gen, observedItem === item else { return }
-        switch item.status {
+    func currentItemForTest() -> AVPlayerItem? {
+        observedItem
+    }
+
+    func simulateItemStatusForTest(_ status: AVPlayerItem.Status, gen: Int, error: Error? = nil) {
+        guard !released, sourceGen == gen, let item = observedItem else { return }
+        switch status {
         case .readyToPlay:
-            let durMs = Self.clampedMs(from: item.duration)
-            let sz = item.presentationSize
-            let w = sz.width > 0 ? Int(sz.width.rounded()) : 0
-            let h = sz.height > 0 ? Int(sz.height.rounded()) : 0
-            lastVideoWidth = w
-            lastVideoHeight = h
-            plugin?.emitVideoEvent(
-                "onPrepared",
-                arguments: [
-                    "sessionId": sessionId,
-                    "sourceGen": gen,
-                    "durationMs": durMs,
-                    "width": w,
-                    "height": h,
-                ]
-            )
+            guard sourceLifecycle == .loading else { return }
+            sourceLifecycle = .prepared
+            emitPrepared(item: item, gen: gen)
         case .failed:
-            isPlaying = false
-            stopPositionObserver()
-            let nsErr = item.error as NSError?
-            let code = nsErr?.code ?? VideoModStatus.ioError
-            let msg = nsErr?.localizedDescription ?? "Video playback failed"
-            plugin?.emitVideoEvent(
-                "onError",
-                arguments: [
-                    "sessionId": sessionId,
-                    "sourceGen": gen,
-                    "code": code,
-                    "message": msg,
-                ]
-            )
+            emitTerminalError(gen: gen, error: error ?? item.error)
         case .unknown:
             break
         @unknown default:
             break
         }
+    }
+
+    func simulateBufferEmptyForTest(gen: Int) {
+        guard !released, sourceGen == gen, isPlaying, !buffering else { return }
+        buffering = true
+        plugin?.emitVideoEvent("onBufferingStart", arguments: ["sessionId": sessionId, "sourceGen": gen])
+    }
+
+    private func handleItemStatus(_ item: AVPlayerItem, gen: Int) {
+        guard !released, sourceGen == gen, observedItem === item else { return }
+        switch item.status {
+        case .readyToPlay:
+            guard sourceLifecycle == .loading else { return }
+            sourceLifecycle = .prepared
+            emitPrepared(item: item, gen: gen)
+        case .failed:
+            emitTerminalError(gen: gen, error: item.error)
+        case .unknown:
+            break
+        @unknown default:
+            break
+        }
+    }
+
+    private func emitPrepared(item: AVPlayerItem, gen: Int) {
+        let durMs = Self.clampedMs(from: item.duration)
+        let sz = item.presentationSize
+        let w = sz.width > 0 ? Int(sz.width.rounded()) : 0
+        let h = sz.height > 0 ? Int(sz.height.rounded()) : 0
+        lastVideoWidth = w
+        lastVideoHeight = h
+        plugin?.emitVideoEvent(
+            "onPrepared",
+            arguments: [
+                "sessionId": sessionId,
+                "sourceGen": gen,
+                "durationMs": durMs,
+                "width": w,
+                "height": h,
+            ]
+        )
+    }
+
+    private func emitTerminalError(gen: Int, error: Error?) {
+        guard !released, sourceGen == gen, sourceLifecycle != .failed else { return }
+        sourceLifecycle = .failed
+        isPlaying = false
+        buffering = false
+        stopPositionObserver()
+        detachItemObservers()
+        let nsErr = error as NSError?
+        let code = nsErr?.code ?? VideoModStatus.ioError
+        let msg = nsErr?.localizedDescription ?? "Video playback failed"
+        plugin?.emitVideoEvent(
+            "onError",
+            arguments: [
+                "sessionId": sessionId,
+                "sourceGen": gen,
+                "code": code,
+                "message": msg,
+            ]
+        )
     }
 
     private func handlePresentationSize(_ item: AVPlayerItem, gen: Int) {
@@ -310,6 +411,10 @@ final class VideoPlayerSession: NSObject {
         if let obs = endObserver {
             NotificationCenter.default.removeObserver(obs)
             endObserver = nil
+        }
+        if let obs = failedObserver {
+            NotificationCenter.default.removeObserver(obs)
+            failedObserver = nil
         }
         observedItem = nil
     }

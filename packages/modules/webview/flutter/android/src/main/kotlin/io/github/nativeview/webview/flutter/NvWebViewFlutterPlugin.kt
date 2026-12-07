@@ -1,7 +1,9 @@
 package io.github.nativeview.webview.flutter
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +18,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.github.nativeview.host.WireCodec
@@ -32,7 +36,7 @@ import java.util.LinkedHashSet
 class NvWebViewFlutterPlugin @JvmOverloads constructor(
     private val webViewFactory: (Context) -> WebView = { WebView(it) },
     private val mainHandler: Handler = Handler(Looper.getMainLooper()),
-) : FlutterPlugin, MethodChannel.MethodCallHandler {
+) : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler {
 
     private class PendingEval(
         val sessionId: Int,
@@ -41,12 +45,16 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
 
     private class ManagedWebViewSession(
         val sessionId: Int,
+        val contextWrapper: MutableContextWrapper,
         val webView: WebView,
         var allowsBackForward: Boolean,
         val javascriptEnabled: Boolean,
     ) {
         var lastRequestedUrl: String = ""
         var scrollable: Boolean = true
+        var scrollableExplicitlySet: Boolean = false
+        var activeViewId: Long? = null
+        @Volatile
         var destroyed: Boolean = false
         var mountedView: WebViewPlatformView? = null
 
@@ -65,6 +73,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         fun disposeWebView() {
             if (destroyed) return
             destroyed = true
+            activeViewId = null
             mountedView?.detachWebView()
             mountedView = null
             webView.setOnTouchListener(null)
@@ -82,28 +91,36 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         fun postMessage(body: String?) {
             if (session.destroyed || !session.javascriptEnabled) return
             val clamped = UrlPolicy.clampMessageBody(body ?: "")
-            emitCallback("onScriptMessage", mapOf("sessionId" to session.sessionId, "body" to clamped))
+            emitSessionCallback(
+                session,
+                "onScriptMessage",
+                mapOf("sessionId" to session.sessionId, "body" to clamped),
+            )
         }
     }
 
     private var appContext: Context? = null
+    private var activityContext: Activity? = null
     private var channel: MethodChannel? = null
     private var detached: Boolean = false
     private val sessions = LinkedHashMap<Int, ManagedWebViewSession>()
     private val platformViews = LinkedHashMap<Int, WebViewPlatformView>()
     private val pendingEvals = LinkedHashMap<Long, PendingEval>()
+    private var nextAnonymousEvalKey: Long = -1L
     private val cancelTombstones = LinkedHashSet<Long>()
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        detached = false
-        appContext = binding.applicationContext
-        val methodChannel = MethodChannel(binding.binaryMessenger, CHANNEL_NAME)
-        methodChannel.setMethodCallHandler(this)
-        channel = methodChannel
-        binding.platformViewRegistry.registerViewFactory(
-            PLATFORM_VIEW_TYPE,
-            WebViewPlatformViewFactory(this),
-        )
+        postOnMain {
+            detached = false
+            appContext = binding.applicationContext
+            val methodChannel = MethodChannel(binding.binaryMessenger, CHANNEL_NAME)
+            methodChannel.setMethodCallHandler(this)
+            channel = methodChannel
+            binding.platformViewRegistry.registerViewFactory(
+                PLATFORM_VIEW_TYPE,
+                WebViewPlatformViewFactory(this),
+            )
+        }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -122,7 +139,36 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             }
             sessions.clear()
             platformViews.clear()
+            activityContext = null
             appContext = null
+        }
+    }
+
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) {
+        updateActivityContext(binding.activity)
+    }
+
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
+        updateActivityContext(binding.activity)
+    }
+
+    override fun onDetachedFromActivityForConfigChanges() {
+        updateActivityContext(null)
+    }
+
+    override fun onDetachedFromActivity() {
+        updateActivityContext(null)
+    }
+
+    private fun updateActivityContext(activity: Activity?) {
+        postOnMain {
+            activityContext = activity
+            val fallback = activity ?: appContext ?: return@postOnMain
+            for (session in sessions.values) {
+                if (!session.destroyed) {
+                    session.contextWrapper.baseContext = fallback
+                }
+            }
         }
     }
 
@@ -132,9 +178,13 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             platformViews[sessionId] = view
             val session = sessions[sessionId]
             if (session != null && !session.destroyed) {
+                if (session.mountedView !== view) {
+                    session.mountedView?.detachWebView()
+                }
+                val effectiveScrollable = if (session.scrollableExplicitlySet) session.scrollable else view.scrollable
                 session.mountedView = view
-                session.configureScroll(view.scrollable)
-                view.attachWebView(session.webView, view.scrollable)
+                session.configureScroll(effectiveScrollable)
+                view.attachWebView(session.webView, effectiveScrollable)
             }
         }
     }
@@ -154,6 +204,8 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
     internal fun activeSessionCount(): Int = sessions.size
 
     internal fun webViewForSession(sessionId: Int): WebView? = sessions[sessionId]?.takeIf { !it.destroyed }?.webView
+
+    internal fun sessionContextBaseForTest(sessionId: Int): Context? = sessions[sessionId]?.contextWrapper?.baseContext
 
     internal fun dispatchScriptMessageForTest(sessionId: Int, body: String?) {
         val session = sessions[sessionId] ?: return
@@ -226,6 +278,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             "setScrollable" -> {
                 val scrollable = call.argument<Boolean>("scrollable") ?: true
                 val s = requireLiveSession(call)
+                s.scrollableExplicitlySet = true
                 s.configureScroll(scrollable)
                 result.success(null)
             }
@@ -238,20 +291,38 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             }
             "attachView" -> {
                 val sid = call.argument<Number>("sessionId")?.toInt() ?: 0
+                val viewId = call.argument<Number>("viewId")?.toLong() ?: 0L
+                val hasScrollable = call.hasArgument("scrollable")
                 val scrollable = call.argument<Boolean>("scrollable") ?: true
                 val s = sessions[sid]
                 if (s != null && !s.destroyed) {
-                    s.configureScroll(scrollable)
+                    if (viewId != 0L) {
+                        s.activeViewId = viewId
+                    }
+                    if (hasScrollable) {
+                        s.scrollableExplicitlySet = true
+                        s.configureScroll(scrollable)
+                    }
                     platformViews[sid]?.let { view ->
+                        if (s.mountedView !== view) {
+                            s.mountedView?.detachWebView()
+                        }
                         s.mountedView = view
-                        view.attachWebView(s.webView, scrollable)
+                        view.attachWebView(s.webView, s.scrollable)
                     }
                 }
                 result.success(null)
             }
             "detachView" -> {
                 val sid = call.argument<Number>("sessionId")?.toInt() ?: 0
+                val viewId = call.argument<Number>("viewId")?.toLong() ?: 0L
                 sessions[sid]?.let { s ->
+                    val active = s.activeViewId
+                    if (viewId != 0L && active != null && active != viewId) {
+                        result.success(null)
+                        return
+                    }
+                    s.activeViewId = null
                     s.mountedView?.detachWebView()
                     s.mountedView = null
                 }
@@ -279,8 +350,8 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         val userAgent = call.argument<String>("userAgent")
 
         teardownSession(sid)
-        val ctx = appContext!!
-        val wv = webViewFactory(ctx)
+        val contextWrapper = MutableContextWrapper(activityContext ?: appContext!!)
+        val wv = webViewFactory(contextWrapper)
         wv.settings.apply {
             javaScriptEnabled = javascriptEnabled
             domStorageEnabled = true
@@ -293,6 +364,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
 
         val session = ManagedWebViewSession(
             sessionId = sid,
+            contextWrapper = contextWrapper,
             webView = wv,
             allowsBackForward = allowsBackForward,
             javascriptEnabled = javascriptEnabled,
@@ -356,7 +428,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         val script = call.argument<String>("script") ?: ""
         val reqId = call.argument<Number>("requestId")?.toLong() ?: 0L
 
-        if (reqId != 0L && cancelTombstones.remove(reqId)) {
+        if (reqId > 0L && cancelTombstones.remove(reqId)) {
             fail(result, WireCodec.ModStatus.CANCELLED.code, "evaluateScript cancelled")
             return
         }
@@ -370,17 +442,24 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             return
         }
 
+        val trackingKey = if (reqId > 0L) {
+            reqId
+        } else {
+            val allocated = nextAnonymousEvalKey
+            nextAnonymousEvalKey = if (nextAnonymousEvalKey == Long.MIN_VALUE) -1L else nextAnonymousEvalKey - 1L
+            allocated
+        }
         val entry = PendingEval(sid, result)
-        if (reqId != 0L) {
-            pendingEvals.put(reqId, entry)?.let { superseded ->
-                fail(superseded.result, WireCodec.ModStatus.CANCELLED.code, "superseded evaluateScript")
-            }
+        pendingEvals.put(trackingKey, entry)?.let { superseded ->
+            fail(superseded.result, WireCodec.ModStatus.CANCELLED.code, "superseded evaluateScript")
         }
         s.webView.evaluateJavascript(script) { raw ->
             postOnMain {
-                if (reqId != 0L) {
-                    if (pendingEvals[reqId] !== entry) return@postOnMain
-                    pendingEvals.remove(reqId)
+                if (pendingEvals[trackingKey] !== entry) return@postOnMain
+                pendingEvals.remove(trackingKey)
+                if (detached || s.destroyed) {
+                    fail(entry.result, WireCodec.ModStatus.CANCELLED.code, "WebView session destroyed")
+                    return@postOnMain
                 }
                 entry.result.success(UrlPolicy.decodeJsEvalResult(raw))
             }
@@ -388,7 +467,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
     }
 
     private fun cancelEval(requestId: Long) {
-        if (requestId == 0L) return
+        if (requestId <= 0L) return
         val pending = pendingEvals.remove(requestId)
         if (pending != null) {
             fail(pending.result, WireCodec.ModStatus.CANCELLED.code, "evaluateScript cancelled")
@@ -428,6 +507,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
 
     private fun buildWebViewClient(session: ManagedWebViewSession): WebViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+            if (session.destroyed) return true
             val url = request?.url?.toString() ?: return true
             return !UrlPolicy.isSafeUrl(url)
         }
@@ -436,7 +516,7 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             if (session.destroyed) return
             val effective = url?.takeIf { it.isNotEmpty() } ?: session.lastRequestedUrl
             if (effective.isNotEmpty()) session.lastRequestedUrl = effective
-            emitCallback("onNavigationStarted", mapOf("sessionId" to session.sessionId, "url" to effective))
+            emitSessionCallback(session, "onNavigationStarted", mapOf("sessionId" to session.sessionId, "url" to effective))
         }
 
         override fun onPageFinished(view: WebView?, url: String?) {
@@ -445,7 +525,8 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             if (effective.isNotEmpty()) session.lastRequestedUrl = effective
             val canBack = session.allowsBackForward && (view?.canGoBack() == true)
             val canFwd = session.allowsBackForward && (view?.canGoForward() == true)
-            emitCallback(
+            emitSessionCallback(
+                session,
                 "onNavigationFinished",
                 mapOf(
                     "sessionId" to session.sessionId,
@@ -461,7 +542,8 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             val isMain = request?.isForMainFrame ?: true
             val code = error?.errorCode ?: WireCodec.ModStatus.INTERNAL_ERROR.code
             val message = error?.description?.toString()?.takeIf { it.isNotEmpty() } ?: "WebView navigation failed"
-            emitCallback(
+            emitSessionCallback(
+                session,
                 "onNavigationError",
                 mapOf(
                     "sessionId" to session.sessionId,
@@ -482,7 +564,8 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
             if (status < 400) return
             val isMain = request?.isForMainFrame ?: true
             val reason = errorResponse.reasonPhrase?.takeIf { it.isNotEmpty() } ?: "HTTP $status"
-            emitCallback(
+            emitSessionCallback(
+                session,
                 "onNavigationError",
                 mapOf(
                     "sessionId" to session.sessionId,
@@ -498,13 +581,13 @@ class NvWebViewFlutterPlugin @JvmOverloads constructor(
         override fun onProgressChanged(view: WebView?, newProgress: Int) {
             if (session.destroyed) return
             val bps = newProgress.coerceIn(0, 100) * 100
-            emitCallback("onProgressChanged", mapOf("sessionId" to session.sessionId, "progressBps" to bps))
+            emitSessionCallback(session, "onProgressChanged", mapOf("sessionId" to session.sessionId, "progressBps" to bps))
         }
     }
 
-    private fun emitCallback(method: String, args: Map<String, Any?>) {
+    private fun emitSessionCallback(session: ManagedWebViewSession, method: String, args: Map<String, Any?>) {
         postOnMain {
-            if (!detached) {
+            if (!detached && !session.destroyed) {
                 channel?.invokeMethod(method, args)
             }
         }

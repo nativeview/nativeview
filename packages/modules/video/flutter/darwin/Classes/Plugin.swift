@@ -14,6 +14,7 @@ enum VideoModStatus {
     static let invalidArg = -4
     static let notFound = -5
     static let ioError = -7
+    static let nullHandle = -10
 }
 
 private final class WeakVideoContainerBox {
@@ -31,6 +32,9 @@ private final class WeakVideoContainerBox {
 public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
     public static let channelName = "io.github.nativeview.video/flutter"
     public static let platformViewType = "io.github.nativeview.video/platform_view"
+
+    static let minPlaybackRate: Float = Float(NvVideoPolicy.videoMinPlaybackRateTenThousandths) / 10_000.0
+    static let maxPlaybackRate: Float = Float(NvVideoPolicy.videoMaxPlaybackRateTenThousandths) / 10_000.0
 
     private var channel: FlutterMethodChannel?
     private let playerFactory: () -> AVPlayer
@@ -51,11 +55,20 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
     deinit {
         if Thread.isMainThread {
             detachAll()
+        } else {
+            let ownedChannel = channel
+            let ownedSessions = Array(sessions.values)
+            let ownedContainers = containers.values.flatMap { $0 }
+            DispatchQueue.main.async {
+                ownedChannel?.setMethodCallHandler(nil)
+                for box in ownedContainers {
+                    box.view?.unbindPlayer()
+                }
+                for session in ownedSessions {
+                    session.release()
+                }
+            }
         }
-    }
-
-    static func fallbackPlaceholder() -> NvVideoFlutterPlugin {
-        NvVideoFlutterPlugin(channel: nil)
     }
 
     public static func register(with registrar: FlutterPluginRegistrar) {
@@ -87,6 +100,10 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
         sessions[sessionId]?.player
     }
 
+    func session(for sessionId: Int) -> VideoPlayerSession? {
+        sessions[sessionId]
+    }
+
     func registerContainer(_ view: VideoContainerView, sessionId: Int) {
         onMain {
             guard !self.detached, sessionId > 0 else { return }
@@ -94,6 +111,16 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
             list.append(WeakVideoContainerBox(view))
             self.containers[sessionId] = list
             if let session = self.sessions[sessionId], !session.released {
+                if !session.resizeModeExplicitlySet {
+                    session.adoptInitialResizeMode(view.resizeMode)
+                }
+                if !session.presentationExplicitlySet {
+                    session.adoptInitialPresentation(
+                        controls: view.controlsEnabled,
+                        posterUri: view.posterUri,
+                        sampling: view.sampling
+                    )
+                }
                 view.bind(player: session.player, resizeMode: session.resizeMode)
                 view.updatePresentation(
                     controls: session.controlsEnabled,
@@ -139,7 +166,7 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
 
     private func handleVideoCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         if detached {
-            result(Self.videoError(VideoModStatus.notFound, "Video plugin detached"))
+            result(Self.videoError(VideoModStatus.nullHandle, "Video plugin detached"))
             return
         }
         let args = call.arguments as? [String: Any] ?? [:]
@@ -161,6 +188,14 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
             releaseSession(sid)
             let session = VideoPlayerSession(sessionId: sid, player: playerFactory(), plugin: self)
             sessions[sid] = session
+            if let existing = latestLiveContainer(for: sid) {
+                session.adoptInitialResizeMode(existing.resizeMode)
+                session.adoptInitialPresentation(
+                    controls: existing.controlsEnabled,
+                    posterUri: existing.posterUri,
+                    sampling: existing.sampling
+                )
+            }
             bindLiveContainers(for: session)
             result(nil)
         case "loadSource":
@@ -183,11 +218,11 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
             withPlayer(args, result: result) { $0.setVolume(vol) }
         case "setPlaybackRate":
             let rate = (args["rate"] as? NSNumber)?.floatValue ?? Float.nan
-            guard rate.isFinite, rate > 0 else {
+            guard let clamped = Self.validatePlaybackRate(rate) else {
                 result(Self.videoError(VideoModStatus.invalidArg, "playback rate must be finite and > 0"))
                 return
             }
-            withPlayer(args, result: result) { $0.setPlaybackRate(rate) }
+            withPlayer(args, result: result) { $0.setPlaybackRate(clamped) }
         case "setResizeMode":
             let mode = Self.intValue(args, "resizeMode")
             withPlayer(args, result: result) { session in
@@ -206,9 +241,12 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
             }
         case "attachView":
             let sid = Self.intValue(args, "sessionId")
+            let hasMode = args["resizeMode"] != nil
             let mode = Self.intValue(args, "resizeMode")
             if let session = sessions[sid], !session.released {
-                session.setResizeMode(mode)
+                if hasMode {
+                    session.setResizeMode(mode)
+                }
                 bindLiveContainers(for: session)
             }
             result(nil)
@@ -237,6 +275,13 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
         }
         session.loadSource(sourceGen: gen, url: safeUrl)
         result(nil)
+    }
+
+    private func latestLiveContainer(for sessionId: Int) -> VideoContainerView? {
+        guard var list = containers[sessionId] else { return nil }
+        list.removeAll { $0.view == nil }
+        containers[sessionId] = list.isEmpty ? nil : list
+        return list.last?.view
     }
 
     private func bindLiveContainers(for session: VideoPlayerSession) {
@@ -300,26 +345,50 @@ public final class NvVideoFlutterPlugin: NSObject, FlutterPlugin {
         }
     }
 
+    static func validatePlaybackRate(_ rate: Float) -> Float? {
+        guard rate.isFinite, rate > 0 else { return nil }
+        return min(max(rate, minPlaybackRate), maxPlaybackRate)
+    }
+
+    /// Validates a native media URI against single-source `NvVideoPolicy` rules matching
+    /// `video/src/policy.rs` and `UriPolicy.kt`.
     static func validatedMediaUrl(_ raw: String) -> URL? {
-        guard !raw.isEmpty else { return nil }
+        guard !raw.isEmpty, raw.utf8.count <= NvVideoPolicy.videoMaxUriBytes else { return nil }
         let trimmed = String(raw.drop(while: { $0 == " " }))
         guard !trimmed.isEmpty else { return nil }
         for byte in trimmed.utf8 where byte <= 0x20 || byte == 0x7F {
             return nil
         }
-        guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() else {
-            return nil
+        if hasAsciiPrefixWithTail(trimmed, lowerPrefix: "https://") {
+            let rest = trimmed.dropFirst(8)
+            guard hasValidAuthority(rest) else { return nil }
+            return URL(string: trimmed)
         }
-        switch scheme {
-        case "https", "http":
-            guard let host = url.host, !host.isEmpty else { return nil }
-            return url
-        case "file":
-            guard trimmed.count > 7 else { return nil }
-            return url
-        default:
-            return nil
+        if hasAsciiPrefixWithTail(trimmed, lowerPrefix: "http://") {
+            let rest = trimmed.dropFirst(7)
+            guard hasValidAuthority(rest) else { return nil }
+            return URL(string: trimmed)
         }
+        if hasAsciiPrefixWithTail(trimmed, lowerPrefix: "file://") {
+            return URL(string: trimmed)
+        }
+        return nil
+    }
+
+    private static func hasAsciiPrefixWithTail(_ value: String, lowerPrefix: String) -> Bool {
+        let valueBytes = value.utf8
+        let prefixBytes = lowerPrefix.utf8
+        guard valueBytes.count > prefixBytes.count else { return false }
+        for (actual, expected) in zip(valueBytes, prefixBytes) {
+            let lowered = (actual >= 0x41 && actual <= 0x5A) ? (actual + 0x20) : actual
+            if lowered != expected { return false }
+        }
+        return true
+    }
+
+    private static func hasValidAuthority(_ rest: Substring) -> Bool {
+        guard let first = rest.first else { return false }
+        return first != "/" && first != "?" && first != "#"
     }
 
     private static func videoError(_ status: Int, _ message: String) -> FlutterError {

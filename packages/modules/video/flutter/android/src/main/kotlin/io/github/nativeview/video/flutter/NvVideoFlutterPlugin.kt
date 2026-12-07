@@ -40,11 +40,14 @@ class NvVideoFlutterPlugin @JvmOverloads constructor(
         var playbackRate: Float = 1.0f
         var appliedRate: Float = 1.0f
         var resizeMode: Int = VideoResizeMode.CONTAIN
+        var resizeModeExplicitlySet: Boolean = false
         var controlsEnabled: Boolean = true
         var posterUri: String = ""
         var sampling: Int = 0
+        var presentationExplicitlySet: Boolean = false
         var videoWidth: Int = 0
         var videoHeight: Int = 0
+        var activeHolder: SurfaceHolder? = null
         var positionTick: Runnable? = null
 
         fun isLiveGeneration(gen: Int): Boolean = !released && activeSource && sourceGen == gen
@@ -63,15 +66,17 @@ class NvVideoFlutterPlugin @JvmOverloads constructor(
     private val viewsBySession = LinkedHashMap<Int, ArrayList<VideoPlatformView>>()
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
-        detached = false
-        appContext = binding.applicationContext
-        val methodChannel = MethodChannel(binding.binaryMessenger, CHANNEL_NAME)
-        methodChannel.setMethodCallHandler(this)
-        channel = methodChannel
-        binding.platformViewRegistry.registerViewFactory(
-            PLATFORM_VIEW_TYPE,
-            VideoPlatformViewFactory(this),
-        )
+        enqueueMain {
+            detached = false
+            appContext = binding.applicationContext
+            val methodChannel = MethodChannel(binding.binaryMessenger, CHANNEL_NAME)
+            methodChannel.setMethodCallHandler(this)
+            channel = methodChannel
+            binding.platformViewRegistry.registerViewFactory(
+                PLATFORM_VIEW_TYPE,
+                VideoPlatformViewFactory(this),
+            )
+        }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -98,12 +103,25 @@ class NvVideoFlutterPlugin @JvmOverloads constructor(
             }
             val slot = slots[sessionId]
             if (slot != null && !slot.released) {
-                view.updateFit(slot.resizeMode)
-                view.updatePresentation(slot.controlsEnabled, slot.posterUri, slot.sampling)
+                if (slot.resizeModeExplicitlySet) {
+                    view.updateFit(slot.resizeMode)
+                } else {
+                    slot.resizeMode = view.fitMode
+                    if (slot.activeSource || slot.prepared) {
+                        slot.backend.setVideoScalingMode(slot.scalingMode())
+                    }
+                }
+                if (slot.presentationExplicitlySet) {
+                    view.updatePresentation(slot.controlsEnabled, slot.posterUri, slot.sampling)
+                } else {
+                    slot.controlsEnabled = view.controlsEnabled
+                    slot.posterUri = view.posterUri
+                    slot.sampling = view.sampling
+                }
                 if (slot.videoWidth > 0 && slot.videoHeight > 0) {
                     view.updateVideoSize(slot.videoWidth, slot.videoHeight)
                 }
-                view.activeHolder?.let { slot.backend.setDisplay(it) }
+                syncDisplay(slot)
             }
         }
     }
@@ -117,16 +135,20 @@ class NvVideoFlutterPlugin @JvmOverloads constructor(
             }
             val slot = slots[sessionId]
             if (slot != null && !slot.released) {
-                slot.backend.setDisplay(latestActiveHolder(sessionId))
+                syncDisplay(slot)
             }
         }
     }
 
     internal fun onPlatformSurfaceChanged(sessionId: Int, view: VideoPlatformView, holder: SurfaceHolder?) {
         enqueueMain {
+            if (detached) return@enqueueMain
+            val registered = viewsBySession[sessionId]?.any { it === view } == true
+            if (!registered) return@enqueueMain
+            if (holder != null && view.activeHolder !== holder) return@enqueueMain
             val slot = slots[sessionId] ?: return@enqueueMain
             if (slot.released) return@enqueueMain
-            slot.backend.setDisplay(holder ?: latestActiveHolder(sessionId))
+            syncDisplay(slot)
         }
     }
 
@@ -165,9 +187,15 @@ class NvVideoFlutterPlugin @JvmOverloads constructor(
                 releaseSlot(sid)
                 val slot = PlayerSlot(sid, mediaFactory.create())
                 slots[sid] = slot
+                viewsBySession[sid]?.lastOrNull()?.let { view ->
+                    slot.resizeMode = view.fitMode
+                    slot.controlsEnabled = view.controlsEnabled
+                    slot.posterUri = view.posterUri
+                    slot.sampling = view.sampling
+                }
                 slot.backend.setLooping(false)
                 slot.backend.setVolume(slot.effectiveVolume, slot.effectiveVolume)
-                latestActiveHolder(sid)?.let { slot.backend.setDisplay(it) }
+                syncDisplay(slot)
                 result.success(null)
             }
             "loadSource" -> handleLoadSource(call, result)
@@ -181,6 +209,8 @@ class NvVideoFlutterPlugin @JvmOverloads constructor(
                 slot.videoHeight = 0
                 slot.appliedRate = 1.0f
                 slot.backend.reset()
+                slot.activeHolder = null
+                viewsBySession[slot.sessionId]?.forEach { it.updateVideoSize(0, 0) }
                 result.success(null)
             }
             "start" -> {
@@ -228,6 +258,7 @@ class NvVideoFlutterPlugin @JvmOverloads constructor(
                 val slot = requireLiveSlot(call)
                 val mode = call.argument<Number>("resizeMode")?.toInt() ?: VideoResizeMode.CONTAIN
                 slot.resizeMode = mode
+                slot.resizeModeExplicitlySet = true
                 if (slot.activeSource || slot.prepared) {
                     slot.backend.setVideoScalingMode(slot.scalingMode())
                 }
@@ -239,6 +270,7 @@ class NvVideoFlutterPlugin @JvmOverloads constructor(
                 slot.controlsEnabled = call.argument<Boolean>("controls") ?: true
                 slot.posterUri = call.argument<String>("posterUri") ?: ""
                 slot.sampling = call.argument<Number>("sampling")?.toInt() ?: 0
+                slot.presentationExplicitlySet = true
                 viewsBySession[slot.sessionId]?.forEach {
                     it.updatePresentation(slot.controlsEnabled, slot.posterUri, slot.sampling)
                 }
@@ -246,13 +278,18 @@ class NvVideoFlutterPlugin @JvmOverloads constructor(
             }
             "attachView" -> {
                 val sid = call.argument<Number>("sessionId")?.toInt() ?: 0
+                val hasMode = call.hasArgument("resizeMode")
                 val mode = call.argument<Number>("resizeMode")?.toInt() ?: VideoResizeMode.CONTAIN
                 slots[sid]?.takeIf { !it.released }?.let { slot ->
-                    slot.resizeMode = mode
+                    if (hasMode) {
+                        slot.resizeMode = mode
+                        slot.resizeModeExplicitlySet = true
+                    }
                     if (slot.activeSource || slot.prepared) {
                         slot.backend.setVideoScalingMode(slot.scalingMode())
                     }
-                    viewsBySession[sid]?.forEach { it.updateFit(mode) }
+                    viewsBySession[sid]?.forEach { it.updateFit(slot.resizeMode) }
+                    syncDisplay(slot)
                 }
                 result.success(null)
             }
@@ -280,12 +317,14 @@ class NvVideoFlutterPlugin @JvmOverloads constructor(
         slot.appliedRate = 1.0f
         slot.videoWidth = 0
         slot.videoHeight = 0
+        viewsBySession[slot.sessionId]?.forEach { it.updateVideoSize(0, 0) }
 
         slot.backend.reset()
+        slot.activeHolder = null
         wireBackendCallbacks(slot, gen)
         slot.backend.setLooping(false)
         slot.backend.setVolume(slot.effectiveVolume, slot.effectiveVolume)
-        latestActiveHolder(slot.sessionId)?.let { slot.backend.setDisplay(it) }
+        syncDisplay(slot)
         slot.backend.setVideoScalingMode(slot.scalingMode())
 
         try {
@@ -463,8 +502,17 @@ class NvVideoFlutterPlugin @JvmOverloads constructor(
         removed.released = true
         removed.activeSource = false
         removed.playing = false
+        removed.activeHolder = null
         stopPositionTicks(removed)
         removed.backend.release()
+    }
+
+    private fun syncDisplay(slot: PlayerSlot) {
+        val nextHolder = latestActiveHolder(slot.sessionId)
+        if (nextHolder !== slot.activeHolder) {
+            slot.activeHolder = nextHolder
+            slot.backend.setDisplay(nextHolder)
+        }
     }
 
     private fun latestActiveHolder(sessionId: Int): SurfaceHolder? =

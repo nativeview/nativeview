@@ -4,12 +4,31 @@ plugins {
 }
 
 group = "io.github.nativeview"
-version = providers.gradleProperty("nativeviewVersion").getOrElse("0.1.0-rc.1")
+
+val nvWebViewFlutterLocalDev =
+    findProperty("nativeviewLocalDev")?.toString()?.toBoolean() == true
+
+val nvWebViewStandaloneGradleTest =
+    findProperty("nativeviewStandaloneGradleTest")?.toString()?.toBoolean() == true
+
+val nvWebViewFlutterVersion: String = providers.gradleProperty("nativeviewVersion").orNull
+    ?.takeIf { it.isNotBlank() }
+    ?: run {
+        val pubspec = file("../pubspec.yaml")
+        val match = if (pubspec.isFile) {
+            Regex("""(?m)^version:\s*([^\s#]+)""").find(pubspec.readText())
+        } else {
+            null
+        }
+        match?.groupValues?.get(1)?.trim('"', '\'')
+            ?: throw GradleException("Failed to resolve nativeview_webview_flutter version from ../pubspec.yaml")
+    }
+
+version = nvWebViewFlutterVersion
 
 val nvWebViewFlutterEmbeddingVersion =
     providers.gradleProperty("flutterEmbeddingVersion")
         .getOrElse("1.0.0-5f77625673248ee5846fbcaf5d3e1a3878386fd7")
-val nvWebViewFlutterPluginManaged = project.findProperty("flutter.sdk") != null
 
 android {
     namespace = "io.github.nativeview.webview.flutter"
@@ -33,6 +52,21 @@ android {
         buildConfig = false
     }
 
+    sourceSets {
+        getByName("main") {
+            if (nvWebViewFlutterLocalDev) {
+                java.srcDirs(
+                    "src/main/kotlin",
+                    "../../android/src/main/kotlin",
+                    "../../android/src/main/java",
+                    "../../../../core/host-java/src/main/java",
+                )
+            } else {
+                java.srcDirs("src/main/kotlin")
+            }
+        }
+    }
+
     testOptions {
         unitTests {
             isReturnDefaultValues = true
@@ -48,11 +82,20 @@ android {
     }
 }
 
-dependencies {
-    implementation("io.github.nativeview:nativeview-webview-android:$version")
-    implementation("io.github.nativeview:nativeview-host-java:$version")
+if (nvWebViewFlutterLocalDev) {
+    // Flutter hosts WebView via PlatformView rather than nativeview-backend-android's Component binder.
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+        exclude("**/io/github/nativeview/webview/Component.kt")
+    }
+}
 
-    if (!nvWebViewFlutterPluginManaged) {
+dependencies {
+    if (!nvWebViewFlutterLocalDev) {
+        implementation("io.github.nativeview:nativeview-webview-android:$nvWebViewFlutterVersion")
+        implementation("io.github.nativeview:nativeview-host-java:$nvWebViewFlutterVersion")
+    }
+
+    if (nvWebViewStandaloneGradleTest) {
         compileOnly("io.flutter:flutter_embedding_debug:$nvWebViewFlutterEmbeddingVersion")
         testImplementation("io.flutter:flutter_embedding_debug:$nvWebViewFlutterEmbeddingVersion")
     }

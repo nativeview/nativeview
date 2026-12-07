@@ -135,7 +135,7 @@ pub fn policy_langs(policy: &Policy) -> Vec<PolicyLang> {
     PolicyLang::ALL.into_iter().filter(|l| policy.consumers.iter().any(|c| c.lang == *l)).collect()
 }
 
-fn path(policy: &Policy, lang: PolicyLang, modules: &[ModuleLayout]) -> Result<String, CodegenError> {
+fn target_paths(policy: &Policy, lang: PolicyLang, modules: &[ModuleLayout]) -> Result<Vec<String>, CodegenError> {
     let (snake, container) = (snake(policy.family), policy_container(policy));
     let file = match lang {
         PolicyLang::C => format!("nv_{snake}_policy.generated.h"),
@@ -146,6 +146,30 @@ fn path(policy: &Policy, lang: PolicyLang, modules: &[ModuleLayout]) -> Result<S
         PolicyLang::JavaScript => format!("nv_{snake}_policy.generated.js"),
         PolicyLang::Dart => format!("nv_{snake}_policy.generated.dart"),
     };
+    let mut dirs = Vec::new();
+    let mut push_unique = |dir: String| {
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    };
+    let mut needs_default = false;
+    for consumer in policy.consumers.iter().filter(|c| c.lang == lang) {
+        if lang == PolicyLang::Swift
+            && matches!(policy.home, PolicyHome::Module(_))
+            && consumer.path.contains("/flutter/darwin/")
+        {
+            push_unique(consumer.path.trim_end_matches('/').to_owned());
+        } else {
+            needs_default = true;
+        }
+    }
+    if needs_default {
+        push_unique(default_dir(policy, lang, modules)?);
+    }
+    Ok(dirs.into_iter().map(|dir| format!("{dir}/{file}")).collect())
+}
+
+fn default_dir(policy: &Policy, lang: PolicyLang, modules: &[ModuleLayout]) -> Result<String, CodegenError> {
     let unsupported = |home: &str| CodegenError::validation(format!("nv_policy `{}`: {home} has no {lang:?} runtime", policy.family));
     let dir = match policy.home {
         PolicyHome::Core => match lang {
@@ -175,7 +199,7 @@ fn path(policy: &Policy, lang: PolicyLang, modules: &[ModuleLayout]) -> Result<S
             layout.leaf_dir(leaf)?
         }
     };
-    Ok(format!("{dir}/{file}"))
+    Ok(dir)
 }
 
 fn doc_lines(doc: &str) -> impl Iterator<Item = &str> {
@@ -401,7 +425,9 @@ pub fn generate_policy_files(policies: &[&Policy], modules: &[ModuleLayout]) -> 
                 PolicyLang::JavaScript => render_js(p),
                 PolicyLang::Dart => render_dart(p),
             };
-            out.push(GeneratedFile { relative_path: path(p, lang, modules)?, content });
+            for relative_path in target_paths(p, lang, modules)? {
+                out.push(GeneratedFile { relative_path, content: content.clone() });
+            }
         }
     }
     Ok(out)

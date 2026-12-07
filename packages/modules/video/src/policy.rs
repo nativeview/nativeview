@@ -13,6 +13,10 @@ nativeview_abi::nv_policy! {
             path: "packages/modules/video/apple/Sources/NativeViewVideoAppleCore/",
         },
         PolicyConsumer {
+            lang: PolicyLang::Swift,
+            path: "packages/modules/video/flutter/darwin/Classes/",
+        },
+        PolicyConsumer {
             lang: PolicyLang::JavaScript,
             path: "packages/modules/video/web/js/",
         },

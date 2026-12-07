@@ -32,6 +32,8 @@ final class WebViewSession: NSObject, WKNavigationDelegate {
     let javascriptEnabled: Bool
     var lastRequestedUrl: String = ""
     var scrollable: Bool = true
+    var scrollableExplicitlySet: Bool = false
+    var activeViewId: Int64?
     var destroyed: Bool = false
     weak var mountedContainer: WebViewContainerView?
     weak var plugin: NvWebViewFlutterPlugin?
@@ -79,14 +81,40 @@ final class WebViewSession: NSObject, WKNavigationDelegate {
         }
     }
 
-    func handleScriptMessage(_ message: WKScriptMessage) {
-        guard !destroyed, javascriptEnabled else { return }
-        let body: String
-        if let text = message.body as? String {
-            body = text
+    deinit {
+        progressObservation?.invalidate()
+        guard !destroyed else { return }
+        let ucc = contentController
+        let wv = webView
+        let handlerName = NvWebViewFlutterPlugin.jsHandlerName
+        if Thread.isMainThread {
+            ucc.removeScriptMessageHandler(forName: handlerName)
+            wv.navigationDelegate = nil
+            wv.stopLoading()
+            wv.removeFromSuperview()
         } else {
-            body = NvWebViewFlutterPlugin.stringifyJsValue(message.body)
+            DispatchQueue.main.async {
+                ucc.removeScriptMessageHandler(forName: handlerName)
+                wv.navigationDelegate = nil
+                wv.stopLoading()
+                wv.removeFromSuperview()
+            }
         }
+    }
+
+    func handleScriptMessage(_ message: WKScriptMessage) {
+        handleScriptMessageBody(message.body)
+    }
+
+    func handleScriptMessageBody(_ rawBody: Any) {
+        guard !destroyed, javascriptEnabled else { return }
+        let rawText: String
+        if let text = rawBody as? String {
+            rawText = text
+        } else {
+            rawText = NvWebViewFlutterPlugin.stringifyJsValue(rawBody)
+        }
+        let body = NvWebViewFlutterPlugin.clampMessageBody(rawText)
         plugin?.emitToFlutter(
             "onScriptMessage",
             arguments: ["sessionId": sessionId, "body": body]
@@ -96,6 +124,7 @@ final class WebViewSession: NSObject, WKNavigationDelegate {
     func teardown() {
         guard !destroyed else { return }
         destroyed = true
+        activeViewId = nil
         progressObservation?.invalidate()
         progressObservation = nil
         contentController.removeScriptMessageHandler(forName: NvWebViewFlutterPlugin.jsHandlerName)
@@ -113,11 +142,14 @@ final class WebViewSession: NSObject, WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
+        decidePolicy(forUrl: navigationAction.request.url?.absoluteString ?? "", decisionHandler: decisionHandler)
+    }
+
+    func decidePolicy(forUrl urlString: String, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard !destroyed else {
             decisionHandler(.cancel)
             return
         }
-        let urlString = navigationAction.request.url?.absoluteString ?? ""
         guard NvWebViewFlutterPlugin.validateNavigationUrl(urlString) != nil else {
             decisionHandler(.cancel)
             return
@@ -137,8 +169,10 @@ final class WebViewSession: NSObject, WKNavigationDelegate {
                 }
                 if let allowed = reply as? Bool {
                     decisionHandler(allowed ? .allow : .cancel)
-                } else {
+                } else if (reply as AnyObject?) === FlutterMethodNotImplemented {
                     decisionHandler(.allow)
+                } else {
+                    decisionHandler(.cancel)
                 }
             }
         }
