@@ -70,7 +70,8 @@ pub use server::state::{
 #[cfg(feature = "server")]
 pub use tls::NvDevCertificate;
 pub use tls::{
-    ensure_crypto_provider, DEV_CERT_VALIDITY_DAYS, NV_WIRE_QUIC_ALPN_BYTES, WEBTRANSPORT_ALPN,
+    ensure_crypto_provider, DEFAULT_QUIC_KEEP_ALIVE, DEFAULT_QUIC_MAX_IDLE_TIMEOUT,
+    DEV_CERT_VALIDITY_DAYS, NV_WIRE_QUIC_ALPN_BYTES, WEBTRANSPORT_ALPN,
 };
 
 /// Default Happy-Eyeballs delay before racing `wss://` alongside QUIC (`250ms`).
@@ -139,6 +140,10 @@ pub struct NvWireServerConfig {
     /// Optional WebSocket HTTP Upgrade policy (enforces `Origin` / `Sec-Fetch-Site` CSWSH checks
     /// and cookie/Bearer auth via `accept_hdr_async`).
     pub ws_upgrade_policy: Option<Arc<dyn WsUpgradePolicy>>,
+    /// QUIC keep-alive interval (default `5s`; preserves NAT mappings across idle windows).
+    pub quic_keep_alive_interval: Option<Duration>,
+    /// QUIC max idle timeout (default `30s`; bounds detection of silent UDP blackholes).
+    pub quic_max_idle_timeout: Option<Duration>,
 }
 
 #[cfg(feature = "server")]
@@ -176,6 +181,8 @@ impl NvWireServerConfig {
             peer_outbound_cap: DEFAULT_PEER_OUTBOUND_CAP,
             slow_peer_timeout: DEFAULT_SLOW_PEER_TIMEOUT,
             ws_upgrade_policy: None,
+            quic_keep_alive_interval: Some(DEFAULT_QUIC_KEEP_ALIVE),
+            quic_max_idle_timeout: Some(DEFAULT_QUIC_MAX_IDLE_TIMEOUT),
         }
     }
 
@@ -200,6 +207,18 @@ impl NvWireServerConfig {
     /// Installs a WebSocket HTTP Upgrade security policy (`CsrfPolicy` + `AuthResolver`).
     pub fn with_ws_upgrade_policy(mut self, policy: Arc<dyn WsUpgradePolicy>) -> Self {
         self.ws_upgrade_policy = Some(policy);
+        self
+    }
+
+    /// Overrides the QUIC keep-alive interval.
+    pub fn with_quic_keep_alive(mut self, interval: Option<Duration>) -> Self {
+        self.quic_keep_alive_interval = interval;
+        self
+    }
+
+    /// Overrides the QUIC max idle timeout.
+    pub fn with_quic_idle_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.quic_max_idle_timeout = timeout;
         self
     }
 }
@@ -259,6 +278,10 @@ pub struct NvWireClientConfig {
     /// Optional extra HTTP headers attached on WebSocket (`ws://`/`wss://`) upgrade requests
     /// (e.g. `Origin`, `Sec-Fetch-Site`, `Cookie`).
     pub ws_extra_headers: Vec<(String, String)>,
+    /// QUIC keep-alive interval (default `5s`; keeps NAT mappings alive on idle sessions).
+    pub quic_keep_alive_interval: Option<Duration>,
+    /// QUIC max idle timeout (default `30s`; bounds dead-link detection under hard blackholes).
+    pub quic_max_idle_timeout: Option<Duration>,
 }
 
 #[cfg(feature = "client")]
@@ -273,6 +296,8 @@ impl NvWireClientConfig {
             connect_timeout: Duration::from_secs(5),
             fallback_delay: DEFAULT_HAPPY_EYEBALLS_DELAY,
             ws_extra_headers: Vec::new(),
+            quic_keep_alive_interval: Some(DEFAULT_QUIC_KEEP_ALIVE),
+            quic_max_idle_timeout: Some(DEFAULT_QUIC_MAX_IDLE_TIMEOUT),
         }
     }
 
@@ -287,6 +312,16 @@ impl NvWireClientConfig {
         value: impl Into<String>,
     ) -> Self {
         self.ws_extra_headers.push((name.into(), value.into()));
+        self
+    }
+
+    pub fn with_quic_keep_alive(mut self, interval: Option<Duration>) -> Self {
+        self.quic_keep_alive_interval = interval;
+        self
+    }
+
+    pub fn with_quic_idle_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.quic_max_idle_timeout = timeout;
         self
     }
 }

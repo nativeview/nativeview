@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.16: `packages/core/wire` Real-Network UDP/TCP Soak Suite (`L3`) & Standalone `modules/svg` Example App
+
+- **`packages/core/wire` (`L2` → `L3`) — real UDP packet-loss, NAT-rebinding, & hard-blackhole soak suite + root-cause fixes**:
+  - Built deterministic `xxh64`-seeded local UDP & TCP fault-injection relays (`packages/core/wire/tests/soak_relay/mod.rs`) and end-to-end soak suite (`packages/core/wire/tests/network_soak.rs`) exercising sustained QUIC frame + concurrent `RpcLane` bursts under 10–12% asymmetric packet loss + deterministic 4-packet burst drops + 2–14ms out-of-order jitter (zero lost RPCs, exact correlation, full scene convergence), mid-flight live NAT source-port rebinding verifying real `quinn::Connection::remote_address()` migration across 2 rebinds with zero drops/disconnects, and hard UDP/TCP blackhole outages driving `ReconnectingWireClient` exponential backoff, `RpcLane` epoch failover (stale epoch drop), and `KeyframeRequest` / `WireResyncState` recovery.
+  - Fixed a real reconnect `KeyframeRequest` deduplication race caught by the soak suite in `packages/core/wire/src/server/state.rs` (`join_kf_initiated` suppresses the single automatic `KEYFRAME_REQ_RECONNECT_INIT` even when the server answers the synthetic join `KeyframeRequest` via `send_scene_keyframe_to_peer` faster than the client's packet arrives over the network), unified WebTransport + raw QUIC `TransportConfig` keep-alive/idle-timeout builders with configurable `NvWireClientConfig`/`NvWireServerConfig` bounds and explicit `server_cfg.migration(true)`, and added `NvWireServer::peer_remote_addr` telemetry.
+
+---
+
 ## `tools/bench` (`L2` → `L3`): Automated Hardware GPU Skia Benchmark Driver (`skia_gpu`)
 
 - **Shared CPU/GPU Skia benchmark fixtures & `skia_gpu` driver (`packages/tools/bench`)**:

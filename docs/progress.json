@@ -213,12 +213,9 @@
       },
       {
         "id": "wire",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Unified quinn QUIC, WebTransport, and WSS Happy-Eyeballs transport split cleanly into client/server features, dedicated lossless RpcLane, targeted KeyframeRequest + resync state, and single-thread ReconnectingWireClient with bounded channels and exponential backoff.",
-        "gaps": [
-          "Needs broader real-network soak testing across packet loss and NAT rebinding."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Unified quinn QUIC, WebTransport, and WSS Happy-Eyeballs transport split cleanly into client/server features, configurable QUIC keep-alive/idle bounds + explicit RFC 9000 migration, live peer_remote_addr telemetry, dedicated lossless RpcLane, race-free deduplicated KeyframeRequest + WireResyncState, single-thread ReconnectingWireClient with bounded channels and exponential backoff, and real UDP/TCP fault-injection soak suite covering 10-12% loss + burst drops + reordering, live NAT source-port rebinding, and hard blackhole reconnect recovery."
       },
       {
         "id": "wire-core",

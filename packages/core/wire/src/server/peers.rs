@@ -61,6 +61,7 @@ pub(crate) async fn handle_quic_or_wt_connection(
 ) {
     let alpn = negotiated_alpn(&conn);
     if alpn.as_deref() == Some(WEBTRANSPORT_ALPN) {
+        let quic_conn = conn.clone();
         let Ok(Ok(request)) =
             tokio::time::timeout(HANDSHAKE_TIMEOUT, web_transport_quinn::Request::accept(conn))
                 .await
@@ -115,7 +116,7 @@ pub(crate) async fn handle_quic_or_wt_connection(
         let Ok(Ok(session)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, request.ok()).await else {
             return;
         };
-        let sink = PeerDatagramSink::WebTransport(Arc::new(session.clone()));
+        let sink = PeerDatagramSink::WebTransport(Arc::new(session.clone()), quic_conn);
         serve_quic_peer(
             session,
             NvWireTransportKind::WebTransport,
@@ -540,18 +541,19 @@ pub(crate) async fn handle_tcp_ws_connection(
         let Some((ws, upgrade_ctx, ws_authed)) = accept_ws_stream(tls_stream, &state).await else {
             return;
         };
-        serve_ws_peer(ws, NvWireTransportKind::Wss, upgrade_ctx, ws_authed, state).await;
+        serve_ws_peer(ws, NvWireTransportKind::Wss, peer_addr, upgrade_ctx, ws_authed, state).await;
     } else if allow_plain_loopback_ws && peer_addr.ip().is_loopback() {
         let Some((ws, upgrade_ctx, ws_authed)) = accept_ws_stream(stream, &state).await else {
             return;
         };
-        serve_ws_peer(ws, NvWireTransportKind::Ws, upgrade_ctx, ws_authed, state).await;
+        serve_ws_peer(ws, NvWireTransportKind::Ws, peer_addr, upgrade_ctx, ws_authed, state).await;
     }
 }
 
 async fn serve_ws_peer<S>(
     ws: WebSocketStream<S>,
     transport: NvWireTransportKind,
+    peer_addr: SocketAddr,
     upgrade_context: Option<Arc<dyn Any + Send + Sync>>,
     ws_upgrade_authenticated: bool,
     state: Arc<SharedServerState>,
@@ -565,7 +567,7 @@ async fn serve_ws_peer<S>(
     else {
         return;
     };
-    let datagram_sink = PeerDatagramSink::WsMailbox(Arc::new(LatestBytesSlot::new()));
+    let datagram_sink = PeerDatagramSink::WsMailbox(Arc::new(LatestBytesSlot::new()), peer_addr);
     let Some(peer) = admit_peer(
         &mut writer,
         hello,

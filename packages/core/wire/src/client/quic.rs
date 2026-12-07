@@ -16,7 +16,10 @@ use crate::io::{
     rpc_stream_bind_frame, run_rpc_stream_writer, FrameWriter, QuicConn, StreamReader,
     StreamWriter,
 };
-use crate::tls::{build_quic_client_config, ensure_crypto_provider};
+use crate::tls::{
+    build_quic_client_config_with_transport, build_quic_transport_config_raw,
+    ensure_crypto_provider,
+};
 use crate::{NvWireClientConfig, NvWireTransportError};
 
 /// Writes `Hello` on stream 0 and awaits `HelloAck` / `Reject`.
@@ -149,7 +152,11 @@ impl NvWireClient {
         let cert_hash = config.cert_sha256.ok_or_else(|| {
             NvWireTransportError::Tls("QUIC connect requires pinned cert_sha256".to_owned())
         })?;
-        let client_cfg = build_quic_client_config(cert_hash)?;
+        let client_cfg = build_quic_client_config_with_transport(
+            cert_hash,
+            config.quic_keep_alive_interval,
+            config.quic_max_idle_timeout,
+        )?;
         let bind_addr: SocketAddr = if addr.is_ipv6() {
             SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0))
         } else {
@@ -200,9 +207,10 @@ impl NvWireClient {
         let parsed_url = url::Url::parse(url_str)
             .map_err(|e| NvWireTransportError::Connect(format!("invalid WT url: {e}")))?;
 
-        let mut transport = quinn::TransportConfig::default();
-        transport.datagram_receive_buffer_size(Some(65_536));
-        transport.datagram_send_buffer_size(65_536);
+        let transport = build_quic_transport_config_raw(
+            config.quic_keep_alive_interval,
+            config.quic_max_idle_timeout,
+        );
 
         let client = web_transport_quinn::ClientBuilder::new()
             .with_transport_config(transport)

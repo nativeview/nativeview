@@ -126,22 +126,57 @@ impl NvDevCertificate {
     }
 }
 
-/// Builds a QUIC `TransportConfig` with RFC 9221 unreliable datagrams enabled.
-pub fn build_quic_transport_config() -> Arc<quinn::TransportConfig> {
+/// Default QUIC keep-alive interval (keeps NAT bindings alive without waiting for application traffic).
+pub const DEFAULT_QUIC_KEEP_ALIVE: Duration = Duration::from_secs(5);
+
+/// Default QUIC max idle timeout before declaring a silently blackholed connection dead.
+pub const DEFAULT_QUIC_MAX_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Builds a raw QUIC `TransportConfig` with RFC 9221 unreliable datagrams enabled and explicit
+/// keep-alive / idle-timeout bounds (shared by raw QUIC and HTTP/3 WebTransport).
+pub(crate) fn build_quic_transport_config_raw(
+    keep_alive: Option<Duration>,
+    max_idle: Option<Duration>,
+) -> quinn::TransportConfig {
     let mut cfg = quinn::TransportConfig::default();
     cfg.datagram_receive_buffer_size(Some(65_536));
     cfg.datagram_send_buffer_size(65_536);
-    cfg.keep_alive_interval(Some(Duration::from_secs(5)));
-    if let Ok(idle) = Duration::from_secs(30).try_into() {
+    cfg.keep_alive_interval(keep_alive);
+    if let Some(idle_dur) = max_idle
+        && let Ok(idle) = idle_dur.try_into()
+    {
         cfg.max_idle_timeout(Some(idle));
     }
-    Arc::new(cfg)
+    cfg
+}
+
+/// Builds a QUIC `TransportConfig` with RFC 9221 unreliable datagrams enabled.
+pub fn build_quic_transport_config() -> Arc<quinn::TransportConfig> {
+    Arc::new(build_quic_transport_config_raw(
+        Some(DEFAULT_QUIC_KEEP_ALIVE),
+        Some(DEFAULT_QUIC_MAX_IDLE_TIMEOUT),
+    ))
 }
 
 /// Builds a dual-ALPN (`h3` WebTransport + `nv-wire-2` raw QUIC) `quinn::ServerConfig`.
 #[cfg(feature = "server")]
 pub fn build_dual_alpn_quic_server_config(
     cert: &NvDevCertificate,
+) -> Result<quinn::ServerConfig, NvWireTransportError> {
+    build_dual_alpn_quic_server_config_with_transport(
+        cert,
+        Some(DEFAULT_QUIC_KEEP_ALIVE),
+        Some(DEFAULT_QUIC_MAX_IDLE_TIMEOUT),
+    )
+}
+
+/// Builds a dual-ALPN `quinn::ServerConfig` with explicit QUIC keep-alive / idle-timeout bounds
+/// and RFC 9000 client-address migration (NAT rebinding) enabled.
+#[cfg(feature = "server")]
+pub fn build_dual_alpn_quic_server_config_with_transport(
+    cert: &NvDevCertificate,
+    keep_alive: Option<Duration>,
+    max_idle: Option<Duration>,
 ) -> Result<quinn::ServerConfig, NvWireTransportError> {
     let provider = ensure_crypto_provider();
     let mut tls = rustls::ServerConfig::builder_with_provider(provider)
@@ -159,7 +194,10 @@ pub fn build_dual_alpn_quic_server_config(
         .map_err(|e| NvWireTransportError::Tls(format!("QUIC server crypto failed: {e}")))?;
     let mut server_cfg = web_transport_quinn::crypto::server_config(Arc::new(quic_crypto))
         .map_err(|e| NvWireTransportError::Tls(format!("QUIC server config failed: {e}")))?;
-    server_cfg.transport_config(build_quic_transport_config());
+    server_cfg.migration(true);
+    server_cfg.transport_config(Arc::new(build_quic_transport_config_raw(
+        keep_alive, max_idle,
+    )));
     Ok(server_cfg)
 }
 
@@ -205,6 +243,20 @@ pub fn build_pinned_client_tls_config(
 pub fn build_quic_client_config(
     expected_sha256: [u8; 32],
 ) -> Result<quinn::ClientConfig, NvWireTransportError> {
+    build_quic_client_config_with_transport(
+        expected_sha256,
+        Some(DEFAULT_QUIC_KEEP_ALIVE),
+        Some(DEFAULT_QUIC_MAX_IDLE_TIMEOUT),
+    )
+}
+
+/// Builds a raw QUIC (`nv-wire-2`) `quinn::ClientConfig` with explicit keep-alive / idle bounds.
+#[cfg(feature = "client")]
+pub fn build_quic_client_config_with_transport(
+    expected_sha256: [u8; 32],
+    keep_alive: Option<Duration>,
+    max_idle: Option<Duration>,
+) -> Result<quinn::ClientConfig, NvWireTransportError> {
     let tls = build_pinned_client_tls_config(
         expected_sha256,
         vec![NV_WIRE_QUIC_ALPN_BYTES.to_vec()],
@@ -212,7 +264,9 @@ pub fn build_quic_client_config(
     let quic_crypto = web_transport_quinn::crypto::QuicClientConfig::try_from(tls)
         .map_err(|e| NvWireTransportError::Tls(format!("QUIC client crypto failed: {e}")))?;
     let mut cfg = quinn::ClientConfig::new(Arc::new(quic_crypto));
-    cfg.transport_config(build_quic_transport_config());
+    cfg.transport_config(Arc::new(build_quic_transport_config_raw(
+        keep_alive, max_idle,
+    )));
     Ok(cfg)
 }
 

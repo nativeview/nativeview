@@ -4,6 +4,7 @@
 
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
+use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -48,8 +49,8 @@ pub(crate) const SERVER_CAPABILITIES: u32 = NV_WIRE_CAP_SCENE_ARCHIVE
 #[derive(Clone)]
 pub(crate) enum PeerDatagramSink {
     Quic(quinn::Connection),
-    WebTransport(Arc<web_transport_quinn::Session>),
-    WsMailbox(Arc<LatestBytesSlot>),
+    WebTransport(Arc<web_transport_quinn::Session>, quinn::Connection),
+    WsMailbox(Arc<LatestBytesSlot>, SocketAddr),
 }
 
 impl PeerDatagramSink {
@@ -61,26 +62,28 @@ impl PeerDatagramSink {
                 let _ = conn.send_datagram(bytes);
                 false
             }
-            Self::WebTransport(session) => {
+            Self::WebTransport(session, _) => {
                 let _ = session.send_datagram(bytes);
                 false
             }
-            Self::WsMailbox(slot) => slot.set(bytes),
+            Self::WsMailbox(slot, _) => slot.set(bytes),
         }
     }
 
     pub(crate) fn ws_mailbox(&self) -> Option<Arc<LatestBytesSlot>> {
         match self {
-            Self::WsMailbox(slot) => Some(Arc::clone(slot)),
-            Self::Quic(_) | Self::WebTransport(_) => None,
+            Self::WsMailbox(slot, _) => Some(Arc::clone(slot)),
+            Self::Quic(_) | Self::WebTransport(_, _) => None,
         }
     }
-}
 
-#[derive(Clone)]
-pub(crate) struct CachedKeyframe {
-    pub(crate) seq: u64,
-    pub(crate) bytes: Bytes,
+    /// Current remote peer address (reflects live RFC 9000 NAT-rebinding migration for QUIC/WT).
+    pub(crate) fn remote_addr(&self) -> SocketAddr {
+        match self {
+            Self::Quic(conn) | Self::WebTransport(_, conn) => conn.remote_address(),
+            Self::WsMailbox(_, addr) => *addr,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,9 +120,11 @@ pub(crate) struct PeerEntry {
     pub(crate) needs_keyframe: bool,
     /// Set when an intermediate `StateSync` (`CrdtDelta`) frame was shed under backpressure.
     pub(crate) needs_digest: bool,
-    /// Keyframe sequence pushed specifically by `activate_peer` on connect (NEVER set by
-    /// `broadcast_frame`) so only duplicate reconnect-init requests are deduplicated.
-    pub(crate) join_sent_kf_seq: u64,
+    /// Set when `activate_peer` already initiated join scene state (cached keyframe push or
+    /// synthetic join `KeyframeRequest`), so the single automatic `KEYFRAME_REQ_RECONNECT_INIT`
+    /// from `ReconnectingWireClient` is deduplicated even if the producer answered before it
+    /// arrived over the network.
+    pub(crate) join_kf_initiated: bool,
     pub(crate) pending_kf_request: bool,
 }
 
@@ -161,9 +166,6 @@ impl PeerEntry {
                 if kind == NvWireKind::SceneKeyframe {
                     self.needs_keyframe = false;
                     self.pending_kf_request = false;
-                    self.join_sent_kf_seq = 0;
-                } else if kind == NvWireKind::CommandDelta {
-                    self.join_sent_kf_seq = 0;
                 }
                 PeerSendStatus::Sent
             }
@@ -224,10 +226,9 @@ pub(crate) struct SharedServerState {
     pub(crate) peer_outbound_cap: usize,
     pub(crate) slow_peer_timeout: Duration,
     pub(crate) next_session_id: AtomicU32,
-    pub(crate) next_kf_seq: AtomicU64,
     pub(crate) had_scene_frame: AtomicBool,
     // Lock ordering invariant: ALWAYS acquire `latest_keyframe` BEFORE `peers`.
-    pub(crate) latest_keyframe: Mutex<Option<CachedKeyframe>>,
+    pub(crate) latest_keyframe: Mutex<Option<Bytes>>,
     pub(crate) peers: Mutex<PeerTable>,
     pub(crate) inbound_tx: Sender<NvWireInboundMessage>,
     pub(crate) inbound_notify: Arc<Notify>,
@@ -346,20 +347,20 @@ impl SharedServerState {
                 .unwrap_or_else(|e| e.into_inner());
             let mut table = self.peers.lock().unwrap_or_else(|e| e.into_inner());
             table.reserved.remove(&session_id);
-            let (join_sent_kf_seq, pending_kf_request) = if let Some(cached) = kf_guard.as_ref() {
-                if reliable_tx.try_send(cached.bytes.clone()).is_ok() {
+            let (join_kf_initiated, pending_kf_request) = if let Some(cached) = kf_guard.as_ref() {
+                if reliable_tx.try_send(cached.clone()).is_ok() {
                     self.frames_sent.fetch_add(1, Ordering::Relaxed);
                     self.wire_bytes_tx
-                        .fetch_add(cached.bytes.len() as u64, Ordering::Relaxed);
-                    (cached.seq, false)
+                        .fetch_add(cached.len() as u64, Ordering::Relaxed);
+                    (true, false)
                 } else {
-                    (0, false)
+                    (false, false)
                 }
             } else if self.had_scene_frame.load(Ordering::Acquire) {
                 emit_join_kf_req = true;
-                (0, true)
+                (true, true)
             } else {
-                (0, false)
+                (false, false)
             };
             table.active.insert(
                 session_id,
@@ -373,7 +374,7 @@ impl SharedServerState {
                     stalled_since: None,
                     needs_keyframe: false,
                     needs_digest: false,
-                    join_sent_kf_seq,
+                    join_kf_initiated,
                     pending_kf_request,
                 },
             );
@@ -415,6 +416,16 @@ impl SharedServerState {
         let mut table = self.peers.lock().unwrap_or_else(|e| e.into_inner());
         table.active.remove(&session_id);
         table.reserved.remove(&session_id);
+    }
+
+    /// Current remote peer address (reflects live QUIC NAT-rebinding migration).
+    pub(crate) fn peer_remote_addr(&self, session_id: u32) -> Option<SocketAddr> {
+        self.peers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .active
+            .get(&session_id)
+            .map(|p| p.datagram_sink.remote_addr())
     }
 
     /// Clones the bounded `Rpc | Push` sender for `session_id` (never held across `.await`).
@@ -588,6 +599,14 @@ impl SharedServerState {
             .unwrap_or_else(|e| e.into_inner());
         let mut table = self.peers.lock().unwrap_or_else(|e| e.into_inner());
         let peers = &mut table.active;
+        if is_reconnect_init
+            && peers.get_mut(&session_id).is_some_and(|p| {
+                let initiated = std::mem::replace(&mut p.join_kf_initiated, false);
+                initiated && !p.needs_keyframe
+            })
+        {
+            return false;
+        }
         let Some(cached) = kf_guard.as_ref() else {
             return match peers.get_mut(&session_id) {
                 Some(p) if is_reconnect_init && p.pending_kf_request => false,
@@ -598,27 +617,16 @@ impl SharedServerState {
                 None => true,
             };
         };
-        let suppress_dup = is_reconnect_init
-            && peers.get_mut(&session_id).is_some_and(|p| {
-                let dup = p.join_sent_kf_seq == cached.seq;
-                if dup {
-                    p.join_sent_kf_seq = 0;
-                }
-                dup
-            });
-        if !suppress_dup {
-            if let Some(p) = peers.get_mut(&session_id) {
-                p.join_sent_kf_seq = 0;
-                p.pending_kf_request = false;
-                p.needs_keyframe = false;
-            }
-            if reply_tx.try_send(cached.bytes.clone()).is_ok() {
-                self.frames_sent.fetch_add(1, Ordering::Relaxed);
-                self.wire_bytes_tx
-                    .fetch_add(cached.bytes.len() as u64, Ordering::Relaxed);
-            } else {
-                self.dropped_outbound.fetch_add(1, Ordering::Relaxed);
-            }
+        if let Some(p) = peers.get_mut(&session_id) {
+            p.pending_kf_request = false;
+            p.needs_keyframe = false;
+        }
+        if reply_tx.try_send(cached.clone()).is_ok() {
+            self.frames_sent.fetch_add(1, Ordering::Relaxed);
+            self.wire_bytes_tx
+                .fetch_add(cached.len() as u64, Ordering::Relaxed);
+        } else {
+            self.dropped_outbound.fetch_add(1, Ordering::Relaxed);
         }
         false
     }

@@ -20,10 +20,11 @@ use nativeview_wire_core::{
 
 use super::peers::{handle_quic_or_wt_connection, handle_tcp_ws_connection};
 use super::state::{
-    CachedKeyframe, PeerSendStatus, PeerTable, SharedServerState, PEER_EVENTS_CAP,
-    SERVER_EVENTS_CAP,
+    PeerSendStatus, PeerTable, SharedServerState, PEER_EVENTS_CAP, SERVER_EVENTS_CAP,
 };
-use crate::tls::{build_dual_alpn_quic_server_config, build_wss_server_config, NvDevCertificate};
+use crate::tls::{
+    build_dual_alpn_quic_server_config_with_transport, build_wss_server_config, NvDevCertificate,
+};
 use crate::{
     NvWireInboundMessage, NvWirePeerEvent, NvWireServerConfig, NvWireServerEvent,
     NvWireServerMetrics, NvWireTransportError,
@@ -73,7 +74,11 @@ impl NvWireServer {
             ));
         }
         let cert = NvDevCertificate::generate(&config.cert_sans)?;
-        let quic_server_cfg = build_dual_alpn_quic_server_config(&cert)?;
+        let quic_server_cfg = build_dual_alpn_quic_server_config_with_transport(
+            &cert,
+            config.quic_keep_alive_interval,
+            config.quic_max_idle_timeout,
+        )?;
         let udp_socket = std::net::UdpSocket::bind(config.quic_bind_addr)
             .map_err(|e| NvWireTransportError::Io(format!("UDP bind failed: {e}")))?;
         let ep_cfg = web_transport_quinn::crypto::endpoint_config()
@@ -109,7 +114,6 @@ impl NvWireServer {
             peer_outbound_cap: config.peer_outbound_cap.max(1),
             slow_peer_timeout: config.slow_peer_timeout,
             next_session_id: AtomicU32::new(1),
-            next_kf_seq: AtomicU64::new(1),
             had_scene_frame: AtomicBool::new(false),
             latest_keyframe: Mutex::new(None),
             peers: Mutex::new(PeerTable::default()),
@@ -222,28 +226,16 @@ impl NvWireServer {
         NvWireRpcHandle::new(Arc::clone(&self.state), self.runtime_handle.clone())
     }
 
-    pub fn quic_addr(&self) -> SocketAddr {
-        self.quic_addr
-    }
+    pub fn quic_addr(&self) -> SocketAddr { self.quic_addr }
+    pub fn wss_addr(&self) -> SocketAddr { self.wss_addr }
+    pub fn cert_sha256(&self) -> [u8; 32] { self.cert.sha256 }
+    pub fn cert_sha256_hex(&self) -> String { self.cert.sha256_hex() }
+    pub fn cert_sha256_base64(&self) -> String { self.cert.sha256_base64() }
+    pub fn dev_certificate(&self) -> &NvDevCertificate { &self.cert }
 
-    pub fn wss_addr(&self) -> SocketAddr {
-        self.wss_addr
-    }
-
-    pub fn cert_sha256(&self) -> [u8; 32] {
-        self.cert.sha256
-    }
-
-    pub fn cert_sha256_hex(&self) -> String {
-        self.cert.sha256_hex()
-    }
-
-    pub fn cert_sha256_base64(&self) -> String {
-        self.cert.sha256_base64()
-    }
-
-    pub fn dev_certificate(&self) -> &NvDevCertificate {
-        &self.cert
+    /// Live remote socket address for `session_id` (reflects QUIC NAT-rebinding migrations).
+    pub fn peer_remote_addr(&self, session_id: u32) -> Option<SocketAddr> {
+        self.state.peer_remote_addr(session_id)
     }
 
     pub fn peer_count(&self) -> usize {
@@ -363,11 +355,7 @@ impl NvWireServer {
             let mut table = self.state.peers.lock().unwrap_or_else(|e| e.into_inner());
             match frame.kind {
                 NvWireKind::SceneKeyframe => {
-                    let seq = self.state.next_kf_seq.fetch_add(1, Ordering::Relaxed);
-                    *kf_guard = Some(CachedKeyframe {
-                        seq,
-                        bytes: encoded.clone(),
-                    });
+                    *kf_guard = Some(encoded.clone());
                     self.state.had_scene_frame.store(true, Ordering::Release);
                 }
                 NvWireKind::CommandDelta => {
