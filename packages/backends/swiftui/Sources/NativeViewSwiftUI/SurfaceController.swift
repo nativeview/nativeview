@@ -65,7 +65,7 @@ public final class NvSurfaceController: ObservableObject {
 
     private var lastPropsValue: NvBinValue?
     private var lastDirectPropsEqual: ((Any) -> Bool)?
-    private var inboundBatch = EventBatchBuilder()
+    var inboundBatch = EventBatchBuilder()
     private var lastTick: CFTimeInterval = 0
     private var pumpScheduled = false
     private var tickTimer: DispatchSourceTimer?
@@ -264,27 +264,6 @@ public final class NvSurfaceController: ObservableObject {
     /// The scene canvas's raw pointer forwarder (one per surface, so active contacts survive view
     /// updates).
     lazy var scenePointers = NvScenePointerForwarder(self)
-
-    /// Dispatches one untargeted raw pointer sample to the core pointer stage (which runs the
-    /// top-layer press, hit testing, capture, pseudo-states and the gesture arena) and pumps the
-    /// runtime, returning the `NV_POINTER_OUTCOME_*` bits (`0` on failure).
-    @discardableResult
-    public func dispatchPointerRaw(
-        _ event: InteractionEventId, x: Float, y: Float, pointerId: UInt32, button: Int = 0, buttons: UInt16 = 0,
-        pointerType: UInt8, ext: PointerExt? = nil
-    ) -> UInt32 {
-        var batch = EventBatchBuilder()
-        swap(&batch, &inboundBatch)
-        batch.clear()
-        batch.pushPointerRaw(surface: surfaceId, timestamp: NvEvent.nowUs(), event: event, x: x, y: y,
-                             pointerId: pointerId, flags: EventFlags().withPointerButton(UInt8(button & 7)),
-                             buttons: buttons, pointerType: pointerType, ext: ext)
-        let outcome = (try? batch.withRawBatch { try session.dispatchEx($0) })?.pointerOutcome ?? 0
-        batch.clear()
-        if inboundBatch.isEmpty { swap(&inboundBatch, &batch) }
-        pump()
-        return outcome
-    }
 
     @discardableResult
     public func dispatchEvents(_ events: [NvEvent]) -> Bool {

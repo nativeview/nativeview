@@ -746,3 +746,122 @@ fn tick_ex_deadline_active_and_slot_waker_zero_alloc() {
     });
     assert_eq!(waker_allocs, 0, "SlotWaker::wake -> tick_ex must allocate 0 bytes");
 }
+
+#[test]
+fn touch_scroll_and_long_press_tick_ex_are_zero_alloc() {
+    use nativeview_abi::{
+        DurationMs, EventBatchBuf, EventFlags, EventSet, NvGestureSettings, ScrollEvent,
+        TimestampUs, NV_POINTER_TYPE_TOUCH,
+    };
+    use nativeview_layout::PointerOutcomeFlags as O;
+    use nativeview_tables::tables::{FlexDirection, ScrollAxes};
+
+    // Positive probe so running this single test still proves `CountingAlloc` is active.
+    let (_, probe) = count_allocs(|| black_box(Vec::<u8>::with_capacity(64)));
+    assert!(probe >= 1, "CountingAlloc must observe allocations on this thread");
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let list = tx.create();
+        let item = tx.create();
+        let listens = [
+            InteractionEvent::PointerDown,
+            InteractionEvent::PointerUp,
+            InteractionEvent::PointerCancel,
+            InteractionEvent::LostPointerCapture,
+            InteractionEvent::Press,
+            InteractionEvent::ContextMenu,
+        ]
+        .into_iter()
+        .fold(EventSet::default(), EventSet::with);
+        tx.edit::<Layout>(NodeId::ROOT).width(Length::points(400.0)).height(Length::points(300.0));
+        tx.edit::<Layout>(list)
+            .width(Length::points(400.0))
+            .height(Length::points(300.0))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Scroll>(list)
+            .axes(ScrollAxes::Vertical)
+            .listeners(EventSet::default().with(ScrollEvent::Scroll));
+        tx.edit::<Layout>(item).width(Length::points(400.0)).height(Length::points(2_000.0)).flex_shrink(0.0);
+        tx.edit::<Interaction>(item).listeners(listens);
+        tx.set_children(list, &[item]);
+        tx.set_children(NodeId::ROOT, &[list]);
+        tx.commit_into(&mut changes);
+    }
+
+    let mut rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 })
+        .app(Box::new(DirectTestApp { store, changes, dirty: true }))
+        .build();
+    rt.set_gesture_settings(Some(NvGestureSettings {
+        long_press_ms: DurationMs(400),
+        ..NvGestureSettings::default()
+    }))
+    .expect("set_gesture_settings");
+    let _ = rt.tick_ex(0.016, 1_000).expect("initial layout tick");
+
+    let mut scratch = EventBatchBuf::with_capacity(8, 0);
+    let mut send_touch = |rt: &mut SurfaceRuntime, kind: InteractionEvent, ms: u64, y: f32| {
+        scratch.clear();
+        scratch.push_pointer_raw(
+            SurfaceId::ROOT,
+            TimestampUs(ms * 1_000),
+            kind,
+            100.0,
+            y,
+            1,
+            u16::from(kind != InteractionEvent::PointerUp),
+            NV_POINTER_TYPE_TOUCH,
+            EventFlags::EMPTY,
+        );
+        rt.dispatch_events_with_outcome(scratch.as_validated()).expect("dispatch")
+    };
+
+    // Warm one full touch-scroll drag + one long-press tick_ex cycle so internal buffers prime.
+    let _ = send_touch(&mut rt, InteractionEvent::PointerDown, 1_000, 200.0);
+    let _ = send_touch(&mut rt, InteractionEvent::PointerMove, 1_016, 150.0);
+    let _ = send_touch(&mut rt, InteractionEvent::PointerUp, 1_032, 150.0);
+    let _ = rt.tick_ex(0.016, 1_050).expect("warm scroll tick");
+    let _ = send_touch(&mut rt, InteractionEvent::PointerDown, 2_000, 200.0);
+    let _ = rt.tick_ex(0.016, 2_016).expect("warm arm");
+    let _ = rt.tick_ex(0.016, 2_416).expect("warm fire");
+    let _ = send_touch(&mut rt, InteractionEvent::PointerUp, 2_432, 200.0);
+
+    // 1. Steady-state touch-scroll drag + publish ticks: 0 heap allocations.
+    let (_, scroll_allocs) = count_allocs(|| {
+        let mut t = 3_000u64;
+        for _ in 0..8 {
+            let down = send_touch(&mut rt, InteractionEvent::PointerDown, t, 200.0);
+            assert!(down.pointer.contains(O::TARGETED));
+            let m1 = send_touch(&mut rt, InteractionEvent::PointerMove, t + 16, 160.0);
+            assert!(m1.pointer.contains(O::CONSUMED));
+            let m2 = send_touch(&mut rt, InteractionEvent::PointerMove, t + 32, 120.0);
+            assert!(m2.pointer.contains(O::CONSUMED));
+            let up = send_touch(&mut rt, InteractionEvent::PointerUp, t + 48, 120.0);
+            assert!(up.pointer.contains(O::CONSUMED));
+            let _ = rt.tick_ex(0.016, t + 64).expect("scroll tick");
+            t += 500;
+        }
+    });
+    assert_eq!(scroll_allocs, 0, "steady-state touch-scroll drag must perform 0 heap allocations");
+
+    // 2. Steady-state long-press arm, wait, and fire through `tick_ex`: 0 heap allocations.
+    let (_, lp_allocs) = count_allocs(|| {
+        let mut t = 10_000u64;
+        for _ in 0..8 {
+            let down = send_touch(&mut rt, InteractionEvent::PointerDown, t, 200.0);
+            assert!(down.gesture_pending);
+            let armed = rt.tick_ex(0.016, t + 16).expect("arm tick_ex");
+            assert_eq!(armed.demand, TickDemand::AfterMs(400));
+            let waiting = rt.tick_ex(0.016, t + 200).expect("wait tick_ex");
+            assert_eq!(waiting.demand, TickDemand::AfterMs(216));
+            let fired = rt.tick_ex(0.016, t + 416).expect("fire tick_ex");
+            assert_eq!(fired.demand, TickDemand::Idle);
+            let _ = send_touch(&mut rt, InteractionEvent::PointerUp, t + 432, 200.0);
+            t += 1_000;
+        }
+    });
+    assert_eq!(lp_allocs, 0, "steady-state long-press arm/fire tick_ex must perform 0 heap allocations");
+}

@@ -228,7 +228,7 @@ class NvQtQuickItem::Impl final : public QtHost {
 
   // Input state.
   uint32_t focused_ = 0u;
-  std::vector<uint32_t> touches_;        // active touch point ids (cancelled on an ungrab)
+  std::vector<std::pair<uint32_t, uint8_t>> touches_;  // active (id, pointer_type) contacts (cancelled on ungrab)
   bool mouse_pressed_ = false;           // a mouse button is down (an ungrab then cancels it)
   std::vector<uint8_t> focusable_facts_;  // live `SceneFact::Focusable` per slot
 

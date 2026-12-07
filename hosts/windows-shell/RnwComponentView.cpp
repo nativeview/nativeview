@@ -193,7 +193,7 @@ winrt::com_ptr<NvRnwComponentUserData> initialize_view_host(rnw_comp::ViewCompon
       const uint16_t buttons = static_cast<uint16_t>((props.IsLeftButtonPressed() ? 1u : 0u) |
                                                      (props.IsRightButtonPressed() ? 2u : 0u) |
                                                      (props.IsMiddleButtonPressed() ? 4u : 0u));
-      const uint8_t button = props.IsRightButtonPressed() && !props.IsLeftButtonPressed() ? 2u : 0u;
+      const uint8_t button = props.IsLeftButtonPressed() ? 0u : (props.IsRightButtonPressed() ? 2u : (props.IsMiddleButtonPressed() ? 1u : 0u));
       const auto pos = point.Position();
       const uint32_t outcome = host->pointer(kind, pos.X, pos.Y, id, type, button, buttons);
       if ((outcome & (NV_POINTER_OUTCOME_TARGETED | NV_POINTER_OUTCOME_CLAIMED | NV_POINTER_OUTCOME_CONSUMED)) != 0u) {

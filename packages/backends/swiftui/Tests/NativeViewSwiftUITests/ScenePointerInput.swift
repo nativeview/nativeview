@@ -67,4 +67,23 @@ final class NvScenePointerInputTests: XCTestCase {
         p.cancelAll()
         XCTAssertEqual(dispatched().map(\.0), [.pointerDown, .pointerDown, .pointerCancel, .pointerCancel])
     }
+
+    @MainActor
+    func testW3CButtonsBitmaskAndClaimedStreamLifecycle() throws {
+        XCTAssertEqual(NvScenePointerForwarder.w3cButtons(for: 0), 1)
+        XCTAssertEqual(NvScenePointerForwarder.w3cButtons(for: 2), 2)
+        XCTAssertEqual(NvScenePointerForwarder.w3cButtons(for: 1), 4)
+
+        let controller = try NvSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api)
+        let p = controller.scenePointers
+        MockRuntime.shared.dispatchExDisposition = UInt32(NV_POINTER_OUTCOME_TARGETED)
+        _ = p.sample("s", kind: .touch, at: CGPoint(x: 1, y: 1))
+        XCTAssertFalse(p.isClaimingStream)
+        MockRuntime.shared.dispatchExDisposition = UInt32(NV_POINTER_OUTCOME_CLAIMED)
+        let outcome = p.sample("s", kind: .touch, at: CGPoint(x: 2, y: 1))
+        XCTAssertEqual(outcome, UInt32(NV_POINTER_OUTCOME_CLAIMED))
+        XCTAssertTrue(p.isClaimingStream)
+        p.cancelAll()
+        XCTAssertFalse(p.isClaimingStream)
+    }
 }

@@ -97,8 +97,8 @@ void NvQtQuickItem::Impl::press_focus(QPointF pos) {
 }
 
 void NvQtQuickItem::Impl::cancel_touches() {
-  for (const uint32_t id : std::exchange(touches_, {})) {
-    (void)pointer(NV_INTERACTION_EVENT_POINTER_CANCEL, QPointF(), id, NV_POINTER_TYPE_TOUCH, 0u, 0u);
+  for (const auto [id, type] : std::exchange(touches_, {})) {
+    (void)pointer(NV_INTERACTION_EVENT_POINTER_CANCEL, QPointF(), id, type, 0u, 0u);
   }
 }
 
@@ -354,8 +354,8 @@ void NvQtQuickItem::touchEvent(QTouchEvent* event) {
       default: break;
     }
     const bool first = impl_->touches_.empty();
-    if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) impl_->touches_.push_back(id);
-    if (kind == NV_INTERACTION_EVENT_POINTER_UP) std::erase(impl_->touches_, id);
+    if (kind == NV_INTERACTION_EVENT_POINTER_DOWN) impl_->touches_.emplace_back(id, type);
+    if (kind == NV_INTERACTION_EVENT_POINTER_UP) std::erase_if(impl_->touches_, [id](auto t) { return t.first == id; });
     const uint32_t o = impl_->pointer(kind, p.position(), id, type, 0u,
                                       kind == NV_INTERACTION_EVENT_POINTER_UP ? 0u : 1u);
     if (kind == NV_INTERACTION_EVENT_POINTER_DOWN && first && (o & NV_POINTER_OUTCOME_MODAL_BARRIER) == 0u) {

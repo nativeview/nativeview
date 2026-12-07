@@ -78,14 +78,16 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     /// Fires due core gesture deadlines (long press → `pointercancel` + `ContextMenu`) and
-    /// dispatches their events to the app.
+    /// dispatches their events to the app, reusing `event_batch_scratch` (0 heap allocations).
     fn tick_gestures(&mut self, now_ms: u64) {
-        let mut events = EventBatchBuf::with_capacity(4, 0);
+        let mut events = std::mem::take(&mut self.event_batch_scratch);
+        events.clear();
         let r = {
             let (store, backend) = self.replica.store_and_backend_mut();
             backend.tick_gestures(store, self.surface_id, now_ms, &mut events)
         };
         let _ = self.finalize_input_turn(&mut events, r.changed);
+        self.event_batch_scratch = events;
     }
 
     /// Returns the aggregate [`TickDemand`] combining `SkiaBackend`, debug overlay, and
