@@ -22,6 +22,7 @@ workspace:
   - packages/modules/image/dart
   - packages/modules/linking/dart
   - packages/modules/media-fit/dart
+  - packages/modules/notifications/dart
   - packages/modules/progress/dart
   - packages/modules/secure-store/dart
   - packages/modules/slider/dart

@@ -39,6 +39,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::Java,
             path: "packages/modules/notifications/android/src/main/java/io/github/nativeview/notifications/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::Dart,
+            path: "packages/modules/notifications/dart/lib/src/",
+        },
     ];
     /// Maximum number of queued click/dismiss events (or tracked host entries) retained per host; oldest evicted on overflow.
     pub const MAX_NOTIFICATION_PENDING_EVENTS: usize = 64;
