@@ -520,3 +520,31 @@ fn text_input_spans_decode_iter_and_clamp_allocate_zero_times() {
         "TextInputSpansView::decode + iter + clamp_span_to_text must allocate 0 times"
     );
 }
+
+#[test]
+fn text_input_span_alpha_zero_inherits_and_policy_includes_wire_layout_constants() {
+    // Non-zero RGB with alpha == 0 must be treated as None/inherit consistently.
+    let transparent_rgb = TextInputSpan {
+        start_byte: 0,
+        end_byte: 4,
+        color_rgba: 0x00_FF_80_40,
+        background_rgba: 0x00_10_20_30,
+        font_weight: 0,
+        flags: TextInputSpanFlags::EMPTY,
+    };
+    assert_eq!(transparent_rgb.color(), None);
+    assert_eq!(transparent_rgb.background(), None);
+    assert!(!transparent_rgb.has_style());
+
+    // Canonicalizing via TextInputSpans::push normalizes alpha == 0 channels to 0.
+    let mut spans = TextInputSpans::new();
+    spans.push(transparent_rgb);
+    assert_eq!(spans.as_slice()[0].color_rgba, 0);
+    assert_eq!(spans.as_slice()[0].background_rgba, 0);
+
+    // Wire layout constants are single-sourced in TEXT_INPUT_SPANS_POLICY.
+    let names: Vec<&str> = TEXT_INPUT_SPANS_POLICY.constants.iter().map(|c| c.name).collect();
+    assert!(names.contains(&"TEXT_INPUT_SPANS_HEADER_WORDS"), "{names:?}");
+    assert!(names.contains(&"TEXT_INPUT_SPAN_ENTRY_WORDS"), "{names:?}");
+    assert!(names.contains(&"MAX_TEXT_INPUT_SPAN_FONT_WEIGHT"), "{names:?}");
+}

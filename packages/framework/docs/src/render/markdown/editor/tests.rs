@@ -366,3 +366,47 @@ fn markdown_input_wires_live_reactive_spans_into_text_input_node() {
     assert_eq!(view3.len(), 2);
     assert_ne!(view3.content_hash(), hash1);
 }
+
+#[test]
+fn highlight_markdown_spans_is_linear_on_pathological_unclosed_delimiters() {
+    use std::time::Instant;
+
+    let mut pathological = String::new();
+    for _ in 0..15_000 {
+        pathological.push_str("*a ");
+    }
+    pathological.push('\n');
+    for _ in 0..10_000 {
+        pathological.push_str("**a ");
+    }
+    pathological.push('\n');
+    for _ in 0..10_000 {
+        pathological.push_str("~~a ");
+    }
+    pathological.push('\n');
+    for k in 1..=220 {
+        for _ in 0..k {
+            pathological.push('`');
+        }
+        pathological.push('x');
+    }
+
+    let start = Instant::now();
+    let spans = highlight_markdown_spans(&pathological, &Theme::DARK);
+    let elapsed = start.elapsed();
+    assert!(spans.is_empty(), "all delimiters are unclosed");
+    assert!(
+        elapsed.as_secs_f64() < 1.0,
+        "pathological unclosed delimiters must run in linear time, took {elapsed:?}"
+    );
+
+    // Ensure a leading whitespace-followed `** ` does NOT suppress a valid later `**bold**` on the same line.
+    let mixed = "** not-open **real** and ~~ not-open ~~gone~~ and `a` ``b``";
+    let mixed_spans = highlight_markdown_spans(mixed, &Theme::DARK);
+    let slices: Vec<&str> = mixed_spans
+        .as_slice()
+        .iter()
+        .map(|s| &mixed[s.start_byte as usize..s.end_byte as usize])
+        .collect();
+    assert_eq!(slices, vec!["**real**", "~~gone~~", "`a`", "``b``"]);
+}

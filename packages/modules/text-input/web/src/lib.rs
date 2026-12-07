@@ -7,6 +7,8 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+#[cfg(target_arch = "wasm32")]
+mod events;
 pub mod spans;
 pub mod sync;
 
@@ -17,16 +19,19 @@ use nativeview_abi::hash::HashSet;
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_web::html::{push_text_escaped, write_attr};
 use nativeview_backend_web::{
-    WebEventState, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
+    ResolvedNodeStyle, WebEventState, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
 };
-use nativeview_store::{NodeStore, NvTable, TableSlot};
+use nativeview_store::{NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_tables::tables::{Layout, Typography, Visual};
 use nativeview_text_input::{
     effective_multiline, is_password_input, InputKind, InputMode, TextInput, TextInputEvent,
     TextInputEventBufExt,
 };
 
 pub use spans::{
-    active_spans, render_spans_backdrop_html, resolve_inherited_text_color, write_spans_inline_css,
+    active_spans, has_monospace_span, needs_shared_monospace_metrics, render_spans_backdrop_html,
+    resolve_inherited_text_color, resolve_spans_style, write_backdrop_node_css,
+    write_spans_inline_css, SPANS_MONOSPACE_STACK, SPANS_STYLESHEET_RULES, SPANS_STYLE_RULE_KEY,
 };
 pub use sync::{
     web_composition_cancel_on_blur, web_composition_end, web_composition_start,
@@ -125,11 +130,17 @@ impl WebTableSystem for TextInputWebSystem {
     fn capabilities(&self) -> WebTableCaps {
         WebTableCaps::TAG
             | WebTableCaps::INLINE_CSS
+            | WebTableCaps::STYLE
             | WebTableCaps::SSR_ATTRS
             | WebTableCaps::SSR_TEXT
             | WebTableCaps::REMOVE_NODE
             | WebTableCaps::VALUE_CONTROL
             | WebTableCaps::SUBMIT_TARGET
+    }
+
+    #[inline]
+    fn watched_slots(&self) -> TableSet {
+        TableSet(Layout::slot().bit() | Visual::slot().bit() | Typography::slot().bit())
     }
 
     #[inline]
@@ -201,6 +212,18 @@ impl WebTableSystem for TextInputWebSystem {
         }
         if spans::active_spans(store, ti).is_some() {
             write_attr("data-nv-spans", "1", out);
+        }
+    }
+
+    fn resolve_style(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        _id_scope: Option<&str>,
+        out: &mut ResolvedNodeStyle,
+    ) {
+        if let Some(ti) = store.try_row::<TextInput>(node) {
+            spans::resolve_spans_style(store, ti, out);
         }
     }
 
@@ -278,7 +301,15 @@ impl WebTableSystem for TextInputWebSystem {
         ts: TimestampUs,
         out: &mut EventBatchBuf,
     ) -> bool {
-        web_composition_cancel_on_blur(&self.ime, surface_id, node, ts, out)
+        let cancelled = web_composition_cancel_on_blur(&self.ime, surface_id, node, ts, out);
+        #[cfg(target_arch = "wasm32")]
+        if cancelled {
+            self.backdrops
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_composing(node, None, false);
+        }
+        cancelled
     }
 
     fn commit_node(
@@ -344,7 +375,10 @@ impl WebTableSystem for TextInputWebSystem {
         } else {
             ctx.remove_attr(node, "data-nv-spans");
             #[cfg(target_arch = "wasm32")]
-            self.backdrops.lock().unwrap_or_else(|e| e.into_inner()).remove(node);
+            self.backdrops
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove_with_element(node, ctx.live_element);
         }
     }
 
@@ -354,9 +388,12 @@ impl WebTableSystem for TextInputWebSystem {
             self.backdrops
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .sync_node(store, node, el, ti);
+                .sync_node(store, node, el, ti, self.ime.is_composing());
         } else {
-            self.backdrops.lock().unwrap_or_else(|e| e.into_inner()).remove(node);
+            self.backdrops
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove_with_element(node, Some(el));
         }
     }
 
@@ -364,6 +401,10 @@ impl WebTableSystem for TextInputWebSystem {
     fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
         use wasm_bindgen::JsCast;
         let Some(ti) = store.try_row::<TextInput>(node) else {
+            self.backdrops
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove_with_element(node, Some(el));
             return;
         };
         let val = ti.value();
@@ -378,6 +419,10 @@ impl WebTableSystem for TextInputWebSystem {
                 inp.set_type(ti.input_kind().keyword());
             }
         }
+        self.backdrops
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sync_node(store, node, el, ti, self.ime.is_composing());
     }
 
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
@@ -397,9 +442,6 @@ impl WebTableSystem for TextInputWebSystem {
 
     #[cfg(target_arch = "wasm32")]
     fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
-        use wasm_bindgen::JsCast;
-
-        let slot = TextInput::slot();
         if !self.wants_root_listeners(ctx.state) {
             ctx.detach();
             return;
@@ -407,200 +449,17 @@ impl WebTableSystem for TextInputWebSystem {
         if ctx.is_attached() {
             return;
         }
-        let change_ev = TextInputEvent::Change.event_id();
-        let submit_ev = TextInputEvent::Submit.event_id();
-        let comp_start_ev = TextInputEvent::CompositionStart.event_id();
-        let comp_update_ev = TextInputEvent::CompositionUpdate.event_id();
-        let comp_end_ev = TextInputEvent::CompositionEnd.event_id();
-
-        // 1. `input` listener
-        {
-            let r = ctx.root.clone();
-            let sinks = ctx.sinks.clone();
-            let sync = Arc::clone(&self.sync_tracker);
-            let mounted = Arc::clone(&self.mounted_nodes);
-            let ime = Arc::clone(&self.ime);
-            let backdrops = Arc::clone(&self.backdrops);
-            ctx.on_root("input", false, move |ev| {
-                if ime.should_suppress_input() {
-                    return;
-                }
-                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
-                    return;
-                };
-                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-                let Some((id, target_el)) = sinks.find(&chain, |st, id| {
-                    mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
-                        || st.listens_slot(slot, id, change_ev)
-                }) else {
-                    return;
-                };
-                backdrops.lock().unwrap_or_else(|e| e.into_inner()).sync_scroll(*id, target_el);
-                let value = read_dom_control_value(target_el).unwrap_or_default();
-                let changed = sync
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .on_input_event(*id, value, false);
-                if let Some(changed) = changed {
-                    sinks.emit(|q, sid, ts| q.push_text_change(sid, *id, ts, &changed));
-                }
-            });
-        }
-
-        // 1b. capture `scroll` listener to keep span backdrops scroll-aligned with `<input>`/`<textarea>`
-        {
-            let r = ctx.root.clone();
-            let sinks = ctx.sinks.clone();
-            let mounted = Arc::clone(&self.mounted_nodes);
-            let backdrops = Arc::clone(&self.backdrops);
-            ctx.on_root("scroll", true, move |ev| {
-                let guard = backdrops.lock().unwrap_or_else(|e| e.into_inner());
-                if guard.is_empty() {
-                    return;
-                }
-                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
-                    return;
-                };
-                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-                if let Some((id, target_el)) = sinks.find(&chain, |_st, id| {
-                    mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
-                }) {
-                    guard.sync_scroll(*id, target_el);
-                }
-            });
-        }
-
-        // 2. `compositionstart`
-        {
-            let r = ctx.root.clone();
-            let sinks = ctx.sinks.clone();
-            let mounted = Arc::clone(&self.mounted_nodes);
-            let ime = Arc::clone(&self.ime);
-            ctx.on_root("compositionstart", false, move |ev| {
-                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
-                    return;
-                };
-                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-                if let Some(&(id, _)) = sinks.find(&chain, |st, id| {
-                    mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
-                        || st.listens_slot(slot, id, comp_start_ev)
-                }) {
-                    sinks.emit(|q, sid, ts| web_composition_start(&ime, sid, id, ts, q));
-                }
-            });
-        }
-
-        // 3. `compositionupdate`
-        {
-            let r = ctx.root.clone();
-            let sinks = ctx.sinks.clone();
-            let mounted = Arc::clone(&self.mounted_nodes);
-            let ime = Arc::clone(&self.ime);
-            ctx.on_root("compositionupdate", false, move |ev| {
-                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
-                    return;
-                };
-                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-                if let Some(&(id, _)) = sinks.find(&chain, |st, id| {
-                    mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
-                        || st.listens_slot(slot, id, comp_update_ev)
-                }) {
-                    let data = ev
-                        .dyn_ref::<web_sys::CompositionEvent>()
-                        .and_then(web_sys::CompositionEvent::data)
-                        .unwrap_or_default();
-                    sinks.emit(|q, sid, ts| web_composition_update(&ime, sid, id, ts, &data, q));
-                }
-            });
-        }
-
-        // 4. `compositionend`
-        {
-            let r = ctx.root.clone();
-            let sinks = ctx.sinks.clone();
-            let sync = Arc::clone(&self.sync_tracker);
-            let mounted = Arc::clone(&self.mounted_nodes);
-            let ime = Arc::clone(&self.ime);
-            ctx.on_root("compositionend", false, move |ev| {
-                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
-                    return;
-                };
-                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-                if let Some((id, target_el)) = sinks.find(&chain, |st, id| {
-                    mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
-                        || st.listens_slot(slot, id, comp_end_ev)
-                }) {
-                    let committed = ev
-                        .dyn_ref::<web_sys::CompositionEvent>()
-                        .and_then(web_sys::CompositionEvent::data)
-                        .unwrap_or_default();
-                    let full = read_dom_control_value(target_el).unwrap_or_default();
-                    sinks.emit(|q, sid, ts| {
-                        let mut tracker = sync.lock().unwrap_or_else(|e| e.into_inner());
-                        web_composition_end(
-                            &ime,
-                            &mut tracker,
-                            sid,
-                            *id,
-                            ts,
-                            &committed,
-                            full,
-                            q,
-                        );
-                    });
-                }
-            });
-        }
-
-        // 5. `submit`
-        {
-            let r = ctx.root.clone();
-            let sinks = ctx.sinks.clone();
-            ctx.on_root("submit", false, move |ev| {
-                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
-                    return;
-                };
-                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
-                let Some(&(id, _)) =
-                    sinks.find(&chain, |st, id| st.listens_slot(slot, id, submit_ev))
-                else {
-                    return;
-                };
-                ev.prevent_default();
-                let val = el
-                    .query_selector("input,textarea,select")
-                    .ok()
-                    .flatten()
-                    .and_then(|ctrl| read_dom_control_value(&ctrl))
-                    .or_else(|| read_dom_control_value(&el))
-                    .unwrap_or_default();
-                sinks.emit(|q, sid, ts| q.push_submit(sid, id, ts, &val));
-            });
-        }
+        events::attach_root_listeners(
+            ctx,
+            &self.sync_tracker,
+            &self.mounted_nodes,
+            &self.ime,
+            &self.backdrops,
+        );
     }
 
     #[cfg(target_arch = "wasm32")]
     fn handle_key_before_app(&self, ctx: &mut nativeview_backend_web::WebKeyBeforeAppCtx<'_>) -> bool {
-        use wasm_bindgen::JsCast;
-        let flags = ctx.down.flags();
-        let command = flags.meta() || flags.ctrl() || flags.alt();
-        let slot = TextInput::slot();
-        let submit_ev = TextInputEvent::Submit.event_id();
-        if ctx.down.key == "Enter"
-            && !command
-            && !ctx.down.is_composing
-            && let Some(target_el) = ctx.target
-            && target_el.dyn_ref::<web_sys::HtmlInputElement>().is_some()
-            && let Some(&(submit_id, _)) = ctx
-                .sinks
-                .find(ctx.chain, |st, id| st.listens_slot(slot, id, submit_ev))
-        {
-            ctx.ev.prevent_default();
-            let value = read_dom_control_value(target_el).unwrap_or_default();
-            ctx.sinks
-                .emit(|q, sid, ts| q.push_submit(sid, submit_id, ts, &value));
-            return true;
-        }
-        false
+        events::handle_key_before_app(ctx)
     }
 }

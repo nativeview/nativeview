@@ -181,3 +181,41 @@ fn password_inputs_completely_suppress_spans() {
         "InputKind::Password inputs must ignore spans byte-for-byte"
     );
 }
+
+#[test]
+fn alpha_zero_span_color_inherits_base_text_color_and_multibucket_colors_paint_cleanly() {
+    let text = "AlphaBetaGammaDelta";
+    let mut spans = TextInputSpans::new();
+    // Non-zero RGB with alpha == 0 + underline must inherit white base color, not become invisible.
+    spans.push(TextInputSpan {
+        start_byte: 0,
+        end_byte: 5,
+        color_rgba: 0x00_FF_00_00,
+        background_rgba: 0x00_00_FF_00,
+        font_weight: 0,
+        flags: nativeview_text_input::TextInputSpanFlags::UNDERLINE,
+    });
+    spans.push(
+        TextInputSpan::new(5, 9)
+            .with_color(ColorRgba::rgba(255, 60, 60, 255))
+            .with_font_weight(700),
+    );
+    spans.push(
+        TextInputSpan::new(9, 14)
+            .with_color(ColorRgba::rgba(60, 180, 255, 255))
+            .italic(),
+    );
+    spans.push(
+        TextInputSpan::new(14, 19)
+            .with_color(ColorRgba::rgba(255, 60, 60, 255))
+            .monospace(),
+    );
+
+    let buf = render_input_pixels(text, false, false, InputKind::Text, Some(&spans));
+    let white_pixels = count_channel_dominant(&buf, |r, g, b| r > 180 && g > 180 && b > 180);
+    let red_pixels = count_channel_dominant(&buf, |r, g, b| r > 180 && g < 100 && b < 100);
+    let blue_pixels = count_channel_dominant(&buf, |r, g, b| b > 180 && g > 120 && r < 100);
+    assert!(white_pixels > 10, "alpha==0 color must inherit white base ink (got {white_pixels})");
+    assert!(red_pixels > 15, "batched red spans must paint red pixels (got {red_pixels})");
+    assert!(blue_pixels > 10, "batched blue span must paint blue pixels (got {blue_pixels})");
+}

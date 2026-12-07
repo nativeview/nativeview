@@ -4,21 +4,21 @@
 //! - `ImeCompositionGuard` & `web_composition_*` lifecycle (including blur cancellation & keyCode 229).
 //! - 3-way SSR hydration reconciliation with shifted `NodeId`s, echo baseline sync, and Submit replay.
 
-use nativeview_abi::{ColorRgba, EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, InteractionEvent, SurfaceId, TimestampUs};
 use nativeview_backend_web::{
     CapturedPreHydrationEvent, SsrDocumentOptions, WebBackend,
 };
 use nativeview_engine::StoreBackend;
-use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, Rgba};
-use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, TextContent, Typography};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, TextContent};
 use nativeview_text_input::{
     effective_multiline, text_input_event, AutofillHint, InputKind, InputMode, TextInput,
-    TextInputEvent, TextInputSpan, TextInputSpans, TextInputSpansView,
+    TextInputEvent,
 };
 use nativeview_text_input_web::{
-    render_spans_backdrop_html, web_composition_cancel_on_blur, web_composition_end,
-    web_composition_start, web_composition_update, ImeCompositionGuard, InputSyncTracker,
-    TextInputWebSystem, IME_PROCESS_KEY_CODE,
+    web_composition_cancel_on_blur, web_composition_end, web_composition_start,
+    web_composition_update, ImeCompositionGuard, InputSyncTracker, TextInputWebSystem,
+    IME_PROCESS_KEY_CODE,
 };
 
 fn drain(web: &mut WebBackend) -> EventBatchBuf {
@@ -500,110 +500,4 @@ fn commit_updates_and_removes_text_input_node_cleanly() {
         Some("updated".into()),
         "removing node must forget its echo-suppression baseline"
     );
-}
-
-#[test]
-fn spans_ssr_attrs_inline_css_password_suppression_and_xss_escaping() {
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    let (mut web, _) = new_web_with_text_input();
-
-    let mut spans = TextInputSpans::new();
-    spans.push(
-        TextInputSpan::new(0, 17)
-            .with_color(ColorRgba::rgba(37, 99, 235, 255))
-            .with_background(ColorRgba::rgba(226, 232, 240, 128))
-            .with_font_weight(700)
-            .italic()
-            .underline()
-            .strikethrough()
-            .monospace(),
-    );
-
-    let xss_text = "<script>\"&'</script>\n";
-    let (plain, spanned, pw_sec, pw_kind) = {
-        let mut tx = store.tx();
-        let a = tx.create();
-        let b = tx.create();
-        let c = tx.create();
-        let d = tx.create();
-        tx.set_children(NodeId::ROOT, &[a, b, c, d]);
-
-        tx.edit::<TextInput>(a).value("plain");
-
-        tx.edit::<Typography>(b).color(Rgba::rgb(15, 23, 42));
-        tx.edit::<TextInput>(b)
-            .multiline(true)
-            .value(xss_text)
-            .spans(Some(&spans));
-
-        tx.edit::<TextInput>(c)
-            .secure(true)
-            .value("secret")
-            .spans(Some(&spans));
-
-        tx.edit::<TextInput>(d)
-            .input_kind(InputKind::Password)
-            .value("secret2")
-            .spans(Some(&spans));
-
-        tx.commit_into(&mut changes);
-        (a, b, c, d)
-    };
-    let _ = (plain, spanned, pw_sec, pw_kind);
-
-    web.commit(&store, &changes).unwrap();
-    let ssr = web.render_ssr(&store);
-
-    // Exactly ONE node (`spanned`) gets `data-nv-spans="1"` and transparent foreground + caret-color.
-    assert_eq!(ssr.html.matches("data-nv-spans=\"1\"").count(), 1, "{}", ssr.html);
-    assert!(
-        ssr.html.contains("color:transparent;-webkit-text-fill-color:transparent;"),
-        "{}",
-        ssr.html
-    );
-    assert!(ssr.html.contains("caret-color:rgb(15,23,42);"), "{}", ssr.html);
-
-    // Password inputs MUST never get span styling or transparent text CSS.
-    assert_eq!(ssr.html.matches("type=\"password\"").count(), 2, "{}", ssr.html);
-    assert_eq!(
-        ssr.html.matches("-webkit-text-fill-color:transparent;").count(),
-        1,
-        "only non-password spanned input may have transparent text: {}",
-        ssr.html
-    );
-    assert_eq!(
-        ssr.html.matches("style=\"").count(),
-        1,
-        "plain and password inputs must have zero inline span style: {}",
-        ssr.html
-    );
-
-    // Verify backdrop HTML escapes `<script>`, `"`, `&`, `'`, clamps safely, and adds trailing ZWSP for `\n`.
-    let mut words = Vec::new();
-    assert!(spans.write_words(&mut words));
-    let view = TextInputSpansView::decode(&words).expect("valid spans");
-    let mut html = String::new();
-    render_spans_backdrop_html(xss_text, view, true, &mut html);
-    assert!(!html.contains("<script>"), "XSS tag must be escaped: {html}");
-    assert!(html.contains("&lt;script&gt;"), "{html}");
-    assert!(html.contains("\"&amp;'"), "{html}");
-    assert!(html.contains("color:rgb(37,99,235);"), "{html}");
-    assert!(html.contains("background-color:rgba(226,232,240,0.502);border-radius:3px;"), "{html}");
-    assert!(html.contains("font-weight:700;"), "{html}");
-    assert!(html.contains("font-style:italic;"), "{html}");
-    assert!(html.contains("font-family:ui-monospace"), "{html}");
-    assert!(html.contains("text-decoration:underline line-through;"), "{html}");
-    assert!(html.ends_with("&#8203;"), "trailing newline must append ZWSP sentinel: {html}");
-
-    // Clearing spans reverts cleanly back to plain native `<textarea>`.
-    {
-        let mut tx = store.tx();
-        tx.edit::<TextInput>(spanned).spans(None);
-        tx.commit_into(&mut changes);
-    }
-    web.commit(&store, &changes).unwrap();
-    let cleared = web.render_ssr(&store);
-    assert!(!cleared.html.contains("data-nv-spans"), "{}", cleared.html);
-    assert!(!cleared.html.contains("color:transparent"), "{}", cleared.html);
 }

@@ -360,13 +360,14 @@ fn draw_text_input_direct(
             s.push_str(&committed[..caret_byte]);
             s.push_str(p);
             s.push_str(&committed[caret_byte..]);
+            let preedit_origin_x = if is_multiline { text_rect.x } else { text_rect.x - scroll_x };
             let painted_spans = active_spans.is_some_and(|sv| {
                 draw_spanned_text(
                     ctx,
                     &s,
                     Some((caret_byte, caret_byte + p.len())),
                     sv,
-                    text_rect.x - scroll_x,
+                    preedit_origin_x,
                     text_rect.y,
                     wrap_width,
                     font_size,
@@ -376,7 +377,7 @@ fn draw_text_input_direct(
                 )
             });
             if !painted_spans {
-                ctx.draw_text_styled(&s, text_rect.x - scroll_x, text_rect.y, style, font_family, wrap_width);
+                ctx.draw_text_styled(&s, preedit_origin_x, text_rect.y, style, font_family, wrap_width);
             }
 
             let x0 =

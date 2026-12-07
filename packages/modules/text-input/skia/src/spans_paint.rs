@@ -368,7 +368,6 @@ pub(crate) fn draw_spanned_text(
     let mut bg_rects: Vec<(LayoutRect, ColorRgba)> = Vec::new();
     let mut decor_rects: Vec<(LayoutRect, ColorRgba)> = Vec::new();
     let mut glyphs: Vec<ShapedSpanGlyph> = Vec::new();
-    let mut colors: Vec<ColorRgba> = Vec::new();
 
     // Shape rich runs under the shared CosmicTextEngine FontSystem, then assemble Skia TextBlobs
     // while keeping the FontSystem lock only across shaping + typeface lookup.
@@ -489,9 +488,6 @@ pub(crate) fn draw_spanned_text(
                 let gx = g.x + g.font_size * g.x_offset;
                 let gy = line_y + g.y - g.font_size * g.y_offset;
                 if gx.is_finite() && gy.is_finite() && g.font_size.is_finite() {
-                    if !colors.contains(&fg) {
-                        colors.push(fg);
-                    }
                     glyphs.push(ShapedSpanGlyph {
                         font_id: g.font_id,
                         glyph_id: g.glyph_id,
@@ -505,19 +501,20 @@ pub(crate) fn draw_spanned_text(
             }
         }
 
-        // Batch glyphs into one `TextBlob` per distinct color.
+        // Group glyphs by `(color, font_id, font_size, font_weight)` in O(G log G) and build one
+        // `TextBlob` per distinct color in a single linear pass (0 quadratic scans).
+        glyphs.sort_unstable_by_key(|g| {
+            (g.color.to_u32(), g.font_id, g.font_size.to_bits(), g.font_weight)
+        });
         let db = font_system.db();
         SPAN_FONT_CACHE.with(|cell| {
             let mut cache = cell.borrow_mut();
-            let mut out = Vec::with_capacity(colors.len());
-            for &color in &colors {
+            let mut out = Vec::new();
+            let mut i = 0usize;
+            while i < glyphs.len() {
+                let color = glyphs[i].color;
                 let mut builder = TextBlobBuilder::new();
-                let mut i = 0usize;
-                while i < glyphs.len() {
-                    if glyphs[i].color != color {
-                        i += 1;
-                        continue;
-                    }
+                while i < glyphs.len() && glyphs[i].color == color {
                     let (fid, fs_bits, fw) = (
                         glyphs[i].font_id,
                         glyphs[i].font_size.to_bits(),

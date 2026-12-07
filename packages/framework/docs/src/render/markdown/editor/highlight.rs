@@ -1,6 +1,7 @@
 //! Single-pass O(N) inline Markdown syntax highlighter producing canonical [`TextInputSpans`]
 //! for live rich-span highlighting inside [`super::MarkdownInput`].
 
+use nativeview_abi::hash::HashMap;
 use nativeview_text_input::{TextInputSpan, TextInputSpans};
 use nativeview_ui::Theme;
 
@@ -45,13 +46,67 @@ fn parse_fence_line(line: &str) -> Option<(u8, usize, &str)> {
     Some((ch, len, rest))
 }
 
+/// Lazily built O(N) index of backtick runs on a single inline slice: maps each backtick run
+/// start byte to the next run on the same line with the exact same backtick count (`usize::MAX`
+/// when unclosed), guaranteeing O(1) lookup per opening backtick run even on adversarial inputs.
+struct BacktickIndex {
+    /// Sorted `(start_byte, run_len, next_matching_start_or_max)` entries.
+    runs: Vec<(usize, usize, usize)>,
+    cursor: usize,
+}
+
+impl BacktickIndex {
+    fn build(bytes: &[u8], from: usize) -> Self {
+        let len = bytes.len();
+        let mut runs: Vec<(usize, usize, usize)> = Vec::new();
+        let mut j = from;
+        while j < len {
+            if bytes[j] == b'`' {
+                let start = j;
+                while j < len && bytes[j] == b'`' {
+                    j += 1;
+                }
+                runs.push((start, j - start, usize::MAX));
+            } else {
+                j += 1;
+            }
+        }
+        let mut next_by_len: HashMap<usize, usize> = HashMap::default();
+        for idx in (0..runs.len()).rev() {
+            let (start, ticks, _) = runs[idx];
+            if let Some(&next_pos) = next_by_len.get(&ticks) {
+                runs[idx].2 = next_pos;
+            }
+            next_by_len.insert(ticks, start);
+        }
+        Self { runs, cursor: 0 }
+    }
+
+    #[inline]
+    fn closing_for(&mut self, open_pos: usize) -> Option<usize> {
+        while self.cursor < self.runs.len() && self.runs[self.cursor].0 < open_pos {
+            self.cursor += 1;
+        }
+        if self.cursor < self.runs.len() && self.runs[self.cursor].0 == open_pos {
+            let next = self.runs[self.cursor].2;
+            (next != usize::MAX).then_some(next)
+        } else {
+            None
+        }
+    }
+}
+
 /// Scans a single inline slice (starting at byte offset `base` in the full document) and appends
 /// strictly non-overlapping spans for inline code, bold, strikethrough, italic, links/images, and
-/// `@mentions`.
+/// `@mentions`. Guaranteed O(N) even on pathological unclosed delimiters.
 fn highlight_inline(slice: &str, base: usize, theme: &Theme, out: &mut TextInputSpans) {
     let bytes = slice.as_bytes();
     let len = bytes.len();
     let mut i = 0usize;
+    let mut backticks: Option<BacktickIndex> = None;
+    let mut no_double_star = false;
+    let mut no_double_tilde = false;
+    let mut no_single_star = false;
 
     while i < len {
         let b = bytes[i];
@@ -62,7 +117,8 @@ fn highlight_inline(slice: &str, base: usize, theme: &Theme, out: &mut TextInput
             while i + ticks < len && bytes[i + ticks] == b'`' {
                 ticks += 1;
             }
-            if let Some(close) = find_closing_backticks(bytes, i + ticks, ticks) {
+            let bt = backticks.get_or_insert_with(|| BacktickIndex::build(bytes, i));
+            if let Some(close) = bt.closing_for(i) {
                 let end = close + ticks;
                 out.push(
                     TextInputSpan::new((base + i) as u32, (base + end) as u32)
@@ -79,15 +135,18 @@ fn highlight_inline(slice: &str, base: usize, theme: &Theme, out: &mut TextInput
 
         // 2. Bold: `**...**`
         if b == b'*' && i + 1 < len && bytes[i + 1] == b'*' {
-            if let Some(close) = find_double_delim(bytes, i + 2, b'*') {
-                let end = close + 2;
-                out.push(
-                    TextInputSpan::new((base + i) as u32, (base + end) as u32)
-                        .with_color(theme.text.primary)
-                        .with_font_weight(700),
-                );
-                i = end;
-                continue;
+            if !no_double_star && i + 2 < len && !bytes[i + 2].is_ascii_whitespace() {
+                if let Some(close) = find_double_delim(bytes, i + 2, b'*') {
+                    let end = close + 2;
+                    out.push(
+                        TextInputSpan::new((base + i) as u32, (base + end) as u32)
+                            .with_color(theme.text.primary)
+                            .with_font_weight(700),
+                    );
+                    i = end;
+                    continue;
+                }
+                no_double_star = true;
             }
             i += 2;
             continue;
@@ -95,15 +154,18 @@ fn highlight_inline(slice: &str, base: usize, theme: &Theme, out: &mut TextInput
 
         // 3. Strikethrough: `~~...~~`
         if b == b'~' && i + 1 < len && bytes[i + 1] == b'~' {
-            if let Some(close) = find_double_delim(bytes, i + 2, b'~') {
-                let end = close + 2;
-                out.push(
-                    TextInputSpan::new((base + i) as u32, (base + end) as u32)
-                        .with_color(theme.text.tertiary)
-                        .strikethrough(),
-                );
-                i = end;
-                continue;
+            if !no_double_tilde && i + 2 < len && !bytes[i + 2].is_ascii_whitespace() {
+                if let Some(close) = find_double_delim(bytes, i + 2, b'~') {
+                    let end = close + 2;
+                    out.push(
+                        TextInputSpan::new((base + i) as u32, (base + end) as u32)
+                            .with_color(theme.text.tertiary)
+                            .strikethrough(),
+                    );
+                    i = end;
+                    continue;
+                }
+                no_double_tilde = true;
             }
             i += 2;
             continue;
@@ -111,15 +173,18 @@ fn highlight_inline(slice: &str, base: usize, theme: &Theme, out: &mut TextInput
 
         // 4. Italic: `*...*` (single `*`, non-whitespace opening)
         if b == b'*' && i + 1 < len && !bytes[i + 1].is_ascii_whitespace() {
-            if let Some(close) = find_single_star(bytes, i + 1) {
-                let end = close + 1;
-                out.push(
-                    TextInputSpan::new((base + i) as u32, (base + end) as u32)
-                        .with_color(theme.text.secondary)
-                        .italic(),
-                );
-                i = end;
-                continue;
+            if !no_single_star {
+                if let Some(close) = find_single_star(bytes, i + 1) {
+                    let end = close + 1;
+                    out.push(
+                        TextInputSpan::new((base + i) as u32, (base + end) as u32)
+                            .with_color(theme.text.secondary)
+                            .italic(),
+                    );
+                    i = end;
+                    continue;
+                }
+                no_single_star = true;
             }
             i += 1;
             continue;
@@ -177,25 +242,6 @@ fn highlight_inline(slice: &str, base: usize, theme: &Theme, out: &mut TextInput
         let ch_len = slice[i..].chars().next().map_or(1, char::len_utf8);
         i += ch_len;
     }
-}
-
-fn find_closing_backticks(bytes: &[u8], start: usize, ticks: usize) -> Option<usize> {
-    let len = bytes.len();
-    let mut j = start;
-    while j < len {
-        if bytes[j] == b'`' {
-            let run_start = j;
-            while j < len && bytes[j] == b'`' {
-                j += 1;
-            }
-            if j - run_start == ticks && run_start > start {
-                return Some(run_start);
-            }
-        } else {
-            j += 1;
-        }
-    }
-    None
 }
 
 fn find_double_delim(bytes: &[u8], start: usize, delim: u8) -> Option<usize> {
