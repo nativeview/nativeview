@@ -33,17 +33,27 @@ pub const IN_FLIGHT_TTL_MS: u32 = 30_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, NvAbi)]
 #[nativeview_abi(c_prefix = "NV_IMAGE_LOOKUP_")]
 pub enum NvImageLookupStatus {
+    /// No resident entry or in-flight decode exists; caller should start decoding and deliver or fail.
     Miss = 0,
+    /// Resident entry found; `user_handle`, `width`, and `height` are populated.
     Hit = 1,
+    /// Another request for the same `(url, bucket)` is currently in-flight.
     InFlight = 2,
+    /// Previous decode failed and the per-URL retry backoff window has not elapsed yet.
     FailedBackoff = 3,
+    /// Lookup arguments were null, empty, or non-finite.
     Invalid = 4,
 }
 
+/// Raw `u8` status code for [`NvImageLookupStatus::Miss`].
 pub const NV_IMAGE_LOOKUP_MISS: u8 = NvImageLookupStatus::Miss as u8;
+/// Raw `u8` status code for [`NvImageLookupStatus::Hit`].
 pub const NV_IMAGE_LOOKUP_HIT: u8 = NvImageLookupStatus::Hit as u8;
+/// Raw `u8` status code for [`NvImageLookupStatus::InFlight`].
 pub const NV_IMAGE_LOOKUP_IN_FLIGHT: u8 = NvImageLookupStatus::InFlight as u8;
+/// Raw `u8` status code for [`NvImageLookupStatus::FailedBackoff`].
 pub const NV_IMAGE_LOOKUP_FAILED_BACKOFF: u8 = NvImageLookupStatus::FailedBackoff as u8;
+/// Raw `u8` status code for [`NvImageLookupStatus::Invalid`].
 pub const NV_IMAGE_LOOKUP_INVALID: u8 = NvImageLookupStatus::Invalid as u8;
 
 nativeview_abi::abi_callbacks! {
@@ -65,18 +75,25 @@ nativeview_abi::abi_callbacks! {
 #[derive(Debug, Clone, Copy, Default, NvAbi)]
 #[nativeview_abi(size_64 = 24)]
 pub struct NvImageLookupResult {
+    /// Raw [`NvImageLookupStatus`] discriminant (`NV_IMAGE_LOOKUP_*`).
     #[nativeview_abi(offset = 0)]
     pub status: u8,
+    /// Explicit struct alignment padding (always `0`).
     #[nativeview_abi(offset = 1)]
     pub _pad0: u8,
+    /// Selected quantized decode bucket in pixels (`0` = full natural resolution).
     #[nativeview_abi(offset = 2)]
     pub bucket: u16,
+    /// Cache purge generation used to fence subsequent `deliver`/`fail`/`cancel` calls.
     #[nativeview_abi(offset = 4)]
     pub generation: u32,
+    /// Decoded image width in pixels (`0` unless `status == NV_IMAGE_LOOKUP_HIT`).
     #[nativeview_abi(offset = 8)]
     pub width: u32,
+    /// Decoded image height in pixels (`0` unless `status == NV_IMAGE_LOOKUP_HIT`).
     #[nativeview_abi(offset = 12)]
     pub height: u32,
+    /// Opaque host image handle (`0` unless `status == NV_IMAGE_LOOKUP_HIT`).
     #[nativeview_abi(offset = 16)]
     pub user_handle: usize,
 }
@@ -252,6 +269,8 @@ impl NvImageCache {
         inserted
     }
 
+    /// Marks an in-flight decode for `(url, bucket)` as failed and enters per-URL retry backoff
+    /// (fenced by `generation`).
     pub fn fail(&self, url: &[u8], bucket: u16, generation: u32, now_ms: u64) {
         if url.is_empty() {
             return;
@@ -279,6 +298,7 @@ impl NvImageCache {
         inner.end_load(&k);
     }
 
+    /// Returns the live `(entry_count, total_bytes)` footprint of the cache.
     pub fn stats(&self) -> (usize, usize) {
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         (inner.lru().len(), inner.lru().live_bytes())
@@ -424,6 +444,8 @@ impl NvImageCache {
         }
     }
 
+    /// Trims or purges cached host image handles in response to OS memory pressure `level`,
+    /// invoking `evict_cb` outside the cache mutex for every evicted handle.
     pub fn trim(&self, level: MemoryPressureLevel) {
         let mut evicted = Vec::new();
         {

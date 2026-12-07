@@ -2,7 +2,7 @@
 //! - Apple (macOS `NSPasteboard` / iOS `UIPasteboard`): canonical `core.m`
 //! - Windows (`CF_UNICODETEXT`, `HTML Format`, `Rich Text Format`): canonical hardened `core.c`
 //! - Linux: native Wayland (`wl_data_device_manager`) + X11 (`x11rb` ICCCM/`INCR`)
-//! - Other targets (WASM/Android native crate): honest [`ServiceError::Unsupported`].
+//! - Other targets (WASM/Android native crate): honest [`ServiceError::Unsupported`](nativeview_host_services::ServiceError::Unsupported).
 
 use core::ffi::c_void;
 use std::sync::Arc;
@@ -53,6 +53,7 @@ impl Default for NativeClipboard {
 }
 
 impl NativeClipboard {
+    /// Creates a new [`NativeClipboard`] handle bound to the current OS clipboard backend.
     pub fn new() -> Self {
         Self {
             #[cfg(target_os = "linux")]
@@ -63,7 +64,7 @@ impl NativeClipboard {
     /// Binds a live OS display handle (used on Linux Wayland/X11; no-op on macOS/iOS/Windows).
     ///
     /// # Safety
-    /// When `handle` is [`NativeDisplayHandle::Wayland(ptr)`], `ptr` must be a valid `wl_display*`
+    /// When `handle` is [`NativeDisplayHandle::Wayland`], its `ptr` must be a valid `wl_display*`
     /// that stays alive until [`Self::detach_display`] is called or `self` is dropped.
     pub unsafe fn bind_display_handle(&self, handle: NativeDisplayHandle) {
         #[cfg(target_os = "linux")]

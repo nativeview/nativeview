@@ -1,21 +1,99 @@
-//! Clipboard capability (`NV_MOD_CLIPBOARD_SERVICE_ID`) backed by `src/spec.rs`.
+//! Cross-platform clipboard capability module for **Native View Engine**.
 //!
-//! Supports lock-free single-binary [`ServiceSlots`](nativeview_host_services::ServiceSlots) dispatch
-//! (`SLOT_CLIPBOARD`), wire-free Direct-First C-ABI ops ([`NvModClipboardHostOps`] /
-//! [`DirectClipboardClient`]), and generated `ByteTransport` remote forwarding (`spec::wire`).
+//! `nativeview-clipboard` provides a single-source clipboard contract (`NV_MOD_CLIPBOARD_SERVICE_ID`)
+//! supporting plain UTF-8 text, rich multi-format text (HTML + RTF + plain text), PNG images, and
+//! file-path lists across macOS (`NSPasteboard`), iOS (`UIPasteboard`), Windows (`CF_UNICODETEXT` /
+//! `HTML Format` / `Rich Text Format`), Linux (native Wayland `wl_data_device_manager` and X11
+//! ICCCM/`INCR`), Android, and Web.
+//!
+//! Every write is validated once in Rust by [`ClipboardRules`] (embedded NUL rejection, PNG
+//! signature and 64 MiB cap, file-list bounds) before reaching any OS leaf or in-process backend.
+//! Dispatch runs lock-free in-process via [`ServiceSlots`](nativeview_host_services::ServiceSlots)
+//! (`SLOT_CLIPBOARD`), wire-free over C ABI via [`NvModClipboardHostOps`] /
+//! [`DirectClipboardClient`], or remotely over generated `spec::wire` codecs.
+//!
+//! ![Native View Engine Platform Host Module](https://nativeview.org/assets/docs/module-platform-host.svg)
+//!
+//! ## Quick Start
+//!
+//! Use [`MemoryClipboard`] for deterministic in-process or headless testing, or wrap any OS
+//! backend in [`FallbackClipboard`] so unsupported environments degrade gracefully:
+//!
+//! ```rust
+//! use nativeview_clipboard::{
+//!     ClipboardBackend, ClipboardFormat, MemoryClipboard, RichClipboardPayload,
+//! };
+//!
+//! let clipboard = MemoryClipboard::new();
+//! clipboard.write_text("Hello, Native View!").unwrap();
+//! assert!(clipboard.has_text().unwrap());
+//! assert_eq!(clipboard.read_text().unwrap().as_deref(), Some("Hello, Native View!"));
+//!
+//! // Multi-format rich payloads expose per-format presence queries.
+//! clipboard
+//!     .write_rich(RichClipboardPayload {
+//!         plain_text: Some("Bold".into()),
+//!         html: Some("<b>Bold</b>".into()),
+//!         rtf: None,
+//!     })
+//!     .unwrap();
+//! assert!(clipboard.has_format(ClipboardFormat::Html).unwrap());
+//! assert!(!clipboard.has_format(ClipboardFormat::Rtf).unwrap());
+//! ```
+//!
+//! Validation helpers and Windows `CF_HTML` framing are pure Rust and work on every target:
+//!
+//! ```rust
+//! use nativeview_clipboard::cf_html::{decode_cf_html, encode_cf_html};
+//! use nativeview_clipboard::validate_clipboard_text;
+//!
+//! assert!(validate_clipboard_text("UTF-8 café 🚀").is_ok());
+//! assert!(validate_clipboard_text("bad\0nul").is_err());
+//!
+//! let framed = encode_cf_html("<strong>Hi</strong>").unwrap();
+//! assert_eq!(decode_cf_html(framed.as_bytes()).unwrap(), "<strong>Hi</strong>");
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Description |
+//! | :--- | :---: | :--- |
+//! | `spec` | Yes | Hybrid C ABI / wire spec types ([`spec`]), validation [`contract`], [`MemoryClipboard`], [`FallbackClipboard`], and portable `CF_HTML` / Linux MIME helpers. |
+//! | `native` | No | Opt-in native OS clipboard cores (Apple AppKit/UIKit, Win32, Linux Wayland/X11) and `NativeClipboard` / `NativeDisplayHandle` / `NativeDisplayGuard`. Leave disabled in hot-reloaded app dylibs so only the host process links the OS core. |
+//!
+//! ## Key Types & Modules
+//!
+//! - [`ClipboardBackend`] / [`ClipboardAsyncBackend`] — Core sync and async traits implemented by
+//!   [`MemoryClipboard`], [`FallbackClipboard`], and (with `native`) `NativeClipboard`.
+//! - [`ClipboardService`] / [`DirectClipboardClient`] — `ServiceSlots` and Direct-First C ABI
+//!   clients sharing the generated [`spec`] contract.
+//! - [`ClipboardRules`] / [`contract`] — Single-source write validators and conformance vectors.
+//! - [`cf_html`] — RFC-compliant Windows `CF_HTML` header encoder/decoder.
+//! - [`linux_proto`] / [`linux_uri_list`] — Portable Wayland/X11 MIME negotiation, `INCR` chunk
+//!   assembly, and `text/uri-list` encoding tested on every OS.
+//! - [`spec`] — Generated `#[nativeview_hybrid_spec]` ABI tables, method IDs, and wire codecs.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
+/// Windows `CF_HTML` (`HTML Format`) header encoder and fragment extractor.
 pub mod cf_html;
+/// Shared clipboard validation rules, size caps, and conformance test vectors.
 pub mod contract;
+/// Generated hybrid C ABI, Direct-First host ops, and wire codec specification.
 pub mod spec;
 mod linux;
+/// Portable Linux Wayland/X11 MIME negotiation, `INCR` chunk assembly, and serial tracking.
 pub use linux::proto as linux_proto;
+/// Portable `text/uri-list` (RFC 2483) encoder and decoder for clipboard file lists.
 pub use linux::uri_list as linux_uri_list;
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 mod apple;
 #[cfg(all(feature = "native", target_os = "windows"))]
 mod windows;
+/// Native OS clipboard backends (`NSPasteboard` / `UIPasteboard`, Win32, Wayland, X11).
 #[cfg(feature = "native")]
 pub mod native;
 
@@ -38,24 +116,43 @@ use nativeview_host_services::{ServiceSlot, ServiceSlotId, SLOT_CLIPBOARD};
 #[cfg(feature = "native")]
 pub use native::{NativeClipboard, NativeDisplayGuard, NativeDisplayHandle};
 
+/// Spec method ID for synchronous plain-text clipboard read.
 pub const METHOD_READ_TEXT: u32 = spec::NV_MOD_CLIPBOARD_METHOD_READ_TEXT;
+/// Spec method ID for asynchronous plain-text clipboard read.
 pub const METHOD_READ_TEXT_ASYNC: u32 = spec::NV_MOD_CLIPBOARD_METHOD_READ_TEXT_ASYNC;
+/// Spec method ID for synchronous plain-text clipboard write.
 pub const METHOD_WRITE_TEXT: u32 = spec::NV_MOD_CLIPBOARD_METHOD_WRITE_TEXT;
+/// Spec method ID for asynchronous plain-text clipboard write.
 pub const METHOD_WRITE_TEXT_ASYNC: u32 = spec::NV_MOD_CLIPBOARD_METHOD_WRITE_TEXT_ASYNC;
+/// Spec method ID for checking whether non-empty text is present on the clipboard.
 pub const METHOD_HAS_TEXT: u32 = spec::NV_MOD_CLIPBOARD_METHOD_HAS_TEXT;
+/// Spec method ID for clearing the clipboard.
 pub const METHOD_CLEAR: u32 = spec::NV_MOD_CLIPBOARD_METHOD_CLEAR;
+/// Spec method ID for synchronous rich multi-format clipboard read.
 pub const METHOD_READ_RICH: u32 = spec::NV_MOD_CLIPBOARD_METHOD_READ_RICH;
+/// Spec method ID for synchronous rich multi-format clipboard write.
 pub const METHOD_WRITE_RICH: u32 = spec::NV_MOD_CLIPBOARD_METHOD_WRITE_RICH;
+/// Spec method ID for checking whether a specific [`ClipboardFormat`] is available.
 pub const METHOD_HAS_FORMAT: u32 = spec::NV_MOD_CLIPBOARD_METHOD_HAS_FORMAT;
+/// Spec method ID for asynchronous rich multi-format clipboard read.
 pub const METHOD_READ_RICH_ASYNC: u32 = spec::NV_MOD_CLIPBOARD_METHOD_READ_RICH_ASYNC;
+/// Spec method ID for asynchronous rich multi-format clipboard write.
 pub const METHOD_WRITE_RICH_ASYNC: u32 = spec::NV_MOD_CLIPBOARD_METHOD_WRITE_RICH_ASYNC;
+/// Spec method ID for synchronous PNG image clipboard read.
 pub const METHOD_READ_IMAGE_PNG: u32 = spec::NV_MOD_CLIPBOARD_METHOD_READ_IMAGE_PNG;
+/// Spec method ID for synchronous PNG image clipboard write.
 pub const METHOD_WRITE_IMAGE_PNG: u32 = spec::NV_MOD_CLIPBOARD_METHOD_WRITE_IMAGE_PNG;
+/// Spec method ID for asynchronous PNG image clipboard read.
 pub const METHOD_READ_IMAGE_PNG_ASYNC: u32 = spec::NV_MOD_CLIPBOARD_METHOD_READ_IMAGE_PNG_ASYNC;
+/// Spec method ID for asynchronous PNG image clipboard write.
 pub const METHOD_WRITE_IMAGE_PNG_ASYNC: u32 = spec::NV_MOD_CLIPBOARD_METHOD_WRITE_IMAGE_PNG_ASYNC;
+/// Spec method ID for synchronous file-list clipboard read.
 pub const METHOD_READ_FILES: u32 = spec::NV_MOD_CLIPBOARD_METHOD_READ_FILES;
+/// Spec method ID for synchronous file-list clipboard write.
 pub const METHOD_WRITE_FILES: u32 = spec::NV_MOD_CLIPBOARD_METHOD_WRITE_FILES;
+/// Spec method ID for asynchronous file-list clipboard read.
 pub const METHOD_READ_FILES_ASYNC: u32 = spec::NV_MOD_CLIPBOARD_METHOD_READ_FILES_ASYNC;
+/// Spec method ID for asynchronous file-list clipboard write.
 pub const METHOD_WRITE_FILES_ASYNC: u32 = spec::NV_MOD_CLIPBOARD_METHOD_WRITE_FILES_ASYNC;
 
 /// Wraps a [`ClipboardBackend`] with an in-process [`MemoryClipboard`] fallback whenever the
@@ -67,6 +164,8 @@ pub struct FallbackClipboard<B> {
 }
 
 impl<B> FallbackClipboard<B> {
+    /// Creates a [`FallbackClipboard`] delegating to `backend` and falling back to an empty
+    /// [`MemoryClipboard`] when `backend` returns [`NvModStatus::Unsupported`].
     pub fn new(backend: B) -> Self {
         Self {
             backend,
@@ -196,10 +295,12 @@ pub struct MemoryClipboard {
 }
 
 impl MemoryClipboard {
+    /// Creates an empty in-memory clipboard.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Returns the stored plain-text representation, if the clipboard currently holds text/rich data.
     pub fn text(&self) -> Option<String> {
         match &*self.state.lock().unwrap_or_else(|e| e.into_inner()) {
             MemoryClipboardState::Rich(p) => p.plain_text.clone(),
@@ -207,6 +308,7 @@ impl MemoryClipboard {
         }
     }
 
+    /// Directly replaces the clipboard contents with plain text, or clears it when `None`.
     pub fn set_text(&self, text: Option<String>) {
         *self.state.lock().unwrap_or_else(|e| e.into_inner()) = match text {
             Some(t) => MemoryClipboardState::Rich(RichClipboardPayload {
@@ -218,6 +320,7 @@ impl MemoryClipboard {
         };
     }
 
+    /// Returns the stored [`RichClipboardPayload`], if any.
     pub fn rich(&self) -> Option<RichClipboardPayload> {
         match &*self.state.lock().unwrap_or_else(|e| e.into_inner()) {
             MemoryClipboardState::Rich(p) => Some(p.clone()),
@@ -225,6 +328,7 @@ impl MemoryClipboard {
         }
     }
 
+    /// Directly replaces the clipboard contents with a rich payload, or clears it when `None`.
     pub fn set_rich(&self, payload: Option<RichClipboardPayload>) {
         *self.state.lock().unwrap_or_else(|e| e.into_inner()) = match payload {
             Some(p) => MemoryClipboardState::Rich(p),
@@ -232,6 +336,7 @@ impl MemoryClipboard {
         };
     }
 
+    /// Returns the stored PNG image bytes, if the clipboard currently holds an image.
     pub fn image_png(&self) -> Option<Vec<u8>> {
         match &*self.state.lock().unwrap_or_else(|e| e.into_inner()) {
             MemoryClipboardState::ImagePng(b) => Some(b.clone()),
@@ -239,6 +344,7 @@ impl MemoryClipboard {
         }
     }
 
+    /// Returns the stored file paths, if the clipboard currently holds a file list.
     pub fn files(&self) -> Option<Vec<String>> {
         match &*self.state.lock().unwrap_or_else(|e| e.into_inner()) {
             MemoryClipboardState::FileList(f) => Some(f.clone()),

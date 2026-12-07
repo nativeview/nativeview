@@ -1,7 +1,7 @@
 //! Image resource pipeline on the [`nativeview_resources`] seams: [`PngResourceDecoder`] and
 //! [`ImageDecodeParams`], the [`DataUriAssetSource`] / [`RegisteredBytesAssetSource`] sources, the
-//! process-wide image decoder chain ([`image_decoders`]), and [`ImagePipeline`] (per-cache chains
-//! consulted before the process-wide [`AssetSourceChain::global`] and [`image_decoders`]).
+//! process-wide image decoder chain ([`image_decoders`]), and per-cache pipelines consulted before
+//! the process-wide [`nativeview_resources::AssetSourceChain::global`] and [`image_decoders`].
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -24,7 +24,7 @@ pub type ImageDecoder = dyn ResourceDecoder<DecodedImage, ImageDecodeParams, Ima
 /// An ordered chain of [`ImageDecoder`]s.
 pub type ImageDecoderChain = DecoderChain<DecodedImage, ImageDecodeParams, ImageDecodeError>;
 
-/// Parameters passed to [`ResourceDecoder<DecodedImage, ImageDecodeParams>`].
+/// Parameters passed to [`ResourceDecoder`] implementations decoding [`DecodedImage`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ImageDecodeParams {
     /// Target maximum edge in pixels (`None` or `Some(0)` decodes at full natural resolution).

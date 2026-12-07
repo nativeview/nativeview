@@ -18,7 +18,9 @@ pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 /// Image source payload: either a URL/URI string or inline encoded image bytes (PNG/WebP/JPEG).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageSrc {
+    /// URI or URL string (e.g. `https://...`, `file://...`, `data:image/...`, or `asset://...`).
     Url(String),
+    /// Inline encoded image bytes (PNG, WebP, JPEG, etc.), capped at [`MAX_IMAGE_BYTES`].
     EncodedBytes(Arc<[u8]>),
 }
 
@@ -39,11 +41,14 @@ impl From<&str> for ImageSrc {
 /// Zero-copy borrowed view over flat [`ImageSrc`] words (`[tag, byte_len, payload_words...]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageSrcView<'a> {
+    /// Borrowed UTF-8 URL/URI string stored in the resource arena.
     Url(&'a str),
+    /// Borrowed inline encoded image byte slice stored in the resource arena.
     EncodedBytes(&'a [u8]),
 }
 
 impl ImageSrcView<'_> {
+    /// Clones the borrowed view into an owned [`ImageSrc`].
     pub fn to_owned(self) -> ImageSrc {
         match self {
             Self::Url(u) => ImageSrc::Url(u.to_owned()),
@@ -107,12 +112,16 @@ impl FlatResource for ImageSrc {
 #[derive(NvTable)]
 #[nv_table(name = "nv.image", storage = "sparse", flags = "publish | no_inline_context", priority = 50)]
 pub struct Image {
+    /// Image source flat resource (`nv.res.image_src`).
     #[effect(realize, paint, measure)]
     pub src: Res<ImageSrc>,
+    /// Accessible alternative text describing the image.
     #[effect(semantics)]
     pub alt: Str,
+    /// Object-fit placement mode ([`ImageFit`]).
     #[effect(paint)]
     pub fit: ImageFit,
+    /// Texture / pixel resampling filter mode ([`ImageSampling`]).
     #[effect(paint)]
     #[default(ImageSampling::Auto)]
     pub sampling: ImageSampling,

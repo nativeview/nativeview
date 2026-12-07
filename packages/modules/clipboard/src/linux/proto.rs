@@ -121,18 +121,28 @@ pub fn payload_for_mime<'a>(payload: &'a RichClipboardPayload, mime: &str) -> Op
 /// Unified locally-owned Linux clipboard payload shared by both Wayland and X11 workers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinuxClipboardData {
+    /// Multi-format text payload (`plain_text`, `html`, and/or `rtf`).
     Rich(RichClipboardPayload),
+    /// Encoded PNG image bytes.
     ImagePng(Vec<u8>),
-    FileList { paths: Vec<String>, uri_list: Vec<u8> },
+    /// Local file list paired with its pre-encoded RFC 2483 `text/uri-list` payload.
+    FileList {
+        /// Validated file paths or `file://` URIs.
+        paths: Vec<String>,
+        /// Encoded `text/uri-list` bytes served to Wayland/X11 peers.
+        uri_list: Vec<u8>,
+    },
 }
 
 impl LinuxClipboardData {
+    /// Constructs a [`LinuxClipboardData::FileList`] with pre-encoded `text/uri-list` bytes.
     #[must_use]
     pub fn file_list(paths: Vec<String>) -> Self {
         let uri_list = encode_uri_list(&paths);
         Self::FileList { paths, uri_list }
     }
 
+    /// Returns the MIME types to advertise for this clipboard payload.
     #[must_use]
     pub fn offered_mimes(&self) -> Vec<&'static str> {
         match self {
@@ -142,6 +152,7 @@ impl LinuxClipboardData {
         }
     }
 
+    /// Returns `true` if this payload can serve `format`.
     #[must_use]
     pub fn has_format(&self, format: ClipboardFormat) -> bool {
         match self {
@@ -151,6 +162,7 @@ impl LinuxClipboardData {
         }
     }
 
+    /// Returns the serialized bytes to send for `format`, if present in this payload.
     #[must_use]
     pub fn bytes_for_format(&self, format: ClipboardFormat) -> Option<&[u8]> {
         match (self, format) {
@@ -163,6 +175,7 @@ impl LinuxClipboardData {
         }
     }
 
+    /// Returns the serialized bytes matching a requested MIME type, if supported and present.
     #[must_use]
     pub fn bytes_for_mime(&self, mime: &str) -> Option<&[u8]> {
         self.bytes_for_format(format_for_mime(mime)?)
@@ -211,6 +224,8 @@ pub struct IncrAssembler {
 }
 
 impl IncrAssembler {
+    /// Creates an assembler pre-allocating up to `min(size_hint, max_bytes, 1 MiB)` and enforcing
+    /// a hard upper bound of `max_bytes`.
     #[must_use]
     pub fn with_hint(size_hint: usize, max_bytes: usize) -> Self {
         let cap = size_hint.min(max_bytes).min(1024 * 1024);
@@ -241,11 +256,13 @@ impl IncrAssembler {
         Ok(false)
     }
 
+    /// Returns `true` once the terminating empty `INCR` chunk has been received.
     #[must_use]
     pub fn is_done(&self) -> bool {
         self.done
     }
 
+    /// Consumes the assembler and returns the accumulated payload bytes.
     #[must_use]
     pub fn into_bytes(self) -> Vec<u8> {
         self.buf
@@ -273,18 +290,21 @@ pub struct WaylandSerialTracker {
 }
 
 impl WaylandSerialTracker {
+    /// Records the latest Wayland seat input serial.
     #[inline]
     pub fn record(&mut self, serial: u32) {
         self.latest = serial;
         self.has_serial = true;
     }
 
+    /// Returns the most recently recorded serial (`0` if none has been recorded yet).
     #[inline]
     #[must_use]
     pub const fn latest(&self) -> u32 {
         self.latest
     }
 
+    /// Returns `true` once at least one Wayland seat input serial has been recorded.
     #[inline]
     #[must_use]
     pub const fn has_serial(&self) -> bool {

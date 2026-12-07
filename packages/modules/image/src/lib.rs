@@ -1,17 +1,105 @@
-//! Standalone NV image capability module: `nv.image` table, `nv.res.image_src` flat resource,
-//! `IMAGE_CACHE_POLICY`, pure-Rust bounded LRU image cache + PNG/data-URI decoders, pluggable
-//! [`nativeview_resources::ResourceDecoder`] / [`nativeview_resources::AssetSource`] chains, and
-//! `nv_image_cache_*` C ABI.
+//! Standalone image capability module for **Native View Engine**.
+//!
+//! `nativeview-image` brings together the `nv.image` scene table ([`Image`]), the zero-copy
+//! `nv.res.image_src` flat resource ([`ImageSrc`] / [`ImageSrcView`]), quantized decode policy
+//! ([`IMAGE_CACHE_POLICY`]), a thread-safe bounded LRU [`ImageCache`] with a pure-Rust streaming
+//! downscaling PNG decoder and `data:`/`file://` loaders, pluggable
+//! [`nativeview_resources::AssetSource`] and [`nativeview_resources::ResourceDecoder`] chains, and
+//! the `nv_image_cache_*` C ABI ([`c_api`]) shared with Apple, GTK, Qt, Windows, Android, and
+//! Flutter hosts.
+//!
+//! ![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//!
+//! ## Quick Start
+//!
+//! Encode or decode a PNG and store it in an [`ImageCache`]:
+//!
+//! ```rust
+//! use nativeview_image::{encode_rgba_png, ImageCache};
+//!
+//! // Encode a 2x2 opaque blue RGBA image into a PNG byte stream.
+//! let rgba = [0x22u8, 0x66, 0xEE, 0xFF].repeat(4);
+//! let png = encode_rgba_png(2, 2, &rgba).unwrap();
+//!
+//! let cache = ImageCache::new(32, 8 * 1024 * 1024);
+//! let key = cache.register_png_bytes(&png).unwrap();
+//! let decoded = cache.get(&key).expect("cached image");
+//! assert_eq!((decoded.width(), decoded.height()), (2, 2));
+//! assert_eq!(decoded.pixel_clamped(0, 0).b, 0xEE);
+//! ```
+//!
+//! Store image metadata directly in a [`nativeview_store::NodeStore`] using the 7-word [`Image`]
+//! table and read back [`ImageSrc`] with zero allocations:
+//!
+//! ```rust
+//! use nativeview_image::{read_image_src, Image, ImageFit, ImageSrc, ImageSrcView};
+//! use nativeview_store::{ChangeSet, NodeId, NodeStore};
+//!
+//! let mut store = NodeStore::new();
+//! let mut changes = ChangeSet::default();
+//! let node = {
+//!     let mut tx = store.tx();
+//!     let n = tx.create();
+//!     tx.set_children(NodeId::ROOT, &[n]);
+//!     let src = ImageSrc::from("https://nativeview.org/assets/docs/logo.svg");
+//!     tx.edit::<Image>(n)
+//!         .src(Some(&src))
+//!         .alt("Native View logo")
+//!         .fit(ImageFit::Contain)
+//!         .intrinsic_width(Some(128))
+//!         .intrinsic_height(Some(128));
+//!     tx.commit_into(&mut changes);
+//!     n
+//! };
+//!
+//! let row = store.try_row::<Image>(node).unwrap();
+//! assert_eq!(row.alt(), "Native View logo");
+//! assert_eq!(
+//!     read_image_src(&store, row.src()),
+//!     Some(ImageSrcView::Url("https://nativeview.org/assets/docs/logo.svg")),
+//! );
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Description |
+//! | :--- | :---: | :--- |
+//! | `c-api` | No | Exports `#[unsafe(no_mangle)]` `nv_image_cache_*` C ABI symbols in [`c_api`] for native C++/Swift/Java/Dart hosts. Leave disabled in app dylibs. |
+//! | `layout` | No | Enables `layout_hooks::ImageMeasureHook` for intrinsic replaced-element sizing in `nativeview-layout`. |
+//!
+//! ## Key Types & Modules
+//!
+//! - [`table`] — [`Image`] (`nv.image`) word table, [`ImageSrc`] / [`ImageSrcView`] flat resource,
+//!   and [`read_image_src`].
+//! - [`cache`] — [`ImageCache`], [`DecodedImage`], [`ImageSlotHandle`], [`ImageLookup`],
+//!   [`DecodeMode`], pure-Rust streaming PNG encoder/decoder, and `data:`/`file://` URI decoding.
+//! - [`loader`] — Pluggable [`image_decoders`] chain, [`PngResourceDecoder`],
+//!   [`DataUriAssetSource`], and [`RegisteredBytesAssetSource`].
+//! - [`policy`] — Shared [`IMAGE_CACHE_POLICY`], quantized [`IMAGE_DECODE_BUCKETS`], and bucket
+//!   selection math.
+//! - [`c_api`] — Inbound `nv_image_cache_*` C ABI policy engine ([`c_api::NvImageCache`]) for
+//!   native platform hosts.
+//! - [`drag`] — [`ImageDragContributor`] for dragging URL-backed or `alt`-text image nodes.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
+/// Inbound `nv_image_cache_*` C ABI exposing the shared LRU image cache policy to native hosts.
 pub mod c_api;
+/// Thread-safe bounded LRU [`ImageCache`], streaming PNG codec, and `data:`/`file://` loaders.
 pub mod cache;
+/// Drag-and-drop payload contributor for [`Image`] (`nv.image`) nodes.
 pub mod drag;
+/// Opt-in intrinsic replaced-element measure hook (`ImageMeasureHook`) for `nativeview-layout`.
 #[cfg(feature = "layout")]
 pub mod layout_hooks;
+/// Pluggable image asset-source and decoder chains built on `nativeview-resources`.
 pub mod loader;
+/// Shared quantization buckets, retry backoff, and cache policy constants.
 pub mod policy;
+/// `nv.image` sparse word table and `nv.res.image_src` zero-copy flat resource.
 pub mod table;
 
 pub use drag::{register_image_drag_contributor, ImageDragContributor};

@@ -82,13 +82,17 @@ pub enum DecodeMode {
 pub enum ImageLookup {
     /// A live resident image satisfying the request (exact or within hysteresis window).
     Hit {
+        /// Dense cache slot handle for lock-free warm-frame liveness checks, if cached in a slot.
         handle: Option<ImageSlotHandle>,
+        /// Resident decoded RGBA image buffer.
         image: Arc<DecodedImage>,
+        /// `true` when the resident bucket matches the requested bucket exactly (vs hysteresis reuse).
         exact: bool,
     },
     /// An off-thread decode was enqueued (or is already in-flight); `placeholder` holds any
     /// smaller resident bucket that can be drawn immediately without a blank flash.
     Pending {
+        /// Optional lower-resolution resident bucket to draw while the target decode finishes.
         placeholder: Option<(Option<ImageSlotHandle>, Arc<DecodedImage>)>,
     },
     /// Source is empty, malformed, or unsupported.
@@ -112,13 +116,13 @@ impl ImageSlot {
     }
 }
 
-/// Compact 16-byte `Copy` handle referencing a quantized decoded image slot in [`ImageCache`]
-/// without pinning `Arc<DecodedImage>`. Warm frames validate liveness in one lock-free `Acquire`
-/// load on the per-slot atomic `decoded_id` table plus an inline [`Self::satisfies`] bucket check.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct DecodedImageId(u64);
 
+/// Compact 16-byte `Copy` handle referencing a quantized decoded image slot in [`ImageCache`]
+/// without pinning `Arc<DecodedImage>`. Warm frames validate liveness in one lock-free `Acquire`
+/// load on the per-slot atomic `decoded_id` table plus an inline [`Self::satisfies`] bucket check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ImageSlotHandle {
     slot: ImageSlot,
@@ -149,26 +153,32 @@ impl ImageSlotHandle {
         }
     }
 
+    /// Returns the dense [`ImageSlot`] index inside [`ImageCache`].
     #[inline]
     pub const fn slot(self) -> ImageSlot {
         self.slot
     }
 
+    /// Returns the quantized bucket edge in pixels (`0` for natural resolution).
     #[inline]
     pub const fn bucket_px(self) -> u16 {
         self.bucket_px
     }
 
+    /// Returns raw handle flags (e.g. [`IMAGE_HANDLE_FLAG_NATURAL_SIZE`]).
     #[inline]
     pub const fn flags(self) -> u16 {
         self.flags
     }
 
+    /// Returns `true` if the referenced decoded image is at full natural resolution.
     #[inline]
     pub const fn is_natural_size(self) -> bool {
         (self.flags & IMAGE_HANDLE_FLAG_NATURAL_SIZE) != 0
     }
 
+    /// Returns the unique monotonic decoded-image generation ID validated by
+    /// [`ImageCache::is_handle_live`].
     #[inline]
     pub const fn decoded_id(self) -> u64 {
         self.decoded_id.0
@@ -222,6 +232,7 @@ pub fn format_encoded_bytes_key<'a>(bytes: &[u8], buf: &'a mut [u8; 48]) -> &'a 
 
 static SHARED_IMAGE_CACHE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// Acquires a process-wide mutex to serialize tests that mutate [`ImageCache::shared`].
 pub fn lock_shared_image_cache() -> std::sync::MutexGuard<'static, ()> {
     SHARED_IMAGE_CACHE_TEST_LOCK
         .lock()
@@ -267,36 +278,43 @@ impl PartialEq for DecodedImage {
 impl Eq for DecodedImage {}
 
 impl DecodedImage {
+    /// Returns the unique process-wide non-zero identifier of this decoded image instance.
     #[inline]
     pub const fn id(&self) -> u64 {
         self.id
     }
 
+    /// Returns the decoded buffer width in pixels.
     #[inline]
     pub const fn width(&self) -> u32 {
         self.width
     }
 
+    /// Returns the decoded buffer height in pixels.
     #[inline]
     pub const fn height(&self) -> u32 {
         self.height
     }
 
+    /// Returns the original source image width in pixels prior to any streaming downscale.
     #[inline]
     pub const fn natural_width(&self) -> u32 {
         self.natural_width
     }
 
+    /// Returns the original source image height in pixels prior to any streaming downscale.
     #[inline]
     pub const fn natural_height(&self) -> u32 {
         self.natural_height
     }
 
+    /// Returns `true` when the decoded buffer dimensions equal `(natural_width, natural_height)`.
     #[inline]
     pub const fn is_natural_size(&self) -> bool {
         self.width == self.natural_width && self.height == self.natural_height
     }
 
+    /// Returns the tightly packed straight-alpha RGBA8888 pixel buffer (`width * height * 4` bytes).
     #[inline]
     pub fn rgba(&self) -> &[u8] {
         &self.rgba
@@ -342,11 +360,13 @@ impl DecodedImage {
         })
     }
 
+    /// Returns the decoded RGBA byte length (`width * height * 4`).
     #[inline]
     pub fn byte_len(&self) -> usize {
         self.rgba.len()
     }
 
+    /// Reads the pixel at `(x, y)`, clamping coordinates to `[0, width - 1] × [0, height - 1]`.
     #[inline]
     pub fn pixel_clamped(&self, x: i32, y: i32) -> ColorRgba {
         if self.width == 0 || self.height == 0 {
@@ -370,11 +390,14 @@ impl DecodedImage {
         ColorRgba::rgba(px[0], px[1], px[2], px[3])
     }
 
+    /// Samples the image at continuous pixel coordinates `(sx, sy)` using nearest-neighbor filtering.
     #[inline]
     pub fn sample_nearest(&self, sx: f32, sy: f32) -> ColorRgba {
         self.pixel_clamped(sx.floor() as i32, sy.floor() as i32)
     }
 
+    /// Samples the image at continuous pixel coordinates `(sx, sy)` using premultiplied-alpha
+    /// bilinear filtering.
     #[inline]
     pub fn sample_bilinear(&self, sx: f32, sy: f32) -> ColorRgba {
         let px = sx - 0.5;
@@ -434,12 +457,28 @@ impl DecodedImage {
 /// Errors returned while decoding or registering an image in [`ImageCache`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImageDecodeError {
+    /// Input `data:` URI is missing its separator or required metadata.
     InvalidDataUri,
+    /// Base64 payload could not be decoded.
     InvalidBase64,
+    /// No registered asset source or decoder supports the image format/scheme.
     UnsupportedFormat(String),
+    /// PNG stream violated RFC 2083 framing, CRC, zlib, or filter invariants.
     InvalidPng(String),
-    DimensionsOutOfBounds { width: u32, height: u32 },
-    RawBufferLengthMismatch { expected: usize, actual: usize },
+    /// Image dimensions are zero, exceed [`MAX_IMAGE_DIMENSION`], or exceed [`MAX_DECODED_IMAGE_BYTES`].
+    DimensionsOutOfBounds {
+        /// Reported or requested width in pixels.
+        width: u32,
+        /// Reported or requested height in pixels.
+        height: u32,
+    },
+    /// Raw RGBA buffer length did not match `width * height * 4`.
+    RawBufferLengthMismatch {
+        /// Expected byte length (`width * height * 4`).
+        expected: usize,
+        /// Actual byte length supplied.
+        actual: usize,
+    },
     /// An [`nativeview_resources::AssetSource`] failed to load the source bytes.
     Asset(AssetError),
     /// A registered decoder panicked (contained; the source enters the failure backoff).
@@ -474,6 +513,8 @@ impl fmt::Display for ImageDecodeError {
 
 impl std::error::Error for ImageDecodeError {}
 
+/// Validates `(width, height)` against [`MAX_IMAGE_DIMENSION`] and [`MAX_DECODED_IMAGE_BYTES`],
+/// returning the exact RGBA8888 byte length (`width * height * 4`).
 pub fn checked_rgba_len(width: u32, height: u32) -> Result<usize, ImageDecodeError> {
     if width == 0 || height == 0 || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {
         return Err(ImageDecodeError::DimensionsOutOfBounds { width, height });

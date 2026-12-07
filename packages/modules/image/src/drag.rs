@@ -1,4 +1,5 @@
-//! [`DragPayloadContributor`] for [`Image`] (`nv.image`) nodes.
+//! [`DragPayloadContributor`](nativeview_engine::drag::DragPayloadContributor) for
+//! [`Image`](crate::Image) (`nv.image`) nodes.
 
 use std::sync::Arc;
 

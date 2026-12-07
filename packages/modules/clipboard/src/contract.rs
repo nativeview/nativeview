@@ -2,7 +2,7 @@
 //!
 //! - **Write validation** ([`validate_clipboard_text`]): UTF-8 text is accepted for any length
 //!   (including empty `""` and >256 KiB payloads), except embedded NUL bytes (`'\0'`), which are
-//!   rejected with [`ServiceError::InvalidArg`] (`NV_MOD_INVALID_ARG`) so C-string / Win32
+//!   rejected with [`ServiceError::InvalidArg`](nativeview_host_services::ServiceError::InvalidArg) (`NV_MOD_INVALID_ARG`) so C-string / Win32
 //!   `CF_UNICODETEXT` / GTK4 / Apple / Android / Web leaves share identical semantics without
 //!   silent truncation.
 //! - **Presence semantics** ([`has_non_empty_text`]): `has_text` reports `true` only for
@@ -232,7 +232,9 @@ pub fn payload_has_format(payload: Option<&RichClipboardPayload>, format: Clipbo
 /// Conformance test vector for [`validate_clipboard_text`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextValidationVector {
+    /// Candidate clipboard text input.
     pub input: String,
+    /// Whether [`validate_clipboard_text`] must accept `input`.
     pub accepted: bool,
 }
 

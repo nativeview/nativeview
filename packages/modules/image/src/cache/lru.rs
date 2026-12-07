@@ -1,7 +1,9 @@
 //! Thread-safe quantized bounded LRU image cache backed by [`nativeview_store::lru::SlabLru`] with
 //! O(1) zero-allocation touch, lock-free per-slot handle validation, CLOCK second-chance recency,
 //! bounded lazy async decoding ([`nativeview_resources::pipeline::ResourceWorkerPool`]),
-//! pluggable [`AssetSourceChain`] / [`DecoderChain`], and generation-fenced memory pressure trimming.
+//! pluggable [`AssetSourceChain`](nativeview_resources::AssetSourceChain) /
+//! [`DecoderChain`](nativeview_resources::DecoderChain), and generation-fenced memory pressure
+//! trimming.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
@@ -143,8 +145,8 @@ impl ImageCache {
         Self { core }
     }
 
-    /// Registers a per-cache [`ResourceDecoder`] at the highest priority, ahead of the
-    /// process-wide decoders (replacing one with the same name).
+    /// Registers a per-cache [`ResourceDecoder`](nativeview_resources::ResourceDecoder) at the
+    /// highest priority, ahead of the process-wide decoders (replacing one with the same name).
     pub fn register_decoder(&self, decoder: Arc<ImageDecoder>) {
         self.core.pipeline.decoders.register(decoder);
     }
@@ -179,6 +181,7 @@ impl ImageCache {
         self.core.decode_mode.store(mode as u8, Ordering::Release);
     }
 
+    /// Returns the active [`DecodeMode`] governing draw-time cold misses.
     pub fn decode_mode(&self) -> DecodeMode {
         DecodeMode::try_from_u8(self.core.decode_mode.load(Ordering::Acquire))
             .unwrap_or(DecodeMode::Auto)
@@ -208,10 +211,12 @@ impl ImageCache {
         self.core.decode_count.load(Ordering::Relaxed)
     }
 
+    /// Returns the current purge [`ResourceGeneration`] used to fence in-flight decodes.
     pub fn generation(&self) -> ResourceGeneration {
         self.core.state.lock().unwrap_or_else(|e| e.into_inner()).res.generation()
     }
 
+    /// Returns the number of currently queued or in-flight background decode jobs.
     pub fn in_flight_count(&self) -> usize {
         self.core.pool.in_flight_count()
     }
@@ -344,6 +349,7 @@ impl ImageCache {
         Ok((handle_opt, decoded))
     }
 
+    /// Synchronous full-resolution lookup or decode returning `(Option<ImageSlot>, Arc<DecodedImage>)`.
     pub fn get_or_decode_with_slot(
         &self,
         src: &str,
@@ -382,6 +388,7 @@ impl ImageCache {
         ))
     }
 
+    /// Synchronous full-resolution lookup or decode returning the resident [`DecodedImage`].
     pub fn get_or_decode(&self, src: &str) -> Result<Arc<DecodedImage>, ImageDecodeError> {
         self.get_or_decode_with_handle(src).map(|(_, img)| img)
     }
@@ -487,6 +494,7 @@ impl ImageCache {
         }
     }
 
+    /// Returns the number of resident decoded image entries currently in the cache.
     pub fn len(&self) -> usize {
         self.core
             .state
@@ -497,10 +505,12 @@ impl ImageCache {
             .len()
     }
 
+    /// Returns `true` if the cache currently holds no resident decoded images.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
+    /// Returns the total resident RGBA byte footprint currently tracked by the cache.
     pub fn total_bytes(&self) -> usize {
         self.core
             .state
@@ -511,6 +521,7 @@ impl ImageCache {
             .live_bytes()
     }
 
+    /// Purges all resident decoded images, cached dimensions, and registered byte sources.
     pub fn clear(&self) {
         let _ = self.purge(true);
     }

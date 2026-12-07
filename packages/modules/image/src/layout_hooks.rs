@@ -1,4 +1,5 @@
-//! Opt-in [`LeafMeasureHook`] implementation for [`Image`] (`nv.image`).
+//! Opt-in [`LeafMeasureHook`](nativeview_layout::LeafMeasureHook) implementation for
+//! [`Image`](crate::Image) (`nv.image`).
 
 use nativeview_layout::{replaced_intrinsic_size, LeafMeasureContext, LeafMeasureHook, Size};
 
