@@ -160,18 +160,18 @@ fn inactive_fast_path_and_warm_cascade_steady_and_toggle_allocate_zero() {
     blur_ev.push_blur(SurfaceId::ROOT, btn, TimestampUs(2));
 
     // Warm one full enter -> exit -> enter cycle.
-    assert!(rt.dispatch_events_with_outcome(focus_ev.as_validated()).unwrap().scene_dirty);
-    assert!(rt.tick(0.0).unwrap());
-    assert!(rt.dispatch_events_with_outcome(blur_ev.as_validated()).unwrap().scene_dirty);
-    assert!(rt.tick(0.0).unwrap());
-    assert!(rt.dispatch_events_with_outcome(focus_ev.as_validated()).unwrap().scene_dirty);
-    assert!(rt.tick(0.0).unwrap());
+    assert!(rt.dispatch_events_with_outcome(focus_ev.as_validated()).expect("warm focus").scene_dirty);
+    assert!(rt.tick(0.0).expect("warm focus tick"));
+    assert!(rt.dispatch_events_with_outcome(blur_ev.as_validated()).expect("warm blur").scene_dirty);
+    assert!(rt.tick(0.0).expect("warm blur tick"));
+    assert!(rt.dispatch_events_with_outcome(focus_ev.as_validated()).expect("warm refocus").scene_dirty);
+    assert!(rt.tick(0.0).expect("warm refocus tick"));
 
     let ((), toggle_allocs) = count_allocs(|| {
-        assert!(rt.dispatch_events_with_outcome(blur_ev.as_validated()).unwrap().scene_dirty);
-        assert!(rt.tick(0.0).unwrap());
-        assert!(rt.dispatch_events_with_outcome(focus_ev.as_validated()).unwrap().scene_dirty);
-        assert!(rt.tick(0.0).unwrap());
+        assert!(rt.dispatch_events_with_outcome(blur_ev.as_validated()).expect("toggle blur").scene_dirty);
+        assert!(rt.tick(0.0).expect("toggle blur tick"));
+        assert!(rt.dispatch_events_with_outcome(focus_ev.as_validated()).expect("toggle focus").scene_dirty);
+        assert!(rt.tick(0.0).expect("toggle focus tick"));
     });
     assert_eq!(toggle_allocs, 0, "warm cascade toggle (exit + enter) must perform 0 allocs");
 }

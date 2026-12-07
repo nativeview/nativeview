@@ -104,11 +104,19 @@ fn pack_case_jni_frames(
             }
             Check::Focus { node } => {
                 let target = NodeId::from_raw_or_null(node);
-                if !target.is_null() {
-                    evs.clear();
+                evs.clear();
+                let dispatched = if !target.is_null() {
                     evs.push_focus(SurfaceId::ROOT, target, TimestampUs(ts_us));
+                    true
+                } else if let Some(prev) = rt.focused_node().expect("focused_node") {
+                    evs.push_blur(SurfaceId::ROOT, prev, TimestampUs(ts_us));
+                    true
+                } else {
+                    false
+                };
+                if dispatched {
                     ts_us += 1;
-                    let _ = rt.dispatch_events(evs.as_validated()).expect("focus dispatch");
+                    let _ = rt.dispatch_events(evs.as_validated()).expect("focus/blur dispatch");
                     if rt.tick(0.0).expect("post-focus tick") {
                         let guard = rt.acquire_scene().expect("post-focus acquire");
                         if guard.view().dirty_count > 0 {

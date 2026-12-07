@@ -46,6 +46,7 @@ fn find_table(view: &NvSceneView, slot: TableSlot) -> Option<&NvTableView> {
     if view.table_count == 0 || view.tables.is_null() {
         return None;
     }
+    // SAFETY: `view` is borrowed from a live `SceneReadGuard` with `table_count` contiguous views.
     let tables = unsafe { std::slice::from_raw_parts(view.tables, view.table_count as usize) };
     tables.iter().find(|t| t.slot == slot.0 as u32)
 }
@@ -53,44 +54,52 @@ fn find_table(view: &NvSceneView, slot: TableSlot) -> Option<&NvTableView> {
 fn node_has_table_bit(view: &NvSceneView, id: NodeId, slot: TableSlot) -> bool {
     let idx = id.index();
     if idx >= view.node_capacity as usize || view.rows.is_null() { return false; }
+    // SAFETY: `idx < view.node_capacity` and `view.rows` is valid for `node_capacity` rows.
     let row = unsafe { &*view.rows.add(idx) };
     let s = slot.0 as usize;
     (row.table_set[s >> 5] & (1u32 << (s & 31))) != 0
 }
 
-fn read_table_words<'a, T: NvTable>(view: &'a NvSceneView, id: NodeId) -> Option<&'a [u32]> {
+fn read_table_words<T: NvTable>(view: &NvSceneView, id: NodeId) -> Option<&[u32]> {
     if !node_has_table_bit(view, id, T::slot()) { return None; }
     let tv = find_table(view, T::slot())?;
     let (w, idx) = (tv.words as usize, id.index());
     if tv.owners.is_null() {
         if idx >= tv.row_count as usize || tv.rows.is_null() { return None; }
+        // SAFETY: dense table exposes `row_count * words` contiguous `u32` words for the guard's lifetime.
         let rows = unsafe { std::slice::from_raw_parts(tv.rows, tv.row_count as usize * w) };
         return Some(&rows[idx * w..(idx + 1) * w]);
     }
     let dir_slot = idx >> NV_ROW_INDEX_PAGE_BITS;
     if dir_slot >= tv.row_index_dir_len as usize || tv.row_index_dir.is_null() { return None; }
+    // SAFETY: sparse row-index directory has `row_index_dir_len` entries under the active read guard.
     let dir = unsafe { std::slice::from_raw_parts(tv.row_index_dir, tv.row_index_dir_len as usize) };
     let page = dir[dir_slot];
     if page == NV_ROW_INDEX_NO_PAGE || tv.row_index_pages.is_null() { return None; }
     let page_len = NV_ROW_INDEX_PAGE_LEN as usize;
+    // SAFETY: sparse row-index pages slab has `row_index_page_count * page_len` entries.
     let pages = unsafe { std::slice::from_raw_parts(tv.row_index_pages, tv.row_index_page_count as usize * page_len) };
     let r = pages.get((page as usize) * page_len + (idx & (page_len - 1)))?.checked_sub(1)? as usize;
     if r >= tv.row_count as usize || tv.rows.is_null() { return None; }
+    // SAFETY: `r < tv.row_count` and `tv.rows` holds `row_count * words` contiguous `u32` words.
     let rows = unsafe { std::slice::from_raw_parts(tv.rows, tv.row_count as usize * w) };
     Some(&rows[r * w..(r + 1) * w])
 }
 
 fn read_dirty_indices(view: &NvSceneView) -> Vec<u32> {
     if view.dirty_count == 0 || view.dirty_indices.is_null() { return Vec::new(); }
+    // SAFETY: `view.dirty_indices` holds `view.dirty_count` valid node indices for the read guard.
     unsafe { std::slice::from_raw_parts(view.dirty_indices, view.dirty_count as usize) }.to_vec()
 }
 
 fn read_table_dirty_detached(view: &NvSceneView, slot: TableSlot) -> (Vec<NodeId>, Vec<NodeId>) {
     let Some(tv) = find_table(view, slot) else { return (Vec::new(), Vec::new()); };
     let dirty = if tv.dirty_count == 0 || tv.dirty_owners.is_null() { Vec::new() } else {
+        // SAFETY: `tv.dirty_owners` holds `tv.dirty_count` valid `NodeId`s under the read guard.
         unsafe { std::slice::from_raw_parts(tv.dirty_owners, tv.dirty_count as usize) }.to_vec()
     };
     let detached = if tv.detached_count == 0 || tv.detached_owners.is_null() { Vec::new() } else {
+        // SAFETY: `tv.detached_owners` holds `tv.detached_count` valid `NodeId`s under the read guard.
         unsafe { std::slice::from_raw_parts(tv.detached_owners, tv.detached_count as usize) }.to_vec()
     };
     (dirty, detached)
@@ -181,9 +190,9 @@ fn media_visual_transform_typography_override_toggle_and_zero_churn() {
     {
         let g = s.rt.acquire_scene().expect("acquire");
         let v = g.view();
-        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, card).unwrap()), BLUE);
-        assert_eq!(Transform::TRANSLATE_X.get(read_table_words::<Transform>(v, card).unwrap()), 0.0);
-        assert_eq!(Typography::COLOR.get(read_table_words::<Typography>(v, card).unwrap()), WHITE);
+        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, card).expect("card visual")), BLUE);
+        assert_eq!(Transform::TRANSLATE_X.get(read_table_words::<Transform>(v, card).expect("card tf")), 0.0);
+        assert_eq!(Typography::COLOR.get(read_table_words::<Typography>(v, card).expect("card typo")), WHITE);
     }
 
     assert!(s.resize(500.0));
@@ -224,7 +233,7 @@ fn media_visual_transform_typography_override_toggle_and_zero_churn() {
     {
         let g = s.rt.acquire_scene().expect("acquire");
         let v = g.view();
-        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, card).unwrap()), RED);
+        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, card).expect("steady visual")), RED);
         let dirty = read_dirty_indices(v);
         assert!(!dirty.contains(&(card.index() as u32)), "zero churn on card: {dirty:?}");
         assert!(!dirty.contains(&(label.index() as u32)), "zero churn on label: {dirty:?}");
@@ -252,9 +261,9 @@ fn media_visual_transform_typography_override_toggle_and_zero_churn() {
     {
         let g = s.rt.acquire_scene().expect("acquire");
         let v = g.view();
-        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, card).unwrap()), BLUE);
-        assert_eq!(Transform::TRANSLATE_X.get(read_table_words::<Transform>(v, card).unwrap()), 0.0);
-        assert_eq!(Typography::COLOR.get(read_table_words::<Typography>(v, card).unwrap()), WHITE);
+        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, card).expect("card visual")), BLUE);
+        assert_eq!(Transform::TRANSLATE_X.get(read_table_words::<Transform>(v, card).expect("card tf")), 0.0);
+        assert_eq!(Typography::COLOR.get(read_table_words::<Typography>(v, card).expect("card typo")), WHITE);
         assert!(read_dirty_indices(v).contains(&(label.index() as u32)));
         assert!(read_table_dirty_detached(v, Visual::slot()).0.contains(&card));
         assert!(read_table_dirty_detached(v, Transform::slot()).0.contains(&card));
@@ -331,19 +340,19 @@ fn container_query_visual_and_typography_override_and_resize_toggle() {
 
     {
         let g = s.rt.acquire_scene().expect("acquire");
-        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(g.view(), child).unwrap()), BLUE);
+        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(g.view(), child).expect("wide visual")), BLUE);
     }
 
     s.commit(|tx| { tx.edit::<Layout>(container).width(Length::points(200.0)); });
     {
         let g = s.rt.acquire_scene().expect("acquire");
         let v = g.view();
-        let vis = read_table_words::<Visual>(v, child).unwrap();
+        let vis = read_table_words::<Visual>(v, child).expect("narrow visual");
         assert_eq!(Visual::BACKGROUND.get(vis), RED);
         assert_eq!(Visual::BORDER_WIDTH.get(vis), 4.0);
         assert_eq!(Visual::BORDER_COLOR.get(vis), GREEN);
         assert_eq!(Visual::OPACITY.get(vis), 0.75);
-        let ty = read_table_words::<Typography>(v, child).unwrap();
+        let ty = read_table_words::<Typography>(v, child).expect("narrow typo");
         assert_eq!(Typography::COLOR.get(ty), YELLOW);
         assert_eq!(Typography::FONT_SIZE.get(ty), 12.0);
         assert!(read_dirty_indices(v).contains(&(child.index() as u32)));
@@ -354,7 +363,7 @@ fn container_query_visual_and_typography_override_and_resize_toggle() {
     {
         let g = s.rt.acquire_scene().expect("acquire");
         let v = g.view();
-        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, child).unwrap()), RED);
+        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, child).expect("steady container visual")), RED);
         assert!(!read_dirty_indices(v).contains(&(child.index() as u32)));
         assert!(!read_table_dirty_detached(v, Visual::slot()).0.contains(&child));
     }
@@ -363,7 +372,7 @@ fn container_query_visual_and_typography_override_and_resize_toggle() {
     {
         let g = s.rt.acquire_scene().expect("acquire");
         let v = g.view();
-        let vis = read_table_words::<Visual>(v, child).unwrap();
+        let vis = read_table_words::<Visual>(v, child).expect("restored container visual");
         assert_eq!(Visual::BACKGROUND.get(vis), BLUE);
         assert_eq!(Visual::BORDER_WIDTH.get(vis), 0.0);
         assert!(read_table_dirty_detached(v, Visual::slot()).0.contains(&child));
@@ -420,10 +429,10 @@ impl FrameTickHook for TestMotionHook {
         TickDemand::Idle
     }
     fn take_publish_dirty(&mut self) -> bool {
-        std::mem::take(&mut self.state.lock().unwrap().publish_dirty)
+        std::mem::take(&mut self.state.lock().expect("motion lock").publish_dirty)
     }
     fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
-        let s = self.state.lock().unwrap();
+        let s = self.state.lock().expect("motion lock");
         if let Some(entry) = s.active {
             out.entries.push(entry);
         }
@@ -431,7 +440,7 @@ impl FrameTickHook for TestMotionHook {
         out.settled_transform.extend_from_slice(&s.settled_transform);
     }
     fn has_publish_overrides(&self) -> bool {
-        let s = self.state.lock().unwrap();
+        let s = self.state.lock().expect("motion lock");
         s.active.is_some() || !s.settled_visual.is_empty() || !s.settled_transform.is_empty()
     }
 }
@@ -482,9 +491,9 @@ fn state_rules_hover_active_focus_precedence_with_motion_and_settle_to_state() {
     {
         let g = rt.acquire_scene().expect("acquire");
         let v = g.view();
-        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, btn).unwrap()), RED);
-        assert_eq!(Transform::SCALE_X.get(read_table_words::<Transform>(v, btn).unwrap()), 1.1);
-        assert_eq!(Typography::COLOR.get(read_table_words::<Typography>(v, btn).unwrap()), YELLOW);
+        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, btn).expect("hover visual")), RED);
+        assert_eq!(Transform::SCALE_X.get(read_table_words::<Transform>(v, btn).expect("hover tf")), 1.1);
+        assert_eq!(Typography::COLOR.get(read_table_words::<Typography>(v, btn).expect("hover typo")), YELLOW);
     }
 
     // 2. Press (:active) beats :hover; release + :focus adds outline.
@@ -495,8 +504,8 @@ fn state_rules_hover_active_focus_precedence_with_motion_and_settle_to_state() {
     {
         let g = rt.acquire_scene().expect("acquire");
         let v = g.view();
-        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, btn).unwrap()), GREEN);
-        assert_eq!(Transform::SCALE_X.get(read_table_words::<Transform>(v, btn).unwrap()), 1.1);
+        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, btn).expect("active visual")), GREEN);
+        assert_eq!(Transform::SCALE_X.get(read_table_words::<Transform>(v, btn).expect("active tf")), 1.1);
     }
 
     evs.clear();
@@ -508,7 +517,7 @@ fn state_rules_hover_active_focus_precedence_with_motion_and_settle_to_state() {
     assert!(rt.tick(0.0).expect("publish focus"));
     {
         let g = rt.acquire_scene().expect("acquire");
-        let vis = read_table_words::<Visual>(g.view(), btn).unwrap();
+        let vis = read_table_words::<Visual>(g.view(), btn).expect("focus visual");
         assert_eq!(Visual::BACKGROUND.get(vis), RED);
         assert_eq!(Visual::OUTLINE_WIDTH.get(vis), 2.0);
         assert_eq!(Visual::OUTLINE_COLOR.get(vis), BLUE);
@@ -516,7 +525,7 @@ fn state_rules_hover_active_focus_precedence_with_motion_and_settle_to_state() {
 
     // 3. Running motion override beats static :hover / :focus.
     {
-        let mut m = motion.lock().unwrap();
+        let mut m = motion.lock().expect("motion lock");
         m.active = Some(NodePublishOverride {
             node: btn,
             mask: OVERRIDE_BACKGROUND | OVERRIDE_TRANSFORM,
@@ -531,15 +540,15 @@ fn state_rules_hover_active_focus_precedence_with_motion_and_settle_to_state() {
     {
         let g = rt.acquire_scene().expect("acquire");
         let v = g.view();
-        let vis = read_table_words::<Visual>(v, btn).unwrap();
+        let vis = read_table_words::<Visual>(v, btn).expect("motion visual");
         assert_eq!(Visual::BACKGROUND.get(vis), PURPLE);
         assert_eq!(Visual::OUTLINE_WIDTH.get(vis), 2.0);
-        assert_eq!(Transform::SCALE_X.get(read_table_words::<Transform>(v, btn).unwrap()), 1.5);
+        assert_eq!(Transform::SCALE_X.get(read_table_words::<Transform>(v, btn).expect("motion tf")), 1.5);
     }
 
     // 4. Motion settles while :hover + :focus remain active -> settles back to :hover + :focus.
     {
-        let mut m = motion.lock().unwrap();
+        let mut m = motion.lock().expect("motion lock");
         m.active = None;
         m.settled_visual.push(btn);
         m.settled_transform.push(btn);
@@ -550,16 +559,16 @@ fn state_rules_hover_active_focus_precedence_with_motion_and_settle_to_state() {
     {
         let g = rt.acquire_scene().expect("acquire");
         let v = g.view();
-        let vis = read_table_words::<Visual>(v, btn).unwrap();
+        let vis = read_table_words::<Visual>(v, btn).expect("settled visual");
         assert_eq!(Visual::BACKGROUND.get(vis), RED);
         assert_eq!(Visual::OUTLINE_WIDTH.get(vis), 2.0);
-        assert_eq!(Transform::SCALE_X.get(read_table_words::<Transform>(v, btn).unwrap()), 1.1);
+        assert_eq!(Transform::SCALE_X.get(read_table_words::<Transform>(v, btn).expect("settled tf")), 1.1);
         assert!(read_table_dirty_detached(v, Transform::slot()).1.is_empty());
     }
 
     // 5. Leave + blur -> settles cleanly back to base store (`Transform` + `Typography` detached).
     {
-        let mut m = motion.lock().unwrap();
+        let mut m = motion.lock().expect("motion lock");
         m.settled_visual.clear();
         m.settled_transform.clear();
     }
@@ -571,8 +580,8 @@ fn state_rules_hover_active_focus_precedence_with_motion_and_settle_to_state() {
     {
         let g = rt.acquire_scene().expect("acquire");
         let v = g.view();
-        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, btn).unwrap()), BLUE);
-        assert_eq!(Visual::OUTLINE_WIDTH.get(read_table_words::<Visual>(v, btn).unwrap()), 0.0);
+        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, btn).expect("base visual")), BLUE);
+        assert_eq!(Visual::OUTLINE_WIDTH.get(read_table_words::<Visual>(v, btn).expect("base outline")), 0.0);
         assert!(read_table_words::<Transform>(v, btn).is_none());
         assert!(read_table_words::<Typography>(v, btn).is_none());
         assert!(read_table_dirty_detached(v, Transform::slot()).1.contains(&btn));
@@ -608,9 +617,9 @@ fn synthetic_rows_created_and_detached_cleanly_when_no_base_tables_exist() {
     {
         let g = s.rt.acquire_scene().expect("acquire");
         let v = g.view();
-        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, node).unwrap()), RED);
-        assert_eq!(Transform::ROTATE_DEG.get(read_table_words::<Transform>(v, node).unwrap()), 15.0);
-        assert_eq!(Typography::COLOR.get(read_table_words::<Typography>(v, node).unwrap()), GREEN);
+        assert_eq!(Visual::BACKGROUND.get(read_table_words::<Visual>(v, node).expect("synth visual")), RED);
+        assert_eq!(Transform::ROTATE_DEG.get(read_table_words::<Transform>(v, node).expect("synth tf")), 15.0);
+        assert_eq!(Typography::COLOR.get(read_table_words::<Typography>(v, node).expect("synth typo")), GREEN);
         assert!(read_table_dirty_detached(v, Visual::slot()).0.contains(&node));
         assert!(read_table_dirty_detached(v, Transform::slot()).0.contains(&node));
         assert!(read_table_dirty_detached(v, Typography::slot()).0.contains(&node));

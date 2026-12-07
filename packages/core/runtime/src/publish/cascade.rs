@@ -10,7 +10,7 @@ use nativeview_engine::{
     OVERRIDE_OPACITY,
 };
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
-use nativeview_store::{NodeStore, Rgba};
+use nativeview_store::{prop_written, NodeStore, NvTable, Rgba};
 use nativeview_tables::tables::{Interaction, Responsive, Transform, Typography, Visual};
 
 use super::shadow::{advance_epoch, patch_row_prop};
@@ -62,16 +62,14 @@ pub(super) fn collect_cascade_nodes(
         if idx >= cap || stamp[idx] == cur_epoch || !store.is_live(id) {
             continue;
         }
-        if interaction.state(id).is_empty() {
-            continue;
-        }
         let has_state_rules = store
             .try_row::<Interaction>(id)
             .is_some_and(|r| !r.state_rules().is_none());
-        if has_state_rules {
-            stamp[idx] = cur_epoch;
-            candidates.push(id);
+        if !has_state_rules || interaction.state(id).is_empty() {
+            continue;
         }
+        stamp[idx] = cur_epoch;
+        candidates.push(id);
     }
 
     if candidates.is_empty() {
@@ -112,11 +110,13 @@ pub(super) fn apply_cascade_visual_row(
     id: NodeId,
     row: &mut [u32],
 ) {
+    const VIS_WORDS: usize = Visual::DESC.words();
     let bg_fill_word = Visual::BACKGROUND_FILL.word() as usize;
     cascade.visit(store, id, |_, pv| {
-        if pv.apply_table::<Visual>(row)
+        let mut written = [0u32; VIS_WORDS];
+        if pv.apply_table_with_mask::<Visual>(row, &mut written)
             && pv.get_res_id(Visual::BACKGROUND_FILL).is_none()
-            && pv.get_prop(Visual::BACKGROUND).is_some()
+            && prop_written(&written, Visual::BACKGROUND)
         {
             row[bg_fill_word] = 0;
         }

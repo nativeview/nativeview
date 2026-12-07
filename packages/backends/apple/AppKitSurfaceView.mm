@@ -17,6 +17,9 @@ using nv::apple::NodeView;
 /// containment against ancestor `NSScrollView`s and tracking live scroll gestures so app
 /// re-renders never snap active rubber-band elasticity back to clamped bounds.
 @interface NvMacScrollView : NSScrollView
+@property (nonatomic, assign) uint32_t nvNodeId;
+@property (nonatomic, weak, nullable) NvAppleComponentHost *nvFocusHost;
+@property (nonatomic, assign) BOOL nvFocusable;
 @property (nonatomic, assign) uint8_t nvScrollAxes;
 @property (nonatomic, assign) uint8_t nvOverscrollBehaviorX;
 @property (nonatomic, assign) uint8_t nvOverscrollBehaviorY;
@@ -26,6 +29,15 @@ using nv::apple::NodeView;
 
 @implementation NvMacScrollView {
   NSColor *_nvBackgroundColor;
+}
+
+- (BOOL)acceptsFirstResponder { return self.nvFocusable; }
+- (BOOL)canBecomeKeyView { return self.nvFocusable && !self.isHiddenOrHasHiddenAncestor; }
+- (BOOL)becomeFirstResponder {
+  return nv::apple::notify_responder_focus([super becomeFirstResponder], self.nvFocusHost, self.nvNodeId, YES);
+}
+- (BOOL)resignFirstResponder {
+  return nv::apple::notify_responder_focus([super resignFirstResponder], self.nvFocusHost, self.nvNodeId, NO);
 }
 
 - (BOOL)wantsUpdateLayer { return YES; }
@@ -179,6 +191,9 @@ using nv::apple::NodeView;
     NSScrollView *scroll = (NSScrollView *)view;
     if ([scroll isKindOfClass:[NvMacScrollView class]]) {
       NvMacScrollView *nvScroll = (NvMacScrollView *)scroll;
+      nvScroll.nvNodeId = node.node_id;
+      nvScroll.nvFocusHost = self.nvHost;
+      nvScroll.nvFocusable = node.semantics.focusable;
       nvScroll.nvBackgroundRgba = node.style.background_rgba;
       nvScroll.nvScrollAxes = node.scroll_axes;
       nvScroll.nvOverscrollBehaviorX = node.overscroll_behavior_x;
@@ -247,7 +262,11 @@ using nv::apple::NodeView;
     _activeDragSession = 0u;
   }
   [self _syncRegisteredDraggedTypes];
+  if ([view isKindOfClass:[NvAppleContainerView class]]) ((NvAppleContainerView *)view).nvFocusHost = nil;
+  if ([view isKindOfClass:[NvMacScrollView class]]) ((NvMacScrollView *)view).nvFocusHost = nil;
   if ([view isKindOfClass:[NSScrollView class]]) {
+    NSView *doc = ((NSScrollView *)view).documentView;
+    if ([doc isKindOfClass:[NvAppleContainerView class]]) ((NvAppleContainerView *)doc).nvFocusHost = nil;
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc removeObserver:self
                   name:NSViewBoundsDidChangeNotification

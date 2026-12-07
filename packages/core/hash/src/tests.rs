@@ -194,3 +194,32 @@ fn anchor_key_compute_normalizes_separators_and_never_returns_none() {
     assert_eq!(a, c);
     assert_ne!(a, AnchorKey::compute("examples/app/src/lib.rs", 2, &[0, 13]));
 }
+
+const WORDS_0: u64 = xxh64_words(&[], 0);
+const WORDS_1: u64 = xxh64_words(&[0x1122_3344], 7);
+const WORDS_8: u64 = xxh64_words(&[1, 2, 3, 4, 5, 6, 7, 8], XXH64_PRIME1);
+const WORDS_11: u64 = xxh64_words(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], 0x55AA_55AA_1234_5678);
+
+#[test]
+fn xxh64_words_matches_le_bytes_const_and_runtime() {
+    let cases: &[(&[u32], u64, u64)] = &[
+        (&[], 0, WORDS_0),
+        (&[0x1122_3344], 7, WORDS_1),
+        (&[1, 2, 3, 4, 5, 6, 7, 8], XXH64_PRIME1, WORDS_8),
+        (&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], 0x55AA_55AA_1234_5678, WORDS_11),
+    ];
+    for &(words, seed, const_val) in cases {
+        let mut le = Vec::with_capacity(words.len() * 4);
+        for &w in words {
+            le.extend_from_slice(&w.to_le_bytes());
+        }
+        let expected = xxh64(&le, seed);
+        assert_eq!(const_val, expected, "const xxh64_words mismatch for len={}", words.len());
+        assert_eq!(
+            xxh64_words(std::hint::black_box(words), seed),
+            expected,
+            "runtime xxh64_words mismatch for len={}",
+            words.len()
+        );
+    }
+}

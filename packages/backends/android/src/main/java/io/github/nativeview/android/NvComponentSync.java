@@ -42,6 +42,7 @@ final class NvComponentSync {
         final boolean pressable = SceneSemantics.hasPressEvent(s, r.tables(), i);
         NvViewStyle.applyAccessibility(n.view, n.style, r.tables(), s, i, pressable, isNative);
         r.bindPress(n, pressable, surface);
+        if (!isNative) r.bindFocus(n, s.facts().focusableAt(i) != 0, surface);
         if (isNative) {
             if (!created) ((NvAndroidNativeViewComponent) comp).sync(n.view, id, s, s.tableAtSlot(compSlot), surface, r.density(), full);
             n.boundPass = r.pass();

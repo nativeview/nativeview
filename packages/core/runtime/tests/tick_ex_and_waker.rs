@@ -422,8 +422,7 @@ fn reduced_motion_survives_layout_engine_swap_and_scroll_physics_replacement() {
 
     // 1. LaidOutScene::swap_layout_engine and replace_layout_engine preserve MediaEnv::reduced_motion.
     let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
-    let mut env = MediaEnv::default();
-    env.reduced_motion = true;
+    let env = MediaEnv { reduced_motion: true, ..MediaEnv::default() };
     assert!(scene.set_media_env(env));
     assert!(scene.media_env().reduced_motion);
 

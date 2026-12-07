@@ -300,24 +300,38 @@ class HostConformanceTest {
         }
 
         override fun focus(node: Int) {
-            renderer.focusNode(node)
+            if (node != 0) renderer.focusNode(node)
+            else {
+                val prev = focused()
+                if (prev != 0) renderer.blurNode(prev)
+            }
         }
 
         override fun focus(c: HostConformance.Case, node: Int, packedFrame: Int) {
-            renderer.focusNode(node)
+            val prevFocused = focused()
+            focus(node)
             if (packedFrame > 0) {
                 var sawFocus = false
+                var sawBlur = false
                 for (ring in host.rings) {
                     for (i in 0 until ring.count()) {
-                        if (ring.table(i) == NvAbi.TABLE_INTERACTION
-                            && ring.event(i) == NvAbi.INTERACTION_EVENT_FOCUS
-                            && ring.node(i) == node
-                        ) {
+                        if (ring.table(i) != NvAbi.TABLE_INTERACTION) continue
+                        if (node != 0 && ring.event(i) == NvAbi.INTERACTION_EVENT_FOCUS && ring.node(i) == node) {
                             sawFocus = true
+                        }
+                        if (prevFocused != 0 && prevFocused != node
+                            && ring.event(i) == NvAbi.INTERACTION_EVENT_BLUR && ring.node(i) == prevFocused
+                        ) {
+                            sawBlur = true
                         }
                     }
                 }
-                assertTrue("expected NV0V Focus event for node 0x${Integer.toHexString(node)}", sawFocus)
+                if (node != 0) {
+                    assertTrue("expected NV0V Focus event for node 0x${Integer.toHexString(node)}", sawFocus)
+                }
+                if (prevFocused != 0 && prevFocused != node) {
+                    assertTrue("expected NV0V Blur event for node 0x${Integer.toHexString(prevFocused)}", sawBlur)
+                }
                 drainRings()
                 deliverFrame(c, packedFrame - 1)
             }

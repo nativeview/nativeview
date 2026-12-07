@@ -42,12 +42,10 @@ typedef void (^NvAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBy
 /// `layer.masksToBounds`), and a point outside its own box never hits the view itself. On macOS
 /// it takes the first click of an inactive window, so one click both activates and presses.
 @interface NvAppleContainerView : NvAppleBasePlatformView
-#if TARGET_OS_OSX
-/// Node of this view, for views the reconciler does not key by node (scroll document views).
+/// Node of this view, for views the reconciler does not key by node (scroll document views) and focus forwarding.
 @property (nonatomic, assign) uint32_t nvNodeId;
-/// Owning component host notified on `becomeFirstResponder` / `resignFirstResponder`.
+/// Owning component host notified on focus / blur transitions.
 @property (nonatomic, weak, nullable) NvAppleComponentHost *nvFocusHost;
-#endif
 /// The node takes keyboard focus (an enabled focusable, tab stop or press target): on macOS the
 /// view accepts first responder and joins the key-view loop, so its keys reach the runtime.
 @property (nonatomic, assign) BOOL nvFocusable;
@@ -161,6 +159,9 @@ namespace nv::apple {
 [[nodiscard]] inline bool clips_overflow(NvAppleBasePlatformView *_Nonnull view) {
   return view.layer.masksToBounds;
 }
+
+/// Forwards a native focus/blur transition when `ok && nodeId != 0` and `host` is not reconciling.
+BOOL notify_responder_focus(BOOL ok, NvAppleComponentHost *_Nullable host, uint32_t nodeId, BOOL focused);
 
 }  // namespace nv::apple
 #endif

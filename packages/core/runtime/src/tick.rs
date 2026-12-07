@@ -207,7 +207,7 @@ impl SurfaceRuntime {
             let reduced_changed = inner.state.reduced_motion != env.reduced_motion;
             inner.state.reduced_motion = env.reduced_motion;
             let now_ms = inner.state.tick_hooks.last_now_ms().unwrap_or(0);
-            let mut changed = false;
+            let mut changed = reduced_changed;
             if let Some(scene) = inner.state.scene.as_mut() {
                 let vp = scene.viewport();
                 let mut next = env;

@@ -150,9 +150,13 @@ using nv::apple::NodeView;
       view = scroll;
       break;
     }
-    case NodeKind::Container:
-      view = [[NvAppleContainerView alloc] initWithFrame:CGRectZero];
+    case NodeKind::Container: {
+      NvAppleContainerView *container = [[NvAppleContainerView alloc] initWithFrame:CGRectZero];
+      container.nvNodeId = node.node_id;
+      container.nvFocusHost = self.nvHost;
+      view = container;
       break;
+    }
   }
   view.tag = static_cast<NSInteger>(node.node_id);
   return view;
@@ -160,6 +164,7 @@ using nv::apple::NodeView;
 
 - (void)nvWillDestroyNativeView:(UIView *)view forNodeId:(uint32_t)nodeId {
   (void)nodeId;
+  if ([view isKindOfClass:[NvAppleContainerView class]]) ((NvAppleContainerView *)view).nvFocusHost = nil;
   if ([view isKindOfClass:[UIScrollView class]] && ![view isKindOfClass:[NvIosSelectableTextView class]]) {
     ((UIScrollView *)view).delegate = nil;
   }
@@ -168,6 +173,11 @@ using nv::apple::NodeView;
 - (void)nvUpdateNativeView:(UIView *)view forNode:(const NodeView &)node {
   [super nvUpdateNativeView:view forNode:node];
   view.tag = static_cast<NSInteger>(node.node_id);
+  if ([view isKindOfClass:[NvAppleContainerView class]]) {
+    NvAppleContainerView *c = (NvAppleContainerView *)view;
+    c.nvNodeId = node.node_id;
+    c.nvFocusHost = self.nvHost;
+  }
   if ([view isKindOfClass:[UILabel class]]) {
     // The label draws its attributed string (font, color, alignment, wrap mode, line height all in
     // its attributes) through `NvAppleTextLayout`; `UILabel`'s font / color / alignment setters

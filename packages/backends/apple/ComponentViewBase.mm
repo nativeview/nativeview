@@ -19,6 +19,13 @@ static NSString *NvEscapeCode() {
   return code;
 }
 
+BOOL nv::apple::notify_responder_focus(BOOL ok, NvAppleComponentHost *host, uint32_t nodeId, BOOL focused) {
+  if (ok && nodeId != 0u && host != nil && !host.isReconciling) {
+    [host dispatchFocusOnNodeId:nodeId focused:focused];
+  }
+  return ok;
+}
+
 @implementation NvAppleNodePressRecognizer
 @end
 
@@ -42,15 +49,11 @@ static NSString *NvEscapeCode() {
 }
 
 - (BOOL)becomeFirstResponder {
-  if (![super becomeFirstResponder]) return NO;
-  if (self.nvNodeId != 0u) [self.nvFocusHost dispatchFocusOnNodeId:self.nvNodeId focused:YES];
-  return YES;
+  return nv::apple::notify_responder_focus([super becomeFirstResponder], self.nvFocusHost, self.nvNodeId, YES);
 }
 
 - (BOOL)resignFirstResponder {
-  if (![super resignFirstResponder]) return NO;
-  if (self.nvNodeId != 0u) [self.nvFocusHost dispatchFocusOnNodeId:self.nvNodeId focused:NO];
-  return YES;
+  return nv::apple::notify_responder_focus([super resignFirstResponder], self.nvFocusHost, self.nvNodeId, NO);
 }
 
 - (NSView *)hitTest:(NSPoint)point {
@@ -82,6 +85,16 @@ static NSString *NvEscapeCode() {
 
 - (BOOL)canBecomeFirstResponder {
   return self.nvFocusable;
+}
+
+- (void)didUpdateFocusInContext:(UIFocusUpdateContext *)context
+       withAnimationCoordinator:(UIFocusAnimationCoordinator *)coordinator {
+  [super didUpdateFocusInContext:context withAnimationCoordinator:coordinator];
+  if (context.nextFocusedView == self && context.previouslyFocusedView != self) {
+    (void)nv::apple::notify_responder_focus(YES, self.nvFocusHost, self.nvNodeId, YES);
+  } else if (context.previouslyFocusedView == self && context.nextFocusedView != self) {
+    (void)nv::apple::notify_responder_focus(YES, self.nvFocusHost, self.nvNodeId, NO);
+  }
 }
 #endif
 @end

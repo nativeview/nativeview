@@ -103,8 +103,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (n.component instanceof NvAndroidNativeViewComponent) {
             return ((NvAndroidNativeViewComponent) n.component).focus(n.view);
         }
-        if (!n.view.isFocusable()) n.view.setFocusable(true);
-        if (!n.view.isFocusableInTouchMode()) n.view.setFocusableInTouchMode(true);
+        NvViewStyle.applyFocusable(n.view, n.style, true);
         return n.view.requestFocus();
     }
 
@@ -360,6 +359,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (n == null) return;
         byView.remove(n.view);
         scrolled.remove(n);
+        if (n.style.focusBound) { n.view.setOnFocusChangeListener(null); n.style.focusBound = false; }
         NvViewStyle.clearBoxOutline(n.view, n.style);
         NvComponentSync.unmountIfNative(n);
         NvViewStyle.detach(n.view);
@@ -516,8 +516,19 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     void bindFocus(NvViewNode n, boolean focusable, FrameHost surface) {
-        if (n.kind == Kind.SCROLL || n.component instanceof NvAndroidNativeViewComponent) return;
-        if (!focusable) { n.view.setOnFocusChangeListener(null); return; }
+        if (n.component instanceof NvAndroidNativeViewComponent) return;
+        if (!focusable) {
+            if (n.style.focusBound) {
+                if (n.view.hasFocus()) { n.view.clearFocus(); if (reconciling) surface.send(r -> r.blur(n.id, now())); }
+                n.view.setOnFocusChangeListener(null);
+                n.style.focusBound = false;
+            }
+            NvViewStyle.applyFocusable(n.view, n.style, false);
+            return;
+        }
+        NvViewStyle.applyFocusable(n.view, n.style, true);
+        if (n.style.focusBound) return;
+        n.style.focusBound = true;
         n.view.setOnFocusChangeListener((v, hasFocus) -> {
             if (reconciling) return;
             if (hasFocus && !isSubtreeDisabled(v)) surface.send(r -> r.focus(n.id, now()));

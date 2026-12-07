@@ -67,6 +67,8 @@ final class NvViewStyle {
         boolean textSelectable;
         /** True when {@link #applyAccessibility} last applied a non-empty {@code Accessibility.LABEL}. */
         boolean hasA11yLabel;
+        /** True when {@link NvSceneRenderer#bindFocus} has installed an {@link View.OnFocusChangeListener}. */
+        boolean focusBound;
     }
 
     /**
@@ -330,6 +332,17 @@ final class NvViewStyle {
         if (st.textSelectable != selectable) {
             tv.setTextIsSelectable(selectable);
             st.textSelectable = selectable;
+        }
+    }
+
+    /** Syncs native focusability flags, preserving {@link ViewState#textSelectable} on text views. */
+    static void applyFocusable(View view, ViewState st, boolean focusable) {
+        if (focusable) {
+            if (!view.isFocusable()) view.setFocusable(true);
+            if (!view.isFocusableInTouchMode()) view.setFocusableInTouchMode(true);
+        } else if (!st.textSelectable) {
+            if (view.isFocusable()) view.setFocusable(false);
+            if (view.isFocusableInTouchMode()) view.setFocusableInTouchMode(false);
         }
     }
 
