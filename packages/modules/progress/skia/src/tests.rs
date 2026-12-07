@@ -75,3 +75,58 @@ fn progress_skia_counts_down_and_flags_time_varying_for_timer_intervals() {
     assert!(buf.get_rgb(65, 5).expect("65% filled").1 > 180);
     assert!(buf.get_rgb(90, 5).expect("90% track").1 < 80);
 }
+
+#[test]
+fn progress_skia_defers_visual_children_paints_hidden_children_and_does_not_double_opacity() {
+    use nativeview_tables::tables::{Display, Layout, Visual};
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let with_visual = tx.create();
+    let visual_child = tx.create();
+    let with_hidden = tx.create();
+    let hidden_child = tx.create();
+
+    tx.edit::<Progress>(with_visual)
+        .value(50.0)
+        .total(100.0)
+        .tint(Some(Rgba::rgb(0, 122, 255)));
+    tx.set_children(with_visual, &[visual_child]);
+
+    tx.edit::<Progress>(with_hidden)
+        .value(100.0)
+        .total(100.0)
+        .tint(Some(Rgba::rgb(0, 200, 0)));
+    tx.edit::<Visual>(with_hidden).opacity(0.5);
+    tx.edit::<Layout>(hidden_child).display(Display::None);
+    tx.set_children(with_hidden, &[hidden_child]);
+
+    tx.set_children(NodeId::ROOT, &[with_visual, with_hidden]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let sys = ProgressSkiaSystem::with_fixed_now(1000);
+    assert!(sys.invalidates_on_children());
+    assert!(sys.watched_slots().contains(Visual::slot()));
+    assert!(sys.watched_slots().contains(Layout::slot()));
+
+    let mut surf = CpuSkiaSurface::new_with_scale(100, 10, 1.0).expect("cpu surface");
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 100.0, 10.0, Rgba::WHITE);
+
+    let (drew_vis, allocs_vis) =
+        nativeview_test_support::count_allocs(|| sys.paint(&store, with_visual, &target));
+    assert!(!drew_vis, "ProgressSkiaSystem must defer when visual children exist");
+    assert_eq!(allocs_vis, 0);
+
+    let (drew_hid, allocs_hid) =
+        nativeview_test_support::count_allocs(|| sys.paint(&store, with_hidden, &target));
+    assert!(drew_hid, "Display::None child must still paint");
+    assert_eq!(allocs_hid, 0);
+    let mut buf = PixelBuffer::new(100, 10);
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let px = buf.get_rgb(50, 5).expect("filled bar");
+    assert!(
+        px.1 > 180,
+        "Visual::opacity must not be double-applied by ProgressSkiaSystem: {px:?}"
+    );
+}

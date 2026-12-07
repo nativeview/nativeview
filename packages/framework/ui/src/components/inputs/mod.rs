@@ -5,6 +5,7 @@ pub mod drag_drop;
 pub mod form_view;
 pub mod forms;
 pub mod input;
+pub mod native_switch;
 pub mod radio;
 pub mod range_slider;
 pub mod slider;

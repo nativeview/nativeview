@@ -98,3 +98,62 @@ fn toggle_skia_paints_when_only_display_none_children_exist() {
         "checked thumb white on right: {right_thumb:?}"
     );
 }
+
+#[test]
+fn toggle_skia_respects_interaction_disabled_without_double_applying_visual_opacity() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let core_dis = tx.create();
+    let explicit_op = tx.create();
+
+    tx.edit::<Toggle>(core_dis)
+        .checked(true)
+        .tint(Some(Rgba::rgb(0, 200, 0)));
+    tx.edit::<Interaction>(core_dis).disabled(true);
+
+    tx.edit::<Toggle>(explicit_op)
+        .checked(true)
+        .disabled(true)
+        .tint(Some(Rgba::rgb(0, 200, 0)));
+    tx.edit::<Visual>(explicit_op).opacity(0.6);
+
+    tx.set_children(NodeId::ROOT, &[core_dis, explicit_op]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let watched = ToggleSkiaSystem.watched_slots();
+    assert!(watched.contains(Visual::slot()));
+    assert!(watched.contains(Interaction::slot()));
+    assert!(watched.contains(Layout::slot()));
+
+    let mut surf = CpuSkiaSurface::new_with_scale(44, 24, 1.0).expect("cpu surface");
+    let mut buf = PixelBuffer::new(44, 24);
+
+    // Core `Interaction::disabled` dims track to ~50% (G ~ 100 over black).
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), 44.0, 24.0, Rgba::WHITE);
+    let (drew_dis, allocs_dis) =
+        nativeview_test_support::count_allocs(|| ToggleSkiaSystem.paint(&store, core_dis, &target));
+    assert!(drew_dis);
+    assert_eq!(allocs_dis, 0);
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let dis_track = buf.get_rgb(10, 12).expect("disabled track");
+    assert!(
+        dis_track.1 > 80 && dis_track.1 < 130,
+        "core Interaction::disabled must dim track to ~50%: {dis_track:?}"
+    );
+
+    // Explicit `Visual::opacity(0.6)` is applied by compositor, so plugin paints full-alpha track.
+    surf.canvas().clear(Color::BLACK);
+    let target2 = PluginCanvas::new(surf.canvas(), 44.0, 24.0, Rgba::WHITE);
+    let (drew_op, allocs_op) = nativeview_test_support::count_allocs(|| {
+        ToggleSkiaSystem.paint(&store, explicit_op, &target2)
+    });
+    assert!(drew_op);
+    assert_eq!(allocs_op, 0);
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let op_track = buf.get_rgb(10, 12).expect("explicit opacity track");
+    assert!(
+        op_track.1 > 180,
+        "explicit Visual::opacity must not be double-dimmed by plugin: {op_track:?}"
+    );
+}

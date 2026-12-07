@@ -2843,6 +2843,7 @@ dependencies = [
  "nativeview-physics",
  "nativeview-progress",
  "nativeview-progress-skia",
+ "nativeview-progress-web",
  "nativeview-query",
  "nativeview-query-view",
  "nativeview-reactive",
@@ -2867,6 +2868,8 @@ dependencies = [
  "nativeview-text-input-skia",
  "nativeview-timer",
  "nativeview-toggle",
+ "nativeview-toggle-skia",
+ "nativeview-toggle-web",
  "nativeview-tv",
  "nativeview-ui",
  "nativeview-view",
@@ -4634,7 +4637,10 @@ version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
  "nativeview-engine",
+ "nativeview-layout",
+ "nativeview-progress",
  "nativeview-store",
+ "nativeview-tables",
  "nativeview-test-support",
  "nativeview-workspace-hack",
 ]
@@ -4656,6 +4662,7 @@ dependencies = [
  "nativeview-backend-skia",
  "nativeview-progress",
  "nativeview-store",
+ "nativeview-tables",
  "nativeview-test-support",
  "nativeview-workspace-hack",
  "skia-safe",
@@ -4672,6 +4679,7 @@ dependencies = [
  "nativeview-engine",
  "nativeview-progress",
  "nativeview-store",
+ "nativeview-tables",
  "nativeview-workspace-hack",
 ]
 
@@ -4962,6 +4970,7 @@ dependencies = [
  "nativeview-layout-yoga",
  "nativeview-linking",
  "nativeview-motion-skia",
+ "nativeview-progress",
  "nativeview-progress-skia",
  "nativeview-reactive",
  "nativeview-runtime",
@@ -4975,6 +4984,8 @@ dependencies = [
  "nativeview-test-support",
  "nativeview-text-input",
  "nativeview-text-input-skia",
+ "nativeview-toggle",
+ "nativeview-toggle-skia",
  "nativeview-view",
  "nativeview-wire",
  "nativeview-workspace-hack",
@@ -5412,7 +5423,12 @@ name = "nativeview-toggle"
 version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
+ "nativeview-engine",
+ "nativeview-layout",
  "nativeview-store",
+ "nativeview-tables",
+ "nativeview-test-support",
+ "nativeview-toggle",
  "nativeview-workspace-hack",
 ]
 
@@ -5435,12 +5451,15 @@ name = "nativeview-toggle-web"
 version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
+ "nativeview-abi",
  "nativeview-backend-web",
  "nativeview-engine",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-toggle",
  "nativeview-workspace-hack",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -5508,6 +5527,8 @@ dependencies = [
  "nativeview-motion",
  "nativeview-physics",
  "nativeview-progress",
+ "nativeview-progress-skia",
+ "nativeview-progress-web",
  "nativeview-reactive",
  "nativeview-rpc",
  "nativeview-shortcuts",
@@ -5521,6 +5542,8 @@ dependencies = [
  "nativeview-text-input-web",
  "nativeview-timer",
  "nativeview-toggle",
+ "nativeview-toggle-skia",
+ "nativeview-toggle-web",
  "nativeview-tv",
  "nativeview-view",
  "nativeview-web-html",
@@ -5749,6 +5772,7 @@ dependencies = [
  "nativeview-motion-web",
  "nativeview-native-component",
  "nativeview-native-component-web",
+ "nativeview-progress-web",
  "nativeview-reactive",
  "nativeview-rpc",
  "nativeview-shortcuts",
@@ -5763,6 +5787,7 @@ dependencies = [
  "nativeview-text-input",
  "nativeview-text-input-web",
  "nativeview-timer",
+ "nativeview-toggle-web",
  "nativeview-tv-web",
  "nativeview-ui",
  "nativeview-video",

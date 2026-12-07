@@ -17,6 +17,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 nativeview-backend-skia = { workspace = true }
 nativeview-progress = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
 skia-safe = { workspace = true }
 
 [dev-dependencies]

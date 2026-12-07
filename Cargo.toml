@@ -320,7 +320,7 @@ nativeview-native-component-skia = { version = "0.1.0-rc.1", path = "packages/mo
 nativeview-native-component-web = { version = "0.1.0-rc.1", path = "packages/modules/native-component/web" }
 nativeview-progress = { version = "0.1.0-rc.1", path = "packages/modules/progress" }
 nativeview-progress-skia = { version = "0.1.0-rc.1", path = "packages/modules/progress/skia" }
-nativeview-progress-web = { path = "packages/modules/progress/web" }
+nativeview-progress-web = { version = "0.1.0-rc.1", path = "packages/modules/progress/web" }
 nativeview-scroll-physics = { version = "0.1.0-rc.1", path = "packages/modules/scroll-physics" }
 nativeview-secure-store = { path = "packages/modules/secure-store" }
 nativeview-shortcuts = { version = "0.1.0-rc.1", path = "packages/modules/shortcuts" }
@@ -337,8 +337,8 @@ nativeview-text-input = { version = "0.1.0-rc.1", path = "packages/modules/text-
 nativeview-text-input-skia = { version = "0.1.0-rc.1", path = "packages/modules/text-input/skia" }
 nativeview-text-input-web = { path = "packages/modules/text-input/web" }
 nativeview-toggle = { version = "0.1.0-rc.1", path = "packages/modules/toggle" }
-nativeview-toggle-skia = { path = "packages/modules/toggle/skia" }
-nativeview-toggle-web = { path = "packages/modules/toggle/web" }
+nativeview-toggle-skia = { version = "0.1.0-rc.1", path = "packages/modules/toggle/skia" }
+nativeview-toggle-web = { version = "0.1.0-rc.1", path = "packages/modules/toggle/web" }
 nativeview-tv = { version = "0.1.0-rc.1", path = "packages/modules/tv" }
 nativeview-tv-web = { path = "packages/modules/tv/web" }
 nativeview-video = { path = "packages/modules/video" }

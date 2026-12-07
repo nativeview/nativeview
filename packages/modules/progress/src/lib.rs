@@ -61,8 +61,12 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[cfg(feature = "layout")]
+pub mod layout_hooks;
 mod tick_hook;
 
+#[cfg(feature = "layout")]
+pub use layout_hooks::ProgressMeasureHook;
 pub use tick_hook::ProgressTickHook;
 
 use nativeview_store::{NvTable, Rgba};

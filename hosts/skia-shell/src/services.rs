@@ -40,6 +40,7 @@ use nativeview_interop::{AppPresence, SurfacePresentation, WindowRect};
 use nativeview_layout::{DynLayoutEngine, TextDragContributor};
 use nativeview_linking::{Link, LinkDragContributor, LinkingService, NativeLinking};
 use nativeview_motion_skia::MotionDriver;
+use nativeview_progress::{Progress as ProgressTable, ProgressMeasureHook};
 use nativeview_progress_skia::ProgressSkiaSystem;
 use nativeview_scroll_physics::{PlatformScrollPhysics, ScrollPhysics};
 use nv_runtime::direct::nv_runtime_direct_event_sink;
@@ -47,6 +48,8 @@ use nativeview_secure_store::{NativeSecureStore, SecureStoreService};
 use nativeview_store::NvTable;
 use nativeview_svg_skia::{SvgHitTestHook, SvgMeasureHook, SvgSkiaSystem, SvgTable};
 use nativeview_text_input_skia::TextInputSkiaSystem;
+use nativeview_toggle::{Toggle as ToggleTable, ToggleMeasureHook};
+use nativeview_toggle_skia::ToggleSkiaSystem;
 use nativeview_system_env::{
     emit_system_env_locale_changed, emit_system_env_theme_changed, ColorScheme, LocaleSnapshot,
     NativeSystemEnv, RawThemeSnapshot, SystemEnvBackend, SystemEnvBridge, SystemEnvService,
@@ -71,10 +74,13 @@ pub(crate) fn register_shell_skia_capabilities(backend: &mut ShellSkiaBackend) {
         .register_table_system(ImageSkiaSystem::new()).register_table_system(CanvasSkiaSystem::new())
         .register_table_system(ChartSkiaSystem).register_table_system(ProgressSkiaSystem::new())
         .register_table_system(GaugeSkiaSystem).register_table_system(SvgSkiaSystem)
-        .register_table_system(TextInputSkiaSystem::new()).register_table_system(ButtonSkiaSystem);
+        .register_table_system(TextInputSkiaSystem::new()).register_table_system(ButtonSkiaSystem)
+        .register_table_system(ToggleSkiaSystem);
     backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
     backend.register_measure_hook(SvgTable::slot(), Arc::new(SvgMeasureHook));
     backend.register_measure_hook(ButtonTable::slot(), Arc::new(ButtonMeasureHook));
+    backend.register_measure_hook(ToggleTable::slot(), Arc::new(ToggleMeasureHook));
+    backend.register_measure_hook(ProgressTable::slot(), Arc::new(ProgressMeasureHook));
     backend.register_hit_test_hook(SvgTable::slot(), Arc::new(SvgHitTestHook));
     backend.register_drag_contributor(Link::slot(), Arc::new(LinkDragContributor));
     backend.register_drag_contributor(Image::slot(), Arc::new(ImageDragContributor));

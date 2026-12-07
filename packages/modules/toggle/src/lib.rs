@@ -50,7 +50,13 @@
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
 
+#[cfg(feature = "layout")]
+pub mod layout_hooks;
+
 use nativeview_store::{NvTable, Rgba, Str};
+
+#[cfg(feature = "layout")]
+pub use layout_hooks::ToggleMeasureHook;
 
 /// Semantic toggle switch node table (`nv.toggle`).
 ///
@@ -79,13 +85,13 @@ use nativeview_store::{NvTable, Rgba, Str};
 #[nv_table(name = "nv.toggle", storage = "sparse", flags = "publish", priority = 95)]
 pub struct Toggle {
     /// Whether the switch is currently in the "on" / active state.
-    #[effect(paint)]
+    #[effect(paint, semantics)]
     pub checked: bool,
     /// Whether user interaction is disabled on the switch.
-    #[effect(paint)]
+    #[effect(paint, semantics)]
     pub disabled: bool,
     /// Accessible and/or visible text label attached directly to the switch row.
-    #[effect(paint)]
+    #[effect(measure, paint, semantics)]
     pub label: Str,
     /// Optional custom accent tint color for the active track.
     #[effect(paint)]

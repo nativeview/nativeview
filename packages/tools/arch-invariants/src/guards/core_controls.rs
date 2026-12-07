@@ -28,6 +28,7 @@ const TOOLTIP_CONSUMERS: &[&str] = &[
     "inputs/actions/native_button.rs",
     "inputs/forms.rs",
     "inputs/input.rs",
+    "inputs/native_switch.rs",
     "inputs/radio.rs",
     "selection/select.rs",
     "inputs/slider.rs",

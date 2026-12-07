@@ -3,7 +3,15 @@ name = "nativeview-toggle-skia"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+description = "Skia SkiaTableSystem leaf adapter painting standalone nv.toggle switches natively with zero hot-path allocations."
+keywords = ["nativeview", "skia", "toggle", "gui"]
+categories = ["rendering", "gui"]
+
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-backend-skia = { workspace = true }

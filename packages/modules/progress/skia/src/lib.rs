@@ -1,14 +1,18 @@
 //! Skia adapter for `nativeview-progress` (`SkiaTableSystem`).
 //!
 //! Paints a rounded track + filled progress bar (or centered indeterminate capsule) directly onto
-//! a Skia `Canvas` with zero heap allocations on the paint hot path.
+//! a Skia `Canvas` with zero heap allocations on the paint hot path, deferring when visual
+//! children exist and letting the compositor apply `Visual::opacity` once on `effect_node`.
 
-use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem};
+#![warn(missing_docs)]
+
+use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 use nativeview_progress::Progress;
-use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
+use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
+use nativeview_tables::tables::{Layout, Typography, Visual, has_visual_children};
 use skia_safe::{ClipOp, Color, Paint, PaintStyle, RRect, Rect};
 
-/// `SkiaTableSystem` plugin painting [`Progress`] (`nv.progress`) bars natively via Skia.
+/// [`SkiaTableSystem`] plugin painting [`Progress`] (`nv.progress`) bars natively via Skia.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ProgressSkiaSystem {
     fixed_now_s: Option<i64>,
@@ -41,25 +45,42 @@ impl ProgressSkiaSystem {
 }
 
 impl SkiaTableSystem for ProgressSkiaSystem {
+    #[inline]
     fn slot(&self) -> TableSlot {
         Progress::slot()
     }
 
+    #[inline]
     fn composites_src_over(&self) -> bool {
         true
     }
 
+    #[inline]
+    fn invalidates_on_children(&self) -> bool {
+        true
+    }
+
+    #[inline]
     fn may_be_time_varying(&self) -> bool {
         true
     }
 
+    #[inline]
     fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
         store
             .try_row::<Progress>(node)
             .is_some_and(|row| row.has_timer_interval())
     }
 
+    #[inline]
+    fn watched_slots(&self) -> TableSet {
+        TableSet(Visual::slot().bit() | Typography::slot().bit() | Layout::slot().bit())
+    }
+
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
+        if has_visual_children(store, node) {
+            return false;
+        }
         let Some(row) = store.try_row::<Progress>(node) else {
             return false;
         };
@@ -67,6 +88,7 @@ impl SkiaTableSystem for ProgressSkiaSystem {
         if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
             return false;
         }
+        // Compositor applies `Visual::opacity()` on `effect_node`; paint full-alpha tint/ink here.
         let fg = row.tint().unwrap_or_else(|| target.inherited_text_color());
         let fg_color = Color::from_argb(fg.a(), fg.r(), fg.g(), fg.b());
         let bg_alpha = ((u16::from(fg.a()) * 51 + 127) / 255).max(24) as u8;
@@ -103,6 +125,11 @@ impl SkiaTableSystem for ProgressSkiaSystem {
         }
         true
     }
+}
+
+/// Registers [`ProgressSkiaSystem`] on `registry`.
+pub fn register(registry: &mut SkiaTableRegistry) {
+    registry.register(ProgressSkiaSystem::new());
 }
 
 #[cfg(test)]

@@ -46,7 +46,9 @@ pub use self::icon::{
     icon_modifier, provide_icon_registry, Icon, IconDef, IconFlags, IconPack, IconRegistry,
     IconSize, IconSource, OwnedIconPack, ResolvedIcon, StaticIconPack,
 };
-pub use self::indicators::{DateText, DateTextMode, Gauge, GaugeStyle, Progress};
+pub use self::indicators::{
+    DateText, DateTextMode, Gauge, GaugeStyle, NativeProgress, Progress, ProgressValue,
+};
 use crate::components::interactive::InteractionProps;
 use crate::theme::use_theme;
 

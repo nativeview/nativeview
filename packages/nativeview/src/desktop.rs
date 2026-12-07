@@ -23,9 +23,12 @@ use nativeview_image::{DecodeMode, Image, ImageCache, ImageMeasureHook};
 use nativeview_image_skia::ImageSkiaSystem;
 use nativeview_interop::{AppPresence, SurfacePresentation};
 use nativeview_layout::StoreLayoutEngine;
+use nativeview_progress::{Progress as ProgressTable, ProgressMeasureHook};
 use nativeview_progress_skia::ProgressSkiaSystem;
 use nativeview_store::NvTable;
 use nativeview_text_input_skia::TextInputSkiaSystem;
+use nativeview_toggle::{Toggle as ToggleTable, ToggleMeasureHook};
+use nativeview_toggle_skia::ToggleSkiaSystem;
 use nativeview_view::View;
 
 type BackendConfigureHook = Arc<dyn Fn(&mut ShellSkiaBackend) + Send + Sync>;
@@ -36,11 +39,14 @@ pub fn register_standard_skia_systems<L: StoreLayoutEngine>(backend: &mut SkiaBa
     backend
         .register_table_system(TextInputSkiaSystem::new())
         .register_table_system(ButtonSkiaSystem)
+        .register_table_system(ToggleSkiaSystem)
         .register_table_system(ImageSkiaSystem::new())
         .register_table_system(CanvasSkiaSystem::new())
         .register_table_system(ProgressSkiaSystem::new());
     backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
     backend.register_measure_hook(ButtonTable::slot(), Arc::new(ButtonMeasureHook));
+    backend.register_measure_hook(ToggleTable::slot(), Arc::new(ToggleMeasureHook));
+    backend.register_measure_hook(ProgressTable::slot(), Arc::new(ProgressMeasureHook));
 }
 
 /// Composable builder constructing a [`StandardSkiaDesktopBridge`] with standard NativeView module
@@ -167,11 +173,14 @@ impl DesktopHostBridge for StandardSkiaDesktopBridge {
         backend
             .register_table_system(TextInputSkiaSystem::new())
             .register_table_system(ButtonSkiaSystem)
+            .register_table_system(ToggleSkiaSystem)
             .register_table_system(ImageSkiaSystem::new())
             .register_table_system(canvas_sys)
             .register_table_system(ProgressSkiaSystem::new());
         backend.register_measure_hook(Image::slot(), Arc::new(ImageMeasureHook));
         backend.register_measure_hook(ButtonTable::slot(), Arc::new(ButtonMeasureHook));
+        backend.register_measure_hook(ToggleTable::slot(), Arc::new(ToggleMeasureHook));
+        backend.register_measure_hook(ProgressTable::slot(), Arc::new(ProgressMeasureHook));
 
         #[cfg(feature = "gpu-canvas-skia")]
         if let Some(hub) = &self.gpu_surface_hub {

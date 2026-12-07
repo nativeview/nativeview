@@ -324,11 +324,14 @@ pub mod modules {
     #[cfg(feature = "ui")]
     pub use nativeview_motion as motion;
     /// Determinate and indeterminate progress indicator module.
-    #[cfg(any(feature = "ui", feature = "desktop"))]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
     pub use nativeview_progress as progress;
     /// Skia leaf adapter painting `nv.progress` bars (`ProgressSkiaSystem`).
     #[cfg(feature = "desktop")]
     pub use nativeview_progress_skia as progress_skia;
+    /// Web DOM & SSR leaf adapter for `nv.progress` (`ProgressWebSystem`).
+    #[cfg(feature = "web")]
+    pub use nativeview_progress_web as progress_web;
     /// Configurable deceleration, rubber-band, and snap scroll-physics module.
     #[cfg(any(feature = "ui", feature = "desktop"))]
     pub use nativeview_scroll_physics as scroll_physics;
@@ -345,8 +348,14 @@ pub mod modules {
     #[cfg(feature = "desktop")]
     pub use nativeview_text_input_skia as text_input_skia;
     /// Accessible switch/checkbox toggle primitive module.
-    #[cfg(feature = "ui")]
+    #[cfg(any(feature = "ui", feature = "desktop", feature = "web"))]
     pub use nativeview_toggle as toggle;
+    /// Skia leaf adapter painting standalone `nv.toggle` switches (`ToggleSkiaSystem`).
+    #[cfg(feature = "desktop")]
+    pub use nativeview_toggle_skia as toggle_skia;
+    /// Web DOM & SSR leaf adapter for `nv.toggle` (`ToggleWebSystem`).
+    #[cfg(feature = "web")]
+    pub use nativeview_toggle_web as toggle_web;
     /// 2D geometric spatial focus navigation for TV remotes and gamepads.
     #[cfg(feature = "tv")]
     pub use nativeview_tv as tv;

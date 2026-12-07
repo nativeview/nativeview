@@ -31,10 +31,13 @@ nativeview-charts-skia = { workspace = true }
 nativeview-gauge-skia = { workspace = true }
 nativeview-image-skia = { workspace = true }
 nativeview-motion-skia = { workspace = true }
+nativeview-progress = { workspace = true, features = ["layout"] }
 nativeview-progress-skia = { workspace = true }
 nativeview-scroll-physics = { workspace = true }
 nativeview-svg-skia = { workspace = true }
 nativeview-text-input-skia = { workspace = true }
+nativeview-toggle = { workspace = true, features = ["layout"] }
+nativeview-toggle-skia = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-runtime = { workspace = true }
 nativeview-layout = { workspace = true }

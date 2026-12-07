@@ -26,7 +26,8 @@ pub mod tree_view;
 pub mod virtual_list;
 
 pub use inputs::{
-    actions, drag_drop, form_view, forms, radio, range_slider, slider, slider_state, text as text_input,
+    actions, drag_drop, form_view, forms, native_switch, radio, range_slider, slider, slider_state,
+    text as text_input,
 };
 pub use selection::listbox;
 #[cfg(feature = "overlays")]
@@ -125,6 +126,7 @@ pub use form_view::{
     FormSubmitPayload,
 };
 pub use forms::{Checkbox, CheckboxState, Input, Switch};
+pub use native_switch::{NativeSwitch, ToggleValue};
 pub use text_input::{
     AutofillHint, InputKind, InputMode, TextInput, TextInputEvent, TextInputValue, TextInputTable,
 };
@@ -150,8 +152,8 @@ pub use primitives::{
     provide_icon_registry, provide_linking_backend, AttributedText, ChartSelection, ChartView,
     DateText, DateTextMode, DiffSpan, DiffSpanKind, Gauge, GaugeStyle, Icon, IconDef, IconFlags,
     IconPack, IconRegistry, IconSize, IconSource, Image, ImageFit, ImageSampling, ImageSrc, Link,
-    LinkRel, LinkTarget, LinkValue, LinkingBackend, LinkingService, OwnedIconPack, Progress,
-    ResolvedIcon, SpanIndicator, StaticIconPack, TextSpan, TextSpanTone,
+    LinkRel, LinkTarget, LinkValue, LinkingBackend, LinkingService, NativeProgress, OwnedIconPack,
+    Progress, ProgressValue, ResolvedIcon, SpanIndicator, StaticIconPack, TextSpan, TextSpanTone,
 };
 pub use radio::{radio_nav_index, radio_tab_stop, RadioGroup};
 #[cfg(feature = "overlays")]

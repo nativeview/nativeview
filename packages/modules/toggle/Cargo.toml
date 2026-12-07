@@ -15,8 +15,20 @@ include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
+[features]
+# Opt-in intrinsic layout hook (`ToggleMeasureHook`) for `LaidOutScene` / Taffy / Yoga.
+layout = ["dep:nativeview-layout", "dep:nativeview-tables"]
+
 [dependencies]
+nativeview-layout = { workspace = true, optional = true }
 nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true, optional = true }
+
+[dev-dependencies]
+nativeview-engine = { workspace = true }
+nativeview-tables = { workspace = true }
+nativeview-test-support = { workspace = true }
+nativeview-toggle = { path = ".", features = ["layout"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

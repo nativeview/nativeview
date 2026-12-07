@@ -100,7 +100,11 @@ desktop = [
     "dep:nativeview-canvas",
     "dep:nativeview-canvas-skia",
     "dep:nativeview-progress",
+    "nativeview-progress/layout",
     "dep:nativeview-progress-skia",
+    "dep:nativeview-toggle",
+    "nativeview-toggle/layout",
+    "dep:nativeview-toggle-skia",
 ]
 
 gpu-canvas-skia = [
@@ -119,6 +123,10 @@ web = [
     "dep:nativeview-web-html-web",
     "dep:nativeview-button",
     "dep:nativeview-button-web",
+    "dep:nativeview-progress",
+    "dep:nativeview-progress-web",
+    "dep:nativeview-toggle",
+    "dep:nativeview-toggle-web",
 ]
 
 ssr = [
@@ -303,12 +311,15 @@ nativeview-media-fit = { workspace = true, optional = true }
 nativeview-motion = { workspace = true, optional = true }
 nativeview-progress = { workspace = true, optional = true }
 nativeview-progress-skia = { workspace = true, optional = true }
+nativeview-progress-web = { workspace = true, optional = true }
 nativeview-scroll-physics = { workspace = true, optional = true }
 nativeview-shortcuts = { workspace = true, optional = true }
 nativeview-system-env = { workspace = true, optional = true }
 nativeview-text-input = { workspace = true, optional = true }
 nativeview-text-input-skia = { workspace = true, optional = true }
 nativeview-toggle = { workspace = true, optional = true }
+nativeview-toggle-skia = { workspace = true, optional = true }
+nativeview-toggle-web = { workspace = true, optional = true }
 nativeview-tv = { workspace = true, optional = true }
 nativeview-web-html = { workspace = true, optional = true }
 nativeview-web-html-web = { workspace = true, optional = true }

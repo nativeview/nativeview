@@ -1,32 +1,48 @@
 //! Skia adapter for `nativeview-toggle` (`SkiaTableSystem`).
 //!
-//! Paints a clean rounded capsule track + circular thumb when a [`Toggle`] node has no fallback
-//! visual children, and defers immediately (`return false`) when children exist so `nativeview-ui::Switch`
-//! renders its own track/thumb children seamlessly.
+//! Paints a rounded capsule track + circular thumb when a [`Toggle`] node has no visual children,
+//! honoring `Interaction::disabled` without double-applying explicit `Visual::opacity`, and
+//! defers (`return false`) when visual children exist so `nativeview-ui::Switch` renders its own
+//! track/thumb children cleanly.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![warn(missing_docs)]
 
-use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem};
-use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
-use nativeview_tables::tables::has_visual_children;
+use nativeview_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
+use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSet, TableSlot};
+use nativeview_tables::tables::{Interaction, Layout, Visual, has_visual_children};
 use nativeview_toggle::Toggle;
 use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
 
-/// `SkiaTableSystem` plugin painting standalone [`Toggle`] (`nv.toggle`) nodes natively via Skia.
+#[inline]
+fn scale_alpha(c: Rgba, factor: f32) -> Rgba {
+    let a = (f32::from(c.a()) * factor.clamp(0.0, 1.0)).round() as u8;
+    Rgba::new(c.r(), c.g(), c.b(), a)
+}
+
+/// [`SkiaTableSystem`] plugin painting standalone [`Toggle`] (`nv.toggle`) nodes natively via Skia.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ToggleSkiaSystem;
 
 impl SkiaTableSystem for ToggleSkiaSystem {
+    #[inline]
     fn slot(&self) -> TableSlot {
         Toggle::slot()
     }
 
+    #[inline]
     fn composites_src_over(&self) -> bool {
         true
     }
 
+    #[inline]
     fn invalidates_on_children(&self) -> bool {
         true
+    }
+
+    #[inline]
+    fn watched_slots(&self) -> TableSet {
+        TableSet(Visual::slot().bit() | Interaction::slot().bit() | Layout::slot().bit())
     }
 
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
@@ -53,14 +69,28 @@ impl SkiaTableSystem for ToggleSkiaSystem {
         let radius = track_h * 0.5;
 
         let checked = row.checked();
-        let disabled = row.disabled();
-        let track_rgba = if checked {
-            let base = row.tint().unwrap_or_else(|| Rgba::rgb(0, 122, 255));
-            let alpha = if disabled { base.a() / 2 } else { base.a() };
-            Rgba::new(base.r(), base.g(), base.b(), alpha)
+        let core_disabled = store
+            .try_row::<Interaction>(node)
+            .is_some_and(|i| i.disabled());
+        let disabled = row.disabled() || core_disabled;
+
+        // The compositor already applies `Visual::opacity()` on `effect_node`, so never double-dim
+        // when `Visual::opacity` is explicitly < 1.0.
+        let has_explicit_opacity = store
+            .try_row::<Visual>(node)
+            .is_some_and(|v| v.opacity().is_finite() && v.opacity() < 1.0);
+        let disabled_alpha = if disabled && !has_explicit_opacity {
+            0.5
         } else {
-            Rgba::new(142, 142, 147, if disabled { 48 } else { 96 })
+            1.0
         };
+
+        let track_base = if checked {
+            row.tint().unwrap_or_else(|| Rgba::rgb(0, 122, 255))
+        } else {
+            Rgba::new(142, 142, 147, 96)
+        };
+        let track_rgba = scale_alpha(track_base, disabled_alpha);
 
         let canvas = target.canvas();
         let mut paint = Paint::default();
@@ -84,11 +114,20 @@ impl SkiaTableSystem for ToggleSkiaSystem {
             ox + inset + thumb_r
         };
         let thumb_cy = oy + track_h * 0.5;
-        let thumb_alpha = if disabled { 180 } else { 255 };
+        let thumb_alpha = if disabled && !has_explicit_opacity {
+            180
+        } else {
+            255
+        };
         paint.set_color(Color::from_argb(thumb_alpha, 255, 255, 255));
         canvas.draw_circle((thumb_cx, thumb_cy), thumb_r, &paint);
         true
     }
+}
+
+/// Registers [`ToggleSkiaSystem`] on `registry`.
+pub fn register(registry: &mut SkiaTableRegistry) {
+    registry.register(ToggleSkiaSystem);
 }
 
 #[cfg(test)]

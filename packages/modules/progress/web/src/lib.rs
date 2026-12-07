@@ -1,16 +1,46 @@
 //! Web DOM & SSR adapter for `nativeview-progress` (`WebTableSystem`).
+//!
+//! For standalone `nv.progress` nodes (`!has_visual_children`), renders a native `<progress>`
+//! element with `max` / `value` (omitting `value` for native indeterminate animation), timer
+//! interval sync, `@layer nv-base` default styling strictly below user `TypedStyle` (`@layer nv-s`),
+//! and `--nv-progress-tint` / `accent-color` class rules that diff cleanly across dark/light SSR
+//! polarities. Defers tag and base styling when visual children exist.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![warn(missing_docs)]
 
-use nativeview_abi::num::{format_f64, format_i64};
 use nativeview_abi::ColorRgba;
+use nativeview_abi::num::{format_f64, format_i64};
 use nativeview_backend_web::css::WriteCss;
 use nativeview_backend_web::html::write_attr;
-use nativeview_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_backend_web::{
+    ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
+};
 use nativeview_progress::{Progress, ProgressRef};
 use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
+use nativeview_tables::tables::has_visual_children;
 
-/// `WebTableSystem` plugin for [`Progress`] (`nv.progress`), syncing native `<progress>`
+/// Static `@layer nv-base` class name for standalone `<progress>` elements.
+pub const PROGRESS_BASE_CLASS: &str = "nv-progress";
+/// Static `@layer nv-base` CSS declarations for standalone `<progress>` (strictly below `@layer nv-s`).
+pub const PROGRESS_BASE_CSS: &str = "display:block;width:120px;height:8px;margin:0;appearance:auto;";
+
+const PROG_VALUE_MASK: u32 = (1u32 << Progress::VALUE.word())
+    | (1u32 << Progress::TOTAL.word())
+    | (1u32 << Progress::INDETERMINATE.word())
+    | (1u32 << Progress::COUNTS_DOWN.word())
+    | (1u32 << Progress::TIMER_START_S.word())
+    | (1u32 << (Progress::TIMER_START_S.word() + 1))
+    | (1u32 << Progress::TIMER_END_S.word())
+    | (1u32 << (Progress::TIMER_END_S.word() + 1));
+
+const PROG_TIMER_MASK: u32 = (1u32 << Progress::INDETERMINATE.word())
+    | (1u32 << Progress::TIMER_START_S.word())
+    | (1u32 << (Progress::TIMER_START_S.word() + 1))
+    | (1u32 << Progress::TIMER_END_S.word())
+    | (1u32 << (Progress::TIMER_END_S.word() + 1));
+
+/// [`WebTableSystem`] plugin for [`Progress`] (`nv.progress`), syncing native `<progress>`
 /// elements across SSR and live DOM.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ProgressWebSystem {
@@ -92,49 +122,83 @@ impl ProgressWebSystem {
 }
 
 impl WebTableSystem for ProgressWebSystem {
+    #[inline]
     fn slot(&self) -> TableSlot {
         Progress::slot()
     }
 
+    #[inline]
     fn priority(&self) -> u8 {
         115
     }
 
+    #[inline]
     fn capabilities(&self) -> WebTableCaps {
         WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::STYLE
     }
 
-    fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
-        Some("progress")
+    #[inline]
+    fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
+        (!has_visual_children(store, node)).then_some("progress")
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
+    fn write_ssr_attrs_for_tag(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        tag: &str,
+        _id_scope: Option<&str>,
+        out: &mut String,
+    ) {
         let Some(row) = store.try_row::<Progress>(node) else {
             return;
         };
+        let is_progress = tag.eq_ignore_ascii_case("progress");
         let (max, val) = self.resolve_value_max(&row);
         let mut num = [0u8; 24];
-        write_attr("max", format_f64(&mut num, f64::from(max)), out);
-        if let Some(v) = val {
-            write_attr("value", format_f64(&mut num, f64::from(v)), out);
-        } else {
+        if is_progress {
+            write_attr("max", format_f64(&mut num, f64::from(max)), out);
+            if let Some(v) = val {
+                write_attr("value", format_f64(&mut num, f64::from(v)), out);
+            } else {
+                write_attr("data-nv-progress-indeterminate", "1", out);
+            }
+        } else if val.is_none() {
             write_attr("data-nv-progress-indeterminate", "1", out);
         }
         if row.has_timer_interval() {
-            write_attr("data-nv-timer-start", format_i64(&mut num, row.timer_start_s()), out);
-            write_attr("data-nv-timer-end", format_i64(&mut num, row.timer_end_s()), out);
+            write_attr(
+                "data-nv-timer-start",
+                format_i64(&mut num, row.timer_start_s()),
+                out,
+            );
+            write_attr(
+                "data-nv-timer-end",
+                format_i64(&mut num, row.timer_end_s()),
+                out,
+            );
         }
     }
 
-    fn resolve_style(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut ResolvedNodeStyle) {
+    fn resolve_style(
+        &self,
+        store: &NodeStore,
+        node: NodeId,
+        _id_scope: Option<&str>,
+        out: &mut ResolvedNodeStyle,
+    ) {
+        if has_visual_children(store, node) {
+            return;
+        }
         let Some(row) = store.try_row::<Progress>(node) else {
             return;
         };
-        let mut decls = String::new();
-        Self::format_accent_css(row.tint(), &mut decls);
-        if !decls.is_empty() {
-            out.push_hashed_class_rule("nv-p-", decls);
+        if let Some(tint) = row.tint() {
+            let mut decls = String::with_capacity(64);
+            Self::format_accent_css(Some(tint), &mut decls);
+            out.push_hashed_base_class_rule("nv-p-", decls);
         }
+        out.push_base_class_rule(PROGRESS_BASE_CLASS, PROGRESS_BASE_CSS);
     }
 
     fn commit_node(
@@ -142,160 +206,62 @@ impl WebTableSystem for ProgressWebSystem {
         ctx: &mut WebSystemCommitCtx<'_>,
         store: &NodeStore,
         node: NodeId,
-        _dirty_words: u32,
+        dirty_words: u32,
     ) {
         let Some(row) = store.try_row::<Progress>(node) else {
             return;
         };
-        let (max, val) = self.resolve_value_max(&row);
+        // `dirty_words == 0` occurs when `ProgressTickHook` marks timer rows paint-dirty.
+        let sync_all = ctx.is_retagged() || dirty_words == u32::MAX || dirty_words == 0;
+        let is_progress = ctx.resolved_tag(store, node).eq_ignore_ascii_case("progress");
         let mut num = [0u8; 24];
-        ctx.set_attr(node, "max", format_f64(&mut num, f64::from(max)));
 
-        if let Some(v) = val {
-            ctx.set_attr(node, "value", format_f64(&mut num, f64::from(v)));
-            ctx.remove_attr(node, "data-nv-progress-indeterminate");
-        } else {
-            ctx.remove_attr(node, "value");
-            ctx.set_attr(node, "data-nv-progress-indeterminate", "1");
+        if sync_all || (dirty_words & PROG_VALUE_MASK) != 0 {
+            let (max, val) = self.resolve_value_max(&row);
+            if is_progress {
+                ctx.set_attr(node, "max", format_f64(&mut num, f64::from(max)));
+                if let Some(v) = val {
+                    ctx.set_attr(node, "value", format_f64(&mut num, f64::from(v)));
+                    ctx.remove_attr(node, "data-nv-progress-indeterminate");
+                } else {
+                    ctx.remove_attr(node, "value");
+                    ctx.set_attr(node, "data-nv-progress-indeterminate", "1");
+                }
+            } else {
+                ctx.remove_attr(node, "max");
+                ctx.remove_attr(node, "value");
+                if val.is_none() {
+                    ctx.set_attr(node, "data-nv-progress-indeterminate", "1");
+                } else {
+                    ctx.remove_attr(node, "data-nv-progress-indeterminate");
+                }
+            }
         }
 
-        if row.has_timer_interval() {
-            ctx.set_attr(node, "data-nv-timer-start", format_i64(&mut num, row.timer_start_s()));
-            ctx.set_attr(node, "data-nv-timer-end", format_i64(&mut num, row.timer_end_s()));
-        } else {
-            ctx.remove_attr(node, "data-nv-timer-start");
-            ctx.remove_attr(node, "data-nv-timer-end");
+        if sync_all || (dirty_words & PROG_TIMER_MASK) != 0 {
+            if row.has_timer_interval() {
+                ctx.set_attr(
+                    node,
+                    "data-nv-timer-start",
+                    format_i64(&mut num, row.timer_start_s()),
+                );
+                ctx.set_attr(
+                    node,
+                    "data-nv-timer-end",
+                    format_i64(&mut num, row.timer_end_s()),
+                );
+            } else {
+                ctx.remove_attr(node, "data-nv-timer-start");
+                ctx.remove_attr(node, "data-nv-timer-end");
+            }
         }
     }
+}
+
+/// Registers [`ProgressWebSystem`] on `registry`.
+pub fn register(registry: &mut WebTableRegistry) {
+    registry.register(ProgressWebSystem::new());
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nativeview_backend_web::WebBackend;
-    use nativeview_engine::StoreBackend;
-    use nativeview_store::ChangeSet;
-
-    #[test]
-    fn progress_web_syncs_determinate_timer_and_indeterminate_attrs() {
-        let mut store = NodeStore::new();
-        let mut tx = store.tx();
-        let det = tx.create();
-        let indet = tx.create();
-        let timer = tx.create();
-        tx.edit::<Progress>(det).value(40.0).total(100.0);
-        tx.edit::<Progress>(indet).value(50.0).total(100.0).indeterminate(true);
-        tx.edit::<Progress>(timer).timer_start_s(1000).timer_end_s(1200);
-        tx.set_children(NodeId::ROOT, &[det, indet, timer]);
-        let mut changes = ChangeSet::default();
-        tx.commit_into(&mut changes);
-
-        let mut web = WebBackend::new();
-        web.register_table_system(ProgressWebSystem::with_fixed_now(1050));
-        let html = web.render_html(&store);
-        assert!(html.contains("<progress"), "{html}");
-        assert!(html.contains("max=\"100\" value=\"40\""), "{html}");
-        assert!(html.contains("data-nv-progress-indeterminate=\"1\""), "{html}");
-        assert!(html.contains("max=\"1\" value=\"0.25\""), "timer interval at 25%: {html}");
-
-        // Live commit: switching determinate -> indeterminate removes `value` attribute.
-        web.commit(&store, &changes).expect("commit");
-        assert!(web
-            .renderer()
-            .plugin_attrs(det)
-            .iter()
-            .any(|(k, v)| k == "value" && v == "40"));
-
-        let mut tx2 = store.tx();
-        tx2.edit::<Progress>(det).indeterminate(true);
-        let mut changes2 = ChangeSet::default();
-        tx2.commit_into(&mut changes2);
-        web.commit(&store, &changes2).expect("commit indeterminate");
-        let attrs = web.renderer().plugin_attrs(det);
-        assert!(!attrs.iter().any(|(k, _)| k == "value"), "indeterminate must remove value attr");
-        assert!(attrs.iter().any(|(k, v)| k == "data-nv-progress-indeterminate" && v == "1"));
-    }
-
-    #[test]
-    fn progress_web_guards_degenerate_totals_normalizes_neg_zero_and_handles_counts_down() {
-        let mut store = NodeStore::new();
-        let mut tx = store.tx();
-        let zero_total = tx.create();
-        let neg_total = tx.create();
-        let nan_total = tx.create();
-        let neg_zero = tx.create();
-        let cd_det = tx.create();
-        let cd_timer = tx.create();
-
-        tx.edit::<Progress>(zero_total).value(50.0).total(0.0);
-        tx.edit::<Progress>(neg_total).value(50.0).total(-10.0);
-        tx.edit::<Progress>(nan_total).value(50.0).total(f32::NAN);
-        tx.edit::<Progress>(neg_zero).value(-0.0).total(100.0);
-        tx.edit::<Progress>(cd_det)
-            .value(25.0)
-            .total(100.0)
-            .counts_down(true);
-        tx.edit::<Progress>(cd_timer)
-            .timer_start_s(1000)
-            .timer_end_s(1200)
-            .counts_down(true);
-        tx.set_children(
-            NodeId::ROOT,
-            &[zero_total, neg_total, nan_total, neg_zero, cd_det, cd_timer],
-        );
-        let mut changes = ChangeSet::default();
-        tx.commit_into(&mut changes);
-
-        let mut web = WebBackend::new();
-        web.register_table_system(ProgressWebSystem::with_fixed_now(1050));
-        let html = web.render_html(&store);
-        assert!(!html.contains("value=\"-0\""), "must never emit -0: {html}");
-        assert!(html.contains("max=\"100\" value=\"75\""), "counts_down determinate: {html}");
-        assert!(html.contains("max=\"1\" value=\"0.75\""), "counts_down timer at 25% elapsed: {html}");
-
-        web.commit(&store, &changes).expect("commit");
-        for degenerate in [zero_total, neg_total, nan_total] {
-            let attrs = web.renderer().plugin_attrs(degenerate);
-            assert!(attrs.iter().any(|(k, v)| k == "max" && v == "1"), "{attrs:?}");
-            assert!(attrs.iter().any(|(k, v)| k == "value" && v == "0"), "{attrs:?}");
-        }
-        let nz_attrs = web.renderer().plugin_attrs(neg_zero);
-        assert!(nz_attrs.iter().any(|(k, v)| k == "value" && v == "0"), "{nz_attrs:?}");
-    }
-
-    #[test]
-    fn progress_web_tint_uses_class_rule_and_diffs_across_polarities() {
-        use nativeview_backend_web::ssr_variants::ssr_style_overrides;
-        use nativeview_backend_web::WebTableRegistry;
-
-        let make = |tint: Option<Rgba>| {
-            let mut s = NodeStore::new();
-            let mut tx = s.tx();
-            let n = tx.create();
-            tx.set_children(NodeId::ROOT, &[n]);
-            tx.edit::<Progress>(n).value(50.0).total(100.0).tint(tint);
-            tx.commit_into(&mut ChangeSet::default());
-            s
-        };
-        let dark = make(Some(Rgba::rgb(56, 189, 248)));
-        let light = make(Some(Rgba::rgb(2, 132, 199)));
-
-        let mut web = WebBackend::new();
-        web.register_table_system(ProgressWebSystem::with_fixed_now(1050));
-        let ssr = web.render_ssr(&dark);
-        assert!(!ssr.html.contains("style=\""), "tint must live in CSS class, not inline style: {}", ssr.html);
-        assert!(ssr.style_css.contains("--nv-progress-tint:#38bdf8;"), "{}", ssr.style_css);
-        assert!(ssr.style_css.contains("accent-color:var(--nv-progress-tint);"), "{}", ssr.style_css);
-
-        let mut reg = WebTableRegistry::new();
-        reg.register(ProgressWebSystem::with_fixed_now(1050));
-        let overrides = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
-        assert_eq!(overrides.len(), 1, "{overrides:?}");
-        let expected_prefix = match nativeview_backend_web::CssClassNaming::default() {
-            nativeview_backend_web::CssClassNaming::Readable => ".nv-p-",
-            nativeview_backend_web::CssClassNaming::Compact => "._p",
-        };
-        assert!(overrides[0].selector.starts_with(expected_prefix), "{overrides:?}");
-        assert_eq!(overrides[0].declarations, "--nv-progress-tint:#0284c7;");
-    }
-}
+mod tests;

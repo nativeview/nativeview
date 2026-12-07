@@ -8,7 +8,7 @@ pub use nativeview_date_text::DateTextMode;
 use nativeview_date_text::DateTextValue;
 use nativeview_gauge::GaugeValue;
 pub use nativeview_gauge::GaugeStyle;
-use nativeview_progress::ProgressValue;
+pub use nativeview_progress::ProgressValue;
 use nativeview_store::Rgba;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, TextAlign};
@@ -130,16 +130,16 @@ pub fn Progress(
         )
         .with(table_value::<ProgressValue, _>(row_prop))
         .style(move || {
-            let theme = use_theme();
             TypedStyle::new()
                 .width_pct(100.0)
                 .min_width_px(0.0)
-                .min_height_px(theme.scaled_control_px(8.0))
-                .radius(theme.radius.full)
                 .merge_opt(nv_style.get().as_ref())
         })
         .with(with)
 }
+
+/// Alias for [`Progress`], matching [`crate::NativeButton`] and [`crate::NativeSwitch`] naming.
+pub use Progress as NativeProgress;
 
 /// Live OS-native timer, bounded countdown, relative duration, or wall-clock date/time text
 /// (`nv.date_text`).
