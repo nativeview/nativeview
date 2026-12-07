@@ -127,6 +127,8 @@ pub struct NvSurfaceApi {
     pub destroy: unsafe extern "C" fn(*mut c_void),
     pub render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
     pub dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
+    pub poll_work: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
+    pub set_wake_callback: Option<unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void)>, *mut c_void)>,
 }
 
 #[repr(C)]

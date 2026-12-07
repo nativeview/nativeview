@@ -122,6 +122,8 @@ static LAYOUT_SURFACE_API: NvSurfaceApi = NvSurfaceApi {
     destroy: layout_app_destroy,
     render: layout_app_render,
     dispatch_events: layout_app_dispatch,
+    poll_work: None,
+    set_wake_callback: None,
 };
 static LAYOUT_LAYOUT_API: NvLayoutApi = NvLayoutApi {
     measure: layout_app_measure,
@@ -807,6 +809,8 @@ fn intrinsic_size_reentrant_unregister_and_detach_pair_empty_app_invalidations()
             destroy: card_app_destroy,
             render: card_app_render,
             dispatch_events: layout_app_dispatch,
+            poll_work: None,
+            set_wake_callback: None,
         };
         unsafe extern "C" fn card_app_get_interface(id: InterfaceId) -> *const c_void {
             match id {

@@ -153,23 +153,42 @@ pub struct CAbiAppAdapter {
     close_request: bool,
     /// `NV_DISPATCH_RESULT_UNCONSUMED_KEY` of the last `dispatch_events`, until taken.
     unconsumed_key: bool,
+    /// Raw `Arc<WakeBridge>` pointer passed as `ctx` to `surface_api.set_wake_callback`, cleared
+    /// synchronously via `set_wake_callback(handle, None, NULL)` before `destroy` / `Arc::from_raw`.
+    wake_ctx: Option<*const WakeBridge>,
     /// Shared module handle (`Arc<StagedDylib>` or static `NvGetInterfaceFn`) backing every
     /// pointer above; declared last so it unloads only after `Drop` destroyed the app handle.
     module: Option<NvAppModule>,
 }
 
+/// Trampoline passed to `NvSurfaceApi::set_wake_callback`: forwards any-thread C ABI wakes into
+/// the runtime's coalesced [`WakeBridge`] with 0 allocations.
+unsafe extern "C" fn c_abi_wake_trampoline(ctx: *mut std::ffi::c_void) {
+    if ctx.is_null() {
+        return;
+    }
+    // SAFETY: `ctx` is an `Arc<WakeBridge>` kept alive by `CAbiAppAdapter::wake_ctx` until
+    // `set_wake_callback(handle, None, NULL)` returns (blocking until all in-flight calls finish).
+    let bridge = unsafe { &*(ctx as *const WakeBridge) };
+    bridge.trigger();
+}
+
 /// Copies the interface table `T` that `get_iface(id)` returns, or `None` when the module returns
-/// NULL OR leaves any slot NULL. Every `NvXxxApi` is a struct of non-nullable Rust fn pointers,
-/// so copying a vtable with a NULL slot would be undefined behaviour (and, through the
-/// `Option<T>` niche, silently read as "interface absent"). A C module must fill every slot of an
-/// interface it returns (returning 0 / empty for unsupported operations).
+/// NULL OR leaves any of the first `required_slots` pointer slots NULL. Trailing optional slots
+/// (`Option<unsafe extern "C" fn(...)>`) past `required_slots` may be NULL (`None`).
 ///
 /// # Safety
 /// `get_iface` follows the NV modular C ABI: a non-null result points to a static `T`, and `T`
-/// consists solely of function pointers.
-unsafe fn query_interface<T: Copy>(get_iface: NvGetInterfaceFn, id: InterfaceId) -> Option<T> {
+/// consists solely of function pointers (non-nullable for the first `required_slots`, optional
+/// after).
+unsafe fn query_interface_prefix<T: Copy>(
+    get_iface: NvGetInterfaceFn,
+    id: InterfaceId,
+    required_slots: usize,
+) -> Option<T> {
     const PTR: usize = core::mem::size_of::<*const ()>();
     const { assert!(core::mem::size_of::<T>().is_multiple_of(PTR)) };
+    debug_assert!(required_slots <= core::mem::size_of::<T>() / PTR);
     // SAFETY: Caller guarantees the `nv_get_interface` contract for `id`.
     let ptr = unsafe { get_iface(id) };
     if ptr.is_null() {
@@ -179,14 +198,24 @@ unsafe fn query_interface<T: Copy>(get_iface: NvGetInterfaceFn, id: InterfaceId)
         return None;
     }
     let slots = ptr.cast::<*const ()>();
-    for i in 0..core::mem::size_of::<T>() / PTR {
+    for i in 0..required_slots {
         // SAFETY: `ptr` points to a readable `T` made of `size_of::<T>() / PTR` pointer slots.
         if unsafe { slots.add(i).read() }.is_null() {
             return None;
         }
     }
-    // SAFETY: Non-null `ptr` points to a valid static `T` whose every fn-pointer slot is non-null.
+    // SAFETY: Non-null `ptr` points to a valid static `T` whose required fn-pointer slots are non-null.
     Some(unsafe { *ptr.cast::<T>() })
+}
+
+/// Copies the interface table `T` when every slot is non-null.
+///
+/// # Safety
+/// Same contract as [`query_interface_prefix`], with every slot non-nullable.
+unsafe fn query_interface<T: Copy>(get_iface: NvGetInterfaceFn, id: InterfaceId) -> Option<T> {
+    let total = core::mem::size_of::<T>() / core::mem::size_of::<*const ()>();
+    // SAFETY: Caller guarantees the `nv_get_interface` contract for `id`.
+    unsafe { query_interface_prefix(get_iface, id, total) }
 }
 
 impl CAbiAppAdapter {
@@ -203,13 +232,14 @@ impl CAbiAppAdapter {
         get_iface: NvGetInterfaceFn,
         surface_id: SurfaceId,
     ) -> Result<Self, RuntimeError> {
-        // SAFETY: Caller guarantees `get_iface` follows the NV modular C ABI.
+        // SAFETY: Caller guarantees `get_iface` follows the NV modular C ABI. The first 4 slots
+        // (`create`, `destroy`, `render`, `dispatch_events`) are required; trailing `poll_work`
+        // and `set_wake_callback` slots are optional (`Option<unsafe extern "C" fn(...)>`).
         let surface_api =
-            unsafe { query_interface::<NvSurfaceApi>(get_iface, NV_IFACE_SURFACE) }.ok_or(
-                RuntimeError::Unsupported(
+            unsafe { query_interface_prefix::<NvSurfaceApi>(get_iface, NV_IFACE_SURFACE, 4) }
+                .ok_or(RuntimeError::Unsupported(
                     "app exports no complete NV_IFACE_SURFACE (missing table or NULL slot)",
-                ),
-            )?;
+                ))?;
         // SAFETY: As above.
         let layout_api = unsafe { query_interface::<NvLayoutApi>(get_iface, NV_IFACE_LAYOUT) };
         // SAFETY: As above.
@@ -242,6 +272,7 @@ impl CAbiAppAdapter {
             patch_scratch: Vec::new(),
             close_request: false,
             unconsumed_key: false,
+            wake_ctx: None,
             module: None,
         })
     }
@@ -266,10 +297,23 @@ impl CAbiAppAdapter {
 
 impl Drop for CAbiAppAdapter {
     fn drop(&mut self) {
+        let wake_ctx = self.wake_ctx.take();
         if !self.handle.is_null() {
+            if wake_ctx.is_some()
+                && let Some(set_cb) = self.surface_api.set_wake_callback
+            {
+                // SAFETY: `self.handle` is live; passing NULL unregisters the callback and blocks
+                // until any in-flight `c_abi_wake_trampoline` invocation returns.
+                unsafe { set_cb(self.handle, None, std::ptr::null_mut()) };
+            }
             // SAFETY: `self.handle` was allocated by `surface_api.create` and is destroyed once.
             unsafe { (self.surface_api.destroy)(self.handle) };
             self.handle = std::ptr::null_mut();
+        }
+        if let Some(raw) = wake_ctx {
+            // SAFETY: `raw` was produced by `Arc::into_raw` in `install_wake_bridge`, and both
+            // `set_wake_callback(None)` and `destroy` have completed so no thread can deref `raw`.
+            unsafe { drop(Arc::from_raw(raw)) };
         }
     }
 }
@@ -309,6 +353,34 @@ impl RuntimeApp for CAbiAppAdapter {
             // SAFETY: `self.handle` is live and `api` was resolved from the same module.
             unsafe { nativeview_engine::app::pointer::drain_capture_requests(api, self.handle, sink) };
         }
+    }
+
+    fn poll_async_work(&mut self) -> bool {
+        match self.surface_api.poll_work {
+            Some(poll) => {
+                // SAFETY: `self.handle` is live for this exclusive `&mut self` call.
+                unsafe { poll(self.handle) != 0 }
+            }
+            None => false,
+        }
+    }
+
+    fn install_wake_bridge(&mut self, wake: Arc<WakeBridge>) -> bool {
+        let Some(set_cb) = self.surface_api.set_wake_callback else {
+            return false;
+        };
+        if let Some(prev) = self.wake_ctx.take() {
+            // SAFETY: Unregisters the prior wake callback and waits for in-flight calls to finish.
+            unsafe { set_cb(self.handle, None, std::ptr::null_mut()) };
+            // SAFETY: `prev` came from `Arc::into_raw` below and is no longer referenced.
+            unsafe { drop(Arc::from_raw(prev)) };
+        }
+        let raw = Arc::into_raw(wake);
+        // SAFETY: `self.handle` is live; `raw` stays alive in `self.wake_ctx` until unregistered
+        // via `set_wake_callback(None)` in a later install or `Drop`.
+        unsafe { set_cb(self.handle, Some(c_abi_wake_trampoline), raw.cast_mut().cast()) };
+        self.wake_ctx = Some(raw);
+        false
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, CapabilityUnsupported> {

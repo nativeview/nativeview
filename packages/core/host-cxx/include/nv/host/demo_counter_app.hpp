@@ -33,7 +33,7 @@ class CounterApp {
 
   /// `nv_get_interface` of this app.
   static const void* get_interface(uint32_t interface_id) {
-    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events};
+    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events, nullptr, nullptr};
     // Every slot of a returned interface must be filled (the runtime rejects partial vtables).
     static const NvDevApi kDev{&apply_hot_patch, &snapshot_state, &restore_state};
     static const NvComponentApi kComponent{&set_props, &drain_emitted_events};

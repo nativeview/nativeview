@@ -34,7 +34,7 @@ fn loader_resolves_host_interface_and_rebinds_across_hotswap() {
             u32::from(batch.len > 0)
         }
 
-        static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+        static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None };
         static HOST_API: NvHostApi = NvHostApi { bind_host, dispatch_host_events };
 
         #[unsafe(no_mangle)]
@@ -149,7 +149,7 @@ fn loader_zero_copy_borrows_dylib_buffers_directly_and_handles_null_or_empty_sli
 
         unsafe extern "C" fn restore_state(_: *mut c_void, _: NvBufferSlice) {}
 
-        static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+        static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None };
         static COMPONENT_API: NvComponentApi = NvComponentApi { set_props, drain_emitted_events };
         static DEV_API: NvDevApi = NvDevApi { apply_hot_patch, snapshot_state, restore_state };
 

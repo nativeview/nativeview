@@ -29,7 +29,7 @@ class DemoApp {
   const std::string &title() const noexcept { return title_; }
 
   static const void *get_interface(uint32_t id) {
-    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events};
+    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events, nullptr, nullptr};
     static const NvLayoutApi kLayout{&measure, &hit_test};
     static const NvComponentApi kComponent{&set_props, &drain_emitted_events};
     static const NvDevApi kDev{&apply_hot_patch, &snapshot_state, &restore_state};

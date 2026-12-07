@@ -130,7 +130,8 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(core.aliases[12].name, "NvHostServiceId");
     assert_eq!(core.aliases[13].name, "NvHostRequestId");
     assert_eq!(core.aliases[14].name, "NvExternalTextureId");
-    assert_eq!(core.callbacks.len(), 20);
+    assert_eq!(core.callbacks.len(), 21);
+    assert!(core.callbacks.iter().any(|cb| cb.name == "NvSurfaceWakeFn"));
     assert!(core
         .callbacks
         .iter()

@@ -153,7 +153,7 @@ unsafe extern "C" fn snapshot_state(h: *mut c_void) -> NvBufferSlice {
 }
 unsafe extern "C" fn restore_state(_: *mut c_void, _: NvBufferSlice) {}
 
-static SURFACE: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+static SURFACE: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None };
 static DEV: NvDevApi = NvDevApi { apply_hot_patch, snapshot_state, restore_state };
 static HOST: NvHostApi = NvHostApi { bind_host, dispatch_host_events };
 

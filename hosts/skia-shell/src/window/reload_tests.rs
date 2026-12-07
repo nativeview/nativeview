@@ -133,6 +133,8 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
             pub destroy: unsafe extern "C" fn(*mut c_void),
             pub render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
             pub dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
+            pub poll_work: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
+            pub set_wake_callback: Option<unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void)>, *mut c_void)>,
         }}
 
         #[repr(C)]
@@ -278,7 +280,7 @@ fn hot_app_slot_binds_host_services_rebinds_across_tier2_reload_without_dangling
         }}
 
         static SURFACE_API: NvSurfaceApi = NvSurfaceApi {{
-            create, destroy, render, dispatch_events,
+            create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None,
         }};
         static DEV_API: NvDevApi = NvDevApi {{ apply_hot_patch, snapshot_state, restore_state }};
         static HOST_API: NvHostApi = NvHostApi {{ bind_host, dispatch_host_events }};
@@ -459,6 +461,8 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
             pub destroy: unsafe extern "C" fn(*mut c_void),
             pub render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
             pub dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
+            pub poll_work: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
+            pub set_wake_callback: Option<unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void)>, *mut c_void)>,
         }
 
         #[repr(C)]
@@ -562,7 +566,7 @@ fn hot_app_slot_async_delivery_transactional_reload_no_double_bind_and_sibling_i
             handled
         }
 
-        static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+        static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None };
         static HOST_API: NvHostApi = NvHostApi { bind_host, dispatch_host_events };
 
         #[unsafe(no_mangle)]
@@ -737,6 +741,8 @@ fn hot_app_reload_unbinds_before_destroy_snapshots_once_and_multi_window_broadca
             pub destroy: unsafe extern "C" fn(*mut c_void),
             pub render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
             pub dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
+            pub poll_work: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
+            pub set_wake_callback: Option<unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void)>, *mut c_void)>,
         }}
 
         #[repr(C)]
@@ -785,7 +791,7 @@ fn hot_app_reload_unbinds_before_destroy_snapshots_once_and_multi_window_broadca
         }}
         unsafe extern "C" fn dispatch_host_events(_: *mut c_void, _: NvBufferSlice) -> u32 {{ 0 }}
 
-        static SURFACE_API: NvSurfaceApi = NvSurfaceApi {{ create, destroy, render, dispatch_events }};
+        static SURFACE_API: NvSurfaceApi = NvSurfaceApi {{ create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None }};
         static DEV_API: NvDevApi = NvDevApi {{ apply_hot_patch, snapshot_state, restore_state }};
         static HOST_API: NvHostApi = NvHostApi {{ bind_host, dispatch_host_events }};
 

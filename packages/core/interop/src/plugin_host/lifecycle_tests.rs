@@ -167,12 +167,16 @@ pub(super) static P1_SURFACE: NvSurfaceApi = NvSurfaceApi {
     destroy: p_destroy,
     render: p_render,
     dispatch_events: p_dispatch,
+    poll_work: None,
+    set_wake_callback: None,
 };
 static P2_SURFACE: NvSurfaceApi = NvSurfaceApi {
     create: p2_create,
     destroy: p_destroy,
     render: p_render,
     dispatch_events: p_dispatch,
+    poll_work: None,
+    set_wake_callback: None,
 };
 static P_LAYOUT: NvLayoutApi = NvLayoutApi {
     measure: p_measure,
@@ -228,6 +232,8 @@ static BROKEN_NULL_HANDLE_SURFACE: NvSurfaceApi = NvSurfaceApi {
     destroy: p_destroy,
     render: p_render,
     dispatch_events: p_dispatch,
+    poll_work: None,
+    set_wake_callback: None,
 };
 
 unsafe extern "C" fn broken_null_handle_get_interface(id: InterfaceId) -> *const c_void {

@@ -227,10 +227,11 @@ macro_rules! export_nv_app {
                 NvDevApi, NvDirectHostApi, NvDirectHostEnv, NvEventBatch,
                 NvGestureDisposition, NvHostApi, NvHostCallbacks, NvIntrinsicSize,
                 NvLayoutApi, NvMapEntry, NvPointerApi, NvPointerCaptureRequest, NvPropsRef,
-                NvSizeConstraints, NvSurfaceApi, SurfaceId, ValidatedEvents, NV_IFACE_COMPONENT,
-                NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_HOST, NV_IFACE_LAYOUT,
-                NV_IFACE_POINTER, NV_IFACE_SURFACE,
+                NvSizeConstraints, NvSurfaceApi, NvSurfaceWakeFn, SurfaceId, ValidatedEvents,
+                NV_IFACE_COMPONENT, NV_IFACE_DEV, NV_IFACE_DIRECT_HOST, NV_IFACE_HOST,
+                NV_IFACE_LAYOUT, NV_IFACE_POINTER, NV_IFACE_SURFACE,
             };
+            use $crate::app::exported::ExportedApp;
             use $crate::NvApp;
 
             unsafe extern "C" fn __nv_create(surface_id: SurfaceId) -> NvAppHandle {
@@ -239,7 +240,7 @@ macro_rules! export_nv_app {
                     ::std::ptr::null_mut(),
                     || {
                         let canonical = SurfaceId::from_raw_or_null(surface_id.raw());
-                        let boxed = Box::new(<$app_ty as NvApp>::create(canonical));
+                        let boxed = Box::new(ExportedApp::<$app_ty>::create(canonical));
                         Box::into_raw(boxed) as NvAppHandle
                     },
                 )
@@ -251,7 +252,33 @@ macro_rules! export_nv_app {
                 }
                 $crate::app::ffi_catch_unwind("NvSurfaceApi::destroy", (), || {
                     // SAFETY: `handle` was allocated by `__nv_create` via `Box::into_raw` and is destroyed at most once.
-                    unsafe { drop(Box::from_raw(handle as *mut $app_ty)) };
+                    unsafe { drop(Box::from_raw(handle as *mut ExportedApp<$app_ty>)) };
+                });
+            }
+
+            unsafe extern "C" fn __nv_poll_work(handle: NvAppHandle) -> u32 {
+                if handle.is_null() {
+                    return 0;
+                }
+                $crate::app::ffi_catch_unwind("NvSurfaceApi::poll_work", 0, || {
+                    // SAFETY: Non-null `handle` is an exclusive live `ExportedApp<$app_ty>` created by `__nv_create`.
+                    let exported = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) };
+                    u32::from(exported.poll_work())
+                })
+            }
+
+            unsafe extern "C" fn __nv_set_wake_callback(
+                handle: NvAppHandle,
+                cb: Option<NvSurfaceWakeFn>,
+                ctx: *mut c_void,
+            ) {
+                if handle.is_null() {
+                    return;
+                }
+                $crate::app::ffi_catch_unwind("NvSurfaceApi::set_wake_callback", (), || {
+                    // SAFETY: Non-null `handle` is an exclusive live `ExportedApp<$app_ty>` created by `__nv_create`.
+                    let exported = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) };
+                    exported.set_wake_callback(cb, ctx);
                 });
             }
 
@@ -267,7 +294,7 @@ macro_rules! export_nv_app {
                     NvBufferSlice::EMPTY,
                     || {
                         // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                        let app = unsafe { &mut *(handle as *mut $app_ty) };
+                        let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                         NvBufferSlice::from_slice(app.render(frame_id))
                     },
                 )
@@ -282,7 +309,7 @@ macro_rules! export_nv_app {
                 }
                 $crate::app::ffi_catch_unwind("NvSurfaceApi::dispatch_events", 0, || {
                     // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                    let app = unsafe { &mut *(handle as *mut $app_ty) };
+                    let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                     // SAFETY: Host guarantees `batch` points to readable `NvEvent` and byte arena slices for this call.
                     let Ok(events) = (unsafe { ValidatedEvents::try_from_raw(batch) }) else {
                         return 0;
@@ -315,7 +342,7 @@ macro_rules! export_nv_app {
                     },
                     || {
                         // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                        let app = unsafe { &mut *(handle as *mut $app_ty) };
+                        let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                         app.measure(constraints)
                     },
                 )
@@ -335,7 +362,7 @@ macro_rules! export_nv_app {
                     NvGestureDisposition::PassThrough as u8,
                     || {
                         // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                        let app = unsafe { &mut *(handle as *mut $app_ty) };
+                        let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                         app.hit_test(x, y, pointer_phase) as u8
                     },
                 )
@@ -351,7 +378,7 @@ macro_rules! export_nv_app {
                 }
                 $crate::app::ffi_catch_unwind("NvComponentApi::set_props", 0, || {
                     // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                    let app = unsafe { &mut *(handle as *mut $app_ty) };
+                    let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                     // SAFETY: Host guarantees `entries..entries+count` is readable for this call.
                     let props = unsafe { NvPropsRef::from_raw_parts(entries, count) };
                     u32::from(app.set_props(props))
@@ -369,7 +396,7 @@ macro_rules! export_nv_app {
                     NvEventBatch::EMPTY,
                     || {
                         // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                        let app = unsafe { &mut *(handle as *mut $app_ty) };
+                        let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                         app.drain_emitted_events().as_raw_batch()
                     },
                 )
@@ -384,7 +411,7 @@ macro_rules! export_nv_app {
                 }
                 $crate::app::ffi_catch_unwind("NvDevApi::apply_hot_patch", 0, || {
                     // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                    let app = unsafe { &mut *(handle as *mut $app_ty) };
+                    let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                     // SAFETY: Host guarantees `patch` is readable for the duration of this call.
                     let raw = unsafe { patch.as_slice() };
                     let Ok(msg) = $crate::HotPatchMsg::from_bytes(raw)
@@ -404,7 +431,7 @@ macro_rules! export_nv_app {
                     NvBufferSlice::EMPTY,
                     || {
                         // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                        let app = unsafe { &mut *(handle as *mut $app_ty) };
+                        let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                         NvBufferSlice::from_slice(app.snapshot_state())
                     },
                 )
@@ -419,7 +446,7 @@ macro_rules! export_nv_app {
                 }
                 $crate::app::ffi_catch_unwind("NvDevApi::restore_state", (), || {
                     // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                    let app = unsafe { &mut *(handle as *mut $app_ty) };
+                    let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                     // SAFETY: Host guarantees `state` is readable for the duration of this call.
                     let bytes = unsafe { state.as_slice() };
                     app.restore_state(bytes);
@@ -435,7 +462,7 @@ macro_rules! export_nv_app {
                 }
                 $crate::app::ffi_catch_unwind("NvHostApi::bind_host", (), || {
                     // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                    let app = unsafe { &mut *(handle as *mut $app_ty) };
+                    let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                     let bound = if callbacks.is_null() {
                         None
                     } else {
@@ -455,7 +482,7 @@ macro_rules! export_nv_app {
                 }
                 $crate::app::ffi_catch_unwind("NvHostApi::dispatch_host_events", 0, || {
                     // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                    let app = unsafe { &mut *(handle as *mut $app_ty) };
+                    let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                     // SAFETY: Host guarantees `batch` is readable for the duration of this call.
                     let bytes = unsafe { batch.as_slice() };
                     u32::from(app.dispatch_host_events(bytes))
@@ -471,7 +498,7 @@ macro_rules! export_nv_app {
                 }
                 $crate::app::ffi_catch_unwind("NvDirectHostApi::bind_direct_host", (), || {
                     // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                    let app = unsafe { &mut *(handle as *mut $app_ty) };
+                    let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                     // SAFETY: `from_raw_checked` validates non-null, alignment, `abi_version`, and
                     // `struct_size >= size_of::<NvDirectHostEnv>()` before reading the full struct.
                     let bound = unsafe { NvDirectHostEnv::from_raw_checked(env) };
@@ -494,7 +521,7 @@ macro_rules! export_nv_app {
                     0,
                     || {
                         // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                        let app = unsafe { &mut *(handle as *mut $app_ty) };
+                        let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                         // SAFETY: Host guarantees `(ptr, len)` is readable for this synchronous call.
                         let Some(bytes) = (unsafe { $crate::abi::sink_bytes(ptr, len) }) else {
                             return u32::from(app.dispatch_direct_completion(
@@ -521,7 +548,7 @@ macro_rules! export_nv_app {
                 }
                 $crate::app::ffi_catch_unwind("NvDirectHostApi::dispatch_direct_event", 0, || {
                     // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                    let app = unsafe { &mut *(handle as *mut $app_ty) };
+                    let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                     // SAFETY: Host guarantees `(ptr, len)` is readable for this synchronous call.
                     let Some(bytes) = (unsafe { $crate::abi::sink_bytes(ptr, len) }) else {
                         return 0;
@@ -540,7 +567,7 @@ macro_rules! export_nv_app {
                 }
                 $crate::app::ffi_catch_unwind("NvPointerApi::drain_capture_requests", 0, || {
                     // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nv_create`.
-                    let app = unsafe { &mut *(handle as *mut $app_ty) };
+                    let app = unsafe { &mut *(handle as *mut ExportedApp<$app_ty>) }.app_mut();
                     // SAFETY: The caller guarantees `out` is NULL or writable for `cap` records.
                     unsafe { $crate::app::pointer::write_capture_requests(app, out, cap) }
                 })
@@ -555,6 +582,8 @@ macro_rules! export_nv_app {
                 destroy: __nv_destroy,
                 render: __nv_render,
                 dispatch_events: __nv_dispatch_events,
+                poll_work: Some(__nv_poll_work),
+                set_wake_callback: Some(__nv_set_wake_callback),
             };
 
             static __NV_LAYOUT_API: NvLayoutApi = NvLayoutApi {
@@ -605,6 +634,7 @@ macro_rules! export_nv_app {
     };
 }
 
+pub mod exported;
 pub mod module;
 pub mod pointer;
 

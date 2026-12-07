@@ -48,13 +48,14 @@ unsafe extern "C" fn restore_state(h: *mut c_void, s: NvBufferSlice) {
     let at = bytes.iter().position(|&b| b == b':').map_or(0, |i| i + 1);
     app.state = bytes[at..].to_vec();
 }
-static SURFACE: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+static SURFACE: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None };
 static DEV: NvDevApi = NvDevApi { apply_hot_patch, snapshot_state, restore_state };
 #[repr(C)]
-struct RawSurface([*const c_void; 4]);
+struct RawSurface([*const c_void; 6]);
 unsafe impl Sync for RawSurface {}
 static PARTIAL: RawSurface = RawSurface([
     create as *const c_void, destroy as *const c_void, render as *const c_void, std::ptr::null(),
+    std::ptr::null(), std::ptr::null(),
 ]);
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {

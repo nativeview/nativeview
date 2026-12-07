@@ -11,7 +11,9 @@ private enum AbiTestFixtures {
                 create: { sid in UnsafeMutableRawPointer(bitPattern: Int(sid) + 0x1000) },
                 destroy: { _ in },
                 render: { _, _ in NvBufferSlice(ptr: nil, len: 0) },
-                dispatch_events: { _, batch in batch.event_count > 0 ? 1 : 0 }
+                dispatch_events: { _, batch in batch.event_count > 0 ? 1 : 0 },
+                poll_work: nil,
+                set_wake_callback: nil
             )
         )
         return UnsafePointer(ptr)

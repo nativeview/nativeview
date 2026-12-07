@@ -290,7 +290,7 @@ void test_owned_events_reuse_allocates_nothing() {
 class Emitter {
  public:
   static const void* get_interface(uint32_t id) {
-    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events};
+    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events, nullptr, nullptr};
     static const NvComponentApi kComponent{&set_props, &drain};
     if (id == NV_IFACE_SURFACE) return &kSurface;
     if (id == NV_IFACE_COMPONENT) return &kComponent;
@@ -422,7 +422,7 @@ void test_host_session_dispatch_custom_flags() {
       return entries;
     }
     static const void* get_interface(uint32_t id) {
-      static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events};
+      static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events, nullptr, nullptr};
       return id == NV_IFACE_SURFACE ? &kSurface : nullptr;
     }
     static NvAppHandle create(uint32_t) { return new Spy(); }
@@ -646,7 +646,7 @@ void test_table_event_and_table_event_text_roundtrip() {
   struct Rec { uint64_t table; uint32_t event; uint32_t flags; std::array<uint32_t, 6> words; std::vector<uint8_t> bytes; std::string text; };
   struct Spy {
     static std::vector<Rec>& log() { static std::vector<Rec> v; return v; }
-    static const void* get_interface(uint32_t id) { static const NvSurfaceApi k{&create, &destroy, &render, &disp}; return id == NV_IFACE_SURFACE ? &k : nullptr; }
+    static const void* get_interface(uint32_t id) { static const NvSurfaceApi k{&create, &destroy, &render, &disp, nullptr, nullptr}; return id == NV_IFACE_SURFACE ? &k : nullptr; }
     static NvAppHandle create(uint32_t) { return new Spy(); }
     static void destroy(NvAppHandle h) { delete static_cast<Spy*>(h); }
     static NvBufferSlice render(NvAppHandle, uint64_t) { return {nullptr, 0u}; }

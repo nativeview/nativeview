@@ -137,6 +137,8 @@ pub struct NvSurfaceApi {
     pub destroy: unsafe extern "C" fn(*mut c_void),
     pub render: unsafe extern "C" fn(*mut c_void, u64) -> NvBufferSlice,
     pub dispatch_events: unsafe extern "C" fn(*mut c_void, NvEventBatch) -> u32,
+    pub poll_work: Option<unsafe extern "C" fn(*mut c_void) -> u32>,
+    pub set_wake_callback: Option<unsafe extern "C" fn(*mut c_void, Option<unsafe extern "C" fn(*mut c_void)>, *mut c_void)>,
 }
 
 unsafe extern "C" fn create(_sid: u32) -> *mut c_void { Box::into_raw(Box::new(1u8)) as *mut c_void }
@@ -148,7 +150,7 @@ unsafe extern "C" fn render(_h: *mut c_void, _fid: u64) -> NvBufferSlice {
 }
 unsafe extern "C" fn dispatch_events(_h: *mut c_void, _b: NvEventBatch) -> u32 { 0 }
 
-static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None };
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {

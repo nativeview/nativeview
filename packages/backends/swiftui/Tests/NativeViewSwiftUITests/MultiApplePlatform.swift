@@ -46,7 +46,9 @@ private enum StaticMockVtable {
                 create: { sid in StaticMockCounter.shared.onCreate(sid) },
                 destroy: { handle in StaticMockCounter.shared.onDestroy(handle) },
                 render: { _, _ in NvBufferSlice(ptr: nil, len: 0) },
-                dispatch_events: { _, _ in 0 }
+                dispatch_events: { _, _ in 0 },
+                poll_work: nil,
+                set_wake_callback: nil
             )
         )
         return UnsafePointer(ptr)

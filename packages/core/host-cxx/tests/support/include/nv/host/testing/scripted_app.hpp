@@ -58,7 +58,7 @@ class ScriptedApp {
   }
 
   static const void* get_interface(uint32_t interface_id) {
-    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events};
+    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events, nullptr, nullptr};
     return interface_id == NV_IFACE_SURFACE ? &kSurface : nullptr;
   }
 

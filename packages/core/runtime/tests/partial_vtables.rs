@@ -35,16 +35,20 @@ unsafe extern "C" fn snapshot(_h: *mut c_void) -> NvBufferSlice {
 }
 unsafe extern "C" fn restore(_h: *mut c_void, _state: NvBufferSlice) {}
 
-static FULL_SURFACE: RawVtable<4> = RawVtable([
+static FULL_SURFACE: RawVtable<6> = RawVtable([
     create as *const c_void,
     destroy as *const c_void,
     render as *const c_void,
     dispatch as *const c_void,
+    ptr::null(),
+    ptr::null(),
 ]);
-static PARTIAL_SURFACE: RawVtable<4> = RawVtable([
+static PARTIAL_SURFACE: RawVtable<6> = RawVtable([
     create as *const c_void,
     destroy as *const c_void,
     render as *const c_void,
+    ptr::null(),
+    ptr::null(),
     ptr::null(),
 ]);
 /// `apply_hot_patch` left NULL (a C app without hot patching).

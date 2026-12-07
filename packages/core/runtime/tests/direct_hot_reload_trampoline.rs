@@ -306,7 +306,7 @@ unsafe extern "C" fn dispatch_direct_event(
     0
 }
 
-static SURFACE: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+static SURFACE: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None };
 static DIRECT: NvDirectHostApi = NvDirectHostApi {
     bind_direct_host,
     dispatch_direct_completion,

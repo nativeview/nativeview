@@ -206,6 +206,8 @@ static SURFACE_API: NvSurfaceApi = NvSurfaceApi {{
     destroy: s_destroy,
     render: s_render,
     dispatch_events: s_dispatch,
+    poll_work: None,
+    set_wake_callback: None,
 }};
 
 static COMPONENT_API: NvComponentApi = NvComponentApi {{

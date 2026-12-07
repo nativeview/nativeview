@@ -93,6 +93,8 @@ fn loader_handles_surface_only_module_with_optional_interfaces_absent() {
             destroy,
             render,
             dispatch_events,
+            poll_work: None,
+            set_wake_callback: None,
         };
 
         #[unsafe(no_mangle)]
@@ -220,7 +222,7 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
             }
         }
 
-        static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events };
+        static SURFACE_API: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None };
         static LAYOUT_API: NvLayoutApi = NvLayoutApi { measure, hit_test };
         static COMPONENT_API: NvComponentApi = NvComponentApi { set_props, drain_emitted_events };
         static DEV_API: NvDevApi = NvDevApi { apply_hot_patch, snapshot_state, restore_state };
@@ -311,7 +313,7 @@ fn loader_valid_dylib_full_lifecycle_and_state_preserving_hotswap() {
             NvBufferSlice { ptr: std::ptr::null(), len: 0 }
         }
         unsafe extern "C" fn dispatch(_: *mut c_void, _: NvEventBatch) -> u32 { 0 }
-        static SURFACE: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events: dispatch };
+        static SURFACE: NvSurfaceApi = NvSurfaceApi { create, destroy, render, dispatch_events: dispatch, poll_work: None, set_wake_callback: None };
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {
             if id == 1 { &SURFACE as *const _ as *const c_void } else { std::ptr::null() }

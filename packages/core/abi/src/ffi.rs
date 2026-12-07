@@ -244,6 +244,8 @@ nativeview_abi_macros::abi_callbacks! {
 
     /// Single exported entry point per NV module (`nv_get_interface`).
     pub type NvGetInterfaceFn = unsafe extern "C" fn(interface_id: InterfaceId) -> *const c_void;
+    /// Host wake callback installed via [`NvSurfaceApi::set_wake_callback`]; may fire on any thread.
+    pub type NvSurfaceWakeFn = unsafe extern "C" fn(ctx: *mut c_void);
 }
 
 /// Required core surface interface (`NV_IFACE_SURFACE = 1`).
@@ -255,6 +257,14 @@ pub struct NvSurfaceApi {
     pub destroy: unsafe extern "C" fn(handle: NvAppHandle),
     pub render: unsafe extern "C" fn(handle: NvAppHandle, frame_id: FrameId) -> NvBufferSlice,
     pub dispatch_events: unsafe extern "C" fn(handle: NvAppHandle, batch: NvEventBatch) -> u32,
+    /// Optional async-work poll entry: polls the app's async tasks (timers, fetches) against the
+    /// wake callback installed by [`Self::set_wake_callback`]. Returns non-zero when work became
+    /// ready and a render must follow.
+    pub poll_work: Option<unsafe extern "C" fn(handle: NvAppHandle) -> u32>,
+    /// Optional host wake callback installer. Passing `cb = None` clears any previously installed
+    /// callback and blocks until any in-flight invocation returns so the host may free `ctx`.
+    pub set_wake_callback:
+        Option<unsafe extern "C" fn(handle: NvAppHandle, cb: Option<NvSurfaceWakeFn>, ctx: *mut c_void)>,
 }
 
 /// Optional layout & gesture interface (`NV_IFACE_LAYOUT = 2`). Zero-serialization register calls.
