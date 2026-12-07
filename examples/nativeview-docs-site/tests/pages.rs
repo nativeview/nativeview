@@ -191,11 +191,25 @@ impl InteractiveHarness {
 #[test]
 fn all_30_embedded_routes_validate_and_render_semantic_ssr() {
     let site = embedded_compiled_site();
+    let core_pages = site
+        .pages
+        .iter()
+        .filter(|p| p.route != "/modules" && !p.route.starts_with("/modules/"))
+        .count();
+    let module_pages = site.pages.len() - core_pages;
     assert_eq!(
-        site.pages.len(),
+        core_pages,
         30,
-        "expected 30 official docs/content pages, got {}",
-        site.pages.len()
+        "expected 30 core docs/content pages, got {core_pages}"
+    );
+    assert!(
+        module_pages >= 9,
+        "expected colocated module docs pages (/modules + camera guides), got {module_pages}"
+    );
+    assert!(
+        site.page("/modules/camera").is_some()
+            && site.page("/modules/camera/frame-processors").is_some(),
+        "expected colocated camera module guides in embedded site"
     );
 
     let diagnostics = validate_site(&site, &default_component_registry());

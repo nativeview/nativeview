@@ -1,0 +1,150 @@
+---
+title: "Photo, Video & Zero-Shutter Snapshots"
+description: "Capture high-resolution JPEG/HEIF/RAW/ProRAW still photos, instant zero-shutter-lag preview snapshots, and pausable hardware-encoded video recordings with disk-space guards."
+order: 4
+---
+
+# Photo, Video & Zero-Shutter Snapshots
+
+`nativeview-camera` supports three distinct capture pipelines over the same live session — choose full-pipeline still capture (`take_photo`), instant preview snapshots (`take_snapshot`), or pausable hardware-accelerated video recording (`start_recording`).
+
+## Still Photo Capture (`take_photo`)
+
+Enable `CameraSessionConfig::enable_photo = true` when opening or configuring the session, then call `take_photo` with `PhotoCaptureOptions`:
+
+```rust
+use nativeview_camera::{
+    CameraFlashMode, DirectCameraClient, PhotoCaptureFormat, PhotoCaptureOptions,
+};
+
+pub async fn capture_pro_photo(
+    client: &DirectCameraClient,
+    session_id: u32,
+) -> Result<(), String> {
+    let photo = client
+        .take_photo(
+            session_id,
+            PhotoCaptureOptions {
+                flash: CameraFlashMode::Auto,
+                quality: 92,
+                enable_hdr: true,
+                enable_shutter_sound: true,
+                output_path: None, // OS temp directory when None
+                format: PhotoCaptureFormat::Heif,
+                preserve_exif: true,
+            },
+        )
+        .await
+        .map_err(|e| format!("take_photo failed: {e:?}"))?;
+
+    println!(
+        "Saved {} ({}x{}, ISO {:.0}, f/{:.1}, {:.1}mm)",
+        photo.file_path,
+        photo.width,
+        photo.height,
+        photo.iso,
+        photo.aperture_f_number,
+        photo.focal_length_mm,
+    );
+    Ok(())
+}
+```
+
+### Supported `PhotoCaptureFormat` Outputs
+
+| Format | Notes |
+| :--- | :--- |
+| `Jpeg` | Universal baseline JPEG across all 6 platforms |
+| `Heif` | High-efficiency 10-bit capable HEIC on Apple & supported Android/Windows devices |
+| `RawDng` | Unprocessed Bayer RAW `.dng` when `device.supports_raw` is `true` |
+| `AppleProRaw` | 12-bit linear Apple ProRAW `.dng` on iPhone Pro hardware |
+| `RawPlusJpeg` | Simultaneous processed JPEG (`photo.file_path`) + paired RAW file (`photo.raw_file_path`) |
+
+Control latency vs. multi-frame computational quality at session setup via `CameraSessionConfig::photo_quality_prioritization` (`Speed`, `Balanced`, or `Quality`) and cap output resolution cleanly with `max_photo_dimensions`.
+
+## Zero-Shutter-Lag Snapshots (`take_snapshot`)
+
+When you need an **instant, silent capture** (e.g. document/receipt capture, burst thumbnails, chat attachments, or Web camera grabs) without firing flash, playing a shutter sound, or spinning up the full still-photo pipeline, call `take_snapshot`:
+
+```rust
+use nativeview_camera::{
+    DirectCameraClient, PhotoCaptureFormat, SnapshotOptions,
+};
+
+pub async fn grab_instant_frame(
+    client: &DirectCameraClient,
+    session_id: u32,
+) -> Result<String, String> {
+    let snap = client
+        .take_snapshot(
+            session_id,
+            SnapshotOptions {
+                quality: 85,
+                output_path: None,
+                format: PhotoCaptureFormat::Jpeg,
+            },
+        )
+        .await
+        .map_err(|e| format!("take_snapshot failed: {e:?}"))?;
+    Ok(snap.file_path)
+}
+```
+
+<Callout kind="info" title="take_photo vs take_snapshot">
+`take_photo` uses the OS still-capture pipeline (full sensor resolution up to 48 MP, flash sync, multi-frame HDR/Deep Fusion, RAW/ProRAW, full EXIF optics metadata). `take_snapshot` encodes directly from the live preview buffer with **zero shutter lag** and works even while recording video without stalling the encoder.
+</Callout>
+
+## Pausable Video Recording
+
+Enable `enable_video = true` (and `enable_audio = true` if recording microphone audio) on `CameraSessionConfig`. Recordings support seamless **pause/resume** with shared pause-offset PTS timestamps, file-size and duration caps, and periodic `CameraEvent::RecordingProgress` updates:
+
+```rust
+use nativeview_camera::{DirectCameraClient, RecordingOptions};
+
+pub async fn record_clip(
+    client: &DirectCameraClient,
+    session_id: u32,
+    output_path: String,
+) -> Result<(), String> {
+    client
+        .start_recording(
+            session_id,
+            RecordingOptions {
+                output_path,
+                enable_audio: true,
+                max_duration_ms: 60_000,
+                max_file_size_bytes: 250 * 1024 * 1024, // 250 MiB cap
+                video_bitrate_bps: 12_000_000,          // 12 Mbps
+            },
+        )
+        .await
+        .map_err(|e| format!("start_recording failed: {e:?}"))?;
+
+    // Pause and resume cleanly without creating multiple files:
+    client.pause_recording(session_id).map_err(|e| format!("{e:?}"))?;
+    client.resume_recording(session_id).map_err(|e| format!("{e:?}"))?;
+
+    let video = client
+        .stop_recording(session_id)
+        .await
+        .map_err(|e| format!("stop_recording failed: {e:?}"))?;
+
+    println!(
+        "Recorded {} ({} ms, {} bytes, {}x{}, audio={})",
+        video.file_path,
+        video.duration_ms,
+        video.bytes_written,
+        video.width,
+        video.height,
+        video.has_audio,
+    );
+    Ok(())
+}
+```
+
+### Disk-Space Preflight & Auto-Stop Policy
+
+All native recording cores enforce the shared pure-Rust `DiskSpacePolicy` before opening `AVAssetWriter` / `MediaRecorder` / `IMFSinkWriter`:
+
+- **Start preflight** (`DEFAULT_MIN_START_DISK_BYTES` = **100 MiB**): `can_start_recording(avail)` rejects with `CameraErrorCode::DiskFull` (`1001`) before touching disk.
+- **Active auto-stop** (`DEFAULT_MIN_STOP_DISK_BYTES` = **50 MiB** or `max_file_size_bytes`): `should_stop_recording(avail, bytes_written)` returns `DiskStopDecision::StopDiskFull` or `DiskStopDecision::StopMaxFileSize` so the container finalizes cleanly instead of corrupting the MP4/MOV moov atom.

@@ -107,7 +107,7 @@ fn build_all_docs_svgs() -> Vec<(String, String)> {
         ("hero-dark.svg".to_owned(), render_hero_svg(dark)),
         ("hero-light.svg".to_owned(), render_hero_svg(light)),
     ];
-    let themed: [(&str, fn(DocTheme) -> String); 23] = [
+    let themed: [(&str, fn(DocTheme) -> String); 24] = [
         ("arch-overview", render_arch_svg),
         ("reactivity-flow", render_reactivity_svg),
         ("nodestore-layout", render_nodestore_svg),
@@ -116,6 +116,7 @@ fn build_all_docs_svgs() -> Vec<(String, String)> {
         ("backends-pipeline", modules::render_backends_svg),
         ("module-charts", modules::render_charts_showcase_svg),
         ("module-platform-host", modules::render_platform_host_svg),
+        ("module-camera", modules::render_camera_svg),
         ("module-gauge", indicators::render_gauge_svg),
         ("module-progress", indicators::render_progress_svg),
         ("module-toggle", indicators::render_toggle_svg),
@@ -586,7 +587,7 @@ mod tests {
     #[test]
     fn all_docs_svgs_are_valid_and_github_crates_io_safe() {
         let svgs = build_all_docs_svgs();
-        assert_eq!(svgs.len(), 73);
+        assert_eq!(svgs.len(), 76);
         for (name, svg) in svgs {
             assert!(
                 svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""),
@@ -614,8 +615,10 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("nv_docs_svgs_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let summary = emit_docs_svgs(&tmp).expect("emit docs svgs");
-        assert_eq!(summary.len(), 73);
+        assert_eq!(summary.len(), 76);
         assert!(tmp.join("assets/docs/hero-dark.svg").exists());
+        assert!(tmp.join("assets/docs/module-camera-dark.svg").exists());
+        assert!(tmp.join("assets/docs/module-camera-light.svg").exists());
         assert!(tmp.join("assets/docs/module-charts-light.svg").exists());
         assert!(tmp.join("assets/docs/module-gauge-dark.svg").exists());
         assert!(tmp.join("assets/docs/module-gauge-light.svg").exists());

@@ -1,0 +1,87 @@
+---
+title: "Real-Time Controls, Manual 3A & Video Effects"
+description: "Drive lock-free 0-alloc zoom ramps, focus/metering, torch, manual ISO/shutter, Kelvin white balance, AF/AE/AWB locks, and native OS Video Effects (Center Stage, Portrait, Studio Light, Reactions)."
+order: 5
+---
+
+# Real-Time Controls, Manual 3A & Video Effects
+
+Every live camera adjustment in `nativeview-camera` is a **synchronous, 0-alloc POD Direct-FFI call** — you can drive pinch-to-zoom gestures, exposure sliders, and manual focus dials at 120 Hz without ever reconfiguring the capture session or allocating on the heap.
+
+## Lock-Free Real-Time Controls
+
+| Method | Signature | Behavior |
+| :--- | :--- | :--- |
+| `set_zoom` | `(session_id, zoom: f32)` | Instant optical/digital zoom clamped to `[min_zoom, max_zoom]` |
+| `ramp_zoom` | `(session_id, zoom: f32, rate: f32)` | Smooth exponential zoom ramp (`rate` powers-of-two/sec, clamped by `validate_and_clamp_zoom_ramp`) |
+| `cancel_zoom_ramp` | `(session_id)` | Halts an active zoom ramp at the current focal factor |
+| `set_torch` | `(session_id, CameraTorchMode)` | Continuous torch `Off`, `On`, or `Auto` |
+| `focus_point` | `(session_id, x: f32, y: f32)` | Triggers AF + AE metering at normalized sensor point `(x, y)` in `0.0..=1.0` |
+| `set_exposure_bias` | `(session_id, ev: f32)` | Adjusts EV compensation bias clamped to `[min_exposure_bias, max_exposure_bias]` |
+
+```rust
+use nativeview_camera::{CameraTorchMode, DirectCameraClient};
+
+pub fn apply_cinematic_controls(client: &DirectCameraClient, session_id: u32) {
+    // Smoothly ramp from 1x -> 3x telephoto at 2.0 powers-of-two/sec
+    let _ = client.ramp_zoom(session_id, 3.0, 2.0);
+    // Slightly underexpose by -0.5 EV to protect highlights
+    let _ = client.set_exposure_bias(session_id, -0.5);
+    // Enable automatic low-light torch
+    let _ = client.set_torch(session_id, CameraTorchMode::Auto);
+}
+```
+
+## Manual 3A (ISO, Shutter, White Balance & Locks)
+
+For cinema, astrophotography, barcode/industrial inspection, and pro camera UIs, check `device.supports_manual_3a` and `device.supports_wb_gains` and drive manual parameters directly:
+
+```rust
+use nativeview_camera::{
+    validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
+    CameraDeviceInfo, CameraWhiteBalanceMode, DirectCameraClient,
+};
+
+pub fn lock_studio_exposure(
+    client: &DirectCameraClient,
+    session_id: u32,
+    device: &CameraDeviceInfo,
+) {
+    if device.supports_manual_3a {
+        // Clamp ISO 400 and 1/120s (8_333_333 ns) to hardware bounds first
+        if let Ok(clamped) = validate_and_clamp_manual_exposure(device, 400.0, 8_333_333) {
+            let _ = client.set_manual_exposure(session_id, clamped.iso, clamped.duration_ns);
+        }
+    }
+
+    if device.supports_wb_gains {
+        // Daylight 5600 K, neutral tint 0.0
+        if let Ok(wb) = validate_and_clamp_white_balance(
+            device,
+            CameraWhiteBalanceMode::Manual,
+            5600.0,
+            0.0,
+        ) {
+            let _ = client.set_white_balance(session_id, wb.mode, wb.temperature_k, wb.tint);
+        }
+    }
+
+    // Lock auto-focus and auto-exposure while keeping auto-white-balance unlocked
+    let _ = client.set_3a_lock(session_id, true, true, false);
+}
+```
+
+<Callout kind="info" title="Clamped White Balance Bounds">
+Pure-Rust validation (`validate_and_clamp_white_balance`) enforces `MIN_WB_TEMPERATURE_K..=MAX_WB_TEMPERATURE_K` and `MIN_WB_TINT..=MAX_WB_TINT` identically across all hosts, and returns `CameraErrorCode::ManualControlUnsupported` (`1005`) if hardware lacks manual 3A or WB gain support.
+</Callout>
+
+## OS Video Effects & Reactions
+
+On platforms with system-level camera effects (macOS 12+ / iOS 15+ Continuity & Studio Effects, plus future OS hooks), `nativeview-camera` exposes a unified typed API and live `CameraEvent::VideoEffectsChanged` updates:
+
+- **Query capabilities & live toggles**: `client.get_video_effects(session_id)` returns `CameraVideoEffectsState` (covering `center_stage_*`, `portrait_*` with min/max f-stop aperture, `studio_light_*` intensity, `background_replacement_*`, `reactions_*`, `reaction_gestures_enabled`, and `available_reactions`).
+- **Toggle effects**: `client.set_video_effect_enabled(session_id, CameraVideoEffectKind::CenterStage, true)`.
+- **Adjust continuous intensity**: `client.set_video_effect_intensity(session_id, CameraVideoEffectKind::Portrait, 2.8)` (f-stop aperture) or `StudioLight` (`0.0..=1.0`).
+- **Background replacement**: `client.set_background_replacement_url(session_id, url)` (empty string resets to OS default).
+- **Trigger live reactions**: `client.perform_reaction(session_id, CameraReactionKind::Confetti)` (`Heart`, `ThumbsUp`, `ThumbsDown`, `Balloons`, `Rain`, `Confetti`, `Lasers`, `Fireworks`).
+- **Open native OS popover**: `client.show_system_video_effects_ui()` opens the system Video Effects UI popover when `state.supports_system_effects_ui` is `true`.

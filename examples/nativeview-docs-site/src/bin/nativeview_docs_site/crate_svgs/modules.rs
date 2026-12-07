@@ -205,3 +205,76 @@ pub(super) fn render_platform_host_svg(t: DocTheme) -> String {
 
     finish_svg(w, h, "NativeView Capability Module Architecture", "", &b)
 }
+
+pub(super) fn render_camera_svg(t: DocTheme) -> String {
+    let (w, h) = (860.0, 236.0);
+    let mut b = String::new();
+    rect(&mut b, 0.0, 0.0, w, h, 14.0, t.canvas, Some(t.border));
+    text(
+        &mut b,
+        24.0,
+        32.0,
+        15,
+        800,
+        false,
+        t.text,
+        "start",
+        "nativeview-camera — Split Control Plane, Zero-Copy Frames & Slim Preview",
+    );
+    text(
+        &mut b,
+        836.0,
+        32.0,
+        11,
+        600,
+        true,
+        t.muted,
+        "end",
+        "0x0019 Direct-FFI · nv.camera.preview",
+    );
+
+    // Card 1: Control Plane
+    rect(&mut b, 24.0, 52.0, 252.0, 160.0, 10.0, t.card, Some(t.accent));
+    text(&mut b, 40.0, 74.0, 12, 800, true, t.accent, "start", "Control Plane (0x0019)");
+    text(&mut b, 40.0, 94.0, 10, 600, true, t.text, "start", "DirectCameraClient · 27 ops");
+    pill(&mut b, 40.0, 106.0, 220.0, "Format & Device Negotiation", t.elevated, t.teal);
+    pill(&mut b, 40.0, 134.0, 220.0, "0-Alloc Zoom · 3A · Torch", t.elevated, t.violet);
+    pill(&mut b, 40.0, 162.0, 220.0, "Photo · Video · ZSL · Effects", t.accent_soft, t.accent);
+    text(&mut b, 40.0, 200.0, 9, 500, false, t.muted, "start", "7 typed push events + lifecycle policy");
+
+    arrow_h(&mut b, 276.0, 304.0, 132.0, t.accent);
+
+    // Card 2: Zero-Copy Frame Pipeline
+    rect(&mut b, 304.0, 52.0, 252.0, 160.0, 10.0, t.card, Some(t.teal));
+    text(&mut b, 320.0, 74.0, 12, 800, true, t.teal, "start", "Zero-Copy NvVideoFrame");
+    text(&mut b, 320.0, 94.0, 10, 600, true, t.text, "start", "FrameLease · BackpressureGate");
+    pill(&mut b, 320.0, 106.0, 220.0, "CameraFrameProcessor (&FrameLease)", t.elevated, t.teal);
+    pill(&mut b, 320.0, 134.0, 220.0, "GPU Texture / CpuPlanesGuard", t.elevated, t.amber);
+    pill(&mut b, 320.0, 162.0, 220.0, "LatestFrameSlot (Drop-Oldest)", t.elevated, t.text);
+    text(&mut b, 320.0, 200.0, 9, 500, false, t.muted, "start", "Metal · D3D11 · Vulkan · DMA-BUF");
+
+    arrow_h(&mut b, 556.0, 584.0, 132.0, t.teal);
+
+    // Card 3: Slim Render Plane + OS Cores
+    rect(&mut b, 584.0, 52.0, 252.0, 160.0, 10.0, t.card, Some(t.violet));
+    text(&mut b, 600.0, 74.0, 12, 800, true, t.violet, "start", "CameraPreviewTable");
+    text(&mut b, 600.0, 94.0, 10, 600, true, t.text, "start", "3 u32 words · 0 cmds · 0 strs");
+    let hosts = [
+        ("Apple", "AVFoundation", t.accent),
+        ("Android", "CameraX / 2", t.teal),
+        ("Windows", "Media Found.", t.violet),
+        ("Linux", "PipeWire/V4L2", t.amber),
+        ("Web", "getUserMedia", t.rose),
+        ("Memory", "Headless Test", t.text),
+    ];
+    for (i, (name, sub, col)) in hosts.iter().enumerate() {
+        let cx = 600.0 + (i % 2) as f32 * 114.0;
+        let cy = 104.0 + (i / 2) as f32 * 31.0;
+        rect(&mut b, cx, cy, 106.0, 26.0, 6.0, t.elevated, Some(*col));
+        text(&mut b, cx + 6.0, cy + 11.5, 9, 700, true, *col, "start", name);
+        text(&mut b, cx + 6.0, cy + 22.0, 8, 500, false, t.muted, "start", sub);
+    }
+    text(&mut b, 600.0, 204.0, 9, 500, false, t.muted, "start", "Invertible sensor <-> view math");
+
+    finish_svg(w, h, "NativeView Camera Module Architecture", "", &b)
+}

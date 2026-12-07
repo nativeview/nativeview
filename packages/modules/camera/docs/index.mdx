@@ -1,0 +1,72 @@
+---
+title: "Camera (nativeview-camera)"
+description: "High-performance cross-platform camera capture for Native View Engine: Direct-FFI control plane (0x0019), slim 3-word preview table, zero-copy NvVideoFrame leases, frame processors, HDR/RAW/ProRAW capture, OS Video Effects, and deterministic headless testing."
+badge: "L4"
+order: 0
+---
+
+# Camera (`nativeview-camera`)
+
+`nativeview-camera` is a flagship, opt-in cross-platform camera engine for **Native View Engine**. It drives native OS capture pipelines directly — **AVFoundation** on iOS/macOS, **CameraX/Camera2** on Android, **Windows Media Foundation** on Windows, **PipeWire + V4L2** on Linux, and **`MediaDevices.getUserMedia`** on Web — without JavaScript bridges, JSON serialization, or per-frame pixel copies.
+
+![nativeview-camera Architecture](/assets/docs/module-camera.svg)
+
+## Why Split Control Plane & Render Plane?
+
+Traditional cross-platform camera wrappers cram session setup, permissions, zoom, torch, photo capture, and video recording into view props and imperative view commands. `nativeview-camera` separates the two concerns cleanly:
+
+- **Control plane (`NV_MOD_CAMERA_SERVICE_ID = 0x0019`, `SLOT_CAMERA`)** — Generated from `packages/modules/camera/src/spec.rs` via `#[nativeview_hybrid_spec]`. Exposes **27 typed Direct-FFI methods** (`DirectCameraClient`) and **7 push events** (`CameraEvent`) over zero-JSON binary slots. Real-time controls (`set_zoom`, `ramp_zoom`, `set_torch`, `focus_point`, `set_exposure_bias`, `set_manual_exposure`, `set_white_balance`, `set_3a_lock`) are **0-alloc POD calls**.
+- **Render plane (`CameraPreviewTable` = `"nv.camera.preview"`)** — A lean **3-word (`12-byte`) sparse `NodeStore` table** with **0 strings** and **0 commands**. It carries only `session_id`, `fit`, `mirror`, `orientation_lock`, `sampling`, and the `Ready`/`Error` event mask.
+- **Zero-copy frame plane (`NvVideoFrame` / `FrameLease`)** — Delivers GPU textures (`CVPixelBuffer`/Metal, `HardwareBuffer`/Vulkan, D3D11, DMA-BUF) or on-demand CPU planes (`CpuPlanesGuard`) to [`CameraFrameProcessor`](/modules/camera/frame-processors) with bounded backpressure (`FrameBackpressureGate`) and drop-oldest preview delivery (`LatestFrameSlot`).
+- **Single-source pure-Rust policy** — Format negotiation, clamping, sensor/view coordinate transforms, thermal degradation, interruption state machines, and disk-space guards run identically on every OS.
+
+## Platform Matrix
+
+| Platform | Native Capture Core | Zero-Copy Frame Backing | Preview Surface | Video Effects & Extras |
+| :--- | :--- | :--- | :--- | :--- |
+| **iOS / macOS** | `AppleCameraCore` (AVFoundation) | `CVPixelBuffer` / Metal texture | `AVCaptureVideoPreviewLayer` / Skia Metal | ProRAW, RAW DNG, HEIF, Multi-Cam, Center Stage, Portrait, Studio Light, Reactions |
+| **Android** | CameraX / Camera2 (`android/`) | `SurfaceTexture` / `HardwareBuffer` | `PreviewView` / Skia Vulkan | HDR, RAW DNG, Multi-Cam, Pause/Resume recording |
+| **Windows** | `WinCameraCore` (Media Foundation) | D3D11 texture / `IMFMediaBuffer` | Direct2D / Skia D3D12 | Hardware H.264/HEVC encoding, zoom/3A controls |
+| **Linux** | `LinuxCameraCore` (PipeWire + V4L2) | DMA-BUF / `mmap` YUV | GTK4 / Qt 6 / Skia Vulkan | XDG Camera Portal permissions, V4L2 controls |
+| **Web (WASM)** | `MediaDevices.getUserMedia` (`web/`) | `<video>` compositor texture | HTML `<video>` (`CameraWebConfig`) | Live stream binding, mirror auto-detection, snapshots |
+| **Headless / CI** | `MemoryCameraBackend` | Synthetic `CpuFrameDesc` leases | In-memory `NodeStore` | Deterministic devices, formats, errors, and lifecycle tests |
+
+## Explore the Guides
+
+<Cards cols={2}>
+  <Card
+    title="Installation & Permissions"
+    href="/modules/camera/getting-started"
+    description="Cargo feature split (spec vs native), OS privacy manifests for iOS, macOS, Android, Windows, Linux, and Web, and permission flows."
+  />
+  <Card
+    title="Devices & Format Negotiation"
+    href="/modules/camera/devices-and-formats"
+    description="Multi-cam enumeration, priority-ordered soft constraints, 0-alloc negotiation, and hardware clamping."
+  />
+  <Card
+    title="Preview & Coordinates"
+    href="/modules/camera/preview-and-coordinates"
+    description="Binding CameraPreviewTable, aspect fit modes, mirroring, orientation locks, and invertible tap-to-focus / overlay mapping."
+  />
+  <Card
+    title="Photo, Video & Snapshots"
+    href="/modules/camera/capture-photo-and-video"
+    description="Still photo capture (JPEG, HEIF, RAW DNG, ProRAW), zero-shutter snapshots, pausable video recording, and disk guards."
+  />
+  <Card
+    title="Controls, 3A & Video Effects"
+    href="/modules/camera/controls-and-effects"
+    description="0-alloc zoom ramps, manual ISO/shutter, Kelvin white balance, AF/AE/AWB lock, and OS Center Stage / Portrait / Reactions."
+  />
+  <Card
+    title="Zero-Copy Frame Processors"
+    href="/modules/camera/frame-processors"
+    description="Process 60–120 fps camera frames with FrameLease, CameraFrameProcessor, FrameBackpressureGate, and LatestFrameSlot."
+  />
+  <Card
+    title="Lifecycle, Errors & Testing"
+    href="/modules/camera/lifecycle-and-testing"
+    description="InterruptionStateMachine, ThermalDegradationPolicy, structured CameraErrorCode, and MemoryCameraBackend CI tests."
+  />
+</Cards>

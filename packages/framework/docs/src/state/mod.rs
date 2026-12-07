@@ -128,6 +128,9 @@ impl DocsAppState {
         } else {
             initial_route
         };
+        if let Some(content_route) = config.content_route_for(resolved_route.as_str()) {
+            expand_ancestors_for_route(&site.nav.items, &content_route, &mut collapsed_folders);
+        }
         let active_anchor = first_toc_heading(&site, &config, &resolved_route);
         let scroll_spy = page_toc_for_route(&site, &config, &resolved_route)
             .map(DocsScrollSpyState::for_page_toc)
@@ -240,6 +243,13 @@ impl DocsAppState {
             .map(|s| s.to_vec())
             .unwrap_or_default();
         self.scroll_spy.reset_for_page(&toc, reset_scroll_to_top);
+        if let Some(content_route) = self.config.content_route_for(route.as_str()) {
+            expand_ancestors_for_route(
+                &self.site.nav.items,
+                &content_route,
+                &mut self.collapsed_folders,
+            );
+        }
         self.active_route = route;
         self.mobile_drawer_open = false;
         self.search_open = false;
@@ -549,6 +559,33 @@ fn collect_initially_collapsed(nodes: &[NavNode], out: &mut BTreeSet<String>) {
             collect_initially_collapsed(children, out);
         }
     }
+}
+
+fn expand_ancestors_for_route(
+    nodes: &[NavNode],
+    target_route: &str,
+    collapsed: &mut BTreeSet<String>,
+) -> bool {
+    for node in nodes {
+        match node {
+            NavNode::Page { route, .. } if route == target_route => return true,
+            NavNode::Folder {
+                slug,
+                index_route,
+                children,
+                ..
+            } => {
+                if index_route.as_deref() == Some(target_route)
+                    || expand_ancestors_for_route(children, target_route, collapsed)
+                {
+                    collapsed.remove(slug);
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn find_breadcrumbs(

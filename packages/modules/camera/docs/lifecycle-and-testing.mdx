@@ -1,0 +1,111 @@
+---
+title: "Lifecycle, Error Handling & Headless Testing"
+description: "Handle OS interruptions, monotonic thermal degradation, structured CameraErrorCode values, and run fast deterministic CI tests with MemoryCameraBackend."
+order: 7
+---
+
+# Lifecycle, Error Handling & Headless Testing
+
+Production camera apps must survive phone calls, app backgrounding, Split View / Stage Manager multitasking, overheating devices, USB webcam unplugging, and low disk space. `nativeview-camera` codifies every one of these edge cases as **pure-Rust, zero-alloc state machines** plus a full in-memory backend for deterministic CI testing.
+
+## Push Events (`CameraEvent`)
+
+Decode incoming Direct-FFI push events from `NV_MOD_CAMERA_SERVICE_ID` (`0x0019`) into the typed `CameraEvent` enum:
+
+| Event Variant | Constant | When it fires |
+| :--- | :--- | :--- |
+| `DeviceListChanged` | `EVENT_DEVICE_LIST_CHANGED` | USB/Continuity camera attached or removed |
+| `SessionStateChanged { session_id, state }` | `EVENT_SESSION_STATE_CHANGED` | Transition across `Idle`, `Ready`, `Active`, `Interrupted`, `Closed` |
+| `Interrupted { session_id, reason }` | `EVENT_INTERRUPTED` | OS backgrounded app, another app took the sensor, audio conflict, system pressure, or hardware disconnect |
+| `ThermalStateChanged { state }` | `EVENT_THERMAL_STATE_CHANGED` | Device thermal state changed (`Nominal`, `Fair`, `Serious`, `Critical`) |
+| `RecordingProgress { session_id, duration_ms, bytes_written }` | `EVENT_RECORDING_PROGRESS` | Periodic progress while recording video |
+| `Error { session_id, code, message }` | `EVENT_ERROR` | Async pipeline error with stable `CameraErrorCode` |
+| `VideoEffectsChanged { session_id, state }` | `EVENT_VIDEO_EFFECTS_CHANGED` | User or app toggled Center Stage, Portrait, Studio Light, or Reactions |
+
+## Structured Error Codes (`CameraErrorCode`)
+
+| Code | Variant | Recommended Recovery |
+| ---: | :--- | :--- |
+| `1001` | `DiskFull` | Show low-storage alert; recording was preflight-blocked or auto-stopped cleanly |
+| `1002` | `ThermalShutdown` | Pause recording and show cooldown notice until `ThermalStateChanged` recovers |
+| `1003` | `HardwareDisconnected` | Re-enumerate `list_devices()` and fall back to built-in camera |
+| `1004` | `UnsupportedFormat` | Re-run `negotiate_format` with relaxed `CameraConstraint` priorities |
+| `1005` | `ManualControlUnsupported` | Hide manual ISO/shutter or Kelvin WB controls for this device |
+
+## Interruption Pause/Resume State Machine
+
+`InterruptionStateMachine` tracks whether capture and recording were active prior to an OS interruption (preserving state safely across duplicate interruption events and never auto-resuming after `DeviceDisconnected` or `Closed`):
+
+```rust
+use nativeview_camera::{
+    CameraInterruptionReason, CameraSessionState, InterruptionStateMachine,
+};
+
+let mut fsm = InterruptionStateMachine::new(true);
+fsm.set_recording(true);
+
+// Incoming phone call or app backgrounding:
+let pause = fsm.on_interrupted(CameraInterruptionReason::Backgrounded);
+assert_eq!(pause.next_state, CameraSessionState::Interrupted);
+assert!(pause.pause_capture);
+assert!(pause.pause_recording);
+assert!(!pause.release_hardware);
+
+// App returns to foreground — restores both capture & recording cleanly:
+let resume = fsm.on_interruption_ended();
+assert_eq!(resume.next_state, CameraSessionState::Active);
+assert!(resume.resume_capture);
+assert!(resume.resume_recording);
+```
+
+## Monotonic Thermal Degradation Policy
+
+`ThermalDegradationPolicy` smoothly steps down capture load as device temperature rises (`Nominal -> Fair -> Serious -> Critical`) without ever raising the user's requested FPS:
+
+```rust
+use nativeview_camera::{CameraThermalState, ThermalDegradationPolicy};
+
+let policy = ThermalDegradationPolicy::default(); // Fair<=60, Serious<=30, Critical<=15
+
+let serious = policy.evaluate(CameraThermalState::Serious, 60.0, true, true, true);
+assert_eq!(serious.max_fps, 30.0);
+assert!(serious.disable_hdr);
+assert!(serious.disable_multi_cam);
+assert!(!serious.pause_recording);
+assert!(serious.emit_warning);
+
+let critical = policy.evaluate(CameraThermalState::Critical, 60.0, true, true, true);
+assert_eq!(critical.max_fps, 15.0);
+assert!(critical.pause_recording);
+```
+
+## Deterministic Headless Testing (`MemoryCameraBackend`)
+
+Every application and UI workflow using `nativeview-camera` can run end-to-end tests in milliseconds on headless CI runners using `MemoryCameraBackend` — no physical camera required:
+
+```rust
+use nativeview_camera::{
+    CameraBackend, CameraPermissionState, MemoryCameraBackend,
+};
+use nativeview_abi::SurfaceToken;
+
+let backend = MemoryCameraBackend::new();
+
+// 1. Inspect realistic virtual Back/Front multi-cam fixtures
+let caps = backend.capabilities(SurfaceToken::ROOT).unwrap();
+assert!(caps.has_camera && caps.supports_hdr && caps.supports_raw);
+
+let devices = backend.list_devices(SurfaceToken::ROOT).unwrap();
+assert!(!devices.is_empty());
+
+// 2. Test denied-permission UI states deterministically
+backend.set_permission(CameraPermissionState::Denied, CameraPermissionState::Denied);
+assert_eq!(
+    backend.check_permission(SurfaceToken::ROOT, false).unwrap(),
+    CameraPermissionState::Denied
+);
+```
+
+<Callout kind="tip" title="Run the Full Camera Test Suite Locally">
+Run `cargo test -p nativeview-camera` to verify format negotiation, coordinate transforms, `CameraPreviewTable` word layout, lifecycle state machines, and `MemoryCameraBackend` end-to-end in under a second.
+</Callout>

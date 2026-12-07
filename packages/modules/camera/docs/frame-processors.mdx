@@ -1,0 +1,97 @@
+---
+title: "Zero-Copy Frame Processors (NvVideoFrame)"
+description: "Run barcode scanners, ML inference, OCR, and computer vision on 60–120 fps live camera streams with lifetime-safe FrameLease, GPU textures, on-demand CpuPlanesGuard, and bounded backpressure."
+order: 6
+---
+
+# Zero-Copy Frame Processors (`NvVideoFrame`)
+
+Just like VisionCamera's JSI Frame Processors — except in **native compiled Rust with zero JS runtime overhead** — `nativeview-camera` delivers live capture frames directly on the camera callback thread as lifetime-pinned, reference-counted **`FrameLease`** handles backed by native OS GPU/DMA buffers.
+
+## How Zero-Copy Frame Delivery Works
+
+Every frame arrives as a C-ABI `NvVideoFrame` wrapped in a safe Rust `FrameLease` (`ExternalFrameLease`):
+
+- **Zero pixel copies by default** — Frames remain in native hardware memory (`CVPixelBuffer`/Metal on Apple, `HardwareBuffer`/`SurfaceTexture` on Android, D3D11 on Windows, DMA-BUF on Linux) and expose a GPU `ExternalTextureId` when `NV_FRAME_FLAG_GPU_BACKED` is set.
+- **Explicit retain/release lifetime** — Holding a `FrameLease` retains the underlying OS buffer via its C-ABI `NvFrameRetainFn`; dropping it invokes `NvFrameReleaseFn` deterministically.
+- **On-demand CPU plane mapping** — When a CPU algorithm (QR decoding, luma histogram, edge detection) needs raw bytes, borrow a scoped `CpuPlanesGuard` (`NV_FRAME_FLAG_CPU_MAPPABLE`) which locks/unmaps the hardware buffer automatically on drop.
+- **Bounded backpressure** — `FrameBackpressureGate` caps concurrent in-flight frames (`DEFAULT_MAX_IN_FLIGHT_FRAMES`, up to `MAX_IN_FLIGHT_FRAMES`) so slow ML models never exhaust the OS camera buffer pool and stall capture.
+
+## Implementing `CameraFrameProcessor`
+
+Implement `CameraFrameProcessor` (or pass any `Fn(&FrameLease) + Send + Sync` closure) and enable `CameraSessionConfig::enable_frame_processor = true`:
+
+```rust
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use nativeview_camera::{CameraFrameProcessor, FrameLease, FramePixelFormat};
+
+pub struct LumaMeterProcessor {
+    frames_seen: AtomicU64,
+}
+
+impl CameraFrameProcessor for LumaMeterProcessor {
+    fn on_frame(&self, frame: &FrameLease) {
+        self.frames_seen.fetch_add(1, Ordering::Relaxed);
+
+        // Fast metadata reads (0 alloc, 0 lock):
+        let (width, height) = (frame.width(), frame.height());
+        let format = frame.pixel_format();
+
+        // Map CPU planes only when needed — guard unmaps automatically on drop:
+        if matches!(format, FramePixelFormat::Nv12 | FramePixelFormat::Yuv420_888) {
+            if let Ok(planes) = frame.map_cpu_planes() {
+                if let Some(y_plane) = planes.plane(0) {
+                    let _luma_bytes = y_plane.bytes();
+                    let _ = (width, height);
+                }
+            }
+        }
+    }
+}
+```
+
+## Offloading Heavy ML Inference (`LatestFrameSlot` & `FrameBackpressureGate`)
+
+Never block the real-time camera callback thread for 30–100 ms neural network inference. Instead, combine `LatestFrameSlot` (lock-free **drop-oldest** handoff) with a dedicated worker thread, or bound async work with `FrameBackpressureGate`:
+
+```rust
+use std::sync::Arc;
+
+use nativeview_camera::{
+    FrameBackpressureGate, FrameLease, LatestFrameSlot, DEFAULT_MAX_IN_FLIGHT_FRAMES,
+};
+
+// Pattern 1: Drop-oldest single-slot handoff to a dedicated ML worker thread.
+// Camera thread stays < 5 µs even if ML runs at 15 fps on a 60 fps stream.
+let latest = Arc::new(LatestFrameSlot::new());
+let latest_producer = Arc::clone(&latest);
+let processor = move |frame: &FrameLease| {
+    // Retains a cheap handle clone and atomically swaps out any unconsumed older frame:
+    latest_producer.publish(frame.clone());
+};
+
+// Pattern 2: Bounded N-frame in-flight gate (protects OS buffer pools from exhaustion).
+let gate = FrameBackpressureGate::new(DEFAULT_MAX_IN_FLIGHT_FRAMES);
+if let Some(_permit) = gate.try_acquire() {
+    // Dispatch retained `FrameLease` + `OwnedFramePermit` to worker pool;
+    // dropping the permit releases the slot back to the camera pipeline.
+}
+let _ = processor;
+```
+
+## Supported Pixel Formats & Color Metadata
+
+| `FramePixelFormat` | Planes | Common Platforms |
+| :--- | :---: | :--- |
+| `Bgra8` | 1 (packed 32-bit) | Apple Metal / CoreGraphics, Windows D3D11, Skia |
+| `Rgba8` | 1 (packed 32-bit) | Web, Android GPU readback, synthetic memory frames |
+| `Nv12` | 2 (Y + interleaved UV) | Apple `kCVPixelFormatType_420YpCbCr8BiPlanar*`, Windows MF, PipeWire |
+| `P010` | 2 (10-bit HDR Y + UV) | Apple 10-bit HLG/Dolby Vision, Android 10-bit HDR, Windows HDR |
+| `Yuv420_888` | 3 (Y, U, V) | Android CameraX / Camera2 `ImageFormat.YUV_420_888`, V4L2 |
+
+Every `NvVideoFrame` also carries `FrameColorSpace`, `FrameColorRange`, `FrameTransfer`, `FrameBackingKind`, and presentation timestamp so shaders and encoders preserve exact Rec.709 / Display P3 / Rec.2020 HLG colorimetry.
+
+<Callout kind="warning" title="Hot-Path Performance Discipline">
+Keep `CameraFrameProcessor::on_frame` allocation-free and non-blocking. Holding more than `DEFAULT_MAX_IN_FLIGHT_FRAMES` simultaneous `FrameLease` clones will starve hardware capture queues on iOS AVFoundation and Android Camera2 — always drop leases promptly or hand off via `LatestFrameSlot`.
+</Callout>

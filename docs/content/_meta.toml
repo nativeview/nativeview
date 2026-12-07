@@ -5,3 +5,4 @@ guides = { title = "Guides" }
 hosts = { title = "Platform Hosts" }
 interop = { title = "Interop & Codegen" }
 reference = { title = "Reference" }
+modules = { title = "Modules" }

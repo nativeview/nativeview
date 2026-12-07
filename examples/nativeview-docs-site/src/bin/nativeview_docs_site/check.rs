@@ -30,8 +30,9 @@ pub(crate) fn validate_content_dir(content_dir: &Path) -> Result<CheckResult, St
         ));
     }
 
-    let source = SiteSource::from_dir(content_dir)
+    let mut source = SiteSource::from_dir(content_dir)
         .map_err(|e| format!("failed to read {}: {e}", content_dir.display()))?;
+    merge_colocated_module_docs(content_dir, &mut source)?;
     let meta_count = source
         .files
         .keys()
@@ -244,4 +245,44 @@ fn check_demo_id(
             ),
         });
     }
+}
+
+fn merge_colocated_module_docs(content_dir: &Path, source: &mut SiteSource) -> Result<(), String> {
+    let Some(repo_root) = content_dir.parent().and_then(Path::parent) else {
+        return Ok(());
+    };
+    let modules_root = repo_root.join("packages").join("modules");
+    if !modules_root.is_dir() {
+        return Ok(());
+    }
+    let entries = std::fs::read_dir(&modules_root)
+        .map_err(|e| format!("failed to read {}: {e}", modules_root.display()))?;
+    let mut module_docs: Vec<(String, std::path::PathBuf)> = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("read_dir entry in {}: {e}", modules_root.display()))?;
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Some(slug) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if slug.starts_with('.') {
+            continue;
+        }
+        let docs_dir = path.join("docs");
+        if docs_dir.is_dir() {
+            module_docs.push((slug, docs_dir));
+        }
+    }
+    module_docs.sort_by(|a, b| a.0.cmp(&b.0));
+
+    for (slug, docs_dir) in module_docs {
+        let sub = SiteSource::from_dir(&docs_dir)
+            .map_err(|e| format!("failed to read {}: {e}", docs_dir.display()))?;
+        for (rel, content) in sub.files {
+            source.insert(format!("modules/{slug}/{rel}"), content);
+        }
+    }
+    Ok(())
 }

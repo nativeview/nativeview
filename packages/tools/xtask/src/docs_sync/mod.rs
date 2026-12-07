@@ -36,7 +36,7 @@ pub enum DocsAction {
     },
 }
 
-/// Discovered metadata for a publishable workspace crate.
+/// Discovered metadata for a workspace crate participating in `docs sync`.
 #[derive(Debug, Clone)]
 pub struct CrateDocMeta {
     /// Cargo package name (e.g. `nativeview-store`).
@@ -49,6 +49,10 @@ pub struct CrateDocMeta {
     pub entry_rel: String,
     /// Workspace-relative `README.md` path.
     pub readme_rel: String,
+    /// Whether the crate is publishable to crates.io (`publish != false`).
+    pub is_publishable: bool,
+    /// Optional colocated `nativeview.org/docs/modules/<slug>` slug when `docs/index.mdx` exists.
+    pub module_docs_slug: Option<String>,
 }
 
 /// Entrypoint for `cargo xtask docs`.
@@ -76,6 +80,7 @@ pub fn run_docs_sync(
     let crates = discover_publishable_crates(workspace_root)?;
     let siblings: HashMap<&str, (&str, &str)> = crates
         .iter()
+        .filter(|c| c.is_publishable)
         .map(|c| (c.lib_name.as_str(), (c.name.as_str(), c.lib_name.as_str())))
         .collect();
     let mut synced = 0usize;
@@ -96,7 +101,12 @@ pub fn run_docs_sync(
             .map_err(|e| format!("read {}: {e}", entry_path.display()))?;
 
         if has_legacy_readme_include(&src) {
-            skipped_legacy.push(meta.name.clone());
+            if meta.is_publishable {
+                skipped_legacy.push(meta.name.clone());
+            }
+            continue;
+        }
+        if !meta.is_publishable && meta.module_docs_slug.is_none() {
             continue;
         }
 
@@ -182,7 +192,13 @@ pub fn discover_publishable_crates(workspace_root: &Path) -> Result<Vec<CrateDoc
         let Some(pkg) = val.get("package").and_then(toml::Value::as_table) else {
             continue;
         };
-        if pkg.get("publish").and_then(toml::Value::as_bool) == Some(false) {
+        let is_publishable = pkg.get("publish").and_then(toml::Value::as_bool) != Some(false);
+        let module_docs_slug = rel_dir
+            .strip_prefix("packages/modules/")
+            .filter(|rest| !rest.contains('/'))
+            .filter(|_| workspace_root.join(rel_dir).join("docs/index.mdx").exists())
+            .map(str::to_owned);
+        if !is_publishable && module_docs_slug.is_none() {
             continue;
         }
         let Some(name) = pkg.get("name").and_then(toml::Value::as_str) else {
@@ -222,6 +238,8 @@ pub fn discover_publishable_crates(workspace_root: &Path) -> Result<Vec<CrateDoc
             rel_dir: rel_dir.to_owned(),
             entry_rel,
             readme_rel,
+            is_publishable,
+            module_docs_slug,
         });
     }
     Ok(out)
@@ -263,28 +281,51 @@ pub fn render_readme(
     raw_doc: &str,
     siblings: &HashMap<&str, (&str, &str)>,
 ) -> String {
-    let transformed =
-        transform_rustdoc_to_markdown(raw_doc, &meta.name, &meta.lib_name, siblings);
+    let transformed = markdown::transform_rustdoc_to_markdown_with_publish(
+        raw_doc,
+        &meta.name,
+        &meta.lib_name,
+        meta.is_publishable,
+        siblings,
+    );
     let mut out = String::with_capacity(transformed.len() + 512);
     out.push_str(GENERATED_HEADER);
     out.push_str("\n\n");
     out.push_str(&format!("# `{}`\n\n", meta.name));
-    out.push_str(&format!(
-        "[![crates.io](https://img.shields.io/crates/v/{name}.svg)](https://crates.io/crates/{name})\n\
-         [![docs.rs](https://docs.rs/{name}/badge.svg)](https://docs.rs/{name})\n\
-         [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)\n\n",
-        name = meta.name,
-    ));
+    if meta.is_publishable {
+        out.push_str(&format!(
+            "[![crates.io](https://img.shields.io/crates/v/{name}.svg)](https://crates.io/crates/{name})\n\
+             [![docs.rs](https://docs.rs/{name}/badge.svg)](https://docs.rs/{name})\n\
+             [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)\n\n",
+            name = meta.name,
+        ));
+    } else {
+        out.push_str(
+            "[![Workspace Module](https://img.shields.io/badge/nativeview-capability%20module-2563eb.svg)](https://nativeview.org/docs/modules)\n\
+             [![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)\n\n",
+        );
+    }
+
+    let docs_url = match meta.module_docs_slug.as_deref() {
+        Some(slug) => format!("https://nativeview.org/docs/modules/{slug}"),
+        None => "https://nativeview.org/docs".to_owned(),
+    };
 
     if meta.name == "nativeview" {
         out.push_str(
             "[Website](https://nativeview.org) · [Documentation](https://nativeview.org/docs) · [Live Examples](https://nativeview.org/examples) · [API Reference](https://docs.rs/nativeview)\n\n",
         );
-    } else {
+    } else if meta.is_publishable {
         out.push_str(&format!(
             "Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.\n\n\
-             [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/{name}) · [Repository](https://github.com/nativeview/nativeview/tree/main/{dir})\n\n",
+             [Docs]({docs_url}) · [API Reference](https://docs.rs/{name}) · [Repository](https://github.com/nativeview/nativeview/tree/main/{dir})\n\n",
             name = meta.name,
+            dir = meta.rel_dir,
+        ));
+    } else {
+        out.push_str(&format!(
+            "Standalone opt-in capability module for **[Native View Engine](https://nativeview.org)**.\n\n\
+             [Module Docs]({docs_url}) · [Repository](https://github.com/nativeview/nativeview/tree/main/{dir})\n\n",
             dir = meta.rel_dir,
         ));
     }

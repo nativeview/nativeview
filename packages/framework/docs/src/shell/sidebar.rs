@@ -10,7 +10,7 @@ use nativeview_ui::{
     accent_indicator, link_href_modifier, use_theme, with_subtle_nav_states, Link as UiLink,
     Orientation, Separator, Sheet, SheetSide,
 };
-use nativeview_view::{component, AnyView, AriaProps, Node, Show, Text, View};
+use nativeview_view::{component, AnyView, AriaProps, Match, Node, Show, Text, View};
 
 use crate::render::{focusable_mod, scroll_y};
 use crate::route::DocsRoute;
@@ -36,8 +36,7 @@ pub fn route_test_id_slug(route: &str) -> String {
 }
 
 fn build_sidebar_nav_list(state: DocsState, mobile_overlay: bool) -> AnyView {
-    let (nav_items, config) =
-        state.with_untracked(|s| (s.site.nav.items.clone(), s.config.clone()));
+    let config = state.with_untracked(|s| s.config.clone());
     let sections = config.sections.clone();
     let base_path = config.base_path.clone();
 
@@ -113,12 +112,30 @@ fn build_sidebar_nav_list(state: DocsState, mobile_overlay: bool) -> AnyView {
             .children(sec_views)
     });
 
-    let node_views: Vec<AnyView> = nav_items
-        .into_iter()
-        .map(|node| AnyView::new(SidebarNodeView::new(node, 0)))
-        .collect();
+    let cfg_scope = config.clone();
+    let nav_view = Match::new(
+        move || {
+            let active = state.active_route();
+            cfg_scope
+                .active_section_for(active.as_str())
+                .and_then(|s| s.sidebar_root_slug.clone())
+        },
+        move |root_slug: &Option<String>| {
+            let items = state.with_untracked(|s| {
+                s.config
+                    .scoped_sidebar_items(&s.site.nav.items, root_slug.as_deref())
+            });
+            let views: Vec<AnyView> = items
+                .into_iter()
+                .map(|node| AnyView::new(SidebarNodeView::new(node, 0)))
+                .collect();
+            Node::new()
+                .style(TypedStyle::new().width_pct(100.0).flex_col().gap(6.0))
+                .children(views)
+        },
+    );
 
-    AnyView::new((mobile_sections_view, node_views))
+    AnyView::new((mobile_sections_view, nav_view))
 }
 
 /// Left sidebar rendered inline at `260px` on desktop (`>= 960pt`) or as a left-anchored

@@ -1,0 +1,111 @@
+---
+title: "Preview Surface & Coordinate Mapping"
+description: "Mount the slim 3-word CameraPreviewTable in NodeStore, configure resize/mirror/orientation modes, and convert tap-to-focus & ML overlay coordinates accurately across aspect ratios."
+order: 3
+---
+
+# Preview Surface & Coordinate Mapping
+
+The camera preview renders via `CameraPreviewTable` (`"nv.camera.preview"`), a sparse `NodeStore` table containing **exactly 3 `u32` words (12 bytes)**, **0 strings**, and **0 commands**. Every native host (SwiftUI/AppKit/UIKit, Android Compose, Windows Direct2D, Linux GTK4/Qt 6, Skia GPU, Web `<video>`) reads the same 3 words directly out of `NvSceneView`.
+
+## Mounting a Camera Preview Node
+
+Bind a node to an open `session_id` returned by `open_session`:
+
+```rust
+use nativeview_camera::{
+    CameraMirrorMode, CameraOrientationLock, CameraPreviewEvent,
+    CameraPreviewTable, CameraResizeMode, ImageSampling,
+};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+
+let mut store = NodeStore::new();
+let mut tx = store.tx();
+let preview_node = tx.create();
+tx.set_children(NodeId::ROOT, &[preview_node]);
+
+tx.edit::<CameraPreviewTable>(preview_node)
+    .session_id(session_id)
+    .fit(CameraResizeMode::Cover)
+    .mirror(CameraMirrorMode::Auto)
+    .orientation_lock(CameraOrientationLock::Auto)
+    .sampling(ImageSampling::High);
+
+let mut changes = ChangeSet::default();
+tx.commit_into(&mut changes);
+```
+
+### Presentation Word Options
+
+| Field | Enum | Default | Behavior |
+| :--- | :--- | :--- | :--- |
+| `session_id` | `u32` | `0` | Live session handle from `open_session` (`0` = unbound blank surface) |
+| `fit` | `CameraResizeMode` | `Cover` | `Cover` (aspect-fill crop), `Contain` (letterbox), `Fill` (stretch to bounds) |
+| `mirror` | `CameraMirrorMode` | `Auto` | `Auto` (mirrors front-facing cameras only), `Never`, `Always` |
+| `orientation_lock` | `CameraOrientationLock` | `Auto` | `Auto`, `Portrait`, `LandscapeLeft`, `LandscapeRight`, `PortraitUpsideDown` |
+| `sampling` | `ImageSampling` | `Auto` | Texture filter quality (`Auto`, `Nearest`, `Linear`, `High`) for GPU/Skia preview blits |
+
+Subscribe to `CameraPreviewEvent::Ready` (first frame presented on screen) and `CameraPreviewEvent::Error` (preview surface realization error) to fade out placeholders smoothly without flickering.
+
+## Sensor Rotation & Mirror Resolution
+
+Use `resolve_preview_transform` to compute the exact upright clockwise rotation (`0 | 90 | 180 | 270`) and horizontal mirror flag from hardware sensor mounting angle and display rotation:
+
+```rust
+use nativeview_camera::{resolve_preview_transform, CameraMirrorMode};
+
+// Typical back phone sensor mounted at 90° clockwise in portrait (display = 0°):
+let back = resolve_preview_transform(90, 0, false, CameraMirrorMode::Auto);
+assert_eq!(back.rotation_deg, 90);
+assert!(!back.mirror_x);
+
+// Front selfie sensor mounted at 270° in portrait:
+let front = resolve_preview_transform(270, 0, true, CameraMirrorMode::Auto);
+assert_eq!(front.rotation_deg, 270);
+assert!(front.mirror_x);
+```
+
+## Tap-to-Focus & ML Overlay Coordinate Mapping
+
+When a user taps a preview view (or when a QR/face detector returns a bounding box in raw sensor coordinates), aspect-ratio cropping (`Cover`), letterboxing (`Contain`), sensor rotation (`90°`/`270°`), and front-camera mirroring all distort naive `(x / width, y / height)` math.
+
+`nativeview-camera` provides **exact, invertible transforms** between normalized view coordinates and normalized sensor coordinates:
+
+```rust
+use nativeview_camera::{
+    map_sensor_rect_to_view, map_view_point_to_sensor, resolve_preview_transform,
+    CameraMirrorMode, CameraResizeMode, NormalizedRect,
+};
+
+let view_size = (390.0_f32, 844.0_f32);    // iPhone portrait preview bounds (pt)
+let buffer_size = (1920_u32, 1080_u32);    // Raw landscape 16:9 sensor buffer (px)
+let xform = resolve_preview_transform(90, 0, false, CameraMirrorMode::Auto);
+
+// 1. Tap-to-focus: convert a user tap at view (0.25, 0.40) -> sensor (sx, sy) for `focus_point()`
+if let Some((sx, sy)) = map_view_point_to_sensor(
+    (0.25, 0.40),
+    view_size,
+    buffer_size,
+    CameraResizeMode::Cover,
+    xform,
+) {
+    // Pass directly to `client.focus_point(session_id, sx, sy)`
+    assert!((0.0..=1.0).contains(&sx) && (0.0..=1.0).contains(&sy));
+}
+
+// 2. ML Overlay: map a detected QR/face box in sensor space -> view space for UI drawing
+let sensor_face = NormalizedRect::new(0.30, 0.25, 0.20, 0.30);
+if let Some(view_box) = map_sensor_rect_to_view(
+    sensor_face,
+    view_size,
+    buffer_size,
+    CameraResizeMode::Cover,
+    xform,
+) {
+    let _ = (view_box.x, view_box.y, view_box.width, view_box.height);
+}
+```
+
+<Callout kind="tip" title="Always Pass the Raw Unrotated Buffer Dimensions">
+Pass the raw sensor `buffer_size` (e.g. `(1920, 1080)`) along with `ResolvedPreviewTransform`. Both `map_view_point_to_sensor` and `map_sensor_point_to_view` automatically swap aspect dimensions when `xform.rotation_deg` is `90` or `270`, undo `Cover`/`Contain` scaling, and apply `xform.mirror_x`.
+</Callout>

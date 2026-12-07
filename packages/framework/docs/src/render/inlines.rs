@@ -6,7 +6,7 @@ use nativeview_mdx::Inline;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, Display, FlexWrap, FontStyle, OverflowWrap, TextDecoration};
 use nativeview_ui::{link_href_modifier, use_theme, with_subtle_nav_states, Image, ImageFit};
-use nativeview_view::{component, AnyView, AriaProps, Node, OptProp, Prop, Text, View};
+use nativeview_view::{component, AnyView, AriaProps, Match, Node, OptProp, Prop, Text, View};
 use nativeview_web_html::SemanticElement;
 
 use crate::render::components::InlineComponentView;
@@ -356,8 +356,35 @@ fn InlineNodeView(
             } else {
                 title.unwrap_or_else(|| "Embedded image".to_string())
             };
+            let base_path = state.with_untracked(|s| s.config.base_path.clone());
+            let resolved = resolve_image_url(&base_path, &url);
+            if let Some((dark_url, light_url)) = themed_docs_svg_variants(&resolved) {
+                return AnyView::new(Match::new(
+                    move || use_theme().is_dark(),
+                    move |is_dark: &bool| {
+                        let src = if *is_dark {
+                            dark_url.clone()
+                        } else {
+                            light_url.clone()
+                        };
+                        Image::new(src)
+                            .alt(alt.clone())
+                            .fit(ImageFit::Contain)
+                            .accessibility_label(label.clone())
+                            .nv_style(move || {
+                                let theme = use_theme();
+                                Some(
+                                    TypedStyle::new()
+                                        .max_width_pct(100.0)
+                                        .radius(10.0)
+                                        .border(1.0, theme.border.default),
+                                )
+                            })
+                    },
+                ));
+            }
             AnyView::new(
-                Image::new(url)
+                Image::new(resolved)
                     .alt(alt)
                     .fit(ImageFit::Contain)
                     .accessibility_label(label)
@@ -378,5 +405,75 @@ fn InlineNodeView(
                 .style(TypedStyle::new().width_pct(100.0).height_px(4.0)),
         ),
         Inline::InlineComponent(comp) => AnyView::new(InlineComponentView::new(comp)),
+    }
+}
+
+fn resolve_image_url(base_path: &str, url: &str) -> String {
+    let trimmed = url.trim();
+    if trimmed.starts_with('/') && !trimmed.starts_with("//") && !base_path.is_empty() {
+        let base = base_path.trim_end_matches('/');
+        if !trimmed.starts_with(base) {
+            return format!("{base}{trimmed}");
+        }
+    }
+    trimmed.to_string()
+}
+
+fn themed_docs_svg_variants(url: &str) -> Option<(String, String)> {
+    let (prefix, rest) = if let Some(idx) = url.find("/assets/docs/") {
+        (&url[..idx + "/assets/docs/".len()], &url[idx + "/assets/docs/".len()..])
+    } else {
+        return None;
+    };
+    let stem = rest.strip_suffix(".svg")?;
+    if stem.is_empty()
+        || stem.contains('/')
+        || stem == "logo"
+        || stem == "favicon"
+        || stem.ends_with("-dark")
+        || stem.ends_with("-light")
+    {
+        return None;
+    }
+    Some((
+        format!("{prefix}{stem}-dark.svg"),
+        format!("{prefix}{stem}-light.svg"),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_themed_docs_svg_pairs() {
+        assert_eq!(
+            themed_docs_svg_variants("/assets/docs/module-camera.svg"),
+            Some((
+                "/assets/docs/module-camera-dark.svg".into(),
+                "/assets/docs/module-camera-light.svg".into(),
+            ))
+        );
+        assert_eq!(
+            themed_docs_svg_variants("https://nativeview.org/assets/docs/module-gauge.svg"),
+            Some((
+                "https://nativeview.org/assets/docs/module-gauge-dark.svg".into(),
+                "https://nativeview.org/assets/docs/module-gauge-light.svg".into(),
+            ))
+        );
+        assert_eq!(themed_docs_svg_variants("/assets/docs/logo.svg"), None);
+        assert_eq!(themed_docs_svg_variants("/assets/docs/hero-dark.svg"), None);
+    }
+
+    #[test]
+    fn resolve_image_url_prefixes_root_relative_with_base_path() {
+        assert_eq!(
+            resolve_image_url("/nv", "/assets/docs/module-camera.svg"),
+            "/nv/assets/docs/module-camera.svg"
+        );
+        assert_eq!(
+            resolve_image_url("", "/assets/docs/module-camera.svg"),
+            "/assets/docs/module-camera.svg"
+        );
     }
 }

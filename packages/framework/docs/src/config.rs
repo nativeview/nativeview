@@ -1,6 +1,8 @@
 //! Site configuration and top-bar navigation sections for `nativeview-docs`.
 
-use nativeview_mdx::normalize_route;
+use std::collections::BTreeMap;
+
+use nativeview_mdx::{NavNode, normalize_route};
 
 use crate::route::DocsRoute;
 use crate::scroll_spy::DEFAULT_COPY_RESET_MS;
@@ -19,6 +21,10 @@ pub struct DocsNavSection {
     pub default_route: String,
     /// Optional pill badge displayed next to the label.
     pub badge: Option<String>,
+    /// Optional top-level navigation folder slug (e.g. `"modules"`) whose children populate the
+    /// sidebar exclusively while this section is active. Folders claimed by a section are hidden
+    /// from sections without a `sidebar_root_slug`.
+    pub sidebar_root_slug: Option<String>,
 }
 
 impl DocsNavSection {
@@ -35,12 +41,21 @@ impl DocsNavSection {
             prefix: normalize_route(&prefix.into()),
             default_route: normalize_route(&default_route.into()),
             badge: None,
+            sidebar_root_slug: None,
         }
     }
 
     /// Attach an optional badge pill (e.g. `"New"` or `"v5"`).
     pub fn with_badge(mut self, badge: impl Into<String>) -> Self {
         self.badge = Some(badge.into());
+        self
+    }
+
+    /// Scope the left sidebar to the top-level folder matching `slug` whenever this section is
+    /// active, and hide that folder from unscoped documentation sections.
+    pub fn with_sidebar_root(mut self, slug: impl Into<String>) -> Self {
+        let s = slug.into();
+        self.sidebar_root_slug = (!s.trim().is_empty()).then_some(s);
         self
     }
 
@@ -70,6 +85,9 @@ pub struct DocsSiteConfig {
     pub github_repo_url: Option<String>,
     /// Optional base URL for "Edit this page on GitHub" links (joined with `page.source_path`).
     pub edit_base_url: Option<String>,
+    /// Optional per-`source_path` explicit "Edit this page" URLs for colocated docs living outside
+    /// `edit_base_url` (for example `packages/modules/<cap>/docs/*.mdx`).
+    pub edit_url_overrides: BTreeMap<String, String>,
     /// Optional deployment base path (e.g. `""` or `"/nativeview"`).
     pub base_path: String,
     /// Optional route prefix under which compiled MDX docs pages live (e.g. `""` for standalone
@@ -94,6 +112,7 @@ impl Default for DocsSiteConfig {
             brand_mark: "NV".to_string(),
             github_repo_url: None,
             edit_base_url: None,
+            edit_url_overrides: BTreeMap::new(),
             base_path: String::new(),
             docs_prefix: String::new(),
             default_dark: true,
@@ -136,6 +155,28 @@ impl DocsSiteConfig {
     pub fn with_edit_base_url(mut self, url: impl Into<String>) -> Self {
         let s = url.into();
         self.edit_base_url = (!s.trim().is_empty()).then_some(s);
+        self
+    }
+
+    /// Registers explicit "Edit this page" URLs for colocated source files mapped from virtual
+    /// `source_path` (e.g. `"modules/camera/index.mdx"`) to repository-relative path
+    /// (e.g. `"packages/modules/camera/docs/index.mdx"`), joined under `repo_edit_base`
+    /// (e.g. `"https://github.com/org/repo/edit/main"`).
+    pub fn with_edit_repo_paths<'a>(
+        mut self,
+        repo_edit_base: &str,
+        pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> Self {
+        let base = repo_edit_base.trim().trim_end_matches('/');
+        if !base.is_empty() {
+            for (source_path, repo_path) in pairs {
+                let key = source_path.trim_start_matches('/').to_string();
+                let rel = repo_path.trim_start_matches('/');
+                if !key.is_empty() && !rel.is_empty() {
+                    self.edit_url_overrides.insert(key, format!("{base}/{rel}"));
+                }
+            }
+        }
         self
     }
 
@@ -183,11 +224,20 @@ impl DocsSiteConfig {
         self
     }
 
-    /// Build the "Edit this page" URL for a compiled page's `source_path`, if `edit_base_url` is set.
+    /// Build the "Edit this page" URL for a compiled page's `source_path`, if configured.
+    ///
+    /// Checks [`Self::edit_url_overrides`] first so colocated module docs resolve straight to
+    /// their repository source file, falling back to [`Self::edit_base_url`].
     pub fn edit_url_for(&self, source_path: &str) -> Option<String> {
-        let base = self.edit_base_url.as_deref()?.trim_end_matches('/');
         let rel = source_path.trim_start_matches('/');
-        if base.is_empty() || rel.is_empty() {
+        if rel.is_empty() {
+            return None;
+        }
+        if let Some(override_url) = self.edit_url_overrides.get(rel) {
+            return Some(override_url.clone());
+        }
+        let base = self.edit_base_url.as_deref()?.trim_end_matches('/');
+        if base.is_empty() {
             return None;
         }
         Some(format!("{base}/{rel}"))
@@ -302,6 +352,54 @@ impl DocsSiteConfig {
             .filter(|s| s.matches_route(route))
             .max_by_key(|s| s.prefix.len())
     }
+
+    /// Filter or scope top-level sidebar `nav_items` for the active section's `sidebar_root_slug`.
+    ///
+    /// - When `root_slug` is `Some(slug)`, returns the matching top-level folder's children
+    ///   (preceded by an `"All <Title>"` overview link if the folder has an `index_route`).
+    /// - When `root_slug` is `None`, omits any top-level folder claimed by another section's
+    ///   `sidebar_root_slug`.
+    pub fn scoped_sidebar_items(&self, nav_items: &[NavNode], root_slug: Option<&str>) -> Vec<NavNode> {
+        if let Some(target_slug) = root_slug {
+            for node in nav_items {
+                if let NavNode::Folder {
+                    title,
+                    slug,
+                    index_route,
+                    children,
+                    ..
+                } = node
+                {
+                    if slug == target_slug {
+                        let mut scoped = Vec::with_capacity(children.len() + 1);
+                        if let Some(route) = index_route {
+                            scoped.push(NavNode::Page {
+                                title: format!("All {title}"),
+                                route: route.clone(),
+                                badge: None,
+                                icon: None,
+                            });
+                        }
+                        scoped.extend(children.iter().cloned());
+                        return scoped;
+                    }
+                }
+            }
+        }
+        let claimed: Vec<&str> = self
+            .sections
+            .iter()
+            .filter_map(|s| s.sidebar_root_slug.as_deref())
+            .collect();
+        nav_items
+            .iter()
+            .filter(|node| match node {
+                NavNode::Folder { slug, .. } => !claimed.contains(&slug.as_str()),
+                _ => true,
+            })
+            .cloned()
+            .collect()
+    }
 }
 
 /// Normalize a deployment base path (`""` for root, or `"/docs"` with no trailing slash).
@@ -311,5 +409,70 @@ pub fn normalize_base_path(raw: &str) -> String {
         String::new()
     } else {
         format!("/{trimmed}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_url_prefers_colocated_override_over_base() {
+        let cfg = DocsSiteConfig::new("NV")
+            .with_edit_base_url("https://github.com/nativeview/nativeview/edit/main/docs/content")
+            .with_edit_repo_paths(
+                "https://github.com/nativeview/nativeview/edit/main",
+                [("modules/camera/index.mdx", "packages/modules/camera/docs/index.mdx")],
+            );
+        assert_eq!(
+            cfg.edit_url_for("modules/camera/index.mdx").as_deref(),
+            Some("https://github.com/nativeview/nativeview/edit/main/packages/modules/camera/docs/index.mdx")
+        );
+        assert_eq!(
+            cfg.edit_url_for("guides/routing.mdx").as_deref(),
+            Some("https://github.com/nativeview/nativeview/edit/main/docs/content/guides/routing.mdx")
+        );
+    }
+
+    #[test]
+    fn scoped_sidebar_items_splits_claimed_folder_from_main_docs() {
+        let cfg = DocsSiteConfig::new("NV").with_sections(vec![
+            DocsNavSection::new("docs", "Docs", "/docs", "/docs"),
+            DocsNavSection::new("modules", "Modules", "/docs/modules", "/docs/modules")
+                .with_sidebar_root("modules"),
+        ]);
+        let nav = vec![
+            NavNode::Page {
+                title: "Overview".into(),
+                route: "/".into(),
+                badge: None,
+                icon: None,
+            },
+            NavNode::Folder {
+                title: "Modules".into(),
+                slug: "modules".into(),
+                index_route: Some("/modules".into()),
+                collapsed: false,
+                badge: None,
+                icon: None,
+                children: vec![NavNode::Folder {
+                    title: "Camera".into(),
+                    slug: "camera".into(),
+                    index_route: Some("/modules/camera".into()),
+                    collapsed: false,
+                    badge: None,
+                    icon: None,
+                    children: vec![],
+                }],
+            },
+        ];
+
+        let main_items = cfg.scoped_sidebar_items(&nav, None);
+        assert_eq!(main_items.len(), 1);
+
+        let module_items = cfg.scoped_sidebar_items(&nav, Some("modules"));
+        assert_eq!(module_items.len(), 2);
+        assert!(matches!(&module_items[0], NavNode::Page { title, route, .. } if title == "All Modules" && route == "/modules"));
+        assert!(matches!(&module_items[1], NavNode::Folder { slug, .. } if slug == "camera"));
     }
 }

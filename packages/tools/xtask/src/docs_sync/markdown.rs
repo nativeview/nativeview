@@ -15,6 +15,19 @@ pub fn transform_rustdoc_to_markdown(
     lib_name: &str,
     siblings: &HashMap<&str, (&str, &str)>,
 ) -> String {
+    transform_rustdoc_to_markdown_with_publish(input, crate_name, lib_name, true, siblings)
+}
+
+/// Converts rustdoc markdown into GitHub / crates.io markdown, emitting `docs.rs` links for
+/// local items only when `self_publishable` is `true` (unpublished workspace modules keep
+/// clean inline code without broken `docs.rs` URLs).
+pub fn transform_rustdoc_to_markdown_with_publish(
+    input: &str,
+    crate_name: &str,
+    lib_name: &str,
+    self_publishable: bool,
+    siblings: &HashMap<&str, (&str, &str)>,
+) -> String {
     let mut out = Vec::new();
     let mut in_fence = false;
     let mut in_rust_fence = false;
@@ -40,7 +53,13 @@ pub fn transform_rustdoc_to_markdown(
                 out.push(picture);
                 continue;
             }
-            out.push(rewrite_intradoc_links(line, crate_name, lib_name, siblings));
+            out.push(rewrite_intradoc_links(
+                line,
+                crate_name,
+                lib_name,
+                self_publishable,
+                siblings,
+            ));
         } else {
             if trimmed.starts_with(fence_delim) && trimmed[3..].trim().is_empty() {
                 in_fence = false;
@@ -142,9 +161,10 @@ fn percent_encode_query(s: &str) -> String {
 fn docs_rs_url(
     crate_name: &str,
     lib_name: &str,
+    self_publishable: bool,
     target: &str,
     siblings: &HashMap<&str, (&str, &str)>,
-) -> String {
+) -> Option<String> {
     let trimmed = target.trim().trim_matches('`');
     let without_disambig = trimmed
         .split_once('@')
@@ -164,37 +184,42 @@ fn docs_rs_url(
             None => (cleaned, None),
         };
         if matches!(first, "std" | "core" | "alloc") {
-            return match rest_opt {
+            return Some(match rest_opt {
                 Some(rest) => format!(
                     "https://doc.rust-lang.org/{first}/?search={}",
                     percent_encode_query(rest)
                 ),
                 None => format!("https://doc.rust-lang.org/{first}/"),
-            };
+            });
         }
         if let Some(&(target_pkg, target_lib)) = siblings.get(first) {
-            return match rest_opt {
+            return Some(match rest_opt {
                 Some(rest) => format!(
                     "https://docs.rs/{target_pkg}/latest/{target_lib}/?search={}",
                     percent_encode_query(rest)
                 ),
                 None => format!("https://docs.rs/{target_pkg}/latest/{target_lib}/"),
-            };
+            });
         }
-        if first.starts_with("nativeview_") {
+        if first.starts_with("nativeview_") && self_publishable {
             let target_pkg = first.replace('_', "-");
-            return match rest_opt {
+            return Some(match rest_opt {
                 Some(rest) => format!(
                     "https://docs.rs/{target_pkg}/latest/{first}/?search={}",
                     percent_encode_query(rest)
                 ),
                 None => format!("https://docs.rs/{target_pkg}/latest/{first}/"),
-            };
+            });
         }
     }
 
+    if !self_publishable {
+        return None;
+    }
     let encoded = percent_encode_query(cleaned);
-    format!("https://docs.rs/{crate_name}/latest/{lib_name}/?search={encoded}")
+    Some(format!(
+        "https://docs.rs/{crate_name}/latest/{lib_name}/?search={encoded}"
+    ))
 }
 
 fn looks_like_rust_path(s: &str) -> bool {
@@ -219,6 +244,7 @@ fn rewrite_intradoc_links(
     line: &str,
     crate_name: &str,
     lib_name: &str,
+    self_publishable: bool,
     siblings: &HashMap<&str, (&str, &str)>,
 ) -> String {
     let bytes = line.as_bytes();
@@ -264,8 +290,16 @@ fn rewrite_intradoc_links(
                     if let Some(close_paren) = line[after + 1..].find(')') {
                         let target = &line[after + 1..after + 1 + close_paren];
                         if looks_like_rust_path(target) {
-                            let url = docs_rs_url(crate_name, lib_name, target, siblings);
-                            out.push_str(&format!("[{label}]({url})"));
+                            match docs_rs_url(
+                                crate_name,
+                                lib_name,
+                                self_publishable,
+                                target,
+                                siblings,
+                            ) {
+                                Some(url) => out.push_str(&format!("[{label}]({url})")),
+                                None => out.push_str(label),
+                            }
                         } else {
                             out.push_str(&line[i..after + 2 + close_paren]);
                         }
@@ -279,8 +313,16 @@ fn rewrite_intradoc_links(
                     if let Some(close_ref) = line[after + 1..].find(']') {
                         let target = &line[after + 1..after + 1 + close_ref];
                         if looks_like_rust_path(target) {
-                            let url = docs_rs_url(crate_name, lib_name, target, siblings);
-                            out.push_str(&format!("[{label}]({url})"));
+                            match docs_rs_url(
+                                crate_name,
+                                lib_name,
+                                self_publishable,
+                                target,
+                                siblings,
+                            ) {
+                                Some(url) => out.push_str(&format!("[{label}]({url})")),
+                                None => out.push_str(label),
+                            }
                             i = after + 2 + close_ref;
                             continue;
                         }
@@ -293,8 +335,10 @@ fn rewrite_intradoc_links(
                     && label.len() > 2
                     && looks_like_rust_path(label)
                 {
-                    let url = docs_rs_url(crate_name, lib_name, label, siblings);
-                    out.push_str(&format!("[{label}]({url})"));
+                    match docs_rs_url(crate_name, lib_name, self_publishable, label, siblings) {
+                        Some(url) => out.push_str(&format!("[{label}]({url})")),
+                        None => out.push_str(label),
+                    }
                     i = after;
                     continue;
                 }
@@ -397,5 +441,24 @@ mod tests {
         assert!(md.contains("[`nv_runtime::SurfaceRuntime`](https://docs.rs/nativeview-runtime/latest/nv_runtime/?search=SurfaceRuntime)"), "{md}");
         assert!(md.contains("[`nativeview_store`](https://docs.rs/nativeview-store/latest/nativeview_store/)"), "{md}");
         assert!(md.contains("[view](https://docs.rs/nativeview-hash/latest/nativeview_hash/?search=view)"), "{md}");
+    }
+
+    #[test]
+    fn unpublished_crate_keeps_local_symbols_as_inline_code() {
+        let mut siblings = HashMap::new();
+        siblings.insert("nativeview_store", ("nativeview-store", "nativeview_store"));
+
+        let doc = "Uses [`CameraBackend`] with [`nativeview_store::NodeStore`] and [`std::sync::Arc`].";
+        let md = transform_rustdoc_to_markdown_with_publish(
+            doc,
+            "nativeview-camera",
+            "nativeview_camera",
+            false,
+            &siblings,
+        );
+        assert!(md.contains("Uses `CameraBackend` with"), "{md}");
+        assert!(!md.contains("docs.rs/nativeview-camera"), "{md}");
+        assert!(md.contains("[`nativeview_store::NodeStore`](https://docs.rs/nativeview-store/latest/nativeview_store/?search=NodeStore)"), "{md}");
+        assert!(md.contains("[`std::sync::Arc`](https://doc.rust-lang.org/std/?search=sync%3A%3AArc)"), "{md}");
     }
 }

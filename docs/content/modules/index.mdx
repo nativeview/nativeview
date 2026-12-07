@@ -1,0 +1,34 @@
+---
+title: "Capability Modules"
+description: "Standalone, opt-in Native View Engine capability packages — colocated docs imported directly from packages/modules/*/docs/ with OS-native implementations across Apple, Android, Windows, Linux, Web, Skia, and Flutter."
+badge: "L4"
+order: 0
+---
+
+# Capability Modules
+
+Every platform capability in **Native View Engine** ships as its own standalone, opt-in package under `packages/modules/<capability>/` — with zero coupling back into core or backends, single-source OS cores (`apple/`, `android/`, `windows/`, `linux/`, `web/`), Direct-FFI specs generated from Rust, and full documentation colocated right next to the source code.
+
+![NativeView Capability Module Architecture](/assets/docs/module-platform-host.svg)
+
+<Callout kind="info" title="Colocated Documentation">
+Every guide under **Modules** lives alongside its crate in `packages/modules/<capability>/docs/` and is compiled directly into `nativeview.org` at build time with full-text search, link validation, and direct **Edit this page on GitHub** links.
+</Callout>
+
+## Featured Modules
+
+<Cards cols={2}>
+  <Card
+    title="Camera (nativeview-camera)"
+    href="/modules/camera"
+    badge="L4"
+    description="High-performance cross-platform camera capture: Direct-FFI control plane (0x0019), slim 3-word preview table, zero-copy NvVideoFrame leases, frame processors, HDR/RAW/ProRAW photo & video capture, OS Video Effects, and headless MemoryCameraBackend testing."
+  />
+</Cards>
+
+## Module Architecture Principles
+
+- **Split control plane & render plane** — Session lifecycle, hardware enumeration, real-time controls, and async capture travel over zero-JSON Direct-FFI (`#[nativeview_hybrid_spec]`), keeping `NodeStore` presentation tables tiny (often 2–4 packed `u32` words, 0 commands).
+- **Single-source pure-Rust policy** — Format negotiation, clamping, coordinate transforms, thermal degradation, and interruption state machines are written once in pure Rust and shared identically across every OS leaf.
+- **Zero-cost opt-in (`spec` vs `native`)** — App dylibs depend on pure-Rust `spec` types without linking native OS frameworks; only host binaries opt into `native` OS cores.
+- **Deterministic headless testing** — Every hardware module ships an in-memory backend so full capture, error, and lifecycle tests run at native speed in CI without physical sensors.

@@ -1,0 +1,8 @@
+index = "Overview"
+getting-started = "Installation & Permissions"
+devices-and-formats = "Devices & Formats"
+preview-and-coordinates = "Preview & Coordinates"
+capture-photo-and-video = "Photo, Video & Snapshots"
+controls-and-effects = "Controls, 3A & Video Effects"
+frame-processors = "Zero-Copy Frame Processors"
+lifecycle-and-testing = "Lifecycle, Errors & Testing"

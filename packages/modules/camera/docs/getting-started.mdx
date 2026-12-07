@@ -1,0 +1,128 @@
+---
+title: "Installation & Permissions"
+description: "Configure Cargo features (spec vs native), platform privacy manifests across iOS, macOS, Android, Windows, Linux, and Web, and request camera & microphone permissions."
+order: 1
+---
+
+# Installation & Permissions
+
+`nativeview-camera` separates pure-Rust control-plane types from native OS framework linkage so app dynamic libraries stay fast to hot-reload and never duplicate Objective-C or C++ runtime symbols.
+
+## Cargo Features (`spec` vs `native`)
+
+| Feature | Default | What it includes | Where to enable |
+| :--- | :---: | :--- | :--- |
+| `spec` | Yes | Pure-Rust Direct-FFI types (`DirectCameraClient`, `CameraSessionConfig`), `CameraPreviewTable`, format negotiation, orientation math, lifecycle policy, `FrameLease`, `MemoryCameraBackend`. Links **zero** OS camera frameworks. | App crates, hot-reload dylibs, pure-Rust UI & tests |
+| `native` | No | Compiles and links the canonical OS core (`AppleCameraCore`, `WinCameraCore`, or `LinuxCameraCore`) and exposes `NativeCamera`. | Native host binaries (e.g. `nativeview-skia-shell`) or native hardware integration tests |
+| `serde` | No | `Serialize` / `Deserialize` derives on preview enum types. | Optional |
+
+```toml
+# In your application crate (dylib / UI logic) — keep default `spec` only:
+[dependencies]
+nativeview-camera = { workspace = true }
+
+# In your native host shell binary ONLY:
+[dependencies]
+nativeview-camera = { workspace = true, features = ["native"] }
+```
+
+<Callout kind="warning" title="Avoid Workspace Feature Unification on App Dylibs">
+When building hot-reloadable app dylibs (such as `nativeview-example-kitchen-sink`), build them in their own `cargo build -p <app>` invocation rather than alongside `-p nativeview-skia-shell` or `--workspace`. Otherwise Cargo unifies `nativeview-camera/native` into the app dylib, pulling Objective-C/native camera classes into both host and guest.
+</Callout>
+
+## Platform Setup & Privacy Manifests
+
+<Tabs default="apple">
+  <Tab label="iOS & macOS">
+Add camera (and optional microphone) usage descriptions to your app target's `Info.plist`:
+
+```xml
+<key>NSCameraUsageDescription</key>
+<string>Allow camera access to capture photos, video, and live previews.</string>
+
+<!-- Required only when CameraSessionConfig::enable_audio = true -->
+<key>NSMicrophoneUsageDescription</key>
+<string>Allow microphone access to record audio alongside video.</string>
+```
+
+On macOS sandboxed apps, also enable `com.apple.security.device.camera` (and `com.apple.security.device.audio-input` for video audio) in your `.entitlements` file. The SwiftPM target `NativeViewCameraApple` links `AVFoundation`, `CoreMedia`, `CoreVideo`, and `Metal` automatically via `packages/modules/camera/Package.swift`.
+  </Tab>
+  <Tab label="Android">
+Declare the camera and optional audio permissions in `AndroidManifest.xml`:
+
+```xml
+<uses-permission android:name="android.permission.CAMERA" />
+<!-- Required only when recording video with audio -->
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+<uses-feature android:name="android.hardware.camera.any" android:required="false" />
+```
+
+The Android leaf under `packages/modules/camera/android/` (`io.github.nativeview.camera`) registers directly with the host `DirectHostServiceRegistry` and drives CameraX / Camera2 surfaces.
+  </Tab>
+  <Tab label="Windows">
+For packaged MSIX/WinUI apps, declare the `webcam` (and optional `microphone`) device capabilities in `Package.appxmanifest`:
+
+```xml
+<Capabilities>
+  <DeviceCapability Name="webcam" />
+  <DeviceCapability Name="microphone" />
+</Capabilities>
+```
+
+Unpackaged Win32/Skia hosts link `nv_camera_win_core` (Media Foundation `mfplat.lib`, `mfreadwrite.lib`, `mf.lib`) automatically when `nativeview-camera/native` is enabled.
+  </Tab>
+  <Tab label="Linux">
+`LinuxCameraCore` uses **PipeWire** (preferring the XDG Desktop Portal `org.freedesktop.portal.Camera` in Flatpak/sandboxed apps) with transparent **V4L2** fallback for direct `/dev/video*` devices. Ensure the user belongs to the `video` group when running outside a PipeWire session.
+  </Tab>
+  <Tab label="Web (WASM)">
+Browser camera access requires a **secure context** (`https://` or `http://localhost`). Pass the generated `CameraWebConfig` DOM binding attributes to `createCameraHost(config)` when booting the web host so `<video>` preview nodes bind streams automatically. If embedded in an `<iframe>`, grant `allow="camera; microphone"`.
+  </Tab>
+</Tabs>
+
+## Checking Capabilities & Requesting Permissions
+
+Before opening a capture session, inspect hardware capabilities (a 0-alloc 8-byte C-ABI POD call) and request OS permissions cleanly:
+
+```rust
+use nativeview_camera::{
+    CameraCapabilities, CameraPermissionState, DirectCameraClient,
+};
+
+pub async fn ensure_camera_ready(
+    client: &DirectCameraClient,
+    include_audio: bool,
+) -> Result<CameraCapabilities, &'static str> {
+    let caps = client.capabilities().map_err(|_| "camera service unavailable")?;
+    if !caps.has_camera {
+        return Err("device has no camera hardware");
+    }
+
+    let state = client
+        .check_permission(include_audio)
+        .map_err(|_| "failed to query permission")?;
+
+    let final_state = match state {
+        CameraPermissionState::Granted => state,
+        CameraPermissionState::NotDetermined => client
+            .request_permission(include_audio)
+            .await
+            .map_err(|_| "permission prompt failed")?,
+        CameraPermissionState::Denied => {
+            return Err("camera permission denied — direct user to OS Settings");
+        }
+        CameraPermissionState::Restricted => {
+            return Err("camera access restricted by parental/MDM policy");
+        }
+    };
+
+    if final_state == CameraPermissionState::Granted {
+        Ok(caps)
+    } else {
+        Err("camera permission not granted")
+    }
+}
+```
+
+<Callout kind="tip" title="Handling Denied Permissions Gracefully">
+On iOS, macOS, and Android, `request_permission` only presents the OS modal when `check_permission` returns `CameraPermissionState::NotDetermined`. If it returns `Denied`, pair `nativeview-camera` with `nativeview-linking` to offer a button that opens OS App Settings directly.
+</Callout>

@@ -33,6 +33,10 @@ pub const DOCS_ROUTE_PREFIX: &str = "/docs";
 pub const GITHUB_EDIT_BASE_URL: &str =
     "https://github.com/nativeview/nativeview/edit/main/docs/content";
 
+/// Repository root edit base URL joined with colocated repo paths from `EMBEDDED_DOCS_REPO_PATHS`.
+pub const GITHUB_REPO_EDIT_BASE_URL: &str =
+    "https://github.com/nativeview/nativeview/edit/main";
+
 /// Single-source metadata for every custom (non-MDX) full-bleed page route in `nativeview-docs-site`.
 ///
 /// Consumed by:
@@ -158,11 +162,17 @@ pub fn nv_docs_site_config_with_theme(base_path: &str, default_dark: bool) -> Do
         .with_brand_mark("NV")
         .with_github_repo(GITHUB_REPO_URL)
         .with_edit_base_url(GITHUB_EDIT_BASE_URL)
+        .with_edit_repo_paths(
+            GITHUB_REPO_EDIT_BASE_URL,
+            EMBEDDED_DOCS_REPO_PATHS.iter().copied(),
+        )
         .with_base_path(base_path)
         .with_docs_prefix(DOCS_ROUTE_PREFIX)
         .with_default_dark(default_dark)
         .with_sections(vec![
             DocsNavSection::new("docs", "Docs", "/docs", "/docs"),
+            DocsNavSection::new("modules", "Modules", "/docs/modules", "/docs/modules")
+                .with_sidebar_root("modules"),
             DocsNavSection::new("examples", "Examples", "/examples", "/examples"),
             DocsNavSection::new("progress", "Progress", "/progress", "/progress"),
             DocsNavSection::new("benchmarks", "Benchmarks", "/benchmarks", "/benchmarks"),
