@@ -1,5 +1,10 @@
 //! Async pump cap, OS appearance Direct-FFI routing, and multi-surface web host tests.
 
+#[cfg(feature = "app-kitchen-sink")]
+use crate::apps::kitchen_sink::KitchenSinkWebAppSessionExt;
+#[cfg(feature = "app-studio")]
+use crate::apps::studio::StudioWebAppSessionExt;
+
 #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
 #[test]
 fn pump_async_work_reports_hit_cap_and_finishes_via_continuation() {
@@ -109,7 +114,7 @@ fn pump_async_work_reports_hit_cap_and_finishes_via_continuation() {
 #[cfg(all(feature = "app-studio", feature = "app-kitchen-sink"))]
 #[test]
 fn host_appearance_events_reach_both_apps_and_rerender_only_on_change() {
-    use crate::session::{WebAppSession, WebAppSessionExt};
+    use crate::session::WebAppSession;
     use nativeview_abi::{ColorScheme, ContrastLevel, SurfaceId, NV_DIRECT_EVENT_FLAG_RETAINED};
     use nativeview_backend_web::WebBackend;
     use nativeview_engine::Viewport;
@@ -192,7 +197,7 @@ fn host_appearance_events_reach_both_apps_and_rerender_only_on_change() {
 ))]
 #[test]
 fn multi_surface_web_host_isolates_sessions_cascades_popovers_and_applies_typed_commands() {
-    use crate::session::{WebAppSession, WebAppSessionExt};
+    use crate::session::WebAppSession;
     use crate::{PopupWindowError, PopupWindowSpec, WebMultiWindowHost};
     use nativeview_abi::{SurfaceId, TimestampUs};
     use nativeview_backend_web::WebBackend;

@@ -204,7 +204,7 @@
 			</main>
 		</div>
 
-		<script data-nv-snapshot-boot>(()=>{try{let L=localStorage,D=document,a=D.getElementById('app');if(!a)return;let q=new URL(location).searchParams,g=x=>q.get(x),P=(g('app')||a.dataset.nvApp||L['nv:default-app']||'').trim().toLowerCase(),V=a.dataset.nvSchema||'';if(P&&!V){let px='nv:snap:'+P+':v';for(let j=0;j<L.length;j++){let K=L.key(j);if(K&&K.startsWith(px)&&L['nv:state:'+P+':v'+K.slice(px.length)]){V=K.slice(px.length);break}}}let Z=':'+P+':v'+V,k='nv:snap'+Z,s='nv:state'+Z,e,r,i,S;if(g('reset')==1){if(P){let sp='nv:snap:'+P+':v',st='nv:state:'+P+':v';for(let j=L.length-1;j>=0;j--){let K=L.key(j);if(K&&(K.startsWith(sp)||K.startsWith(st)))delete L[K]}}return}if(!P||!V||!L[s]||['pair','ssr','sync','wt'].some(g)||!((i=(r=L[k])?.indexOf('\n'))>0))return;let[f,u,,z,...n]=r.slice(0,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));if(f!='NV_WEB_SNAPSHOT'||u!=V||n.length-4||!M||o!=r.length)return;S=(t,c,h)=>{t='data-nv-'+t;e=D.querySelector(`[${t}]`)||D.head.appendChild(D.createElement('style'));e.setAttribute(t,'');h&&(e.dataset.nvHashes=h);e.textContent=c};S('base',B);S('ssr',C,H);a.innerHTML=M;a.dataset.nvRestored=1;z&&(e=a.querySelectorAll('.nv-s'),z.replace(/(\d+):(\d+)/g,(_,j,y)=>e[j]&&(e[j].scrollTop=y)))}catch{}})()</script>
+		<script data-nv-snapshot-boot>(()=>{try{let L=localStorage,D=document,Q=s=>D.querySelector(s),a=Q('#app'),d=a.dataset,g=x=>new URL(location).searchParams.get(x),P=(g('app')||d.nvApp||L['nv:app'])?.toLowerCase(),v='nv:schema:'+P,V=d.nvSchema||L[v],Z=`:${P}:v${V}`,k='nv:snap'+Z,s='nv:state'+Z,e,r,i;if(g('reset')==1)return[k,s,v].map(x=>delete L[x]);if(!P||!V||!L[s]||['pair','ssr','sync','wt'].some(g)||!((i=(r=L[k])?.indexOf('\n'))>0))return;let[f,u,,z,...n]=r.slice(0,i++).split('|'),[H,B,C,M]=n.map(x=>r.slice(i,i+=+x));if(f!='NV_WEB_SNAPSHOT'||u!=V||n.length-4||!M||i-r.length)return;for(let[t,c,h]of[['Base',B],['Ssr',C,H]]){e=Q(`[data-nv-${t}]`)||D.head.appendChild(D.createElement('style'));e.dataset['nv'+t]='';h&&(e.dataset.nvHashes=h);e.textContent=c}a.innerHTML=M;d.nvRestored=1;z?.replace(/(\d+):(\d+)/g,(_,j,y)=>(e=a.querySelectorAll('.nv-s')[j])&&(e.scrollTop=y))}catch{}})()</script>
 		<script data-nv-replay>(()=>{let W=window,K='keydown',D=document,a=D.getElementById('app'),q=[],d=0;if(a){let G=e=>(e=e.composedPath?.()[0]||e.target)?.closest?e:e?.parentElement,I=t=>(t=t?.closest('[data-nv-id]'))&&a.contains(t.getRootNode().host||t)?+t.dataset.nvId:0,P=o=>!d&&q.length<64&&(o.t=Date.now(),q.push(o)),R=(e,n,f)=>{let{key:k,metaKey:m,ctrlKey:c}=e;(m||c||k=='Escape'||f&&k=='Enter')&&(e.__n=1,(m||c)&&/^k$/i.test(k)&&e.preventDefault(),P({k:'k',id:n,key:k,m,c,sh:e.shiftKey,a:e.altKey}))},L=[['click',e=>{let t=G(e),h=t?.closest('a[href]')?.getAttribute('href').trim(),n=I(t);(!h||h=='#')&&n&&P({k:'p',id:n,x:e.clientX||0,y:e.clientY||0})}],[K,e=>R(e,I(G(e))||1,1)],['submit',e=>{e.preventDefault();e=G(e);P({k:'s',id:I(e)||1,v:(e?.querySelector('input,textarea,select')||e)?.value||''})}],['change',e=>{e=G(e)?.dataset;e&&(e.nvDirty=1)}],[K,e=>!e.__n&&R(e,1),W]],T=s=>L.map(([e,f,t])=>(t||a)[s+'EventListener'](e,f));T('add');((D.__nvHost??={}).replay??={})['app']=()=>d?[]:(d=1,T('remove'),q.splice(0))}})();</script>
 		<script type="module">
 			const statusEl = document.getElementById("nv-status");
@@ -467,13 +467,52 @@
 				}
 			}
 
+			const SAFE_SLUG_RE = /^[a-z0-9][a-z0-9_-]*$/;
+
+			function renderBootFallback(bundleName, err) {
+				if (!appEl) return;
+				appEl.textContent = "";
+				const box = document.createElement("div");
+				box.className = "boot-fallback";
+				const strong = document.createElement("strong");
+				const bundleCode = document.createElement("code");
+				bundleCode.textContent = bundleName || "default";
+				strong.append("Failed to load the ", bundleCode, " NV Web WASM bundle.");
+				const buildCode = document.createElement("code");
+				buildCode.textContent = "./hosts/web-shell/build.sh";
+				const devCode = document.createElement("code");
+				devCode.textContent = "--dev";
+				const dirCode = document.createElement("code");
+				dirCode.textContent = "hosts/web-shell";
+				const errCode = document.createElement("code");
+				errCode.textContent = String(err);
+				box.append(
+					strong,
+					document.createElement("br"),
+					"Run ",
+					buildCode,
+					" (or ",
+					devCode,
+					") from the repository root, then serve ",
+					dirCode,
+					" over HTTP.",
+					document.createElement("br"),
+					document.createElement("br"),
+					errCode
+				);
+				appEl.appendChild(box);
+			}
+
 			async function boot() {
-				let bundle = (params.get("bundle") || "").trim().toLowerCase();
+				const rawBundle = (params.get("bundle") || "").trim().toLowerCase();
+				let bundle = SAFE_SLUG_RE.test(rawBundle) ? rawBundle : "";
 				try {
 					const appsManifest = await loadAppsManifest();
 					const catalog = Array.isArray(appsManifest.apps) ? appsManifest.apps : [];
-					const defaultApp = (appsManifest.defaultApp || catalog[0]?.slug || "").trim().toLowerCase();
-					const requestedApp = (params.get("app") || appEl?.dataset.nvApp || defaultApp).trim().toLowerCase();
+					const rawDefault = (appsManifest.defaultApp || catalog[0]?.slug || "").trim().toLowerCase();
+					const defaultApp = SAFE_SLUG_RE.test(rawDefault) ? rawDefault : "";
+					const rawRequested = (params.get("app") || appEl?.dataset.nvApp || defaultApp).trim().toLowerCase();
+					const requestedApp = SAFE_SLUG_RE.test(rawRequested) ? rawRequested : defaultApp;
 					const appEntry = catalog.find((item) => item.slug === requestedApp) || catalog[0] || null;
 					const activeSlug = appEntry ? appEntry.slug : requestedApp;
 
@@ -481,9 +520,10 @@
 						...catalog.map((a) => a.bundle || a.slug),
 						...Object.keys(appsManifest.extraBundles || {}),
 					]);
-					if (!bundle || (validBundles.size > 0 && !validBundles.has(bundle))) {
+					if (!bundle || !SAFE_SLUG_RE.test(bundle) || (validBundles.size > 0 && !validBundles.has(bundle))) {
 						bundle = isPaired || hotReloadWsUrl ? "dev" : appEntry?.bundle || activeSlug || "dev";
 					}
+					if (!SAFE_SLUG_RE.test(bundle)) bundle = "dev";
 					window.__nvBundle = bundle;
 
 					renderSwitcher(catalog, activeSlug, defaultApp);
@@ -502,7 +542,7 @@
 					}
 					try {
 						if (defaultApp && !isPaired && params.get("reset") !== "1") {
-							localStorage.setItem("nv:default-app", defaultApp);
+							localStorage.setItem("nv:app", defaultApp);
 						}
 					} catch {}
 
@@ -552,8 +592,9 @@
 							appEl.innerHTML = ssr.html;
 							window.__nvSsrPreHydrate = {
 								rootEl: appEl.querySelector('[data-nv-id="1"]'),
-								searchInput: appEl.querySelector('[data-testid="board-search-input"]'),
-								statusBtn: appEl.querySelector('[data-testid="task-status-1"]'),
+								elementsByTestId: Object.fromEntries(
+									Array.from(appEl.querySelectorAll("[data-testid]"), (el) => [el.dataset.testid, el])
+								),
 								ruleCount: ssr.rule_count,
 								rootHash: ssr.root_hash_hex,
 								htmlBytes: ssr.html.length,
@@ -585,14 +626,7 @@
 						statusEl.dataset.state = "offline";
 					}
 					if (appEl && !hasInstantPaint) {
-						appEl.innerHTML = `
-              <div class="boot-fallback">
-                <strong>Failed to load the <code>${bundle || "default"}</code> NV Web WASM bundle.</strong><br />
-                Run <code>./hosts/web-shell/build.sh</code> (or <code>--dev</code>) from the repository root, then serve
-                <code>hosts/web-shell</code> over HTTP.<br /><br />
-                <code>${String(err)}</code>
-              </div>
-            `;
+						renderBootFallback(bundle, err);
 					}
 				}
 			}

@@ -12,7 +12,9 @@ use nativeview_abi::{InteractionEvent, NodeId, SurfaceId, TimestampUs};
 use nativeview_backend_web::WebBackend;
 use nativeview_tables::tables::Interaction;
 use nativeview_engine::{FrameTiming, HotPatchMsg, Viewport};
-use nativeview_web_shell::{HotReloadAction, WebAppSession, WebAppSessionExt};
+use nativeview_web_shell::{
+    HotReloadAction, KitchenSinkWebAppSessionExt, StudioWebAppSessionExt, WebAppSession,
+};
 
 fn press_test_id(session: &mut WebAppSession, test_id: &str, timestamp_us: u64) -> FrameTiming {
     let node_id = session.store().find_by_test_id(test_id);

@@ -28,7 +28,6 @@ pub type AttachTvExtensionFn = fn(
     Option<nativeview_backend_web_runtime::SnapshotTrigger>,
 ) -> Box<dyn WebTvExtension>;
 
-pub type SessionBuilderFn = fn(SurfaceId, WebBackend, Viewport) -> WebAppSession;
 pub type SessionWithStateBuilderFn = fn(SurfaceId, WebBackend, Viewport, Option<&[u8]>) -> (WebAppSession, bool);
 
 /// Declarative registration entry for one web-hosted NativeView application.
@@ -41,10 +40,15 @@ pub struct WebAppDescriptor {
     pub brand_title: &'static str,
     pub schema_version: u32,
     pub supports_tv_mode: bool,
-    pub build_session: SessionBuilderFn,
     pub build_session_with_state: SessionWithStateBuilderFn,
     #[cfg(target_arch = "wasm32")]
     pub attach_tv: Option<AttachTvExtensionFn>,
+}
+
+impl WebAppDescriptor {
+    pub fn build_session(&self, sid: SurfaceId, backend: WebBackend, vp: Viewport) -> WebAppSession {
+        (self.build_session_with_state)(sid, backend, vp, None).0
+    }
 }
 
 static APP_REGISTRY: OnceLock<RwLock<Vec<WebAppDescriptor>>> = OnceLock::new();
@@ -73,11 +77,8 @@ fn push_json_str(out: &mut String, s: &str) {
     out.push('"');
     for ch in s.chars() {
         match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
+            '"' => out.push_str("\\\""), '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"), '\r' => out.push_str("\\r"), '\t' => out.push_str("\\t"),
             c if (c as u32) < 0x20 => { let _ = write!(out, "\\u{:04x}", c as u32); }
             c => out.push(c),
         }
@@ -97,8 +98,7 @@ pub fn registered_apps_json() -> String {
         out.push_str(",\"brandTitle\":"); push_json_str(&mut out, a.brand_title);
         let _ = write!(out, ",\"schemaVersion\":{},\"supportsTvMode\":{}}}", a.schema_version, a.supports_tv_mode);
     }
-    out.push(']');
-    out
+    out.push(']'); out
 }
 
 #[cfg(test)]
@@ -107,11 +107,8 @@ mod tests {
     use crate::WebAppSessionExt;
     use nativeview_view::{Node, Text};
 
-    fn build_custom(sid: SurfaceId, backend: WebBackend, vp: Viewport) -> WebAppSession {
-        WebAppSession::new_reactive_view(sid, || Node::new().test_id("custom-root").child(Text("Custom App")), |_| {}, backend, vp)
-    }
     fn build_custom_with_state(sid: SurfaceId, backend: WebBackend, vp: Viewport, _: Option<&[u8]>) -> (WebAppSession, bool) {
-        (build_custom(sid, backend, vp), false)
+        (WebAppSession::new_reactive_view(sid, || Node::new().test_id("custom-root").child(Text("Custom App")), |_| {}, backend, vp), false)
     }
 
     #[test]
@@ -119,7 +116,7 @@ mod tests {
         register_web_app(WebAppDescriptor {
             slug: "custom-unit-test", app_name: "CustomUnitTestApp", label: "Custom",
             title: "Custom App", brand_title: "Custom Brand", schema_version: 7, supports_tv_mode: false,
-            build_session: build_custom, build_session_with_state: build_custom_with_state,
+            build_session_with_state: build_custom_with_state,
             #[cfg(target_arch = "wasm32")] attach_tv: None,
         });
         let found = find_app("CUSTOM-UNIT-TEST").expect("case-insensitive lookup");
@@ -127,7 +124,7 @@ mod tests {
         assert_eq!(schema_version_for_slug("custom-unit-test"), Some(7));
         assert!(registered_apps_json().contains("\"slug\":\"custom-unit-test\""));
 
-        let mut session = (found.build_session)(SurfaceId::ROOT, WebBackend::new(), Viewport { width: 640.0, height: 480.0, scale_factor: 1.0 });
+        let mut session = found.build_session(SurfaceId::ROOT, WebBackend::new(), Viewport { width: 640.0, height: 480.0, scale_factor: 1.0 });
         session.render_initial().expect("render custom registered app");
         assert!(session.render_html().contains("Custom App"));
     }

@@ -45,6 +45,10 @@ pub mod session {
     pub use nativeview_backend_web_runtime::HotReloadAction;
     pub use nativeview_backend_web_runtime::{AsyncPumpOutcome, WebAppSession, DEFAULT_SURFACE_ID};
     pub use crate::app_sessions::WebAppSessionExt;
+    #[cfg(feature = "app-kitchen-sink")]
+    pub use crate::apps::kitchen_sink::KitchenSinkWebAppSessionExt;
+    #[cfg(feature = "app-studio")]
+    pub use crate::apps::studio::StudioWebAppSessionExt;
 }
 
 #[cfg(feature = "app-issues")]
@@ -66,6 +70,10 @@ pub fn install_panic_hook() {
 }
 
 pub use app_sessions::WebAppSessionExt;
+#[cfg(feature = "app-kitchen-sink")]
+pub use apps::kitchen_sink::KitchenSinkWebAppSessionExt;
+#[cfg(feature = "app-studio")]
+pub use apps::studio::StudioWebAppSessionExt;
 #[cfg(feature = "web-host-services")]
 pub use host_services::WebHostServices;
 #[cfg(feature = "dev")]

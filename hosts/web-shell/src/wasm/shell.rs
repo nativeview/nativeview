@@ -291,7 +291,7 @@ pub fn start_web_app(slug: &str, mount_id: &str, ws_url: Option<String>) -> Resu
 #[wasm_bindgen]
 pub fn start_web_app_on_surface(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
     let app = resolve_app(slug)?;
-    start_shell_surface_with_tv(app.app_name, parse_surface_id(sid)?, mount_id, ws_url, false, MountMode::Standalone, app.build_session, None, app.attach_tv)
+    start_shell_surface_with_tv(app.app_name, parse_surface_id(sid)?, mount_id, ws_url, false, MountMode::Standalone, move |s, b, v| app.build_session(s, b, v), None, app.attach_tv)
 }
 #[wasm_bindgen]
 pub fn hydrate_web_app(slug: &str, mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
@@ -300,19 +300,19 @@ pub fn hydrate_web_app(slug: &str, mount_id: &str, ws_url: Option<String>) -> Re
 #[wasm_bindgen]
 pub fn hydrate_web_app_on_surface(slug: &str, sid: u32, mount_id: &str, ws_url: Option<String>) -> Result<WebAppController, JsValue> {
     let app = resolve_app(slug)?;
-    start_shell_surface_with_tv(app.app_name, parse_surface_id(sid)?, mount_id, ws_url, true, MountMode::Standalone, app.build_session, None, app.attach_tv)
+    start_shell_surface_with_tv(app.app_name, parse_surface_id(sid)?, mount_id, ws_url, true, MountMode::Standalone, move |s, b, v| app.build_session(s, b, v), None, app.attach_tv)
 }
 #[wasm_bindgen]
 pub fn render_web_app_ssr_bundle(slug: &str) -> Result<SsrRenderResult, JsValue> {
     let app = resolve_app(slug)?;
-    let mut s = (app.build_session)(DEFAULT_SURFACE_ID, WebBackend::new(), Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 });
+    let mut s = app.build_session(DEFAULT_SURFACE_ID, WebBackend::new(), Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 });
     s.render_initial().map_err(|e| JsValue::from_str(&format!("{} SSR render failed: {e}", app.slug)))?;
     Ok(SsrRenderResult::from_output(s.render_ssr()))
 }
 #[wasm_bindgen]
 pub fn render_web_app_ssr_document(slug: &str, title: &str) -> Result<String, JsValue> {
     let app = resolve_app(slug)?;
-    let mut s = (app.build_session)(DEFAULT_SURFACE_ID, WebBackend::new(), Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 });
+    let mut s = app.build_session(DEFAULT_SURFACE_ID, WebBackend::new(), Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 });
     s.render_initial().map_err(|e| JsValue::from_str(&format!("{} SSR document render failed: {e}", app.slug)))?;
     Ok(s.render_ssr_document(&nativeview_backend_web::SsrDocumentOptions { title: title.to_owned(), ..Default::default() }))
 }

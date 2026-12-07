@@ -1,5 +1,7 @@
 //! Optional workspace demo app plugins registered into [`crate::registry`].
 
+#[cfg(all(target_arch = "wasm32", feature = "app-issues"))]
+pub mod issues;
 #[cfg(feature = "app-kitchen-sink")]
 pub mod kitchen_sink;
 #[cfg(feature = "app-studio")]
@@ -70,5 +72,7 @@ pub(crate) fn builtin_descriptors() -> Vec<WebAppDescriptor> {
         studio::descriptor(),
         #[cfg(feature = "app-kitchen-sink")]
         kitchen_sink::descriptor(),
+        #[cfg(all(target_arch = "wasm32", feature = "app-issues"))]
+        issues::descriptor(),
     ]
 }

@@ -28,6 +28,9 @@ pub const SNAPSHOT_KEY_PREFIX: &str = "nv:snap:";
 /// Storage key prefix for cached binary app state (`nv:state:<slug>:v<ver>`).
 pub const STATE_KEY_PREFIX: &str = "nv:state:";
 
+/// Storage key prefix recording the active schema version for an app (`nv:schema:<slug>`).
+pub const SCHEMA_KEY_PREFIX: &str = "nv:schema:";
+
 /// Default size guard (512 KiB) preventing `QuotaExceededError` crashes on frame snapshots.
 pub const DEFAULT_MAX_SNAPSHOT_BYTES: usize = 512 * 1024;
 
@@ -116,6 +119,11 @@ pub fn snapshot_storage_key(app_slug: &str, schema_version: u32) -> String {
 /// Returns the versioned `localStorage` key for an app's binary state blob.
 pub fn state_storage_key(app_slug: &str, schema_version: u32) -> String {
     format!("{STATE_KEY_PREFIX}{app_slug}:v{schema_version}")
+}
+
+/// Returns the `localStorage` key tracking the active schema version for `app_slug`.
+pub fn schema_storage_key(app_slug: &str) -> String {
+    format!("{SCHEMA_KEY_PREFIX}{app_slug}")
 }
 
 /// Returns `true` if a URL query string (with or without leading `?`) contains `reset=1`.
@@ -345,6 +353,7 @@ pub trait SnapshotStorage {
     fn set(&mut self, key: &str, value: &str) -> Result<(), SnapshotError>;
     fn remove(&mut self, key: &str);
     fn remove_prefix(&mut self, prefix: &str);
+    fn remove_prefix_except(&mut self, _prefix: &str, _keep_key: &str) {}
 }
 
 /// Deterministic in-memory [`SnapshotStorage`] with optional total byte quota for unit tests.
@@ -411,6 +420,11 @@ impl SnapshotStorage for MemorySnapshotStorage {
     fn remove_prefix(&mut self, prefix: &str) {
         self.entries.retain(|k, _| !k.starts_with(prefix));
     }
+
+    fn remove_prefix_except(&mut self, prefix: &str, keep_key: &str) {
+        self.entries
+            .retain(|k, _| !k.starts_with(prefix) || k.as_str() == keep_key);
+    }
 }
 
 /// Browser `window.localStorage` adapter for `wasm32`, catching `QuotaExceededError` cleanly.
@@ -444,11 +458,16 @@ impl SnapshotStorage for BrowserLocalStorage {
     }
 
     fn remove_prefix(&mut self, prefix: &str) {
+        self.remove_prefix_except(prefix, "");
+    }
+
+    fn remove_prefix_except(&mut self, prefix: &str, keep_key: &str) {
         let len = self.storage.length().unwrap_or(0);
         let mut to_remove = Vec::new();
         for i in 0..len {
             if let Ok(Some(k)) = self.storage.key(i)
                 && k.starts_with(prefix)
+                && k != keep_key
             {
                 to_remove.push(k);
             }
@@ -513,7 +532,12 @@ impl<S: SnapshotStorage> WebSnapshotStore<S> {
         state_storage_key(&self.app_slug, self.schema_version)
     }
 
-    /// Persists a Frame-0 [`WebSnapshotPayload`] with size and quota guards.
+    pub fn schema_key(&self) -> String {
+        schema_storage_key(&self.app_slug)
+    }
+
+    /// Persists a Frame-0 [`WebSnapshotPayload`] with size and quota guards, pruning stale schema
+    /// versions for `app_slug` and recording the active `nv:schema:<slug>` version marker.
     pub fn save_frame(&mut self, payload: &WebSnapshotPayload) -> Result<usize, SnapshotError> {
         let encoded = payload.encode_envelope();
         if encoded.len() > self.max_snapshot_bytes {
@@ -523,7 +547,12 @@ impl<S: SnapshotStorage> WebSnapshotStore<S> {
             });
         }
         let key = self.frame_key();
+        let snap_prefix = format!("{SNAPSHOT_KEY_PREFIX}{}:", self.app_slug);
+        self.storage.remove_prefix_except(&snap_prefix, &key);
         self.storage.set(&key, &encoded)?;
+        let _ = self
+            .storage
+            .set(&self.schema_key(), &self.schema_version.to_string());
         Ok(encoded.len())
     }
 
@@ -534,7 +563,8 @@ impl<S: SnapshotStorage> WebSnapshotStore<S> {
         WebSnapshotPayload::decode_envelope(&raw, self.schema_version)
     }
 
-    /// Persists binary application state bytes wrapped in a versioned `NV_WEB_STATE` base64 envelope.
+    /// Persists binary application state bytes wrapped in a versioned `NV_WEB_STATE` base64
+    /// envelope, pruning stale schema versions and updating the active `nv:schema:<slug>` marker.
     pub fn save_state(&mut self, state_bytes: &[u8]) -> Result<usize, SnapshotError> {
         let encoded = encode_state_envelope(self.schema_version, state_bytes);
         if encoded.len() > self.max_state_bytes {
@@ -544,7 +574,12 @@ impl<S: SnapshotStorage> WebSnapshotStore<S> {
             });
         }
         let key = self.state_key();
+        let state_prefix = format!("{STATE_KEY_PREFIX}{}:", self.app_slug);
+        self.storage.remove_prefix_except(&state_prefix, &key);
         self.storage.set(&key, &encoded)?;
+        let _ = self
+            .storage
+            .set(&self.schema_key(), &self.schema_version.to_string());
         Ok(encoded.len())
     }
 
@@ -585,6 +620,7 @@ impl<S: SnapshotStorage> WebSnapshotStore<S> {
         let state_prefix = format!("{STATE_KEY_PREFIX}{}:", self.app_slug);
         self.storage.remove_prefix(&snap_prefix);
         self.storage.remove_prefix(&state_prefix);
+        self.storage.remove(&self.schema_key());
     }
 
     /// If `search` contains `?reset=1`, clears stored snapshot + state entries and returns `true`.

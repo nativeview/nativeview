@@ -50,7 +50,7 @@ fn mount_for_slug(
         ws_url,
         hydrate,
         mode,
-        app.build_session,
+        move |s, b, v| app.build_session(s, b, v),
         None,
         app.attach_tv,
     )?;

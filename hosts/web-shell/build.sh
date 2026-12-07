@@ -26,30 +26,59 @@ require node "Install Node.js to read ${APPS_MANIFEST}"
 manifest_query() {
   node -e '
     const fs = require("node:fs");
+    const path = require("node:path");
+    const safeRe = /^[a-z0-9][a-z0-9_-]*$/;
+    const repoRoot = fs.realpathSync(process.argv[2]);
     const m = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
     const bundles = new Map();
-    for (const a of m.apps || []) bundles.set(a.bundle || a.slug, a);
-    for (const [k, v] of Object.entries(m.extraBundles || {})) bundles.set(k, v);
-    const cmd = process.argv[2], name = process.argv[3] || "";
+    const put = (key, val) => {
+      if (typeof key !== "string" || !safeRe.test(key)) {
+        console.error(`Invalid bundle key in apps.json: ${String(key)}`);
+        process.exit(2);
+      }
+      bundles.set(key, val || {});
+    };
+    for (const a of m.apps || []) put(a.bundle || a.slug, a);
+    for (const [k, v] of Object.entries(m.extraBundles || {})) put(k, v);
+    const cmd = process.argv[3], name = process.argv[4] || "";
     if (cmd === "list") {
       console.log([...bundles.keys()].join(" "));
     } else if (cmd === "defaults") {
-      console.log((m.defaultBundles || [...bundles.keys()]).join("\n"));
+      const defs = m.defaultBundles || [...bundles.keys()];
+      for (const k of defs) {
+        if (!bundles.has(k)) { console.error(`Unknown defaultBundle: ${k}`); process.exit(2); }
+        console.log(k);
+      }
     } else if (cmd === "has") {
-      process.exit(bundles.has(name) ? 0 : 1);
+      process.exit(safeRe.test(name) && bundles.has(name) ? 0 : 1);
     } else if (cmd === "features") {
       const b = bundles.get(name);
       const useProbes = b.probeEnv && process.env[b.probeEnv] === "1";
-      console.log(useProbes && b.probeFeatures ? b.probeFeatures : (b.features || ""));
+      const raw = useProbes && b.probeFeatures ? b.probeFeatures : (b.features || "");
+      for (const tok of String(raw).trim().split(/\s+/).filter(Boolean)) console.log(tok);
     } else if (cmd === "budget") {
       const b = bundles.get(name);
-      const envVal = b.brotliBudgetEnv && process.env[b.brotliBudgetEnv];
-      console.log(envVal || String(b.brotliBudget || 524288));
+      const envVal = b.brotliBudgetEnv ? process.env[b.brotliBudgetEnv] : undefined;
+      const val = envVal !== undefined && envVal !== "" ? envVal : String(b.brotliBudget ?? 524288);
+      if (!/^[0-9]+$/.test(val)) { console.error(`Invalid brotliBudget for ${name}: ${val}`); process.exit(2); }
+      console.log(val);
     } else if (cmd === "assets") {
       const b = bundles.get(name);
-      for (const dir of (b.assetDirs || [])) console.log(dir);
+      for (const dir of (b.assetDirs || [])) {
+        if (typeof dir !== "string" || path.isAbsolute(dir)) {
+          console.error(`Invalid assetDir for ${name}: ${String(dir)}`);
+          process.exit(2);
+        }
+        const resolved = path.resolve(repoRoot, dir);
+        const rel = path.relative(repoRoot, resolved);
+        if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+          console.error(`assetDir escapes repo root for ${name}: ${dir}`);
+          process.exit(2);
+        }
+        console.log(resolved);
+      }
     }
-  ' "${APPS_MANIFEST}" "$@"
+  ' "${APPS_MANIFEST}" "${REPO_ROOT}" "$@"
 }
 
 usage() {
@@ -81,12 +110,7 @@ fi
 
 bundle_features() { manifest_query features "$1"; }
 bundle_budget() { manifest_query budget "$1"; }
-bundle_asset_dirs() {
-  local rel
-  while IFS= read -r rel; do
-    [[ -n "$rel" ]] && echo "${REPO_ROOT}/${rel}"
-  done < <(manifest_query assets "$1")
-}
+bundle_asset_dirs() { manifest_query assets "$1"; }
 
 TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
 if [[ "${TARGET_DIR}" != /* ]]; then
@@ -157,9 +181,10 @@ if [[ "${PROFILE}" == "debug" ]]; then
   for bundle in "${BUNDLES[@]}"; do
     out_dir="${PKG_ROOT}/${bundle}"
     echo "==> Building nativeview-web-shell [${bundle}] (debug, stable, ${TARGET})"
-    # shellcheck disable=SC2046 # feature flags are intentionally word-split
+    FEATURES=()
+    while IFS= read -r tok; do [[ -n "${tok}" ]] && FEATURES+=("${tok}"); done < <(bundle_features "${bundle}")
     (cd "${REPO_ROOT}" && CARGO_TARGET_DIR="${TARGET_DIR}" cargo rustc --locked \
-      -p nativeview-web-shell $(bundle_features "${bundle}") --lib --crate-type cdylib --target "${TARGET}")
+      -p nativeview-web-shell ${FEATURES[@]+"${FEATURES[@]}"} --lib --crate-type cdylib --target "${TARGET}")
     stage_dir="$(new_stage_dir "${bundle}")"
     "${WASM_BINDGEN_BIN}" --target web --out-dir "${stage_dir}" --no-typescript \
       "${TARGET_DIR}/${TARGET}/debug/nativeview_web_shell.wasm"
@@ -184,14 +209,15 @@ bytes() { wc -c < "$1" | tr -d ' '; }
 
 build_release_bundle() {
   local bundle="$1" out_dir="${PKG_ROOT}/$1"
-  local WASM_INPUT WASM_OUT JS_OUT WASM_BR JS_BR TOTAL_BR BUDGET STATUS stage_dir
+  local WASM_INPUT WASM_OUT JS_OUT WASM_BR JS_BR TOTAL_BR BUDGET STATUS stage_dir tok
+  local -a FEATURES=()
+  while IFS= read -r tok; do [[ -n "${tok}" ]] && FEATURES+=("${tok}"); done < <(bundle_features "${bundle}")
   echo "==> Building nativeview-web-shell [${bundle}] (wasm-release, ${WASM_TOOLCHAIN}, -Zbuild-std, ${TARGET})"
-  # shellcheck disable=SC2046 # feature flags are intentionally word-split
   (
     cd "${REPO_ROOT}"
     CARGO_TARGET_DIR="${TARGET_DIR}" \
     cargo "+${WASM_TOOLCHAIN}" rustc --locked \
-      -p nativeview-web-shell $(bundle_features "${bundle}") --lib --crate-type cdylib --target "${TARGET}" \
+      -p nativeview-web-shell ${FEATURES[@]+"${FEATURES[@]}"} --lib --crate-type cdylib --target "${TARGET}" \
       --profile wasm-release -Zbuild-std=std,panic_abort -Zbuild-std-features=optimize_for_size
   )
   WASM_INPUT="${TARGET_DIR}/${TARGET}/wasm-release/nativeview_web_shell.wasm"
@@ -236,6 +262,7 @@ build_release_bundle() {
   echo "==> wasm: $(bytes "${WASM_OUT}") raw, $(bytes "${WASM_OUT}.gz") gzip, ${WASM_BR} brotli"
   echo "==> js:   $(bytes "${JS_OUT}") raw (entry), ${JS_BR} brotli (all JS)"
   BUDGET=$(bundle_budget "${bundle}")
+  [[ "${BUDGET}" =~ ^[0-9]+$ ]] || { echo "Error: invalid budget '${BUDGET}' for ${bundle}" >&2; exit 1; }
   STATUS="PASS"; (( TOTAL_BR > BUDGET )) && STATUS="WARN: OVER BUDGET" && OVER_BUDGET+=("${bundle}")
   echo "==> [${bundle}] published ${out_dir}/${PUBLISHED_HASH} (manifest.json)"
   echo "==> [${bundle}] size budget (wasm+js brotli): ${TOTAL_BR} / ${BUDGET} bytes [${STATUS}]"

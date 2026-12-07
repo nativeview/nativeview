@@ -33,6 +33,8 @@ mod suite {
         LocaleSnapshot, RawThemeSnapshot, SystemEnvEvent, SystemEnvThemeChangedEvent, ThemeSnapshot,
         EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID,
     };
+    use crate::apps::kitchen_sink::KitchenSinkWebAppSessionExt;
+    use crate::apps::studio::StudioWebAppSessionExt;
     use nativeview_system_env_web::WebSystemEnv;
 
     /// A browser theme snapshot (what the web host's `getTheme` reports).
