@@ -256,89 +256,32 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     }
 
     public int setProps(ByteBuffer binMap, int length) { return setProps(binMap, length, null); }
-
     public int setProps(byte[] binMap, boolean[] outChanged) {
         structural("setProps");
         return setProps(buffers.stageBytes(binMap), binMap == null ? 0 : binMap.length, outChanged);
     }
-
     public int setProps(byte[] binMap) { return setProps(binMap, null); }
 
     /** Manually drains outbound app events as an {@code NV0V} v2 byte array ({@code null} when empty or unsupported). */
-    public byte[] drainEmittedEvents() {
-        structural("drainEmittedEvents");
-        out[0] = NvRuntimeAbi.STATUS_OK;
-        return NativeRuntime.drainEmittedEvents(handle, out);
-    }
-
+    public byte[] drainEmittedEvents() { structural("drainEmittedEvents"); out[0] = NvRuntimeAbi.STATUS_OK; return NativeRuntime.drainEmittedEvents(handle, out); }
     /** Snapshots the attached app's state ({@code null} on error; see {@link #lastError}). */
-    public byte[] snapshotState() {
-        structural("snapshotState");
-        out[0] = NvRuntimeAbi.STATUS_OK;
-        return NativeRuntime.snapshotState(handle, out);
-    }
-
+    public byte[] snapshotState() { structural("snapshotState"); out[0] = NvRuntimeAbi.STATUS_OK; return NativeRuntime.snapshotState(handle, out); }
     /** Restores a state snapshot (direct buffer {@code [0..length)}) into the attached app. */
-    public int restoreState(ByteBuffer state, int length) {
-        structural("restoreState");
-        return afterStructuralChange(NativeRuntime.restoreState(handle, state, length));
-    }
-
+    public int restoreState(ByteBuffer state, int length) { structural("restoreState"); return afterStructuralChange(NativeRuntime.restoreState(handle, state, length)); }
     /** Restores a state snapshot into the attached app. */
-    public int restoreState(byte[] state) {
-        structural("restoreState");
-        return restoreState(buffers.stageBytes(state), state == null ? 0 : state.length);
-    }
-
-    public int saveStateFile(String path, int schemaVersion) {
-        structural("saveStateFile");
-        return NativeRuntime.saveStateFile(handle, path, schemaVersion);
-    }
-
-    public int restoreStateFile(String path, int schemaVersion) {
-        structural("restoreStateFile");
-        return afterStructuralChange(NativeRuntime.restoreStateFile(handle, path, schemaVersion));
-    }
-
-    public int clearStateFile(String path) {
-        structural("clearStateFile");
-        return NativeRuntime.clearStateFile(handle, path);
-    }
-
-    public int saveFrame0File(String path, long appBuildId, long envHash) {
-        structural("saveFrame0File");
-        return NativeRuntime.saveFrame0File(handle, path, appBuildId, envHash);
-    }
-
-    public int bootFrame0File(String path, long appBuildId, long envHash) {
-        structural("bootFrame0File");
-        return source(NativeRuntime.bootFrame0File(handle, path, appBuildId, envHash), false, false);
-    }
-
-    public int bootFrame0Bytes(ByteBuffer envelope, int length, long appBuildId, long envHash) {
-        structural("bootFrame0Bytes");
-        return source(NativeRuntime.bootFrame0Bytes(handle, envelope, length, appBuildId, envHash), false, false);
-    }
-
-    public int bootFrame0Bytes(byte[] envelope, long appBuildId, long envHash) {
-        structural("bootFrame0Bytes");
-        return bootFrame0Bytes(buffers.stageBytes(envelope), envelope == null ? 0 : envelope.length, appBuildId, envHash);
-    }
+    public int restoreState(byte[] state) { structural("restoreState"); return restoreState(buffers.stageBytes(state), state == null ? 0 : state.length); }
+    public int saveStateFile(String path, int schemaVersion) { structural("saveStateFile"); return NativeRuntime.saveStateFile(handle, path, schemaVersion); }
+    public int restoreStateFile(String path, int schemaVersion) { structural("restoreStateFile"); return afterStructuralChange(NativeRuntime.restoreStateFile(handle, path, schemaVersion)); }
+    public int clearStateFile(String path) { structural("clearStateFile"); return NativeRuntime.clearStateFile(handle, path); }
+    public int saveFrame0File(String path, long appBuildId, long envHash) { structural("saveFrame0File"); return NativeRuntime.saveFrame0File(handle, path, appBuildId, envHash); }
+    public int bootFrame0File(String path, long appBuildId, long envHash) { structural("bootFrame0File"); return source(NativeRuntime.bootFrame0File(handle, path, appBuildId, envHash), false, false); }
+    public int bootFrame0Bytes(ByteBuffer envelope, int length, long appBuildId, long envHash) { structural("bootFrame0Bytes"); return source(NativeRuntime.bootFrame0Bytes(handle, envelope, length, appBuildId, envHash), false, false); }
+    public int bootFrame0Bytes(byte[] envelope, long appBuildId, long envHash) { structural("bootFrame0Bytes"); return bootFrame0Bytes(buffers.stageBytes(envelope), envelope == null ? 0 : envelope.length, appBuildId, envHash); }
 
     /** Applies a binary hot patch (direct buffer {@code [0..length)}); sets {@code needsFrame} when changed. */
-    public int applyHotPatch(ByteBuffer patch, int length, boolean[] outChanged) {
-        structural("applyHotPatch");
-        out[0] = 0;
-        return finishChangedCall(NativeRuntime.applyHotPatch(handle, patch, length, out), outChanged);
-    }
-
+    public int applyHotPatch(ByteBuffer patch, int length, boolean[] outChanged) { structural("applyHotPatch"); out[0] = 0; return finishChangedCall(NativeRuntime.applyHotPatch(handle, patch, length, out), outChanged); }
     public int applyHotPatch(ByteBuffer patch, int length) { return applyHotPatch(patch, length, null); }
-
-    public int applyHotPatch(byte[] patch, boolean[] outChanged) {
-        structural("applyHotPatch");
-        return applyHotPatch(buffers.stageBytes(patch), patch == null ? 0 : patch.length, outChanged);
-    }
-
+    public int applyHotPatch(byte[] patch, boolean[] outChanged) { structural("applyHotPatch"); return applyHotPatch(buffers.stageBytes(patch), patch == null ? 0 : patch.length, outChanged); }
     public int applyHotPatch(byte[] patch) { return applyHotPatch(patch, null); }
 
     /** Measures the surface into caller-owned {@code outMeasure[0..4)} ({@code [w, h, firstBaseline, lastBaseline]}). */
@@ -409,9 +352,10 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     private int sendInternal(EventWriter writer, boolean useEx, int[] outDisposition) {
         if (handle == 0L) return NvRuntimeAbi.STATUS_INVALID_ARG;
-        final int writeSt = buffers.writeEventBatch(writer, inFrame, () -> dispatchPending(false, null));
+        final boolean defer = inFrame || rendering;
+        final int writeSt = buffers.writeEventBatch(writer, defer, () -> dispatchPending(false, null));
         if (writeSt != NvRuntimeAbi.STATUS_OK) return writeSt;
-        if (inFrame) return NvRuntimeAbi.STATUS_OK;
+        if (defer) return NvRuntimeAbi.STATUS_OK;
         final int st = dispatchPending(useEx, outDisposition);
         if (needsFrame) render();
         return st;
@@ -467,24 +411,24 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return st;
     }
 
-    /** Syncs the runtime's scroll offset of {@code nodeId} (hit testing, app scroll state); deferred inside {@code onFrame}. */
+    /** Syncs the runtime's scroll offset of {@code nodeId} (hit testing, app scroll state); deferred inside {@code onFrame} / {@code render}. */
     @Override
     public int scrollBy(int nodeId, float dx, float dy) {
         if (handle == 0L) return NvRuntimeAbi.STATUS_INVALID_ARG;
-        return buffers.scrollBy(handle, inFrame, nodeId, dx, dy);
+        return buffers.scrollBy(handle, inFrame || rendering, nodeId, dx, dy);
     }
 
     /**
      * Ticks the runtime and hands each changed frame to the consumer, then applies what the
      * consumer deferred (scrolls, events) and delivers the frames those cause, up to
      * {@link #MAX_FRAMES_PER_RENDER} (the rest is posted to the owner thread). Returns {@code true}
-     * when a frame was delivered. Inside {@code onFrame} it only schedules a render. A
-     * {@link #close} requested inside {@code onFrame} runs when the frame ends, also when the
-     * consumer throws (the exception then propagates).
+     * when a frame was delivered. Inside {@code onFrame} / {@code afterFrame} it only schedules a
+     * render. A {@link #close} requested inside {@code render} runs when the loop ends, also when
+     * the consumer throws (the exception then propagates).
      */
     public boolean render() {
         if (handle == 0L) return false;
-        if (inFrame) {
+        if (inFrame || rendering) {
             needsFrame = true;
             return false;
         }
@@ -619,7 +563,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         if (Thread.currentThread() != owner) {
             throw new IllegalStateException("close must run on the surface's owner thread (" + owner.getName() + ")");
         }
-        if (inFrame) {
+        if (inFrame || rendering) {
             closeAfterFrame = true;
             return;
         }

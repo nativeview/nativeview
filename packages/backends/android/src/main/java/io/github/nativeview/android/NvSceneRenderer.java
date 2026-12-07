@@ -170,7 +170,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             for (NvViewNode n : nodes.values()) n.boundPass = n.sizedPass = 0;
         }
         reconciling = true;
-        final int focusedBefore = nodeIdOf(root.findFocus());
+        int focusedBefore = nodeIdOf(root.findFocus());
         tables.bind(s);
         final boolean componentsRebound = components.bind(s);
         components.notifyReconcile(true);
@@ -178,7 +178,10 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             if (relation == SceneReader.FRAME_NEXT && !forceDensity && !componentsRebound) {
                 applyDelta(s, surface);
             } else {
-                if (s.sceneEpoch() != lastEpoch) clear();
+                if (s.sceneEpoch() != lastEpoch) {
+                    clear();
+                    focusedBefore = 0;
+                }
                 applyAll(s, surface, forceDensity);
             }
             overlayLayer.reconcile(s, nodes, surface, density, focusedBefore, this);
@@ -445,8 +448,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             case SCROLL:
                 return scroll(id, axes, surface);
             default: {
-                final FrameLayout frame = new FrameLayout(context);
-                frame.setClipChildren(false);
+                final NvViewStyle.BoxFrameLayout frame = NvViewStyle.newBoxView(context);
                 return new NvViewNode(id, kind, frame, frame, 0);
             }
         }
@@ -474,8 +476,9 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             outer.addView(content, wrap);
             listen(outer, id, content, outer, outer, surface);
         } else {
-            outer = new FrameLayout(context);
-            outer.setClipChildren(true);
+            final NvViewStyle.BoxFrameLayout clipBox = NvViewStyle.newBoxView(context);
+            clipBox.setClipOverflow(true);
+            outer = clipBox;
             outer.addView(content, wrap);
         }
         return new NvViewNode(id, Kind.SCROLL, outer, content, axes);
@@ -571,17 +574,8 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             final NvViewNode parent = nodes.get(s.nodeId(parentIndex));
             if (parent != null && parent.kind == Kind.SCROLL) sizeScrollOnce(parent);
         }
-        final boolean clips = n.kind != Kind.SCROLL && n.style.clipsOverflow;
-        final int wPx = NvViewStyle.px(w, density), hPx = NvViewStyle.px(h, density);
-        if (clips) {
-            if (n.style.clipRect.right != wPx || n.style.clipRect.bottom != hPx || n.view.getClipBounds() == null) {
-                n.style.clipRect.set(0, 0, wPx, hPx);
-                n.view.setClipBounds(n.style.clipRect);
-            }
-        } else if (n.view.getClipBounds() != null) {
-            n.view.setClipBounds(null);
-        }
         if (!forcePlace && x == n.x && y == n.y && w == n.w && h == n.h) return;
+        final int wPx = NvViewStyle.px(w, density), hPx = NvViewStyle.px(h, density);
         n.x = x;
         n.y = y;
         n.w = w;

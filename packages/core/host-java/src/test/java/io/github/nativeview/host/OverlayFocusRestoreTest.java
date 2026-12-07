@@ -116,5 +116,103 @@ final class OverlayFocusRestoreTest {
         m.update(sA.overlays(), id(A_BTN));
         c.eq(m.opener(), id(OPENER), "re-entrant update keeps first focusedBefore");
         c.eq(m.settle(sA, id(A_BTN)), keep, "re-entrant settle keeps A_BTN");
+
+        testBusyTrapAndReentrantSettle(c);
+        testFailedRestoreFallbacks(c);
+    }
+
+    /** STATUS_BUSY -> completePendingTrap -> re-entrant frame opening/closing another overlay. */
+    private static void testBusyTrapAndReentrantSettle(Check c) {
+        final int[] openA = {MODAL_A};
+        final int[] nested = {MODAL_A, MODAL_B};
+        final int[] none = {};
+        final OverlayFocusRestore m = new OverlayFocusRestore();
+        final int[] focused = {id(OPENER)};
+        final boolean[] inFrame = {true};
+        final int[] traverseTarget = {id(A_BTN)};
+        final boolean[] triggerModalBOnABtnFocus = {true};
+
+        final OverlayFocusRestore.FocusHost host = new OverlayFocusRestore.FocusHost() {
+            @Override public int focusedNode() { return focused[0]; }
+            @Override public boolean focusNode(int nodeId) {
+                focused[0] = nodeId;
+                // Simulate a synchronous re-entrant frame arriving while completePendingTrap holds settlingFocus:
+                // focusing A_BTN opens nested Modal B!
+                if (nodeId == id(A_BTN) && triggerModalBOnABtnFocus[0]) {
+                    triggerModalBOnABtnFocus[0] = false;
+                    traverseTarget[0] = id(B_BTN);
+                    final SceneReader sB = buildScene(MODAL_B, 0, nested);
+                    m.settleHost(sB, id(A_BTN), this);
+                }
+                return true;
+            }
+            @Override public void clearFocus() { focused[0] = 0; }
+            @Override public int focusTraverseFirst(int[] outTarget, int[] outFlags) {
+                if (inFrame[0]) return NvRuntimeAbi.STATUS_BUSY;
+                outTarget[0] = traverseTarget[0];
+                outFlags[0] = 0;
+                return NvRuntimeAbi.STATUS_OK;
+            }
+        };
+
+        // 1. Modal A opens during inFrame -> focusTraverseFirst returns STATUS_BUSY, blurs opener, arms pending trap.
+        final SceneReader sA = buildScene(MODAL_A, 0, openA);
+        m.settleHost(sA, id(OPENER), host);
+        c.eq(focused[0], 0, "STATUS_BUSY clears inactive opener until afterFrame");
+        c.eq(m.opener(), id(OPENER), "Modal A opener recorded");
+
+        // 2. afterFrame: completePendingTrap focuses A_BTN -> re-entrantly opens Modal B -> settles trap into B_BTN!
+        inFrame[0] = false;
+        m.completePendingTrap(host);
+        c.eq(focused[0], id(B_BTN), "completePendingTrap loop-settles re-entrant Modal B trap into B_BTN");
+        c.eq(m.opener(), id(A_BTN), "re-entrant settleHost updated opener stack for Modal B");
+
+        // 3. Closing Modal B restores A_BTN; closing Modal A restores OPENER.
+        m.settleHost(buildScene(MODAL_A, 0, openA), id(B_BTN), host);
+        c.eq(focused[0], id(A_BTN), "closing re-entrantly opened Modal B restores A_BTN");
+        m.settleHost(buildScene(0, 0, none), id(A_BTN), host);
+        c.eq(focused[0], id(OPENER), "closing Modal A restores original OPENER");
+    }
+
+    /** Failed ACTION_RESTORE (live but disabled/unfocusable opener) traps into outer modal or clears focus. */
+    private static void testFailedRestoreFallbacks(Check c) {
+        final int[] openA = {MODAL_A};
+        final int[] nested = {MODAL_A, MODAL_B};
+        final int[] none = {};
+        final OverlayFocusRestore m = new OverlayFocusRestore();
+        final int[] focused = {id(OPENER)};
+        final int[] refusedNode = {0};
+        final int[] traverseTarget = {id(A_BTN)};
+
+        final OverlayFocusRestore.FocusHost host = new OverlayFocusRestore.FocusHost() {
+            @Override public int focusedNode() { return focused[0]; }
+            @Override public boolean focusNode(int nodeId) {
+                if (nodeId == refusedNode[0]) return false;
+                focused[0] = nodeId;
+                return true;
+            }
+            @Override public void clearFocus() { focused[0] = 0; }
+            @Override public int focusTraverseFirst(int[] outTarget, int[] outFlags) {
+                outTarget[0] = traverseTarget[0];
+                outFlags[0] = 0;
+                return NvRuntimeAbi.STATUS_OK;
+            }
+        };
+
+        // Case 1: Nested modal B closes, live opener A_BTN refuses focus -> falls back to trapInModal(MODAL_A).
+        m.settleHost(buildScene(MODAL_A, 0, openA), id(OPENER), host);
+        c.eq(focused[0], id(A_BTN), "Modal A trapped into A_BTN");
+        traverseTarget[0] = id(B_BTN);
+        m.settleHost(buildScene(MODAL_B, 0, nested), id(A_BTN), host);
+        c.eq(focused[0], id(B_BTN), "Modal B trapped into B_BTN");
+        refusedNode[0] = id(A_BTN);
+        traverseTarget[0] = id(POP_BTN);  // next focusable inside Modal A
+        m.settleHost(buildScene(MODAL_A, 0, openA), id(B_BTN), host);
+        c.eq(focused[0], id(POP_BTN), "refused restore inside open Modal A falls back to trapInModal");
+
+        // Case 2: Outer modal A closes, live OPENER refuses focus -> clears focus to 0 (never stays in closed modal).
+        refusedNode[0] = id(OPENER);
+        m.settleHost(buildScene(0, 0, none), id(POP_BTN), host);
+        c.eq(focused[0], 0, "refused restore with no modal open clears focus to 0");
     }
 }

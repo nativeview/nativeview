@@ -12,6 +12,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/ffi.dart';
 
+import 'canvas_focus.dart';
 import 'scene_painter.dart';
 import 'scene_tree.dart';
 
@@ -118,38 +119,59 @@ class NvCanvasController extends ChangeNotifier {
 
   void attachApp(ffi.DynamicLibrary app, {String symbol = 'nv_get_interface'}) {
     session.attachAppLibrary(app, symbol: symbol);
+    _resetOverlayFocus();
     scheduleTick();
   }
 
   void detachApp() {
     session.detachApp();
+    _resetOverlayFocus();
     scheduleTick();
   }
 
   /// Mirrors a dev server's surface (`nv://` pair URI); frames arrive through the wake callback.
   void pair(String uri, {String token = ''}) {
     session.pairConnect(uri, token: token);
+    _resetOverlayFocus();
     scheduleTick();
   }
 
   void unpair() {
     session.pairDisconnect();
+    _resetOverlayFocus();
     scheduleTick();
   }
 
   /// Replays one `NV02` frame (no app or pairing attached).
   void submitFrame(Uint8List nv02) {
+    if (isDisposed) return;
     final focusedBefore = _focusedNode.value;
     session.submitNv02(nv02);
     if (!isDisposed) _absorbFrame(focusedBefore);
   }
 
   void _absorbFrame(int focusedBefore) {
+    if (isDisposed) return;
     _frames++;
-    _closeRequestTarget.value = withTree((t) => t.s.facts.closeTarget);
-    _settleOverlayFocus(focusedBefore);
-    if (_focusedNode.value != 0 && !withTree((t) => t.s.isFocusable(_focusedNode.value))) _setFocusedNode(0);
-    notifyListeners();
+    _absorbDepth++;
+    _needsNotify = true;
+    try {
+      final (:closeTarget, :epoch) = withTree((t) => (closeTarget: t.s.facts.closeTarget, epoch: t.s.sceneEpoch));
+      final effectiveBefore = _overlayFocus.onEpoch(epoch, focusedBefore);
+      _closeRequestTarget.value = closeTarget;
+      if (isDisposed) return;
+      _settleOverlayFocus(effectiveBefore);
+      if (isDisposed) return;
+      if (_focusedNode.value != 0 && !withTree((t) => t.s.isFocusable(_focusedNode.value))) {
+        _setFocusedNode(0);
+      }
+    } finally {
+      _absorbDepth--;
+      if (_absorbDepth == 0 && _needsNotify) {
+        _needsNotify = false;
+        if (!isDisposed) notifyListeners();
+      }
+    }
   }
 
   /// Forwards embedding-host props to the attached app (`set_props`); `true` (and a scheduled
@@ -295,9 +317,11 @@ class NvCanvasController extends ChangeNotifier {
   ValueListenable<int> get focusedNode => _focusedNode;
   final ValueNotifier<int> _focusedNode = ValueNotifier<int>(0);
   int get focusedNodeId => _focusedNode.value;
-  final OverlayFocusRestore _overlayFocus = OverlayFocusRestore();
-  int _focusModal = 0;
-  bool _settlingFocus = false;
+  final NvOverlayFocusCoordinator _overlayFocus = NvOverlayFocusCoordinator();
+  int _absorbDepth = 0;
+  bool _needsNotify = false;
+
+  void _resetOverlayFocus() => _overlayFocus.reset();
 
   void _setFocusedNode(int next) {
     final prev = _focusedNode.value;
@@ -312,49 +336,24 @@ class NvCanvasController extends ChangeNotifier {
     ]);
   }
 
-  void _settleOverlayFocus(int focusedBefore) {
-    if (_settlingFocus || isDisposed) {
-      return;
-    }
-    _settlingFocus = true;
+  ({int target, int flags})? _focusTraverseFirst() {
     try {
-      final (:step, :modal) = withTree((t) {
-        _overlayFocus.update(t.s.overlays, focusedBefore);
-        return (step: _overlayFocus.settle(t.s, _focusedNode.value), modal: t.s.facts.topmostModal);
-      });
-      final modalChanged = modal != _focusModal;
-      _focusModal = modal;
-      switch (step.action) {
-        case OverlayFocusAction.keep:
-          return;
-        case OverlayFocusAction.restore:
-          _setFocusedNode(step.node);
-        case OverlayFocusAction.blur:
-          _setFocusedNode(0);
-        case OverlayFocusAction.trap:
-          if (!modalChanged && _focusedNode.value == 0) {
-            return;
-          }
-          final ({int target, int flags}) outcome;
-          try {
-            outcome = session.focusTraverse(0, nvFocusDirFirst, flags: nvFocusTraverseScrollIntoView);
-          } on RuntimeException catch (e, st) {
-            _report(e, st);
-            return;
-          }
-          if ((outcome.flags & nvFocusTraverseOutScrolled) != 0) {
-            tick();
-          }
-          if (outcome.target != 0) {
-            _setFocusedNode(outcome.target);
-          } else if (_focusedNode.value != 0 && !withTree((t) => t.s.overlays.inActiveLayer(_focusedNode.value))) {
-            _setFocusedNode(0);
-          }
-      }
-    } finally {
-      _settlingFocus = false;
+      return session.focusTraverse(0, nvFocusDirFirst, flags: nvFocusTraverseScrollIntoView);
+    } on RuntimeException catch (e, st) {
+      _report(e, st);
+      return null;
     }
   }
+
+  void _settleOverlayFocus(int focusedBefore) => _overlayFocus.settle(
+        focusedBefore: focusedBefore,
+        isDisposed: () => isDisposed,
+        focusedNode: () => _focusedNode.value,
+        setFocusedNode: _setFocusedNode,
+        withTree: withTree,
+        focusTraverseFirst: _focusTraverseFirst,
+        tickOnScroll: tick,
+      );
 
   /// Reports an interactive overlay widget's focus transition to the runtime (`Focus` / `Blur`)
   /// and keeps [focusedNodeId] synchronized so close-request keys target it.

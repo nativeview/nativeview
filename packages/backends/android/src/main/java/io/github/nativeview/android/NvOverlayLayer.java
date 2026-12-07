@@ -13,7 +13,6 @@ import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.OverlayFocusRestore;
 import io.github.nativeview.host.OverlaySlab;
 import io.github.nativeview.host.SceneReader;
-import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 
@@ -47,6 +46,8 @@ final class NvOverlayLayer {
     private int closeTarget;
     /** Shared top-layer focus bookkeeping (nested modals, popovers inside modals, removed openers). */
     private final OverlayFocusRestore overlayFocus = new OverlayFocusRestore();
+    /** Reusable zero-alloc focus host adapter bound for each {@link #reconcile}/{@link #afterFrame}. */
+    private final FocusHostAdapter focusHost = new FocusHostAdapter();
 
     NvOverlayLayer(Context context, FrameLayout root) {
         this.context = context;
@@ -186,27 +187,48 @@ final class NvOverlayLayer {
 
         setInert(contentRoot, nextModal != 0);
         modal = nextModal;
-        overlayFocus.settleHost(s, focusedBefore, focusHost(surface, renderer));
+        focusHost.bind(surface, renderer);
+        try {
+            overlayFocus.settleHost(s, focusedBefore, focusHost);
+        } finally {
+            focusHost.unbind();
+        }
     }
 
     /** Completes a deferred modal focus trap once {@code RuntimeSurface.inFrame} has cleared. */
     void afterFrame(FrameHost surface, NvSceneRenderer renderer) {
-        overlayFocus.completePendingTrap(focusHost(surface, renderer));
+        focusHost.bind(surface, renderer);
+        try {
+            overlayFocus.completePendingTrap(focusHost);
+        } finally {
+            focusHost.unbind();
+        }
     }
 
-    private OverlayFocusRestore.FocusHost focusHost(FrameHost surface, NvSceneRenderer renderer) {
-        return new OverlayFocusRestore.FocusHost() {
-            @Override public int focusedNode() { return renderer.nodeIdOf(root.findFocus()); }
-            @Override public boolean focusNode(int nodeId) { return renderer.focusNode(nodeId); }
-            @Override public void clearFocus() {
-                final View focused = root.findFocus();
-                if (focused != null) focused.clearFocus();
-                contentRoot.clearFocus();
-            }
-            @Override public int focusTraverseFirst(int[] t, int[] f) {
-                return surface.focusTraverse(0, NvRuntimeAbi.FOCUS_DIR_FIRST, NvRuntimeAbi.FOCUS_TRAVERSE_SCROLL_INTO_VIEW, t, f);
-            }
-        };
+    private final class FocusHostAdapter implements OverlayFocusRestore.FocusHost {
+        private FrameHost surface;
+        private NvSceneRenderer renderer;
+
+        void bind(FrameHost surface, NvSceneRenderer renderer) {
+            this.surface = surface;
+            this.renderer = renderer;
+        }
+
+        void unbind() {
+            this.surface = null;
+            this.renderer = null;
+        }
+
+        @Override public int focusedNode() { return renderer.nodeIdOf(root.findFocus()); }
+        @Override public boolean focusNode(int nodeId) { return renderer.focusNode(nodeId); }
+        @Override public void clearFocus() {
+            final View focused = root.findFocus();
+            if (focused != null) focused.clearFocus();
+            contentRoot.clearFocus();
+        }
+        @Override public int focusTraverseFirst(int[] t, int[] f) {
+            return surface.focusTraverse(0, NvRuntimeAbi.FOCUS_DIR_FIRST, NvRuntimeAbi.FOCUS_TRAVERSE_SCROLL_INTO_VIEW, t, f);
+        }
     }
 
     void clear() {
@@ -217,6 +239,7 @@ final class NvOverlayLayer {
         modal = 0;
         closeTarget = 0;
         overlayFocus.clear();
+        focusHost.unbind();
         setInert(contentRoot, false);
     }
 
@@ -228,13 +251,6 @@ final class NvOverlayLayer {
             ((ViewGroup) v).setDescendantFocusability(inert
                     ? ViewGroup.FOCUS_BLOCK_DESCENDANTS : ViewGroup.FOCUS_AFTER_DESCENDANTS);
         }
-    }
-
-    private static boolean isWithin(View v, View ancestor) {
-        for (ViewParent p = v.getParent(); p != null; p = p.getParent()) {
-            if (p == ancestor) return true;
-        }
-        return false;
     }
 
     /**

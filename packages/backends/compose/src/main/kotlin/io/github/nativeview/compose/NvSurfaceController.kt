@@ -130,7 +130,14 @@ class NvSurfaceController(
 
     init {
         host.setFrameListener { reader, resources ->
-            val focusedBefore = focusedNodeId
+            val epochChanged = scene.sceneEpoch != 0 && reader.sceneEpoch() != scene.sceneEpoch
+            val focusedBefore = if (epochChanged) {
+                overlayFocus.clear()
+                focusedNodeId = 0
+                0
+            } else {
+                focusedNodeId
+            }
             NvSceneCapture.capture(reader, resources, scene, components)
             overlayFocus.settleHost(reader, focusedBefore, overlayFocusHost)
             if (focusedNodeId != 0) {
@@ -139,6 +146,11 @@ class NvSurfaceController(
             }
         }
         host.setAfterFrameListener { overlayFocus.completePendingTrap(overlayFocusHost) }
+    }
+
+    private fun resetOverlayFocus() {
+        overlayFocus.clear()
+        focusedNodeId = 0
     }
 
     private fun setFocusedNode(next: Int) {
@@ -198,6 +210,7 @@ class NvSurfaceController(
             error = "start failed ($st): ${host.lastError}"
             return false
         }
+        resetOverlayFocus()
         error = null
         host.render()
         return true
@@ -448,6 +461,7 @@ class NvSurfaceController(
             error = "restoreState failed ($st): ${host.lastError}"
             return false
         }
+        resetOverlayFocus()
         error = null
         host.render()
         return true
@@ -459,6 +473,7 @@ class NvSurfaceController(
     fun restoreStateFile(path: String, schemaVersion: Int): Boolean {
         val st = host.restoreStateFile(path, schemaVersion)
         if (st != NvRuntimeAbi.STATUS_OK) return false
+        resetOverlayFocus()
         host.render()
         return true
     }
@@ -471,6 +486,7 @@ class NvSurfaceController(
     fun bootFrame0File(path: String, appBuildId: Long = 0L, envHash: Long = 0L): Boolean {
         val st = host.bootFrame0File(path, appBuildId, envHash)
         if (st != NvRuntimeAbi.STATUS_OK) return false
+        resetOverlayFocus()
         error = null
         host.render()
         return true
@@ -479,6 +495,7 @@ class NvSurfaceController(
     fun bootFrame0Bytes(envelope: ByteArray, appBuildId: Long = 0L, envHash: Long = 0L): Boolean {
         val st = host.bootFrame0Bytes(envelope, appBuildId, envHash)
         if (st != NvRuntimeAbi.STATUS_OK) return false
+        resetOverlayFocus()
         error = null
         host.render()
         return true
@@ -549,6 +566,7 @@ class NvSurfaceController(
         if (closed) return
         onEvent = null
         closed = true
+        resetOverlayFocus()
         host.close()
     }
 

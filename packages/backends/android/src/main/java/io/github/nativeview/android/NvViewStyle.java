@@ -29,6 +29,7 @@ import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.RadioButton;
@@ -65,8 +66,6 @@ final class NvViewStyle {
         boolean textSelectable;
         /** True when {@link #applyAccessibility} last applied a non-empty {@code Accessibility.LABEL}. */
         boolean hasA11yLabel;
-        boolean clipsOverflow;
-        final Rect clipRect = new Rect();
     }
 
     /**
@@ -81,7 +80,7 @@ final class NvViewStyle {
         final int row = s.rowOf(t.visual, index);
         final boolean paintView = view instanceof NvAndroidPaintView;
         if (row < 0) {
-            st.clipsOverflow = false;
+            if (view instanceof BoxFrameLayout) ((BoxFrameLayout) view).setClipOverflow(false);
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
             clearBoxOutline(view, st);
             view.setAlpha(1f);
@@ -115,8 +114,11 @@ final class NvViewStyle {
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
         }
         applyBoxOutline(view, st, outline, outlineWidth, outlineOffset, radius, density);
-        st.clipsOverflow = v.u32(row, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
-                || v.u32(row, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE;
+        if (view instanceof BoxFrameLayout) {
+            final boolean clipsOverflow = v.u32(row, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
+                    || v.u32(row, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE;
+            ((BoxFrameLayout) view).setClipOverflow(clipsOverflow);
+        }
         view.setAlpha(Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f))));
         view.setTranslationZ(v.i32(row, NvTables.Visual.Z_INDEX) * density);
         // GONE for display:none / closed Overlay; INVISIBLE keeps space for visibility:hidden.
@@ -138,6 +140,7 @@ final class NvViewStyle {
             st.outline.detach();
             view.getOverlay().remove(st.outline);
             st.outline = null;
+            if (view instanceof BoxFrameLayout && view.getBackground() == null) view.setWillNotDraw(true);
         }
     }
 
@@ -151,6 +154,8 @@ final class NvViewStyle {
         if (st.outline == null) {
             st.outline = new OutlineDrawable(view);
             view.getOverlay().add(st.outline);
+            // ViewGroup defaults to WILL_NOT_DRAW, skipping onDrawForeground (ViewOverlay) on transparent boxes.
+            if (view instanceof ViewGroup) view.setWillNotDraw(false);
         }
         st.outline.update(Rgba.toArgb(outlineRgba), outlineWidthDp * density, outlineOffsetDp * density, radiusDp * density);
     }
@@ -450,26 +455,60 @@ final class NvViewStyle {
         }
     }
 
-    private static void drawViewportClipped(View v, Canvas c, Runnable drawSuper) {
-        final int s = c.save();
-        c.clipRect(v.getScrollX(), v.getScrollY(), v.getScrollX() + v.getWidth(), v.getScrollY() + v.getHeight());
-        drawSuper.run();
-        c.restoreToCount(s);
+    /**
+     * Container {@link FrameLayout} that clips child drawing to its viewport box in
+     * {@link #dispatchDraw} when {@code overflow != VISIBLE}, leaving {@link View#getOverlay()}
+     * ({@link OutlineDrawable} focus rings) unclipped and avoiding per-frame {@code getClipBounds}
+     * allocations.
+     */
+    static final class BoxFrameLayout extends FrameLayout {
+        private boolean clipOverflow;
+
+        BoxFrameLayout(Context context) {
+            super(context);
+            setClipChildren(false);
+        }
+
+        void setClipOverflow(boolean clip) {
+            if (clipOverflow != clip) {
+                clipOverflow = clip;
+                invalidate();
+            }
+        }
+
+        boolean clipsOverflow() { return clipOverflow; }
+
+        @Override
+        protected void dispatchDraw(Canvas c) {
+            if (!clipOverflow) {
+                super.dispatchDraw(c);
+                return;
+            }
+            final int s = c.save();
+            c.clipRect(getScrollX(), getScrollY(), getScrollX() + getWidth(), getScrollY() + getHeight());
+            try { super.dispatchDraw(c); } finally { c.restoreToCount(s); }
+        }
     }
 
-    /** ScrollView that clips to its viewport box even under a {@code setClipChildren(false)} parent. */
+    static BoxFrameLayout newBoxView(Context context) { return new BoxFrameLayout(context); }
+
+    /** ScrollView that clips child drawing to its viewport box even under a {@code setClipChildren(false)} parent, without clipping {@link View#getOverlay()}. */
     static ScrollView newScrollView(Context context) {
         return new ScrollView(context) {
-            @Override public void draw(Canvas c) {
-                drawViewportClipped(this, c, () -> super.draw(c));
+            @Override protected void dispatchDraw(Canvas c) {
+                final int s = c.save();
+                c.clipRect(getScrollX(), getScrollY(), getScrollX() + getWidth(), getScrollY() + getHeight());
+                try { super.dispatchDraw(c); } finally { c.restoreToCount(s); }
             }
         };
     }
 
     static HorizontalScrollView newHorizontalScrollView(Context context) {
         return new HorizontalScrollView(context) {
-            @Override public void draw(Canvas c) {
-                drawViewportClipped(this, c, () -> super.draw(c));
+            @Override protected void dispatchDraw(Canvas c) {
+                final int s = c.save();
+                c.clipRect(getScrollX(), getScrollY(), getScrollX() + getWidth(), getScrollY() + getHeight());
+                try { super.dispatchDraw(c); } finally { c.restoreToCount(s); }
             }
         };
     }

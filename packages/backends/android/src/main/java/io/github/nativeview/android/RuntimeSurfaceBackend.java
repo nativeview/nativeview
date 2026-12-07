@@ -1,16 +1,55 @@
 package io.github.nativeview.android;
 
+import android.content.Context;
+import android.os.Handler;
+import android.util.DisplayMetrics;
+import io.github.nativeview.host.FrameScheduler;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.RuntimeSurface;
 import io.github.nativeview.host.SurfaceMeasure;
 import java.nio.ByteBuffer;
+import java.util.concurrent.Executor;
 
 /** Production {@link NvAndroidViewSurface.SurfaceBackend} backed directly by {@link RuntimeSurface}. */
 final class RuntimeSurfaceBackend implements NvAndroidViewSurface.SurfaceBackend {
+    private static final float DEFAULT_WIDTH_DP = 412f;
+    private static final float DEFAULT_HEIGHT_DP = 915f;
+    private static volatile boolean nativeLoaded;
+
     private final RuntimeSurface surface;
 
     RuntimeSurfaceBackend(RuntimeSurface surface) { this.surface = surface; }
+
+    static NvAndroidViewSurface.SurfaceBackend createNative(Context context, int surfaceId, Handler mainHandler) {
+        ensureNativeLoaded();
+        final float d = readDensity(context);
+        final DisplayMetrics metrics = context != null && context.getResources() != null
+                ? context.getResources().getDisplayMetrics() : null;
+        final float widthDp = metrics != null && metrics.widthPixels > 0 ? metrics.widthPixels / d : DEFAULT_WIDTH_DP;
+        final float heightDp = metrics != null && metrics.heightPixels > 0 ? metrics.heightPixels / d : DEFAULT_HEIGHT_DP;
+        final Executor ownerThread = mainHandler::post;
+        final int id = surfaceId > 0 ? surfaceId : 1;
+        final FrameScheduler scheduler = new NvAndroidFrameScheduler(mainHandler);
+        return new RuntimeSurfaceBackend(new RuntimeSurface(id, widthDp, heightDp, d, ownerThread, scheduler));
+    }
+
+    private static void ensureNativeLoaded() {
+        if (nativeLoaded) return;
+        synchronized (RuntimeSurfaceBackend.class) {
+            if (!nativeLoaded) {
+                System.loadLibrary("nv_android_shell");
+                nativeLoaded = true;
+            }
+        }
+    }
+
+    static float readDensity(Context context) {
+        final DisplayMetrics metrics = context != null && context.getResources() != null
+                ? context.getResources().getDisplayMetrics() : null;
+        final float d = metrics != null ? metrics.density : 1f;
+        return Float.isFinite(d) && d > 0f ? d : 1f;
+    }
 
     @Override
     public void setFrameListener(FrameListener l) {

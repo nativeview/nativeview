@@ -366,6 +366,65 @@ class NvTopLayerPortalComposeTest {
         assertEquals(outerBtn, blur.node(0))
     }
 
+    @Test
+    fun sceneEpochAndLifecycleResetsClearOverlayFocus() {
+        val sent = ArrayList<ByteArray>()
+        var epoch = 1
+        var frame = 1L
+        var modalOpen = false
+        val opener = (1 shl 24) or 2
+        val modalBtn = (1 shl 24) or 4
+        val ctrl = NvSurfaceController(
+            fakeHost(
+                sent,
+                focusTraverseFn = { _, _, _ -> if (modalOpen) modalBtn to 0 else 0 to 0 },
+            ) {
+                val s = TestScene(capacity = 8, frameId = frame++, epoch = epoch)
+                    .node(1, 0, 0f, 0f, 400f, 300f)
+                    .node(2, 1, 10f, 10f, 80f, 30f)
+                    .node(3, 1, 40f, 40f, 200f, 120f)
+                    .node(4, 3, 50f, 50f, 80f, 30f)
+                    .focusable(2).focusable(4)
+                if (modalOpen) {
+                    s.overlay(3, 40f, 40f, 200f, 120f, NvRuntimeAbi.OVERLAY_FLAG_MODAL, 1)
+                        .facts(closeTarget = 3, topmostModal = 3)
+                }
+                s
+            },
+        )
+        // Epoch 1: focus opener, open modal (records opener).
+        ctrl.render()
+        ctrl.focusChanged(opener, true)
+        assertEquals(opener, ctrl.focusedNodeId)
+        modalOpen = true
+        ctrl.render()
+        assertEquals(modalBtn, ctrl.focusedNodeId)
+
+        // Epoch 2 starts with modal already open: epoch change must clear epoch-1 opener so closing blurs to 0.
+        epoch = 2
+        frame = 1L
+        ctrl.render()
+        assertEquals(modalBtn, ctrl.focusedNodeId)
+        modalOpen = false
+        ctrl.render()
+        assertEquals(0, ctrl.focusedNodeId, "epoch change must clear stale opener from previous epoch")
+
+        // Lifecycle resets (start, restoreState, bootFrame0Bytes, close) also clear focused/overlay state.
+        modalOpen = false
+        ctrl.focusChanged(opener, true)
+        assertTrue(ctrl.start(NvSource.App("libdummy.so")))
+        assertEquals(0, ctrl.focusedNodeId, "start() resets focus/overlay state")
+        ctrl.focusChanged(opener, true)
+        assertTrue(ctrl.restoreState(byteArrayOf(1)))
+        assertEquals(0, ctrl.focusedNodeId, "restoreState() resets focus/overlay state")
+        ctrl.focusChanged(opener, true)
+        assertTrue(ctrl.bootFrame0Bytes(byteArrayOf(1)))
+        assertEquals(0, ctrl.focusedNodeId, "bootFrame0Bytes() resets focus/overlay state")
+        ctrl.focusChanged(opener, true)
+        ctrl.close()
+        assertEquals(0, ctrl.focusedNodeId, "close() resets focus/overlay state")
+    }
+
     private fun fakeHost(
         sent: MutableList<ByteArray>,
         hit: () -> Long = { 0L },

@@ -95,4 +95,48 @@ void main() {
     expect(c.focusedNodeId, 0, reason: 'closing modal whose opener was removed blurs');
     expect(seen.any((e) => e.interaction == NvInteractionEvent.blur && e.nodeId == outerBtn), isTrue);
   });
+
+  testWidgets('submitFrame handles listener disposal, post-dispose calls, and re-entrant overlay updates cleanly', (tester) async {
+    final (frames, ids) = _modalFocusFixture();
+    final opener = ids['opener']!;
+    final outerBtn = ids['outer_btn']!;
+    final innerBtn = ids['inner_btn']!;
+
+    // 1. Re-entrant submitFrame inside a focusedNode listener updates overlays and emits a single notifyListeners().
+    var notifies = 0;
+    c.addListener(() => notifies++);
+    c.submitFrame(frames[0]);
+    c.reportFocus(opener, focused: true);
+    notifies = 0;
+
+    var injectedNested = false;
+    void onFocusChanged() {
+      if (!injectedNested && c.focusedNodeId == outerBtn) {
+        injectedNested = true;
+        c.submitFrame(frames[2]); // re-entrantly opens nested modal while settling outer modal!
+      }
+    }
+
+    c.focusedNode.addListener(onFocusChanged);
+    c.submitFrame(frames[1]);
+    c.focusedNode.removeListener(onFocusChanged);
+    expect(injectedNested, isTrue);
+    expect(c.focusedNodeId, innerBtn, reason: 're-entrant frame opening nested modal settles into innerBtn');
+    expect(notifies, 1, reason: 'nested _absorbFrame coalesces into a single notifyListeners()');
+
+    // Closing nested modal still restores outerBtn because re-entrant update was not dropped!
+    c.submitFrame(frames[3]);
+    expect(c.focusedNodeId, outerBtn, reason: 're-entrant modal opener preserved on stack');
+
+    // 2. Disposing controller inside an event listener mid-_absorbFrame skips withTree() and notifyListeners() cleanly.
+    c.onEvent = (ev) {
+      seen.add(ev);
+      if (!c.isDisposed) c.dispose();
+    };
+    expect(() => c.submitFrame(frames[6]), returnsNormally);
+    expect(c.isDisposed, isTrue);
+
+    // 3. submitFrame after dispose is a safe no-op.
+    expect(() => c.submitFrame(frames[0]), returnsNormally);
+  });
 }

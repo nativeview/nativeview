@@ -84,6 +84,9 @@ public final class OverlayFocusRestore {
     private int focusModal;
     private int pendingTrapModal;
     private boolean settlingFocus;
+    private boolean deferredSettlePending;
+    private long deferredStep;
+    private int deferredModal;
     private final int[] targetOut = new int[1];
     private final int[] flagsOut = new int[1];
     private final SceneTree sceneTree = new SceneTree();
@@ -113,72 +116,114 @@ public final class OverlayFocusRestore {
         pending = false;
         focusModal = 0;
         pendingTrapModal = 0;
+        deferredSettlePending = false;
+        deferredStep = 0L;
+        deferredModal = 0;
     }
 
     /**
      * Runs {@link #update} + {@link #settle} and applies Restore / Blur / Trap through {@code host}
      * (matching C++ {@code nv::host::settle_overlay_focus}); defers the modal trap when
      * {@code focusTraverseFirst} returns {@code STATUS_BUSY} until {@link #completePendingTrap}.
+     * Re-entrant calls still update the overlay stack and enqueue their settled step for the
+     * outermost settle/trap loop.
      */
     public void settleHost(SceneReader scene, int focusedBeforeSync, FocusHost host) {
-        if (settlingFocus) return;
+        final OverlaySlab ov = scene.overlays();
+        update(ov, focusedBeforeSync);
+        final int nextModal = ov.topmostModal();
+        final long step = settle(scene, host.focusedNode());
+        if (settlingFocus) {
+            // SceneReader is only attached for this callback: capture the settled step now so the
+            // outermost loop applies it once focusNode/clearFocus unwinds without stack recursion.
+            deferredStep = step;
+            deferredModal = nextModal;
+            deferredSettlePending = true;
+            return;
+        }
         settlingFocus = true;
         pendingTrapModal = 0;
         try {
-            final OverlaySlab ov = scene.overlays();
-            update(ov, focusedBeforeSync);
-            final int focusedNow = host.focusedNode();
-            final long step = settle(scene, focusedNow);
-            final int nextModal = ov.topmostModal();
-            final boolean modalChanged = nextModal != focusModal;
-            focusModal = nextModal;
-            switch (stepAction(step)) {
-                case ACTION_RESTORE:
-                    host.focusNode(stepNode(step));
-                    return;
-                case ACTION_BLUR:
-                    host.clearFocus();
-                    return;
-                case ACTION_TRAP:
-                    if (!modalChanged && focusedNow == 0) return;
-                    trapInModal(scene, nextModal, host);
-                    return;
-                default:
-                    return;
+            applySettledStep(scene, step, nextModal, host);
+            drainDeferredSettles(host);
+        } finally {
+            settlingFocus = false;
+        }
+    }
+
+    /** Completes a modal trap deferred while {@code RuntimeSurface.inFrame} was active, plus any re-entrant settles. */
+    public void completePendingTrap(FocusHost host) {
+        if (settlingFocus || (pendingTrapModal == 0 && !deferredSettlePending)) return;
+        settlingFocus = true;
+        try {
+            for (int hops = 0; hops < 8 && (pendingTrapModal != 0 || deferredSettlePending); hops++) {
+                if (deferredSettlePending) {
+                    drainDeferredSettles(host);
+                } else {
+                    final int modal = pendingTrapModal;
+                    pendingTrapModal = 0;
+                    if (!trapInModal(null, modal, host)) break;  // still STATUS_BUSY
+                }
             }
         } finally {
             settlingFocus = false;
         }
     }
 
-    /** Completes a modal trap deferred while {@code RuntimeSurface.inFrame} was active. */
-    public void completePendingTrap(FocusHost host) {
-        final int modal = pendingTrapModal;
-        if (modal == 0 || settlingFocus) return;
-        pendingTrapModal = 0;
-        settlingFocus = true;
-        try {
-            trapInModal(null, modal, host);
-        } finally {
-            settlingFocus = false;
+    private void drainDeferredSettles(FocusHost host) {
+        for (int hops = 0; deferredSettlePending && hops < 8; hops++) {
+            final long step = deferredStep;
+            final int nextModal = deferredModal;
+            deferredSettlePending = false;
+            applySettledStep(null, step, nextModal, host);
+        }
+        deferredSettlePending = false;
+    }
+
+    private void applySettledStep(SceneReader scene, long step, int nextModal, FocusHost host) {
+        final int focusedNow = host.focusedNode();
+        final boolean modalChanged = nextModal != focusModal;
+        focusModal = nextModal;
+        switch (stepAction(step)) {
+            case ACTION_RESTORE:
+                if (host.focusNode(stepNode(step))) return;
+                // Live opener refused focus (disabled/hidden/unfocusable): trap into any remaining
+                // active modal, else clear focus so it never stays inside a closed overlay.
+                if (nextModal != 0) {
+                    trapInModal(scene, nextModal, host);
+                } else if (host.focusedNode() != 0) {
+                    host.clearFocus();
+                }
+                return;
+            case ACTION_BLUR:
+                host.clearFocus();
+                return;
+            case ACTION_TRAP:
+                if (!modalChanged && focusedNow == 0) return;
+                trapInModal(scene, nextModal, host);
+                return;
+            default:
+                return;
         }
     }
 
-    private void trapInModal(SceneReader scene, int modal, FocusHost host) {
+    /** Returns {@code false} when {@code STATUS_BUSY} re-armed {@link #pendingTrapModal}. */
+    private boolean trapInModal(SceneReader scene, int modal, FocusHost host) {
         targetOut[0] = 0;
         flagsOut[0] = 0;
         final int st = host.focusTraverseFirst(targetOut, flagsOut);
         if (st == io.github.nativeview.host.generated.NvRuntimeAbi.STATUS_BUSY) {
             pendingTrapModal = modal;
             clearIfInactive(scene, host);
-            return;
+            return false;
         }
         int target = st == io.github.nativeview.host.generated.NvRuntimeAbi.STATUS_OK ? targetOut[0] : 0;
         if (st == io.github.nativeview.host.generated.NvRuntimeAbi.STATUS_UNSUPPORTED && scene != null) {
             target = firstFocusableInActiveLayer(scene);
         }
-        if (target != 0 && host.focusNode(target)) return;
+        if (target != 0 && host.focusNode(target)) return true;
         clearIfInactive(scene, host);
+        return true;
     }
 
     private void clearIfInactive(SceneReader scene, FocusHost host) {

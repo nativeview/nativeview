@@ -528,4 +528,68 @@ class NvSceneRendererTest : RendererTestBase() {
         assertEquals(null, state.outline)
     }
 
+    @Test
+    fun overflowHiddenClipsChildWithoutClippingOuterOutline() {
+        val s = TestScene(capacity = 4, frameId = 1L)
+            .node(1, 0, 0f, 0f, 200f, 200f)
+            .node(2, 1, 20f, 20f, 100f, 60f) // overflow: hidden + red outer outline
+            .node(3, 2, 20f, 60f, 100f, 60f) // child extends 40px below container (y=60..120 vs container y=20..80)
+        val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+        s.set(vis, 2, NvTables.Visual.OVERFLOW_X, NvTables.Values.Overflow.HIDDEN)
+            .set(vis, 2, NvTables.Visual.OVERFLOW_Y, NvTables.Values.Overflow.HIDDEN)
+            .set(vis, 2, NvTables.Visual.OUTLINE_COLOR, 0xFF0000FF.toInt()) // red (RGBA)
+            .set(vis, 2, NvTables.Visual.OUTLINE_WIDTH, 4f)
+            .set(vis, 2, NvTables.Visual.OUTLINE_OFFSET, 2f)
+            .set(vis, 2, NvTables.Visual.OPACITY, 1f)
+        s.set(vis, 3, NvTables.Visual.BACKGROUND, 0xFF00FF00.toInt()) // green (packed r|g<<8|b<<16|a<<24)
+            .set(vis, 3, NvTables.Visual.OPACITY, 1f)
+        apply(s)
+        layout(root, 200, 200)
+
+        val container = view(s, 2)
+        assertEquals("overflow clipping must not use View.setClipBounds", null, container.clipBounds)
+
+        val bmp = android.graphics.Bitmap.createBitmap(200, 200, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.WHITE)
+        root.draw(android.graphics.Canvas(bmp))
+
+        assertEquals("visible child inside container renders green", android.graphics.Color.GREEN, bmp.getPixel(50, 70))
+        assertEquals("overflowing child below container is clipped", android.graphics.Color.WHITE, bmp.getPixel(50, 100))
+        // Outline sits at offset=2, width=4 outside container left edge x=20 -> stroke covers x=14..18.
+        assertEquals("outer ViewOverlay outline is NOT clipped by overflow:hidden", android.graphics.Color.RED, bmp.getPixel(16, 50))
+    }
+
+    @Test
+    fun sceneEpochChangeClearsStaleFocusedBeforeOpener() {
+        // Epoch 1: node 2 is focused.
+        val e1 = TestScene(capacity = 6, frameId = 1L, epoch = 1)
+            .node(1, 0, 0f, 0f, 300f, 200f)
+            .node(2, 1, 10f, 10f, 80f, 30f)
+            .focusable(2)
+        apply(e1)
+        assertTrue(renderer.focusNode(e1.id(2)))
+        assertEquals(e1.id(2), renderer.nodeIdOf(root.findFocus()))
+
+        // Epoch 2 opens a modal immediately (node 2 also exists in epoch 2, but epoch 1's focus must NOT be its opener).
+        val e2Open = TestScene(capacity = 6, frameId = 1L, epoch = 2)
+            .node(1, 0, 0f, 0f, 300f, 200f)
+            .node(2, 1, 10f, 10f, 80f, 30f)
+            .node(3, 1, 40f, 40f, 200f, 120f)
+            .node(4, 3, 50f, 50f, 80f, 30f)
+            .focusable(2).focusable(4)
+            .overlay(3, 40f, 40f, 200f, 120f, io.github.nativeview.host.generated.NvRuntimeAbi.OVERLAY_FLAG_MODAL, 1)
+            .facts(closeTarget = 3, topmostModal = 3)
+        apply(e2Open)
+        renderer.afterFrame(host)
+        assertEquals(e2Open.id(4), renderer.nodeIdOf(root.findFocus()))
+
+        // Closing the epoch-2 modal must blur to 0, NOT restore stale epoch-1 node 2!
+        val e2Closed = TestScene(capacity = 6, frameId = 2L, epoch = 2)
+            .node(1, 0, 0f, 0f, 300f, 200f)
+            .node(2, 1, 10f, 10f, 80f, 30f)
+            .focusable(2)
+        apply(e2Closed)
+        assertEquals("stale epoch-1 focus must never become epoch-2 modal opener", 0, renderer.nodeIdOf(root.findFocus()))
+    }
+
 }

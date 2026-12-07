@@ -15,7 +15,6 @@ import io.github.nativeview.host.AndroidKeys;
 import io.github.nativeview.host.BinCodecException;
 import io.github.nativeview.host.EventRingReader;
 import io.github.nativeview.host.FrameHost;
-import io.github.nativeview.host.FrameScheduler;
 import io.github.nativeview.host.KeySend;
 import io.github.nativeview.host.NativeRuntime;
 import io.github.nativeview.host.RuntimeSurface;
@@ -24,7 +23,6 @@ import io.github.nativeview.host.SurfaceMeasure;
 import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 
-import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -90,12 +88,9 @@ public final class NvAndroidViewSurface extends FrameLayout {
         void close();
     }
 
-    private static final float DEFAULT_WIDTH_DP = 412f;
-    private static final float DEFAULT_HEIGHT_DP = 915f;
     /** Clamped to {@link View#MEASURED_SIZE_MASK} (24-bit measured size, also safely within 30-bit MeasureSpec). */
     private static final int MAX_MEASURE_PX = MEASURED_SIZE_MASK;
     private static final AtomicInteger NEXT_SURFACE_ID = new AtomicInteger(1);
-    private static volatile boolean nativeLoaded;
 
     private final Handler main;
     private final int surfaceId;
@@ -138,7 +133,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     }
 
     private NvAndroidViewSurface(Context context, int surfaceId, Handler mainHandler, NvAndroidComponentRegistry components) {
-        this(context, surfaceId, mainHandler, createNativeBackend(context, surfaceId, mainHandler), components);
+        this(context, surfaceId, mainHandler, RuntimeSurfaceBackend.createNative(context, surfaceId, mainHandler), components);
     }
 
     /** Test-injectable constructor avoiding native {@code System.loadLibrary} under Robolectric. */
@@ -156,7 +151,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         this.main = mainHandler;
         this.surfaceId = surfaceId > 0 ? surfaceId : 1;
         this.backend = backend;
-        this.density = readDensity(context);
+        this.density = RuntimeSurfaceBackend.readDensity(context);
         this.renderer = new NvSceneRenderer(context, this, density, components);
         this.back = new NvBackCloseRequest(context, (down, code, flags) -> sendKey(down, code, 0, flags));
         this.insetsBridge = new NvWindowInsetsBridge(this, density, (serviceId, eventId, payload) -> {
@@ -180,36 +175,6 @@ public final class NvAndroidViewSurface extends FrameLayout {
                     vc.getScaledMinimumFlingVelocity() / density);
         }
         backend.setIntrinsicSizeInvalidatedListener(this::scheduleIntrinsicLayout);
-    }
-
-    private static SurfaceBackend createNativeBackend(Context context, int surfaceId, Handler mainHandler) {
-        ensureNativeLoaded();
-        final float d = readDensity(context);
-        final DisplayMetrics metrics = context != null && context.getResources() != null
-                ? context.getResources().getDisplayMetrics() : null;
-        final float widthDp = metrics != null && metrics.widthPixels > 0 ? metrics.widthPixels / d : DEFAULT_WIDTH_DP;
-        final float heightDp = metrics != null && metrics.heightPixels > 0 ? metrics.heightPixels / d : DEFAULT_HEIGHT_DP;
-        final Executor ownerThread = mainHandler::post;
-        final int id = surfaceId > 0 ? surfaceId : 1;
-        final FrameScheduler scheduler = new NvAndroidFrameScheduler(mainHandler);
-        return new RuntimeSurfaceBackend(new RuntimeSurface(id, widthDp, heightDp, d, ownerThread, scheduler));
-    }
-
-    private static void ensureNativeLoaded() {
-        if (nativeLoaded) return;
-        synchronized (NvAndroidViewSurface.class) {
-            if (!nativeLoaded) {
-                System.loadLibrary("nv_android_shell");
-                nativeLoaded = true;
-            }
-        }
-    }
-
-    private static float readDensity(Context context) {
-        final DisplayMetrics metrics = context != null && context.getResources() != null
-                ? context.getResources().getDisplayMetrics() : null;
-        final float d = metrics != null ? metrics.density : 1f;
-        return Float.isFinite(d) && d > 0f ? d : 1f;
     }
 
     public int getSurfaceId() { return surfaceId; }
@@ -491,7 +456,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         final DisplayMetrics metrics = getResources() != null ? getResources().getDisplayMetrics() : null;
         final float nextDensity = (newConfig != null && newConfig.densityDpi > 0)
                 ? (newConfig.densityDpi / (float) DisplayMetrics.DENSITY_DEFAULT)
-                : readDensity(getContext());
+                : RuntimeSurfaceBackend.readDensity(getContext());
         final boolean densityChanged =
                 Float.isFinite(nextDensity) && nextDensity > 0f && Math.abs(nextDensity - density) > 1e-4f;
         if (densityChanged) {
