@@ -17,6 +17,8 @@
 //! - [`codec`]: deterministic binary cache encoding/decoding protected by a 64-bit `XXH64`
 //!   checksum ([`nativeview_hash::xxh64`]).
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
 pub mod adjacency;
 pub mod bundle;
 pub mod codec;

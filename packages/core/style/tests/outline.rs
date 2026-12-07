@@ -7,10 +7,9 @@ use nativeview_style::{
 };
 use nativeview_tables::tables::{register_core_tables, OutlineOuterBox, Visual, outline_outset_extent};
 use nativeview_tables::StylePatchExt;
-use nativeview_test_support::{count_allocs, CountingAlloc};
+use nativeview_test_support::count_allocs;
 
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
+nativeview_test_support::install_counting_allocator!();
 
 #[test]
 fn outline_apply_merge_override_and_clear_roundtrip() {

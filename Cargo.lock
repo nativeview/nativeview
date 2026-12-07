@@ -3831,6 +3831,7 @@ name = "nativeview-gpu-canvas"
 version = "0.1.0-rc.1"
 dependencies = [
  "bytemuck",
+ "criterion",
  "futures-lite",
  "nativeview-graph-layout",
  "nativeview-hash",

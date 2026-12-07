@@ -5,7 +5,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 
 nv_define_os_module(
   NAME haptics
-  WIN_SOURCES            windows/core.c windows/NvHapticsWin.cpp
+  WIN_SOURCES            windows/core.c windows/Core.cpp
   APPLE_SOURCES          apple/Sources/NativeViewHapticsAppleCore/core.m apple/Core.mm
   APPLE_PRIVATE_INCLUDES apple/Sources/NativeViewHapticsAppleCore/include
   APPLE_FRAMEWORKS_IOS   UIKit

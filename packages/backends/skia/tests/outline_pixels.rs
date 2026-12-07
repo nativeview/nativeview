@@ -13,10 +13,9 @@ use nativeview_tables::tables::{
     register_core_tables, Interaction, Layout, Overflow, StateRules, Visual,
 };
 use nativeview_tables::StylePatchExt;
-use nativeview_test_support::{count_allocs, CountingAlloc};
+use nativeview_test_support::count_allocs;
 
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
+nativeview_test_support::install_counting_allocator!();
 
 fn make_backend(vw: f32, vh: f32) -> SkiaBackend<nativeview_layout::TaffyStoreLayout> {
     let mut backend = SkiaBackend::with_layout_and_text_engine(

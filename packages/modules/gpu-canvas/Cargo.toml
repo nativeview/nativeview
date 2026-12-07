@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "wgpu", "canvas", "2d", "sdf"]
 categories = ["graphics", "rendering", "gui"]
-include = ["Cargo.toml", "README.md", "src/**", "tests/**"]
+include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
 [features]
 default = ["wgpu-renderer"]
@@ -28,7 +28,12 @@ nativeview-graph-layout = { workspace = true, optional = true }
 nativeview-graph-layout = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
 futures-lite = "2"
+
+[[bench]]
+name = "bench"
+harness = false
 
 [lints]
 workspace = true
