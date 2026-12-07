@@ -147,6 +147,9 @@ pub use components::{
     fuzzy_score, CommandItem, CommandPaletteAction, CommandPaletteState, COMMAND_PALETTE_PAGE_STEP,
 };
 #[cfg(feature = "virtual-list")]
+pub use components::TreeView;
+pub use components::{TreeKeyAction, TreeNode, TreeViewState, VisibleTreeRow};
+#[cfg(feature = "virtual-list")]
 pub use components::{
     columns_for_width, compute_sticky_header, resolve_grid_row_heights, FenwickHeightTree,
     HeightsRevision, RowHeights, ScrollAlign, StickyHeaderState, VirtualGrid, VirtualGridSlice,
@@ -268,6 +271,9 @@ pub mod prelude {
         fuzzy_score, CommandItem, CommandPaletteAction, CommandPaletteState,
         COMMAND_PALETTE_PAGE_STEP,
     };
+    #[cfg(feature = "virtual-list")]
+    pub use crate::components::TreeView;
+    pub use crate::components::{TreeKeyAction, TreeNode, TreeViewState, VisibleTreeRow};
     #[cfg(feature = "virtual-list")]
     pub use crate::components::{
         columns_for_width, compute_sticky_header, resolve_grid_row_heights, FenwickHeightTree,

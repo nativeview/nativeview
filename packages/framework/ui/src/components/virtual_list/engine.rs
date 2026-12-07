@@ -30,7 +30,7 @@ fn next_variable_revision_id() -> u64 {
 
 /// Sanitizes a viewport or extent value: non-finite or `<= 0.0` maps to `0.0`.
 #[inline]
-pub(super) fn sanitize_extent(value: f64) -> f64 {
+pub(crate) fn sanitize_extent(value: f64) -> f64 {
     if value.is_finite() && value > 0.0 {
         value
     } else {
@@ -40,7 +40,7 @@ pub(super) fn sanitize_extent(value: f64) -> f64 {
 
 /// Clamps a raw scroll offset to `[0.0, max(0.0, total_height - sanitize_extent(viewport_height))]`.
 #[inline]
-pub(super) fn clamp_scroll(raw_offset: f64, total_height: u64, viewport_height: f64) -> f64 {
+pub(crate) fn clamp_scroll(raw_offset: f64, total_height: u64, viewport_height: f64) -> f64 {
     let vp = sanitize_extent(viewport_height);
     let max_scroll = ((total_height as f64) - vp).max(0.0);
     if !raw_offset.is_finite() || raw_offset <= 0.0 {

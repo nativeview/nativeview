@@ -41,9 +41,53 @@ use engine::{clamp_scroll, sanitize_extent};
 use state::compute_handle_key;
 
 #[inline]
-fn next_nonzero_seq(seq: u32) -> u32 {
+pub(crate) fn next_nonzero_seq(seq: u32) -> u32 {
     let next = seq.wrapping_add(1);
     if next == 0 { 1 } else { next }
+}
+
+pub(crate) use engine::{clamp_scroll as virtual_clamp_scroll, sanitize_extent as virtual_sanitize_extent};
+pub(crate) use state::compute_scroll_to_index as virtual_scroll_to_index;
+
+/// Shared fixed-viewport scroll container style used by virtualized widgets (`VirtualList`,
+/// `VirtualGrid`, `TreeView`) so dynamic-type text guards stay localized to `virtual_list`.
+pub(crate) fn virtual_viewport_style(vp: f64, extra: Option<&TypedStyle>) -> TypedStyle {
+    let theme = use_theme();
+    let base = TypedStyle::new()
+        .width_pct(100.0)
+        .height_px(vp.max(1.0) as f32)
+        .flex_col()
+        .surface(TypedSurfaceStyle {
+            background: theme.surface.base,
+            border_width: 1.0,
+            border_color: theme.border.default,
+            border_radius: theme.radius.md,
+            opacity: 1.0,
+            box_shadow: None,
+        });
+    base.merge_opt(extra)
+        .overflow_anchor(OverflowAnchor::None)
+}
+
+/// Shared virtual top/bottom spacer node backed by a reactive pixel height closure.
+pub(crate) fn virtual_spacer_node(test_id: String, height_fn: impl Fn() -> f32 + 'static) -> Node {
+    Node::new().test_id(test_id).style(move || {
+        TypedStyle::new()
+            .width_pct(100.0)
+            .height_px(height_fn())
+            .flex_shrink(0.0)
+    })
+}
+
+/// Shared base row geometry style for fixed-slot virtualized rows.
+#[inline]
+pub(crate) fn virtual_row_base_style(row_h: f32) -> TypedStyle {
+    TypedStyle::new()
+        .width_pct(100.0)
+        .height_px(row_h)
+        .flex_shrink(0.0)
+        .flex_row()
+        .align_items(FlexAlign::Center)
 }
 
 /// Non-reactive geometry sync snapshot tracked in a `StoredValue` so height/viewport change checks

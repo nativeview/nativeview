@@ -43,6 +43,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `UndoRedoStack<T>`, `CommandPalette`, Virtualized `TreeView` & `SetSemantics` (`nativeview-ui`, `nativeview-accessibility`)
+
+- **Tree ARIA roles & sparse `SetSemantics` (`packages/core/tables`, `packages/modules/accessibility{,/web}`)**:
+  - Added `AriaRole::Tree` / `AriaRole::TreeItem` (keeping `Accessibility` at 12 words) and sparse 2-word `SetSemantics` (`nv.set_semantics`: 1-based `pos_in_set`, `set_size`) projecting to AccessKit's 0-based `position_in_set` / `size_of_set` and Web SSR/DOM `aria-posinset` / `aria-setsize` (`SetSemanticsWebSystem`).
+- **First-class `UndoRedoStack<T>` & `use_undo_redo` (`packages/framework/ui/src/undo_redo.rs`)**:
+  - Consolidated and upgraded `UndoRedoStack<T>` with configurable `max_depth` (default `100`) and `max_coalesce_window_ms` (default `500 ms`), zero-alloc `u64` coalesce keys (`coalesce_key` via `const fn xxh64`), nested-safe transactions (`begin_transaction` / `commit_transaction` / `abort_transaction`), `clear_history`, and ring-eviction 0-alloc steady state (`CountingAlloc == 0`).
+  - Added `Copy` reactive `UndoRedoHandle<T>` (`use_undo_redo` / `use_undo_redo_with`) backed by `LocalSignal` + flat `Signal<u64>` revision and `Signal<bool>` `can_undo`/`can_redo`, plus IME-aware `match_undo_redo_key` / `handle_undo_redo_key` (`Cmd/Ctrl+Z`, `Cmd/Ctrl+Shift+Z`, `Ctrl+Y`), dogfooded in `examples/kitchen-sink`.
+- **Reusable virtualized `CommandPalette` & 0-alloc `fuzzy_score` (`packages/framework/ui/src/components/command_palette/`)**:
+  - Added 0-alloc ASCII case-insensitive `fuzzy_score` (prefix, word-boundary, camelCase, and subsequence scoring; unified `examples/studio-workspace` to re-export it), `CommandItem`, `CommandPaletteState`, and `CommandPalette` built on `Dialog` + `TextInput` (`AriaRole::ComboBox`, `aria-controls`, `aria-activedescendant`) + `VirtualList` (2,000+ commands in O(viewport) nodes, empty-state rendering, disabled-item skipping).
+- **Virtualized `TreeView` (`packages/framework/ui/src/components/tree_view/`)**:
+  - Added flat-projection `TreeViewState<K>` / `TreeNode<K>` / `VisibleTreeRow<K>` with full WAI-ARIA APG keyboard navigation (`ArrowDown`/`ArrowUp`/`ArrowRight`/`ArrowLeft`/`Home`/`End`/`*`/`Enter`/`Space`, 0-alloc steady-state cursor navigation) and `TreeView` built on `RowHeights` + `ForKeyed::range` rendering 100,000-node trees in O(viewport) nodes with `AriaRole::Tree`/`TreeItem`, `aria-expanded`, `aria-level`, and `SetSemantics` (`aria-posinset`/`aria-setsize`).
+- **Docs**: Marked `undo-redo-command-palette` done and updated `docking-splitpane-treeview` evidence in `docs/progress.json`.
+
+---
+
 ## Virtualized 2D Grids (`VirtualGrid`) & Sticky Pushing Section Headers (`nativeview-ui`)
 
 - **Virtualized 2D Grid (`packages/framework/ui/src/components/virtual_list/{grid_state,grid}.rs`)**:

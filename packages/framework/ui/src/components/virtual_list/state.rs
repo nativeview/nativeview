@@ -59,7 +59,7 @@ impl VirtualSlice {
 }
 
 /// Pure scroll-to-index calculation shared by [`VirtualListState`] and [`super::VirtualList`].
-pub(super) fn compute_scroll_to_index(
+pub(crate) fn compute_scroll_to_index(
     heights: &RowHeights,
     current_scroll: f64,
     viewport_height: f64,

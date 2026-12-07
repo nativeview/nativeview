@@ -1942,13 +1942,13 @@
                 "id": "docking-splitpane-treeview",
                 "name": "Docking Layouts, Nested SplitPane & Virtualized TreeView",
                 "status": "partial",
-                "evidence": "SplitPane shipped in nativeview-ui and dogfooded in studio-workspace; docking layouts and virtualized TreeView remain planned."
+                "evidence": "SplitPane and virtualized TreeView (O(viewport) 100k-node rendering, WAI-ARIA APG Tree/TreeItem + SetSemantics posinset/setsize, 0-alloc navigation) shipped in nativeview-ui; docking layouts remain open."
               },
               {
                 "id": "undo-redo-command-palette",
                 "name": "First-Class UndoRedoStack & Cmd+K Command Palette",
-                "status": "partial",
-                "evidence": "Cmd+K Command Palette shipped in nativeview-docs and studio-workspace; generic framework UndoRedoStack remains open."
+                "status": "done",
+                "evidence": "Bounded 0-alloc UndoRedoStack<T> + reactive use_undo_redo/UndoRedoHandle + IME-aware handle_undo_redo_key and virtualized CommandPalette + 0-alloc fuzzy_score shipped in nativeview-ui and unified with studio-workspace and kitchen-sink."
               },
               {
                 "id": "infinite-canvas-code-editor",

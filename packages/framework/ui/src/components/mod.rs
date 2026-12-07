@@ -16,6 +16,7 @@ pub mod primitives;
 pub mod roles;
 pub mod selection;
 pub mod table;
+pub mod tree_view;
 #[cfg(feature = "virtual-list")]
 pub mod virtual_list;
 
@@ -135,6 +136,9 @@ pub use toast::{
     use_toast, ToastController, ToastItem, ToastLive, ToastOptions, ToastProvider, ToastQueue,
     ToastVariant, ToastViewport,
 };
+#[cfg(feature = "virtual-list")]
+pub use tree_view::TreeView;
+pub use tree_view::{TreeKeyAction, TreeNode, TreeViewState, VisibleTreeRow};
 #[cfg(feature = "virtual-list")]
 pub use virtual_list::{
     columns_for_width, compute_sticky_header, resolve_grid_row_heights, FenwickHeightTree,
