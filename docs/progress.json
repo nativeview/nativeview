@@ -365,13 +365,13 @@
       },
       {
         "id": "http-web",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Browser wasm32 FetchTransport (inline JS + js-sys fetch, zero web-sys dep, AbortController timeout/drop abort, ReadableStream byte cap, redirect manual 302 rejection, Nv-Invalidate/Nv-Error-Kind parsing), BrowserClock, cancellation-safe sleep, and lifecycle hooks verified live in Headless Chrome CDP E2E."
       },
       {
         "id": "hybrid-web",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "wasm32 runtime of generated export_<module>_web_host! bindings (ADR-018): thrown JS {code} -> NvModStatus, one async token table + completion closure for every module, validated JS value marshaling for structs / arrays / options / numbers, powering all 8 browser impl=host leaves (app-scene, camera, clipboard, haptics, linking, system-env, video, webview) under strict tsc --checkJs, node --test, and [INV:web-host-generated-bindings]."
       },
@@ -405,7 +405,7 @@
       },
       {
         "id": "query-view",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "NodeStore-native reactive query and action bridge (QueryClientProvider, use_query, use_action, QuerySuspense with RAII SuspendGuard, progressive ActionForm, CountingAlloc 0-alloc guards, and Criterion benches)."
       },
@@ -420,7 +420,7 @@
       },
       {
         "id": "rpc",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Transport-agnostic Procedure/procedures!, direct RFC 8949 byte-slice validate_cbor + CborCodec, domain-separated Tag64 + O(1) wildcard overflow sink, Connect-compatible JSON error codec (zero serde_json), bounded FormDecode, wasm32/wasip2 clean, CountingAlloc + Criterion benches."
       },
@@ -435,7 +435,7 @@
       },
       {
         "id": "server",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Sans-I/O Server with PreparedRequest, execute_raw_rpc + invalidation_hook, fail-closed CsrfPolicy + opt-in CorsPolicy (0-alloc PreparedCors token), AuthResolver sync fast path, sorted-slice RpcRegistry, built-in FormRoute, DirectTransport, and wasm32-wasip2 support."
       },
@@ -450,7 +450,7 @@
       },
       {
         "id": "sync",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Sans-I/O unified SDUI and multiplayer core: 64 B aligned SyncSlotMeta, cold CRDT payloads (LWW/RGA/OR-Set/PN-Counter/G-Counter), VersionVector, bounded pre-allocated PresenceTable (48 B meta, dirty bitset, MTU-bounded batching), zero-alloc SyncFrame/PresenceFrame codecs, SyncRoom/SyncClient/MemorySyncHub, wasm32/wasip2 clean, 0-alloc guards, property tests, and Criterion benches."
       },
@@ -465,7 +465,7 @@
       },
       {
         "id": "sync-view",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "NodeStore-native zero-alloc reactive sync bridge (RoomProvider, SyncBridge, detached recycled Trigger slots, isolated presence meta/cursor hooks, LiveSlot/LiveInputSlot, CountingAlloc 0-alloc proofs, and Criterion benches)."
       },
@@ -480,19 +480,15 @@
       },
       {
         "id": "timer",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Executor-agnostic cancel-on-drop sleep_ms(ms) future shared by nativeview-ui Tooltip delays, nativeview-query backoff, and nativeview-http-web: single lazy Condvar timer thread natively, setTimeout/clearTimeout on wasm32, waking through the runtime WakeBridge on every host."
       },
       {
         "id": "ui",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Unified OKLCH Theme (4 polarities, WCAG role contrast invariants), direct TypedStyle, and accessible controls (Button, Input, Checkbox, Switch, RadioGroup, Slider/RangeSlider, Select, Combobox, DatePicker/DateRangePicker, Tooltip, Popover, HoverCard, DropdownMenu, Dialog, Modal, Sheet, BottomSheet, SplitPane, Collapsible, Disclosure, Navbar, Toolbar, Tabs, Toast, VirtualList, Form, AttributedText/TextSpan/DiffSpan) with declarative pseudo-states, verified live in Skia DesktopSession and Chrome CDP desktop/mobile E2E.",
-        "gaps": [
-          "Focus rings currently use a border-width exemption until a layout-neutral outline style primitive lands.",
-          "Tabs still uses render-order registration rather than a data-driven order like RadioGroup."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Unified OKLCH Theme (4 polarities, WCAG role contrast invariants), direct TypedStyle, layout-neutral outline focus rings ([INV:ui-focus-ring-outline]), live-tree Tabs order, and accessible controls (Button, Input, Checkbox, Switch, RadioGroup, Slider/RangeSlider, Select, Combobox, DatePicker/DateRangePicker, Tooltip, Popover, HoverCard, DropdownMenu, Dialog, Modal, Sheet, BottomSheet, SplitPane, Collapsible, Disclosure, Navbar, Toolbar, Tabs, Toast, VirtualList, Form, AttributedText/TextSpan/DiffSpan) with declarative pseudo-states, verified live in Skia DesktopSession and Chrome CDP desktop/mobile E2E."
       }
     ],
     "modules": [
@@ -1470,7 +1466,7 @@
         "disposition": "keep-and-harden",
         "summary": "Flagship multi-view app + TLS HTTP/2 + QUIC sync server on OKLCH Theme, binary WorkspaceState v4 disk persistence, unified 3-tier multiplayer (30 Hz RemoteCursorsOverlay, OnlineRoster, LiveCollabBar, WSS/WT with InProcessRoom fallback), and live Chrome CDP + Native QUIC 3-tier E2E.",
         "gaps": [
-          "WASM local disk persistence is a no-op; cold-SSG hydration has a secure-store cfg mismatch to resolve."
+          "WASM local disk persistence is a no-op."
         ]
       }
     ]
