@@ -154,6 +154,13 @@ public extension View {
         } else { clipped }
     }
 
+    /// Applies conditional non-empty accessibility label and hint metadata to a native SwiftUI overlay.
+    @ViewBuilder
+    func nvOverlayAccessibility(label: String, hint: String?) -> some View {
+        let labeled: AnyView = label.isEmpty ? AnyView(self) : AnyView(self.accessibilityLabel(Text(label)))
+        if let hint, !hint.isEmpty { labeled.accessibilityHint(Text(hint)) } else { labeled }
+    }
+
     /// Absorbs pointer/tap hits over a disabled native SwiftUI control so taps never fall through to underlying nodes.
     @ViewBuilder
     func nvAbsorbDisabledHits(width: CGFloat, height: CGFloat) -> some View {

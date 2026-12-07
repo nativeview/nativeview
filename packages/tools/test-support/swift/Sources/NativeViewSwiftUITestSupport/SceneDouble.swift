@@ -106,6 +106,7 @@ public final class NvSwiftUISceneDouble: @unchecked Sendable {
     public var tables: [Table] = []
     public var resources: [UInt32: (kind: UInt64, bytes: [UInt8])] = [:]
     public var boxKinds: [Int: UInt8] = [:]
+    public var layoutDirections: [Int: UInt8] = [:]
     public var focusable: Set<UInt32> = []
     public var dirtyResources: [UInt32] = []
     public var frameId: UInt64 = 1
@@ -131,6 +132,7 @@ public final class NvSwiftUISceneDouble: @unchecked Sendable {
         tables = []
         resources = [:]
         boxKinds = [:]
+        layoutDirections = [:]
         focusable = []
         dirtyResources = []
         frameId = 1
@@ -172,6 +174,10 @@ public final class NvSwiftUISceneDouble: @unchecked Sendable {
         } else {
             boxKinds.removeValue(forKey: id.index)
         }
+    }
+
+    public func setLayoutDirection(_ id: NodeId, _ dir: UInt8) {
+        layoutDirections[id.index] = dir
     }
 
     public func edit(
@@ -288,6 +294,9 @@ public final class NvSwiftUISceneDouble: @unchecked Sendable {
         }
         for (slot, kind) in boxKinds where slot < rows.count {
             facts.boxKinds[slot] = kind
+        }
+        for (slot, dir) in layoutDirections where slot < rows.count {
+            facts.layoutDirection[slot] = dir
         }
         for id in focusable {
             let idx = NodeId(raw: id).index

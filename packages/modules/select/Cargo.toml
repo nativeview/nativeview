@@ -25,6 +25,17 @@ swift_target = "NativeViewSelectApple"
 java_package = "io.github.nativeview.modules.select"
 tables = ["Select"]
 
+[package.metadata.nativeview.component]
+optional = true
+
+[package.metadata.nativeview.component.apple]
+subdir = "select/apple"
+target = "nv::select_apple"
+raw_targets = ["nv_select_apple"]
+header = "<nv/select/apple/plugin.h>"
+objc = true
+factory = "nv::select::apple::make_select_view_component"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }
