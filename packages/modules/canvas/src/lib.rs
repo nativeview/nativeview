@@ -13,6 +13,7 @@ mod direct;
 mod draw_list;
 mod flat;
 mod painter;
+pub mod parity;
 mod polyline;
 mod types;
 

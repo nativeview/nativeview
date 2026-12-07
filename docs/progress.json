@@ -606,7 +606,7 @@
       {
         "id": "canvas",
         "category": "graphics",
-        "level": "L2",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -622,10 +622,10 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Standalone nv.canvas NvTable + CanvasPainter with flat-word DrawList (nv.res.draw_list, DRAW_LIST_CODEC_DESC), unified MAX_CLIP_DEPTH = 64, 1-point polyline round-dot parity across every leaf, SkiaCanvasSink picture-cache recording (nativeview-canvas-skia, 0-alloc guards + benches), Canvas2D web renderer (nativeview-canvas-web), GTK4/Qt/Windows PaintComponent plugins (nv::canvas_{gtk,qt,windows}), generated decoders in all host languages, and canonical 96x96 12-op cross-host visual parity matrix (incl. translucent compositing) verified across Skia (nativeview-golden), Apple CoreGraphics (macos_canvas_parity_test), and Flutter Canvas.",
+        "summary": "Standalone nv.canvas NvTable + CanvasPainter with flat-word DrawList (nv.res.draw_list, DRAW_LIST_CODEC_DESC), unified MAX_CLIP_DEPTH = 64, 1-point polyline round-dot parity across every leaf, SkiaCanvasSink picture-cache recording (nativeview-canvas-skia, 0-alloc guards + benches), Canvas2D web renderer (nativeview-canvas-web), GTK4/Qt/Windows PaintComponent plugins (nv::canvas_{gtk,qt,windows}), generated decoders in all host languages, and single-sourced canonical 96x96 12-op cross-host visual parity matrix (incl. translucent compositing and Skia golden PNG comparison) verified live across Skia (nativeview-golden), Apple CoreGraphics, SwiftUI, Flutter Canvas, Web Canvas2D (headless Chrome CDP), Android Views (Robolectric NATIVE), Jetpack Compose (Robolectric NATIVE), GTK4 Cairo, and Qt 6 QPainter.",
         "gaps": [
           "Standalone canvas example app remains open.",
-          "Canonical 96x96 cross-host pixel parity matrix covers Skia, Apple CoreGraphics, and Flutter; Web Canvas2D, Android Views, Jetpack Compose, GTK4, Qt, and Windows D2D leaves remain to be added to the pixel parity matrix."
+          "Live Windows Direct2D pixel parity run (reusing shared nv/canvas/testing/parity_96x96.hpp) remains open on Windows hardware."
         ]
       },
       {

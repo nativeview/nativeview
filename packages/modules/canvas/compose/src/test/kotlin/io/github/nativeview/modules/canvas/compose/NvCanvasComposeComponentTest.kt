@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -15,6 +16,7 @@ import io.github.nativeview.compose.NvResource
 import io.github.nativeview.compose.NvSceneCapture
 import io.github.nativeview.compose.NvSceneState
 import io.github.nativeview.host.Key64
+import io.github.nativeview.modules.canvas.CanonicalParity96x96
 import io.github.nativeview.modules.canvas.DrawList
 import io.github.nativeview.modules.canvas.generated.NvCanvasTables
 import org.junit.Assert.assertEquals
@@ -200,6 +202,58 @@ class NvCanvasComposeComponentTest {
         currentKind = Key64.of("nv.res.foreign")
         NvSceneCapture.capture(scene(4).also { it.dirty = intArrayOf(); it.dirtyResources.add(4) }.reader(), lookup, state, registry)
         assertNull((state[0x1000002]?.component as NvCanvasSnapshot).drawList)
+    }
+
+    @Test
+    fun matchesCanonical96x96CrossHostParityMatrix() {
+        val bytes = CanonicalParity96x96.buildDrawListBytes()
+        assertEquals(CanonicalParity96x96.BYTE_LEN, bytes.size)
+
+        // 1. Direct NvDrawListPainter onto 96x96 ImageBitmap.
+        val directImg = ImageBitmap(CanonicalParity96x96.WIDTH, CanonicalParity96x96.HEIGHT)
+        var directErr: DrawList.Error? = null
+        CanvasDrawScope().draw(
+            Density(1f),
+            LayoutDirection.Ltr,
+            Canvas(directImg),
+            Size(CanonicalParity96x96.WIDTH.toFloat(), CanonicalParity96x96.HEIGHT.toFloat()),
+        ) {
+            directErr = NvDrawListPainter().draw(this, bytes, 1f)
+        }
+        assertNull(directErr)
+        val directPx = directImg.toPixelMap()
+        CanonicalParity96x96.verifyParity { x, y -> directPx[x, y].toArgb() }
+
+        // 2. Live Compose scene capture (`NvSceneCapture` -> `NvCanvasComposeComponent`).
+        val comp = NvCanvasComposeComponent()
+        val registry = NvComposeComponentRegistry().register(comp)
+        val state = NvSceneState()
+        val scene = TestScene(frameId = 1L, epoch = 1)
+            .node(2, 1, 0f, 0f, CanonicalParity96x96.WIDTH.toFloat(), CanonicalParity96x96.HEIGHT.toFloat())
+            .also {
+                val t = it.table(NvCanvasTables.Canvas.KEY, NvCanvasTables.Canvas.WORDS)
+                it.set(t, 2, NvCanvasTables.Canvas.DRAW_LIST, 9).primary(2, 0)
+            }
+        NvSceneCapture.capture(
+            scene.reader(),
+            { id -> if (id == 9) NvResource(DrawList.KIND, ByteBuffer.wrap(bytes)) else null },
+            state,
+            registry,
+        )
+        val snap = state[0x1000002]?.component as? NvCanvasSnapshot
+        assertNotNull(snap?.drawList)
+        val liveImg = ImageBitmap(CanonicalParity96x96.WIDTH, CanonicalParity96x96.HEIGHT)
+        val painter = comp.createPainter()
+        CanvasDrawScope().draw(
+            Density(1f),
+            LayoutDirection.Ltr,
+            Canvas(liveImg),
+            Size(CanonicalParity96x96.WIDTH.toFloat(), CanonicalParity96x96.HEIGHT.toFloat()),
+        ) {
+            painter.draw(this, snap!!)
+        }
+        val livePx = liveImg.toPixelMap()
+        CanonicalParity96x96.verifyParity { x, y -> livePx[x, y].toArgb() }
     }
 
     private fun paint(canvas: Canvas, list: ByteArray, scale: Float = 1f): DrawList.Error? {

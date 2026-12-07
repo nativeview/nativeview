@@ -7,6 +7,7 @@
 
 #include <nv/canvas/canvas.hpp>
 #include <nv/canvas/draw_list_encoder.hpp>
+#include <nv/canvas/testing/parity_96x96.hpp>
 
 #include <vector>
 
@@ -186,6 +187,56 @@ void test_canvas_nodes() {
   (void)sample_canvas_node(host, kCanvas, &drawn);
   NV_CHECK(!drawn);
 }
+
+void test_canonical_96x96_parity() {
+  using namespace nv::canvas::testing;
+  const std::vector<uint8_t> dl = build_canonical_parity_96x96();
+  NV_CHECK(dl.size() == kParityByteLen);
+
+  auto sample_cairo = [](cairo_surface_t* surf, int x, int y) -> std::array<uint8_t, 4> {
+    const uint32_t argb = pixel(surf, x, y);
+    const uint8_t a = static_cast<uint8_t>((argb >> 24u) & 0xFFu);
+    const uint8_t r = static_cast<uint8_t>((argb >> 16u) & 0xFFu);
+    const uint8_t g = static_cast<uint8_t>((argb >> 8u) & 0xFFu);
+    const uint8_t b = static_cast<uint8_t>(argb & 0xFFu);
+    return unpremul_rgba(r, g, b, a);
+  };
+
+  // 1. Direct Cairo rasterization.
+  cairo_surface_t* direct = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, kParityWidth, kParityHeight);
+  cairo_t* dcr = cairo_create(direct);
+  const DrawListDecodeResult res = nv::canvas_gtk::render_draw_list_to_cairo(
+      dcr, static_cast<double>(kParityWidth), static_cast<double>(kParityHeight), dl);
+  NV_CHECK(res.ok() && res.ops_decoded == kParityOpCount);
+  std::string err;
+  NV_CHECK(verify_canonical_parity_96x96([&](int x, int y) { return sample_cairo(direct, x, y); }, &err));
+  cairo_destroy(dcr);
+  cairo_surface_destroy(direct);
+
+  // 2. Live `NvGtkHost` (`GtkCanvasPaintComponent`) scene-to-Cairo parity.
+  constexpr uint32_t kCanvas = 2u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kCanvas);
+  w.set(kCanvas, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_WIDTH, h::length_points(static_cast<float>(kParityWidth)));
+  w.set(kCanvas, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(static_cast<float>(kParityHeight)));
+  w.define_resource(9u, kDrawListKind, dl);
+  w.set(kCanvas, NV_TABLE_CANVAS_DESC, NV_TABLE_CANVAS_DRAW_LIST, 9u);
+  w.set(kCanvas, NV_TABLE_CANVAS_DESC, NV_TABLE_CANVAS_GENERATION, 1u);
+  const uint32_t kids[] = {kCanvas};
+  w.set_children(1u, kids);
+
+  NvGtkHost host(GtkHostConfig{.width = static_cast<float>(kParityWidth), .height = static_cast<float>(kParityHeight)});
+  nv::host_modules::register_component_plugins(host);
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  cairo_surface_t* live = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, kParityWidth, kParityHeight);
+  cairo_t* lcr = cairo_create(live);
+  NV_CHECK(host.paint_node_to_cairo(kCanvas, lcr, static_cast<double>(kParityWidth), static_cast<double>(kParityHeight)));
+  NV_CHECK(verify_canonical_parity_96x96([&](int x, int y) { return sample_cairo(live, x, y); }, &err));
+  cairo_destroy(lcr);
+  cairo_surface_destroy(live);
+}
 #endif
 
 void test_scroll_views() {
@@ -302,6 +353,7 @@ void nv_test_gtk_canvas_scroll_and_pair() {
 #if NV_MOD_CANVAS
   test_cairo_renderer();
   test_canvas_nodes();
+  test_canonical_96x96_parity();
 #endif
   test_scroll_views();
   test_paired_lifecycle();

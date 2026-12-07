@@ -144,4 +144,48 @@ public class NvCanvasAndroidComponentTest {
                 "hairline 1-point polyline clamps radius to 0.5dp (1px at 2x), got 0x" + Integer.toHexString(hairlinePx),
                 Color.alpha(hairlinePx) >= 180 && Color.blue(hairlinePx) == 255 && Color.red(hairlinePx) == 0);
     }
+
+    @Test
+    public void matchesCanonical96x96CrossHostParityMatrix() {
+        final ByteBuffer dl = CanonicalParity96x96.buildDrawList();
+        assertEquals(CanonicalParity96x96.BYTE_LEN, dl.remaining());
+
+        // 1. Direct NvCanvasAndroidComponent.draw onto 96x96 ARGB_8888 Bitmap.
+        final NvCanvasAndroidComponent directComp = new NvCanvasAndroidComponent();
+        final Bitmap directBmp = Bitmap.createBitmap(
+                CanonicalParity96x96.WIDTH, CanonicalParity96x96.HEIGHT, Bitmap.Config.ARGB_8888);
+        assertEquals(
+                null,
+                directComp.draw(
+                        new Canvas(directBmp),
+                        CanonicalParity96x96.WIDTH,
+                        CanonicalParity96x96.HEIGHT,
+                        1f,
+                        dl.duplicate()));
+        CanonicalParity96x96.verifyParity(directBmp::getPixel);
+
+        // 2. Live Android Views scene (`NvSceneRenderer` -> `NvAndroidPaintView`).
+        final Context context = RuntimeEnvironment.getApplication();
+        final FrameLayout root = new FrameLayout(context);
+        final NvSceneRenderer renderer = new NvSceneRenderer(
+                context, root, 1f, new NvAndroidComponentRegistry().register(new NvCanvasAndroidComponent()));
+        final TestResourceHost host = new TestResourceHost();
+        host.put(19, DrawList.KIND, dl.duplicate());
+        final TestScene scene = new TestScene(16, 1L, 2);
+        scene.node(2, 1, 0f, 0f, CanonicalParity96x96.WIDTH, CanonicalParity96x96.HEIGHT);
+        final PackedTable t = scene.table(NvCanvasTables.Canvas.KEY, NvCanvasTables.Canvas.WORDS, false);
+        scene.set(t, 2, NvCanvasTables.Canvas.DRAW_LIST, 19).primary(2, 0);
+        renderer.apply(scene.reader(), host);
+
+        final View view = renderer.viewOf(scene.id(2));
+        assertTrue(view instanceof NvAndroidPaintView);
+        view.measure(
+                View.MeasureSpec.makeMeasureSpec(CanonicalParity96x96.WIDTH, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(CanonicalParity96x96.HEIGHT, View.MeasureSpec.EXACTLY));
+        view.layout(0, 0, CanonicalParity96x96.WIDTH, CanonicalParity96x96.HEIGHT);
+        final Bitmap liveBmp = Bitmap.createBitmap(
+                CanonicalParity96x96.WIDTH, CanonicalParity96x96.HEIGHT, Bitmap.Config.ARGB_8888);
+        view.draw(new Canvas(liveBmp));
+        CanonicalParity96x96.verifyParity(liveBmp::getPixel);
+    }
 }

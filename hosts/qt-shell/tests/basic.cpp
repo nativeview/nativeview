@@ -627,6 +627,19 @@ void nv_test_qt_conformance();
 
 int main(int argc, char** argv) {
   QApplication qapp(argc, argv);
+  if (argc == 3 && std::string_view(argv[1]) == "--only") {
+    const std::string_view only(argv[2]);
+    if (only == "canvas") {
+      nv_test_qt_canvas_and_pair();
+      std::cout << "nv_qt_shell_test (--only canvas): ok\n";
+      return 0;
+    }
+    if (only == "components") {
+      nv_test_qt_components();
+      std::cout << "nv_qt_shell_test (--only components): ok\n";
+      return 0;
+    }
+  }
   test_counter_widgets_measurement_and_events();
   test_measurer_typography_matches_paint();
   test_custom_measurer_and_surface_id();

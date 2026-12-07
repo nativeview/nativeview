@@ -9,6 +9,8 @@ pub mod overlay;
 #[cfg(feature = "dev-probes")]
 pub mod conformance;
 #[cfg(feature = "dev-probes")]
+pub use nativeview_canvas_web::parity as canvas_parity;
+#[cfg(feature = "dev-probes")]
 pub mod services;
 #[cfg(feature = "dev-probes")]
 pub mod semantic_style;

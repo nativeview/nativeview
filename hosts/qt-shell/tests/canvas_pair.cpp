@@ -7,6 +7,7 @@
 
 #include <nv/canvas/canvas.hpp>
 #include <nv/canvas/draw_list_encoder.hpp>
+#include <nv/canvas/testing/parity_96x96.hpp>
 #include <nv/image/source.hpp>
 
 #include <vector>
@@ -273,6 +274,50 @@ void test_moves_and_republished_resources() {
   flush(host);
   NV_CHECK(widget.componentRedrawCountForNodeId(kCanvas) == redraws + 1u);
 }
+
+void test_canonical_96x96_parity() {
+  using namespace nv::canvas::testing;
+  const std::vector<uint8_t> dl = build_canonical_parity_96x96();
+  NV_CHECK(dl.size() == kParityByteLen);
+
+  auto sample_qimage = [](const QImage& img, int x, int y) -> std::array<uint8_t, 4> {
+    const QColor c = img.pixelColor(x, y);
+    return {
+        static_cast<uint8_t>(c.red()),
+        static_cast<uint8_t>(c.green()),
+        static_cast<uint8_t>(c.blue()),
+        static_cast<uint8_t>(c.alpha()),
+    };
+  };
+
+  // 1. Direct `rasterize_draw_list` (QPainter offscreen QImage).
+  const QImage direct = nv::canvas_qt::rasterize_draw_list(dl, QSizeF(kParityWidth, kParityHeight), 1.0);
+  NV_CHECK(!direct.isNull() && direct.width() == kParityWidth && direct.height() == kParityHeight);
+  std::string err;
+  NV_CHECK(verify_canonical_parity_96x96([&](int x, int y) { return sample_qimage(direct, x, y); }, &err));
+
+  // 2. Live `NvQtWidget` (`QtCanvasPaintComponent`) scene-to-QPainter parity.
+  constexpr uint32_t kCanvas = 2u;
+  ScriptedApp app;
+  h::Nv02Writer& w = app.w;
+  w.create(1u);
+  w.create(kCanvas);
+  size_node(w, kCanvas, static_cast<float>(kParityWidth), static_cast<float>(kParityHeight));
+  w.define_resource(9u, kDrawListKind, dl);
+  w.set(kCanvas, NV_TABLE_CANVAS_DESC, NV_TABLE_CANVAS_DRAW_LIST, 9u);
+  w.set(kCanvas, NV_TABLE_CANVAS_DESC, NV_TABLE_CANVAS_GENERATION, 1u);
+  const uint32_t kids[] = {kCanvas};
+  w.set_children(1u, kids);
+
+  NvQtWidget widget;
+  QtHost& host = widget.host();
+  nv::host_modules::register_component_plugins(host);
+  NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  auto* node = dynamic_cast<NvQtNodeWidget*>(widget.nativeWidgetForNodeId(kCanvas));
+  NV_CHECK(node != nullptr && node->size() == QSize(kParityWidth, kParityHeight));
+  const QImage live = render(node);
+  NV_CHECK(verify_canonical_parity_96x96([&](int x, int y) { return sample_qimage(live, x, y); }, &err));
+}
 #endif
 
 void test_paired_lifecycle() {
@@ -329,6 +374,7 @@ void nv_test_qt_canvas_and_pair() {
   test_qpainter_renderer();
   test_canvas_nodes();
   test_moves_and_republished_resources();
+  test_canonical_96x96_parity();
 #endif
   test_paired_lifecycle();
 }
