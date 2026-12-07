@@ -16,6 +16,26 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.53 — Skia Backdrop Blur Leaf (`nativeview-blur-skia`) & Desktop Skia Blur Showcase (`packages/modules/blur`)
+
+- Added standalone `packages/modules/blur/skia` (`BlurSkiaSystem`, `SkiaPaintPhase::BeforeBorders`, `paints_directly = true`) rendering live Gaussian backdrop blur via `SaveLayerRec::backdrop` + `image_filters::blur(..., TileMode::Clamp)` with circular `Visual::border_radius` and `CornerCurve::Continuous` squircle clipping, optional translucent tint overlay, fixed-capacity `BlurFilterCache` (`0` Rust heap allocations on warm direct frames), and sharp child rendering above the blur layer.
+- Single-sourced `sanitize_blur_intensity` and `BlurMaterial::blur_radius_px` in `packages/modules/blur` across Web, Skia, and example code, and added a runnable Desktop Skia target (`blur-showcase` + `--headless-smoke`: `materials=6 distinct=6 tints=4`) to `packages/modules/blur/example`.
+
+---
+
+## Wave 3.50 — Portable Fragment Shaders (`packages/modules/shader`) Across All Native Host Leaves & Standalone Showcase
+
+- **Single-Source Policy (`SHADER_POLICY`)**: Declared `nv_policy! SHADER_POLICY` (uniform/name/source byte limits, `ANIMATE`/`CLIP_TO_BOUNDS`/`PAUSED` flags, `MAX_SHADER_RASTER_DIM = 2048`) generated across C++, Swift, Java, and Dart.
+- **All-Platform Native Host Leaves**:
+  - **C++20, GTK4, Qt 6 & Windows Direct2D (`shader/{cxx,gtk,qt,windows}`)**: Shared `nv::shader_cxx` zero-copy `ShaderUniformsView`/`ShaderSourceView`, CPU reference preset rasterizer (24/24 pixel parity with Rust), `ShaderPaintState` animation clock, Cairo `PaintComponent` on GTK4, `QImage` `PaintComponent` on Qt 6, and premultiplied BGRA `ID2D1Bitmap` COM-safe `PaintComponent` on Windows D2D (`[package.metadata.nativeview.component.{apple,gtk,qt,windows}]`).
+  - **Apple Metal GPU, SwiftUI & ObjC++ (`shader/{Package.swift,apple,swiftui}`)**: Live Metal GPU `MTLRenderPipelineState` compilation & reflection (`MetalRenderer`, IEEE-754 f32→f16 uniform packing, `[[stitchable]]` MSL wrapper, CoreGraphics fallback), SwiftUI `PaintComponent` with monotonic `systemUptime` clock + `displayScale` raster cache, and ObjC++ `nv_shader_apple` `PaintComponent`.
+  - **Android 13+ & Jetpack Compose (`shader/{android,compose}`)**: Android `RuntimeShader` (AGSL) with per-shader uniform reset + CPU bitmap fallback, `CornerCurve.CONTINUOUS` squircle clipping, shared monotonic `ShaderAnimClock`, and Compose `ShaderBrush` + `RememberObserver` frame ticker.
+  - **Pure Dart & Flutter (`shader/{dart,flutter}`)**: Pure-Dart wire codecs + `renderPresetRgba` (VM + `dart2js` safe), Flutter `NvShaderTablePainter` with per-node `ui.FragmentShader` caching, DPR-scaled aspect-preserving fallback, deferred post-frame `ui.Image.dispose()`, and `CornerCurve.continuous` clipping.
+  - **Standalone Showcase (`packages/modules/shader/example`)**: Interactive Skia desktop (`--headless-smoke`: `modes=6 distinct=6`) and Web WASM showcase exercising all 5 built-in presets plus a custom 4-target `ShaderSource`.
+- **Adversarial Review**: Fresh-eyes review identified 30 findings (7 P0, 16 P1, 7 P2); all 30 were resolved at root cause and verified across Rust, C++ ASan/UBSan, GTK4, Qt 6, MinGW-w64, Apple Metal/SwiftUI + iOS Simulator, Android/Compose Gradle, and Dart/Flutter.
+
+---
+
 ## Native `checkbox` (`nv.checkbox`) & `slider` (`nv.slider`) Modules Across All Platforms + `NativeCheckbox`/`NativeSlider` (`packages/modules/checkbox`, `packages/modules/slider`, `nativeview-ui`)
 
 - **Core Specs, Policies & Measure Hooks (`nativeview-checkbox`, `nativeview-slider`, `nativeview-ui`)**:

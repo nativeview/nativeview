@@ -1110,7 +1110,7 @@
         "disposition": "keep",
         "summary": "Standalone portable fragment shader module (`nv.shader` NvTable, `nv.res.shader_uniforms` xxh64-sorted finite-sanitized FlatResource with 0-alloc ShaderUniformsView, `nv.res.shader_source` validated multi-target bundle, 5 built-in presets lowered to SkSL/GLSL ES 3.00/WGSL/MSL + 0-alloc CPU reference evaluator `eval_preset_rgba`) with leaves across Skia (`SkRuntimeEffect`), Web (WebGL2/Canvas2D/SSR), C++20 core + GTK4 (Cairo) + Qt 6 (`QImage`) + Windows Direct2D (`ID2D1Bitmap`), Apple Metal GPU + SwiftUI + ObjC++ `PaintComponent`, Android 13+ (`RuntimeShader` AGSL + CPU fallback) + Jetpack Compose (`ShaderBrush`), pure Dart (VM + `dart2js`) + Flutter (`NvShaderTablePainter`), and standalone Skia desktop + Web showcase example.",
         "gaps": [
-          "Live headless-browser WebGL2 tests, live Windows Direct2D execution on Windows hardware, Wave 3.50 adversarial review fixes, and optional build-time `naga` compiler integration remain open."
+          "Live headless-browser WebGL2 tests, live Windows Direct2D execution on Windows hardware, and optional build-time `naga` compiler integration remain open."
         ]
       },
       {
@@ -2054,7 +2054,7 @@
                 "id": "variable-fonts-runtime-shaders",
                 "name": "Analytical Squircles, Variable Fonts & Lottie/Rive/Runtime Shaders",
                 "status": "partial",
-                "evidence": "Analytical squircles (CornerCurve::Continuous), OpenType variable fonts (Typography::font_variations across Web, Skia, Flutter, Apple/SwiftUI, Android/Compose, GTK4, Qt6, Windows + @media/@container/StateRules cascade), and standalone portable fragment shaders (packages/modules/shader, Skia SkRuntimeEffect, Web WebGL2/Canvas2D/SSR) are shipped; native host shader leaves (Apple Metal/SwiftUI, Android RuntimeShader/Compose, Dart/Flutter, C++/GTK/Qt/Windows) and Lottie/Rive remain open.",
+                "evidence": "Analytical squircles (CornerCurve::Continuous), OpenType variable fonts (Typography::font_variations across Web, Skia, Flutter, Apple/SwiftUI, Android/Compose, GTK4, Qt6, Windows + @media/@container/StateRules cascade + per-run measurement/painting), and standalone portable fragment shaders (packages/modules/shader with single-source SHADER_POLICY across Skia SkRuntimeEffect, Web WebGL2/Canvas2D/SSR, Apple Metal GPU/SwiftUI/ObjC++, Android 13+ RuntimeShader/Compose, Dart/Flutter, C++/GTK4/Qt6/Windows D2D, and standalone desktop+Web showcase) are shipped; Lottie/Rive remain open.",
                 "edge_cases": "Multi-axis variation cache keys and dirty_resources invalidation; bounded LRU shader compilation caches with negative caching."
               }
             ]
