@@ -32,7 +32,9 @@ add_executable(nv_macos_shell
   MacWindowManager.mm
   RCTNvMacComponentView.mm
 )
-target_include_directories(nv_macos_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(nv_macos_shell PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/motion/cxx/include")
 target_compile_options(nv_macos_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nv_macos_shell PRIVATE
   nv::backend_apple

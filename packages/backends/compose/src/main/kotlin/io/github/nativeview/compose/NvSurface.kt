@@ -1,7 +1,7 @@
 package io.github.nativeview.compose
 
-import android.provider.Settings
 import android.view.KeyEvent
+import io.github.nativeview.android.NvReducedMotionObserver
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.ScrollState
@@ -133,7 +133,7 @@ fun NvSurface(
     val densityValue = density.density
     val viewConfig = LocalViewConfiguration.current
     val context = androidx.compose.ui.platform.LocalContext.current
-    LaunchedEffect(controller, viewConfig, densityValue, context) {
+    LaunchedEffect(controller, viewConfig, densityValue) {
         if (densityValue > 0f) {
             controller.setGestureSettings(
                 touchSlopDp = viewConfig.touchSlop / densityValue,
@@ -143,12 +143,13 @@ fun NvSurface(
                 minFlingDpS = 0f,
             )
         }
-        val cr = context.contentResolver
-        if (cr != null) {
-            controller.setReducedMotion(
-                Settings.Global.getFloat(cr, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f,
-            )
+    }
+    DisposableEffect(controller, context) {
+        val observer = NvReducedMotionObserver(context, null) { reduced ->
+            controller.setReducedMotion(reduced)
         }
+        observer.register()
+        onDispose { observer.unregister() }
     }
     LaunchedEffect(controller, sizePx, densityValue) {
         if (sizePx.width > 0 && sizePx.height > 0 && densityValue > 0f) {

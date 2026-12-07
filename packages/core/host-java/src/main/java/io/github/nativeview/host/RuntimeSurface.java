@@ -354,6 +354,18 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return handle == 0L ? NvRuntimeAbi.STATUS_INVALID_ARG : NativeRuntime.setReducedMotion(handle, reduced);
     }
 
+    /** Installs a C-ABI tick hook plugin (`libraryPath == null`/empty searches loaded process libraries). */
+    public int installTickHookPlugin(String libraryPath, String symbol, long[] outHookId) {
+        structural("installTickHookPlugin");
+        return NativeRuntime.installTickHookPlugin(handle, libraryPath, symbol, outHookId);
+    }
+
+    /** Removes a previously installed tick hook by {@code hookId}. */
+    public int removeTickHook(long hookId) {
+        structural("removeTickHook");
+        return NativeRuntime.removeTickHook(handle, hookId);
+    }
+
     private int sendInternal(EventWriter writer, boolean useEx, int[] outDisposition) {
         if (handle == 0L) return NvRuntimeAbi.STATUS_INVALID_ARG;
         final boolean defer = inFrame || rendering;

@@ -263,6 +263,7 @@ class QtHost {
 
  private:
   void create_session();
+  void clear_timers() noexcept;
   void update_live_paint_timer();
   void sync_tick_timer();
   void stop_tick_timer() noexcept;
@@ -283,6 +284,7 @@ class QtHost {
   QtPaintRegistry paint_components_;
   QTimer* live_paint_timer_ = nullptr;
   QTimer* tick_timer_ = nullptr;
+  QObject* motion_filter_ = nullptr;
   bool syncing_ = false;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };

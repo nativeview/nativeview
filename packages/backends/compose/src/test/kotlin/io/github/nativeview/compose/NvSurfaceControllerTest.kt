@@ -43,6 +43,7 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
     val hostPushEvents = ArrayList<Triple<Int, Int, ByteArray?>>()
     val hostChannels = ArrayList<Triple<Int, Int, ByteArray?>>()
     val memoryPressureLevels = ArrayList<Int>()
+    val reducedMotionHistory = ArrayList<Boolean>()
     var stateBytes: ByteArray? = byteArrayOf(1, 2, 3)
     var savedStateFiles = HashMap<String, Pair<Int, ByteArray>>()
     var savedFrame0Files = HashMap<String, Pair<Long, Long>>()
@@ -159,6 +160,11 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
         } else {
             NvRuntimeAbi.STATUS_INVALID_ARG
         }
+    }
+
+    override fun setReducedMotion(reduced: Boolean): Int {
+        reducedMotionHistory.add(reduced)
+        return NvRuntimeAbi.STATUS_OK
     }
 
     override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int {

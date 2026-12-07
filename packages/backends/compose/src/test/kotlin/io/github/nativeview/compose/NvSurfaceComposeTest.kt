@@ -598,4 +598,40 @@ class NvSurfaceComposeTest {
         assertTrue("expected POINTER_CANCEL on dispose", cancelRing != null)
         assertEquals(NvAbi.POINTER_ID_ALL, cancelRing!!.payloadU32(0, 2))
     }
+
+    @Test
+    fun liveReducedMotionContentObserverUpdatesAndDisposesCleanly() {
+        val ctx = org.robolectric.RuntimeEnvironment.getApplication()
+        val cr = ctx.contentResolver
+        val uri = android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE)
+        android.provider.Settings.Global.putFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        val host = FakeRuntimeHost(scene())
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        var mounted by mutableStateOf(true)
+        compose.setContent {
+            if (mounted) NvSurface(controller, Modifier.size(300.dp, 400.dp))
+        }
+        compose.waitForIdle()
+        assertEquals(false, host.reducedMotionHistory.last())
+
+        android.provider.Settings.Global.putFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        cr.notifyChange(uri, null)
+        compose.waitForIdle()
+        assertEquals(true, host.reducedMotionHistory.last())
+
+        android.provider.Settings.Global.putFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        cr.notifyChange(uri, null)
+        compose.waitForIdle()
+        assertEquals(false, host.reducedMotionHistory.last())
+
+        val countBeforeDispose = host.reducedMotionHistory.size
+        compose.runOnIdle { mounted = false }
+        compose.waitForIdle()
+        android.provider.Settings.Global.putFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        cr.notifyChange(uri, null)
+        compose.waitForIdle()
+        assertEquals("DisposableEffect must unregister observer on dispose", countBeforeDispose, host.reducedMotionHistory.size)
+        android.provider.Settings.Global.putFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+    }
 }

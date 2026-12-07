@@ -614,4 +614,10 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   return guard ? lookup(*guard) : nil;
 }
 
+- (BOOL)withRuntimeHandle:(void (^)(const NvRuntimeApi *api, NvRuntimeHandle handle))fn {
+  if (fn == nil || _tornDown || !_session.valid()) return NO;
+  fn(_session.api(), _session.handle());
+  return YES;
+}
+
 @end

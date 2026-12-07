@@ -5,6 +5,7 @@
 #include <nv/host/drag_events.hpp>
 
 #include <QApplication>
+#include <QEvent>
 #include <QGuiApplication>
 #include <QMetaObject>
 #include <QObject>
@@ -12,6 +13,9 @@
 #include <QStyle>
 #include <QStyleHints>
 #include <QTimer>
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+#include <QAccessibilityHints>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -25,6 +29,47 @@ namespace {
 
 using host::positive_or;
 
+bool query_reduced_motion(const QStyleHints* hints) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+  if (hints != nullptr) {
+    if (const QAccessibilityHints* a11y = hints->accessibility(); a11y != nullptr) {
+      return a11y->motionPreference() == Qt::MotionPreference::ReducedMotion;
+    }
+  }
+#else
+  (void)hints;
+#endif
+  const QStyle* style = QApplication::style();
+  return style != nullptr && style->styleHint(QStyle::SH_Widget_Animation_Duration) == 0;
+}
+
+#if QT_VERSION < QT_VERSION_CHECK(6, 12, 0)
+class StyleChangeFilter final : public QObject {
+ public:
+  explicit StyleChangeFilter(std::function<void()> cb, QObject* parent = nullptr)
+      : QObject(parent), cb_(std::move(cb)) {}
+  ~StyleChangeFilter() override {
+    if (QCoreApplication* app = QCoreApplication::instance(); app != nullptr) {
+      app->removeEventFilter(this);
+    }
+  }
+
+ protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    if (event != nullptr) {
+      const QEvent::Type t = event->type();
+      if (t == QEvent::StyleChange || t == QEvent::ThemeChange || t == QEvent::ApplicationPaletteChange) {
+        cb_();
+      }
+    }
+    return QObject::eventFilter(watched, event);
+  }
+
+ private:
+  std::function<void()> cb_;
+};
+#endif
+
 }  // namespace
 
 QtHost::QtHost(QObject* ui, QtHostConfig config) : ui_(ui), config_(config) {
@@ -35,8 +80,9 @@ QtHost::QtHost(QObject* ui, QtHostConfig config) : ui_(ui), config_(config) {
   create_session();
 }
 
-QtHost::~QtHost() {
-  alive_->store(false, std::memory_order_release);
+void QtHost::clear_timers() noexcept {
+  delete motion_filter_;
+  motion_filter_ = nullptr;
   if (tick_timer_ != nullptr) {
     tick_timer_->stop();
     delete tick_timer_;
@@ -47,6 +93,11 @@ QtHost::~QtHost() {
     delete live_paint_timer_;
     live_paint_timer_ = nullptr;
   }
+}
+
+QtHost::~QtHost() {
+  alive_->store(false, std::memory_order_release);
+  clear_timers();
   if (session_) {
     session_->set_wake_poster({});
     session_->set_event_sink({});
@@ -70,23 +121,35 @@ void QtHost::create_session() {
   auto report_gestures = [alive, this] {
     const auto a = alive.lock();
     if (!a || !a->load(std::memory_order_acquire) || !session_) return;
-    if (const QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr) {
+    const QStyleHints* hints = QGuiApplication::styleHints();
+    if (hints != nullptr) {
       NvGestureSettings s{};
       s.mouse_drag_slop_px = static_cast<float>(std::max(0, hints->startDragDistance()));
       s.double_tap_ms = static_cast<NvDurationMs>(std::max(0, hints->mouseDoubleClickInterval()));
       s.long_press_ms = static_cast<NvDurationMs>(std::max(0, hints->mousePressAndHoldInterval()));
       (void)session_->set_gesture_settings(&s);
     }
-    if (const QStyle* style = QApplication::style(); style != nullptr) {
-      (void)session_->set_reduced_motion(style->styleHint(QStyle::SH_Widget_Animation_Duration) == 0);
-    }
+    (void)session_->set_reduced_motion(query_reduced_motion(hints));
   };
   report_gestures();
   if (QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr && ui_ != nullptr) {
     QObject::connect(hints, &QStyleHints::startDragDistanceChanged, ui_, [report_gestures](int) { report_gestures(); });
     QObject::connect(hints, &QStyleHints::mouseDoubleClickIntervalChanged, ui_, [report_gestures](int) { report_gestures(); });
     QObject::connect(hints, &QStyleHints::mousePressAndHoldIntervalChanged, ui_, [report_gestures](int) { report_gestures(); });
+#if QT_VERSION >= QT_VERSION_CHECK(6, 12, 0)
+    if (const QAccessibilityHints* a11y = hints->accessibility(); a11y != nullptr) {
+      QObject::connect(a11y, &QAccessibilityHints::motionPreferenceChanged, ui_,
+                       [report_gestures](Qt::MotionPreference) { report_gestures(); });
+    }
+#endif
   }
+#if QT_VERSION < QT_VERSION_CHECK(6, 12, 0)
+  if (QCoreApplication* app = QCoreApplication::instance(); app != nullptr) {
+    delete motion_filter_;
+    motion_filter_ = new StyleChangeFilter(report_gestures);
+    app->installEventFilter(motion_filter_);
+  }
+#endif
   // Runtime wakes (paired frames, timers) arrive on any thread, also the owner thread in the
   // middle of `attach` / `restore_state`: always queue a pump on the UI thread (never run it
   // inline, which would re-enter the session), dropped once the host is gone.
@@ -103,16 +166,7 @@ void QtHost::create_session() {
 
 void QtHost::shutdown() noexcept {
   alive_->store(false, std::memory_order_release);
-  if (tick_timer_ != nullptr) {
-    tick_timer_->stop();
-    delete tick_timer_;
-    tick_timer_ = nullptr;
-  }
-  if (live_paint_timer_ != nullptr) {
-    live_paint_timer_->stop();
-    delete live_paint_timer_;
-    live_paint_timer_ = nullptr;
-  }
+  clear_timers();
   if (!session_) return;
   session_->set_wake_poster({});  // drains in-flight wakes
   session_->set_event_sink({});
@@ -489,6 +543,8 @@ void QtHost::set_surface_id(uint32_t surface_id) {
   paint_components_.clear_plugins();
   paint_components_.reset_binding();
   syncing_ = false;
+  delete motion_filter_;
+  motion_filter_ = nullptr;
   session_.reset();
   config_.surface_id = surface_id;
   create_session();

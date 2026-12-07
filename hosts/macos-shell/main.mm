@@ -9,6 +9,7 @@
 
 #include <nv/host/launch_options.hpp>
 #include <nv/host/runtime_session.hpp>
+#include <nv/motion/runtime_hook.hpp>
 
 #include <algorithm>
 #include <csignal>
@@ -24,6 +25,13 @@ namespace {
 void register_opted_in_plugins(RCTNvMacComponentView *rootView, nv::macos::DirectOsModules *osModules) {
   if (rootView != nil && osModules != nullptr) {
     nv::host_modules::register_view_plugins(rootView, osModules->optionalModules());
+  }
+  if (rootView != nil) {
+    if (NvAppleComponentHost *host = [NvAppleComponentHost hostForRootView:rootView]) {
+      [host withRuntimeHandle:^(const NvRuntimeApi *api, NvRuntimeHandle handle) {
+        (void)nv::motion::install_declarative_hook(api, handle);
+      }];
+    }
   }
 }
 

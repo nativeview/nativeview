@@ -56,6 +56,12 @@ final class NvStandardComponentsTests: XCTestCase {
     }
 
     @MainActor
+    func testStandardMotionReturnsNilForMissingLibrary() throws {
+        let controller = try NvSwiftUISceneDouble.shared.makeController(surfaceId: 57)
+        XCTAssertNil(controller.tryInstallDeclarativeMotionHook(libraryPath: "/nonexistent/libnv_motion_missing.dylib"))
+    }
+
+    @MainActor
     func testStandardComponentsMountsAndPaintsTextInputEndToEnd() throws {
         let d = NvSwiftUISceneDouble.shared
         let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 220, height: 60))

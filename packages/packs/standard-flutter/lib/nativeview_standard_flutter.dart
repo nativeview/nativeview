@@ -29,4 +29,5 @@ export 'src/adapters/linking.dart';
 export 'src/adapters/system_env.dart';
 export 'src/native_os_modules_ffi.dart';
 export 'src/direct_os_modules.dart';
+export 'src/motion.dart';
 export 'src/painters.dart';

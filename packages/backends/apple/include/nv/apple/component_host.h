@@ -114,6 +114,8 @@ extern NSErrorUserInfoKey const NvAppleRuntimeStatusErrorKey;
 - (void)dispatchOwnedEvents:(nv::host::OwnedEvents)events;
 /// Runs `fn` against the active or acquired `SceneReader`; returns `NO` when no scene is live.
 - (BOOL)withSceneReader:(void (^)(const nv::host::SceneReader &scene))fn;
+/// Runs `fn` with the live `(NvRuntimeApi, NvRuntimeHandle)` pair (e.g. tick-hook plugins); returns `NO` when torn down.
+- (BOOL)withRuntimeHandle:(void (^)(const NvRuntimeApi *api, NvRuntimeHandle handle))fn;
 #endif
 /// Returns the canonical payload of resource `resourceId` matching `expectedKind`, or `nil`.
 - (nullable NSData *)resourceBytesForId:(uint32_t)resourceId expectedKind:(uint64_t)expectedKind;

@@ -22,25 +22,25 @@ pub const LOC_SLACK: usize = 250;
 pub type LocCeiling = (&'static str, usize);
 
 pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
-    ("packages/backends/android", 3_266),
-    ("packages/backends/apple", 6_777),
-    ("packages/backends/compose", 2_373),
-    ("packages/backends/flutter", 2_877),
+    ("packages/backends/android", 3_386),
+    ("packages/backends/apple", 6_842),
+    ("packages/backends/compose", 2_398),
+    ("packages/backends/flutter", 2_991),
     ("packages/backends/gtk", 3_488),
     ("packages/backends/headless", 486),
-    ("packages/backends/qt", 6_120),
+    ("packages/backends/qt", 6_174),
     ("packages/backends/skia", 15_650),
     ("packages/backends/skia-desktop", 10_326),
-    ("packages/backends/swiftui", 5_708),
+    ("packages/backends/swiftui", 5_747),
     ("packages/backends/web", 15_925),
     ("packages/backends/web-runtime", 4_483),
     ("packages/backends/windows", 4_171),
 ];
 
 pub const HOST_PROD_LOC: &[LocCeiling] = &[
-    ("hosts/android-shell", 1_620),
-    ("hosts/gtk-shell", 213),
-    ("hosts/ios-shell", 618),
+    ("hosts/android-shell", 1_679),
+    ("hosts/gtk-shell", 215),
+    ("hosts/ios-shell", 626),
     ("hosts/macos-shell", 1_215),
     ("hosts/nitro-ui-kit", 130),
     ("hosts/qt-shell", 268),
@@ -48,16 +48,16 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/skia-shell", 985),
     ("hosts/web-kit", 150),
     ("hosts/web-shell", 1_198),
-    ("hosts/windows-shell", 717),
-    ("packages/core/host-cxx", 9_986),
-    ("packages/core/host-dart", 5_709),
-    ("packages/core/host-java", 5_234),
+    ("hosts/windows-shell", 722),
+    ("packages/core/host-cxx", 10_025),
+    ("packages/core/host-dart", 5_720),
+    ("packages/core/host-java", 5_257),
     ("packages/core/host-services", 3_870),
     ("packages/core/host-swift", 3_386),
     ("packages/core/host-ts", 3_824),
     ("packages/packs/standard-android", 270),
-    ("packages/packs/standard-flutter", 1_247),
-    ("packages/packs/standard-swift", 293),
+    ("packages/packs/standard-flutter", 1_283),
+    ("packages/packs/standard-swift", 331),
 ];
 
 /// The unit directories under `parent/` whose name starts with `name_prefix`, from `files`.

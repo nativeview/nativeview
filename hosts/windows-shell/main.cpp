@@ -9,6 +9,7 @@
 #include <nv/host/demo_counter_app.hpp>
 #include <nv/host/launch_options.hpp>
 #include <nv/host/shell_session.hpp>
+#include <nv/motion/runtime_hook.hpp>
 #include <nv/os_modules/app_scene_wm_wiring.hpp>
 
 #include <atomic>
@@ -74,6 +75,7 @@ int screenshot(Options& o) {
         &error);
     if (host != nullptr) {
       nv::host_modules::register_component_plugins(*host);
+      (void)nv::motion::install_declarative_hook(host->session().runtime().api(), host->session().runtime().handle());
     }
     if (host == nullptr) {
       std::cerr << "[nv-windows-shell] " << error << "\n";
@@ -132,7 +134,10 @@ int run_window(Options& o) {
   {
     nv::win::NvWinWindowManager wm;
     wm.set_window_hooks(nv::win::make_win_shell_window_hooks());
-    wm.set_host_initializer([](NvWinHost& h) { nv::host_modules::register_component_plugins(h); });
+    wm.set_host_initializer([](NvWinHost& h) {
+      nv::host_modules::register_component_plugins(h);
+      (void)nv::motion::install_declarative_hook(h.session().runtime().api(), h.session().runtime().handle());
+    });
     auto& app_scene = direct_modules.app_scene();
     nv::os_modules::wire_snake_wm_to_app_scene(
         app_scene, direct_modules.desktop_menu(), wm,

@@ -1,6 +1,7 @@
 // `io.github.nativeview.host.NativeRuntime` lifecycle, app attach (hot reload), frames, viewport, tick,
 // hit testing, scrolling, and pairing over `nv::host::RuntimeSession` (`libnv_runtime`).
 #include "Surface.hpp"
+#include <nv/motion/runtime_hook.hpp>
 
 #include <cmath>
 #include <limits>
@@ -131,6 +132,7 @@ JNIEXPORT jlong JNICALL Java_io_github_nativeview_host_NativeRuntime_create(JNIE
   auto* s = new AndroidSurface();
   s->session = std::move(*session);
   s->surface_id = id;
+  (void)nv::motion::install_declarative_hook(s->session.api(), s->session.handle());
   if (env != nullptr) (void)env->GetJavaVM(&s->jvm);
   return reinterpret_cast<jlong>(s);
 }

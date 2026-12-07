@@ -33,6 +33,7 @@ if(NV_ENABLE_E2E_PROBE)
 endif()
 add_executable(nv_ios_shell ${NV_IOS_SHELL_SOURCES})
 set_target_properties(nv_ios_shell PROPERTIES MACOSX_BUNDLE FALSE)
+target_include_directories(nv_ios_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/motion/cxx/include")
 target_compile_definitions(nv_ios_shell PRIVATE
   NV_ENABLE_OS_MODULES=$<BOOL:${NV_ENABLE_OS_MODULES}>
   NV_ENABLE_E2E_PROBE=$<BOOL:${NV_ENABLE_E2E_PROBE}>

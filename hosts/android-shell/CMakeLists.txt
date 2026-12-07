@@ -99,6 +99,7 @@ add_library(nv_android_shell SHARED
 target_include_directories(nv_android_shell PRIVATE
   "${NV_JAVA_CONTRACT_DIR}"
   "${NV_REPO_ROOT}/packages/modules/image/cxx/include"
+  "${NV_REPO_ROOT}/packages/modules/motion/cxx/include"
   ${_nv_direct_module_includes}
 )
 if(NOT MSVC)

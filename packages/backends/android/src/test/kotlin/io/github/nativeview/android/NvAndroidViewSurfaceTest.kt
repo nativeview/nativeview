@@ -74,6 +74,12 @@ class NvAndroidViewSurfaceTest {
         var lastFocusTraverseFlags: Int = 0
         var focusTraverseHandler: ((Int, Int, Int) -> Pair<Int, Int>)? = null
         val memoryPressureLevels = ArrayList<Int>()
+        val reducedMotionHistory = ArrayList<Boolean>()
+
+        override fun setReducedMotion(reduced: Boolean): Int {
+            reducedMotionHistory.add(reduced)
+            return NvRuntimeAbi.STATUS_OK
+        }
 
         override fun setFrameListener(listener: NvAndroidViewSurface.SurfaceBackend.FrameListener?) {
             activeFrameListener = listener
@@ -766,6 +772,37 @@ class NvAndroidViewSurfaceTest {
         assertEquals(2, (backend.sentRings[0].flags(0) and NvAbi.EVENT_FLAG_BUTTON_MASK) ushr NvAbi.EVENT_FLAG_BUTTON_SHIFT)
         assertEquals(NvAbi.INTERACTION_EVENT_POINTER_UP, backend.sentRings[1].event(0))
         assertEquals(2, (backend.sentRings[1].flags(0) and NvAbi.EVENT_FLAG_BUTTON_MASK) ushr NvAbi.EVENT_FLAG_BUTTON_SHIFT)
+    }
+
+    @Test
+    fun liveReducedMotionContentObserverUpdatesAndUnregistersCleanly() {
+        val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val cr = activity.contentResolver
+        val uri = android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE)
+        android.provider.Settings.Global.putFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        val backend = FakeSurfaceBackend()
+        val surface = NvAndroidViewSurface(activity, 1, backend)
+        activity.setContentView(surface)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(false, backend.reducedMotionHistory.last())
+
+        android.provider.Settings.Global.putFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        cr.notifyChange(uri, null)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(true, backend.reducedMotionHistory.last())
+
+        android.provider.Settings.Global.putFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        cr.notifyChange(uri, null)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(false, backend.reducedMotionHistory.last())
+
+        val countBeforeDestroy = backend.reducedMotionHistory.size
+        surface.destroy()
+        android.provider.Settings.Global.putFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+        cr.notifyChange(uri, null)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals("observer must unregister on destroy", countBeforeDestroy, backend.reducedMotionHistory.size)
+        android.provider.Settings.Global.putFloat(cr, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
     }
 
     private fun findTextView(root: android.view.View, label: String): TextView? {

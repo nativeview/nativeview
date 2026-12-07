@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -99,6 +98,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     private final NvSceneRenderer renderer;
     private final NvBackCloseRequest back;
     private final NvWindowInsetsBridge insetsBridge;
+    private final NvReducedMotionObserver reducedMotionObserver;
     private final KeySend keySend = new KeySend();
     private final EventRingReader eventRingReader = new EventRingReader();
     private final boolean[] propsChanged = new boolean[1];
@@ -160,6 +160,9 @@ public final class NvAndroidViewSurface extends FrameLayout {
         this.insetsBridge = new NvWindowInsetsBridge(this, density, (serviceId, eventId, payload) -> {
             if (!destroyed) backend.pushHostEvent(serviceId, eventId, payload);
         });
+        this.reducedMotionObserver = new NvReducedMotionObserver(context, mainHandler, reduced -> {
+            if (!destroyed) backend.setReducedMotion(reduced);
+        });
         backend.setFrameListener(new SurfaceBackend.FrameListener() {
             @Override public void onFrame(SceneReader scene, FrameHost host) {
                 renderer.apply(scene, host);
@@ -176,10 +179,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
                     ViewConfiguration.getLongPressTimeout(),
                     ViewConfiguration.getDoubleTapTimeout(),
                     vc.getScaledMinimumFlingVelocity() / density);
-            if (context.getContentResolver() != null) {
-                backend.setReducedMotion(Settings.Global.getFloat(
-                        context.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f);
-            }
+            reducedMotionObserver.sync();
         }
         backend.setIntrinsicSizeInvalidatedListener(this::scheduleIntrinsicLayout);
     }
@@ -498,6 +498,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
         super.onAttachedToWindow();
         if (destroyed) return;
         insetsBridge.attach();
+        reducedMotionObserver.register();
         back.update(renderer.closeTarget());
         if (getWidth() > 0 && getHeight() > 0) {
             updateViewport(getWidth(), getHeight());
@@ -507,6 +508,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     @Override
     protected void onDetachedFromWindow() {
         insetsBridge.detach();
+        reducedMotionObserver.unregister();
         back.close();
         backend.cancelPendingTicks();
         main.removeCallbacksAndMessages(null);
@@ -530,6 +532,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
             backend.setEmittedEventConsumer(null);
         } finally {
             insetsBridge.detach();
+            reducedMotionObserver.unregister();
             renderer.clear();
             back.close();
             main.removeCallbacksAndMessages(null);
