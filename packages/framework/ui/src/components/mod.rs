@@ -18,6 +18,7 @@ pub mod pan;
 pub mod primitives;
 pub mod roles;
 pub mod selection;
+pub mod stylus;
 pub mod table;
 pub mod tree_view;
 #[cfg(feature = "virtual-list")]
@@ -41,7 +42,19 @@ pub use feedback::{error_boundary, tooltip};
 pub use feedback::{toast, tooltip_state};
 #[cfg(feature = "motion")]
 pub use layout::disclosure;
-pub use layout::{collapsible, dock, keyboard_avoiding, navbar, split_pane, split_pane_state, tabs};
+pub use layout::{
+    collapsible, dock, foldable, keyboard_avoiding, navbar, split_pane, split_pane_state, tabs,
+};
+pub use foldable::{
+    compute_safe_panes, use_display_feature, DisplayFeature, FoldKind, FoldOrientation,
+    FoldPosture, FoldablePanes, FoldableProvider, FoldableRect, SinglePaneMode, TwoPaneFoldable,
+    DEFAULT_MIN_FOLDABLE_PANE_DP,
+};
+pub use stylus::{
+    pressure_to_stroke_width, tilt_to_azimuth_altitude, PalmRejectionConfig, PalmRejectionFilter,
+    PredictedStylusSample, StylusEventDecision, StylusPredictorConfig, StylusSample,
+    StylusStrokePredictor, StylusTracker,
+};
 pub use dock::{
     hit_test_drop_zone, use_dock_state, DockAction, DockGroupId, DockHandle, DockLayout, DockNode,
     DockPanel, DockPanelRenderer, DockSplitId, DockTreeState, DockZone, MAX_DOCK_DEPTH,

@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## 240 Hz Stylus Prediction, Palm Rejection & Foldable Hinge Avoidance (`nativeview-physics`, `nativeview-ui`)
+
+- **Zero-Allocation Stylus Physics & Coalesced Event Bridge (`packages/core/physics/src/stylus.rs`, `packages/framework/ui/src/components/stylus.rs`)**:
+  - Added `Copy` zero-alloc `StylusSample`, `PredictedStylusSample`, W3C Pointer Events Level 3 `tilt_to_azimuth_altitude`, gamma `pressure_to_stroke_width`, curvature-damped 240 Hz `StylusStrokePredictor` (8-sample ring with sharp-corner attenuation and hard overshoot cap), and `PalmRejectionFilter` (contact size + active-pen + post-lift grace window with nib exclusion radius).
+  - Added `StylusTracker` and `StylusEventDecision` in `nativeview-ui` ingesting validated `NvPointerExt` and chronological coalesced `NvPointerSample` streams with zero heap allocations.
+- **Foldable Posture `TraitKey` & Zero-Remount `TwoPaneFoldable` (`packages/framework/ui/src/components/layout/foldable.rs`)**:
+  - Added `DisplayFeature` (`FoldPosture`, `FoldKind`, `FoldOrientation`) implementing `nativeview_interop::traits::TraitKey` (`use_display_feature`, `FoldableProvider` via `TraitValueScope`), zero-alloc `compute_safe_panes` (`FoldablePanes::{Single, Dual}` with edge clamping and narrow-pane collapse), and zero-remount `TwoPaneFoldable` keeping primary and secondary panes mounted across Flat / Book / Tabletop transitions with an `aria-hidden`, `pointer-events: none` hinge exclusion zone.
+- **Verification**: `cargo test -p nativeview-physics` (32/32 incl. `CountingAlloc == 0` + `assert_copy`), `cargo test -p nativeview-ui --test suite -- stylus_foldables` (3/3 incl. zero-remount posture transitions, Web SSR, coalesced 240 Hz ABI ingestion, and `CountingAlloc == 0`), `wasm32-unknown-unknown`, 0-warning `clippy`, and `cargo xtask progress check`; marked `stylus-foldables` done in `docs/progress.json`.
+
+---
+
 ## Dual-Axis Virtualized Spreadsheet `DataGrid` (`nativeview-ui`)
 
 - **O(log R + log C) Dual-Axis State & Clipboard Codecs (`packages/framework/ui/src/components/data_grid/{types,state,clipboard}.rs`)**:

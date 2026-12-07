@@ -1965,8 +1965,8 @@
               {
                 "id": "stylus-foldables",
                 "name": "240 Hz Stylus/Pen Input & Foldable Hinge Avoidance",
-                "status": "planned",
-                "evidence": "Tracked as Flagship / Vision items in docs/BACKLOG.md."
+                "status": "done",
+                "evidence": "Shipped zero-alloc Copy StylusStrokePredictor (240 Hz curvature-damped quadratic extrapolation), W3C tilt/azimuth geometry, pressure curve shaping, PalmRejectionFilter in nativeview-physics, StylusTracker (NvPointerExt + coalesced NvPointerSample bridge) + DisplayFeature (TraitKey), compute_safe_panes, FoldableProvider, and zero-remount TwoPaneFoldable in nativeview-ui, verified with CountingAlloc == 0, posture switching, and Web SSR tests."
               },
               {
                 "id": "tv-watch-spatial-ui",

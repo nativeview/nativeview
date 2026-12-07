@@ -5,6 +5,7 @@ pub mod collapsible;
 #[cfg(feature = "motion")]
 pub mod disclosure;
 pub mod dock;
+pub mod foldable;
 pub mod keyboard_avoiding;
 pub mod navbar;
 pub mod split_pane;

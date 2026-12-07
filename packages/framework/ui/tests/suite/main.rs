@@ -53,6 +53,7 @@ mod select_tooltip;
 mod shortcuts_and_focus;
 #[cfg(all(feature = "overlays", feature = "motion", feature = "virtual-list"))]
 mod slice2c_regression;
+mod stylus_foldables;
 mod table_component;
 mod text_input_component;
 mod theme_alloc;
