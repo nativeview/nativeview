@@ -4,6 +4,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Standalone `modules/tv` & `modules/accessibility` Showcase Example Apps
+
+- **`packages/modules/tv/example/` (`nativeview-example-tv-showcase`)**:
+  - Shipped standalone pure-spec `[workspace]` Desktop Skia 10-foot TV showcase app built on `nativeview-view` (`view!`), `nativeview-ui` (100% `use_theme()` tokens, responsive `max_width_px(760.0)`), and `nativeview-tv` (`SpatialFocusEngine` across two LRU shelf groups, modal focus trap confinement, `TvOverscanInsets::STANDARD_1080P_DP` title-safe geometry, `map_web_tv_key` Tizen `10009` / webOS `461` normalization, and zero-heap `GamepadRepeater::update` edge dispatch).
+  - Verified across headless reactive tests (`tests/headless.rs`), CPU-Skia pixel-diff smoke (`tests/skia.rs` & `--headless-smoke`), and 0-warning `cargo clippy --all-targets -- -D warnings`.
+- **`packages/modules/accessibility/example/` (`nativeview-example-accessibility-showcase`)**:
+  - Shipped standalone pure-spec `[workspace]` Desktop Skia accessibility showcase app built on `nativeview-view` (`view!`, `AriaProps`), `nativeview-ui` (100% `use_theme()` tokens), and `nativeview-accessibility` (`AccessKitTreeBridge`, live `SkiaBackend` `A11yGeometryProvider` tree projection, `TableSemantics` / `AriaSortDirection` live sorting, disclosure & ARIA live region toggles, `Action::Click` translation, and `StoreEpoch` stale-action rejection via `advance_epoch()`).
+  - Verified across headless reactive & `AccessKitTreeBridge` unit tests (`tests/headless.rs`), CPU-Skia + live AccessKit projection smoke (`tests/skia.rs` & `--headless-smoke`), and 0-warning `cargo clippy --all-targets -- -D warnings`.
+
+---
+
 ## Standalone `modules/secure-store` & `modules/filesystem` Showcase Example Apps
 
 - **`packages/modules/secure-store/example/` (`nativeview-example-secure-store-showcase`)**:
