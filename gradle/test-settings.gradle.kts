@@ -71,6 +71,7 @@ val testProjects = linkedMapOf(
     "nativeview-media-fit-android" to "packages/modules/media-fit/android",
     "nativeview-native-component-android" to "packages/modules/native-component/android",
     "nativeview-native-component-compose" to "packages/modules/native-component/compose",
+    "nativeview-notifications-android" to "packages/modules/notifications/android",
     "nativeview-progress-android" to "packages/modules/progress/android",
     "nativeview-progress-compose" to "packages/modules/progress/compose",
     "nativeview-secure-store-android" to "packages/modules/secure-store/android",

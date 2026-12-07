@@ -1,0 +1,469 @@
+package io.github.nativeview.notifications
+
+import android.Manifest
+import android.app.Activity
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.test.core.app.ApplicationProvider
+import io.github.nativeview.host.BinReader
+import io.github.nativeview.host.BinWriter
+import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.NotificationEventKind
+import io.github.nativeview.hybrid.NotificationEventRecord
+import io.github.nativeview.hybrid.NotificationPermission
+import io.github.nativeview.hybrid.NotificationRequest
+import io.github.nativeview.hybrid.NotificationUrgency
+import io.github.nativeview.notifications.generated.NvNotificationsPolicy
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.util.concurrent.Executor
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.TIRAMISU])
+class AndroidNotificationsHostTest {
+    private val directExecutor = Executor { it.run() }
+
+    private fun appContext(): Application = ApplicationProvider.getApplicationContext()
+
+    private fun notificationManager(): NotificationManager =
+        appContext().getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    private fun grantPostNotifications() {
+        Shadows.shadowOf(appContext()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun denyPostNotifications() {
+        Shadows.shadowOf(appContext()).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun assertDirectError(expected: WireCodec.ModStatus, block: () -> Unit) {
+        var got = 0
+        try {
+            block()
+        } catch (e: WireCodec.DirectException) {
+            got = e.statusCode()
+        }
+        assertEquals(expected.code, got)
+    }
+
+    @Before
+    fun setUp() {
+        NativeNotificationsHost.clearPendingEvents()
+        NativeNotificationsHost.setEventListener(null)
+        appContext()
+            .getSharedPreferences("nv_notifications_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
+    }
+
+    @After
+    fun tearDown() {
+        NativeNotificationsHost.clearPendingEvents()
+        NativeNotificationsHost.setEventListener(null)
+    }
+
+    @Test
+    @Config(sdk = [Build.VERSION_CODES.S_V2])
+    fun checkAndRequestPermissionOnApi32PreTiramisu() {
+        val ctx = appContext()
+        val nmShadow = Shadows.shadowOf(notificationManager())
+        nmShadow.setNotificationsEnabled(true)
+
+        val host = AndroidNotificationsHost(ctx, mainExecutor = directExecutor)
+        assertEquals(NotificationPermission.Granted, host.checkPermission(0L))
+
+        var status = -999
+        var perm: NotificationPermission? = null
+        host.requestPermission(0L, 1L) { st, p ->
+            status = st
+            perm = p
+        }
+        assertEquals(WireCodec.ModStatus.OK.code, status)
+        assertEquals(NotificationPermission.Granted, perm)
+
+        nmShadow.setNotificationsEnabled(false)
+        assertEquals(NotificationPermission.Denied, host.checkPermission(0L))
+        host.dispose()
+    }
+
+    @Test
+    fun checkPermissionOnApi33DistinguishesNotDeterminedGrantedAndDenied() {
+        val ctx = appContext()
+        val nmShadow = Shadows.shadowOf(notificationManager())
+        nmShadow.setNotificationsEnabled(true)
+        denyPostNotifications()
+
+        val host = AndroidNotificationsHost(ctx, mainExecutor = directExecutor)
+        assertEquals(NotificationPermission.NotDetermined, host.checkPermission(0L))
+
+        // Without an attached Activity, requestPermission on API 33+ fails with UNSUPPORTED once.
+        var callCount = 0
+        var lastStatus = 0
+        var lastPerm: NotificationPermission? = NotificationPermission.Granted
+        host.requestPermission(0L, 10L) { st, p ->
+            callCount++
+            lastStatus = st
+            lastPerm = p
+        }
+        assertEquals(1, callCount)
+        assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, lastStatus)
+        assertNull(lastPerm)
+
+        // Granting POST_NOTIFICATIONS transitions checkPermission -> Granted (unless disabled in OS).
+        grantPostNotifications()
+        assertEquals(NotificationPermission.Granted, host.checkPermission(0L))
+
+        nmShadow.setNotificationsEnabled(false)
+        assertEquals(NotificationPermission.Denied, host.checkPermission(0L))
+
+        nmShadow.setNotificationsEnabled(true)
+        var grantedCount = 0
+        var grantedStatus = -999
+        var grantedPerm: NotificationPermission? = null
+        host.requestPermission(0L, 11L) { st, p ->
+            grantedCount++
+            grantedStatus = st
+            grantedPerm = p
+        }
+        assertEquals(1, grantedCount)
+        assertEquals(WireCodec.ModStatus.OK.code, grantedStatus)
+        assertEquals(NotificationPermission.Granted, grantedPerm)
+        host.dispose()
+    }
+
+    @Test
+    fun requestPermissionWithActivityAndCancelTombstoneSuppression() {
+        val ctx = appContext()
+        Shadows.shadowOf(notificationManager()).setNotificationsEnabled(true)
+        denyPostNotifications()
+
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val host = AndroidNotificationsHost(ctx, activity = activity, mainExecutor = directExecutor)
+
+        // 1. Pre-arrival cancel tombstone suppresses both Activity prompt and callback.
+        var preCancelFired = false
+        host.cancel(0L, 100L)
+        host.requestPermission(0L, 100L) { _, _ -> preCancelFired = true }
+        assertFalse(preCancelFired)
+        assertNull(Shadows.shadowOf(activity).lastRequestedPermission)
+
+        // 2. Active request completes via onRequestPermissionsResult (denied path).
+        var deniedStatus = -999
+        var deniedPerm: NotificationPermission? = null
+        host.requestPermission(0L, 101L) { st, p ->
+            deniedStatus = st
+            deniedPerm = p
+        }
+        val firstPrompt = Shadows.shadowOf(activity).lastRequestedPermission
+        assertNotNull(firstPrompt)
+        assertEquals(
+            listOf(Manifest.permission.POST_NOTIFICATIONS),
+            firstPrompt.requestedPermissions.toList(),
+        )
+        host.onRequestPermissionsResult(
+            firstPrompt.requestCode,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            intArrayOf(PackageManager.PERMISSION_DENIED),
+        )
+        assertEquals(WireCodec.ModStatus.OK.code, deniedStatus)
+        assertEquals(NotificationPermission.Denied, deniedPerm)
+        assertEquals(NotificationPermission.Denied, host.checkPermission(0L))
+
+        // 3. In-flight cancel suppresses late onRequestPermissionsResult delivery.
+        var inFlightCancelledFired = false
+        host.requestPermission(0L, 102L) { _, _ -> inFlightCancelledFired = true }
+        val secondPrompt = Shadows.shadowOf(activity).lastRequestedPermission
+        assertNotNull(secondPrompt)
+        host.cancel(0L, 102L)
+        grantPostNotifications()
+        host.onRequestPermissionsResult(
+            secondPrompt.requestCode,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            intArrayOf(PackageManager.PERMISSION_GRANTED),
+        )
+        assertFalse(inFlightCancelledFired)
+
+        // 4. Granted path through onRequestPermissionsResult.
+        denyPostNotifications()
+        var grantedStatus = -999
+        var grantedPerm: NotificationPermission? = null
+        host.requestPermission(0L, 103L) { st, p ->
+            grantedStatus = st
+            grantedPerm = p
+        }
+        val thirdPrompt = Shadows.shadowOf(activity).lastRequestedPermission
+        assertNotNull(thirdPrompt)
+        grantPostNotifications()
+        host.onRequestPermissionsResult(
+            thirdPrompt.requestCode,
+            arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+            intArrayOf(PackageManager.PERMISSION_GRANTED),
+        )
+        assertEquals(WireCodec.ModStatus.OK.code, grantedStatus)
+        assertEquals(NotificationPermission.Granted, grantedPerm)
+        host.dispose()
+    }
+
+    @Test
+    fun scheduleOrShowChannelsFieldsActionsValidationAndCancellation() {
+        val ctx = appContext()
+        val nm = notificationManager()
+        val nmShadow = Shadows.shadowOf(nm)
+        nmShadow.setNotificationsEnabled(true)
+        denyPostNotifications()
+
+        val host = AndroidNotificationsHost(ctx, mainExecutor = directExecutor)
+
+        // Channels created automatically on API 26+.
+        assertNotNull(nm.getNotificationChannel("nv_notifications_low"))
+        assertNotNull(nm.getNotificationChannel("nv_notifications_normal"))
+        assertNotNull(nm.getNotificationChannel("nv_notifications_critical"))
+        assertNotNull(nm.getNotificationChannel("nv_notifications_silent"))
+
+        // Without POST_NOTIFICATIONS on API 33+, valid request fails with PERMISSION_DENIED.
+        assertDirectError(WireCodec.ModStatus.PERMISSION_DENIED) {
+            host.scheduleOrShow(
+                0L,
+                NotificationRequest(
+                    id = "denied-id",
+                    title = "Blocked",
+                    body = "No permission yet",
+                    urgency = NotificationUrgency.Normal,
+                ),
+            )
+        }
+
+        grantPostNotifications()
+
+        // Validation rejections: empty id, oversized id, blank title, > MAX action labels.
+        assertDirectError(WireCodec.ModStatus.INVALID_ARG) {
+            host.scheduleOrShow(0L, NotificationRequest(id = "", title = "Title", body = "Body"))
+        }
+        assertDirectError(WireCodec.ModStatus.INVALID_ARG) {
+            host.scheduleOrShow(
+                0L,
+                NotificationRequest(
+                    id = "x".repeat(NvNotificationsPolicy.MAX_NOTIFICATION_ID_BYTES + 1),
+                    title = "Title",
+                    body = "Body",
+                ),
+            )
+        }
+        assertDirectError(WireCodec.ModStatus.INVALID_ARG) {
+            host.scheduleOrShow(0L, NotificationRequest(id = "ok", title = "   ", body = "Body"))
+        }
+        val tooManyActions = List(NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS + 1) { "Act $it" }
+        assertDirectError(WireCodec.ModStatus.INVALID_ARG) {
+            host.scheduleOrShow(
+                0L,
+                NotificationRequest(
+                    id = "too-many-actions",
+                    title = "Title",
+                    body = "Body",
+                    actionLabels = tooManyActions,
+                ),
+            )
+        }
+
+        // Critical notification with subtitle, tag, and max action labels.
+        val maxActions = List(NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS) { "Action $it" }
+        host.scheduleOrShow(
+            0L,
+            NotificationRequest(
+                id = "deploy-42",
+                title = "Deploy Complete",
+                body = "Build #42 is live",
+                subtitle = "Production",
+                tag = "deployments",
+                urgency = NotificationUrgency.Critical,
+                silent = false,
+                actionLabels = maxActions,
+            ),
+        )
+        val posted = nmShadow.getNotification(
+            "deploy-42",
+            NativeNotificationsHost.stableNotificationId("deploy-42"),
+        )
+        assertNotNull(posted)
+        assertEquals("nv_notifications_critical", posted.channelId)
+        assertEquals("Deploy Complete", posted.extras.getCharSequence(Notification.EXTRA_TITLE))
+        assertEquals("Build #42 is live", posted.extras.getCharSequence(Notification.EXTRA_TEXT))
+        assertEquals("Production", posted.extras.getCharSequence(Notification.EXTRA_SUB_TEXT))
+        assertEquals("deployments", posted.group)
+        assertEquals(NvNotificationsPolicy.MAX_NOTIFICATION_ACTION_LABELS, posted.actions?.size)
+        assertEquals("Action 0", posted.actions[0].title.toString())
+
+        // Silent notification selects silent channel regardless of urgency.
+        host.scheduleOrShow(
+            0L,
+            NotificationRequest(
+                id = "quiet-1",
+                title = "Sync Complete",
+                body = "Background sync finished",
+                urgency = NotificationUrgency.Critical,
+                silent = true,
+            ),
+        )
+        val silentPosted = nmShadow.getNotification(
+            "quiet-1",
+            NativeNotificationsHost.stableNotificationId("quiet-1"),
+        )
+        assertNotNull(silentPosted)
+        assertEquals("nv_notifications_silent", silentPosted.channelId)
+
+        // Low urgency selects low channel.
+        host.scheduleOrShow(
+            0L,
+            NotificationRequest(
+                id = "low-1",
+                title = "Heads Up",
+                body = "Low priority",
+                urgency = NotificationUrgency.Low,
+            ),
+        )
+        assertEquals(
+            "nv_notifications_low",
+            nmShadow.getNotification("low-1", NativeNotificationsHost.stableNotificationId("low-1")).channelId,
+        )
+
+        // cancelNotification removes only the specified id and rejects invalid id.
+        assertDirectError(WireCodec.ModStatus.INVALID_ARG) { host.cancelNotification(0L, "") }
+        host.cancelNotification(0L, "deploy-42")
+        assertNull(nmShadow.getNotification("deploy-42", NativeNotificationsHost.stableNotificationId("deploy-42")))
+        assertNotNull(nmShadow.getNotification("quiet-1", NativeNotificationsHost.stableNotificationId("quiet-1")))
+
+        // cancelAll clears remaining notifications.
+        host.cancelAll(0L)
+        assertEquals(0, nmShadow.size())
+        host.dispose()
+    }
+
+    @Test
+    fun actionReceiverBroadcastsDrainViaPollEventsAndEvictFifoAtPolicyCap() {
+        val ctx = appContext()
+        val nmShadow = Shadows.shadowOf(notificationManager())
+        nmShadow.setNotificationsEnabled(true)
+        grantPostNotifications()
+
+        val host = AndroidNotificationsHost(ctx, mainExecutor = directExecutor)
+        val receiver = NotificationActionReceiver()
+
+        // Post a notification so action-button click verifies auto-cancellation too.
+        host.scheduleOrShow(
+            0L,
+            NotificationRequest(
+                id = "msg-1",
+                title = "New Message",
+                body = "Tap Reply",
+                actionLabels = listOf("Reply", "Mute"),
+            ),
+        )
+        assertEquals(1, nmShadow.size())
+
+        val bodyClick = Intent(NotificationActionReceiver.ACTION_CLICKED).apply {
+            putExtra(NotificationActionReceiver.EXTRA_ID, "msg-body")
+            putExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, NotificationActionReceiver.NO_ACTION_INDEX)
+        }
+        val actionClick = Intent(NotificationActionReceiver.ACTION_CLICKED).apply {
+            putExtra(NotificationActionReceiver.EXTRA_ID, "msg-1")
+            putExtra(NotificationActionReceiver.EXTRA_ACTION_INDEX, 1)
+        }
+        val dismiss = Intent(NotificationActionReceiver.ACTION_DISMISSED).apply {
+            putExtra(NotificationActionReceiver.EXTRA_ID, "msg-2")
+        }
+
+        receiver.onReceive(ctx, bodyClick)
+        receiver.onReceive(ctx, actionClick)
+        receiver.onReceive(ctx, dismiss)
+
+        // Action click cancelled active notification "msg-1".
+        assertNull(nmShadow.getNotification("msg-1", NativeNotificationsHost.stableNotificationId("msg-1")))
+
+        val events = host.pollEvents(0L)
+        assertEquals(
+            listOf(
+                NotificationEventRecord(NotificationEventKind.Clicked, "msg-body", null),
+                NotificationEventRecord(NotificationEventKind.Clicked, "msg-1", 1),
+                NotificationEventRecord(NotificationEventKind.Dismissed, "msg-2", null),
+            ),
+            events,
+        )
+        // Atomic drain: second poll returns empty list.
+        assertTrue(host.pollEvents(0L).isEmpty())
+
+        // Overflow beyond MAX_NOTIFICATION_PENDING_EVENTS evicts oldest in FIFO order.
+        val cap = NvNotificationsPolicy.MAX_NOTIFICATION_PENDING_EVENTS
+        val overflow = 5
+        for (i in 0 until cap + overflow) {
+            val intent = Intent(NotificationActionReceiver.ACTION_DISMISSED).apply {
+                putExtra(NotificationActionReceiver.EXTRA_ID, "evt-$i")
+            }
+            receiver.onReceive(ctx, intent)
+        }
+        val drained = host.pollEvents(0L)
+        assertEquals(cap, drained.size)
+        assertEquals("evt-$overflow", drained.first().id)
+        assertEquals("evt-${cap + overflow - 1}", drained.last().id)
+        assertTrue(host.pollEvents(0L).isEmpty())
+        host.dispose()
+    }
+
+    @Test
+    fun wireAndBinRoundTripsForGeneratedNotificationTypes() {
+        val req = NotificationRequest(
+            id = "wire-1",
+            title = "Hello 🚀",
+            body = "Line 1\nLine 2",
+            subtitle = "Sub",
+            tag = "group-a",
+            urgency = NotificationUrgency.Critical,
+            silent = true,
+            actionLabels = listOf("Open", "Dismiss"),
+        )
+        val wireW = WireCodec.Writer()
+        req.encodeWire(wireW)
+        val wireR = WireCodec.Reader(wireW.toByteArray())
+        val reqFromWire = NotificationRequest.decodeWire(wireR)
+        wireR.requireEnd()
+        assertEquals(req, reqFromWire)
+
+        val binW = BinWriter()
+        req.encodeBin(binW)
+        val reqFromBin = NotificationRequest.decodeBin(BinReader(binW.toByteArray()))
+        assertEquals(req, reqFromBin)
+
+        val ev = NotificationEventRecord(
+            kind = NotificationEventKind.Clicked,
+            id = "wire-1",
+            actionIndex = 2,
+        )
+        val evWireW = WireCodec.Writer()
+        ev.encodeWire(evWireW)
+        val evWireR = WireCodec.Reader(evWireW.toByteArray())
+        val evFromWire = NotificationEventRecord.decodeWire(evWireR)
+        evWireR.requireEnd()
+        assertEquals(ev, evFromWire)
+
+        val evBinW = BinWriter()
+        ev.encodeBin(evBinW)
+        val evFromBin = NotificationEventRecord.decodeBin(BinReader(evBinW.toByteArray()))
+        assertEquals(ev, evFromBin)
+    }
+}
