@@ -132,6 +132,7 @@ pub use ext::frame::{
     OVERRIDE_TRANSFORM, OVERRIDE_TRANSFORM_ANY_MASK, OVERRIDE_TRANSFORM_CHANNELS_MASK,
     OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y, OVERRIDE_VISUAL_MASK,
 };
+pub use ext::vrr::VrrVsyncController;
 pub use ext::vsync::{
     interval_us_from_millihertz, sanitize_refresh_rate_millihertz, FrameRateHint,
     ManualVsyncHandle, ManualVsyncPacer, TimerVsyncPacer, VsyncPacer,

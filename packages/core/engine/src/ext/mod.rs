@@ -5,4 +5,5 @@ pub mod frame;
 pub mod gesture;
 pub mod input;
 pub mod slot_registry;
+pub mod vrr;
 pub mod vsync;

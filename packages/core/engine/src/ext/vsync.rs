@@ -11,6 +11,8 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
+use nativeview_physics::VrrTier;
+
 use super::frame::TickDemand;
 
 /// Fallback display refresh rate when the OS/monitor does not report one (60 Hz = 60,000 mHz).
@@ -61,9 +63,21 @@ pub enum FrameRateHint {
     /// Continuous gesture, scroll, spring, or animation demand (`80–120 Hz`, preferring `120 Hz`
     /// on ProMotion / high-refresh displays; OS clamps automatically to panel maximum).
     High = 2,
+    /// Low-energy ambient animation or hysteresis-stepped-down VRR cadence (`24–30 Hz`).
+    Low = 3,
 }
 
 impl FrameRateHint {
+    /// Maps a [`VrrTier`] into the closest [`FrameRateHint`] for `VsyncPacer::set_frame_rate_hint`.
+    #[inline]
+    pub const fn from_vrr_tier(tier: VrrTier) -> Self {
+        match tier {
+            VrrTier::Idle24Hz | VrrTier::LowPower30Hz => Self::Low,
+            VrrTier::Standard60Hz => Self::Default,
+            VrrTier::Smooth90Hz | VrrTier::ProMotion120Hz | VrrTier::Ultra240Hz => Self::High,
+        }
+    }
+
     /// Maps a [`TickDemand`] and pause/occlusion flag to the variable-refresh tier.
     #[inline]
     pub const fn for_demand(demand: TickDemand, paused: bool) -> Self {
@@ -82,6 +96,7 @@ impl FrameRateHint {
     pub const fn preferred_hz_range(self) -> (f32, f32, f32) {
         match self {
             Self::Idle => (0.0, 0.0, 0.0),
+            Self::Low => (24.0, 30.0, 30.0),
             Self::Default => (30.0, 60.0, 60.0),
             Self::High => (80.0, 120.0, 120.0),
         }
@@ -319,6 +334,7 @@ impl ManualVsyncHandle {
         match self.state.frame_rate_hint.load(Ordering::Acquire) {
             1 => FrameRateHint::Default,
             2 => FrameRateHint::High,
+            3 => FrameRateHint::Low,
             _ => FrameRateHint::Idle,
         }
     }
