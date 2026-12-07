@@ -24,7 +24,11 @@ Dispatch runs lock-free in-process via [`ServiceSlots`](https://docs.rs/nativevi
 (`SLOT_CLIPBOARD`), wire-free over C ABI via [`NvModClipboardHostOps`](https://docs.rs/nativeview-clipboard/latest/nativeview_clipboard/?search=NvModClipboardHostOps) /
 [`DirectClipboardClient`](https://docs.rs/nativeview-clipboard/latest/nativeview_clipboard/?search=DirectClipboardClient), or remotely over generated `spec::wire` codecs.
 
-![Native View Engine Platform Host Module](https://nativeview.org/assets/docs/module-platform-host.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-platform-host-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+  <img alt="Native View Engine Platform Host Module" src="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+</picture>
 
 ## Quick Start
 

@@ -5,6 +5,9 @@
 //! `README.md`, `crates.io` package pages, and `docs.rs` crate docs share one live visual system
 //! without committing generated assets to git.
 
+mod controls;
+mod graphics;
+mod indicators;
 mod modules;
 
 use std::collections::BTreeSet;
@@ -47,7 +50,7 @@ impl DocTheme {
         Self {
             canvas: Rgba::from(th.surface.canvas),
             card: Rgba::from(th.surface.base),
-            elevated: Rgba::from(th.surface.raised),
+            elevated: Rgba::from(th.surface.subtle),
             border: Rgba::from(th.border.default),
             text: Rgba::from(th.text.primary),
             muted: Rgba::from(th.text.secondary),
@@ -88,34 +91,55 @@ pub(crate) fn emit_docs_svgs(out_dir: &Path) -> Result<Vec<(String, usize)>, Str
     let files = build_all_docs_svgs();
     let mut summary = Vec::with_capacity(files.len());
     for (name, content) in files {
-        let path = docs_dir.join(name);
+        let path = docs_dir.join(&name);
         fs::write(&path, &content).map_err(|e| format!("write {}: {e}", path.display()))?;
         summary.push((format!("docs/{name}"), content.len()));
     }
     Ok(summary)
 }
 
-fn build_all_docs_svgs() -> Vec<(&'static str, String)> {
+fn build_all_docs_svgs() -> Vec<(String, String)> {
     let dark = DocTheme::dark();
     let light = DocTheme::light();
-    vec![
-        ("logo.svg", render_brand_logo(dark, false)),
-        ("favicon.svg", render_brand_logo(dark, true)),
-        ("hero-dark.svg", render_hero_svg(dark)),
-        ("hero-light.svg", render_hero_svg(light)),
-        ("arch-overview-dark.svg", render_arch_svg(dark)),
-        ("arch-overview-light.svg", render_arch_svg(light)),
-        ("arch-overview.svg", render_arch_svg(dark)),
-        ("reactivity-flow.svg", render_reactivity_svg(dark)),
-        ("nodestore-layout.svg", render_nodestore_svg(dark)),
-        ("fullstack-flow.svg", render_fullstack_svg(dark)),
-        ("ui-theme-showcase.svg", modules::render_ui_theme_svg(dark)),
-        ("backends-pipeline.svg", modules::render_backends_svg(dark)),
-        ("module-charts.svg", modules::render_charts_showcase_svg(dark)),
-        ("module-gauge-progress.svg", modules::render_gauge_progress_svg(dark)),
-        ("module-svg-motion.svg", modules::render_svg_motion_svg(dark)),
-        ("module-platform-host.svg", modules::render_platform_host_svg(dark)),
-    ]
+    let mut out = vec![
+        ("logo.svg".to_owned(), render_brand_logo(dark, false)),
+        ("favicon.svg".to_owned(), render_brand_logo(dark, true)),
+        ("hero-dark.svg".to_owned(), render_hero_svg(dark)),
+        ("hero-light.svg".to_owned(), render_hero_svg(light)),
+    ];
+    let themed: [(&str, fn(DocTheme) -> String); 23] = [
+        ("arch-overview", render_arch_svg),
+        ("reactivity-flow", render_reactivity_svg),
+        ("nodestore-layout", render_nodestore_svg),
+        ("fullstack-flow", render_fullstack_svg),
+        ("ui-theme-showcase", modules::render_ui_theme_svg),
+        ("backends-pipeline", modules::render_backends_svg),
+        ("module-charts", modules::render_charts_showcase_svg),
+        ("module-platform-host", modules::render_platform_host_svg),
+        ("module-gauge", indicators::render_gauge_svg),
+        ("module-progress", indicators::render_progress_svg),
+        ("module-toggle", indicators::render_toggle_svg),
+        ("module-date-text", indicators::render_date_text_svg),
+        ("module-svg", graphics::render_svg_module_svg),
+        ("module-motion", graphics::render_motion_svg),
+        ("module-physics", graphics::render_physics_svg),
+        ("module-graph-layout", graphics::render_graph_layout_svg),
+        ("module-icons", graphics::render_icons_svg),
+        ("module-text-input", controls::render_text_input_svg),
+        ("module-shortcuts", controls::render_shortcuts_svg),
+        ("module-adaptive-paint", controls::render_adaptive_paint_svg),
+        ("core-style", controls::render_style_svg),
+        ("framework-i18n", controls::render_i18n_svg),
+        ("framework-docs-mdx", controls::render_docs_mdx_svg),
+    ];
+    for (base, render) in themed {
+        let dark_svg = render(dark);
+        let light_svg = render(light);
+        out.push((format!("{base}-dark.svg"), dark_svg.clone()));
+        out.push((format!("{base}-light.svg"), light_svg));
+        out.push((format!("{base}.svg"), dark_svg));
+    }
+    out
 }
 
 pub(super) fn hex(c: Rgba) -> String {
@@ -562,7 +586,7 @@ mod tests {
     #[test]
     fn all_docs_svgs_are_valid_and_github_crates_io_safe() {
         let svgs = build_all_docs_svgs();
-        assert_eq!(svgs.len(), 16);
+        assert_eq!(svgs.len(), 73);
         for (name, svg) in svgs {
             assert!(
                 svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""),
@@ -590,9 +614,12 @@ mod tests {
         let tmp = std::env::temp_dir().join(format!("nv_docs_svgs_{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let summary = emit_docs_svgs(&tmp).expect("emit docs svgs");
-        assert_eq!(summary.len(), 16);
+        assert_eq!(summary.len(), 73);
         assert!(tmp.join("assets/docs/hero-dark.svg").exists());
-        assert!(tmp.join("assets/docs/module-charts.svg").exists());
+        assert!(tmp.join("assets/docs/module-charts-light.svg").exists());
+        assert!(tmp.join("assets/docs/module-gauge-dark.svg").exists());
+        assert!(tmp.join("assets/docs/module-gauge-light.svg").exists());
+        assert!(tmp.join("assets/docs/core-style-light.svg").exists());
         let _ = fs::remove_dir_all(&tmp);
     }
 }

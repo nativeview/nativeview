@@ -13,7 +13,11 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Zero-dependency, zero-allocation closed-form physics and timing-curve solvers shared across
 Native View Engine's layout, scroll, motion, and UI layers.
 
-![SVG & Motion Pipeline](https://nativeview.org/assets/docs/module-svg-motion.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-physics-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-physics-light.svg">
+  <img alt="NativeView Analytical Spring and Decay Physics" src="https://nativeview.org/assets/docs/module-physics-light.svg">
+</picture>
 
 Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate (which re-exports this crate as `nativeview::physics`). Depend on `nativeview-physics`

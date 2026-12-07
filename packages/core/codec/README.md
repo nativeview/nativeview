@@ -13,7 +13,11 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Zero-unsafe, zero-runtime-dependency Tier-2 little-endian binary codec primitives,
 stack-first transport writers, and `#[derive(NvCodec)]`.
 
-![NodeStore Data-Oriented Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/nodestore-layout-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/nodestore-layout-light.svg">
+  <img alt="NodeStore Data-Oriented Layout" src="https://nativeview.org/assets/docs/nodestore-layout-light.svg">
+</picture>
 
 Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate (which re-exports this crate as `nativeview::codec`). Depend on `nativeview-codec`

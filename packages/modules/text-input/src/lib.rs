@@ -7,7 +7,7 @@
 //! the single password rule ([`is_password_input`]) and multiline rule ([`effective_multiline`])
 //! keeps security and IME semantics identical across every backend.
 //!
-//! ![Native View Engine UI & Theme Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//! ![nativeview-text-input Editing, IME, and Password Masking](https://nativeview.org/assets/docs/module-text-input.svg)
 //!
 //! ## Quick Start
 //!

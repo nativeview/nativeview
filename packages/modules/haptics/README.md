@@ -22,7 +22,11 @@ Most applications access haptics through the [`nativeview`](https://crates.io/cr
 umbrella crate (`features = ["ui"]`), or depend on `nativeview-haptics` directly when building
 custom hosts or platform adapters.
 
-![Platform Host Capability Architecture](https://nativeview.org/assets/docs/module-platform-host.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-platform-host-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+  <img alt="Platform Host Capability Architecture" src="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+</picture>
 
 ## Quick Start
 

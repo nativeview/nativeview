@@ -6,7 +6,7 @@
 //! a zero-allocation priority-scoped [`ShortcutRegistry`], and [`ActiveShortcuts`] for synchronous
 //! `preventDefault()` checks across native desktop and web hosts.
 //!
-//! ![Native View Engine UI & Theme Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//! ![nativeview-shortcuts Scoped Keyboard Chords](https://nativeview.org/assets/docs/module-shortcuts.svg)
 //!
 //! ## Quick Start
 //!

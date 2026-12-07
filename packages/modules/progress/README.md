@@ -20,7 +20,11 @@ zero-allocation [`ProgressTickHook`](https://docs.rs/nativeview-progress/latest/
 timer-interval bars are active. Native rendering leaves (Skia, Web, Apple, Android, GTK, Qt,
 Windows, and Flutter) consume this schema directly.
 
-![Native View Engine Gauge & Progress Modules](https://nativeview.org/assets/docs/module-gauge-progress.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-progress-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-progress-light.svg">
+  <img alt="nativeview-progress Determinate and Indeterminate Indicators" src="https://nativeview.org/assets/docs/module-progress-light.svg">
+</picture>
 
 ## Quick Start
 

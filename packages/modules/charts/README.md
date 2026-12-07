@@ -22,7 +22,11 @@ Most applications access charts via the [`nativeview`](https://crates.io/crates/
 umbrella crate (`features = ["ui"]`), or depend on `nativeview-charts` directly for server-side
 SVG rendering, custom native renderers, or headless analytics.
 
-![Declarative Charts Visualization](https://nativeview.org/assets/docs/module-charts.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-charts-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-charts-light.svg">
+  <img alt="Declarative Charts Visualization" src="https://nativeview.org/assets/docs/module-charts-light.svg">
+</picture>
 
 ## Quick Start
 

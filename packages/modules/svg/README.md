@@ -20,7 +20,11 @@ the published [`Svg`](https://docs.rs/nativeview-svg/latest/nativeview_svg/?sear
 leaf (Skia, Web, Apple, Android, GTK, Qt, Windows, Flutter) replays the exact same flat word
 stream onto its platform vector API.
 
-![Native View Engine SVG & Motion Pipeline](https://nativeview.org/assets/docs/module-svg-motion.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-svg-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-svg-light.svg">
+  <img alt="nativeview-svg Vector Paths, Fill Rules, and RTL Mirroring" src="https://nativeview.org/assets/docs/module-svg-light.svg">
+</picture>
 
 ## Quick Start
 

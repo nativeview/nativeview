@@ -25,7 +25,11 @@ Capability modules (`svg`, `canvas`, `image`, `motion`, 3P plugins) integrate at
 Most desktop apps pair this crate with `nativeview-backend-skia-desktop` or depend on the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-![Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/backends-pipeline-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+  <img alt="Backends Pipeline" src="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+</picture>
 
 ## Quick Start
 

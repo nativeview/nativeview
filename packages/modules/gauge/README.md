@@ -20,7 +20,11 @@ Most applications access this capability through the [`nativeview`](https://crat
 umbrella crate (`features = ["ui"]`), or depend on `nativeview-gauge` directly when writing
 custom renderers, hosts, or pure-data view models.
 
-![Gauge and Progress Primitives](https://nativeview.org/assets/docs/module-gauge-progress.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-gauge-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-gauge-light.svg">
+  <img alt="nativeview-gauge Circular, Arc, and Linear Styles" src="https://nativeview.org/assets/docs/module-gauge-light.svg">
+</picture>
 
 ## Quick Start
 

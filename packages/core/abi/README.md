@@ -13,7 +13,11 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Single-source `#[repr(C)]` C ABI contracts, typed handles, cross-host policies, and
 Direct-FFI runtime primitives for Native View Engine.
 
-![NodeStore & C ABI Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/nodestore-layout-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/nodestore-layout-light.svg">
+  <img alt="NodeStore &amp; C ABI Layout" src="https://nativeview.org/assets/docs/nodestore-layout-light.svg">
+</picture>
 
 Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate. Depend on `nativeview-abi` directly when writing foreign hosts (C11/C++20, Swift,

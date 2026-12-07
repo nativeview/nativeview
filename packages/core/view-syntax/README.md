@@ -19,7 +19,11 @@ expansion) and `nativeview-cli`'s `view_diff` (hot-reload patch generation) with
 the `view!` macro through the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate rather than depending on this parser directly.
 
-![Native View Engine View Syntax & Reactivity Flow](https://nativeview.org/assets/docs/reactivity-flow.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/reactivity-flow-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/reactivity-flow-light.svg">
+  <img alt="Native View Engine View Syntax &amp; Reactivity Flow" src="https://nativeview.org/assets/docs/reactivity-flow-light.svg">
+</picture>
 
 ## Quick Start
 

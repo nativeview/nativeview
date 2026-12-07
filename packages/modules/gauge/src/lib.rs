@@ -8,7 +8,7 @@
 //! umbrella crate (`features = ["ui"]`), or depend on `nativeview-gauge` directly when writing
 //! custom renderers, hosts, or pure-data view models.
 //!
-//! ![Gauge and Progress Primitives](https://nativeview.org/assets/docs/module-gauge-progress.svg)
+//! ![nativeview-gauge Circular, Arc, and Linear Styles](https://nativeview.org/assets/docs/module-gauge.svg)
 //!
 //! ## Quick Start
 //!

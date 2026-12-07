@@ -13,7 +13,11 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Skia-free, `wasm32`-clean local-space retained compositor scene, flat `Copy` property trees,
 display lists, and zero-allocation CSS 2.1 Appendix E replay traversal for Native View Engine.
 
-![Backends & Compositor Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/backends-pipeline-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+  <img alt="Backends &amp; Compositor Pipeline" src="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+</picture>
 
 Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate. Depend on `nativeview-compositor` directly when building custom 2D renderers (Skia GPU,

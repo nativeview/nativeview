@@ -19,7 +19,11 @@ realizes `nv.native_component` rows through an app-registered painter map
 component name without a registered painter renders the shared translucent magenta placeholder
 (fill, dashed stroke, and label) and logs a single warning per name.
 
-![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/backends-pipeline-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+  <img alt="Native View Engine Backends Pipeline" src="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+</picture>
 
 ## Quick Start
 

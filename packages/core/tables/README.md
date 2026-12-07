@@ -14,7 +14,11 @@ Cross-platform core word tables ([`tables`](https://docs.rs/nativeview-tables/la
 typed paint fills ([`paint`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=paint)), 2D transforms ([`transform`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=transform)), and accessibility semantics
 ([`semantics`](https://docs.rs/nativeview-tables/latest/nativeview_tables/?search=semantics)) for Native View Engine.
 
-![NodeStore Data-Oriented Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/nodestore-layout-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/nodestore-layout-light.svg">
+  <img alt="NodeStore Data-Oriented Layout" src="https://nativeview.org/assets/docs/nodestore-layout-light.svg">
+</picture>
 
 Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate. Depend on `nativeview-tables` directly when building layout engines, compositors,

@@ -22,7 +22,11 @@ Each host realizes rows through its own factory registry (`nativeview-native-com
 component names render a consistent magenta placeholder using [`placeholder_label`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=placeholder_label) and the
 shared [`policy`](https://docs.rs/nativeview-native-component/latest/nativeview_native_component/?search=policy) constants, while component events flow back to Rust as custom named events.
 
-![Native View Engine Platform Host Integration](https://nativeview.org/assets/docs/module-platform-host.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-platform-host-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+  <img alt="Native View Engine Platform Host Integration" src="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+</picture>
 
 ## Quick Start
 

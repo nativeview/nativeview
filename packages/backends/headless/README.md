@@ -23,7 +23,11 @@ queries, and ASCII layout dumps.
 Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate with `features = ["headless"]` (re-exported as `nativeview::headless`).
 
-![Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/backends-pipeline-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+  <img alt="Backends Pipeline" src="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+</picture>
 
 ## Quick Start
 

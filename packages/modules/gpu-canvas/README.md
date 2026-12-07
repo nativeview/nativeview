@@ -22,7 +22,11 @@ Pair this crate with [`nativeview-gpu-canvas-wgpu`](https://docs.rs/nativeview-g
 to render across Metal, Vulkan, D3D12, OpenGL ES, and WebGPU/WebGL2 inside
 [`nativeview`](https://crates.io/crates/nativeview) apps.
 
-![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/backends-pipeline-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+  <img alt="Native View Engine Backends Pipeline" src="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+</picture>
 
 ## Quick Start
 

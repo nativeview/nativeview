@@ -20,7 +20,11 @@ point [`nv_runtime_get_interface`](https://docs.rs/nativeview-runtime/latest/nv_
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate (`features = ["desktop"]`);
 embedders and native host shells use `nv_runtime` directly.
 
-![Native View Engine Architecture](https://nativeview.org/assets/docs/arch-overview.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/arch-overview-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/arch-overview-light.svg">
+  <img alt="Native View Engine Architecture" src="https://nativeview.org/assets/docs/arch-overview-light.svg">
+</picture>
 
 ## Quick Start
 

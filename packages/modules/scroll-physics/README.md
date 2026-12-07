@@ -19,7 +19,11 @@ targeting (`PageSnap`, `FixedExtentSnap`, `DetentSnap`) on top of closed-form so
 of state; only up to [`MAX_ACTIVE_SCROLL_ENTRIES`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=MAX_ACTIVE_SCROLL_ENTRIES) concurrently animating or stretched containers
 live in the fixed-capacity [`PooledScrollPhysics`](https://docs.rs/nativeview-scroll-physics/latest/nativeview_scroll_physics/?search=PooledScrollPhysics) pool.
 
-![Native View Engine SVG & Motion Pipeline](https://nativeview.org/assets/docs/module-svg-motion.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-physics-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-physics-light.svg">
+  <img alt="NativeView Scroll Decay and Overscroll Physics" src="https://nativeview.org/assets/docs/module-physics-light.svg">
+</picture>
 
 ## Quick Start
 

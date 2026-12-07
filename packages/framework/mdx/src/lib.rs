@@ -7,7 +7,7 @@
 //! [`nativeview`](https://crates.io/crates/nativeview) umbrella crate as `nativeview::mdx` (behind
 //! the `docs` feature).
 //!
-//! ![Native View MDX & Docs Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//! ![MDX and NativeView Docs Pipeline](https://nativeview.org/assets/docs/framework-docs-mdx.svg)
 //!
 //! ## Quick Start
 //!

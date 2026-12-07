@@ -18,7 +18,11 @@ struct consumed by the Skia, Web, Apple, Android, GTK, Qt, Windows, and Flutter 
 Carrying `label` and `tint` directly on the published row lets native widget lowerers read every
 toggle property in O(1) and skip synthetic fallback children.
 
-![Native View Engine Gauge & Progress Modules](https://nativeview.org/assets/docs/module-gauge-progress.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-toggle-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-toggle-light.svg">
+  <img alt="nativeview-toggle Switch, Checkbox, and Radio Styles" src="https://nativeview.org/assets/docs/module-toggle-light.svg">
+</picture>
 
 ## Quick Start
 

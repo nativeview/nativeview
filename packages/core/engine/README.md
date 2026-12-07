@@ -21,7 +21,11 @@ and crash-atomic [`Frame0File`](https://docs.rs/nativeview-engine/latest/nativev
 the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate rather than importing
 `nativeview-engine` directly.
 
-![Native View Engine NodeStore & Pipeline Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/nodestore-layout-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/nodestore-layout-light.svg">
+  <img alt="Native View Engine NodeStore &amp; Pipeline Layout" src="https://nativeview.org/assets/docs/nodestore-layout-light.svg">
+</picture>
 
 ## Quick Start
 

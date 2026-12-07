@@ -20,7 +20,11 @@ fallback ([`BuiltinI18nBackend`](https://docs.rs/nativeview-i18n/latest/nativevi
 deterministic headless tests. Re-exported from the [`nativeview`](https://crates.io/crates/nativeview)
 umbrella crate as `nativeview::i18n`.
 
-![Native View UI & Localization Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/framework-i18n-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/framework-i18n-light.svg">
+  <img alt="nativeview-i18n Locales, Plurals, and RTL Direction" src="https://nativeview.org/assets/docs/framework-i18n-light.svg">
+</picture>
 
 ## Quick Start
 

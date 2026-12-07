@@ -23,7 +23,11 @@ timezone through:
 - Pure-Rust POSIX/BCP-47 locale and Linux text-scale parsers ([`parse_locale_tag`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=parse_locale_tag),
   [`parse_linux_text_scale`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=parse_linux_text_scale)) plus deterministic [`MemorySystemEnv`](https://docs.rs/nativeview-system-env/latest/nativeview_system_env/?search=MemorySystemEnv) for headless tests.
 
-![Native View Engine Platform Host Integration](https://nativeview.org/assets/docs/module-platform-host.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-platform-host-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+  <img alt="Native View Engine Platform Host Integration" src="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+</picture>
 
 ## Quick Start
 

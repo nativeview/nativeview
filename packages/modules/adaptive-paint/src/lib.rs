@@ -8,7 +8,7 @@
 //! Most applications access adaptive styling via the [`nativeview`](https://crates.io/crates/nativeview)
 //! umbrella crate (`features = ["ui"]`), or enable this crate's `style` / `view` features directly.
 //!
-//! ![Adaptive Theme & System Colors Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//! ![nativeview-adaptive-paint System Colors and Light/Dark Pairs](https://nativeview.org/assets/docs/module-adaptive-paint.svg)
 //!
 //! ## Platform Color Precedence
 //!

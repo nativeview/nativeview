@@ -20,7 +20,11 @@ downscaling PNG decoder and `data:`/`file://` loaders, pluggable
 the `nv_image_cache_*` C ABI ([`c_api`](https://docs.rs/nativeview-image/latest/nativeview_image/?search=c_api)) shared with Apple, GTK, Qt, Windows, Android, and
 Flutter hosts.
 
-![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/backends-pipeline-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+  <img alt="Native View Engine Backends Pipeline" src="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+</picture>
 
 ## Quick Start
 

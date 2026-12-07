@@ -19,7 +19,11 @@ machines, focus management, keyboard shortcuts, and form controllers re-exported
 motion from compile-time OKLCH [`Theme`](https://docs.rs/nativeview-ui/latest/nativeview_ui/?search=Theme) presets verified against WCAG 2.1 and APCA contrast
 contracts.
 
-![NativeView UI theme tokens and component showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/ui-theme-showcase-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/ui-theme-showcase-light.svg">
+  <img alt="NativeView UI theme tokens and component showcase" src="https://nativeview.org/assets/docs/ui-theme-showcase-light.svg">
+</picture>
 
 # Quick Start
 

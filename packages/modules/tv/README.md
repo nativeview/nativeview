@@ -19,7 +19,11 @@ zero-allocation [`SpatialFocusEngine`](https://docs.rs/nativeview-tv/latest/nati
 neighbor overrides, bounded per-group focus memory, modal focus traps, and auto-repeat
 throttling.
 
-![Native View Engine Platform Host Integration](https://nativeview.org/assets/docs/module-platform-host.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-platform-host-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+  <img alt="Native View Engine Platform Host Integration" src="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+</picture>
 
 ## Quick Start
 

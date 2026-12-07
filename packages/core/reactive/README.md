@@ -19,7 +19,11 @@ merging, and cross-thread [`SharedAtom`](https://docs.rs/nativeview-reactive/lat
 these APIs through the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate
 (`nativeview::reactive` / `nativeview::prelude::*`).
 
-![Native View Engine Reactivity Flow](https://nativeview.org/assets/docs/reactivity-flow.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/reactivity-flow-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/reactivity-flow-light.svg">
+  <img alt="Native View Engine Reactivity Flow" src="https://nativeview.org/assets/docs/reactivity-flow-light.svg">
+</picture>
 
 ## Quick Start
 

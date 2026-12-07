@@ -26,7 +26,11 @@ Most applications inherit accessibility automatically through the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate (`features = ["desktop"]`),
 while custom host shells integrate [`AccessKitTreeBridge`](https://docs.rs/nativeview-accessibility/latest/nativeview_accessibility/?search=AccessKitTreeBridge) and [`A11yGeometryProvider`](https://docs.rs/nativeview-accessibility/latest/nativeview_accessibility/?search=A11yGeometryProvider) directly.
 
-![Platform Host Accessibility Architecture](https://nativeview.org/assets/docs/module-platform-host.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-platform-host-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+  <img alt="Platform Host Accessibility Architecture" src="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+</picture>
 
 ## Quick Start
 

@@ -21,7 +21,11 @@ commit and bridges bubbling `nv-native-component` `CustomEvent`s back into Nativ
 events. Unregistered names render the shared magenta placeholder (both in SSR and live DOM)
 and log a single warning per name.
 
-![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/backends-pipeline-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+  <img alt="Native View Engine Backends Pipeline" src="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+</picture>
 
 ## Quick Start
 

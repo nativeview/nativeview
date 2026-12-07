@@ -14,7 +14,11 @@ Data-oriented word-table scene graph ([`NodeStore`](https://docs.rs/nativeview-s
 flat deduplicated blobs ([`ResourceStore`](https://docs.rs/nativeview-store/latest/nativeview_store/?search=ResourceStore)), and the `NV02` table-major binary wire codec for
 Native View Engine.
 
-![NodeStore Data-Oriented Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/nodestore-layout-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/nodestore-layout-light.svg">
+  <img alt="NodeStore Data-Oriented Layout" src="https://nativeview.org/assets/docs/nodestore-layout-light.svg">
+</picture>
 
 Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate. Depend on `nativeview-store` directly when defining custom `#[derive(NvTable)]`

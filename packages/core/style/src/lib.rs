@@ -8,7 +8,7 @@
 //! applications use [`TypedStyle`] via the [`nativeview`](https://crates.io/crates/nativeview)
 //! umbrella crate (`nativeview::prelude::TypedStyle`).
 //!
-//! ![Native View Engine Theme & Styling Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//! ![nativeview-style TypedStyle and StyleCascade](https://nativeview.org/assets/docs/core-style.svg)
 //!
 //! ## Quick Start
 //!

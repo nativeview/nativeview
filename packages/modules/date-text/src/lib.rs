@@ -9,7 +9,7 @@
 //! umbrella crate (`features = ["ui"]`), or depend on `nativeview-date-text` directly in custom
 //! backends and SSR pipelines.
 //!
-//! ![Live Date, Countdown, and Gauge Primitives](https://nativeview.org/assets/docs/module-gauge-progress.svg)
+//! ![nativeview-date-text Timer, Relative, and Formatted Date Styles](https://nativeview.org/assets/docs/module-date-text.svg)
 //!
 //! ## Quick Start
 //!

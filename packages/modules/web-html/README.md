@@ -20,7 +20,11 @@ DOM streaming boundaries directly in `NodeStore`. Its companion web leaf,
 [`nativeview-web-html-web`](https://docs.rs/nativeview-web-html-web), realizes every table
 uniformly across live WASM DOM and streaming SSR through `WebTableSystem`.
 
-![Native View Engine Fullstack Flow](https://nativeview.org/assets/docs/fullstack-flow.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/fullstack-flow-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/fullstack-flow-light.svg">
+  <img alt="Native View Engine Fullstack Flow" src="https://nativeview.org/assets/docs/fullstack-flow-light.svg">
+</picture>
 
 ## Quick Start
 

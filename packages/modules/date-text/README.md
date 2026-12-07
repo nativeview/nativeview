@@ -21,7 +21,11 @@ Most applications access this capability via the [`nativeview`](https://crates.i
 umbrella crate (`features = ["ui"]`), or depend on `nativeview-date-text` directly in custom
 backends and SSR pipelines.
 
-![Live Date, Countdown, and Gauge Primitives](https://nativeview.org/assets/docs/module-gauge-progress.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-date-text-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-date-text-light.svg">
+  <img alt="nativeview-date-text Timer, Relative, and Formatted Date Styles" src="https://nativeview.org/assets/docs/module-date-text-light.svg">
+</picture>
 
 ## Quick Start
 

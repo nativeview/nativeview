@@ -13,7 +13,11 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Skia [`SkiaTableSystem`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=SkiaTableSystem) + [`SkiaEditHandler`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=SkiaEditHandler) leaf adapter for `nv.text_input`
 ([`TextInputSkiaSystem`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=TextInputSkiaSystem)).
 
-![Rendering Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-text-input-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-text-input-light.svg">
+  <img alt="nativeview-text-input Editing, IME, and Password Masking" src="https://nativeview.org/assets/docs/module-text-input-light.svg">
+</picture>
 
 Registering [`TextInputSkiaSystem::new`](https://docs.rs/nativeview-text-input-skia/latest/nativeview_text_input_skia/?search=TextInputSkiaSystem%3A%3Anew) onto a [`SkiaBackend`](https://docs.rs/nativeview-backend-skia/latest/nativeview_backend_skia/?search=SkiaBackend)
 wires both direct-paint rendering (focus ring, selection highlights, placeholder, password

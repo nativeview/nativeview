@@ -9,7 +9,7 @@
 //! native hosts (`nativeview-motion-web` compiles transitions to CSS; `nativeview-motion-skia` and
 //! native shells drive them via `SurfaceRuntime`).
 //!
-//! ![Native View Engine SVG & Motion Pipeline](https://nativeview.org/assets/docs/module-svg-motion.svg)
+//! ![nativeview-motion Declarative Spring and Compositor Tracks](https://nativeview.org/assets/docs/module-motion.svg)
 //!
 //! ## Quick Start
 //!

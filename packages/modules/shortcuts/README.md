@@ -18,7 +18,11 @@ shortcut providers (`0 B` on all other nodes), a flat [`ShortcutBindings`](https
 a zero-allocation priority-scoped [`ShortcutRegistry`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ShortcutRegistry), and [`ActiveShortcuts`](https://docs.rs/nativeview-shortcuts/latest/nativeview_shortcuts/?search=ActiveShortcuts) for synchronous
 `preventDefault()` checks across native desktop and web hosts.
 
-![Native View Engine UI & Theme Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-shortcuts-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-shortcuts-light.svg">
+  <img alt="nativeview-shortcuts Scoped Keyboard Chords" src="https://nativeview.org/assets/docs/module-shortcuts-light.svg">
+</picture>
 
 ## Quick Start
 

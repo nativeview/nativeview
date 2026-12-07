@@ -20,7 +20,11 @@ Most applications access linking via the [`nativeview`](https://crates.io/crates
 umbrella crate (`features = ["ui"]`), or depend on `nativeview-linking` directly when
 implementing custom hosts, deep-link routers, or platform adapters.
 
-![Platform Host Capability Architecture](https://nativeview.org/assets/docs/module-platform-host.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-platform-host-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+  <img alt="Platform Host Capability Architecture" src="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+</picture>
 
 ## Quick Start
 

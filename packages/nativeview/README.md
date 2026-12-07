@@ -12,7 +12,11 @@ Cross-platform Rust UI engine driving **real platform-native views**, **Skia GPU
 and **Web WASM + Streaming SSR** from one zero-copy binary IR — with fine-grained push-pull
 signals, an OKLCH accessible UI kit, typed CBOR RPC, and multiplayer CRDT sync.
 
-![Native View Engine Architecture](https://nativeview.org/assets/docs/arch-overview.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/arch-overview-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/arch-overview-light.svg">
+  <img alt="Native View Engine Architecture" src="https://nativeview.org/assets/docs/arch-overview-light.svg">
+</picture>
 
 ## Quick Start
 

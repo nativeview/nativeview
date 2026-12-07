@@ -19,7 +19,11 @@ XML/JSON parsing, zero hashing, and zero heap allocations.
 Most applications depend on [`nativeview`](https://crates.io/crates/nativeview) or
 [`nativeview-icons`](https://crates.io/crates/nativeview-icons) alongside these macros.
 
-![Theme & Vector Icon System](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-icons-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-icons-light.svg">
+  <img alt="nativeview-icons Compile-Time Vector Icons" src="https://nativeview.org/assets/docs/module-icons-light.svg">
+</picture>
 
 ## Quick Start
 

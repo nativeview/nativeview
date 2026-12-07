@@ -18,7 +18,11 @@ enable hot-reload through the [`nativeview`](https://crates.io/crates/nativeview
 crate or `nativeview-view`'s `hot-reload` feature; depend on this crate directly when wiring
 custom dev hosts or hot-patch transports.
 
-![Native View Engine Reactivity & Hot-Patch Flow](https://nativeview.org/assets/docs/reactivity-flow.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/reactivity-flow-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/reactivity-flow-light.svg">
+  <img alt="Native View Engine Reactivity &amp; Hot-Patch Flow" src="https://nativeview.org/assets/docs/reactivity-flow-light.svg">
+</picture>
 
 ## Architecture
 

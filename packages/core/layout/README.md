@@ -13,7 +13,11 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Shared `NodeStore` layout engine, CSS stacking/scroll/overlay/focus scene graph, paragraph
 compilation, and visual inspector primitives for Native View Engine.
 
-![Native View Engine Architecture Overview](https://nativeview.org/assets/docs/arch-overview.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/arch-overview-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/arch-overview-light.svg">
+  <img alt="Native View Engine Architecture Overview" src="https://nativeview.org/assets/docs/arch-overview-light.svg">
+</picture>
 
 Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate. Depend on `nativeview-layout` directly when implementing custom [`StoreLayoutEngine`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=StoreLayoutEngine)

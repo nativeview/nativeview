@@ -19,7 +19,11 @@ the Skia, Web, Apple, Android, GTK, Qt, Windows, and Flutter text-input leaves. 
 the single password rule ([`is_password_input`](https://docs.rs/nativeview-text-input/latest/nativeview_text_input/?search=is_password_input)) and multiline rule ([`effective_multiline`](https://docs.rs/nativeview-text-input/latest/nativeview_text_input/?search=effective_multiline))
 keeps security and IME semantics identical across every backend.
 
-![Native View Engine UI & Theme Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-text-input-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-text-input-light.svg">
+  <img alt="nativeview-text-input Editing, IME, and Password Masking" src="https://nativeview.org/assets/docs/module-text-input-light.svg">
+</picture>
 
 ## Quick Start
 

@@ -6,7 +6,7 @@
 //! Carrying `label` and `tint` directly on the published row lets native widget lowerers read every
 //! toggle property in O(1) and skip synthetic fallback children.
 //!
-//! ![Native View Engine Gauge & Progress Modules](https://nativeview.org/assets/docs/module-gauge-progress.svg)
+//! ![nativeview-toggle Switch, Checkbox, and Radio Styles](https://nativeview.org/assets/docs/module-toggle.svg)
 //!
 //! ## Quick Start
 //!

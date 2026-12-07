@@ -21,7 +21,11 @@ events, imperative commands, direct host services, multi-surface routing, and at
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate (`nativeview::app` /
 `nativeview::prelude::*`).
 
-![Native View Engine Architecture](https://nativeview.org/assets/docs/arch-overview.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/arch-overview-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/arch-overview-light.svg">
+  <img alt="Native View Engine Architecture" src="https://nativeview.org/assets/docs/arch-overview-light.svg">
+</picture>
 
 ## Quick Start
 

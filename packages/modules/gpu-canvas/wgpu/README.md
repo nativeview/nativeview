@@ -21,7 +21,11 @@ Retained grow-only GPU vertex buffers upload only when `scene.geometry_generatio
 `scene.glyphs_generation()` changes, making pure pan/zoom camera frames an O(1) 32-byte uniform
 write with zero geometry uploads.
 
-![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/backends-pipeline-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+  <img alt="Native View Engine Backends Pipeline" src="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+</picture>
 
 ## Quick Start
 

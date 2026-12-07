@@ -20,7 +20,11 @@ adapters onto [`WebTableRegistry`](https://docs.rs/nativeview-web-html-web/lates
 `data-*` attributes, trusted raw HTML fragments, and Declarative Shadow DOM streaming slots—with
 zero special-casing inside `nativeview-backend-web`.
 
-![Native View Engine Fullstack Flow](https://nativeview.org/assets/docs/fullstack-flow.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/fullstack-flow-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/fullstack-flow-light.svg">
+  <img alt="Native View Engine Fullstack Flow" src="https://nativeview.org/assets/docs/fullstack-flow-light.svg">
+</picture>
 
 ## Quick Start
 

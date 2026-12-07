@@ -17,8 +17,6 @@ query retry backoffs, and debouncing without pulling in Tokio or any async runti
 Re-exported from the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate as
 `nativeview::timer`.
 
-![Reactive Timer Flow](https://nativeview.org/assets/docs/reactivity-flow.svg)
-
 ## Quick Start
 
 Add `nativeview-timer` directly or enable `ui` / `query` on `nativeview`:

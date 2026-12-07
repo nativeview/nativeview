@@ -19,7 +19,11 @@ diffing, no string-encoded styles, and zero heap allocations on steady-state eve
 Most application authors import this layer through the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate (`nativeview::prelude::*`).
 
-![Native View Engine Reactivity & View Pipeline](https://nativeview.org/assets/docs/reactivity-flow.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/reactivity-flow-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/reactivity-flow-light.svg">
+  <img alt="Native View Engine Reactivity &amp; View Pipeline" src="https://nativeview.org/assets/docs/reactivity-flow-light.svg">
+</picture>
 
 ## Quick Start
 

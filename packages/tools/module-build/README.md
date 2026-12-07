@@ -21,7 +21,11 @@ Most applications depend on the [`nativeview`](https://crates.io/crates/nativevi
 crate (with `features = ["codegen"]` if re-exporting authoring tools); use
 `nativeview-module-build` directly in `[build-dependencies]` of a capability module crate.
 
-![Module Platform Host Pipeline](https://nativeview.org/assets/docs/module-platform-host.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-platform-host-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+  <img alt="Module Platform Host Pipeline" src="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+</picture>
 
 ## Quick Start
 

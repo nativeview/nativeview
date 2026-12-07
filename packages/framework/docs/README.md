@@ -19,7 +19,11 @@ playgrounds — identically across Web SSR + progressive hydration and native De
 hosts. Re-exported from the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate
 as `nativeview::docs` (behind the `docs` feature).
 
-![Native View Docs & OKLCH Theme Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/framework-docs-mdx-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/framework-docs-mdx-light.svg">
+  <img alt="MDX and NativeView Docs Pipeline" src="https://nativeview.org/assets/docs/framework-docs-mdx-light.svg">
+</picture>
 
 ## Quick Start
 

@@ -20,7 +20,11 @@ lock-free [`ServiceSlots`](https://docs.rs/nativeview-host-services/latest/nativ
 applications access these APIs through the [`nativeview`](https://crates.io/crates/nativeview)
 umbrella crate (`nativeview::host_services`).
 
-![Native View Engine Platform Host Services](https://nativeview.org/assets/docs/module-platform-host.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-platform-host-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+  <img alt="Native View Engine Platform Host Services" src="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+</picture>
 
 ## Quick Start
 

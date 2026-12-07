@@ -1,7 +1,7 @@
 //! Skia [`SkiaTableSystem`] + [`SkiaEditHandler`] leaf adapter for `nv.text_input`
 //! ([`TextInputSkiaSystem`]).
 //!
-//! ![Rendering Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//! ![nativeview-text-input Editing, IME, and Password Masking](https://nativeview.org/assets/docs/module-text-input.svg)
 //!
 //! Registering [`TextInputSkiaSystem::new`] onto a [`SkiaBackend`](nativeview_backend_skia::SkiaBackend)
 //! wires both direct-paint rendering (focus ring, selection highlights, placeholder, password

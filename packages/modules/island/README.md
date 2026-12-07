@@ -20,7 +20,11 @@ Most applications use islands through the [`nativeview`](https://crates.io/crate
 umbrella crate (`features = ["web"]` or `features = ["ssr"]`), or depend on `nativeview-island`
 directly to author custom island loaders or SSR pipelines.
 
-![Streaming SSR and Partial Hydration Flow](https://nativeview.org/assets/docs/fullstack-flow.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/fullstack-flow-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/fullstack-flow-light.svg">
+  <img alt="Streaming SSR and Partial Hydration Flow" src="https://nativeview.org/assets/docs/fullstack-flow-light.svg">
+</picture>
 
 ## Two Island Models
 

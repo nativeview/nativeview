@@ -19,7 +19,11 @@ by `nativeview-image`, `nativeview-video`, `nativeview-camera`, and every native
 Keeping this math in a dependency-free leaf guarantees identical visual framing across Skia,
 Web, Apple, Android, GTK, Qt, Windows, and Flutter without pulling layout or GPU crates.
 
-![Native View Engine Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/backends-pipeline-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+  <img alt="Native View Engine Backends Pipeline" src="https://nativeview.org/assets/docs/backends-pipeline-light.svg">
+</picture>
 
 ## Quick Start
 

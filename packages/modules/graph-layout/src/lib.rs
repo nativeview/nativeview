@@ -9,7 +9,7 @@
 //! `graph-layout`) for 60–120 FPS instanced GPU visualization inside
 //! [`nativeview`](https://crates.io/crates/nativeview) apps.
 //!
-//! ![Charts and Graph Visualization](https://nativeview.org/assets/docs/module-charts.svg)
+//! ![nativeview-graph-layout DAG and Force-Directed Layouts](https://nativeview.org/assets/docs/module-graph-layout.svg)
 //!
 //! ## Quick Start
 //!

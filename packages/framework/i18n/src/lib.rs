@@ -8,7 +8,7 @@
 //! deterministic headless tests. Re-exported from the [`nativeview`](https://crates.io/crates/nativeview)
 //! umbrella crate as `nativeview::i18n`.
 //!
-//! ![Native View UI & Localization Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//! ![nativeview-i18n Locales, Plurals, and RTL Direction](https://nativeview.org/assets/docs/framework-i18n.svg)
 //!
 //! ## Quick Start
 //!

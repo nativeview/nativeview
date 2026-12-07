@@ -21,7 +21,11 @@ color and 2D transform interpolation, the published [`Motion`](https://docs.rs/n
 native hosts (`nativeview-motion-web` compiles transitions to CSS; `nativeview-motion-skia` and
 native shells drive them via `SurfaceRuntime`).
 
-![Native View Engine SVG & Motion Pipeline](https://nativeview.org/assets/docs/module-svg-motion.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-motion-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-motion-light.svg">
+  <img alt="nativeview-motion Declarative Spring and Compositor Tracks" src="https://nativeview.org/assets/docs/module-motion-light.svg">
+</picture>
 
 ## Quick Start
 

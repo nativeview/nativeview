@@ -8,7 +8,7 @@
 //! umbrella crate (`features = ["ui"]`) or pair `nativeview-icons` with
 //! [`nativeview-icons-macros`](https://docs.rs/nativeview-icons-macros) (`icon!()` / `icon_pack!()`).
 //!
-//! ![Theme & Vector Icon System](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//! ![nativeview-icons Compile-Time Vector Icons](https://nativeview.org/assets/docs/module-icons.svg)
 //!
 //! ## Quick Start
 //!

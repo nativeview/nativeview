@@ -13,7 +13,11 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 Sans-I/O `NvWireFrame` v2 binary network protocol, Bearer-token handshake, pairing URI
 parser, host-capability RPC sub-protocol, and client session state machine.
 
-![Fullstack Wire & RPC Flow](https://nativeview.org/assets/docs/fullstack-flow.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/fullstack-flow-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/fullstack-flow-light.svg">
+  <img alt="Fullstack Wire &amp; RPC Flow" src="https://nativeview.org/assets/docs/fullstack-flow-light.svg">
+</picture>
 
 Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate (which re-exports this crate as `nativeview::wire_core` when `rpc-wire` or `sync` is

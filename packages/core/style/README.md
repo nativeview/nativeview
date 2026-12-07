@@ -20,7 +20,11 @@ and responsive rules directly into typed `NodeStore` rows (`Layout`, `Visual`, `
 applications use [`TypedStyle`](https://docs.rs/nativeview-style/latest/nativeview_style/?search=TypedStyle) via the [`nativeview`](https://crates.io/crates/nativeview)
 umbrella crate (`nativeview::prelude::TypedStyle`).
 
-![Native View Engine Theme & Styling Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/core-style-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/core-style-light.svg">
+  <img alt="nativeview-style TypedStyle and StyleCascade" src="https://nativeview.org/assets/docs/core-style-light.svg">
+</picture>
 
 ## Quick Start
 

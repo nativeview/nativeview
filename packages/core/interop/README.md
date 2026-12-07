@@ -22,7 +22,11 @@ management (`window`), extensible environment traits (`traits`), offline-first C
 Most application authors consume these primitives via the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-![Native View Engine Architecture Overview](https://nativeview.org/assets/docs/arch-overview.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/arch-overview-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/arch-overview-light.svg">
+  <img alt="Native View Engine Architecture Overview" src="https://nativeview.org/assets/docs/arch-overview-light.svg">
+</picture>
 
 ## Quick Start
 

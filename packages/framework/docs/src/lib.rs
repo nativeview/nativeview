@@ -7,7 +7,7 @@
 //! hosts. Re-exported from the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate
 //! as `nativeview::docs` (behind the `docs` feature).
 //!
-//! ![Native View Docs & OKLCH Theme Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//! ![MDX and NativeView Docs Pipeline](https://nativeview.org/assets/docs/framework-docs-mdx.svg)
 //!
 //! ## Quick Start
 //!

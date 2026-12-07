@@ -7,7 +7,7 @@
 //! Most applications depend on [`nativeview`](https://crates.io/crates/nativeview) or
 //! [`nativeview-icons`](https://crates.io/crates/nativeview-icons) alongside these macros.
 //!
-//! ![Theme & Vector Icon System](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+//! ![nativeview-icons Compile-Time Vector Icons](https://nativeview.org/assets/docs/module-icons.svg)
 //!
 //! ## Quick Start
 //!

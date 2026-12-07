@@ -20,7 +20,11 @@ Most applications access icons through the [`nativeview`](https://crates.io/crat
 umbrella crate (`features = ["ui"]`) or pair `nativeview-icons` with
 [`nativeview-icons-macros`](https://docs.rs/nativeview-icons-macros) (`icon!()` / `icon_pack!()`).
 
-![Theme & Vector Icon System](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-icons-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-icons-light.svg">
+  <img alt="nativeview-icons Compile-Time Vector Icons" src="https://nativeview.org/assets/docs/module-icons-light.svg">
+</picture>
 
 ## Quick Start
 

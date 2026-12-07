@@ -20,7 +20,11 @@ table, semantic [`SystemColor`](https://docs.rs/nativeview-adaptive-paint/latest
 Most applications access adaptive styling via the [`nativeview`](https://crates.io/crates/nativeview)
 umbrella crate (`features = ["ui"]`), or enable this crate's `style` / `view` features directly.
 
-![Adaptive Theme & System Colors Showcase](https://nativeview.org/assets/docs/ui-theme-showcase.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-adaptive-paint-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-adaptive-paint-light.svg">
+  <img alt="nativeview-adaptive-paint System Colors and Light/Dark Pairs" src="https://nativeview.org/assets/docs/module-adaptive-paint-light.svg">
+</picture>
 
 ## Platform Color Precedence
 

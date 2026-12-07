@@ -19,7 +19,11 @@ Most applications import these macros through the
 or `nativeview-view::prelude::*`. This crate single-sources `view!` parsing and deterministic
 `XXH64` `AnchorKey` hashing from `nativeview-view-syntax`.
 
-![Native View Engine Reactivity & View Macro Flow](https://nativeview.org/assets/docs/reactivity-flow.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/reactivity-flow-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/reactivity-flow-light.svg">
+  <img alt="Native View Engine Reactivity &amp; View Macro Flow" src="https://nativeview.org/assets/docs/reactivity-flow-light.svg">
+</picture>
 
 ## Quick Start
 

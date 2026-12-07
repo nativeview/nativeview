@@ -7,7 +7,7 @@
 //! of state; only up to [`MAX_ACTIVE_SCROLL_ENTRIES`] concurrently animating or stretched containers
 //! live in the fixed-capacity [`PooledScrollPhysics`] pool.
 //!
-//! ![Native View Engine SVG & Motion Pipeline](https://nativeview.org/assets/docs/module-svg-motion.svg)
+//! ![NativeView Scroll Decay and Overscroll Physics](https://nativeview.org/assets/docs/module-physics.svg)
 //!
 //! ## Quick Start
 //!

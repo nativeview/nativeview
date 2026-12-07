@@ -19,7 +19,11 @@ custom-scheme & universal [`DeepLinkConfig`](https://docs.rs/nativeview-router/l
 over `nativeview-interop::NvChannelBus`. Re-exported from the
 [`nativeview`](https://crates.io/crates/nativeview) umbrella crate as `nativeview::router`.
 
-![Native View Router Architecture](https://nativeview.org/assets/docs/arch-overview.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/arch-overview-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/arch-overview-light.svg">
+  <img alt="Native View Router Architecture" src="https://nativeview.org/assets/docs/arch-overview-light.svg">
+</picture>
 
 ## Quick Start
 

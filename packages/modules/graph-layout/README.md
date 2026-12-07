@@ -21,7 +21,11 @@ Pair this crate with [`nativeview-gpu-canvas`](https://docs.rs/nativeview-gpu-ca
 `graph-layout`) for 60–120 FPS instanced GPU visualization inside
 [`nativeview`](https://crates.io/crates/nativeview) apps.
 
-![Charts and Graph Visualization](https://nativeview.org/assets/docs/module-charts.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-graph-layout-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-graph-layout-light.svg">
+  <img alt="nativeview-graph-layout DAG and Force-Directed Layouts" src="https://nativeview.org/assets/docs/module-graph-layout-light.svg">
+</picture>
 
 ## Quick Start
 

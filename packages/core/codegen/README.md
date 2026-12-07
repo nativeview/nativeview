@@ -20,7 +20,11 @@ C11/C++20, Rust, Swift 6, Kotlin/Java, Dart/Flutter, and TypeScript/Web bindings
 Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
 crate (`features = ["codegen"]` re-exports this crate under `nativeview::codegen::generator`).
 
-![Module Platform Host Pipeline](https://nativeview.org/assets/docs/module-platform-host.svg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/module-platform-host-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+  <img alt="Module Platform Host Pipeline" src="https://nativeview.org/assets/docs/module-platform-host-light.svg">
+</picture>
 
 ## Quick Start
 

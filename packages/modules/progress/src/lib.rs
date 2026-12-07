@@ -8,7 +8,7 @@
 //! timer-interval bars are active. Native rendering leaves (Skia, Web, Apple, Android, GTK, Qt,
 //! Windows, and Flutter) consume this schema directly.
 //!
-//! ![Native View Engine Gauge & Progress Modules](https://nativeview.org/assets/docs/module-gauge-progress.svg)
+//! ![nativeview-progress Determinate and Indeterminate Indicators](https://nativeview.org/assets/docs/module-progress.svg)
 //!
 //! ## Quick Start
 //!
