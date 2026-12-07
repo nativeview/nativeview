@@ -755,3 +755,59 @@ fn ssr_css_emits_overflow_anchor_auto_for_maintain_visible_content_position() {
         "disabled container with OverflowAnchor::None must emit overflow-anchor:none;: {d_css}"
     );
 }
+
+#[test]
+fn scroll_snap_listener_tracks_zero_to_one_transitions_and_resolves_dispatch() {
+    use nativeview_abi::{EventSet, ScrollEvent};
+    use nativeview_backend_web::events::{resolve_scroll_snap_dispatch, WebEventState};
+    use nativeview_store::NvTable;
+    use nativeview_tables::tables::Scroll;
+
+    let mut store = NodeStore::new();
+    let mut state = WebEventState::new();
+    let mut changes = ChangeSet::default();
+    let mut transitions = Vec::new();
+
+    // ScrollEvent::Scroll alone must NOT attach scrollsnapchange.
+    let scroller = {
+        let mut tx = store.tx();
+        let sc = tx.create();
+        tx.set_children(NodeId::ROOT, &[sc]);
+        tx.edit::<Scroll>(sc).listeners(EventSet::one(ScrollEvent::Scroll));
+        tx.commit_into(&mut changes);
+        sc
+    };
+    state.sync(&store, &changes, |slot, ev, active| transitions.push((slot, ev, active)));
+    assert!(!state.want_scroll_snap_listener());
+    assert_eq!(resolve_scroll_snap_dispatch(&state, [scroller].into_iter()), None);
+
+    // 0 -> 1 transition on ScrollEvent::Snap enables lazy scrollsnapchange listener & resolves target.
+    transitions.clear();
+    let inner = {
+        let mut tx = store.tx();
+        let child = tx.create();
+        tx.set_children(scroller, &[child]);
+        tx.edit::<Scroll>(scroller).listeners(ScrollEvent::Scroll | ScrollEvent::Snap);
+        tx.commit_into(&mut changes);
+        child
+    };
+    state.sync(&store, &changes, |slot, ev, active| transitions.push((slot, ev, active)));
+    assert!(state.want_scroll_snap_listener());
+    assert!(transitions.contains(&(Scroll::slot(), ScrollEvent::Snap.event_id(), true)));
+    assert_eq!(
+        resolve_scroll_snap_dispatch(&state, [inner, scroller].into_iter()),
+        Some(scroller)
+    );
+
+    // 1 -> 0 transition detaches scrollsnapchange cleanly.
+    transitions.clear();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(scroller).listeners(EventSet::one(ScrollEvent::Scroll));
+        tx.commit_into(&mut changes);
+    }
+    state.sync(&store, &changes, |slot, ev, active| transitions.push((slot, ev, active)));
+    assert!(!state.want_scroll_snap_listener());
+    assert!(transitions.contains(&(Scroll::slot(), ScrollEvent::Snap.event_id(), false)));
+    assert_eq!(resolve_scroll_snap_dispatch(&state, [scroller].into_iter()), None);
+}

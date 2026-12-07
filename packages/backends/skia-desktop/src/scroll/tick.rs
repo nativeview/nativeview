@@ -180,24 +180,34 @@ impl<A: DesktopApp> DesktopSession<A> {
             );
             let (scroll_animating, scroll_visual) = backend.step_scroll_physics(store, dt_s);
             let mut events = Vec::new();
-            let clamped = backend.last_physics_clamped_changed();
-            if !clamped.is_empty() {
-                for &id in clamped {
-                    if track_a11y && !self.a11y_dirty_nodes.contains(&id) {
-                        self.a11y_dirty_nodes.push(id);
-                    }
-                    if store
-                        .try_row::<Scroll>(id)
-                        .is_some_and(|s| s.listeners().contains(ScrollEvent::Scroll))
-                    {
-                        let (nx, ny) = backend.scroll_offset(id);
-                        let (cw, ch) = backend
-                            .scroll_content_size(store, id)
-                            .unwrap_or((self.viewport.width, self.viewport.height));
-                        events.push((id, nx, ny, cw, ch));
-                    }
+            for &id in backend.last_physics_clamped_changed() {
+                if track_a11y && !self.a11y_dirty_nodes.contains(&id) {
+                    self.a11y_dirty_nodes.push(id);
+                }
+                if store
+                    .try_row::<Scroll>(id)
+                    .is_some_and(|s| s.listeners().contains(ScrollEvent::Scroll))
+                {
+                    let (nx, ny) = backend.scroll_offset(id);
+                    let (cw, ch) = backend
+                        .scroll_content_size(store, id)
+                        .unwrap_or((self.viewport.width, self.viewport.height));
+                    events.push((ScrollEvent::Scroll, id, nx, ny, cw, ch));
                 }
             }
+            for &id in backend.last_physics_snapped_nodes() {
+                if store
+                    .try_row::<Scroll>(id)
+                    .is_some_and(|s| s.listeners().contains(ScrollEvent::Snap))
+                {
+                    let (nx, ny) = backend.scroll_offset(id);
+                    let (cw, ch) = backend
+                        .scroll_content_size(store, id)
+                        .unwrap_or((self.viewport.width, self.viewport.height));
+                    events.push((ScrollEvent::Snap, id, nx, ny, cw, ch));
+                }
+            }
+            backend.clear_physics_snapped_nodes();
             (
                 frame_animating,
                 needs_full,
@@ -215,8 +225,11 @@ impl<A: DesktopApp> DesktopSession<A> {
         if !scroll_events.is_empty() {
             let mut batch = EventBatchBuf::with_capacity(scroll_events.len(), 0);
             let ts = TimestampUs(now_us());
-            for &(id, nx, ny, cw, ch) in &scroll_events {
-                batch.push_scroll(self.surface_id, id, ts, nx, ny, cw, ch);
+            for &(kind, id, nx, ny, cw, ch) in &scroll_events {
+                match kind {
+                    ScrollEvent::Scroll => batch.push_scroll(self.surface_id, id, ts, nx, ny, cw, ch),
+                    ScrollEvent::Snap => batch.push_scroll_snap(self.surface_id, id, ts, nx, ny, cw, ch),
+                }
             }
             if self.dispatch_app_events(batch.as_validated()) {
                 let _ = self.render_and_rasterize();

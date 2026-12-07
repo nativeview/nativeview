@@ -219,6 +219,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         steps: impl IntoIterator<Item = (f32, f32, f32, f32, ScrollInputKind)>,
     ) -> Result<bool, DesktopHostError> {
         let mut changed_ids: Vec<NodeId> = Vec::new();
+        let mut snapped_ids: Vec<NodeId> = Vec::new();
         let mut any_visual = false;
         let mut active_physics = false;
 
@@ -238,9 +239,15 @@ impl<A: DesktopApp> DesktopSession<A> {
                     changed_ids.push(id);
                 }
             }
+            for &id in backend.last_physics_snapped_nodes() {
+                if !snapped_ids.contains(&id) {
+                    snapped_ids.push(id);
+                }
+            }
+            backend.clear_physics_snapped_nodes();
         }
 
-        let handled = self.dispatch_scroll_listener_events(&changed_ids);
+        let handled = self.dispatch_scroll_listener_events(&changed_ids, &snapped_ids);
         if handled {
             self.render_and_rasterize()?;
         } else if any_visual {
@@ -271,32 +278,36 @@ impl<A: DesktopApp> DesktopSession<A> {
         }))
     }
 
-    fn dispatch_scroll_listener_events(&mut self, changed_ids: &[NodeId]) -> bool {
-        if changed_ids.is_empty() {
+    fn dispatch_scroll_listener_events(&mut self, changed_ids: &[NodeId], snapped_ids: &[NodeId]) -> bool {
+        if changed_ids.is_empty() && snapped_ids.is_empty() {
             return false;
         }
         let store = self.replica.store();
         let backend = self.replica.backend();
         let mut events = Vec::new();
-        for &id in changed_ids {
-            if store
-                .try_row::<Scroll>(id)
-                .is_some_and(|s| s.listeners().contains(ScrollEvent::Scroll))
-            {
-                let (nx, ny) = backend.scroll_offset(id);
-                let (cw, ch) = backend
-                    .scroll_content_size(store, id)
-                    .unwrap_or((self.viewport.width, self.viewport.height));
-                events.push((id, nx, ny, cw, ch));
+        let mut collect = |kind: ScrollEvent, ids: &[NodeId]| {
+            for &id in ids {
+                if store.try_row::<Scroll>(id).is_some_and(|s| s.listeners().contains(kind)) {
+                    let (nx, ny) = backend.scroll_offset(id);
+                    let (cw, ch) = backend
+                        .scroll_content_size(store, id)
+                        .unwrap_or((self.viewport.width, self.viewport.height));
+                    events.push((kind, id, nx, ny, cw, ch));
+                }
             }
-        }
+        };
+        collect(ScrollEvent::Scroll, changed_ids);
+        collect(ScrollEvent::Snap, snapped_ids);
         if events.is_empty() {
             return false;
         }
         let mut batch = EventBatchBuf::with_capacity(events.len(), 0);
         let ts = TimestampUs(now_us());
-        for &(id, nx, ny, cw, ch) in &events {
-            batch.push_scroll(self.surface_id, id, ts, nx, ny, cw, ch);
+        for &(kind, id, nx, ny, cw, ch) in &events {
+            match kind {
+                ScrollEvent::Scroll => batch.push_scroll(self.surface_id, id, ts, nx, ny, cw, ch),
+                ScrollEvent::Snap => batch.push_scroll_snap(self.surface_id, id, ts, nx, ny, cw, ch),
+            }
         }
         self.dispatch_app_events(batch.as_validated())
     }
