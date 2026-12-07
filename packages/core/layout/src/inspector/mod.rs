@@ -7,7 +7,6 @@
 //! - When enabled, per-frame tracking and flash decay perform **0 steady-state heap allocations**.
 
 use core::fmt;
-use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, Not};
 
 use nativeview_abi::ReprEnum;
 use nativeview_engine::{LayoutRect, Viewport};
@@ -19,135 +18,14 @@ use nativeview_tables::tables::{
 use crate::scene::{StackingStyleSource, ZOrder};
 use crate::MAX_TREE_DEPTH;
 
+mod flags;
+pub use flags::{InspectorFlags, LayoutWarningFlags, StackingReasonFlags};
+
 /// Default frame lifetime for paint/dirty flash borders (~300 ms at 60 Hz).
 pub const DEFAULT_FLASH_TTL: u8 = 18;
 
 /// Hard per-frame cap on active flash rectangles so full-tree rebuilds never blow frame budgets.
 pub const MAX_FLASH_RECTS: usize = 256;
-
-/// Bitflags selecting which live Visual Layout Inspector overlays are active.
-///
-/// `InspectorFlags::NONE` (`0`) is the default disabled state.
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct InspectorFlags(u8);
-
-impl InspectorFlags {
-    pub const NONE: Self = Self(0);
-    pub const BOX_MODEL: Self = Self(1 << 0);
-    pub const PAINT_FLASHES: Self = Self(1 << 1);
-    pub const STACKING_BADGES: Self = Self(1 << 2);
-    pub const LAYOUT_WARNINGS: Self = Self(1 << 3);
-    pub const PICKER_MODE: Self = Self(1 << 4);
-    pub const ALL: Self = Self(
-        Self::BOX_MODEL.0
-            | Self::PAINT_FLASHES.0
-            | Self::STACKING_BADGES.0
-            | Self::LAYOUT_WARNINGS.0
-            | Self::PICKER_MODE.0,
-    );
-
-    /// The inspector toggle shortcut every host binds (devtools convention): `F12`, or
-    /// `Cmd/Ctrl+Shift+I` (by key or physical `KeyI`), without `Alt`.
-    #[inline]
-    pub fn is_toggle_shortcut(key: &str, code: &str, modifiers: nativeview_abi::EventFlags) -> bool {
-        let command = modifiers.meta() || modifiers.ctrl();
-        !modifiers.alt()
-            && ((key == "F12" && !command)
-                || (command && modifiers.shift() && (key.eq_ignore_ascii_case("i") || code == "KeyI")))
-    }
-
-    #[inline]
-    pub const fn from_bits_truncate(bits: u8) -> Self {
-        Self(bits & Self::ALL.0)
-    }
-
-    #[inline]
-    pub const fn bits(self) -> u8 {
-        self.0
-    }
-
-    #[inline]
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    #[inline]
-    pub const fn is_enabled(self) -> bool {
-        self.0 != 0
-    }
-
-    #[inline]
-    pub const fn contains(self, other: Self) -> bool {
-        (self.0 & other.0) == other.0
-    }
-
-    #[inline]
-    pub const fn intersects(self, other: Self) -> bool {
-        (self.0 & other.0) != 0
-    }
-
-    #[inline]
-    pub const fn with(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-
-    #[inline]
-    pub const fn without(self, other: Self) -> Self {
-        Self(self.0 & !other.0)
-    }
-
-    #[inline]
-    pub const fn toggle(self, other: Self) -> Self {
-        Self(self.0 ^ other.0)
-    }
-}
-
-impl BitOr for InspectorFlags {
-    type Output = Self;
-    #[inline]
-    fn bitor(self, rhs: Self) -> Self {
-        Self(self.0 | rhs.0)
-    }
-}
-
-impl BitOrAssign for InspectorFlags {
-    #[inline]
-    fn bitor_assign(&mut self, rhs: Self) {
-        self.0 |= rhs.0;
-    }
-}
-
-impl BitAnd for InspectorFlags {
-    type Output = Self;
-    #[inline]
-    fn bitand(self, rhs: Self) -> Self {
-        Self(self.0 & rhs.0)
-    }
-}
-
-impl BitAndAssign for InspectorFlags {
-    #[inline]
-    fn bitand_assign(&mut self, rhs: Self) {
-        self.0 &= rhs.0;
-    }
-}
-
-impl BitXor for InspectorFlags {
-    type Output = Self;
-    #[inline]
-    fn bitxor(self, rhs: Self) -> Self {
-        Self(self.0 ^ rhs.0)
-    }
-}
-
-impl Not for InspectorFlags {
-    type Output = Self;
-    #[inline]
-    fn not(self) -> Self {
-        Self((!self.0) & Self::ALL.0)
-    }
-}
 
 /// Exact resolved CSS box-model edges captured opt-in from Taffy (56 B `Copy` POD).
 ///
@@ -155,10 +33,15 @@ impl Not for InspectorFlags {
 /// percentage edges, and RTL logical edge resolution.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ResolvedBoxEdges {
+    /// Resolved outer margins `[top, right, bottom, left]` in logical points.
     pub margin: [f32; 4],
+    /// Resolved border thicknesses `[top, right, bottom, left]` in logical points.
     pub border: [f32; 4],
+    /// Resolved inner paddings `[top, right, bottom, left]` in logical points.
     pub padding: [f32; 4],
+    /// Measured inner content width in logical points.
     pub content_w: f32,
+    /// Measured inner content height in logical points.
     pub content_h: f32,
 }
 
@@ -347,43 +230,6 @@ pub fn resolve_fallback_box_edges(
     edges
 }
 
-/// Reasons a node establishes a real CSS stacking context.
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct StackingReasonFlags(u8);
-
-impl StackingReasonFlags {
-    pub const NONE: Self = Self(0);
-    pub const ROOT: Self = Self(1 << 0);
-    pub const Z_INDEX: Self = Self(1 << 1);
-    pub const OPACITY: Self = Self(1 << 2);
-    pub const TRANSFORM: Self = Self(1 << 3);
-    pub const ISOLATION: Self = Self(1 << 4);
-    pub const TOP_LAYER: Self = Self(1 << 5);
-    pub const FIXED: Self = Self(1 << 6);
-    pub const STICKY: Self = Self(1 << 7);
-
-    #[inline]
-    pub const fn bits(self) -> u8 {
-        self.0
-    }
-
-    #[inline]
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    #[inline]
-    pub const fn contains(self, other: Self) -> bool {
-        (self.0 & other.0) == other.0
-    }
-
-    #[inline]
-    pub const fn with(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-}
-
 /// Computes `(is_real_sc, effective_z_index, reasons)` for `id`, matching
 /// [`crate::classify_node_sc_with_parent_display`].
 pub fn compute_stacking_reasons<S: StackingStyleSource>(
@@ -452,38 +298,6 @@ pub fn compute_stacking_reasons<S: StackingStyleSource>(
     (is_real_sc, eff_z.map(ZOrder), reasons)
 }
 
-/// Diagnostic layout anomaly flags computed for an inspected node.
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct LayoutWarningFlags(u8);
-
-impl LayoutWarningFlags {
-    pub const NONE: Self = Self(0);
-    pub const ZERO_SIZE_COLLAPSE: Self = Self(1 << 0);
-    pub const OVERFLOW_CLIP: Self = Self(1 << 1);
-    pub const OFFSCREEN: Self = Self(1 << 2);
-
-    #[inline]
-    pub const fn bits(self) -> u8 {
-        self.0
-    }
-
-    #[inline]
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    #[inline]
-    pub const fn contains(self, other: Self) -> bool {
-        (self.0 & other.0) == other.0
-    }
-
-    #[inline]
-    pub const fn with(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-}
-
 /// Evaluates diagnostic [`LayoutWarningFlags`] for a laid-out node.
 ///
 /// `ZERO_SIZE_COLLAPSE` and `OVERFLOW_CLIP` compare against untransformed `layout_box` (skipping
@@ -547,6 +361,7 @@ pub enum SceneDirtyKind {
 }
 
 impl SceneDirtyKind {
+    /// Returns a human-readable label for inspector HUDs (`"Clean"`, `"CompositeOnly"`, etc.).
     #[inline]
     pub const fn label(self) -> &'static str {
         match self {
@@ -561,35 +376,50 @@ impl SceneDirtyKind {
 /// Stack-allocated per-node inspection snapshot (0 heap allocations).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct InspectorNodeSnapshot {
+    /// Inspected node identifier.
     pub node_id: NodeId,
+    /// Resolved border box in surface coordinates.
     pub border_box: LayoutRect,
+    /// Resolved margin, border, padding, and content dimensions.
     pub edges: ResolvedBoxEdges,
+    /// `true` if the node establishes a real CSS stacking context.
     pub is_real_sc: bool,
+    /// Effective stacking context `z-index`, if applicable.
     pub z_index: Option<ZOrder>,
+    /// Bitmask of reasons the node establishes a stacking context.
     pub sc_reason: StackingReasonFlags,
+    /// Diagnostic layout anomaly flags for this node.
     pub warnings: LayoutWarningFlags,
+    /// Cumulative number of paint re-emissions recorded for this node.
     pub paint_count: u32,
+    /// Cumulative number of layout-affecting commits recorded for this node.
     pub layout_count: u32,
+    /// Cumulative number of recomposition/dirty commits recorded for this node.
     pub recompose_count: u32,
+    /// Raw [`SceneDirtyKind`] discriminant of the node's most recent dirty commit.
     pub last_dirty_kind: u8,
 }
 
 impl InspectorNodeSnapshot {
+    /// Returns the outer margin rectangle derived from [`Self::border_box`] and [`Self::edges`].
     #[inline]
     pub fn margin_box(&self) -> LayoutRect {
         self.edges.margin_box(self.border_box)
     }
 
+    /// Returns the inner padding rectangle derived from [`Self::border_box`] and [`Self::edges`].
     #[inline]
     pub fn padding_box(&self) -> LayoutRect {
         self.edges.padding_box(self.border_box)
     }
 
+    /// Returns the inner content rectangle derived from [`Self::border_box`] and [`Self::edges`].
     #[inline]
     pub fn content_box(&self) -> LayoutRect {
         self.edges.content_box(self.border_box)
     }
 
+    /// Decodes [`Self::last_dirty_kind`] into a typed [`SceneDirtyKind`].
     #[inline]
     pub fn dirty_kind(&self) -> SceneDirtyKind {
         SceneDirtyKind::from_u8(self.last_dirty_kind)

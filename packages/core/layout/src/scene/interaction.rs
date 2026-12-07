@@ -27,7 +27,9 @@ use super::{LaidOutScene, layout_snapshot_of, visual_snapshot_of};
 #[must_use]
 #[derive(Debug, Clone, Copy)]
 pub struct InteractionChange<'a> {
+    /// Nodes whose interaction pseudo-state changed during this transition.
     pub dirty: &'a [NodeId],
+    /// `true` if the transition invalidated layout (`StateRules` box/paragraph/overlay changes).
     pub relayout: bool,
 }
 
@@ -61,6 +63,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
+    /// Returns a shared reference to the scene's [`InteractionTracker`].
     #[inline]
     pub fn interaction_tracker(&self) -> &InteractionTracker {
         &self.interaction
@@ -85,12 +88,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.interaction_epoch = self.interaction_epoch.wrapping_add(1).max(1);
     }
 
+    /// Returns a mutable reference to the scene's [`InteractionTracker`], bumping `interaction_epoch`.
     #[inline]
     pub fn interaction_tracker_mut(&mut self) -> &mut InteractionTracker {
         self.bump_interaction_epoch();
         &mut self.interaction
     }
 
+    /// Returns the current [`InteractionState`] pseudo-state bitflags for `node_id`.
     #[inline]
     pub fn interaction_state(&self, node_id: NodeId) -> InteractionState {
         self.interaction.state(node_id)

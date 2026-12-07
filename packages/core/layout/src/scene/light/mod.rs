@@ -45,7 +45,7 @@ pub enum PressOutcome {
     None,
     /// Inside an open overlay (or on an active overlay anchor): normal hit-testing.
     Inside,
-    /// Close [`TopLayerPress::dismissed`] (non-bubbling `close`, front to back, one batch).
+    /// Close [`TopLayerPress::light_dismissed`] overlays (non-bubbling `close`, front to back, one batch).
     LightDismiss,
     /// Outside a modal without `light_dismiss`: the press is swallowed.
     BlockedByModal,
@@ -54,6 +54,7 @@ pub enum PressOutcome {
 /// The decision of [`top_layer_press`] over one `overlays` slice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TopLayerPress {
+    /// Classification of how the primary pointer down interacted with open top-layer overlays.
     pub outcome: PressOutcome,
     /// [`PressOutcome::LightDismiss`]: paint index of the backmost overlay to close.
     pub dismiss_from: usize,
@@ -87,7 +88,9 @@ pub struct PressedOverlay {
     pub inside: bool,
     /// The press lands on its active anchor.
     pub on_anchor: bool,
+    /// Whether the overlay opts into light-dismiss on outside presses.
     pub light_dismiss: bool,
+    /// Whether the overlay is modal (blocks outside presses from reaching lower layers).
     pub modal: bool,
 }
 

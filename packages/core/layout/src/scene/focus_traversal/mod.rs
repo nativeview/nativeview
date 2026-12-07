@@ -40,6 +40,7 @@ pub use tab_order::TabOrderPolicy;
 pub struct FocusTraverseFlags(u32);
 
 impl FocusTraverseFlags {
+    /// Default traversal behavior (wrap at ends, do not auto-scroll).
     pub const NONE: Self = Self(NV_FOCUS_TRAVERSE_NONE);
     /// Do not wrap at the start/end boundary outside modals (for embedded native surfaces).
     /// Ignored while a modal is active so modals always trap focus.
@@ -60,26 +61,31 @@ impl FocusTraverseFlags {
         }
     }
 
+    /// Returns the raw `u32` bitmask.
     #[inline]
     pub const fn bits(self) -> u32 {
         self.0
     }
 
+    /// Returns `true` when no flags are set.
     #[inline]
     pub const fn is_empty(self) -> bool {
         self.0 == 0
     }
 
+    /// Returns `true` when every flag in `other` is set in `self`.
     #[inline]
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
     }
 
+    /// Returns the bitwise union (`self | other`).
     #[inline]
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
 
+    /// Returns `self` with all flags in `other` cleared.
     #[inline]
     pub const fn without(self, other: Self) -> Self {
         Self(self.0 & !other.0)
@@ -116,21 +122,28 @@ impl BitAnd for FocusTraverseFlags {
 pub struct FocusTraverseOutFlags(u32);
 
 impl FocusTraverseOutFlags {
+    /// No special traversal outcome flags set.
     pub const NONE: Self = Self(0);
+    /// Focus remained trapped inside an active modal overlay.
     pub const TRAPPED: Self = Self(NV_FOCUS_TRAVERSE_OUT_TRAPPED);
+    /// One or more ancestor scroll containers moved to reveal the new focus target.
     pub const SCROLLED: Self = Self(NV_FOCUS_TRAVERSE_OUT_SCROLLED);
+    /// Traversal wrapped across the start/end focus boundary.
     pub const WRAPPED: Self = Self(NV_FOCUS_TRAVERSE_OUT_WRAPPED);
 
+    /// Returns the raw `u32` bitmask.
     #[inline]
     pub const fn bits(self) -> u32 {
         self.0
     }
 
+    /// Returns `true` when every flag in `other` is set in `self`.
     #[inline]
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
     }
 
+    /// Packs a [`FocusTraversalOutcome`] into its C ABI bitmask flags.
     #[inline]
     pub const fn from_outcome(outcome: FocusTraversalOutcome) -> Self {
         let mut bits = 0u32;
@@ -150,6 +163,7 @@ impl FocusTraverseOutFlags {
 /// Result of one [`FocusTraversalPolicy::traverse`] / [`LaidOutScene::traverse_focus`] call.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct FocusTraversalOutcome {
+    /// Newly resolved focus target node, if any.
     pub target: Option<NodeId>,
     /// `true` when an active modal owns focus even if `target` is `None`.
     pub trapped: bool,
@@ -160,6 +174,7 @@ pub struct FocusTraversalOutcome {
 }
 
 impl FocusTraversalOutcome {
+    /// Converts this outcome into its [`FocusTraverseOutFlags`] bitmask.
     #[inline]
     pub const fn out_flags(self) -> FocusTraverseOutFlags {
         FocusTraverseOutFlags::from_outcome(self)
@@ -170,14 +185,20 @@ impl FocusTraversalOutcome {
 /// allocations.
 #[derive(Debug, Default)]
 pub struct FocusTraversalScratch {
+    /// Iterative DFS stack storing `(node_id, inherited_visibility_hidden)`.
     pub dfs_stack: Vec<(NodeId, bool)>,
+    /// Collected positive-`tab_index` focusable candidates before sorting.
     pub positive_buf: Vec<(i16, NodeId)>,
+    /// Auxiliary merge-sort scratch buffer for zero-alloc stable sorting of positive `tab_index`.
     pub positive_sort_buf: Vec<(i16, NodeId)>,
+    /// Collected document-order (`tab_index == 0` / default) candidates.
     pub natural_buf: Vec<NodeId>,
+    /// Scroll container IDs mutated by `SCROLL_INTO_VIEW`.
     pub scroll_dirty: Vec<NodeId>,
 }
 
 impl FocusTraversalScratch {
+    /// Clears all scratch vectors while retaining allocated capacities.
     #[inline]
     pub fn clear(&mut self) {
         self.dfs_stack.clear();
@@ -216,41 +237,49 @@ pub struct FocusTraversalCtx<'a> {
 }
 
 impl<'a> FocusTraversalCtx<'a> {
+    /// Returns the read-only [`NodeStore`] backing this scene.
     #[inline]
     pub fn store(&self) -> &'a NodeStore {
         self.store
     }
 
+    /// Returns the active [`StyleCascade`] (including modal inertness).
     #[inline]
     pub fn style_cascade(&self) -> &StyleCascade<'a, dyn ResponsivePatches + 'a> {
         &self.cascade
     }
 
+    /// Returns all currently open top-layer overlays in back-to-front paint order.
     #[inline]
     pub fn open_overlays(&self) -> &'a [ResolvedOverlay] {
         self.overlays.open_overlays()
     }
 
+    /// Looks up the resolved geometry for open overlay `id`, if open.
     #[inline]
     pub fn resolved_overlay(&self, id: NodeId) -> Option<ResolvedOverlay> {
         self.overlays.get(id)
     }
 
+    /// Returns `true` if `id` is currently an open top-layer overlay root.
     #[inline]
     pub fn is_open_overlay(&self, id: NodeId) -> bool {
         self.overlays.is_open_overlay(id)
     }
 
+    /// Returns the topmost open modal overlay node ID, if any.
     #[inline]
     pub fn topmost_modal(&self) -> Option<NodeId> {
         self.overlays.topmost_modal()
     }
 
+    /// Returns the index into [`Self::open_overlays`] of the topmost open modal, if any.
     #[inline]
     pub fn topmost_modal_index(&self) -> Option<usize> {
         self.overlays.topmost_modal_index()
     }
 
+    /// Returns the committed layout border-box rectangle of `id`, if laid out.
     #[inline]
     pub fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
         self.layout.layout_of(id)
@@ -263,6 +292,7 @@ impl<'a> FocusTraversalCtx<'a> {
         self.layout.visual_rect_of(self.store, id)
     }
 
+    /// Returns the active viewport `(width, height)` in logical points.
     #[inline]
     pub fn viewport(&self) -> (f32, f32) {
         (self.viewport.width, self.viewport.height)
@@ -286,6 +316,7 @@ impl<'a> FocusTraversalCtx<'a> {
         self.store.is_connected(id) && !self.cascade.is_inert(self.store, id)
     }
 
+    /// Borrows the reusable [`FocusTraversalScratch`] buffers for zero-alloc traversal.
     #[inline]
     pub fn scratch(&mut self) -> &mut FocusTraversalScratch {
         self.scratch
@@ -338,6 +369,7 @@ impl<'a> FocusTraversalCtx<'a> {
 
 /// Pluggable focus-traversal policy installed on [`LaidOutScene`] (default [`TabOrderPolicy`]).
 pub trait FocusTraversalPolicy: Send {
+    /// Resolves the next focus target from `current` in `direction` honoring `flags`.
     fn traverse(
         &mut self,
         ctx: &mut FocusTraversalCtx<'_>,

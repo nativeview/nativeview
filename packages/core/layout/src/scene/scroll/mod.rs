@@ -36,10 +36,15 @@ const EMPTY_SEQ_SLOT: SeqSlot = SeqSlot {
 /// Summary outcome of [`LaidOutScene::apply_scroll_chain`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ScrollChainOutcome {
+    /// `true` if any container in the scroll chain consumed horizontal delta.
     pub consumed_x: bool,
+    /// `true` if any container in the scroll chain consumed vertical delta.
     pub consumed_y: bool,
+    /// `true` if any container's visual offset or overscroll changed.
     pub any_visual_changed: bool,
+    /// `true` if any container's clamped scroll offset changed.
     pub any_clamped_changed: bool,
+    /// `true` if the installed scroll physics engine still has active animations.
     pub active_physics: bool,
 }
 
@@ -70,6 +75,7 @@ impl ScrollOffsets {
         core::mem::take(&mut self.moved)
     }
 
+    /// Returns the stored clamped scroll offset `(x, y)` for `id` (`(0.0, 0.0)` if untracked).
     #[inline]
     pub fn get(&self, id: NodeId) -> (f32, f32) {
         self.offsets.get(&id).copied().unwrap_or((0.0, 0.0))
@@ -81,6 +87,7 @@ impl ScrollOffsets {
         self.offsets.iter().map(|(&id, &xy)| (id, xy))
     }
 
+    /// Returns `true` if `id` currently has a tracked scroll offset entry.
     #[inline]
     pub fn contains(&self, id: NodeId) -> bool {
         self.offsets.contains_key(&id)
@@ -91,6 +98,7 @@ impl ScrollOffsets {
         self.offsets.is_empty()
     }
 
+    /// Returns the last applied `Scroll::requested_scroll_seq` for `id` (`0` if none).
     #[inline]
     pub fn last_requested_seq(&self, id: NodeId) -> u32 {
         self.last_requested_seq
@@ -123,6 +131,7 @@ impl ScrollOffsets {
         &self.changed_scratch
     }
 
+    /// Directly sets the raw scroll offset `(x, y)` for `id`, marking scroll state as moved if changed.
     #[inline]
     pub fn set_raw(&mut self, id: NodeId, x: f32, y: f32) {
         if self.offsets.insert(id, (x, y)) != Some((x, y)) {
@@ -130,6 +139,7 @@ impl ScrollOffsets {
         }
     }
 
+    /// Removes any tracked scroll offset and sequence state for `id`.
     #[inline]
     pub fn remove(&mut self, id: NodeId) {
         self.offsets.remove(&id);
@@ -140,6 +150,7 @@ impl ScrollOffsets {
         }
     }
 
+    /// Clears all tracked scroll offsets, sequence numbers, and reusable scratch buffers.
     #[inline]
     pub fn clear(&mut self) {
         self.offsets.clear();
@@ -191,46 +202,55 @@ struct ScrollReconcileEntry {
 }
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
+    /// Returns a shared reference to the scene's [`ScrollOffsets`] state.
     #[inline]
     pub fn scroll_offsets(&self) -> &ScrollOffsets {
         &self.scroll
     }
 
+    /// Nodes whose scroll offsets changed during the most recent commit reconciliation pass.
     #[inline]
     pub fn last_reconciled_scroll_nodes(&self) -> &[NodeId] {
         self.scroll.last_changed()
     }
 
+    /// Nodes whose visual scroll or overscroll changed during the most recent scroll chain call.
     #[inline]
     pub fn last_scroll_chain_changed(&self) -> &[NodeId] {
         &self.scroll.chain_changed_scratch
     }
 
+    /// Nodes whose clamped scroll offset changed during the most recent scroll chain call.
     #[inline]
     pub fn last_scroll_chain_clamped_changed(&self) -> &[NodeId] {
         &self.scroll.chain_clamped_scratch
     }
 
+    /// Nodes whose visual scroll or overscroll changed during the most recent physics step.
     #[inline]
     pub fn last_physics_visual_changed(&self) -> &[NodeId] {
         &self.scroll.step_visual_scratch
     }
 
+    /// Nodes whose clamped scroll offset changed during the most recent physics step.
     #[inline]
     pub fn last_physics_clamped_changed(&self) -> &[NodeId] {
         &self.scroll.step_clamped_scratch
     }
 
+    /// Sets the raw scroll offset `(dx, dy)` for container `id` without clamping.
     #[inline]
     pub fn set_scroll_offset_raw(&mut self, id: NodeId, dx: f32, dy: f32) {
         self.scroll.set_raw(id, dx, dy);
     }
 
+    /// Returns the clamped scroll offset `(x, y)` for container `id`.
     #[inline]
     pub fn scroll_offset(&self, id: NodeId) -> (f32, f32) {
         self.scroll.get(id)
     }
 
+    /// Returns the active rubber-band overscroll `(ox, oy)` for container `id`.
     #[inline]
     pub fn scroll_overscroll(&self, id: NodeId) -> (f32, f32) {
         self.scroll_physics.overscroll(id)
@@ -265,11 +285,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.scroll_physics = engine;
     }
 
+    /// Returns a shared reference to the installed [`ScrollPhysicsEngine`].
     #[inline]
     pub fn scroll_physics(&self) -> &dyn ScrollPhysicsEngine {
         self.scroll_physics.as_ref()
     }
 
+    /// Returns a mutable reference to the installed [`ScrollPhysicsEngine`].
     #[inline]
     pub fn scroll_physics_mut(&mut self) -> &mut dyn ScrollPhysicsEngine {
         self.scroll_physics.as_mut()
@@ -299,16 +321,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         snapped
     }
 
+    /// Enables or disables synthetic momentum fling on phased touch/trackpad releases.
     #[inline]
     pub fn set_scroll_synthetic_momentum(&mut self, enabled: bool) {
         self.scroll_physics.set_synthetic_momentum(enabled);
     }
 
+    /// Returns `true` if any scroll container currently has an active physics animation.
     #[inline]
     pub fn has_active_scroll_physics(&self) -> bool {
         self.scroll_physics.has_active()
     }
 
+    /// Computes the scrollable content extent `(width, height)` inside container `node_id`.
     pub fn scroll_content_size(&self, store: &NodeStore, node_id: NodeId) -> Option<(f32, f32)> {
         let cascade = self.style_cascade();
         compute_scroll_content_size(

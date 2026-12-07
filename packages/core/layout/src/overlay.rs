@@ -11,16 +11,20 @@ const EPS: f32 = 1e-4;
 /// 2D point in logical viewport coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Point {
+    /// Horizontal coordinate in logical points.
     pub x: f32,
+    /// Vertical coordinate in logical points.
     pub y: f32,
 }
 
 impl Point {
+    /// Creates a new 2D point `(x, y)`.
     #[inline]
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }
     }
 
+    /// Returns `true` when both coordinates are finite.
     #[inline]
     pub fn is_finite(self) -> bool {
         self.x.is_finite() && self.y.is_finite()
@@ -30,13 +34,18 @@ impl Point {
 /// Axis-aligned rectangle in logical viewport coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rect {
+    /// Left edge X coordinate in logical points.
     pub x: f32,
+    /// Top edge Y coordinate in logical points.
     pub y: f32,
+    /// Width in logical points.
     pub width: f32,
+    /// Height in logical points.
     pub height: f32,
 }
 
 impl Rect {
+    /// Creates a new rectangle from origin `(x, y)` and dimensions `(width, height)`.
     #[inline]
     pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
         Self {
@@ -47,26 +56,31 @@ impl Rect {
         }
     }
 
+    /// Returns the right edge (`x + width`).
     #[inline]
     pub fn right(self) -> f32 {
         self.x + self.width
     }
 
+    /// Returns the bottom edge (`y + height`).
     #[inline]
     pub fn bottom(self) -> f32 {
         self.y + self.height
     }
 
+    /// Returns the horizontal midpoint (`x + width * 0.5`).
     #[inline]
     pub fn center_x(self) -> f32 {
         self.x + self.width * 0.5
     }
 
+    /// Returns the vertical midpoint (`y + height * 0.5`).
     #[inline]
     pub fn center_y(self) -> f32 {
         self.y + self.height * 0.5
     }
 
+    /// Returns `true` when all components are finite and `width >= 0`, `height >= 0`.
     #[inline]
     pub fn is_valid(self) -> bool {
         self.x.is_finite()
@@ -77,6 +91,7 @@ impl Rect {
             && self.height >= 0.0
     }
 
+    /// Returns `true` if `p` lies inside (or on the boundary of) this valid rectangle.
     #[inline]
     pub fn contains_point(self, p: Point) -> bool {
         self.is_valid()
@@ -91,11 +106,14 @@ impl Rect {
 /// Logical dimensions of an overlay panel.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Size {
+    /// Panel width in logical points.
     pub width: f32,
+    /// Panel height in logical points.
     pub height: f32,
 }
 
 impl Size {
+    /// Creates a new logical size `(width, height)`.
     #[inline]
     pub const fn new(width: f32, height: f32) -> Self {
         Self { width, height }
@@ -105,11 +123,14 @@ impl Size {
 /// Logical viewport dimensions (`[0, width] × [0, height]`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Viewport {
+    /// Viewport width in logical points.
     pub width: f32,
+    /// Viewport height in logical points.
     pub height: f32,
 }
 
 impl Viewport {
+    /// Creates a new logical viewport `(width, height)`.
     #[inline]
     pub const fn new(width: f32, height: f32) -> Self {
         Self { width, height }
@@ -119,12 +140,19 @@ impl Viewport {
 /// Configuration for [`compute_overlay_position`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct PositionOptions {
+    /// Preferred side and cross-axis alignment relative to the anchor.
     pub placement: Placement,
+    /// Main-axis gap in logical points between anchor edge and overlay edge.
     pub offset: f32,
+    /// Minimum inset margin kept between the overlay and the viewport edges.
     pub viewport_padding: f32,
+    /// Whether to flip to opposite/fallback placements when the preferred side overflows.
     pub flip: bool,
+    /// Whether to clamp the overlay into `[viewport_padding, viewport - viewport_padding]`.
     pub shift: bool,
+    /// Whether to compute `max_width`/`max_height` constraints to fit available viewport space.
     pub auto_size: bool,
+    /// Explicit ordered fallback placements tried when `flip` is enabled.
     pub fallback_placements: Vec<Placement>,
 }
 
@@ -143,6 +171,7 @@ impl Default for PositionOptions {
 }
 
 impl PositionOptions {
+    /// Creates default positioning options targeting `placement`.
     pub fn new(placement: Placement) -> Self {
         Self {
             placement,
@@ -150,31 +179,37 @@ impl PositionOptions {
         }
     }
 
+    /// Sets the main-axis gap (`offset`) in logical points.
     pub fn with_offset(mut self, offset: f32) -> Self {
         self.offset = offset;
         self
     }
 
+    /// Sets the minimum viewport-edge clearance (`viewport_padding`) in logical points.
     pub fn with_viewport_padding(mut self, padding: f32) -> Self {
         self.viewport_padding = padding;
         self
     }
 
+    /// Enables or disables collision flipping.
     pub fn with_flip(mut self, flip: bool) -> Self {
         self.flip = flip;
         self
     }
 
+    /// Enables or disables viewport-clamping shift.
     pub fn with_shift(mut self, shift: bool) -> Self {
         self.shift = shift;
         self
     }
 
+    /// Enables or disables available-space `max_width` / `max_height` calculation.
     pub fn with_auto_size(mut self, auto_size: bool) -> Self {
         self.auto_size = auto_size;
         self
     }
 
+    /// Sets explicit ordered fallback placements to evaluate during collision flipping.
     pub fn with_fallbacks(mut self, fallbacks: Vec<Placement>) -> Self {
         self.fallback_placements = fallbacks;
         self
@@ -184,14 +219,23 @@ impl PositionOptions {
 /// Resolved overlay coordinates, placement, arrow offset, and size constraints.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ComputedPosition {
+    /// Resolved top-left X coordinate in viewport space.
     pub x: f32,
+    /// Resolved top-left Y coordinate in viewport space.
     pub y: f32,
+    /// Final chosen placement (may differ from requested if [`Self::flipped`] is `true`).
     pub placement: Placement,
+    /// Horizontal arrow center offset relative to the overlay's left edge (for top/bottom placements).
     pub arrow_x: Option<f32>,
+    /// Vertical arrow center offset relative to the overlay's top edge (for left/right placements).
     pub arrow_y: Option<f32>,
+    /// Maximum available width in logical points when `auto_size` is enabled.
     pub max_width: Option<f32>,
+    /// Maximum available height in logical points when `auto_size` is enabled.
     pub max_height: Option<f32>,
+    /// `true` if collision avoidance selected a different placement than requested.
     pub flipped: bool,
+    /// `true` if viewport clamping shifted the overlay along X or Y.
     pub shifted: bool,
 }
 

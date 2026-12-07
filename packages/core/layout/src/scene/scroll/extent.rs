@@ -82,6 +82,7 @@ const SCROLLBAR_MIN_THUMB: f32 = 20.0;
 /// Overlay scrollbar thumb colour every self-drawing backend (Skia, Windows D2D) paints.
 pub const SCROLLBAR_THUMB_COLOR: ColorRgba = ColorRgba::rgba(148, 163, 184, 150);
 
+/// Computes the non-empty intersection rectangle of `a` and `b`, or `None` if disjoint.
 #[inline]
 pub fn intersect_rects(a: LayoutRect, b: LayoutRect) -> Option<LayoutRect> {
     let x0 = a.x.max(b.x);
@@ -96,6 +97,7 @@ pub fn intersect_rects(a: LayoutRect, b: LayoutRect) -> Option<LayoutRect> {
     })
 }
 
+/// Returns `true` if `r` (expanded outward by `pad` on all sides) intersects `clip`.
 #[inline]
 pub fn intersects_clip(clip: LayoutRect, r: LayoutRect, pad: f32) -> bool {
     let x0 = r.x - pad;

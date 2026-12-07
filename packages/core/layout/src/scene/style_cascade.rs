@@ -25,6 +25,7 @@ use crate::scene::OverlayState;
 /// Responsive (`@media` / `@container`) patches of one node under a layout engine's committed
 /// environment, in cascade order.
 pub trait ResponsivePatches {
+    /// Invokes `f` with each active `@media` and `@container` patch for `id` in cascade order.
     fn visit_responsive_patches<'a>(
         &self,
         store: &'a NodeStore,
@@ -68,6 +69,7 @@ impl<L: StoreLayoutEngine + ?Sized> ResponsivePatches for L {
 /// `base -> @media -> @container -> state` for one scene. `Copy`, zero allocations; generic over
 /// the responsive source so scenes dispatch statically (`dyn` only where a source is erased).
 pub struct StyleCascade<'a, R: ResponsivePatches + ?Sized = dyn ResponsivePatches> {
+    /// Active responsive (`@media` / `@container`) patch source.
     pub responsive: &'a R,
     /// Live pseudo-state; `None` resolves without state rules.
     pub interaction: Option<&'a InteractionTracker>,
@@ -325,6 +327,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         self.effective_box(store, id).display
     }
 
+    /// Returns `id`'s own cascaded `Layout::direction` (`Direction::Inherit` if unset/dead).
     #[inline]
     pub fn own_direction(&self, store: &NodeStore, id: NodeId) -> Direction {
         self.patched(store, id, Layout::DIRECTION).unwrap_or_else(|| {
@@ -332,6 +335,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         })
     }
 
+    /// Returns the cascaded `Visual::box_shadows` [`ResourceId`] for `id`, if non-empty.
     #[inline]
     pub fn box_shadows_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
         let mut patched: Option<ResourceId> = None;
@@ -344,6 +348,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         (!rid.is_none()).then_some(rid)
     }
 
+    /// Returns resolved `(left, top, right, bottom)` padding + border insets for paragraph box `id`.
     #[inline]
     pub fn paragraph_content_insets(&self, store: &NodeStore, id: NodeId, box_w: f32) -> (f32, f32, f32, f32) {
         let (mut bw, mut pl, mut pt, mut pr, mut pb) = if store.is_live(id) {
@@ -365,6 +370,7 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         (res(pl) + bw, res(pt) + bw, res(pr) + bw, res(pb) + bw)
     }
 
+    /// Returns `(allow_x, allow_y)` permitted scroll axes for `id` after applying cascaded patches.
     #[inline]
     pub fn scroll_axes_allow(&self, store: &NodeStore, id: NodeId) -> (bool, bool) {
         let mut axes = store.try_row::<Scroll>(id).map(|s| s.axes());
@@ -496,7 +502,9 @@ pub(crate) fn transform_of_row(store: &NodeStore, id: NodeId) -> Option<Transfor
 /// A node's effective box-generating properties ([`StyleCascade::effective_box`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EffectiveBox {
+    /// Effective CSS `display` mode.
     pub display: Display,
+    /// Effective CSS `position` mode.
     pub position: Position,
     /// `Normal` whenever the node is hidden.
     pub container_type: ContainerType,
@@ -554,11 +562,13 @@ impl EffectiveBox {
         }
     }
 
+    /// Returns `true` when `self.display == Display::None`.
     #[inline]
     pub fn is_none(self) -> bool {
         self.display == Display::None
     }
 
+    /// Returns `true` when `self.display == Display::Contents`.
     #[inline]
     pub fn is_contents(self) -> bool {
         self.display == Display::Contents
@@ -572,6 +582,7 @@ impl EffectiveBox {
     }
 }
 
+/// Returns `true` if any of `id`'s `StateRules` patches `display`, `position`, or `container_type`.
 pub fn state_rules_patch_box(store: &NodeStore, id: NodeId) -> bool {
     state_rules_of(store, id).is_some_and(|rules| {
         rules.iter().any(|(_, pv)| {

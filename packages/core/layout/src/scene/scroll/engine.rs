@@ -19,16 +19,19 @@ use super::ScrollOffsets;
 pub struct ScrollTimestampMs(pub u64);
 
 impl ScrollTimestampMs {
+    /// Creates a timestamp from a monotonic millisecond count.
     #[inline]
     pub const fn new(ms: u64) -> Self {
         Self(ms)
     }
 
+    /// Returns the raw millisecond value.
     #[inline]
     pub const fn as_u64(self) -> u64 {
         self.0
     }
 
+    /// Returns the elapsed milliseconds since `earlier`, saturating at `0`.
     #[inline]
     pub const fn saturating_sub(self, earlier: Self) -> u64 {
         self.0.saturating_sub(earlier.0)
@@ -39,11 +42,16 @@ impl ScrollTimestampMs {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ScrollTouchPhase {
+    /// No active gesture phase (discrete wheel or unphased input).
     #[default]
     None = 0,
+    /// Fingers touched down / scroll gesture began.
     Started = 1,
+    /// Active scroll gesture movement delta.
     Moved = 2,
+    /// Fingers lifted normally (may transition to fling momentum).
     Ended = 3,
+    /// Gesture interrupted/cancelled (snaps/returns without fling momentum).
     Cancelled = 4,
 }
 
@@ -54,7 +62,9 @@ pub enum ScrollInputKind {
     DiscreteLines,
     /// Continuous trackpad / touch pixel deltas with gesture phase and monotonic millisecond clock.
     SmoothPixels {
+        /// Current touch/trackpad gesture lifecycle phase.
         phase: ScrollTouchPhase,
+        /// Monotonic event timestamp in milliseconds.
         timestamp_ms: u64,
     },
     /// Immediate deterministic delta without wheel smoothing or rubber-band animation.
@@ -77,7 +87,9 @@ pub struct ScrollGestureEnd {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ScrollAxis {
+    /// Horizontal scroll axis.
     X = 0,
+    /// Vertical scroll axis.
     Y = 1,
 }
 
@@ -114,13 +126,21 @@ pub fn normalize_shift_wheel(dx: f32, dy: f32, shift: bool) -> (f32, f32) {
 /// nested ancestor scroll chaining.
 #[derive(Clone, Copy)]
 pub struct ScrollContainerCtx<'a> {
+    /// Backing scene [`NodeStore`].
     pub store: &'a NodeStore,
+    /// Scroll container node currently evaluating the delta.
     pub node: NodeId,
+    /// Container viewport dimensions `(width, height)` in logical points.
     pub viewport: (f32, f32),
+    /// Current clamped scroll offset `(x, y)` in logical points.
     pub offset: (f32, f32),
+    /// Maximum scrollable extent `(max_x, max_y)` in logical points.
     pub max_offset: (f32, f32),
+    /// Whether scrolling is permitted along `(x, y)`.
     pub allow_axes: (bool, bool),
+    /// Per-axis CSS `overscroll-behavior` (`(x, y)`).
     pub overscroll_behavior: (OverscrollBehavior, OverscrollBehavior),
+    /// `true` if `Scroll::bounce` requests rubber-band overscroll on this container.
     pub bounce_requested: bool,
 }
 
@@ -132,16 +152,19 @@ pub struct ScrollDeltaResult {
     /// Remaining unconsumed delta `(rem_x, rem_y)` to propagate to ancestor containers
     /// (already zeroed on axes blocked by `OverscrollBehavior::{Contain, None}`).
     pub remaining: (f32, f32),
-    /// Whether X / Y consumed any delta (overscroll unwind, wheel easing, or clamped scroll).
+    /// Whether X consumed any delta (overscroll unwind, wheel easing, or clamped scroll).
     pub consumed_x: bool,
+    /// Whether Y consumed any delta (overscroll unwind, wheel easing, or clamped scroll).
     pub consumed_y: bool,
     /// Whether visual presentation (clamped offset, overscroll, or animation state) changed.
     pub visual_changed: bool,
     /// Whether the clamped scroll offset changed (emits `ScrollEvent::Scroll` & a11y updates).
     pub clamped_changed: bool,
-    /// Whether this container is eligible to absorb leftover `Auto`-chain overscroll on X / Y
+    /// Whether this container is eligible to absorb leftover `Auto`-chain overscroll on X
     /// if no ancestor consumes the remaining delta.
     pub auto_overscroll_x: bool,
+    /// Whether this container is eligible to absorb leftover `Auto`-chain overscroll on Y
+    /// if no ancestor consumes the remaining delta.
     pub auto_overscroll_y: bool,
 }
 

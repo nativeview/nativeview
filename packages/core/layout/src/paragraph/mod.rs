@@ -20,8 +20,11 @@ use crate::taffy_store::responsive::text::ResponsiveTextEnv;
 /// (`None` when no `@media` / `@container` rule exists).
 #[derive(Clone, Copy, Default)]
 pub struct InheritedText<'a> {
+    /// Dense slice of resolved inherited [`ResolvedTextStyle`] indexed by `NodeId::index()`.
     pub text: &'a [ResolvedTextStyle],
+    /// Dense slice of inherited RTL base-direction flags indexed by `NodeId::index()`.
     pub rtl: &'a [bool],
+    /// Active responsive `@media` / `@container` typography patch environment, if any.
     pub responsive: Option<ResponsiveTextEnv<'a>>,
 }
 
@@ -89,10 +92,12 @@ pub struct ParagraphStore {
 }
 
 impl ParagraphStore {
+    /// Creates an empty [`ParagraphStore`].
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Clears all compiled paragraphs, runs, text slabs, and scratch buffers.
     pub fn reset(&mut self) {
         self.node_to_para.clear();
         self.owner_paragraph.clear();
@@ -120,6 +125,7 @@ impl ParagraphStore {
         self.subtree_stack.clear();
     }
 
+    /// Ensures per-node lookup tables cover at least `cap` node indices.
     pub fn ensure_capacity(&mut self, cap: usize) {
         if self.node_to_para.len() < cap {
             self.node_to_para.resize(cap, NV_PARAGRAPH_NONE);
@@ -132,21 +138,25 @@ impl ParagraphStore {
         }
     }
 
+    /// Dense `NodeId::index() -> paragraph slot` table (`NV_PARAGRAPH_NONE` when absent).
     #[inline(always)]
     pub fn node_to_paragraph_slice(&self) -> &[u32] {
         &self.node_to_para
     }
 
+    /// Contiguous slice of all live compiled [`NvParagraphSpan`] headers.
     #[inline(always)]
     pub fn spans(&self) -> &[NvParagraphSpan] {
         &self.spans
     }
 
+    /// Contiguous backing slab of all [`NvTextRun`] records referenced by [`Self::spans`].
     #[inline(always)]
     pub fn runs_slab(&self) -> &[NvTextRun] {
         self.runs.data()
     }
 
+    /// Contiguous UTF-8 backing slab storing concatenated multi-run paragraph text.
     #[inline(always)]
     pub fn text_slab(&self) -> &[u8] {
         self.text.data()
@@ -178,18 +188,21 @@ impl ParagraphStore {
         (!owner.is_null()).then_some(owner)
     }
 
+    /// Returns the layout-affecting content hash of paragraph root `id`, if compiled.
     #[inline]
     pub fn layout_hash(&self, id: NodeId) -> Option<u64> {
         let slot = self.paragraph_slot(id)? as usize;
         self.meta.get(slot).map(|m| m.layout_hash)
     }
 
+    /// Returns the paint-affecting content hash of paragraph root `id`, if compiled.
     #[inline]
     pub fn paint_hash(&self, id: NodeId) -> Option<u64> {
         let slot = self.paragraph_slot(id)? as usize;
         self.meta.get(slot).map(|m| m.paint_hash)
     }
 
+    /// Returns the slice of [`NvTextRun`] entries belonging to paragraph root `id`.
     #[inline]
     pub fn paragraph_runs_slice(&self, id: NodeId) -> &[NvTextRun] {
         let Some(slot) = self.paragraph_slot(id) else {
@@ -269,21 +282,25 @@ impl ParagraphStore {
         })
     }
 
+    /// Paragraph roots whose layout hash changed during the most recent sync.
     #[inline]
     pub fn dirty_layout_paragraphs(&self) -> &[NodeId] {
         &self.dirty_layout_paras
     }
 
+    /// Paragraph roots whose paint hash changed during the most recent sync.
     #[inline]
     pub fn dirty_paint_paragraphs(&self) -> &[NodeId] {
         &self.dirty_paint_paras
     }
 
+    /// Nodes that transitioned from layout boxes to inline paragraph children on the last sync.
     #[inline]
     pub fn box_to_inline_transitions(&self) -> &[NodeId] {
         &self.box_to_inline
     }
 
+    /// Nodes that transitioned from inline paragraph children back to layout boxes on the last sync.
     #[inline]
     pub fn inline_to_box_transitions(&self) -> &[NodeId] {
         &self.inline_to_box

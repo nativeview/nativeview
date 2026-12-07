@@ -190,21 +190,25 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
+    /// Returns the active [`StoreLayoutEngine`]'s diagnostic name (e.g. `"taffy"`).
     #[inline]
     pub fn layout_engine_name(&self) -> &'static str {
         self.layout.name()
     }
 
+    /// Returns a shared reference to the underlying [`StoreLayoutEngine`].
     #[inline]
     pub fn layout_engine(&self) -> &L {
         &self.layout
     }
 
+    /// Returns a mutable reference to the underlying [`StoreLayoutEngine`].
     #[inline]
     pub fn layout_engine_mut(&mut self) -> &mut L {
         &mut self.layout
     }
 
+    /// Returns the currently configured [`Viewport`].
     #[inline]
     pub fn viewport(&self) -> Viewport {
         self.viewport
@@ -230,11 +234,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.layout.media_env()
     }
 
+    /// Returns the currently installed [`TextMeasurer`].
     #[inline]
     pub fn text_measurer(&self) -> &Arc<dyn TextMeasurer> {
         &self.text_measurer
     }
 
+    /// Installs a new [`TextMeasurer`] on both the scene and its underlying layout engine.
     pub fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
         self.text_measurer = Arc::clone(&measurer);
         self.layout.set_text_measurer(measurer);

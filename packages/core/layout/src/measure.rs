@@ -25,6 +25,7 @@ use crate::text_metrics::{
 /// keeps it per node ([`ResolvedTextStyle`]), a borrowed `&str` when handed to a [`TextMeasurer`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextStyle<F> {
+    /// Effective foreground text color.
     pub color: Rgba,
     /// CSS font-family list as authored; empty = the host's default UI font.
     pub font_family: F,
@@ -32,16 +33,23 @@ pub struct TextStyle<F> {
     pub font_size: f32,
     /// CSS weight (`100..=900` once a host clamps it).
     pub font_weight: u16,
+    /// Font slant (`Normal` or `Italic`).
     pub font_style: FontStyle,
     /// Extra advance after every character, logical points.
     pub letter_spacing: f32,
     /// Points = absolute; percent = unit-less multiplier × 100 of `font_size`; auto = `normal`.
     pub line_height: Length,
+    /// CSS `white-space` wrapping and collapsing mode.
     pub white_space: WhiteSpace,
+    /// CSS `word-break` line-breaking mode.
     pub word_break: WordBreak,
+    /// CSS `overflow-wrap` fallback wrapping mode.
     pub overflow_wrap: OverflowWrap,
+    /// Horizontal paragraph text alignment.
     pub text_align: TextAlign,
+    /// Text decoration flags (underline, line-through, etc.).
     pub text_decoration: TextDecoration,
+    /// Inline vertical alignment relative to the line box.
     pub vertical_align: VerticalAlign,
     /// Maximum painted lines (`0` = unlimited); measured height never exceeds them.
     pub max_lines: u32,
@@ -52,7 +60,9 @@ pub struct TextStyle<F> {
 /// (`"Arial"` → `"Inter"`) still compares unequal, while the same family at another span does not.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ResolvedFamily {
+    /// Span pointing to the font-family string inside `NodeStore::text_slab()`.
     pub span: StrSpan,
+    /// `xxh64` content hash of the font-family string (`0` for the empty default family).
     pub hash: u64,
 }
 
@@ -339,8 +349,11 @@ pub trait TextMeasurer: Send + Sync {
 pub struct HeuristicTextMeasurer;
 
 impl HeuristicTextMeasurer {
+    /// Approximate average glyph advance as a multiple of `font_size` (`0.58`).
     pub const CHAR_WIDTH_FACTOR: f32 = 0.58;
+    /// Default `line-height: normal` multiplier relative to `font_size` (`1.35`).
     pub const LINE_HEIGHT_FACTOR: f32 = 1.35;
+    /// Fallback font size in logical points when `font_size` is non-finite or non-positive (`16.0`).
     pub const DEFAULT_FONT_SIZE: f32 = 16.0;
 }
 

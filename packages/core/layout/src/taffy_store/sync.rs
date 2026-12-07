@@ -25,6 +25,7 @@ impl TaffyStoreLayout {
         self.sync_changes_with_interaction(store, changes, None);
     }
 
+    /// Invalidates cached Taffy entries for `changes`, factoring in `interaction` state rules.
     pub fn sync_changes_with_interaction(
         &mut self,
         store: &NodeStore,
@@ -444,6 +445,8 @@ impl TaffyStoreLayout {
         self.box_children.compact_if_fragmented();
     }
 
+    /// Recompiles paragraphs affected by interaction pseudo-state changes, returning
+    /// `(dirty_layout_paragraphs, dirty_paint_paragraphs)`.
     pub fn sync_interaction_paragraphs(
         &mut self,
         store: &NodeStore,

@@ -10,18 +10,25 @@ use nativeview_tables::tables::{OverlayLayer, OverlayPlacement};
 /// Reconciled viewport-space geometry and layer metadata for one open top-layer `Overlay`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResolvedOverlay {
+    /// Scene node ID of the open top-layer overlay root.
     pub node: NodeId,
-    /// Resolved top-layer origin in logical viewport coordinates.
+    /// Resolved top-layer X origin in logical viewport coordinates.
     pub origin_x: f32,
+    /// Resolved top-layer Y origin in logical viewport coordinates.
     pub origin_y: f32,
     /// Effective width after optional `AUTO_SIZE` viewport clamping.
     pub width: f32,
     /// Effective height after optional `AUTO_SIZE` viewport clamping.
     pub height: f32,
+    /// Final resolved [`OverlayPlacement`] after optional collision flipping.
     pub placement: OverlayPlacement,
+    /// Semantic top-layer z-order band (`Tooltip`, `Popover`, `Menu`, `Modal`).
     pub layer: OverlayLayer,
+    /// `true` when this overlay is modal (makes lower layers inert and blocks outside hits).
     pub is_modal: bool,
+    /// `true` when [`Self::backdrop_color`] should be painted as a viewport scrim behind the overlay.
     pub has_backdrop_scrim: bool,
+    /// `true` when outside pointer downs light-dismiss this overlay.
     pub light_dismiss: bool,
     /// Closes on an unconsumed close request (`Overlay::options` `CLOSE_ON_ESCAPE`).
     pub close_on_escape: bool,

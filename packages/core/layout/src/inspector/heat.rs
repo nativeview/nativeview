@@ -16,22 +16,30 @@ pub const NODE_HEAT_FLASHING: u8 = 1 << 1;
 /// Dense per-node dirty/paint heat slot indexed by `NodeId::index()` (16 B `Copy` POD).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NodeHeat {
+    /// Generation counter matching the occupying `NodeId::generation()`.
     pub generation: u8,
+    /// Raw [`SceneDirtyKind`] discriminant of the node's most recent flash/dirty event.
     pub last_kind: u8,
+    /// Remaining frames before this node's paint-flash border fades out.
     pub ttl_frames: u8,
     /// Bitmask of [`NODE_HEAT_OCCUPIED`] | [`NODE_HEAT_FLASHING`].
     pub flags: u8,
+    /// Cumulative number of commits that touched this node.
     pub dirty_commits: u32,
+    /// Cumulative number of paint/style re-emissions recorded for this node.
     pub paint_reemits: u32,
+    /// Cumulative number of layout-invalidating commits recorded for this node.
     pub layout_commits: u32,
 }
 
 impl NodeHeat {
+    /// Returns `true` if this heat slot is populated for a live node.
     #[inline]
     pub const fn is_occupied(self) -> bool {
         (self.flags & NODE_HEAT_OCCUPIED) != 0
     }
 
+    /// Returns `true` if this node currently has an active decaying flash border.
     #[inline]
     pub const fn is_flashing(self) -> bool {
         (self.flags & NODE_HEAT_FLASHING) != 0
@@ -58,6 +66,7 @@ impl Default for InspectorHeatTracker {
 }
 
 impl InspectorHeatTracker {
+    /// Creates an empty heat tracker with zero initial allocations.
     pub fn new() -> Self {
         Self {
             heat: Vec::new(),
@@ -69,6 +78,7 @@ impl InspectorHeatTracker {
         }
     }
 
+    /// Pre-sizes dense heat slots and active-flash storage to avoid allocations during commits.
     #[inline]
     pub fn ensure_capacity(&mut self, store_cap: usize) {
         if self.heat.len() < store_cap {
@@ -80,6 +90,7 @@ impl InspectorHeatTracker {
         }
     }
 
+    /// Starts tracking a new scene commit with initial classification `kind`.
     #[inline]
     pub fn begin_commit(&mut self, store_cap: usize, kind: SceneDirtyKind) {
         self.ensure_capacity(store_cap);
@@ -89,6 +100,7 @@ impl InspectorHeatTracker {
         self.last_commit_kind = kind.as_u8();
     }
 
+    /// Overrides the recorded [`SceneDirtyKind`] for the most recent commit.
     #[inline]
     pub fn set_last_commit_kind(&mut self, kind: SceneDirtyKind) {
         self.last_commit_kind = kind.as_u8();
@@ -237,42 +249,50 @@ impl InspectorHeatTracker {
         }
     }
 
+    /// Returns `true` if at least one paint flash is still actively decaying.
     #[inline]
     pub fn needs_next_frame(&self) -> bool {
         !self.active_flashes.is_empty()
     }
 
+    /// Returns the recorded [`NodeHeat`] for `id`, or `None` if untracked or generation-mismatched.
     #[inline]
     pub fn heat_of(&self, id: NodeId) -> Option<NodeHeat> {
         let slot = self.heat.get(id.index()).copied()?;
         (slot.is_occupied() && slot.generation == id.generation()).then_some(slot)
     }
 
+    /// Returns the slice of nodes with currently active paint-flash borders.
     #[inline]
     pub fn active_flashes(&self) -> &[NodeId] {
         &self.active_flashes
     }
 
+    /// Returns the cumulative number of commits recorded since creation or [`Self::clear`].
     #[inline]
     pub fn total_commits(&self) -> u64 {
         self.total_commits
     }
 
+    /// Returns how many nodes were dirtied in the most recent commit.
     #[inline]
     pub fn last_commit_dirty_count(&self) -> u32 {
         self.last_commit_dirty_count
     }
 
+    /// Returns how many nodes re-emitted paint ops in the most recent commit.
     #[inline]
     pub fn last_commit_paint_count(&self) -> u32 {
         self.last_commit_paint_count
     }
 
+    /// Returns the [`SceneDirtyKind`] classification of the most recent commit.
     #[inline]
     pub fn last_commit_kind(&self) -> SceneDirtyKind {
         SceneDirtyKind::from_u8(self.last_commit_kind)
     }
 
+    /// Resets all per-node heat counters, active flashes, and commit statistics.
     pub fn clear(&mut self) {
         self.heat.clear();
         self.active_flashes.clear();

@@ -55,11 +55,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
+    /// Returns `true` if built-in overlay scrollbar thumb dragging is enabled on this scene.
     #[inline]
     pub fn overlay_scrollbars(&self) -> bool {
         self.overlay_scrollbars
     }
 
+    /// Returns `true` while the user is actively dragging an overlay scrollbar thumb.
     #[inline]
     pub fn is_scrollbar_dragging(&self) -> bool {
         self.scrollbar_drag.is_some()

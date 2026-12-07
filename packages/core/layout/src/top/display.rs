@@ -54,6 +54,7 @@ impl<'a> DisplayEnv<'a> {
         self.cascade().effective_box(store, id)
     }
 
+    /// Returns `id`'s effective CSS `Display` mode under this environment.
     #[inline]
     pub fn display(&self, store: &NodeStore, id: NodeId) -> Display {
         self.effective_box(store, id).display

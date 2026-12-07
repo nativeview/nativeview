@@ -65,11 +65,11 @@ pub(super) fn gen_tag(id: NodeId) -> u16 {
     u16::from(id.generation()) + 1
 }
 
-/// Direct Taffy 0.16 layout engine reading `NodeStore` word columns zero-copy.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct RespMemoLen(usize);
 
+/// Direct Taffy 0.16 layout engine reading `NodeStore` word columns zero-copy.
 pub struct TaffyStoreLayout {
     caches: Vec<Cache>,
     boxes: Vec<UnroundedBox>,
@@ -196,6 +196,7 @@ impl Default for TaffyStoreLayout {
 }
 
 impl TaffyStoreLayout {
+    /// Creates an empty [`TaffyStoreLayout`] engine using [`HeuristicTextMeasurer`].
     pub fn new() -> Self {
         Self {
             caches: Vec::new(),
@@ -267,6 +268,7 @@ impl TaffyStoreLayout {
     }
 
 
+    /// Clears all cached layout geometry, paragraphs, responsive memos, and scratch buffers.
     pub fn reset(&mut self) {
         self.caches.clear();
         self.boxes.clear();
@@ -344,12 +346,13 @@ impl TaffyStoreLayout {
     }
 
     /// Computes layout for `root` at `viewport` directly from `store` columns, self-gated per the
-    /// [`StoreLayoutEngine::compute_layout`] contract: returns `false` without a pass when
+    /// [`crate::StoreLayoutEngine::compute_layout`] contract: returns `false` without a pass when
     /// nothing was invalidated since the last one, `true` when rects may have changed.
     pub fn compute_layout(&mut self, store: &NodeStore, root: NodeId, viewport: Viewport) -> bool {
         self.compute_layout_with_interaction(store, root, viewport, None)
     }
 
+    /// Computes layout like [`Self::compute_layout`], folding active `StateRules` from `interaction`.
     pub fn compute_layout_with_interaction(
         &mut self,
         store: &NodeStore,

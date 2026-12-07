@@ -83,6 +83,7 @@ pub fn run_line_height_points(run: &NvTextRun) -> Option<f32> {
     (lh.is_finite() && lh > 0.0).then_some(lh)
 }
 
+/// Clamps non-finite or negative run font sizes to [`HeuristicTextMeasurer::DEFAULT_FONT_SIZE`].
 #[inline]
 pub fn sanitize_run_font_size(font_size: f32) -> f32 {
     if font_size.is_finite() && font_size >= 0.0 {
@@ -92,6 +93,7 @@ pub fn sanitize_run_font_size(font_size: f32) -> f32 {
     }
 }
 
+/// Returns `true` when raw `WhiteSpace` byte `white_space` permits soft line wrapping.
 #[inline]
 pub fn paragraph_wraps(white_space: u8) -> bool {
     !matches!(

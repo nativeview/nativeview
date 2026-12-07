@@ -21,11 +21,13 @@ use super::{TaffyStoreLayout, gen_tag};
 use nativeview_tables::container::ContainerEnv;
 
 impl TaffyStoreLayout {
+    /// Returns the monotonic layout pass generation counter.
     #[inline]
     pub fn layout_generation(&self) -> u64 {
         self.layout_gen
     }
 
+    /// Installs a new [`TextMeasurer`] and invalidates all cached layout measurements.
     pub fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
         self.measurer = measurer;
         for c in &mut self.caches {
@@ -36,6 +38,7 @@ impl TaffyStoreLayout {
         self.full_layout_needed = true;
     }
 
+    /// Returns the currently installed [`TextMeasurer`].
     pub fn text_measurer(&self) -> &Arc<dyn TextMeasurer> {
         &self.measurer
     }
@@ -54,11 +57,13 @@ impl TaffyStoreLayout {
         replaced
     }
 
+    /// Returns the engine's compiled [`ParagraphStore`].
     #[inline]
     pub fn paragraphs(&self) -> &ParagraphStore {
         &self.paragraphs
     }
 
+    /// Returns the resolved border-box [`LayoutRect`] of `id` from the latest layout pass, if valid.
     #[inline]
     pub fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
         let idx = id.index();
@@ -69,6 +74,7 @@ impl TaffyStoreLayout {
         .then(|| self.rects[idx])
     }
 
+    /// Returns `true` if `id`'s resolved writing direction is right-to-left (`RTL`).
     #[inline]
     pub fn resolved_rtl(&self, id: NodeId) -> bool {
         let idx = id.index();
@@ -76,6 +82,7 @@ impl TaffyStoreLayout {
             && self.resolved_rtl.get(idx).copied().unwrap_or(false)
     }
 
+    /// Returns the inherited [`ResolvedTextStyle`] computed for `id` (defaults if unlaid-out).
     #[inline]
     pub fn resolved_text(&self, id: NodeId) -> ResolvedTextStyle {
         let idx = id.index();
@@ -86,6 +93,7 @@ impl TaffyStoreLayout {
         }
     }
 
+    /// Returns the committed CSS `@container` query environment enclosing `id`.
     #[inline]
     pub fn resolved_container_env(&self, id: NodeId) -> ContainerEnv {
         committed_container_env(&self.resolved_container_scope, id)
@@ -215,6 +223,7 @@ impl TaffyStoreLayout {
         self.full_layout_needed = true;
     }
 
+    /// Returns `true` if opt-in inspector box-edge capture is currently enabled.
     #[inline]
     pub fn capture_box_edges(&self) -> bool {
         self.capture_box_edges
@@ -227,6 +236,7 @@ impl TaffyStoreLayout {
         self.box_edges.capacity()
     }
 
+    /// Returns the captured [`ResolvedBoxEdges`] for `id` when box-edge capture is enabled.
     #[inline]
     pub fn box_edges_of(&self, id: NodeId) -> Option<ResolvedBoxEdges> {
         if !self.capture_box_edges

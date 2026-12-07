@@ -22,18 +22,22 @@ pub use style::{
 pub struct ScopeIdx(pub u32);
 
 impl ScopeIdx {
+    /// Sentinel indicating no stacking scope.
     pub const NONE: Self = Self(u32::MAX);
 
+    /// Returns `true` if this index is [`Self::NONE`].
     #[inline]
     pub const fn is_none(self) -> bool {
         self.0 == u32::MAX
     }
 
+    /// Returns `true` if this index points to a valid stacking scope.
     #[inline]
     pub const fn is_some(self) -> bool {
         self.0 != u32::MAX
     }
 
+    /// Returns the raw `usize` slot index into [`StackingPlan::scopes`].
     #[inline]
     pub const fn index(self) -> usize {
         self.0 as usize
@@ -51,18 +55,22 @@ pub struct ZOrder(pub i32);
 pub struct ItemCount(pub u32);
 
 impl ItemCount {
+    /// Zero-item count (`0`).
     pub const ZERO: Self = Self(0);
 
+    /// Returns the raw `u32` item count.
     #[inline]
     pub const fn get(self) -> u32 {
         self.0
     }
 
+    /// Returns the item count as `usize`.
     #[inline]
     pub const fn as_usize(self) -> usize {
         self.0 as usize
     }
 
+    /// Returns `true` if the span contains zero items.
     #[inline]
     pub const fn is_empty(self) -> bool {
         self.0 == 0
@@ -105,18 +113,22 @@ impl ScopeSortFlags {
 pub struct ClipScrollIdx(pub u32);
 
 impl ClipScrollIdx {
+    /// Sentinel indicating unclipped, unshifted viewport space.
     pub const NONE: Self = Self(u32::MAX);
 
+    /// Returns `true` if this index is [`Self::NONE`].
     #[inline]
     pub const fn is_none(self) -> bool {
         self.0 == u32::MAX
     }
 
+    /// Returns `true` if this index references a [`ClipScrollNode`].
     #[inline]
     pub const fn is_some(self) -> bool {
         self.0 != u32::MAX
     }
 
+    /// Returns the raw `usize` slot index into [`StackingPlan::clips`].
     #[inline]
     pub const fn index(self) -> usize {
         self.0 as usize
@@ -128,7 +140,9 @@ impl ClipScrollIdx {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScopeKind {
+    /// True CSS stacking context containing all descendant z-index layers atomically.
     RealStackingContext = 0,
+    /// Atomic in-flow or positioned `z-index: auto` group whose positioned descendants hoist out.
     PseudoStackingContext = 1,
 }
 
@@ -152,69 +166,97 @@ pub enum StackingBucket {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ItemPaintPhase {
+    /// Emit all background, border, content, and foreground paint ops in one pass.
     Full = 0,
+    /// Emit only CSS 2.1 Appendix E Step 3 background/border ops for a split block.
     BgOnly = 1,
+    /// Emit only CSS 2.1 Appendix E Step 7 foreground/text ops for a split block.
     FgOnly = 2,
 }
 
+/// [`ClipScrollNode::flags`] bit: node clips child painting and hit-testing to its overflow box.
 pub const CS_CLIPS: u8 = 1 << 0;
+/// [`ClipScrollNode::flags`] bit: node applies a non-zero scroll translation to descendants.
 pub const CS_HAS_SCROLL: u8 = 1 << 1;
+/// [`ClipScrollNode::flags`] bit: node applies CSS `position: sticky` clamping offset.
 pub const CS_IS_STICKY: u8 = 1 << 2;
+/// [`ClipScrollNode::flags`] bit: node is rooted in an open top-layer overlay.
 pub const CS_IS_TOP_LAYER: u8 = 1 << 3;
+/// [`ClipScrollNode::flags`] bit: node applies a non-identity 2D CSS transform.
 pub const CS_IS_TRANSFORM: u8 = 1 << 4;
 
 /// One containing-block clip / scroll / sticky / top-layer / transform ancestor node (12 B POD).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClipScrollNode {
+    /// Enclosing ancestor clip/scroll node (`ClipScrollIdx::NONE` for viewport root).
     pub parent: ClipScrollIdx,
+    /// Scene node that owns this clip/scroll/transform state.
     pub owner: NodeId,
     /// 1-based depth from `ClipScrollIdx::NONE` (`parent.depth + 1`).
     pub depth: u16,
+    /// Bitmask of `CS_*` capability flags.
     pub flags: u8,
 }
 
 impl ClipScrollNode {
+    /// Returns `true` if [`CS_CLIPS`] is set.
     #[inline]
     pub const fn clips(self) -> bool {
         (self.flags & CS_CLIPS) != 0
     }
 
+    /// Returns `true` if [`CS_HAS_SCROLL`] is set.
     #[inline]
     pub const fn has_scroll(self) -> bool {
         (self.flags & CS_HAS_SCROLL) != 0
     }
 
+    /// Returns `true` if [`CS_IS_STICKY`] is set.
     #[inline]
     pub const fn is_sticky(self) -> bool {
         (self.flags & CS_IS_STICKY) != 0
     }
 
+    /// Returns `true` if [`CS_IS_TOP_LAYER`] is set.
     #[inline]
     pub const fn is_top_layer(self) -> bool {
         (self.flags & CS_IS_TOP_LAYER) != 0
     }
 
+    /// Returns `true` if [`CS_IS_TRANSFORM`] is set.
     #[inline]
     pub const fn is_transform(self) -> bool {
         (self.flags & CS_IS_TRANSFORM) != 0
     }
 }
 
+/// [`StackingScope::flags`] bit: scope is the root of an open top-layer overlay.
 pub const SCOPE_IS_TOP_LAYER: u8 = 1 << 0;
+/// [`StackingScope::flags`] bit: scope owner is a scroll container.
 pub const SCOPE_HAS_SCROLL: u8 = 1 << 1;
+/// [`StackingScope::flags`] bit: scope owner uses `position: sticky`.
 pub const SCOPE_IS_STICKY: u8 = 1 << 2;
+/// [`StackingScope::flags`] bit: scope is a modal top-layer overlay.
 pub const SCOPE_IS_MODAL: u8 = 1 << 3;
 
 /// One ordered entry inside a [`StackingScope`]'s item span (24 B Copy POD).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StackingItem {
+    /// Scene node represented by this item.
     pub node_id: NodeId,
+    /// Child [`StackingScope`] entered when painting/hitting this item (`ScopeIdx::NONE` if leaf).
     pub child_scope: ScopeIdx,
+    /// Active containing-block clip/scroll ancestor for this item.
     pub clip_scroll: ClipScrollIdx,
+    /// Effective CSS `z-index` used for sorting within its bucket.
     pub z_index: ZOrder,
+    /// Document pre-order tie-breaker for stable CSS paint ordering.
     pub tree_order: u32,
+    /// CSS 2.1 Appendix E stacking bucket.
     pub bucket: StackingBucket,
+    /// Paint phase (`Full`, `BgOnly`, or `FgOnly`).
     pub paint_phase: ItemPaintPhase,
+    /// `true` if this item is effectively `visibility: hidden` (skips self paint/hit).
     pub hidden: bool,
 }
 
@@ -236,48 +278,65 @@ impl Default for StackingItem {
 /// One real stacking context or atomic pseudo-stacking context (32 B Copy POD).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StackingScope {
+    /// Scene node that owns this stacking scope.
     pub node_id: NodeId,
+    /// Enclosing parent stacking scope (`ScopeIdx::NONE` for document/top-layer roots).
     pub parent_scope: ScopeIdx,
+    /// Clip/scroll ancestor applying to this scope's own background and contents.
     pub clip_scroll: ClipScrollIdx,
+    /// Lowest common ancestor clip shared by all descendants in this scope.
     pub min_descendant_clip: ClipScrollIdx,
+    /// Starting offset into [`StackingPlan::ordered_items`].
     pub items_start: u32,
+    /// Number of [`StackingItem`] entries in this scope's CSR span.
     pub items_len: ItemCount,
     /// Relative offset inside `items_start..items_start + items_len` separating Step 2 (`NegSc`)
     /// from Steps 3..9.
     pub neg_end: u32,
+    /// Real stacking context vs. atomic pseudo-stacking context.
     pub kind: ScopeKind,
+    /// `true` if this scope owner is effectively `visibility: hidden`.
     pub hidden: bool,
+    /// `true` if this scope owner carries a non-identity 2D transform.
     pub has_transform: bool,
+    /// Bitmask of `SCOPE_*` flags.
     pub flags: u8,
 }
 
 impl StackingScope {
+    /// Returns `true` if [`SCOPE_IS_TOP_LAYER`] is set.
     #[inline]
     pub const fn is_top_layer(self) -> bool {
         (self.flags & SCOPE_IS_TOP_LAYER) != 0
     }
 
+    /// Returns `true` if [`SCOPE_HAS_SCROLL`] is set.
     #[inline]
     pub const fn has_scroll(self) -> bool {
         (self.flags & SCOPE_HAS_SCROLL) != 0
     }
 
+    /// Returns `true` if [`SCOPE_IS_STICKY`] is set.
     #[inline]
     pub const fn is_sticky(self) -> bool {
         (self.flags & SCOPE_IS_STICKY) != 0
     }
 
+    /// Returns `true` if [`SCOPE_IS_MODAL`] is set.
     #[inline]
     pub const fn is_modal(self) -> bool {
         (self.flags & SCOPE_IS_MODAL) != 0
     }
 }
 
-/// Root scope of one open top-layer [`Overlay`] painted and hit-tested above the document root.
+/// Root scope of one open top-layer [`nativeview_tables::Overlay`] painted and hit-tested above the document root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TopLayerScope {
+    /// Root [`ScopeIdx`] of this top-layer overlay subtree.
     pub scope: ScopeIdx,
+    /// Overlay root node ID.
     pub node_id: NodeId,
+    /// `true` when this top-layer overlay is modal (blocks hits to layers behind it).
     pub is_modal: bool,
     /// Viewport scrim painted (and hit-blocking) behind this top layer, if any.
     pub backdrop: Option<ColorRgba>,
@@ -307,10 +366,15 @@ pub(crate) const BUCKET_NONE: u8 = u8::MAX;
 /// Flat, zero-allocation reusable CSS 2.1 Appendix E stacking tree and clip/scroll graph.
 #[derive(Debug, Clone, Default)]
 pub struct StackingPlan {
+    /// Document root stacking scope, or `None` when the tree is empty/hidden.
     pub root: Option<ScopeIdx>,
+    /// Open top-layer overlay scopes in back-to-front paint order.
     pub top_layers: Vec<TopLayerScope>,
+    /// Flat arena of all stacking scopes referenced by [`ScopeIdx`].
     pub scopes: Vec<StackingScope>,
+    /// Flat CSR array of all ordered [`StackingItem`] entries across all scopes.
     pub ordered_items: Vec<StackingItem>,
+    /// Flat arena of containing-block [`ClipScrollNode`] entries referenced by [`ClipScrollIdx`].
     pub clips: Vec<ClipScrollNode>,
     /// Dense `NodeId::index() -> ScopeIdx` (`ScopeIdx::NONE` if leaf/absent).
     pub node_to_scope: Vec<ScopeIdx>,
@@ -326,6 +390,7 @@ pub struct StackingPlan {
 }
 
 impl StackingPlan {
+    /// Clears all scopes, items, clips, and lookup tables while retaining allocated capacities.
     pub fn clear(&mut self) {
         self.root = None;
         self.top_layers.clear();
@@ -342,11 +407,13 @@ impl StackingPlan {
         self.scope_last_bucket.clear();
     }
 
+    /// Returns `true` when neither a document root scope nor any top-layer scope exists.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.root.is_none() && self.top_layers.is_empty()
     }
 
+    /// Returns the ordered [`StackingItem`] slice belonging to `scope`.
     #[inline]
     pub fn scope_items(&self, scope: ScopeIdx) -> &[StackingItem] {
         let Some(s) = self.scopes.get(scope.index()) else {
@@ -357,6 +424,7 @@ impl StackingPlan {
         self.ordered_items.get(start..end).unwrap_or(&[])
     }
 
+    /// Looks up the [`ScopeIdx`] owned by `id`, or `None` if `id` does not own a scope.
     #[inline]
     pub fn scope_for_node(&self, id: NodeId) -> Option<ScopeIdx> {
         let &s = self.node_to_scope.get(id.index())?;
@@ -366,6 +434,7 @@ impl StackingPlan {
         (self.scopes.get(s.index()).is_some_and(|sc| sc.node_id == id)).then_some(s)
     }
 
+    /// Looks up the index in [`Self::ordered_items`] for `id`, or `None` if root/absent.
     #[inline]
     pub fn item_idx_for_node(&self, id: NodeId) -> Option<usize> {
         let &idx = self.node_to_item.get(id.index())?;
@@ -376,6 +445,7 @@ impl StackingPlan {
         (self.ordered_items.get(i).is_some_and(|it| it.node_id == id)).then_some(i)
     }
 
+    /// Returns the 1-based depth of clip node `idx` (`0` for [`ClipScrollIdx::NONE`]).
     #[inline]
     pub fn clip_depth(&self, idx: ClipScrollIdx) -> u16 {
         if idx.is_none() {

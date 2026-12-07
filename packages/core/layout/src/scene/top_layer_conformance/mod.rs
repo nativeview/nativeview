@@ -37,14 +37,17 @@ pub const CLOSE_KEY_PROBES: &[&str] = &[
 /// One pointer-down case: the scene tree, the open overlays (back to front) and the press.
 #[derive(Debug, Clone)]
 pub struct PressCase {
+    /// Human-readable conformance case name.
     pub name: &'static str,
     /// `(node, parent)` pairs; `NodeId::NULL` parents a root.
     pub tree: &'static [(NodeId, NodeId)],
+    /// Open top-layer overlays in back-to-front paint order.
     pub overlays: Vec<ResolvedOverlay>,
     /// The `topmost_modal` scene fact (`NULL`: none), authoritative over the MODAL flags.
     pub topmost_modal: NodeId,
-    /// Viewport press point.
+    /// Viewport press X coordinate.
     pub x: f32,
+    /// Viewport press Y coordinate.
     pub y: f32,
     /// The host's hit node (`NodeId::NULL`: none).
     pub hit: NodeId,
@@ -53,6 +56,7 @@ pub struct PressCase {
 /// The reference verdict of one [`PressCase`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct PressVerdict {
+    /// Raw [`TopLayerPress`] decision returned by [`top_layer_press`].
     pub press: TopLayerPress,
     /// `LightDismiss`: the backmost overlay to close ("hide popovers until" it); else `NULL`.
     pub until: NodeId,

@@ -96,6 +96,7 @@ impl TaffyStoreLayout {
         self.counts_dirty || self.responsive_tree_dirty || self.media_reshapes_boxes
     }
 
+    /// Returns the currently active `@media` query environment.
     #[inline]
     pub fn media_env(&self) -> MediaEnv {
         self.media_env
@@ -122,11 +123,13 @@ impl TaffyStoreLayout {
         );
     }
 
+    /// Returns the number of live nodes carrying `Responsive` (`@media` / `@container`) rules.
     #[inline]
     pub fn responsive_node_count(&self) -> u32 {
         self.responsive_node_count
     }
 
+    /// Returns the number of live nodes establishing CSS query containers.
     #[inline]
     pub fn container_node_count(&self) -> u32 {
         self.container_node_count

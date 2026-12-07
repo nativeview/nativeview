@@ -8,7 +8,9 @@ use crate::measure::{HeuristicTextMeasurer, TextMeasurer, TextStyle};
 /// first/last alphabetic baselines and visual line count for baseline alignment and text editing.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct TextMetrics {
+    /// Total laid-out text advance width in logical points.
     pub width: f32,
+    /// Total laid-out text block height in logical points.
     pub height: f32,
     /// Distance from the top of the text box to the first line's alphabetic baseline (points).
     pub first_baseline: f32,
@@ -21,9 +23,13 @@ pub struct TextMetrics {
 /// Visual caret box in content-box local coordinates returned by [`TextMeasurer::caret_rect`].
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct CaretRect {
+    /// Caret left X offset in content-box local points.
     pub x: f32,
+    /// Caret top Y offset in content-box local points.
     pub y: f32,
+    /// Caret stroke width in logical points.
     pub width: f32,
+    /// Caret vertical height in logical points.
     pub height: f32,
 }
 

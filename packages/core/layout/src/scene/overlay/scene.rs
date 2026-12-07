@@ -48,16 +48,19 @@ pub struct OverlayState {
 }
 
 impl OverlayState {
+    /// Returns the monotonic generation counter bumped whenever open overlay state changes.
     #[inline]
     pub fn generation(&self) -> u64 {
         self.generation
     }
 
+    /// Returns the total number of overlay reconciliation passes executed.
     #[inline]
     pub fn reconcile_count(&self) -> u64 {
         self.reconcile_count
     }
 
+    /// Returns the slice of open overlay node IDs currently anchored to another node.
     #[inline]
     pub fn anchored_nodes(&self) -> &[NodeId] {
         &self.anchored_nodes
@@ -68,11 +71,13 @@ impl OverlayState {
         self.generation = self.generation.wrapping_add(1).max(1);
     }
 
+    /// Returns all currently open top-layer overlays in back-to-front paint order.
     #[inline]
     pub fn open_overlays(&self) -> &[ResolvedOverlay] {
         &self.resolved
     }
 
+    /// Looks up the [`ResolvedOverlay`] for `id` in O(1), or `None` if not open.
     #[inline]
     pub fn get(&self, id: NodeId) -> Option<ResolvedOverlay> {
         let &idx = self.node_to_overlay.get(id.index())?;
@@ -83,11 +88,13 @@ impl OverlayState {
         (ro.node == id).then_some(ro)
     }
 
+    /// Returns `true` if `id` is currently an open top-layer overlay.
     #[inline]
     pub fn is_open_overlay(&self, id: NodeId) -> bool {
         self.get(id).is_some()
     }
 
+    /// Clears all resolved overlays and anchor indices, bumping [`Self::generation`].
     #[inline]
     pub fn clear(&mut self) {
         self.topmost_modal = None;

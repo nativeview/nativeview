@@ -18,16 +18,27 @@ use super::super::style_cascade::{ResponsivePatches, StackingStyle, StyleCascade
 /// Effective style inputs consulted by [`super::StackingPlan::build`] (allowing backends to layer
 /// `StateRules` and live animation overrides such as `MotionDriver` opacity/transform).
 pub trait StackingStyleSource {
+    /// Returns `true` if `id` is dead or effectively `display: none`.
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool;
+    /// Returns `true` if non-root `id` is effectively `display: contents`.
     fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool;
+    /// Returns the effective CSS `display` mode of `id`.
     fn display_of(&self, store: &NodeStore, id: NodeId) -> Display;
+    /// Returns the effective CSS `position` mode of `id`.
     fn position_of(&self, store: &NodeStore, id: NodeId) -> Position;
+    /// Returns the explicit `z-index` of `id`, if set.
     fn z_index_of(&self, store: &NodeStore, id: NodeId) -> Option<i32>;
+    /// Returns the effective opacity of `id` (including live animation overrides).
     fn opacity_of(&self, store: &NodeStore, id: NodeId) -> f32;
+    /// Returns the effective CSS `isolation` mode of `id`.
     fn isolation_of(&self, store: &NodeStore, id: NodeId) -> Isolation;
+    /// Returns `true` if `id` carries a non-identity 2D transform (including animated overrides).
     fn has_transform(&self, store: &NodeStore, id: NodeId) -> bool;
+    /// Resolves whether `id` is effectively `visibility: hidden` given `inherited_hidden`.
     fn visibility_hidden(&self, store: &NodeStore, id: NodeId, inherited_hidden: bool) -> bool;
+    /// Returns `true` if `id` clips descendant painting/hit-testing to its overflow box.
     fn clips_overflow(&self, store: &NodeStore, id: NodeId) -> bool;
+    /// Returns `true` if `id` is a scroll container (`Scroll` table or `overflow: scroll|auto`).
     fn is_scrollable(&self, store: &NodeStore, id: NodeId) -> bool;
 }
 
@@ -35,8 +46,10 @@ pub trait StackingStyleSource {
 /// Any transform closure `Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>` implements this
 /// with identity opacity.
 pub trait StackingOverrides {
+    /// Returns the effective 2D transform for `id` given its committed `base` transform.
     fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D>;
 
+    /// Returns the effective opacity for `id` given its committed `base` opacity.
     #[inline]
     fn resolve_opacity(&self, _id: NodeId, base: f32) -> f32 {
         base
@@ -51,7 +64,7 @@ impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingOverride
 }
 
 /// The scene's [`StyleCascade`] (base -> `@media` -> `@container` -> state rules) + optional
-/// animated transform/opacity overrides. Every accessor reads one [`StackingStyle`] per node: the
+/// animated transform/opacity overrides. Every accessor reads one `StackingStyle` per node: the
 /// builder asks a node for ~10 properties in a row, so the last node's style is kept.
 pub struct SceneStackingStyleSource<'a, F, R: ResponsivePatches + ?Sized = dyn ResponsivePatches> {
     cascade: StyleCascade<'a, R>,
@@ -60,6 +73,7 @@ pub struct SceneStackingStyleSource<'a, F, R: ResponsivePatches + ?Sized = dyn R
 }
 
 impl<'a, F, R: ResponsivePatches + ?Sized> SceneStackingStyleSource<'a, F, R> {
+    /// Wraps `cascade` and live animation `overrides` with a 1-entry per-node style cache.
     #[inline]
     pub fn new(cascade: StyleCascade<'a, R>, overrides: F) -> Self {
         Self {
@@ -244,17 +258,29 @@ pub fn resolve_node_sc_state<S: StackingStyleSource>(
 /// retained incremental layout/paragraph fast paths to verify `StackingPlan` invariance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StackingNodeRole {
+    /// `true` if the node generates no box (`display: none`, closed overlay, or non-top-layer `contents`).
     pub absent: bool,
+    /// Effective CSS `position` mode.
     pub position: Position,
+    /// Effective CSS `display` mode.
     pub display: Display,
+    /// `true` if the node establishes a real CSS stacking context.
     pub is_real_sc: bool,
+    /// Effective stacking context `z-index` (`0` when `auto`).
     pub sc_z: i32,
+    /// `true` if the node carries a non-identity 2D transform.
     pub has_transform: bool,
+    /// `true` if the node clips children to its padding/border box.
     pub clips_children: bool,
+    /// `true` if the node carries a `Scroll` table row.
     pub has_scroll_table: bool,
+    /// `true` if the node renders overlay scrollbars.
     pub shows_scrollbars: bool,
+    /// `true` if the node is scrollable on at least one axis.
     pub is_scrollable: bool,
+    /// `true` if the node is effectively `visibility: hidden`.
     pub effective_hidden: bool,
+    /// `true` if the node splits background and foreground paint phases (text / text input).
     pub has_text_split: bool,
 }
 

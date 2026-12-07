@@ -96,7 +96,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Walks from `start` up through ancestor `Scroll` containers to `NodeId::ROOT`, enforcing
     /// `Scroll::axes`, per-axis `OverscrollBehavior::{Auto, Contain, None}`, and top-layer
     /// containment, and delegating per-axis consumption, overscroll, wheel smoothing, and gesture
-    /// transitions to the active [`ScrollPhysicsEngine`] (0 steady-state allocs).
+    /// transitions to the active [`crate::ScrollPhysicsEngine`] (0 steady-state allocs).
     pub fn apply_scroll_chain(
         &mut self,
         store: &NodeStore,
@@ -298,7 +298,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Ends a core touch scroll drag (the gesture arena's `ScrollDrag`) with its release
-    /// velocity: fling, paging and rubber-band return come from the [`ScrollPhysicsEngine`]. The
+    /// velocity: fling, paging and rubber-band return come from the [`crate::ScrollPhysicsEngine`]. The
     /// changed / clamped lists are the chain's ([`Self::last_scroll_chain_changed`]).
     pub fn end_scroll_gesture(&mut self, store: &NodeStore, timestamp_ms: u64, end: ScrollGestureEnd) -> ScrollChainOutcome {
         self.scroll.chain_changed_scratch.clear();
@@ -358,7 +358,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         false
     }
 
-    /// Advances all active scroll animations in the installed [`ScrollPhysicsEngine`] by `dt_s`
+    /// Advances all active scroll animations in the installed [`crate::ScrollPhysicsEngine`] by `dt_s`
     /// seconds with zero steady-state allocations. Returns `(still_active, any_visual_changed)`.
     pub fn step_scroll_physics(&mut self, store: &NodeStore, dt_s: f32) -> (bool, bool) {
         self.scroll.step_visual_scratch.clear();

@@ -37,11 +37,19 @@ pub fn has_visual_interaction_effect(
 /// Stack-first inline-32 buffer of nodes whose paint can change under interaction pseudo-state
 /// transitions (0 heap allocations for `<= 32` dirty nodes; spills to `Vec` only above 32).
 pub enum VisualInteractionDirty {
-    Inline { buf: [NodeId; 32], len: usize },
+    /// Stack-allocated inline buffer holding up to 32 dirty node IDs.
+    Inline {
+        /// Fixed backing array (only `..len` entries are initialized).
+        buf: [NodeId; 32],
+        /// Number of valid entries in [`Self::Inline::buf`].
+        len: usize,
+    },
+    /// Heap-allocated fallback used when more than 32 nodes are dirty in one transition.
     Heap(Vec<NodeId>),
 }
 
 impl VisualInteractionDirty {
+    /// Returns the slice of visually affected dirty node IDs.
     #[inline]
     pub fn as_slice(&self) -> &[NodeId] {
         match self {
@@ -50,6 +58,7 @@ impl VisualInteractionDirty {
         }
     }
 
+    /// Returns `true` when zero nodes require visual repaint for this interaction change.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.as_slice().is_empty()

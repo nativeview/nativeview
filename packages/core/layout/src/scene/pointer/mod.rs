@@ -8,7 +8,7 @@
 //!    topmost modal is swallowed ([`PointerOutcomeFlags::MODAL_BARRIER`]) until it ends.
 //! 2. **Hit-test / capture**: a captured pointer targets its capture node; otherwise the deepest
 //!    interaction target ([`PointerHitTest`]). Captures are W3C: pending targets
-//!    ([`InteractionTracker::pointers_mut`]) switch before the pointer's next sample, emitting
+//!    (`InteractionTracker::pointers_mut`) switch before the pointer's next sample, emitting
 //!    `LostPointerCapture` / `GotPointerCapture`; touch and pen capture their down target
 //!    implicitly; a `capture_on_primary_down` owner ([`nativeview_engine::ext::input::capture_owner`])
 //!    claims the pointer ([`PointerOutcomeFlags::CLAIMED`]).
@@ -102,13 +102,17 @@ pub struct PointerResolution {
 /// The read-only half of resolution (see the module docs).
 #[derive(Debug, Clone, Copy)]
 pub struct PointerProbe {
+    /// Active pointer identity (device type + pointer ID).
     pub key: PointerKey,
     /// The sample's kind: one of [`is_raw_pointer_kind`].
     pub phase: InteractionEvent,
     /// The pointer button of a `Down` / `Up` (`0` = primary).
     pub button: u8,
+    /// Sample horizontal viewport coordinate in logical points.
     pub x: f32,
+    /// Sample vertical viewport coordinate in logical points.
     pub y: f32,
+    /// Monotonic microsecond event timestamp.
     pub timestamp: TimestampUs,
     /// The deepest interaction target (`None` while captured, for `Cancel` / `Leave`).
     pub hit: Option<NodeId>,

@@ -1,36 +1,80 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-layout`
 
-Shared `NodeStore` layout layer (`packages/core/layout`, **Core layer**): the `StoreLayoutEngine` / `TextMeasurer` traits, the deterministic `HeuristicTextMeasurer`, and the default `TaffyStoreLayout` engine (direct Taffy 0.16 low-level layout over `NodeStore` word columns, zero `TaffyTree` duplication).
+[![crates.io](https://img.shields.io/crates/v/nativeview-layout.svg)](https://crates.io/crates/nativeview-layout)
+[![docs.rs](https://docs.rs/nativeview-layout/badge.svg)](https://docs.rs/nativeview-layout)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Public API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `StoreLayoutEngine`, `DynLayoutEngine`, `TextMeasurer`, `HeuristicTextMeasurer`
-- `TextStyle<F>`: the resolved, inherited typography every measurer receives
-  (`TextMeasurer::measure(text, &TextStyle<&str>, max_width)`); `ResolvedTextStyle` =
-  `TextStyle<StrSpan>` kept per node, `resolve_inherited_text` shared by Taffy and Yoga
-- `TaffyStoreLayout`, `MAX_TREE_DEPTH`
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-layout) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/core/layout)
+
+Shared `NodeStore` layout engine, CSS stacking/scroll/overlay/focus scene graph, paragraph
+compilation, and visual inspector primitives for Native View Engine.
+
+![Native View Engine Architecture Overview](https://nativeview.org/assets/docs/arch-overview.svg)
+
+Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+crate. Depend on `nativeview-layout` directly when implementing custom [`StoreLayoutEngine`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=StoreLayoutEngine)
+backends (e.g., Yoga), custom [`TextMeasurer`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=TextMeasurer) or [`ScrollPhysicsEngine`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=ScrollPhysicsEngine) integrations, or
+renderer/host runtimes built around [`LaidOutScene`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=LaidOutScene).
+
+## Quick Start
+
+Build a tree in [`nativeview_store::NodeStore`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=nativeview_store%3A%3ANodeStore), commit it into a [`LaidOutScene`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=LaidOutScene) backed by
+[`TaffyStoreLayout`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=TaffyStoreLayout), and query resolved layout rectangles:
 
 ```rust
 use nativeview_engine::Viewport;
-use nativeview_layout::{StoreLayoutEngine, TaffyStoreLayout};
-use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_tables::tables::{FlexDirection, Layout};
 
-let store = NodeStore::new();
-let mut layout = TaffyStoreLayout::new();
-layout.sync_changes(&store, &ChangeSet::default());
-layout.compute_layout(&store, NodeId::ROOT, Viewport::default());
-assert_eq!(layout.name(), "taffy");
+let mut store = NodeStore::new();
+let mut changes = ChangeSet::default();
+
+let child = {
+    let mut tx = store.tx();
+    tx.edit::<Layout>(NodeId::ROOT)
+        .width(Length::points(300.0))
+        .height(Length::points(200.0))
+        .flex_direction(FlexDirection::Column)
+        .padding_top(Length::points(16.0))
+        .padding_left(Length::points(16.0));
+    let child = tx.create();
+    tx.append_child(NodeId::ROOT, child);
+    tx.edit::<Layout>(child)
+        .width(Length::points(120.0))
+        .height(Length::points(40.0));
+    tx.commit_into(&mut changes);
+    child
+};
+
+let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+scene.set_viewport(Viewport { width: 300.0, height: 200.0, scale_factor: 1.0 });
+let outcome = scene.commit_frame(&store, &changes);
+assert!(outcome.layout_ran);
+
+let rect = scene.layout_of(child).expect("child laid out");
+assert_eq!((rect.x, rect.y, rect.width, rect.height), (16.0, 16.0, 120.0, 40.0));
 ```
 
-## Dependency Invariants
+## Architecture & Key Modules
 
-- **Depends on**: `nativeview-abi`, `nativeview-tables`, `nativeview-engine`, `nativeview-store`, `taffy`.
-- **Used by**: `nativeview-backend-headless`, `nativeview-backend-skia`, `nativeview-runtime`, `packages/modules/layout-yoga`.
-- **Must NOT depend on**: backends, `web-sys`, `skia-safe`, `serde_json`, `packages/modules/*`, or `hosts/*`.
+- [`LaidOutScene`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=LaidOutScene) — Per-surface laid-out view combining a [`StoreLayoutEngine`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=StoreLayoutEngine), viewport,
+  [`TextMeasurer`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=TextMeasurer), scroll offsets & [`ScrollPhysicsEngine`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=ScrollPhysicsEngine), top-layer [`OverlayState`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=OverlayState),
+  CSS 2.1 Appendix E [`StackingPlan`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=StackingPlan), hit-testing, and [`FocusTraversalPolicy`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=FocusTraversalPolicy).
+- [`TaffyStoreLayout`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=TaffyStoreLayout) — Default incremental Taffy 0.16 layout engine operating directly over
+  `NodeStore` word columns with zero tree copies.
+- [`ParagraphStore`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=ParagraphStore) — Zero-allocation steady-state inline paragraph compiler and run slabs.
+- [`overlay`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=overlay) — Pure-Rust anchored overlay flip/shift/auto-size solver and submenu safe-polygon
+  hover corridor math.
+- [`inspector`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=inspector) — Backend-agnostic box-model edges, stacking-reason diagnostics, layout
+  warnings, and zero-allocation paint-flash heat tracking.
+- [`scene`](https://docs.rs/nativeview-layout/latest/nativeview_layout/?search=scene) — Stacking trees, style cascade, pointer/gesture resolution, and top-layer
+  conformance helpers.
 
-## Verification
+## License
 
-```bash
-cargo test -p nativeview-layout
-cargo bench -p nativeview-bench --bench taffy_hoisted -- --test
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

@@ -536,8 +536,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Appends a `LayoutEvent::Layout` (committed absolute pre-scroll rect) for every node
-    /// subscribed to [`LayoutEvent::Layout`] whose rect changed on the latest layout pass or whose
-    /// [`NvLayout`] row was inserted/modified in `changes`. O(N) time and zero steady-state allocs.
+    /// subscribed to `LayoutEvent::Layout` whose rect changed on the latest layout pass or whose
+    /// `Layout` row was inserted/modified in `changes`. O(N) time and zero steady-state allocs.
     pub fn push_changed_layout_events(
         &mut self,
         store: &NodeStore,
