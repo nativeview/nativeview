@@ -1,5 +1,6 @@
 use std::ffi::c_void;
-use std::sync::Weak;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 use nativeview_abi::NvModStatus;
 
@@ -61,19 +62,36 @@ unsafe extern "C" {
 }
 
 type PermCallback = Box<dyn FnOnce(Result<NotificationPermission, NvModStatus>) + Send>;
+type PendingPermMap = Mutex<Vec<(u64, Arc<AtomicBool>)>>;
+
+struct PermRequestState {
+    request_id: u64,
+    cancelled: Arc<AtomicBool>,
+    pending: Weak<PendingPermMap>,
+    on_done: PermCallback,
+}
 
 unsafe extern "C" fn on_perm_done(ctx: *mut c_void, status: i32, perm: u8) {
-    if ctx.is_null() {
-        return;
-    }
-    // SAFETY: `ctx` was created via `Box::into_raw(Box::new(on_done))` and invoked exactly once.
-    let cb: Box<PermCallback> = unsafe { Box::from_raw(ctx as *mut PermCallback) };
-    let res = if status == 0 {
-        Ok(map_permission(perm))
-    } else {
-        Err(map_status(status))
-    };
-    (*cb)(res);
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ctx.is_null() {
+            return;
+        }
+        // SAFETY: `ctx` was created via `Box::into_raw(Box::new(PermRequestState))` and invoked exactly once.
+        let state: Box<PermRequestState> = unsafe { Box::from_raw(ctx as *mut PermRequestState) };
+        if let Some(pending) = state.pending.upgrade() {
+            let mut list = pending.lock().unwrap_or_else(|e| e.into_inner());
+            list.retain(|(id, _)| *id != state.request_id);
+        }
+        if state.cancelled.load(Ordering::Acquire) {
+            return;
+        }
+        let res = if status == 0 {
+            Ok(map_permission(perm))
+        } else {
+            Err(map_status(status))
+        };
+        (state.on_done)(res);
+    }));
 }
 
 pub fn is_bundled() -> bool {
@@ -84,6 +102,8 @@ pub fn is_bundled() -> bool {
 pub struct OsHost {
     raw: *mut NvNotificationsAppleHost,
     ctx: *mut Weak<NativeNotificationsInner>,
+    next_perm_id: AtomicU64,
+    pending_perms: Arc<PendingPermMap>,
 }
 
 // SAFETY: `NvNotificationsAppleHost` synchronizes delegate callbacks internally with a mutex.
@@ -93,7 +113,13 @@ unsafe impl Sync for OsHost {}
 
 impl Drop for OsHost {
     fn drop(&mut self) {
-        // SAFETY: destroy detaches the delegate before freeing `ctx`.
+        {
+            let mut list = self.pending_perms.lock().unwrap_or_else(|e| e.into_inner());
+            for (_, flag) in list.drain(..) {
+                flag.store(true, Ordering::Release);
+            }
+        }
+        // SAFETY: destroy detaches the delegate and waits for in-flight callbacks before freeing `ctx`.
         unsafe {
             if !self.raw.is_null() {
                 nv_notifications_apple_rs_destroy(self.raw);
@@ -112,7 +138,12 @@ impl OsHost {
         let ctx = Box::into_raw(Box::new(weak));
         // SAFETY: `ctx` stays alive until `Drop` destroys the host first.
         let raw = unsafe { nv_notifications_apple_rs_create(on_raw_os_event, ctx.cast()) };
-        Self { raw, ctx }
+        Self {
+            raw,
+            ctx,
+            next_perm_id: AtomicU64::new(1),
+            pending_perms: Arc::new(Mutex::new(Vec::new())),
+        }
     }
 
     pub fn check_permission(&self) -> Result<NotificationPermission, NvModStatus> {
@@ -129,15 +160,41 @@ impl OsHost {
         }
     }
 
-    pub fn request_permission(&self, on_done: PermCallback) {
+    pub fn request_permission(&self, on_done: PermCallback) -> Option<u64> {
         if self.raw.is_null() {
             on_done(Err(NvModStatus::Unsupported));
-            return;
+            return None;
         }
-        let boxed = Box::into_raw(Box::new(on_done));
+        let request_id = self.next_perm_id.fetch_add(1, Ordering::Relaxed);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        {
+            let mut list = self.pending_perms.lock().unwrap_or_else(|e| e.into_inner());
+            list.push((request_id, Arc::clone(&cancelled)));
+        }
+        let boxed = Box::into_raw(Box::new(PermRequestState {
+            request_id,
+            cancelled,
+            pending: Arc::downgrade(&self.pending_perms),
+            on_done,
+        }));
         // SAFETY: `nv_notifications_apple_rs_request_permission` invokes `on_perm_done` exactly once.
         unsafe {
             nv_notifications_apple_rs_request_permission(self.raw, on_perm_done, boxed.cast());
+        }
+        let still_pending = self
+            .pending_perms
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|(id, _)| *id == request_id);
+        still_pending.then_some(request_id)
+    }
+
+    pub fn cancel_request(&self, request_id: u64) {
+        let mut list = self.pending_perms.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = list.iter().position(|(id, _)| *id == request_id) {
+            let (_, flag) = list.swap_remove(pos);
+            flag.store(true, Ordering::Release);
         }
     }
 

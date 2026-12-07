@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
 
 use crate::contract::{
-    sanitize_notification_request, validate_notification_id, PendingNotificationEventQueue,
+    sanitize_notification_request_if_unchecked, validate_notification_id_if_unchecked,
+    PendingNotificationEventQueue,
 };
 use crate::spec::{
     emit_notifications_clicked, emit_notifications_dismissed, NotificationEventKind,
@@ -42,7 +43,8 @@ impl NativeNotificationsInner {
         id: &str,
         action_index: Option<u32>,
     ) {
-        if let Ok(mut q) = self.events.lock() {
+        {
+            let mut q = self.events.lock().unwrap_or_else(|e| e.into_inner());
             let _ = q.push_event(kind, id, action_index);
         }
         let sink = *self.event_sink.lock().unwrap_or_else(|e| e.into_inner());
@@ -158,7 +160,7 @@ impl NotificationsBackend for NativeNotifications {
     }
 
     fn schedule_or_show(&self, request: NotificationRequest) -> Result<(), NvModStatus> {
-        let clean = sanitize_notification_request(request)?;
+        let clean = sanitize_notification_request_if_unchecked(request)?;
         #[cfg(any(
             target_os = "macos",
             target_os = "ios",
@@ -181,7 +183,7 @@ impl NotificationsBackend for NativeNotifications {
     }
 
     fn cancel_notification(&self, id: &str) -> Result<(), NvModStatus> {
-        let valid = validate_notification_id(id)?;
+        let valid = validate_notification_id_if_unchecked(id)?;
         #[cfg(any(
             target_os = "macos",
             target_os = "ios",
@@ -246,8 +248,7 @@ impl NotificationsAsyncBackend for NativeNotifications {
             target_os = "windows"
         ))]
         {
-            self.os_host.request_permission(on_done);
-            None
+            self.os_host.request_permission(on_done)
         }
         #[cfg(not(any(
             target_os = "macos",
@@ -258,6 +259,27 @@ impl NotificationsAsyncBackend for NativeNotifications {
         {
             on_done(Err(NvModStatus::Unsupported));
             None
+        }
+    }
+
+    fn cancel(&self, request_id: u64) {
+        #[cfg(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        ))]
+        {
+            self.os_host.cancel_request(request_id);
+        }
+        #[cfg(not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux",
+            target_os = "windows"
+        )))]
+        {
+            let _ = request_id;
         }
     }
 }
@@ -321,28 +343,30 @@ pub(crate) unsafe extern "C" fn on_raw_os_event(
     id_len: usize,
     action_index: u32,
 ) {
-    if ctx.is_null() || id.is_null() || id_len == 0 {
-        return;
-    }
-    // SAFETY: `ctx` is a valid boxed `Weak<NativeNotificationsInner>` alive until host destroy completes.
-    let weak = unsafe { &*(ctx as *const std::sync::Weak<NativeNotificationsInner>) };
-    // SAFETY: `id..id+id_len` is a valid byte slice for the duration of this synchronous callback.
-    let bytes = unsafe { std::slice::from_raw_parts(id, id_len) };
-    let Ok(id_str) = std::str::from_utf8(bytes) else {
-        return;
-    };
-    let Some(inner) = weak.upgrade() else {
-        return;
-    };
-    let ev_kind = match kind {
-        1 => NotificationEventKind::Clicked,
-        2 => NotificationEventKind::Dismissed,
-        _ => return,
-    };
-    let idx = if action_index == u32::MAX {
-        None
-    } else {
-        Some(action_index)
-    };
-    inner.on_os_event(ev_kind, id_str, idx);
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ctx.is_null() || id.is_null() || id_len == 0 {
+            return;
+        }
+        // SAFETY: `ctx` is a valid boxed `Weak<NativeNotificationsInner>` alive until host destroy completes.
+        let weak = unsafe { &*(ctx as *const std::sync::Weak<NativeNotificationsInner>) };
+        // SAFETY: `id..id+id_len` is a valid byte slice for the duration of this synchronous callback.
+        let bytes = unsafe { std::slice::from_raw_parts(id, id_len) };
+        let Ok(id_str) = std::str::from_utf8(bytes) else {
+            return;
+        };
+        let Some(inner) = weak.upgrade() else {
+            return;
+        };
+        let ev_kind = match kind {
+            1 => NotificationEventKind::Clicked,
+            2 => NotificationEventKind::Dismissed,
+            _ => return,
+        };
+        let idx = if action_index == u32::MAX {
+            None
+        } else {
+            Some(action_index)
+        };
+        inner.on_os_event(ev_kind, id_str, idx);
+    }));
 }

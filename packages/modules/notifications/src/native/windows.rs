@@ -100,9 +100,12 @@ impl OsHost {
     pub fn request_permission(
         &self,
         on_done: Box<dyn FnOnce(Result<NotificationPermission, NvModStatus>) + Send>,
-    ) {
+    ) -> Option<u64> {
         on_done(self.check_permission());
+        None
     }
+
+    pub fn cancel_request(&self, _request_id: u64) {}
 
     pub fn show(&self, req: &NotificationRequest) -> Result<(), NvModStatus> {
         if self.raw.is_null() {

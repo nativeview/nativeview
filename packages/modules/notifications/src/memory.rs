@@ -5,7 +5,8 @@ use std::sync::Mutex;
 use nativeview_abi::{NvDirectEventSink, NvModStatus, SurfaceToken};
 
 use crate::contract::{
-    sanitize_notification_request, validate_notification_id, PendingNotificationEventQueue,
+    sanitize_notification_request_if_unchecked, validate_notification_id,
+    validate_notification_id_if_unchecked, PendingNotificationEventQueue,
 };
 use crate::spec::{
     emit_notifications_clicked, emit_notifications_dismissed, NotificationEventKind,
@@ -100,6 +101,15 @@ impl MemoryNotifications {
         self.lock().cancel_all_count
     }
 
+    /// Clears recorded delivery and cancellation history while leaving active notifications and
+    /// queued events untouched (prevents unbounded growth in long-running loops and benchmarks).
+    pub fn clear_history(&self) {
+        let mut st = self.lock();
+        st.delivered_history.clear();
+        st.cancelled_ids.clear();
+        st.cancel_all_count = 0;
+    }
+
     /// Simulates a user clicking notification `id` (optionally clicking action button `action_index`).
     ///
     /// Removes `id` from `active`, appends the event to the poll queue, and emits a Direct-FFI
@@ -149,7 +159,7 @@ impl NotificationsBackend for MemoryNotifications {
     }
 
     fn schedule_or_show(&self, request: NotificationRequest) -> Result<(), NvModStatus> {
-        let clean = sanitize_notification_request(request)?;
+        let clean = sanitize_notification_request_if_unchecked(request)?;
         let mut st = self.lock();
         if st.permission == NotificationPermission::Denied {
             return Err(NvModStatus::PermissionDenied);
@@ -164,7 +174,7 @@ impl NotificationsBackend for MemoryNotifications {
     }
 
     fn cancel_notification(&self, id: &str) -> Result<(), NvModStatus> {
-        let valid = validate_notification_id(id)?;
+        let valid = validate_notification_id_if_unchecked(id)?;
         let mut st = self.lock();
         st.active.retain(|n| n.id != valid);
         st.cancelled_ids.push(valid.to_owned());

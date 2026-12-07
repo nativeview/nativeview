@@ -27,9 +27,11 @@ mod memory;
 pub mod native;
 
 pub use contract::{
-    sanitize_body, sanitize_notification_request, sanitize_single_line, validate_notification_id,
-    validate_notification_id_utf8, validate_notification_request, validate_notification_tag,
-    NotificationsRules, PendingNotificationEventQueue, MAX_NOTIFICATION_ACTION_LABELS,
+    is_in_notifications_contract_scope, sanitize_body, sanitize_notification_request,
+    sanitize_notification_request_if_unchecked, sanitize_single_line, validate_notification_id,
+    validate_notification_id_if_unchecked, validate_notification_id_utf8,
+    validate_notification_request, validate_notification_tag, NotificationsRules,
+    PendingNotificationEventQueue, MAX_NOTIFICATION_ACTION_LABELS,
     MAX_NOTIFICATION_ACTION_LABEL_BYTES, MAX_NOTIFICATION_BODY_BYTES, MAX_NOTIFICATION_ID_BYTES,
     MAX_NOTIFICATION_PENDING_EVENTS, MAX_NOTIFICATION_SUBTITLE_BYTES, MAX_NOTIFICATION_TAG_BYTES,
     MAX_NOTIFICATION_TITLE_BYTES, MAX_PENDING_EVENTS, NOTIFICATIONS_POLICY,

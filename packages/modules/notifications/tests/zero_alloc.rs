@@ -13,10 +13,11 @@ use nativeview_abi::{NvModStatus, SurfaceToken};
 use nativeview_host_services::ServiceSlotsBuilder;
 use nativeview_notifications::spec::wire::{dispatch_notifications_wire, WireNotificationsClient};
 use nativeview_notifications::{
-    box_notifications_host_ops, sanitize_body, sanitize_single_line, validate_notification_id,
-    validate_notification_request, DirectNotificationsClient, NotificationEventRecord,
-    NotificationPermission, NotificationRequest, NotificationUrgency, NotificationsAsyncBackend,
-    NotificationsBackend, NotificationsService,
+    box_notifications_host_ops, sanitize_body, sanitize_notification_request, sanitize_single_line,
+    validate_notification_id, validate_notification_request, DirectNotificationsClient,
+    NotificationEventRecord, NotificationPermission, NotificationRequest, NotificationUrgency,
+    NotificationsAsyncBackend, NotificationsBackend, NotificationsContract, NotificationsRules,
+    NotificationsService,
 };
 
 use nativeview_test_support::count_allocs;
@@ -127,12 +128,59 @@ fn notifications_validation_and_steady_state_dispatch_are_zero_alloc() {
             assert!(validate_notification_request(black_box(&invalid_req)).is_err());
             let _ = black_box(sanitize_single_line(black_box("Clean Title")));
             let _ = black_box(sanitize_body(black_box("Line 1\n\tLine 2")));
+            let _ = black_box(sanitize_single_line(black_box("Clean UTF-8 🚀")));
+            let _ = black_box(sanitize_body(black_box("Line 1 🚀\n\tLine 2")));
         }
     });
     assert_eq!(
         val_allocs, 0,
         "notification validation and clean sanitization must perform 0 heap allocations"
     );
+
+    // 1b. Full `sanitize_notification_request` and `NotificationsRules::schedule_or_show` on
+    // already-clean requests (both ASCII and UTF-8): 0 extra heap allocations.
+    let clean_ascii = valid_req.clone();
+    let clean_utf8 = NotificationRequest {
+        id: "sync-utf8-42".to_owned(),
+        title: "Build succeeded 🚀".to_owned(),
+        body: "All checks passed 日本語\nready to ship".to_owned(),
+        subtitle: Some("Workspace ✨".to_owned()),
+        tag: Some("ci-tag".to_owned()),
+        urgency: NotificationUrgency::Normal,
+        silent: false,
+        action_labels: vec!["Open 🚀".to_owned(), "Logs".to_owned()],
+    };
+    let (sanitized_ascii, sanitize_ascii_allocs) = count_allocs(|| {
+        let r = sanitize_notification_request(black_box(clean_ascii)).expect("clean ascii");
+        let mut out = None;
+        NotificationsRules::schedule_or_show(r, |clean| {
+            out = Some(clean);
+            Ok(())
+        })
+        .expect("rules ascii");
+        out.expect("forwarded")
+    });
+    assert_eq!(
+        sanitize_ascii_allocs, 0,
+        "sanitize_notification_request and NotificationsRules::schedule_or_show must perform 0 allocs on clean ASCII"
+    );
+    drop(sanitized_ascii);
+
+    let (sanitized_utf8, sanitize_utf8_allocs) = count_allocs(|| {
+        let r = sanitize_notification_request(black_box(clean_utf8)).expect("clean utf8");
+        let mut out = None;
+        NotificationsRules::schedule_or_show(r, |clean| {
+            out = Some(clean);
+            Ok(())
+        })
+        .expect("rules utf8");
+        out.expect("forwarded")
+    });
+    assert_eq!(
+        sanitize_utf8_allocs, 0,
+        "sanitize_notification_request and NotificationsRules::schedule_or_show must perform 0 allocs on clean UTF-8"
+    );
+    drop(sanitized_utf8);
 
     // 2. ServiceSlots, Direct C-ABI, and Wire dispatch for zero-payload / empty-poll hot paths.
     let backend = Arc::new(NoAllocNotifications::default());

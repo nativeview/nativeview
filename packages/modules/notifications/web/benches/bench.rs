@@ -8,7 +8,7 @@ mod native {
     use std::hint::black_box;
     use std::sync::Arc;
 
-    use criterion::{criterion_group, Criterion};
+    use criterion::{criterion_group, BatchSize, Criterion};
     use nativeview_abi::SurfaceToken;
     use nativeview_notifications::{
         DirectNotificationsClient, NotificationPermission, NotificationRequest,
@@ -38,10 +38,19 @@ mod native {
             action_labels: vec!["Open".to_owned()],
         };
         c.bench_function("notifications_web_show_and_cancel_direct", |b| {
-            b.iter(|| {
-                client.schedule_or_show(black_box(req.clone())).expect("show");
-                client.cancel_notification(black_box("web-bench-1")).expect("cancel");
-            });
+            b.iter_batched(
+                || {
+                    host.clear_history();
+                    req.clone()
+                },
+                |r| {
+                    client.schedule_or_show(black_box(r)).expect("show");
+                    client
+                        .cancel_notification(black_box("web-bench-1"))
+                        .expect("cancel");
+                },
+                BatchSize::SmallInput,
+            );
         });
     }
 

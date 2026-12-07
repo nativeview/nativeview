@@ -5,6 +5,7 @@
 //! Android, and Web leaves.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::VecDeque;
 
 use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
@@ -62,17 +63,78 @@ const fn is_id_byte_disallowed(b: u8) -> bool {
     b <= 0x20 || b == 0x7F
 }
 
-/// Strips ASCII control characters from single-line notification text (`title`, `subtitle`, action labels).
+/// Returns `true` for Unicode C1 controls (`U+0080..=U+009F`), Bidi overrides/isolates/marks
+/// (`U+061C`, `U+200E..=U+200F`, `U+202A..=U+202E`, `U+2066..=U+2069`), and Unicode line/paragraph
+/// separators (`U+2028..=U+2029`).
+#[inline]
+const fn is_unicode_disallowed_control_or_bidi(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0080}'..='\u{009F}'
+            | '\u{061C}'
+            | '\u{200E}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// Returns `true` for zero-width and invisible formatting characters that carry no visible glyph.
+#[inline]
+const fn is_zero_width_or_invisible_format(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200D}'
+            | '\u{2060}'
+            | '\u{FEFF}'
+    )
+}
+
+#[inline]
+fn has_visible_content(s: &str) -> bool {
+    if s.is_ascii() {
+        return s.bytes().any(|b| !is_ascii_control(b) && b != b' ');
+    }
+    s.chars().any(|ch| {
+        !ch.is_control()
+            && !ch.is_whitespace()
+            && !is_unicode_disallowed_control_or_bidi(ch)
+            && !is_zero_width_or_invisible_format(ch)
+    })
+}
+
+/// Strips ASCII control characters, Unicode C1 controls (`U+0080..=U+009F`), Bidi
+/// overrides/isolates/marks, and `U+2028`/`U+2029` from single-line notification text
+/// (`title`, `subtitle`, action labels).
 ///
-/// Zero-allocation fast path: returns [`Cow::Borrowed`] whenever `input` contains no control bytes.
+/// Zero-allocation fast path: returns [`Cow::Borrowed`] whenever `input` contains no disallowed
+/// characters (single byte scan for ASCII inputs).
 #[inline]
 pub fn sanitize_single_line(input: &str) -> Cow<'_, str> {
-    if !input.bytes().any(is_ascii_control) {
+    if input.is_ascii() {
+        if !input.bytes().any(is_ascii_control) {
+            return Cow::Borrowed(input);
+        }
+        let mut out = String::with_capacity(input.len());
+        for &b in input.as_bytes() {
+            if !is_ascii_control(b) {
+                out.push(b as char);
+            }
+        }
+        return Cow::Owned(out);
+    }
+    if !input.chars().any(|ch| {
+        (ch.is_ascii() && is_ascii_control(ch as u8)) || is_unicode_disallowed_control_or_bidi(ch)
+    }) {
         return Cow::Borrowed(input);
     }
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
-        if ch.is_ascii() && is_ascii_control(ch as u8) {
+        if (ch.is_ascii() && is_ascii_control(ch as u8))
+            || is_unicode_disallowed_control_or_bidi(ch)
+        {
             continue;
         }
         out.push(ch);
@@ -80,17 +142,35 @@ pub fn sanitize_single_line(input: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Strips disallowed ASCII control characters from notification `body` text while preserving `\n` and `\t`.
+/// Strips disallowed ASCII control characters, Unicode C1 controls, Bidi overrides/isolates/marks,
+/// and `U+2028`/`U+2029` from notification `body` text while preserving `\n` and `\t`.
 ///
 /// Zero-allocation fast path: returns [`Cow::Borrowed`] whenever `input` is already clean.
 #[inline]
 pub fn sanitize_body(input: &str) -> Cow<'_, str> {
-    if !input.bytes().any(is_body_disallowed_control) {
+    if input.is_ascii() {
+        if !input.bytes().any(is_body_disallowed_control) {
+            return Cow::Borrowed(input);
+        }
+        let mut out = String::with_capacity(input.len());
+        for &b in input.as_bytes() {
+            if !is_body_disallowed_control(b) {
+                out.push(b as char);
+            }
+        }
+        return Cow::Owned(out);
+    }
+    if !input.chars().any(|ch| {
+        (ch.is_ascii() && is_body_disallowed_control(ch as u8))
+            || is_unicode_disallowed_control_or_bidi(ch)
+    }) {
         return Cow::Borrowed(input);
     }
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
-        if ch.is_ascii() && is_body_disallowed_control(ch as u8) {
+        if (ch.is_ascii() && is_body_disallowed_control(ch as u8))
+            || is_unicode_disallowed_control_or_bidi(ch)
+        {
             continue;
         }
         out.push(ch);
@@ -98,30 +178,41 @@ pub fn sanitize_body(input: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+#[inline]
+fn validate_identifier_bytes(value: &str, max_bytes: usize) -> Result<&str, NvModStatus> {
+    if value.is_empty() || value.len() > max_bytes {
+        return Err(NvModStatus::InvalidArg);
+    }
+    if value.is_ascii() {
+        if value.bytes().any(is_id_byte_disallowed) {
+            return Err(NvModStatus::InvalidArg);
+        }
+        return Ok(value);
+    }
+    if value.chars().any(|ch| {
+        ch.is_control()
+            || ch.is_whitespace()
+            || is_unicode_disallowed_control_or_bidi(ch)
+            || is_zero_width_or_invisible_format(ch)
+    }) {
+        return Err(NvModStatus::InvalidArg);
+    }
+    Ok(value)
+}
+
 /// Validates a notification identifier (`id`) with zero heap allocation on both success and failure.
 ///
-/// Requires `1..=MAX_NOTIFICATION_ID_BYTES` UTF-8 bytes and no ASCII whitespace or control bytes.
+/// Requires `1..=MAX_NOTIFICATION_ID_BYTES` UTF-8 bytes and no whitespace, control, Bidi, or
+/// zero-width invisible formatting characters.
 #[inline]
 pub fn validate_notification_id(id: &str) -> Result<&str, NvModStatus> {
-    if id.is_empty() || id.len() > MAX_NOTIFICATION_ID_BYTES {
-        return Err(NvModStatus::InvalidArg);
-    }
-    if id.bytes().any(is_id_byte_disallowed) {
-        return Err(NvModStatus::InvalidArg);
-    }
-    Ok(id)
+    validate_identifier_bytes(id, MAX_NOTIFICATION_ID_BYTES)
 }
 
 /// Validates an optional grouping tag with zero heap allocation on both success and failure.
 #[inline]
 pub fn validate_notification_tag(tag: &str) -> Result<&str, NvModStatus> {
-    if tag.is_empty() || tag.len() > MAX_NOTIFICATION_TAG_BYTES {
-        return Err(NvModStatus::InvalidArg);
-    }
-    if tag.bytes().any(is_id_byte_disallowed) {
-        return Err(NvModStatus::InvalidArg);
-    }
-    Ok(tag)
+    validate_identifier_bytes(tag, MAX_NOTIFICATION_TAG_BYTES)
 }
 
 /// Validates raw UTF-8 bytes as a valid notification identifier (zero heap allocation).
@@ -133,8 +224,9 @@ pub fn validate_notification_id_utf8(bytes: &[u8]) -> Result<&str, NvModStatus> 
 
 /// Validates a [`NotificationRequest`] without allocating on either the valid or error path.
 ///
-/// Rejects invalid IDs, empty/oversized titles, oversized bodies/subtitles/tags, embedded NUL bytes,
-/// too many action labels, or empty/oversized action labels.
+/// Rejects invalid IDs, empty/whitespace-only/zero-width-only/oversized titles, oversized
+/// bodies/subtitles/tags, embedded NUL bytes, too many action labels, or empty/oversized action
+/// labels.
 #[inline]
 pub fn validate_notification_request(req: &NotificationRequest) -> Result<(), NvModStatus> {
     validate_notification_id(&req.id)?;
@@ -142,11 +234,7 @@ pub fn validate_notification_request(req: &NotificationRequest) -> Result<(), Nv
     if req.title.len() > MAX_NOTIFICATION_TITLE_BYTES || req.title.as_bytes().contains(&0) {
         return Err(NvModStatus::InvalidArg);
     }
-    let has_visible_title = req
-        .title
-        .bytes()
-        .any(|b| !is_ascii_control(b) && b != b' ');
-    if !has_visible_title {
+    if !has_visible_content(&req.title) {
         return Err(NvModStatus::InvalidArg);
     }
 
@@ -171,10 +259,7 @@ pub fn validate_notification_request(req: &NotificationRequest) -> Result<(), Nv
         if label.len() > MAX_NOTIFICATION_ACTION_LABEL_BYTES || label.as_bytes().contains(&0) {
             return Err(NvModStatus::InvalidArg);
         }
-        let has_visible_label = label
-            .bytes()
-            .any(|b| !is_ascii_control(b) && b != b' ');
-        if !has_visible_label {
+        if !has_visible_content(label) {
             return Err(NvModStatus::InvalidArg);
         }
     }
@@ -182,8 +267,9 @@ pub fn validate_notification_request(req: &NotificationRequest) -> Result<(), Nv
     Ok(())
 }
 
-/// Validates `req` and strips disallowed ASCII control characters in place.
+/// Validates `req` and strips disallowed ASCII/Unicode control and Bidi characters in place.
 ///
+/// Control-only or whitespace-only subtitles are normalized to `None`.
 /// On already-clean requests, performs zero extra heap allocations.
 pub fn sanitize_notification_request(
     mut req: NotificationRequest,
@@ -196,10 +282,13 @@ pub fn sanitize_notification_request(
     if let Cow::Owned(clean) = sanitize_body(&req.body) {
         req.body = clean;
     }
-    if let Some(subtitle) = req.subtitle.as_mut()
-        && let Cow::Owned(clean) = sanitize_single_line(subtitle)
-    {
-        *subtitle = clean;
+    if let Some(subtitle) = req.subtitle.as_mut() {
+        if let Cow::Owned(clean) = sanitize_single_line(subtitle) {
+            *subtitle = clean;
+        }
+        if !has_visible_content(subtitle) {
+            req.subtitle = None;
+        }
     }
     for label in &mut req.action_labels {
         if let Cow::Owned(clean) = sanitize_single_line(label) {
@@ -207,6 +296,56 @@ pub fn sanitize_notification_request(
         }
     }
     Ok(req)
+}
+
+thread_local! {
+    static IN_CONTRACT_SCOPE: Cell<bool> = const { Cell::new(false) };
+}
+
+struct ContractScopeGuard(bool);
+
+impl ContractScopeGuard {
+    #[inline]
+    fn enter() -> Self {
+        let prev = IN_CONTRACT_SCOPE.with(|flag| flag.replace(true));
+        Self(prev)
+    }
+}
+
+impl Drop for ContractScopeGuard {
+    #[inline]
+    fn drop(&mut self) {
+        IN_CONTRACT_SCOPE.with(|flag| flag.set(self.0));
+    }
+}
+
+/// Returns `true` when executing inside a [`NotificationsRules`] contract hook on this thread,
+/// letting backend implementations skip redundant second-pass validation/sanitization.
+#[inline]
+pub fn is_in_notifications_contract_scope() -> bool {
+    IN_CONTRACT_SCOPE.with(Cell::get)
+}
+
+/// Sanitizes `req` unless the current thread is already inside [`NotificationsRules::schedule_or_show`].
+#[inline]
+pub fn sanitize_notification_request_if_unchecked(
+    req: NotificationRequest,
+) -> Result<NotificationRequest, NvModStatus> {
+    if is_in_notifications_contract_scope() {
+        Ok(req)
+    } else {
+        sanitize_notification_request(req)
+    }
+}
+
+/// Validates `id` unless the current thread is already inside [`NotificationsRules::cancel_notification`].
+#[inline]
+pub fn validate_notification_id_if_unchecked(id: &str) -> Result<&str, NvModStatus> {
+    if is_in_notifications_contract_scope() {
+        Ok(id)
+    } else {
+        validate_notification_id(id)
+    }
 }
 
 /// Spec contract (`contract = "crate::NotificationsRules"`): enforces single-source validation and
@@ -221,7 +360,8 @@ impl NotificationsContract for NotificationsRules {
         request: NotificationRequest,
         mut next: impl FnMut(NotificationRequest) -> Result<(), NvModStatus>,
     ) -> Result<(), NvModStatus> {
-        let clean = sanitize_notification_request(request)?;
+        let clean = sanitize_notification_request_if_unchecked(request)?;
+        let _guard = ContractScopeGuard::enter();
         next(clean)
     }
 
@@ -230,7 +370,9 @@ impl NotificationsContract for NotificationsRules {
         id: &str,
         mut next: impl FnMut(&str) -> Result<(), NvModStatus>,
     ) -> Result<(), NvModStatus> {
-        next(validate_notification_id(id)?)
+        let valid = validate_notification_id_if_unchecked(id)?;
+        let _guard = ContractScopeGuard::enter();
+        next(valid)
     }
 }
 

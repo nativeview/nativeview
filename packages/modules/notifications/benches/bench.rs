@@ -11,7 +11,7 @@ mod native {
     use std::hint::black_box;
     use std::sync::Arc;
 
-    use criterion::{criterion_group, Criterion};
+    use criterion::{criterion_group, BatchSize, Criterion};
     use nativeview_abi::SurfaceToken;
     use nativeview_host_services::ServiceSlotsBuilder;
     use nativeview_notifications::{
@@ -63,14 +63,19 @@ mod native {
             b.iter(|| black_box(direct.poll_events().expect("poll")));
         });
         g_ops.bench_function("show_and_cancel_direct_c_abi", |b| {
-            b.iter(|| {
-                direct
-                    .schedule_or_show(black_box(req.clone()))
-                    .expect("show");
-                direct
-                    .cancel_notification(black_box("bench-notif-1"))
-                    .expect("cancel");
-            });
+            b.iter_batched(
+                || {
+                    mem.clear_history();
+                    req.clone()
+                },
+                |r| {
+                    direct.schedule_or_show(black_box(r)).expect("show");
+                    direct
+                        .cancel_notification(black_box("bench-notif-1"))
+                        .expect("cancel");
+                },
+                BatchSize::SmallInput,
+            );
         });
         g_ops.finish();
     }

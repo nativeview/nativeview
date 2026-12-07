@@ -143,27 +143,80 @@ fn validation_accepts_bounds_and_rejects_malformed_inputs() {
         validate_notification_request(&empty_action),
         Err(NvModStatus::InvalidArg)
     );
+
+    // Unicode whitespace, C1 controls, Bidi overrides/isolates, and zero-width-only rejection.
+    for bad_id in [
+        "nbsp\u{00A0}id",
+        "ideo\u{3000}id",
+        "zwsp\u{200B}id",
+        "c1\u{0085}id",
+        "bidi\u{202E}id",
+        "lsep\u{2028}id",
+    ] {
+        assert_eq!(
+            validate_notification_id(bad_id),
+            Err(NvModStatus::InvalidArg),
+            "expected invalid id: {bad_id:?}"
+        );
+    }
+
+    for invisible in [
+        "\u{00A0}\u{3000}",
+        "\u{200B}\u{200C}\u{200D}\u{FEFF}",
+        "\u{202E}\u{2066}\u{0085}\u{2028}\u{2029}",
+    ] {
+        let mut inv_title = sample_request("inv-title");
+        inv_title.title = invisible.to_owned();
+        assert_eq!(
+            validate_notification_request(&inv_title),
+            Err(NvModStatus::InvalidArg)
+        );
+
+        let mut inv_action = sample_request("inv-action");
+        inv_action.action_labels = vec![invisible.to_owned()];
+        assert_eq!(
+            validate_notification_request(&inv_action),
+            Err(NvModStatus::InvalidArg)
+        );
+    }
 }
 
 #[test]
 fn sanitization_borrows_clean_strings_and_strips_controls() {
     assert!(matches!(sanitize_single_line("Clean title 🚀"), Cow::Borrowed("Clean title 🚀")));
     assert_eq!(sanitize_single_line("Hi\x07\nThere\x7f!"), "HiThere!");
+    assert_eq!(
+        sanitize_single_line("Safe\u{0085}\u{202E}\u{2066}\u{200E}\u{061C}\u{2028}\u{2029}Text"),
+        "SafeText"
+    );
 
     assert!(matches!(sanitize_body("Line 1\n\tLine 2"), Cow::Borrowed("Line 1\n\tLine 2")));
+    assert!(matches!(sanitize_body("Line 1 🚀\n\tLine 2"), Cow::Borrowed("Line 1 🚀\n\tLine 2")));
     assert_eq!(sanitize_body("Line 1\x07\n\tLine 2\x1b[31m"), "Line 1\n\tLine 2[31m");
+    assert_eq!(
+        sanitize_body("A\u{0080}\u{009F}\u{202A}\u{202E}\u{2069}\u{2028}\nB"),
+        "A\nB"
+    );
 
     let mut dirty = sample_request("clean-me");
-    dirty.title = "Alert\x07\nTitle".to_owned();
-    dirty.body = "Body\x0b\n\tKeep".to_owned();
-    dirty.subtitle = Some("Sub\x1fTitle".to_owned());
-    dirty.action_labels = vec!["Go\x08Now".to_owned()];
+    dirty.title = "Alert\x07\n\u{202E}Title".to_owned();
+    dirty.body = "Body\x0b\u{0085}\n\tKeep".to_owned();
+    dirty.subtitle = Some("Sub\x1f\u{2066}Title".to_owned());
+    dirty.action_labels = vec!["Go\x08\u{200F}Now".to_owned()];
 
     let cleaned = sanitize_notification_request(dirty).expect("sanitized");
     assert_eq!(cleaned.title, "AlertTitle");
     assert_eq!(cleaned.body, "Body\n\tKeep");
     assert_eq!(cleaned.subtitle.as_deref(), Some("SubTitle"));
     assert_eq!(cleaned.action_labels, vec!["GoNow"]);
+
+    // Control-only and whitespace/zero-width-only subtitles normalize to `None`, never `Some("")`.
+    for empty_sub in ["\x07", "\x01\x1f", "   ", "\u{200B}\u{202E}"] {
+        let mut r = sample_request("sub-none");
+        r.subtitle = Some(empty_sub.to_owned());
+        let cleaned_sub = sanitize_notification_request(r).expect("sanitized");
+        assert_eq!(cleaned_sub.subtitle, None, "subtitle {empty_sub:?} must normalize to None");
+    }
 }
 
 #[test]
@@ -243,6 +296,11 @@ fn memory_notifications_lifecycle_replacement_permissions_and_events() {
     mem.cancel_all().unwrap();
     assert!(mem.active_notifications().is_empty());
     assert_eq!(mem.cancel_all_count(), 1);
+
+    mem.clear_history();
+    assert!(mem.delivered_history().is_empty());
+    assert!(mem.cancelled_ids().is_empty());
+    assert_eq!(mem.cancel_all_count(), 0);
 }
 
 #[test]
