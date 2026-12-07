@@ -1,5 +1,5 @@
 //! Incremental `COMPOSITE` and structural `LAYOUT` sync passes for [`super::CompositorScene`]
-//! backed by [`nativeview_layout::StackingPlan`]. Dirty-only `PAINT` sync lives in `sync_dirty.rs`.
+//! backed by [`nativeview_layout::StackingPlan`]. Dirty-only `PAINT` sync lives in `dirty.rs`.
 
 use nativeview_layout::{
     resolve_node_sc_state, InspectorHeatTracker, LaidOutScene, SceneStackingStyleSource,

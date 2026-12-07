@@ -3,7 +3,7 @@ use std::hint::black_box;
 use criterion::{criterion_group, criterion_main, Criterion};
 use nativeview_abi::ColorRgba;
 use nativeview_compositor::{
-    replay_scene_into, CompositorScene, LocalPaintOp, ReplaySink, SceneSyncEnv,
+    replay_scene_into, CompositorScene, LocalPaintOp, ReplaySink, SceneSyncEnv, SyncCommitParams,
 };
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
@@ -36,6 +36,10 @@ impl ReplaySink for NullReplaySink {
     }
     #[inline]
     fn paint_scrollbar_thumb(&mut self, _rect: LayoutRect, _radius: f32, _color: ColorRgba) {
+        self.ops += 1;
+    }
+    #[inline]
+    fn paint_backdrop(&mut self, _rect: LayoutRect, _color: ColorRgba) {
         self.ops += 1;
     }
 }
@@ -74,7 +78,18 @@ fn bench_compositor_replay(c: &mut Criterion) {
     let outcome = layout.commit_frame(&store, &changes);
     let mut scene = CompositorScene::new();
     let env = SceneSyncEnv::minimal(&store, &layout, None);
-    let _ = scene.sync_commit(&env, &changes, viewport, true, outcome.layout_ran, &[], false, None);
+    let _ = scene.sync_commit(
+        &env,
+        SyncCommitParams {
+            changes: &changes,
+            viewport,
+            viewport_dirty: true,
+            layout_ran: outcome.layout_ran,
+            plugin_dirty_nodes: &[],
+            plugin_base_epoch_changed: false,
+        },
+        None,
+    );
 
     c.bench_function("compositor_replay_200_rows_null_sink", |b| {
         b.iter(|| {

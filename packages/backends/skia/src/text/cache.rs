@@ -15,18 +15,8 @@ pub const LINE_HEIGHT_MULTIPLIER: f32 = 1.35;
 /// Upper finite bound for text layout widths so `f32::MAX`/`INFINITY` never produce `inf` positions.
 const MAX_LAYOUT_WIDTH: f32 = 1_000_000.0;
 
+pub(crate) use nativeview_compositor::{canonical_f32, normalize_text_align};
 pub use nativeview_tables::tables::TextAlign;
-
-/// Collapses logical/justified [`TextAlign`] variants onto the three horizontal line-offset modes
-/// painted by Skia (`Left`, `Center`, `Right`) so equivalent alignments share cache keys.
-#[inline]
-pub(crate) const fn normalize_text_align(align: TextAlign) -> TextAlign {
-    match align {
-        TextAlign::Start | TextAlign::Left | TextAlign::Justify => TextAlign::Left,
-        TextAlign::Center => TextAlign::Center,
-        TextAlign::End | TextAlign::Right => TextAlign::Right,
-    }
-}
 
 /// Parses a CSS `font-weight` value (`100..=900` or keywords `thin`, `light`, `normal`,
 /// `medium`, `semibold`, `bold`, `extrabold`, `black`) into a clamped `100..=900` numeric weight.
@@ -60,16 +50,6 @@ pub fn parse_font_weight(raw: &str) -> Option<u16> {
         Some(900)
     } else {
         None
-    }
-}
-
-/// Canonicalizes `-0.0` to `+0.0` so cache keys never split across signed zeros.
-#[inline]
-pub(crate) fn canonical_f32(v: f32) -> f32 {
-    if v == 0.0 {
-        0.0
-    } else {
-        v
     }
 }
 

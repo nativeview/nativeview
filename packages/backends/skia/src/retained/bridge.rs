@@ -5,7 +5,7 @@ use nativeview_abi::NodeId;
 use nativeview_layout::StoreLayoutEngine;
 use nativeview_store::{ChangeSet, NodeStore};
 
-use nativeview_compositor::SceneSyncEnv;
+use nativeview_compositor::{SceneSyncEnv, SyncCommitParams};
 
 use super::{CompositorScene, SceneDirtyKind};
 use crate::table_system::SkiaTableRegistry;
@@ -58,12 +58,14 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         let env = sync_env!(self, store);
         self.scene.sync_commit(
             &env,
-            changes,
-            self.viewport,
-            viewport_dirty,
-            layout_ran,
-            plugin_dirty_nodes,
-            plugin_base_epoch_changed,
+            SyncCommitParams {
+                changes,
+                viewport: self.viewport,
+                viewport_dirty,
+                layout_ran,
+                plugin_dirty_nodes,
+                plugin_base_epoch_changed,
+            },
             None,
         )
     }

@@ -172,6 +172,7 @@ pub trait ReplaySink {
         height: f32,
     );
     fn paint_scrollbar_thumb(&mut self, rect: LayoutRect, radius: f32, color: ColorRgba);
+    fn paint_backdrop(&mut self, rect: LayoutRect, color: ColorRgba);
 }
 
 #[inline]
@@ -250,7 +251,7 @@ pub fn replay_scene_into<S: ReplaySink>(scene: &CompositorScene, sink: &mut S) {
     for i in 0..scene.stacking.top_layers.len() {
         let tl = scene.stacking.top_layers[i];
         if let Some(scrim) = tl.backdrop {
-            sink.paint_scrollbar_thumb(root_clip, 0.0, scrim);
+            sink.paint_backdrop(root_clip, scrim);
         }
         replay_scope_tree(scene, tl.scope, &mut active_clips, &mut stack, sink);
         active_clips.transition_to(scene, ClipScrollIdx::NONE, false, sink);

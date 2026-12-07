@@ -5,12 +5,14 @@
 use nativeview_abi::ColorRgba;
 use nativeview_compositor::{
     materialize_scene_display_list, replay_scene_into, CompositorScene, DisplayList, LocalPaintOp,
-    PaintOp, ReplaySink, SceneDirtyKind, SceneSyncEnv,
+    PaintOp, ReplaySink, SceneDirtyKind, SceneSyncEnv, SyncCommitParams,
 };
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nativeview_tables::tables::{Layout, Overflow, Scroll, ScrollAxes, TextContent, Visual};
+use nativeview_tables::tables::{
+    Layout, Overflow, Overlay, OverlayFlags, OverlayLayer, Scroll, ScrollAxes, TextContent, Visual,
+};
 use nativeview_test_support::{install_counting_allocator, measure_allocs};
 
 install_counting_allocator!();
@@ -26,6 +28,7 @@ struct CountingReplaySink {
     stroke_rects: usize,
     text_ops: usize,
     scrollbar_thumbs: usize,
+    backdrops: usize,
     max_opacity_depth: i32,
     max_clip_depth: i32,
 }
@@ -85,6 +88,10 @@ impl ReplaySink for CountingReplaySink {
     fn paint_scrollbar_thumb(&mut self, _rect: LayoutRect, _radius: f32, _color: ColorRgba) {
         self.scrollbar_thumbs += 1;
     }
+
+    fn paint_backdrop(&mut self, _rect: LayoutRect, _color: ColorRgba) {
+        self.backdrops += 1;
+    }
 }
 
 #[test]
@@ -140,7 +147,18 @@ fn skia_free_replay_sink_parity_and_zero_alloc_composite_replay() {
 
     let mut comp = CompositorScene::new();
     let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
-    let kind = comp.sync_commit(&env, &changes, viewport, true, outcome.layout_ran, &[], false, None);
+    let kind = comp.sync_commit(
+        &env,
+        SyncCommitParams {
+            changes: &changes,
+            viewport,
+            viewport_dirty: true,
+            layout_ran: outcome.layout_ran,
+            plugin_dirty_nodes: &[],
+            plugin_base_epoch_changed: false,
+        },
+        None,
+    );
     assert_eq!(kind, SceneDirtyKind::LayoutOrTree);
     assert!(comp.is_initialized());
 
@@ -170,7 +188,8 @@ fn skia_free_replay_sink_parity_and_zero_alloc_composite_replay() {
     assert_eq!(sink.clip_depth, 0);
     assert!(sink.max_opacity_depth >= 1, "expected translucent card group opacity");
     assert!(sink.max_clip_depth >= 1, "expected scroll container clip");
-    assert_eq!(sink.fill_rects + sink.scrollbar_thumbs, dl_fills);
+    assert_eq!(sink.backdrops, 0);
+    assert_eq!(sink.fill_rects + sink.scrollbar_thumbs + sink.backdrops, dl_fills);
     assert_eq!(sink.stroke_rects, dl_strokes);
     assert_eq!(sink.text_ops, dl_texts);
     assert_eq!(sink.text_ops, 1);
@@ -184,7 +203,18 @@ fn skia_free_replay_sink_parity_and_zero_alloc_composite_replay() {
     }
     let outcome = layout_scene.commit_frame(&store, &changes);
     let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
-    let kind = comp.sync_commit(&env, &changes, viewport, false, outcome.layout_ran, &[], false, None);
+    let kind = comp.sync_commit(
+        &env,
+        SyncCommitParams {
+            changes: &changes,
+            viewport,
+            viewport_dirty: false,
+            layout_ran: outcome.layout_ran,
+            plugin_dirty_nodes: &[],
+            plugin_base_epoch_changed: false,
+        },
+        None,
+    );
     assert_eq!(kind, SceneDirtyKind::CompositeOnly);
     assert_eq!(comp.stats().chunks_emitted, emitted_before);
 
@@ -209,6 +239,43 @@ fn skia_free_replay_sink_parity_and_zero_alloc_composite_replay() {
     assert_eq!(
         stats.allocs, 0,
         "warm update_scroll + replay_scene_into must perform 0 heap allocations, got {stats:?}"
+    );
+
+    // Open modal overlay paints its scrim through `ReplaySink::paint_backdrop`, never `paint_scrollbar_thumb`.
+    let thumbs_before_modal = sink.scrollbar_thumbs;
+    {
+        let mut tx = store.tx();
+        let modal = tx.create();
+        tx.edit::<Layout>(modal)
+            .width(Length::points(120.0))
+            .height(Length::points(80.0));
+        tx.edit::<Visual>(modal).background(Rgba::rgb(241, 245, 249));
+        tx.edit::<Overlay>(modal)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::OPEN);
+        tx.set_children(NodeId::ROOT, &[scroll_box, modal]);
+        tx.commit_into(&mut changes);
+    }
+    let outcome = layout_scene.commit_frame(&store, &changes);
+    let env = SceneSyncEnv::minimal(&store, &layout_scene, None);
+    let _ = comp.sync_commit(
+        &env,
+        SyncCommitParams {
+            changes: &changes,
+            viewport,
+            viewport_dirty: false,
+            layout_ran: outcome.layout_ran,
+            plugin_dirty_nodes: &[],
+            plugin_base_epoch_changed: false,
+        },
+        None,
+    );
+    sink.reset();
+    replay_scene_into(&comp, &mut sink);
+    assert_eq!(sink.backdrops, 1, "open modal overlay must dispatch paint_backdrop");
+    assert_eq!(
+        sink.scrollbar_thumbs, thumbs_before_modal,
+        "modal backdrop must not route through paint_scrollbar_thumb"
     );
     let _ = label;
 }

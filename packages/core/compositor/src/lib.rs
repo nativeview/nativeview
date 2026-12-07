@@ -32,5 +32,5 @@ pub use property_tree::{
 };
 pub use replay::display_list::materialize_scene_display_list;
 pub use replay::{replay_scene_into, snap_world_rect, translate_rect, ReplaySink};
-pub use scene::{CompositorScene, SceneSyncStats};
+pub use scene::{CompositorScene, SceneSyncStats, SyncCommitParams};
 pub use sync::CompositorStackingStyleSource;

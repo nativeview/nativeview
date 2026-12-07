@@ -187,14 +187,7 @@ impl SwapchainExtent {
     }
 }
 
-#[inline]
-pub fn sanitize_scale_factor(scale_factor: f32) -> f32 {
-    if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    }
-}
+pub use nativeview_compositor::sanitize_scale as sanitize_scale_factor;
 
 /// Configuration for creating a Skia GPU swapchain or rendering surface.
 #[derive(Debug, Clone, Copy, PartialEq)]

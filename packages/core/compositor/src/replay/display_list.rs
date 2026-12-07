@@ -220,6 +220,14 @@ impl ReplaySink for DisplayListSink<'_> {
             color,
         });
     }
+
+    fn paint_backdrop(&mut self, rect: LayoutRect, color: ColorRgba) {
+        self.ops.push(PaintOp::FillRoundedRect {
+            rect,
+            radius: 0.0,
+            color,
+        });
+    }
 }
 
 /// Flattens a retained [`CompositorScene`] into a [`DisplayList`] (used for inspection & tests).

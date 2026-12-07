@@ -394,6 +394,12 @@ impl ReplaySink for SkiaReplaySink<'_> {
         self.scopes.flush_to_canvas(self.canvas);
         draw_fill_rrect(self.canvas, &mut self.paints.fill, rect, radius, color);
     }
+
+    #[inline]
+    fn paint_backdrop(&mut self, rect: LayoutRect, color: ColorRgba) {
+        self.scopes.flush_to_canvas(self.canvas);
+        draw_fill_rrect(self.canvas, &mut self.paints.fill, rect, 0.0, color);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

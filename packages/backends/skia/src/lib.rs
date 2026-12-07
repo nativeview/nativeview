@@ -86,7 +86,10 @@ pub use nativeview_tables::transform::Transform2D;
 pub use nativeview_tables::{RowPatch, StylePatchExt};
 pub use nativeview_compositor::{DisplayList, PaintOp};
 pub use pixel_buffer::PixelBuffer;
-pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats, SkiaStackingStyleSource};
+pub use retained::{
+    CompositorScene, CompositorStackingStyleSource, SceneDirtyKind, SceneSyncStats,
+    SyncCommitParams,
+};
 pub use skia_safe::Canvas as SkiaCanvas;
 pub use table_system::{
     retained_picture_bytes, DirectPaintCtx, DirectPaintGpu, DirectPluginCache, ExternalMirrorMode,

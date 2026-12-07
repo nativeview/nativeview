@@ -24,7 +24,7 @@ use nativeview_compositor::{
 use nativeview_layout::{intersect_rects, intersects_clip};
 
 use crate::frame_hook::SkiaFrameHooks;
-use crate::retained::SkiaStackingStyleSource;
+use crate::retained::CompositorStackingStyleSource;
 use crate::table_system::SkiaTableRegistry;
 use crate::{DisplayList, PaintOp, SkiaBackend};
 
@@ -67,7 +67,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     fn emit_oracle(&self, store: &NodeStore, ops: &mut Vec<PaintOp>) {
         let (layout_tree, frame_hooks, viewport) = (&self.layout_tree, &self.frame_hooks, self.viewport);
-        let style_src = SkiaStackingStyleSource::new(layout_tree, frame_hooks);
+        let style_src = CompositorStackingStyleSource::new(layout_tree.scene(), frame_hooks);
         let mut plan = StackingPlan::default();
         plan.build(store, layout_tree.scene().open_overlays(), &style_src);
 

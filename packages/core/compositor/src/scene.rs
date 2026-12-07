@@ -25,6 +25,17 @@ use crate::property_tree::{
 use crate::replay::display_list::materialize_scene_display_list;
 use crate::DisplayList;
 
+/// Frame commit inputs passed to [`CompositorScene::sync_commit`].
+#[derive(Debug, Clone, Copy)]
+pub struct SyncCommitParams<'a> {
+    pub changes: &'a ChangeSet,
+    pub viewport: Viewport,
+    pub viewport_dirty: bool,
+    pub layout_ran: bool,
+    pub plugin_dirty_nodes: &'a [NodeId],
+    pub plugin_base_epoch_changed: bool,
+}
+
 /// Cumulative diagnostic counters recording which synchronization paths [`CompositorScene`] took.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SceneSyncStats {
@@ -289,18 +300,20 @@ impl CompositorScene {
     }
 
     /// Synchronizes this retained scene for a committed frame using the cheapest valid path.
-    #[allow(clippy::too_many_arguments)]
     pub fn sync_commit<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>(
         &mut self,
         env: &SceneSyncEnv<'_, L, H, P>,
-        changes: &ChangeSet,
-        viewport: Viewport,
-        viewport_dirty: bool,
-        layout_ran: bool,
-        plugin_dirty_nodes: &[NodeId],
-        plugin_base_epoch_changed: bool,
+        params: SyncCommitParams<'_>,
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) -> SceneDirtyKind {
+        let SyncCommitParams {
+            changes,
+            viewport,
+            viewport_dirty,
+            layout_ran,
+            plugin_dirty_nodes,
+            plugin_base_epoch_changed,
+        } = params;
         let vp_changed = viewport_dirty
             || (self.viewport_width - viewport.width).abs() > f32::EPSILON
             || (self.viewport_height - viewport.height).abs() > f32::EPSILON

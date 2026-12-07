@@ -12,7 +12,9 @@ use nativeview_layout::{
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::DebugId;
 
-use nativeview_backend_skia::{SceneDirtyKind, SkiaBackend, SkiaFrameHooks, SkiaStackingStyleSource};
+use nativeview_backend_skia::{
+    CompositorStackingStyleSource, SceneDirtyKind, SkiaBackend, SkiaFrameHooks,
+};
 
 use crate::state::{
     InspectorFlags, InspectorHeatTracker, InspectorNodeSnapshot, InspectorOverlayList,
@@ -55,7 +57,7 @@ fn evaluate_node_warnings<L: StoreLayoutEngine>(
         .layout_engine()
         .box_edges_of(id)
         .unwrap_or_else(|| resolve_fallback_box_edges(store, id, layout_box));
-    let style_src = SkiaStackingStyleSource::new(layout_tree, frame_hooks);
+    let style_src = CompositorStackingStyleSource::new(layout_tree.scene(), frame_hooks);
     let clips = style_src.clips_overflow(store, id);
     let scrollable = style_src.is_scrollable(store, id);
     Some(compute_layout_warnings(
@@ -94,7 +96,7 @@ pub(super) fn snapshot_from_parts<L: StoreLayoutEngine>(
         .layout_engine()
         .box_edges_of(id)
         .unwrap_or_else(|| resolve_fallback_box_edges(store, id, layout_box));
-    let style_src = SkiaStackingStyleSource::new(layout_tree, frame_hooks);
+    let style_src = CompositorStackingStyleSource::new(layout_tree.scene(), frame_hooks);
     let is_top_layer = layout_tree.scene().resolved_overlay(id).is_some();
     let (is_real_sc, z_index, sc_reason) =
         compute_stacking_reasons(store, &style_src, id, is_top_layer);
@@ -221,7 +223,7 @@ impl SkiaInspector {
 
         // 2. Stacking-context chips from `scene.stacking_plan().scopes`.
         if flags.contains(InspectorFlags::STACKING_BADGES) {
-            let style_src = SkiaStackingStyleSource::new(layout_tree, frame_hooks);
+            let style_src = CompositorStackingStyleSource::new(layout_tree.scene(), frame_hooks);
             let mut emitted = 0usize;
             for sc in &scene.stacking_plan().scopes {
                 if emitted >= MAX_STACKING_CHIPS || sc.hidden || sc.node_id == NodeId::ROOT {
