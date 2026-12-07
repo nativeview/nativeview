@@ -23,6 +23,15 @@ pub struct SceneGeometryWithTransform<'a, L: StoreLayoutEngine, F> {
     resolve_transform: F,
 }
 
+/// [`PointerGeometry`] over [`LaidOutScene::visual_rect_of_with_overrides`] for scenes with live
+/// publish-time / animated transform and rect overrides.
+pub struct SceneGeometryWithOverrides<'a, L: StoreLayoutEngine, FT, FR> {
+    scene: &'a LaidOutScene<L>,
+    store: &'a NodeStore,
+    resolve_transform: FT,
+    resolve_rect: FR,
+}
+
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// This scene's pointer geometry for the frame laid out from `store`.
     #[inline]
@@ -46,6 +55,27 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             resolve_transform,
         }
     }
+
+    /// This scene's pointer geometry with live animated / publish-time transform and layout rect
+    /// resolution (used by `SurfaceRuntime` and `SkiaBackend` for accurate `TARGET_LOCAL_NORM`).
+    #[inline]
+    pub fn pointer_geometry_with_overrides<'a, FT, FR>(
+        &'a self,
+        store: &'a NodeStore,
+        resolve_transform: FT,
+        resolve_rect: FR,
+    ) -> SceneGeometryWithOverrides<'a, L, FT, FR>
+    where
+        FT: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        FR: Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+    {
+        SceneGeometryWithOverrides {
+            scene: self,
+            store,
+            resolve_transform,
+            resolve_rect,
+        }
+    }
 }
 
 impl<L: StoreLayoutEngine> PointerGeometry for SceneGeometry<'_, L> {
@@ -62,5 +92,22 @@ impl<L: StoreLayoutEngine, F: Fn(NodeId, Option<Transform2D>) -> Option<Transfor
     fn local_rect(&self, node: NodeId) -> Option<LayoutRect> {
         self.scene
             .visual_rect_of_with_transform(self.store, node, &self.resolve_transform)
+    }
+}
+
+impl<
+        L: StoreLayoutEngine,
+        FT: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        FR: Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+    > PointerGeometry for SceneGeometryWithOverrides<'_, L, FT, FR>
+{
+    #[inline]
+    fn local_rect(&self, node: NodeId) -> Option<LayoutRect> {
+        self.scene.visual_rect_of_with_overrides(
+            self.store,
+            node,
+            &self.resolve_transform,
+            &self.resolve_rect,
+        )
     }
 }

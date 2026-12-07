@@ -59,13 +59,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Resolves `(box_node, target_rect, transform_origin_rect)` for either a box node or an
-    /// inline descendant inside a paragraph (0 heap allocations).
-    pub(crate) fn resolve_box_and_target_rect(
+    /// inline descendant inside a paragraph, resolving live publish-time / animated layout
+    /// rect overrides through `resolve_rect` (0 heap allocations).
+    pub(crate) fn resolve_box_and_target_rect_with_rect(
         &self,
         store: &NodeStore,
         node_id: NodeId,
+        resolve_rect: &impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
     ) -> Option<(NodeId, LayoutRect, LayoutRect)> {
-        if let Some(rect) = self.layout.layout_of(node_id) {
+        if let Some(rect) = resolve_rect(node_id, self.layout.layout_of(node_id)) {
             return Some((node_id, rect, rect));
         }
         if !store.is_inline(node_id) {
@@ -73,7 +75,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         let paras = self.paragraphs()?;
         let pid = paras.owner_paragraph(node_id)?;
-        let p_rect = self.layout.layout_of(pid)?;
+        let p_rect = resolve_rect(pid, self.layout.layout_of(pid))?;
         let para = paras.paragraph_view(store, pid)?;
         let (cl, ct, cr, _) = self.paragraph_content_insets(store, pid, p_rect.width);
         let cw = (p_rect.width - cl - cr).max(0.0);
@@ -97,6 +99,18 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         node_id: NodeId,
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
     ) -> Option<LayoutRect> {
+        self.visual_rect_of_with_overrides(store, node_id, resolve_transform, |_, base| base)
+    }
+
+    /// Like [`Self::visual_rect_of_with_transform`], also resolving live publish-time / animated
+    /// layout rect overrides via `resolve_rect`.
+    pub fn visual_rect_of_with_overrides(
+        &self,
+        store: &NodeStore,
+        node_id: NodeId,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        resolve_rect: impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+    ) -> Option<LayoutRect> {
         if let Some(ro) = self.overlays.get(node_id) {
             let (mut x0, mut y0) = (ro.origin_x, ro.origin_y);
             let (mut x1, mut y1) = (x0 + ro.width, y0 + ro.height);
@@ -113,7 +127,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 height: (y1 - y0).max(0.0),
             });
         }
-        let (box_node, base_rect, tf_origin_rect) = self.resolve_box_and_target_rect(store, node_id)?;
+        let (box_node, base_rect, tf_origin_rect) =
+            self.resolve_box_and_target_rect_with_rect(store, node_id, &resolve_rect)?;
         let (own_sx, own_sy) = self.compute_sticky_delta(store, box_node);
         let mut x0 = base_rect.x + own_sx;
         let mut y0 = base_rect.y + own_sy;
@@ -141,7 +156,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             y0 -= sy;
             y1 -= sy;
             if let Some(ro) = self.overlays.get(pid) {
-                if let Some(base) = self.layout.layout_of(pid) {
+                if let Some(base) = resolve_rect(pid, self.layout.layout_of(pid)) {
                     let dx = ro.origin_x - base.x;
                     let dy = ro.origin_y - base.y;
                     x0 += dx;
@@ -164,7 +179,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             y1 += sty;
             if let Some(tf) = resolve_transform(pid, self.effective_transform(store, pid))
                 && !tf.is_identity()
-                && let Some(p_rect) = self.layout.layout_of(pid)
+                && let Some(p_rect) = resolve_rect(pid, self.layout.layout_of(pid))
             {
                 let m = tf.to_surface_matrix_2d(
                     p_rect.x + stx,
@@ -210,6 +225,27 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         y: f32,
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
     ) -> Option<(LayoutRect, f32, f32)> {
+        self.surface_point_to_local_box_with_overrides(
+            store,
+            node_id,
+            x,
+            y,
+            resolve_transform,
+            |_, base| base,
+        )
+    }
+
+    /// Like [`Self::surface_point_to_local_box_with_transform`], also resolving live publish-time
+    /// / animated layout rect overrides via `resolve_rect`.
+    pub fn surface_point_to_local_box_with_overrides(
+        &self,
+        store: &NodeStore,
+        node_id: NodeId,
+        x: f32,
+        y: f32,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        resolve_rect: impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+    ) -> Option<(LayoutRect, f32, f32)> {
         if let Some(ro) = self.overlays.get(node_id) {
             let (px, py) =
                 match resolve_transform(node_id, self.effective_transform(store, node_id)) {
@@ -232,7 +268,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return Some((rect, px, py));
         }
 
-        let base_rect = self.layout.layout_of(node_id)?;
+        let base_rect = resolve_rect(node_id, self.layout.layout_of(node_id))?;
         let mut chain = [NodeId::NULL; MAX_TREE_DEPTH];
         let mut depth = 0usize;
         let mut ancestor = store.parent(node_id).filter(|&p| p != node_id);
@@ -264,7 +300,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         ro.height,
                     )?;
                 }
-                if let Some(base) = self.layout.layout_of(pid) {
+                if let Some(base) = resolve_rect(pid, self.layout.layout_of(pid)) {
                     px -= ro.origin_x - base.x;
                     py -= ro.origin_y - base.y;
                 }
@@ -272,7 +308,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 let (stx, sty) = self.compute_sticky_delta(store, pid);
                 if let Some(tf) = resolve_transform(pid, self.effective_transform(store, pid))
                     && !tf.is_identity()
-                    && let Some(p_rect) = self.layout.layout_of(pid)
+                    && let Some(p_rect) = resolve_rect(pid, self.layout.layout_of(pid))
                 {
                     (px, py) = tf.inverse_map_surface_point(
                         px,

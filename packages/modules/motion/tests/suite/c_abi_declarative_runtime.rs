@@ -611,9 +611,11 @@ fn c_abi_anchor_fill_retarget_glides_across_ffi_and_allocates_zero() {
     let r_commit = rt.with_scene(|v| scene_rect(v, pill).unwrap());
     assert!((r_commit.x - r0.x).abs() < 1e-3 && (r_commit.width - r0.width).abs() < 1e-3);
 
-    // Warm 2 ticks, then prove 0 allocations across C-ABI steady-state ticks.
+    // Warm 2 ticks, then prove 0 allocations across C-ABI steady-state ticks (with positive probe).
     assert_eq!(rt.tick_ex(1.0 / 60.0, 16).demand, NV_TICK_DEMAND_NEXT_FRAME);
     assert_eq!(rt.tick_ex(1.0 / 60.0, 32).demand, NV_TICK_DEMAND_NEXT_FRAME);
+    let (_, probe) = count_allocs(|| std::hint::black_box(Vec::<u8>::with_capacity(8)));
+    assert!(probe >= 1, "CountingAlloc positive control probe must observe allocations");
     let (saw_glide, allocs) = count_allocs(|| {
         let mut saw = false;
         for i in 1u64..=15 {
@@ -633,13 +635,9 @@ fn c_abi_anchor_fill_retarget_glides_across_ffi_and_allocates_zero() {
     assert!(saw_glide, "C-ABI anchor glide must interpolate published rects and moved_indices");
     assert_eq!(allocs, 0, "C-ABI anchor glide steady-state ticks must perform 0 allocations");
 
-    // Settle cleanly to `r1` and Idle.
     let mut settled = false;
     for i in 1u64..=240 {
-        if rt.tick_ex(1.0 / 60.0, 300 + i * 16).demand == NV_TICK_DEMAND_IDLE {
-            settled = true;
-            break;
-        }
+        if rt.tick_ex(1.0 / 60.0, 300 + i * 16).demand == NV_TICK_DEMAND_IDLE { settled = true; break; }
     }
     assert!(settled);
     let r_end = rt.with_scene(|v| scene_rect(v, pill).unwrap());

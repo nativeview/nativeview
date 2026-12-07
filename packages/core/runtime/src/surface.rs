@@ -435,10 +435,11 @@ impl SurfaceRuntime {
         // `StoreLayoutEngine`, and `_guard` serializes `stacking_cache` against concurrent writers.
         let inner = unsafe { &*self.core.inner.get() };
         let store = inner.active_store();
-        let overrides = &inner.state.publish_overrides;
+        let (ov, buf) = (&inner.state.publish_overrides, &inner.state.override_buffers);
+        let rects = buf.rects_active();
         Ok(inner.state.scene.as_ref().and_then(|s| {
-            if overrides.has_transform_overrides() {
-                s.hit_test_where_with_transform(store, x, y, |id, base| overrides.resolve_transform(id, base), |id| accepts(s, store, id))
+            if rects || ov.has_transform_overrides() {
+                s.hit_test_where_with_overrides(store, x, y, rects, |id, b| ov.resolve_transform(id, b), |id, b| buf.resolve_rect(id, b), |id| accepts(s, store, id))
             } else {
                 s.hit_test_where(store, x, y, |id| accepts(s, store, id))
             }
@@ -550,9 +551,9 @@ impl SurfaceRuntime {
             let Some(scene) = state.scene.as_mut() else {
                 return Ok(FocusTraversalOutcome::default());
             };
-            let outcome = if state.publish_overrides.has_transform_overrides() {
-                let ov = &state.publish_overrides;
-                scene.traverse_focus_with_transform(store, current, direction, flags, |id, b| ov.resolve_transform(id, b))
+            let (ov, buf) = (&state.publish_overrides, &state.override_buffers);
+            let outcome = if buf.rects_active() || ov.has_transform_overrides() {
+                scene.traverse_focus_with_overrides(store, current, direction, flags, |id, b| ov.resolve_transform(id, b), |id, b| buf.resolve_rect(id, b))
             } else {
                 scene.traverse_focus(store, current, direction, flags)
             };

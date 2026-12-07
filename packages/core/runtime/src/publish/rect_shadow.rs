@@ -3,7 +3,7 @@
 //! frames with zero per-frame layout and exact descendant translation.
 
 use nativeview_abi::{slab_ptr, xxh64_words, NodeId, NvLayoutRect, NV_BOX_KIND_NONE};
-use nativeview_engine::ScenePublishOverrides;
+use nativeview_engine::{LayoutRect, ScenePublishOverrides};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene};
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{Position, Responsive};
@@ -89,6 +89,26 @@ impl RectShadow {
     #[inline]
     pub(super) fn matches_rects(&self, ptr: *const NvLayoutRect, cap: u32) -> bool {
         self.active && cap as usize == self.rects.len() && ptr == slab_ptr(&self.rects)
+    }
+
+    #[inline]
+    pub(super) fn is_active(&self) -> bool {
+        self.active
+    }
+
+    #[inline]
+    pub(super) fn resolve_rect(&self, id: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
+        if !self.active {
+            return base;
+        }
+        base?;
+        let r = self.rects.get(id.index()).copied()?;
+        Some(LayoutRect {
+            x: r.x,
+            y: r.y,
+            width: r.width,
+            height: r.height,
+        })
     }
 
     fn prepare(&mut self, store: &NodeStore, delta: &SceneDelta) {

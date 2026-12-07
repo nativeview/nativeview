@@ -23,6 +23,32 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         box_rect: LayoutRect,
         target_rect: LayoutRect,
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        apply_scroll: impl FnMut(&mut Self, NodeId, f32, f32) -> (f32, f32),
+        scrolled_containers: Option<&mut Vec<NodeId>>,
+    ) -> bool {
+        self.scroll_into_view_box_with_overrides(
+            store,
+            box_node,
+            box_rect,
+            target_rect,
+            resolve_transform,
+            |_, base| base,
+            apply_scroll,
+            scrolled_containers,
+        )
+    }
+
+    /// Like [`Self::scroll_into_view_box_with_transform`], also resolving live publish-time /
+    /// animated layout rect overrides via `resolve_rect`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn scroll_into_view_box_with_overrides(
+        &mut self,
+        store: &NodeStore,
+        box_node: NodeId,
+        box_rect: LayoutRect,
+        target_rect: LayoutRect,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        resolve_rect: impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
         mut apply_scroll: impl FnMut(&mut Self, NodeId, f32, f32) -> (f32, f32),
         mut scrolled_containers: Option<&mut Vec<NodeId>>,
     ) -> bool {
@@ -52,7 +78,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
             depth += 1;
             if let Some(scroll) = store.try_row::<Scroll>(pid)
-                && let Some(view) = self.layout_of(pid)
+                && let Some(view) = resolve_rect(pid, self.layout_of(pid))
             {
                 let spacer = scroll
                     .virtual_top_spacer()
@@ -112,7 +138,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             cur_y1 += sty;
             if let Some(tf) = resolve_transform(pid, self.effective_transform(store, pid))
                 && !tf.is_identity()
-                && let Some(p_rect) = self.layout_of(pid)
+                && let Some(p_rect) = resolve_rect(pid, self.layout_of(pid))
             {
                 let m = tf.to_surface_matrix_2d(
                     p_rect.x + stx,

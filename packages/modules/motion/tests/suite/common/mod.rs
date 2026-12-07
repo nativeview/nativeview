@@ -2,15 +2,23 @@
 
 #![allow(dead_code)]
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
 use nativeview_abi::table::{
     NvTableView, NV_ROW_INDEX_NO_PAGE, NV_ROW_INDEX_PAGE_BITS, NV_ROW_INDEX_PAGE_LEN,
 };
 use nativeview_abi::{NvLayoutRect, NvNodeRow, NvSceneView};
-use nativeview_engine::Viewport;
+use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
+use nativeview_layout::{
+    DynLayoutEngine, LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, SizeConstraints,
+    StoreLayoutEngine, SurfaceMeasure, TaffyStoreLayout, TextMeasurer, TopLayerIndex,
+};
 use nativeview_motion::Motion;
 use nativeview_store::wire::WireEncoder;
-use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Prop, ScalarField};
-use nativeview_tables::tables::register_core_tables;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, Prop, RowPatchView, ScalarField, TableSlot};
+use nativeview_tables::media::{ConditionalTier, MediaEnv};
+use nativeview_tables::tables::{register_core_tables, ResolvedAnchorFallback};
 use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
 
 pub fn scene_rows(v: &NvSceneView) -> &[NvNodeRow] {
@@ -165,4 +173,92 @@ pub fn make_runtime() -> SurfaceRuntime {
             scale_factor: 2.0,
         })
         .build()
+}
+
+pub fn assert_rect_near(actual: NvLayoutRect, expected: NvLayoutRect, eps: f32, label: &str) {
+    assert!(
+        (actual.x - expected.x).abs() <= eps
+            && (actual.y - expected.y).abs() <= eps
+            && (actual.width - expected.width).abs() <= eps
+            && (actual.height - expected.height).abs() <= eps,
+        "{label}: expected {expected:?}, got {actual:?} (eps={eps})"
+    );
+}
+
+/// Counting wrapper over [`TaffyStoreLayout`] proving glide frames run 0 layout passes.
+pub struct CountingLayoutEngine {
+    inner: TaffyStoreLayout,
+    layout_passes: Arc<AtomicUsize>,
+}
+
+impl StoreLayoutEngine for CountingLayoutEngine {
+    fn name(&self) -> &'static str { self.inner.name() }
+    fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet) {
+        self.inner.sync_changes(store, changes);
+    }
+    fn top_layer(&self) -> &TopLayerIndex { self.inner.top_layer() }
+    fn sync_changes_with_interaction(&mut self, store: &NodeStore, changes: &ChangeSet, interaction: Option<&InteractionTracker>) {
+        self.inner.sync_changes_with_interaction(store, changes, interaction);
+    }
+    fn compute_layout(&mut self, store: &NodeStore, root: NodeId, vp: Viewport) -> bool {
+        let ran = self.inner.compute_layout(store, root, vp);
+        if ran { self.layout_passes.fetch_add(1, Ordering::Relaxed); }
+        ran
+    }
+    fn compute_layout_with_interaction(&mut self, store: &NodeStore, root: NodeId, vp: Viewport, interaction: Option<&InteractionTracker>) -> bool {
+        let ran = self.inner.compute_layout_with_interaction(store, root, vp, interaction);
+        if ran { self.layout_passes.fetch_add(1, Ordering::Relaxed); }
+        ran
+    }
+    fn sync_interaction_paragraphs(&mut self, store: &NodeStore, interaction: &InteractionTracker, dirty: &[NodeId]) -> (&[NodeId], &[NodeId]) {
+        self.inner.sync_interaction_paragraphs(store, interaction, dirty)
+    }
+    fn paragraphs(&self) -> Option<&ParagraphStore> { StoreLayoutEngine::paragraphs(&self.inner) }
+    fn paragraphs_mut(&mut self) -> Option<&mut ParagraphStore> { StoreLayoutEngine::paragraphs_mut(&mut self.inner) }
+    fn measure_root(&mut self, store: &NodeStore, root: NodeId, c: SizeConstraints, ideal: bool) -> SurfaceMeasure {
+        self.inner.measure_root(store, root, c, ideal)
+    }
+    fn layout_of(&self, id: NodeId) -> Option<LayoutRect> { self.inner.layout_of(id) }
+    fn changed_rects(&self) -> Option<&[NodeId]> { self.inner.changed_rects() }
+    fn set_capture_box_edges(&mut self, enabled: bool) { self.inner.set_capture_box_edges(enabled); }
+    fn capture_box_edges(&self) -> bool { self.inner.capture_box_edges() }
+    fn box_edges_of(&self, id: NodeId) -> Option<ResolvedBoxEdges> { self.inner.box_edges_of(id) }
+    fn set_text_measurer(&mut self, m: Arc<dyn TextMeasurer>) { self.inner.set_text_measurer(m); }
+    fn register_measure_hook(&mut self, slot: TableSlot, hook: Arc<dyn LeafMeasureHook>) -> bool {
+        self.inner.register_measure_hook(slot, hook)
+    }
+    fn reset(&mut self) { self.inner.reset(); }
+    fn set_media_env(&mut self, env: MediaEnv) -> bool { self.inner.set_media_env(env) }
+    fn media_env(&self) -> MediaEnv { self.inner.media_env() }
+    fn visit_responsive_patches<'a>(&self, store: &'a NodeStore, id: NodeId, f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>)) {
+        self.inner.visit_responsive_patches(store, id, f);
+    }
+    fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool { self.inner.is_show_on_hidden(store, id) }
+    fn responsive_epoch(&self) -> u64 { self.inner.responsive_epoch() }
+    fn committed_cq_basis(&self, id: NodeId) -> (f32, f32) { self.inner.committed_cq_basis(id) }
+    fn sync_overlay_anchor_fallbacks(&mut self, store: &NodeStore, overlays: &[(NodeId, ResolvedAnchorFallback)], interaction: Option<&InteractionTracker>) -> bool {
+        self.inner.sync_overlay_anchor_fallbacks(store, overlays, interaction)
+    }
+    fn relayout_overlay_with_size(&mut self, store: &NodeStore, root: NodeId, id: NodeId, kw: Option<f32>, kh: Option<f32>, vp: Viewport, interaction: Option<&InteractionTracker>) -> Option<(f32, f32)> {
+        self.inner.relayout_overlay_with_size(store, root, id, kw, kh, vp, interaction)
+    }
+    fn has_in_tree_anchors(&self) -> bool { self.inner.has_in_tree_anchors() }
+    fn reconcile_in_tree_anchors_with_scene(&mut self, store: &NodeStore, root: NodeId, vp: Viewport, interaction: Option<&InteractionTracker>, scroll_offset: &dyn Fn(NodeId) -> (f32, f32), fixed: &[(NodeId, LayoutRect)]) {
+        self.inner.reconcile_in_tree_anchors_with_scene(store, root, vp, interaction, scroll_offset, fixed);
+    }
+}
+
+pub fn make_counting_runtime() -> (SurfaceRuntime, Arc<AtomicUsize>) {
+    register_core_tables();
+    let _ = Motion::slot();
+    let passes = Arc::new(AtomicUsize::new(0));
+    let engine: DynLayoutEngine = Box::new(CountingLayoutEngine {
+        inner: TaffyStoreLayout::new(),
+        layout_passes: Arc::clone(&passes),
+    });
+    let rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 2.0 })
+        .layout(engine)
+        .build();
+    (rt, passes)
 }

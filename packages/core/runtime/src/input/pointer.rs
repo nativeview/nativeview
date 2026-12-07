@@ -46,17 +46,22 @@ impl RuntimeInner {
         let (store, _, state) = self.split_store_and_state();
         if raw || has_wheel {
             let extra_emit = state.input_interceptors.kinds_mask();
-            let has_tf_overrides = state.publish_overrides.has_transform_overrides();
+            let has_rect_overrides = state.override_buffers.rects_active();
+            let has_overrides =
+                has_rect_overrides || state.publish_overrides.has_transform_overrides();
             for ev in events.iter() {
                 if ev.is_raw_pointer() {
                     if let Some(scene) = state.scene.as_mut() {
-                        let res = if has_tf_overrides {
-                            let overrides = &state.publish_overrides;
-                            scene.resolve_pointer_with_transform(
+                        let res = if has_overrides {
+                            let (overrides, buf) =
+                                (&state.publish_overrides, &state.override_buffers);
+                            scene.resolve_pointer_with_overrides(
                                 store,
                                 &ev,
                                 extra_emit,
+                                has_rect_overrides,
                                 |id, base| overrides.resolve_transform(id, base),
+                                |id, base| buf.resolve_rect(id, base),
                                 &mut out,
                             )
                         } else {
@@ -111,11 +116,15 @@ impl RuntimeInner {
         if let Some(scene) = state.scene.as_ref()
             && needs_pointer_norms(out.as_validated())
         {
-            if state.publish_overrides.has_transform_overrides() {
-                let overrides = &state.publish_overrides;
-                let geo = scene.pointer_geometry_with_transform(store, |id, base| {
-                    overrides.resolve_transform(id, base)
-                });
+            if state.override_buffers.rects_active()
+                || state.publish_overrides.has_transform_overrides()
+            {
+                let (overrides, buf) = (&state.publish_overrides, &state.override_buffers);
+                let geo = scene.pointer_geometry_with_overrides(
+                    store,
+                    |id, base| overrides.resolve_transform(id, base),
+                    |id, base| buf.resolve_rect(id, base),
+                );
                 annotate_pointer_norms(store, &mut out, &geo);
             } else {
                 annotate_pointer_norms(store, &mut out, &scene.pointer_geometry(store));

@@ -15,7 +15,7 @@
 
 use nativeview_abi::table::NvTableView;
 use nativeview_abi::{slab_ptr, xxh64_words, NodeId, NvLayoutRect, NvNodeRow};
-use nativeview_engine::{NodePublishOverride, ScenePublishOverrides};
+use nativeview_engine::{LayoutRect, NodePublishOverride, ScenePublishOverrides};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{NodeStore, NvTable, TableSlot};
 use nativeview_tables::tables::{Interaction, Responsive, Transform, Typography, Visual};
@@ -124,6 +124,16 @@ impl PublishOverrideBuffers {
     #[inline]
     pub(crate) fn matches_rects(&self, ptr: *const NvLayoutRect, cap: u32) -> bool {
         self.rects.matches_rects(ptr, cap)
+    }
+
+    #[inline]
+    pub(crate) fn rects_active(&self) -> bool {
+        self.rects.is_active()
+    }
+
+    #[inline]
+    pub(crate) fn resolve_rect(&self, id: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
+        self.rects.resolve_rect(id, base)
     }
 
     /// Returns `Some(matches)` when `tv` points at one of our active shadow tables, or `None` if

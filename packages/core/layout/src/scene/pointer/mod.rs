@@ -37,10 +37,11 @@ use nativeview_abi::{
     TimestampUs, ValidatedEvent, ValidatedEvents, NV_POINTER_TYPE_MOUSE,
 };
 use nativeview_engine::tracker::{PointerKey, PointerType};
+use nativeview_engine::LayoutRect;
 use nativeview_store::NodeStore;
 use nativeview_tables::transform::Transform2D;
 
-pub use geometry::{SceneGeometry, SceneGeometryWithTransform};
+pub use geometry::{SceneGeometry, SceneGeometryWithOverrides, SceneGeometryWithTransform};
 pub use nativeview_abi::runtime::PointerOutcomeFlags;
 
 use super::{LaidOutScene, ResolvedOverlay, TopLayerPress};
@@ -60,36 +61,64 @@ pub trait PointerHitTest {
     fn resolve_transform(&self, _id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
         base
     }
+    /// Resolves live animated / publish-time layout rect overrides for `id` (defaults to `base`).
+    #[inline]
+    fn resolve_rect(&self, _id: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
+        base
+    }
 }
 
-/// Transform-overriding [`PointerHitTest`] adapter over [`LaidOutScene`] for live publish-time
-/// motion transforms (`nv.motion`).
-struct SceneTransformHit<'a, L: StoreLayoutEngine, F> {
+/// Transform + rect overriding [`PointerHitTest`] adapter over [`LaidOutScene`] for live
+/// publish-time motion overrides (`nv.motion`).
+struct SceneOverridesHit<'a, L: StoreLayoutEngine, FT, FR> {
     scene: &'a LaidOutScene<L>,
-    resolve_transform: F,
+    has_rect_overrides: bool,
+    resolve_transform: FT,
+    resolve_rect: FR,
 }
 
-impl<L: StoreLayoutEngine, F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>>
-    PointerHitTest for SceneTransformHit<'_, L, F>
+impl<
+        L: StoreLayoutEngine,
+        FT: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        FR: Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+    > PointerHitTest for SceneOverridesHit<'_, L, FT, FR>
 {
     #[inline]
     fn hit_interaction(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
         self.scene
-            .hit_test_where_with_transform(store, x, y, &self.resolve_transform, |id| {
-                self.scene.is_interaction_target(store, id)
-            })
+            .hit_test_where_with_overrides(
+                store,
+                x,
+                y,
+                self.has_rect_overrides,
+                &self.resolve_transform,
+                &self.resolve_rect,
+                |id| self.scene.is_interaction_target(store, id),
+            )
             .or_else(|| {
-                self.scene
-                    .hit_test_where_with_transform(store, x, y, &self.resolve_transform, |id| {
-                        LaidOutScene::<L>::is_event_target(store, id)
-                    })
+                self.scene.hit_test_where_with_overrides(
+                    store,
+                    x,
+                    y,
+                    self.has_rect_overrides,
+                    &self.resolve_transform,
+                    &self.resolve_rect,
+                    |id| LaidOutScene::<L>::is_event_target(store, id),
+                )
             })
     }
 
     #[inline]
     fn hit_painted(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
-        self.scene
-            .hit_test_where_with_transform(store, x, y, &self.resolve_transform, |_| true)
+        self.scene.hit_test_where_with_overrides(
+            store,
+            x,
+            y,
+            self.has_rect_overrides,
+            &self.resolve_transform,
+            &self.resolve_rect,
+            |_| true,
+        )
     }
 
     #[inline]
@@ -101,6 +130,11 @@ impl<L: StoreLayoutEngine, F: Fn(NodeId, Option<Transform2D>) -> Option<Transfor
     #[inline]
     fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
         (self.resolve_transform)(id, base)
+    }
+
+    #[inline]
+    fn resolve_rect(&self, id: NodeId, base: Option<LayoutRect>) -> Option<LayoutRect> {
+        (self.resolve_rect)(id, base)
     }
 }
 
@@ -251,12 +285,13 @@ impl PointerProbe {
                 }
                 probe.press = Some(press);
                 if scene.overlay_scrollbars && !press.modal_barrier {
-                    probe.scrollbar_hit = scene.probe_scrollbar_hit_with_transform(
+                    probe.scrollbar_hit = scene.probe_scrollbar_hit_with_overrides(
                         store,
                         probe.painted,
                         x,
                         y,
                         |id, base| hit.resolve_transform(id, base),
+                        |id, base| hit.resolve_rect(id, base),
                     );
                 }
             }
@@ -328,9 +363,35 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
         out: &mut EventBatchBuf,
     ) -> Option<PointerResolution> {
-        let hit = SceneTransformHit {
-            scene: &*self,
+        self.resolve_pointer_with_overrides(
+            store,
+            ev,
+            extra_emit,
+            false,
             resolve_transform,
+            |_, base| base,
+            out,
+        )
+    }
+
+    /// [`Self::resolve_pointer_with_extra`] resolving both live animated / publish-time transforms
+    /// and layout rect overrides (e.g. `SurfaceRuntime`'s `RectShadow` during `anchor-fill` glide).
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve_pointer_with_overrides(
+        &mut self,
+        store: &NodeStore,
+        ev: &ValidatedEvent<'_>,
+        extra_emit: nativeview_abi::EventSet<InteractionEvent>,
+        has_rect_overrides: bool,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        resolve_rect: impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+        out: &mut EventBatchBuf,
+    ) -> Option<PointerResolution> {
+        let hit = SceneOverridesHit {
+            scene: &*self,
+            has_rect_overrides,
+            resolve_transform,
+            resolve_rect,
         };
         let probe = PointerProbe::new(self, store, ev, &hit, out)?;
         Some(self.apply_pointer_with_extra(store, ev, &probe, extra_emit, out))

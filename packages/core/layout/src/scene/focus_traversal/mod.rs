@@ -227,23 +227,31 @@ impl<L: StoreLayoutEngine> FocusLayoutLookup for LaidOutScene<L> {
     }
 }
 
-struct TransformFocusLayoutLookup<'a, L: StoreLayoutEngine, F> {
+struct OverridesFocusLayoutLookup<'a, L: StoreLayoutEngine, FT, FR> {
     scene: &'a LaidOutScene<L>,
-    resolve_transform: F,
+    resolve_transform: FT,
+    resolve_rect: FR,
 }
 
-impl<L: StoreLayoutEngine, F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>>
-    FocusLayoutLookup for TransformFocusLayoutLookup<'_, L, F>
+impl<
+        L: StoreLayoutEngine,
+        FT: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        FR: Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+    > FocusLayoutLookup for OverridesFocusLayoutLookup<'_, L, FT, FR>
 {
     #[inline]
     fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
-        self.scene.layout_of(id)
+        (self.resolve_rect)(id, self.scene.layout_of(id))
     }
 
     #[inline]
     fn visual_rect_of(&self, store: &NodeStore, id: NodeId) -> Option<LayoutRect> {
-        self.scene
-            .visual_rect_of_with_transform(store, id, &self.resolve_transform)
+        self.scene.visual_rect_of_with_overrides(
+            store,
+            id,
+            &self.resolve_transform,
+            &self.resolve_rect,
+        )
     }
 }
 
@@ -505,6 +513,27 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         flags: FocusTraverseFlags,
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
     ) -> FocusTraversalOutcome {
+        self.traverse_focus_with_overrides(
+            store,
+            current,
+            direction,
+            flags,
+            resolve_transform,
+            |_, base| base,
+        )
+    }
+
+    /// Like [`Self::traverse_focus_with_transform`], also resolving live publish-time / animated
+    /// layout rect overrides via `resolve_rect` for spatial policy geometry and `SCROLL_INTO_VIEW`.
+    pub fn traverse_focus_with_overrides(
+        &mut self,
+        store: &NodeStore,
+        current: Option<NodeId>,
+        direction: FocusMove,
+        flags: FocusTraverseFlags,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        resolve_rect: impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+    ) -> FocusTraversalOutcome {
         self.focus_scratch.scroll_dirty.clear();
 
         // Zero-alloc swaps: `TabOrderPolicy` is a ZST (`Box::new` does not allocate) and
@@ -517,9 +546,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 interaction: Some(&self.interaction),
                 inert: Some(&self.overlays),
             };
-            let lookup = TransformFocusLayoutLookup {
+            let lookup = OverridesFocusLayoutLookup {
                 scene: &*self,
                 resolve_transform: &resolve_transform,
+                resolve_rect: &resolve_rect,
             };
             let mut ctx = FocusTraversalCtx {
                 store,
@@ -537,15 +567,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if flags.contains(FocusTraverseFlags::SCROLL_INTO_VIEW)
             && let Some(target) = outcome.target
             && let Some((box_node, target_rect, box_rect)) =
-                self.resolve_box_and_target_rect(store, target)
+                self.resolve_box_and_target_rect_with_rect(store, target, &resolve_rect)
         {
             let mut dirty = std::mem::take(&mut self.focus_scratch.scroll_dirty);
-            let scrolled = self.scroll_into_view_box_with_transform(
+            let scrolled = self.scroll_into_view_box_with_overrides(
                 store,
                 box_node,
                 box_rect,
                 target_rect,
                 &resolve_transform,
+                &resolve_rect,
                 |scene, sid, tx, ty| {
                     let (cx, cy, _) = scene.set_scroll_offset_clamped(store, sid, tx, ty);
                     (cx, cy)

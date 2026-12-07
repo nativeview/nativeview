@@ -17,19 +17,24 @@ use super::super::stacking::{ClipScrollIdx, ScopeIdx, ScopeKind, StackingPlan, v
 
 const MAX_INLINE_CLIP_CHAIN: usize = 64;
 
-pub(crate) struct PlanHitWalk<'a, L: StoreLayoutEngine, T> {
+pub(crate) struct PlanHitWalk<'a, L: StoreLayoutEngine, T, R> {
     pub(crate) scene: &'a LaidOutScene<L>,
     pub(crate) store: &'a NodeStore,
     pub(crate) plan: &'a StackingPlan,
+    pub(crate) has_rect_overrides: bool,
     pub(crate) resolve_transform: T,
+    pub(crate) resolve_rect: R,
 }
 
-impl<L: StoreLayoutEngine, T: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>>
-    PlanHitWalk<'_, L, T>
+impl<
+        L: StoreLayoutEngine,
+        T: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        R: Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+    > PlanHitWalk<'_, L, T, R>
 {
     #[inline]
     fn box_rect_and_delta(&self, id: NodeId, is_top_layer: bool, is_sticky: bool) -> Option<(LayoutRect, (f32, f32))> {
-        let mut rect = self.scene.layout.layout_of(id)?;
+        let mut rect = (self.resolve_rect)(id, self.scene.layout.layout_of(id))?;
         if is_top_layer && let Some(ro) = self.scene.overlays.get(id) {
             let delta = (ro.origin_x - rect.x, ro.origin_y - rect.y);
             rect.width = ro.width;
@@ -186,7 +191,7 @@ impl<L: StoreLayoutEngine, T: Fn(NodeId, Option<Transform2D>) -> Option<Transfor
             items_start + neg_end
         };
         let mut cursor = items_start + items_len;
-        if neg_end == 0 && items_len > 0 {
+        if !self.has_rect_overrides && neg_end == 0 && items_len > 0 {
             let band = self.plan.scope_band(scope_idx);
             if band.is_active() {
                 match self.eval_clip_chain(entry_clip, entry_offset, band.child_cs, scope_point) {

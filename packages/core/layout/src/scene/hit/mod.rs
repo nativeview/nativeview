@@ -429,11 +429,40 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
+        self.hit_test_with_plan_and_overrides(
+            store,
+            plan,
+            x,
+            y,
+            false,
+            resolve_transform,
+            |_, base| base,
+            accepts,
+        )
+    }
+
+    /// Like [`Self::hit_test_with_plan`], also applying live publish-time / animated rect
+    /// overrides via `resolve_rect` (bypassing monotonic scroll band culling while
+    /// `has_rect_overrides` is `true` so gliding nodes never fall outside their static band).
+    #[allow(clippy::too_many_arguments)]
+    pub fn hit_test_with_plan_and_overrides(
+        &self,
+        store: &NodeStore,
+        plan: &StackingPlan,
+        x: f32,
+        y: f32,
+        has_rect_overrides: bool,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        resolve_rect: impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+        accepts: impl Fn(NodeId) -> bool,
+    ) -> Option<NodeId> {
         let walk = PlanHitWalk {
             scene: self,
             store,
             plan,
+            has_rect_overrides,
             resolve_transform,
+            resolve_rect,
         };
         for tl in plan.top_layers.iter().rev() {
             if let Some(hit_box) = walk.walk_scope(tl.scope, (x, y)) {
@@ -462,6 +491,30 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
+        self.hit_test_where_with_overrides(
+            store,
+            x,
+            y,
+            false,
+            resolve_transform,
+            |_, base| base,
+            accepts,
+        )
+    }
+
+    /// Like [`Self::hit_test_where_with_transform`], also resolving live publish-time / animated
+    /// layout rect overrides via `resolve_rect` (zero allocations).
+    #[allow(clippy::too_many_arguments)]
+    pub fn hit_test_where_with_overrides(
+        &self,
+        store: &NodeStore,
+        x: f32,
+        y: f32,
+        has_rect_overrides: bool,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        resolve_rect: impl Fn(NodeId, Option<LayoutRect>) -> Option<LayoutRect>,
+        accepts: impl Fn(NodeId) -> bool,
+    ) -> Option<NodeId> {
         let key = self.stacking_cache_key(store);
         let style = SceneStackingStyleSource::new(self.style_cascade(), &resolve_transform);
         let mut plan = self.stacking_cache.take();
@@ -481,7 +534,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             );
             self.stacking_bands_epoch.set(self.layout_epoch);
         }
-        let result = self.hit_test_with_plan(store, &plan, x, y, resolve_transform, accepts);
+        let result = self.hit_test_with_plan_and_overrides(
+            store,
+            &plan,
+            x,
+            y,
+            has_rect_overrides,
+            resolve_transform,
+            resolve_rect,
+            accepts,
+        );
         self.stacking_cache.set(plan);
         result
     }

@@ -3,7 +3,12 @@
 //! `NvSceneView::rects` with zero per-frame layout, velocity-preserving spring interruption,
 //! `prefers-reduced-motion`, descendant translation, and `CountingAlloc` zero-alloc proof.
 
-use super::common::{make_runtime, scene_moved_indices, scene_rect, submit_delta};
+use std::sync::atomic::Ordering;
+
+use super::common::{
+    assert_rect_near, make_counting_runtime, make_runtime, scene_moved_indices, scene_rect,
+    submit_delta,
+};
 use nativeview_abi::{FlexDirection, NvLayoutRect};
 use nativeview_motion::{
     DeclarativeMotionTickHook, EasingCurve, Motion, SpringSpec, TransitionProperty,
@@ -17,19 +22,9 @@ use nativeview_tables::tables::{
 use nativeview_test_support::count_allocs;
 use nv_runtime::{TickDemand, TickPriority};
 
-fn assert_rect_near(actual: NvLayoutRect, expected: NvLayoutRect, eps: f32, label: &str) {
-    assert!(
-        (actual.x - expected.x).abs() <= eps
-            && (actual.y - expected.y).abs() <= eps
-            && (actual.width - expected.width).abs() <= eps
-            && (actual.height - expected.height).abs() <= eps,
-        "{label}: expected {expected:?}, got {actual:?} (eps={eps})"
-    );
-}
-
 #[test]
 fn tab_pill_anchor_fill_retarget_glides_with_zero_relayout_and_translates_children() {
-    let mut rt = make_runtime();
+    let (mut rt, layout_passes) = make_counting_runtime();
     let hook = DeclarativeMotionTickHook::new();
     let handle = hook.handle();
     let (_id, waker) = rt
@@ -53,37 +48,19 @@ fn tab_pill_anchor_fill_retarget_glides_with_zero_relayout_and_translates_childr
         tx.set_children(bar, &[t0, t1]);
         tx.set_children(pill, &[badge]);
 
-        tx.edit::<Layout>(bar)
-            .flex_direction(FlexDirection::Row)
-            .width(Length::points(300.0))
-            .height(Length::points(40.0));
-        tx.edit::<Layout>(t0)
-            .width(Length::points(80.0))
-            .height(Length::points(36.0));
+        tx.edit::<Layout>(bar).flex_direction(FlexDirection::Row).width(Length::points(300.0)).height(Length::points(40.0));
+        tx.edit::<Layout>(t0).width(Length::points(80.0)).height(Length::points(36.0));
         tx.edit::<Responsive>(t0).anchor_name("tab-0");
-
-        tx.edit::<Layout>(t1)
-            .width(Length::points(140.0))
-            .height(Length::points(40.0));
+        tx.edit::<Layout>(t1).width(Length::points(140.0)).height(Length::points(40.0));
         tx.edit::<Responsive>(t1).anchor_name("tab-1");
-
-        tx.edit::<Layout>(pill)
-            .position(Position::Absolute)
-            .padding_left(Length::points(6.0))
-            .padding_top(Length::points(4.0));
-        tx.edit::<Responsive>(pill)
-            .anchor_target("tab-0")
-            .anchor_placement(AnchorPlacement::Inset)
-            .anchor_size_match(AnchorSizeMatch::Both);
+        tx.edit::<Layout>(pill).position(Position::Absolute).padding_left(Length::points(6.0)).padding_top(Length::points(4.0));
+        tx.edit::<Responsive>(pill).anchor_target("tab-0").anchor_placement(AnchorPlacement::Inset).anchor_size_match(AnchorSizeMatch::Both);
         tx.edit::<Motion>(pill).transitions(Some(&Transitions::new([
             TransitionSpec::inset(200).easing(EasingCurve::Linear),
             TransitionSpec::new(TransitionProperty::Width, 200).easing(EasingCurve::Linear),
             TransitionSpec::new(TransitionProperty::Height, 200).easing(EasingCurve::Linear),
         ])));
-
-        tx.edit::<Layout>(badge)
-            .width(Length::points(12.0))
-            .height(Length::points(12.0));
+        tx.edit::<Layout>(badge).width(Length::points(12.0)).height(Length::points(12.0));
 
         tx.commit_into(&mut changes);
         (t0, t1, pill, badge)
@@ -97,10 +74,8 @@ fn tab_pill_anchor_fill_retarget_glides_with_zero_relayout_and_translates_childr
     let (r0, r1, rel_x, rel_y) = {
         let g = rt.acquire_scene().expect("acquire 0");
         let v = g.view();
-        let rt0 = scene_rect(v, tab0).unwrap();
-        let rt1 = scene_rect(v, tab1).unwrap();
-        let rp = scene_rect(v, pill).unwrap();
-        let rb = scene_rect(v, badge).unwrap();
+        let (rt0, rt1) = (scene_rect(v, tab0).unwrap(), scene_rect(v, tab1).unwrap());
+        let (rp, rb) = (scene_rect(v, pill).unwrap(), scene_rect(v, badge).unwrap());
         assert_rect_near(rp, rt0, 1e-3, "initial pill matches tab0");
         (rt0, rt1, rb.x - rp.x, rb.y - rp.y)
     };
@@ -113,6 +88,8 @@ fn tab_pill_anchor_fill_retarget_glides_with_zero_relayout_and_translates_childr
         tx.commit_into(&mut changes);
     }
     submit_delta(&src, &changes, &mut enc, &mut buf, &mut rt);
+    let passes_before_glide = layout_passes.load(Ordering::Relaxed);
+    assert!(passes_before_glide >= 1, "initial + retarget commits must run layout");
 
     // Commit frame must hold starting rect `r0` (NO 1-frame flash!) AND badge stays pinned inside.
     {
@@ -173,11 +150,16 @@ fn tab_pill_anchor_fill_retarget_glides_with_zero_relayout_and_translates_childr
     let o_idle = rt.tick_ex(1.0 / 60.0, 216).expect("idle tick");
     assert!(!o_idle.changed);
     assert_eq!(o_idle.demand, TickDemand::Idle);
+    assert_eq!(
+        layout_passes.load(Ordering::Relaxed),
+        passes_before_glide,
+        "glide + settle + idle ticks must run 0 layout passes"
+    );
 }
 
 #[test]
 fn grid_to_list_anchor_fill_morph_glides_untouched_cards_and_allocates_zero() {
-    let mut rt = make_runtime();
+    let (mut rt, layout_passes) = make_counting_runtime();
     let hook = DeclarativeMotionTickHook::new();
     let _ = rt
         .add_tick_hook_with_priority(TickPriority::MOTION, Box::new(hook))
@@ -262,6 +244,7 @@ fn grid_to_list_anchor_fill_morph_glides_untouched_cards_and_allocates_zero() {
     assert!(!changes.touched.contains(&card0));
     assert!(!changes.touched.contains(&card1));
     submit_delta(&src, &changes, &mut enc, &mut buf, &mut rt);
+    let passes_after_commit = layout_passes.load(Ordering::Relaxed);
 
     // Commit frame holds Grid rects (no flash!), even though cells already snapped to List layout.
     {
@@ -307,6 +290,11 @@ fn grid_to_list_anchor_fill_morph_glides_untouched_cards_and_allocates_zero() {
         }
     }
     assert!(settled, "spring layout morph must settle to Idle");
+    assert_eq!(
+        layout_passes.load(Ordering::Relaxed),
+        passes_after_commit,
+        "grid-to-list spring morph ticks must run 0 layout passes"
+    );
     {
         let g = rt.acquire_scene().expect("list settled");
         let v = g.view();
@@ -538,8 +526,7 @@ fn anchor_glide_reduced_motion_snaps_instantly_and_honors_opt_out() {
     }
     // Complete keep_pill (200ms duration; `SurfaceRuntime` clamps `dt_s` to `MAX_DT_S = 0.1`).
     assert_eq!(rt.tick_ex(0.1, 100).expect("half keep").demand, TickDemand::NextFrame);
-    let o_done = rt.tick_ex(0.1, 200).expect("finish keep");
-    assert_eq!(o_done.demand, TickDemand::Idle);
+    assert_eq!(rt.tick_ex(0.1, 200).expect("finish keep").demand, TickDemand::Idle);
 
     // 2. Toggle reduced motion OFF, start gliding back to t0, then toggle ON mid-flight -> instant snap!
     rt.set_reduced_motion(false).expect("reduced off");
@@ -552,12 +539,9 @@ fn anchor_glide_reduced_motion_snaps_instantly_and_honors_opt_out() {
     let _ = rt.tick_ex(0.05, 300).expect("mid step");
     rt.set_reduced_motion(true).expect("reduced mid-flight");
     let o_snap = rt.tick_ex(0.0, 300).expect("snap tick");
-    assert!(o_snap.changed);
-    assert_eq!(o_snap.demand, TickDemand::Idle);
-    {
-        let g = rt.acquire_scene().expect("acquire snapped");
-        assert!(scene_rect(g.view(), snap_pill).unwrap().x.abs() < 1e-3);
-    }
+    assert!(o_snap.changed && o_snap.demand == TickDemand::Idle);
+    let g = rt.acquire_scene().expect("acquire snapped");
+    assert!(scene_rect(g.view(), snap_pill).unwrap().x.abs() < 1e-3);
 }
 
 #[test]
@@ -576,44 +560,26 @@ fn anchor_glide_independent_axes_detach_hide_and_late_hook_seed() {
         let pill = tx.create();
         tx.set_children(NodeId::ROOT, &[bar, pill]);
         tx.set_children(bar, &[t0, t1]);
-        tx.edit::<Layout>(bar)
-            .flex_direction(FlexDirection::Row)
-            .width(Length::points(300.0))
-            .height(Length::points(40.0));
+        tx.edit::<Layout>(bar).flex_direction(FlexDirection::Row).width(Length::points(300.0)).height(Length::points(40.0));
         tx.edit::<Layout>(t0).width(Length::points(60.0)).height(Length::points(30.0));
         tx.edit::<Responsive>(t0).anchor_name("t0");
         tx.edit::<Layout>(t1).width(Length::points(140.0)).height(Length::points(40.0));
         tx.edit::<Responsive>(t1).anchor_name("t1");
-
         tx.edit::<Layout>(pill).position(Position::Absolute);
-        tx.edit::<Responsive>(pill)
-            .anchor_target("t0")
-            .anchor_placement(AnchorPlacement::Inset)
-            .anchor_size_match(AnchorSizeMatch::Both);
+        tx.edit::<Responsive>(pill).anchor_target("t0").anchor_placement(AnchorPlacement::Inset).anchor_size_match(AnchorSizeMatch::Both);
         // Only Inset animates; Width & Height must snap immediately!
-        tx.edit::<Motion>(pill).transitions(Some(&Transitions::new([
-            TransitionSpec::inset(200).easing(EasingCurve::Linear),
-        ])));
+        tx.edit::<Motion>(pill).transitions(Some(&Transitions::new([TransitionSpec::inset(200).easing(EasingCurve::Linear)])));
         tx.commit_into(&mut changes);
         (t1, pill)
     };
     // Submit Frame 1 BEFORE installing the hook (tests late-hook seeding!).
     submit_delta(&src, &changes, &mut enc, &mut buf, &mut rt);
-    let _ = rt
-        .add_tick_hook_with_priority(TickPriority::MOTION, Box::new(DeclarativeMotionTickHook::new()))
-        .expect("late hook install");
+    let _ = rt.add_tick_hook_with_priority(TickPriority::MOTION, Box::new(DeclarativeMotionTickHook::new())).expect("late hook install");
 
-    let r1 = {
-        let g = rt.acquire_scene().expect("acquire");
-        scene_rect(g.view(), tab1).unwrap()
-    };
+    let r1 = { scene_rect(rt.acquire_scene().expect("acquire").view(), tab1).unwrap() };
 
     // Frame 2: retarget to t1 — Inset glides (x starts at 0), while width/height snap to 140x40!
-    {
-        let mut tx = src.tx();
-        tx.edit::<Responsive>(pill).anchor_target("t1");
-        tx.commit_into(&mut changes);
-    }
+    { let mut tx = src.tx(); tx.edit::<Responsive>(pill).anchor_target("t1"); tx.commit_into(&mut changes); }
     submit_delta(&src, &changes, &mut enc, &mut buf, &mut rt);
     {
         let g = rt.acquire_scene().expect("commit independent");
@@ -625,47 +591,21 @@ fn anchor_glide_independent_axes_detach_hide_and_late_hook_seed() {
 
     // Step halfway, then hide (`Display::None`) mid-flight -> cancels rect animation cleanly.
     let _ = rt.tick_ex(0.05, 50).expect("step");
-    {
-        let mut tx = src.tx();
-        tx.edit::<Layout>(pill).display(Display::None);
-        tx.commit_into(&mut changes);
-    }
+    { let mut tx = src.tx(); tx.edit::<Layout>(pill).display(Display::None); tx.commit_into(&mut changes); }
     submit_delta(&src, &changes, &mut enc, &mut buf, &mut rt);
-    let o_hidden = rt.tick_ex(1.0 / 60.0, 66).expect("hidden tick");
-    assert_eq!(o_hidden.demand, TickDemand::Idle, "hiding must cancel active rect animation");
+    assert_eq!(rt.tick_ex(1.0 / 60.0, 66).expect("hidden tick").demand, TickDemand::Idle, "hiding must cancel active rect animation");
 
     // Re-show at t1 -> seeds directly at r1 (no fly-in from 0,0,0,0!).
-    {
-        let mut tx = src.tx();
-        tx.edit::<Layout>(pill).display(Display::Flex);
-        tx.commit_into(&mut changes);
-    }
+    { let mut tx = src.tx(); tx.edit::<Layout>(pill).display(Display::Flex); tx.commit_into(&mut changes); }
     submit_delta(&src, &changes, &mut enc, &mut buf, &mut rt);
-    let o_shown = rt.tick_ex(1.0 / 60.0, 82).expect("shown tick");
-    assert_eq!(o_shown.demand, TickDemand::Idle);
-    {
-        let g = rt.acquire_scene().expect("acquire shown");
-        assert_rect_near(scene_rect(g.view(), pill).unwrap(), r1, 1e-3, "re-shown seeds at r1");
-    }
+    assert_eq!(rt.tick_ex(1.0 / 60.0, 82).expect("shown tick").demand, TickDemand::Idle);
+    assert_rect_near(scene_rect(rt.acquire_scene().expect("acquire shown").view(), pill).unwrap(), r1, 1e-3, "re-shown seeds at r1");
 
     // Start gliding back to t0, then detach `Responsive` mid-flight -> cancels & settles to canonical rect.
-    {
-        let mut tx = src.tx();
-        tx.edit::<Responsive>(pill).anchor_target("t0");
-        tx.commit_into(&mut changes);
-    }
+    { let mut tx = src.tx(); tx.edit::<Responsive>(pill).anchor_target("t0"); tx.commit_into(&mut changes); }
     submit_delta(&src, &changes, &mut enc, &mut buf, &mut rt);
     assert_eq!(rt.tick_ex(0.05, 132).unwrap().demand, TickDemand::NextFrame);
-    {
-        let mut tx = src.tx();
-        tx.detach::<Responsive>(pill);
-        tx.commit_into(&mut changes);
-    }
+    { let mut tx = src.tx(); tx.detach::<Responsive>(pill); tx.commit_into(&mut changes); }
     submit_delta(&src, &changes, &mut enc, &mut buf, &mut rt);
-    let o_det = rt.tick_ex(1.0 / 60.0, 148).expect("detached tick");
-    assert_eq!(
-        o_det.demand,
-        TickDemand::Idle,
-        "detaching Responsive must cancel active rect animation"
-    );
+    assert_eq!(rt.tick_ex(1.0 / 60.0, 148).expect("detached tick").demand, TickDemand::Idle, "detaching Responsive must cancel active rect animation");
 }
