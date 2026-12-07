@@ -9,6 +9,7 @@ use nativeview_abi::policy::Policy;
 /// The registered policy families.
 pub const POLICIES: &[&Policy] = &[
     &nativeview_abi::runtime::GESTURE_POLICY,
+    &nativeview_abi::runtime::VIEW_PREALLOC_POLICY,
     &nativeview_image::policy::IMAGE_CACHE_POLICY,
     &nativeview_linking::contract::DEEP_LINK_POLICY,
     &nativeview_app_scene::policy::APP_SCENE_POLICY,
