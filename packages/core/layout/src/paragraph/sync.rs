@@ -3,7 +3,8 @@
 
 use nativeview_abi::{NodeId, NV_PARAGRAPH_NONE};
 use nativeview_engine::InteractionTracker;
-use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_store::{ChangeSet, NodeStore, NvTable, ResourceId};
+use nativeview_tables::tables::Typography;
 
 use crate::measure::ResolvedTextStyle;
 use crate::taffy_store::responsive::text::ResponsiveTextEnv;
@@ -51,6 +52,7 @@ impl ParagraphStore {
 
         self.runs.free(old_run_span);
         self.text.free(old_text_span);
+        self.variations.free(old_meta.var_span);
 
         let last = self.spans.len() - 1;
         if slot_usize != last {
@@ -241,6 +243,39 @@ impl ParagraphStore {
             self.lift_to_paragraph(store, id, push_list);
         }
 
+        if !changes.resources_defined.is_empty() || !changes.resources_released.is_empty() {
+            let base = self.subtree_stack.len();
+            let res_changed = |rid: ResourceId| -> bool {
+                !rid.is_none()
+                    && (changes.resources_defined.contains(&rid)
+                        || changes.resources_released.contains(&rid))
+            };
+            store.for_each_owner_referencing_resources(Typography::slot(), res_changed, |id| {
+                if store.is_live(id) {
+                    self.subtree_stack.push(id);
+                }
+            });
+            let mut visited = 0usize;
+            let cap = store.capacity().max(1);
+            while self.subtree_stack.len() > base {
+                let Some(nid) = self.subtree_stack.pop() else {
+                    break;
+                };
+                if visited > cap || !store.is_live(nid) {
+                    continue;
+                }
+                visited += 1;
+                if store.is_inline(nid) || store.is_inline_context_root(nid) {
+                    self.lift_to_paragraph(store, nid, push_list);
+                } else {
+                    for &child in store.children(nid) {
+                        self.subtree_stack.push(child);
+                    }
+                }
+            }
+            self.subtree_stack.truncate(base);
+        }
+
         for &parent in &changes.children {
             if !store.is_live(parent) {
                 continue;
@@ -270,6 +305,39 @@ impl ParagraphStore {
                 self.remove_paragraph_span(store, id, push_list);
             }
             self.lift_to_paragraph(store, id, push_list);
+        }
+
+        if !changes.resources_defined.is_empty() || !changes.resources_released.is_empty() {
+            let base = self.subtree_stack.len();
+            let res_changed = |rid: ResourceId| -> bool {
+                !rid.is_none()
+                    && (changes.resources_defined.contains(&rid)
+                        || changes.resources_released.contains(&rid))
+            };
+            store.for_each_owner_referencing_resources(Typography::slot(), res_changed, |id| {
+                if store.is_live(id) {
+                    self.subtree_stack.push(id);
+                }
+            });
+            let mut visited = 0usize;
+            let cap = store.capacity().max(1);
+            while self.subtree_stack.len() > base {
+                let Some(nid) = self.subtree_stack.pop() else {
+                    break;
+                };
+                if visited > cap || !store.is_live(nid) {
+                    continue;
+                }
+                visited += 1;
+                if store.is_inline(nid) || store.is_inline_context_root(nid) {
+                    self.lift_to_paragraph(store, nid, push_list);
+                } else {
+                    for &child in store.children(nid) {
+                        self.subtree_stack.push(child);
+                    }
+                }
+            }
+            self.subtree_stack.truncate(base);
         }
 
         if push_list {

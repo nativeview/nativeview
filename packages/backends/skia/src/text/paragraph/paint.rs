@@ -1,23 +1,133 @@
-//! Skia `TextBlob` shaping for multi-run [`SceneParagraph`]s.
+//! Skia `TextBlob` shaping and variable-font advance reconciliation for multi-run
+//! [`SceneParagraph`]s.
 
-use nativeview_abi::{ColorRgba, TextRunFlags};
+use cosmic_text::{Attrs, Stretch, Style, Weight};
+use nativeview_abi::{ColorRgba, NvFontVariationAxis, NvTextParagraphView, TextRunFlags};
 use nativeview_engine::LayoutRect;
+use nativeview_layout::{paragraph_run_variations, paragraph_runs, paragraph_text_str, run_line_height_points};
+use nativeview_tables::font_variation::{FontAxisTag, FontVariationAxis};
 use nativeview_tables::tables::TextDecoration;
 
 use super::{
-    build_paragraph_buffer, effective_paragraph_align, vertical_align_shift, SkiaParagraphGlyph,
-    SkiaShapedParagraph,
+    build_paragraph_buffer_with_axes, effective_paragraph_align, vertical_align_shift,
+    SkiaParagraphGlyph, SkiaShapedParagraph,
 };
+use crate::gpu::text_blob::compute_varied_advance_deltas;
 use crate::retained::paragraph_arena::SceneParagraph;
 use crate::text::CosmicTextEngine;
 use crate::text_cache::{
-    line_align_offset_logical, sanitize_font_size, sanitize_font_weight, wrap_width_from_rect,
+    line_align_offset_logical, line_height_for, sanitize_font_size, sanitize_font_weight,
+    wrap_width_from_rect,
 };
+
+#[inline]
+pub(super) fn apply_variation_attrs<'a>(
+    mut attrs: Attrs<'a>,
+    axes: &[NvFontVariationAxis],
+) -> Attrs<'a> {
+    const TAG_WGHT: u32 = u32::from_be_bytes(*b"wght");
+    const TAG_WDTH: u32 = u32::from_be_bytes(*b"wdth");
+    const TAG_ITAL: u32 = u32::from_be_bytes(*b"ital");
+    const TAG_SLNT: u32 = u32::from_be_bytes(*b"slnt");
+    for ax in axes {
+        if !ax.value.is_finite() { continue; }
+        match ax.tag {
+            TAG_WGHT => attrs = attrs.weight(Weight(ax.value.round().clamp(1.0, 1000.0) as u16)),
+            TAG_WDTH => {
+                let s = if ax.value <= 56.25 { Stretch::UltraCondensed }
+                    else if ax.value <= 68.75 { Stretch::ExtraCondensed }
+                    else if ax.value <= 81.25 { Stretch::Condensed }
+                    else if ax.value <= 93.75 { Stretch::SemiCondensed }
+                    else if ax.value <= 106.25 { Stretch::Normal }
+                    else if ax.value <= 118.75 { Stretch::SemiExpanded }
+                    else if ax.value <= 137.5 { Stretch::Expanded }
+                    else if ax.value <= 175.0 { Stretch::ExtraExpanded }
+                    else { Stretch::UltraExpanded };
+                attrs = attrs.stretch(s);
+            }
+            TAG_ITAL if ax.value >= 0.5 => attrs = attrs.style(Style::Italic),
+            TAG_SLNT if ax.value != 0.0 => attrs = attrs.style(Style::Oblique),
+            _ => {}
+        }
+    }
+    attrs
+}
+
+#[inline]
+fn effective_base_weight(run_weight: u16, axes: &[FontVariationAxis]) -> u16 {
+    for ax in axes {
+        if ax.tag == FontAxisTag::WGHT && ax.value.is_finite() {
+            return ax.value.round().clamp(1.0, 1000.0) as u16;
+        }
+    }
+    sanitize_font_weight(run_weight)
+}
+
+/// Computes adjusted `(x, w)` for each glyph on one visual line by adding Skia's exact varied
+/// horizontal advance delta (`varied_adv - base_adv`) whenever a glyph belongs to a run with
+/// non-empty OpenType variation axes. Returns the adjusted total line width.
+fn adjust_line_glyphs_for_variations<'a, F>(
+    engine: &CosmicTextEngine,
+    glyphs: &[cosmic_text::LayoutGlyph],
+    run_weight_and_axes: F,
+    out_xw: &mut Vec<(f32, f32)>,
+) -> f32
+where
+    F: Fn(usize) -> (u16, &'a [FontVariationAxis]),
+{
+    out_xw.clear();
+    out_xw.reserve(glyphs.len());
+    let mut glyph_ids: Vec<u16> = Vec::new();
+    let mut deltas: Vec<f32> = Vec::new();
+    let mut cum_delta = 0.0f32;
+    let mut max_right = 0.0f32;
+    let mut i = 0usize;
+    while i < glyphs.len() {
+        let run_idx = glyphs[i].metadata;
+        let face_id = glyphs[i].font_id;
+        let fs = glyphs[i].font_size;
+        let fs_bits = fs.to_bits();
+        let mut j = i + 1;
+        while j < glyphs.len()
+            && glyphs[j].metadata == run_idx
+            && glyphs[j].font_id == face_id
+            && glyphs[j].font_size.to_bits() == fs_bits
+        {
+            j += 1;
+        }
+        let (run_w, axes) = run_weight_and_axes(run_idx);
+        let computed = if !axes.is_empty() && fs.is_finite() && fs > 0.0 {
+            glyph_ids.clear();
+            glyph_ids.extend(glyphs[i..j].iter().map(|g| g.glyph_id));
+            compute_varied_advance_deltas(
+                engine,
+                face_id,
+                fs,
+                effective_base_weight(run_w, axes),
+                axes,
+                &glyph_ids,
+                &mut deltas,
+            )
+        } else {
+            false
+        };
+        for (k, g) in glyphs[i..j].iter().enumerate() {
+            let d = if computed { deltas.get(k).copied().unwrap_or(0.0) } else { 0.0 };
+            let nx = g.x + cum_delta;
+            let nw = (g.w + d).max(0.0);
+            cum_delta += d;
+            max_right = max_right.max(nx + nw);
+            out_xw.push((nx, nw));
+        }
+        i = j;
+    }
+    max_right
+}
 
 /// Appends background, underline, strikethrough, and focus rects for one laid-out visual line.
 #[allow(clippy::too_many_arguments)]
 fn collect_line_span_rects(
-    glyphs: &[cosmic_text::LayoutGlyph], para: &SceneParagraph,
+    glyphs: &[cosmic_text::LayoutGlyph], adj_xw: Option<&[(f32, f32)]>, para: &SceneParagraph,
     align_x: f32, line_top: f32, line_y: f32, line_height: f32,
     bg_rects: &mut Vec<(LayoutRect, ColorRgba)>,
     decor_rects: &mut Vec<(LayoutRect, ColorRgba)>,
@@ -27,13 +137,15 @@ fn collect_line_span_rects(
     while i < glyphs.len() {
         let run_idx = glyphs[i].metadata;
         let Some(run) = para.runs.get(run_idx) else { i += 1; continue; };
-        let mut x0 = align_x + glyphs[i].x;
-        let mut x1 = x0 + glyphs[i].w.max(0.0);
+        let (gx_i, gw_i) = adj_xw.and_then(|s| s.get(i).copied()).unwrap_or((glyphs[i].x, glyphs[i].w.max(0.0)));
+        let mut x0 = align_x + gx_i;
+        let mut x1 = x0 + gw_i;
         let mut j = i + 1;
         while j < glyphs.len() && glyphs[j].metadata == run_idx {
-            let gx0 = align_x + glyphs[j].x;
+            let (gx_j, gw_j) = adj_xw.and_then(|s| s.get(j).copied()).unwrap_or((glyphs[j].x, glyphs[j].w.max(0.0)));
+            let gx0 = align_x + gx_j;
             x0 = x0.min(gx0);
-            x1 = x1.max(gx0 + glyphs[j].w.max(0.0));
+            x1 = x1.max(gx0 + gw_j);
             j += 1;
         }
         let seg_w = x1 - x0;
@@ -65,6 +177,92 @@ fn collect_line_span_rects(
 }
 
 impl CosmicTextEngine {
+    /// Measures a paragraph buffer that carries OpenType font variations, reconciling glyph
+    /// advances via Skia's varied `Typeface` so box widths and line wrapping match painted glyphs.
+    pub(super) fn measure_varied_paragraph_buffer(
+        &self,
+        view: &NvTextParagraphView,
+        buffer: &cosmic_text::Buffer,
+        norm_mw: Option<f32>,
+    ) -> (f32, f32) {
+        let text = paragraph_text_str(view);
+        let runs = paragraph_runs(view);
+        let mut flat_axes: Vec<FontVariationAxis> = Vec::new();
+        let mut run_ranges: Vec<(usize, usize)> = Vec::with_capacity(runs.len());
+        for r in runs {
+            let start = flat_axes.len();
+            for ax in paragraph_run_variations(view, r) {
+                if let Some(tag) = FontAxisTag::from_be_u32(ax.tag)
+                    && let Some(axis) = FontVariationAxis::new(tag, ax.value)
+                {
+                    flat_axes.push(axis);
+                }
+            }
+            run_ranges.push((start, flat_axes.len()));
+        }
+        let lookup = |idx: usize| -> (u16, &[FontVariationAxis]) {
+            let w = runs.get(idx).map_or(400, |r| r.font_weight);
+            let slice = run_ranges
+                .get(idx)
+                .and_then(|&(s, e)| flat_axes.get(s..e))
+                .unwrap_or(&[]);
+            (w, slice)
+        };
+        let mut adj_xw = Vec::new();
+        let mut max_line_w = 0.0f32;
+        let mut max_base_w = 0.0f32;
+        let mut total_h = 0.0f32;
+        let mut line_count = 0usize;
+        for layout_run in buffer.layout_runs() {
+            if view.max_lines > 0 && line_count >= view.max_lines as usize { break; }
+            if layout_run.line_w.is_finite() { max_base_w = max_base_w.max(layout_run.line_w); }
+            let adj_w = adjust_line_glyphs_for_variations(self, layout_run.glyphs, lookup, &mut adj_xw);
+            let line_w = if adj_w.is_finite() && adj_w > 0.0 { adj_w } else { layout_run.line_w };
+            if line_w.is_finite() { max_line_w = max_line_w.max(line_w); }
+            let bottom = layout_run.line_top + layout_run.line_height;
+            if bottom.is_finite() { total_h = total_h.max(bottom); }
+            line_count += 1;
+        }
+        // If `wdth` widened the text past a definite `max_width`, re-shape once with an adjusted
+        // wrap budget so multi-line wrapping height reflects the varied glyph width.
+        if let Some(mw) = norm_mw
+            && max_base_w > 0.0
+            && max_line_w > mw + 1.0
+        {
+            let ratio = (max_line_w / max_base_w).clamp(1.0, 4.0);
+            let tight_mw = (mw / ratio).max(1.0);
+            let rebuf = {
+                let mut fs = self.lock_font_system();
+                super::build_paragraph_buffer(&mut fs, view, Some(tight_mw))
+            };
+            if let Some(rebuf) = rebuf {
+                max_line_w = 0.0;
+                total_h = 0.0;
+                line_count = 0;
+                for layout_run in rebuf.layout_runs() {
+                    if view.max_lines > 0 && line_count >= view.max_lines as usize { break; }
+                    let adj_w = adjust_line_glyphs_for_variations(self, layout_run.glyphs, lookup, &mut adj_xw);
+                    if adj_w.is_finite() { max_line_w = max_line_w.max(adj_w); }
+                    let bottom = layout_run.line_top + layout_run.line_height;
+                    if bottom.is_finite() { total_h = total_h.max(bottom); }
+                    line_count += 1;
+                }
+            }
+        }
+        let fallback_lh = run_line_height_points(&runs[0])
+            .unwrap_or_else(|| line_height_for(sanitize_font_size(runs[0].font_size)));
+        if line_count == 0 {
+            let explicit_lines = text.split('\n').count().max(1) as f32;
+            return (1.0, (explicit_lines * fallback_lh).ceil());
+        }
+        let ceiled_w = (max_line_w + 1.0).ceil().max(1.0);
+        let final_w = match norm_mw {
+            Some(mw) => ceiled_w.min(mw),
+            None => ceiled_w,
+        };
+        (final_w, total_h.max(fallback_lh).ceil())
+    }
+
     /// Shapes a multi-run [`SceneParagraph`] into per-color logical glyphs and decoration/highlight
     /// rectangles for Skia `TextBlob` assembly.
     pub fn shape_paragraph_for_skia(&self, para: &SceneParagraph, box_width: f32, out: &mut SkiaShapedParagraph) -> bool {
@@ -75,23 +273,59 @@ impl CosmicTextEngine {
         let view = para.as_view();
         let wrap_w = wrap_width_from_rect(box_width);
         let align = effective_paragraph_align(para.span.text_align, para.span.base_direction);
-        let mut font_system = self.lock_font_system();
-        let Some(buffer) = build_paragraph_buffer(&mut font_system, &view, wrap_w) else { return true; };
+        let has_variations = !para.variations.is_empty();
+        let abi_axes: Vec<NvFontVariationAxis> = if has_variations {
+            para.variations
+                .iter()
+                .map(|ax| NvFontVariationAxis { tag: ax.tag.to_be_u32(), value: ax.value })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let buffer = {
+            let mut font_system = self.lock_font_system();
+            build_paragraph_buffer_with_axes(&mut font_system, &view, wrap_w, |idx| {
+                if !has_variations {
+                    return &[];
+                }
+                let Some(&(start, len)) = para.run_variations.get(idx) else {
+                    return &[];
+                };
+                let s = start as usize;
+                let e = s.saturating_add(usize::from(len));
+                abi_axes.get(s..e).unwrap_or(&[])
+            })
+        };
+        let Some(buffer) = buffer else { return true; };
 
+        let mut adj_xw: Vec<(f32, f32)> = Vec::new();
         for (line_idx, layout_run) in buffer.layout_runs().enumerate() {
             if view.max_lines > 0 && line_idx >= view.max_lines as usize { break; }
-            let align_x = line_align_offset_logical(align, box_width, layout_run.line_w);
+            let line_w = if has_variations {
+                let w = adjust_line_glyphs_for_variations(
+                    self,
+                    layout_run.glyphs,
+                    |idx| (para.runs.get(idx).map_or(400, |r| r.font_weight), para.run_variations(idx)),
+                    &mut adj_xw,
+                );
+                if w.is_finite() && w > 0.0 { w } else { layout_run.line_w }
+            } else {
+                layout_run.line_w
+            };
+            let adj_slice = has_variations.then_some(adj_xw.as_slice());
+            let align_x = line_align_offset_logical(align, box_width, line_w);
             collect_line_span_rects(
-                layout_run.glyphs, para, align_x, layout_run.line_top, layout_run.line_y, layout_run.line_height,
+                layout_run.glyphs, adj_slice, para, align_x, layout_run.line_top, layout_run.line_y, layout_run.line_height,
                 &mut out.bg_rects, &mut out.decor_rects, &mut out.focus_rects,
             );
-            for glyph in layout_run.glyphs {
+            for (g_idx, glyph) in layout_run.glyphs.iter().enumerate() {
                 let Some(run) = para.runs.get(glyph.metadata) else { continue; };
                 if run.run_flags.contains(TextRunFlags::HIDDEN) { continue; }
                 let color = ColorRgba::from_u32(run.color);
                 if color.a == 0 { continue; }
                 let vshift = vertical_align_shift(run.vertical_align, sanitize_font_size(run.font_size));
-                let gx = align_x + glyph.x + glyph.font_size * glyph.x_offset;
+                let base_x = adj_slice.and_then(|s| s.get(g_idx).map(|&(x, _)| x)).unwrap_or(glyph.x);
+                let gx = align_x + base_x + glyph.font_size * glyph.x_offset;
                 let gy = layout_run.line_y + vshift + glyph.y - glyph.font_size * glyph.y_offset;
                 if gx.is_finite() && gy.is_finite() && glyph.font_size.is_finite() {
                     out.glyphs.push(SkiaParagraphGlyph {
@@ -103,5 +337,132 @@ impl CosmicTextEngine {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod variation_shaping_tests {
+    use super::*;
+    use nativeview_abi::{
+        ArenaOffset, ByteLen, NodeId, NvParagraphSpan, NvStrSlice, NvTextRun, ParagraphRunCount,
+        ParagraphRunIndex, NV_BASE_DIR_AUTO, NV_LINE_HEIGHT_AUTO, NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+    };
+
+    #[test]
+    fn variable_font_measure_and_shape_widen_without_glyph_overlap() {
+        let path = "/System/Library/Fonts/Supplemental/Skia.ttf";
+        let Ok(bytes) = std::fs::read(path) else {
+            return;
+        };
+        let mut db = cosmic_text::fontdb::Database::new();
+        db.load_font_data(bytes);
+        let engine = CosmicTextEngine::with_locale_and_db("en-US", db);
+        let text = "NativeView";
+        let family = "Skia";
+        let make_run = |fv_id: u32, var_len: u16| NvTextRun {
+            text_off: ArenaOffset::ZERO,
+            text_len: ByteLen(text.len() as u32),
+            node_id: NodeId::ROOT,
+            color: 0xFFFF_FFFF,
+            background: 0,
+            font_size: 32.0,
+            letter_spacing: 0.0,
+            line_height: 0.0,
+            font_family_off: ArenaOffset::ZERO,
+            font_family_len: ByteLen(family.len() as u32),
+            font_weight: 400,
+            line_height_unit: NV_LINE_HEIGHT_AUTO,
+            font_style: 0,
+            text_decoration: 0,
+            vertical_align: 0,
+            run_flags: TextRunFlags::EMPTY,
+            _reserved: 0,
+            font_variations: fv_id,
+            font_var_off: 0,
+            font_var_len: var_len,
+        };
+        let narrow_axes = [
+            NvFontVariationAxis { tag: FontAxisTag::WGHT.to_be_u32(), value: 1.0 },
+            NvFontVariationAxis { tag: FontAxisTag::WDTH.to_be_u32(), value: 0.7 },
+        ];
+        let wide_axes = [
+            NvFontVariationAxis { tag: FontAxisTag::WGHT.to_be_u32(), value: 2.5 },
+            NvFontVariationAxis { tag: FontAxisTag::WDTH.to_be_u32(), value: 1.25 },
+        ];
+        let run_n = make_run(1, 2);
+        let run_w = make_run(2, 2);
+        let view_for = |r: &NvTextRun, axes: &[NvFontVariationAxis]| NvTextParagraphView {
+            max_lines: 0,
+            run_count: 1,
+            text_align: 0,
+            white_space: 0,
+            word_break: 0,
+            overflow_wrap: 0,
+            base_direction: NV_BASE_DIR_AUTO,
+            flags: NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+            _reserved: 0,
+            text: NvStrSlice::from_str(text),
+            font_families_slab: NvStrSlice::from_str(family),
+            runs: r,
+            variations: axes.as_ptr(),
+            variation_count: axes.len() as u32,
+            _var_pad: 0,
+        };
+        let v_narrow = view_for(&run_n, &narrow_axes);
+        let v_wide = view_for(&run_w, &wide_axes);
+        assert_eq!(nativeview_layout::single_run_text_style(&v_wide, &run_w).font_variations.raw(), 2);
+
+        let (w_narrow, _) = engine.measure_paragraph_view(&v_narrow, None);
+        let (w_wide, _) = engine.measure_paragraph_view(&v_wide, None);
+        assert!(
+            w_wide > w_narrow + 5.0,
+            "measure_paragraph_view must reflect wdth/wght axes: narrow={w_narrow}, wide={w_wide}"
+        );
+
+        let make_para = |r: NvTextRun, axes: &[NvFontVariationAxis]| SceneParagraph {
+            runs: vec![r],
+            text: text.to_owned(),
+            families: family.to_owned(),
+            span: NvParagraphSpan {
+                owner_node_id: NodeId::ROOT,
+                text_off: ArenaOffset::ZERO,
+                text_len: ByteLen(text.len() as u32),
+                run_off: ParagraphRunIndex::ZERO,
+                run_len: ParagraphRunCount(1),
+                max_lines: 0,
+                text_align: 0,
+                white_space: 0,
+                word_break: 0,
+                overflow_wrap: 0,
+                base_direction: NV_BASE_DIR_AUTO,
+                flags: NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+                _reserved: 0,
+            },
+            variations: axes
+                .iter()
+                .map(|a| {
+                    let tag = FontAxisTag::from_be_u32(a.tag).expect("valid ASCII tag");
+                    FontVariationAxis::new(tag, a.value).expect("finite axis value")
+                })
+                .collect(),
+            run_variations: vec![(0, axes.len() as u16)],
+            ..SceneParagraph::default()
+        };
+        let mut shaped_n = SkiaShapedParagraph::default();
+        let mut shaped_w = SkiaShapedParagraph::default();
+        assert!(engine.shape_paragraph_for_skia(&make_para(run_n, &narrow_axes), 1000.0, &mut shaped_n));
+        assert!(engine.shape_paragraph_for_skia(&make_para(run_w, &wide_axes), 1000.0, &mut shaped_w));
+        assert!(shaped_w.glyphs.len() >= 5);
+        let span_n = shaped_n.glyphs.last().expect("narrow last").x
+            - shaped_n.glyphs.first().expect("narrow first").x;
+        let span_w = shaped_w.glyphs.last().expect("wide last").x
+            - shaped_w.glyphs.first().expect("wide first").x;
+        assert!(
+            span_w > span_n + 5.0,
+            "shape_paragraph_for_skia must widen glyph positions: narrow={span_n}, wide={span_w}"
+        );
+        for pair in shaped_w.glyphs.windows(2) {
+            assert!(pair[1].x >= pair[0].x, "glyphs must not overlap backwards: {pair:?}");
+        }
     }
 }

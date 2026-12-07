@@ -32,7 +32,7 @@ use crate::sync::CompositorStackingStyleSource;
 /// to children, used to stop-prune subtree repaints whenever a descendant overrides all changed fields.
 #[inline]
 pub fn compute_inherit_hash(text: ResolvedChunkText, effective_hidden: bool, is_rtl: bool) -> u64 {
-    let mut bytes = [0u8; 16];
+    let mut bytes = [0u8; 20];
     bytes[0..2].copy_from_slice(&text.font_weight.to_le_bytes());
     bytes[2] = normalize_text_align(text.text_align) as u8;
     bytes[3] = u8::from(effective_hidden);
@@ -40,6 +40,7 @@ pub fn compute_inherit_hash(text: ResolvedChunkText, effective_hidden: bool, is_
     let font_size_bits = canonical_f32(text.font_size).to_bits();
     bytes[8..12].copy_from_slice(&font_size_bits.to_le_bytes());
     bytes[12] = u8::from(is_rtl);
+    bytes[16..20].copy_from_slice(&text.font_variations.raw().to_le_bytes());
     xxh64(&bytes, 0)
 }
 

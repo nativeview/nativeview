@@ -118,11 +118,25 @@ const _: () = {
     );
 };
 
-/// One styled UTF-8 text run inside a compiled paragraph (48 bytes, `align = 4`, zero pointers,
+/// One OpenType variable-font axis coordinate `(tag, value)` (8 bytes, `align = 4`, zero padding),
+/// borrowed in [`NvTextParagraphView::variations`].
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
+#[nativeview_abi(size = 8)]
+pub struct NvFontVariationAxis {
+    /// Big-endian 4-byte ASCII OpenType axis tag (e.g. `0x7767_6874` for `"wght"`).
+    #[nativeview_abi(offset = 0)]
+    pub tag: u32,
+    /// Finite OpenType axis coordinate value.
+    #[nativeview_abi(offset = 4)]
+    pub value: f32,
+}
+
+/// One styled UTF-8 text run inside a compiled paragraph (56 bytes, `align = 4`, zero pointers,
 /// zero padding).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
-#[nativeview_abi(size = 48)]
+#[nativeview_abi(size = 56)]
 pub struct NvTextRun {
     /// UTF-8 byte offset within paragraph text.
     #[nativeview_abi(offset = 0, c_type = "NvArenaOffset")]
@@ -175,6 +189,15 @@ pub struct NvTextRun {
     /// Must be `0`.
     #[nativeview_abi(offset = 47)]
     pub _reserved: u8,
+    /// Resolved inherited `nv.res.font_variations` `ResourceId` (`0` = normal/none).
+    #[nativeview_abi(offset = 48)]
+    pub font_variations: u32,
+    /// Start element index into [`NvTextParagraphView::variations`] (`0` when `font_var_len == 0`).
+    #[nativeview_abi(offset = 52)]
+    pub font_var_off: u16,
+    /// Number of [`NvFontVariationAxis`] elements in [`NvTextParagraphView::variations`].
+    #[nativeview_abi(offset = 54)]
+    pub font_var_len: u16,
 }
 
 /// Compact published descriptor for one compiled paragraph root (32 bytes, `align = 4`, zero
@@ -225,7 +248,7 @@ pub struct NvParagraphSpan {
 }
 
 /// Borrowed paragraph view handed to `NvRuntimeMeasureParagraphFn` /
-/// `NvRuntimeHitTestParagraphFn` (56 B on 64-bit, 36 B on 32-bit, zero padding).
+/// `NvRuntimeHitTestParagraphFn` (72 B on 64-bit, 48 B on 32-bit, zero padding).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NvAbi)]
 pub struct NvTextParagraphView {
@@ -262,4 +285,11 @@ pub struct NvTextParagraphView {
     pub font_families_slab: NvStrSlice,
     /// Borrowed slice of `run_count` [`NvTextRun`] entries.
     pub runs: *const NvTextRun,
+    /// Borrowed flat slice of `variation_count` [`NvFontVariationAxis`] entries referenced by
+    /// `NvTextRun::font_var_{off,len}` (null when `variation_count == 0`).
+    pub variations: *const NvFontVariationAxis,
+    /// Element count of `variations`.
+    pub variation_count: u32,
+    /// Must be `0`.
+    pub _var_pad: u32,
 }

@@ -10,7 +10,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::{Key, NamedKey};
 use winit::window::WindowId;
 
-use crate::host_bridge::DesktopCloseAction;
+use crate::host_bridge::{chrome_hit_to_scene_command, DesktopCloseAction};
 use crate::multi_window::{SurfaceWindow, WindowPresenter};
 use crate::physical_size::{apply_physical_size, scale_change_extent, Extent, ScaleReconcile};
 use crate::pointer::pointer_btn_code;
@@ -260,6 +260,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             } => {
                 self.flush_pending_input(window_id, true);
                 let mut reschedule = false;
+                let mut chrome_cmd = None;
                 {
                     let Some(sw) = self.windows.get_mut(&window_id) else {
                         return;
@@ -272,24 +273,30 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                         return;
                     }
                     let (x, y) = sw.session.cursor_logical();
-                    let mods = sw.modifiers;
-                    match sw.session.handle_pointer_down_logical(
-                        x,
-                        y,
-                        pointer_btn_code(button),
-                        mods,
-                    ) {
-                        Ok(true) => {
-                            let (_, exhausted) = Self::pump_window_async(sw, false);
-                            reschedule = exhausted;
-                            sw.sync_ime_state();
-                            sw.sync_cursor_state();
-                            sw.sync_a11y_state(false);
-                            sw.request_redraw();
-                        }
-                        Ok(false) => sw.sync_cursor_state(),
-                        Err(err) => eprintln!("[nativeview-backend-skia-desktop] pointer down error: {err}"),
+                    let btn = pointer_btn_code(button);
+                    if btn == 0 {
+                        let hit = self.host_services.classify_chrome_hit(sw.surface_id, x, y);
+                        chrome_cmd = chrome_hit_to_scene_command(sw.surface_id, hit);
                     }
+                    if chrome_cmd.is_none() {
+                        let mods = sw.modifiers;
+                        match sw.session.handle_pointer_down_logical(x, y, btn, mods) {
+                            Ok(true) => {
+                                let (_, exhausted) = Self::pump_window_async(sw, false);
+                                reschedule = exhausted;
+                                sw.sync_ime_state();
+                                sw.sync_cursor_state();
+                                sw.sync_a11y_state(false);
+                                sw.request_redraw();
+                            }
+                            Ok(false) => sw.sync_cursor_state(),
+                            Err(err) => eprintln!("[nativeview-backend-skia-desktop] pointer down error: {err}"),
+                        }
+                    }
+                }
+                if let Some(cmd) = chrome_cmd {
+                    self.apply_scene_command(event_loop, cmd);
+                    return;
                 }
                 if reschedule {
                     self.host_services.request_frame_wake();

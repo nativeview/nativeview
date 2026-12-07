@@ -2,7 +2,7 @@
 //! strict visual-bounds per-run hit-testing (never clamping trailing whitespace).
 
 use nativeview_abi::{
-    NodeId, NvTextParagraphView, NvTextRun, TextRunFlags, NV_LINE_HEIGHT_AUTO,
+    NodeId, NvFontVariationAxis, NvTextParagraphView, NvTextRun, TextRunFlags, NV_LINE_HEIGHT_AUTO,
     NV_LINE_HEIGHT_PERCENT,
 };
 use nativeview_store::{Length, NodeStore, Rgba};
@@ -33,6 +33,28 @@ pub fn paragraph_runs(view: &NvTextParagraphView) -> &[NvTextRun] {
     // SAFETY: `NvTextParagraphView::runs` points to `run_count` initialized `NvTextRun` values
     // borrowed for the lifetime of `view`.
     unsafe { core::slice::from_raw_parts(view.runs, view.run_count as usize) }
+}
+
+/// Safely extracts `run`'s OpenType variable-font axes from `view.variations` (`&[]` if none or
+/// out of bounds).
+#[inline]
+pub fn paragraph_run_variations<'a>(
+    view: &'a NvTextParagraphView,
+    run: &NvTextRun,
+) -> &'a [NvFontVariationAxis] {
+    if view.variations.is_null() || view.variation_count == 0 || run.font_var_len == 0 {
+        return &[];
+    }
+    let start = usize::from(run.font_var_off);
+    let len = usize::from(run.font_var_len);
+    let Some(end) = start.checked_add(len) else {
+        return &[];
+    };
+    if end > view.variation_count as usize {
+        return &[];
+    }
+    // SAFETY: Bounds `[start..end]` checked against `view.variation_count` above.
+    unsafe { core::slice::from_raw_parts(view.variations.add(start), len) }
 }
 
 /// Safely extracts `run`'s font family string from `view.font_families_slab` (`""` = default).
@@ -128,7 +150,7 @@ pub fn single_run_text_style<'a>(
         text_decoration: TextDecoration::from_bits_truncate(run.text_decoration),
         vertical_align: VerticalAlign::from_word(u32::from(run.vertical_align)),
         max_lines: view.max_lines,
-        font_variations: nativeview_store::ResourceId::NONE,
+        font_variations: nativeview_store::ResourceId(run.font_variations),
     }
 }
 

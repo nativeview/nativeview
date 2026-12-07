@@ -107,9 +107,9 @@ pub use text_metrics::{
 pub use paragraph::{InheritedText, ParagraphStore};
 pub use paragraph::measure::{
     default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
-    heuristic_paragraph_run_bounds, paragraph_runs, paragraph_text_str, paragraph_wraps,
-    run_font_family, run_line_height_points, run_text_slice, sanitize_run_font_size,
-    single_run_text_style,
+    heuristic_paragraph_run_bounds, paragraph_run_variations, paragraph_runs, paragraph_text_str,
+    paragraph_wraps, run_font_family, run_line_height_points, run_text_slice,
+    sanitize_run_font_size, single_run_text_style,
 };
 pub use nativeview_abi::FocusMove;
 pub use nativeview_engine::LayoutRect;

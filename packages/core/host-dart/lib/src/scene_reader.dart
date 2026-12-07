@@ -56,8 +56,8 @@ const int scrollOffsetWords = 3;
 /// `u32` words per `NvParagraphSpan` (32 bytes).
 const int paragraphSpanWords = 8;
 
-/// `u32` words per `NvTextRun` (48 bytes).
-const int textRunWords = 12;
+/// `u32` words per `NvTextRun` (56 bytes).
+const int textRunWords = 14;
 
 /// Sentinel in `node_to_paragraph` meaning the node is not a paragraph root.
 const int paragraphNone = 0xFFFFFFFF;
@@ -393,6 +393,7 @@ final class SceneReader {
       textDecoration: w11 & 0xFF,
       verticalAlign: (w11 >>> 8) & 0xFF,
       runFlags: (w11 >>> 16) & 0xFF,
+      fontVariations: _paragraphRuns[b + 12],
     );
   }
 

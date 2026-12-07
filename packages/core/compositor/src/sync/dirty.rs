@@ -10,7 +10,7 @@ use nativeview_layout::{
 };
 use nativeview_store::{ChangeSet, NodeId, NvTable, ResourceId};
 use nativeview_tables::semantics::is_subtree_closed_overlay;
-use nativeview_tables::tables::{Interaction, Position, TextContent, Visual};
+use nativeview_tables::tables::{Interaction, Position, TextContent, Typography, Visual};
 
 use super::CompositorStackingStyleSource;
 use crate::chunks::{NodeChunkMeta, ResolvedChunkText};
@@ -163,7 +163,7 @@ impl CompositorScene {
                 }
             };
 
-            for slot in [Visual::slot(), Interaction::slot()] {
+            for slot in [Visual::slot(), Interaction::slot(), Typography::slot()] {
                 env.store
                     .for_each_owner_referencing_resources(slot, res_changed, |id| {
                         if env.store.is_connected(id)

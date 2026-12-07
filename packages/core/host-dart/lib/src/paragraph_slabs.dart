@@ -78,6 +78,7 @@ final class TextRun {
     required this.textDecoration,
     required this.verticalAlign,
     required this.runFlags,
+    this.fontVariations = 0,
   });
 
   final int textOff;
@@ -96,4 +97,5 @@ final class TextRun {
   final int textDecoration;
   final int verticalAlign;
   final int runFlags;
+  final int fontVariations;
 }

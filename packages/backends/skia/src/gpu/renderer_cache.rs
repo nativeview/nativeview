@@ -409,12 +409,13 @@ impl SkiaRendererCaches {
         face_id: cosmic_text::fontdb::ID,
         weight: u16,
     ) -> Option<Typeface> {
-        super::text_blob::resolve_typeface(
+        super::text_blob::resolve_typeface_with_variations(
             font_mgr,
             text_engine,
             &mut self.base_typefaces,
             face_id,
             weight,
+            &[],
             &mut self.stats.typeface_hits,
             &mut self.stats.typeface_misses,
         )

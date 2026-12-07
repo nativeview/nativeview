@@ -15,8 +15,7 @@ use nativeview_layout::{
 };
 use nativeview_store::NodeStore;
 use nativeview_tables::tables::{
-    resolve_inherited_font_variations, FontStyle, OverflowWrap, TextAlign, VerticalAlign,
-    WhiteSpace, WordBreak,
+    FontStyle, OverflowWrap, TextAlign, VerticalAlign, WhiteSpace, WordBreak,
 };
 
 use crate::chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
@@ -137,7 +136,8 @@ pub(crate) fn is_plain_single_run_paragraph(
         && (text_color_hooked || ColorRgba::from_u32(run.color) == resolved_text.text_color)
         && run.font_size.to_bits() == resolved_text.font_size.to_bits()
         && run.font_weight == resolved_text.font_weight
-        && resolve_inherited_font_variations(store, id).is_none()
+        && run.font_variations == 0
+        && resolved_text.font_variations.is_none()
         && normalize_text_align(TextAlign::from_word(u32::from(view.text_align)))
             == resolved_text.text_align
 }

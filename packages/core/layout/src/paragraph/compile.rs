@@ -2,14 +2,15 @@
 //! `StateRules` cascade application and split `layout_hash` / `paint_hash` computation.
 
 use nativeview_abi::{
-    ArenaOffset, ByteLen, NodeId, NvParagraphSpan, NvTextRun, ParagraphRunCount,
-    ParagraphRunIndex, TextRunFlags, Xxh64Hasher, xxh64, NV_BASE_DIR_AUTO, NV_BASE_DIR_LTR,
-    NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT, NV_LINE_HEIGHT_POINTS,
-    NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NV_PARAGRAPH_FLAG_MULTI_STYLE,
+    ArenaOffset, ByteLen, NodeId, NvFontVariationAxis, NvParagraphSpan, NvTextRun,
+    ParagraphRunCount, ParagraphRunIndex, TextRunFlags, Xxh64Hasher, xxh64, NV_BASE_DIR_AUTO,
+    NV_BASE_DIR_LTR, NV_BASE_DIR_RTL, NV_LINE_HEIGHT_AUTO, NV_LINE_HEIGHT_PERCENT,
+    NV_LINE_HEIGHT_POINTS, NV_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NV_PARAGRAPH_FLAG_MULTI_STYLE,
     NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
 };
 use nativeview_engine::InteractionTracker;
-use nativeview_store::{NodeStore, Rgba, Span};
+use nativeview_store::{NodeStore, ResourceId, Rgba, Span};
+use nativeview_tables::font_variation::FontVariations;
 use nativeview_tables::interaction::{CursorKind, visit_state_rules_in_cascade};
 use nativeview_tables::semantics::resolve_effective_visibility_hidden;
 use nativeview_tables::tables::{
@@ -75,6 +76,7 @@ impl ParagraphStore {
 
         let children = store.children(pid);
         let single_run_fast = children.is_empty();
+        self.scratch_variations.clear();
         let mut var_hasher = Xxh64Hasher::new(0x5041_5241_4656_4152);
         var_hasher.update(&root_style.font_variations.raw().to_le_bytes());
 
@@ -85,6 +87,12 @@ impl ParagraphStore {
                 .map_or(nativeview_store::StrSpan::EMPTY, |tc| tc.text_span());
             let mut flags = NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB;
             if !tc_span.is_empty() {
+                let (fv_off, fv_len) = push_run_variations(
+                    store,
+                    root_style.font_variations,
+                    &mut self.scratch_variations,
+                    &mut var_hasher,
+                );
                 let run = build_text_run(
                     0,
                     tc_span.len(),
@@ -93,6 +101,8 @@ impl ParagraphStore {
                     Rgba::TRANSPARENT,
                     false,
                     root_hidden_inline,
+                    fv_off,
+                    fv_len,
                 );
                 if run.text_decoration != 0 {
                     flags |= NV_PARAGRAPH_FLAG_MULTI_STYLE;
@@ -110,6 +120,12 @@ impl ParagraphStore {
                 if !own_text.is_empty() {
                     let off = self.scratch_text.len() as u32;
                     self.scratch_text.extend_from_slice(own_text.as_bytes());
+                    let (fv_off, fv_len) = push_run_variations(
+                        store,
+                        root_style.font_variations,
+                        &mut self.scratch_variations,
+                        &mut var_hasher,
+                    );
                     self.scratch_runs.push(build_text_run(
                         off,
                         own_text.len() as u32,
@@ -118,6 +134,8 @@ impl ParagraphStore {
                         Rgba::TRANSPARENT,
                         false,
                         root_hidden_inline,
+                        fv_off,
+                        fv_len,
                     ));
                 }
             }
@@ -211,6 +229,12 @@ impl ParagraphStore {
                     if !s.is_empty() {
                         let off = self.scratch_text.len() as u32;
                         self.scratch_text.extend_from_slice(s.as_bytes());
+                        let (fv_off, fv_len) = push_run_variations(
+                            store,
+                            frame.style.font_variations,
+                            &mut self.scratch_variations,
+                            &mut var_hasher,
+                        );
                         let run = build_text_run(
                             off,
                             s.len() as u32,
@@ -219,6 +243,8 @@ impl ParagraphStore {
                             frame.background,
                             frame.is_interactive,
                             frame.hidden,
+                            fv_off,
+                            fv_len,
                         );
                         if frame.is_interactive {
                             any_interactive = true;
@@ -226,7 +252,6 @@ impl ParagraphStore {
                         if run.background != 0 || run.text_decoration != 0 {
                             any_bg_or_dec = true;
                         }
-                        var_hasher.update(&frame.style.font_variations.raw().to_le_bytes());
                         self.scratch_runs.push(run);
                     }
                 }
@@ -321,6 +346,9 @@ impl ParagraphStore {
             } else {
                 self.text.replace(old_meta.text_span, &self.scratch_text)
             };
+            let new_var_span = self
+                .variations
+                .replace(old_meta.var_span, &self.scratch_variations);
             if !use_store_slab {
                 new_span.text_off = ArenaOffset(new_text_span.off());
                 new_span.text_len = ByteLen(new_text_span.len());
@@ -331,6 +359,7 @@ impl ParagraphStore {
             self.meta[su] = ParagraphMeta {
                 run_span: new_run_span,
                 text_span: new_text_span,
+                var_span: new_var_span,
                 layout_hash: new_layout_hash,
                 paint_hash: new_paint_hash,
                 base_style: parent_text,
@@ -344,6 +373,9 @@ impl ParagraphStore {
             } else {
                 self.text.replace(Span::EMPTY, &self.scratch_text)
             };
+            let new_var_span = self
+                .variations
+                .replace(Span::EMPTY, &self.scratch_variations);
             if !use_store_slab {
                 new_span.text_off = ArenaOffset(new_text_span.off());
                 new_span.text_len = ByteLen(new_text_span.len());
@@ -356,6 +388,7 @@ impl ParagraphStore {
             self.meta.push(ParagraphMeta {
                 run_span: new_run_span,
                 text_span: new_text_span,
+                var_span: new_var_span,
                 layout_hash: new_layout_hash,
                 paint_hash: new_paint_hash,
                 base_style: parent_text,
@@ -402,6 +435,37 @@ fn apply_root_interaction_state_rules(
     });
 }
 
+#[inline]
+fn push_run_variations(
+    store: &NodeStore,
+    fv_id: ResourceId,
+    scratch: &mut Vec<NvFontVariationAxis>,
+    var_hasher: &mut Xxh64Hasher,
+) -> (u16, u16) {
+    var_hasher.update(&fv_id.raw().to_le_bytes());
+    if fv_id.is_none() {
+        return (0, 0);
+    }
+    let Some(fv) = store.resource::<FontVariations>(fv_id) else {
+        return (0, 0);
+    };
+    if fv.is_empty() {
+        return (0, 0);
+    }
+    let Ok(start) = u16::try_from(scratch.len()) else {
+        return (0, 0);
+    };
+    let avail = usize::from(u16::MAX).saturating_sub(usize::from(start));
+    let len = fv.len().min(avail) as u16;
+    for ax in fv.iter().take(usize::from(len)) {
+        let tag = ax.tag.to_be_u32();
+        var_hasher.update_u32(tag);
+        var_hasher.update_u32(ax.value.to_bits());
+        scratch.push(NvFontVariationAxis { tag, value: ax.value });
+    }
+    (start, len)
+}
+
 #[allow(clippy::too_many_arguments)]
 #[inline]
 fn build_text_run(
@@ -412,6 +476,8 @@ fn build_text_run(
     background: Rgba,
     is_interactive: bool,
     hidden: bool,
+    font_var_off: u16,
+    font_var_len: u16,
 ) -> NvTextRun {
     let font_size = if style.font_size.is_finite() && style.font_size >= 0.0 {
         style.font_size
@@ -460,6 +526,9 @@ fn build_text_run(
         vertical_align: style.vertical_align as u8,
         run_flags,
         _reserved: 0,
+        font_variations: style.font_variations.raw(),
+        font_var_off,
+        font_var_len,
     }
 }
 

@@ -295,19 +295,28 @@ pub fn resolve_node_text_style<L: StoreLayoutEngine, H: CompositorFrameHooks>(
     style: &VisualSnapshot,
     parent_text: Option<ResolvedChunkText>,
 ) -> ResolvedChunkText {
-    let pt = parent_text
-        .map(|p| (p.font_weight, p.text_align, Rgba::from(p.text_color), p.font_size));
-    let (font_weight, align, color, font_size) = layout_scene.resolve_text_style_fields(
-        store,
-        id,
-        style,
-        pt,
-        frame_hooks.overrides_text_color(id),
-    );
+    let pt = parent_text.map(|p| {
+        (
+            p.font_weight,
+            p.text_align,
+            Rgba::from(p.text_color),
+            p.font_size,
+            p.font_variations,
+        )
+    });
+    let (font_weight, align, color, font_size, font_variations) =
+        layout_scene.resolve_text_style_fields(
+            store,
+            id,
+            style,
+            pt,
+            frame_hooks.overrides_text_color(id),
+        );
     ResolvedChunkText {
         font_weight,
         text_align: normalize_text_align(align),
         text_color: ColorRgba::from(color),
         font_size,
+        font_variations,
     }
 }

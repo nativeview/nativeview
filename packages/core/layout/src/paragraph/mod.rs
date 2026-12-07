@@ -7,7 +7,7 @@ pub mod measure;
 mod sync;
 
 use nativeview_abi::{
-    NodeId, NvParagraphSpan, NvStrSlice, NvTextParagraphView, NvTextRun,
+    NodeId, NvFontVariationAxis, NvParagraphSpan, NvStrSlice, NvTextParagraphView, NvTextRun,
     NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB, NV_PARAGRAPH_NONE,
 };
 use nativeview_store::{NodeStore, Rgba, Span, SpanPool};
@@ -45,6 +45,7 @@ pub(super) struct InlineDfsFrame {
 pub(super) struct ParagraphMeta {
     pub(super) run_span: Span<NvTextRun>,
     pub(super) text_span: Span<u8>,
+    pub(super) var_span: Span<NvFontVariationAxis>,
     pub(super) layout_hash: u64,
     pub(super) paint_hash: u64,
     pub(super) base_style: ResolvedTextStyle,
@@ -70,6 +71,8 @@ pub struct ParagraphStore {
     pub(super) runs: SpanPool<NvTextRun>,
     /// Pooled flat UTF-8 text slab (`NvSceneView::paragraph_text`).
     pub(super) text: SpanPool<u8>,
+    /// Pooled flat OpenType variation-axis slab for `NvTextParagraphView::variations`.
+    pub(super) variations: SpanPool<NvFontVariationAxis>,
     /// Per-sync delta outputs (cleared on next `sync_changes` / `sync_interaction_dirty`).
     pub(super) dirty_layout_paras: Vec<NodeId>,
     pub(super) dirty_paint_paras: Vec<NodeId>,
@@ -87,6 +90,7 @@ pub struct ParagraphStore {
     pub(super) created_epoch: u32,
     pub(super) scratch_text: Vec<u8>,
     pub(super) scratch_runs: Vec<NvTextRun>,
+    pub(super) scratch_variations: Vec<NvFontVariationAxis>,
     pub(super) dfs_stack: Vec<InlineDfsFrame>,
     pub(super) subtree_stack: Vec<NodeId>,
 }
@@ -106,6 +110,7 @@ impl ParagraphStore {
         self.meta.clear();
         self.runs = SpanPool::default();
         self.text = SpanPool::default();
+        self.variations = SpanPool::default();
         self.dirty_layout_paras.clear();
         self.dirty_paint_paras.clear();
         self.box_to_inline.clear();
@@ -121,6 +126,7 @@ impl ParagraphStore {
         self.created_epoch = 0;
         self.scratch_text.clear();
         self.scratch_runs.clear();
+        self.scratch_variations.clear();
         self.dfs_stack.clear();
         self.subtree_stack.clear();
     }
@@ -260,6 +266,7 @@ impl ParagraphStore {
         let text_bytes = self.span_text_bytes(store, span);
         let families = store.text_slab();
         let runs = self.runs.get(self.meta[slot as usize].run_span);
+        let vars = self.variations.get(self.meta[slot as usize].var_span);
         Some(NvTextParagraphView {
             max_lines: span.max_lines,
             run_count: runs.len() as u32,
@@ -279,6 +286,9 @@ impl ParagraphStore {
                 len: families.len(),
             },
             runs: nativeview_abi::slab_ptr(runs),
+            variations: nativeview_abi::slab_ptr(vars),
+            variation_count: vars.len() as u32,
+            _var_pad: 0,
         })
     }
 

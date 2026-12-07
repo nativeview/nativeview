@@ -163,6 +163,9 @@ class SceneReader {
         NvStrSlice{txt.empty() ? nullptr : reinterpret_cast<const uint8_t*>(txt.data()), txt.size()},
         NvStrSlice{text_.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text_.data()), text_.size()},
         runs.empty() ? nullptr : runs.data(),
+        nullptr,
+        0u,
+        0u,
     };
   }
 

@@ -42,6 +42,7 @@ export interface TextRun {
   readonly textDecoration: number;
   readonly verticalAlign: number;
   readonly runFlags: number;
+  readonly fontVariations: number;
 }
 
 export function decodeParagraphSpan(paras: DataView, slot: number): ParagraphSpan {
@@ -83,6 +84,7 @@ export function decodeParagraphRuns(paraRuns: DataView, runOff: number, runLen: 
       textDecoration: paraRuns.getUint8(at + RUN.textDecoration),
       verticalAlign: paraRuns.getUint8(at + RUN.verticalAlign),
       runFlags: paraRuns.getUint8(at + RUN.runFlags),
+      fontVariations: paraRuns.getUint32(at + RUN.fontVariations, true),
     });
   }
   return out;

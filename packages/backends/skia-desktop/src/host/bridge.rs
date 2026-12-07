@@ -38,6 +38,24 @@ pub const fn chrome_hit_to_resize_direction(hit: WindowChromeHit) -> Option<Resi
     }
 }
 
+/// Converts a primary-pointer frameless [`WindowChromeHit`] into a [`DesktopSceneCommand`]
+/// (`Caption` → [`DesktopSceneCommand::StartDragWindow`], resize edge/corner →
+/// [`DesktopSceneCommand::StartDragResizeWindow`]).
+#[inline]
+#[must_use]
+pub fn chrome_hit_to_scene_command(
+    surface_id: SurfaceId,
+    hit: WindowChromeHit,
+) -> Option<DesktopSceneCommand> {
+    if hit == WindowChromeHit::Caption {
+        Some(DesktopSceneCommand::StartDragWindow { surface_id })
+    } else if chrome_hit_to_resize_direction(hit).is_some() {
+        Some(DesktopSceneCommand::StartDragResizeWindow { surface_id, hit })
+    } else {
+        None
+    }
+}
+
 /// Converts a logical HiDPI scale factor to fixed-point `x100` (`u16`), defaulting to `100`.
 pub fn scale_to_x100(scale_factor: f32) -> u16 {
     if scale_factor.is_finite() && scale_factor > 0.0 {
@@ -347,6 +365,11 @@ pub trait DesktopHostBridge: Send + Sync {
     /// Returns the modal child surface blocking interaction on `surface_id`, if any.
     fn active_modal_blocker(&self, _surface_id: SurfaceId) -> Option<SurfaceId> {
         None
+    }
+
+    /// Classifies a logical primary-pointer press on `surface_id` for frameless chrome drag/resize.
+    fn classify_chrome_hit(&self, _surface_id: SurfaceId, _x: f32, _y: f32) -> WindowChromeHit {
+        WindowChromeHit::Client
     }
 
     /// Evaluates transient flyout dismissal on `Escape` or outside pointer press.
