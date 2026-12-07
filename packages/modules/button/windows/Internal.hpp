@@ -20,22 +20,12 @@ namespace nv::button_windows {
 
 class WinButtonComponent final : public nv::win::WinNativeViewComponent, public nv::win::WinNativeChildHook {
  public:
-#if defined(_WIN32)
-  struct FontKey {
-    std::string family;
-    LONG height = 0;
-    uint16_t weight = 0u;
-    bool valid = false;
-    friend bool operator==(const FontKey&, const FontKey&) noexcept = default;
-  };
-#endif
-
   struct Entry {
     nv::button::ButtonResolvedState state;
 #if defined(_WIN32)
     HWND hwnd = nullptr;
     HFONT font = nullptr;
-    FontKey font_key;
+    nv::win_child::FontKey font_key;
     std::string label_sent;
     bool enabled_sent = true;
     bool is_submit = false;

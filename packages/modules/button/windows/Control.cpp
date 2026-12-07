@@ -30,6 +30,7 @@ using nv::win::WinNativeSyncContext;
 using nv::win::WinNativeViewHandle;
 using nv::win::WinNodeVisual;
 using nv::win_child::BusyGuard;
+using nv::win_child::FontKey;
 using nv::win_child::to_colorref;
 
 host::Rgba shade_color(host::Rgba c, float mul) noexcept {

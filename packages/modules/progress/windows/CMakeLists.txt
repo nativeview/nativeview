@@ -14,7 +14,7 @@ endif()
 nv_define_desktop_component_module(
   TARGET nv_progress_windows ALIAS nv::progress_windows TOOLKIT WINDOWS
   SOURCES Component.cpp Control.cpp D2D.cpp LIBS nv::progress_cxx
-  WIN32_LIBS comctl32 user32 gdi32 d2d1
+  WIN32_LIBS comctl32 user32 gdi32 d2d1 uxtheme
 )
 
 option(NV_PROGRESS_WINDOWS_BUILD_TESTS "Build the nv_progress_windows test suite" ${PROJECT_IS_TOP_LEVEL})

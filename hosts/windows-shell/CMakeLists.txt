@@ -176,6 +176,7 @@ add_executable(nv_windows_shell_test
   tests/canvas_scroll.cpp
   tests/svg.cpp
   tests/components.cpp
+  tests/toggle_progress.cpp
   tests/parity.cpp
   tests/top_layer.cpp
   tests/direct_modules.cpp
@@ -212,10 +213,18 @@ endif()
 if(NOT TARGET nv::text_input_cxx)
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/text-input/cxx" "${CMAKE_BINARY_DIR}/nv_text_input_cxx")
 endif()
+if(NOT TARGET nv::toggle_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/toggle/cxx" "${CMAKE_BINARY_DIR}/nv_toggle_cxx")
+endif()
+if(NOT TARGET nv::progress_cxx)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/progress/cxx" "${CMAKE_BINARY_DIR}/nv_progress_cxx")
+endif()
 target_link_libraries(nv_windows_shell_test PRIVATE
   nv::backend_windows
   nv::image_cxx
   nv::text_input_cxx
+  nv::toggle_cxx
+  nv::progress_cxx
   nv::canvas_cxx
   nv::svg_cxx
   nv::host_test_support

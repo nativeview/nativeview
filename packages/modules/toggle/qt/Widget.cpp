@@ -1,4 +1,4 @@
-// `nv.toggle` Qt Widgets `NativeViewComponent` plugin (`QCheckBox` + child-deferral container).
+// `nv.toggle` Qt Widgets `NativeViewComponent` plugin (`QCheckBox` + focusable child-deferral container).
 #include <nv/toggle/qt/component.hpp>
 
 #include <nv/qt/paint.hpp>
@@ -13,10 +13,12 @@
 #include <QFocusEvent>
 #include <QFont>
 #include <QKeyEvent>
+#include <QPalette>
 #include <QPointer>
 #include <QSignalBlocker>
 #include <QString>
 #include <QWidget>
+#include <QtGlobal>
 
 #include <algorithm>
 #include <cmath>
@@ -37,9 +39,10 @@ using nv::qt_util::qss_rgba;
 using nv::toggle::ToggleResolvedState;
 
 QString checkbox_style_sheet(const ToggleResolvedState& s) {
-  QString css;
-  // Do NOT apply `Visual.opacity` in QSS: host `QGraphicsOpacityEffect` already applies it.
   QString base;
+  // Do NOT apply `Visual.opacity` in QSS: host `QGraphicsOpacityEffect` already applies it.
+  // Do NOT override `QCheckBox::indicator:checked` background-only (it erases the native checkmark
+  // glyph); `tint` is applied via `QPalette::Accent` on Qt 6.6+.
   if (s.visual_background.has_value()) {
     base += QStringLiteral(" background-color: %1;").arg(qss_rgba(*s.visual_background));
   }
@@ -54,23 +57,20 @@ QString checkbox_style_sheet(const ToggleResolvedState& s) {
   if (s.visual_border_radius.has_value()) {
     base += QStringLiteral(" border-radius: %1px;").arg(qss_px(*s.visual_border_radius));
   }
-  if (!base.isEmpty()) {
-    css += QStringLiteral("QCheckBox {") + base + QStringLiteral(" }");
-  }
-  if (s.tint.has_value()) {
-    const QString tint = qss_rgba(*s.tint);
-    css += QStringLiteral(" QCheckBox::indicator:checked { background-color: %1; border: 1px solid %1; }").arg(tint);
-  }
-  return css;
+  return base.isEmpty() ? QString() : (QStringLiteral("QCheckBox {") + base + QStringLiteral(" }"));
 }
 
 class NvCheckBox;
+class NvToggleContainer;
 
 struct ToggleWidgetEntry {
   QtHost* host = nullptr;
   uint32_t id = 0u;
   QPointer<QWidget> widget;
   QPointer<NvCheckBox> checkbox;
+  QPointer<NvToggleContainer> container;
+  QFont default_font;
+  QPalette default_palette;
   bool has_visual_children = false;
   bool synced = false;
   ToggleResolvedState state;
@@ -78,18 +78,23 @@ struct ToggleWidgetEntry {
 
 class NvCheckBox final : public QCheckBox {
  public:
-  explicit NvCheckBox(ToggleWidgetEntry* entry, QWidget* parent = nullptr) : QCheckBox(parent), entry_(entry) {
-    connect(this, &QCheckBox::toggled, this, [this](bool) {
-      if (entry_ == nullptr || entry_->host == nullptr || entry_->state.effective_disabled()) return;
-      QtHost* const host = entry_->host;
-      const uint32_t id = entry_->id;
-      (void)host->simulate_press(id);
-    });
-  }
+  explicit NvCheckBox(ToggleWidgetEntry* entry, QWidget* parent = nullptr) : QCheckBox(parent), entry_(entry) {}
 
   void detach() noexcept { entry_ = nullptr; }
 
  protected:
+  // Controlled check state: forward user activation to Rust (`simulate_press`) without mutating
+  // `isChecked()` locally; `sync_batch` is the single writer of `setChecked(...)`.
+  void nextCheckState() override {
+    const QPointer<NvCheckBox> self(this);
+    if (entry_ == nullptr || entry_->host == nullptr || entry_->state.effective_disabled()) return;
+    if (entry_->host->consume_raw_pointer_release()) return;
+    QtHost* const host = entry_->host;
+    const uint32_t id = entry_->id;
+    (void)host->simulate_press(id);
+    (void)self;
+  }
+
   void keyPressEvent(QKeyEvent* event) override {
     const QPointer<NvCheckBox> self(this);
     if (entry_ != nullptr && entry_->host != nullptr) {
@@ -144,6 +149,80 @@ class NvCheckBox final : public QCheckBox {
   ToggleWidgetEntry* entry_;
 };
 
+class NvToggleContainer final : public QWidget {
+ public:
+  explicit NvToggleContainer(ToggleWidgetEntry* entry, QWidget* parent = nullptr) : QWidget(parent), entry_(entry) {
+    setAttribute(Qt::WA_NoSystemBackground, true);
+    setAutoFillBackground(false);
+    setFocusPolicy(Qt::StrongFocus);
+  }
+
+  void detach() noexcept { entry_ = nullptr; }
+
+ protected:
+  void keyPressEvent(QKeyEvent* event) override {
+    const QPointer<NvToggleContainer> self(this);
+    if (entry_ != nullptr && entry_->host != nullptr) {
+      entry_->host->forward_native_key(entry_->id, NV_INTERACTION_EVENT_KEY_DOWN, *event, false);
+    }
+    if (self.isNull() || entry_ == nullptr) return;
+    const int k = event->key();
+    if (!event->isAutoRepeat() && (k == Qt::Key_Space || k == Qt::Key_Return || k == Qt::Key_Enter) &&
+        entry_->host != nullptr && !entry_->state.effective_disabled()) {
+      QtHost* const host = entry_->host;
+      const uint32_t id = entry_->id;
+      event->accept();
+      (void)host->simulate_press(id);
+      return;
+    }
+    QWidget::keyPressEvent(event);
+  }
+
+  void keyReleaseEvent(QKeyEvent* event) override {
+    const QPointer<NvToggleContainer> self(this);
+    if (entry_ != nullptr && entry_->host != nullptr) {
+      entry_->host->forward_native_key(entry_->id, NV_INTERACTION_EVENT_KEY_UP, *event, false);
+    }
+    if (self.isNull()) return;
+    QWidget::keyReleaseEvent(event);
+  }
+
+  void focusInEvent(QFocusEvent* event) override {
+    const QPointer<NvToggleContainer> self(this);
+    QWidget::focusInEvent(event);
+    if (self.isNull() || entry_ == nullptr) return;
+    if (entry_->host != nullptr) entry_->host->forward_native_focus(entry_->id, true);
+  }
+
+  void focusOutEvent(QFocusEvent* event) override {
+    const QPointer<NvToggleContainer> self(this);
+    QWidget::focusOutEvent(event);
+    if (self.isNull() || entry_ == nullptr) return;
+    if (entry_->host != nullptr) entry_->host->forward_native_focus(entry_->id, false);
+  }
+
+  void enterEvent(QEnterEvent* event) override {
+    const QPointer<NvToggleContainer> self(this);
+    if (entry_ != nullptr && entry_->host != nullptr) {
+      entry_->host->forward_native_hover(entry_->id, NV_INTERACTION_EVENT_POINTER_ENTER, event->position());
+    }
+    if (self.isNull()) return;
+    QWidget::enterEvent(event);
+  }
+
+  void leaveEvent(QEvent* event) override {
+    const QPointer<NvToggleContainer> self(this);
+    if (entry_ != nullptr && entry_->host != nullptr) {
+      entry_->host->forward_native_hover(entry_->id, NV_INTERACTION_EVENT_POINTER_LEAVE, QPointF());
+    }
+    if (self.isNull()) return;
+    QWidget::leaveEvent(event);
+  }
+
+ private:
+  ToggleWidgetEntry* entry_;
+};
+
 class QtWidgetToggleComponent final : public QtWidgetNativeViewComponent {
  public:
   ~QtWidgetToggleComponent() override { clear(); }
@@ -167,12 +246,13 @@ class QtWidgetToggleComponent final : public QtWidgetNativeViewComponent {
       entry->id = it.id;
       entry->has_visual_children = (host::tag_subtag(it.tag) & 1u) != 0u;
       if (entry->has_visual_children) {
-        auto* container = new QWidget(nullptr);
-        container->setAttribute(Qt::WA_NoSystemBackground, true);
-        container->setAutoFillBackground(false);
+        auto* container = new NvToggleContainer(entry.get(), nullptr);
+        entry->container = container;
         entry->widget = container;
       } else {
         auto* cb = new NvCheckBox(entry.get(), nullptr);
+        entry->default_font = cb->font();
+        entry->default_palette = cb->palette();
         entry->checkbox = cb;
         entry->widget = cb;
       }
@@ -209,16 +289,29 @@ class QtWidgetToggleComponent final : public QtWidgetNativeViewComponent {
           if (cb.isEnabled() != enabled) cb.setEnabled(enabled);
           const QString text = nv::qt::scene_string(e.state.label);
           if (cb.text() != text) cb.setText(text);
-          if (e.state.font_size.has_value() || e.state.font_weight.has_value()) {
-            QFont font = cb.font();
-            if (e.state.font_size.has_value()) {
-              font.setPixelSize(std::max(1, static_cast<int>(std::lround(*e.state.font_size))));
-            }
-            if (e.state.font_weight.has_value()) {
-              font.setWeight(static_cast<QFont::Weight>(std::clamp<int>(*e.state.font_weight, 100, 900)));
-            }
-            if (cb.font() != font) cb.setFont(font);
+
+          // Rebuild from `default_font` so cleared typography overrides reset cleanly.
+          QFont font = e.default_font;
+          if (!e.state.font_family.empty()) font.setFamily(nv::qt::scene_string(e.state.font_family));
+          if (e.state.font_size.has_value()) {
+            font.setPixelSize(std::max(1, static_cast<int>(std::lround(*e.state.font_size))));
           }
+          if (e.state.font_weight.has_value()) {
+            font.setWeight(static_cast<QFont::Weight>(std::clamp<int>(*e.state.font_weight, 100, 900)));
+          }
+          if (cb.font() != font) cb.setFont(font);
+
+          QPalette pal = e.default_palette;
+          if (e.state.tint.has_value()) {
+            const QColor accent = nv::qt::qcolor(e.state.tint->packed);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+            pal.setColor(QPalette::Accent, accent);
+#else
+            pal.setColor(QPalette::Highlight, accent);
+#endif
+          }
+          if (cb.palette() != pal) cb.setPalette(pal);
+
           const QString css = checkbox_style_sheet(e.state);
           if (cb.styleSheet() != css) cb.setStyleSheet(css);
         }
@@ -263,9 +356,9 @@ class QtWidgetToggleComponent final : public QtWidgetNativeViewComponent {
 
  private:
   static void detach_entry(ToggleWidgetEntry* e) noexcept {
-    if (e == nullptr || e->checkbox.isNull()) return;
-    e->checkbox->detach();
-    e->checkbox->disconnect(e->checkbox.data());
+    if (e == nullptr) return;
+    if (!e->checkbox.isNull()) e->checkbox->detach();
+    if (!e->container.isNull()) e->container->detach();
   }
 
   void teardown_entry(uint32_t id) {

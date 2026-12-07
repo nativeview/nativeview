@@ -27,6 +27,9 @@ struct ProgressResolvedState {
   [[nodiscard]] constexpr bool defer_to_children() const noexcept { return has_visual_children; }
   [[nodiscard]] constexpr bool indeterminate() const noexcept { return entry.indeterminate; }
   [[nodiscard]] constexpr bool has_timer_interval() const noexcept { return entry.has_timer_interval(); }
+  [[nodiscard]] constexpr bool is_timer_active_at(int64_t now_s) const noexcept {
+    return entry.is_timer_active_at(now_s);
+  }
   [[nodiscard]] constexpr bool has_visual_border() const noexcept {
     return visual_border_width.has_value() && *visual_border_width > 0.0f && visual_border_color.has_value() &&
            visual_border_color->a() > 0u;

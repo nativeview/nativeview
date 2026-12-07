@@ -22,6 +22,7 @@ namespace {
 
 using nv::progress::ProgressResolvedState;
 using nv::qt::NodeSemantics;
+using nv::qt::QtHost;
 using nv::qt::QtWidgetNativeViewComponent;
 using nv::qt::QtWidgetSyncContext;
 using nv::qt_util::qss_px;
@@ -56,10 +57,14 @@ QString progress_style_sheet(const ProgressResolvedState& s) {
 }
 
 struct ProgressWidgetEntry {
+  QtHost* host = nullptr;
+  uint32_t id = 0u;
   QPointer<QWidget> widget;
   QPointer<QProgressBar> bar;
   bool has_visual_children = false;
+  bool has_explicit_role = false;
   bool synced = false;
+  std::optional<float> last_frac;
   ProgressResolvedState state;
 };
 
@@ -71,17 +76,18 @@ class QtWidgetProgressComponent final : public QtWidgetNativeViewComponent {
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
   [[nodiscard]] bool watches_visual() const noexcept override { return true; }
-  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
 
   [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables&,
                                 uint32_t index) const noexcept override {
     return nv::progress::progress_subtag(scene, index);
   }
 
-  void mount_batch(QtWidgetSyncContext&, const host::SceneReader&, const host::SceneTables&,
+  void mount_batch(QtWidgetSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<QWidget*>> items, host::ResourceLookup) override {
     for (auto& it : items) {
       auto entry = std::make_unique<ProgressWidgetEntry>();
+      entry->host = ctx.host;
+      entry->id = it.id;
       entry->has_visual_children = (host::tag_subtag(it.tag) & 1u) != 0u;
       if (entry->has_visual_children) {
         auto* container = new QWidget(nullptr);
@@ -112,6 +118,7 @@ class QtWidgetProgressComponent final : public QtWidgetNativeViewComponent {
       const auto eit = entries_.find(it.id);
       if (eit == entries_.end() || !eit->second || eit->second->widget.isNull()) continue;
       ProgressWidgetEntry& e = *eit->second;
+      e.host = ctx.host;
       if (!nv::progress::resolve_progress_state(scene, tables, table, it.index, next)) continue;
 
       const bool changed = !e.synced || !(e.state == next);
@@ -119,6 +126,7 @@ class QtWidgetProgressComponent final : public QtWidgetNativeViewComponent {
       e.synced = true;
 
       const std::optional<float> frac = e.state.fraction_at(now_s);
+      e.last_frac = frac;
       if (!e.has_visual_children && !e.bar.isNull()) {
         QProgressBar& bar = *e.bar;
         if (frac.has_value()) {
@@ -135,29 +143,16 @@ class QtWidgetProgressComponent final : public QtWidgetNativeViewComponent {
       }
 
       if (ctx.host != nullptr) {
-        const auto a11y = nv::qt_util::read_explicit_a11y(scene, tables, it.index);
-        ctx.host->update_native_semantics(it.id, [&](NodeSemantics& s) {
-          if (!a11y.has_role) s.role = QAccessible::ProgressBar;
-          if (frac.has_value()) {
-            s.value_min = 0.0f;
-            s.value_max = 1.0f;
-            s.value_now = *frac;
-            s.busy = false;
-          } else {
-            s.value_min = NAN;
-            s.value_max = NAN;
-            s.value_now = NAN;
-            s.busy = true;
-          }
-        });
+        e.has_explicit_role = nv::qt_util::read_explicit_a11y(scene, tables, it.index).has_role;
+        nv::qt_util::push_progress_semantics(e.host, e.id, e.has_explicit_role, frac);
       }
     }
-    update_live_timer();
+    update_live_timer(now_s);
   }
 
   void unmount_batch(QtWidgetSyncContext&, std::span<host::UnmountItem<QWidget*>> items) override {
     for (const auto& it : items) entries_.erase(it.id);
-    update_live_timer();
+    update_live_timer(host::current_epoch_seconds());
   }
 
   void clear() noexcept override {
@@ -166,10 +161,10 @@ class QtWidgetProgressComponent final : public QtWidgetNativeViewComponent {
   }
 
  private:
-  void update_live_timer() {
+  void update_live_timer(int64_t now_s) {
     bool any = false;
     for (const auto& [_, e] : entries_) {
-      if (e && !e->has_visual_children && !e->bar.isNull() && e->state.has_timer_interval()) {
+      if (e && !e->has_visual_children && !e->bar.isNull() && e->state.is_timer_active_at(now_s)) {
         any = true;
         break;
       }
@@ -179,13 +174,18 @@ class QtWidgetProgressComponent final : public QtWidgetNativeViewComponent {
         timer_ = std::make_unique<QTimer>();
         timer_->setInterval(1000);
         QObject::connect(timer_.get(), &QTimer::timeout, [this] {
-          const int64_t now_s = host::current_epoch_seconds();
+          const int64_t tick_s = host::current_epoch_seconds();
           bool keep = false;
           for (auto& [_, e] : entries_) {
             if (!e || e->has_visual_children || e->bar.isNull() || !e->state.has_timer_interval()) continue;
-            const int step = e->state.step_1000_at(now_s);
+            const std::optional<float> frac = e->state.fraction_at(tick_s);
+            const int step = e->state.step_1000_at(tick_s);
             if (e->bar->value() != step) e->bar->setValue(step);
-            keep = true;
+            if (frac.has_value() && (!e->last_frac.has_value() || *e->last_frac != *frac)) {
+              e->last_frac = frac;
+              nv::qt_util::push_progress_semantics(e->host, e->id, e->has_explicit_role, frac);
+            }
+            if (e->state.is_timer_active_at(tick_s)) keep = true;
           }
           if (!keep && timer_) timer_->stop();
         });

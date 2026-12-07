@@ -67,6 +67,8 @@ std::string build_toggle_css_rule(const std::string& selector, const ToggleResol
 class GtkToggleComponent final : public GtkNativeViewComponent {
  public:
   struct Entry {
+    GtkToggleComponent* owner = nullptr;
+    std::shared_ptr<std::atomic<bool>> alive;
     NvGtkHost* host = nullptr;
     uint32_t id = 0u;
     GtkWidget* widget = nullptr;
@@ -80,7 +82,10 @@ class GtkToggleComponent final : public GtkNativeViewComponent {
 
   GtkToggleComponent() : instance_id_(g_next_instance_id.fetch_add(1u, std::memory_order_relaxed)) {}
 
-  ~GtkToggleComponent() override { clear(); }
+  ~GtkToggleComponent() override {
+    alive_->store(false, std::memory_order_release);
+    clear();
+  }
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_TOGGLE_KEY; }
   [[nodiscard]] bool owns_press(GtkWidget* const& widget) const noexcept override {
@@ -113,6 +118,8 @@ class GtkToggleComponent final : public GtkNativeViewComponent {
                       : GTK_WIDGET(g_object_new(GTK_TYPE_SWITCH, "accessible-role", role, nullptr));
 
       auto entry = std::make_unique<Entry>();
+      entry->owner = this;
+      entry->alive = alive_;
       entry->host = ctx.host;
       entry->id = it.id;
       entry->widget = widget;
@@ -148,16 +155,7 @@ class GtkToggleComponent final : public GtkNativeViewComponent {
       e.state = next;
       e.synced = true;
 
-      if (!e.has_visual_children && GTK_IS_SWITCH(e.widget)) {
-        GtkSwitch* sw = GTK_SWITCH(e.widget);
-        const gboolean want = e.state.checked ? TRUE : FALSE;
-        if (gtk_switch_get_active(sw) != want || gtk_switch_get_state(sw) != want) {
-          e.syncing = true;
-          gtk_switch_set_active(sw, want);
-          gtk_switch_set_state(sw, want);
-          e.syncing = false;
-        }
-      }
+      reconcile_switch_state(e);
 
       if (changed) {
         gtk_widget_set_sensitive(e.widget, e.state.effective_disabled() ? FALSE : TRUE);
@@ -191,7 +189,20 @@ class GtkToggleComponent final : public GtkNativeViewComponent {
   void clear() noexcept override { entries_.clear(css_, disconnect_entry); }
 
  private:
+  static void reconcile_switch_state(Entry& e) noexcept {
+    if (e.has_visual_children || e.widget == nullptr || !GTK_IS_SWITCH(e.widget)) return;
+    GtkSwitch* sw = GTK_SWITCH(e.widget);
+    const gboolean want = e.state.checked ? TRUE : FALSE;
+    if (gtk_switch_get_active(sw) != want || gtk_switch_get_state(sw) != want) {
+      e.syncing = true;
+      gtk_switch_set_active(sw, want);
+      gtk_switch_set_state(sw, want);
+      e.syncing = false;
+    }
+  }
+
   static void disconnect_entry(Entry& e) noexcept {
+    e.owner = nullptr;
     if (e.widget != nullptr) {
       if (e.state_set_handler != 0u) {
         g_signal_handler_disconnect(e.widget, e.state_set_handler);
@@ -206,15 +217,24 @@ class GtkToggleComponent final : public GtkNativeViewComponent {
 
   static gboolean on_state_set(GtkSwitch*, gboolean, gpointer data) {
     auto* e = static_cast<Entry*>(data);
-    if (e == nullptr || e->syncing || e->host == nullptr || e->state.effective_disabled()) return FALSE;
-    if (e->host->consume_raw_pointer_release()) return FALSE;
+    if (e == nullptr || e->syncing) return TRUE;
+    const auto comp_alive = e->alive;
+    GtkToggleComponent* const owner = e->owner;
     NvGtkHost* const host = e->host;
     const uint32_t id = e->id;
-    (void)host->simulate_press(id);
-    return FALSE;
+    if (host != nullptr && !e->state.effective_disabled() && !host->consume_raw_pointer_release()) {
+      (void)host->simulate_press(id);
+    }
+    if (comp_alive && comp_alive->load(std::memory_order_acquire) && owner != nullptr) {
+      if (Entry* cur = owner->entries_.find(id); cur != nullptr) {
+        reconcile_switch_state(*cur);
+      }
+    }
+    return TRUE;
   }
 
   uint32_t instance_id_ = 0u;
+  std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
   nv::gtk_util::ScopedCssStore css_;
   nv::gtk_util::NativeWidgetMap<Entry> entries_;
 };

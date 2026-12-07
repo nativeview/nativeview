@@ -164,6 +164,8 @@ class QtHost {
     (void)node_id;
     (void)focused;
   }
+  /// Consumes whether the immediately preceding raw pointer release already targeted a node.
+  virtual bool consume_raw_pointer_release() noexcept { return false; }
   virtual void forward_native_key(uint32_t node_id, NvInteractionEvent kind, const QKeyEvent& event, bool composing) {
     (void)node_id;
     (void)kind;

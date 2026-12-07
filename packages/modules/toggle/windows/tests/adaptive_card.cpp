@@ -375,9 +375,12 @@ void test_scene_table_decode_roundtrip_and_missing_defaults() {
   rows[1].table_set[0] = 1u;
   std::array<NvLayoutRect, 2> rects{};
 
-  std::array<uint32_t, 4> words{
-      (1u << 0u) | (1u << 2u), 0u, static_cast<uint32_t>(text_slab.size()), 0xFF59C734u,
-  };
+  std::array<uint32_t, NV_TABLE_TOGGLE_WORDS> words{};
+  words[NV_TABLE_TOGGLE_CHECKED.word] |= (1u << NV_TABLE_TOGGLE_CHECKED.shift);
+  words[NV_TABLE_TOGGLE_LABEL.word] = 0u;
+  words[NV_TABLE_TOGGLE_LABEL.word + 1u] = static_cast<uint32_t>(text_slab.size());
+  words[NV_TABLE_TOGGLE_TINT.word] |= (1u << NV_TABLE_TOGGLE_TINT.shift);
+  words[NV_TABLE_TOGGLE_TINT.val_word] = 0xFF59C734u;
   std::array<uint32_t, 1> owners{nv::host::make_node_id(1u, 0u)};
   std::array<uint32_t, 1> dir{0u};
   std::array<uint32_t, NV_ROW_INDEX_PAGE_LEN> page{};

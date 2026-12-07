@@ -23,6 +23,7 @@ namespace {
 
 using nv::progress::ProgressResolvedState;
 using nv::qt::NodeSemantics;
+using nv::qt::QtHost;
 using nv::qt::QtQuickNativeViewComponent;
 using nv::qt::QtQuickSyncContext;
 
@@ -45,6 +46,14 @@ class NvQtQuickProgressItem final : public QQuickPaintedItem {
 
   [[nodiscard]] bool has_timer_interval() const noexcept {
     return synced_ && !state_.defer_to_children() && state_.has_timer_interval();
+  }
+
+  [[nodiscard]] bool is_timer_active_at(int64_t now_s) const noexcept {
+    return synced_ && !state_.defer_to_children() && state_.is_timer_active_at(now_s);
+  }
+
+  [[nodiscard]] std::optional<float> fraction_at(int64_t now_s) const noexcept {
+    return synced_ ? state_.fraction_at(now_s) : std::nullopt;
   }
 
   void paint(QPainter* p) override {
@@ -83,13 +92,20 @@ class NvQtQuickProgressItem final : public QQuickPaintedItem {
 
 class QtQuickProgressComponent final : public QtQuickNativeViewComponent {
  public:
+  struct QuickEntry {
+    QtHost* host = nullptr;
+    uint32_t id = 0u;
+    bool has_explicit_role = false;
+    std::optional<float> last_frac;
+    QPointer<NvQtQuickProgressItem> item;
+  };
+
   ~QtQuickProgressComponent() override { clear(); }
 
   [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_PROGRESS_KEY; }
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
   [[nodiscard]] bool watches_visual() const noexcept override { return true; }
-  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
 
   [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables&,
                                 uint32_t index) const noexcept override {
@@ -100,7 +116,7 @@ class QtQuickProgressComponent final : public QtQuickNativeViewComponent {
                    std::span<host::MountItem<QQuickItem*>> items, host::ResourceLookup) override {
     for (auto& it : items) {
       auto* item = new NvQtQuickProgressItem(it.id, ctx.root_item);
-      items_[it.id] = item;
+      entries_[it.id] = QuickEntry{ctx.host, it.id, false, std::nullopt, item};
       *it.handle = item;
     }
   }
@@ -108,53 +124,43 @@ class QtQuickProgressComponent final : public QtQuickNativeViewComponent {
   void sync_batch(QtQuickSyncContext& ctx, const host::SceneReader& scene, const host::SceneTables& tables,
                   const host::TableReader& table, std::span<const host::SyncItem<QQuickItem*>> items,
                   std::span<const uint32_t> detached_owners) override {
-    for (const uint32_t id : detached_owners) items_.erase(id);
+    for (const uint32_t id : detached_owners) entries_.erase(id);
 
     const int64_t now_s = host::current_epoch_seconds();
     ProgressResolvedState next;
     for (const auto& it : items) {
-      const auto iit = items_.find(it.id);
-      if (iit == items_.end() || iit->second.isNull()) continue;
+      const auto iit = entries_.find(it.id);
+      if (iit == entries_.end() || iit->second.item.isNull()) continue;
+      QuickEntry& e = iit->second;
+      e.host = ctx.host;
       if (!nv::progress::resolve_progress_state(scene, tables, table, it.index, next)) continue;
-      iit->second->sync_state(next);
+      e.item->sync_state(next);
 
+      const std::optional<float> frac = next.fraction_at(now_s);
+      e.last_frac = frac;
       if (ctx.host != nullptr) {
-        const auto a11y = nv::qt_util::read_explicit_a11y(scene, tables, it.index);
-        const std::optional<float> frac = next.fraction_at(now_s);
-        ctx.host->update_native_semantics(it.id, [&](NodeSemantics& s) {
-          if (!a11y.has_role) s.role = QAccessible::ProgressBar;
-          if (frac.has_value()) {
-            s.value_min = 0.0f;
-            s.value_max = 1.0f;
-            s.value_now = *frac;
-            s.busy = false;
-          } else {
-            s.value_min = NAN;
-            s.value_max = NAN;
-            s.value_now = NAN;
-            s.busy = true;
-          }
-        });
+        e.has_explicit_role = nv::qt_util::read_explicit_a11y(scene, tables, it.index).has_role;
+        nv::qt_util::push_progress_semantics(e.host, e.id, e.has_explicit_role, frac);
       }
     }
-    update_live_timer();
+    update_live_timer(now_s);
   }
 
   void unmount_batch(QtQuickSyncContext&, std::span<host::UnmountItem<QQuickItem*>> items) override {
-    for (const auto& it : items) items_.erase(it.id);
-    update_live_timer();
+    for (const auto& it : items) entries_.erase(it.id);
+    update_live_timer(host::current_epoch_seconds());
   }
 
   void clear() noexcept override {
     if (timer_) timer_->stop();
-    items_.clear();
+    entries_.clear();
   }
 
  private:
-  void update_live_timer() {
+  void update_live_timer(int64_t now_s) {
     bool any = false;
-    for (const auto& [_, item] : items_) {
-      if (!item.isNull() && item->has_timer_interval()) {
+    for (const auto& [_, e] : entries_) {
+      if (!e.item.isNull() && e.item->is_timer_active_at(now_s)) {
         any = true;
         break;
       }
@@ -164,12 +170,17 @@ class QtQuickProgressComponent final : public QtQuickNativeViewComponent {
         timer_ = std::make_unique<QTimer>();
         timer_->setInterval(1000);
         QObject::connect(timer_.get(), &QTimer::timeout, [this] {
+          const int64_t tick_s = host::current_epoch_seconds();
           bool keep = false;
-          for (auto& [_, item] : items_) {
-            if (!item.isNull() && item->has_timer_interval()) {
-              item->update();
-              keep = true;
+          for (auto& [_, e] : entries_) {
+            if (e.item.isNull() || !e.item->has_timer_interval()) continue;
+            e.item->update();
+            const std::optional<float> frac = e.item->fraction_at(tick_s);
+            if (frac.has_value() && (!e.last_frac.has_value() || *e.last_frac != *frac)) {
+              e.last_frac = frac;
+              nv::qt_util::push_progress_semantics(e.host, e.id, e.has_explicit_role, frac);
             }
+            if (e.item->is_timer_active_at(tick_s)) keep = true;
           }
           if (!keep && timer_) timer_->stop();
         });
@@ -181,7 +192,7 @@ class QtQuickProgressComponent final : public QtQuickNativeViewComponent {
   }
 
   std::unique_ptr<QTimer> timer_;
-  std::unordered_map<uint32_t, QPointer<NvQtQuickProgressItem>> items_;
+  std::unordered_map<uint32_t, QuickEntry> entries_;
 };
 
 }  // namespace

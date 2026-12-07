@@ -72,10 +72,17 @@ class GtkProgressComponent final : public GtkNativeViewComponent {
     NvGtkHost* host = nullptr;
     uint32_t id = 0u;
     GtkWidget* widget = nullptr;
+    GtkAccessibleRole role = GTK_ACCESSIBLE_ROLE_PROGRESS_BAR;
     bool has_visual_children = false;
     bool synced = false;
+    std::optional<float> last_frac;
     std::string css_class;
     ProgressResolvedState state;
+  };
+
+  struct TickCtx {
+    std::weak_ptr<std::atomic<bool>> alive;
+    GtkProgressComponent* self = nullptr;
   };
 
   GtkProgressComponent() : instance_id_(g_next_instance_id.fetch_add(1u, std::memory_order_relaxed)) {}
@@ -89,7 +96,6 @@ class GtkProgressComponent final : public GtkNativeViewComponent {
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
   [[nodiscard]] bool watches_visual() const noexcept override { return true; }
-  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
 
   [[nodiscard]] uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables,
                                 uint32_t index) const noexcept override {
@@ -119,6 +125,7 @@ class GtkProgressComponent final : public GtkNativeViewComponent {
       entry->host = ctx.host;
       entry->id = it.id;
       entry->widget = widget;
+      entry->role = role;
       entry->has_visual_children = visual_kids;
       entry->css_class = "nv-prog-" + std::to_string(instance_id_) + "-node-" + std::to_string(it.id);
       gtk_widget_add_css_class(widget, entry->css_class.c_str());
@@ -149,6 +156,7 @@ class GtkProgressComponent final : public GtkNativeViewComponent {
       e.synced = true;
 
       const std::optional<float> frac = e.state.fraction_at(now_s);
+      e.last_frac = frac;
       if (!e.has_visual_children && GTK_IS_PROGRESS_BAR(e.widget)) {
         GtkProgressBar* bar = GTK_PROGRESS_BAR(e.widget);
         if (frac.has_value()) {
@@ -163,30 +171,17 @@ class GtkProgressComponent final : public GtkNativeViewComponent {
       }
 
       if (ctx.host != nullptr) {
-        const GtkAccessibleRole role = resolve_role(scene, tables, it.index, GTK_ACCESSIBLE_ROLE_PROGRESS_BAR);
-        ctx.host->update_native_semantics(it.id, [&](GtkNodeSemantics& s) {
-          s.role = role;
-          if (frac.has_value()) {
-            s.value_min = 0.0f;
-            s.value_max = 1.0f;
-            s.value_now = *frac;
-            s.busy = false;
-          } else {
-            s.value_min = NAN;
-            s.value_max = NAN;
-            s.value_now = NAN;
-            s.busy = true;
-          }
-        });
+        e.role = resolve_role(scene, tables, it.index, GTK_ACCESSIBLE_ROLE_PROGRESS_BAR);
+        push_semantics(e, frac);
       }
     }
     css_.flush();
-    update_live_timer();
+    update_live_timer(now_s);
   }
 
   void unmount_batch(GtkNativeSyncContext&, std::span<host::UnmountItem<GtkWidget*>> items) override {
     entries_.unmount_all(items, css_, disconnect_entry);
-    update_live_timer();
+    update_live_timer(host::current_epoch_seconds());
   }
 
   void clear() noexcept override {
@@ -195,6 +190,24 @@ class GtkProgressComponent final : public GtkNativeViewComponent {
   }
 
  private:
+  static void push_semantics(const Entry& e, std::optional<float> frac) {
+    if (e.host == nullptr) return;
+    e.host->update_native_semantics(e.id, [&](GtkNodeSemantics& s) {
+      s.role = e.role;
+      if (frac.has_value()) {
+        s.value_min = 0.0f;
+        s.value_max = 1.0f;
+        s.value_now = *frac;
+        s.busy = false;
+      } else {
+        s.value_min = NAN;
+        s.value_max = NAN;
+        s.value_now = NAN;
+        s.busy = true;
+      }
+    });
+  }
+
   static void disconnect_entry(Entry& e) noexcept {
     if (e.widget != nullptr) {
       g_object_remove_weak_pointer(G_OBJECT(e.widget), reinterpret_cast<gpointer*>(&e.widget));
@@ -202,12 +215,16 @@ class GtkProgressComponent final : public GtkNativeViewComponent {
     }
   }
 
-  [[nodiscard]] bool needs_live_timer() const noexcept {
+  [[nodiscard]] static bool entry_wants_tick(const Entry& e, int64_t now_s) noexcept {
+    if (e.has_visual_children || e.widget == nullptr || !GTK_IS_PROGRESS_BAR(e.widget)) return false;
+    if (gtk_widget_get_visible(e.widget) == FALSE) return false;
+    if (e.host != nullptr && e.host->is_hibernated()) return false;
+    return e.state.indeterminate() || e.state.is_timer_active_at(now_s);
+  }
+
+  [[nodiscard]] bool needs_live_timer(int64_t now_s) const noexcept {
     for (const auto& [_, e] : entries_) {
-      if (e && !e->has_visual_children && e->widget != nullptr &&
-          (e->state.indeterminate() || e->state.has_timer_interval())) {
-        return true;
-      }
+      if (e && entry_wants_tick(*e, now_s)) return true;
     }
     return false;
   }
@@ -219,30 +236,40 @@ class GtkProgressComponent final : public GtkNativeViewComponent {
     }
   }
 
-  void update_live_timer() noexcept {
-    const bool want = needs_live_timer();
+  static void free_tick_ctx(gpointer data) { delete static_cast<TickCtx*>(data); }
+
+  void update_live_timer(int64_t now_s) noexcept {
+    const bool want = needs_live_timer(now_s);
     if (want && live_timer_id_ == 0u) {
-      live_timer_id_ = g_timeout_add(200u, &on_live_tick, this);
+      auto* ctx = new TickCtx{alive_, this};
+      live_timer_id_ = g_timeout_add_full(G_PRIORITY_DEFAULT, 200u, &on_live_tick, ctx, &free_tick_ctx);
     } else if (!want) {
       stop_live_timer();
     }
   }
 
   static gboolean on_live_tick(gpointer data) {
-    auto* self = static_cast<GtkProgressComponent*>(data);
-    if (self == nullptr || !self->alive_->load(std::memory_order_acquire)) return G_SOURCE_REMOVE;
+    auto* ctx = static_cast<TickCtx*>(data);
+    if (ctx == nullptr) return G_SOURCE_REMOVE;
+    const auto alive = ctx->alive.lock();
+    if (!alive || !alive->load(std::memory_order_acquire) || ctx->self == nullptr) return G_SOURCE_REMOVE;
+    GtkProgressComponent* const self = ctx->self;
     const int64_t now_s = host::current_epoch_seconds();
     bool any = false;
     for (auto& [_, e] : self->entries_) {
       if (!e || e->has_visual_children || e->widget == nullptr || !GTK_IS_PROGRESS_BAR(e->widget)) continue;
+      if (gtk_widget_get_visible(e->widget) == FALSE || (e->host != nullptr && e->host->is_hibernated())) continue;
       if (e->state.indeterminate()) {
         gtk_progress_bar_pulse(GTK_PROGRESS_BAR(e->widget));
         any = true;
       } else if (e->state.has_timer_interval()) {
-        if (const auto frac = e->state.fraction_at(now_s)) {
+        const std::optional<float> frac = e->state.fraction_at(now_s);
+        if (frac.has_value() && (!e->last_frac.has_value() || *e->last_frac != *frac)) {
           gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(e->widget), static_cast<double>(*frac));
+          e->last_frac = frac;
+          push_semantics(*e, frac);
         }
-        any = true;
+        if (e->state.is_timer_active_at(now_s)) any = true;
       }
     }
     if (!any) {

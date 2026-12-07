@@ -32,6 +32,10 @@ struct ProgressEntry {
     return !indeterminate && timer_end_s > timer_start_s;
   }
 
+  [[nodiscard]] constexpr bool is_timer_active_at(int64_t now_s) const noexcept {
+    return has_timer_interval() && now_s < timer_end_s;
+  }
+
   [[nodiscard]] bool operator==(const ProgressEntry& o) const noexcept {
     return std::bit_cast<uint32_t>(value) == std::bit_cast<uint32_t>(o.value) &&
            std::bit_cast<uint32_t>(total) == std::bit_cast<uint32_t>(o.total) &&

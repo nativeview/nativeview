@@ -110,6 +110,13 @@ bool WinToggleComponent::handle_parent_message(WinNativeSyncContext& ctx, uint32
       if (out_result != nullptr) *out_result = 0;
       return true;
     }
+    return false;
+  }
+  if (msg == WM_CTLCOLORSTATIC) {
+    if (HBRUSH br = on_ctl_color(reinterpret_cast<HDC>(wparam), reinterpret_cast<HWND>(lparam))) {
+      if (out_result != nullptr) *out_result = reinterpret_cast<intptr_t>(br);
+      return true;
+    }
   }
   return false;
 }
@@ -139,6 +146,11 @@ void WinToggleComponent::destroy_hwnd(Entry& e) noexcept {
     ::DeleteObject(e.font);
     e.font = nullptr;
   }
+  if (e.bg_brush != nullptr) {
+    ::DeleteObject(e.bg_brush);
+    e.bg_brush = nullptr;
+  }
+  e.bg_brush_rgba = 0u;
   e.font_key = FontKey{};
   e.label_sent.clear();
   e.props_synced = false;
@@ -220,6 +232,31 @@ bool WinToggleComponent::on_command(WPARAM wparam, LPARAM lparam) {
   return true;
 }
 
+HBRUSH WinToggleComponent::on_ctl_color(HDC hdc, HWND control) {
+  const uint32_t id = control != nullptr ? node_of(control) : 0u;
+  if (id == 0u) return nullptr;
+  const auto it = entries_.find(id);
+  if (it == entries_.end()) return nullptr;
+  Entry& e = it->second;
+  if (!e.state.text_color.has_value() && !e.state.visual_background.has_value()) return nullptr;
+  if (e.state.text_color.has_value()) {
+    ::SetTextColor(hdc, nv::win_child::to_colorref(*e.state.text_color));
+  }
+  if (e.state.visual_background.has_value()) {
+    const COLORREF bg = nv::win_child::to_colorref(*e.state.visual_background);
+    ::SetBkMode(hdc, OPAQUE);
+    ::SetBkColor(hdc, bg);
+    if (e.bg_brush == nullptr || e.bg_brush_rgba != e.state.visual_background->packed) {
+      if (e.bg_brush != nullptr) ::DeleteObject(e.bg_brush);
+      e.bg_brush = ::CreateSolidBrush(bg);
+      e.bg_brush_rgba = e.state.visual_background->packed;
+    }
+    return e.bg_brush != nullptr ? e.bg_brush : static_cast<HBRUSH>(::GetStockObject(HOLLOW_BRUSH));
+  }
+  ::SetBkMode(hdc, TRANSPARENT);
+  return static_cast<HBRUSH>(::GetStockObject(HOLLOW_BRUSH));
+}
+
 LRESULT CALLBACK WinToggleComponent::control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
                                                   UINT_PTR node_id, DWORD_PTR self_ptr) {
   auto* self = reinterpret_cast<WinToggleComponent*>(self_ptr);
@@ -261,10 +298,13 @@ LRESULT CALLBACK WinToggleComponent::control_proc(HWND hwnd, UINT msg, WPARAM wp
         (void)self->host_->dispatch_key(id, NV_INTERACTION_EVENT_KEY_DOWN, mk.key, mk.code, mk.flags, mk.key_code);
         if (!node_alive()) return 0;
         if ((wparam == VK_RETURN || wparam == VK_SPACE) && no_cmd) {
-          if (const auto cur = self->entries_.find(id);
-              cur != self->entries_.end() && !cur->second.state.effective_disabled()) {
-            (void)self->host_->simulate_press(id);
-            if (!node_alive()) return 0;
+          const bool is_repeat = (static_cast<uint64_t>(lparam) & (1ULL << 30u)) != 0u;
+          if (!is_repeat) {
+            if (const auto cur = self->entries_.find(id);
+                cur != self->entries_.end() && !cur->second.state.effective_disabled()) {
+              (void)self->host_->simulate_press(id);
+              if (!node_alive()) return 0;
+            }
           }
           return 0;
         }

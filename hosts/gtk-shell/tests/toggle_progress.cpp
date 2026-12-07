@@ -73,18 +73,39 @@ void test_gtk_toggle_native_switch() {
   const auto a11y_checked = host.accessibility_info_for_node_id(kToggle);
   NV_CHECK(a11y_checked.has_value() && a11y_checked->checked == static_cast<uint8_t>(NV_ARIA_TRI_STATE_TRUE));
 
-  // Single-press dedup on `"state-set"` signal.
+  // Single-press dedup and controlled snapback on rejected `"state-set"` signal.
+  const auto count_presses = [&](size_t from) {
+    size_t n = 0u;
+    for (size_t i = from; i < app.events.size(); ++i) {
+      if (app.events[i].ev.node == kToggle && app.events[i].ev.table == NV_TABLE_INTERACTION_KEY &&
+          app.events[i].ev.event == static_cast<uint32_t>(NV_INTERACTION_EVENT_PRESS)) {
+        ++n;
+      }
+    }
+    return n;
+  };
   const size_t before_press = app.events.size();
   gboolean handled = FALSE;
   g_signal_emit_by_name(widget, "state-set", FALSE, &handled);
-  size_t press_count = 0u;
-  for (size_t i = before_press; i < app.events.size(); ++i) {
-    if (app.events[i].ev.node == kToggle && app.events[i].ev.table == NV_TABLE_INTERACTION_KEY &&
-        app.events[i].ev.event == static_cast<uint32_t>(NV_INTERACTION_EVENT_PRESS)) {
-      ++press_count;
-    }
-  }
-  NV_CHECK(press_count == 1u);
+  NV_CHECK(handled == TRUE);
+  NV_CHECK(count_presses(before_press) == 1u);
+  // Rust did not flip `checked`, so both `active` and `state` snap back to TRUE.
+  NV_CHECK(gtk_switch_get_active(GTK_SWITCH(widget)) == TRUE);
+  NV_CHECK(gtk_switch_get_state(GTK_SWITCH(widget)) == TRUE);
+
+  // Raw pointer-release dedup roundtrip: raw pointer down+up dispatches Press once, and the
+  // subsequent `"state-set"` consumes the dedup flag without double-firing or inverting state.
+  const size_t before_raw = app.events.size();
+  (void)host.dispatch_raw_pointer(NV_INTERACTION_EVENT_POINTER_DOWN, 20.0f, 18.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 1u,
+                                  nullptr, 1000u);
+  (void)host.dispatch_raw_pointer(NV_INTERACTION_EVENT_POINTER_UP, 20.0f, 18.0f, 1u, NV_POINTER_TYPE_MOUSE, 0u, 0u,
+                                  nullptr, 2000u);
+  handled = FALSE;
+  g_signal_emit_by_name(widget, "state-set", FALSE, &handled);
+  NV_CHECK(handled == TRUE);
+  NV_CHECK(count_presses(before_raw) == 1u);
+  NV_CHECK(gtk_switch_get_active(GTK_SWITCH(widget)) == TRUE);
+  NV_CHECK(gtk_switch_get_state(GTK_SWITCH(widget)) == TRUE);
 
   // Label update refreshes accessible label when explicit a11y label is absent.
   (void)w.set_str(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_LABEL, "Bluetooth");

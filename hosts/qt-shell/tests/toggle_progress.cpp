@@ -11,7 +11,12 @@
 #include <nv/toggle/nv_toggle_tables.generated.h>
 
 #include <QCheckBox>
+#include <QCoreApplication>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QPalette>
 #include <QProgressBar>
+#include <QtGlobal>
 
 #include <cmath>
 
@@ -46,6 +51,8 @@ void test_qt_widget_toggle_behavior() {
   w.set_children(kParent, parent_kids);
 
   NvQtWidget widget;
+  widget.resize(240, 80);
+  widget.show();
   QtHost& host = widget.host();
   nv::host_modules::register_component_plugins(host);
   NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
@@ -55,7 +62,10 @@ void test_qt_widget_toggle_behavior() {
   NV_CHECK(!cb->isChecked());
   NV_CHECK(cb->isEnabled());
   NV_CHECK(cb->text() == QStringLiteral("Dark Mode"));
-  NV_CHECK(cb->styleSheet().contains(QStringLiteral("QCheckBox::indicator:checked")));
+  NV_CHECK(!cb->styleSheet().contains(QStringLiteral("QCheckBox::indicator:checked")));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+  NV_CHECK(cb->palette().color(QPalette::Accent) == QColor(34, 197, 94));
+#endif
 
   const auto a11y_initial = widget.accessibilityInfoForNodeId(kToggle);
   NV_CHECK(a11y_initial.has_value() && a11y_initial->role == QAccessible::CheckBox &&
@@ -71,17 +81,44 @@ void test_qt_widget_toggle_behavior() {
   const auto a11y_checked = widget.accessibilityInfoForNodeId(kToggle);
   NV_CHECK(a11y_checked.has_value() && a11y_checked->checked == static_cast<uint8_t>(NV_ARIA_TRI_STATE_TRUE));
 
-  // User click dispatches Press once.
+  const auto count_presses = [&](size_t from) {
+    size_t n = 0u;
+    for (size_t i = from; i < app.events.size(); ++i) {
+      if (app.events[i].ev.node == kToggle && app.events[i].ev.table == NV_TABLE_INTERACTION_KEY &&
+          app.events[i].ev.event == static_cast<uint32_t>(NV_INTERACTION_EVENT_PRESS)) {
+        ++n;
+      }
+    }
+    return n;
+  };
+
+  // Controlled click: dispatches Press once and stays `checked == true` when Rust rejects the toggle.
   const size_t before_click = app.events.size();
   cb->click();
-  size_t presses = 0u;
-  for (size_t i = before_click; i < app.events.size(); ++i) {
-    if (app.events[i].ev.node == kToggle && app.events[i].ev.table == NV_TABLE_INTERACTION_KEY &&
-        app.events[i].ev.event == static_cast<uint32_t>(NV_INTERACTION_EVENT_PRESS)) {
-      ++presses;
-    }
-  }
-  NV_CHECK(presses == 1u);
+  NV_CHECK(count_presses(before_click) == 1u);
+  NV_CHECK(cb->isChecked());
+
+  // Real QMouseEvent press/release dispatches exactly 1 Press (no PressFilter + nextCheckState double-fire).
+  const size_t before_mouse = app.events.size();
+  const QPointF local_pos(cb->width() * 0.5, cb->height() * 0.5);
+  const QPointF global_pos = cb->mapToGlobal(local_pos);
+  QMouseEvent press_ev(QEvent::MouseButtonPress, local_pos, global_pos, Qt::LeftButton, Qt::LeftButton,
+                       Qt::NoModifier);
+  QMouseEvent release_ev(QEvent::MouseButtonRelease, local_pos, global_pos, Qt::LeftButton, Qt::NoButton,
+                         Qt::NoModifier);
+  QCoreApplication::sendEvent(cb, &press_ev);
+  QCoreApplication::sendEvent(cb, &release_ev);
+  NV_CHECK(count_presses(before_mouse) == 1u);
+  NV_CHECK(cb->isChecked());
+
+  // Typography override applies and resets cleanly back to default font when detached.
+  const QFont base_font = cb->font();
+  w.set_f32(kToggle, NV_TABLE_TYPOGRAPHY_DESC, NV_TABLE_TYPOGRAPHY_FONT_SIZE, 22.0f);
+  flush(host);
+  NV_CHECK(cb->font().pixelSize() == 22);
+  w.detach(kToggle, NV_TABLE_TYPOGRAPHY_DESC);
+  flush(host);
+  NV_CHECK(cb->font() == base_font);
 
   // Label update refreshes checkbox text and accessible label.
   (void)w.set_str(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_LABEL, "Auto Sync");
@@ -105,13 +142,18 @@ void test_qt_widget_toggle_behavior() {
   w.set(kToggle, NV_TABLE_TOGGLE_DESC, NV_TABLE_TOGGLE_DISABLED, 0u);
   flush(host);
 
-  // Visual child remounts to child-deferral container; `display: none` remounts back to `QCheckBox`.
+  // Visual child remounts to focusable child-deferral container; Space activates; `display: none` remounts `QCheckBox`.
   text_node(w, kChild, "Badge");
   const uint32_t tog_kids[] = {kChild};
   w.set_children(kToggle, tog_kids);
   flush(host);
   QWidget* deferred = widget.nativeWidgetForNodeId(kToggle);
   NV_CHECK(deferred != nullptr && qobject_cast<QCheckBox*>(deferred) == nullptr);
+  NV_CHECK(deferred->focusPolicy() != Qt::NoFocus);
+  const size_t before_space = app.events.size();
+  QKeyEvent space_ev(QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "));
+  QCoreApplication::sendEvent(deferred, &space_ev);
+  NV_CHECK(count_presses(before_space) == 1u);
 
   w.set(kChild, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_NONE);
   flush(host);

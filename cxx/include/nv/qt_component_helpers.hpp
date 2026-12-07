@@ -3,12 +3,14 @@
 #pragma once
 
 #include <nv/host/scene_nodes.hpp>
+#include <nv/qt/host.hpp>
 
 #include <QString>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace nv::qt_util {
 
@@ -36,6 +38,25 @@ struct ExplicitA11y {
 [[nodiscard]] inline QString qss_px(float v) {
   const double clamped = std::isfinite(v) ? static_cast<double>(std::clamp(v, 0.0f, 10000.0f)) : 0.0;
   return QString::number(clamped, 'f', 2);
+}
+
+inline void push_progress_semantics(nv::qt::QtHost* host, uint32_t id, bool has_explicit_role,
+                                    std::optional<float> frac) {
+  if (host == nullptr) return;
+  host->update_native_semantics(id, [&](nv::qt::NodeSemantics& s) {
+    if (!has_explicit_role) s.role = QAccessible::ProgressBar;
+    if (frac.has_value()) {
+      s.value_min = 0.0f;
+      s.value_max = 1.0f;
+      s.value_now = *frac;
+      s.busy = false;
+    } else {
+      s.value_min = NAN;
+      s.value_max = NAN;
+      s.value_now = NAN;
+      s.busy = true;
+    }
+  });
 }
 
 }  // namespace nv::qt_util

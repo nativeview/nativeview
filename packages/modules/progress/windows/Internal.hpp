@@ -25,6 +25,8 @@ class WinProgressComponent final : public nv::win::WinNativeViewComponent, publi
 #if defined(_WIN32)
     HWND hwnd = nullptr;
     bool indeterminate_sent = false;
+    bool marquee_running = false;
+    bool theme_disabled = false;
     int step_sent = -1;
     std::optional<uint32_t> tint_sent;
     bool props_synced = false;
@@ -38,7 +40,6 @@ class WinProgressComponent final : public nv::win::WinNativeViewComponent, publi
   [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
   [[nodiscard]] bool watches_typography() const noexcept override { return true; }
   [[nodiscard]] bool watches_visual() const noexcept override { return true; }
-  [[nodiscard]] bool watches_interaction() const noexcept override { return true; }
 
   void mount_batch(nv::win::WinNativeSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
                    std::span<host::MountItem<nv::win::WinNativeViewHandle>> items, host::ResourceLookup) override;

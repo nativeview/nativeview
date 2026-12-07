@@ -25,6 +25,8 @@ class WinToggleComponent final : public nv::win::WinNativeViewComponent, public 
 #if defined(_WIN32)
     HWND hwnd = nullptr;
     HFONT font = nullptr;
+    HBRUSH bg_brush = nullptr;
+    uint32_t bg_brush_rgba = 0u;
     nv::win_child::FontKey font_key;
     std::string label_sent;
     bool checked_sent = false;
@@ -80,6 +82,7 @@ class WinToggleComponent final : public nv::win::WinNativeViewComponent, public 
   void create_hwnd(uint32_t node_id, Entry& e);
   void update_hwnd(Entry& e, const nv::win::WinNodeVisual& v, const nv::win::PaintFrame& frame, float scale);
   bool on_command(WPARAM wparam, LPARAM lparam);
+  HBRUSH on_ctl_color(HDC hdc, HWND control);
   static LRESULT CALLBACK control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR node_id,
                                        DWORD_PTR self_ptr);
 
