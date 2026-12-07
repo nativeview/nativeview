@@ -1,22 +1,21 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-canvas-skia`
 
-Thin Skia (`nativeview-backend-skia`) leaf adapter drawing `Canvas` nodes — direct `DirectCanvasRegistry` closures and flat `nv.res.draw_list` (`FlatResource`) draw lists — through one `SkiaCanvasPainter` (`GuardedPainter<SkiaCanvasSink>`) onto the renderer's `PluginCanvas`.
+[![crates.io](https://img.shields.io/crates/v/nativeview-canvas-skia.svg)](https://crates.io/crates/nativeview-canvas-skia)
+[![docs.rs](https://docs.rs/nativeview-canvas-skia/badge.svg)](https://docs.rs/nativeview-canvas-skia)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Exports `CanvasSkiaSystem::{new, with_direct, direct}` implementing `SkiaTableSystem` (`paint`, `remove_node`, `reset`) for `Canvas`.
-- Exports `SkiaCanvasPainter::new(&PluginCanvas) -> (painter, CanvasPaintSize)` and `SkiaCanvasSink`, which emit native Skia vector calls in logical units.
-- The renderer records the drawing into a cached `skia_safe::Picture` per node ([INV:plugins-native-skia]): warm frames, zoom and HiDPI changes replay it; only an invalidation (plugin epoch), a resize or a new inherited text color records again.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-canvas-skia) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/canvas/skia)
 
-## Invariants
+Skia adapter for `nativeview-canvas` (`SkiaTableSystem`).
 
-- Leaf backend adapter only; `nativeview-backend-skia` has zero compile-time dependency on `nativeview-canvas`.
-- Draws only through the Skia API: no pixel buffer, no CPU rasterization, no texture upload.
-- `clear` replaces only the canvas's own pixels: before any draw it composites as `SrcOver`; afterwards a non-opaque clear isolates the picture into its own layer.
-- Validates and sanitizes all geometry and clip stacks identically across direct and recorded paths with zero Rust allocations on steady-state painting.
+Direct in-process [`DirectCanvasRegistry`](https://docs.rs/nativeview-canvas-skia/latest/nativeview_canvas_skia/?search=DirectCanvasRegistry) closures and recorded [`DrawList`](https://docs.rs/nativeview-canvas-skia/latest/nativeview_canvas_skia/?search=DrawList) streams both
+draw through one [`SkiaCanvasPainter`](https://docs.rs/nativeview-canvas-skia/latest/nativeview_canvas_skia/?search=SkiaCanvasPainter) (`GuardedPainter<SkiaCanvasSink>`) onto the
+renderer's [`PluginCanvas`](https://docs.rs/nativeview-canvas-skia/latest/nativeview_canvas_skia/?search=PluginCanvas), which records them into a cached Skia picture.
 
-## Verification
+## License
 
-```bash
-cargo test -p nativeview-canvas-skia
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

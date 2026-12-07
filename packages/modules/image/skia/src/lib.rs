@@ -3,8 +3,6 @@
 //! Connects [`nativeview_image::Image`] and [`nativeview_image::ImageCache`] to `nativeview-backend-skia` through the
 //! generic `SkiaTableSystem::draw_direct` + `DirectPluginCache` extension point.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 mod cache;
 mod codec;
 

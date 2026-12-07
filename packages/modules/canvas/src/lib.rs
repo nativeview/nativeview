@@ -6,8 +6,6 @@
 //! (`nativeview_store::FlatResource`, `nv.res.draw_list`), and [`DRAW_LIST_CODEC_DESC`] for
 //! cross-language host decoder codegen.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 mod desc;
 mod direct;
 mod draw_list;

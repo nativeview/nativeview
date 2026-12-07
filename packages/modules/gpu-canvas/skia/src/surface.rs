@@ -223,21 +223,13 @@ pub fn register_gpu_surface_skia(
     registry.register_external_frame_source(hub)
 }
 
-/// [`Modifier`] attaching a [`GpuSurface`] row `(surface_id, frame_rev)` directly to a [`Node`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GpuSurfaceModifier {
-    /// Non-zero GPU surface identifier.
-    pub surface_id: u32,
-    /// Frame revision counter.
-    pub frame_rev: u32,
-}
+/// [`Modifier`] attaching a [`GpuSurface`] row `(surface_id, frame_rev)` directly to a [`Node`],
+/// backed by the macro-generated [`GpuSurfaceValue`] row struct.
+pub type GpuSurfaceModifier = GpuSurfaceValue;
 
-impl Modifier for GpuSurfaceModifier {
+impl Modifier for GpuSurfaceValue {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        cx.tx
-            .edit::<GpuSurface>(node)
-            .surface_id(self.surface_id)
-            .frame_rev(self.frame_rev);
+        self.write(&mut cx.tx, node);
     }
 }
 

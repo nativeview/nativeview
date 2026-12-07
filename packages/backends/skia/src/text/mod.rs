@@ -227,23 +227,18 @@ impl CosmicTextEngine {
     }
 
     pub(crate) fn lock_font_system(&self) -> std::sync::MutexGuard<'_, FontSystem> {
-        self.font_system
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        self.font_system.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Runs `f` with exclusive access to the underlying `cosmic_text::FontSystem`.
-    ///
-    /// Allows downstream Skia capability leaves (such as `nativeview-gpu-canvas-skia`) to share
-    /// the already-discovered OS `fontdb` without running a duplicate `FontSystem::new()` scan.
+    /// Runs `f` with exclusive access to the underlying `cosmic_text::FontSystem`,
+    /// allowing Skia capability leaves to reuse the already-discovered OS `fontdb`.
     pub fn with_font_system<R>(&self, f: impl FnOnce(&mut FontSystem) -> R) -> R {
-        let mut guard = self.lock_font_system();
-        f(&mut guard)
+        f(&mut self.lock_font_system())
     }
 
     /// Measures `text` at logical `font_size` under an optional `max_width` wrapping bound.
     pub fn measure_text(&self, text: &str, font_size: f32, max_width: Option<f32>) -> (f32, f32) {
-        self.measure_text_with_weight(text, font_size, DEFAULT_FONT_WEIGHT, max_width)
+        self.measure_text_styled(text, font_size, DEFAULT_FONT_WEIGHT, false, max_width)
     }
 
     /// Measures `text` at logical `font_size` and CSS `font_weight` (`100..=900`).
@@ -253,12 +248,8 @@ impl CosmicTextEngine {
 
     /// Measures `text` at logical `font_size`, `font_weight`, and `monospace` family.
     pub fn measure_text_styled(&self, text: &str, font_size: f32, font_weight: u16, monospace: bool, max_width: Option<f32>) -> (f32, f32) {
-        if text.is_empty() {
-            return (0.0, 0.0);
-        }
-        if !self.has_system_fonts() {
-            return BitmapFontTextMeasurer.measure_text(text, font_size, max_width);
-        }
+        if text.is_empty() { return (0.0, 0.0); }
+        if !self.has_system_fonts() { return BitmapFontTextMeasurer.measure_text(text, font_size, max_width); }
         let style = TextStyle {
             font_family: if monospace { "monospace" } else { "" },
             font_size: sanitize_font_size(font_size),

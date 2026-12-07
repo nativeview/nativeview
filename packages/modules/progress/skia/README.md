@@ -1,21 +1,20 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-progress-skia`
 
-Thin Skia (`nativeview-backend-skia`) leaf adapter painting `nativeview-progress` `Progress` bars directly onto
-Skia canvases with zero hot-path heap allocations.
+[![crates.io](https://img.shields.io/crates/v/nativeview-progress-skia.svg)](https://crates.io/crates/nativeview-progress-skia)
+[![docs.rs](https://docs.rs/nativeview-progress-skia/badge.svg)](https://docs.rs/nativeview-progress-skia)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Exports `ProgressSkiaSystem` implementing `SkiaTableSystem` for `Progress` (`nv.progress`).
-- Paints a rounded pill track and clipped determinate fill bar (or centered indeterminate segment)
-  with zero allocations per `paint`.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-progress-skia) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/progress/skia)
 
-## Invariants
+Skia adapter for `nativeview-progress` (`SkiaTableSystem`).
 
-- Leaf backend adapter only; `nativeview-backend-skia` has zero dependency on `nativeview-progress`.
-- Zero heap allocations on the `paint` hot path (verified with `nativeview_test_support::CountingAlloc`).
+Paints a rounded track + filled progress bar (or centered indeterminate capsule) directly onto
+a Skia `Canvas` with zero heap allocations on the paint hot path.
 
-## Verification
+## License
 
-```bash
-cargo test -p nativeview-progress-skia
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

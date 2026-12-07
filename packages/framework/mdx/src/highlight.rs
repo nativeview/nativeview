@@ -357,7 +357,9 @@ fn resolve_direct_grammar(norm: &str) -> Option<&'static Grammar> {
         #[cfg(feature = "highlight-full")]
         "jsx" => limn::lang::jsx(),
         #[cfg(feature = "highlight-full")]
-        "py" | "python" | "python3" | "py3" => limn::lang::py(),
+        "py" | "python" | "py3" => limn::lang::py(),
+        #[cfg(feature = "highlight-full")]
+        s if s.strip_suffix('3') == Some("python") => limn::lang::py(),
         #[cfg(feature = "highlight-full")]
         "rb" | "ruby" => limn::lang::rb(),
         #[cfg(feature = "highlight-full")]

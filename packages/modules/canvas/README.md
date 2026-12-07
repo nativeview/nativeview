@@ -1,21 +1,23 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-canvas`
 
-Pure-spec capability crate defining the `Canvas` (`nv.canvas`) word table, the object-safe `CanvasPainter` / `CanvasSink` / `GuardedPainter` drawing pipeline, optional in-process `DirectCanvasRegistry` + `write_canvas`, the canonical flat 4-byte-aligned `DrawList` (`nv.res.draw_list` `FlatResource`), and `DRAW_LIST_CODEC_DESC` for cross-language host decoder codegen.
+[![crates.io](https://img.shields.io/crates/v/nativeview-canvas.svg)](https://crates.io/crates/nativeview-canvas)
+[![docs.rs](https://docs.rs/nativeview-canvas/badge.svg)](https://docs.rs/nativeview-canvas)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Role & API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- Exposes `Canvas` (`#[derive(NvTable)]`, 2 words: `draw_list: Res<DrawList>`, `generation: u32`) with zero cross-language ABI drift.
-- Provides object-safe `CanvasPainter`, zero-alloc `PolylinePoints<'a>`, `CanvasSink`, `GuardedPainter<S>`, `DirectCanvasRegistry`, `write_canvas`, single-pass flat-word `DrawList` (`Arc<[u32]>`, `DrawList::record`, `DrawList::record_into_words`, `DrawList::as_view`, zero-copy `FlatResource::write_words`), `DrawListView::replay`, and stack-buffered `paint_sparkline`.
-- Exports `DRAW_LIST_CODEC_DESC` (`nativeview_codec::FlatOpStreamDesc`) consumed by `cargo xtask codegen abi` to generate C++ (`cxx/include/nv/canvas/nv_draw_list.generated.hpp`), Swift (`apple/`), Java (`android/`), Dart (`dart/`), and TypeScript (`ts/nv_draw_list.generated.ts`) decoders into this module's own leaves.
-- Leaf backend rasterizers live in `web/` and `skia/`; C++20 host bindings live in `cxx/`; the `@nativeview/canvas` npm package (`js/`) exports the TypeScript table mirror and draw-list decoder.
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-canvas) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/canvas)
 
-## Invariants
+Standalone vector Canvas capability (`packages/modules/canvas`).
 
-- Pure specification crate with zero backend or platform dependencies.
-- Canonical sanitization, NaN polyline splitting (0 allocs), and `MAX_CLIP_DEPTH = 64` RAII clip-stack balancing shared across `DrawListRecorder`, Skia, Web, and generated host decoders.
+Pure-spec root crate with zero backend dependencies: defines [`Canvas`](https://docs.rs/nativeview-canvas/latest/nativeview_canvas/?search=Canvas) (`#[derive(NvTable)]`),
+the object-safe [`CanvasPainter`](https://docs.rs/nativeview-canvas/latest/nativeview_canvas/?search=CanvasPainter) / [`CanvasSink`](https://docs.rs/nativeview-canvas/latest/nativeview_canvas/?search=CanvasSink) / [`GuardedPainter`](https://docs.rs/nativeview-canvas/latest/nativeview_canvas/?search=GuardedPainter) pipeline, optional
+in-process [`DirectCanvasRegistry`](https://docs.rs/nativeview-canvas/latest/nativeview_canvas/?search=DirectCanvasRegistry) + [`write_canvas`](https://docs.rs/nativeview-canvas/latest/nativeview_canvas/?search=write_canvas), the flat 4-byte-aligned [`DrawList`](https://docs.rs/nativeview-canvas/latest/nativeview_canvas/?search=DrawList)
+(`nativeview_store::FlatResource`, `nv.res.draw_list`), and [`DRAW_LIST_CODEC_DESC`](https://docs.rs/nativeview-canvas/latest/nativeview_canvas/?search=DRAW_LIST_CODEC_DESC) for
+cross-language host decoder codegen.
 
-## Verification
+## License
 
-```bash
-cargo test -p nativeview-canvas
-```
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

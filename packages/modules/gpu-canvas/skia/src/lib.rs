@@ -10,7 +10,6 @@
 //!   plus [`decode_swash_pixels`] and [`preferred_ui_mono_family`].
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 #![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
 #![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
 #![warn(missing_docs)]
@@ -23,6 +22,6 @@ pub use glyph_rasterizer::{
 };
 pub use surface::{
     cpu_rgba_lease, gpu_surface_texture_id, gpu_surface_view, register_gpu_surface_skia,
-    GpuSurface, GpuSurfaceFrameHub, GpuSurfaceModifier, GpuSurfaceSkiaSystem,
+    GpuSurface, GpuSurfaceFrameHub, GpuSurfaceModifier, GpuSurfaceSkiaSystem, GpuSurfaceValue,
     GPU_SURFACE_TEXTURE_TAG,
 };

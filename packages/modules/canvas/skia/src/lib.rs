@@ -4,8 +4,6 @@
 //! draw through one [`SkiaCanvasPainter`] (`GuardedPainter<SkiaCanvasSink>`) onto the
 //! renderer's [`PluginCanvas`], which records them into a cached Skia picture.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 mod sink;
 
 pub use sink::{SkiaCanvasPainter, SkiaCanvasSink};

@@ -3,8 +3,6 @@
 //! Paints a rounded track + filled progress bar (or centered indeterminate capsule) directly onto
 //! a Skia `Canvas` with zero heap allocations on the paint hot path.
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
 use nativeview_backend_skia::{PluginCanvas, SkiaTableSystem};
 use nativeview_progress::Progress;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
