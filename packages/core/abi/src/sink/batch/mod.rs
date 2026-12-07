@@ -1,5 +1,5 @@
 //! Shared `#[batchable]` command-buffer ABI constants, lossless [`BatchError`], zero-alloc
-//! [`BatchReplyToken`] / [`BatchReplyTable`] / [`OwnedBatchReplies`] / [`BatchReplyWriter`],
+//! [`BatchReplyToken`] / [`replies::BatchReplyTable`] / [`replies::OwnedBatchReplies`] / [`replies::BatchReplyWriter`],
 //! and header codecs.
 
 use core::fmt;
@@ -47,7 +47,7 @@ pub fn next_batch_gen() -> u32 {
     }
 }
 
-/// Error reading one typed reply from [`BatchReplyTable`] / [`OwnedBatchReplies`].
+/// Error reading one typed reply from [`replies::BatchReplyTable`] / [`replies::OwnedBatchReplies`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatchReadError {
     /// Token was issued by a different or already-reset batch (`tok.batch_gen != table.batch_gen`).
@@ -72,16 +72,24 @@ impl std::error::Error for BatchReadError {}
 pub enum BatchError<E> {
     /// Framing, header, schema mismatch, null handle, codec, panic, or sink protocol error.
     Protocol {
+        /// Zero-based failing operation index when attributable to a specific op.
         op_index: Option<u32>,
+        /// Protocol failure status code.
         status: NvModStatus,
     },
     /// Operation `index` failed with domain error `error`.
-    Op { index: u32, error: E },
+    Op {
+        /// Zero-based index of the operation that failed.
+        index: u32,
+        /// Domain error returned by that operation.
+        error: E,
+    },
     /// A [`BatchReplyToken`] from another or reset batch was read against this reply table.
     WrongBatch,
 }
 
 impl<E> BatchError<E> {
+    /// Constructs a batch-level [`BatchError::Protocol`] without an attributed op index.
     #[must_use]
     #[inline]
     pub const fn protocol(status: NvModStatus) -> Self {
@@ -91,6 +99,7 @@ impl<E> BatchError<E> {
         }
     }
 
+    /// Constructs a [`BatchError::Protocol`] attributed to operation `op_index`.
     #[must_use]
     #[inline]
     pub const fn protocol_at(op_index: u32, status: NvModStatus) -> Self {
@@ -100,12 +109,14 @@ impl<E> BatchError<E> {
         }
     }
 
+    /// Constructs a domain [`BatchError::Op`] for operation `index`.
     #[must_use]
     #[inline]
     pub const fn op(index: u32, error: E) -> Self {
         Self::Op { index, error }
     }
 
+    /// Returns the failing operation index, if known.
     #[must_use]
     #[inline]
     pub const fn op_index(&self) -> Option<u32> {
@@ -116,6 +127,7 @@ impl<E> BatchError<E> {
         }
     }
 
+    /// Transforms the domain error type `E` into `E2`, preserving protocol and wrong-batch errors.
     #[inline]
     pub fn map_op_err<E2>(self, f: impl FnOnce(E) -> E2) -> BatchError<E2> {
         match self {
@@ -188,7 +200,7 @@ pub const fn is_batch_op_status(status: NvModStatus) -> bool {
     status.is_err() && !is_batch_protocol_status(status)
 }
 
-/// Typed, `Copy`, zero-allocation handle indexing one non-void reply inside a [`BatchReplyTable`].
+/// Typed, `Copy`, zero-allocation handle indexing one non-void reply inside a [`replies::BatchReplyTable`].
 #[must_use]
 pub struct BatchReplyToken<T> {
     reply_idx: u32,
@@ -221,6 +233,7 @@ impl<T> fmt::Debug for BatchReplyToken<T> {
 }
 
 impl<T> BatchReplyToken<T> {
+    /// Constructs a typed reply token bound to `(reply_idx, batch_gen, expected_opcode)`.
     #[inline]
     pub const fn new(
         reply_idx: u32,
@@ -236,18 +249,21 @@ impl<T> BatchReplyToken<T> {
         }
     }
 
+    /// Returns the zero-based reply slot index within the batch reply table.
     #[must_use]
     #[inline]
     pub const fn reply_idx(self) -> u32 {
         self.reply_idx
     }
 
+    /// Returns the batch generation tag verifying token/table correspondence.
     #[must_use]
     #[inline]
     pub const fn batch_gen(self) -> u32 {
         self.batch_gen
     }
 
+    /// Returns the expected 16-bit reply opcode verified before decoding.
     #[must_use]
     #[inline]
     pub const fn expected_opcode(self) -> u16 {

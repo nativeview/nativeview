@@ -114,8 +114,8 @@ pub struct NvSceneView {
     pub paragraph_text: *const u8,
     /// Borrowed slice of `overlay_count` [`NvOverlayItem`] entries in back-to-front paint order.
     pub overlays: *const NvOverlayItem,
-    /// Borrowed table of `fact_count` [`NvSceneFact`]s, one per [`SceneFact`] in
-    /// [`SceneFact::ALL`] order ([INV:scene-facts-registered]).
+    /// Borrowed table of `fact_count` [`NvSceneFact`]s, one per [`super::SceneFact`] in
+    /// [`super::SceneFact::ALL`] order ([INV:scene-facts-registered]).
     pub facts: *const NvSceneFact,
     /// Entries in `facts` (`<= NV_SCENE_FACT_MAX`).
     pub fact_count: u32,

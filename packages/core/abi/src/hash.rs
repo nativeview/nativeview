@@ -6,5 +6,7 @@
 //! with `HashMap::default()` / `with_capacity_and_hasher(n, Default::default())`.
 pub use rustc_hash::FxBuildHasher;
 
+/// Deterministic `HashMap` using [`FxBuildHasher`].
 pub type HashMap<K, V> = std::collections::HashMap<K, V, FxBuildHasher>;
+/// Deterministic `HashSet` using [`FxBuildHasher`].
 pub type HashSet<K> = std::collections::HashSet<K, FxBuildHasher>;

@@ -19,6 +19,7 @@ use crate::InterfaceId;
 pub struct HostServiceId(pub u32);
 
 impl HostServiceId {
+    /// Returns the raw `u32` host service identifier.
     #[inline(always)]
     pub const fn raw(self) -> u32 {
         self.0
@@ -40,6 +41,7 @@ impl fmt::Display for HostServiceId {
 pub struct HostRequestId(pub u64);
 
 impl HostRequestId {
+    /// Returns the raw `u64` request correlation identifier.
     #[inline(always)]
     pub const fn raw(self) -> u64 {
         self.0
@@ -94,10 +96,12 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE: u32 = 1 << 2;
 }
 
-/// Core runtime control service IDs on `NV_IFACE_HOST = 5` (`0x0001..=0x000F`).
+/// Core runtime control service ID for the `NvChannelBus` pub/sub channel service (`0x0001`).
+///
 /// Built-in OS capability interface IDs (`0x0010..=0x00FF`) are owned exclusively by Direct-First
 /// `src/spec.rs` specs (`NV_IFACE_DIRECT_HOST = 6`) and never routed through `NV_IFACE_HOST = 5`.
 pub const SERVICE_CHANNEL: u32 = 0x0001;
+/// Core runtime control service ID for window geometry, insets, and frame redraws (`0x0002`).
 pub const SERVICE_WINDOW: u32 = NV_SERVICE_WINDOW;
 /// `SERVICE_WINDOW` method requesting an asynchronous frame redraw from a background task or
 /// `cdylib` app without mutating the 24-byte `NvHostCallbacks` C ABI struct.
@@ -114,23 +118,35 @@ pub const METHOD_WINDOW_SET_INSPECTOR: u32 = 2;
 #[nativeview_abi(c_prefix = "NV_HOST_")]
 #[repr_enum(fallback = InternalError)]
 pub enum NvHostStatus {
+    /// Synchronous completion succeeded (`0`).
     Ok = 0,
+    /// Asynchronous operation accepted; completion arrives later via `NvHostEventKind::Response` (`1`).
     Pending = 1,
+    /// Caller-provided output buffer was too small for the reply (`-1`).
     BufferTooSmall = -1,
+    /// Requested service or method is not supported on this host (`-2`).
     Unsupported = -2,
+    /// OS or user denied the required capability permission (`-3`).
     PermissionDenied = -3,
+    /// Request payload or parameters failed validation (`-4`).
     InvalidArg = -4,
+    /// Target resource, channel, or entry was not found (`-5`).
     NotFound = -5,
+    /// Operation was cancelled before completion (`-6`).
     Cancelled = -6,
+    /// Underlying platform I/O failure (`-7`).
     IoError = -7,
+    /// Unclassified internal host error (`-8`).
     InternalError = -8,
 }
 
 impl NvHostStatus {
+    /// Returns `true` when status is [`NvHostStatus::Ok`].
     pub const fn is_ok(self) -> bool {
         matches!(self, Self::Ok)
     }
 
+    /// Returns `true` when status is [`NvHostStatus::Pending`].
     pub const fn is_pending(self) -> bool {
         matches!(self, Self::Pending)
     }
@@ -185,10 +201,13 @@ nativeview_abi_macros::abi_callbacks! {
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(size_64 = 24)]
 pub struct NvHostCallbacks {
+    /// Opaque host context pointer forwarded to `invoke` and `channel_publish`.
     #[nativeview_abi(offset64 = 0)]
     pub host_ctx: *mut c_void,
+    /// Optional host capability invocation callback.
     #[nativeview_abi(offset64 = 8)]
     pub invoke: Option<NvHostInvokeFn>,
+    /// Optional `NvChannelBus` publish callback.
     #[nativeview_abi(offset64 = 16)]
     pub channel_publish: Option<NvHostChannelPublishFn>,
 }
@@ -201,6 +220,7 @@ unsafe impl Send for NvHostCallbacks {}
 unsafe impl Sync for NvHostCallbacks {}
 
 impl NvHostCallbacks {
+    /// Empty callback table with null context and no installed callbacks.
     pub const EMPTY: Self = Self {
         host_ctx: std::ptr::null_mut(),
         invoke: None,
@@ -213,8 +233,10 @@ impl NvHostCallbacks {
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(interface = NV_IFACE_HOST)]
 pub struct NvHostApi {
+    /// Binds host capability callbacks to `handle` (null clears bindings).
     pub bind_host:
         unsafe extern "C" fn(handle: NvAppHandle, callbacks: *const NvHostCallbacks),
+    /// Dispatches a canonical `NvHostEventBatch` byte slice into `handle`; returns dirty bitmask.
     pub dispatch_host_events:
         unsafe extern "C" fn(handle: NvAppHandle, batch: NvBufferSlice) -> u32,
 }

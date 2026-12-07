@@ -1,71 +1,108 @@
 //! Single-pass ingress-validated [`ValidatedEvents`] and [`ValidatedEvent`] zero-copy views.
 
+mod item;
+
 use core::fmt;
 use core::mem::{align_of, size_of};
 
-use crate::id::{ByteLen, EventFlags, EventId, NodeId, SurfaceId, TimestampUs};
-use crate::table::{TableKey, Word};
+use crate::id::{ByteLen, EventFlags, NodeId, SurfaceId};
 
 use super::{
-    drag_event_forbids_payload_bytes, DragDropEvent, EventEnum, InteractionEvent, LayoutEvent,
-    NvEvent, NvEventBatch, ScrollEvent, MAX_DRAG_PAYLOAD_BYTES, NV_EVENT_INLINE_KEY_CAP,
-    NV_EVENT_SIZE, NV_TABLE_CUSTOM, NV_TABLE_DRAG_DROP, NV_TABLE_INTERACTION,
-    NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
+    drag_event_forbids_payload_bytes, DragDropEvent, NvEvent, NvEventBatch,
+    MAX_DRAG_PAYLOAD_BYTES, NV_EVENT_INLINE_KEY_CAP, NV_EVENT_SIZE, NV_TABLE_DRAG_DROP,
 };
+
+pub use item::ValidatedEvent;
 
 /// Validation errors returned at [`ValidatedEvents`] FFI/wire ingress.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EventValidationError {
+    /// Non-zero `event_count` paired with a null `events` pointer.
     NullEventsPointer,
+    /// Non-zero `bytes_len` paired with a null `bytes` pointer.
     NullBytesPointer,
+    /// Event array byte length overflowed `isize::MAX` or `u32::MAX`.
     EventsLengthOverflow,
+    /// Byte arena length overflowed `isize::MAX` or `u32::MAX`.
     BytesLengthOverflow,
+    /// Event `bytes` span extended beyond the companion byte arena.
     SpanOutOfBounds {
+        /// Zero-based event index in the batch.
         index: usize,
+        /// Declared byte offset into the arena.
         offset: u32,
+        /// Declared byte length of the span.
         len: u32,
+        /// Actual byte length of the companion arena.
         arena_len: usize,
     },
+    /// Event flagged as carrying UTF-8 text contained invalid UTF-8 bytes.
     InvalidUtf8 {
+        /// Zero-based event index in the batch.
         index: usize,
     },
+    /// Inline key byte length exceeded [`NV_EVENT_INLINE_KEY_CAP`] (16 bytes).
     InvalidInlineKeyLen {
+        /// Zero-based event index in the batch.
         index: usize,
+        /// Declared inline key length.
         len: u32,
     },
+    /// Split key prefix length exceeded the event's arena byte span.
     InvalidSplitKeyLen {
+        /// Zero-based event index in the batch.
         index: usize,
+        /// Declared key byte length.
         key_len: u32,
+        /// Actual byte length of the event's arena span.
         bytes_len: usize,
     },
+    /// Custom event name prefix length exceeded the event's arena byte span.
     InvalidCustomNameLen {
+        /// Zero-based event index in the batch.
         index: usize,
+        /// Declared custom event name byte length.
         name_len: u32,
+        /// Actual byte length of the event's arena span.
         bytes_len: usize,
     },
+    /// Mutually exclusive framing flags were set on the same event.
     ConflictingFlags {
+        /// Zero-based event index in the batch.
         index: usize,
     },
+    /// Target-local normalized pointer coordinates were non-finite.
     InvalidTargetLocalNorm {
+        /// Zero-based event index in the batch.
         index: usize,
     },
     /// Pointer `payload[3]` type / reserved bits, non-finite position, a targeted or non-raw-kind
     /// `RAW_POINTER` sample, or pointer flags on a non-pointer event.
     InvalidPointer {
+        /// Zero-based event index in the batch.
         index: usize,
     },
     /// Malformed `POINTER_EXT` record (length, range, finiteness, or clashing byte framing).
     InvalidPointerExt {
+        /// Zero-based event index in the batch.
         index: usize,
     },
+    /// Drag payload exceeded [`MAX_DRAG_PAYLOAD_BYTES`].
     DragPayloadTooLarge {
+        /// Zero-based event index in the batch.
         index: usize,
+        /// Actual payload byte length.
         len: usize,
+        /// Maximum permitted payload byte length.
         max: usize,
     },
+    /// Non-empty payload bytes attached to a high-frequency drag event (`DragMove`/`DragOver`/`DragLeave`).
     UnexpectedDragPayload {
+        /// Zero-based event index in the batch.
         index: usize,
+        /// Raw `DragDropEvent` discriminant.
         event: u32,
+        /// Unexpected payload byte length.
         len: usize,
     },
 }
@@ -103,14 +140,14 @@ impl<'a> EventSlice<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum RawEventRef<'a> {
+pub(crate) enum RawEventRef<'a> {
     Aligned(&'a NvEvent),
     Foreign(&'a [u8; NV_EVENT_SIZE]),
 }
 
 impl<'a> RawEventRef<'a> {
     #[inline(always)]
-    pub(super) fn read(self) -> NvEvent {
+    pub(crate) fn read(self) -> NvEvent {
         match self {
             Self::Aligned(ev) => *ev,
             Self::Foreign(bytes) => {
@@ -122,7 +159,7 @@ impl<'a> RawEventRef<'a> {
     }
 
     #[inline(always)]
-    const fn as_bytes(self) -> &'a [u8; NV_EVENT_SIZE] {
+    pub(super) const fn as_bytes(self) -> &'a [u8; NV_EVENT_SIZE] {
         match self {
             Self::Aligned(ev) => ev.as_bytes(),
             Self::Foreign(b) => b,
@@ -131,7 +168,7 @@ impl<'a> RawEventRef<'a> {
 }
 
 /// Validates one 64-byte event's span, framing flags, and UTF-8 invariants against `arena`.
-pub(super) fn validate_one_event(
+pub(crate) fn validate_one_event(
     index: usize,
     raw_ref: RawEventRef<'_>,
     arena: &[u8],
@@ -252,13 +289,14 @@ pub struct ValidatedEvents<'a> {
 }
 
 impl<'a> ValidatedEvents<'a> {
+    /// Empty validated event batch.
     pub const EMPTY: Self = Self {
         events: EventSlice::Aligned(&[]),
         bytes: &[],
     };
 
     #[inline(always)]
-    pub(super) const fn from_sealed_aligned(events: &'a [NvEvent], bytes: &'a [u8]) -> Self {
+    pub(crate) const fn from_sealed_aligned(events: &'a [NvEvent], bytes: &'a [u8]) -> Self {
         Self {
             events: EventSlice::Aligned(events),
             bytes,
@@ -344,6 +382,7 @@ impl<'a> ValidatedEvents<'a> {
         unsafe { Self::try_from_raw(batch) }.unwrap_or(Self::EMPTY)
     }
 
+    /// Returns the underlying `&[NvEvent]` slice when backed by a 64-byte-aligned Rust slab.
     #[inline(always)]
     pub const fn as_aligned_slice(&self) -> Option<&'a [NvEvent]> {
         match self.events {
@@ -352,11 +391,13 @@ impl<'a> ValidatedEvents<'a> {
         }
     }
 
+    /// Returns the shared companion byte arena for this batch.
     #[inline(always)]
     pub const fn bytes(&self) -> &'a [u8] {
         self.bytes
     }
 
+    /// Returns a borrowed C ABI [`NvEventBatch`] view pointing into this validated batch.
     #[inline]
     pub const fn as_raw_batch(&self) -> NvEventBatch {
         let (ptr, count) = match self.events {
@@ -389,16 +430,19 @@ impl<'a> ValidatedEvents<'a> {
         }
     }
 
+    /// Returns the number of validated events in this batch.
     #[inline(always)]
     pub const fn len(&self) -> usize {
         self.events.len()
     }
 
+    /// Returns `true` when this batch contains zero events.
     #[inline(always)]
     pub const fn is_empty(&self) -> bool {
         self.events.len() == 0
     }
 
+    /// Returns the validated event at `index`, or `None` if out of bounds.
     #[inline]
     pub fn get(&self, index: usize) -> Option<ValidatedEvent<'a>> {
         let raw_ref = self.events.get(index)?;
@@ -409,11 +453,7 @@ impl<'a> ValidatedEvents<'a> {
         let len = ev.bytes.len.as_usize();
         // SAFETY: `off..off+len` was validated against `self.bytes.len()` at `ValidatedEvents` ingress.
         let slice = unsafe { self.bytes.get_unchecked(off..off + len) };
-        Some(ValidatedEvent {
-            raw: ev,
-            raw_ref,
-            bytes: slice,
-        })
+        Some(ValidatedEvent::from_parts(ev, raw_ref, slice))
     }
 
     /// The events before `mid` and from `mid` on (clamped to the length): zero-copy views that
@@ -428,6 +468,7 @@ impl<'a> ValidatedEvents<'a> {
         (Self { events: head, bytes: self.bytes }, Self { events: tail, bytes: self.bytes })
     }
 
+    /// Returns a zero-allocation iterator over every [`ValidatedEvent`] in this batch.
     #[inline]
     pub const fn iter(&self) -> ValidatedEventsIter<'a> {
         ValidatedEventsIter {
@@ -481,167 +522,3 @@ impl<'a> Iterator for ValidatedEventsIter<'a> {
 }
 
 impl ExactSizeIterator for ValidatedEventsIter<'_> {}
-
-/// One pre-validated 64-byte event borrowing its companion slice from [`ValidatedEvents`].
-#[derive(Clone, Copy)]
-pub struct ValidatedEvent<'a> {
-    raw: NvEvent,
-    raw_ref: RawEventRef<'a>,
-    bytes: &'a [u8],
-}
-
-impl<'a> ValidatedEvent<'a> {
-    #[inline(always)] pub const fn raw(&self) -> NvEvent { self.raw }
-    #[inline(always)] pub const fn timestamp(&self) -> TimestampUs { self.raw.timestamp }
-    #[inline(always)] pub const fn table(&self) -> TableKey { self.raw.table }
-    #[inline(always)] pub const fn surface(&self) -> SurfaceId { SurfaceId::from_raw_or_null(self.raw.surface.raw()) }
-    #[inline(always)] pub const fn node(&self) -> NodeId { NodeId::from_raw_or_null(self.raw.node.raw()) }
-    #[inline(always)] pub const fn event(&self) -> EventId { self.raw.event }
-    #[inline(always)] pub const fn flags(&self) -> EventFlags { self.raw.flags }
-    #[inline(always)] pub const fn payload(&self) -> [Word; 6] { self.raw.payload }
-    #[inline(always)] pub const fn bytes(&self) -> &'a [u8] { self.bytes }
-
-    #[inline(always)]
-    pub fn as_event<E: EventEnum>(&self, table: TableKey) -> Option<E> {
-        if self.raw.table == table { E::from_event_id(self.raw.event) } else { None }
-    }
-
-    #[inline(always)] pub fn interaction(&self) -> Option<InteractionEvent> { self.as_event(NV_TABLE_INTERACTION) }
-    #[inline(always)] pub fn scroll_event(&self) -> Option<ScrollEvent> { self.as_event(NV_TABLE_SCROLL) }
-    #[inline(always)] pub fn layout_event(&self) -> Option<LayoutEvent> { self.as_event(NV_TABLE_LAYOUT) }
-    /// A non-composing, non-repeat `KeyDown` of a [`crate::CLOSE_REQUEST_KEYS`] key: left
-    /// unconsumed by every listener it is a close request ([INV:close-request-single-path]). An
-    /// auto-repeat is never one, so holding Escape closes one overlay, not one per repeat.
-    #[inline]
-    pub fn is_close_request_key_down(&self) -> bool {
-        self.interaction() == Some(InteractionEvent::KeyDown)
-            && !self.is_composing()
-            && !self.repeat()
-            && crate::is_close_request_key(self.key())
-    }
-    #[inline(always)] pub const fn is_custom(&self) -> bool { self.raw.table.0 == NV_TABLE_CUSTOM.0 && self.raw.flags.contains(EventFlags::CUSTOM_NAMED) }
-
-    #[inline(always)] pub const fn payload_f32(&self, idx: usize) -> f32 { self.raw.payload_f32(idx) }
-    #[inline(always)] pub const fn payload_u32(&self, idx: usize) -> u32 { self.raw.payload_u32(idx) }
-    #[inline(always)] pub const fn payload_u64(&self, idx: usize) -> u64 { self.raw.payload_u64(idx) }
-    #[inline(always)] pub const fn payload_f64(&self, idx: usize) -> f64 { self.raw.payload_f64(idx) }
-    #[inline(always)] pub const fn x(&self) -> f32 { self.raw.payload_f32(0) }
-    #[inline(always)] pub const fn y(&self) -> f32 { self.raw.payload_f32(1) }
-    #[inline(always)] pub const fn delta_x(&self) -> f32 { self.raw.payload_f32(0) }
-    #[inline(always)] pub const fn delta_y(&self) -> f32 { self.raw.payload_f32(1) }
-    #[inline(always)] pub const fn width(&self) -> f32 { self.raw.payload_f32(2) }
-    #[inline(always)] pub const fn height(&self) -> f32 { self.raw.payload_f32(3) }
-    #[inline(always)] pub const fn pointer_id(&self) -> u32 { self.raw.payload_u32(2) }
-    #[inline(always)] pub const fn pointer_buttons(&self) -> u16 { (self.raw.payload_u32(3) & 0xFFFF) as u16 }
-    #[inline(always)] pub const fn pointer_type(&self) -> u8 { ((self.raw.payload_u32(3) >> 16) & 0xFF) as u8 }
-    #[inline(always)] pub const fn key_code(&self) -> u32 { self.raw.payload_u32(0) }
-
-    #[inline(always)] pub const fn meta(&self) -> bool { self.raw.flags.meta() }
-    #[inline(always)] pub const fn ctrl(&self) -> bool { self.raw.flags.ctrl() }
-    #[inline(always)] pub const fn shift(&self) -> bool { self.raw.flags.shift() }
-    #[inline(always)] pub const fn alt(&self) -> bool { self.raw.flags.alt() }
-    #[inline(always)] pub const fn repeat(&self) -> bool { self.raw.flags.repeat() }
-    #[inline(always)] pub const fn has_primary_modifier(&self) -> bool { self.raw.flags.has_primary_modifier() }
-    #[inline(always)] pub const fn pointer_button(&self) -> u8 { self.raw.flags.pointer_button() }
-    #[inline(always)] pub const fn is_capture(&self) -> bool { self.raw.flags.is_capture() }
-    #[inline(always)] pub const fn is_composing(&self) -> bool { self.raw.flags.is_composing() }
-    #[inline(always)] pub const fn focus_visible(&self) -> bool { self.raw.flags.focus_visible() }
-    #[inline(always)] pub const fn in_text_input(&self) -> bool { self.raw.flags.in_text_input() }
-    #[inline(always)] pub const fn target_norm_x(&self) -> Option<f32> {
-        if self.raw.flags.has_target_local_norm() {
-            Some(self.raw.payload_f32(4))
-        } else {
-            None
-        }
-    }
-    #[inline(always)] pub const fn target_norm_y(&self) -> Option<f32> {
-        if self.raw.flags.has_target_local_norm() {
-            Some(self.raw.payload_f32(5))
-        } else {
-            None
-        }
-    }
-    /// `false` when the event targets its node only ([`EventFlags::NO_BUBBLE`]).
-    #[inline(always)] pub const fn bubbles(&self) -> bool { self.raw.flags.bubbles() }
-
-    /// Zero-alloc pre-validated UTF-8 text payload (`""` for keyboard code/split and custom events).
-    #[inline(always)]
-    pub fn text(&self) -> &'a str {
-        if self.raw.flags.has_utf8_text() {
-            // SAFETY: `EventFlags::UTF8_BYTES` was validated on `self.bytes` at ingress.
-            unsafe { core::str::from_utf8_unchecked(self.bytes) }
-        } else {
-            ""
-        }
-    }
-
-    /// Zero-alloc W3C key string (`<= 16 B` inline fast path or `KEY_SPLIT_BYTES` arena).
-    #[inline(always)]
-    pub fn key(&self) -> &'a str {
-        if self.raw.flags.contains(EventFlags::INLINE_KEY_UTF8) {
-            let len = self.raw.payload[1] as usize;
-            // SAFETY: `len <= 16` and UTF-8 validity of `raw_bytes[40..40+len]` were verified at ingress.
-            unsafe { core::str::from_utf8_unchecked(&self.raw_ref.as_bytes()[40..40 + len]) }
-        } else if self.raw.flags.contains(EventFlags::KEY_SPLIT_BYTES) {
-            let klen = self.raw.payload[1] as usize;
-            // SAFETY: `klen <= self.bytes.len()` and UTF-8 validity of `self.bytes[..klen]` were verified at ingress.
-            unsafe { core::str::from_utf8_unchecked(self.bytes.get_unchecked(..klen)) }
-        } else {
-            ""
-        }
-    }
-
-    /// Zero-alloc physical key code string.
-    #[inline(always)]
-    pub fn code(&self) -> &'a str {
-        if self.raw.flags.contains(EventFlags::INLINE_KEY_UTF8)
-            && self.raw.flags.contains(EventFlags::UTF8_BYTES)
-        {
-            // SAFETY: `EventFlags::UTF8_BYTES` was validated on `self.bytes` at ingress.
-            unsafe { core::str::from_utf8_unchecked(self.bytes) }
-        } else if self.raw.flags.contains(EventFlags::KEY_SPLIT_BYTES) {
-            let klen = self.raw.payload[1] as usize;
-            // SAFETY: `klen <= self.bytes.len()` and UTF-8 validity of `self.bytes[klen..]` were verified at ingress.
-            unsafe { core::str::from_utf8_unchecked(self.bytes.get_unchecked(klen..)) }
-        } else {
-            ""
-        }
-    }
-
-    /// Zero-alloc custom event name (`NV_TABLE_CUSTOM` + `EventFlags::CUSTOM_NAMED`).
-    #[inline(always)]
-    pub fn custom_name(&self) -> &'a str {
-        if self.raw.flags.contains(EventFlags::CUSTOM_NAMED) {
-            let nlen = self.raw.payload[0] as usize;
-            // SAFETY: `nlen <= self.bytes.len()` and UTF-8 validity of `self.bytes[..nlen]` were verified at ingress.
-            unsafe { core::str::from_utf8_unchecked(self.bytes.get_unchecked(..nlen)) }
-        } else {
-            ""
-        }
-    }
-
-    /// Raw custom event payload bytes following the name prefix.
-    #[inline(always)]
-    pub fn custom_data(&self) -> &'a [u8] {
-        if self.raw.flags.contains(EventFlags::CUSTOM_NAMED) {
-            let nlen = self.raw.payload[0] as usize;
-            // SAFETY: `nlen <= self.bytes.len()` was verified at ingress.
-            unsafe { self.bytes.get_unchecked(nlen..) }
-        } else {
-            self.bytes
-        }
-    }
-}
-
-impl fmt::Debug for ValidatedEvent<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ValidatedEvent")
-            .field("table", &self.raw.table)
-            .field("surface", &self.surface())
-            .field("node", &self.node())
-            .field("event", &self.raw.event)
-            .field("flags", &self.raw.flags)
-            .field("bytes_len", &self.bytes.len())
-            .finish()
-    }
-}

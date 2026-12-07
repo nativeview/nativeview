@@ -34,12 +34,14 @@ impl<const SCHEMA_HASH: u64> Default for DirectBatchBuf<'static, SCHEMA_HASH> {
 }
 
 impl<const SCHEMA_HASH: u64> DirectBatchBuf<'static, SCHEMA_HASH> {
+    /// Creates a heap-backed command-buffer builder with default initial capacity.
     #[must_use]
     #[inline]
     pub fn new() -> Self {
         Self::with_capacity(256)
     }
 
+    /// Creates a heap-backed command-buffer builder pre-allocated for at least `cap` bytes.
     #[must_use]
     #[inline]
     pub fn with_capacity(cap: usize) -> Self {
@@ -87,24 +89,28 @@ impl<'a, const SCHEMA_HASH: u64> DirectBatchBuf<'a, SCHEMA_HASH> {
             .map(|_| NvModStatus::Codec);
     }
 
+    /// Returns the number of operations appended to this batch.
     #[must_use]
     #[inline]
     pub const fn op_count(&self) -> u32 {
         self.op_count
     }
 
+    /// Returns the number of reply-bearing operations appended to this batch.
     #[must_use]
     #[inline]
     pub const fn expected_replies(&self) -> u32 {
         self.reply_count
     }
 
+    /// Returns `true` when zero operations have been appended and no encoding error occurred.
     #[must_use]
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.op_count == 0 && self.encode_err.is_none()
     }
 
+    /// Returns the unique batch generation tag stamped into issued [`BatchReplyToken`]s.
     #[must_use]
     #[inline]
     pub const fn batch_gen(&self) -> u32 {
@@ -193,6 +199,7 @@ impl<'a, const SCHEMA_HASH: u64> DirectBatchBuf<'a, SCHEMA_HASH> {
 
 /// Streaming zero-copy decoder for one generated `<Name>BatchOpRef` enum.
 pub trait BatchOpDecode<'a>: Sized {
+    /// Decodes the next command opcode and payload from `r`.
     fn decode_op(r: &mut ByteReader<'a>) -> Result<Self, CodecError>;
 }
 
@@ -217,18 +224,21 @@ impl<'a, Op, const SCHEMA_HASH: u64> DirectBatchIter<'a, Op, SCHEMA_HASH> {
         })
     }
 
+    /// Returns the number of undecoded operations remaining in this batch.
     #[must_use]
     #[inline]
     pub const fn remaining_ops(&self) -> u32 {
         self.remaining
     }
 
+    /// Returns the zero-based index of the next operation to decode.
     #[must_use]
     #[inline]
     pub const fn next_index(&self) -> u32 {
         self.index
     }
 
+    /// Verifies that all declared operations were consumed and zero trailing bytes remain.
     #[inline]
     pub fn finish(self) -> Result<(), NvModStatus> {
         if self.remaining != 0 || self.reader.finish().is_err() {

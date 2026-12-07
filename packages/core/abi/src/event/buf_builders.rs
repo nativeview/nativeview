@@ -47,6 +47,7 @@ impl EventBatchBuf {
         true
     }
 
+    /// Pushes an [`InteractionEvent::Press`] event at `(x, y)` with click detail `0`.
     #[inline]
     pub fn push_press(
         &mut self,
@@ -82,6 +83,7 @@ impl EventBatchBuf {
         );
     }
 
+    /// Pushes an [`InteractionEvent::ContextMenu`] event at `(x, y)`.
     #[inline]
     pub fn push_context_menu(
         &mut self,
@@ -103,11 +105,13 @@ impl EventBatchBuf {
         );
     }
 
+    /// Pushes an [`InteractionEvent::Focus`] event with empty flags.
     #[inline]
     pub fn push_focus(&mut self, surface: SurfaceId, node: NodeId, timestamp: TimestampUs) {
         self.push_focus_with_flags(surface, node, timestamp, EventFlags::EMPTY);
     }
 
+    /// Pushes an [`InteractionEvent::Focus`] event with explicit flags (e.g. [`EventFlags::FOCUS_VISIBLE`]).
     #[inline]
     pub fn push_focus_with_flags(
         &mut self,
@@ -128,6 +132,7 @@ impl EventBatchBuf {
         );
     }
 
+    /// Pushes an [`InteractionEvent::Blur`] event.
     #[inline]
     pub fn push_blur(&mut self, surface: SurfaceId, node: NodeId, timestamp: TimestampUs) {
         self.push_event(
@@ -142,6 +147,7 @@ impl EventBatchBuf {
         );
     }
 
+    /// Pushes a keyboard event (`KeyDown` or `KeyUp`), packing short keys inline (`<= 16` B) or split in the arena.
     #[allow(clippy::too_many_arguments)]
     pub fn push_key(
         &mut self,
@@ -192,6 +198,7 @@ impl EventBatchBuf {
         }
     }
 
+    /// Pushes an [`InteractionEvent::KeyDown`] event.
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub fn push_key_down(
@@ -216,6 +223,7 @@ impl EventBatchBuf {
         );
     }
 
+    /// Pushes an [`InteractionEvent::KeyUp`] event.
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub fn push_key_up(
@@ -240,6 +248,7 @@ impl EventBatchBuf {
         );
     }
 
+    /// Pushes a pointer event with zeroed buttons/type metadata.
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub fn push_pointer(
@@ -304,6 +313,7 @@ impl EventBatchBuf {
         let _ = self.try_push_raw(ev, &[]);
     }
 
+    /// Pushes an [`InteractionEvent::PointerCancel`] event for `pointer_id`.
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub fn push_pointer_cancel(
@@ -330,6 +340,7 @@ impl EventBatchBuf {
         );
     }
 
+    /// Pushes an [`InteractionEvent::Wheel`] event with scroll deltas `(delta_x, delta_y)`.
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub fn push_wheel(
@@ -353,6 +364,7 @@ impl EventBatchBuf {
         );
     }
 
+    /// Pushes a [`ScrollEvent::Scroll`] event carrying scroll offset and content dimensions.
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub fn push_scroll(
@@ -384,6 +396,7 @@ impl EventBatchBuf {
         );
     }
 
+    /// Pushes a [`LayoutEvent::Layout`] event carrying resolved `(x, y, width, height)`.
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub fn push_layout(
@@ -431,6 +444,7 @@ impl EventBatchBuf {
         }
     }
 
+    /// Pushes a named custom event with explicit flags, failing on `u32` capacity overflow.
     pub fn try_push_custom_with_flags(
         &mut self,
         surface: SurfaceId,
@@ -453,6 +467,7 @@ impl EventBatchBuf {
         Ok(())
     }
 
+    /// Pushes a named custom event with default flags, failing on `u32` capacity overflow.
     pub fn try_push_custom(
         &mut self,
         surface: SurfaceId,
@@ -464,6 +479,7 @@ impl EventBatchBuf {
         self.try_push_custom_with_flags(surface, node, timestamp, name, data, EventFlags::EMPTY)
     }
 
+    /// Pushes a named custom event with explicit flags, dropping it on `u32` overflow.
     pub fn push_custom_with_flags(
         &mut self,
         surface: SurfaceId,
@@ -476,6 +492,7 @@ impl EventBatchBuf {
         let _ = self.try_push_custom_with_flags(surface, node, timestamp, name, data, flags);
     }
 
+    /// Pushes a named custom event with default flags, dropping it on `u32` overflow.
     pub fn push_custom(
         &mut self,
         surface: SurfaceId,

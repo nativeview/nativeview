@@ -74,37 +74,52 @@ pub struct NvTickOutcome {
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
 #[nativeview_abi(size = 64)]
 pub struct NvPublishOverride {
+    /// Target node whose published visual/transform fields are overridden.
     #[nativeview_abi(offset = 0)]
     pub node_id: NodeId,
     /// Bitmask of active channels (`NV_OVERRIDE_*`).
     #[nativeview_abi(offset = 4)]
     pub mask: u32,
+    /// Packed RGBA8888 background color when [`NV_OVERRIDE_BACKGROUND`] is set.
     #[nativeview_abi(offset = 8)]
     pub background: u32,
+    /// Packed RGBA8888 border color when [`NV_OVERRIDE_BORDER_COLOR`] is set.
     #[nativeview_abi(offset = 12)]
     pub border_color: u32,
+    /// Border radius in logical pixels when [`NV_OVERRIDE_BORDER_RADIUS`] is set.
     #[nativeview_abi(offset = 16)]
     pub border_radius: f32,
+    /// Group opacity (`0.0..=1.0`) when [`NV_OVERRIDE_OPACITY`] is set.
     #[nativeview_abi(offset = 20)]
     pub opacity: f32,
+    /// Packed RGBA8888 text color when [`NV_OVERRIDE_TEXT_COLOR`] is set.
     #[nativeview_abi(offset = 24)]
     pub text_color: u32,
+    /// Horizontal translation in logical pixels when [`NV_OVERRIDE_TRANSFORM`] is set.
     #[nativeview_abi(offset = 28)]
     pub translate_x: f32,
+    /// Vertical translation in logical pixels when [`NV_OVERRIDE_TRANSFORM`] is set.
     #[nativeview_abi(offset = 32)]
     pub translate_y: f32,
+    /// Horizontal scale factor when [`NV_OVERRIDE_TRANSFORM`] is set.
     #[nativeview_abi(offset = 36)]
     pub scale_x: f32,
+    /// Vertical scale factor when [`NV_OVERRIDE_TRANSFORM`] is set.
     #[nativeview_abi(offset = 40)]
     pub scale_y: f32,
+    /// Clockwise rotation in degrees when [`NV_OVERRIDE_TRANSFORM`] is set.
     #[nativeview_abi(offset = 44)]
     pub rotate_deg: f32,
+    /// Normalized horizontal transform origin (`0.5` = center) when [`NV_OVERRIDE_TRANSFORM`] is set.
     #[nativeview_abi(offset = 48)]
     pub origin_x: f32,
+    /// Normalized vertical transform origin (`0.5` = center) when [`NV_OVERRIDE_TRANSFORM`] is set.
     #[nativeview_abi(offset = 52)]
     pub origin_y: f32,
+    /// Reserved for future expansion (`0`).
     #[nativeview_abi(offset = 56)]
     pub _reserved0: u32,
+    /// Reserved for future expansion (`0`).
     #[nativeview_abi(offset = 60)]
     pub _reserved1: u32,
 }
@@ -176,30 +191,43 @@ abi_callbacks! {
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(size_64 = 80)]
 pub struct NvCommitView {
+    /// Total slot capacity of the `rows` array (`1..node_capacity`).
     #[nativeview_abi(offset64 = 0)]
     pub node_capacity: u32,
+    /// Number of published tables in `tables`.
     #[nativeview_abi(offset64 = 4)]
     pub table_count: u32,
+    /// Number of newly created node IDs in `created`.
     #[nativeview_abi(offset64 = 8)]
     pub created_count: u32,
+    /// Number of mutated node IDs in `touched`.
     #[nativeview_abi(offset64 = 12)]
     pub touched_count: u32,
+    /// Number of removed node IDs in `removed`.
     #[nativeview_abi(offset64 = 16)]
     pub removed_count: u32,
+    /// Reserved alignment padding (`0`).
     #[nativeview_abi(offset64 = 20)]
     pub _reserved: u32,
+    /// Borrowed node header array of length `node_capacity`.
     #[nativeview_abi(offset64 = 24)]
     pub rows: *const NvNodeRow,
+    /// Borrowed table column descriptors of length `table_count`.
     #[nativeview_abi(offset64 = 32)]
     pub tables: *const NvTableView,
+    /// Borrowed slice of `created_count` newly created node IDs.
     #[nativeview_abi(offset64 = 40)]
     pub created: *const NodeId,
+    /// Borrowed slice of `touched_count` modified node IDs.
     #[nativeview_abi(offset64 = 48)]
     pub touched: *const NodeId,
+    /// Borrowed slice of `removed_count` destroyed node IDs.
     #[nativeview_abi(offset64 = 56)]
     pub removed: *const NodeId,
+    /// Opaque context pointer passed to `resource_payload`.
     #[nativeview_abi(offset64 = 64)]
     pub resource_ctx: *mut c_void,
+    /// Optional lookup callback for resolving flat resource payloads during `on_commit`.
     #[nativeview_abi(offset64 = 72)]
     pub resource_payload: Option<NvCommitResourcePayloadFn>,
 }
@@ -215,22 +243,31 @@ pub struct NvTickHookVtable {
     /// Dispatch priority (`TickPriority`: lower runs earlier; e.g. `10` = motion).
     #[nativeview_abi(offset64 = 4)]
     pub priority: i32,
+    /// Optional pacing demand query callback.
     #[nativeview_abi(offset64 = 8)]
     pub demand: Option<NvTickHookDemandFn>,
+    /// Optional commit observer invoked after every store transaction.
     #[nativeview_abi(offset64 = 16)]
     pub on_commit: Option<NvTickHookCommitFn>,
+    /// Optional per-frame tick callback advancing hook state by `dt_s`.
     #[nativeview_abi(offset64 = 24)]
     pub tick: Option<NvTickHookTickFn>,
+    /// Optional handler for OS `prefers-reduced-motion` updates.
     #[nativeview_abi(offset64 = 32)]
     pub set_reduced_motion: Option<NvTickHookReducedMotionFn>,
+    /// Optional fast-path check indicating whether the hook holds active publish overrides.
     #[nativeview_abi(offset64 = 40)]
     pub has_publish_overrides: Option<NvTickHookQueryFn>,
+    /// Optional dirty-flag check/clear indicating publish overrides changed since last frame.
     #[nativeview_abi(offset64 = 48)]
     pub take_publish_dirty: Option<NvTickHookQueryFn>,
+    /// Optional collector emitting active [`NvPublishOverride`]s and settled notifications.
     #[nativeview_abi(offset64 = 56)]
     pub collect_publish_overrides: Option<NvTickHookCollectFn>,
+    /// Optional hook reset callback invoked when the surface clears or reloads its scene.
     #[nativeview_abi(offset64 = 64)]
     pub on_scene_reset: Option<NvTickHookVoidFn>,
+    /// Optional destructor invoked when the runtime drops the hook registration.
     #[nativeview_abi(offset64 = 72)]
     pub destroy: Option<NvTickHookVoidFn>,
 }

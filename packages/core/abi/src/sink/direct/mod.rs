@@ -45,18 +45,31 @@ nativeview_abi_macros::abi_consts! {
 #[nativeview_abi(c_prefix = "NV_MOD_")]
 #[repr_enum(fallback = InternalError)]
 pub enum NvModStatus {
+    /// Operation succeeded (`0`, or `Ok(Some(v))` for fallible optional returns).
     Ok = 0,
+    /// Operation succeeded with `Ok(None)` (`1`).
     OkNone = 1,
+    /// Operation failed with a UTF-8 error message payload (`-1`).
     ErrMessage = -1,
+    /// Capability or method is unsupported on this host (`-2`).
     Unsupported = -2,
+    /// OS or user denied required permission (`-3`).
     PermissionDenied = -3,
+    /// Caller supplied an invalid argument (`-4`).
     InvalidArg = -4,
+    /// Requested resource or entry was not found (`-5`).
     NotFound = -5,
+    /// Async operation was cancelled (`-6`).
     Cancelled = -6,
+    /// Underlying platform I/O failure (`-7`).
     IoError = -7,
+    /// Internal host or panic failure (`-8`).
     InternalError = -8,
+    /// Ops table or batch schema hash mismatch (`-9`).
     SchemaMismatch = -9,
+    /// Target opaque host handle was null (`-10`).
     NullHandle = -10,
+    /// Binary codec framing or validation error (`-11`).
     Codec = -11,
 }
 
@@ -73,24 +86,28 @@ const _: () = {
 };
 
 impl NvModStatus {
+    /// Returns `true` when status is [`NvModStatus::Ok`].
     #[must_use]
     #[inline(always)]
     pub const fn is_ok(self) -> bool {
         matches!(self, Self::Ok)
     }
 
+    /// Returns `true` when status is [`NvModStatus::OkNone`].
     #[must_use]
     #[inline(always)]
     pub const fn is_ok_none(self) -> bool {
         matches!(self, Self::OkNone)
     }
 
+    /// Returns `true` when status represents an error (`< 0`).
     #[must_use]
     #[inline(always)]
     pub const fn is_err(self) -> bool {
         (self as i32) < 0
     }
 
+    /// Returns a stable lowercase snake-case diagnostic label for this status code.
     #[must_use]
     #[inline]
     pub const fn label(self) -> &'static str {
@@ -299,14 +316,19 @@ nativeview_abi_macros::abi_callbacks! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, NvAbi)]
 #[nativeview_abi(name = "NvDirectOpsHeader", size = 24)]
 pub struct DirectOpsHeader {
+    /// Direct-FFI ABI version (must equal [`NV_DIRECT_ABI_VERSION`]).
     #[nativeview_abi(offset = 0)]
     pub abi_version: u32,
+    /// Total byte size of the enclosing `NvMod<Name>HostOps` struct.
     #[nativeview_abi(offset = 4)]
     pub struct_size: u32,
+    /// Module capability interface identifier.
     #[nativeview_abi(offset = 8, c_type = "NvInterfaceId")]
     pub interface_id: InterfaceId,
+    /// Header flags (`NV_DIRECT_OPS_FLAG_*`; unknown bits are rejected).
     #[nativeview_abi(offset = 12)]
     pub reserved: u32,
+    /// Compile-time XXH64 schema fingerprint of the module's Direct-FFI spec.
     #[nativeview_abi(offset = 16)]
     pub schema_hash: u64,
 }
@@ -374,8 +396,10 @@ impl DirectOpsHeader {
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(size_64 = 16)]
 pub struct NvDirectEventSink {
+    /// Opaque runtime sink context pointer forwarded to `emit_fn`.
     #[nativeview_abi(offset64 = 0)]
     pub sink_ctx: *mut c_void,
+    /// Optional non-reloaded event ingress function pointer.
     #[nativeview_abi(offset64 = 8)]
     pub emit_fn: Option<NvDirectEventSinkFn>,
 }
@@ -386,6 +410,7 @@ unsafe impl Send for NvDirectEventSink {}
 unsafe impl Sync for NvDirectEventSink {}
 
 impl NvDirectEventSink {
+    /// Empty no-op event sink (`sink_ctx = null`, `emit_fn = None`).
     pub const EMPTY: Self = Self {
         sink_ctx: core::ptr::null_mut(),
         emit_fn: None,
@@ -437,22 +462,31 @@ impl NvDirectEventSink {
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(size_64 = 64)]
 pub struct NvDirectHostEnv {
+    /// Direct-FFI ABI version (must equal [`NV_DIRECT_ABI_VERSION`]).
     #[nativeview_abi(offset = 0)]
     pub abi_version: u32,
+    /// Exact byte size of `NvDirectHostEnv`.
     #[nativeview_abi(offset = 4)]
     pub struct_size: u32,
+    /// Generation-tagged token identifying the active surface binding.
     #[nativeview_abi(offset = 8, c_type = "NvSurfaceToken")]
     pub surface: NvSurfaceToken,
+    /// Opaque runtime environment pointer passed to callbacks below.
     #[nativeview_abi(offset64 = 16)]
     pub env_ctx: *mut c_void,
+    /// Optional host-ops table lookup callback.
     #[nativeview_abi(offset64 = 24)]
     pub get_host_ops: Option<NvDirectGetHostOpsFn>,
+    /// Optional async completion slot allocator in `DirectAsyncSlab`.
     #[nativeview_abi(offset64 = 32)]
     pub alloc_async_slot: Option<NvDirectAllocAsyncFn>,
+    /// Optional async completion slot canceller in `DirectAsyncSlab`.
     #[nativeview_abi(offset64 = 40)]
     pub cancel_async_slot: Option<NvDirectCancelAsyncFn>,
+    /// Optional non-reloaded async completion trampoline passed to host ops.
     #[nativeview_abi(offset64 = 48)]
     pub async_done: Option<NvAsyncBytesDone>,
+    /// Optional coalesced host wake callback.
     #[nativeview_abi(offset64 = 56)]
     pub wake: Option<NvDirectWakeFn>,
 }
@@ -463,6 +497,7 @@ unsafe impl Send for NvDirectHostEnv {}
 unsafe impl Sync for NvDirectHostEnv {}
 
 impl NvDirectHostEnv {
+    /// Empty unbound direct-host environment with valid header version/size and null callbacks.
     pub const EMPTY: Self = Self {
         abi_version: NV_DIRECT_ABI_VERSION,
         struct_size: size_of::<Self>() as u32,
@@ -569,8 +604,10 @@ impl NvDirectHostEnv {
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(interface = NV_IFACE_DIRECT_HOST)]
 pub struct NvDirectHostApi {
+    /// Binds the non-reloaded [`NvDirectHostEnv`] to `handle` (null clears and drains).
     pub bind_direct_host:
         unsafe extern "C" fn(handle: NvAppHandle, env: *const NvDirectHostEnv),
+    /// Delivers a completed async direct-FFI reply on the owner thread; returns dirty bitmask.
     pub dispatch_direct_completion: unsafe extern "C" fn(
         handle: NvAppHandle,
         local_req_id: u64,
@@ -578,6 +615,7 @@ pub struct NvDirectHostApi {
         ptr: *const u8,
         len: usize,
     ) -> u32,
+    /// Delivers a direct-FFI host push event on the owner thread; returns dirty bitmask.
     pub dispatch_direct_event: unsafe extern "C" fn(
         handle: NvAppHandle,
         service_id: HostServiceId,

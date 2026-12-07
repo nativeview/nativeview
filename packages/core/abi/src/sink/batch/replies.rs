@@ -26,6 +26,7 @@ pub struct BatchReplyTable<'a> {
 }
 
 impl<'a> BatchReplyTable<'a> {
+    /// Creates an empty reply table bound to `batch_gen`.
     #[must_use]
     #[inline]
     pub const fn empty(batch_gen: u32) -> Self {
@@ -107,24 +108,28 @@ impl<'a> BatchReplyTable<'a> {
         })
     }
 
+    /// Returns the number of encoded replies in this table.
     #[must_use]
     #[inline]
     pub const fn len(&self) -> u32 {
         self.reply_count
     }
 
+    /// Returns `true` when this table contains zero replies.
     #[must_use]
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.reply_count == 0
     }
 
+    /// Returns the batch generation tag bound to this reply table.
     #[must_use]
     #[inline]
     pub const fn batch_gen(&self) -> u32 {
         self.batch_gen
     }
 
+    /// Returns the raw validated reply buffer slice including its offset trailer.
     #[must_use]
     #[inline]
     pub const fn as_bytes(&self) -> &'a [u8] {
@@ -179,6 +184,7 @@ pub struct OwnedBatchReplies {
 }
 
 impl OwnedBatchReplies {
+    /// Creates an empty owned reply buffer bound to `batch_gen`.
     #[must_use]
     #[inline]
     pub const fn empty(batch_gen: u32) -> Self {
@@ -207,6 +213,7 @@ impl OwnedBatchReplies {
         })
     }
 
+    /// Borrows this owned reply buffer as a zero-copy [`BatchReplyTable`].
     #[must_use]
     #[inline]
     pub fn as_table(&self) -> BatchReplyTable<'_> {
@@ -218,23 +225,27 @@ impl OwnedBatchReplies {
         }
     }
 
+    /// Decodes the typed reply addressed by `tok` in O(1).
     #[inline]
     pub fn read<T>(&self, tok: BatchReplyToken<T>) -> Result<T, BatchReadError> {
         self.as_table().read(tok)
     }
 
+    /// Returns the number of encoded replies.
     #[must_use]
     #[inline]
     pub const fn len(&self) -> u32 {
         self.reply_count
     }
 
+    /// Returns `true` when zero replies are stored.
     #[must_use]
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.reply_count == 0
     }
 
+    /// Returns the batch generation tag bound to this reply buffer.
     #[must_use]
     #[inline]
     pub const fn batch_gen(&self) -> u32 {
@@ -319,6 +330,7 @@ pub struct BatchReplyWriter<'a> {
 }
 
 impl<'a> BatchReplyWriter<'a> {
+    /// Creates a new reply writer backed initially by `stack_buf` (spills to heap if needed).
     #[must_use]
     #[inline]
     pub fn new(stack_buf: &'a mut [u8]) -> Self {
@@ -330,6 +342,7 @@ impl<'a> BatchReplyWriter<'a> {
         }
     }
 
+    /// Returns the number of replies written so far.
     #[must_use]
     #[inline]
     pub fn reply_count(&self) -> usize {

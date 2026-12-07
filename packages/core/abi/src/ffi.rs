@@ -70,16 +70,19 @@ impl DispatchResult {
         )
     }
 
+    /// Returns `true` when [`Self::DIRTY`] is set.
     #[inline]
     pub const fn is_dirty(self) -> bool {
         self.contains(Self::DIRTY)
     }
 
+    /// Returns `true` when [`Self::CLOSE_REQUEST`] is set.
     #[inline]
     pub const fn is_close_request(self) -> bool {
         self.contains(Self::CLOSE_REQUEST)
     }
 
+    /// Returns `true` when [`Self::UNCONSUMED_KEY`] is set.
     #[inline]
     pub const fn is_unconsumed_key(self) -> bool {
         self.contains(Self::UNCONSUMED_KEY)
@@ -90,9 +93,13 @@ impl DispatchResult {
 /// table grew to include `poll_work` / `set_wake_callback` so stale v1 dylibs return NULL instead
 /// of triggering an out-of-bounds read).
 pub const NV_IFACE_SURFACE: InterfaceId = InterfaceId(8);
+/// Optional layout & gesture interface ID ([`NvLayoutApi`]).
 pub const NV_IFACE_LAYOUT: InterfaceId = InterfaceId(2);
+/// Optional embedded component props & outbound event interface ID ([`NvComponentApi`]).
 pub const NV_IFACE_COMPONENT: InterfaceId = InterfaceId(3);
+/// Optional dev / hot-reload interface ID ([`NvDevApi`]).
 pub const NV_IFACE_DEV: InterfaceId = InterfaceId(4);
+/// Optional host services interface ID ([`crate::host::NvHostApi`]).
 pub const NV_IFACE_HOST: InterfaceId = InterfaceId(5);
 /// Optional pointer interface ([`NvPointerApi`]; `6` is `NV_IFACE_DIRECT_HOST`).
 pub const NV_IFACE_POINTER: InterfaceId = InterfaceId(7);
@@ -156,11 +163,14 @@ pub fn slab_ptr<T>(slab: &[T]) -> *const T {
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(size_64 = 16)]
 pub struct NvBufferSlice {
+    /// Pointer to the first byte (null when `len == 0`).
     pub ptr: *const u8,
+    /// Number of valid bytes starting at `ptr`.
     pub len: usize,
 }
 
 impl NvBufferSlice {
+    /// Empty borrowed byte slice (`ptr = null`, `len = 0`).
     pub const EMPTY: Self = Self {
         ptr: std::ptr::null(),
         len: 0,
@@ -204,17 +214,22 @@ impl NvBufferSlice {
 #[derive(Debug, Clone, Copy, PartialEq, NvAbi)]
 #[nativeview_abi(size = 16)]
 pub struct NvSizeConstraints {
+    /// Minimum allowed width in logical pixels (`>= 0`).
     #[nativeview_abi(offset = 0)]
     pub min_w: f32,
+    /// Minimum allowed height in logical pixels (`>= 0`).
     #[nativeview_abi(offset = 4)]
     pub min_h: f32,
+    /// Maximum allowed width in logical pixels (`>= min_w`, may be `f32::INFINITY`).
     #[nativeview_abi(offset = 8)]
     pub max_w: f32,
+    /// Maximum allowed height in logical pixels (`>= min_h`, may be `f32::INFINITY`).
     #[nativeview_abi(offset = 12)]
     pub max_h: f32,
 }
 
 impl NvSizeConstraints {
+    /// Creates loose constraints with `min_w = min_h = 0.0` and upper bounds `(max_w, max_h)`.
     pub const fn loose(max_w: f32, max_h: f32) -> Self {
         Self {
             min_w: 0.0,
@@ -244,8 +259,10 @@ impl NvSizeConstraints {
 #[derive(Debug, Clone, Copy, PartialEq, Default, NvAbi)]
 #[nativeview_abi(size = 8)]
 pub struct NvIntrinsicSize {
+    /// Measured intrinsic width in logical pixels.
     #[nativeview_abi(offset = 0)]
     pub width: f32,
+    /// Measured intrinsic height in logical pixels.
     #[nativeview_abi(offset = 4)]
     pub height: f32,
 }
@@ -257,30 +274,47 @@ pub struct NvIntrinsicSize {
 #[nativeview_abi(c_prefix = "NV_GESTURE_", dart_fallback = "PassThrough")]
 #[repr_enum(fallback = PassThrough)]
 pub enum NvGestureDisposition {
+    /// Surface claims the pointer gesture exclusively.
     Claim = 1,
+    /// Surface passes the hit through to underlying host views.
     PassThrough = 2,
+    /// Surface defers gesture arbitration to its parent container.
     DeferToParent = 3,
 }
 
 /// Validation / decoding errors shared across zero-copy FFI views and binary wire codecs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecodeError {
+    /// Input buffer ended before the expected value or header completed.
     Truncated,
+    /// Frame header magic did not match the expected protocol constant.
     InvalidMagic(u32),
+    /// Wire protocol version is not supported by this decoder.
     UnsupportedVersion(u16),
+    /// Encountered an unrecognized command or record opcode.
     UnknownOpcode(u8),
+    /// Discriminant for the named enum was outside its valid range.
     InvalidEnum(&'static str, u32),
+    /// String payload contained invalid UTF-8 bytes.
     InvalidUtf8,
+    /// Extra unread bytes remained after decoding a self-delimited frame.
     TrailingBytes(usize),
+    /// Nested container depth exceeded [`crate::value::NV_BIN_VALUE_MAX_DEPTH`].
     MaxDepthExceeded,
     /// A value's wire tag differs from the tag its declared type requires (`found` is the raw tag).
-    UnexpectedTag { expected: NvValueTag, found: u32 },
+    UnexpectedTag {
+        /// Expected [`NvValueTag`].
+        expected: NvValueTag,
+        /// Raw wire tag byte encountered.
+        found: u32,
+    },
     /// An integer does not fit the named declared type.
     OutOfRange(&'static str),
     /// A required struct field is absent.
     MissingField(&'static str),
     /// A string, byte run, container payload, or element count exceeds the wire format's `u32`.
     TooLarge,
+    /// Embedded event record failed ingress validation.
     InvalidEvent(crate::event::EventValidationError),
 }
 
@@ -313,9 +347,13 @@ nativeview_abi_macros::abi_callbacks! {
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(interface = NV_IFACE_SURFACE)]
 pub struct NvSurfaceApi {
+    /// Instantiates a new app/surface instance bound to `surface_id`.
     pub create: unsafe extern "C" fn(surface_id: SurfaceId) -> NvAppHandle,
+    /// Destroys a previously created app handle and releases its resources.
     pub destroy: unsafe extern "C" fn(handle: NvAppHandle),
+    /// Renders `frame_id` and returns a borrowed `NV02` command slice valid until the next call.
     pub render: unsafe extern "C" fn(handle: NvAppHandle, frame_id: FrameId) -> NvBufferSlice,
+    /// Dispatches a validated event batch into the app and returns [`DispatchResult`] flags.
     pub dispatch_events: unsafe extern "C" fn(handle: NvAppHandle, batch: NvEventBatch) -> u32,
     /// Optional async-work poll entry: polls the app's async tasks (timers, fetches) against the
     /// wake callback installed by [`Self::set_wake_callback`]. Returns non-zero when work became
@@ -337,8 +375,10 @@ impl NvSurfaceApi {
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(interface = NV_IFACE_LAYOUT)]
 pub struct NvLayoutApi {
+    /// Measures intrinsic dimensions of the root surface under `constraints`.
     pub measure:
         unsafe extern "C" fn(handle: NvAppHandle, constraints: NvSizeConstraints) -> NvIntrinsicSize,
+    /// Hit-tests `(x, y)` for the given pointer phase and returns a raw [`NvGestureDisposition`].
     pub hit_test: unsafe extern "C" fn(
         handle: NvAppHandle,
         x: f32,
@@ -352,8 +392,10 @@ pub struct NvLayoutApi {
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(interface = NV_IFACE_COMPONENT)]
 pub struct NvComponentApi {
+    /// Applies a borrowed array of host-supplied component props; returns non-zero when dirty.
     pub set_props:
         unsafe extern "C" fn(handle: NvAppHandle, entries: *const NvMapEntry, count: u32) -> u32,
+    /// Drains outbound custom events emitted by the component since the last drain.
     pub drain_emitted_events: unsafe extern "C" fn(handle: NvAppHandle) -> NvEventBatch,
 }
 
@@ -366,7 +408,9 @@ pub struct NvDevApi {
     /// (returns 1 when the app changed; 0 for non-template or malformed frames).
     pub apply_hot_patch:
         unsafe extern "C" fn(handle: NvAppHandle, patch: NvBufferSlice) -> u32,
+    /// Serializes live app state for Tier-2 dylib hot-swap preservation.
     pub snapshot_state: unsafe extern "C" fn(handle: NvAppHandle) -> NvBufferSlice,
+    /// Restores a state snapshot captured by [`Self::snapshot_state`] before reload.
     pub restore_state: unsafe extern "C" fn(handle: NvAppHandle, state: NvBufferSlice),
 }
 
@@ -376,14 +420,19 @@ pub struct NvDevApi {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, NvAbi)]
 #[nativeview_abi(size = 12)]
 pub struct NvPointerCaptureRequest {
+    /// Target node requesting or releasing pointer capture.
     #[nativeview_abi(offset = 0)]
     pub node: NodeId,
+    /// Pointer identifier (`NV_POINTER_ID_ALL` or specific contact ID).
     #[nativeview_abi(offset = 4)]
     pub id: u32,
+    /// Pointer device type (`NV_POINTER_TYPE_*`).
     #[nativeview_abi(offset = 8)]
     pub kind: u8,
+    /// `1` to acquire capture (`setPointerCapture`), `0` to release (`releasePointerCapture`).
     #[nativeview_abi(offset = 9)]
     pub capture: u8,
+    /// Explicit alignment padding (`0`).
     #[nativeview_abi(offset = 10)]
     pub _pad: u16,
 }

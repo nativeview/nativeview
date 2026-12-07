@@ -40,16 +40,22 @@ crate::nv_policy! {
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
 #[nativeview_abi(size = 24)]
 pub struct NvGestureSettings {
+    /// Touch/pen slop distance in logical dp before a tap becomes a drag (`0` = policy default).
     #[nativeview_abi(offset = 0)]
     pub touch_slop_dp: f32,
+    /// Mouse slop distance in logical px before a click becomes a drag (`0` = policy default).
     #[nativeview_abi(offset = 4)]
     pub mouse_drag_slop_px: f32,
+    /// Hold duration before triggering long-press (`0` = policy default).
     #[nativeview_abi(offset = 8)]
     pub long_press_ms: DurationMs,
+    /// Maximum inter-tap interval for double-tap/double-click (`0` = policy default).
     #[nativeview_abi(offset = 12)]
     pub double_tap_ms: DurationMs,
+    /// Minimum release velocity in logical dp/s to initiate a fling (`0` = policy default).
     #[nativeview_abi(offset = 16)]
     pub min_fling_dp_s: f32,
+    /// Maximum simultaneous tracked pointers (`0` = policy default; clamped to [`MAX_ACTIVE_POINTERS`]).
     #[nativeview_abi(offset = 20)]
     pub max_pointers: u32,
 }

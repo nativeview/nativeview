@@ -22,6 +22,7 @@ pub struct NvValueTree<'a> {
 }
 
 impl<'a> NvValueTree<'a> {
+    /// Materializes a validated [`BinValueView`] into an owned C [`NvValue`] tree borrowing `'a`.
     pub fn new(view: BinValueView<'a>) -> Self {
         let mut counts = Counts::default();
         counts.add(view);
@@ -52,6 +53,7 @@ impl<'a> NvValueTree<'a> {
         &self.root
     }
 
+    /// Returns a zero-copy [`NvValueRef`] view over the materialized root value.
     #[inline]
     pub fn as_value_ref(&self) -> NvValueRef<'_> {
         NvValueRef { raw: &self.root }

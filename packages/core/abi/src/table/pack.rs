@@ -22,15 +22,25 @@ pub enum PackKind {
 /// Compile-time input record for one field passed to [`pack_table`].
 #[derive(Debug, Clone, Copy)]
 pub struct PackInput {
+    /// Rust/ABI field identifier.
     pub name: &'static str,
+    /// Semantic field interpretation ([`FieldKind`]).
     pub field_kind: FieldKind,
+    /// Optionality wire encoding strategy ([`OptEncoding`]).
     pub opt_encoding: OptEncoding,
+    /// Bin-packing storage shape ([`PackKind`]).
     pub pack_kind: PackKind,
+    /// Bit width (`1..=32` for scalar fields).
     pub bits: u8,
+    /// Effect bitmask (`effect::*`) invalidated by writes to this field.
     pub effects: u8,
+    /// Low 32 bits of the field's default value.
     pub default_lo: u32,
+    /// High 32 bits of the default value for 64-bit fields.
     pub default_hi: u32,
+    /// Default presence bit for [`PackKind::WideOpt`] fields (`true` = `Some(default_lo)`).
     pub default_present: bool,
+    /// `true` when marked `#[no_inherit]` on an inherited table.
     pub no_inherit: bool,
     /// Named values mirrored to hosts (see [`FieldDesc::values`]).
     pub values: Option<&'static ValueSetDesc>,
@@ -39,12 +49,19 @@ pub struct PackInput {
 /// Compile-time output of [`pack_table`] (first-fit bin-packing over effect-matched row words).
 #[derive(Debug, Clone, Copy)]
 pub struct PackLayout<const N: usize> {
+    /// Total number of allocated 32-bit words per row (`1..=32`).
     pub word_count: usize,
+    /// Packed default values for words `0..word_count`.
     pub defaults: [Word; MAX_TABLE_WORDS],
+    /// Effect class byte for words `0..word_count`.
     pub word_effects: [u8; MAX_TABLE_WORDS],
+    /// Bitmask of word indices starting two-word `Str` fields.
     pub str_words: u32,
+    /// Bitmask of word indices holding `ResourceId` values.
     pub resource_words: u32,
+    /// Word index holding the `EventSet` mask, or [`NO_VAL_WORD`] if none.
     pub events_word: u8,
+    /// Packed [`FieldDesc`] descriptors matching the input field order.
     pub fields: [FieldDesc; N],
 }
 

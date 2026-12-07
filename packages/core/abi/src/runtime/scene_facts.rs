@@ -53,7 +53,10 @@ pub enum SceneFactShape {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SceneFactElem {
     /// `u8` enum discriminant; readers reject values above `max`.
-    U8 { max: u8 },
+    U8 {
+        /// Inclusive upper bound accepted during ingress validation.
+        max: u8,
+    },
     /// Little-endian `u32` `NodeId`; readers reject anything but `0` (none) or a live id.
     NodeId,
     /// Retained generic 16-byte rect/quad slab primitive (`[f32; 4]` little-endian, finite; readers reject NaN/Inf).
@@ -185,7 +188,9 @@ pub struct SceneFactSpec {
     pub name: &'static str,
     /// `const_id("nv.fact.<name>")`.
     pub id: u64,
+    /// Cardinality shape (per-node array or scalar).
     pub shape: SceneFactShape,
+    /// Element encoding and validation rule.
     pub elem: SceneFactElem,
     /// One-line host-facing description (emitted as the accessor's doc comment).
     pub doc: &'static str,
@@ -197,22 +202,27 @@ impl SceneFact {
         Self::SPECS[self as usize]
     }
 
+    /// Returns the fact's snake-case identifier.
     pub const fn name(self) -> &'static str {
         self.spec().name
     }
 
+    /// Returns the fact's deterministic `Key64` hash (`const_id("nv.fact.<name>")`).
     pub const fn id(self) -> u64 {
         self.spec().id
     }
 
+    /// Returns the fact's cardinality [`SceneFactShape`].
     pub const fn shape(self) -> SceneFactShape {
         self.spec().shape
     }
 
+    /// Returns the fact's element encoding [`SceneFactElem`].
     pub const fn elem(self) -> SceneFactElem {
         self.spec().elem
     }
 
+    /// Returns the fact's host-facing description string.
     pub const fn doc(self) -> &'static str {
         self.spec().doc
     }

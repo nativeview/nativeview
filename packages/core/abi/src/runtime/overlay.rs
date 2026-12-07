@@ -38,12 +38,18 @@ const _: () = assert!(NvOverlayFlags::ALL.bits() == NV_OVERLAY_FLAG_MASK);
 pub struct NvOverlayLayer(pub u8);
 
 impl NvOverlayLayer {
+    /// Anchored or manual popover layer ([`NV_OVERLAY_LAYER_POPOVER`]).
     pub const POPOVER: Self = Self(NV_OVERLAY_LAYER_POPOVER);
+    /// Modal dialog/sheet layer ([`NV_OVERLAY_LAYER_MODAL`]).
     pub const MODAL: Self = Self(NV_OVERLAY_LAYER_MODAL);
+    /// Floating tooltip layer ([`NV_OVERLAY_LAYER_TOOLTIP`]).
     pub const TOOLTIP: Self = Self(NV_OVERLAY_LAYER_TOOLTIP);
+    /// Context or dropdown menu layer ([`NV_OVERLAY_LAYER_MENU`]).
     pub const MENU: Self = Self(NV_OVERLAY_LAYER_MENU);
+    /// Largest valid layer discriminant ([`NV_OVERLAY_LAYER_MAX`]).
     pub const MAX: Self = Self(NV_OVERLAY_LAYER_MAX);
 
+    /// Returns the raw `u8` overlay layer discriminant.
     #[inline(always)]
     pub const fn raw(self) -> u8 {
         self.0

@@ -206,12 +206,14 @@ pub struct DirectStaticAsyncHub {
 }
 
 impl DirectStaticAsyncHub {
+    /// Returns the process-global static async completion hub.
     #[inline]
     pub fn global() -> &'static Self {
         static GLOBAL: OnceLock<DirectStaticAsyncHub> = OnceLock::new();
         GLOBAL.get_or_init(Self::new)
     }
 
+    /// Creates an isolated static async completion hub with the default slot cap.
     #[must_use]
     pub fn new() -> Self {
         Self::with_max_slots(MAX_SLOTS)

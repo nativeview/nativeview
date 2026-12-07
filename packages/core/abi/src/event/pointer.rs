@@ -55,20 +55,28 @@ nativeview_abi_macros::abi_consts! {
 #[derive(Debug, Clone, Copy, PartialEq, Default, NvAbi)]
 #[nativeview_abi(size = 32)]
 pub struct NvPointerExt {
+    /// Normalized contact pressure in `[0.0, 1.0]`.
     #[nativeview_abi(offset = 0)]
     pub pressure: f32,
+    /// Normalized barrel/tangential pressure in `[-1.0, 1.0]`.
     #[nativeview_abi(offset = 4)]
     pub tangential_pressure: f32,
+    /// Stylus X-axis tilt in degrees `[-90.0, 90.0]`.
     #[nativeview_abi(offset = 8)]
     pub tilt_x: f32,
+    /// Stylus Y-axis tilt in degrees `[-90.0, 90.0]`.
     #[nativeview_abi(offset = 12)]
     pub tilt_y: f32,
+    /// Clockwise stylus barrel rotation in degrees `[0.0, 359.0]`.
     #[nativeview_abi(offset = 16)]
     pub twist: f32,
+    /// Contact geometry width in logical pixels (`>= 0.0`).
     #[nativeview_abi(offset = 20)]
     pub width: f32,
+    /// Contact geometry height in logical pixels (`>= 0.0`).
     #[nativeview_abi(offset = 24)]
     pub height: f32,
+    /// Number of trailing [`NvPointerSample`] records (`<= NV_POINTER_MAX_COALESCED`).
     #[nativeview_abi(offset = 28)]
     pub coalesced_count: u32,
 }
@@ -79,14 +87,19 @@ pub struct NvPointerExt {
 #[derive(Debug, Clone, Copy, PartialEq, Default, NvAbi)]
 #[nativeview_abi(size = 24)]
 pub struct NvPointerSample {
+    /// Monotonic sample timestamp in microseconds.
     #[nativeview_abi(offset = 0)]
     pub timestamp: TimestampUs,
+    /// Surface-space X coordinate in logical pixels.
     #[nativeview_abi(offset = 8)]
     pub x: f32,
+    /// Surface-space Y coordinate in logical pixels.
     #[nativeview_abi(offset = 12)]
     pub y: f32,
+    /// Normalized contact pressure in `[0.0, 1.0]`.
     #[nativeview_abi(offset = 16)]
     pub pressure: f32,
+    /// Explicit alignment padding (`0`).
     #[nativeview_abi(offset = 20)]
     pub _pad: u32,
 }

@@ -45,6 +45,7 @@ impl DirectWireBridgeRegistry {
         GLOBAL.get_or_init(Self::new)
     }
 
+    /// Creates an empty isolated wire-to-direct bridge registry.
     #[must_use]
     pub fn new() -> Self {
         let entries = RwLock::new(Vec::new());

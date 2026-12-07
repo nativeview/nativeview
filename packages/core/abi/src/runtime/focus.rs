@@ -44,13 +44,21 @@ nativeview_abi_macros::abi_consts! {
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nativeview_abi_macros::ReprEnum)]
 pub enum FocusMove {
+    /// Next tabbable element in forward focus order (`Tab`).
     Next = 0,
+    /// Previous tabbable element in reverse focus order (`Shift+Tab`).
     Prev = 1,
+    /// Spatial navigation upward.
     Up = 2,
+    /// Spatial navigation downward.
     Down = 3,
+    /// Spatial navigation leftward.
     Left = 4,
+    /// Spatial navigation rightward.
     Right = 5,
+    /// First focusable element in the active scope (`Home`).
     First = 6,
+    /// Last focusable element in the active scope (`End`).
     Last = 7,
 }
 

@@ -20,21 +20,28 @@ use super::{
 pub struct TextRunFlags(pub u8);
 
 impl TextRunFlags {
+    /// No run flags set (`0`).
     pub const EMPTY: Self = Self(0);
+    /// Run participates in inline hit-testing/interaction ([`NV_TEXT_RUN_FLAG_INTERACTIVE`]).
     pub const INTERACTIVE: Self = Self(NV_TEXT_RUN_FLAG_INTERACTIVE);
+    /// Run suppresses soft line wrapping ([`NV_TEXT_RUN_FLAG_NOWRAP`]).
     pub const NOWRAP: Self = Self(NV_TEXT_RUN_FLAG_NOWRAP);
+    /// Run occupies layout space but is skipped during paint ([`NV_TEXT_RUN_FLAG_HIDDEN`]).
     pub const HIDDEN: Self = Self(NV_TEXT_RUN_FLAG_HIDDEN);
 
+    /// Returns the raw `u8` bitmask.
     #[inline(always)]
     pub const fn raw(self) -> u8 {
         self.0
     }
 
+    /// Returns `true` when every bit set in `other` is set in `self`.
     #[inline(always)]
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
     }
 
+    /// Returns `true` when at least one bit in `other` is set in `self`.
     #[inline(always)]
     pub const fn intersects(self, other: Self) -> bool {
         (self.0 & other.0) != 0
@@ -63,13 +70,16 @@ impl BitOrAssign for TextRunFlags {
 pub struct ParagraphRunIndex(pub u32);
 
 impl ParagraphRunIndex {
+    /// Starting element index `0`.
     pub const ZERO: Self = Self(0);
 
+    /// Returns the raw `u32` element index.
     #[inline(always)]
     pub const fn raw(self) -> u32 {
         self.0
     }
 
+    /// Returns the element index as `usize`.
     #[inline(always)]
     pub const fn as_usize(self) -> usize {
         self.0 as usize
@@ -82,13 +92,16 @@ impl ParagraphRunIndex {
 pub struct ParagraphRunCount(pub u32);
 
 impl ParagraphRunCount {
+    /// Zero runs (`0`).
     pub const ZERO: Self = Self(0);
 
+    /// Returns the raw `u32` run count.
     #[inline(always)]
     pub const fn raw(self) -> u32 {
         self.0
     }
 
+    /// Returns the run count as `usize`.
     #[inline(always)]
     pub const fn as_usize(self) -> usize {
         self.0 as usize

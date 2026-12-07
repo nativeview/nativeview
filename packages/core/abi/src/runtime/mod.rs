@@ -238,13 +238,21 @@ nativeview_abi_macros::abi_callbacks! {
 #[nativeview_abi(c_prefix = "NV_RUNTIME_")]
 #[repr_enum(fallback = Error)]
 pub enum NvRuntimeStatus {
+    /// Operation succeeded (`0`).
     Ok = 0,
+    /// Caller supplied an invalid argument, null pointer, or out-of-range value (`1`).
     InvalidArg = 1,
+    /// Requested operation is unsupported in the current runtime mode (`2`).
     Unsupported = 2,
+    /// Resource is currently busy or locked (`3`).
     Busy = 3,
+    /// Underlying I/O or library-load failure (`4`).
     Io = 4,
+    /// Internal Rust panic caught at the FFI boundary (`5`).
     Panic = 5,
+    /// Target handle, module, or table was not found (`6`).
     NotFound = 6,
+    /// General unclassified runtime error (`7`).
     Error = 7,
 }
 
@@ -253,12 +261,16 @@ pub enum NvRuntimeStatus {
 #[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
 #[nativeview_abi(size = 16)]
 pub struct NvLayoutRect {
+    /// Absolute X coordinate relative to the surface origin in logical pixels.
     #[nativeview_abi(offset = 0)]
     pub x: f32,
+    /// Absolute Y coordinate relative to the surface origin in logical pixels.
     #[nativeview_abi(offset = 4)]
     pub y: f32,
+    /// Resolved border-box width in logical pixels.
     #[nativeview_abi(offset = 8)]
     pub width: f32,
+    /// Resolved border-box height in logical pixels.
     #[nativeview_abi(offset = 12)]
     pub height: f32,
 }
@@ -270,8 +282,10 @@ pub struct NvLayoutRect {
 #[derive(Debug, Clone, Copy, PartialEq, NvAbi)]
 #[nativeview_abi(size = 16)]
 pub struct NvSurfaceMeasure {
+    /// Measured surface width in logical pixels.
     #[nativeview_abi(offset = 0)]
     pub width: f32,
+    /// Measured surface height in logical pixels.
     #[nativeview_abi(offset = 4)]
     pub height: f32,
     /// Distance from the top edge to the first alphabetic baseline (`NaN` = absent).
@@ -283,6 +297,7 @@ pub struct NvSurfaceMeasure {
 }
 
 impl NvSurfaceMeasure {
+    /// Zero-sized surface measurement with absent (`NaN`) baselines.
     pub const ZERO: Self = Self {
         width: 0.0,
         height: 0.0,
@@ -290,6 +305,7 @@ impl NvSurfaceMeasure {
         last_baseline: f32::NAN,
     };
 
+    /// Creates a surface measurement with `(width, height)` and absent (`NaN`) baselines.
     #[inline]
     pub const fn from_size(width: f32, height: f32) -> Self {
         Self {
@@ -318,8 +334,10 @@ pub struct NvScrollOffset {
     /// Raw `NodeId` of the scroll container.
     #[nativeview_abi(offset = 0)]
     pub node_id: u32,
+    /// Horizontal visual child shift in logical pixels.
     #[nativeview_abi(offset = 4)]
     pub x: f32,
+    /// Vertical visual child shift in logical pixels.
     #[nativeview_abi(offset = 8)]
     pub y: f32,
 }
@@ -360,16 +378,19 @@ pub struct NvNodeRow {
 }
 
 impl NvNodeRow {
+    /// Returns `true` when [`NV_NODE_ROW_FLAG_LIVE`] is set on this slot.
     #[inline]
     pub const fn is_live(&self) -> bool {
         (self.flags & NV_NODE_ROW_FLAG_LIVE) != 0
     }
 
+    /// Returns `true` when [`NV_NODE_ROW_FLAG_INLINE`] is set on this slot.
     #[inline]
     pub const fn is_inline(&self) -> bool {
         (self.flags & NV_NODE_ROW_FLAG_INLINE) != 0
     }
 
+    /// Returns `true` when `slot` (`0..128`) is present in `table_set`.
     #[inline]
     pub const fn has_table(&self, slot: u8) -> bool {
         if slot >= 128 {
@@ -386,16 +407,22 @@ impl NvNodeRow {
 #[derive(Debug, Clone, Copy, PartialEq, NvAbi)]
 #[nativeview_abi(size = 24)]
 pub struct NvRuntimeConfig {
+    /// Raw `SurfaceId` assigned to the new runtime surface.
     #[nativeview_abi(offset = 0)]
     pub surface_id: u32,
+    /// Initial logical viewport width in points/px.
     #[nativeview_abi(offset = 4)]
     pub width: f32,
+    /// Initial logical viewport height in points/px.
     #[nativeview_abi(offset = 8)]
     pub height: f32,
+    /// Initial display backing scale factor (`>= 1.0`).
     #[nativeview_abi(offset = 12)]
     pub scale_factor: f32,
+    /// Bitwise OR of `NV_RUNTIME_FLAG_*` configuration flags.
     #[nativeview_abi(offset = 16)]
     pub flags: u32,
+    /// Reserved for future expansion (`0`).
     #[nativeview_abi(offset = 20)]
     pub _reserved: u32,
 }
@@ -418,24 +445,34 @@ impl Default for NvRuntimeConfig {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, NvAbi)]
 #[nativeview_abi(size = 64)]
 pub struct NvRuntimeMetrics {
+    /// Most recently published frame sequence number.
     #[nativeview_abi(offset = 0)]
     pub frame_id: u64,
+    /// Last frame reconciliation duration in microseconds.
     #[nativeview_abi(offset = 8)]
     pub reconcile_us: u64,
+    /// Last frame layout pass duration in microseconds.
     #[nativeview_abi(offset = 16)]
     pub layout_us: u64,
+    /// Last frame scene publication duration in microseconds.
     #[nativeview_abi(offset = 24)]
     pub publish_us: u64,
+    /// Cumulative inbound wire bytes received (remote/dev sessions).
     #[nativeview_abi(offset = 32)]
     pub wire_bytes_rx: u64,
+    /// Cumulative outbound wire bytes transmitted.
     #[nativeview_abi(offset = 40)]
     pub wire_bytes_tx: u64,
+    /// Current count of live allocated nodes in the surface store.
     #[nativeview_abi(offset = 48)]
     pub live_nodes: u32,
+    /// Number of dirty nodes touched in the most recent frame.
     #[nativeview_abi(offset = 52)]
     pub dirty_nodes: u32,
+    /// Non-zero when a remote dev/pairing transport is currently connected.
     #[nativeview_abi(offset = 56)]
     pub pair_connected: u32,
+    /// Reserved for future expansion (`0`).
     #[nativeview_abi(offset = 60)]
     pub _reserved: u32,
 }

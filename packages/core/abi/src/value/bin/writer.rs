@@ -26,11 +26,13 @@ pub struct BinWriter {
 }
 
 impl BinWriter {
+    /// Creates an empty [`BinWriter`].
     #[inline]
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Creates an empty [`BinWriter`] with pre-allocated buffer capacity.
     #[inline]
     pub fn with_capacity(capacity: usize) -> Self {
         Self::from_vec(Vec::with_capacity(capacity))
@@ -52,11 +54,13 @@ impl BinWriter {
         self.buf.len()
     }
 
+    /// Returns `true` when zero bytes have been written.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }
 
+    /// Returns `true` when no sticky encoding error has been recorded.
     #[inline]
     pub fn is_ok(&self) -> bool {
         self.error.is_none()
@@ -79,31 +83,37 @@ impl BinWriter {
         }
     }
 
+    /// Writes an [`NvValueTag::Null`] value.
     #[inline]
     pub fn null(&mut self) {
         self.scalar(&[NvValueTag::Null as u8]);
     }
 
+    /// Writes an [`NvValueTag::Bool`] value.
     #[inline]
     pub fn bool(&mut self, v: bool) {
         self.scalar(&[NvValueTag::Bool as u8, u8::from(v)]);
     }
 
+    /// Writes an [`NvValueTag::I64`] value.
     #[inline]
     pub fn i64(&mut self, v: i64) {
         self.tagged_word(NvValueTag::I64, v.to_le_bytes());
     }
 
+    /// Writes an [`NvValueTag::F64`] value.
     #[inline]
     pub fn f64(&mut self, v: f64) {
         self.tagged_word(NvValueTag::F64, v.to_le_bytes());
     }
 
+    /// Writes an [`NvValueTag::Str`] value.
     #[inline]
     pub fn str(&mut self, s: &str) {
         self.tagged_run(Some(NvValueTag::Str), s.as_bytes());
     }
 
+    /// Writes an [`NvValueTag::Bytes`] value.
     #[inline]
     pub fn bytes(&mut self, b: &[u8]) {
         self.tagged_run(Some(NvValueTag::Bytes), b);

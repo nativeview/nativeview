@@ -20,24 +20,28 @@ pub struct WireClientCore<T: ByteTransport, const SERVICE_ID: u32> {
 }
 
 impl<T: ByteTransport, const SERVICE_ID: u32> WireClientCore<T, SERVICE_ID> {
+    /// Wraps `transport` in a wire client bound to `SERVICE_ID`.
     #[must_use]
     #[inline]
     pub const fn new(transport: T) -> Self {
         Self { transport }
     }
 
+    /// Borrows the underlying [`ByteTransport`].
     #[must_use]
     #[inline]
     pub fn transport(&self) -> &T {
         &self.transport
     }
 
+    /// Consumes this client and returns the underlying [`ByteTransport`].
     #[must_use]
     #[inline]
     pub fn into_inner(self) -> T {
         self.transport
     }
 
+    /// Cancels an in-flight async request identified by `request_id`.
     #[inline]
     pub fn cancel_async(&self, request_id: u64) {
         self.transport.cancel_async(request_id);

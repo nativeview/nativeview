@@ -22,6 +22,7 @@ impl Default for NvHybridValue {
 }
 
 impl NvHybridValue {
+    /// Creates an owned `null` dynamic value.
     #[inline]
     pub fn null() -> Self {
         Self {
@@ -35,6 +36,7 @@ impl NvHybridValue {
         Ok(Self { bytes })
     }
 
+    /// Clones a validated [`BinValueView`] into an owned [`NvHybridValue`].
     #[inline]
     pub fn from_view(view: BinValueView<'_>) -> Self {
         Self {
@@ -55,16 +57,19 @@ impl NvHybridValue {
         Self::from_bin(encode_to_vec(value)?)
     }
 
+    /// Borrows this value as a zero-copy [`BinValueView`] without re-validating.
     #[inline]
     pub fn as_view(&self) -> BinValueView<'_> {
         BinValueView::from_validated(&self.bytes)
     }
 
+    /// Returns the validated `NvBinValue` wire bytes.
     #[inline]
     pub fn as_bytes(&self) -> &[u8] {
         &self.bytes
     }
 
+    /// Consumes `self` and returns the underlying validated `NvBinValue` byte vector.
     #[inline]
     pub fn into_bytes(self) -> Vec<u8> {
         self.bytes

@@ -12,16 +12,15 @@
 //!   on `DragStart`, `DragEnter`, and `Drop` via [`DragPayload`] bounded by
 //!   [`MAX_DRAG_PAYLOAD_BYTES`] (256 KiB) and [`MAX_DRAG_FILES`] (256).
 
+mod events;
+
 use nativeview_abi_macros::ReprEnum;
 use nativeview_codec::{ByteReader, ByteWriter, CodecError, NvCodec, NvEncode};
 
-use crate::id::{EventFlags, NodeId, SurfaceId, TimestampUs};
+use crate::id::NodeId;
 use crate::table::Word;
 
-use super::{
-    DragDropEvent, EventBatchBuf, EventValidationError, NvEvent, ValidatedEvent,
-    NV_TABLE_DRAG_DROP,
-};
+use super::DragDropEvent;
 
 nativeview_abi_macros::abi_consts! {
     pub(crate) const DRAG_ABI_CONSTS;
@@ -62,8 +61,10 @@ pub const MAX_DRAG_PAYLOAD_BYTES: usize = NV_DRAG_MAX_PAYLOAD_BYTES as usize;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr_enum(fallback = Internal)]
 pub enum DragSourceKind {
+    /// Drag originated from an NV node inside the application.
     #[default]
     Internal = 0,
+    /// Drag originated from an external OS application or file manager.
     ExternalOs = 1,
 }
 
@@ -74,7 +75,9 @@ pub enum DragSourceKind {
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct DragSessionId(pub u32);
 impl DragSessionId {
+    /// Sentinel value (`0`) representing no active drag session.
     pub const NONE: Self = Self(0);
+    /// Returns the raw `u32` drag session identifier.
     #[inline(always)] pub const fn raw(self) -> u32 { self.0 }
 }
 
@@ -85,11 +88,17 @@ impl DragSessionId {
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct DragOutcomeFlags(pub u8);
 impl DragOutcomeFlags {
+    /// Empty outcome flags (`0`).
     pub const EMPTY: Self = Self(0);
+    /// Drag concluded with an accepted drop ([`NV_DRAG_OUTCOME_DROPPED`]).
     pub const DROPPED: Self = Self(NV_DRAG_OUTCOME_DROPPED);
+    /// Drag was cancelled before dropping ([`NV_DRAG_OUTCOME_CANCELLED`]).
     pub const CANCELLED: Self = Self(NV_DRAG_OUTCOME_CANCELLED);
+    /// Returns the raw `u8` outcome bitmask.
     #[inline(always)] pub const fn raw(self) -> u8 { self.0 }
+    /// Returns `true` when [`Self::DROPPED`] is set.
     #[inline(always)] pub const fn dropped(self) -> bool { (self.0 & NV_DRAG_OUTCOME_DROPPED) != 0 }
+    /// Returns `true` when [`Self::CANCELLED`] is set.
     #[inline(always)] pub const fn cancelled(self) -> bool { (self.0 & NV_DRAG_OUTCOME_CANCELLED) != 0 }
 }
 
@@ -100,24 +109,35 @@ impl DragOutcomeFlags {
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct DragFileHandle(pub u64);
 impl DragFileHandle {
+    /// Sentinel value (`0`) when no host file handle is attached.
     pub const NONE: Self = Self(0);
+    /// Returns the raw `u64` host file handle.
     #[inline(always)] pub const fn raw(self) -> u64 { self.0 }
+    /// Returns `true` when this handle is non-zero (`self != Self::NONE`).
     #[inline(always)] pub const fn is_valid(self) -> bool { self.0 != 0 }
 }
 
 /// Compact unpacked POD metadata stored inside `NvEvent::payload[2..=5]` for `DragDropEvent`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DragEventMeta {
+    /// Monotonic drag gesture session identifier.
     pub session_id: DragSessionId,
+    /// Origin of the drag (`Internal` vs `ExternalOs`).
     pub source_kind: DragSourceKind,
+    /// Active drop effect (`NV_DROP_EFFECT_*`).
     pub drop_effect: u8,
+    /// Bitmask of permitted drop effects advertised by the source.
     pub allowed_effects: u8,
+    /// Terminal outcome flags (`DROPPED` / `CANCELLED`).
     pub outcome_flags: DragOutcomeFlags,
+    /// Source node ID for internal drags (`NodeId::NULL` for external OS drops).
     pub source_node: NodeId,
+    /// Number of dragged items/files represented by this gesture.
     pub item_count: u32,
 }
 
 impl DragEventMeta {
+    /// Packs coordinates `(x, y)` and this drag metadata into the 6-word [`super::NvEvent::payload`].
     #[inline(always)]
     pub const fn pack_payload(self, x: f32, y: f32) -> [Word; 6] {
         let p3 = (self.source_kind.as_u8() as u32)
@@ -134,6 +154,7 @@ impl DragEventMeta {
         ]
     }
 
+    /// Unpacks [`DragEventMeta`] from a 6-word [`super::NvEvent::payload`].
     #[inline(always)]
     pub const fn unpack_payload(payload: [Word; 6]) -> Self {
         let p3 = payload[3];
@@ -148,11 +169,13 @@ impl DragEventMeta {
         }
     }
 
+    /// Returns `true` when [`DragOutcomeFlags::DROPPED`] is set.
     #[inline(always)]
     pub const fn dropped(self) -> bool {
         self.outcome_flags.dropped()
     }
 
+    /// Returns `true` when [`DragOutcomeFlags::CANCELLED`] is set.
     #[inline(always)]
     pub const fn cancelled(self) -> bool {
         self.outcome_flags.cancelled()
@@ -188,6 +211,7 @@ impl DragFileEntry {
             .saturating_add(self.mime.len())
     }
 
+    /// Decodes one [`DragFileEntry`] from `r` while bounding string fields by [`MAX_DRAG_PAYLOAD_BYTES`].
     #[inline]
     pub fn decode_bounded(r: &mut ByteReader<'_>) -> Result<Self, CodecError> {
         let handle_id = DragFileHandle(r.read_u64()?);
@@ -212,10 +236,15 @@ impl DragFileEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq, NvCodec)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct DragPayload {
+    /// Primary MIME type of the drag payload (e.g. `"text/plain"`, `"application/x-nv-card"`).
     pub mime: String,
+    /// Optional plain UTF-8 text payload.
     pub text: Option<String>,
+    /// List of dragged URIs (`text/uri-list`, bounded by [`MAX_DRAG_FILES`]).
     pub uris: Vec<String>,
+    /// Arbitrary application-defined binary payload bytes.
     pub custom: Vec<u8>,
+    /// Dropped or hovered file descriptors (bounded by [`MAX_DRAG_FILES`]).
     pub files: Vec<DragFileEntry>,
 }
 
@@ -230,6 +259,7 @@ impl DragPayload {
         self.files.clear();
     }
 
+    /// Returns `true` when every field of this payload is empty/`None`.
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.mime.is_empty()
@@ -352,287 +382,4 @@ pub const fn drag_event_forbids_payload_bytes(kind: DragDropEvent) -> bool {
         kind,
         DragDropEvent::DragMove | DragDropEvent::DragOver | DragDropEvent::DragLeave
     )
-}
-
-impl EventBatchBuf {
-    /// Pushes a [`DragDropEvent`] with bounded binary payload bytes, rejecting oversized payloads
-    /// or non-empty bytes on `DragMove`/`DragOver`/`DragLeave`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn try_push_drag_event(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        event: DragDropEvent,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-        payload_bytes: &[u8],
-    ) -> Result<(), EventValidationError> {
-        if payload_bytes.len() > MAX_DRAG_PAYLOAD_BYTES {
-            return Err(EventValidationError::DragPayloadTooLarge {
-                index: self.events.len(),
-                len: payload_bytes.len(),
-                max: MAX_DRAG_PAYLOAD_BYTES,
-            });
-        }
-        if drag_event_forbids_payload_bytes(event) && !payload_bytes.is_empty() {
-            return Err(EventValidationError::UnexpectedDragPayload {
-                index: self.events.len(),
-                event: event.event_id().raw(),
-                len: payload_bytes.len(),
-            });
-        }
-        self.try_push_sealed(
-            NvEvent::new(NV_TABLE_DRAG_DROP, surface, node, timestamp, event.event_id())
-                .with_flags(flags.without_internal_framing())
-                .with_payload(meta.pack_payload(x, y)),
-            payload_bytes,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn push_drag_start(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-        payload_bytes: &[u8],
-    ) {
-        let _ = self.try_push_drag_event(
-            surface,
-            node,
-            timestamp,
-            DragDropEvent::DragStart,
-            x,
-            y,
-            meta,
-            flags,
-            payload_bytes,
-        );
-    }
-
-    /// Pushes a zero-arena-byte `DragMove` event (0 heap allocations in steady state).
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn push_drag_move(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-    ) {
-        self.push_event(
-            NV_TABLE_DRAG_DROP,
-            surface,
-            node,
-            timestamp,
-            DragDropEvent::DragMove,
-            flags,
-            meta.pack_payload(x, y),
-            &[],
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn push_drag_end(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-    ) {
-        self.push_event(
-            NV_TABLE_DRAG_DROP,
-            surface,
-            node,
-            timestamp,
-            DragDropEvent::DragEnd,
-            flags,
-            meta.pack_payload(x, y),
-            &[],
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn push_drag_enter(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-        payload_bytes: &[u8],
-    ) {
-        let _ = self.try_push_drag_event(
-            surface,
-            node,
-            timestamp,
-            DragDropEvent::DragEnter,
-            x,
-            y,
-            meta,
-            flags,
-            payload_bytes,
-        );
-    }
-
-    /// Pushes a zero-arena-byte `DragOver` event (0 heap allocations in steady state).
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn push_drag_over(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-    ) {
-        self.push_event(
-            NV_TABLE_DRAG_DROP,
-            surface,
-            node,
-            timestamp,
-            DragDropEvent::DragOver,
-            flags,
-            meta.pack_payload(x, y),
-            &[],
-        );
-    }
-
-    /// Pushes a zero-arena-byte `DragLeave` event (0 heap allocations in steady state).
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn push_drag_leave(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-    ) {
-        self.push_event(
-            NV_TABLE_DRAG_DROP,
-            surface,
-            node,
-            timestamp,
-            DragDropEvent::DragLeave,
-            flags,
-            meta.pack_payload(x, y),
-            &[],
-        );
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    #[inline]
-    pub fn push_drop(
-        &mut self,
-        surface: SurfaceId,
-        node: NodeId,
-        timestamp: TimestampUs,
-        x: f32,
-        y: f32,
-        meta: DragEventMeta,
-        flags: EventFlags,
-        payload_bytes: &[u8],
-    ) {
-        let _ = self.try_push_drag_event(
-            surface,
-            node,
-            timestamp,
-            DragDropEvent::Drop,
-            x,
-            y,
-            meta,
-            flags,
-            payload_bytes,
-        );
-    }
-}
-
-impl ValidatedEvent<'_> {
-    #[inline(always)]
-    pub fn drag_drop(&self) -> Option<DragDropEvent> {
-        self.as_event(NV_TABLE_DRAG_DROP)
-    }
-
-    #[inline(always)]
-    pub const fn drag_session_id(&self) -> DragSessionId {
-        DragSessionId(self.payload_u32(2))
-    }
-
-    #[inline(always)]
-    pub const fn drag_source_kind(&self) -> DragSourceKind {
-        DragSourceKind::from_u8((self.payload_u32(3) & 0xFF) as u8)
-    }
-
-    #[inline(always)]
-    pub const fn drag_drop_effect(&self) -> u8 {
-        ((self.payload_u32(3) >> 8) & 0xFF) as u8
-    }
-
-    #[inline(always)]
-    pub const fn drag_allowed_effects(&self) -> u8 {
-        ((self.payload_u32(3) >> 16) & 0xFF) as u8
-    }
-
-    #[inline(always)]
-    pub const fn drag_outcome_flags(&self) -> DragOutcomeFlags {
-        DragOutcomeFlags(((self.payload_u32(3) >> 24) & 0xFF) as u8)
-    }
-
-    #[inline(always)]
-    pub const fn drag_dropped(&self) -> bool {
-        self.drag_outcome_flags().dropped()
-    }
-
-    #[inline(always)]
-    pub const fn drag_cancelled(&self) -> bool {
-        self.drag_outcome_flags().cancelled()
-    }
-
-    #[inline(always)]
-    pub const fn drag_source_node(&self) -> NodeId {
-        NodeId::from_raw_or_null(self.payload_u32(4))
-    }
-
-    #[inline(always)]
-    pub const fn drag_item_count(&self) -> u32 {
-        self.payload_u32(5)
-    }
-
-    #[inline(always)]
-    pub const fn drag_meta(&self) -> DragEventMeta {
-        DragEventMeta::unpack_payload(self.payload())
-    }
-
-    #[inline]
-    pub fn decode_drag_payload(&self) -> Result<DragPayload, CodecError> {
-        DragPayload::decode_bounded(self.bytes())
-    }
-
-    #[inline]
-    pub fn decode_drag_payload_into(&self, out: &mut DragPayload) -> Result<(), CodecError> {
-        DragPayload::decode_into(self.bytes(), out)
-    }
 }

@@ -1,33 +1,90 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview-abi`
 
-Zero-copy `#[repr(C)]` C ABI and binary wire definitions (`packages/core/abi`, **Core Foundation layer**) shared across Rust engines, codegen targets, and every native/web host.
+[![crates.io](https://img.shields.io/crates/v/nativeview-abi.svg)](https://crates.io/crates/nativeview-abi)
+[![docs.rs](https://docs.rs/nativeview-abi/badge.svg)](https://docs.rs/nativeview-abi)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
 
-## Key Public API
+Part of **[Native View Engine](https://nativeview.org)** — most applications can depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate.
 
-- `ffi::{NvAppHandle, NvComponentApi, NvDevApi, NvBufferSlice}`, `host::{NvHostApi, NvHostCallbacks, NvHostStatus}`
-- `runtime::{NvRuntimeApi, NvSceneView, NvNodeRow, NvLayoutRect, NvScrollOffset, NV_RUNTIME_SCHEMA_HASH}`: the one scene ABI every host reads (`scene_acquire` / `scene_release`)
-- `table::{NvTableView, NV_PRIMARY_SLOT_NONE, TableDesc, FieldDesc, FieldKind, compute_table_schema_hash}`
-- `event::{NvEvent, NvEventBatch, RawEventBytes, EventEnum, EventSet, ValidatedEvents, EventBatchBuf}`
-- `value::{NvValue, NvValueRef, BinValueView}`, `sink::{SurfaceToken, NvBytesSink, NvAsyncBytesDone, BytesSinkError, AsyncBytesDoneGuard, with_bytes_sink, try_with_bytes_sink, invoke_bytes_sink}`, `schema`, `NvAbi`
+[Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-abi) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/core/abi)
+
+Single-source `#[repr(C)]` C ABI contracts, typed handles, cross-host policies, and
+Direct-FFI runtime primitives for Native View Engine.
+
+![NodeStore & C ABI Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+
+Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+crate. Depend on `nativeview-abi` directly when writing foreign hosts (C11/C++20, Swift,
+Kotlin/Java, Dart, TypeScript/WASM), capability modules, or zero-copy scene/event bridges.
+Every struct, union, enum, constant, and vtable in this crate derives compile-time schema
+metadata via `#[derive(NvAbi)]`, driving code generation across all target languages with
+deterministic compile-time XXH64 schema hashes ([`NV_CORE_ABI_SCHEMA_HASH`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=NV_CORE_ABI_SCHEMA_HASH) and
+[`NV_RUNTIME_SCHEMA_HASH`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=NV_RUNTIME_SCHEMA_HASH)).
+
+## Quick Start
+
+Construct a sealed, cache-line-aligned [`EventBatchBuf`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=EventBatchBuf), push typed interaction events, and
+read them back through the zero-copy [`ValidatedEvents`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=ValidatedEvents) ingress view:
 
 ```rust
-use core::mem::{offset_of, size_of};
-use nativeview_abi::{NvNodeRow, NvSceneView, NV_NODE_ROW_SIZE, NV_RUNTIME_SCHEMA_HASH};
+use nativeview_abi::{
+    EventBatchBuf, InteractionEvent, NodeId, SurfaceId, TimestampUs,
+};
 
-// `libnv_runtime` publishes `NodeStore`'s 32-byte rows straight into the scene view.
-assert_eq!(size_of::<NvNodeRow>(), NV_NODE_ROW_SIZE);
-assert_eq!(offset_of!(NvSceneView, rows), 72);
-let empty = NvSceneView { schema_hash: NV_RUNTIME_SCHEMA_HASH, ..NvSceneView::default() };
-assert_eq!(empty.node_capacity, 0);
+let mut batch = EventBatchBuf::new();
+let button = NodeId::new(7, 1);
+batch.push_press(SurfaceId::ROOT, button, TimestampUs(12_500), 120.0, 48.0);
+batch.push_key_down(
+    SurfaceId::ROOT,
+    button,
+    TimestampUs(13_000),
+    "Enter",
+    "Enter",
+    nativeview_abi::EventFlags::EMPTY,
+    13,
+);
+
+let validated = batch.as_validated();
+assert_eq!(validated.len(), 2);
+
+let press = validated.get(0).expect("press event");
+assert_eq!(press.interaction(), Some(InteractionEvent::Press));
+assert_eq!(press.node(), button);
+assert_eq!((press.x(), press.y()), (120.0, 48.0));
+
+let key = validated.get(1).expect("key event");
+assert_eq!(key.interaction(), Some(InteractionEvent::KeyDown));
+assert_eq!(key.key(), "Enter");
 ```
 
-## Dependency Invariants
+## Architecture & Key Modules
 
-- **Depends on**: `nativeview-abi-macros`, `nativeview-hash`, `serde`, `rustc-hash`.
-- **Must NOT depend on**: `serde_json`, `web-sys`, `js-sys`, `wasm-bindgen`, `skia-safe`, `packages/modules/*`, or `hosts/*`.
+- [`ffi`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=ffi) — Modular `nv_get_interface` vtables (`NvSurfaceApi`, `NvLayoutApi`,
+  `NvComponentApi`, `NvDevApi`, `NvPointerApi`) and [`DispatchResult`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=DispatchResult).
+- [`runtime`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=runtime) — Zero-copy host runtime C ABI (`NvRuntimeApi`, `NvSceneView`, `NvNodeRow`,
+  `NvLayoutRect`, `SceneFact`, `NvTickHookVtable`, and `nv_wm_*` window manager records).
+- [`table`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=table) — Fixed-word `NvTableView` schema descriptors, compile-time first-fit word packing
+  (`pack_table`), and effect/storage flags.
+- [`event`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=event) — Cache-line-aligned 64-byte `NvEvent`, `EventSet`, `EventBatchBuf`,
+  `ValidatedEvents`, pointer extensions, and bounded drag-and-drop payloads.
+- [`sink`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=sink) — Direct-First Hybrid FFI runtime (`NvDirectHostApi`, `DirectHostRegistry`,
+  `BatchReplyTable`, `DirectBatchBuf`, and wire-to-direct bridges).
+- [`value`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=value) — Borrowed C `NvValue` / `NvMapRef` trees and (under `feature = "wire"`) compact
+  binary `BinValueView` / `BinWriter` codecs.
+- [`external_frame`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=external_frame) — Multi-planar, colorimetry-aware zero-copy `NvVideoFrame` C ABI.
+- [`id`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=id) & [`schema`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=schema) — `#[repr(transparent)]` generational handles (`NodeId`, `SurfaceId`,
+  `FrameId`, `InterfaceId`) and compile-time ABI reflection descriptors.
+- [`policy`](https://docs.rs/nativeview-abi/latest/nativeview_abi/?search=policy) — Cross-host policy constant descriptors (`nv_policy!`).
 
-## Verification
+## Feature Flags
 
-```bash
-cargo test -p nativeview-abi
-```
+| Feature | Default | Description |
+|---|---|---|
+| `wire` | Yes | Enables binary `NvBinValue` codecs (`BinValueView`, `BinWriter`, `NvValueTree`), the `hybrid` binding runtime, and implies `serde`. |
+| `serde` | Via `wire` | Adds `serde::Serialize` / `serde::Deserialize` derives on handles, events, appearance, and style types. |
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

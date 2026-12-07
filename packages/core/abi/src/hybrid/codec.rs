@@ -11,8 +11,11 @@ use super::NvHybridValue;
 
 /// Binary encoding of one hybrid type, plus its decoding from a C `NvValue` (direct props).
 pub trait HybridCodec: Sized {
+    /// Appends `self` to `w` in canonical `NvBinValue` wire format.
     fn encode_bin(&self, w: &mut BinWriter);
+    /// Decodes `Self` from a validated binary [`BinValueView`].
     fn decode_bin(view: BinValueView<'_>) -> Result<Self, DecodeError>;
+    /// Decodes `Self` from a borrowed C FFI [`NvValueRef`].
     fn decode_value_ref(value: NvValueRef<'_>) -> Result<Self, DecodeError>;
 
     /// Value of an absent struct field: an error unless the type is optional.
@@ -28,13 +31,16 @@ pub trait HybridElem: HybridCodec {}
 
 /// Field lookup in an encoded struct.
 pub trait HybridFields {
+    /// Decodes field `key` using `T`'s [`HybridCodec`] (or [`HybridCodec::decode_missing`] when absent).
     fn field<T: HybridCodec>(&self, key: &'static str) -> Result<T, DecodeError>;
 }
 
 /// Field-wise codec of a generated struct; [`hybrid_struct_codec!`](crate::hybrid_struct_codec)
 /// derives its [`HybridCodec`] from it.
 pub trait HybridStruct: Sized {
+    /// Writes every struct field as a key/value entry into `m`.
     fn encode_fields(&self, m: &mut BinMapWriter<'_>);
+    /// Reconstructs `Self` by reading each field from `fields`.
     fn decode_fields(fields: &impl HybridFields) -> Result<Self, DecodeError>;
 }
 
@@ -51,11 +57,13 @@ pub fn decode_bin_arg<T: HybridCodec>(bytes: &[u8]) -> Result<T, DecodeError> {
     T::decode_bin(BinValueView::parse(bytes)?)
 }
 
+/// Encodes a [`HybridStruct`] as a binary `NvValueTag::Map`.
 #[inline]
 pub fn encode_struct<S: HybridStruct>(s: &S, w: &mut BinWriter) {
     w.map(|m| s.encode_fields(m));
 }
 
+/// Decodes a [`HybridStruct`] from a validated binary `NvValueTag::Map` view.
 #[inline]
 pub fn decode_struct_bin<S: HybridStruct>(view: BinValueView<'_>) -> Result<S, DecodeError> {
     expect_bin(view, NvValueTag::Map)?;

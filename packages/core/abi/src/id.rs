@@ -23,14 +23,18 @@ use nativeview_codec::{ByteReader, ByteSink, CodecError, NvCodec, NvDecode, NvEn
 pub struct NodeIndex(pub u32);
 
 impl NodeIndex {
+    /// Null sentinel slot index (`0`).
     pub const NULL: Self = Self(0);
+    /// Reserved root node slot index (`1`).
     pub const ROOT: Self = Self(1);
 
+    /// Returns the slot index as `usize` for slice indexing.
     #[inline(always)]
     pub const fn as_usize(self) -> usize {
         self.0 as usize
     }
 
+    /// Returns the raw `u32` slot index.
     #[inline(always)]
     pub const fn raw(self) -> u32 {
         self.0
@@ -48,10 +52,13 @@ impl fmt::Display for NodeIndex {
 macro_rules! impl_generational_handle {
     ($name:ident, $label:literal, $root_doc:literal) => {
         impl $name {
+            /// Canonical null handle (`0`).
             pub const NULL: Self = Self(0);
             #[doc = $root_doc]
             pub const ROOT: Self = Self(1);
+            /// Number of low bits occupied by the slot index (`24`).
             pub const INDEX_BITS: u32 = 24;
+            /// Maximum representable 24-bit slot index (`(1 << 24) - 1`).
             pub const MAX_INDEX: u32 = (1 << Self::INDEX_BITS) - 1;
 
             /// Constructs a handle from a 24-bit slot index and 8-bit generation.
@@ -105,16 +112,19 @@ macro_rules! impl_generational_handle {
                 }
             }
 
+            /// Extracts the 24-bit slot index as `usize`.
             #[inline(always)]
             pub const fn index(self) -> usize {
                 (self.0 & Self::MAX_INDEX) as usize
             }
 
+            /// Extracts the 24-bit slot index as `u32`.
             #[inline(always)]
             pub const fn index_u32(self) -> u32 {
                 self.0 & Self::MAX_INDEX
             }
 
+            /// Extracts the 8-bit generation counter.
             #[inline(always)]
             pub const fn generation(self) -> u8 {
                 (self.0 >> Self::INDEX_BITS) as u8
@@ -126,6 +136,7 @@ macro_rules! impl_generational_handle {
                 self.index_u32() == 0
             }
 
+            /// Returns the packed raw `u32` bit representation (`index:24 | generation:8`).
             #[inline(always)]
             pub const fn raw(self) -> u32 {
                 self.0
@@ -192,11 +203,13 @@ impl_generational_handle!(
 );
 
 impl NodeId {
+    /// Constructs a [`NodeId`] from a typed [`NodeIndex`] and 8-bit generation.
     #[inline(always)]
     pub const fn from_index(index: NodeIndex, generation: u8) -> Self {
         Self::new(index.0, generation)
     }
 
+    /// Extracts the typed [`NodeIndex`] slot component.
     #[inline(always)]
     pub const fn node_index(self) -> NodeIndex {
         NodeIndex(self.0 & Self::MAX_INDEX)
@@ -227,6 +240,44 @@ impl_generational_handle!(
     "Conventional first surface (index `1`, generation `0`)."
 );
 
+macro_rules! impl_scalar_zero_display {
+    ($name:ident, $inner:ty) => {
+        impl $name {
+            /// Zero value (`0`).
+            pub const ZERO: Self = Self(0);
+            /// Returns the underlying primitive value.
+            #[inline(always)]
+            pub const fn raw(self) -> $inner {
+                self.0
+            }
+        }
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "{}", self.0)
+            }
+        }
+    };
+}
+
+macro_rules! impl_scalar_len {
+    ($name:ident, $inner:ty) => {
+        impl $name {
+            /// Zero value (`0`).
+            pub const ZERO: Self = Self(0);
+            /// Returns the underlying primitive value.
+            #[inline(always)]
+            pub const fn raw(self) -> $inner {
+                self.0
+            }
+            /// Returns the value widened to `usize` for slice indexing.
+            #[inline(always)]
+            pub const fn as_usize(self) -> usize {
+                self.0 as usize
+            }
+        }
+    };
+}
+
 /// Monotonic 64-bit frame identifier.
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NvCodec, NvAbi)]
@@ -235,25 +286,14 @@ impl_generational_handle!(
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct FrameId(pub u64);
 
+impl_scalar_zero_display!(FrameId, u64);
+
 impl FrameId {
-    pub const ZERO: Self = Self(0);
-
-    #[inline(always)]
-    pub const fn raw(self) -> u64 {
-        self.0
-    }
-
     /// Advances to the next non-zero frame identifier, skipping `0` on `u64::MAX` wrap-around.
     #[inline(always)]
     pub const fn next(self) -> Self {
         let next = self.0.wrapping_add(1);
         Self(if next == 0 { 1 } else { next })
-    }
-}
-
-impl fmt::Display for FrameId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
     }
 }
 
@@ -264,21 +304,7 @@ impl fmt::Display for FrameId {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct TimestampUs(pub u64);
-
-impl TimestampUs {
-    pub const ZERO: Self = Self(0);
-
-    #[inline(always)]
-    pub const fn raw(self) -> u64 {
-        self.0
-    }
-}
-
-impl fmt::Display for TimestampUs {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
+impl_scalar_zero_display!(TimestampUs, u64);
 
 /// Elapsed duration in microseconds.
 #[repr(transparent)]
@@ -287,21 +313,7 @@ impl fmt::Display for TimestampUs {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct DurationUs(pub u64);
-
-impl DurationUs {
-    pub const ZERO: Self = Self(0);
-
-    #[inline(always)]
-    pub const fn raw(self) -> u64 {
-        self.0
-    }
-}
-
-impl fmt::Display for DurationUs {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
+impl_scalar_zero_display!(DurationUs, u64);
 
 /// Elapsed duration in milliseconds.
 #[repr(transparent)]
@@ -310,21 +322,7 @@ impl fmt::Display for DurationUs {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct DurationMs(pub u32);
-
-impl DurationMs {
-    pub const ZERO: Self = Self(0);
-
-    #[inline(always)]
-    pub const fn raw(self) -> u32 {
-        self.0
-    }
-}
-
-impl fmt::Display for DurationMs {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
+impl_scalar_zero_display!(DurationMs, u32);
 
 /// Unix timestamp in milliseconds.
 #[repr(transparent)]
@@ -332,21 +330,7 @@ impl fmt::Display for DurationMs {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct TimestampMs(pub u64);
-
-impl TimestampMs {
-    pub const ZERO: Self = Self(0);
-
-    #[inline(always)]
-    pub const fn raw(self) -> u64 {
-        self.0
-    }
-}
-
-impl fmt::Display for TimestampMs {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
+impl_scalar_zero_display!(TimestampMs, u64);
 
 /// Table-scoped event discriminant (`0..32`).
 #[repr(transparent)]
@@ -357,11 +341,13 @@ impl fmt::Display for TimestampMs {
 pub struct EventId(pub u32);
 
 impl EventId {
+    /// Returns the raw `u32` event discriminant.
     #[inline(always)]
     pub const fn raw(self) -> u32 {
         self.0
     }
 
+    /// Returns the event discriminant as `usize`.
     #[inline(always)]
     pub const fn as_usize(self) -> usize {
         self.0 as usize
@@ -383,28 +369,34 @@ impl fmt::Display for EventId {
 pub struct EventFlags(pub u32);
 
 impl EventFlags {
+    /// Empty event flags (`0`).
     pub const EMPTY: Self = Self(0);
 
+    /// Returns the raw `u32` bitmask.
     #[inline(always)]
     pub const fn raw(self) -> u32 {
         self.0
     }
 
+    /// Returns `true` when every bit set in `other` is also set in `self`.
     #[inline(always)]
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
     }
 
+    /// Returns `true` when at least one bit in `other` is set in `self`.
     #[inline(always)]
     pub const fn intersects(self, other: Self) -> bool {
         (self.0 & other.0) != 0
     }
 
+    /// Returns the bitwise OR of `self` and `other`.
     #[inline(always)]
     pub const fn union(self, other: Self) -> Self {
         Self(self.0 | other.0)
     }
 
+    /// Returns the bitwise AND of `self` and `other`.
     #[inline(always)]
     pub const fn intersection(self, other: Self) -> Self {
         Self(self.0 & other.0)
@@ -448,20 +440,7 @@ impl BitAndAssign for EventFlags {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct ArenaOffset(pub u32);
-
-impl ArenaOffset {
-    pub const ZERO: Self = Self(0);
-
-    #[inline(always)]
-    pub const fn raw(self) -> u32 {
-        self.0
-    }
-
-    #[inline(always)]
-    pub const fn as_usize(self) -> usize {
-        self.0 as usize
-    }
-}
+impl_scalar_len!(ArenaOffset, u32);
 
 /// 32-bit byte length across ABI headers and arenas (never element counts).
 #[repr(transparent)]
@@ -470,20 +449,7 @@ impl ArenaOffset {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct ByteLen(pub u32);
-
-impl ByteLen {
-    pub const ZERO: Self = Self(0);
-
-    #[inline(always)]
-    pub const fn raw(self) -> u32 {
-        self.0
-    }
-
-    #[inline(always)]
-    pub const fn as_usize(self) -> usize {
-        self.0 as usize
-    }
-}
+impl_scalar_len!(ByteLen, u32);
 
 /// Compact 16-bit byte length inside fixed-stride 64-byte scene records.
 #[repr(transparent)]
@@ -491,20 +457,7 @@ impl ByteLen {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(transparent))]
 pub struct ShortLen(pub u16);
-
-impl ShortLen {
-    pub const ZERO: Self = Self(0);
-
-    #[inline(always)]
-    pub const fn raw(self) -> u16 {
-        self.0
-    }
-
-    #[inline(always)]
-    pub const fn as_usize(self) -> usize {
-        self.0 as usize
-    }
-}
+impl_scalar_len!(ShortLen, u16);
 
 /// Realizing table slot index on a published node row (`0..128`), or [`PrimarySlot::NONE`]
 /// (`0xFF`) for a plain container node.
@@ -515,18 +468,22 @@ impl ShortLen {
 pub struct PrimarySlot(pub u8);
 
 impl PrimarySlot {
+    /// Sentinel value (`0xFF`) indicating a plain container with no realizing leaf slot.
     pub const NONE: Self = Self(0xFF);
 
+    /// Returns the raw `u8` slot discriminant (`0xFF` when none).
     #[inline(always)]
     pub const fn raw(self) -> u8 {
         self.0
     }
 
+    /// Returns `true` when this node has no realizing primary slot (`self == Self::NONE`).
     #[inline(always)]
     pub const fn is_none(self) -> bool {
         self.0 == 0xFF
     }
 
+    /// Returns `Some(slot)` for realizing leaves, or `None` for plain containers.
     #[inline(always)]
     pub const fn slot(self) -> Option<u8> {
         if self.0 == 0xFF {
@@ -552,8 +509,10 @@ impl Default for PrimarySlot {
 pub struct ZIndex(pub i32);
 
 impl ZIndex {
+    /// Default z-index (`0`).
     pub const ZERO: Self = Self(0);
 
+    /// Returns the raw `i32` z-index.
     #[inline(always)]
     pub const fn raw(self) -> i32 {
         self.0
@@ -569,6 +528,7 @@ impl ZIndex {
 pub struct InterfaceId(pub u32);
 
 impl InterfaceId {
+    /// Returns the raw `u32` interface identifier.
     #[inline(always)]
     pub const fn raw(self) -> u32 {
         self.0

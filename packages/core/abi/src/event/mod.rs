@@ -176,6 +176,7 @@ impl EventFlags {
         | Self::CUSTOM_NAMED.0
         | Self::KEY_SPLIT_BYTES.0;
 
+    /// Packs keyboard modifier booleans and repeat flag into [`EventFlags`].
     #[inline(always)]
     pub const fn from_modifiers(
         meta: bool,
@@ -193,66 +194,79 @@ impl EventFlags {
         )
     }
 
+    /// Returns a copy with pointer button index (`0..=7`) encoded in [`Self::BUTTON_MASK`].
     #[inline(always)]
     pub const fn with_pointer_button(self, button: u8) -> Self {
         Self((self.0 & !Self::BUTTON_MASK.0) | (((button as u32) & 0x07) << Self::BUTTON_SHIFT))
     }
 
+    /// Extracts the 3-bit pointer button index (`0` = primary, `1` = auxiliary, `2` = secondary).
     #[inline(always)]
     pub const fn pointer_button(self) -> u8 {
         ((self.0 & Self::BUTTON_MASK.0) >> Self::BUTTON_SHIFT) as u8
     }
 
+    /// Returns `true` when Meta / Command modifier is held.
     #[inline(always)]
     pub const fn meta(self) -> bool {
         self.contains(Self::MOD_META)
     }
 
+    /// Returns `true` when Control modifier is held.
     #[inline(always)]
     pub const fn ctrl(self) -> bool {
         self.contains(Self::MOD_CTRL)
     }
 
+    /// Returns `true` when Shift modifier is held.
     #[inline(always)]
     pub const fn shift(self) -> bool {
         self.contains(Self::MOD_SHIFT)
     }
 
+    /// Returns `true` when Alt / Option modifier is held.
     #[inline(always)]
     pub const fn alt(self) -> bool {
         self.contains(Self::MOD_ALT)
     }
 
+    /// Returns `true` when this key event is an OS auto-repeat.
     #[inline(always)]
     pub const fn repeat(self) -> bool {
         self.contains(Self::MOD_REPEAT)
     }
 
+    /// Returns `true` when either Meta/Command or Control is held.
     #[inline(always)]
     pub const fn has_primary_modifier(self) -> bool {
         self.meta() || self.ctrl()
     }
 
+    /// Returns `true` when pointer capture is active ([`Self::CAPTURE`]).
     #[inline(always)]
     pub const fn is_capture(self) -> bool {
         self.contains(Self::CAPTURE)
     }
 
+    /// Returns `true` when an IME composition session is active ([`Self::COMPOSING`]).
     #[inline(always)]
     pub const fn is_composing(self) -> bool {
         self.contains(Self::COMPOSING)
     }
 
+    /// Returns `true` when `:focus-visible` modality applies ([`Self::FOCUS_VISIBLE`]).
     #[inline(always)]
     pub const fn focus_visible(self) -> bool {
         self.contains(Self::FOCUS_VISIBLE)
     }
 
+    /// Returns `true` when focus is inside an editable text input ([`Self::IN_TEXT_INPUT`]).
     #[inline(always)]
     pub const fn in_text_input(self) -> bool {
         self.contains(Self::IN_TEXT_INPUT)
     }
 
+    /// Returns `true` when `payload[4..6]` carries normalized target-local coordinates.
     #[inline(always)]
     pub const fn has_target_local_norm(self) -> bool {
         self.contains(Self::TARGET_LOCAL_NORM)
@@ -274,6 +288,7 @@ impl EventFlags {
         }
     }
 
+    /// Clears internal byte-framing flags (`UTF8_BYTES`, `INLINE_KEY_UTF8`, `CUSTOM_NAMED`, `KEY_SPLIT_BYTES`).
     #[inline(always)]
     pub const fn without_internal_framing(self) -> Self {
         Self(self.0 & !Self::INTERNAL_FRAMING_MASK)
@@ -293,19 +308,31 @@ impl EventFlags {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[nativeview_abi(name = "NvInteractionEvent", c_prefix = "NV_INTERACTION_EVENT_")]
 pub enum InteractionEvent {
+    /// Primary activation / click gesture.
     Press = 0,
     /// Context-menu request: secondary click, touch long press, or the Menu / Shift+F10 key.
     ContextMenu = 1,
+    /// Node acquired keyboard focus.
     Focus = 2,
+    /// Node lost keyboard focus.
     Blur = 3,
+    /// Keyboard key pressed down.
     KeyDown = 4,
+    /// Keyboard key released.
     KeyUp = 5,
+    /// Pointer contact or button pressed down.
     PointerDown = 6,
+    /// Pointer moved while hovering or dragging.
     PointerMove = 7,
+    /// Pointer contact or button released.
     PointerUp = 8,
+    /// Pointer entered this node's bounds (non-bubbling).
     PointerEnter = 9,
+    /// Pointer left this node's bounds (non-bubbling).
     PointerLeave = 10,
+    /// Mouse wheel or trackpad scroll delta event.
     Wheel = 11,
+    /// Pointer contact cancelled by the OS or gesture arena.
     PointerCancel = 12,
     /// The pointer's capture target became this node (W3C `gotpointercapture`, non-bubbling).
     GotPointerCapture = 13,
@@ -319,6 +346,7 @@ pub enum InteractionEvent {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[nativeview_abi(name = "NvScrollEvent", c_prefix = "NV_SCROLL_EVENT_")]
 pub enum ScrollEvent {
+    /// Scroll container offset or content size updated.
     Scroll = 0,
 }
 
@@ -328,6 +356,7 @@ pub enum ScrollEvent {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[nativeview_abi(name = "NvLayoutEvent", c_prefix = "NV_LAYOUT_EVENT_")]
 pub enum LayoutEvent {
+    /// Resolved node box geometry changed after layout.
     Layout = 0,
 }
 
@@ -337,12 +366,19 @@ pub enum LayoutEvent {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[nativeview_abi(name = "NvDragDropEvent", c_prefix = "NV_DRAG_DROP_EVENT_")]
 pub enum DragDropEvent {
+    /// Drag operation initiated from a draggable source node.
     DragStart = 0,
+    /// Active drag cursor moved.
     DragMove = 1,
+    /// Drag operation ended (dropped or cancelled).
     DragEnd = 2,
+    /// Dragged pointer entered a drop target node.
     DragEnter = 3,
+    /// Dragged pointer hovered over a drop target node.
     DragOver = 4,
+    /// Dragged pointer left a drop target node.
     DragLeave = 5,
+    /// Drag payload dropped onto a target node.
     Drop = 6,
 }
 
@@ -351,23 +387,28 @@ pub enum DragDropEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, NvAbi)]
 #[nativeview_abi(size = 8)]
 pub struct RawEventBytes {
+    /// Starting byte offset into [`NvEventBatch::bytes`].
     #[nativeview_abi(offset = 0)]
     pub offset: ArenaOffset,
+    /// Byte length of this event's variable payload.
     #[nativeview_abi(offset = 4)]
     pub len: ByteLen,
 }
 
 impl RawEventBytes {
+    /// Empty span (`offset = 0`, `len = 0`).
     pub const EMPTY: Self = Self {
         offset: ArenaOffset::ZERO,
         len: ByteLen::ZERO,
     };
 
+    /// Creates a span from an arena `offset` and `len`.
     #[inline(always)]
     pub const fn new(offset: ArenaOffset, len: ByteLen) -> Self {
         Self { offset, len }
     }
 
+    /// Returns `true` when `len == 0`.
     #[inline(always)]
     pub const fn is_empty(self) -> bool {
         self.len.raw() == 0
@@ -380,25 +421,34 @@ impl RawEventBytes {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, NvAbi)]
 #[nativeview_abi(size = 64)]
 pub struct NvEvent {
+    /// Monotonic event timestamp in microseconds.
     #[nativeview_abi(offset = 0)]
     pub timestamp: TimestampUs,
+    /// Owning table key (`NV_TABLE_*` or module table key).
     #[nativeview_abi(offset = 8)]
     pub table: TableKey,
+    /// Target surface identifier.
     #[nativeview_abi(offset = 16)]
     pub surface: SurfaceId,
+    /// Target node identifier (`NodeId::NULL` for raw untargeted pointer samples).
     #[nativeview_abi(offset = 20)]
     pub node: NodeId,
+    /// Table-scoped event discriminant (`EventId`).
     #[nativeview_abi(offset = 24)]
     pub event: EventId,
+    /// Event modifiers, buttons, and framing bitflags.
     #[nativeview_abi(offset = 28)]
     pub flags: EventFlags,
+    /// Six inline 32-bit payload words (coordinates, key bytes, drag metadata, etc.).
     #[nativeview_abi(offset = 32)]
     pub payload: [Word; 6],
+    /// Optional variable-length payload span inside [`NvEventBatch::bytes`].
     #[nativeview_abi(offset = 56)]
     pub bytes: RawEventBytes,
 }
 
 impl NvEvent {
+    /// Creates an [`NvEvent`] with empty flags, zeroed payload words, and no trailing bytes.
     #[inline(always)]
     pub const fn new(
         table: TableKey,
@@ -419,55 +469,65 @@ impl NvEvent {
         }
     }
 
+    /// Sets [`Self::flags`] and returns `self`.
     #[inline(always)]
     pub const fn with_flags(mut self, flags: EventFlags) -> Self {
         self.flags = flags;
         self
     }
 
+    /// Sets [`Self::payload`] and returns `self`.
     #[inline(always)]
     pub const fn with_payload(mut self, payload: [Word; 6]) -> Self {
         self.payload = payload;
         self
     }
 
+    /// Sets [`Self::bytes`] and returns `self`.
     #[inline(always)]
     pub const fn with_bytes(mut self, bytes: RawEventBytes) -> Self {
         self.bytes = bytes;
         self
     }
 
+    /// Reinterprets `payload[idx]` as an IEEE 754 `f32`.
     #[inline(always)]
     pub const fn payload_f32(&self, idx: usize) -> f32 {
         f32::from_bits(self.payload[idx])
     }
 
+    /// Reads `payload[idx]` as a `u32`.
     #[inline(always)]
     pub const fn payload_u32(&self, idx: usize) -> u32 {
         self.payload[idx]
     }
 
+    /// Reads a little-endian `u64` spanning `payload[idx..idx + 2]`.
     #[inline(always)]
     pub const fn payload_u64(&self, idx: usize) -> u64 {
         (self.payload[idx] as u64) | ((self.payload[idx + 1] as u64) << 32)
     }
 
+    /// Reads a little-endian `f64` spanning `payload[idx..idx + 2]`.
     #[inline(always)]
     pub const fn payload_f64(&self, idx: usize) -> f64 {
         f64::from_bits(self.payload_u64(idx))
     }
 
+    /// Writes a little-endian `u64` across `payload[idx..idx + 2]`.
     #[inline(always)]
     pub fn set_payload_u64(&mut self, idx: usize, v: u64) {
         self.payload[idx] = v as u32;
         self.payload[idx + 1] = (v >> 32) as u32;
     }
 
+    /// Writes a little-endian `f64` across `payload[idx..idx + 2]`.
     #[inline(always)]
     pub fn set_payload_f64(&mut self, idx: usize, v: f64) {
         self.set_payload_u64(idx, v.to_bits());
     }
 
+    /// Packs a UTF-8 key string (`<= 16` bytes) inline into `payload[1..6]`, returning `false` if too long.
     #[inline]
     pub fn pack_inline_key(payload: &mut [Word; 6], key: &str) -> bool {
         let bytes = key.as_bytes();
@@ -484,6 +544,7 @@ impl NvEvent {
         true
     }
 
+    /// Views this 64-byte POD event record as raw little-endian bytes.
     #[inline(always)]
     pub const fn as_bytes(&self) -> &[u8; NV_EVENT_SIZE] {
         // SAFETY: `NvEvent` is `#[repr(C, align(64))]`, exactly 64 bytes with zero uninitialized
@@ -498,17 +559,22 @@ impl NvEvent {
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(size_64 = 24)]
 pub struct NvEventBatch {
+    /// Pointer to `event_count` contiguous [`NvEvent`] records (null when empty).
     #[nativeview_abi(offset = 0)]
     pub events: *const NvEvent,
+    /// Pointer to `bytes_len` shared arena bytes referenced by [`NvEvent::bytes`] (null when empty).
     #[nativeview_abi(offset64 = 8)]
     pub bytes: *const u8,
+    /// Number of [`NvEvent`] records in `events`.
     #[nativeview_abi(offset64 = 16)]
     pub event_count: u32,
+    /// Byte length of the companion arena at `bytes`.
     #[nativeview_abi(offset64 = 20)]
     pub bytes_len: ByteLen,
 }
 
 impl NvEventBatch {
+    /// Empty batch with null pointers and zero counts.
     pub const EMPTY: Self = Self {
         events: core::ptr::null(),
         bytes: core::ptr::null(),
@@ -516,6 +582,7 @@ impl NvEventBatch {
         bytes_len: ByteLen::ZERO,
     };
 
+    /// Borrows an [`NvEvent`] slice and companion byte arena as an FFI [`NvEventBatch`].
     #[inline]
     pub const fn from_parts(events: &[NvEvent], bytes: &[u8]) -> Self {
         let event_count = if events.len() > u32::MAX as usize {

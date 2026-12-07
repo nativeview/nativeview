@@ -1,9 +1,82 @@
-//! Zero-copy `#[repr(C)]` raw-memory ABI (`nv_get_interface`, `nv_runtime_get_interface`,
-//! `NvSceneView`, `NvTableView`,
-//! `NvValue`, `NvEventBatch`), plus optional binary wire
-//! codecs (`EventRing`, `NvBinValue`) gated behind `feature = "wire"`.
+//! Single-source `#[repr(C)]` C ABI contracts, typed handles, cross-host policies, and
+//! Direct-FFI runtime primitives for Native View Engine.
+//!
+//! ![NodeStore & C ABI Layout](https://nativeview.org/assets/docs/nodestore-layout.svg)
+//!
+//! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+//! crate. Depend on `nativeview-abi` directly when writing foreign hosts (C11/C++20, Swift,
+//! Kotlin/Java, Dart, TypeScript/WASM), capability modules, or zero-copy scene/event bridges.
+//! Every struct, union, enum, constant, and vtable in this crate derives compile-time schema
+//! metadata via `#[derive(NvAbi)]`, driving code generation across all target languages with
+//! deterministic compile-time XXH64 schema hashes ([`NV_CORE_ABI_SCHEMA_HASH`] and
+//! [`NV_RUNTIME_SCHEMA_HASH`]).
+//!
+//! ## Quick Start
+//!
+//! Construct a sealed, cache-line-aligned [`EventBatchBuf`], push typed interaction events, and
+//! read them back through the zero-copy [`ValidatedEvents`] ingress view:
+//!
+//! ```rust
+//! use nativeview_abi::{
+//!     EventBatchBuf, InteractionEvent, NodeId, SurfaceId, TimestampUs,
+//! };
+//!
+//! let mut batch = EventBatchBuf::new();
+//! let button = NodeId::new(7, 1);
+//! batch.push_press(SurfaceId::ROOT, button, TimestampUs(12_500), 120.0, 48.0);
+//! batch.push_key_down(
+//!     SurfaceId::ROOT,
+//!     button,
+//!     TimestampUs(13_000),
+//!     "Enter",
+//!     "Enter",
+//!     nativeview_abi::EventFlags::EMPTY,
+//!     13,
+//! );
+//!
+//! let validated = batch.as_validated();
+//! assert_eq!(validated.len(), 2);
+//!
+//! let press = validated.get(0).expect("press event");
+//! assert_eq!(press.interaction(), Some(InteractionEvent::Press));
+//! assert_eq!(press.node(), button);
+//! assert_eq!((press.x(), press.y()), (120.0, 48.0));
+//!
+//! let key = validated.get(1).expect("key event");
+//! assert_eq!(key.interaction(), Some(InteractionEvent::KeyDown));
+//! assert_eq!(key.key(), "Enter");
+//! ```
+//!
+//! ## Architecture & Key Modules
+//!
+//! - [`ffi`] — Modular `nv_get_interface` vtables (`NvSurfaceApi`, `NvLayoutApi`,
+//!   `NvComponentApi`, `NvDevApi`, `NvPointerApi`) and [`DispatchResult`].
+//! - [`runtime`] — Zero-copy host runtime C ABI (`NvRuntimeApi`, `NvSceneView`, `NvNodeRow`,
+//!   `NvLayoutRect`, `SceneFact`, `NvTickHookVtable`, and `nv_wm_*` window manager records).
+//! - [`table`] — Fixed-word `NvTableView` schema descriptors, compile-time first-fit word packing
+//!   (`pack_table`), and effect/storage flags.
+//! - [`event`] — Cache-line-aligned 64-byte `NvEvent`, `EventSet`, `EventBatchBuf`,
+//!   `ValidatedEvents`, pointer extensions, and bounded drag-and-drop payloads.
+//! - [`sink`] — Direct-First Hybrid FFI runtime (`NvDirectHostApi`, `DirectHostRegistry`,
+//!   `BatchReplyTable`, `DirectBatchBuf`, and wire-to-direct bridges).
+//! - [`value`] — Borrowed C `NvValue` / `NvMapRef` trees and (under `feature = "wire"`) compact
+//!   binary `BinValueView` / `BinWriter` codecs.
+//! - [`external_frame`] — Multi-planar, colorimetry-aware zero-copy `NvVideoFrame` C ABI.
+//! - [`id`] & [`schema`] — `#[repr(transparent)]` generational handles (`NodeId`, `SurfaceId`,
+//!   `FrameId`, `InterfaceId`) and compile-time ABI reflection descriptors.
+//! - [`policy`] — Cross-host policy constant descriptors (`nv_policy!`).
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Default | Description |
+//! |---|---|---|
+//! | `wire` | Yes | Enables binary `NvBinValue` codecs (`BinValueView`, `BinWriter`, `NvValueTree`), the `hybrid` binding runtime, and implies `serde`. |
+//! | `serde` | Via `wire` | Adds `serde::Serialize` / `serde::Deserialize` derives on handles, events, appearance, and style types. |
 
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 extern crate self as nativeview_abi;
 

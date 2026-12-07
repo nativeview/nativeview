@@ -145,6 +145,7 @@ impl<T> OwnedHostOps<T> {
         }
     }
 
+    /// Borrows the pinned host ops table.
     #[must_use]
     #[inline]
     pub fn ops(&self) -> &T {
@@ -152,30 +153,35 @@ impl<T> OwnedHostOps<T> {
         unsafe { self.ops.as_ref() }
     }
 
+    /// Returns the stable raw pointer to the pinned host ops table.
     #[must_use]
     #[inline]
     pub fn as_ptr(&self) -> *const T {
         self.ops.as_ptr()
     }
 
+    /// Clones a [`HostOpsKeepAlive`] guard keeping the pinned ops allocation alive.
     #[must_use]
     #[inline]
     pub fn keep_alive(&self) -> HostOpsKeepAlive {
         HostOpsKeepAlive::from_owned_pin(Arc::clone(&self.pin))
     }
 
+    /// Acquires a typed [`HostOpsLease`] borrowing the pinned ops table.
     #[must_use]
     #[inline]
     pub fn lease(&self) -> HostOpsLease<T> {
         HostOpsLease::new(self.ops, self.keep_alive())
     }
 
+    /// Returns the module's [`InterfaceId`].
     #[must_use]
     #[inline]
     pub fn interface_id(&self) -> InterfaceId {
         self.interface_id
     }
 
+    /// Returns the module's compile-time XXH64 schema hash.
     #[must_use]
     #[inline]
     pub fn schema_hash(&self) -> u64 {

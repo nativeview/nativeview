@@ -37,10 +37,15 @@ pub const NV_HYBRID_ABI_VERSION: u32 = 1;
 #[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ReprEnum)]
 pub enum NvHybridStatus {
+    /// Call succeeded (`0`).
     Ok = 0,
+    /// Application or host returned an error message (`1`).
     Err = 1,
+    /// Caller supplied an invalid argument or malformed buffer (`2`).
     InvalidArg = 2,
+    /// Binding schema hash did not match the loaded hybrid module (`3`).
     SchemaMismatch = 3,
+    /// Target opaque hybrid object handle was null (`4`).
     NullHandle = 4,
 }
 
@@ -65,8 +70,11 @@ impl NvHybridStatus {
 #[derive(Debug, NvAbi)]
 #[nativeview_abi(size_64 = 24)]
 pub struct NvHybridOwnedBytes {
+    /// Heap allocation pointer owned by Rust (null when empty).
     pub ptr: *mut u8,
+    /// Valid initialized byte length.
     pub len: usize,
+    /// Underlying `Vec` capacity required to deallocate safely.
     pub cap: usize,
 }
 
@@ -82,6 +90,7 @@ const _: () = {
 };
 
 impl NvHybridOwnedBytes {
+    /// Empty owned byte buffer (`ptr = null`, `len = 0`, `cap = 0`).
     pub const EMPTY: Self = Self {
         ptr: std::ptr::null_mut(),
         len: 0,
@@ -102,6 +111,7 @@ impl NvHybridOwnedBytes {
         }
     }
 
+    /// Converts an owned UTF-8 `String` into an [`NvHybridOwnedBytes`] buffer.
     #[inline]
     pub fn from_string(s: String) -> Self {
         Self::from_vec(s.into_bytes())
@@ -113,6 +123,8 @@ impl NvHybridOwnedBytes {
         encode_to_vec(value).map(Self::from_vec)
     }
 
+    /// Borrows the initialized payload bytes as a slice.
+    ///
     /// # Safety
     /// `self` must be `EMPTY` or come unmodified from `from_vec` / `nv_hybrid_alloc_bytes`.
     #[inline]

@@ -46,6 +46,7 @@ impl EventBatchBuf {
         let _ = self.try_encode_wire(out);
     }
 
+    /// Serializes this batch into a newly allocated `NV0V` v2 wire frame vector.
     pub fn to_wire_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         self.encode_wire(&mut out);

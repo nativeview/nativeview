@@ -23,11 +23,17 @@ pub enum PolicyHome {
 pub enum PolicyLang {
     /// A C header, read from C, C++, Objective-C and Objective-C++.
     C,
+    /// Swift source file.
     Swift,
+    /// Java source file.
     Java,
+    /// Kotlin source file.
     Kotlin,
+    /// TypeScript source file.
     TypeScript,
+    /// JavaScript source file.
     JavaScript,
+    /// Dart source file.
     Dart,
 }
 
@@ -61,7 +67,9 @@ impl PolicyLang {
 /// the `path` prefix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PolicyConsumer {
+    /// Host language that consumes this policy's generated constants.
     pub lang: PolicyLang,
+    /// Workspace-relative directory prefix whose production sources must read the generated symbols.
     pub path: &'static str,
 }
 
@@ -69,9 +77,19 @@ pub struct PolicyConsumer {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PolicyValue {
     /// A scalar of Rust type `ty`.
-    Int { ty: &'static str, value: u64 },
+    Int {
+        /// Rust integer type name (e.g. `"u32"`, `"usize"`).
+        ty: &'static str,
+        /// Unsigned scalar value widened to `u64`.
+        value: u64,
+    },
     /// An array of Rust element type `elem`.
-    Table { elem: &'static str, values: &'static [u64] },
+    Table {
+        /// Rust element type name (e.g. `"u16"`, `"u32"`).
+        elem: &'static str,
+        /// Ordered array elements widened to `u64`.
+        values: &'static [u64],
+    },
 }
 
 /// One constant of a policy.
@@ -81,6 +99,7 @@ pub struct PolicyConstant {
     pub name: &'static str,
     /// The Rust doc comment, one line per `///` line.
     pub doc: &'static str,
+    /// Typed scalar or table value of this constant.
     pub value: PolicyValue,
 }
 
@@ -89,10 +108,13 @@ pub struct PolicyConstant {
 pub struct Policy {
     /// `kebab-case` family name (`image-cache`); generated containers are `Nv<Pascal>Policy`.
     pub family: &'static str,
+    /// Policy-level documentation string concatenated from `///` lines.
     pub doc: &'static str,
+    /// Destination home (core host runtimes vs a standalone module).
     pub home: PolicyHome,
     /// The hosts that read it; their languages are the generated ones.
     pub consumers: &'static [PolicyConsumer],
+    /// All declared constants belonging to this policy family.
     pub constants: &'static [PolicyConstant],
 }
 

@@ -71,10 +71,13 @@ pub enum NvHostEventKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, NvAbi)]
 #[nativeview_abi(size = 8)]
 pub struct NvHostEventBatchHeader {
+    /// ASCII magic prefix (`b"NVHB"`).
     #[nativeview_abi(offset = 0, c_type = "uint8_t[4]")]
     pub magic: [u8; 4],
+    /// Wire format version ([`NV_HOST_BATCH_VERSION`]).
     #[nativeview_abi(offset = 4)]
     pub version: u16,
+    /// Number of 8-byte-aligned records following this header.
     #[nativeview_abi(offset = 6)]
     pub count: u16,
 }
@@ -84,22 +87,31 @@ pub struct NvHostEventBatchHeader {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, NvAbi)]
 #[nativeview_abi(size = 32)]
 pub struct NvHostEventRecordHeader {
+    /// Raw [`NvHostEventKind`] discriminant.
     #[nativeview_abi(offset = 0)]
     pub kind: u8,
+    /// Record bitflags (e.g. [`NV_HOST_RECORD_FLAG_RETAIN`]).
     #[nativeview_abi(offset = 1)]
     pub flags: u8,
+    /// Explicit alignment padding (`0`).
     #[nativeview_abi(offset = 2)]
     pub _pad: u16,
+    /// Signed [`NvHostStatus`] discriminant (meaningful for `Response` records).
     #[nativeview_abi(offset = 4)]
     pub status: i32,
+    /// Originating host service identifier.
     #[nativeview_abi(offset = 8, c_type = "uint32_t")]
     pub service_id: HostServiceId,
+    /// Method ID (`Response`), push event ID (`Push`), or channel ID (`Channel`).
     #[nativeview_abi(offset = 12)]
     pub method_or_event_or_channel: u32,
+    /// Request correlation ID (`Response`), or `0` for push/channel records.
     #[nativeview_abi(offset = 16, c_type = "uint64_t")]
     pub request_id: HostRequestId,
+    /// Unpadded byte length of the payload immediately following this header.
     #[nativeview_abi(offset = 24)]
     pub len: u32,
+    /// Explicit alignment padding (`0`).
     #[nativeview_abi(offset = 28)]
     pub _pad2: u32,
 }
@@ -126,15 +138,37 @@ const _: () = {
 /// Validation or encoding error for [`NvHostEventBatchRef`] / [`NvHostEventBatchBuilder`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NvHostBatchError {
+    /// Input buffer was shorter than [`NV_HOST_BATCH_HEADER_LEN`].
     TooShort,
+    /// Leading 4 bytes did not match [`NV_HOST_BATCH_MAGIC`].
     BadMagic,
+    /// Header `version` did not match [`NV_HOST_BATCH_VERSION`].
     UnsupportedVersion(u16),
-    InvalidKind { index: u16, raw: u8 },
-    TruncatedRecord { index: u16 },
+    /// Record at `index` carried an unknown [`NvHostEventKind`] discriminant `raw`.
+    InvalidKind {
+        /// Zero-based record index.
+        index: u16,
+        /// Unrecognized raw kind byte.
+        raw: u8,
+    },
+    /// Record header or aligned payload at `index` extended past the end of the buffer.
+    TruncatedRecord {
+        /// Zero-based record index.
+        index: u16,
+    },
+    /// Buffer contained extra unread bytes after the declared record count.
     TrailingBytes(usize),
+    /// Builder attempted to append more than `u16::MAX` records.
     CountOverflow,
+    /// Record payload exceeded [`NV_HOST_BATCH_MAX_PAYLOAD`] or `u32::MAX`.
     PayloadTooLarge(usize),
-    OutputBufferTooSmall { required: usize, available: usize },
+    /// Caller-provided fixed output buffer was smaller than the encoded batch size.
+    OutputBufferTooSmall {
+        /// Exact byte count needed.
+        required: usize,
+        /// Byte length of the provided buffer.
+        available: usize,
+    },
 }
 
 impl fmt::Display for NvHostBatchError {
@@ -174,16 +208,24 @@ impl std::error::Error for NvHostBatchError {}
 /// Zero-copy borrowed view of one validated record inside an [`NvHostEventBatchRef`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NvHostEventRecord<'a> {
+    /// Validated record kind (`Response`, `Push`, or `Channel`).
     pub kind: NvHostEventKind,
+    /// Raw record flags byte (see [`NV_HOST_RECORD_FLAG_RETAIN`]).
     pub flags: u8,
+    /// Decoded [`NvHostStatus`] for `Response` records.
     pub status: NvHostStatus,
+    /// Originating host service identifier.
     pub service_id: HostServiceId,
+    /// Method ID (`Response`), event ID (`Push`), or channel ID (`Channel`).
     pub method_or_event_or_channel: u32,
+    /// Request correlation ID (`Response`), or `0`.
     pub request_id: HostRequestId,
+    /// Borrowed unpadded payload bytes.
     pub payload: &'a [u8],
 }
 
 impl<'a> NvHostEventRecord<'a> {
+    /// Returns `true` when [`NV_HOST_RECORD_FLAG_RETAIN`] is set on this record.
     #[inline]
     pub const fn is_retained(&self) -> bool {
         (self.flags & NV_HOST_RECORD_FLAG_RETAIN) != 0
@@ -270,21 +312,25 @@ impl<'a> NvHostEventBatchRef<'a> {
         Ok(Self { bytes, count })
     }
 
+    /// Returns the number of validated records in this batch.
     #[inline]
     pub const fn count(&self) -> u16 {
         self.count
     }
 
+    /// Returns `true` when the batch contains zero records.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.count == 0
     }
 
+    /// Returns the underlying raw batch byte slice.
     #[inline]
     pub const fn as_bytes(&self) -> &'a [u8] {
         self.bytes
     }
 
+    /// Returns a zero-allocation iterator over every record in the batch.
     #[inline]
     pub fn iter(&self) -> NvHostEventBatchIter<'a> {
         NvHostEventBatchIter {
@@ -368,10 +414,12 @@ impl Default for NvHostEventBatchBuilder {
 }
 
 impl NvHostEventBatchBuilder {
+    /// Creates an empty batch builder with default initial capacity.
     pub fn new() -> Self {
         Self::with_capacity(64)
     }
 
+    /// Creates an empty batch builder pre-allocated for at least `capacity` bytes.
     pub fn with_capacity(capacity: usize) -> Self {
         let mut buf = Vec::with_capacity(capacity.max(NV_HOST_BATCH_HEADER_LEN));
         Self::write_header(&mut buf);
@@ -393,11 +441,13 @@ impl NvHostEventBatchBuilder {
         self.count = 0;
     }
 
+    /// Returns the number of records currently appended to this batch.
     #[inline]
     pub const fn len(&self) -> u16 {
         self.count
     }
 
+    /// Returns `true` when no records have been appended yet.
     #[inline]
     pub const fn is_empty(&self) -> bool {
         self.count == 0
@@ -453,6 +503,7 @@ impl NvHostEventBatchBuilder {
         Ok(())
     }
 
+    /// Appends an async completion [`NvHostEventKind::Response`] record.
     pub fn push_response(
         &mut self,
         service_id: u32,
@@ -472,6 +523,7 @@ impl NvHostEventBatchBuilder {
         )
     }
 
+    /// Appends an unsolicited [`NvHostEventKind::Push`] event record.
     pub fn push_push(
         &mut self,
         service_id: u32,
@@ -489,6 +541,7 @@ impl NvHostEventBatchBuilder {
         )
     }
 
+    /// Appends an inbound [`NvHostEventKind::Channel`] pub/sub message record.
     pub fn push_channel(
         &mut self,
         channel_id: u32,

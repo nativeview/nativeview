@@ -25,10 +25,12 @@ pub struct EventBatchBuf {
 }
 
 impl EventBatchBuf {
+    /// Creates an empty reusable event batch buffer.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Creates an empty event batch buffer pre-allocated for `events` records and `bytes` arena bytes.
     pub fn with_capacity(events: usize, bytes: usize) -> Self {
         Self {
             events: Vec::with_capacity(events),
@@ -36,37 +38,44 @@ impl EventBatchBuf {
         }
     }
 
+    /// Clears all queued events and arena bytes while preserving heap capacities.
     #[inline]
     pub fn clear(&mut self) {
         self.events.clear();
         self.bytes.clear();
     }
 
+    /// Returns the number of queued [`NvEvent`] records.
     #[inline(always)]
     pub fn len(&self) -> usize {
         self.events.len()
     }
 
+    /// Returns `true` when zero events are queued.
     #[inline(always)]
     pub fn is_empty(&self) -> bool {
         self.events.is_empty()
     }
 
+    /// Returns the contiguous slice of queued [`NvEvent`] records.
     #[inline(always)]
     pub fn events(&self) -> &[NvEvent] {
         &self.events
     }
 
+    /// Returns the shared trailing byte arena backing all queued events.
     #[inline(always)]
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
 
+    /// Returns an O(1) zero-copy [`ValidatedEvents`] view over this sealed batch.
     #[inline(always)]
     pub fn as_validated(&self) -> ValidatedEvents<'_> {
         ValidatedEvents::from_sealed_aligned(&self.events, &self.bytes)
     }
 
+    /// Returns a borrowed C ABI [`NvEventBatch`] view pointing into this buffer.
     #[inline(always)]
     pub fn as_raw_batch(&self) -> NvEventBatch {
         NvEventBatch::from_parts(&self.events, &self.bytes)
@@ -159,6 +168,7 @@ impl EventBatchBuf {
         Ok(())
     }
 
+    /// Copies a previously validated event into this batch, failing on `u32` capacity overflow.
     pub fn try_push_validated(&mut self, ev: ValidatedEvent<'_>) -> Result<(), EventValidationError> {
         let mut raw = ev.raw();
         raw.surface = ev.surface();
@@ -166,10 +176,12 @@ impl EventBatchBuf {
         self.try_push_sealed(raw, ev.bytes())
     }
 
+    /// Copies a previously validated event into this batch, dropping it on `u32` overflow.
     pub fn push_validated(&mut self, ev: ValidatedEvent<'_>) {
         let _ = self.try_push_validated(ev);
     }
 
+    /// Appends every event from `other` into this batch, failing on `u32` capacity overflow.
     pub fn try_extend_from_validated(
         &mut self,
         other: ValidatedEvents<'_>,
@@ -189,10 +201,12 @@ impl EventBatchBuf {
         Ok(())
     }
 
+    /// Appends every event from `other` into this batch, stopping if `u32` capacity overflows.
     pub fn extend_from_validated(&mut self, other: ValidatedEvents<'_>) {
         let _ = self.try_extend_from_validated(other);
     }
 
+    /// Validates a raw [`NvEvent`] and payload slice at ingress before appending to this batch.
     pub fn try_push_raw(
         &mut self,
         mut ev: NvEvent,
@@ -212,6 +226,7 @@ impl EventBatchBuf {
         self.try_push_sealed(ev, data)
     }
 
+    /// Pushes a generic table-scoped event with arbitrary raw payload words and binary data.
     #[allow(clippy::too_many_arguments)]
     pub fn push_table_event(
         &mut self,
@@ -232,6 +247,7 @@ impl EventBatchBuf {
         );
     }
 
+    /// Pushes a typed [`EventEnum`] event with raw payload words and binary data.
     #[allow(clippy::too_many_arguments)]
     pub fn push_event<E: EventEnum>(
         &mut self,
@@ -256,6 +272,7 @@ impl EventBatchBuf {
         );
     }
 
+    /// Pushes a generic table-scoped event carrying a UTF-8 text payload ([`EventFlags::UTF8_BYTES`]).
     #[allow(clippy::too_many_arguments)]
     pub fn push_table_event_text(
         &mut self,
@@ -276,6 +293,7 @@ impl EventBatchBuf {
         );
     }
 
+    /// Pushes a typed [`EventEnum`] event carrying a UTF-8 text payload ([`EventFlags::UTF8_BYTES`]).
     #[allow(clippy::too_many_arguments)]
     pub fn push_event_text<E: EventEnum>(
         &mut self,

@@ -162,6 +162,7 @@ impl SurfaceToken {
         }
     }
 
+    /// Returns `true` when `surface_id` is [`SurfaceId::NULL`].
     #[must_use]
     #[inline(always)]
     pub const fn is_null(self) -> bool {
@@ -250,7 +251,10 @@ impl SurfaceToken {
 pub enum BytesSinkError {
     /// Foreign callee delivered a corrupt `(ptr, len)` pair (`(NULL, len > 0)` or
     /// `len > isize::MAX`).
-    CorruptSlice { len: usize },
+    CorruptSlice {
+        /// Reported byte length accompanying the corrupt pointer/slice.
+        len: usize,
+    },
     /// Foreign callee invoked a synchronous [`NvBytesSink`] re-entrantly while an earlier
     /// invocation of the same sink was still active on the stack.
     Reentrant,

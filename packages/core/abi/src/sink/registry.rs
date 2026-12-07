@@ -155,10 +155,12 @@ impl<T> HostOpsLease<T> {
         Self { ops, keep_alive }
     }
 
+    /// Returns the raw pointer to the leased host ops table.
     #[must_use]
     #[inline]
     pub fn as_ptr(&self) -> *const T { self.ops.as_ptr() }
 
+    /// Borrows the leased host ops table.
     #[must_use]
     #[inline]
     pub fn ops(&self) -> &T {
@@ -166,10 +168,12 @@ impl<T> HostOpsLease<T> {
         unsafe { self.ops.as_ref() }
     }
 
+    /// Clones the underlying [`HostOpsKeepAlive`] lease guard.
     #[must_use]
     #[inline]
     pub fn keep_alive(&self) -> HostOpsKeepAlive { self.keep_alive.clone() }
 
+    /// Splits this lease into its raw ops pointer and keep-alive guard.
     #[must_use]
     #[inline]
     pub fn into_parts(self) -> (*const T, HostOpsKeepAlive) { (self.ops.as_ptr(), self.keep_alive) }
@@ -206,6 +210,7 @@ impl DirectHostRegistry {
         GLOBAL.get_or_init(Self::new)
     }
 
+    /// Creates an empty isolated host-ops registry.
     #[must_use]
     pub fn new() -> Self {
         let entries = RwLock::new(Vec::new());

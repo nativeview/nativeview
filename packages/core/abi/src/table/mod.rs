@@ -91,6 +91,7 @@ pub mod effect {
     pub const REALIZE: u8 = 1 << 5;
     /// Event subscription / interaction routing.
     pub const EVENTS: u8 = 1 << 6;
+    /// Bitwise union of all seven effect flags (`0x7F`).
     pub const ALL: u8 = 0x7F;
 }
 
@@ -137,9 +138,13 @@ pub const NO_VAL_WORD: u8 = u8::MAX;
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FieldKind {
+    /// Unsigned 32-bit integer (`u32`).
     U32 = 0,
+    /// Signed 32-bit integer (`i32`).
     I32 = 1,
+    /// 32-bit IEEE 754 floating-point number (`f32`).
     F32 = 2,
+    /// 1-bit boolean flag (`bool`).
     Bool = 3,
     /// Small enum / integer packed in `bits`.
     Enum = 4,
@@ -200,7 +205,9 @@ pub struct ValueSetDesc {
 /// One field of a table row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldDesc {
+    /// Rust/ABI field name.
     pub name: &'static str,
+    /// Wire and codegen interpretation of the field's bits.
     pub kind: FieldKind,
     /// Optionality & bit-encoding strategy (`Required` for non-optional fields).
     pub opt_encoding: OptEncoding,
@@ -239,15 +246,20 @@ impl FieldDesc {
 /// Compile-time description of a table, emitted by `#[derive(NvTable)]`.
 #[derive(Debug, Clone, Copy)]
 pub struct TableDesc {
+    /// Stable 64-bit table identity (`Key64::of(name)`).
     pub key: TableKey,
+    /// Canonical dotted table name (e.g. `"nv.layout"`).
     pub name: &'static str,
     /// `xxh64` over the canonical field layout; a mismatch across a boundary is a hard error.
     pub schema_hash: u64,
+    /// Row storage layout (`Dense` vs `Sparse`).
     pub storage: Storage,
+    /// Bitwise OR of [`table_flags`] flags.
     pub flags: u16,
     /// Declarative realization priority (`0` = non-realizing / modifier table; `1..=255` = realizing
     /// component priority where higher wins and ties break deterministically by `TableKey`).
     pub realization_priority: u8,
+    /// Default row word values (`len == word_effects.len()`).
     pub defaults: &'static [Word],
     /// Effect class per word (`len == defaults.len()`).
     pub word_effects: &'static [u8],
@@ -262,12 +274,14 @@ pub struct TableDesc {
     pub events: Option<&'static ValueSetDesc>,
     /// True when word 0 is the hidden `__explicit: u32` bitmask for `#[nv_table(inherited)]`.
     pub inherited: bool,
+    /// Ordered field metadata descriptors for codegen and reflection.
     pub fields: &'static [FieldDesc],
     /// `(word_index, FlatResource::KIND)` pairs for every `Res<R>` field in this table.
     pub resource_kinds: &'static [(u8, Key64)],
 }
 
 impl TableDesc {
+    /// Returns the number of 32-bit words per row in this table.
     #[inline]
     pub const fn words(&self) -> usize {
         self.defaults.len()

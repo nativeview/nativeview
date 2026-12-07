@@ -54,9 +54,13 @@ pub unsafe trait DirectHostOps: Sized + Copy + Send + Sync {
 /// Async completion routing mode for [`DirectClientCore`]: static integer-ID hub for standalone
 /// single-binary clients, or reload-safe `NvDirectHostEnv` + [`LocalAsyncTable`] for `cdylib` apps.
 pub enum DirectAsyncRoute {
+    /// Route async completions through [`super::async_call::DirectStaticAsyncHub::global`].
     Static,
+    /// Route async completions through a reload-safe host environment and app-local table.
     Env {
+        /// Bound non-reloaded host environment callbacks.
         env: NvDirectHostEnv,
+        /// App-local pending continuation table dropped before `dlclose`.
         local_async: Arc<LocalAsyncTable>,
     },
 }
@@ -64,7 +68,9 @@ pub enum DirectAsyncRoute {
 /// Zero-overhead routing slot stored inside [`DirectClientCore`]: `()` (0 bytes) for sync-only
 /// modules, [`DirectAsyncRoute`] for async-capable modules.
 pub trait AsyncRouteSlot: Sized {
+    /// Constructs the static single-binary routing slot.
     fn static_route() -> Self;
+    /// Constructs a reload-safe environment routing slot bound to `env` and `local_async`.
     fn env_route(env: NvDirectHostEnv, local_async: Arc<LocalAsyncTable>) -> Self;
 }
 

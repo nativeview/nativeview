@@ -237,7 +237,7 @@ pub unsafe fn run_boxed_async_sync_op<B: ?Sized>(
 }
 
 /// Runs an asynchronous op on a [`BoxedAsyncHost<B>`] with null-handle guard, argument decoding,
-/// single-shot [`DirectAsyncSender`] / [`DirectAsyncStartScope`] panic isolation, and race-free
+/// single-shot [`DirectAsyncSender`] / [`crate::DirectAsyncStartScope`] panic isolation, and race-free
 /// `Pending -> Active(bid) / Cancelled` cancellation tracking.
 ///
 /// # Safety

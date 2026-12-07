@@ -25,10 +25,13 @@ use crate::value::{NvMapEntry, NvStrSlice};
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(vtable, slots_offset = 16)]
 pub struct NvRuntimeApi {
+    /// Runtime C ABI version ([`super::NV_RUNTIME_ABI_VERSION`]).
     #[nativeview_abi(offset = 0)]
     pub abi_version: u32,
+    /// Exact byte size of `NvRuntimeApi` for forward/backward compatibility checks.
     #[nativeview_abi(offset = 4)]
     pub struct_size: u32,
+    /// Compile-time XXH64 fingerprint ([`super::NV_RUNTIME_SCHEMA_HASH`]).
     #[nativeview_abi(offset = 8)]
     pub schema_hash: u64,
     /// Creates a surface bound to the calling (owner) thread; NULL config = defaults.
@@ -81,13 +84,13 @@ pub struct NvRuntimeApi {
         unsafe extern "C" fn(handle: NvRuntimeHandle, out_state: *mut NvBufferSlice) -> i32,
     /// Owner thread; restores a snapshot and schedules a re-render.
     pub restore_state: unsafe extern "C" fn(handle: NvRuntimeHandle, state: NvBufferSlice) -> i32,
-    /// Owner thread; writes the app's state snapshot as a crash-atomic checksummed StateFile (an older-schema file is rotated to <file>.v<n>, a corrupt one quarantined); NOT_FOUND when the app has no state.
+    /// Owner thread; writes the app's state snapshot as a crash-atomic checksummed StateFile (an older-schema file is rotated to `<file>.v<n>`, a corrupt one quarantined); NOT_FOUND when the app has no state.
     pub save_state_file: unsafe extern "C" fn(
         handle: NvRuntimeHandle,
         utf8_path: NvStrSlice,
         schema_version: u32,
     ) -> i32,
-    /// Owner thread; restores a save_state_file file into the app; NOT_FOUND when missing, corrupt (quarantined to <file>.corrupt), or older-schema (rotated to <file>.v<n>); IO for a newer schema.
+    /// Owner thread; restores a save_state_file file into the app; NOT_FOUND when missing, corrupt (quarantined to `<file>.corrupt`), or older-schema (rotated to `<file>.v<n>`); IO for a newer schema.
     pub restore_state_file: unsafe extern "C" fn(
         handle: NvRuntimeHandle,
         utf8_path: NvStrSlice,

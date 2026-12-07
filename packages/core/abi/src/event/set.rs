@@ -79,56 +79,67 @@ impl<E: EventEnum> EventSet<E> {
         }
     }
 
+    /// Returns `true` when no event bits are set.
     #[inline(always)]
     pub const fn is_empty(self) -> bool {
         self.0 == 0
     }
 
+    /// Returns the number of subscribed events in this set.
     #[inline(always)]
     pub const fn len(self) -> u32 {
         self.0.count_ones()
     }
 
+    /// Returns `true` when `ev` is subscribed in this set.
     #[inline(always)]
     pub fn contains(self, ev: E) -> bool {
         (self.0 & ev.bit()) != 0
     }
 
+    /// Returns `true` when raw table-scoped `id` is set in this mask.
     #[inline(always)]
     pub const fn contains_id(self, id: EventId) -> bool {
         id.raw() < 32 && (self.0 & (1u32 << id.raw())) != 0
     }
 
+    /// Returns `true` when `self` and `other` share at least one subscribed event.
     #[inline(always)]
     pub const fn intersects(self, other: Self) -> bool {
         (self.0 & other.0) != 0
     }
 
+    /// Returns a copy of `self` with `ev` added.
     #[inline(always)]
     pub fn with(self, ev: E) -> Self {
         Self((self.0 | ev.bit()) & Self::VALID_MASK, PhantomData)
     }
 
+    /// Returns a copy of `self` with `ev` removed.
     #[inline(always)]
     pub fn without(self, ev: E) -> Self {
         Self(self.0 & !ev.bit(), PhantomData)
     }
 
+    /// Returns the bitwise union of `self` and `other`.
     #[inline(always)]
     pub const fn union(self, other: Self) -> Self {
         Self((self.0 | other.0) & Self::VALID_MASK, PhantomData)
     }
 
+    /// Returns the bitwise intersection of `self` and `other`.
     #[inline(always)]
     pub const fn intersection(self, other: Self) -> Self {
         Self(self.0 & other.0, PhantomData)
     }
 
+    /// Returns the set difference (`self \ other`).
     #[inline(always)]
     pub const fn difference(self, other: Self) -> Self {
         Self(self.0 & !other.0, PhantomData)
     }
 
+    /// Returns an iterator over every subscribed event variant in discriminant order.
     #[inline]
     pub const fn iter(self) -> EventSetIter<E> {
         EventSetIter {

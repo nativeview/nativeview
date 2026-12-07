@@ -17,7 +17,9 @@ use nativeview_abi_macros::ReprEnum;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum ColorScheme {
+    /// Light appearance theme (`1`).
     Light = 1,
+    /// Dark appearance theme (`2`).
     Dark = 2,
 }
 
@@ -44,11 +46,13 @@ impl ColorScheme {
         }
     }
 
+    /// Returns `true` if this color scheme is [`ColorScheme::Dark`].
     #[inline]
     pub const fn is_dark(self) -> bool {
         matches!(self, Self::Dark)
     }
 
+    /// Returns `true` if this color scheme is [`ColorScheme::Light`].
     #[inline]
     pub const fn is_light(self) -> bool {
         matches!(self, Self::Light)
@@ -61,12 +65,15 @@ impl ColorScheme {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 pub enum ContrastLevel {
+    /// Default standard contrast (`0`).
     #[default]
     Standard = 0,
+    /// Increased / high contrast preference (`1`).
     High = 1,
 }
 
 impl ContrastLevel {
+    /// Returns `true` if this contrast level is [`ContrastLevel::High`].
     #[inline]
     pub const fn is_high(self) -> bool {
         matches!(self, Self::High)

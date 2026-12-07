@@ -36,26 +36,31 @@ impl<'a> BinValueView<'a> {
         Self { bytes, tag }
     }
 
+    /// Returns the validated [`NvValueTag`] of this value.
     #[inline]
     pub const fn tag(&self) -> NvValueTag {
         self.tag
     }
 
+    /// Returns the exact canonical `NvBinValue` wire bytes of this value.
     #[inline]
     pub const fn as_raw_bytes(&self) -> &'a [u8] {
         self.bytes
     }
 
+    /// Returns `true` when this value is [`NvValueTag::Null`].
     #[inline]
     pub const fn is_null(&self) -> bool {
         matches!(self.tag, NvValueTag::Null)
     }
 
+    /// Returns the boolean payload if tagged [`NvValueTag::Bool`].
     #[inline]
     pub fn as_bool(&self) -> Option<bool> {
         (self.tag == NvValueTag::Bool).then(|| self.bytes[1] != 0)
     }
 
+    /// Returns the little-endian `i64` payload if tagged [`NvValueTag::I64`].
     #[inline]
     pub fn as_i64(&self) -> Option<i64> {
         if self.tag != NvValueTag::I64 {
@@ -65,6 +70,7 @@ impl<'a> BinValueView<'a> {
         Some(i64::from_le_bytes(b))
     }
 
+    /// Returns the little-endian `f64` payload if tagged [`NvValueTag::F64`].
     #[inline]
     pub fn as_f64(&self) -> Option<f64> {
         if self.tag != NvValueTag::F64 {
@@ -74,6 +80,7 @@ impl<'a> BinValueView<'a> {
         Some(f64::from_le_bytes(b))
     }
 
+    /// Returns the numeric payload as `f64` for either `F64` or `I64` tags.
     #[inline]
     pub fn as_number(&self) -> Option<f64> {
         match self.tag {
@@ -83,6 +90,7 @@ impl<'a> BinValueView<'a> {
         }
     }
 
+    /// Returns the borrowed UTF-8 string if tagged [`NvValueTag::Str`].
     #[inline]
     pub fn as_str(&self) -> Option<&'a str> {
         if self.tag != NvValueTag::Str {
@@ -92,6 +100,7 @@ impl<'a> BinValueView<'a> {
         std::str::from_utf8(self.bytes.get(5..5 + len)?).ok()
     }
 
+    /// Returns the borrowed byte slice if tagged [`NvValueTag::Bytes`].
     #[inline]
     pub fn as_bytes(&self) -> Option<&'a [u8]> {
         if self.tag != NvValueTag::Bytes {
@@ -101,6 +110,7 @@ impl<'a> BinValueView<'a> {
         self.bytes.get(5..5 + len)
     }
 
+    /// Returns the element count if tagged [`NvValueTag::Array`].
     #[inline]
     pub fn array_len(&self) -> Option<usize> {
         if self.tag != NvValueTag::Array {
@@ -129,6 +139,7 @@ impl<'a> BinValueView<'a> {
         None
     }
 
+    /// Returns a zero-allocation iterator over array elements if tagged [`NvValueTag::Array`].
     #[inline]
     pub fn as_array(&self) -> Option<BinArrayIter<'a>> {
         let remaining = self.array_len()?;
@@ -140,6 +151,7 @@ impl<'a> BinValueView<'a> {
         })
     }
 
+    /// Returns the entry count if tagged [`NvValueTag::Map`].
     #[inline]
     pub fn map_len(&self) -> Option<usize> {
         if self.tag != NvValueTag::Map {
@@ -170,11 +182,13 @@ impl<'a> BinValueView<'a> {
         None
     }
 
+    /// Alias for [`Self::get`].
     #[inline]
     pub fn map_get(&self, key: &str) -> Option<BinValueView<'a>> {
         self.get(key)
     }
 
+    /// Returns a zero-allocation iterator over `(key, value)` entries if tagged [`NvValueTag::Map`].
     #[inline]
     pub fn as_map(&self) -> Option<BinMapIter<'a>> {
         let remaining = self.map_len()?;
@@ -187,6 +201,7 @@ impl<'a> BinValueView<'a> {
     }
 }
 
+/// Zero-allocation iterator over elements of a binary [`NvValueTag::Array`].
 pub struct BinArrayIter<'a> {
     bytes: &'a [u8],
     pos: usize,
@@ -220,6 +235,7 @@ impl<'a> Iterator for BinArrayIter<'a> {
 
 impl ExactSizeIterator for BinArrayIter<'_> {}
 
+/// Zero-allocation iterator over `(key, value)` pairs of a binary [`NvValueTag::Map`].
 pub struct BinMapIter<'a> {
     bytes: &'a [u8],
     pos: usize,

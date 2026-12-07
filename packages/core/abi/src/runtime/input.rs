@@ -50,11 +50,17 @@ crate::define_bitflags! {
     /// (`NV_POINTER_OUTCOME_*`, bits 8.. of the `dispatch_events_ex` disposition word).
     #[derive(Default)]
     pub struct PointerOutcomeFlags(u32) {
+        /// A raw pointer sample targeted an NV node ([`NV_POINTER_OUTCOME_TARGETED`]).
         const TARGETED = NV_POINTER_OUTCOME_TARGETED;
+        /// A raw pointer is currently captured by an NV node ([`NV_POINTER_OUTCOME_CAPTURED`]).
         const CAPTURED = NV_POINTER_OUTCOME_CAPTURED;
+        /// An NV node claimed the pointer stream ([`NV_POINTER_OUTCOME_CLAIMED`]).
         const CLAIMED = NV_POINTER_OUTCOME_CLAIMED;
+        /// A primary press hit outside the topmost modal barrier ([`NV_POINTER_OUTCOME_MODAL_BARRIER`]).
         const MODAL_BARRIER = NV_POINTER_OUTCOME_MODAL_BARRIER;
+        /// Contact was refused because the active pointer table was full ([`NV_POINTER_OUTCOME_REFUSED`]).
         const REFUSED = NV_POINTER_OUTCOME_REFUSED;
+        /// Core gesture arena took over the pointer stream ([`NV_POINTER_OUTCOME_CONSUMED`]).
         const CONSUMED = NV_POINTER_OUTCOME_CONSUMED;
     }
 }
@@ -69,9 +75,12 @@ impl PointerOutcomeFlags {
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, crate::ReprEnum)]
 pub enum NvInputDisposition {
+    /// Event was not consumed; host may run OS default behavior.
     #[default]
     PassThrough = 0,
+    /// Event was consumed without requesting `preventDefault()`.
     Consumed = 1,
+    /// Event was consumed and requested `preventDefault()` to suppress OS default actions.
     ConsumedPreventDefault = 2,
 }
 

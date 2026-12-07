@@ -40,16 +40,20 @@ pub(crate) unsafe fn guarded_slice<'a, T>(ptr: *const T, len: usize) -> Option<&
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(size_64 = 16)]
 pub struct NvStrSlice {
+    /// Pointer to UTF-8 bytes (null when `len == 0`).
     pub ptr: *const u8,
+    /// Byte length of the UTF-8 string.
     pub len: usize,
 }
 
 impl NvStrSlice {
+    /// Empty string slice (`ptr = null`, `len = 0`).
     pub const EMPTY: Self = Self {
         ptr: std::ptr::null(),
         len: 0,
     };
 
+    /// Borrows a Rust `&str` as an [`NvStrSlice`].
     #[inline]
     pub const fn from_str(s: &str) -> Self {
         Self {
@@ -68,6 +72,8 @@ impl NvStrSlice {
         unsafe { guarded_slice(self.ptr, self.len) }
     }
 
+    /// Returns the underlying bytes, falling back to an empty slice if the pointer/length is invalid.
+    ///
     /// # Safety
     /// Caller must ensure `ptr` is valid for `len` bytes for the returned lifetime.
     #[inline]
@@ -76,6 +82,8 @@ impl NvStrSlice {
         unsafe { self.try_as_bytes() }.unwrap_or(&[])
     }
 
+    /// Validates pointer bounds and UTF-8 encoding, returning a borrowed `&str`.
+    ///
     /// # Safety
     /// Caller must ensure `ptr` is valid for `len` bytes for the returned lifetime.
     #[inline]
@@ -91,13 +99,21 @@ impl NvStrSlice {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, NvAbi, ReprEnum)]
 #[nativeview_abi(c_prefix = "NV_VAL_")]
 pub enum NvValueTag {
+    /// Null / absent value (`0`).
     Null = 0,
+    /// Boolean value (`1`).
     Bool = 1,
+    /// Signed 64-bit integer (`2`).
     I64 = 2,
+    /// 64-bit IEEE 754 floating-point number (`3`).
     F64 = 3,
+    /// UTF-8 string (`4`).
     Str = 4,
+    /// Arbitrary binary byte slice (`5`).
     Bytes = 5,
+    /// Ordered sequence of nested [`NvValue`] elements (`6`).
     Array = 6,
+    /// Ordered sequence of UTF-8 key / [`NvValue`] pairs (`7`).
     Map = 7,
 }
 
@@ -106,7 +122,9 @@ pub enum NvValueTag {
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(size_64 = 16)]
 pub struct NvValueArray {
+    /// Pointer to the first [`NvValue`] element (null when `len == 0`).
     pub ptr: *const NvValue,
+    /// Number of elements in the array.
     pub len: usize,
 }
 
@@ -115,7 +133,9 @@ pub struct NvValueArray {
 #[derive(Debug, Clone, Copy, NvAbi)]
 #[nativeview_abi(size_64 = 16)]
 pub struct NvValueMap {
+    /// Pointer to the first [`NvMapEntry`] (null when `len == 0`).
     pub ptr: *const NvMapEntry,
+    /// Number of key/value entries in the map.
     pub len: usize,
 }
 
@@ -124,12 +144,19 @@ pub struct NvValueMap {
 #[derive(Clone, Copy, NvAbi)]
 #[nativeview_abi(size_64 = 16)]
 pub union NvValueData {
+    /// Active when `tag == NvValueTag::Bool` (`0` = false, non-zero = true).
     pub bool_val: u8,
+    /// Active when `tag == NvValueTag::I64`.
     pub i64_val: i64,
+    /// Active when `tag == NvValueTag::F64`.
     pub f64_val: f64,
+    /// Active when `tag == NvValueTag::Str`.
     pub str_val: NvStrSlice,
+    /// Active when `tag == NvValueTag::Bytes`.
     pub bytes_val: NvBufferSlice,
+    /// Active when `tag == NvValueTag::Array`.
     pub array_val: NvValueArray,
+    /// Active when `tag == NvValueTag::Map`.
     pub map_val: NvValueMap,
 }
 
@@ -140,10 +167,12 @@ pub union NvValueData {
 pub struct NvValue {
     /// `NvValueTag` discriminant.
     pub tag: u32,
+    /// Union payload selected by `tag`.
     pub data: NvValueData,
 }
 
 impl NvValue {
+    /// Creates an [`NvValueTag::Null`] value.
     #[inline]
     pub const fn null() -> Self {
         Self {
@@ -152,6 +181,7 @@ impl NvValue {
         }
     }
 
+    /// Creates an [`NvValueTag::Bool`] value.
     #[inline]
     pub const fn bool(v: bool) -> Self {
         Self {
@@ -162,6 +192,7 @@ impl NvValue {
         }
     }
 
+    /// Creates an [`NvValueTag::I64`] value.
     #[inline]
     pub const fn i64(v: i64) -> Self {
         Self {
@@ -170,6 +201,7 @@ impl NvValue {
         }
     }
 
+    /// Creates an [`NvValueTag::F64`] value.
     #[inline]
     pub const fn f64(v: f64) -> Self {
         Self {
@@ -178,6 +210,7 @@ impl NvValue {
         }
     }
 
+    /// Creates an [`NvValueTag::Str`] value from an [`NvStrSlice`].
     #[inline]
     pub const fn str(s: NvStrSlice) -> Self {
         Self {
@@ -186,11 +219,13 @@ impl NvValue {
         }
     }
 
+    /// Creates an [`NvValueTag::Str`] value borrowing a Rust `&str`.
     #[inline]
     pub const fn from_str(s: &str) -> Self {
         Self::str(NvStrSlice::from_str(s))
     }
 
+    /// Creates an [`NvValueTag::Bytes`] value from an [`NvBufferSlice`].
     #[inline]
     pub const fn bytes(b: NvBufferSlice) -> Self {
         Self {
@@ -199,6 +234,7 @@ impl NvValue {
         }
     }
 
+    /// Creates an [`NvValueTag::Bytes`] value borrowing a byte slice.
     #[inline]
     pub const fn from_bytes(b: &[u8]) -> Self {
         Self::bytes(NvBufferSlice {
@@ -207,6 +243,7 @@ impl NvValue {
         })
     }
 
+    /// Creates an [`NvValueTag::Array`] value borrowing a slice of [`NvValue`]s.
     #[inline]
     pub const fn array(elems: &[NvValue]) -> Self {
         Self {
@@ -220,6 +257,7 @@ impl NvValue {
         }
     }
 
+    /// Creates an [`NvValueTag::Map`] value borrowing a slice of [`NvMapEntry`] pairs.
     #[inline]
     pub const fn map(entries: &[NvMapEntry]) -> Self {
         Self {
@@ -257,11 +295,14 @@ impl Default for NvValue {
 #[derive(Clone, Copy, NvAbi)]
 #[nativeview_abi(size_64 = 40)]
 pub struct NvMapEntry {
+    /// UTF-8 map entry key slice.
     pub key: NvStrSlice,
+    /// Associated [`NvValue`] payload.
     pub value: NvValue,
 }
 
 impl NvMapEntry {
+    /// Creates a map entry borrowing `key` with the given `value`.
     #[inline]
     pub const fn new(key: &str, value: NvValue) -> Self {
         Self {

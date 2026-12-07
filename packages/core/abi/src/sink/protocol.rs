@@ -264,7 +264,7 @@ pub const fn direct_bool_arg(raw: u8) -> Result<bool, NvModStatus> {
     }
 }
 
-/// Maps an [`NvAsyncBytesDone`] `(status, Result<&[u8], BytesSinkError>)` delivery into a decoded
+/// Maps an [`crate::NvAsyncBytesDone`] `(status, Result<&[u8], BytesSinkError>)` delivery into a decoded
 /// `Result<T, E>` enforcing Delta 2.2 corrupt-slice surfacing.
 #[inline]
 pub fn decode_async_payload<T, E>(
@@ -287,7 +287,7 @@ pub fn decode_async_payload<T, E>(
     decode(bytes)
 }
 
-/// Maps an [`NvAsyncBytesDone`] `(status, Result<&[u8], BytesSinkError>)` delivery for
+/// Maps an [`crate::NvAsyncBytesDone`] `(status, Result<&[u8], BytesSinkError>)` delivery for
 /// `Result<Option<T>, E>`.
 #[inline]
 pub fn decode_async_opt_payload<T, E>(
@@ -336,6 +336,7 @@ pub struct LocalAsyncTable {
 }
 
 impl LocalAsyncTable {
+    /// Creates an empty app-local async continuation table.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -448,6 +449,7 @@ impl LocalAsyncTable {
         drop(drained);
     }
 
+    /// Returns the number of pending in-flight continuations.
     #[must_use]
     pub fn len(&self) -> usize {
         self.pending
@@ -456,6 +458,7 @@ impl LocalAsyncTable {
             .len()
     }
 
+    /// Returns `true` when zero continuations are pending.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
