@@ -217,6 +217,7 @@ impl SkiaCanvasRenderer {
 
         let mut paints = FramePaints::new();
         let mut save_depth = 0usize;
+        let mut fading_edges: Vec<(nativeview_engine::LayoutRect, nativeview_tables::tables::FadingEdgeExtents)> = Vec::new();
 
         for op in &display_list.ops {
             match op {
@@ -239,20 +240,41 @@ impl SkiaCanvasRenderer {
                         save_depth -= 1;
                     }
                 }
-                PaintOp::PushClip { rect, radius } | PaintOp::PushContinuousClip { rect, radius } => {
+                PaintOp::PushClip { rect, radius } => {
                     canvas.save();
                     save_depth += 1;
                     apply_clip(canvas, *rect, *radius);
                 }
-                PaintOp::PopClip | PaintOp::PopClipPath | PaintOp::PopFadingEdge => {
+                PaintOp::PushContinuousClip { rect, radius } => {
+                    canvas.save();
+                    save_depth += 1;
+                    super::shapes::apply_clip_curved(canvas, *rect, *radius, nativeview_tables::tables::CornerCurve::Continuous);
+                }
+                PaintOp::PopClip | PaintOp::PopClipPath => {
                     if save_depth > 0 {
                         canvas.restore();
                         save_depth -= 1;
                     }
                 }
-                PaintOp::PushClipPath { .. } | PaintOp::PushFadingEdge { .. } => {
+                PaintOp::PushClipPath { rect, shape } => {
                     canvas.save();
                     save_depth += 1;
+                    super::shapes::apply_clip_path(canvas, *rect, shape);
+                }
+                PaintOp::PushFadingEdge { rect, edges } => {
+                    let b = skia_safe::Rect::from_xywh(rect.x, rect.y, rect.width.max(0.0), rect.height.max(0.0));
+                    canvas.save_layer(&skia_safe::canvas::SaveLayerRec::default().bounds(&b));
+                    save_depth += 1;
+                    fading_edges.push((*rect, *edges));
+                }
+                PaintOp::PopFadingEdge => {
+                    if let Some((rect, edges)) = fading_edges.pop() {
+                        super::shapes::draw_fading_edge_mask(canvas, rect, edges, &mut paints.gradient);
+                    }
+                    if save_depth > 0 {
+                        canvas.restore();
+                        save_depth -= 1;
+                    }
                 }
                 PaintOp::PushTransform { matrix } => {
                     canvas.save();
@@ -317,14 +339,16 @@ impl SkiaCanvasRenderer {
                     rect,
                     radius,
                     color,
+                } => {
+                    draw_fill_rrect(canvas, &mut paints.fill, *rect, *radius, *color);
                 }
-                | PaintOp::FillContinuousRoundedRect {
+                PaintOp::FillContinuousRoundedRect {
                     rect,
                     radius,
                     color,
-                    ..
+                    corner_curve,
                 } => {
-                    draw_fill_rrect(canvas, &mut paints.fill, *rect, *radius, *color);
+                    super::shapes::draw_fill_rrect_curved(canvas, &mut paints.fill, *rect, *radius, *color, *corner_curve);
                 }
                 PaintOp::FillRoundedRectGradient {
                     rect,
@@ -345,14 +369,24 @@ impl SkiaCanvasRenderer {
                     radius,
                     width,
                     color,
+                } => {
+                    draw_border_rrect(canvas, &mut paints.fill, *rect, *radius, *width, *color);
                 }
-                | PaintOp::StrokeContinuousRoundedRect {
+                PaintOp::StrokeContinuousRoundedRect {
                     rect,
                     radius,
                     width,
                     color,
                 } => {
-                    draw_border_rrect(canvas, &mut paints.fill, *rect, *radius, *width, *color);
+                    super::shapes::draw_border_rrect_curved(
+                        canvas,
+                        &mut paints.fill,
+                        *rect,
+                        *radius,
+                        *width,
+                        *color,
+                        nativeview_tables::tables::CornerCurve::Continuous,
+                    );
                 }
                 PaintOp::DrawText {
                     rect,

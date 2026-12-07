@@ -6,6 +6,7 @@ use nativeview_tables::paint::{
     normalize_stops_in_place, stops_are_normalized, BackgroundFill, GradientStop,
 };
 use nativeview_engine::LayoutRect;
+use nativeview_tables::tables::CornerCurve;
 use skia_safe::gradient::{
     self, interpolation::InPremul, Colors as GradientColors, Gradient, Interpolation,
 };
@@ -13,6 +14,7 @@ use skia_safe::{Canvas, Color4f, Paint, PaintStyle, Point, RRect, Rect, Shader, 
 
 use super::primitives::{rect_is_valid, safe_radius};
 use super::renderer::to_skia_color;
+use super::shapes::build_continuous_rrect_path;
 
 /// Reusable scratch buffers for Skia gradient shader construction (zero per-frame heap churn).
 #[derive(Debug, Default)]
@@ -22,13 +24,15 @@ pub(crate) struct GradientScratch {
     stops: Vec<GradientStop>,
 }
 
-pub(crate) fn draw_rounded_rect_gradient(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_rounded_rect_gradient_curved(
     canvas: &Canvas,
     rect: LayoutRect,
     radius: f32,
     fill: &BackgroundFill,
     paint: &mut Paint,
     scratch: &mut GradientScratch,
+    curve: CornerCurve,
 ) {
     if !rect_is_valid(rect) {
         return;
@@ -38,6 +42,14 @@ pub(crate) fn draw_rounded_rect_gradient(
         .min(rect.width * 0.5)
         .min(rect.height * 0.5);
     let rrect = RRect::new_rect_xy(sk_rect, r, r);
+    let draw_shape = |canvas: &Canvas, paint: &Paint| {
+        if curve == CornerCurve::Continuous && r > 0.01 {
+            let path = build_continuous_rrect_path(rect, r);
+            canvas.draw_path(&path, paint);
+        } else {
+            canvas.draw_rrect(rrect, paint);
+        }
+    };
 
     paint.set_anti_alias(true);
     paint.set_style(PaintStyle::Fill);
@@ -47,7 +59,7 @@ pub(crate) fn draw_rounded_rect_gradient(
         BackgroundFill::Solid(c) => {
             if c.a > 0 {
                 paint.set_color(to_skia_color(*c));
-                canvas.draw_rrect(rrect, paint);
+                draw_shape(canvas, paint);
             }
         }
         BackgroundFill::Linear(lg) => {
@@ -58,14 +70,14 @@ pub(crate) fn draw_rounded_rect_gradient(
                 let c = lg.stops[0].color;
                 if c.a > 0 {
                     paint.set_color(to_skia_color(c));
-                    canvas.draw_rrect(rrect, paint);
+                    draw_shape(canvas, paint);
                 }
                 return;
             }
             let (p0, p1) = lg.endpoints(rect.x, rect.y, rect.width, rect.height);
             if let Some(shader) = build_linear_shader(p0, p1, &lg.stops, scratch) {
                 paint.set_shader(shader);
-                canvas.draw_rrect(rrect, paint);
+                draw_shape(canvas, paint);
                 paint.set_shader(None);
             }
         }
@@ -77,7 +89,7 @@ pub(crate) fn draw_rounded_rect_gradient(
                 let c = rg.stops[0].color;
                 if c.a > 0 {
                     paint.set_color(to_skia_color(c));
-                    canvas.draw_rrect(rrect, paint);
+                    draw_shape(canvas, paint);
                 }
                 return;
             }
@@ -86,17 +98,28 @@ pub(crate) fn draw_rounded_rect_gradient(
                 let c = rg.stops.last().map_or(ColorRgba::TRANSPARENT, |s| s.color);
                 if c.a > 0 {
                     paint.set_color(to_skia_color(c));
-                    canvas.draw_rrect(rrect, paint);
+                    draw_shape(canvas, paint);
                 }
                 return;
             }
             if let Some(shader) = build_radial_shader(cx, cy, rx, ry, &rg.stops, scratch) {
                 paint.set_shader(shader);
-                canvas.draw_rrect(rrect, paint);
+                draw_shape(canvas, paint);
                 paint.set_shader(None);
             }
         }
     }
+}
+
+pub(crate) fn draw_rounded_rect_gradient(
+    canvas: &Canvas,
+    rect: LayoutRect,
+    radius: f32,
+    fill: &BackgroundFill,
+    paint: &mut Paint,
+    scratch: &mut GradientScratch,
+) {
+    draw_rounded_rect_gradient_curved(canvas, rect, radius, fill, paint, scratch, CornerCurve::Circular);
 }
 
 fn prepare_skia_stops(stops: &[GradientStop], scratch: &mut GradientScratch) {

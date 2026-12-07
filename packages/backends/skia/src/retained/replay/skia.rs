@@ -8,19 +8,25 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
+use nativeview_tables::clip::ClipShape;
+use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
-use skia_safe::{Canvas, FontMgr, Matrix};
+use skia_safe::canvas::SaveLayerRec;
+use skia_safe::{Canvas, FontMgr, Matrix, Paint, Rect};
 
 use nativeview_compositor::{
     replay_scene_into, snap_world_rect, translate_rect, CompositorScene, LocalPaintOp, ReplaySink,
 };
 use crate::gpu::paragraph_blob::paint_paragraph_cached;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
-use crate::gpu::skia_graphics::draw_rounded_rect_gradient;
+use crate::gpu::skia_graphics::draw_rounded_rect_gradient_curved;
+use crate::gpu::skia::shapes::{
+    apply_clip_curved, apply_clip_path, draw_border_rrect_curved, draw_fading_edge_mask,
+    draw_fill_rrect_curved,
+};
 use crate::gpu::skia_primitives::{
-    apply_clip, draw_fill_rrect, draw_inset_shadow_cached, draw_shadow_cached,
-    draw_border_rrect, draw_text_cached, FramePaints,
+    draw_fill_rrect, draw_inset_shadow_cached, draw_shadow_cached, draw_text_cached, FramePaints,
 };
 use crate::text::CosmicTextEngine;
 
@@ -30,7 +36,9 @@ const INLINE_SCOPE_DEPTH: usize = 64;
 enum DeferredScope {
     Opacity(f32),
     Transform([f32; 6]),
-    Clip(LayoutRect, f32),
+    Clip(LayoutRect, f32, CornerCurve),
+    FadingEdge(LayoutRect, FadingEdgeExtents),
+    Saved,
 }
 
 struct ScopeStack {
@@ -91,25 +99,34 @@ impl ScopeStack {
                         canvas.concat(&m);
                     }
                 }
-                DeferredScope::Clip(rect, radius) => {
+                DeferredScope::Clip(rect, radius, curve) => {
                     canvas.save();
-                    apply_clip(canvas, rect, radius);
+                    apply_clip_curved(canvas, rect, radius, curve);
                 }
+                DeferredScope::FadingEdge(rect, _) => {
+                    let b = Rect::from_xywh(rect.x, rect.y, rect.width.max(0.0), rect.height.max(0.0));
+                    canvas.save_layer(&SaveLayerRec::default().bounds(&b));
+                }
+                DeferredScope::Saved => {}
             }
             self.flushed += 1;
         }
     }
 
     #[inline]
-    fn pop(&mut self, canvas: &Canvas) {
+    fn pop(&mut self, canvas: &Canvas, mask_paint: &mut Paint) {
         if self.len == 0 {
             return;
         }
+        let popped = self.get(self.len - 1);
         self.len -= 1;
         if self.len >= INLINE_SCOPE_DEPTH {
             self.overflow.pop();
         }
         if self.flushed > self.len {
+            if let DeferredScope::FadingEdge(rect, edges) = popped {
+                draw_fading_edge_mask(canvas, rect, edges, mask_paint);
+            }
             canvas.restore();
             self.flushed = self.len;
         }
@@ -145,7 +162,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
 
     #[inline]
     fn pop_opacity(&mut self) {
-        self.scopes.pop(self.canvas);
+        self.scopes.pop(self.canvas, &mut self.paints.gradient);
     }
 
     #[inline]
@@ -155,17 +172,46 @@ impl ReplaySink for SkiaReplaySink<'_> {
 
     #[inline]
     fn pop_transform(&mut self) {
-        self.scopes.pop(self.canvas);
+        self.scopes.pop(self.canvas, &mut self.paints.gradient);
     }
 
     #[inline]
     fn push_clip(&mut self, rect: LayoutRect, radius: f32) {
-        self.scopes.push(DeferredScope::Clip(rect, radius));
+        self.scopes.push(DeferredScope::Clip(rect, radius, CornerCurve::Circular));
+    }
+
+    #[inline]
+    fn push_clip_curved(&mut self, rect: LayoutRect, radius: f32, curve: CornerCurve) {
+        self.scopes.push(DeferredScope::Clip(rect, radius, curve));
     }
 
     #[inline]
     fn pop_clip(&mut self) {
-        self.scopes.pop(self.canvas);
+        self.scopes.pop(self.canvas, &mut self.paints.gradient);
+    }
+
+    #[inline]
+    fn push_clip_path(&mut self, rect: LayoutRect, shape: &ClipShape) {
+        self.scopes.flush_to_canvas(self.canvas);
+        self.canvas.save();
+        apply_clip_path(self.canvas, rect, shape);
+        self.scopes.push(DeferredScope::Saved);
+        self.scopes.flushed = self.scopes.len;
+    }
+
+    #[inline]
+    fn pop_clip_path(&mut self) {
+        self.scopes.pop(self.canvas, &mut self.paints.gradient);
+    }
+
+    #[inline]
+    fn push_fading_edge(&mut self, rect: LayoutRect, edges: FadingEdgeExtents) {
+        self.scopes.push(DeferredScope::FadingEdge(rect, edges));
+    }
+
+    #[inline]
+    fn pop_fading_edge(&mut self) {
+        self.scopes.pop(self.canvas, &mut self.paints.gradient);
     }
 
     fn paint_local_op(
@@ -178,8 +224,8 @@ impl ReplaySink for SkiaReplaySink<'_> {
         height: f32,
     ) {
         match op {
-            LocalPaintOp::PushLocalClip { local_rect, radius, .. } => {
-                self.push_clip(translate_rect(local_rect, wx, wy), radius);
+            LocalPaintOp::PushLocalClip { local_rect, radius, corner_curve } => {
+                self.push_clip_curved(translate_rect(local_rect, wx, wy), radius, corner_curve);
                 return;
             }
             LocalPaintOp::PopLocalClip => {
@@ -249,14 +295,15 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 local_rect,
                 radius,
                 color,
-                ..
+                corner_curve,
             } => {
-                draw_fill_rrect(
+                draw_fill_rrect_curved(
                     self.canvas,
                     &mut self.paints.fill,
                     translate_rect(local_rect, wx, wy),
                     radius,
                     color,
+                    corner_curve,
                 );
             }
             LocalPaintOp::FillSnappedRect {
@@ -277,16 +324,17 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 local_rect,
                 radius,
                 gradient_idx,
-                ..
+                corner_curve,
             } => {
                 if let Some(gradient) = scene.arenas().gradient(gradient_idx) {
-                    draw_rounded_rect_gradient(
+                    draw_rounded_rect_gradient_curved(
                         self.canvas,
                         translate_rect(local_rect, wx, wy),
                         radius,
                         gradient,
                         &mut self.paints.gradient,
                         &mut self.caches.grad_scratch,
+                        corner_curve,
                     );
                 }
             }
@@ -295,15 +343,16 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 radius,
                 width: stroke_w,
                 color,
-                ..
+                corner_curve,
             } => {
-                draw_border_rrect(
+                draw_border_rrect_curved(
                     self.canvas,
                     &mut self.paints.fill,
                     translate_rect(local_rect, wx, wy),
                     radius,
                     stroke_w,
                     color,
+                    corner_curve,
                 );
             }
             LocalPaintOp::PushLocalClip { .. } | LocalPaintOp::PopLocalClip => {}

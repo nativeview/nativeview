@@ -10,6 +10,7 @@ mod golden_support;
 
 mod border_pixels;
 mod cache_zero_alloc;
+mod clip_squircle_fading_pixels;
 mod compositor_zero_alloc;
 mod drag_drop_alloc_guard;
 mod e2e;

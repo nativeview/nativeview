@@ -3,3 +3,4 @@
 pub(crate) mod graphics;
 pub mod primitives;
 pub mod renderer;
+pub(crate) mod shapes;

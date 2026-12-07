@@ -3,15 +3,73 @@
 use crate::css::{Keyword, WriteCss};
 use nativeview_abi::num::{write_i64, write_u64};
 use nativeview_abi::ColorRgba;
+use nativeview_tables::clip::ClipShapeRes;
 use nativeview_tables::tables::{
-    is_translucent_opacity, BackgroundFillRes, BoxShadows, FontStyle, Interaction, InteractionRef, Isolation,
-    Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerEvents, Scroll, ScrollAxes,
-    Scrollbars, TextAlign, TextContent, TextDecoration, Transform, Typography, UserSelect,
-    Visibility, Visual, WhiteSpace, WordBreak,
+    is_translucent_opacity, BackgroundFillRes, BoxShadows, CornerCurve, FontStyle, Interaction,
+    InteractionRef, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
+    PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign, TextContent, TextDecoration,
+    Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace, WordBreak,
 };
 use nativeview_store::{NodeId, NodeStore, Rgba};
 
 use super::write_compact_num;
+
+pub(super) fn write_scroll_fading_edge_css(axes: ScrollAxes, len_dp: f32, out: &mut String) {
+    if !len_dp.is_finite() || len_dp <= 0.0 || axes == ScrollAxes::None {
+        return;
+    }
+    let write_grad = |dir: &str, buf: &mut String| {
+        buf.push_str("linear-gradient(to ");
+        buf.push_str(dir);
+        buf.push_str(",transparent 0,#000 ");
+        crate::css::write_px(len_dp, buf);
+        buf.push_str(",#000 calc(100% - ");
+        crate::css::write_px(len_dp, buf);
+        buf.push_str("),transparent 100%)");
+    };
+    for prop in ["mask-image:", "-webkit-mask-image:"] {
+        out.push_str(prop);
+        match axes {
+            ScrollAxes::Vertical => write_grad("bottom", out),
+            ScrollAxes::Horizontal => write_grad("right", out),
+            ScrollAxes::Both => {
+                write_grad("bottom", out);
+                out.push(',');
+                write_grad("right", out);
+            }
+            ScrollAxes::None => {}
+        }
+        out.push(';');
+    }
+    if axes == ScrollAxes::Both {
+        out.push_str("mask-composite:intersect;-webkit-mask-composite:source-in;");
+    }
+}
+
+pub(super) fn write_patch_corner_and_clip_css(
+    vw: &[nativeview_store::Word],
+    vm: &[u32],
+    has_v: bool,
+    clip_id: Option<nativeview_store::ResourceId>,
+    store: Option<&NodeStore>,
+    out: &mut String,
+) {
+    if has_v && nativeview_store::prop_written(vm, Visual::CORNER_CURVE) {
+        out.push_str(match Visual::CORNER_CURVE.get(vw) {
+            CornerCurve::Continuous => "corner-shape:squircle;",
+            CornerCurve::Circular => "corner-shape:round;",
+        });
+    }
+    if let (Some(store), Some(rid)) = (store, clip_id) {
+        if rid.is_none() {
+            out.push_str("clip-path:none;");
+        } else if let Some(shape) = store.resource::<ClipShapeRes>(rid) {
+            out.push_str("clip-path:");
+            shape.write_css(out);
+            out.push(';');
+        }
+    }
+}
 
 pub(super) fn write_visual_and_typography_css(
     store: &NodeStore,
@@ -42,6 +100,9 @@ pub(super) fn write_visual_and_typography_css(
             out.push_str("border-radius:");
             crate::css::write_px(v.border_radius(), out);
             out.push(';');
+            if v.corner_curve() == CornerCurve::Continuous {
+                out.push_str("corner-shape:squircle;");
+            }
         }
         let has_ow = v.outline_width().is_finite() && v.outline_width() > 0.0;
         let has_oc = v.outline_color().a() > 0;
@@ -79,14 +140,27 @@ pub(super) fn write_visual_and_typography_css(
             Visibility::Visible => out.push_str("visibility:visible;"),
             Visibility::Hidden => out.push_str("visibility:hidden;"),
         }
-        if v.overflow_x() != Overflow::Visible {
-            out.push_str("overflow-x:");
-            out.push_str(v.overflow_x().keyword());
-            out.push(';');
+        let (ox, oy) = (v.overflow_x(), v.overflow_y());
+        if ox == Overflow::Clip && oy == Overflow::Clip {
+            out.push_str("overflow:clip;");
+        } else {
+            if ox != Overflow::Visible {
+                out.push_str("overflow-x:");
+                out.push_str(ox.keyword());
+                out.push(';');
+            }
+            if oy != Overflow::Visible {
+                out.push_str("overflow-y:");
+                out.push_str(oy.keyword());
+                out.push(';');
+            }
         }
-        if v.overflow_y() != Overflow::Visible {
-            out.push_str("overflow-y:");
-            out.push_str(v.overflow_y().keyword());
+        if !v.clip_path().is_none()
+            && let Some(shape) = store.resource::<ClipShapeRes>(v.clip_path())
+            && !shape.is_none()
+        {
+            out.push_str("clip-path:");
+            shape.write_css(out);
             out.push(';');
         }
         if !v.box_shadows().is_none()
@@ -127,6 +201,7 @@ pub(super) fn write_visual_and_typography_css(
         } else if sc.overflow_anchor() == OverflowAnchor::None {
             out.push_str("overflow-anchor:none;");
         }
+        write_scroll_fading_edge_css(sc.axes(), sc.fading_edge_length(), out);
     }
 
     if let Some(inter) = store.try_row::<Interaction>(id) {

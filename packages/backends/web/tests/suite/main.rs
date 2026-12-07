@@ -11,6 +11,8 @@ mod arrow_owner;
 #[cfg(feature = "ssr")]
 mod attr_ownership;
 #[cfg(feature = "ssr")]
+mod clip_squircle_fading;
+#[cfg(feature = "ssr")]
 mod container_css;
 #[cfg(feature = "ssr")]
 mod css_class_naming;

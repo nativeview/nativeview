@@ -63,6 +63,7 @@ struct PatchedTables<'a> {
     im: &'a [u32],
     has_i: bool,
     bg_fill_id: Option<ResourceId>,
+    clip_path_id: Option<ResourceId>,
     cols_id: Option<ResourceId>,
     rows_id: Option<ResourceId>,
 }
@@ -447,6 +448,7 @@ fn emit_row_patch_decls(t: PatchedTables<'_>, store: Option<&NodeStore>, out: &m
     {
         crate::css::write_background_decl(&fill, true, out);
     }
+    super::paint::write_patch_corner_and_clip_css(t.vw, t.vm, t.has_v, t.clip_path_id, store, out);
 
     if t.has_t {
         if prop_written(t.tm, Typography::COLOR) {
@@ -637,6 +639,7 @@ fn write_patch_decls(
                 im: &im[..inn],
                 has_i,
                 bg_fill_id: patch.get_res_id(Visual::BACKGROUND_FILL),
+                clip_path_id: patch.get_res_id(Visual::CLIP_PATH),
                 cols_id: patch.get_res_id(GridLayout::TEMPLATE_COLUMNS),
                 rows_id: patch.get_res_id(GridLayout::TEMPLATE_ROWS),
             },
