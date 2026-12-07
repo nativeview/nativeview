@@ -33,7 +33,7 @@ name = "gesture_arena"
 harness = false
 
 [[bench]]
-name = "flex_layout"
+name = "flex"
 harness = false
 
 [dev-dependencies]

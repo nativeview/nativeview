@@ -82,6 +82,8 @@ pub(super) struct LayoutView<'s> {
     pub(super) flex_scratch: &'s mut FlexScratch,
     #[cfg(test)]
     pub(super) force_taffy_flexbox: bool,
+    #[cfg(test)]
+    pub(super) flex1d_hits: &'s mut u64,
 }
 
 #[inline(always)]
@@ -333,23 +335,25 @@ impl<'s> LayoutView<'s> {
         // `aspect-ratio` is a floor for text too (Taffy drops it here, see below): the ratio's
         // transferred size wins until wrapped text needs more. A width transferred from a known
         // height also bounds the line length, so text wraps inside the ratio box.
+        let clamp_non_neg = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
         let ratio = self.aspect_ratio_content_size(n, known, parent_width);
         let max_width = known
             .width
+            .map(clamp_non_neg)
             .or(ratio.map(|r| r.width))
             .or(match available.width {
-                AvailableSpace::Definite(w) => Some(w),
+                AvailableSpace::Definite(w) => Some(clamp_non_neg(w)),
                 AvailableSpace::MinContent => Some(0.0),
                 AvailableSpace::MaxContent => None,
             });
         let (mw, mh) = self.measurer.measure_paragraph(&active_view, max_width);
         drop(scratch_guard);
-        let safe_w = if mw.is_finite() && mw >= 0.0 { mw } else { 0.0 };
-        let safe_h = if mh.is_finite() && mh >= 0.0 { mh } else { 0.0 };
+        let safe_w = clamp_non_neg(mw);
+        let safe_h = clamp_non_neg(mh);
         let floor = ratio.unwrap_or(Size::ZERO);
         Size {
-            width: known.width.unwrap_or(safe_w.max(floor.width)),
-            height: known.height.unwrap_or(safe_h.max(floor.height)),
+            width: known.width.map_or(safe_w.max(floor.width), clamp_non_neg),
+            height: known.height.map_or(safe_h.max(floor.height), clamp_non_neg),
         }
     }
 

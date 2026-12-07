@@ -6,8 +6,7 @@ use taffy::style::{
     AvailableSpace, Contain, Direction, FlexDirection, Overflow,
 };
 use taffy::tree::{
-    LayoutInput, LayoutOutput, LayoutPartialTree, NodeId, RequestedAxis, RunMode,
-    ScrollableOverflow, SizingMode,
+    LayoutInput, LayoutPartialTree, NodeId, RequestedAxis, RunMode, ScrollableOverflow, SizingMode,
 };
 
 use super::super::view::LayoutView;
@@ -177,6 +176,8 @@ impl FlexRectSumExt for Rect<f32> {
     }
 }
 
+/// Single-axis `ComputeSize` probe helper (`taffy::tree::LayoutPartialTreeExt::measure_child_size`
+/// is `pub(crate)` in Taffy 0.16.0 and cannot be imported externally).
 #[inline]
 pub(super) fn measure_child_axis(
     tree: &mut LayoutView<'_>,
@@ -205,30 +206,6 @@ pub(super) fn measure_child_axis(
     )
     .size
     .get_abs(axis)
-}
-
-#[inline]
-pub(super) fn perform_hidden_child(
-    tree: &mut LayoutView<'_>,
-    node_id: NodeId,
-    available_space: Size<AvailableSpace>,
-) -> LayoutOutput {
-    tree.compute_child_layout(
-        node_id,
-        LayoutInput {
-            known_dimensions: Size::NONE,
-            known_dimensions_are_definite: Size {
-                width: true,
-                height: true,
-            },
-            parent_size: Size::NONE,
-            available_space,
-            sizing_mode: SizingMode::ContentSize,
-            axis: RequestedAxis::Both,
-            run_mode: RunMode::PerformLayout,
-            vertical_margins_are_collapsible: Line::FALSE,
-        },
-    )
 }
 
 /// Container geometry shared by its children's scrollable overflow contributions.

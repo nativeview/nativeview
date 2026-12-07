@@ -187,6 +187,9 @@ pub struct TaffyStoreLayout {
     /// Test-only switch to bypass `SIMPLE_FLEX_1D` and run pure Taffy 0.16.0 for differential parity.
     #[cfg(test)]
     pub(super) force_taffy_flexbox: bool,
+    /// Test-only counter of completed `SIMPLE_FLEX_1D` invocations (proves fast path ran).
+    #[cfg(test)]
+    pub(super) flex1d_hits: u64,
 }
 
 // Compile-time guarantee: zero `unsafe impl Send`/`Sync` needed because no `CompactLength` is stored.
@@ -273,6 +276,8 @@ impl TaffyStoreLayout {
             top_layer_rerun: false,
             #[cfg(test)]
             force_taffy_flexbox: false,
+            #[cfg(test)]
+            flex1d_hits: 0,
         }
     }
 
@@ -321,6 +326,10 @@ impl TaffyStoreLayout {
         self.box_children.reset();
         self.dry.reset();
         self.flex_scratch.reset();
+        #[cfg(test)]
+        {
+            self.flex1d_hits = 0;
+        }
         self.layout_gen = 0;
         self.rect_valid_gen = 0;
         self.changed_rects.clear();
@@ -563,6 +572,8 @@ impl TaffyStoreLayout {
             flex_scratch: &mut self.flex_scratch,
             #[cfg(test)]
             force_taffy_flexbox: self.force_taffy_flexbox,
+            #[cfg(test)]
+            flex1d_hits: &mut self.flex1d_hits,
         };
 
         compute_root_layout(

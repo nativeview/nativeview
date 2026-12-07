@@ -14,12 +14,12 @@ mod main_axis;
 #[cfg(test)]
 mod tests;
 
-use taffy::geometry::{Point, Rect, Size};
+use taffy::geometry::{Line, Point, Rect, Size};
 use taffy::style::{
     AlignContent, AlignContentKeyword, AlignItems, AlignItemsKeyword, AlignSelf, AvailableSpace,
     BoxGenerationMode, BoxSizing, Contain, CoreStyle, Direction, FlexDirection, FlexWrap,
-    FlexboxContainerStyle, FlexboxItemStyle, JustifyContent, LengthPercentageAuto, Overflow,
-    Position,
+    FlexboxContainerStyle, FlexboxItemStyle, JustifyContent, LengthPercentage,
+    LengthPercentageAuto, Overflow, Position,
 };
 use taffy::style_helpers::TaffyMaxContent;
 use taffy::tree::{
@@ -32,7 +32,7 @@ use super::style::StyleView;
 use super::view::LayoutView;
 use helpers::{
     FlexDirExt, FlexRectExt, FlexRectSumExt, FlexSizeExt, finalize_scrollable_overflow,
-    perform_hidden_child, resolve_normal_alignment, resolve_relative_inset,
+    resolve_normal_alignment, resolve_relative_inset,
 };
 
 /// Reusable caller-owned scratch slab for nested `SIMPLE_FLEX_1D` passes (0 heap allocs after warm-up).
@@ -42,14 +42,17 @@ pub(in crate::taffy_store) struct FlexScratch {
 }
 
 impl FlexScratch {
+    /// Empties the slab while retaining allocated capacity for subsequent passes.
     #[inline]
     pub(in crate::taffy_store) fn clear(&mut self) {
         self.items.clear();
     }
 
+    /// Empties the slab and releases heap capacity (called by `TaffyStoreLayout::reset`).
     #[inline]
     pub(in crate::taffy_store) fn reset(&mut self) {
         self.items.clear();
+        self.items.shrink_to_fit();
     }
 }
 
@@ -130,46 +133,40 @@ pub(super) struct Algo1D {
     pub(super) inner_container_size: Size<f32>,
 }
 
-/// O(1) container eligibility check on an already-borrowed [`StyleView`].
-#[inline]
-pub(in crate::taffy_store) fn is_simple_flex_1d_container(style: &StyleView<'_>) -> bool {
-    matches!(style.flex_direction(), FlexDirection::Row | FlexDirection::Column)
-        && style.flex_wrap() == FlexWrap::NoWrap
-        && style.align_items().keyword != AlignItemsKeyword::Baseline
-        && style.aspect_ratio().is_none()
-        && style.scrollbar_width() == 0.0
+/// Pre-resolved container state extracted from the caller's already-borrowed [`StyleView`],
+/// avoiding a redundant `get_flexbox_container_style` borrow on container entry.
+pub(in crate::taffy_store) struct Flex1dHeader {
+    algo: Algo1D,
+    contain: Contain,
+    gap_style: Size<LengthPercentage>,
+    styled_known: Size<Option<f32>>,
 }
 
-#[inline]
-fn determine_available_space(
-    known_dimensions: Size<Option<f32>>,
-    outer_available_space: Size<AvailableSpace>,
-    c: &Algo1D,
-) -> Size<AvailableSpace> {
-    let width = match known_dimensions.width {
-        Some(w) => AvailableSpace::Definite((w - c.content_box_inset.horizontal_axis_sum()).max(0.0)),
-        None => outer_available_space
-            .width
-            .maybe_sub(c.content_box_inset.horizontal_axis_sum())
-            .maybe_max(0.0),
-    };
-    let height = match known_dimensions.height {
-        Some(h) => AvailableSpace::Definite((h - c.content_box_inset.vertical_axis_sum()).max(0.0)),
-        None => outer_available_space
-            .height
-            .maybe_sub(c.content_box_inset.vertical_axis_sum())
-            .maybe_max(0.0),
-    };
-    Size { width, height }
+/// Result of inspecting an already-borrowed container [`StyleView`] for `SIMPLE_FLEX_1D`.
+pub(in crate::taffy_store) enum Flex1dEntry {
+    /// `RunMode::ComputeSize` resolved immediately from style/known dimensions.
+    ShortCircuit(LayoutOutput),
+    /// Eligible container header ready to run over `FlexScratch`.
+    Run(Flex1dHeader),
 }
 
-/// Attempts to compute flexbox layout via the zero-alloc `SIMPLE_FLEX_1D` kernel.
-/// Returns `None` (with `flex_scratch` untouched) if any child requires the full Taffy algorithm.
-pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
-    tree: &mut LayoutView<'_>,
-    node: NodeId,
+/// Inspects an already-borrowed [`StyleView`] for `SIMPLE_FLEX_1D` eligibility and extracts all
+/// container constants in one pass. Returns `None` if the container must use full Taffy.
+#[inline]
+pub(in crate::taffy_store) fn prepare_simple_flex_1d(
+    style: &StyleView<'_>,
     inputs: LayoutInput,
-) -> Option<LayoutOutput> {
+) -> Option<Flex1dEntry> {
+    let dir = style.flex_direction();
+    if !matches!(dir, FlexDirection::Row | FlexDirection::Column)
+        || style.flex_wrap() != FlexWrap::NoWrap
+        || style.align_items().keyword == AlignItemsKeyword::Baseline
+        || style.aspect_ratio().is_some()
+        || style.scrollbar_width() != 0.0
+    {
+        return None;
+    }
+
     let LayoutInput {
         known_dimensions,
         parent_size,
@@ -179,8 +176,6 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
     } = inputs;
     let no_calc = |_, _| 0.0;
 
-    // Resolve container style once.
-    let style = tree.get_flexbox_container_style(node);
     let contain = style.contain();
     let padding = style.padding().resolve_or_zero(parent_size.width, no_calc);
     let border = style.border().resolve_or_zero(parent_size.width, no_calc);
@@ -222,12 +217,16 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
             height: Some(height),
         } = styled_known
         {
-            return Some(LayoutOutput::from_outer_size(Size { width, height }));
+            return Some(Flex1dEntry::ShortCircuit(LayoutOutput::from_outer_size(
+                Size { width, height },
+            )));
         }
         if inputs.axis == RequestedAxis::Horizontal
             && let Some(width) = styled_known.width
         {
-            return Some(LayoutOutput::from_outer_size(Size { width, height: 0.0 }));
+            return Some(Flex1dEntry::ShortCircuit(LayoutOutput::from_outer_size(
+                Size { width, height: 0.0 },
+            )));
         }
     }
 
@@ -235,7 +234,6 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
         .known_dimensions_are_definite
         .zip_map(known_dimensions, |is_def, kd| is_def || kd.is_none());
 
-    let dir = style.flex_direction();
     let is_row = dir.is_row_dir();
     let is_column = dir.is_col_dir();
     let align_items = resolve_normal_alignment(style.align_items());
@@ -268,32 +266,82 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
         || matches!(available_space.cross_val(dir), AvailableSpace::Definite(_));
     let gap_style = style.gap();
     let gap = gap_style.resolve_or_zero(node_inner_size.or(Size::zero()), no_calc);
-    drop(style);
 
-    let mut c = Algo1D {
-        dir,
-        layout_direction,
-        is_row,
-        is_column,
-        min_size,
-        max_size,
-        border,
-        content_box_inset,
-        padding_box_inset,
-        padding,
-        is_scroll_container,
-        gap,
-        align_items,
-        align_content,
-        justify_content,
-        node_outer_size,
-        node_inner_size,
-        known_main_size_is_definite,
-        has_definite_main_size,
-        cross_axis_available_space_is_definite,
-        container_size: Size::ZERO,
-        inner_container_size: Size::ZERO,
+    Some(Flex1dEntry::Run(Flex1dHeader {
+        algo: Algo1D {
+            dir,
+            layout_direction,
+            is_row,
+            is_column,
+            min_size,
+            max_size,
+            border,
+            content_box_inset,
+            padding_box_inset,
+            padding,
+            is_scroll_container,
+            gap,
+            align_items,
+            align_content,
+            justify_content,
+            node_outer_size,
+            node_inner_size,
+            known_main_size_is_definite,
+            has_definite_main_size,
+            cross_axis_available_space_is_definite,
+            container_size: Size::ZERO,
+            inner_container_size: Size::ZERO,
+        },
+        contain,
+        gap_style,
+        styled_known,
+    }))
+}
+
+#[inline]
+fn determine_available_space(
+    known_dimensions: Size<Option<f32>>,
+    outer_available_space: Size<AvailableSpace>,
+    c: &Algo1D,
+) -> Size<AvailableSpace> {
+    let width = match known_dimensions.width {
+        Some(w) => AvailableSpace::Definite((w - c.content_box_inset.horizontal_axis_sum()).max(0.0)),
+        None => outer_available_space
+            .width
+            .maybe_sub(c.content_box_inset.horizontal_axis_sum())
+            .maybe_max(0.0),
     };
+    let height = match known_dimensions.height {
+        Some(h) => AvailableSpace::Definite((h - c.content_box_inset.vertical_axis_sum()).max(0.0)),
+        None => outer_available_space
+            .height
+            .maybe_sub(c.content_box_inset.vertical_axis_sum())
+            .maybe_max(0.0),
+    };
+    Size { width, height }
+}
+
+/// Runs the zero-alloc `SIMPLE_FLEX_1D` kernel using a pre-resolved [`Flex1dHeader`].
+/// Returns `None` (with `flex_scratch` untouched) if any child requires full Taffy.
+pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
+    tree: &mut LayoutView<'_>,
+    node: NodeId,
+    inputs: LayoutInput,
+    header: Flex1dHeader,
+) -> Option<LayoutOutput> {
+    let Flex1dHeader {
+        algo: mut c,
+        contain,
+        gap_style,
+        styled_known,
+    } = header;
+    let LayoutInput {
+        available_space,
+        run_mode,
+        ..
+    } = inputs;
+    let dir = c.dir;
+    let no_calc = |_, _| 0.0;
 
     // Step 1: Scan children into `flex_scratch.items[base..]`, bailing out on any unsupported child.
     let base = tree.flex_scratch.items.len();
@@ -416,6 +464,11 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
         tree.flex_scratch.items.push(item);
     }
 
+    #[cfg(test)]
+    {
+        *tree.flex1d_hits += 1;
+    }
+
     let count = tree.flex_scratch.items.len() - base;
 
     // Step 2: Determine available space for items.
@@ -486,7 +539,22 @@ pub(in crate::taffy_store) fn try_compute_simple_flex_1d(
             if tree.get_flexbox_child_style(child).box_generation_mode() == BoxGenerationMode::None
             {
                 tree.set_unrounded_layout(child, &Layout::with_order(order as u32));
-                perform_hidden_child(tree, child, Size::MAX_CONTENT);
+                tree.compute_child_layout(
+                    child,
+                    LayoutInput {
+                        known_dimensions: Size::NONE,
+                        known_dimensions_are_definite: Size {
+                            width: true,
+                            height: true,
+                        },
+                        parent_size: Size::NONE,
+                        available_space: Size::MAX_CONTENT,
+                        sizing_mode: SizingMode::ContentSize,
+                        axis: RequestedAxis::Both,
+                        run_mode: RunMode::PerformLayout,
+                        vertical_margins_are_collapsible: Line::FALSE,
+                    },
+                );
             }
         }
     }

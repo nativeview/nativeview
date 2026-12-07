@@ -194,6 +194,10 @@ impl TaffyStoreLayout {
             committed_inherit,
             &*self.measurer,
             &self.measure_hooks,
+            #[cfg(test)]
+            self.force_taffy_flexbox,
+            #[cfg(test)]
+            &mut self.flex1d_hits,
         )
     }
 

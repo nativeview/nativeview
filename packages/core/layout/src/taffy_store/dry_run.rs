@@ -303,6 +303,8 @@ impl DryRunScratch {
         committed_inherit: Option<InheritView<'_>>,
         measurer: &dyn TextMeasurer,
         measure_hooks: &SlotRegistry<Arc<dyn LeafMeasureHook>>,
+        #[cfg(test)] force_taffy_flexbox: bool,
+        #[cfg(test)] flex1d_hits: &mut u64,
     ) -> SurfaceMeasure {
         let empty = SurfaceMeasure {
             width: 0.0,
@@ -430,7 +432,9 @@ impl DryRunScratch {
             measure_hooks,
             flex_scratch: &mut self.flex_scratch,
             #[cfg(test)]
-            force_taffy_flexbox: false,
+            force_taffy_flexbox,
+            #[cfg(test)]
+            flex1d_hits,
         };
         let measured = measure_root_dry_run(&mut view, root, constraints, ideal);
         let has_cq_unit = (inherit

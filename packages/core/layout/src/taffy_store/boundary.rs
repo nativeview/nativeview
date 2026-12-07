@@ -303,6 +303,8 @@ impl TaffyStoreLayout {
                 flex_scratch: &mut self.flex_scratch,
                 #[cfg(test)]
                 force_taffy_flexbox: self.force_taffy_flexbox,
+                #[cfg(test)]
+                flex1d_hits: &mut self.flex1d_hits,
             };
             let out = view.compute_child_layout(taffy::NodeId::from(b.index() as u64), input);
             if !out.oof_candidates.is_empty()

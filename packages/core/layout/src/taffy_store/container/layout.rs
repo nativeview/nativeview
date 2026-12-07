@@ -15,7 +15,7 @@ use taffy::{
 };
 
 use super::super::boundary::BoundaryLayoutInfo;
-use super::super::flex1d::{is_simple_flex_1d_container, try_compute_simple_flex_1d};
+use super::super::flex1d::{Flex1dEntry, prepare_simple_flex_1d, try_compute_simple_flex_1d};
 use super::scope::{
     ActiveContainer, ContainerRecord, ContainerScope, PaddingBorder, container_name_key_of,
     scope_of,
@@ -253,25 +253,38 @@ impl<'s> LayoutView<'s> {
                     compute_grid_layout(tree, n, inputs)
                 }
                 (_, true) => {
-                    let try_fast = {
+                    let allow_fast = {
                         #[cfg(test)]
                         {
-                            !tree.force_taffy_flexbox && is_simple_flex_1d_container(&p_style)
+                            !tree.force_taffy_flexbox
                         }
                         #[cfg(not(test))]
                         {
-                            is_simple_flex_1d_container(&p_style)
+                            true
                         }
                     };
+                    let prepared = allow_fast
+                        .then(|| prepare_simple_flex_1d(&p_style, inputs))
+                        .flatten();
                     drop(p_style);
-                    if try_fast {
-                        if let Some(fast_out) = try_compute_simple_flex_1d(tree, n, inputs) {
-                            fast_out
-                        } else {
-                            compute_flexbox_layout(tree, n, inputs)
+                    match prepared {
+                        Some(Flex1dEntry::ShortCircuit(out)) => {
+                            #[cfg(test)]
+                            {
+                                *tree.flex1d_hits += 1;
+                            }
+                            out
                         }
-                    } else {
-                        compute_flexbox_layout(tree, n, inputs)
+                        Some(Flex1dEntry::Run(header)) => {
+                            if let Some(fast_out) =
+                                try_compute_simple_flex_1d(tree, n, inputs, header)
+                            {
+                                fast_out
+                            } else {
+                                compute_flexbox_layout(tree, n, inputs)
+                            }
+                        }
+                        None => compute_flexbox_layout(tree, n, inputs),
                     }
                 }
                 (_, false) => {
