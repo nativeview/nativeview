@@ -160,18 +160,19 @@ public extension NvSceneStore {
         _ t: NvRuntimeTables, _ i: Int, inheritedVisible: Bool = true, translate: CGPoint, clip: CGRect?,
         into out: inout [NvSceneAccessibilityElement]
     ) {
-        guard !t.isDisplayNone(i), t.opacity(i) > 0, let id = t.scene.nodeId(at: i) else { return }
+        guard !t.isDisplayNone(i), let id = t.scene.nodeId(at: i) else { return }
         let a11y = t.accessibility(i)
         if a11y?.hidden == true { return }
         let nodeVisible: Bool = switch t.visibility(i) { case .visible: true; case .hidden: false; case .inherit: inheritedVisible }
         let rect = t.rect(i).offsetBy(dx: translate.x, dy: translate.y)
         let visible = clip.map { rect.intersection($0) } ?? rect
         let isVisible = nodeVisible && !visible.isNull && visible.width > 0 && visible.height > 0
-        if isVisible && a11y?.role != .presentation {
+        let effPresentation = Self.isEffectivePresentation(t, i, a11y: a11y)
+        if isVisible && !effPresentation {
             let overlayInfo = t.registeredOverlayComponent(at: i).flatMap { $0.component.accessibilityInfo(tables: t, table: $0.table, rowIndex: $0.row, nodeIndex: i) }
             let fallback = t.registeredPaintComponent(at: i).flatMap { $0.component.accessibilityFallback(tables: t, table: $0.table, rowIndex: $0.row, nodeIndex: i) }
-            var role = Self.role(t, i, aria: a11y?.role, overlayRole: overlayInfo?.role)
-            if role == .none, a11y?.role == nil, let fb = fallback { role = fb.role }
+            var role = Self.role(t, i, aria: effPresentation ? .presentation : (a11y?.role == .presentation ? nil : a11y?.role), overlayRole: overlayInfo?.role)
+            if role == .none, a11y?.role == nil || a11y?.role == .presentation, let fb = fallback { role = fb.role }
             let interactive = role == .button || role == .link || role == .textField
             var label = a11y?.label ?? "", value = a11y?.value, hint = a11y?.hint
             if let overlayInfo {
@@ -202,6 +203,17 @@ public extension NvSceneStore {
         }
     }
 
+    private static func isEffectivePresentation(
+        _ t: NvRuntimeTables, _ i: Int,
+        a11y: (role: NvAriaRole?, level: Int, label: String?, hint: String?, value: String?, hidden: Bool, current: NvAriaCurrent?, selected: NvAriaTriState?)?
+    ) -> Bool {
+        guard a11y?.role == .presentation else { return false }
+        if t.scene.facts.focusableAt(UInt32(i)) != 0 { return false }
+        if let l = a11y?.label, !l.isEmpty { return false }
+        if let h = a11y?.hint, !h.isEmpty { return false }
+        return a11y?.current == nil
+    }
+
     private static func role(
         _ t: NvRuntimeTables, _ i: Int, aria: NvAriaRole?, overlayRole: NvAccessibilityRole?
     ) -> NvAccessibilityRole {
@@ -218,9 +230,9 @@ public extension NvSceneStore {
     }
 
     private func appendAccessibleText(_ t: NvRuntimeTables, _ i: Int, inheritedVisible: Bool, into out: inout String) {
-        if t.isDisplayNone(i) || t.opacity(i) <= 0 { return }
+        if t.isDisplayNone(i) { return }
         let a11y = t.accessibility(i)
-        if a11y?.hidden == true || a11y?.role == .presentation { return }
+        if a11y?.hidden == true { return }
         let vis: Bool = switch t.visibility(i) { case .visible: true; case .hidden: false; case .inherit: inheritedVisible }
         if vis, let chunk = (a11y?.label?.isEmpty == false ? a11y?.label : nil) ?? (t.text(i)?.isEmpty == false ? t.text(i) : nil) {
             if !out.isEmpty { out.append(" ") }

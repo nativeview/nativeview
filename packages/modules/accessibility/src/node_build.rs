@@ -13,15 +13,16 @@ use nativeview_hash::Xxh64Hasher;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
     node_clips_overflow, Accessibility, AriaAutoComplete, AriaCurrent, AriaHasPopup, AriaLive,
-    AriaOrientation, AriaRelations, AriaRole, AriaTriState, DebugId, Interaction, Scroll,
-    ScrollAxes,
+    AriaOrientation, AriaRelations, AriaTriState, DebugId, Interaction, Scroll, ScrollAxes,
 };
 use nativeview_text_input::{InputKind, TextInput};
 
 use crate::action::byte_offset_to_char_index;
 use crate::geometry::{A11yGeometryProvider, A11yNodeHash};
 use crate::id::{encode_store_node_id, encode_text_run_id, StoreEpoch};
-use crate::inline::{resolve_a11y_rect, resolve_inline_or_paragraph_text_into};
+use crate::inline::{
+    collect_hidden_idrefs_text_into, resolve_a11y_rect, resolve_inline_or_paragraph_text_into,
+};
 use crate::role::resolve_node_role;
 
 #[inline]
@@ -74,6 +75,7 @@ pub(crate) struct BuiltA11yNode {
 pub(crate) fn build_a11y_node(
     store: &NodeStore, geo: &dyn A11yGeometryProvider, epoch: StoreEpoch, id: NodeId,
     window_title: &str, scale_factor: f32, id_map: &HashMap<String, NodeId>,
+    hidden_id_map: &HashMap<String, NodeId>,
     child_ids: &[AccessKitNodeId], rel_scratch: &mut Vec<AccessKitNodeId>,
     inline_stack: &mut Vec<(NodeId, usize)>, inline_text_buf: &mut String,
 ) -> BuiltA11yNode {
@@ -237,6 +239,8 @@ pub(crate) fn build_a11y_node(
     // 3. Window root label, Accessibility attributes, DebugId, Link, TextContent.
     let mut explicit_label: Option<&str> = None;
     let mut explicit_value_text: Option<&str> = None;
+    let mut has_hidden_labelled_by = false;
+    let mut has_explicit_hint = false;
     if let Some(a11y) = store.try_row::<Accessibility>(id) {
         let lbl = a11y.label();
         if !lbl.is_empty() {
@@ -244,6 +248,7 @@ pub(crate) fn build_a11y_node(
         }
         let hint = a11y.hint();
         if !hint.is_empty() {
+            has_explicit_hint = true;
             node.set_description(hint);
             hash_str(&mut h, 10, hint);
         }
@@ -413,9 +418,7 @@ pub(crate) fn build_a11y_node(
                 if !rel_scratch.is_empty() {
                     node.set_controls(rel_scratch.as_slice());
                     h.write(&[24]);
-                    for r in rel_scratch.iter() {
-                        hash_u64(&mut h, r.0);
-                    }
+                    for r in rel_scratch.iter() { hash_u64(&mut h, r.0); }
                 }
             }
             let labelled_by = rel.labelled_by();
@@ -424,10 +427,11 @@ pub(crate) fn build_a11y_node(
                 if !rel_scratch.is_empty() {
                     node.set_labelled_by(rel_scratch.as_slice());
                     h.write(&[25]);
-                    for r in rel_scratch.iter() {
-                        hash_u64(&mut h, r.0);
-                    }
+                    for r in rel_scratch.iter() { hash_u64(&mut h, r.0); }
                 }
+                if explicit_label.is_none()
+                    && let Some(txt) = collect_hidden_idrefs_text_into(store, labelled_by, hidden_id_map, inline_stack, inline_text_buf)
+                { node.set_label(txt); hash_str(&mut h, 30, txt); has_hidden_labelled_by = true; }
             }
             let described_by = rel.described_by();
             if !described_by.is_empty() {
@@ -435,15 +439,14 @@ pub(crate) fn build_a11y_node(
                 if !rel_scratch.is_empty() {
                     node.set_described_by(rel_scratch.as_slice());
                     h.write(&[26]);
-                    for r in rel_scratch.iter() {
-                        hash_u64(&mut h, r.0);
-                    }
+                    for r in rel_scratch.iter() { hash_u64(&mut h, r.0); }
                 }
+                if !has_explicit_hint
+                    && let Some(txt) = collect_hidden_idrefs_text_into(store, described_by, hidden_id_map, inline_stack, inline_text_buf)
+                { node.set_description(txt); hash_str(&mut h, 10, txt); }
             }
             let active_desc = rel.active_descendant();
-            if !active_desc.is_empty()
-                && let Some(&target) = id_map.get(active_desc.trim())
-            {
+            if !active_desc.is_empty() && let Some(&target) = id_map.get(active_desc.trim()) {
                 let ak_id = encode_store_node_id(epoch, target);
                 node.set_active_descendant(ak_id);
                 h.write(&[27]);
@@ -583,13 +586,13 @@ pub(crate) fn build_a11y_node(
         hash_str(&mut h, 37, vt);
     } else {
         // Skip recursive descendant text concatenation on non-accessible / decorative containers
-        // (`Role::GenericContainer`, `AriaRole::Presentation`) and nodes that already carry an
-        // explicit accessible label (RN #51988, #59748).
+        // (`Role::GenericContainer`, including non-focusable `AriaRole::Presentation` resolved by
+        // `resolve_node_role`) and nodes that already carry an explicit label (RN #51988, #59748).
         let needs_text_value = role == Role::Label || role == Role::Paragraph;
-        let is_presentation =
-            store.try_row::<Accessibility>(id).and_then(|a| a.role()) == Some(AriaRole::Presentation);
-        let needs_text_label =
-            !needs_text_value && explicit_label.is_none() && !is_presentation && role != Role::GenericContainer;
+        let needs_text_label = !needs_text_value
+            && explicit_label.is_none()
+            && !has_hidden_labelled_by
+            && role != Role::GenericContainer;
         if (needs_text_value || needs_text_label)
             && let Some(s) = resolve_inline_or_paragraph_text_into(store, geo, id, inline_stack, inline_text_buf)
         {

@@ -211,6 +211,8 @@ struct NodeData : NodeGeometry {
   bool has_scroll = false;
   /// `is_display_none`: effectively `display: none` under the runtime's cascade.
   bool display_none = false;
+  /// CSS-inherited `visibility: hidden` (honoring `visibility: visible` overrides).
+  bool visibility_hidden = false;
 
   [[nodiscard]] bool is_root() const noexcept { return index == kRootIndex; }
   [[nodiscard]] bool hidden() const noexcept {
@@ -234,22 +236,46 @@ struct NodeData : NodeGeometry {
   }
 };
 
-/// `NV_ARIA_ROLE_*` of `node`: its explicit `nv.accessibility.role`, else canonical precedence
-/// matching Rust `nativeview_tables::semantics::resolve_node_role`
-/// (`Scroll > TextContent > Press(Button) > None`).
+/// WAI-ARIA 1.2 §5.2.8.1 presentational role conflict: focusable or global ARIA overrides `role="presentation"`.
+[[nodiscard]] inline bool presentational_role_conflict(const NodeData& node) noexcept {
+  const auto& i = node.interaction;
+  const bool focusable = !i.disabled && (i.focusable || i.tab_index.has_value() || i.captures_text_keys ||
+      (i.events & (event_set_bit(NV_INTERACTION_EVENT_FOCUS) | event_set_bit(NV_INTERACTION_EVENT_BLUR))) != 0u);
+  const auto& a = node.a11y;
+  const bool global_aria = a.present && (!a.label.empty() || !a.hint.empty() || a.live.has_value() ||
+      a.current.has_value() || a.invalid || a.busy || a.has_popup.has_value() || a.relations != 0u);
+  return focusable || global_aria;
+}
+
+/// True when `role="presentation"` applies without a WAI-ARIA focusable/global-ARIA conflict.
+[[nodiscard]] inline bool is_effective_presentation(const NodeData& node) noexcept {
+  return node.a11y.present && node.a11y.role == static_cast<uint8_t>(NV_ARIA_ROLE_PRESENTATION) &&
+         !presentational_role_conflict(node);
+}
+
+/// `NV_ARIA_ROLE_*` of `node`: its explicit `nv.accessibility.role` (honoring presentation conflict
+/// resolution), else canonical precedence (`Scroll > TextContent > Press(Button) > None`).
 [[nodiscard]] inline std::optional<uint8_t> aria_role(const NodeData& node) noexcept {
-  if (node.a11y.present && node.a11y.role.has_value()) return node.a11y.role;
+  if (node.a11y.present && node.a11y.role.has_value() &&
+      (*node.a11y.role != static_cast<uint8_t>(NV_ARIA_ROLE_PRESENTATION) || !presentational_role_conflict(node))) {
+    return node.a11y.role;
+  }
   if (node.has_scroll || node.kind == NodeKind::Scroll) return static_cast<uint8_t>(NV_ARIA_ROLE_SCROLL_AREA);
   if (node.has_text || node.kind == NodeKind::Text) return static_cast<uint8_t>(NV_ARIA_ROLE_TEXT);
   return node.wants(NV_INTERACTION_EVENT_PRESS) ? std::optional<uint8_t>(static_cast<uint8_t>(NV_ARIA_ROLE_BUTTON)) : std::nullopt;
 }
 
-/// Accessible name of `node`: its explicit label, else its text (Text / paragraph).
-/// Skips hidden (`display: none`, `aria-hidden`) and decorative (`role="presentation"`) nodes.
-[[nodiscard]] inline std::string_view accessible_label(const NodeData& node) noexcept {
-  if (node.display_none || node.a11y.hidden || (node.a11y.present && node.a11y.role == static_cast<uint8_t>(NV_ARIA_ROLE_PRESENTATION))) return {};
+/// Raw accessible name of `node` (even if hidden — used for `aria-labelledby`/`aria-describedby` targets).
+[[nodiscard]] inline std::string_view raw_accessible_label(const NodeData& node) noexcept {
   if (!node.a11y.label.empty()) return node.a11y.label;
   return (node.kind == NodeKind::Text || node.paragraph.has_value()) ? node.text : std::string_view{};
+}
+
+/// Accessible name of `node`: skips hidden (`display: none`, `aria-hidden`, `visibility: hidden`) and
+/// non-conflicting decorative (`role="presentation"`) nodes.
+[[nodiscard]] inline std::string_view accessible_label(const NodeData& node) noexcept {
+  if (node.display_none || node.visibility_hidden || node.a11y.hidden || is_effective_presentation(node)) return {};
+  return raw_accessible_label(node);
 }
 
 /// Every core table a retained-view host renders, bound to one scene.
@@ -297,6 +323,26 @@ struct SceneTables {
 /// native view hides its subtree.
 [[nodiscard]] inline bool is_display_none(const SceneReader& scene, uint32_t index) noexcept {
   return scene.box_kind(index) == NV_BOX_KIND_NONE;
+}
+
+/// CSS-inherited `visibility: hidden` (honoring explicit `visibility: visible` descendant overrides).
+[[nodiscard]] inline bool effective_visibility_hidden(const SceneReader& scene, const BoundTable& visual,
+                                                      uint32_t index) noexcept {
+  const uint32_t cap = scene.node_capacity();
+  for (uint32_t cur = index, hops = 0u; hops < cap && scene.is_live(cur); ++hops) {
+    const NvNodeRow* row = scene.row(cur);
+    if (row == nullptr) break;
+    if (const RowRef r = visual.at(cur, *row); r.present()) {
+      const uint32_t vis = r.bits(NV_TABLE_VISUAL_VISIBILITY);
+      if (vis == NV_VISIBILITY_HIDDEN) return true;
+      if (vis == NV_VISIBILITY_VISIBLE) return false;
+    }
+    if (row->parent == 0u) break;
+    const uint32_t p = node_index(row->parent);
+    if (p == cur) break;
+    cur = p;
+  }
+  return false;
 }
 
 /// True when `index` or any live ancestor carries `Interaction::disabled == true`.
@@ -423,6 +469,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   n.kind = NodeKind::View;
   n.layout_events = l.events(NV_TABLE_LAYOUT_EVENTS_WORD);
   n.display_none = is_display_none(scene, index);
+  n.visibility_hidden = effective_visibility_hidden(scene, t.visual, index);
   n.visual = VisualStyle{v.bits(NV_TABLE_VISUAL_BACKGROUND),
                          v.bits(NV_TABLE_VISUAL_BORDER_COLOR),
                          extent(v.f32(NV_TABLE_VISUAL_BORDER_WIDTH)),

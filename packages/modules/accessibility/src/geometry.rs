@@ -5,7 +5,9 @@ use std::borrow::Cow;
 use accesskit::Affine;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{is_display_contents, is_node_display_none, Accessibility, Transform};
+use nativeview_tables::tables::{
+    is_display_contents, is_node_display_none, Accessibility, Transform, Visibility, Visual,
+};
 use nativeview_tables::transform::Transform2D;
 
 /// Converts a 2D node [`Transform2D`] anchored at `rect` into an AccessKit [`Affine`] matrix in
@@ -136,6 +138,26 @@ pub trait A11yGeometryProvider {
         is_display_contents(store, id)
     }
 
+    /// Host-resolved CSS-inherited `visibility: hidden` check (with `visibility: visible`
+    /// descendant override). Defaults to walking `Visual::visibility` up to the root.
+    fn is_visibility_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
+        let mut cur = Some(id);
+        for _ in 0..512 {
+            let Some(nid) = cur else {
+                break;
+            };
+            if let Some(vis) = store.try_row::<Visual>(nid).map(|v| v.visibility()) {
+                match vis {
+                    Visibility::Hidden => return true,
+                    Visibility::Visible => return false,
+                    Visibility::Inherit => {}
+                }
+            }
+            cur = store.parent(nid).filter(|&p| p != nid);
+        }
+        false
+    }
+
     /// Visual bounding box of inline descendant `inline_id` inside paragraph `paragraph_id`.
     fn inline_node_bounds(&self, _paragraph_id: NodeId, _inline_id: NodeId) -> Option<LayoutRect> {
         None
@@ -246,6 +268,17 @@ pub(crate) fn is_node_display_contents_any(
     id: NodeId,
 ) -> bool {
     id != NodeId::ROOT && geo.is_display_contents(store, id)
+}
+
+/// Returns `true` when non-root node `id` is effectively `visibility: hidden` (CSS-inherited,
+/// allowing `visibility: visible` descendants to override and still appear in the a11y tree).
+#[inline]
+pub(crate) fn is_node_visibility_hidden(
+    store: &NodeStore,
+    geo: &dyn A11yGeometryProvider,
+    id: NodeId,
+) -> bool {
+    id != NodeId::ROOT && geo.is_visibility_hidden(store, id)
 }
 
 /// Returns `true` when `id` is a non-root, non-excluded `display: contents` node whose visible

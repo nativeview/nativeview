@@ -6,9 +6,13 @@ use std::hint::black_box;
 use std::sync::Mutex;
 
 use nativeview_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
+use nativeview_abi::{EventSet, InteractionEvent};
 use nativeview_engine::LayoutRect;
 use nativeview_store::{ChangeSet, NodeId, NodeStore};
-use nativeview_tables::tables::{Accessibility, AriaRole, Display, Layout, TextContent, Visual};
+use nativeview_tables::tables::{
+    Accessibility, AriaRelations, AriaRole, DebugId, Display, Interaction, Layout, TextContent,
+    Visibility, Visual,
+};
 
 use nativeview_test_support::{AllocStats, measure_process_allocs};
 nativeview_test_support::install_counting_allocator!();
@@ -116,27 +120,122 @@ fn non_accessible_hidden_and_decorative_nodes_skip_label_concat_with_zero_allocs
     let b_node = find_node(explicit_btn).expect("explicit button emitted");
     assert_eq!(b_node.label(), Some("Submit"));
 
-    // Mutating descendant text inside hidden / display:none / presentation / explicit-label
-    // subtrees must neither rebuild nodes nor heap-allocate on steady-state `sync_changes`.
-    for i in 0..2 {
+    // Warm up ChangeSet and string arena before measuring real store mutations inside the loop.
+    for i in 0..4 {
         let mut tx = store.tx();
-        tx.edit::<TextContent>(hidden_txt).text(if i == 0 { "H0" } else { "H1" });
-        tx.edit::<TextContent>(none_txt).text(if i == 0 { "N0" } else { "N1" });
-        tx.edit::<TextContent>(span_a).text(if i == 0 { "D0" } else { "D1" });
-        tx.edit::<TextContent>(btn_span_a).text(if i == 0 { "B0" } else { "B1" });
+        tx.edit::<TextContent>(hidden_txt).text(if i % 2 == 0 { "H0" } else { "H1" });
+        tx.edit::<TextContent>(none_txt).text(if i % 2 == 0 { "N0" } else { "N1" });
+        tx.edit::<TextContent>(span_a).text(if i % 2 == 0 { "D0" } else { "D1" });
+        tx.edit::<TextContent>(btn_span_a).text(if i % 2 == 0 { "B0" } else { "B1" });
         tx.commit_into(&mut changes);
         assert!(bridge.sync_changes(&store, &changes, &geo, "Demo", false).is_none());
     }
     let ((), AllocStats { allocs, .. }) = measure_process_allocs(|| {
-        for _ in 0..32 {
+        for i in 0..32 {
+            let mut tx = store.tx();
+            tx.edit::<TextContent>(hidden_txt).text(if i % 2 == 0 { "H0" } else { "H1" });
+            tx.edit::<TextContent>(none_txt).text(if i % 2 == 0 { "N0" } else { "N1" });
+            tx.edit::<TextContent>(span_a).text(if i % 2 == 0 { "D0" } else { "D1" });
+            tx.edit::<TextContent>(btn_span_a).text(if i % 2 == 0 { "B0" } else { "B1" });
+            tx.commit_into(&mut changes);
             assert!(bridge.sync_changes(&store, &changes, &geo, "Demo", false).is_none());
             assert_eq!(bridge.last_sync_nodes_built(), 0);
         }
     });
     assert_eq!(
         allocs, 0,
-        "steady-state sync on hidden / display:none / presentation / explicit-label subtrees must allocate 0 times"
+        "mutating text inside hidden / display:none / presentation / explicit-label subtrees must allocate 0 times"
     );
+}
+
+#[test]
+fn focusable_presentation_hidden_idref_targets_and_visibility_override() {
+    let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (focus_pres_btn, ref_btn, vis_parent, vis_child, vis_hidden_sib) = {
+        let mut tx = store.tx();
+        // 1. Focusable role="presentation" pressable button with inline span text -> conflict resolution
+        //    restores implicit Role::Button and concatenates its inline label!
+        let focus_pres_btn = tx.create();
+        let fp_span = tx.create();
+        tx.edit::<TextContent>(focus_pres_btn).text("");
+        tx.edit::<Interaction>(focus_pres_btn)
+            .focusable(true)
+            .listeners(EventSet::EMPTY.with(InteractionEvent::Press));
+        tx.edit::<Accessibility>(focus_pres_btn).role(Some(AriaRole::Presentation));
+        tx.edit::<TextContent>(fp_span).text("Save Draft");
+        tx.set_children(focus_pres_btn, &[fp_span]);
+
+        // 2. Hidden display:none label + aria-hidden description referenced by aria-labelledby/describedby.
+        let hidden_lbl = tx.create();
+        tx.edit::<Layout>(hidden_lbl).display(Display::None);
+        tx.edit::<DebugId>(hidden_lbl).id("dlg-title");
+        tx.edit::<TextContent>(hidden_lbl).text("Delete Item");
+
+        let hidden_desc = tx.create();
+        tx.edit::<Accessibility>(hidden_desc).hidden(true);
+        tx.edit::<DebugId>(hidden_desc).id("dlg-desc");
+        tx.edit::<TextContent>(hidden_desc).text("This cannot be undone.");
+
+        let rels = AriaRelations {
+            controls: String::new(),
+            labelled_by: "dlg-title".to_owned(),
+            described_by: "dlg-desc".to_owned(),
+            active_descendant: String::new(),
+        };
+        let ref_btn = tx.create();
+        tx.edit::<Accessibility>(ref_btn)
+            .role(Some(AriaRole::Button))
+            .relations(Some(&rels));
+
+        // 3. visibility:hidden parent containing a visibility:visible child and inherited hidden sibling.
+        let vis_parent = tx.create();
+        let vis_child = tx.create();
+        let vis_hidden_sib = tx.create();
+        tx.edit::<Visual>(vis_parent).visibility(Visibility::Hidden);
+        tx.edit::<Visual>(vis_child).visibility(Visibility::Visible);
+        tx.edit::<Accessibility>(vis_child)
+            .role(Some(AriaRole::Button))
+            .label("Visible Override");
+        tx.edit::<Accessibility>(vis_hidden_sib)
+            .role(Some(AriaRole::Button))
+            .label("Inherited Hidden");
+        tx.set_children(vis_parent, &[vis_child, vis_hidden_sib]);
+
+        tx.set_children(
+            NodeId::ROOT,
+            &[focus_pres_btn, hidden_lbl, hidden_desc, ref_btn, vis_parent],
+        );
+        tx.commit_into(&mut changes);
+        (focus_pres_btn, ref_btn, vis_parent, vis_child, vis_hidden_sib)
+    };
+
+    let geo = DummyGeo;
+    let mut bridge = AccessKitTreeBridge::new();
+    let full = bridge.build_full_tree_update(&store, &geo, "Demo");
+    let find = |id: NodeId| {
+        let ak = bridge.encode_store_node_id(id);
+        full.nodes.iter().find(|(nid, _)| *nid == ak).map(|(_, n)| n)
+    };
+
+    let fp = find(focus_pres_btn).expect("focusable presentation button emitted");
+    assert_ne!(fp.role(), accesskit::Role::GenericContainer);
+    assert!(
+        fp.label() == Some("Save Draft") || fp.value() == Some("Save Draft"),
+        "focusable presentation control must preserve its inline text, got label={:?} value={:?}",
+        fp.label(),
+        fp.value()
+    );
+
+    let rb = find(ref_btn).expect("aria-labelledby button emitted");
+    assert_eq!(rb.label(), Some("Delete Item"));
+    assert_eq!(rb.description(), Some("This cannot be undone."));
+
+    assert!(find(vis_parent).is_none(), "visibility:hidden parent omitted from tree");
+    assert!(find(vis_hidden_sib).is_none(), "inherited visibility:hidden sibling omitted");
+    let vc = find(vis_child).expect("visibility:visible child inside visibility:hidden parent emitted");
+    assert_eq!(vc.label(), Some("Visible Override"));
 }
 
 #[test]

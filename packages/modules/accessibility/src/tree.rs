@@ -17,8 +17,8 @@ use crate::dirty::{
     can_use_targeted_dirty, for_each_a11y_dirty_node, is_composite_only_for_a11y, MarkEpoch,
 };
 use crate::geometry::{
-    is_node_display_contents_any, is_node_excluded, is_subtree_excluded, A11yGeometryProvider,
-    A11yNodeHash,
+    is_node_display_contents_any, is_node_excluded, is_node_visibility_hidden, is_subtree_excluded,
+    A11yGeometryProvider, A11yNodeHash,
 };
 use crate::id::{decode_store_node_id, encode_store_node_id, StoreEpoch};
 use crate::inline::{
@@ -57,6 +57,8 @@ pub struct AccessKitTreeBridge {
     dirty_epoch: MarkEpoch,
     /// Reusable `DebugId::id -> NodeId` index populated exclusively from reachable emitted nodes.
     id_map: HashMap<String, NodeId>,
+    /// Excluded/hidden `DebugId::id -> NodeId` index for AccName 1.2 `aria-labelledby`/`aria-describedby` fallback.
+    hidden_id_map: HashMap<String, NodeId>,
     /// Emitted `position: sticky` nodes tracked for O(1 + sticky_count) scroll updates.
     sticky_nodes: Vec<NodeId>,
     /// Reusable traversal & scratch buffers.
@@ -90,7 +92,7 @@ impl AccessKitTreeBridge {
             node_hashes: Vec::new(), live_ids: Vec::new(), node_rects: Vec::new(),
             visit_marks: Vec::new(), visit_epoch: MarkEpoch::ZERO,
             dirty_marks: Vec::new(), dirty_epoch: MarkEpoch::ZERO,
-            id_map: HashMap::new(), sticky_nodes: Vec::new(),
+            id_map: HashMap::new(), hidden_id_map: HashMap::new(), sticky_nodes: Vec::new(),
             walk_stack: Vec::new(), reachable_order: Vec::new(), dirty_list: Vec::new(),
             child_buf: Vec::new(), visible_child_ids: Vec::new(), rel_buf: Vec::new(),
             inline_walk_stack: Vec::new(), inline_text_buf: String::new(),
@@ -130,7 +132,7 @@ impl AccessKitTreeBridge {
         self.node_hashes.clear();
         self.live_ids.clear();
         self.node_rects.clear();
-        self.id_map.clear();
+        self.id_map.clear(); self.hidden_id_map.clear();
         self.sticky_nodes.clear();
         self.last_focus_store = None;
         self.last_focus_a11y = None;
@@ -145,7 +147,7 @@ impl AccessKitTreeBridge {
         self.node_hashes.clear();
         self.live_ids.clear();
         self.node_rects.clear();
-        self.id_map.clear();
+        self.id_map.clear(); self.hidden_id_map.clear();
         self.sticky_nodes.clear();
         self.last_focus_store = None;
         self.last_focus_a11y = None;
@@ -220,7 +222,7 @@ impl AccessKitTreeBridge {
         geo: &dyn A11yGeometryProvider,
     ) -> MarkEpoch {
         let mark = self.visit_epoch.bump(&mut self.visit_marks);
-        self.id_map.clear();
+        self.id_map.clear(); self.hidden_id_map.clear();
         self.sticky_nodes.clear();
         self.reachable_order.clear();
         self.walk_stack.clear();
@@ -253,8 +255,13 @@ impl AccessKitTreeBridge {
                 self.sticky_nodes.push(id);
             }
             self.collect_visible_children(store, geo, id);
-            for &child in self.visible_child_ids.iter().rev() {
-                self.walk_stack.push(child);
+            for &child in self.visible_child_ids.iter().rev() { self.walk_stack.push(child); }
+        }
+        if has_debug_ids {
+            for &id in store.row_owners::<DebugId>() {
+                if store.is_connected(id) && let Some(dbg) = store.try_row::<DebugId>(id)
+                    && !dbg.id().is_empty() && !self.id_map.contains_key(dbg.id()) && !self.hidden_id_map.contains_key(dbg.id())
+                { self.hidden_id_map.insert(dbg.id().to_owned(), id); }
             }
         }
         mark
@@ -335,17 +342,8 @@ impl AccessKitTreeBridge {
     ) {
         self.collect_visible_children(store, geo, id);
         let built = build_a11y_node(
-            store,
-            geo,
-            self.epoch,
-            id,
-            window_title,
-            scale,
-            &self.id_map,
-            &self.child_buf,
-            &mut self.rel_buf,
-            &mut self.inline_walk_stack,
-            &mut self.inline_text_buf,
+            store, geo, self.epoch, id, window_title, scale, &self.id_map, &self.hidden_id_map,
+            &self.child_buf, &mut self.rel_buf, &mut self.inline_walk_stack, &mut self.inline_text_buf,
         );
         self.last_sync_nodes_built += 1;
         let idx = id.index();
@@ -581,11 +579,10 @@ impl AccessKitTreeBridge {
         // lists and `id_map` update atomically.
         for i in 0..self.dirty_list.len() {
             let id = self.dirty_list[i];
-            let excluded = is_node_excluded(store, geo, id)
+            let hidden = is_node_excluded(store, geo, id) || is_node_visibility_hidden(store, geo, id)
                 || (!self.is_tracked_live(id) && is_subtree_excluded(store, geo, id));
-            if self.is_tracked_live(id) == excluded || is_node_display_contents_any(store, geo, id) {
-                return None;
-            }
+            if self.is_tracked_live(id) == hidden || (hidden && !self.hidden_id_map.is_empty())
+                || is_node_display_contents_any(store, geo, id) { return None; }
         }
 
         let mut nodes: Vec<(AccessKitNodeId, Node)> = Vec::new();

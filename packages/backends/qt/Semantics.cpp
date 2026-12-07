@@ -226,10 +226,11 @@ NodeSemantics node_semantics(const host::NodeData& node, std::optional<host::Ari
   s.role = qt_role(host::aria_role(node));
   const host::AccessibilityData& a = node.a11y;
   s.disabled = node.interaction.disabled;
-  s.hidden = a.hidden || node.display_none || node.visual.visibility == NV_VISIBILITY_HIDDEN;
+  s.hidden = a.hidden || node.display_none || node.visibility_hidden;
   s.focusable = node.interaction.focusable;
   s.activatable = node.wants(NV_INTERACTION_EVENT_PRESS);
-  if (s.hidden || s.role == QAccessible::NoRole) return s;
+  if (s.hidden) { if (!node.debug_id.id.empty()) s.label = qstr(host::raw_accessible_label(node)); return s; }
+  if (host::is_effective_presentation(node)) return s;
   s.label = qstr(host::accessible_label(node));
   s.hint = qstr(a.hint);
   s.value_text = qstr(a.value_text);

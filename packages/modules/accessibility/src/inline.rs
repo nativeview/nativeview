@@ -4,10 +4,10 @@
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
 pub(crate) use nativeview_tables::semantics::{is_semantic_inline_node, walk_inline_descendants};
-use nativeview_tables::tables::{Accessibility, AriaRole, TextContent};
+use nativeview_tables::tables::{Accessibility, TextContent};
 use nativeview_text_input::TextInput;
 
-use crate::geometry::{is_node_excluded, A11yGeometryProvider};
+use crate::geometry::{is_node_excluded, is_node_visibility_hidden, A11yGeometryProvider};
 use crate::role::resolve_node_role;
 
 const MAX_INLINE_WALK_DEPTH: usize = 512;
@@ -29,7 +29,7 @@ pub(crate) fn node_derives_inline_text(store: &NodeStore, id: NodeId) -> bool {
         return true;
     }
     role != accesskit::Role::GenericContainer
-        && !a11y.is_some_and(|a| a.role() == Some(AriaRole::Presentation) || !a.label().is_empty())
+        && !a11y.is_some_and(|a| !a.label().is_empty())
 }
 
 /// Returns `true` if paragraph root `id` has any `Accessibility::hidden` (`aria-hidden="true"`)
@@ -117,7 +117,9 @@ pub(crate) fn collect_inline_text_into(
         if depth > MAX_INLINE_WALK_DEPTH || (cur != id && is_node_excluded(store, geo, cur)) {
             continue;
         }
-        if let Some(tc) = store.try_row::<TextContent>(cur) {
+        if !is_node_visibility_hidden(store, geo, cur)
+            && let Some(tc) = store.try_row::<TextContent>(cur)
+        {
             let txt = tc.text();
             if !txt.is_empty() {
                 out.push_str(txt);
@@ -127,6 +129,70 @@ pub(crate) fn collect_inline_text_into(
             stack.push((c, depth + 1));
         }
     }
+}
+
+/// Appends accessible text from a hidden/excluded `aria-labelledby`/`aria-describedby` target
+/// (`display: none`, `aria-hidden`, or `visibility: hidden`) per W3C AccName 1.2 Step 2B.
+pub(crate) fn append_hidden_ref_text_into(
+    store: &NodeStore,
+    id: NodeId,
+    stack: &mut Vec<(NodeId, usize)>,
+    out: &mut String,
+) {
+    if !store.is_live(id) {
+        return;
+    }
+    if let Some(a11y) = store.try_row::<Accessibility>(id) {
+        let lbl = a11y.label();
+        if !lbl.is_empty() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(lbl);
+            return;
+        }
+    }
+    let before = out.len();
+    stack.clear();
+    stack.push((id, 0));
+    while let Some((cur, depth)) = stack.pop() {
+        if depth > MAX_INLINE_WALK_DEPTH || !store.is_live(cur) {
+            continue;
+        }
+        if let Some(tc) = store.try_row::<TextContent>(cur) {
+            let txt = tc.text();
+            if !txt.is_empty() {
+                if out.len() == before && !out.is_empty() {
+                    out.push(' ');
+                }
+                out.push_str(txt);
+            }
+        }
+        for &c in store.children(cur).iter().rev() {
+            stack.push((c, depth + 1));
+        }
+    }
+}
+
+/// Resolves space-separated IDREFs against `hidden_id_map` and concatenates their accessible text
+/// into `out`, returning `Some(out.as_str())` when non-empty.
+pub(crate) fn collect_hidden_idrefs_text_into<'a>(
+    store: &NodeStore,
+    idrefs: &str,
+    hidden_id_map: &std::collections::HashMap<String, NodeId>,
+    stack: &mut Vec<(NodeId, usize)>,
+    out: &'a mut String,
+) -> Option<&'a str> {
+    if hidden_id_map.is_empty() {
+        return None;
+    }
+    out.clear();
+    for tok in idrefs.split_ascii_whitespace() {
+        if let Some(&target) = hidden_id_map.get(tok) {
+            append_hidden_ref_text_into(store, target, stack, out);
+        }
+    }
+    (!out.is_empty()).then_some(out.as_str())
 }
 
 /// Resolves the text content for a paragraph root or semantic inline node without heap-allocating
@@ -139,11 +205,12 @@ pub(crate) fn resolve_inline_or_paragraph_text_into<'a>(
     stack: &mut Vec<(NodeId, usize)>,
     scratch_text: &'a mut String,
 ) -> Option<&'a str> {
-    if is_node_excluded(store, geo, id) {
+    if is_node_excluded(store, geo, id) || is_node_visibility_hidden(store, geo, id) {
         return None;
     }
     if store.is_inline_context_root(id) {
         if !has_a11y_hidden_inline_descendant(store, id)
+            && !walk_inline_descendants(store, id, true, |c| is_node_visibility_hidden(store, geo, c))
             && let Some(txt) = geo.paragraph_text(id)
         {
             return (!txt.is_empty()).then_some(txt);

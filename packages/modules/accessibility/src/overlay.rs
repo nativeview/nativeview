@@ -8,7 +8,8 @@ use nativeview_store::{NodeId, NodeStore, MAX_TREE_DEPTH};
 use nativeview_tables::tables::Accessibility;
 
 use crate::geometry::{
-    is_node_display_contents_transparent, is_node_excluded, A11yGeometryProvider,
+    is_node_display_contents_transparent, is_node_excluded, is_node_visibility_hidden,
+    A11yGeometryProvider,
 };
 use crate::id::{encode_store_node_id, StoreEpoch};
 use crate::inline::is_semantic_inline_node;
@@ -172,6 +173,7 @@ fn collect_visible_children_rec(
             continue;
         }
         if is_node_display_contents_transparent(store, geo, child)
+            || is_node_visibility_hidden(store, geo, child)
             || (store.is_inline(child) && !is_semantic_inline_node(store, child))
         {
             collect_visible_children_rec(

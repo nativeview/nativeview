@@ -178,43 +178,38 @@ final class NvViewA11y {
         d.pressable = interactive;
         d.focusable = focusable;
         d.nativeWidget = preserveDefaultLabel;
+        final boolean dispNone = SceneSemantics.displayNone(s, index);
+        final boolean visHidden = !dispNone && SceneSemantics.effectiveVisibilityHidden(s, t, index);
         if (row < 0) {
-            if (!preserveDefaultLabel || st.hasA11yLabel) {
-                view.setContentDescription(null);
-                st.hasA11yLabel = false;
-            }
-            d.role = -1;
-            d.checked = -1;
-            d.current = -1;
-            d.valueMin = Float.NaN;
-            d.valueMax = Float.NaN;
-            d.valueNow = Float.NaN;
-            d.hint = "";
-            d.valueText = "";
-            view.setAccessibilityDelegate((interactive || focusable) ? d : null);
+            if (!preserveDefaultLabel || st.hasA11yLabel) { view.setContentDescription(null); st.hasA11yLabel = false; }
+            d.role = -1; d.checked = -1; d.current = -1;
+            d.valueMin = Float.NaN; d.valueMax = Float.NaN; d.valueNow = Float.NaN;
+            d.hint = ""; d.valueText = "";
             view.setSelected(false);
+            if (dispNone || visHidden) {
+                view.setAccessibilityDelegate(null);
+                view.setImportantForAccessibility(dispNone
+                        ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                        : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                return;
+            }
+            view.setAccessibilityDelegate((interactive || focusable) ? d : null);
             view.setImportantForAccessibility(interactive ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             return;
         }
         final TableReader a = t.accessibility;
-        final boolean hidden = a.bool(row, NvTables.Accessibility.HIDDEN) || SceneSemantics.displayNone(s, index);
-        d.role = a.u32Or(row, NvTables.Accessibility.ROLE, -1);
-        final boolean presentation = d.role == NvTables.Values.AriaRole.PRESENTATION;
-        if (hidden || presentation) {
-            if (!preserveDefaultLabel || st.hasA11yLabel) {
-                view.setContentDescription(null);
-                st.hasA11yLabel = false;
-            }
-            d.checked = -1;
-            d.current = -1;
-            d.valueMin = Float.NaN;
-            d.valueMax = Float.NaN;
-            d.valueNow = Float.NaN;
-            d.hint = "";
-            d.valueText = "";
+        final boolean subtreeHidden = a.bool(row, NvTables.Accessibility.HIDDEN) || dispNone;
+        final boolean presentation = SceneSemantics.isEffectivePresentation(s, t, index, row);
+        final int rawRole = a.u32Or(row, NvTables.Accessibility.ROLE, -1);
+        d.role = (rawRole == NvTables.Values.AriaRole.PRESENTATION && !presentation) ? -1 : rawRole;
+        if (subtreeHidden || visHidden || presentation) {
+            if (!preserveDefaultLabel || st.hasA11yLabel) { view.setContentDescription(null); st.hasA11yLabel = false; }
+            d.checked = -1; d.current = -1;
+            d.valueMin = Float.NaN; d.valueMax = Float.NaN; d.valueNow = Float.NaN;
+            d.hint = ""; d.valueText = "";
             view.setSelected(false);
             view.setAccessibilityDelegate(null);
-            view.setImportantForAccessibility(hidden
+            view.setImportantForAccessibility(subtreeHidden
                     ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                     : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             return;

@@ -139,6 +139,37 @@ public final class SceneSemantics {
     /** Subscribed to presses ({@code InteractionEventSet.PRESS}) and not in a disabled subtree. */
     public static boolean pressable(SceneReader s, Tables t, int index) { return hasPressEvent(s, t, index) && !disabled(s, t, index); }
 
+    /** True when CSS-inherited {@code Visual.VISIBILITY} resolves to {@code Visibility.HIDDEN}. */
+    public static boolean effectiveVisibilityHidden(SceneReader s, Tables t, int index) {
+        if (s == null || t == null || t.visual == null || index <= 0) return false;
+        for (int i = index, steps = 0; i > 0 && steps < s.nodeCapacity(); steps++) {
+            final int r = s.rowOf(t.visual, i);
+            if (r >= 0) {
+                final int vis = t.visual.u32(r, NvTables.Visual.VISIBILITY);
+                if (vis == NvTables.Values.Visibility.HIDDEN) return true;
+                if (vis == NvTables.Values.Visibility.VISIBLE) return false;
+            }
+            final int p = s.parent(i);
+            i = p == 0 ? 0 : s.resolve(p);
+        }
+        return false;
+    }
+
+    /** True when {@code role="presentation"} applies without WAI-ARIA focusable/global-ARIA conflict. */
+    public static boolean isEffectivePresentation(SceneReader s, Tables t, int index, int a11yRow) {
+        if (s == null || t == null || t.accessibility == null || a11yRow < 0) return false;
+        final TableReader a = t.accessibility;
+        if (a.u32Or(a11yRow, NvTables.Accessibility.ROLE, -1) != NvTables.Values.AriaRole.PRESENTATION) return false;
+        if (!disabled(s, t, index) && s.facts().focusableAt(index) != 0) return false;
+        return s.text(a, a11yRow, NvTables.Accessibility.LABEL).isEmpty()
+                && s.text(a, a11yRow, NvTables.Accessibility.HINT).isEmpty()
+                && !a.isPresent(a11yRow, NvTables.Accessibility.LIVE)
+                && !a.isPresent(a11yRow, NvTables.Accessibility.CURRENT)
+                && !a.bool(a11yRow, NvTables.Accessibility.INVALID)
+                && !a.bool(a11yRow, NvTables.Accessibility.BUSY)
+                && !a.isPresent(a11yRow, NvTables.Accessibility.HAS_POPUP);
+    }
+
     /** True when CSS-inherited {@code Interaction.POINTER_EVENTS} resolves to {@code PointerEvents.NONE}. */
     public static boolean pointerEventsNone(SceneReader s, Tables t, int index) {
         if (s == null || t == null || t.interaction == null || index <= 0) return false;

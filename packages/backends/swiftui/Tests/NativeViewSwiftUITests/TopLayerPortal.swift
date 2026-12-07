@@ -515,4 +515,62 @@ final class NvTopLayerPortalTests: XCTestCase {
         let btnElem = a11y.first { $0.id == realBtn }
         XCTAssertEqual(btnElem?.label, "Save", "accessible button collects only visible non-hidden text")
     }
+
+    func testAccessibilityPreservesPresentationDescendantTextConflictResolutionAndSrOnlyOpacityZero() {
+        var b = SceneBuilder()
+        let root = b.node(rect: CGRect(x: 0, y: 0, width: 400, height: 300))
+
+        // 1. <button><span role="presentation">Save</span></button> must still collect "Save".
+        let btnWithPresSpan = b.node(parent: root, rect: CGRect(x: 0, y: 0, width: 120, height: 32))
+        let presSpan = b.node(parent: btnWithPresSpan, rect: CGRect(x: 0, y: 0, width: 120, height: 32))
+        b.sparse(NvTables.Interaction.key, words: NvTables.Interaction.words, defaults: NvTables.Interaction.defaults, btnWithPresSpan) {
+            SceneBuilder.setEvents(&$0, eventsWord: NvTables.Interaction.eventsWord, NvInteractionEventSet.press)
+        }
+        b.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, presSpan) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.presentation.rawValue)
+        }
+        b.text(presSpan, "Save")
+
+        // 2. opacity: 0 (sr-only) label inside a button and standalone must stay accessible.
+        let srBtn = b.node(parent: root, rect: CGRect(x: 0, y: 40, width: 120, height: 32))
+        let srLabel = b.node(parent: srBtn, rect: CGRect(x: 0, y: 40, width: 1, height: 1))
+        b.sparse(NvTables.Interaction.key, words: NvTables.Interaction.words, defaults: NvTables.Interaction.defaults, srBtn) {
+            SceneBuilder.setEvents(&$0, eventsWord: NvTables.Interaction.eventsWord, NvInteractionEventSet.press)
+        }
+        b.visual(srLabel) { SceneBuilder.put(&$0, NvTables.Visual.opacity, Float(0.0).bitPattern) }
+        b.text(srLabel, "Close dialog")
+
+        let standaloneSr = b.node(parent: root, rect: CGRect(x: 0, y: 80, width: 1, height: 1))
+        b.visual(standaloneSr) { SceneBuilder.put(&$0, NvTables.Visual.opacity, Float(0.0).bitPattern) }
+        b.text(standaloneSr, "Screen reader only")
+
+        // 3. Focusable role="presentation" button overrides presentation per WAI-ARIA §5.2.8.1.
+        let focusPresBtn = b.node(parent: root, rect: CGRect(x: 0, y: 120, width: 120, height: 32))
+        let focusPresTxt = b.node(parent: focusPresBtn, rect: CGRect(x: 0, y: 120, width: 120, height: 32))
+        b.sparse(NvTables.Interaction.key, words: NvTables.Interaction.words, defaults: NvTables.Interaction.defaults, focusPresBtn) {
+            SceneBuilder.setEvents(&$0, eventsWord: NvTables.Interaction.eventsWord, NvInteractionEventSet.press)
+        }
+        b.sparse(NvTables.Accessibility.key, words: NvTables.Accessibility.words, defaults: NvTables.Accessibility.defaults, focusPresBtn) {
+            SceneBuilder.put(&$0, NvTables.Accessibility.role, NvAriaRole.presentation.rawValue)
+        }
+        b.text(focusPresTxt, "Focusable Conflict")
+
+        b.setChildren(root, [btnWithPresSpan, srBtn, standaloneSr, focusPresBtn])
+        b.setChildren(btnWithPresSpan, [presSpan])
+        b.setChildren(srBtn, [srLabel])
+        b.setChildren(focusPresBtn, [focusPresTxt])
+        b.focusable = [focusPresBtn.raw]
+        MockRuntime.shared.scene = b
+
+        let ctrl = try! NvSurfaceController(getInterface: nil, runtimeApi: MockRuntime.api, textMeasurer: nil)
+        ctrl.store.sync()
+
+        let a11y = ctrl.store.layeredSceneOverlays(includeOverlays: false, includeSelectableText: false).backgroundAccessibility
+        XCTAssertEqual(a11y.first { $0.id == btnWithPresSpan }?.label, "Save")
+        XCTAssertEqual(a11y.first { $0.id == srBtn }?.label, "Close dialog")
+        XCTAssertEqual(a11y.first { $0.id == standaloneSr }?.label, "Screen reader only")
+        let fp = a11y.first { $0.id == focusPresBtn }
+        XCTAssertEqual(fp?.role, .button)
+        XCTAssertEqual(fp?.label, "Focusable Conflict")
+    }
 }

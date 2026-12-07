@@ -376,9 +376,9 @@ object NvSceneCapture {
     }
 
     private fun box(s: SceneReader, t: Tables, i: Int): NvBox {
-        val displayNone = SceneSemantics.displayNone(s, i)
+        val hidden = SceneSemantics.displayNone(s, i) || SceneSemantics.effectiveVisibilityHidden(s, t, i)
         val r = s.rowOf(t.visual, i)
-        if (r < 0) return if (displayNone) NvBox(visible = false) else NvBox()
+        if (r < 0) return if (hidden) NvBox(visible = false) else NvBox()
         val v = t.visual!!
         return NvBox(
             background = v.color(r, NvTables.Visual.BACKGROUND),
@@ -390,7 +390,7 @@ object NvSceneCapture {
             outlineOffset = SceneSemantics.finite(v.f32(r, NvTables.Visual.OUTLINE_OFFSET), 0f),
             opacity = SceneSemantics.finite(v.f32(r, NvTables.Visual.OPACITY), 1f).coerceIn(0f, 1f),
             zIndex = v.i32(r, NvTables.Visual.Z_INDEX),
-            visible = !displayNone && v.u32(r, NvTables.Visual.VISIBILITY) != NvTables.Values.Visibility.HIDDEN,
+            visible = !hidden,
         )
     }
 
@@ -416,13 +416,15 @@ object NvSceneCapture {
     private fun semantics(s: SceneReader, t: Tables, i: Int, disabled: Boolean): NvSemantics {
         val testRow = s.rowOf(t.debugId, i)
         val testId = if (testRow >= 0) s.text(t.debugId, testRow, NvTables.DebugId.TEST_ID) else ""
+        val hiddenStyle = SceneSemantics.displayNone(s, i) || SceneSemantics.effectiveVisibilityHidden(s, t, i)
         val r = s.rowOf(t.accessibility, i)
-        if (r < 0) return NvSemantics(testId = testId, disabled = disabled)
+        if (r < 0) return NvSemantics(testId = testId, hidden = hiddenStyle, disabled = disabled)
         val a = t.accessibility!!
-        val hidden = a.bool(r, NvTables.Accessibility.HIDDEN)
-        val role = if (a.isPresent(r, NvTables.Accessibility.ROLE)) a.u32(r, NvTables.Accessibility.ROLE) else null
-        if (hidden || SceneSemantics.displayNone(s, i) || role == NvTables.Values.AriaRole.PRESENTATION)
-            return NvSemantics(role = role, testId = testId, hidden = hidden, disabled = disabled)
+        val hidden = a.bool(r, NvTables.Accessibility.HIDDEN) || hiddenStyle
+        val presentation = SceneSemantics.isEffectivePresentation(s, t, i, r)
+        val rawRole = if (a.isPresent(r, NvTables.Accessibility.ROLE)) a.u32(r, NvTables.Accessibility.ROLE) else null
+        val role = if (rawRole == NvTables.Values.AriaRole.PRESENTATION && !presentation) null else rawRole
+        if (hidden || presentation) return NvSemantics(role = role, testId = testId, hidden = hidden, disabled = disabled)
         return NvSemantics(
             role = role, label = s.text(a, r, NvTables.Accessibility.LABEL), hint = s.text(a, r, NvTables.Accessibility.HINT),
             testId = testId, hidden = false, disabled = disabled,
