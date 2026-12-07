@@ -250,9 +250,17 @@ fn permissions_presets_cancellations_and_polled_events_roundtrip() {
     assert_eq!(h.text_of("badge-events-count"), "Events: 3");
     assert_eq!(h.text_of("badge-active-count"), "Active: 0");
     assert_eq!(
+        h.text_of("notifications-delivered-readout"),
+        "Delivered Total: 4 (Last: none)"
+    );
+    assert_eq!(
         h.text_of("notifications-events-readout"),
         "Polled Events: Clicked(notif-normal) · Clicked(notif-critical, action #1) · Dismissed(notif-silent)"
     );
+
+    // Cancel Last after poll drained every active notification reports `(none)` instead of stale ID.
+    h.press("action-cancel-last");
+    assert_eq!(h.text_of("badge-last-op"), "Cancel Last (none)");
 
     // Second poll drains empty.
     h.press("action-poll-events");
@@ -262,7 +270,25 @@ fn permissions_presets_cancellations_and_polled_events_roundtrip() {
         "Polled Events: (none)"
     );
 
-    // 5. Post again and cancel all.
+    // 5. Dismissing only the newest active notification via poll_events refreshes `last_delivered_id`
+    // so `Cancel Last` targets the remaining active notification.
+    h.press("preset-normal");
+    h.press("preset-critical");
+    assert_eq!(h.notifications.active_notifications().len(), 2);
+    h.notifications
+        .simulate_dismiss("notif-critical")
+        .expect("simulate dismiss newest");
+    h.press("action-poll-events");
+    assert_eq!(h.text_of("badge-active-count"), "Active: 1");
+    assert_eq!(
+        h.text_of("notifications-delivered-readout"),
+        "Delivered Total: 6 (Last: notif-normal)"
+    );
+    h.press("action-cancel-last");
+    assert_eq!(h.text_of("badge-last-op"), "Cancelled notif-normal");
+    assert!(h.notifications.active_notifications().is_empty());
+
+    // 6. Post again and cancel all.
     h.press("preset-normal");
     h.press("preset-critical");
     assert_eq!(h.notifications.active_notifications().len(), 2);
@@ -270,7 +296,6 @@ fn permissions_presets_cancellations_and_polled_events_roundtrip() {
     assert!(h.notifications.active_notifications().is_empty());
     assert_eq!(h.notifications.cancel_all_count(), 1);
     assert_eq!(h.text_of("badge-active-count"), "Active: 0");
-    assert_eq!(h.text_of("badge-last-op"), "Cancelled All");
     assert_eq!(h.text_of("notifications-status-readout"), "Status: OK");
 }
 

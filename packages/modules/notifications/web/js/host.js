@@ -95,7 +95,12 @@ class WebNotificationsHost {
     this.queue = [];
     this.maxPending = NvNotificationsPolicy.maxNotificationPendingEvents;
     this.maxIdBytes = NvNotificationsPolicy.maxNotificationIdBytes;
+    this.maxTitleBytes = NvNotificationsPolicy.maxNotificationTitleBytes;
+    this.maxBodyBytes = NvNotificationsPolicy.maxNotificationBodyBytes;
+    this.maxSubtitleBytes = NvNotificationsPolicy.maxNotificationSubtitleBytes;
+    this.maxTagBytes = NvNotificationsPolicy.maxNotificationTagBytes;
     this.maxActionLabels = NvNotificationsPolicy.maxNotificationActionLabels;
+    this.maxActionLabelBytes = NvNotificationsPolicy.maxNotificationActionLabelBytes;
   }
 
   /**
@@ -174,8 +179,27 @@ class WebNotificationsHost {
     if (!request.id || utf8ByteLength(request.id) > this.maxIdBytes) {
       throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification id length');
     }
+    if (!request.title || utf8ByteLength(request.title) > this.maxTitleBytes) {
+      throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification title length');
+    }
+    if (request.body && utf8ByteLength(request.body) > this.maxBodyBytes) {
+      throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification body length');
+    }
+    if (request.subtitle && utf8ByteLength(request.subtitle) > this.maxSubtitleBytes) {
+      throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification subtitle length');
+    }
+    if (request.tag && utf8ByteLength(request.tag) > this.maxTagBytes) {
+      throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification tag length');
+    }
     if (request.actionLabels && request.actionLabels.length > this.maxActionLabels) {
       throw this.rt.fail(this.rt.InvalidArg, 'Too many notification action labels');
+    }
+    if (request.actionLabels) {
+      for (const label of request.actionLabels) {
+        if (!label || utf8ByteLength(label) > this.maxActionLabelBytes) {
+          throw this.rt.fail(this.rt.InvalidArg, 'Invalid notification action label length');
+        }
+      }
     }
     if (mapPermission(Ctor.permission) === PERM_DENIED) {
       throw this.rt.fail(this.rt.PermissionDenied, 'Notification permission denied');

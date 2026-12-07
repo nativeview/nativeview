@@ -15,7 +15,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     const POLICY_H: &str = "cxx/include/nv/notifications/nv_notifications_policy.generated.h";
-    rerun_if_changed(&[POLICY_H]);
+    const VALIDATION_H: &str = "cxx/include/nv/notifications/validation.h";
+    rerun_if_changed(&[POLICY_H, VALIDATION_H]);
 
     // On a fresh clone/worktree before `nv codegen abi` has run, provide a bootstrap policy header
     // in `OUT_DIR` so `nativeview-notifications --features native` still compiles cleanly.
@@ -31,6 +32,11 @@ fn main() -> Result<(), Box<dyn Error>> {
                 "#define NV_MAX_NOTIFICATION_PENDING_EVENTS 64u\n",
                 "#define NV_MAX_NOTIFICATION_ACTION_LABELS 4u\n",
                 "#define NV_MAX_NOTIFICATION_ID_BYTES 128u\n",
+                "#define NV_MAX_NOTIFICATION_TITLE_BYTES 256u\n",
+                "#define NV_MAX_NOTIFICATION_BODY_BYTES 2048u\n",
+                "#define NV_MAX_NOTIFICATION_SUBTITLE_BYTES 256u\n",
+                "#define NV_MAX_NOTIFICATION_TAG_BYTES 128u\n",
+                "#define NV_MAX_NOTIFICATION_ACTION_LABEL_BYTES 64u\n",
                 "#endif\n",
             ),
         )?;
@@ -38,7 +44,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     } else {
         None
     };
-    let extra_inc: Vec<&Path> = bootstrap_inc.as_deref().into_iter().collect();
+    let mut extra_inc: Vec<&Path> = vec![Path::new("cxx/include")];
+    if let Some(dir) = bootstrap_inc.as_deref() {
+        extra_inc.push(dir);
+    }
 
     compile_apple_core(&AppleCoreConfig {
         source: "apple/Sources/NativeViewNotificationsAppleCore/core.m",

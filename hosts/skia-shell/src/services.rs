@@ -155,6 +155,7 @@ pub struct SkiaHostServices {
     native_clipboard: Option<Arc<NativeClipboard>>,
     native_linking: Option<Arc<NativeLinking>>,
     linking_channel: Mutex<Option<String>>,
+    native_notifications: Option<Arc<NativeNotifications>>,
     native_camera: Option<NativeCamera>,
     camera_frame_hub: Arc<CameraFrameHub>,
     pending_external_frame_wake: Arc<AtomicBool>,
@@ -162,6 +163,7 @@ pub struct SkiaHostServices {
 
 impl Drop for SkiaHostServices {
     fn drop(&mut self) {
+        if let Some(notif) = &self.native_notifications { notif.set_event_sink(None); }
         if let Some(cam) = &self.native_camera {
             cam.set_frame_handler(None);
             cam.set_session_closed_handler(None);
@@ -227,6 +229,7 @@ impl SkiaHostServices {
             eprintln!("nv-path:// disabled: app directory '{app_dir}': {err}");
         }
         let _ = nativeview_assets::register_bundle_assets();
+        let native_notifications = Arc::new(NativeNotifications::with_event_sink(sink));
         let slots = ServiceSlots::builder()
             .set_value(ClipboardService::new(Arc::clone(&native_clipboard)))
             .set::<FilesystemService>(Arc::new(FilesystemService::new(native_fs)))
@@ -234,14 +237,14 @@ impl SkiaHostServices {
             .set_value(LinkingService::new(Arc::clone(&native_linking)))
             .set_value(SystemEnvService::new(Arc::clone(&cached_env)))
             .set::<HapticsService>(Arc::new(HapticsService::new(Arc::new(NativeHaptics::new()))))
-            .set::<NotificationsService>(Arc::new(NotificationsService::new(Arc::new(NativeNotifications::with_event_sink(sink)))))
+            .set::<NotificationsService>(Arc::new(NotificationsService::new(Arc::clone(&native_notifications))))
             .set::<DesktopMenuService>(Arc::new(DesktopMenuService::new(Arc::clone(&native_menu))))
             .set_value(AppSceneService::new(Arc::clone(&app_scene)))
             .build();
         let svc = Self::assemble(
             CoreHostServices::new(), slots, app_scene, cached_env,
-            Some(native_clipboard), Some(native_linking), Some(native_camera),
-            camera_frame_hub, true,
+            Some(native_clipboard), Some(native_linking), Some(native_notifications),
+            Some(native_camera), camera_frame_hub, true,
         );
         if let Some(ch) = linking_channel { *svc.linking_channel.lock().unwrap_or_else(|e| e.into_inner()) = Some(ch); }
         svc
@@ -251,7 +254,8 @@ impl SkiaHostServices {
     pub(crate) fn assemble(
         core: Arc<CoreHostServices>, slots: ServiceSlots, app_scene: Arc<HostAppScene>,
         cached_env: Arc<SkiaSystemEnvBackend>, native_clipboard: Option<Arc<NativeClipboard>>,
-        native_linking: Option<Arc<NativeLinking>>, native_camera: Option<NativeCamera>,
+        native_linking: Option<Arc<NativeLinking>>,
+        native_notifications: Option<Arc<NativeNotifications>>, native_camera: Option<NativeCamera>,
         camera_frame_hub: Arc<CameraFrameHub>, register_ops: bool,
     ) -> Arc<Self> {
         let initial_theme = *cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
@@ -266,8 +270,9 @@ impl SkiaHostServices {
         } else { Vec::new() };
         Arc::new(Self {
             core, #[cfg(test)] slots, _direct_ops: direct_ops, app_scene, cached_env,
-            native_clipboard, native_linking, linking_channel: Mutex::new(None), native_camera,
-            camera_frame_hub, pending_external_frame_wake: Arc::new(AtomicBool::new(false)),
+            native_clipboard, native_linking, linking_channel: Mutex::new(None),
+            native_notifications, native_camera, camera_frame_hub,
+            pending_external_frame_wake: Arc::new(AtomicBool::new(false)),
         })
     }
 
