@@ -1,11 +1,9 @@
 //! Z-ordered, clip-aware, scroll-shifted, sticky-clamped, animated `Transform2D` hit testing for
 //! [`crate::SkiaBackend`] delegating directly to [`nativeview_layout::LaidOutScene`].
 
-use std::sync::{Arc, OnceLock};
-
 use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs, ValidatedEvent};
 use nativeview_layout::{
-    LaidOutScene, LeafHitTestHook, PointerHitTest, PointerProbe, PointerResolution,
+    ForegroundLeafHitHook, LaidOutScene, PointerHitTest, PointerProbe, PointerResolution,
     ResolvedOverlay, StoreLayoutEngine,
 };
 use nativeview_store::NodeStore;
@@ -15,22 +13,10 @@ use nativeview_tables::interaction::{CursorKind, FocusModality, InteractionState
 
 use crate::SkiaBackend;
 
-/// [`LeafHitTestHook`] installed automatically for every [`crate::SkiaPaintPhase::Foreground`]
-/// plugin registered in [`crate::SkiaTableRegistry`], reporting Step 7 foreground hit coverage
-/// above negative-z-index stacking-context children.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SkiaTableHitHook;
-
-impl SkiaTableHitHook {
-    /// Returns a process-wide shared `Arc<dyn LeafHitTestHook>` (zero per-registration allocation).
-    #[inline]
-    pub fn shared() -> Arc<dyn LeafHitTestHook> {
-        static SHARED: OnceLock<Arc<dyn LeafHitTestHook>> = OnceLock::new();
-        Arc::clone(SHARED.get_or_init(|| Arc::new(Self)))
-    }
-}
-
-impl LeafHitTestHook for SkiaTableHitHook {}
+/// [`nativeview_layout::LeafHitTestHook`] installed automatically for every
+/// [`crate::SkiaPaintPhase::Foreground`] plugin registered in [`crate::SkiaTableRegistry`],
+/// reporting Step 7 foreground hit coverage above negative-z-index stacking-context children.
+pub type SkiaTableHitHook = ForegroundLeafHitHook;
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {
     #[inline]

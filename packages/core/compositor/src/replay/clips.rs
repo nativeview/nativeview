@@ -5,7 +5,7 @@ use nativeview_layout::ClipScrollIdx;
 
 use nativeview_layout::intersect_rects;
 
-use super::{ReplaySink, INLINE_DEPTH};
+use super::{InlineStack, ReplaySink, INLINE_DEPTH};
 use crate::CompositorScene;
 
 #[derive(Clone, Copy, Default)]
@@ -19,9 +19,7 @@ pub(super) struct ActiveClipEntry {
 
 /// Inline zero-allocation stack of currently pushed [`ClipScrollIdx`] frames.
 pub(super) struct ActiveClipStack {
-    inline: [ActiveClipEntry; INLINE_DEPTH],
-    len: usize,
-    overflow: Vec<ActiveClipEntry>,
+    frames: InlineStack<ActiveClipEntry, INLINE_DEPTH>,
     base_clip: LayoutRect,
 }
 
@@ -29,45 +27,24 @@ impl ActiveClipStack {
     #[inline]
     pub(super) fn new(base_clip: LayoutRect) -> Self {
         Self {
-            inline: [ActiveClipEntry::default(); INLINE_DEPTH],
-            len: 0,
-            overflow: Vec::new(),
+            frames: InlineStack::new(),
             base_clip,
         }
     }
 
     #[inline]
     fn top(&self) -> Option<ActiveClipEntry> {
-        if self.len == 0 {
-            None
-        } else if self.len <= INLINE_DEPTH {
-            Some(self.inline[self.len - 1])
-        } else {
-            self.overflow.last().copied()
-        }
+        self.frames.top()
     }
 
     #[inline]
     fn push(&mut self, entry: ActiveClipEntry) {
-        if self.len < INLINE_DEPTH {
-            self.inline[self.len] = entry;
-        } else {
-            self.overflow.push(entry);
-        }
-        self.len += 1;
+        self.frames.push(entry);
     }
 
     #[inline]
     fn pop(&mut self) -> Option<ActiveClipEntry> {
-        if self.len == 0 {
-            return None;
-        }
-        self.len -= 1;
-        if self.len < INLINE_DEPTH {
-            Some(self.inline[self.len])
-        } else {
-            self.overflow.pop()
-        }
+        self.frames.pop()
     }
 
     #[inline]

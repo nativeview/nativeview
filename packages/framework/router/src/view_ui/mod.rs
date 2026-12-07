@@ -200,9 +200,7 @@ impl<R: Routable> Navigator<R> {
         host: Option<&DirectHostHandle>,
         slots: Option<&ServiceSlots>,
     ) -> usize {
-        drain_matching_routes::<R>(config, host, slots, |route| {
-            let _ = self.apply_deep_link(route);
-        })
+        drain_deep_links_into(config, host, slots, |r| self.apply_deep_link(r))
     }
 
     pub fn open_modal(&self, route: R) -> Result<NavigationTransition<R>, NavigationError> {
@@ -343,10 +341,19 @@ impl<T: Copy + Eq + Ord + 'static, R: Routable> TabNavigator<T, R> {
         host: Option<&DirectHostHandle>,
         slots: Option<&ServiceSlots>,
     ) -> usize {
-        drain_matching_routes::<R>(config, host, slots, |route| {
-            let _ = self.apply_deep_link(route);
-        })
+        drain_deep_links_into(config, host, slots, |r| self.apply_deep_link(r))
     }
+}
+
+fn drain_deep_links_into<R: Routable, T>(
+    config: &DeepLinkConfig,
+    host: Option<&DirectHostHandle>,
+    slots: Option<&ServiceSlots>,
+    mut apply: impl FnMut(R) -> T,
+) -> usize {
+    drain_matching_routes::<R>(config, host, slots, |route| {
+        let _ = apply(route);
+    })
 }
 
 /// Returns the [`Navigator<R>`] from the nearest enclosing [`RouterProvider`] or [`Tabs`].

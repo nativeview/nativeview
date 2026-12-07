@@ -93,16 +93,18 @@ impl<'a, L: StoreLayoutEngine> SceneSyncEnv<'a, L, NoFrameHooks, NoPlugins> {
     }
 }
 
+/// Resolves the effective plugin epoch for `id`, taking the max of its per-node slot and `base`.
+#[inline]
+pub fn resolve_plugin_epoch(epochs: &[u64], base: u64, id: NodeId) -> u64 {
+    epochs.get(id.index()).copied().unwrap_or(0).max(base)
+}
+
 impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
     SceneSyncEnv<'_, L, H, P>
 {
     #[inline]
     pub(crate) fn plugin_epoch_of(&self, id: NodeId) -> u64 {
-        self.plugin_epochs
-            .get(id.index())
-            .copied()
-            .unwrap_or(0)
-            .max(self.base_plugin_epoch)
+        resolve_plugin_epoch(self.plugin_epochs, self.base_plugin_epoch, id)
     }
 
     #[inline]

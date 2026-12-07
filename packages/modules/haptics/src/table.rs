@@ -22,6 +22,30 @@ pub enum PressHaptic {
     LongPress,
 }
 
+/// Single-source bijection between ergonomic [`PressHaptic`] and C-ABI [`HapticStyle`] (`1..=12`).
+const PRESS_HAPTIC_TABLE: [(PressHaptic, HapticStyle); 12] = [
+    (PressHaptic::Selection, HapticStyle::Selection),
+    (PressHaptic::Impact(ImpactStyle::Light), HapticStyle::ImpactLight),
+    (PressHaptic::Impact(ImpactStyle::Medium), HapticStyle::ImpactMedium),
+    (PressHaptic::Impact(ImpactStyle::Heavy), HapticStyle::ImpactHeavy),
+    (PressHaptic::Impact(ImpactStyle::Soft), HapticStyle::ImpactSoft),
+    (PressHaptic::Impact(ImpactStyle::Rigid), HapticStyle::ImpactRigid),
+    (PressHaptic::Notification(NotificationHaptic::Success), HapticStyle::NotificationSuccess),
+    (PressHaptic::Notification(NotificationHaptic::Warning), HapticStyle::NotificationWarning),
+    (PressHaptic::Notification(NotificationHaptic::Error), HapticStyle::NotificationError),
+    (PressHaptic::ToggleOn, HapticStyle::ToggleOn),
+    (PressHaptic::ToggleOff, HapticStyle::ToggleOff),
+    (PressHaptic::LongPress, HapticStyle::LongPress),
+];
+
+const _: () = {
+    let mut i = 0;
+    while i < PRESS_HAPTIC_TABLE.len() {
+        assert!(PRESS_HAPTIC_TABLE[i].1 as usize == i + 1);
+        i += 1;
+    }
+};
+
 impl PressHaptic {
     /// Converts this ergonomic enum into the flat C-ABI [`HapticStyle`] discriminant.
     #[inline]
@@ -45,20 +69,7 @@ impl PressHaptic {
     /// Converts a flat C-ABI [`HapticStyle`] back into [`PressHaptic`].
     #[inline]
     pub const fn from_style(style: HapticStyle) -> Self {
-        match style {
-            HapticStyle::Selection => Self::Selection,
-            HapticStyle::ImpactLight => Self::Impact(ImpactStyle::Light),
-            HapticStyle::ImpactMedium => Self::Impact(ImpactStyle::Medium),
-            HapticStyle::ImpactHeavy => Self::Impact(ImpactStyle::Heavy),
-            HapticStyle::ImpactSoft => Self::Impact(ImpactStyle::Soft),
-            HapticStyle::ImpactRigid => Self::Impact(ImpactStyle::Rigid),
-            HapticStyle::NotificationSuccess => Self::Notification(NotificationHaptic::Success),
-            HapticStyle::NotificationWarning => Self::Notification(NotificationHaptic::Warning),
-            HapticStyle::NotificationError => Self::Notification(NotificationHaptic::Error),
-            HapticStyle::ToggleOn => Self::ToggleOn,
-            HapticStyle::ToggleOff => Self::ToggleOff,
-            HapticStyle::LongPress => Self::LongPress,
-        }
+        PRESS_HAPTIC_TABLE[(style as usize) - 1].0
     }
 
     /// Packs this style into a non-zero `u8` byte (`1..=12`).
@@ -70,20 +81,11 @@ impl PressHaptic {
     /// Decodes a packed `u8` byte (`0` or out-of-range returns `None`).
     #[inline]
     pub const fn from_u8(raw: u8) -> Option<Self> {
-        match raw {
-            1 => Some(Self::Selection),
-            2 => Some(Self::Impact(ImpactStyle::Light)),
-            3 => Some(Self::Impact(ImpactStyle::Medium)),
-            4 => Some(Self::Impact(ImpactStyle::Heavy)),
-            5 => Some(Self::Impact(ImpactStyle::Soft)),
-            6 => Some(Self::Impact(ImpactStyle::Rigid)),
-            7 => Some(Self::Notification(NotificationHaptic::Success)),
-            8 => Some(Self::Notification(NotificationHaptic::Warning)),
-            9 => Some(Self::Notification(NotificationHaptic::Error)),
-            10 => Some(Self::ToggleOn),
-            11 => Some(Self::ToggleOff),
-            12 => Some(Self::LongPress),
-            _ => None,
+        let idx = raw as usize;
+        if idx >= 1 && idx <= PRESS_HAPTIC_TABLE.len() {
+            Some(PRESS_HAPTIC_TABLE[idx - 1].0)
+        } else {
+            None
         }
     }
 

@@ -120,7 +120,7 @@ impl CosmicTextEngine {
             font_size_bits: canonical_f32(fs).to_bits(),
             line_height_bits: lh.to_bits(),
             font_weight: sanitize_font_weight(style.font_weight),
-            font_style: match style.font_style { FontStyle::Normal => 0, FontStyle::Italic => 1, FontStyle::Oblique => 2 },
+            font_style: style.font_style as u8,
             max_lines: style.max_lines,
             max_width_bits: wrap_w.map_or(u32::MAX, |w| canonical_f32(w).to_bits()),
         };

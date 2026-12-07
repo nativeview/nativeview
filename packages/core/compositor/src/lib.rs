@@ -16,7 +16,7 @@ mod scene;
 pub mod sync;
 
 pub use chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
-pub use emit::{compute_inherit_hash, SceneSyncEnv};
+pub use emit::{compute_inherit_hash, resolve_plugin_epoch, SceneSyncEnv};
 pub use hooks::{
     canonical_f32, for_each_scrollbar_thumb, is_node_display_contents_effective,
     is_node_display_none_effective, is_subtree_display_none_effective, normalize_text_align,

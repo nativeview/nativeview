@@ -17,7 +17,7 @@ pub use path::{
     strip_uri_scheme, trim_uri_ascii, validate_relative_asset_path, APP_ASSET_DIR,
 };
 
-use crate::chain::ArcChain;
+use crate::chain::{ArcChain, NamedChainItem};
 
 /// Default maximum asset size a source loads (`32 MiB`).
 pub const DEFAULT_MAX_ASSET_BYTES: usize = 32 * 1024 * 1024;
@@ -142,6 +142,13 @@ impl Default for AssetSourceChain {
     }
 }
 
+impl NamedChainItem for dyn AssetSource {
+    #[inline]
+    fn chain_name(&self) -> &str {
+        self.name()
+    }
+}
+
 impl fmt::Debug for AssetSourceChain {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AssetSourceChain").field("len", &self.len()).finish()
@@ -167,20 +174,18 @@ impl AssetSourceChain {
 
     /// Registers `source` at the highest priority, replacing any source with the same name.
     pub fn register(&self, source: Arc<dyn AssetSource>) {
-        let name = source.name();
-        self.sources.register(source, |s| s.name() == name);
+        self.sources.register_named(source);
     }
 
     /// Appends `source` at the lowest priority (fallbacks), replacing any source with the same
     /// name.
     pub fn push(&self, source: Arc<dyn AssetSource>) {
-        let name = source.name();
-        self.sources.push(source, |s| s.name() == name);
+        self.sources.push_named(source);
     }
 
     /// Removes the source named `name`; `true` if one was registered.
     pub fn unregister(&self, name: &str) -> bool {
-        self.sources.unregister(|s| s.name() == name)
+        self.sources.unregister_named(name)
     }
 
     pub fn len(&self) -> usize {

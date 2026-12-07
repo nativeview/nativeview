@@ -67,30 +67,28 @@ impl PointerOutcomeFlags {
 
 /// Typed input dispatch disposition matching `NV_INPUT_DISPOSITION_*`.
 #[repr(u32)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, crate::ReprEnum)]
 pub enum NvInputDisposition {
     #[default]
-    PassThrough = NV_INPUT_DISPOSITION_PASS_THROUGH,
-    Consumed = NV_INPUT_DISPOSITION_CONSUMED,
-    ConsumedPreventDefault = NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT,
+    PassThrough = 0,
+    Consumed = 1,
+    ConsumedPreventDefault = 2,
 }
+
+const _: () = {
+    assert!(NvInputDisposition::PassThrough as u32 == NV_INPUT_DISPOSITION_PASS_THROUGH);
+    assert!(NvInputDisposition::Consumed as u32 == NV_INPUT_DISPOSITION_CONSUMED);
+    assert!(
+        NvInputDisposition::ConsumedPreventDefault as u32
+            == NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT
+    );
+};
 
 impl NvInputDisposition {
     /// Converts a `dispatch_events_ex` disposition word (`NV_POINTER_OUTCOME_*` bits ignored)
     /// into a typed [`NvInputDisposition`].
     #[inline]
     pub const fn from_raw(raw: u32) -> Option<Self> {
-        match raw & NV_INPUT_DISPOSITION_MASK {
-            NV_INPUT_DISPOSITION_PASS_THROUGH => Some(Self::PassThrough),
-            NV_INPUT_DISPOSITION_CONSUMED => Some(Self::Consumed),
-            NV_INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT => Some(Self::ConsumedPreventDefault),
-            _ => None,
-        }
-    }
-
-    /// Returns the raw `NV_INPUT_DISPOSITION_*` word representation.
-    #[inline]
-    pub const fn as_u32(self) -> u32 {
-        self as u32
+        Self::try_from_u32(raw & NV_INPUT_DISPOSITION_MASK)
     }
 }

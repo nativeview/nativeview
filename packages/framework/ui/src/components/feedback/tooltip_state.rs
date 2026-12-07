@@ -197,6 +197,57 @@ impl TooltipDelayState {
     }
 }
 
+/// Shared reactive delay-action executor for [`super::tooltip::Tooltip`] and
+/// [`crate::components::overlays::hover_card::HoverCard`].
+#[cfg(feature = "overlays")]
+pub(crate) fn make_delay_action_callback(
+    pending: nativeview_reactive::StoredValue<Option<nativeview_reactive::Task>>,
+    delay_state: nativeview_reactive::StoredValue<TooltipDelayState>,
+    set_open: nativeview_reactive::Callback<bool>,
+) -> nativeview_reactive::Callback<TooltipDelayAction> {
+    nativeview_reactive::Callback::new(move |action: TooltipDelayAction| {
+        if let Some(task) = pending.with_mut(|slot| slot.take()) {
+            task.cancel();
+        }
+        let (delay_ms, opening) = match action {
+            TooltipDelayAction::OpenNow => {
+                let _ = set_open.try_call(true);
+                return;
+            }
+            TooltipDelayAction::CloseNow => {
+                let _ = set_open.try_call(false);
+                return;
+            }
+            TooltipDelayAction::CancelTimers => return,
+            TooltipDelayAction::ScheduleOpen(ms) => (ms, true),
+            TooltipDelayAction::ScheduleClose(ms) => (ms, false),
+        };
+        let task = nativeview_reactive::spawn(async move {
+            nativeview_timer::sleep_ms(delay_ms).await;
+            let _ = pending.try_write(|slot| {
+                slot.take();
+            });
+            let fired = delay_state.try_write(|st| {
+                if opening {
+                    st.on_open_timer()
+                } else {
+                    st.on_close_timer()
+                }
+            });
+            match fired {
+                Ok(TooltipDelayAction::OpenNow) => {
+                    let _ = set_open.try_call(true);
+                }
+                Ok(TooltipDelayAction::CloseNow) => {
+                    let _ = set_open.try_call(false);
+                }
+                _ => {}
+            }
+        });
+        pending.with_mut(|slot| *slot = task);
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

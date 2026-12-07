@@ -102,37 +102,48 @@ impl Default for ReplayFrame {
     }
 }
 
-struct ReplayStack {
-    inline: [ReplayFrame; INLINE_DEPTH],
+pub(super) struct InlineStack<T: Copy + Default, const N: usize> {
+    inline: [T; N],
     len: usize,
-    overflow: Vec<ReplayFrame>,
+    overflow: Vec<T>,
 }
 
-impl ReplayStack {
+impl<T: Copy + Default, const N: usize> InlineStack<T, N> {
     #[inline]
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
-            inline: [ReplayFrame::default(); INLINE_DEPTH],
+            inline: [T::default(); N],
             len: 0,
             overflow: Vec::new(),
         }
     }
 
     #[inline]
-    fn push(&mut self, frame: ReplayFrame) {
-        if self.len < INLINE_DEPTH {
-            self.inline[self.len] = frame;
+    pub(super) fn push(&mut self, item: T) {
+        if self.len < N {
+            self.inline[self.len] = item;
         } else {
-            self.overflow.push(frame);
+            self.overflow.push(item);
         }
         self.len += 1;
     }
 
     #[inline]
-    fn top_mut(&mut self) -> Option<&mut ReplayFrame> {
+    pub(super) fn top(&self) -> Option<T> {
         if self.len == 0 {
             None
-        } else if self.len <= INLINE_DEPTH {
+        } else if self.len <= N {
+            Some(self.inline[self.len - 1])
+        } else {
+            self.overflow.last().copied()
+        }
+    }
+
+    #[inline]
+    pub(super) fn top_mut(&mut self) -> Option<&mut T> {
+        if self.len == 0 {
+            None
+        } else if self.len <= N {
             Some(&mut self.inline[self.len - 1])
         } else {
             self.overflow.last_mut()
@@ -140,18 +151,20 @@ impl ReplayStack {
     }
 
     #[inline]
-    fn pop(&mut self) -> Option<ReplayFrame> {
+    pub(super) fn pop(&mut self) -> Option<T> {
         if self.len == 0 {
             return None;
         }
         self.len -= 1;
-        if self.len < INLINE_DEPTH {
+        if self.len < N {
             Some(self.inline[self.len])
         } else {
             self.overflow.pop()
         }
     }
 }
+
+type ReplayStack = InlineStack<ReplayFrame, INLINE_DEPTH>;
 
 /// Renderer-agnostic 2D paint sink driven by [`replay_scene_into`] in exact CSS 2.1 Appendix E
 /// stacking order with zero heap allocations.

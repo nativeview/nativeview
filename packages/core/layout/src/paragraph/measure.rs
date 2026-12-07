@@ -274,6 +274,18 @@ pub fn heuristic_measure_paragraph(
     (out_w, total_h)
 }
 
+#[inline]
+fn line_align_offset(align: TextAlign, box_width: f32, line_w: f32) -> f32 {
+    if box_width <= 0.0 || line_w >= box_width {
+        return 0.0;
+    }
+    match align {
+        TextAlign::Center => (box_width - line_w) * 0.5,
+        TextAlign::Right | TextAlign::End => box_width - line_w,
+        TextAlign::Start | TextAlign::Left | TextAlign::Justify => 0.0,
+    }
+}
+
 /// Deterministic heuristic per-run hit-tester used when no OS/Skia shaper is attached.
 ///
 /// Tests `(local_x, local_y)` strictly against each run's character horizontal spans on the line
@@ -310,16 +322,7 @@ pub fn heuristic_hit_test_paragraph(
     // Two lightweight streaming passes (zero allocations):
     // Track current line segments directly on stack (up to 64 run segments per line) or stream
     // line width first when centered/right-aligned.
-    let align_offset = |line_w: f32| -> f32 {
-        if box_width <= 0.0 || line_w >= box_width {
-            return 0.0;
-        }
-        match align {
-            TextAlign::Center => (box_width - line_w) * 0.5,
-            TextAlign::Right | TextAlign::End => box_width - line_w,
-            TextAlign::Start | TextAlign::Left | TextAlign::Justify => 0.0,
-        }
-    };
+    let align_offset = |line_w: f32| line_align_offset(align, box_width, line_w);
 
     // Pass 1: find line ranges (line_w, line_h, y_top) and test segments on the matching line.
     // Because we avoid heap allocation, collect up to 32 inline run segments per line on the stack
@@ -463,16 +466,7 @@ pub fn heuristic_paragraph_run_bounds(
     };
     let align = TextAlign::from_word(u32::from(view.text_align));
     let max_lines = view.max_lines;
-    let align_offset = |line_w: f32| -> f32 {
-        if box_width <= 0.0 || line_w >= box_width {
-            return 0.0;
-        }
-        match align {
-            TextAlign::Center => (box_width - line_w) * 0.5,
-            TextAlign::Right | TextAlign::End => box_width - line_w,
-            TextAlign::Start | TextAlign::Left | TextAlign::Justify => 0.0,
-        }
-    };
+    let align_offset = |line_w: f32| line_align_offset(align, box_width, line_w);
 
     let mut min_x = f32::INFINITY;
     let mut min_y = f32::INFINITY;

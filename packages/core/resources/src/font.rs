@@ -6,7 +6,7 @@ use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use crate::asset::{AssetBytes, AssetError, AssetSourceChain};
-use crate::chain::{ArcChain, CowList};
+use crate::chain::{ArcChain, CowList, NamedChainItem};
 
 /// Returns a process-wide shared empty `Arc<str>` (zero heap allocations on steady-state calls).
 #[inline]
@@ -179,6 +179,13 @@ impl Default for FontSourceChain {
     }
 }
 
+impl NamedChainItem for dyn FontSource {
+    #[inline]
+    fn chain_name(&self) -> &str {
+        self.name()
+    }
+}
+
 impl fmt::Debug for FontSourceChain {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FontSourceChain")
@@ -207,19 +214,17 @@ impl FontSourceChain {
 
     /// Inserts `source` at highest priority, replacing any registered source with the same name.
     pub fn register(&self, source: Arc<dyn FontSource>) {
-        let name = source.name();
-        self.sources.register(source, |existing| existing.name() == name);
+        self.sources.register_named(source);
     }
 
     /// Appends `source` at lowest priority, replacing any registered source with the same name.
     pub fn push(&self, source: Arc<dyn FontSource>) {
-        let name = source.name();
-        self.sources.push(source, |existing| existing.name() == name);
+        self.sources.push_named(source);
     }
 
     /// Removes every source with `name`; returns `true` if any was removed.
     pub fn unregister(&self, name: &str) -> bool {
-        self.sources.unregister(|existing| existing.name() == name)
+        self.sources.unregister_named(name)
     }
 
     #[inline]

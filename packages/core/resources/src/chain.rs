@@ -50,6 +50,36 @@ pub(crate) struct ArcChain<D: ?Sized> {
     entries: CowList<Arc<D>>,
 }
 
+/// Entry with a stable deduplication name inside an [`ArcChain`].
+pub(crate) trait NamedChainItem {
+    fn chain_name(&self) -> &str;
+}
+
+impl<D: NamedChainItem + ?Sized> ArcChain<D> {
+    /// Inserts `entry` at the front (highest priority), replacing any entry with the same name.
+    pub(crate) fn register_named(&self, entry: Arc<D>) {
+        self.entries.update(|list| {
+            let name = entry.chain_name();
+            list.retain(|existing| existing.chain_name() != name);
+            list.insert(0, entry);
+        });
+    }
+
+    /// Appends `entry` at the back (lowest priority), replacing any entry with the same name.
+    pub(crate) fn push_named(&self, entry: Arc<D>) {
+        self.entries.update(|list| {
+            let name = entry.chain_name();
+            list.retain(|existing| existing.chain_name() != name);
+            list.push(entry);
+        });
+    }
+
+    /// Removes every entry named `name`; `true` if any was removed.
+    pub(crate) fn unregister_named(&self, name: &str) -> bool {
+        self.unregister(|existing| existing.chain_name() == name)
+    }
+}
+
 impl<D: ?Sized> ArcChain<D> {
     pub(crate) fn new(entries: impl IntoIterator<Item = Arc<D>>) -> Self {
         Self {

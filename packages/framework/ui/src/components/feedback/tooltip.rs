@@ -7,9 +7,7 @@
 #[cfg(feature = "overlays")]
 use nativeview_abi::{ColorRgba, InteractionEvent};
 #[cfg(feature = "overlays")]
-use nativeview_reactive::{
-    create_effect, on_cleanup, provide_context, spawn, untrack, StoredValue, Task,
-};
+use nativeview_reactive::{create_effect, on_cleanup, provide_context, untrack, StoredValue, Task};
 use nativeview_reactive::{try_use_context, Callback, LocalSignal, Signal};
 #[cfg(feature = "overlays")]
 use nativeview_tables::StylePatchExt;
@@ -31,7 +29,7 @@ use crate::components::interactive::{monotonic_now_ms, use_instance_id, Interact
 use crate::components::overlays::resolve_anchored_position;
 #[cfg(feature = "overlays")]
 use crate::components::tooltip_state::{
-    last_tooltip_close_ms, record_tooltip_close_ms, TooltipDelayAction, TooltipDelayState,
+    last_tooltip_close_ms, make_delay_action_callback, record_tooltip_close_ms, TooltipDelayState,
     DEFAULT_OPEN_DELAY_MS, HOVER_GRACE_MS,
 };
 #[cfg(feature = "overlays")]
@@ -231,47 +229,7 @@ pub fn Tooltip(
         }
     });
 
-    let apply_action = Callback::new(move |action: TooltipDelayAction| {
-        if let Some(task) = pending.with_mut(|slot| slot.take()) {
-            task.cancel();
-        }
-        let (delay_ms, opening) = match action {
-            TooltipDelayAction::OpenNow => {
-                let _ = set_open.try_call(true);
-                return;
-            }
-            TooltipDelayAction::CloseNow => {
-                let _ = set_open.try_call(false);
-                return;
-            }
-            TooltipDelayAction::CancelTimers => return,
-            TooltipDelayAction::ScheduleOpen(ms) => (ms, true),
-            TooltipDelayAction::ScheduleClose(ms) => (ms, false),
-        };
-        let task = spawn(async move {
-            nativeview_timer::sleep_ms(delay_ms).await;
-            let _ = pending.try_write(|slot| {
-                slot.take();
-            });
-            let fired = delay_state.try_write(|st| {
-                if opening {
-                    st.on_open_timer()
-                } else {
-                    st.on_close_timer()
-                }
-            });
-            match fired {
-                Ok(TooltipDelayAction::OpenNow) => {
-                    let _ = set_open.try_call(true);
-                }
-                Ok(TooltipDelayAction::CloseNow) => {
-                    let _ = set_open.try_call(false);
-                }
-                _ => {}
-            }
-        });
-        pending.with_mut(|slot| *slot = task);
-    });
+    let apply_action = make_delay_action_callback(pending, delay_state, set_open);
 
     let on_child_focus = Callback::new(move |()| {
         let act = delay_state.with_mut(|st| st.on_focus());

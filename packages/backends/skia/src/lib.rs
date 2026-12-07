@@ -364,11 +364,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     #[inline]
     pub fn plugin_epoch_of(&self, id: NodeId) -> u64 {
-        self.plugin_epochs
-            .get(id.index())
-            .copied()
-            .unwrap_or(0)
-            .max(self.base_plugin_epoch)
+        nativeview_compositor::resolve_plugin_epoch(&self.plugin_epochs, self.base_plugin_epoch, id)
     }
 
     /// Renders the retained [`CompositorScene`] (without plugin dispatch) onto a one-shot Skia

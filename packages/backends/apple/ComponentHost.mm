@@ -65,8 +65,8 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
 #if TARGET_OS_OSX
     {
       NvGestureSettings gs{};
-      const double dbl = [NSEvent doubleClickInterval];
-      if (dbl > 0.0) gs.double_tap_ms = static_cast<NvDurationMs>(std::lround(dbl * 1000.0));
+      const double dbl_ms = [NSEvent doubleClickInterval] * 1000.0;
+      if (dbl_ms > 0.0) gs.double_tap_ms = static_cast<NvDurationMs>(std::lround(dbl_ms));
       (void)_session.set_gesture_settings(&gs);
     }
 #endif

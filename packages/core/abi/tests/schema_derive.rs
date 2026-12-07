@@ -90,7 +90,11 @@ fn derive_nv_abi_handles_downstream_struct_union_and_signed_enum() {
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NvCoreAbi"));
-    assert_eq!(core.consts.len(), 82);
+    assert_eq!(core.consts.len(), 92);
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_LENGTH_TAG_EXT" && c.value == 0x02));
     assert!(core
         .consts
         .iter()
@@ -199,7 +203,11 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NvRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 88);
+    assert_eq!(rt.consts.len(), 91);
+    assert!(rt
+        .consts
+        .iter()
+        .any(|c| c.name == "NV_RUNTIME_FLAG_OVERLAY_SCROLLBARS" && c.value == 1 << 1));
     assert!(rt
         .consts
         .iter()

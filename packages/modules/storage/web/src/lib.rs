@@ -6,7 +6,7 @@
 pub mod codec;
 pub mod driver;
 #[cfg(target_arch = "wasm32")]
-mod js_storage;
+mod js;
 
 pub use codec::{
     decode_storage_key, decode_storage_value, encode_namespace_prefix, encode_scan_prefix,
@@ -14,7 +14,7 @@ pub use codec::{
 };
 pub use driver::{DriverError, KeyValueDriver, LocalStorageBackend, MemoryKeyValueDriver};
 #[cfg(target_arch = "wasm32")]
-pub use js_storage::BrowserLocalStorageDriver;
+pub use js::BrowserLocalStorageDriver;
 
 /// Browser storage backend: backed by `window.localStorage` on `wasm32`, and by an in-memory
 /// [`MemoryKeyValueDriver`] on native targets so host tests exercise the exact framing/codec path.
