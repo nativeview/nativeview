@@ -6,7 +6,9 @@
 
 use nativeview_abi::format_u32_ascii;
 use nativeview_backend_web::html::write_attr;
-use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nativeview_backend_web::{
+    WebBackend, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
+};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
 use nativeview_video::{
     validate_media_uri, ImageSampling, MediaUriSchemePolicy, VideoPlayer, VideoResizeMode,
@@ -46,6 +48,18 @@ const fn video_inline_css(fit: VideoResizeMode, sampling: ImageSampling) -> &'st
 ///   `js/host.js` binds the `<video>` element to its session and adopts matching SSR `src`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct VideoWebSystem;
+
+/// Registers [`VideoWebSystem`] into a [`WebTableRegistry`].
+#[inline]
+pub fn register_video_web_tables(registry: &mut WebTableRegistry) {
+    registry.register(VideoWebSystem);
+}
+
+/// Installs [`VideoWebSystem`] on a [`WebBackend`].
+#[inline]
+pub fn install_video_web(backend: &mut WebBackend) {
+    backend.register_table_system(VideoWebSystem);
+}
 
 impl VideoWebSystem {
     #[must_use]

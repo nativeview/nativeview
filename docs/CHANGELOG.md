@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Standalone `modules/webview` & `modules/video` Showcase Example Apps
+
+- **`packages/modules/webview/example/` (`nativeview-example-webview-showcase`) & `packages/modules/webview/web/`**:
+  - Added `register_webview_web_tables` and `install_webview_web` convenience installers to `nativeview-webview-web`.
+  - Shipped standalone pure-spec `[workspace]` Desktop Skia + Web/WASM showcase app built on `nativeview-view` (`view!`), `nativeview-ui` (100% `use_theme()` tokens, responsive `width_pct(100.0).max_width_px(760.0)`), and `nativeview-webview` (`DirectWebViewClient` `NV_MOD_WEB_VIEW_SERVICE_ID = 0x001B`: `capabilities`, `create_session`, `navigate` across safe `https://`/`about:blank` and blocked `javascript:alert(1)`/`file:///etc/passwd` surfacing exact `InvalidArg`, `load_html`, `go_back`/`go_forward`/`set_allows_back_forward`, `navigation_state`, `current_url`, `post_message`, async `evaluate_script` preserving exact `NvModStatus`, `close_session`, live `nv.web_view` `WebView` table mutation via `table_effect`, and `WebViewDirectEvent::read_direct` push events).
+  - Pure-spec desktop Skia runner (`src/main.rs` + `src/desktop.rs` with fallible `WebViewDesktopBridge::try_new() -> Result<Self, NvModStatus>`, `--headless-smoke` with cropped inspector-card pixel diffs, and `--screenshot`) plus Web/WASM mount (`src/web_mount.rs` + `web/index.html`) wiring real `WebWebView` Direct-FFI + `install_webview_web` (`<iframe>`) via `start_surface_app_with_mode` + `WebDirectState::teardown` + `WebHostDrainGuard`.
+  - Verified across native `tests/headless.rs` (incl. `install_webview_web` SSR `<iframe>` & XSS stripping), CPU-Skia `tests/skia.rs` + `--headless-smoke`, 0-warning native & `wasm32-unknown-unknown --features web` `clippy --all-targets -- -D warnings`, and live headless-Chrome `tests/wasm_browser.rs`.
+- **`packages/modules/video/example/` (`nativeview-example-video-showcase`) & `packages/modules/video/web/`**:
+  - Added `register_video_web_tables` and `install_video_web` convenience installers to `nativeview-video-web`.
+  - Shipped standalone pure-spec `[workspace]` Desktop Skia + Web/WASM showcase app built on `nativeview-view` (`view!`), `nativeview-ui` (100% `use_theme()` tokens, responsive `width_pct(100.0).max_width_px(760.0)`), and `nativeview-video` (`DirectVideoClient` `NV_MOD_VIDEO_SERVICE_ID = 0x001C`: `capabilities`, `create_session`, `set_source` across safe `https://` and blocked `javascript:`/`data:` surfacing exact `InvalidArg`, `play`, `pause`, `seek_ms`, `set_volume`, `set_muted`, `set_looping`, `set_playback_rate` incl. invalid `0.0`/`-1.0` -> `InvalidArg`, 48-byte POD `playback_state` snapshot, `close_session`, live `nv.video_player` `VideoPlayer` table mutation via `table_effect`, and `VideoEvent::read_direct` push events).
+  - Pure-spec desktop Skia runner (`src/main.rs` + `src/desktop.rs` with fallible `VideoDesktopBridge::try_new() -> Result<Self, NvModStatus>`, `--headless-smoke` with cropped inspector-card pixel diffs, and `--screenshot`) plus Web/WASM mount (`src/web_mount.rs` + `web/index.html`) wiring real `WebVideo` Direct-FFI + `install_video_web` (`<video>`) via `start_surface_app_with_mode` + `WebDirectState::teardown` + `WebHostDrainGuard`.
+  - Verified across native `tests/headless.rs` (incl. `install_video_web` SSR `<video>` & blocked URI stripping), CPU-Skia `tests/skia.rs` + `--headless-smoke`, 0-warning native & `wasm32-unknown-unknown --features web` `clippy --all-targets -- -D warnings`, and live headless-Chrome `tests/wasm_browser.rs`.
+
+---
+
 ## Wave 3.28: Dart & Flutter Leaves for `packages/modules/webview` and `packages/modules/video`
 
 - **`packages/modules/webview/{dart,flutter}` (`nativeview_webview_dart`, `nativeview_webview_flutter`)**:
