@@ -295,7 +295,7 @@ impl DocsSiteConfig {
 }
 
 /// Normalize a deployment base path (`""` for root, or `"/docs"` with no trailing slash).
-pub(crate) fn normalize_base_path(raw: &str) -> String {
+pub fn normalize_base_path(raw: &str) -> String {
     let trimmed = raw.trim().trim_matches('/');
     if trimmed.is_empty() {
         String::new()

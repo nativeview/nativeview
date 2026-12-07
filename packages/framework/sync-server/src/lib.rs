@@ -36,7 +36,8 @@ pub use projection::{
     HtmlDsdConfig, HtmlDsdProjection, NvWireProjection, ProjectionOutput, UiProjection,
 };
 pub use registry::{
-    PresenceSubscription, RoomRegistry, RoomUiEvent, SyncPresenceTickScratch, UiRoomSubscription,
+    current_epoch_ms, PresenceSubscription, RoomRegistry, RoomUiEvent, SyncPresenceTickScratch,
+    UiRoomSubscription,
 };
 pub use wire_server::ThinClientSelector;
 pub use wire_server::{

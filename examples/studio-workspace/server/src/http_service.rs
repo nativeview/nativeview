@@ -6,7 +6,7 @@ use core::future::Future;
 use core::pin::Pin;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use http::{Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
@@ -18,7 +18,7 @@ use nativeview_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, Serv
 use nativeview_sync::RoomId;
 use nativeview_sync_server::{
     HtmlDsdConfig, RoomRegistry, SyncLiveHttpConfig, SyncLiveHttpService, SyncWireServer,
-    UiHostPool, UiHostAppFactory,
+    UiHostPool, UiHostAppFactory, current_epoch_ms,
 };
 use nativeview_wire::{
     NvDevCertificate, WsUpgradeDecision, WsUpgradePolicy, ensure_crypto_provider, ws_http,
@@ -179,13 +179,6 @@ impl Service<Request<Incoming>> for StudioCompositeService {
     }
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(1)
-}
-
 fn make_studio_web_backend() -> WebBackend {
     let mut backend = WebBackend::new();
     register_web_systems(backend.table_registry_mut());
@@ -224,7 +217,7 @@ pub(crate) fn build_composite_service(
             let state = cx.state.clone();
             let title = req.title;
             let res = state.sync_wire.mutate_room_doc(state.room_id, |doc| {
-                let r1 = doc.set_lww(WORKSPACE_TITLE_KEY.state_key(), &title, now_ms())?;
+                let r1 = doc.set_lww(WORKSPACE_TITLE_KEY.state_key(), &title, current_epoch_ms())?;
                 let r2 = doc.pn_increment(SYNC_EDITS_COUNTER_KEY.state_key(), 1)?;
                 Ok(vec![r1, r2])
             });

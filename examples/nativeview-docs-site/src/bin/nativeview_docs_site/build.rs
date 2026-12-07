@@ -105,7 +105,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         ));
     }
 
-    let base_path = normalize_base_path(&opts.base_path);
+    let base_path = nativeview_docs::normalize_base_path(&opts.base_path);
     let site_url = opts.site_url.trim().trim_end_matches('/').to_string();
     let repo_root = find_workspace_root();
     let target_dir = resolve_target_dir(&repo_root, opts.target_dir.as_deref());
@@ -363,15 +363,6 @@ fn print_build_summary(out: &Path, s: &BuildSummary) {
             ),
             None => println!("  WASM: {} bytes ({:.1} KiB raw)", raw, raw as f64 / 1024.0),
         }
-    }
-}
-
-fn normalize_base_path(raw: &str) -> String {
-    let trimmed = raw.trim().trim_matches('/');
-    if trimmed.is_empty() {
-        String::new()
-    } else {
-        format!("/{trimmed}")
     }
 }
 

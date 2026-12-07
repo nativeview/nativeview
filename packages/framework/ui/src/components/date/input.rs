@@ -6,25 +6,8 @@
 //! zero timestamp/UTC/DST conversions, making DST and timezone off-by-one-day bugs
 //! impossible by construction.
 
+pub use nativeview_i18n::days_in_month;
 use nativeview_i18n::{CalendarDate, LocaleId, Weekday};
-
-/// Number of days in Gregorian `month` (`1..=12`) of `year`, accounting for leap years
-/// (including century rules: 2000 is a leap year, 1900 is not).
-#[inline]
-pub const fn days_in_month(year: i32, month: u8) -> u8 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 => {
-            if CalendarDate::is_leap_year(year) {
-                29
-            } else {
-                28
-            }
-        }
-        _ => 0,
-    }
-}
 
 /// Howard Hinnant's exact civil-to-days algorithm (`1970-01-01 == 0`).
 #[inline]

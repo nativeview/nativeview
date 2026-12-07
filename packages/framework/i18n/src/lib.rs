@@ -38,9 +38,9 @@ pub use format::{
 pub use format::{
     CalendarDate, CalendarTime, Currency, DateStyle, LocaleMetadata, MeasurementSystem, NameWidth,
     NumberFormatOptions, NumberStyle, RelativeUnit, RoundingMode, TimeStyle, Weekday,
-    effective_hour_cycle, first_day_of_week, format_currency, format_date, format_decimal,
-    format_integer, format_number, format_relative_time, format_time, locale_metadata,
-    ordered_weekdays,
+    days_in_month, effective_hour_cycle, first_day_of_week, format_currency, format_date,
+    format_decimal, format_integer, format_number, format_relative_time, format_time,
+    locale_metadata, ordered_weekdays,
 };
 pub use locale::{
     IconMirrorPolicy, LocaleDirection, LocaleId, UnicodeExtensions, UnicodeHourCycle,

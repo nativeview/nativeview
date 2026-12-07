@@ -16,8 +16,8 @@ use crate::backend::{I18nBackend, NativeI18nBackend};
 use crate::locale::LocaleId;
 
 pub use calendar::{
-    CalendarDate, CalendarTime, DateStyle, NameWidth, TimeStyle, Weekday, effective_hour_cycle,
-    ordered_weekdays,
+    CalendarDate, CalendarTime, DateStyle, NameWidth, TimeStyle, Weekday, days_in_month,
+    effective_hour_cycle, ordered_weekdays,
 };
 #[cfg(feature = "builtin-fallback")]
 pub use calendar::{month_name, weekday_name};

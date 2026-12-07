@@ -2,10 +2,10 @@
 //! and manual multiplayer sessions against `studio-sync-server`.
 
 use std::io::{self, BufRead as _, Write as _};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use nativeview_sync::{PeerId, RoomId, RoomStatus};
-use nativeview_sync_server::WireSyncTransport;
+use nativeview_sync_server::{WireSyncTransport, current_epoch_ms};
 use nativeview_sync_view::RoomHandle;
 use nativeview_wire::{NvWireClientConfig, NvWireTransportKind, NvWireUri, ReconnectConfig};
 
@@ -22,13 +22,6 @@ pub(crate) struct NativePeerArgs {
     pub room_name: String,
     pub peer_id: u64,
     pub peer_name: String,
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(1)
 }
 
 fn format_state_line(room: &RoomHandle) -> String {
@@ -107,7 +100,7 @@ pub(crate) async fn run_native_peer(args: NativePeerArgs) -> Result<(), String> 
 
     let connect_deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while tokio::time::Instant::now() < connect_deadline {
-        let _ = transport.pump(now_ms());
+        let _ = transport.pump(current_epoch_ms());
         if room.status() == RoomStatus::Connected {
             break;
         }
@@ -121,7 +114,7 @@ pub(crate) async fn run_native_peer(args: NativePeerArgs) -> Result<(), String> 
     }
     // Advertise initial presence metadata right after joining.
     let _ = room.set_local_meta(&meta);
-    let _ = transport.pump(now_ms());
+    let _ = transport.pump(current_epoch_ms());
 
     println!("PEER_READY peer_id={}", room.peer_id().0);
     let _ = io::stdout().flush();
@@ -144,7 +137,7 @@ pub(crate) async fn run_native_peer(args: NativePeerArgs) -> Result<(), String> 
     loop {
         tokio::select! {
             _ = pump_iv.tick() => {
-                let _ = transport.pump(now_ms());
+                let _ = transport.pump(current_epoch_ms());
             }
             line = cmd_rx.recv() => {
                 let Some(raw) = line else {
@@ -158,13 +151,13 @@ pub(crate) async fn run_native_peer(args: NativePeerArgs) -> Result<(), String> 
                     let owned = title.trim().to_owned();
                     let _ = room.set_lww(WORKSPACE_TITLE_KEY, &owned);
                     let _ = room.pn_increment(SYNC_EDITS_COUNTER_KEY.state_key(), 1);
-                    let _ = transport.pump(now_ms());
+                    let _ = transport.pump(current_epoch_ms());
                     println!("OK SET_TITLE");
                 } else if let Some(note) = cmd.strip_prefix("ADD_NOTE ") {
                     let owned = note.trim().to_owned();
                     let _ = room.rga_push(SHARED_NOTES_KEY, &owned);
                     let _ = room.pn_increment(SYNC_EDITS_COUNTER_KEY.state_key(), 1);
-                    let _ = transport.pump(now_ms());
+                    let _ = transport.pump(current_epoch_ms());
                     println!("OK ADD_NOTE");
                 } else if let Some(coords) = cmd.strip_prefix("SET_CURSOR ") {
                     let mut parts = coords.split_whitespace();
@@ -172,13 +165,13 @@ pub(crate) async fn run_native_peer(args: NativePeerArgs) -> Result<(), String> 
                         && let (Ok(x), Ok(y)) = (xs.parse::<f32>(), ys.parse::<f32>())
                     {
                         room.set_local_cursor(x, y);
-                        let _ = transport.pump(now_ms());
+                        let _ = transport.pump(current_epoch_ms());
                         println!("OK SET_CURSOR");
                     } else {
                         println!("ERR invalid SET_CURSOR args");
                     }
                 } else if cmd == "STATE" {
-                    let _ = transport.pump(now_ms());
+                    let _ = transport.pump(current_epoch_ms());
                     println!("{}", format_state_line(&room));
                 } else if cmd == "QUIT" {
                     println!("OK QUIT");
@@ -192,6 +185,6 @@ pub(crate) async fn run_native_peer(args: NativePeerArgs) -> Result<(), String> 
         }
     }
 
-    let _ = transport.disconnect_graceful(now_ms());
+    let _ = transport.disconnect_graceful(current_epoch_ms());
     Ok(())
 }

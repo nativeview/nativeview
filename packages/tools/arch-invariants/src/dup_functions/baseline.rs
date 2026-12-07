@@ -22,11 +22,8 @@ pub type BaselineEntry = &'static [(&'static str, &'static str)];
 /// a group is deduplicated; never add to it.
 #[rustfmt::skip]
 pub const BASELINE: &[BaselineEntry] = &[
-    &[("examples/nativeview-docs-site/src/bin/nativeview_docs_site/build.rs", "normalize_base_path"), ("packages/framework/docs/src/config.rs", "normalize_base_path"), ("packages/framework/server/src/config.rs", "normalize_prefix")],
     &[("examples/nativeview-docs-site/src/wasm/chrome.rs", "document"), ("packages/modules/tv/web/src/dom.rs", "document")],
-    &[("examples/studio-workspace/server/src/http_service.rs", "now_ms"), ("examples/studio-workspace/server/src/native_peer.rs", "now_ms"), ("packages/framework/sync-server/src/registry/encode.rs", "current_epoch_ms")],
-    &[("packages/core/codegen/templates/dart/abi_const.dart", "fromCode"), ("packages/core/codegen/templates/dart/runtime_abi.dart", "fromCode")],
-    &[("packages/framework/i18n/src/format/calendar.rs", "days_in_month"), ("packages/framework/ui/src/components/date/input.rs", "days_in_month")],
+    &[("packages/framework/docs/src/config.rs", "normalize_base_path"), ("packages/framework/server/src/config.rs", "normalize_prefix")],
     &[("packages/modules/clipboard/android/src/main/kotlin/io/github/nativeview/clipboard/AndroidClipboardHost.kt", "object::defaultMainExecutor"), ("packages/modules/filesystem/android/src/main/kotlin/io/github/nativeview/filesystem/AndroidFilesystemHost.kt", "object::defaultMainExecutor")],
 ];
 

@@ -31,7 +31,7 @@ use nativeview_reactive::{create_effect, on_cleanup, provide_context};
 use nativeview_router::view_ui::{use_route, RouterProvider};
 use nativeview_view::{component, ReactiveSurface, View};
 
-pub use config::{DocsNavSection, DocsSiteConfig};
+pub use config::{normalize_base_path, DocsNavSection, DocsSiteConfig};
 pub use hooks::{try_use_docs_state, DocsUiSignals, DocsUiSignalsStore};
 pub use registry::{
     default_component_registry, CustomPageRegistry, CustomPageRenderer, PlaygroundEntry,
