@@ -79,7 +79,7 @@ add_dependencies(nv_macos_shell_test
   nv_test_dylib_no_entry nv_test_dylib_no_surface nv_test_dylib_stateful nv_test_dylib_create_fail)
 add_test(NAME macos_shell_test COMMAND nv_macos_shell_test)
 
-foreach(_suite parity hit_test svg paint_components top_layer external_drag text_fit shortcuts blur conformance)
+foreach(_suite parity canvas_parity hit_test svg paint_components top_layer external_drag text_fit shortcuts blur conformance)
   add_executable(nv_macos_${_suite}_test tests/${_suite}.mm)
   target_compile_options(nv_macos_${_suite}_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
   target_link_libraries(nv_macos_${_suite}_test PRIVATE nv_test_macos_shell)
@@ -88,6 +88,7 @@ foreach(_suite parity hit_test svg paint_components top_layer external_drag text
 endforeach()
 target_link_libraries(nv_macos_conformance_test PRIVATE nv::host_test_support)
 target_link_libraries(nv_macos_parity_test PRIVATE nv::canvas_apple nv::canvas_cxx)
+target_link_libraries(nv_macos_canvas_parity_test PRIVATE nv::canvas_apple nv::canvas_cxx)
 target_link_libraries(nv_macos_svg_test PRIVATE nv::svg_apple nv::svg_cxx_fixture)
 target_link_libraries(nv_macos_top_layer_test PRIVATE nv::text_input_apple)
 target_link_libraries(nv_macos_shortcuts_test PRIVATE nv::text_input_apple)

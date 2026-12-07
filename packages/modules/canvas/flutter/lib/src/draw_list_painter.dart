@@ -77,6 +77,8 @@ final class _FlutterDrawListSink implements NvDrawListSink {
   Canvas? _canvas;
   Rect _localBounds = Rect.zero;
   bool _polyDrawn = false;
+  bool _polySingleDot = false;
+  double _polyDotRadius = 0.0;
 
   void bind(Canvas canvas, Rect localBounds) {
     _canvas = canvas;
@@ -86,6 +88,7 @@ final class _FlutterDrawListSink implements NvDrawListSink {
   void unbind() {
     _canvas = null;
     _polyDrawn = false;
+    _polySingleDot = false;
   }
 
   @override
@@ -138,7 +141,14 @@ final class _FlutterDrawListSink implements NvDrawListSink {
 
   @override
   void onStrokePolylineStart(int count, double width, int color) {
-    _polyDrawn = count >= 2 && width > 0.0 && ((color >>> 24) & 0xFF) > 0;
+    final bool visible = width > 0.0 && ((color >>> 24) & 0xFF) > 0;
+    _polySingleDot = count == 1 && visible;
+    _polyDrawn = count >= 2 && visible;
+    if (_polySingleDot) {
+      _fillPaint.color = nvColor(color);
+      _polyDotRadius = math.max(width * 0.5, 0.5);
+      return;
+    }
     if (!_polyDrawn) {
       return;
     }
@@ -150,6 +160,12 @@ final class _FlutterDrawListSink implements NvDrawListSink {
 
   @override
   void onStrokePolylinePoint(int index, double x, double y) {
+    if (_polySingleDot) {
+      if (index == 0) {
+        _canvas!.drawCircle(Offset(x, y), _polyDotRadius, _fillPaint);
+      }
+      return;
+    }
     if (!_polyDrawn) {
       return;
     }
@@ -165,6 +181,7 @@ final class _FlutterDrawListSink implements NvDrawListSink {
     if (_polyDrawn) {
       _canvas!.drawPath(_polylinePath, _strokePaint);
     }
+    _polySingleDot = false;
   }
 
   @override

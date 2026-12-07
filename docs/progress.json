@@ -607,7 +607,7 @@
       {
         "id": "canvas",
         "category": "graphics",
-        "level": "L1",
+        "level": "L2",
         "direct_spec": false,
         "leaves": {
           "android": "verified",
@@ -623,9 +623,9 @@
           "windows": "cross-verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Standalone nv.canvas NvTable + CanvasPainter with flat-word DrawList (nv.res.draw_list, DRAW_LIST_CODEC_DESC), unified MAX_CLIP_DEPTH = 64, SkiaCanvasSink picture-cache recording (nativeview-canvas-skia, 0-alloc guards + benches), Canvas2D web renderer (nativeview-canvas-web), GTK4/Qt/Windows PaintComponent plugins (nv::canvas_{gtk,qt,windows}), and generated decoders in all host languages.",
+        "summary": "Standalone nv.canvas NvTable + CanvasPainter with flat-word DrawList (nv.res.draw_list, DRAW_LIST_CODEC_DESC), unified MAX_CLIP_DEPTH = 64, SkiaCanvasSink picture-cache recording (nativeview-canvas-skia, 0-alloc guards + benches), Canvas2D web renderer (nativeview-canvas-web), GTK4/Qt/Windows PaintComponent plugins (nv::canvas_{gtk,qt,windows}), generated decoders in all host languages, and canonical 96x96 11-op cross-host visual parity matrix verified across Skia (nativeview-golden), Apple CoreGraphics (macos_canvas_parity_test), and Flutter Canvas.",
         "gaps": [
-          "Standalone canvas example app and full cross-host visual parity matrix remain open."
+          "Standalone canvas example app remains open."
         ]
       },
       {

@@ -13,6 +13,7 @@ nativeview-store = { workspace = true }
 skia-safe = { workspace = true }
 
 [dev-dependencies]
+nativeview-golden = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-engine = { workspace = true }
 nativeview-tables = { workspace = true }

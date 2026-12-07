@@ -3279,6 +3279,7 @@ dependencies = [
  "nativeview-backend-skia",
  "nativeview-canvas",
  "nativeview-engine",
+ "nativeview-golden",
  "nativeview-store",
  "nativeview-tables",
  "nativeview-test-support",

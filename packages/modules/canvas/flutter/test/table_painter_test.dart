@@ -273,7 +273,7 @@ void main() {
       final none = await rasterize(100, 100, (c) => scenePainter.paint(c, _canvasScene(resourceId: 7), Offset.zero));
       expect(pixelAt(none, 100, 30, 30).$4, 0, reason: 'no resource view: nothing painted');
 
-      final foreign = InMemorySceneResources({7: (imageSrcResourceKind, payload)});
+      final foreign = InMemorySceneResources({7: (constId('nv.res.image_src'), payload)});
       final rejected = await rasterize(
         100,
         100,
@@ -288,6 +288,45 @@ void main() {
       );
       expect(pixelAt(bare, 100, 30, 30).$4, 0, reason: 'bare NvScenePainter has zero built-in canvas knowledge');
       scenePainter.dispose();
+    });
+
+    test('matches canonical 96x96 cross-host visual parity matrix (Skia / Apple CG / Flutter)', () async {
+      final bytes = (_DrawListEncoder()
+            ..clear(packRgba(10, 20, 30, 255))
+            ..fillRect(4, 4, 24, 24, packRgba(220, 38, 38, 255))
+            ..fillRoundedRect(34, 4, 24, 24, 6, packRgba(16, 185, 129, 255))
+            ..fillCircle(76, 16, 10, packRgba(37, 99, 235, 255))
+            ..strokeLine(4, 42, 92, 42, 4, packRgba(245, 158, 11, 255))
+            ..strokePolyline(const <(double, double)>[(6, 62), (48, 52), (90, 62)], 4, packRgba(236, 72, 153, 255))
+            ..strokePolyline(const <(double, double)>[(84, 80)], 6, packRgba(251, 146, 60, 255))
+            ..clipRect(10, 70, 30, 20)
+            ..fillRect(0, 70, 70, 20, packRgba(255, 255, 255, 255))
+            ..restoreClip()
+            ..fillRect(52, 74, 16, 12, packRgba(56, 189, 248, 255)))
+          .finish();
+
+      expect(bytes.length, 62 * 4);
+      final painter = NvDrawListPainter();
+      final rgba = await rasterize(96, 96, (Canvas canvas) {
+        final res = painter.paint(canvas, const Rect.fromLTWH(0, 0, 96, 96), bytes);
+        expect(res.isOk, isTrue);
+        expect(res.opCount, 11);
+      });
+
+      expect(pixelAt(rgba, 96, 2, 2), (10, 20, 30, 255));
+      expect(pixelAt(rgba, 96, 16, 16), (220, 38, 38, 255));
+      expect(pixelAt(rgba, 96, 46, 16), (16, 185, 129, 255));
+      expect(pixelAt(rgba, 96, 34, 4), (10, 20, 30, 255));
+      expect(pixelAt(rgba, 96, 76, 16), (37, 99, 235, 255));
+      expect(pixelAt(rgba, 96, 48, 42), (245, 158, 11, 255));
+      final (pr, _, pb, pa) = pixelAt(rgba, 96, 48, 52);
+      expect(pr, greaterThan(200));
+      expect(pb, greaterThan(120));
+      expect(pa, 255);
+      expect(pixelAt(rgba, 96, 84, 80), (251, 146, 60, 255));
+      expect(pixelAt(rgba, 96, 25, 80), (255, 255, 255, 255));
+      expect(pixelAt(rgba, 96, 50, 80), (10, 20, 30, 255));
+      expect(pixelAt(rgba, 96, 60, 80), (56, 189, 248, 255));
     });
   });
 }
