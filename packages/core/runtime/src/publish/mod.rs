@@ -226,6 +226,8 @@ impl SurfaceState {
         resources: PublishedResources,
         changes: &ChangeSet,
         laid_out: bool,
+        layout_flags: u32,
+        now_ms: Option<u64>,
     ) {
         let Some(scene) = self.scene.as_mut() else {
             self.needs_publish = false;
@@ -233,10 +235,13 @@ impl SurfaceState {
         };
         let t_pub = Timer::start();
         self.delta.record(store, changes, scene, laid_out);
-        if laid_out {
-            let now_ms = self.tick_hooks.last_now_ms().unwrap_or(0);
+        if laid_out && !self.tick_hooks.is_empty() {
+            let eff_now_ms = now_ms
+                .or_else(|| self.tick_hooks.last_now_ms())
+                .unwrap_or(0);
+            let (rects, box_kinds) = self.delta.prepare_layout_box_kinds(store, scene);
             self.tick_hooks
-                .notify_layout(store, &self.delta.rects, &self.delta.box_kinds, now_ms);
+                .notify_layout(store, rects, box_kinds, layout_flags, eff_now_ms);
         }
         self.tick_hooks
             .collect_publish_overrides(&mut self.publish_overrides);

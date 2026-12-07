@@ -4,7 +4,7 @@
 use nativeview_abi::table::{effect, NvTableView};
 use nativeview_abi::{
     EventBatchBuf, FrameId, NodeId, NvHostEventBatchBuilder, NvLayoutRect, NvNodeRow,
-    NvOverlayItem, NvRuntimeMetrics, NvSceneView, NvScrollOffset,
+    NvOverlayItem, NvRuntimeMetrics, NvSceneView, NvScrollOffset, NV_LAYOUT_FLAG_SCROLL_ONLY,
 };
 use nativeview_engine::LayoutRect;
 use nativeview_layout::{DynLayoutEngine, LaidOutScene};
@@ -306,7 +306,7 @@ impl RuntimeInner {
         )
     }
 
-    pub(crate) fn commit_and_publish(&mut self, has_changes: bool) {
+    pub(crate) fn commit_and_publish(&mut self, has_changes: bool, now_ms: Option<u64>) {
         let (store, resources, state) = self.split_store_and_state();
         if state.scene.is_none() {
             state.frame_id = state.frame_id.next();
@@ -325,14 +325,25 @@ impl RuntimeInner {
             std::mem::take(&mut state.empty_changes)
         };
         let t_lay = Timer::start();
-        let laid_out = state
+        let outcome = state
             .scene
             .as_mut()
             .expect("checked scene.is_some()")
-            .commit_frame(store, &changes)
-            .layout_ran;
+            .commit_frame(store, &changes);
         state.metrics.layout_us = t_lay.elapsed_us();
-        state.publish_scene(store, resources, &changes, laid_out);
+        let layout_flags = if outcome.scroll_only_anchor_update {
+            NV_LAYOUT_FLAG_SCROLL_ONLY
+        } else {
+            0
+        };
+        state.publish_scene(
+            store,
+            resources,
+            &changes,
+            outcome.layout_ran,
+            layout_flags,
+            now_ms,
+        );
         if has_changes {
             state.merged_changes = changes;
         } else {
@@ -439,7 +450,7 @@ impl RuntimeInner {
         let layout_invalidated = self.state.intrinsic_size_dirty
             || (has_changes && changes_affect_layout(&self.state.merged_changes));
         self.state.intrinsic_size_dirty = false;
-        self.commit_and_publish(has_changes);
+        self.commit_and_publish(has_changes, None);
         let needs_wake = has_changes
             && (!self.state.tick_hooks.next_demand(now_ms).is_idle()
                 || self.state.tick_hooks.has_pending_wakes());
@@ -494,7 +505,7 @@ impl RuntimeInner {
             now_ms,
         );
         self.state.needs_publish = true;
-        self.commit_and_publish(true);
+        self.commit_and_publish(true, None);
         Ok(())
     }
 }

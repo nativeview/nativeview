@@ -7,7 +7,8 @@ use nativeview_abi::table::NvTableView;
 use nativeview_abi::{
     slab_ptr, ColorRgba, NodeId, NvBufferSlice, NvCommitView, NvLayoutRect, NvNodeRow,
     NvPublishOverride, NvRuntimeHandle, NvRuntimeStatus, NvTickHookVtable, NvTickOutcome,
-    NV_SETTLED_RECT, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
+    NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_RECT, NV_SETTLED_RECT, NV_SETTLED_TRANSFORM,
+    NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
 use nativeview_engine::{
     FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand, TickHookId, TickPriority,
@@ -60,7 +61,15 @@ unsafe extern "C" fn emit_publish_override(sink_ctx: *mut c_void, ov: *const NvP
     let out = unsafe { &mut *(sink_ctx.cast::<ScenePublishOverrides>()) };
     // SAFETY: Non-null `ov` points to a readable `NvPublishOverride`.
     let raw = unsafe { *ov };
-    let mask = (raw.mask & 0x7F) as u8;
+    let mut mask = (raw.mask & NV_OVERRIDE_ALL_MASK) as u8;
+    let rect_valid = (mask & NV_OVERRIDE_RECT as u8) != 0
+        && raw.rect_x.is_finite()
+        && raw.rect_y.is_finite()
+        && raw.rect_width.is_finite()
+        && raw.rect_height.is_finite();
+    if (mask & NV_OVERRIDE_RECT as u8) != 0 && !rect_valid {
+        mask &= !(NV_OVERRIDE_RECT as u8);
+    }
     if raw.node_id.is_null() || mask == 0 {
         return;
     }
@@ -82,10 +91,10 @@ unsafe extern "C" fn emit_publish_override(sink_ctx: *mut c_void, ov: *const NvP
             origin_y: raw.origin_y,
         },
         rect: NvLayoutRect {
-            x: raw.rect_x,
-            y: raw.rect_y,
-            width: raw.rect_width,
-            height: raw.rect_height,
+            x: if rect_valid { raw.rect_x } else { 0.0 },
+            y: if rect_valid { raw.rect_y } else { 0.0 },
+            width: if rect_valid { raw.rect_width.max(0.0) } else { 0.0 },
+            height: if rect_valid { raw.rect_height.max(0.0) } else { 0.0 },
         },
     });
 }
@@ -188,6 +197,7 @@ impl FrameTickHook for CAbiTickHook {
         _store: &NodeStore,
         rects: &[NvLayoutRect],
         box_kinds: &[u8],
+        flags: u32,
     ) -> TickDemand {
         let Some(f) = self.vtable.on_layout else {
             return TickDemand::Idle;
@@ -201,6 +211,7 @@ impl FrameTickHook for CAbiTickHook {
                 slab_ptr(rects),
                 slab_ptr(box_kinds),
                 cap,
+                flags,
                 &raw mut next_ms,
             )
         };
@@ -287,13 +298,16 @@ pub(super) unsafe extern "C" fn rt_add_tick_hook(
         if hook.is_null() || !hook.is_aligned() {
             return Err(RuntimeError::InvalidArg("null or misaligned NvTickHookVtable"));
         }
-        // SAFETY: Non-null, aligned `hook` points to a readable `NvTickHookVtable`.
-        let vtable = unsafe { hook.read() };
-        if vtable.struct_size as usize != core::mem::size_of::<NvTickHookVtable>() {
+        // Read `struct_size` first so shorter/older vtables never trigger an OOB read.
+        // SAFETY: Non-null, aligned `hook` points to at least its leading `u32` `struct_size` field.
+        let struct_size = unsafe { hook.cast::<u32>().read() } as usize;
+        if struct_size != core::mem::size_of::<NvTickHookVtable>() {
             return Err(RuntimeError::InvalidArg(
                 "NvTickHookVtable::struct_size mismatch",
             ));
         }
+        // SAFETY: Verified `struct_size == size_of::<NvTickHookVtable>()` and alignment above.
+        let vtable = unsafe { hook.read() };
         if vtable.tick.is_none() {
             return Err(RuntimeError::InvalidArg(
                 "NvTickHookVtable::tick callback is required",

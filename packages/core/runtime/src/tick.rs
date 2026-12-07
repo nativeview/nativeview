@@ -78,9 +78,12 @@ impl SurfaceRuntime {
             }
             if !seed.created.is_empty() {
                 extra_demand = extra_demand.merge(hook.on_commit(store, &seed).normalize());
-                if !state.delta.rects.is_empty() {
+                if !state.delta.rects.is_empty()
+                    && let Some(scene) = state.scene.as_ref()
+                {
+                    let (rects, box_kinds) = state.delta.prepare_layout_box_kinds(store, scene);
                     extra_demand = extra_demand.merge(
-                        hook.on_layout(store, &state.delta.rects, &state.delta.box_kinds)
+                        hook.on_layout(store, rects, box_kinds, 0)
                             .normalize(),
                     );
                 }
@@ -497,7 +500,7 @@ impl RuntimeInner {
                 false
             }
         } else if has_changes || self.state.needs_publish {
-            self.commit_and_publish(has_changes);
+            self.commit_and_publish(has_changes, Some(now_ms));
             true
         } else {
             false

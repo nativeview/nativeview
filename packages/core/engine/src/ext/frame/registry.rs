@@ -526,17 +526,19 @@ impl FrameTickRegistry {
         self.notify_all_sticky(now_ms, |h| h.on_commit(store, changes));
     }
 
-    /// Notifies every live hook of fresh post-layout `rects` and `box_kinds` immediately before
-    /// `collect_publish_overrides`, merging any resulting demand sticky into the schedule (0-alloc).
+    /// Notifies every live hook of fresh post-layout `rects`, effective laid-out `box_kinds`, and
+    /// `flags` (`NV_LAYOUT_FLAG_*`) immediately before `collect_publish_overrides`, merging any
+    /// resulting demand sticky into the schedule (0-alloc).
     #[inline]
     pub fn notify_layout(
         &mut self,
         store: &NodeStore,
         rects: &[NvLayoutRect],
         box_kinds: &[u8],
+        flags: u32,
         now_ms: u64,
     ) {
-        self.notify_all_sticky(now_ms, |h| h.on_layout(store, rects, box_kinds));
+        self.notify_all_sticky(now_ms, |h| h.on_layout(store, rects, box_kinds, flags));
     }
 
     /// Returns `true` if any live hook is due at `now_ms` (O(1) fast path when idle or waiting

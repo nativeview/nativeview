@@ -106,6 +106,22 @@ impl ScalarAnim {
         }
     }
 
+    /// Shifts current and target values synchronously by finite `delta` without resetting elapsed
+    /// progress, delay, or spring velocity (used on scroll-only anchor updates).
+    #[inline]
+    pub(crate) fn shift_by(&mut self, delta: f32) {
+        if !(delta.is_finite() && delta != 0.0) {
+            return;
+        }
+        match &mut self.kind {
+            ScalarKind::Spring { state, .. } => {
+                state.value += delta;
+                state.target += delta;
+            }
+            ScalarKind::Timed { timer } => timer.shift_by(delta),
+        }
+    }
+
     /// Advances by `dt_s`; returns `(settled, visible_value_changed)`.
     pub(crate) fn step(&mut self, dt_s: f32, pref: MotionPreference) -> (bool, bool) {
         match &mut self.kind {

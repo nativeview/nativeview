@@ -43,6 +43,13 @@ abi_consts! {
     pub const NV_OVERRIDE_RECT: u32 = 1 << 6;
     /// `NvPublishOverride::mask`: bitmask of every `Visual` override channel.
     pub const NV_OVERRIDE_VISUAL_MASK: u32 = 0x0F;
+    /// `NvPublishOverride::mask`: bitmask of every defined override channel.
+    pub const NV_OVERRIDE_ALL_MASK: u32 = 0x7F;
+
+    /// `NvTickHookLayoutFn::flags`: layout notification came solely from a scroll-triggered
+    /// in-tree anchor update; hooks should shift geometry synchronously without launching new
+    /// transitions.
+    pub const NV_LAYOUT_FLAG_SCROLL_ONLY: u32 = 1 << 0;
 
     /// `NvEmitSettledOverrideFn` settled-channel bit: `Visual` override settled/cancelled.
     pub const NV_SETTLED_VISUAL: u32 = 1 << 0;
@@ -172,13 +179,18 @@ abi_callbacks! {
         out_next_ms: *mut u32,
     ) -> u32;
 
-    /// Delivers post-layout absolute rects and effective `box_kinds` (`node_capacity` entries each)
-    /// to a C-ABI tick hook after layout and before `collect_publish_overrides`.
+    /// Delivers post-layout absolute rects and effective laid-out `box_kinds` (`node_capacity`
+    /// entries each: `NV_BOX_KIND_BOX` only when effectively visible and laid out,
+    /// `NV_BOX_KIND_CONTENTS` for `display: contents`, `NV_BOX_KIND_NONE` when hidden, inside a
+    /// `Display::None` ancestor / closed `Overlay`, or unlaid-out) plus `flags`
+    /// (`NV_LAYOUT_FLAG_*`) to a C-ABI tick hook after layout and before
+    /// `collect_publish_overrides`.
     pub type NvTickHookLayoutFn = unsafe extern "C" fn(
         ctx: *mut c_void,
         rects: *const NvLayoutRect,
         box_kinds: *const u8,
         node_capacity: u32,
+        flags: u32,
         out_next_ms: *mut u32,
     ) -> u32;
 

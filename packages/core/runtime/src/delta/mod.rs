@@ -42,6 +42,10 @@ pub(crate) struct SceneDelta {
     locals: Vec<NvLayoutRect>,
     /// Published `NV_BOX_KIND_*` per node slot (the `box_kinds` scene fact).
     pub(crate) box_kinds: Vec<u8>,
+    /// Reusable effective laid-out visibility slab passed to `FrameTickHook::on_layout`
+    /// (`NV_BOX_KIND_BOX` only when effectively visible and laid out; `NV_BOX_KIND_NONE` when
+    /// hidden, inside a `Display::None` ancestor / closed `Overlay`, detached, or unlaid-out).
+    layout_box_kinds: Vec<u8>,
     /// The top-layer roots hoisted by the last recorded frame, and this frame's (reused).
     hoisted: Vec<NodeId>,
     hoisted_next: Vec<NodeId>,
@@ -91,6 +95,7 @@ impl SceneDelta {
         self.rects.clear();
         self.locals.clear();
         self.box_kinds.clear();
+        self.layout_box_kinds.clear();
         self.kind_epochs = None;
         self.rects_hydrated = false;
         self.rects_epoch = self.rects_epoch.wrapping_add(1).max(1);
@@ -186,6 +191,9 @@ impl SceneDelta {
                 || same_bits(&prev, &default_rect) != same_bits(&next, &default_rect);
             if origin_or_presence_changed {
                 self.update_children_through_contents(store, scene, id);
+                if scene.layout_of(id).is_none() {
+                    self.clear_unlaid_descendants(store, scene, id);
+                }
             }
         }
         for &id in changes
@@ -205,6 +213,7 @@ impl SceneDelta {
         for i in 0..self.top_layer_changed.len() {
             let id = self.top_layer_changed[i];
             self.update_rect_slot(store, scene, id.index());
+            self.clear_unlaid_descendants(store, scene, id);
         }
         if let Some(paras) = paragraphs {
             for &id in paras
@@ -482,6 +491,47 @@ impl SceneDelta {
             }
         }
         self.inherit_roots = roots;
+    }
+
+    /// Builds the effective laid-out `NV_BOX_KIND_*` slab for `FrameTickHook::on_layout` in
+    /// O(visible nodes) with 0 heap allocations once warm: `NV_BOX_KIND_BOX` iff `id` is connected,
+    /// has no `Display::None` or closed `Overlay` ancestor, has own kind `NV_BOX_KIND_BOX`, and
+    /// produced a live layout rect (`scene.layout_of(id).is_some()`).
+    pub(crate) fn prepare_layout_box_kinds(
+        &mut self,
+        store: &NodeStore,
+        scene: &LaidOutScene<DynLayoutEngine>,
+    ) -> (&[NvLayoutRect], &[u8]) {
+        let cap = self.rects.len();
+        self.layout_box_kinds.resize(cap, NV_BOX_KIND_NONE);
+        self.layout_box_kinds.fill(NV_BOX_KIND_NONE);
+        if cap <= NodeId::ROOT.index()
+            || !store.is_live(NodeId::ROOT)
+            || scene.style_cascade().effective_box(store, NodeId::ROOT).is_none()
+        {
+            return (&self.rects, &self.layout_box_kinds);
+        }
+        self.inherit_stack.clear();
+        self.inherit_stack.push(NodeId::ROOT);
+        while let Some(id) = self.inherit_stack.pop() {
+            let idx = id.index();
+            if idx >= cap || !store.is_live(id) || store.is_inline(id) {
+                continue;
+            }
+            let kind = self.box_kinds.get(idx).copied().unwrap_or(NV_BOX_KIND_NONE);
+            if kind == NV_BOX_KIND_NONE {
+                continue;
+            }
+            if kind == NV_BOX_KIND_CONTENTS {
+                self.layout_box_kinds[idx] = NV_BOX_KIND_CONTENTS;
+            } else if scene.layout_of(id).is_some() {
+                self.layout_box_kinds[idx] = NV_BOX_KIND_BOX;
+            }
+            if !store.is_inline_context_root(id) {
+                self.inherit_stack.extend_from_slice(store.children(id));
+            }
+        }
+        (&self.rects, &self.layout_box_kinds)
     }
 
     /// Marks live non-inline node `id` content-dirty on the current frame (zero allocations).

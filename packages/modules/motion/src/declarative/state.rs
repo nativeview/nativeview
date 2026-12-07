@@ -478,17 +478,23 @@ impl NodeMotionState {
                 }
             }
         }
-        let mut rect_settled = any_rect_finished && !self.has_rect_anim();
+        let rect_settled = any_rect_finished && !self.has_rect_anim();
 
         if let Some(exit_pose) = self.pending_exit_hold
             && !self.has_active()
         {
-            self.exit_hold = Some(pose_to_override(self.id, exit_pose));
+            let hold = pose_to_override(self.id, exit_pose);
+            self.exit_hold = Some(hold);
             self.pending_exit_hold = None;
-            visual_settled = false;
-            text_settled = false;
-            tf_settled = false;
-            rect_settled = false;
+            if hold.has_visual() {
+                visual_settled = false;
+            }
+            if hold.has_text_color() {
+                text_settled = false;
+            }
+            if hold.has_transform() {
+                tf_settled = false;
+            }
             any_moved = true;
         }
 

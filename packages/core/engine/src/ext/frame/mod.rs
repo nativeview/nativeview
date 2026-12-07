@@ -205,15 +205,19 @@ pub trait FrameTickHook: Send {
     /// rects (including in-tree anchor resolution) and immediately before
     /// [`Self::collect_publish_overrides`].
     ///
-    /// `rects` and `box_kinds` are indexed by node slot (`0..store.capacity()`), matching
-    /// `NvSceneView::rects` and the `box_kinds` scene fact. Returning a non-idle [`TickDemand`]
-    /// arms the hook for subsequent frames without running per-frame layout.
+    /// `rects` and `box_kinds` are indexed by node slot (`0..store.capacity()`), where `box_kinds`
+    /// carries effective laid-out visibility (`NV_BOX_KIND_BOX` only for visible laid-out boxes;
+    /// `NV_BOX_KIND_NONE` for hidden/unlaid-out nodes and descendants of `Display::None` ancestors
+    /// or closed overlays; `NV_BOX_KIND_CONTENTS` for `display: contents`). `flags` carries
+    /// `NV_LAYOUT_FLAG_*` bits (e.g. `NV_LAYOUT_FLAG_SCROLL_ONLY`). Returning a non-idle
+    /// [`TickDemand`] arms the hook for subsequent frames without running per-frame layout.
     #[inline]
     fn on_layout(
         &mut self,
         _store: &NodeStore,
         _rects: &[NvLayoutRect],
         _box_kinds: &[u8],
+        _flags: u32,
     ) -> TickDemand {
         TickDemand::Idle
     }

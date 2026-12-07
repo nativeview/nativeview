@@ -1,5 +1,6 @@
 //! Zero-allocation C-ABI entry points for [`DeclarativeMotionTickHook`] (`on_commit_view`,
-//! `tick_detached`, `collect_publish_overrides_c`).
+//! `tick_detached`, `collect_publish_overrides_c`; post-layout `on_layout_view` lives in
+//! `layout.rs`).
 
 use core::ffi::c_void;
 

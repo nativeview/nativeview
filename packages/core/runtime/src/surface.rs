@@ -373,7 +373,7 @@ impl SurfaceRuntime {
             let mut full = ChangeSet::default();
             full.created.extend(store.live_nodes());
             let laid_out = scene.commit_frame(store, &full).layout_ran;
-            state.publish_scene(store, resources, &full, laid_out);
+            state.publish_scene(store, resources, &full, laid_out, 0, None);
             Ok(())
         })?;
         self.core.intrinsic_size.notify();

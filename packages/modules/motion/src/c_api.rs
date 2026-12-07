@@ -73,6 +73,7 @@ unsafe extern "C" fn hook_on_layout(
     rects: *const NvLayoutRect,
     box_kinds: *const u8,
     node_capacity: u32,
+    flags: u32,
     out_next_ms: *mut u32,
 ) -> u32 {
     catch_unwind(AssertUnwindSafe(|| {
@@ -82,7 +83,7 @@ unsafe extern "C" fn hook_on_layout(
         // SAFETY: `ctx` is uniquely owned by the runtime for this synchronous `on_layout` callback.
         let hook = unsafe { &mut *(ctx.cast::<DeclarativeMotionTickHook>()) };
         // SAFETY: Runtime guarantees `rects` and `box_kinds` cover `node_capacity` entries for this call.
-        let demand = unsafe { hook.on_layout_view(rects, box_kinds, node_capacity) };
+        let demand = unsafe { hook.on_layout_view(rects, box_kinds, node_capacity, flags) };
         encode_demand(demand, out_next_ms)
     }))
     .unwrap_or_else(|_| write_idle_ms(out_next_ms))

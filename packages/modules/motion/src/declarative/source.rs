@@ -112,7 +112,8 @@ unsafe fn slice_from_raw<'a, T>(ptr: *const T, len: u32) -> &'a [T] {
 }
 
 impl<'a> CommitViewSource<'a> {
-    /// Borrows `commit` and locates the 4 published table views in O(table_count) with 0 allocs.
+    /// Borrows `commit` and locates the 5 published table views (`Visual`, `Typography`,
+    /// `Transform`, `Responsive`, `Motion`) in O(table_count) with 0 allocs.
     ///
     /// # Safety
     /// All non-null pointers inside `commit` must remain valid for `'a`.

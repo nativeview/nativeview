@@ -2,8 +2,9 @@
 //! `SurfaceRuntime` publish-time overrides.
 //!
 //! Reads declarative [`Motion`] (`nv.motion`) transitions directly from `NodeStore`, interpolates
-//! `Visual` (`background`, `border_color`, `border_radius`, `opacity`), `Typography::color`, and
-//! `Transform` (`Transform2D`) across 60/120 Hz frames without mutating `NodeStore`, preserves
+//! `Visual` (`background`, `border_color`, `border_radius`, `opacity`), `Typography::color`,
+//! `Transform` (`Transform2D`), and post-layout anchored geometry `(x, y, width, height)`
+//! (`OVERRIDE_RECT`) across 60/120 Hz frames without mutating `NodeStore`, preserves
 //! live spring velocity on mid-flight interruption/retargeting, honors `prefers-reduced-motion`,
 //! sleeps at `TickDemand::Idle` once settled, and performs zero heap allocations in steady state.
 
@@ -33,8 +34,8 @@ use state::{MotionCommand, NodeMotionState, SharedMotionControl};
 pub use state::{DeclarativeMotionHandle, MotionPose};
 
 /// Zero-allocation declarative `nv.motion` [`FrameTickHook`] driving smooth 60/120 Hz visual,
-/// transform, and text-color transitions through `SurfaceRuntime` publish-time `NvSceneView`
-/// overrides.
+/// transform, text-color, and post-layout anchored geometry transitions through `SurfaceRuntime`
+/// publish-time `NvSceneView` overrides.
 pub struct DeclarativeMotionTickHook {
     shared: Arc<SharedMotionControl>,
     slots: Vec<Option<NodeMotionState>>,
@@ -529,8 +530,9 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         _store: &NodeStore,
         rects: &[NvLayoutRect],
         box_kinds: &[u8],
+        flags: u32,
     ) -> TickDemand {
-        self.sync_layout_rects(rects, box_kinds)
+        self.sync_layout_rects(rects, box_kinds, flags)
     }
 
     fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, _now_ms: u64) -> TickDemand {

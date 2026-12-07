@@ -123,7 +123,7 @@ inline InstallDeclarativeHookFn resolve_install_fn(const char* explicit_lib_path
 /// Installs `DeclarativeMotionTickHook` on `(api, handle)`.
 ///
 /// Validates `api->abi_version` and `api->struct_size` before reading `api->add_tick_hook`.
-/// Returns `NV_RUNTIME_OK` (`0`) on success, `NV_RUNTIME_UNSUPPORTED` on pre-v17 vtables,
+/// Returns `NV_RUNTIME_OK` (`0`) on success, `NV_RUNTIME_UNSUPPORTED` on pre-v18 vtables,
 /// `NV_RUNTIME_NOT_FOUND` if `libnv_motion` is not present, or any error from `api->add_tick_hook`.
 inline int32_t install_declarative_hook(
     const NvRuntimeApi* api,

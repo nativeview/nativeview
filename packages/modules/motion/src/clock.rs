@@ -92,6 +92,17 @@ impl TimedTransition {
         self.value = self.to;
     }
 
+    /// Translates endpoints and current value synchronously by finite `delta` without restarting
+    /// elapsed progress (used when a scroll-only update moves an anchor's coordinate frame).
+    #[inline]
+    pub fn shift_by(&mut self, delta: f32) {
+        if delta.is_finite() && delta != 0.0 {
+            self.from += delta;
+            self.to += delta;
+            self.value += delta;
+        }
+    }
+
     /// Advances by `dt_s` seconds under `preference`, returning `true` when settled.
     pub fn step(&mut self, dt_s: f32, preference: MotionPreference) -> bool {
         if preference.is_reduced() && self.reduced_motion_instant {

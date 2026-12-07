@@ -44,6 +44,9 @@ impl<L: StoreLayoutEngine> CommitHooks<L> for NoCommitHooks {}
 pub struct CommitOutcome {
     /// A layout pass ran (rects may have changed), including a focus-driven re-layout.
     pub layout_ran: bool,
+    /// `true` when `layout_ran` came solely from scroll-triggered in-tree anchor updates (no
+    /// layout pass, fallback relayout, focus relayout, or anchor/transform table mutation ran).
+    pub scroll_only_anchor_update: bool,
     /// Deterministic focus recovery applied after overlays were reconciled.
     pub focus: FocusRecoveryResult,
     /// Focus recovery changed `StateRules` / paragraphs and re-ran layout.
@@ -72,15 +75,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         // Offsets moved by layout clamping above or by wheel / physics input since the last
         // reconcile: anchored overlays and in-tree anchors follow them here, once.
         let scrolled = self.scroll.take_moved();
+        let non_scroll_anchor_trigger = ran
+            || hooks_dirty
+            || changes.table(TransformTable::slot()).is_some()
+            || changes.table(Responsive::slot()).is_some()
+            || changes.table(DebugId::slot()).is_some();
         let mut in_tree_anchors_ran = false;
-        if self.layout.has_in_tree_anchors()
-            && (ran
-                || scrolled
-                || hooks_dirty
-                || changes.table(TransformTable::slot()).is_some()
-                || changes.table(Responsive::slot()).is_some()
-                || changes.table(DebugId::slot()).is_some())
-        {
+        if self.layout.has_in_tree_anchors() && (non_scroll_anchor_trigger || scrolled) {
             self.reconcile_in_tree_anchors_with_transform(store, |id, b| {
                 hooks.resolve_transform(id, b)
             });
@@ -121,8 +122,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             let _ = self.overlays.take_fallback_needs_relayout();
         }
         self.focus_policy.on_scene_commit(store);
+        let layout_ran = ran || in_tree_anchors_ran || fallback_layout_ran || focus_layout_ran;
+        let scroll_only_anchor_update = in_tree_anchors_ran
+            && scrolled
+            && !non_scroll_anchor_trigger
+            && !fallback_layout_ran
+            && !focus_layout_ran;
         CommitOutcome {
-            layout_ran: ran || in_tree_anchors_ran || fallback_layout_ran || focus_layout_ran,
+            layout_ran,
+            scroll_only_anchor_update,
             focus,
             focus_layout_ran,
         }
