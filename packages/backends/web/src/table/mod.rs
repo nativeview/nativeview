@@ -21,7 +21,7 @@ use nativeview_tables::tables::{Transform, Typography, Visual};
 use nativeview_engine::{BackendApplyStats, BackendError, StoreBackend};
 use nativeview_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, TableSlot};
 
-mod backend_impl;
+mod trait_impl;
 mod ctx;
 mod decoration;
 mod overlay;
