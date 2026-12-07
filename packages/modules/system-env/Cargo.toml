@@ -11,6 +11,10 @@ keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
 include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewSystemEnvAppleCore/**", "windows/core.c", "windows/core.h", "linux/core.c", "linux/include/**", "cxx/include/nv/system_env/theme_helpers_c.h"]
 
+[package.metadata.docs.rs]
+features = ["spec"]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = ["spec"]
 spec = []

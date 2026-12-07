@@ -345,6 +345,9 @@ pub fn check_crate_readmes_and_doctest_hooks(idx: &RepoIndex) -> (Vec<Violation>
     (v_readme, v_doctest)
 }
 
+const SYNCED_README_MARKER: &str =
+    "<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->";
+
 /// The README (>= 5 non-empty lines) and `src/lib.rs` doctest-hook rules for one repository-relative
 /// crate directory, reading repository-relative files through `read`.
 pub fn crate_readme_and_doctest_hook(
@@ -352,7 +355,11 @@ pub fn crate_readme_and_doctest_hook(
     read: impl Fn(&str) -> Option<String>,
 ) -> (Option<Violation>, Option<Violation>) {
     let rel = format!("{crate_dir}/README.md");
-    let readme = match read(&rel) {
+    let readme_content = read(&rel);
+    let is_synced_from_lib = readme_content
+        .as_deref()
+        .is_some_and(|c| c.starts_with(SYNCED_README_MARKER));
+    let readme = match readme_content {
         None => Some(Violation::new(rel, 0, "", "Every workspace crate under packages/ must have a factual README.md")),
         Some(content) => {
             let non_empty = content.lines().filter(|l| !l.trim().is_empty()).count();
@@ -363,13 +370,24 @@ pub fn crate_readme_and_doctest_hook(
     };
     let lib_rel = format!("{crate_dir}/src/lib.rs");
     let doctest = read(&lib_rel).and_then(|src| {
+        if is_synced_from_lib {
+            let has_inner_doc = src.lines().any(|l| l.trim_start().starts_with("//!"));
+            return (!has_inner_doc).then(|| {
+                Violation::new(
+                    lib_rel,
+                    1,
+                    "synced README.md without crate-level `//!` docs",
+                    "Crates synced by `cargo xtask docs sync` must carry crate-level `//!` docs in `src/lib.rs`",
+                )
+            });
+        }
         let has_hook = syn::parse_file(&src).is_ok_and(|ast| has_readme_doctest_attr(&ast));
         (!has_hook).then(|| {
             Violation::new(
                 lib_rel,
                 1,
                 "missing #![cfg_attr(doctest, doc = include_str!(\"../README.md\"))]",
-                "Every `packages/**` library crate must wire README.md into rustdoc doctests",
+                "Every `packages/**` library crate must wire README.md into rustdoc doctests or sync from `src/lib.rs` via `cargo xtask docs sync`",
             )
         })
     });

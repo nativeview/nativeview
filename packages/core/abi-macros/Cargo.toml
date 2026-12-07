@@ -10,6 +10,10 @@ description = "Procedural derive macros (`#[derive(NvAbi)]`, `nv_policy!`) for N
 keywords = ["nativeview", "proc-macro", "gui", "ffi"]
 categories = ["development-tools::procedural-macro-helpers", "gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [lib]
 proc-macro = true
 

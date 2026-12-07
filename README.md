@@ -1,32 +1,165 @@
-# Native View Engine (`nv`)
+<p align="center">
+  <a href="https://nativeview.org">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/logo.svg">
+      <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/favicon.svg">
+      <img src="https://nativeview.org/assets/docs/favicon.svg" alt="Native View Engine" width="64" height="64">
+    </picture>
+  </a>
+</p>
 
-**Native View Engine (`nv`)** is a native-speed, multi-backend cross-platform UI engine written in Rust and C++20. Write declarative UI once in Rust (`nativeview-view` `view!` + fine-grained signals, or any custom frontend) and drive **real platform-native views**, **GPU/Skia canvases**, and **Web WASM + Semantic HTML5 SSR** from one zero-copy binary ABI — with sub-second agentic hot reload and zero JS VM overhead.
+<h1 align="center">Native View Engine (<code>nv</code>)</h1>
 
-[Documentation](https://nativeview.org/docs) · [Live Progress](https://nativeview.org/progress) · [Live Benchmarks](https://nativeview.org/benchmarks) · [Examples](https://nativeview.org/examples) · [Changelog](docs/CHANGELOG.md) · [Roadmap](docs/BACKLOG.md)
+<p align="center">
+  <strong>Write declarative UI once in Rust. Render real platform-native views, Skia GPU canvases, and Web WASM + Streaming SSR from one zero-copy binary ABI.</strong>
+</p>
 
-> [!WARNING]
-> This project is actively under construction. Everything is tracked honestly on an L0–L4 rubric in [`docs/progress.json`](docs/progress.json): **111 / 134 tracked packages are at L2 Working Core (83%)**, **23 at L1 Prototype**, **0 L0 stubs**, and **0% at L3–L4** (pending multi-OS hardware QA).
+<p align="center">
+  <a href="https://crates.io/crates/nativeview"><img src="https://img.shields.io/crates/v/nativeview.svg" alt="crates.io"></a>
+  <a href="https://docs.rs/nativeview"><img src="https://docs.rs/nativeview/badge.svg" alt="docs.rs"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License"></a>
+  <a href="https://nativeview.org/docs"><img src="https://img.shields.io/badge/docs-nativeview.org-4672FF.svg" alt="Documentation"></a>
+  <a href="https://nativeview.org/examples"><img src="https://img.shields.io/badge/live_demos-interactive-059669.svg" alt="Live Demos"></a>
+</p>
+
+<p align="center">
+  <a href="https://nativeview.org/docs">Documentation</a> ·
+  <a href="https://docs.rs/nativeview">API Reference</a> ·
+  <a href="https://nativeview.org/examples">Live Examples</a> ·
+  <a href="https://nativeview.org/progress">Progress</a> ·
+  <a href="https://nativeview.org/benchmarks">Benchmarks</a> ·
+  <a href="docs/BACKLOG.md">Roadmap</a>
+</p>
+
+<p align="center">
+  <a href="https://nativeview.org">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/hero-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/hero-light.svg">
+      <img alt="Native View Engine: one Rust view! component rendered across Skia GPU desktop, native iOS/Android views, and Web WASM + SSR" src="https://nativeview.org/assets/docs/hero-dark.svg" width="920">
+    </picture>
+  </a>
+</p>
 
 > [!NOTE]
-> Contributions, issues, and feedback are very welcome — open a PR/discussion or [reach out here](https://samuelscheit.com/#contact).
+> **Active construction, tracked honestly:** every package is graded L0–L4 in [`docs/progress.json`](docs/progress.json) (currently ~83% L2 Working Core, 0 L0 stubs, L3–L4 pending multi-OS hardware QA). Contributions, issues, and feedback are very welcome — open a PR/discussion or [reach out here](https://samuelscheit.com/#contact).
 
 ---
 
-## Live Project Progress & L0–L4 Maturity
+## Write UI Once in Rust
+
+`nativeview` pairs a zero-VDOM `view!` macro and fine-grained push-pull signals with an OKLCH accessible UI kit — writing straight into a cache-line-aligned `NodeStore` with zero JS VM overhead:
+
+```rust
+use nativeview::prelude::*;
+
+#[component]
+fn CounterCard() -> impl View {
+    let count = Signal::new(0i32);
+
+    view! {
+        ThemeProvider {
+            Card(nv_style: TypedStyle::new().padding(20.0).gap(12.0).radius(12.0)) {
+                Text("Native View Engine")
+                Text(move || format!("Count: {}", count.get()))
+                Node(style: TypedStyle::new().flex_row().gap(8.0)) {
+                    Button(
+                        variant: ButtonVariant::Primary,
+                        on_press: move |()| count.set(count.get() + 1),
+                    ) {
+                        Text("Increment")
+                    }
+                    Button(
+                        variant: ButtonVariant::Outline,
+                        on_press: move |()| count.set(0),
+                    ) {
+                        Text("Reset")
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+---
+
+## Quick Start
+
+Add the [`nativeview`](https://crates.io/crates/nativeview) umbrella crate to your project (default features enable `core`, `ui`, and `router`):
+
+```toml
+[dependencies]
+nativeview = { version = "0.1", features = ["desktop"] } # or "web", "ssr", "fullstack", "headless"
+```
+
+Or scaffold and hot-reload a multi-platform app with the `nv` CLI (`nativeview-cli`):
+
+```bash
+# Install the CLI
+cargo install nativeview-cli
+
+# Create a new app and run with sub-second hot reload
+nv new app my-app && cd my-app
+nv dev --skia          # Desktop GPU window (Metal / Vulkan / D3D12)
+nv dev --web           # Browser WASM DOM + Semantic HTML5 SSR
+```
+
+Browse runnable workspace examples right in the repo:
+
+- [`packages/nativeview/examples/`](packages/nativeview/examples/) — bite-sized counter, styled card, headless testing, CBOR RPC, and CRDT multiplayer examples (`cargo run -p nativeview --example 01_counter_headless --features headless`)
+- [`examples/studio-workspace`](examples/studio-workspace) — flagship local-first workspace with multiplayer cursors, 100k-row virtual list, and docs editor ([Try live](https://nativeview.org/examples/studio/))
+- [`examples/kitchen-sink`](examples/kitchen-sink) — interactive gallery of every `nativeview-ui` primitive, theme polarity, RTL locale, and TV spatial focus ([Try live](https://nativeview.org/examples/kitchen-sink/))
+- [`examples/fullstack-issues`](examples/fullstack-issues) — end-to-end typed CBOR RPC, streaming Declarative Shadow DOM SSR, optimistic `QueryClient`, and WASI-P2 edge server
+
+---
+
+## Why NativeView
+
+- **One IR, Every Renderer:** The same `NodeStore` drives **real native OS views** (AppKit, UIKit/SwiftUI, Android Views/Compose, GTK4, Qt 6, Win32/D2D, Flutter, React Native Fabric), **Skia GPU** (Metal, Vulkan, D3D12, CPU), **Web WASM DOM + Streaming SSR**, and a **Headless** test backend.
+- **Zero VDOM, Fine-Grained Push-Pull Reactivity:** `Signal<T: FlatState>` stores UI state in a flat checksummed slab (verbatim hot-reload state preservation + 3-way merge); `Memo<T>` and `view!` update individual `NodeStore` words directly with zero steady-state allocations.
+- **Fullstack Rust Batteries Included:** OKLCH 4-polarity `nativeview-ui` design system, typed `nativeview-router`, integer-keyed CBOR `nativeview-rpc`, flat-SoA `nativeview-query`, zero-inline-JS streaming `nativeview-ssr`, and QUIC/WebTransport/WSS `nativeview-sync` CRDT rooms.
+- **Single-Source 6-Language ABI:** `#[derive(NvAbi)]`, `#[derive(NvTable)]`, and `#[nativeview_hybrid_spec]` generate zero-copy C++20, Swift 6, Java/Kotlin, Dart, and TypeScript bindings with zero hand-written FFI mirrors.
+
+---
+
+## Architecture at a Glance
+
+<p align="center">
+  <a href="docs/architecture.md">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/docs/arch-overview-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/docs/arch-overview-light.svg">
+      <img alt="Native View Engine 4-layer architecture: view! and signals, NodeStore and NvSceneView ABI, rendering backends and native hosts, and opt-in capability modules" src="https://nativeview.org/assets/docs/arch-overview-dark.svg" width="920">
+    </picture>
+  </a>
+</p>
+
+### Crate Ecosystem (`crates.io` & `docs.rs`)
+
+Most applications start with [`nativeview`](https://docs.rs/nativeview) and enable Cargo features as needed. Every sub-crate is also published independently with full `docs.rs` documentation:
+
+| Area | Key Crates | Purpose |
+| :--- | :--- | :--- |
+| **Umbrella & CLI** | [`nativeview`](https://docs.rs/nativeview), [`nativeview-cli`](https://docs.rs/nativeview-cli) | Feature-gated facade crate + `nv` dev/build/scaffold CLI |
+| **View & Reactivity** | [`nativeview-view`](https://docs.rs/nativeview-view), [`nativeview-reactive`](https://docs.rs/nativeview-reactive), [`nativeview-style`](https://docs.rs/nativeview-style), [`nativeview-app`](https://docs.rs/nativeview-app) | Zero-VDOM `view!`, push-pull signals, `TypedStyle`, multi-surface runtime |
+| **Core IR & ABI** | [`nativeview-store`](https://docs.rs/nativeview-store), [`nativeview-tables`](https://docs.rs/nativeview-tables), [`nativeview-layout`](https://docs.rs/nativeview-layout), [`nativeview-abi`](https://docs.rs/nativeview-abi), [`nativeview-engine`](https://docs.rs/nativeview-engine) | Word-table `NodeStore`, `NV02` wire, Taffy layout, `NvSceneView` C ABI |
+| **UI Kit & Routing** | [`nativeview-ui`](https://docs.rs/nativeview-ui), [`nativeview-router`](https://docs.rs/nativeview-router), [`nativeview-i18n`](https://docs.rs/nativeview-i18n), [`nativeview-docs`](https://docs.rs/nativeview-docs) | OKLCH theme, 40+ accessible primitives, virtual list, nested router, i18n |
+| **Fullstack & Sync** | [`nativeview-rpc`](https://docs.rs/nativeview-rpc), [`nativeview-server`](https://docs.rs/nativeview-server), [`nativeview-query`](https://docs.rs/nativeview-query), [`nativeview-ssr`](https://docs.rs/nativeview-ssr), [`nativeview-sync`](https://docs.rs/nativeview-sync) | CBOR RPC, Hyper/Fetch/WASI-P2 transports, streaming DSD SSR, CRDT rooms |
+| **Backends** | [`nativeview-backend-skia`](https://docs.rs/nativeview-backend-skia), [`nativeview-backend-web`](https://docs.rs/nativeview-backend-web), [`nativeview-backend-headless`](https://docs.rs/nativeview-backend-headless) | GPU/CPU Skia, WASM DOM + SSR, headless layout & semantics testing |
+| **Modules** | [`nativeview-charts`](https://docs.rs/nativeview-charts), [`nativeview-svg`](https://docs.rs/nativeview-svg), [`nativeview-motion`](https://docs.rs/nativeview-motion), [`nativeview-gauge`](https://docs.rs/nativeview-gauge), [`nativeview-tv`](https://docs.rs/nativeview-tv), … | Standalone opt-in UI & OS capability modules with zero core coupling |
+
+---
+
+## Live Project Progress & Benchmarks
 
 <a href="https://nativeview.org/progress">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.org/assets/readme-progress-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="https://nativeview.org/assets/readme-progress-light.svg">
-    <img alt="Native View Engine live progress dashboard: L0-L4 readiness, 134-package treemap, and maturity trends" src="https://nativeview.org/assets/readme-progress-light.svg" width="920">
+    <img alt="Native View Engine live progress dashboard: L0-L4 readiness, tracked package treemap, and maturity trends" src="https://nativeview.org/assets/readme-progress-light.svg" width="920">
   </picture>
 </a>
-
----
-
-## Live Benchmarks & Performance
-
-Real measured medians from [`benchmarks/baseline.json`](benchmarks/baseline.json) (`cargo nv bench` on Apple M1 Ultra + C++20 `nv_host_cxx_bench --json`) and deterministic `NV02` wire sizes in [`benchmarks/history.jsonl`](benchmarks/history.jsonl):
 
 <a href="https://nativeview.org/benchmarks">
   <picture>
@@ -38,7 +171,8 @@ Real measured medians from [`benchmarks/baseline.json`](benchmarks/baseline.json
 
 ---
 
-## Capability Modules & Platform Matrix (All 30 Modules)
+<details>
+<summary><strong>Capability Modules &amp; Platform Matrix (All 30 Modules)</strong></summary>
 
 Every capability lives as an opt-in standalone crate under `packages/modules/<cap>/` with zero core/backend coupling.
 Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified · **—** Not applicable or planned.
@@ -88,71 +222,49 @@ Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified ·
 | [`web-element`](packages/modules/web-element) | L1 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
 | [`web-html`](packages/modules/web-html) | L1 | `NvTable` | ✓ | — | — | — | — | — | — | — | — |
 
+</details>
+
 <details>
-<summary><strong>What's Missing / Next Up</strong> (honest gaps from <code>docs/progress.json</code> &amp; <code>docs/BACKLOG.md</code>)</summary>
+<summary><strong>What's Missing / Honest Gaps</strong> (from <code>docs/progress.json</code> &amp; <code>docs/BACKLOG.md</code>)</summary>
 
 - **Zero L3–L4 packages yet**: Live Windows MSVC `/W4 /WX` + D3D12/UIA runs, native Linux Wayland/Vulkan/PipeWire QA, and physical iOS/Android camera & emulator instrumentation are still pending.
-- **UI Tier 1 (18/25 done) & Tier 2 (15/22 done)**: Remaining Tier 1 partials are verified CJK/Arabic/color-emoji Skia fallback, pointer capture across window exits, VoiceOver/TalkBack bidirectional screen-reader parity, multi-monitor live DPI tests, off-thread downscale image decode, and hardware Vulkan/D3D12 context-loss resets.
-- **Layout-neutral `outline` focus ring**: Focus rings currently carry a temporary border-width exemption until the cross-host `outline` style primitive lands.
 - **Native `WebView` & `VideoPlayer` leaves**: Apple + Web are live; Windows (WebView2/MF), Linux (WebKitGTK/GStreamer), Android (WebView/ExoPlayer), and Flutter adapters remain open.
 - **Runnable example apps per module**: `widgets/example/` (iOS WidgetKit + Android RemoteViews + Windows Adaptive Cards), `app-scene/example/`, and `camera/example/` exist; remaining modules still need colocated multi-platform example apps.
 - **7 deferred pure-L0 stubs**: `audio`, `fonts`, `location`, `notifications`, `sensors`, `share`, and `web-auth` were deleted until backed by real OS APIs.
 
 </details>
 
----
-
-## Architecture at a Glance
-
-```text
-Rust App (nativeview-view view! + signals, or any NvApp frontend)
-  │  Single-source #[derive(NvAbi)] & #[nativeview_hybrid_spec] (ABI v14)
-  │  nv_get_interface(1..=6): Surface | Layout | Component | Dev | Host | DirectHost (6)
-  │  Bit-packed NodeStore tables → NV02 wire slabs → single zero-copy NvSceneView
-  ▼
-packages/core/ (engine, store, tables, layout, runtime, wire, resources, host-{cxx,swift,java,dart,ts,android})
-  ├──► 12 Platform Hosts (hosts/*)
-  │     apple-common, macos-shell, ios-shell, swiftui-kit,
-  │     windows-shell (D2D/DirectWrite), gtk-shell (GTK4), qt-shell (Qt 6),
-  │     android-shell (JNI), backends/{android,compose}, backends/flutter (dart:ffi),
-  │     skia-shell (CPU/Metal/Vulkan/D3D12), web-shell (WASM DOM + Option 5 SSR)
-  ├──► 30 Standalone Capability Modules (packages/modules/*)
-  │     Camera (0x0019), OS Widgets (0x001D), App-Scene (0x001A), Desktop Menu (0x0017),
-  │     Charts (Web+Skia SVG), SVG, Gauge, Progress, Motion, TV Spatial Nav, ...
-  └──► Fullstack, Sync & Tooling (packages/framework/*, packages/tools/*)
-        nativeview-ui (OKLCH 4-polarity Theme), nativeview-router, nativeview-i18n, nativeview-mdx, nativeview-docs,
-        nativeview-rpc / nativeview-rpc-wire / nativeview-ssr / nativeview-query / nativeview-sync (QUIC/WT/WSS CRDT + SDUI),
-        nativeview-codegen (6 languages), nativeview-cli (nv dev wait, nv build, nv sdk, nv new app), nativeview-xtask (cargo xtask codegen/progress/bench)
-```
-
----
-
-## 30-Second Quick Start
+<details>
+<summary><strong>Contributing &amp; Monorepo Maintainer Commands</strong></summary>
 
 ```bash
-# 1. Verify ABI codegen parity and run the cross-platform check suite (a subset: --only host-ts,arch)
+# Verify ABI codegen parity & crate README sync
 cargo xtask codegen abi --check
-./scripts/check-all.sh
+cargo xtask docs sync --check
 
-# 2. Check honest repo progress or run Criterion + C++20 benchmarks
+# Run affected checks or the full cross-platform check suite
+./scripts/check-all.sh --only host-ts,arch
+
+# Check honest repo progress or run Criterion + C++20 benchmarks
 cargo xtask progress status
 cargo bench -p nativeview-bench
 
-# 3. Iterate on Rust UI with sub-second agentic hot reload (Skia, Web, or iOS Sim)
+# Iterate on Rust UI with sub-second agentic hot reload (Skia, Web, or iOS Sim)
 cargo nv dev --package nativeview-studio-workspace --pair --auto-ports --skia
 cargo nv dev wait examples/studio-workspace/src/lib.rs --require-host --json
 
-# 4. Build the static SSR docs + live /progress & /benchmarks dashboards locally
-cargo run --locked -p nativeview-docs-site --bin nativeview-docs-site -- build --out dist/docs --skip-wasm
+# Build the static SSR docs + live /progress, /benchmarks, and /assets/docs SVGs locally
+cargo xtask docs-site build --out dist/docs --skip-wasm
 ```
+
+</details>
 
 ---
 
-## Documentation, Progress & Roadmap
+## Documentation, Architecture & License
 
-- [Live Progress Dashboard](https://nativeview.org/progress) · Machine-readable SSoT: [`docs/progress.json`](docs/progress.json) & [`docs/progress-history.jsonl`](docs/progress-history.jsonl)
-- [Live Benchmarks Dashboard](https://nativeview.org/benchmarks) · Baselines: [`benchmarks/baseline.json`](benchmarks/baseline.json) & [`benchmarks/history.jsonl`](benchmarks/history.jsonl)
-- [Architecture & Multi-Backend Design](docs/architecture.md)
+- [Architecture & Multi-Backend Design](docs/architecture.md) · [Engineering Invariants (`AGENTS.md`)](AGENTS.md)
 - [Iteration Speed & Hot-Reload Playbook](docs/iteration-speed.md)
-- [Open Prioritized Backlog](docs/BACKLOG.md) & [Shipped Changelog](docs/CHANGELOG.md)
-- [Engineering Invariants (`AGENTS.md`)](AGENTS.md)
+- [Open Prioritized Backlog](docs/BACKLOG.md) · [Shipped Changelog](docs/CHANGELOG.md)
+- Machine-readable SSoT: [`docs/progress.json`](docs/progress.json) · [`benchmarks/baseline.json`](benchmarks/baseline.json)
+- Licensed under the [MIT License](LICENSE).

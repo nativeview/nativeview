@@ -7,6 +7,10 @@ repository.workspace = true
 homepage.workspace = true
 description = "Skia leaf of nativeview-native-component: renders the nv.native_component table through SkiaTableSystem"
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 nativeview-backend-skia = { workspace = true }
 nativeview-native-component = { workspace = true }

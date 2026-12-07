@@ -10,6 +10,10 @@ description = "Deterministic headless rendering and semantic/layout inspection b
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-tables = { workspace = true }

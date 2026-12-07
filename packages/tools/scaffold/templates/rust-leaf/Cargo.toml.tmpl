@@ -7,6 +7,10 @@ repository.workspace = true
 homepage.workspace = true
 description = "{{Leaf}} leaf of nativeview-{{cap}}: renders the nv.{{snake}} table through {{system}}"
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 nativeview-{{backend}} = { workspace = true }
 nativeview-{{cap}} = { workspace = true }

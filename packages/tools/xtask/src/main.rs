@@ -8,10 +8,12 @@
 //! - `cargo xtask new`       — scaffold workspace modules (`module`) and scene facts (`scene-fact`).
 //! - `cargo xtask prerender` — pre-bake Frame-0 `frame0.nv02` keyframes for native `cdylib` apps.
 //! - `cargo xtask docs-site` — monorepo `nativeview-docs-site` check, build, and dev automation.
+//! - `cargo xtask docs`      — sync and verify publishable crate `README.md` files from `src/lib.rs`.
 
 mod bench;
 mod codegen;
 mod docs_site;
+mod docs_sync;
 mod inspect;
 mod new;
 mod prerender;
@@ -24,6 +26,7 @@ use clap::{Parser, Subcommand};
 use crate::bench::BenchAction;
 use crate::codegen::CodegenAction;
 use crate::docs_site::DocsSiteAction;
+use crate::docs_sync::DocsAction;
 use crate::new::NewAction;
 use crate::prerender::PrerenderOptions;
 use crate::progress::ProgressAction;
@@ -110,6 +113,11 @@ pub(crate) enum XtaskCommands {
         #[command(subcommand)]
         action: DocsSiteAction,
     },
+    /// Publishable Rust crate README & rustdoc synchronization (`sync [--check]`).
+    Docs {
+        #[command(subcommand)]
+        action: DocsAction,
+    },
 }
 
 fn main() {
@@ -149,5 +157,6 @@ fn main() {
             env_hash,
         }),
         XtaskCommands::DocsSite { action } => docs_site::cmd_docs_site(action),
+        XtaskCommands::Docs { action } => docs_sync::cmd_docs(action),
     }
 }

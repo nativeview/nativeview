@@ -10,6 +10,10 @@ description = "Core data-oriented `NvTable` definitions (layout, visual, typogra
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 serde = ["dep:serde"]
 

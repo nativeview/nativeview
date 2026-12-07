@@ -10,6 +10,10 @@ description = "NodeStore-native fine-grained Push-Pull UI view layer with zero V
 keywords = ["nativeview", "gui", "ui", "reactive", "view"]
 categories = ["gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = ["macros"]
 macros = ["dep:nativeview-view-macros"]

@@ -10,6 +10,10 @@ readme = "README.md"
 keywords = ["nativeview", "sync", "crdt", "quic", "gui"]
 categories = ["network-programming", "gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [lib]
 name = "nativeview_wire"
 crate-type = ["rlib"]

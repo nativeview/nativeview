@@ -1,6 +1,6 @@
-//! Dev-machine [`ByteTransport`] (`PairByteTransport`) and RAII 8-module [`DirectHostRegistry`]
-//! bridge (`PairHostRegistration`) forwarding host capability calls from `nv pair` apps to the
-//! connected remote device over lossless `NvWireKind::Rpc` / `Push` frames.
+//! Dev-machine [`nativeview_abi::codec::ByteTransport`] (`PairByteTransport`) and RAII 8-module
+//! `DirectHostRegistry` bridge (`PairHostRegistration`) forwarding host capability calls from
+//! `nv pair` apps to the connected remote device over lossless `NvWireKind::Rpc` / `Push` frames.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

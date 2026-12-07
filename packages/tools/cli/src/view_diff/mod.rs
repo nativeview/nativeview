@@ -2,17 +2,18 @@
 //! [`nativeview_view_syntax`].
 //!
 //! Compares old vs new `.rs` source files containing `view!` blocks:
-//! - Single-sources lexing, `view!` scanning/parsing, deterministic `XXH64` [`AnchorKey`]
-//!   computation, string interpolation analysis, and the Tier-1 direct-root allowlist
-//!   (`Node`, `LeafNode`, `Text`, bare string literals) directly from `nativeview-view-syntax`.
-//! - Keeps the last accepted version of every watched file as a warm [`ViewSource`] baseline: a
+//! - Single-sources lexing, `view!` scanning/parsing, deterministic `XXH64`
+//!   [`nativeview_view_syntax::AnchorKey`] computation, string interpolation analysis, and the
+//!   Tier-1 direct-root allowlist (`Node`, `LeafNode`, `Text`, bare string literals) directly from
+//!   `nativeview-view-syntax`.
+//! - Keeps the last accepted version of every watched file as a warm `ViewSource` baseline: a
 //!   save lexes only the new text (into recycled token tables) and parses only the `view!` bodies
 //!   whose tokens changed.
 //! - Reuses `hot_diff`'s typed attribute specs, const evaluator, `TypedStyle`/`Style` chain
 //!   scanner, and direct binary `RowPatch` word lowering (zero CSS string emission).
-//! - Emits [`HotPatchMsg::TemplatePatch`] with `template_key = anchor_key.0` and
+//! - Emits [`nativeview_engine::HotPatchMsg::TemplatePatch`] with `template_key = anchor_key.0` and
 //!   `node_path = Vec::new()`, matching `nativeview_hot_reload::HotPatchIndex`'s O(1) contract.
-//! - Falls back cleanly to [`ViewDiffOutcome::NeedsRebuild`] for non-`view!` Rust code edits,
+//! - Falls back cleanly to `ViewDiffOutcome::NeedsRebuild` for non-`view!` Rust code edits,
 //!   structural tree edits, control-flow changes, dynamic expressions, interpolated strings, or
 //!   component (`Row`, `Button`, `Card`, path-qualified tags) edits.
 

@@ -11,6 +11,10 @@ keywords = ["nativeview", "wgpu", "canvas", "2d", "sdf"]
 categories = ["graphics", "rendering", "gui"]
 include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 bytemuck = { workspace = true }
 nativeview-gpu-canvas = { workspace = true }

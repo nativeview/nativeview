@@ -10,6 +10,10 @@ description = "Thin C ABI and host-bridge application adapter over nativeview-re
 keywords = ["nativeview", "gui", "ui", "reactive", "runtime"]
 categories = ["gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = []
 hot-reload = ["dep:nativeview-hot-reload", "nativeview-view/hot-reload"]

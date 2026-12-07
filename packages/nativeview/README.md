@@ -1,42 +1,115 @@
+<!-- Generated from src/lib.rs by `cargo xtask docs sync`. Do not edit manually. -->
+
 # `nativeview`
 
-Umbrella facade crate for the Native View Engine (`nativeview`), re-exporting the core data-oriented `NodeStore` IR, reactive view layer (`nativeview-view` / `nativeview-reactive` / `nativeview-style`), app bridge (`nativeview-app`), OKLCH themed UI kit, router, RPC/query/sync/SSR framework crates, rendering backends (`headless`, `skia`, `web`), and Wave 1 capability modules behind Cargo features.
+[![crates.io](https://img.shields.io/crates/v/nativeview.svg)](https://crates.io/crates/nativeview)
+[![docs.rs](https://docs.rs/nativeview/badge.svg)](https://docs.rs/nativeview)
+[![MIT licensed](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/nativeview/nativeview/blob/main/LICENSE)
+
+[Website](https://nativeview.org) · [Documentation](https://nativeview.org/docs) · [Live Examples](https://nativeview.org/examples) · [API Reference](https://docs.rs/nativeview)
+
+Cross-platform Rust UI engine driving **real platform-native views**, **Skia GPU canvases**,
+and **Web WASM + Streaming SSR** from one zero-copy binary IR — with fine-grained push-pull
+signals, an OKLCH accessible UI kit, typed CBOR RPC, and multiplayer CRDT sync.
+
+![Native View Engine Architecture](https://nativeview.org/assets/docs/arch-overview.svg)
 
 ## Quick Start
 
-Add `nativeview` to your `Cargo.toml`:
+Add `nativeview` to your `Cargo.toml` (default features enable `core`, `ui`, and `router`):
 
 ```toml
 [dependencies]
-nativeview = "0.1"
+nativeview = { version = "0.1", features = ["desktop"] }
+# Or pick a preset: "headless", "web", "ssr", "fullstack", "sync", "tv", "docs", "codegen"
 ```
 
-Default features enable `core`, `ui`, and `router`. Enable additional capabilities as needed:
+Write declarative components with [`view!`](https://docs.rs/nativeview/latest/nativeview/?search=view%3A%3Aview), [`#[component]`](https://docs.rs/nativeview/latest/nativeview/?search=component),
+and fine-grained [`Signal`](https://docs.rs/nativeview/latest/nativeview/?search=reactive%3A%3ASignal)s:
 
-- `headless` — headless semantic/layout testing & Frame-0 prerender (`nativeview::backends::headless`)
-- `desktop` — embedded winit + Skia desktop runner (`nativeview::backends::skia`, `skia_desktop`)
-- `web` — browser WASM DOM + hydration runtime (`nativeview::backends::web`, `web_runtime`)
-- `ssr` — streaming Declarative Shadow DOM SSR over Hyper (`nativeview::ssr`)
-- `rpc`, `rpc-web`, `rpc-wasip2`, `rpc-wire` — typed integer-keyed CBOR RPC across Hyper, browser fetch, WASI-P2, and QUIC/WebTransport/WSS
-- `query` — reactive flat-SoA query cache & optimistic mutations (`nativeview::query`)
-- `sync`, `sync-web`, `sync-server` — multiplayer CRDT & presence sync (`nativeview::sync`)
-- `fullstack` — preset enabling `ui`, `router`, `rpc`, `query`, `ssr`, and `sync`
-- `docs` — Fumadocs-inspired documentation shell (`nativeview::docs`, `nativeview::mdx`)
-- `tv` — spatial D-Pad / Gamepad focus engine (`nativeview::modules::tv`)
-- `codegen` — third-party capability module authoring kit (`nativeview::codegen`)
-- `full` — all Wave 1 library features combined
-
-## Usage
-
-```rust,no_run
+```rust
 use nativeview::prelude::*;
 
 #[component]
-fn App() -> impl View {
+fn CounterCard() -> impl View {
+    let count = Signal::new(0i32);
+
     view! {
-        Node {
-            Text("Hello from NativeView")
+        ThemeProvider {
+            Card(nv_style: TypedStyle::new().padding(16.0).gap(12.0).radius(12.0)) {
+                Text("Hello from NativeView")
+                Text(move || format!("Count: {}", count.get()))
+                Button(
+                    variant: ButtonVariant::Primary,
+                    on_press: move |()| count.set(count.get() + 1),
+                ) {
+                    Text("Increment")
+                }
+            }
         }
     }
 }
 ```
+
+## Testing UI Headlessly (Zero Window Required)
+
+Enable `features = ["headless"]` to mount any [`View`](https://docs.rs/nativeview/latest/nativeview/?search=view%3A%3AView), compute real Taffy
+Flexbox/Grid layout, and inspect the resulting tree in unit tests:
+
+```rust
+use nativeview::abi::FrameId;
+use nativeview::backends::headless::HeadlessBackend;
+use nativeview::engine::{StoreBackend, Viewport};
+use nativeview::prelude::*;
+
+#[component]
+fn Greeting() -> impl View {
+    view! {
+        Node(test_id: "root", style: TypedStyle::new().padding(12.0)) {
+            Text("NativeView Headless")
+        }
+    }
+}
+
+let mut surface = ReactiveSurface::new(SurfaceId::ROOT, Greeting::new);
+let mut backend = HeadlessBackend::new();
+backend.set_viewport(SurfaceId::ROOT, Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 });
+
+surface.commit_to(FrameId(1), &mut backend).expect("commit");
+let tree = backend.render_ascii_tree(surface.store());
+assert!(tree.contains("NativeView Headless"));
+```
+
+## Feature Flags
+
+| Feature | Enables | Key Modules |
+| :--- | :--- | :--- |
+| `core` *(default)* | Data-oriented `NodeStore`, `view!`, push-pull signals, `TypedStyle`, C ABI | `store`, `view`, `reactive`, `style`, `app`, `engine`, `abi` |
+| `ui` *(default)* | OKLCH 4-polarity design system, 40+ accessible primitives, i18n, UI modules | `ui`, `i18n`, `modules` |
+| `router` *(default)* | Type-safe nested routing, tabs, modals, and browser history | `router` |
+| `headless` | Pure-Rust Taffy layout, hit-testing, semantics, and Frame-0 testing | [`backends::headless`](https://docs.rs/nativeview-backend-headless), [`layout`](https://docs.rs/nativeview-layout) |
+| `desktop` | Embedded `winit` + Skia desktop runner (`Metal` / `Vulkan` / `D3D12` / CPU) | [`backends::skia`](https://docs.rs/nativeview-backend-skia), [`skia_desktop`](https://docs.rs/nativeview-backend-skia-desktop), [`runtime`](https://docs.rs/nativeview-runtime) |
+| `web` | Browser WASM DOM sync, hydration, and semantic HTML5 islands | [`backends::web`](https://docs.rs/nativeview-backend-web), [`web_runtime`](https://docs.rs/nativeview-backend-web-runtime) |
+| `ssr` | Out-of-order streaming Declarative Shadow DOM SSR over Hyper | [`ssr`](https://docs.rs/nativeview-ssr), [`server`](https://docs.rs/nativeview-server), [`http_hyper`](https://docs.rs/nativeview-http-hyper), [`query`](https://docs.rs/nativeview-query) |
+| `rpc` / `rpc-web` / `rpc-wasip2` / `rpc-wire` | Integer-keyed CBOR RPC across Hyper, Fetch, WASI-P2, and QUIC/WT/WSS | [`rpc`](https://docs.rs/nativeview-rpc), [`server`](https://docs.rs/nativeview-server), [`http_hyper`](https://docs.rs/nativeview-http-hyper), [`http_web`](https://docs.rs/nativeview-http-web), [`http_wasip2`](https://docs.rs/nativeview-http-wasip2) |
+| `query` | Flat-SoA reactive query cache, optimistic layers, and `NV0Q` hydration | [`query`](https://docs.rs/nativeview-query), [`query_view`](https://docs.rs/nativeview-query-view) |
+| `sync` / `sync-web` / `sync-server` | Sans-I/O CRDT [`SyncDoc`](https://docs.rs/nativeview-sync) rooms and zero-alloc presence | [`sync`](https://docs.rs/nativeview-sync), [`sync_view`](https://docs.rs/nativeview-sync-view), [`sync_web`](https://docs.rs/nativeview-sync-web), [`sync_server`](https://docs.rs/nativeview-sync-server) |
+| `fullstack` | Convenience preset: `ui` + `router` + `rpc` + `query` + `ssr` + `sync` | All fullstack modules |
+| `docs` | Documentation site shell & MDX/syntax highlighting | [`docs`](https://docs.rs/nativeview-docs), [`mdx`](https://docs.rs/nativeview-mdx) |
+| `tv` | 2D geometric spatial D-Pad / Gamepad focus engine | [`modules::tv`](https://docs.rs/nativeview-tv) |
+| `codegen` | Third-party hybrid module authoring and 6-language ABI codegen | [`codegen`](https://docs.rs/nativeview-codegen) |
+| `full` | All Wave 1 library features combined | Everything |
+
+## Runnable Examples
+
+Run the bundled examples directly from the workspace:
+
+```bash
+cargo run -p nativeview --example 01_counter_headless --features headless
+cargo run -p nativeview --example 02_styled_card --features headless
+cargo run -p nativeview --example 03_multiplayer_sync --features sync
+```
+
+## License
+
+Licensed under the [MIT License](https://github.com/nativeview/nativeview/blob/main/LICENSE).

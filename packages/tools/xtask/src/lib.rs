@@ -3,5 +3,6 @@
 //! `cargo xtask codegen abi` and verified by `nativeview-arch-invariants`.
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+pub mod docs_sync;
 pub mod module_codegen;
 pub mod policy_registry;

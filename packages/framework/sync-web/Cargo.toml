@@ -10,6 +10,11 @@ readme = "README.md"
 keywords = ["nativeview", "sync", "crdt", "quic", "gui"]
 categories = ["web-programming", "gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+targets = ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 nativeview-sync = { workspace = true }
 nativeview-wire-core = { workspace = true }

@@ -11,6 +11,10 @@ keywords = ["nativeview", "gui", "ui", "haptics", "cross-platform"]
 categories = ["gui"]
 include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewHapticsAppleCore/**", "windows/core.c", "windows/core.h"]
 
+[package.metadata.docs.rs]
+features = ["spec", "runtime", "view"]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = ["spec"]
 spec = []

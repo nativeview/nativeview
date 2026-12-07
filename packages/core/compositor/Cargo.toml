@@ -10,6 +10,10 @@ description = "Skia-free, wasm32-clean local-space retained compositor scene, pr
 keywords = ["nativeview", "compositor", "rendering", "gui"]
 categories = ["rendering", "gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-tables = { workspace = true }

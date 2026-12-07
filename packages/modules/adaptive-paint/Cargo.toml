@@ -11,6 +11,10 @@ keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
 include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = []
 # Enables `TypedStyleAdaptiveExt` and `StyleExtension` integration on `nativeview_style::TypedStyle`.

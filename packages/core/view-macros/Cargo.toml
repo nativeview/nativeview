@@ -10,6 +10,10 @@ description = "Proc-macros (`view!`, `#[component]`, `#[derive(FlatState)]`, `#[
 keywords = ["nativeview", "proc-macro", "gui", "ui", "reactive"]
 categories = ["development-tools::procedural-macro-helpers", "gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [lib]
 proc-macro = true
 

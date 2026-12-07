@@ -10,6 +10,10 @@ description = "Multi-language ABI, policy, flat-op codec, and hybrid Direct-FFI 
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["development-tools::build-utils", "development-tools::ffi"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 # Compile-time checked templates. No `config` feature: it pulls in the unmaintained `basic-toml`
 # (RUSTSEC-2024-0442), and the defaults are what codegen needs (`templates/`, whitespace preserved);

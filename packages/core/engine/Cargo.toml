@@ -10,6 +10,10 @@ description = "Framework-agnostic scene engine traits, hot-reload cdylib loader,
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = ["dynamic-loader"]
 dynamic-loader = ["dep:libloading"]

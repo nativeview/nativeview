@@ -10,6 +10,10 @@ readme = "README.md"
 keywords = ["nativeview", "wasm", "dom", "web", "gui"]
 categories = ["web-programming", "gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = []
 # Dev hot-reload WebSocket (`HotPatchMsg`) and `NvWireFrame` pairing client.

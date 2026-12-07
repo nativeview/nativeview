@@ -10,6 +10,10 @@ readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "svg", "vector"]
 categories = ["gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 # `SvgPicture::from_markup`: the runtime SVG markup parser (`roxmltree`). Apps bake their icon
 # files at compile time with `nativeview_svg_macros::svg_picture!` and leave this off, so their bundles

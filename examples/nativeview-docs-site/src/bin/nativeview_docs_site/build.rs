@@ -210,9 +210,14 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     // 6. Stage full history JSONL files into `<out>/data/` for lazy full-history access.
     stage_history_data(&repo_root, &opts.out)?;
 
-    // 7. Emit Option 1A Dark/Light GitHub Pages README SVGs into `<out>/assets/`.
+    // 7. Emit Option 1A Dark/Light GitHub Pages README SVGs into `<out>/assets/` and branded
+    // documentation visuals into `<out>/assets/docs/`.
     let svgs = emit_readme_svgs(&opts.out)?;
     for (name, bytes) in &svgs {
+        println!("  SVG: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
+    }
+    let doc_svgs = crate::crate_svgs::emit_docs_svgs(&opts.out)?;
+    for (name, bytes) in &doc_svgs {
         println!("  SVG: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
     }
 

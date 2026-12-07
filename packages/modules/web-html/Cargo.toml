@@ -11,6 +11,10 @@ keywords = ["nativeview", "wasm", "dom", "web", "gui"]
 categories = ["web-programming", "gui"]
 include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = []
 # Enables `RawHtml`, `StreamSlot`, `StreamBoundaryView`, and direct `Modifier`s on `nativeview_view`.

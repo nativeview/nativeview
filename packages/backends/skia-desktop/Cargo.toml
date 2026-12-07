@@ -10,6 +10,9 @@ description = "Embedded winit + Skia desktop windowing runner for Native View En
 keywords = ["nativeview", "skia", "rendering", "gui"]
 categories = ["rendering", "gui"]
 
+[package.metadata.docs.rs]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = []
 # Apple Metal hardware GPU swapchain & offscreen context (macOS / iOS)

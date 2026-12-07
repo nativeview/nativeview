@@ -10,6 +10,10 @@ readme = "README.md"
 keywords = ["nativeview", "physics", "spring", "easing", "animation"]
 categories = ["gui", "mathematics", "simulation"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

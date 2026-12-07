@@ -11,6 +11,10 @@ keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
 include = ["Cargo.toml", "README.md", "src/**", "tests/**", "benches/**"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = []
 # Exports `#[unsafe(no_mangle)]` `nv_image_cache_*` C ABI symbols (enabled when linked by FFI/host shims).

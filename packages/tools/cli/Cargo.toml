@@ -10,6 +10,10 @@ description = "Developer CLI (`nv`) for Native View Engine: dev hot-reload, buil
 keywords = ["cli", "gui", "cross-platform", "nativeview", "hot-reload"]
 categories = ["command-line-utilities", "development-tools", "gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [lib]
 name = "nativeview_cli"
 path = "src/lib.rs"

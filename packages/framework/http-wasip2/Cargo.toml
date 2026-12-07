@@ -10,6 +10,11 @@ readme = "README.md"
 keywords = ["nativeview", "rpc", "http", "ssr", "gui"]
 categories = ["web-programming", "gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+targets = ["x86_64-unknown-linux-gnu", "wasm32-wasip2"]
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 nativeview-rpc = { workspace = true }
 nativeview-server = { workspace = true }

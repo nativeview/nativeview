@@ -10,6 +10,10 @@ readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = ["builtin-fallback"]
 # Pure-Rust CLDR plural rules and number/currency/calendar/relative-time formatting tables.

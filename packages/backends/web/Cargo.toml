@@ -10,6 +10,10 @@ description = "WASM DOM and streaming Declarative Shadow DOM SSR backend for Nat
 keywords = ["nativeview", "wasm", "dom", "web", "gui"]
 categories = ["web-programming", "gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = ["ssr", "hydrate"]
 ssr = []

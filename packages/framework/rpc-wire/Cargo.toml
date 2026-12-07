@@ -10,6 +10,10 @@ readme = "README.md"
 keywords = ["nativeview", "rpc", "http", "ssr", "gui"]
 categories = ["web-programming", "gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = ["client", "server"]
 client = ["nativeview-wire/client", "dep:tokio", "dep:nativeview-query"]

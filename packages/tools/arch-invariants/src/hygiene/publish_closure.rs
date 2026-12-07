@@ -162,14 +162,50 @@ fn check_crates_io_metadata(
         }
         Some(readme_rel) => {
             let full = format!("{crate_dir}/{}", readme_rel.as_str().replace('\\', "/"));
-            if idx.read_text(&full).is_none() {
+            match idx.read_text(&full) {
+                None => {
+                    violations.push(Violation::new(
+                        manifest_rel,
+                        1,
+                        format!("readme = \"{}\"", readme_rel.as_str()),
+                        format!("Publishable crate references missing readme `{full}`"),
+                    ));
+                }
+                Some(readme_text) => check_readme_image_urls(&full, &readme_text, violations),
+            }
+        }
+    }
+    if idx
+        .read_text(manifest_rel)
+        .is_some_and(|raw| !raw.contains("[package.metadata.docs.rs]"))
+    {
+        violations.push(Violation::new(
+            manifest_rel,
+            1,
+            pkg.name(),
+            "Publishable crate is missing `[package.metadata.docs.rs]` configuration",
+        ));
+    }
+}
+
+fn check_readme_image_urls(readme_path: &str, text: &str, violations: &mut Vec<Violation>) {
+    for (idx, line) in text.lines().enumerate() {
+        let mut rest = line;
+        while let Some(pos) = rest.find("![") {
+            let after = &rest[pos + 2..];
+            let Some(mid) = after.find("](") else { break };
+            let url_part = &after[mid + 2..];
+            let Some(end) = url_part.find(')') else { break };
+            let url = url_part[..end].trim();
+            if !url.is_empty() && !url.starts_with("https://") {
                 violations.push(Violation::new(
-                    manifest_rel,
-                    1,
-                    format!("readme = \"{}\"", readme_rel.as_str()),
-                    format!("Publishable crate references missing readme `{full}`"),
+                    readme_path,
+                    idx + 1,
+                    line,
+                    format!("Publishable crate README image `{url}` must use an absolute `https://` URL for crates.io"),
                 ));
             }
+            rest = &url_part[end + 1..];
         }
     }
 }
@@ -579,5 +615,17 @@ mod outside;
         assert!(ok.is_empty(), "expected in-crate relative include to pass, got {ok:?}");
         let escaped = scan_rust_escapes_memoized("packages/demo/src/lib.rs", "lib.rs", src);
         assert_eq!(escaped.len(), 1, "memo must not collide across distinct rel_in_crate values");
+    }
+
+    #[test]
+    fn rejects_relative_readme_images_and_allows_https() {
+        let mut v = Vec::new();
+        check_readme_image_urls(
+            "packages/demo/README.md",
+            "![ok](https://nativeview.org/assets/docs/hero.svg)\n![bad](./local.png)",
+            &mut v,
+        );
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].line, 2);
     }
 }

@@ -10,6 +10,10 @@ description = "Accessible OKLCH-themed cross-platform UI component library for N
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = ["virtual-list", "overlays", "motion", "web-html"]
 virtual-list = []

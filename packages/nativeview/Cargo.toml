@@ -10,6 +10,22 @@ description = "Cross-platform Rust UI engine with native OS hosts, Skia GPU rend
 keywords = ["gui", "ui", "cross-platform", "reactive", "native"]
 categories = ["gui", "web-programming", "rendering"]
 
+[package.metadata.docs.rs]
+features = ["fullstack", "headless", "docs", "tv", "rpc-wire", "rpc-web", "rpc-wasip2", "sync-web", "sync-server", "codegen"]
+rustdoc-args = ["--cfg", "docsrs"]
+
+[[example]]
+name = "01_counter_headless"
+required-features = ["headless"]
+
+[[example]]
+name = "02_styled_card"
+required-features = ["headless"]
+
+[[example]]
+name = "03_multiplayer_sync"
+required-features = ["sync"]
+
 [features]
 default = ["core", "ui", "router"]
 

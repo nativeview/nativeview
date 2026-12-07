@@ -1,14 +1,61 @@
-//! Reusable library exports for `nativeview-cli`: declarative `nativeview.toml` [`manifest`]
-//! schema, Cargo/SDK environment helpers ([`cargo_env`]), and remote `nv pair` host-capability
-//! [`pair_host`] forwarding.
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+//! Developer CLI (`nv`) and reusable workspace/manifest tooling for **Native View Engine**.
+//!
+//! Install the `nv` binary from crates.io to scaffold apps, run sub-second hot reload across
+//! Skia desktop, Web WASM, iOS, and Android, manage SDKs, and generate multi-language FFI bindings:
+//!
+//! ```bash
+//! cargo install nativeview-cli
+//!
+//! nv new app my-app && cd my-app
+//! nv dev --skia          # Desktop Skia GPU hot reload
+//! nv dev --web           # Browser WASM DOM + SSR hot reload
+//! nv doctor              # Verify local Rust, platform SDK, and toolchain setup
+//! ```
+//!
+//! ## Subcommands
+//!
+//! | Command | Purpose |
+//! | :--- | :--- |
+//! | `nv new app <name>` | Scaffold a cross-platform NativeView Rust application |
+//! | `nv init` | Initialize `nativeview.toml` inside an existing Cargo package |
+//! | `nv dev` | Sub-second Tier-1/Tier-2 hot-reload server (`--skia`, `--web`, `--pair`) |
+//! | `nv pair` | Connect a remote device host over QUIC / WebTransport / WebSocket |
+//! | `nv build` / `nv run` | Build and run native app bundles, WASM bundles, and desktop binaries |
+//! | `nv xcframework` | Package `NvRuntime.xcframework` for Apple SwiftPM / Xcode hosts |
+//! | `nv sdk` | Inspect or install prebuilt NativeView C++/host SDK archives |
+//! | `nv codegen` | Generate 6-language Direct-FFI hybrid bindings (`hybrid`, `import-rn`, `export`) |
+//! | `nv docs` | Check, build, or live-preview a `nativeview-docs` documentation site |
+//! | `nv doctor` | Diagnose local toolchains and platform host prerequisites |
+//!
+//! ## Library API
+//!
+//! As a library, `nativeview_cli` exposes the declarative `nativeview.toml` [`manifest`] schema,
+//! Cargo/SDK environment resolution in [`cargo_env`], source hot-patch diffing ([`hot_diff`],
+//! [`view_diff`]), multi-language [`codegen`] orchestration, and [`pair_host`] capability routing:
+//!
+//! ```rust
+//! use nativeview_cli::manifest::AppPresenceConfig;
+//!
+//! let presence = AppPresenceConfig::parse("accessory").expect("valid presence");
+//! assert!(presence.requires_macos_ls_ui_element());
+//! ```
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+
+/// Cargo metadata, `CARGO_TARGET_DIR`, and `NvSdkRoot` environment discovery helpers.
 pub mod cargo_env;
+/// Multi-language hybrid binding and RN/Flutter/SwiftUI/Compose export drivers.
 pub mod codegen;
+/// Declarative `nativeview.toml` schema parser and platform manifest emitters.
 pub mod manifest;
+/// Remote `nv pair` host-capability forwarding bridge.
 #[path = "pair/host.rs"]
 pub mod pair_host;
 #[path = "pair/host_reg.rs"]
 mod pair_host_reg;
+/// Incremental source-to-hot-patch diffing for Tier-1 hot reload.
 pub mod hot_diff;
+/// `view!` AST structural diffing for sub-second hot reload patches.
 pub mod view_diff;

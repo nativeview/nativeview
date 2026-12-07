@@ -10,6 +10,10 @@ description = "Single-source C ABI structs, constants, policies, and Direct-FFI 
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["gui"]
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [features]
 default = ["wire"]
 wire = ["serde"]

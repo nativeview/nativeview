@@ -7,6 +7,10 @@ repository.workspace = true
 homepage.workspace = true
 description = "Web leaf of nativeview-native-component: renders the nv.native_component table through WebTableSystem"
 
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
 nativeview-backend-web = { workspace = true }
 nativeview-native-component = { workspace = true }
