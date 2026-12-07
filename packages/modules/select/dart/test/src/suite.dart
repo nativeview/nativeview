@@ -93,6 +93,42 @@ void runSelectSuite(SelectCheck c) {
   final truncated = Uint8List.sublistView(encoded, 0, encoded.length - 4);
   c.eq(decodeSelectOptions(truncated), null, 'reject truncated');
 
+  // Empty count with trailing words must be rejected.
+  c.eq(decodeSelectOptions(Uint8List(8)), null, 'reject zero count with trailing word');
+
+  // Count exceeding nvMaxSelectOptions (2049) must be rejected on both encode and decode.
+  final tooManyOpts = List<NvSelectOption>.generate(
+    nvMaxSelectOptions + 1,
+    (i) => NvSelectOption(value: 'v$i', label: 'L$i'),
+  );
+  c.eq(encodeSelectOptions(tooManyOpts), null, 'reject encode count > nvMaxSelectOptions');
+  final overCountBytes = Uint8List(4);
+  ByteData.sublistView(overCountBytes).setUint32(0, nvMaxSelectOptions + 1, Endian.little);
+  c.eq(decodeSelectOptions(overCountBytes), null, 'reject decode count > nvMaxSelectOptions');
+
+  // String byte length exceeding nvMaxSelectStrBytes (1025) must be rejected on encode and decode.
+  final overStr = 'x' * (nvMaxSelectStrBytes + 1);
+  c.eq(
+    encodeSelectOptions(<NvSelectOption>[NvSelectOption(value: overStr, label: 'ok')]),
+    null,
+    'reject encode value > nvMaxSelectStrBytes',
+  );
+  c.eq(
+    encodeSelectOptions(<NvSelectOption>[NvSelectOption(value: 'ok', label: overStr)]),
+    null,
+    'reject encode label > nvMaxSelectStrBytes',
+  );
+  const overValLen = nvMaxSelectStrBytes + 1;
+  const overValPadded = (overValLen + 3) & ~3;
+  final overLenBuf = Uint8List(4 + 12 + overValPadded);
+  final overLenView = ByteData.sublistView(overLenBuf);
+  overLenView.setUint32(0, 1, Endian.little); // count = 1
+  overLenView.setUint32(4, 0, Endian.little); // flags = 0
+  overLenView.setUint32(8, overValLen, Endian.little); // valueLen = 1025
+  overLenView.setUint32(12, 0, Endian.little); // labelLen = 0
+  overLenBuf.fillRange(16, 16 + overValLen, 0x61); // 'a'
+  c.eq(decodeSelectOptions(overLenBuf), null, 'reject decode byteLen > nvMaxSelectStrBytes');
+
   // Style resolution & explicitZeroRadius.
   final defStyle = resolveSelectStyle();
   c.eq(defStyle.radius, nvSelectCornerRadius, 'default radius');

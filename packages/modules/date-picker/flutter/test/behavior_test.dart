@@ -127,4 +127,142 @@ void main() {
     final disAlpha = pixelAt(pxBytes, 220, 90, 78).$4;
     expect(disAlpha, inInclusiveRange(110, 145));
   });
+
+  testWidgets(
+      'NvDatePickerFlutterOverlay handles value==0 + inverted bounds, pointerEventsNone, ancestor disabled, typography fontWeight/fontFamily, missing Navigator/Localizations, rapid double-tap, and disabling while dialog is open',
+      (tester) async {
+    SceneReader buildScene({required bool mainDisabled, required bool includeMain}) {
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 260, 260));
+      if (includeMain) {
+        final dpMain = b.node(const Rect.fromLTWH(10, 10, 180, 36), parent: root);
+        b
+          ..pinSlot(_datePickerShape, 24)
+          ..bits(_datePickerShape, dpMain, DatePickerTable.value, nvDateNone)
+          // Inverted min > max: normalizeDateBounds swaps to [20260601, 20260630].
+          ..bits(_datePickerShape, dpMain, DatePickerTable.min, 20260630)
+          ..bits(_datePickerShape, dpMain, DatePickerTable.max, 20260601)
+          ..str(_datePickerShape, dpMain, DatePickerTable.placeholder, 'InvertedRange')
+          ..bits(_datePickerShape, dpMain, DatePickerTable.disabled, mainDisabled ? 1 : 0)
+          ..explicit(typographyShape, dpMain, <FieldSpec>[
+            TypographyTable.fontSize,
+            TypographyTable.fontWeight,
+            TypographyTable.fontFamily,
+          ])
+          ..f32(typographyShape, dpMain, TypographyTable.fontSize, 17.0)
+          ..bits(typographyShape, dpMain, TypographyTable.fontWeight, 600)
+          ..str(typographyShape, dpMain, TypographyTable.fontFamily, 'JetBrainsMono')
+          ..primarySlot(dpMain, 24);
+      } else {
+        b.pinSlot(_datePickerShape, 24);
+      }
+      final dpPeNone = b.node(const Rect.fromLTWH(10, 60, 180, 36), parent: root);
+      final disParent = b.node(const Rect.fromLTWH(10, 110, 180, 36), parent: root);
+      final dpChildDis = b.node(const Rect.fromLTWH(10, 110, 180, 36), parent: disParent);
+      b
+        ..bits(_datePickerShape, dpPeNone, DatePickerTable.value, 20260610)
+        ..optBits(interactionShape, dpPeNone, InteractionTable.pointerEvents, NvPointerEvents.none)
+        ..primarySlot(dpPeNone, 24)
+        ..bits(interactionShape, disParent, InteractionTable.disabled, 1)
+        ..bits(_datePickerShape, dpChildDis, DatePickerTable.value, 20260611)
+        ..primarySlot(dpChildDis, 24);
+      return b.build();
+    }
+
+    final controller = FakeNvCanvasController(buildScene(mainDisabled: false, includeMain: true));
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 260,
+            height: 260,
+            child: NvCanvasView(
+              controller: controller,
+              tablePainters: <NvTablePainter>[NvDatePickerTablePainter()],
+              overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvDatePickerFlutterOverlay()],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Typography fontWeight & fontFamily propagated to trigger Text.
+    final triggerText = tester.widget<Text>(find.text('InvertedRange'));
+    expect(triggerText.style?.fontWeight, FontWeight.w600);
+    expect(triggerText.style?.fontFamily, 'JetBrainsMono');
+    expect(triggerText.style?.fontSize, 17.0);
+
+    // pointerEventsNone and ancestor-disabled nodes do not open dialog.
+    await tester.tap(find.text('2026-06-10'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text('OK'), findsNothing);
+    await tester.tap(find.text('2026-06-11'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.text('OK'), findsNothing);
+
+    // Rapid double-tap on value==0 + inverted bounds opens only one dialog and emits one CHANGE.
+    await tester.tap(find.text('InvertedRange'));
+    await tester.tap(find.text('InvertedRange'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(find.byType(DatePickerDialog), findsOneWidget);
+    await tester.tap(find.text('15'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+
+    final events = controller.dispatched.where((e) => e.table == DatePickerTable.key).toList();
+    expect(events.length, 1);
+    expect(decodeDatePayload(events[0].rawPayload![0]), 20260615);
+
+    // Open dialog, then disable the node mid-dialog -> confirming must emit 0 events.
+    controller.dispatched.clear();
+    await tester.tap(find.text('InvertedRange'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DatePickerDialog), findsOneWidget);
+    controller.publish(buildScene(mainDisabled: true, includeMain: true));
+    await tester.pump();
+    await tester.tap(find.text('20'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(controller.dispatched.where((e) => e.table == DatePickerTable.key), isEmpty);
+
+    // Re-enable, open dialog, then unmount the node mid-dialog -> confirming must emit 0 events.
+    controller.publish(buildScene(mainDisabled: false, includeMain: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('InvertedRange'));
+    await tester.pumpAndSettle();
+    controller.publish(buildScene(mainDisabled: false, includeMain: false));
+    await tester.pump();
+    await tester.tap(find.text('22'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(controller.dispatched.where((e) => e.table == DatePickerTable.key), isEmpty);
+
+    // Bare tree without Navigator / MaterialLocalizations renders and ignores taps without crashing.
+    final bareController = FakeNvCanvasController(buildScene(mainDisabled: false, includeMain: true));
+    addTearDown(bareController.dispose);
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          width: 260,
+          height: 260,
+          child: NvCanvasView(
+            controller: bareController,
+            tablePainters: <NvTablePainter>[NvDatePickerTablePainter()],
+            overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvDatePickerFlutterOverlay()],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('InvertedRange'), warnIfMissed: false);
+    await tester.pumpAndSettle();
+    expect(bareController.dispatched.where((e) => e.table == DatePickerTable.key), isEmpty);
+  });
 }

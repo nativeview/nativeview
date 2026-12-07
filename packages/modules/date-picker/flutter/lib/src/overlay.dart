@@ -153,44 +153,92 @@ final class NvDatePickerFlutterOverlay extends NvTableOverlay<NvDatePickerOverla
     );
   }
 
-  static Future<void> _openPicker(
+  @override
+  Widget buildOverlay(
     BuildContext context,
     NvCanvasController controller,
     NvDatePickerOverlaySnapshot snapshot,
-  ) async {
-    final bounds = normalizeDateBounds(snapshot.min, snapshot.max);
+  ) {
+    return _NvDatePickerTrigger(
+      controller: controller,
+      snapshot: snapshot,
+    );
+  }
+}
+
+final class _NvDatePickerTrigger extends StatefulWidget {
+  const _NvDatePickerTrigger({
+    required this.controller,
+    required this.snapshot,
+  });
+
+  final NvCanvasController controller;
+  final NvDatePickerOverlaySnapshot snapshot;
+
+  @override
+  State<_NvDatePickerTrigger> createState() => _NvDatePickerTriggerState();
+}
+
+final class _NvDatePickerTriggerState extends State<_NvDatePickerTrigger> {
+  bool _dialogOpen = false;
+
+  static FontWeight _fontWeight(int w) {
+    if (w >= 800) return FontWeight.w800;
+    if (w >= 700) return FontWeight.w700;
+    if (w >= 600) return FontWeight.w600;
+    if (w >= 500) return FontWeight.w500;
+    if (w <= 300) return FontWeight.w300;
+    return FontWeight.w400;
+  }
+
+  Future<void> _openPicker() async {
+    if (_dialogOpen) return;
+    if (Navigator.maybeOf(context) == null ||
+        Localizations.of<MaterialLocalizations>(context, MaterialLocalizations) == null) {
+      return;
+    }
+    final snap = widget.snapshot;
+    final bounds = normalizeDateBounds(snap.min, snap.max);
     final firstDate =
         bounds.min != nvDateNone ? dateToUtcDateTime(bounds.min)! : DateTime.utc(1, 1, 1);
     final lastDate =
         bounds.max != nvDateNone ? dateToUtcDateTime(bounds.max)! : DateTime.utc(9999, 12, 31);
 
     final int initPacked;
-    if (unpackDate(snapshot.value) != null) {
-      initPacked = clampDate(snapshot.value, snapshot.min, snapshot.max);
+    if (unpackDate(snap.value) != null) {
+      initPacked = clampDate(snap.value, snap.min, snap.max);
     } else {
       final now = DateTime.now().toUtc();
       final today = packDate(now.year, now.month, now.day) ?? 20260101;
-      initPacked = clampDate(today, snapshot.min, snapshot.max);
+      initPacked = clampDate(today, snap.min, snap.max);
     }
     final initialDate = dateToUtcDateTime(initPacked) ?? firstDate;
 
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initialDate,
-      firstDate: firstDate,
-      lastDate: lastDate,
-      textDirection: snapshot.isRtl ? TextDirection.rtl : TextDirection.ltr,
-    );
-    if (picked == null || controller.isDisposed) return;
+    _dialogOpen = true;
+    final DateTime? picked;
+    try {
+      picked = await showDatePicker(
+        context: context,
+        initialDate: initialDate,
+        firstDate: firstDate,
+        lastDate: lastDate,
+        textDirection: snap.isRtl ? TextDirection.rtl : TextDirection.ltr,
+      );
+    } finally {
+      _dialogOpen = false;
+    }
+    if (!mounted || picked == null || widget.controller.isDisposed) return;
+    final latest = widget.snapshot;
+    if (!latest.visible || latest.disabled || latest.pointerEventsNone) return;
     final raw = dateFromDateTime(picked);
     if (raw == null) return;
-    final clamped = clampDate(raw, snapshot.min, snapshot.max);
+    final clamped = clampDate(raw, latest.min, latest.max);
     if (clamped == nvDateNone) return;
-    controller.dispatch(<RuntimeEvent>[
+    widget.controller.dispatch(<RuntimeEvent>[
       RuntimeEvent.table(
         DatePickerTable.key,
         DatePickerTable.eventChange,
-        nodeId: snapshot.nodeId,
+        nodeId: latest.nodeId,
         payload: <int>[encodeDatePayload(clamped), 0, 0, 0, 0, 0],
         timestampUs: DateTime.now().microsecondsSinceEpoch,
       ),
@@ -198,17 +246,19 @@ final class NvDatePickerFlutterOverlay extends NvTableOverlay<NvDatePickerOverla
   }
 
   @override
-  Widget buildOverlay(
-    BuildContext context,
-    NvCanvasController controller,
-    NvDatePickerOverlaySnapshot snapshot,
-  ) {
+  Widget build(BuildContext context) {
+    final snapshot = widget.snapshot;
     final st = snapshot.style;
     final enabled = snapshot.visible && !snapshot.disabled;
-    final interactive = enabled && !snapshot.pointerEventsNone;
+    final canOpenDialog = Navigator.maybeOf(context) != null &&
+        Localizations.of<MaterialLocalizations>(context, MaterialLocalizations) != null;
+    final interactive = enabled && !snapshot.pointerEventsNone && canOpenDialog;
     final iso = formatIsoDate(snapshot.value);
     final displayText = iso ?? snapshot.placeholder;
     final textDir = snapshot.isRtl ? TextDirection.rtl : TextDirection.ltr;
+    final fontWeight = _fontWeight(snapshot.fontWeight);
+    final rawFamily = snapshot.textStyle.fontFamily;
+    final fontFamily = (rawFamily != null && rawFamily.isNotEmpty) ? rawFamily : null;
 
     final trigger = Directionality(
       textDirection: textDir,
@@ -223,7 +273,7 @@ final class NvDatePickerFlutterOverlay extends NvTableOverlay<NvDatePickerOverla
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: interactive ? () => _openPicker(context, controller, snapshot) : null,
+          onTap: interactive ? _openPicker : null,
           child: Padding(
             padding: EdgeInsets.symmetric(horizontal: nvDatePickerPaddingX),
             child: Row(
@@ -235,6 +285,8 @@ final class NvDatePickerFlutterOverlay extends NvTableOverlay<NvDatePickerOverla
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: snapshot.fontSize,
+                      fontWeight: fontWeight,
+                      fontFamily: fontFamily,
                       color: nvColor(iso != null ? st.textRgba : st.placeholderRgba),
                     ),
                   ),

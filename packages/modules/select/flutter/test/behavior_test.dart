@@ -143,4 +143,166 @@ void main() {
     final disAlpha = pixelAt(pxBytes, 220, 100, 78).$4;
     expect(disAlpha, inInclusiveRange(110, 145));
   });
+
+  testWidgets(
+      'NvSelectFlutterOverlay handles empty options, OOB/disabled selection, pointerEventsNone, ancestor disabled, typography fontWeight/fontFamily, and missing Navigator/Localizations',
+      (tester) async {
+    final optBytes = encodeSelectOptions(const <NvSelectOption>[
+      NvSelectOption(value: 'a', label: 'Alpha'),
+      NvSelectOption(value: 'b', label: 'Beta', disabled: true),
+      NvSelectOption(value: 'c', label: 'Gamma'),
+    ])!;
+    final emptyBytes = encodeSelectOptions(const <NvSelectOption>[])!;
+
+    final b = SceneBuilder();
+    final root = b.node(const Rect.fromLTWH(0, 0, 260, 320));
+    final selEmpty = b.node(const Rect.fromLTWH(10, 10, 180, 36), parent: root);
+    final selOob = b.node(const Rect.fromLTWH(10, 56, 180, 36), parent: root);
+    final selDisabledVal = b.node(const Rect.fromLTWH(10, 102, 180, 36), parent: root);
+    final selPeNone = b.node(const Rect.fromLTWH(10, 148, 180, 36), parent: root);
+    final disabledAncestor = b.node(const Rect.fromLTWH(10, 194, 180, 36), parent: root);
+    final selChildOfDisabled = b.node(const Rect.fromLTWH(10, 194, 180, 36), parent: disabledAncestor);
+
+    b
+      ..pinSlot(_selectShape, 24)
+      // Empty options
+      ..bits(_selectShape, selEmpty, SelectTable.options, 11)
+      ..bits(_selectShape, selEmpty, SelectTable.selectedIndex, 0)
+      ..str(_selectShape, selEmpty, SelectTable.placeholder, 'No items')
+      ..primarySlot(selEmpty, 24)
+      // OOB selectedIndex + explicit typography weight & family
+      ..bits(_selectShape, selOob, SelectTable.options, 10)
+      ..bits(_selectShape, selOob, SelectTable.selectedIndex, 99)
+      ..str(_selectShape, selOob, SelectTable.placeholder, 'Out of range')
+      ..explicit(typographyShape, selOob, <FieldSpec>[
+        TypographyTable.fontSize,
+        TypographyTable.fontWeight,
+        TypographyTable.fontFamily,
+      ])
+      ..f32(typographyShape, selOob, TypographyTable.fontSize, 18.0)
+      ..bits(typographyShape, selOob, TypographyTable.fontWeight, 700)
+      ..str(typographyShape, selOob, TypographyTable.fontFamily, 'RobotoMono')
+      ..primarySlot(selOob, 24)
+      // Disabled option currently selected
+      ..bits(_selectShape, selDisabledVal, SelectTable.options, 10)
+      ..bits(_selectShape, selDisabledVal, SelectTable.selectedIndex, 1)
+      ..primarySlot(selDisabledVal, 24)
+      // pointerEventsNone
+      ..bits(_selectShape, selPeNone, SelectTable.options, 10)
+      ..bits(_selectShape, selPeNone, SelectTable.selectedIndex, 0)
+      ..optBits(interactionShape, selPeNone, InteractionTable.pointerEvents, NvPointerEvents.none)
+      ..primarySlot(selPeNone, 24)
+      // Ancestor Interaction.disabled
+      ..bits(interactionShape, disabledAncestor, InteractionTable.disabled, 1)
+      ..bits(_selectShape, selChildOfDisabled, SelectTable.options, 10)
+      ..bits(_selectShape, selChildOfDisabled, SelectTable.selectedIndex, 0)
+      ..primarySlot(selChildOfDisabled, 24);
+
+    final controller = FakeNvCanvasController(b.build());
+    controller.payloads[10] = (SelectTable.optionsResourceKind, optBytes);
+    controller.payloads[11] = (SelectTable.optionsResourceKind, emptyBytes);
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 260,
+            height: 320,
+            child: NvCanvasView(
+              controller: controller,
+              tablePainters: <NvTablePainter>[NvSelectTablePainter()],
+              overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvSelectFlutterOverlay()],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final dropdowns = tester.widgetList<DropdownButton<int>>(find.byType(DropdownButton<int>)).toList();
+    expect(dropdowns.length, 5);
+    // 0: empty options -> cannot open, value null
+    expect(dropdowns[0].items, isEmpty);
+    expect(dropdowns[0].value, isNull);
+    expect(dropdowns[0].onChanged, isNull);
+    // 1: OOB selectedIndex -> value null, fontWeight & fontFamily propagated to hint & items
+    expect(dropdowns[1].value, isNull);
+    expect(dropdowns[1].onChanged, isNotNull);
+    final hintText = dropdowns[1].hint! as Text;
+    expect(hintText.style?.fontWeight, FontWeight.w700);
+    expect(hintText.style?.fontFamily, 'RobotoMono');
+    expect(hintText.style?.fontSize, 18.0);
+    final item0Text = dropdowns[1].items![0].child as Text;
+    expect(item0Text.style?.fontWeight, FontWeight.w700);
+    expect(item0Text.style?.fontFamily, 'RobotoMono');
+    // 2: disabled option selected -> value == 1, item 1 disabled, still interactive
+    expect(dropdowns[2].value, 1);
+    expect(dropdowns[2].items![1].enabled, isFalse);
+    expect(dropdowns[2].onChanged, isNotNull);
+    // 3: pointerEventsNone -> onChanged null
+    expect(dropdowns[3].onChanged, isNull);
+    // 4: ancestor Interaction.disabled -> onChanged null
+    expect(dropdowns[4].onChanged, isNull);
+
+    // Bare tree without Navigator / MaterialLocalizations must render safely with onChanged == null.
+    final bareBuilder = SceneBuilder();
+    final bareRoot = bareBuilder.node(const Rect.fromLTWH(0, 0, 220, 60));
+    final bareSel = bareBuilder.node(const Rect.fromLTWH(10, 10, 180, 36), parent: bareRoot);
+    bareBuilder
+      ..pinSlot(_selectShape, 24)
+      ..bits(_selectShape, bareSel, SelectTable.options, 10)
+      ..bits(_selectShape, bareSel, SelectTable.selectedIndex, 0)
+      ..primarySlot(bareSel, 24);
+    final bareController = FakeNvCanvasController(bareBuilder.build());
+    bareController.payloads[10] = (SelectTable.optionsResourceKind, optBytes);
+    addTearDown(bareController.dispose);
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          width: 220,
+          height: 60,
+          child: NvCanvasView(
+            controller: bareController,
+            tablePainters: <NvTablePainter>[NvSelectTablePainter()],
+            overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvSelectFlutterOverlay()],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Without MaterialLocalizations / Navigator, renders static trigger safely without crashing.
+    expect(find.byType(DropdownButton<int>), findsNothing);
+    expect(find.text('Alpha'), findsOneWidget);
+
+    // With MaterialLocalizations but no Navigator, DropdownButton renders with onChanged == null.
+    await tester.pumpWidget(
+      Localizations(
+        locale: const Locale('en', 'US'),
+        delegates: const <LocalizationsDelegate<dynamic>>[
+          DefaultMaterialLocalizations.delegate,
+          DefaultWidgetsLocalizations.delegate,
+        ],
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: SizedBox(
+            width: 220,
+            height: 60,
+            child: NvCanvasView(
+              controller: bareController,
+              tablePainters: <NvTablePainter>[NvSelectTablePainter()],
+              overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvSelectFlutterOverlay()],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final bareDropdown = tester.widget<DropdownButton<int>>(find.byType(DropdownButton<int>));
+    expect(bareDropdown.onChanged, isNull);
+  });
 }

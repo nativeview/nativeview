@@ -12,6 +12,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +36,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -69,6 +71,9 @@ data class NvSelectSnapshot(
     val tintRgba: Int = 0,
     val hasExplicitOpacity: Boolean = false,
     val hasExplicitZeroRadius: Boolean = false,
+    val hasExplicitTextColor: Boolean = false,
+    val hasExplicitFontSize: Boolean = false,
+    val hasExplicitFontWeight: Boolean = false,
     val hasVisualChildren: Boolean = false,
 ) : NvComponentSnapshot
 
@@ -96,6 +101,8 @@ class NvSelectComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 = NvSelectTables.Select.KEY
 
     override val watchesChildren: Boolean = true
+
+    override val watchesTypography: Boolean = true
 
     override val ownsBoxAndClick: Boolean = true
 
@@ -139,6 +146,18 @@ class NvSelectComposeComponent : NvComposeNativeViewComponent {
                 )
             }
         }
+        var hasExplicitTextColor = false
+        var hasExplicitFontSize = false
+        var hasExplicitFontWeight = false
+        val typo = scene.findTable(NvTables.Typography.KEY)
+        if (typo != null) {
+            val tr = scene.rowOf(typo, nodeIndex)
+            if (tr >= 0) {
+                hasExplicitTextColor = typo.isExplicit(tr, NvTables.Typography.COLOR)
+                hasExplicitFontSize = typo.isExplicit(tr, NvTables.Typography.FONT_SIZE)
+                hasExplicitFontWeight = typo.isExplicit(tr, NvTables.Typography.FONT_WEIGHT)
+            }
+        }
         return NvSelectSnapshot(
             options = options,
             resourceId = resId,
@@ -150,6 +169,9 @@ class NvSelectComposeComponent : NvComposeNativeViewComponent {
             tintRgba = model.tintRgba(),
             hasExplicitOpacity = hasExplicitOpacity,
             hasExplicitZeroRadius = hasExplicitZeroRadius,
+            hasExplicitTextColor = hasExplicitTextColor,
+            hasExplicitFontSize = hasExplicitFontSize,
+            hasExplicitFontWeight = hasExplicitFontWeight,
             hasVisualChildren = hasVisual,
         )
     }
@@ -187,8 +209,9 @@ class NvSelectComposeComponent : NvComposeNativeViewComponent {
             return
         }
 
+        val canOpen = interactive && snap.options.isNotEmpty()
         var expanded by remember(node.id) { mutableStateOf(false) }
-        if (!interactive && expanded) {
+        if (!canOpen && expanded) {
             expanded = false
         }
 
@@ -215,18 +238,40 @@ class NvSelectComposeComponent : NvComposeNativeViewComponent {
             else -> NvSelectPolicy.SELECT_CORNER_RADIUS_PX.toFloat()
         }
         val shape: Shape = if (radiusDp > 0f) RoundedCornerShape(radiusDp.dp) else RectangleShape
-        val textColor = if (hasSelection) {
-            Color(Rgba.toArgb(SelectModel.defaultTextRgba()))
-        } else {
-            Color(Rgba.toArgb(SelectModel.defaultPlaceholderRgba()))
+        val hasCustomColor = (snap.hasExplicitTextColor || node.textStyle.color != SceneSemantics.DEFAULT_COLOR) &&
+            Rgba.a(node.textStyle.color) > 0
+        val textColor = when {
+            !hasSelection -> Color(Rgba.toArgb(SelectModel.defaultPlaceholderRgba()))
+            hasCustomColor -> Color(Rgba.toArgb(node.textStyle.color))
+            else -> Color(Rgba.toArgb(SelectModel.defaultTextRgba()))
         }
+        val fontSizeSp = if (
+            (snap.hasExplicitFontSize || node.textStyle.fontSize != SceneSemantics.DEFAULT_FONT_SIZE) &&
+            node.textStyle.fontSize.isFinite() &&
+            node.textStyle.fontSize > 0f
+        ) {
+            node.textStyle.fontSize.sp
+        } else {
+            14.sp
+        }
+        val fontWeight = if (
+            (snap.hasExplicitFontWeight || node.textStyle.fontWeight != SceneSemantics.DEFAULT_FONT_WEIGHT) &&
+            node.textStyle.fontWeight in 1..1000
+        ) {
+            FontWeight(node.textStyle.fontWeight)
+        } else {
+            FontWeight.Normal
+        }
+        val chevronColor = Color(
+            Rgba.toArgb(if (snap.hasTint) snap.tintRgba else SelectModel.defaultTextRgba()),
+        )
         val padX = NvSelectPolicy.SELECT_PADDING_X_PX.dp
 
         CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
             ExposedDropdownMenuBox(
-                expanded = expanded && interactive,
+                expanded = expanded && canOpen,
                 onExpandedChange = { next ->
-                    if (interactive) {
+                    if (canOpen) {
                         expanded = next
                     }
                 },
@@ -245,7 +290,7 @@ class NvSelectComposeComponent : NvComposeNativeViewComponent {
                     .clip(shape)
                     .then(
                         if (!node.pointerEventsNone) {
-                            Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = interactive)
+                            Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = canOpen)
                         } else {
                             Modifier
                         },
@@ -260,16 +305,19 @@ class NvSelectComposeComponent : NvComposeNativeViewComponent {
                     Text(
                         text = displayText,
                         color = textColor,
-                        fontSize = 14.sp,
+                        fontSize = fontSizeSp,
+                        fontWeight = fontWeight,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded && interactive)
+                    CompositionLocalProvider(LocalContentColor provides chevronColor) {
+                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded && canOpen)
+                    }
                 }
 
                 ExposedDropdownMenu(
-                    expanded = expanded && interactive,
+                    expanded = expanded && canOpen,
                     onDismissRequest = { expanded = false },
                 ) {
                     snap.options.forEachIndexed { idx, opt ->

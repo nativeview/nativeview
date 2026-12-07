@@ -138,7 +138,10 @@ final class SelectAdapter extends BaseAdapter {
         tv.setLayoutDirection(layoutDirection);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp);
         final int padY = dropdown ? Math.max(1, Math.round(10f * density)) : 0;
-        tv.setPaddingRelative(paddingXPx, padY, paddingXPx, padY);
+        final int padEnd = dropdown
+                ? paddingXPx
+                : paddingXPx + Math.round((SelectModel.defaultChevronSizeDp() + 6f) * density);
+        tv.setPaddingRelative(paddingXPx, padY, padEnd, padY);
         if (showPlaceholder && position == 0) {
             tv.setText(placeholder);
             tv.setTextColor(placeholderArgb);

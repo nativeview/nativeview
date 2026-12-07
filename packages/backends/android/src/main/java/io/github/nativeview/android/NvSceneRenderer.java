@@ -472,7 +472,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     void bindPress(NvViewNode n, boolean pressable, FrameHost surface) {
-        if (n.kind == Kind.SCROLL) return;
+        if (n.kind == Kind.SCROLL || n.view instanceof android.widget.AdapterView) return;
         if (n.component instanceof NvAndroidNativeViewComponent && !pressable) return;
         if (!pressable) {
             NvBoxViews.clearPressRipple(n.view, n.style);

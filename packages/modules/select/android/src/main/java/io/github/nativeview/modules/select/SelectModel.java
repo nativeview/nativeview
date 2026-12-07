@@ -340,6 +340,7 @@ public final class SelectModel {
         final float r = SceneSemantics.finite(visual.f32(vr, NvTables.Visual.BORDER_RADIUS), 0f);
         if (r != 0f) return false;
         return !hasBg
+                && visual.u32(vr, NvTables.Visual.BACKGROUND_FILL) == 0
                 && !hasBorder
                 && !hasOpacity
                 && !visual.isPresent(vr, NvTables.Visual.Z_INDEX)

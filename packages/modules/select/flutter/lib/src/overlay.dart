@@ -1,8 +1,8 @@
 /// Pluggable interactive Flutter [NvTableOverlay] leaf for `nv.select` ([SelectTable]): mounts
-/// a real Material [DropdownButton] wrapped in [Directionality] and [Material] / [Overlay.wrap],
-/// honors `disabled` options, controlled `SelectTable.eventChange` dispatch without local state
-/// mutation, `ownsBoxChrome`, `pointerEventsNone`, non-compounding disabled dimming, and defers
-/// cleanly when visual children exist.
+/// a real Material [DropdownButton] wrapped in [Directionality] and [Material], honors `disabled`
+/// options, controlled `SelectTable.eventChange` dispatch without local state mutation,
+/// `ownsBoxChrome`, `pointerEventsNone`, non-compounding disabled dimming, and defers cleanly when
+/// visual children exist.
 library;
 
 import 'package:flutter/foundation.dart' show listEquals;
@@ -154,6 +154,15 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
     );
   }
 
+  static FontWeight _fontWeight(int w) {
+    if (w >= 800) return FontWeight.w800;
+    if (w >= 700) return FontWeight.w700;
+    if (w >= 600) return FontWeight.w600;
+    if (w >= 500) return FontWeight.w500;
+    if (w <= 300) return FontWeight.w300;
+    return FontWeight.w400;
+  }
+
   @override
   Widget buildOverlay(
     BuildContext context,
@@ -163,10 +172,16 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
     final st = snapshot.style;
     final enabled = snapshot.visible && !snapshot.disabled;
     final interactive = enabled && !snapshot.pointerEventsNone;
+    final hasNavigator = Navigator.maybeOf(context) != null;
+    final hasMaterialLocalizations =
+        Localizations.of<MaterialLocalizations>(context, MaterialLocalizations) != null;
     final hasSelection =
         snapshot.selectedIndex >= 0 && snapshot.selectedIndex < snapshot.options.length;
     final currentVal = hasSelection ? snapshot.selectedIndex : null;
     final textDir = snapshot.isRtl ? TextDirection.rtl : TextDirection.ltr;
+    final fontWeight = _fontWeight(snapshot.fontWeight);
+    final rawFamily = snapshot.textStyle.fontFamily;
+    final fontFamily = (rawFamily != null && rawFamily.isNotEmpty) ? rawFamily : null;
 
     final items = <DropdownMenuItem<int>>[
       for (var i = 0; i < snapshot.options.length; i++)
@@ -179,6 +194,8 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: snapshot.fontSize,
+              fontWeight: fontWeight,
+              fontFamily: fontFamily,
               color: snapshot.options[i].disabled
                   ? nvColor(st.textRgba).withValues(alpha: nvSelectDisabledOpacity)
                   : nvColor(st.textRgba),
@@ -193,9 +210,68 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
         fontSize: snapshot.fontSize,
+        fontWeight: fontWeight,
+        fontFamily: fontFamily,
         color: nvColor(st.placeholderRgba),
       ),
     );
+    final selectedTextWidget = hasSelection
+        ? Text(
+            snapshot.options[snapshot.selectedIndex].label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: snapshot.fontSize,
+              fontWeight: fontWeight,
+              fontFamily: fontFamily,
+              color: nvColor(st.textRgba),
+            ),
+          )
+        : hintWidget;
+
+    final Widget triggerChild = hasMaterialLocalizations
+        ? DropdownButtonHideUnderline(
+            child: DropdownButton<int>(
+              value: currentVal,
+              hint: hintWidget,
+              disabledHint: selectedTextWidget,
+              isExpanded: true,
+              isDense: true,
+              iconEnabledColor: nvColor(st.chevronRgba),
+              iconDisabledColor: nvColor(st.chevronRgba),
+              iconSize: nvSelectChevronSize + 4.0,
+              items: items,
+              onChanged: (interactive && hasNavigator && snapshot.options.isNotEmpty)
+                  ? (int? idx) {
+                      if (idx == null ||
+                          idx < 0 ||
+                          idx >= snapshot.options.length ||
+                          snapshot.options[idx].disabled) {
+                        return;
+                      }
+                      controller.dispatch(<RuntimeEvent>[
+                        RuntimeEvent.table(
+                          SelectTable.key,
+                          SelectTable.eventChange,
+                          nodeId: snapshot.nodeId,
+                          payload: <int>[encodeSelectIndex(idx), 0, 0, 0, 0, 0],
+                          timestampUs: DateTime.now().microsecondsSinceEpoch,
+                        ),
+                      ]);
+                    }
+                  : null,
+            ),
+          )
+        : Row(
+            children: <Widget>[
+              Expanded(child: selectedTextWidget),
+              Icon(
+                Icons.arrow_drop_down,
+                size: nvSelectChevronSize + 4.0,
+                color: nvColor(st.chevronRgba),
+              ),
+            ],
+          );
 
     final dropdown = Directionality(
       textDirection: textDir,
@@ -210,56 +286,13 @@ final class NvSelectFlutterOverlay extends NvTableOverlay<NvSelectOverlaySnapsho
         ),
         padding: EdgeInsets.symmetric(horizontal: nvSelectPaddingX),
         alignment: AlignmentDirectional.centerStart,
-        child: DropdownButtonHideUnderline(
-          child: DropdownButton<int>(
-            value: currentVal,
-            hint: hintWidget,
-            disabledHint: hasSelection
-                ? Text(
-                    snapshot.options[snapshot.selectedIndex].label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: snapshot.fontSize,
-                      color: nvColor(st.textRgba),
-                    ),
-                  )
-                : hintWidget,
-            isExpanded: true,
-            isDense: true,
-            iconEnabledColor: nvColor(st.chevronRgba),
-            iconDisabledColor: nvColor(st.chevronRgba),
-            iconSize: nvSelectChevronSize + 4.0,
-            items: items,
-            onChanged: (interactive && snapshot.options.isNotEmpty)
-                ? (int? idx) {
-                    if (idx == null ||
-                        idx < 0 ||
-                        idx >= snapshot.options.length ||
-                        snapshot.options[idx].disabled) {
-                      return;
-                    }
-                    controller.dispatch(<RuntimeEvent>[
-                      RuntimeEvent.table(
-                        SelectTable.key,
-                        SelectTable.eventChange,
-                        nodeId: snapshot.nodeId,
-                        payload: <int>[encodeSelectIndex(idx), 0, 0, 0, 0, 0],
-                        timestampUs: DateTime.now().microsecondsSinceEpoch,
-                      ),
-                    ]);
-                  }
-                : null,
-          ),
-        ),
+        child: triggerChild,
       ),
     );
 
     final materialDropdown = Material(
       type: MaterialType.transparency,
-      child: Overlay.maybeOf(context) != null
-          ? dropdown
-          : Overlay.wrap(child: dropdown),
+      child: dropdown,
     );
 
     Widget wrapped = SizedBox.expand(

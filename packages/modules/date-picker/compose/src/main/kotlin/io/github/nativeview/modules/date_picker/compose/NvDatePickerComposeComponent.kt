@@ -23,6 +23,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,6 +45,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -78,6 +80,9 @@ data class NvDatePickerSnapshot(
     val tintRgba: Int = 0,
     val hasExplicitOpacity: Boolean = false,
     val hasExplicitZeroRadius: Boolean = false,
+    val hasExplicitTextColor: Boolean = false,
+    val hasExplicitFontSize: Boolean = false,
+    val hasExplicitFontWeight: Boolean = false,
     val hasVisualChildren: Boolean = false,
 ) : NvComponentSnapshot
 
@@ -151,6 +156,8 @@ class NvDatePickerComposeComponent : NvComposeNativeViewComponent {
 
     override val watchesChildren: Boolean = true
 
+    override val watchesTypography: Boolean = true
+
     override val ownsBoxAndClick: Boolean = true
 
     override fun capture(
@@ -186,6 +193,18 @@ class NvDatePickerComposeComponent : NvComposeNativeViewComponent {
                 )
             }
         }
+        var hasExplicitTextColor = false
+        var hasExplicitFontSize = false
+        var hasExplicitFontWeight = false
+        val typo = scene.findTable(NvTables.Typography.KEY)
+        if (typo != null) {
+            val tr = scene.rowOf(typo, nodeIndex)
+            if (tr >= 0) {
+                hasExplicitTextColor = typo.isExplicit(tr, NvTables.Typography.COLOR)
+                hasExplicitFontSize = typo.isExplicit(tr, NvTables.Typography.FONT_SIZE)
+                hasExplicitFontWeight = typo.isExplicit(tr, NvTables.Typography.FONT_WEIGHT)
+            }
+        }
         return NvDatePickerSnapshot(
             value = model.value(),
             min = model.min(),
@@ -197,6 +216,9 @@ class NvDatePickerComposeComponent : NvComposeNativeViewComponent {
             tintRgba = model.tintRgba(),
             hasExplicitOpacity = hasExplicitOpacity,
             hasExplicitZeroRadius = hasExplicitZeroRadius,
+            hasExplicitTextColor = hasExplicitTextColor,
+            hasExplicitFontSize = hasExplicitFontSize,
+            hasExplicitFontWeight = hasExplicitFontWeight,
             hasVisualChildren = hasVisual,
         )
     }
@@ -262,10 +284,29 @@ class NvDatePickerComposeComponent : NvComposeNativeViewComponent {
             else -> NvDatePickerPolicy.DATE_PICKER_CORNER_RADIUS_PX.toFloat()
         }
         val shape: Shape = if (radiusDp > 0f) RoundedCornerShape(radiusDp.dp) else RectangleShape
-        val textColor = if (iso != null) {
-            Color(Rgba.toArgb(DatePickerModel.defaultTextRgba()))
+        val hasCustomColor = (snap.hasExplicitTextColor || node.textStyle.color != SceneSemantics.DEFAULT_COLOR) &&
+            Rgba.a(node.textStyle.color) > 0
+        val textColor = when {
+            iso == null -> Color(Rgba.toArgb(DatePickerModel.defaultPlaceholderRgba()))
+            hasCustomColor -> Color(Rgba.toArgb(node.textStyle.color))
+            else -> Color(Rgba.toArgb(DatePickerModel.defaultTextRgba()))
+        }
+        val fontSizeSp = if (
+            (snap.hasExplicitFontSize || node.textStyle.fontSize != SceneSemantics.DEFAULT_FONT_SIZE) &&
+            node.textStyle.fontSize.isFinite() &&
+            node.textStyle.fontSize > 0f
+        ) {
+            node.textStyle.fontSize.sp
         } else {
-            Color(Rgba.toArgb(DatePickerModel.defaultPlaceholderRgba()))
+            14.sp
+        }
+        val fontWeight = if (
+            (snap.hasExplicitFontWeight || node.textStyle.fontWeight != SceneSemantics.DEFAULT_FONT_WEIGHT) &&
+            node.textStyle.fontWeight in 1..1000
+        ) {
+            FontWeight(node.textStyle.fontWeight)
+        } else {
+            FontWeight.Normal
         }
         val iconColor = if (snap.hasTint) {
             Color(Rgba.toArgb(snap.tintRgba))
@@ -304,7 +345,8 @@ class NvDatePickerComposeComponent : NvComposeNativeViewComponent {
                 Text(
                     text = displayText,
                     color = textColor,
-                    fontSize = 14.sp,
+                    fontSize = fontSizeSp,
+                    fontWeight = fontWeight,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -325,58 +367,69 @@ class NvDatePickerComposeComponent : NvComposeNativeViewComponent {
             val initialPacked = DatePickerModel.initialDialogDate(snap.value, snap.min, snap.max)
             val initialMillis = DatePickerModel.toUtcEpochMillis(initialPacked)
                 .takeIf { it != Long.MIN_VALUE }
-            val selectableDates = remember(lo, hi) {
-                object : SelectableDates {
-                    override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                        val p = DatePickerModel.fromUtcEpochMillis(utcTimeMillis)
-                        if (p == DatePickerModel.DATE_NONE) return false
-                        if (lo != DatePickerModel.DATE_NONE && p < lo) return false
-                        if (hi != DatePickerModel.DATE_NONE && p > hi) return false
-                        return true
-                    }
+            val loYear = if (lo != DatePickerModel.DATE_NONE) lo / 10_000 else 1900
+            val hiYear = if (hi != DatePickerModel.DATE_NONE) hi / 10_000 else 2100
+            val initYear = if (initialPacked != DatePickerModel.DATE_NONE) initialPacked / 10_000 else 2026
+            val minYear = minOf(1900, loYear, hiYear, initYear)
+                .coerceIn(DatePickerModel.MIN_YEAR, DatePickerModel.MAX_YEAR)
+            val maxYear = maxOf(2100, loYear, hiYear, initYear)
+                .coerceIn(minYear, DatePickerModel.MAX_YEAR)
+            val yearRange = minYear..maxYear
+            key(lo, hi, yearRange) {
+                val selectableDates = remember(lo, hi) {
+                    object : SelectableDates {
+                        override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                            val p = DatePickerModel.fromUtcEpochMillis(utcTimeMillis)
+                            if (p == DatePickerModel.DATE_NONE) return false
+                            if (lo != DatePickerModel.DATE_NONE && p < lo) return false
+                            if (hi != DatePickerModel.DATE_NONE && p > hi) return false
+                            return true
+                        }
 
-                    override fun isSelectableYear(year: Int): Boolean {
-                        if (lo != DatePickerModel.DATE_NONE && year < lo / 10_000) return false
-                        if (hi != DatePickerModel.DATE_NONE && year > hi / 10_000) return false
-                        return true
+                        override fun isSelectableYear(year: Int): Boolean {
+                            if (lo != DatePickerModel.DATE_NONE && year < lo / 10_000) return false
+                            if (hi != DatePickerModel.DATE_NONE && year > hi / 10_000) return false
+                            return true
+                        }
                     }
                 }
-            }
-            val pickerState = rememberDatePickerState(
-                initialSelectedDateMillis = initialMillis,
-                selectableDates = selectableDates,
-            )
-            DatePickerDialog(
-                onDismissRequest = { dialogOpen = false },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            dialogOpen = false
-                            val selectedMs = pickerState.selectedDateMillis
-                            if (selectedMs != null) {
-                                val raw = DatePickerModel.fromUtcEpochMillis(selectedMs)
-                                val clamped = DatePickerModel.clampDate(raw, snap.min, snap.max)
-                                if (clamped != DatePickerModel.DATE_NONE) {
-                                    controller.sendTableEvent(
-                                        tableKey = NvDatePickerTables.DatePicker.KEY,
-                                        eventId = NvDatePickerTables.DatePicker.Event.CHANGE,
-                                        nodeId = node.id,
-                                        p0 = DatePickerModel.encodeDatePayload(clamped),
-                                    )
+                val pickerState = rememberDatePickerState(
+                    initialSelectedDateMillis = initialMillis,
+                    yearRange = yearRange,
+                    selectableDates = selectableDates,
+                )
+                DatePickerDialog(
+                    onDismissRequest = { dialogOpen = false },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                dialogOpen = false
+                                val selectedMs = pickerState.selectedDateMillis
+                                if (selectedMs != null) {
+                                    val raw = DatePickerModel.fromUtcEpochMillis(selectedMs)
+                                    val clamped = DatePickerModel.clampDate(raw, snap.min, snap.max)
+                                    if (clamped != DatePickerModel.DATE_NONE) {
+                                        controller.sendTableEvent(
+                                            tableKey = NvDatePickerTables.DatePicker.KEY,
+                                            eventId = NvDatePickerTables.DatePicker.Event.CHANGE,
+                                            nodeId = node.id,
+                                            p0 = DatePickerModel.encodeDatePayload(clamped),
+                                        )
+                                    }
                                 }
-                            }
-                        },
-                    ) {
-                        Text("OK")
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { dialogOpen = false }) {
-                        Text("Cancel")
-                    }
-                },
-            ) {
-                DatePicker(state = pickerState)
+                            },
+                        ) {
+                            Text("OK")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { dialogOpen = false }) {
+                            Text("Cancel")
+                        }
+                    },
+                ) {
+                    DatePicker(state = pickerState)
+                }
             }
         }
     }

@@ -46,6 +46,9 @@ public interface NvAndroidNativeViewComponent extends NvAndroidComponent {
     /** Returns {@code true} when this component should always bind renderer press dispatch (with raw-pointer suppression and ancestor-enabled checks) and run {@link #sync} after {@code NvViewA11y} on mount. */
     default boolean handlesPress() { return false; }
 
+    /** Returns {@code true} when this component owns its view's click listener (prevents renderer {@code setOnClickListener} from overwriting it or throwing on {@code AdapterView}). */
+    default boolean ownsClickListener(int subtag) { return false; }
+
     /** Called before {@link NvSceneRenderer} starts applying a frame (callbacks during reconciliation are not user input). */
     default void onReconcileStart() {}
 

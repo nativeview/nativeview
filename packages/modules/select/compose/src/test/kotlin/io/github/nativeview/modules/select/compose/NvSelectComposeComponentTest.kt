@@ -35,6 +35,7 @@ import io.github.nativeview.modules.select.generated.NvSelectTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -221,17 +222,121 @@ class NvSelectComposeComponentTest {
         compose.onNodeWithText("CustomSelectChild").assertIsDisplayed()
 
         val state = NvSceneState()
+        var resourceFetches = 0
+        var activeRes = res
+        val reg = registry()
         val s1 = TestScene(frameId = 1L, epoch = 1)
             .node(2, 1, 0f, 0f, 180f, 36f)
         s1.table(NvSelectTables.Select.KEY, NvSelectTables.Select.WORDS)
             .set(2, NvSelectTables.Select.OPTIONS, 10)
             .set(2, NvSelectTables.Select.SELECTED_INDEX, 0)
+        s1.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+            .set(2, NvTables.Typography.FONT_SIZE, 18f)
         s1.primary(2, 0)
-        NvSceneCapture.capture(s1.reader(), { id -> if (id == 10) res else null }, state, registry())
-        val snap = state[s1.id(2)]?.component as? NvSelectSnapshot
-        assertNotNull(snap)
-        assertFalse(snap!!.hasVisualChildren)
-        assertEquals(1, snap.options.size)
-        assertEquals("One", snap.options[0].label())
+        NvSceneCapture.capture(
+            s1.reader(),
+            { id ->
+                if (id == 10) {
+                    resourceFetches++
+                    activeRes
+                } else {
+                    null
+                }
+            },
+            state,
+            reg,
+        )
+        val snap1 = state[s1.id(2)]?.component as? NvSelectSnapshot
+        assertNotNull(snap1)
+        assertFalse(snap1!!.hasVisualChildren)
+        assertEquals(1, snap1.options.size)
+        assertEquals("One", snap1.options[0].label())
+        assertEquals(1, resourceFetches)
+
+        // Frame 2 with same resId and empty dirty_resources reuses cached options without refetching.
+        val s2 = TestScene(frameId = 2L, epoch = 1)
+            .node(2, 1, 0f, 0f, 180f, 36f)
+        s2.table(NvSelectTables.Select.KEY, NvSelectTables.Select.WORDS)
+            .set(2, NvSelectTables.Select.OPTIONS, 10)
+            .set(2, NvSelectTables.Select.SELECTED_INDEX, 0)
+        s2.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+            .set(2, NvTables.Typography.FONT_SIZE, 18f)
+        s2.primary(2, 0)
+        s2.dirty = intArrayOf(2)
+        NvSceneCapture.capture(
+            s2.reader(),
+            { id ->
+                if (id == 10) {
+                    resourceFetches++
+                    activeRes
+                } else {
+                    null
+                }
+            },
+            state,
+            reg,
+        )
+        val snap2 = state[s2.id(2)]?.component as? NvSelectSnapshot
+        assertSame("frame 2 reuses cached options list instance", snap1.options, snap2!!.options)
+        assertEquals("no redundant resource decode on clean frame 2", 1, resourceFetches)
+
+        // Frame 3 with in-place dirty_resources = [10] reloads options under the same resId.
+        val optBytes2 = SelectModel.encodeOptions(
+            listOf(
+                SelectModel.Option("x", "ReloadedA", false),
+                SelectModel.Option("y", "ReloadedB", false),
+            ),
+        )!!
+        activeRes = NvResource(NvSelectTables.Select.OPTIONS_RESOURCE_KIND, ByteBuffer.wrap(optBytes2))
+        val s3 = TestScene(frameId = 3L, epoch = 1)
+            .node(2, 1, 0f, 0f, 180f, 36f)
+        s3.table(NvSelectTables.Select.KEY, NvSelectTables.Select.WORDS)
+            .set(2, NvSelectTables.Select.OPTIONS, 10)
+            .set(2, NvSelectTables.Select.SELECTED_INDEX, 1)
+        s3.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+            .set(2, NvTables.Typography.FONT_SIZE, 18f)
+        s3.primary(2, 0)
+        s3.dirtyResources.add(10)
+        NvSceneCapture.capture(
+            s3.reader(),
+            { id ->
+                if (id == 10) {
+                    resourceFetches++
+                    activeRes
+                } else {
+                    null
+                }
+            },
+            state,
+            reg,
+        )
+        val snap3 = state[s3.id(2)]?.component as? NvSelectSnapshot
+        assertEquals(2, snap3!!.options.size)
+        assertEquals("ReloadedB", snap3.options[1].label())
+        assertEquals(2, resourceFetches)
+    }
+
+    @Test
+    fun emptyOptionsDoesNotOpenEmptyPopup() {
+        val scene = TestScene(capacity = 8, frameId = 1L)
+            .node(2, 1, 0f, 0f, 180f, 40f)
+        scene.table(NvSelectTables.Select.KEY, NvSelectTables.Select.WORDS)
+            .set(2, NvSelectTables.Select.OPTIONS, 0)
+            .set(2, NvSelectTables.Select.SELECTED_INDEX, -1)
+            .set(2, NvSelectTables.Select.PLACEHOLDER, "No items")
+        scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(2, NvTables.DebugId.TEST_ID, "sel-empty")
+
+        val host = FakeRuntimeHost(scene)
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.App("/libnv_app.so"))
+
+        compose.setContent {
+            NvSurface(controller, Modifier.size(220.dp, 100.dp))
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("sel-empty").assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        assertTrue(host.selectEvents.isEmpty())
     }
 }

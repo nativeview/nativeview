@@ -1,7 +1,9 @@
 package io.github.nativeview.modules.select;
 
 import android.content.Context;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
 import android.view.View;
 import android.view.ViewGroup;
@@ -82,6 +84,11 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
     }
 
     @Override
+    public boolean ownsClickListener(int subtag) {
+        return subtag == SUBTAG_SPINNER;
+    }
+
+    @Override
     public void onReconcileStart() {
         reconcileDepth++;
     }
@@ -120,7 +127,7 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
 
         view.setOnFocusChangeListener((v, hasFocus) -> {
             if (reconcileDepth != 0 || state.host == null) return;
-            if (hasFocus && v.isEnabled() && !state.effectiveDisabled) {
+            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !isSubtreeDisabled(v)) {
                 state.host.send(r -> r.focus(nodeId, nowUs()));
             } else if (!hasFocus) {
                 state.host.send(r -> r.blur(nodeId, nowUs()));
@@ -366,6 +373,9 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
                 : (explicitZeroRadius ? 0f : SelectModel.defaultCornerRadiusDp());
 
         st.resolvedRadiusDp = radiusDp;
+        final int chevronArgb = model.hasTint()
+                ? Rgba.toArgb(model.tintRgba())
+                : Rgba.toArgb(SelectModel.defaultTextRgba());
         final GradientDrawable bg = st.background;
         if (!st.bgStyled
                 || st.lastFillArgb != fillArgb
@@ -378,8 +388,16 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
             st.lastStrokePx = strokePx;
             st.bgStyled = true;
         }
-        if (sp.getBackground() != bg) {
-            sp.setBackground(bg);
+        if (st.lastChevronArgb != chevronArgb
+                || st.lastChevronRtl != isRtl
+                || st.lastChevronDensityBits != Float.floatToRawIntBits(density)) {
+            st.chevronDrawable.configure(chevronArgb, density, isRtl);
+            st.lastChevronArgb = chevronArgb;
+            st.lastChevronRtl = isRtl;
+            st.lastChevronDensityBits = Float.floatToRawIntBits(density);
+        }
+        if (sp.getBackground() != st.layeredBackground) {
+            sp.setBackground(st.layeredBackground);
         }
         applyGeometryClamp(st);
     }
@@ -509,6 +527,9 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         final SelectAdapter adapter;
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
+        final ChevronDrawable chevronDrawable = new ChevronDrawable();
+        final LayerDrawable layeredBackground =
+                new LayerDrawable(new Drawable[] {background, chevronDrawable});
         View.OnLayoutChangeListener layoutListener;
         FrameHost host;
         float density;
@@ -530,6 +551,9 @@ public final class NvSelectAndroidComponent implements NvAndroidNativeViewCompon
         int lastStrokePx;
         int lastRadiusBits = -1;
         int lastLayoutDirection = -1;
+        int lastChevronArgb;
+        boolean lastChevronRtl;
+        int lastChevronDensityBits = -1;
 
         NodeState(
                 View view,

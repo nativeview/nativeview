@@ -1,7 +1,9 @@
 package io.github.nativeview.modules.date_picker;
 
+import android.app.Activity;
 import android.app.DatePickerDialog;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.text.TextUtils;
@@ -84,6 +86,11 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
     }
 
     @Override
+    public boolean ownsClickListener(int subtag) {
+        return subtag == SUBTAG_BUTTON;
+    }
+
+    @Override
     public void onReconcileStart() {
         reconcileDepth++;
     }
@@ -129,7 +136,7 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
 
         view.setOnFocusChangeListener((v, hasFocus) -> {
             if (reconcileDepth != 0 || state.host == null) return;
-            if (hasFocus && v.isEnabled() && !state.effectiveDisabled) {
+            if (hasFocus && v.isEnabled() && !state.effectiveDisabled && !isSubtreeDisabled(v)) {
                 state.host.send(r -> r.focus(nodeId, nowUs()));
             } else if (!hasFocus) {
                 state.host.send(r -> r.blur(nodeId, nowUs()));
@@ -202,17 +209,24 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
     }
 
     private void openDialog(NodeState st, int nodeId) {
+        if (st.button == null || !st.button.isAttachedToWindow()) return;
+        final Activity activity = findActivity(st.context);
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         st.dismissDialog();
-        final int initial = DatePickerModel.initialDialogDate(st.value, st.min, st.max);
+        final int initial = DatePickerModel.initialLocalDialogDate(st.value, st.min, st.max);
         final int[] ymd = DatePickerModel.unpackDate(initial);
         final int initY = ymd != null ? ymd[0] : 2026;
         final int initM = ymd != null ? (ymd[1] - 1) : 0;
         final int initD = ymd != null ? ymd[2] : 1;
 
         final DatePickerDialog dialog = new DatePickerDialog(
-                st.context,
+                activity,
                 (pickerView, year, monthOfYear, dayOfMonth) -> {
-                    if (st.effectiveDisabled || st.host == null) return;
+                    if (st.effectiveDisabled
+                            || st.host == null
+                            || (st.button != null && isSubtreeDisabled(st.button))) {
+                        return;
+                    }
                     final int raw = DatePickerModel.packDate(year, monthOfYear + 1, dayOfMonth);
                     final int clamped = DatePickerModel.clampDate(raw, st.min, st.max);
                     if (clamped != DatePickerModel.DATE_NONE) {
@@ -233,21 +247,38 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         dialog.show();
     }
 
+    private static Activity findActivity(Context context) {
+        Context c = context;
+        while (c instanceof ContextWrapper) {
+            if (c instanceof Activity) return (Activity) c;
+            c = ((ContextWrapper) c).getBaseContext();
+        }
+        return null;
+    }
+
     private static void applyDialogBounds(DatePickerDialog dialog, int min, int max) {
         final int[] bounds = DatePickerModel.normalizeBounds(min, max);
         final android.widget.DatePicker dp = dialog.getDatePicker();
         if (dp == null) return;
-        if (bounds[0] != DatePickerModel.DATE_NONE) {
-            final long minMs = DatePickerModel.toUtcEpochMillis(bounds[0]);
-            if (minMs != Long.MIN_VALUE) {
-                dp.setMinDate(minMs);
-            }
-        }
-        if (bounds[1] != DatePickerModel.DATE_NONE) {
-            final long maxMs = DatePickerModel.toUtcEpochMillis(bounds[1]);
-            if (maxMs != Long.MIN_VALUE) {
-                dp.setMaxDate(maxMs);
-            }
+        final int lo = bounds[0];
+        final int hi = bounds[1];
+        final int effectiveMin = lo != DatePickerModel.DATE_NONE
+                ? lo
+                : (hi != DatePickerModel.DATE_NONE && hi < 19000101 ? 10101 : 19000101);
+        final int effectiveMax = hi != DatePickerModel.DATE_NONE
+                ? hi
+                : (lo != DatePickerModel.DATE_NONE && lo > 21001231 ? 99991231 : 21001231);
+        final long targetMin = DatePickerModel.toLocalStartOfDayMillis(effectiveMin);
+        final long targetMax = DatePickerModel.toLocalEndOfDayMillis(effectiveMax);
+        if (targetMin == Long.MIN_VALUE || targetMax == Long.MIN_VALUE) return;
+        // Expand before shrink so shifting [min, max] forward (newMin > oldMax) or clearing bounds
+        // while the dialog is open never gets clamped/rejected by DatePicker's internal bounds check.
+        if (targetMax > dp.getMaxDate()) {
+            dp.setMaxDate(targetMax);
+            dp.setMinDate(targetMin);
+        } else {
+            dp.setMinDate(targetMin);
+            dp.setMaxDate(targetMax);
         }
     }
 
@@ -359,7 +390,22 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         final int padXPx = Math.max(0, Math.round(DatePickerModel.defaultPaddingXDp() * density));
         if (st.lastPadXPx != padXPx) {
             btn.setPaddingRelative(padXPx, 0, padXPx, 0);
+            btn.setCompoundDrawablePadding(Math.max(1, Math.round(6f * density)));
             st.lastPadXPx = padXPx;
+        }
+
+        final int iconArgb = model.hasTint()
+                ? Rgba.toArgb(model.tintRgba())
+                : Rgba.toArgb(DatePickerModel.defaultTextRgba());
+        final int iconDensityBits = Float.floatToRawIntBits(density);
+        if (!st.iconStyled
+                || st.lastIconArgb != iconArgb
+                || st.lastIconDensityBits != iconDensityBits) {
+            st.calendarDrawable.configure(iconArgb, density);
+            btn.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, st.calendarDrawable, null);
+            st.lastIconArgb = iconArgb;
+            st.lastIconDensityBits = iconDensityBits;
+            st.iconStyled = true;
         }
 
         applyFallbackContentDescription(st, btn, scene, nodeIndex, model.label());
@@ -517,6 +563,7 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         final Button button;
         final int subtag;
         final GradientDrawable background = new GradientDrawable();
+        final CalendarGlyphDrawable calendarDrawable = new CalendarGlyphDrawable();
         View.OnLayoutChangeListener layoutListener;
         View.OnAttachStateChangeListener attachListener;
         DatePickerDialog activeDialog;
@@ -540,6 +587,9 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
         int lastStrokePx;
         int lastRadiusBits = -1;
         int lastLayoutDirection = -1;
+        boolean iconStyled;
+        int lastIconArgb;
+        int lastIconDensityBits = -1;
 
         NodeState(
                 Context context,
@@ -560,7 +610,11 @@ public final class NvDatePickerAndroidComponent implements NvAndroidNativeViewCo
             final DatePickerDialog d = activeDialog;
             activeDialog = null;
             if (d != null && d.isShowing()) {
-                d.dismiss();
+                try {
+                    d.dismiss();
+                } catch (IllegalArgumentException ignored) {
+                    // Window may already be detached during Activity teardown.
+                }
             }
         }
 

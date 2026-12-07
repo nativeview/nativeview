@@ -211,4 +211,94 @@ class NvDatePickerComposeComponentTest {
         assertFalse(snap!!.hasVisualChildren)
         assertEquals(20261207, snap.value)
     }
+
+    @Test
+    fun supportsYearsOutside1900To2100InvertedBoundsValueZeroSelectableDatesRejectionAndLiveBoundUpdates() {
+        val scene = TestScene(capacity = 12, frameId = 1L)
+            .node(2, 1, 0f, 0f, 180f, 40f)
+            .node(3, 1, 0f, 48f, 180f, 40f)
+            .node(4, 1, 0f, 96f, 180f, 40f)
+        val tbl = scene.table(NvDatePickerTables.DatePicker.KEY, NvDatePickerTables.DatePicker.WORDS)
+        // Year < 1900 (1850)
+        tbl.set(2, NvDatePickerTables.DatePicker.VALUE, 18500510)
+            .set(2, NvDatePickerTables.DatePicker.MIN, 18500501)
+            .set(2, NvDatePickerTables.DatePicker.MAX, 18500520)
+        // Year > 2100 (2150)
+        tbl.set(3, NvDatePickerTables.DatePicker.VALUE, 21500820)
+            .set(3, NvDatePickerTables.DatePicker.MIN, 21500801)
+            .set(3, NvDatePickerTables.DatePicker.MAX, 21500831)
+        // value == 0 + inverted bounds [20260620, 20260610] -> normalized [20260610, 20260620]
+        tbl.set(4, NvDatePickerTables.DatePicker.VALUE, DatePickerModel.DATE_NONE)
+            .set(4, NvDatePickerTables.DatePicker.MIN, 20260620)
+            .set(4, NvDatePickerTables.DatePicker.MAX, 20260610)
+            .set(4, NvDatePickerTables.DatePicker.PLACEHOLDER, "Inverted")
+        scene.table(NvTables.Typography.KEY, NvTables.Typography.WORDS)
+            .set(2, NvTables.Typography.FONT_SIZE, 18f)
+        scene.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(2, NvTables.DebugId.TEST_ID, "dp-1850")
+            .set(3, NvTables.DebugId.TEST_ID, "dp-2150")
+            .set(4, NvTables.DebugId.TEST_ID, "dp-inv")
+
+        val host = FakeRuntimeHost(scene)
+        val controller = NvSurfaceController(host, registry())
+        controller.start(NvSource.App("/libnv_app.so"))
+
+        compose.setContent {
+            NvSurface(controller, Modifier.size(360.dp, 640.dp))
+        }
+        compose.waitForIdle()
+
+        // Open 1850 dialog (no IllegalArgumentException!) and confirm -> emits 18500510.
+        compose.onNodeWithTag("dp-1850").performClick()
+        compose.waitForIdle()
+        // Out-of-bounds day 25 (past max 1850-05-20) is disabled by SelectableDates.
+        compose.onNodeWithText("May 25, 1850", substring = true).assertIsNotEnabled()
+        compose.onNodeWithText("OK").performClick()
+        compose.waitForIdle()
+        assertEquals(18500510, host.dateEvents.last().packed)
+
+        // Open 2150 dialog (no IllegalArgumentException!) and confirm -> emits 21500820.
+        compose.onNodeWithTag("dp-2150").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("OK").performClick()
+        compose.waitForIdle()
+        assertEquals(21500820, host.dateEvents.last().packed)
+
+        // Open inverted value==0 dialog, then live-update bounds while open -> key(lo, hi, yearRange) refreshes.
+        host.dateEvents.clear()
+        compose.onNodeWithTag("dp-inv").performClick()
+        compose.waitForIdle()
+        // Day 5 is outside [2026-06-10, 2026-06-20] -> disabled.
+        compose.onNodeWithText("June 5, 2026", substring = true).assertIsNotEnabled()
+
+        // Live-update bounds to [2026-06-01, 2026-06-25] while dialog is open -> day 5 becomes enabled!
+        val updated = TestScene(capacity = 12, frameId = 2L)
+            .node(2, 1, 0f, 0f, 180f, 40f)
+            .node(3, 1, 0f, 48f, 180f, 40f)
+            .node(4, 1, 0f, 96f, 180f, 40f)
+        val tbl2 = updated.table(NvDatePickerTables.DatePicker.KEY, NvDatePickerTables.DatePicker.WORDS)
+        tbl2.set(2, NvDatePickerTables.DatePicker.VALUE, 18500510)
+        tbl2.set(3, NvDatePickerTables.DatePicker.VALUE, 21500820)
+        tbl2.set(4, NvDatePickerTables.DatePicker.VALUE, DatePickerModel.DATE_NONE)
+            .set(4, NvDatePickerTables.DatePicker.MIN, 20260601)
+            .set(4, NvDatePickerTables.DatePicker.MAX, 20260625)
+            .set(4, NvDatePickerTables.DatePicker.PLACEHOLDER, "Inverted")
+        updated.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+            .set(2, NvTables.DebugId.TEST_ID, "dp-1850")
+            .set(3, NvTables.DebugId.TEST_ID, "dp-2150")
+            .set(4, NvTables.DebugId.TEST_ID, "dp-inv")
+        compose.runOnIdle {
+            host.scene = updated
+            host.render()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("June 5, 2026", substring = true)
+            .assertIsEnabled()
+            .performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("OK").performClick()
+        compose.waitForIdle()
+        assertEquals(1, host.dateEvents.size)
+        assertEquals(20260605, host.dateEvents[0].packed)
+    }
 }

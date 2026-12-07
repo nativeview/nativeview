@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
+import android.graphics.drawable.LayerDrawable;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.FrameLayout;
@@ -279,5 +280,86 @@ public final class NvSelectAndroidComponentTest {
         assertFalse(disabledSp.isEnabled());
         assertEquals(SelectModel.DISABLED_OPACITY, disabledSp.getAlpha(), 0.001f);
         assertTrue("visual child defers to FrameLayout", deferred instanceof FrameLayout);
+    }
+
+    @Test
+    public void handlesPressCoexistenceDirtyResourceMutationEmptyOptionsOobAndAncestorDisabled() {
+        final Context ctx = RuntimeEnvironment.getApplication();
+        final RecordingHost host = new RecordingHost();
+        final NvSceneRenderer r = renderer(ctx);
+
+        final byte[] v1 = SelectModel.encodeOptions(Arrays.asList(
+                new SelectModel.Option("a", "Alpha", false),
+                new SelectModel.Option("b", "Beta", false)));
+        host.putResource(20, NvSelectTables.Select.OPTIONS_RESOURCE_KIND, v1);
+
+        final TestScene s1 = new TestScene(12, 1L, 1)
+                .node(2, 1, 0f, 0f, 180f, 36f)
+                .node(3, 1, 0f, 44f, 180f, 36f)
+                .node(4, 1, 0f, 88f, 200f, 44f)
+                .node(5, 4, 4f, 92f, 180f, 36f);
+        final PackedTable selTbl = s1.table(NvSelectTables.Select.KEY, NvSelectTables.Select.WORDS, false);
+        selTbl.set(2, NvSelectTables.Select.OPTIONS, 20)
+                .set(2, NvSelectTables.Select.SELECTED_INDEX, 99) // OOB -> placeholder
+                .set(2, NvSelectTables.Select.PLACEHOLDER, "Fallback");
+        selTbl.set(3, NvSelectTables.Select.OPTIONS, 0) // empty options
+                .set(3, NvSelectTables.Select.SELECTED_INDEX, 0)
+                .set(3, NvSelectTables.Select.PLACEHOLDER, "Empty");
+        selTbl.set(5, NvSelectTables.Select.OPTIONS, 20)
+                .set(5, NvSelectTables.Select.SELECTED_INDEX, 0);
+        // Attach PRESS listener on Spinner (must NOT crash with AdapterView.setOnClickListener).
+        final PackedTable interTbl = s1.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS, false);
+        s1.setEvents(interTbl, 2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS);
+        interTbl.set(4, NvTables.Interaction.DISABLED, true);
+        // Verify BACKGROUND_FILL suppresses isExplicitZeroRadius.
+        s1.table(NvTables.Visual.KEY, NvTables.Visual.WORDS, false)
+                .set(2, NvTables.Visual.BORDER_RADIUS, 0f)
+                .set(2, NvTables.Visual.BACKGROUND_FILL, 77);
+        s1.primary(2, 0).primary(3, 0).primary(5, 0);
+
+        r.apply(s1.reader(), host);
+
+        final Spinner spPress = (Spinner) r.viewOf(s1.id(2));
+        final Spinner spEmpty = (Spinner) r.viewOf(s1.id(3));
+        final Spinner spAncDis = (Spinner) r.viewOf(s1.id(5));
+        assertNotNull(spPress);
+        assertTrue("layered background carries chevron drawable", spPress.getBackground() instanceof LayerDrawable);
+        assertEquals("OOB selected_index falls back to placeholder row", 0, spPress.getSelectedItemPosition());
+        assertEquals("Fallback", spPress.getAdapter().getItem(0));
+        assertEquals("empty options shows single placeholder row", 1, spEmpty.getAdapter().getCount());
+        assertFalse("ancestor Interaction.disabled disables child Spinner", spAncDis.isEnabled());
+
+        final io.github.nativeview.host.TableReader visReader = s1.reader().findTable(NvTables.Visual.KEY);
+        final int vr2 = s1.reader().rowOf(visReader, 2);
+        assertFalse(
+                "BACKGROUND_FILL != 0 must not be treated as explicit zero radius",
+                SelectModel.isExplicitZeroRadius(visReader, vr2, false, false, false));
+
+        // Delta frame mutates resource 20 in-place via dirtyResources without dirtying node 2.
+        final byte[] v2 = SelectModel.encodeOptions(Arrays.asList(
+                new SelectModel.Option("x", "UpdatedOne", false),
+                new SelectModel.Option("y", "UpdatedTwo", false),
+                new SelectModel.Option("z", "UpdatedThree", false)));
+        host.putResource(20, NvSelectTables.Select.OPTIONS_RESOURCE_KIND, v2);
+        final TestScene s2 = new TestScene(12, 2L, 1)
+                .node(2, 1, 0f, 0f, 180f, 36f)
+                .node(3, 1, 0f, 44f, 180f, 36f)
+                .node(4, 1, 0f, 88f, 200f, 44f)
+                .node(5, 4, 4f, 92f, 180f, 36f);
+        final PackedTable selTbl2 = s2.table(NvSelectTables.Select.KEY, NvSelectTables.Select.WORDS, false);
+        selTbl2.set(2, NvSelectTables.Select.OPTIONS, 20)
+                .set(2, NvSelectTables.Select.SELECTED_INDEX, 1)
+                .set(2, NvSelectTables.Select.PLACEHOLDER, "Fallback");
+        selTbl2.set(3, NvSelectTables.Select.OPTIONS, 0)
+                .set(3, NvSelectTables.Select.SELECTED_INDEX, 0)
+                .set(3, NvSelectTables.Select.PLACEHOLDER, "Empty");
+        selTbl2.set(5, NvSelectTables.Select.OPTIONS, 20)
+                .set(5, NvSelectTables.Select.SELECTED_INDEX, 0);
+        s2.primary(2, 0).primary(3, 0).primary(5, 0);
+        s2.getDirtyResources().add(20);
+        r.apply(s2.reader(), host);
+
+        assertEquals(3, spPress.getAdapter().getCount());
+        assertEquals("UpdatedTwo", spPress.getAdapter().getItem(1));
     }
 }

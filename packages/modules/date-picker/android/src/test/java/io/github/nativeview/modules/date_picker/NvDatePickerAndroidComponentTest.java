@@ -94,9 +94,11 @@ public final class NvDatePickerAndroidComponentTest {
     }
 
     private static NvSceneRenderer renderer(Activity activity) {
+        final FrameLayout root = new FrameLayout(activity);
+        activity.setContentView(root);
         final NvAndroidComponentRegistry reg = new NvAndroidComponentRegistry()
                 .register(new NvDatePickerAndroidComponent());
-        return new NvSceneRenderer(activity, new FrameLayout(activity), 1f, reg);
+        return new NvSceneRenderer(activity, root, 1f, reg);
     }
 
     @Test
@@ -166,11 +168,12 @@ public final class NvDatePickerAndroidComponentTest {
         assertEquals(5, dialog.getDatePicker().getMonth()); // 0-based June
         assertEquals(15, dialog.getDatePicker().getDayOfMonth());
         assertEquals(
-                DatePickerModel.toUtcEpochMillis(20260601),
+                DatePickerModel.toLocalStartOfDayMillis(20260601),
                 dialog.getDatePicker().getMinDate());
         assertEquals(
-                DatePickerModel.toUtcEpochMillis(20260630),
+                DatePickerModel.toLocalEndOfDayMillis(20260630),
                 dialog.getDatePicker().getMaxDate());
+        assertNotNull("calendar glyph attached as trailing compound drawable", btn.getCompoundDrawablesRelative()[2]);
 
         // Selecting a date outside max clamps to 20260630 and dispatches CHANGE.
         dialog.updateDate(2026, 6, 10); // July 10 -> clamped to June 30
@@ -225,5 +228,124 @@ public final class NvDatePickerAndroidComponentTest {
         assertFalse(disabledBtn.isEnabled());
         assertEquals(DatePickerModel.DISABLED_OPACITY, disabledBtn.getAlpha(), 0.001f);
         assertTrue("visual child defers to FrameLayout", deferred instanceof FrameLayout);
+    }
+
+    @Test
+    public void pressCoexistenceNonUtcTimezonesOpenDialogBoundShiftsValueZeroAndLifecycleSafety() {
+        final TimeZone orig = TimeZone.getDefault();
+        try {
+            for (String tzId : new String[] {"America/Los_Angeles", "Asia/Tokyo"}) {
+                TimeZone.setDefault(TimeZone.getTimeZone(tzId));
+                final Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+                final RecordingHost host = new RecordingHost();
+                final NvSceneRenderer r = renderer(activity);
+
+                final TestScene s = new TestScene(12, 1L, 1)
+                        .node(2, 1, 0f, 0f, 160f, 36f)
+                        .node(3, 1, 0f, 44f, 200f, 44f)
+                        .node(4, 3, 4f, 48f, 160f, 36f);
+                final PackedTable dpTbl =
+                        s.table(NvDatePickerTables.DatePicker.KEY, NvDatePickerTables.DatePicker.WORDS, false);
+                // value == 0 + inverted min > max -> normalized [20260601, 20260630] and clamped initial date.
+                dpTbl.set(2, NvDatePickerTables.DatePicker.VALUE, DatePickerModel.DATE_NONE)
+                        .set(2, NvDatePickerTables.DatePicker.MIN, 20260630)
+                        .set(2, NvDatePickerTables.DatePicker.MAX, 20260601);
+                dpTbl.set(4, NvDatePickerTables.DatePicker.VALUE, 20260615);
+                // PRESS attached on DatePicker button must NOT overwrite its dialog click listener.
+                final PackedTable interTbl =
+                        s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS, false);
+                s.setEvents(interTbl, 2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS);
+                interTbl.set(3, NvTables.Interaction.DISABLED, true);
+                s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS, false)
+                        .set(2, NvTables.Visual.BORDER_RADIUS, 0f)
+                        .set(2, NvTables.Visual.BACKGROUND_FILL, 88);
+                s.primary(2, 0).primary(4, 0);
+
+                r.apply(s.reader(), host);
+
+                final io.github.nativeview.host.TableReader visReader = s.reader().findTable(NvTables.Visual.KEY);
+                final int vr2 = s.reader().rowOf(visReader, 2);
+                assertFalse(
+                        "BACKGROUND_FILL != 0 must not be treated as explicit zero radius",
+                        DatePickerModel.isExplicitZeroRadius(visReader, vr2, false, false, false));
+
+                final Button ancDisBtn = (Button) r.viewOf(s.id(4));
+                assertFalse("ancestor Interaction.disabled disables child DatePicker", ancDisBtn.isEnabled());
+
+                final Button btn = (Button) r.viewOf(s.id(2));
+                assertTrue("PRESS listener did not overwrite dialog click listener", btn.performClick());
+                final DatePickerDialog dialog = (DatePickerDialog) ShadowDialog.getLatestDialog();
+                assertNotNull("dialog opened in " + tzId, dialog);
+                assertTrue(dialog.isShowing());
+                assertEquals(
+                        "local start-of-day min in " + tzId,
+                        DatePickerModel.toLocalStartOfDayMillis(20260601),
+                        dialog.getDatePicker().getMinDate());
+                assertEquals(
+                        "local end-of-day max in " + tzId,
+                        DatePickerModel.toLocalEndOfDayMillis(20260630),
+                        dialog.getDatePicker().getMaxDate());
+                // Initial date clamped inside [20260601, 20260630].
+                final int initPacked = DatePickerModel.packDate(
+                        dialog.getDatePicker().getYear(),
+                        dialog.getDatePicker().getMonth() + 1,
+                        dialog.getDatePicker().getDayOfMonth());
+                assertTrue("value==0 clamped >= min", initPacked >= 20260601);
+                assertTrue("value==0 clamped <= max", initPacked <= 20260630);
+
+                // Shift open dialog bounds forward (newMin 20260801 > oldMax 20260630): expand-before-shrink.
+                final TestScene sShift = new TestScene(12, 2L, 1)
+                        .node(2, 1, 0f, 0f, 160f, 36f);
+                sShift.table(NvDatePickerTables.DatePicker.KEY, NvDatePickerTables.DatePicker.WORDS, false)
+                        .set(2, NvDatePickerTables.DatePicker.VALUE, DatePickerModel.DATE_NONE)
+                        .set(2, NvDatePickerTables.DatePicker.MIN, 20260801)
+                        .set(2, NvDatePickerTables.DatePicker.MAX, 20260831);
+                sShift.primary(2, 0);
+                r.apply(sShift.reader(), host);
+                assertEquals(
+                        DatePickerModel.toLocalStartOfDayMillis(20260801),
+                        dialog.getDatePicker().getMinDate());
+                assertEquals(
+                        DatePickerModel.toLocalEndOfDayMillis(20260831),
+                        dialog.getDatePicker().getMaxDate());
+
+                // Clear bounds back to DATE_NONE while open -> expands back to [19000101, 21001231].
+                final TestScene sClear = new TestScene(12, 3L, 1)
+                        .node(2, 1, 0f, 0f, 160f, 36f);
+                sClear.table(NvDatePickerTables.DatePicker.KEY, NvDatePickerTables.DatePicker.WORDS, false)
+                        .set(2, NvDatePickerTables.DatePicker.VALUE, DatePickerModel.DATE_NONE)
+                        .set(2, NvDatePickerTables.DatePicker.MIN, DatePickerModel.DATE_NONE)
+                        .set(2, NvDatePickerTables.DatePicker.MAX, DatePickerModel.DATE_NONE);
+                sClear.primary(2, 0);
+                r.apply(sClear.reader(), host);
+                assertEquals(
+                        DatePickerModel.toLocalStartOfDayMillis(19000101),
+                        dialog.getDatePicker().getMinDate());
+                assertEquals(
+                        DatePickerModel.toLocalEndOfDayMillis(21001231),
+                        dialog.getDatePicker().getMaxDate());
+                dialog.dismiss();
+            }
+
+            // Unattached view does not crash or open a dialog.
+            final Activity detachedAct = Robolectric.buildActivity(Activity.class).setup().get();
+            final NvSceneRenderer unattached = new NvSceneRenderer(
+                    detachedAct,
+                    new FrameLayout(detachedAct),
+                    1f,
+                    new NvAndroidComponentRegistry().register(new NvDatePickerAndroidComponent()));
+            final TestScene sDet = new TestScene(8, 1L, 1).node(2, 1, 0f, 0f, 160f, 36f);
+            sDet.table(NvDatePickerTables.DatePicker.KEY, NvDatePickerTables.DatePicker.WORDS, false)
+                    .set(2, NvDatePickerTables.DatePicker.VALUE, 20260615);
+            sDet.primary(2, 0);
+            unattached.apply(sDet.reader(), new RecordingHost());
+            final Button unattachedBtn = (Button) unattached.viewOf(sDet.id(2));
+            assertFalse(unattachedBtn.isAttachedToWindow());
+            unattachedBtn.performClick();
+            final android.app.Dialog latest = ShadowDialog.getLatestDialog();
+            assertTrue("unattached button must not show dialog", latest == null || !latest.isShowing());
+        } finally {
+            TimeZone.setDefault(orig);
+        }
     }
 }

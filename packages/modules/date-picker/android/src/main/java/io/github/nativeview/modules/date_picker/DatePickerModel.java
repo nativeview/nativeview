@@ -203,6 +203,69 @@ public final class DatePickerModel {
         return fromUtcEpochMillis(System.currentTimeMillis());
     }
 
+    /**
+     * Converts a valid packed {@code YYYYMMDD} date to local-timezone start-of-day
+     * ({@code 00:00:00.000}) epoch milliseconds exclusively for Android's local-calendar
+     * {@link android.widget.DatePicker#setMinDate(long)}. Returns {@code Long.MIN_VALUE} if invalid.
+     */
+    public static long toLocalStartOfDayMillis(int packed) {
+        final int[] ymd = unpackDate(packed);
+        if (ymd == null) return Long.MIN_VALUE;
+        final Calendar cal = Calendar.getInstance();
+        if (cal instanceof GregorianCalendar) {
+            ((GregorianCalendar) cal).setGregorianChange(new Date(Long.MIN_VALUE));
+        }
+        cal.clear();
+        cal.set(ymd[0], ymd[1] - 1, ymd[2], 0, 0, 0);
+        cal.set(Calendar.MILLISECOND, 0);
+        return cal.getTimeInMillis();
+    }
+
+    /**
+     * Converts a valid packed {@code YYYYMMDD} date to local-timezone end-of-day
+     * ({@code 23:59:59.999}) epoch milliseconds exclusively for Android's local-calendar
+     * {@link android.widget.DatePicker#setMaxDate(long)}. Returns {@code Long.MIN_VALUE} if invalid.
+     */
+    public static long toLocalEndOfDayMillis(int packed) {
+        final int[] ymd = unpackDate(packed);
+        if (ymd == null) return Long.MIN_VALUE;
+        final Calendar cal = Calendar.getInstance();
+        if (cal instanceof GregorianCalendar) {
+            ((GregorianCalendar) cal).setGregorianChange(new Date(Long.MIN_VALUE));
+        }
+        cal.clear();
+        cal.set(ymd[0], ymd[1] - 1, ymd[2], 23, 59, 59);
+        cal.set(Calendar.MILLISECOND, 999);
+        return cal.getTimeInMillis();
+    }
+
+    /** Returns today's local-timezone civil date packed as {@code YYYYMMDD}. */
+    public static int todayLocalPacked() {
+        final Calendar cal = Calendar.getInstance();
+        if (cal instanceof GregorianCalendar) {
+            ((GregorianCalendar) cal).setGregorianChange(new Date(Long.MIN_VALUE));
+        }
+        return packDate(
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH) + 1,
+                cal.get(Calendar.DAY_OF_MONTH));
+    }
+
+    /** Picks the initial date for Android's local-calendar dialog: valid value, else clamped local today/bounds. */
+    public static int initialLocalDialogDate(int value, int min, int max) {
+        if (isValidDate(value)) {
+            return clampDate(value, min, max);
+        }
+        final int today = todayLocalPacked();
+        if (isValidDate(today)) {
+            return clampDate(today, min, max);
+        }
+        final int[] bounds = normalizeBounds(min, max);
+        if (bounds[0] != DATE_NONE) return bounds[0];
+        if (bounds[1] != DATE_NONE) return bounds[1];
+        return 20260101;
+    }
+
     /** Picks the initial date to highlight in a picker dialog: valid value, else clamped today/min. */
     public static int initialDialogDate(int value, int min, int max) {
         if (isValidDate(value)) {
@@ -352,6 +415,7 @@ public final class DatePickerModel {
         final float r = SceneSemantics.finite(visual.f32(vr, NvTables.Visual.BORDER_RADIUS), 0f);
         if (r != 0f) return false;
         return !hasBg
+                && visual.u32(vr, NvTables.Visual.BACKGROUND_FILL) == 0
                 && !hasBorder
                 && !hasOpacity
                 && !visual.isPresent(vr, NvTables.Visual.Z_INDEX)

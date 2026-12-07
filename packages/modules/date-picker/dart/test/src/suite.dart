@@ -45,13 +45,16 @@ void runDatePickerSuite(DatePickerCheck c) {
   c.ok(isLeapYear(2000), '2000 leap');
   c.ok(isLeapYear(2024), '2024 leap');
   c.ok(!isLeapYear(1900), '1900 not leap');
+  c.ok(!isLeapYear(2100), '2100 not leap');
   c.ok(!isLeapYear(2026), '2026 not leap');
   c.eq(daysInMonth(2024, 2), 29, 'feb 2024');
+  c.eq(daysInMonth(2100, 2), 28, 'feb 2100');
   c.eq(daysInMonth(2026, 2), 28, 'feb 2026');
   c.eq(daysInMonth(2026, 13), 0, 'month 13');
 
   // Pack / unpack.
   c.eq(packDate(2024, 2, 29), 20240229, 'pack leap');
+  c.eq(packDate(2100, 2, 29), null, 'pack 2100 non-leap');
   c.eq(packDate(2026, 2, 29), null, 'pack non-leap');
   c.eq(unpackDate(0), null, 'unpack 0');
   c.eq(unpackDate(20260230), null, 'unpack feb 30');
@@ -65,12 +68,16 @@ void runDatePickerSuite(DatePickerCheck c) {
   c.eq(clampDate(20270601, 20260101, 20261231), 20261231, 'clamp max');
   c.eq(clampDate(nvDateNone, 20260101, 20261231), nvDateNone, 'clamp none');
 
-  // Day/month arithmetic.
+  // Day/month arithmetic & year 1 / 9999 overflow boundaries.
   c.eq(addDaysPacked(20240228, 1), 20240229, 'add day leap');
   c.eq(addDaysPacked(20240229, 1), 20240301, 'add day after leap');
   c.eq(addDaysPacked(20260101, -1), 20251231, 'sub day year wrap');
   c.eq(addMonthsPacked(20240131, 1), 20240229, 'add month clamp leap');
   c.eq(addMonthsPacked(20260131, 1), 20260228, 'add month clamp non-leap');
+  c.eq(addDaysPacked(10101, -1), null, 'sub day underflow year 1');
+  c.eq(addMonthsPacked(10115, -1), null, 'sub month underflow year 1');
+  c.eq(addDaysPacked(99991231, 1), null, 'add day overflow year 9999');
+  c.eq(addMonthsPacked(99991215, 1), null, 'add month overflow year 9999');
 
   // ISO-8601 & payload codecs.
   c.eq(formatIsoDate(20261207), '2026-12-07', 'format iso');
@@ -84,6 +91,7 @@ void runDatePickerSuite(DatePickerCheck c) {
   c.eq(decodeDatePayload(0), nvDateNone, 'decode 0');
   c.eq(decodeDatePayload(20261207), 20261207, 'decode valid');
   c.eq(decodeDatePayload(20260230), null, 'decode invalid');
+  c.eq(decodeDatePayload(0xFFFFFFFF), null, 'decode max u32 invalid');
 
   // UTC DateTime roundtrip.
   final dt = dateToUtcDateTime(20261207);
