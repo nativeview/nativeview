@@ -5,10 +5,12 @@ use core::mem::size_of;
 
 use wgpu::util::DeviceExt as _;
 
+use crate::atlas::GlyphAtlas;
 use crate::camera::CameraUniform;
+use crate::labels::GlyphQuadInstance;
 use crate::primitives::{CircleInstance, EdgeInstance, RoundedRectInstance};
 use crate::scene::GpuScene2D;
-use crate::shaders::{CIRCLES_WGSL, EDGES_WGSL, ROUNDED_RECTS_WGSL};
+use crate::shaders::{CIRCLES_WGSL, EDGES_WGSL, LABELS_WGSL, ROUNDED_RECTS_WGSL};
 
 /// Configuration for creating a [`GpuCanvasRenderer`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,9 +35,14 @@ pub struct RenderStats {
     pub circle_count: u32,
     pub rect_count: u32,
     pub edge_count: u32,
-    /// `true` iff retained GPU instance buffers were re-uploaded this frame; `false` on pure
-    /// pan/zoom frames where only the 32-byte camera uniform updated.
+    pub glyph_count: u32,
+    /// `true` iff retained GPU circle/rect/edge instance buffers were re-uploaded this frame;
+    /// `false` on pure pan/zoom frames where only the 32-byte camera uniform updated.
     pub geometry_uploaded: bool,
+    /// `true` iff the instanced glyph quad buffer was re-uploaded this frame.
+    pub glyphs_uploaded: bool,
+    /// `true` iff the R8/SDF glyph atlas texture was uploaded this frame.
+    pub atlas_uploaded: bool,
 }
 
 struct GrowBuffer {
@@ -89,17 +96,27 @@ impl GrowBuffer {
 
 /// Retained instanced 2D GPU renderer over `wgpu`.
 ///
-/// Draws edges -> rounded rectangles -> circles in 3 instanced draw calls per frame.
+/// Draws edges -> rounded rectangles -> circles -> SDF/bitmap glyph labels in at most 4 instanced
+/// draw calls per frame.
 pub struct GpuCanvasRenderer {
     camera_buf: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
+    atlas_bgl: wgpu::BindGroupLayout,
+    atlas_sampler: wgpu::Sampler,
+    atlas_texture: wgpu::Texture,
+    atlas_bind_group: wgpu::BindGroup,
+    atlas_dims: (u32, u32),
     circles_pipeline: wgpu::RenderPipeline,
     rects_pipeline: wgpu::RenderPipeline,
     edges_pipeline: wgpu::RenderPipeline,
+    labels_pipeline: wgpu::RenderPipeline,
     circles: GrowBuffer,
     rects: GrowBuffer,
     edges: GrowBuffer,
+    glyphs: GrowBuffer,
     uploaded_geometry_gen: u64,
+    uploaded_glyphs_gen: u64,
+    uploaded_atlas_gen: u64,
 }
 
 impl GpuCanvasRenderer {
@@ -135,11 +152,54 @@ impl GpuCanvasRenderer {
             }],
         });
 
+        let atlas_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("nv_gpu_canvas_atlas_bgl"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+
+        let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("nv_gpu_canvas_atlas_sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            ..Default::default()
+        });
+
+        let init_dims = (64u32, 64u32);
+        let (atlas_texture, atlas_bind_group) =
+            create_atlas_texture_and_bg(device, &atlas_bgl, &atlas_sampler, init_dims);
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("nv_gpu_canvas_pipeline_layout"),
             bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
+        let labels_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("nv_gpu_canvas_labels_pipeline_layout"),
+                bind_group_layouts: &[Some(&bind_group_layout), Some(&atlas_bgl)],
+                immediate_size: 0,
+            });
 
         let circles_pipeline = create_instanced_pipeline(
             device,
@@ -165,17 +225,34 @@ impl GpuCanvasRenderer {
             edge_vertex_layout(),
             config,
         );
+        let labels_pipeline = create_instanced_pipeline(
+            device,
+            &labels_pipeline_layout,
+            "nv_gpu_canvas_labels",
+            LABELS_WGSL,
+            glyph_vertex_layout(),
+            config,
+        );
 
         Self {
             camera_buf,
             camera_bind_group,
+            atlas_bgl,
+            atlas_sampler,
+            atlas_texture,
+            atlas_bind_group,
+            atlas_dims: init_dims,
             circles_pipeline,
             rects_pipeline,
             edges_pipeline,
+            labels_pipeline,
             circles: GrowBuffer::new(device, "nv_gpu_canvas_circles_vb", 64),
             rects: GrowBuffer::new(device, "nv_gpu_canvas_rects_vb", 64),
             edges: GrowBuffer::new(device, "nv_gpu_canvas_edges_vb", 64),
+            glyphs: GrowBuffer::new(device, "nv_gpu_canvas_glyphs_vb", 64),
             uploaded_geometry_gen: 0,
+            uploaded_glyphs_gen: 0,
+            uploaded_atlas_gen: 0,
         }
     }
 
@@ -203,15 +280,61 @@ impl GpuCanvasRenderer {
             geometry_uploaded = true;
         }
 
+        let mut glyphs_uploaded = false;
+        let glyphs_gen = scene.glyphs_generation();
+        if glyphs_gen != self.uploaded_glyphs_gen {
+            self.glyphs
+                .upload(device, queue, "nv_gpu_canvas_glyphs_vb", scene.glyph_quads());
+            self.uploaded_glyphs_gen = glyphs_gen;
+            glyphs_uploaded = true;
+        }
+
+        let mut atlas_uploaded = false;
+        let atlas = scene.atlas();
+        if !scene.glyph_quads().is_empty() && atlas.generation() != self.uploaded_atlas_gen {
+            self.upload_atlas(device, queue, atlas);
+            self.uploaded_atlas_gen = atlas.generation();
+            atlas_uploaded = true;
+        }
+
         RenderStats {
             circle_count: self.circles.count,
             rect_count: self.rects.count,
             edge_count: self.edges.count,
+            glyph_count: self.glyphs.count,
             geometry_uploaded,
+            glyphs_uploaded,
+            atlas_uploaded,
         }
     }
 
-    /// Records the retained instanced draw calls (edges -> rounded rects -> circles) into `pass`.
+    fn upload_atlas(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, atlas: &GlyphAtlas) {
+        let dims = (atlas.width(), atlas.height());
+        if dims != self.atlas_dims {
+            let (tex, bg) =
+                create_atlas_texture_and_bg(device, &self.atlas_bgl, &self.atlas_sampler, dims);
+            self.atlas_texture = tex;
+            self.atlas_bind_group = bg;
+            self.atlas_dims = dims;
+        }
+        queue.write_texture(
+            self.atlas_texture.as_image_copy(),
+            atlas.pixels(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(atlas.width()),
+                rows_per_image: Some(atlas.height()),
+            },
+            wgpu::Extent3d {
+                width: atlas.width(),
+                height: atlas.height(),
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
+    /// Records the retained instanced draw calls (edges -> rounded rects -> circles -> labels)
+    /// into `pass`.
     pub fn render<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
         pass.set_bind_group(0, &self.camera_bind_group, &[]);
 
@@ -229,6 +352,12 @@ impl GpuCanvasRenderer {
             pass.set_pipeline(&self.circles_pipeline);
             pass.set_vertex_buffer(0, self.circles.buf.slice(..));
             pass.draw(0..6, 0..self.circles.count);
+        }
+        if self.glyphs.count > 0 {
+            pass.set_pipeline(&self.labels_pipeline);
+            pass.set_bind_group(1, &self.atlas_bind_group, &[]);
+            pass.set_vertex_buffer(0, self.glyphs.buf.slice(..));
+            pass.draw(0..6, 0..self.glyphs.count);
         }
     }
 }
@@ -370,6 +499,75 @@ fn edge_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     ];
     wgpu::VertexBufferLayout {
         array_stride: size_of::<EdgeInstance>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &ATTRS,
+    }
+}
+
+fn create_atlas_texture_and_bg(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    dims: (u32, u32),
+) -> (wgpu::Texture, wgpu::BindGroup) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("nv_gpu_canvas_glyph_atlas"),
+        size: wgpu::Extent3d {
+            width: dims.0.max(1),
+            height: dims.1.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("nv_gpu_canvas_atlas_bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    });
+    (texture, bg)
+}
+
+fn glyph_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRS: [wgpu::VertexAttribute; 4] = [
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 0,
+            shader_location: 0,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 16,
+            shader_location: 1,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 32,
+            shader_location: 2,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: 48,
+            shader_location: 3,
+        },
+    ];
+    wgpu::VertexBufferLayout {
+        array_stride: size_of::<GlyphQuadInstance>() as wgpu::BufferAddress,
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &ATTRS,
     }

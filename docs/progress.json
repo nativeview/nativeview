@@ -769,10 +769,7 @@
         "direct_spec": false,
         "leaves": {},
         "disposition": "keep",
-        "summary": "Opt-in generic retained instanced 2D GPU canvas over wgpu (Metal/Vulkan/D3D12/GLES/WebGPU/WebGL2, zero Skia): 64-byte bytemuck CircleInstance, RoundedRectInstance, and EdgeInstance (line + quadratic Bezier) SDF WGSL shaders, O(1) Camera2D uniform updates without geometry re-upload, deterministic CSR SpatialGrid2D picking & frustum culling, LodPolicy helpers, and optional one-pass nativeview-graph-layout bridge.",
-        "gaps": [
-          "MSDF / SDF text label atlas pass for GPU-instanced node and container labels remains open."
-        ]
+        "summary": "Opt-in generic retained instanced 2D GPU canvas over wgpu (Metal/Vulkan/D3D12/GLES/WebGPU/WebGL2, zero Skia): 64-byte bytemuck CircleInstance, RoundedRectInstance, EdgeInstance (line + quadratic Bezier), and GlyphQuadInstance SDF WGSL shaders (4 instanced draw calls/frame), lazy R8/SDF GlyphAtlas with pluggable GlyphRasterizer and built-in ASCII/Latin-1 SDF font, greedy O(visible) priority-ordered non-overlapping label placement gated on LodPolicy::show_labels(zoom), O(1) Camera2D uniform updates without geometry/atlas re-upload, deterministic CSR SpatialGrid2D picking & frustum culling, and optional one-pass nativeview-graph-layout bridge with labels."
       },
       {
         "id": "graph-layout",

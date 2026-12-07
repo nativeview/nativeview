@@ -3,7 +3,13 @@
 
 use nativeview_hash::xxh64;
 
+use crate::atlas::GlyphAtlas;
 use crate::camera::Camera2D;
+use crate::font::{BuiltinSdfFont, GlyphRasterizer};
+use crate::labels::{
+    place_labels_with_rasterizer, GlyphQuadInstance, LabelInstance, LabelPlacementConfig,
+    PlacedLabel,
+};
 use crate::lod::LodPolicy;
 use crate::primitives::{
     Aabb2D, CircleInstance, ColorRgba32, EdgeInstance, PrimitiveId, PrimitiveKind,
@@ -30,12 +36,21 @@ pub struct GpuScene2D {
     circles: Vec<CircleInstance>,
     rects: Vec<RoundedRectInstance>,
     edges: Vec<EdgeInstance>,
+    labels: Vec<LabelInstance>,
+    atlas: GlyphAtlas,
+    placed_labels: Vec<PlacedLabel>,
+    glyph_quads: Vec<GlyphQuadInstance>,
+    label_config: LabelPlacementConfig,
     camera: Camera2D,
     lod: LodPolicy,
     spatial: SpatialGrid2D,
     geometry_generation: u64,
     camera_generation: u64,
     spatial_generation: u64,
+    label_generation: u64,
+    glyphs_generation: u64,
+    placed_camera_gen: u64,
+    placed_label_gen: u64,
     clear_color: ColorRgba32,
 }
 
@@ -52,12 +67,21 @@ impl GpuScene2D {
             circles: Vec::new(),
             rects: Vec::new(),
             edges: Vec::new(),
+            labels: Vec::new(),
+            atlas: GlyphAtlas::default(),
+            placed_labels: Vec::new(),
+            glyph_quads: Vec::new(),
+            label_config: LabelPlacementConfig::default(),
             camera,
             lod: LodPolicy::default(),
             spatial: SpatialGrid2D::new(),
             geometry_generation: 1,
             camera_generation: 1,
             spatial_generation: 0,
+            label_generation: 1,
+            glyphs_generation: 1,
+            placed_camera_gen: 0,
+            placed_label_gen: 0,
             clear_color: ColorRgba32::new(0.06, 0.07, 0.09, 1.0),
         }
     }
@@ -89,6 +113,54 @@ impl GpuScene2D {
     #[inline]
     pub fn set_lod(&mut self, lod: LodPolicy) {
         self.lod = lod;
+        self.label_generation = self.label_generation.wrapping_add(1);
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn label_config(&self) -> &LabelPlacementConfig {
+        &self.label_config
+    }
+
+    #[inline]
+    pub fn set_label_config(&mut self, config: LabelPlacementConfig) {
+        self.label_config = config;
+        self.label_generation = self.label_generation.wrapping_add(1);
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn glyphs_generation(&self) -> u64 {
+        self.glyphs_generation
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn labels(&self) -> &[LabelInstance] {
+        &self.labels
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn placed_labels(&self) -> &[PlacedLabel] {
+        &self.placed_labels
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn glyph_quads(&self) -> &[GlyphQuadInstance] {
+        &self.glyph_quads
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn atlas(&self) -> &GlyphAtlas {
+        &self.atlas
+    }
+
+    #[inline]
+    pub fn atlas_mut(&mut self) -> &mut GlyphAtlas {
+        &mut self.atlas
     }
 
     #[inline]
@@ -172,8 +244,73 @@ impl GpuScene2D {
         self.circles.clear();
         self.rects.clear();
         self.edges.clear();
+        self.labels.clear();
+        self.placed_labels.clear();
+        self.glyph_quads.clear();
         self.spatial.clear();
         self.bump_geometry();
+        self.label_generation = self.label_generation.wrapping_add(1);
+        self.glyphs_generation = self.glyphs_generation.wrapping_add(1);
+    }
+
+    pub fn clear_labels(&mut self) {
+        self.labels.clear();
+        self.placed_labels.clear();
+        self.glyph_quads.clear();
+        self.label_generation = self.label_generation.wrapping_add(1);
+        self.glyphs_generation = self.glyphs_generation.wrapping_add(1);
+    }
+
+    #[inline]
+    pub fn push_label(&mut self, label: LabelInstance) -> usize {
+        let idx = self.labels.len();
+        self.labels.push(label);
+        self.label_generation = self.label_generation.wrapping_add(1);
+        idx
+    }
+
+    pub fn update_label(&mut self, idx: usize, f: impl FnOnce(&mut LabelInstance)) -> bool {
+        let Some(lbl) = self.labels.get_mut(idx) else {
+            return false;
+        };
+        f(lbl);
+        self.label_generation = self.label_generation.wrapping_add(1);
+        true
+    }
+
+    /// Runs greedy non-overlapping label placement using [`BuiltinSdfFont`], populating
+    /// [`Self::placed_labels`] and [`Self::glyph_quads`]. Returns the count of placed labels.
+    pub fn layout_labels(&mut self) -> usize {
+        self.layout_labels_with(&BuiltinSdfFont)
+    }
+
+    /// Runs greedy non-overlapping label placement using a custom [`GlyphRasterizer`].
+    pub fn layout_labels_with(&mut self, rasterizer: &dyn GlyphRasterizer) -> usize {
+        place_labels_with_rasterizer(
+            &self.labels,
+            &self.camera,
+            &self.lod,
+            &self.label_config,
+            &mut self.atlas,
+            rasterizer,
+            (&mut self.placed_labels, &mut self.glyph_quads),
+        );
+        self.placed_camera_gen = self.camera_generation;
+        self.placed_label_gen = self.label_generation;
+        self.glyphs_generation = self.glyphs_generation.wrapping_add(1);
+        self.placed_labels.len()
+    }
+
+    /// Lazily runs [`Self::layout_labels`] only when camera, LOD, config, or labels changed since
+    /// the last layout pass. Returns `true` if a layout pass ran.
+    pub fn ensure_label_layout(&mut self) -> bool {
+        if self.placed_camera_gen == self.camera_generation
+            && self.placed_label_gen == self.label_generation
+        {
+            return false;
+        }
+        let _ = self.layout_labels();
+        true
     }
 
     #[inline]

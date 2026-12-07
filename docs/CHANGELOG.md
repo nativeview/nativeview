@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Instanced SDF/Bitmap Glyph Label Pass (`packages/modules/gpu-canvas`)
+
+- **On-demand R8/SDF glyph atlas & pluggable rasterizer (`font.rs`, `atlas.rs`)**: added `GlyphRasterizer` trait, zero-dependency `BuiltinSdfFont` (2× exact SDF covering printable ASCII plus Latin-1/German/typographic characters `äöüßÄÖÜ§°€–—•…`), and lazy shelf-packing `GlyphAtlas` (auto-growing up to 2048×2048 with dirty `generation()` tracking so GPU texture uploads happen only when new glyphs pack).
+- **Greedy non-overlapping label placement & 64-byte glyph quads (`labels.rs`, `scene.rs`)**: added `LabelInstance`, `LabelAnchor`, 64-byte 16-byte-aligned `bytemuck` `GlyphQuadInstance` (`world_anchor` + screen-space `px_offset`/`px_size`), and O(visible) priority-ordered greedy `place_labels` using a flat screen-space occupancy grid gated on `LodPolicy::show_labels(zoom)` with `always_show_priority` override and `max_labels` budget cap.
+- **4th instanced draw call & layout bridge (`shaders.rs`, `renderer.rs`, `bridge.rs`)**: added portable `LABELS_WGSL` (`R8Unorm` atlas + linear sampler, scale-invariant SDF anti-aliasing), wired lazy R8 atlas + glyph-quad upload and 4th draw call in `GpuCanvasRenderer` (keeping pure pan O(1) via `CameraUniform` with zero buffer/atlas re-upload), and added `Scene2DTarget::add_label`, `upload_overview_layout_with_labels`, and `upload_focus_layout_with_labels`.
+- **Verification**: 12/12 `nativeview-gpu-canvas` tests (greedy priority non-overlap, UTF-8 umlauts/symbols & atlas growth, 10k-node LOD/budget culling, custom bitmap rasterizer, `graph-layout` bridge labels, live Apple Metal offscreen SDF glyph render & O(1) pan centroid shift readback), `clippy -D warnings`, `wasm32-unknown-unknown` check, `cargo deny check`, and `ast-grep scan`.
+
+---
+
 ## Video & WebView Web Leaves on Generated Host Bindings (ADR-018) & Haptics Overlay Cleanup
 
 - **`nativeview-video-web` & `nativeview-webview-web`**: migrated the remaining two browser `impl = "host"` leaves onto generated `export_video_web_host!` and `export_web_view_web_host!` over `// @ts-check` `web/js/host.js` (+ `video/web/js/media.js`) and `node:test` suites (`host.test.mjs`), single-sourcing `VIDEO_POLICY` and `WEBVIEW_POLICY` constants via `PolicyLang::JavaScript` (`nv_video_policy.generated.js`, `nv_webview_policy.generated.js`), turning `VideoWebSystem` and `WebViewWebSystem` into zero-state DOM event dispatchers (`nvvideoplayer` / `nvwebview`) that fix the disconnected registry in `hosts/web-shell/src/lib.rs`, and deleting 1,836 lines of hand-written `wasm.rs` / `shared.rs` / `registry.rs` glue.

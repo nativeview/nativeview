@@ -2,16 +2,20 @@
 //! adapter for uploading [`nativeview_graph_layout::OverviewLayout`] / [`FocusLayout`] directly
 //! into [`GpuScene2D`].
 
+use crate::labels::LabelInstance;
 use crate::primitives::{CircleInstance, EdgeInstance, RoundedRectInstance};
 use crate::scene::GpuScene2D;
 
 /// Domain-agnostic sink trait implemented by [`GpuScene2D`] so external layout engines can stream
-/// circles, rounded rectangles, and Bézier edges in a single pass without coupling to `wgpu`.
+/// circles, rounded rectangles, Bézier edges, and labels in a single pass without coupling to `wgpu`.
 pub trait Scene2DTarget {
     fn reset_scene(&mut self, circles: usize, rects: usize, edges: usize);
     fn add_circle(&mut self, circle: CircleInstance);
     fn add_rounded_rect(&mut self, rect: RoundedRectInstance);
     fn add_edge(&mut self, edge: EdgeInstance);
+    fn add_label(&mut self, label: LabelInstance) {
+        let _ = label;
+    }
 }
 
 impl Scene2DTarget for GpuScene2D {
@@ -31,6 +35,10 @@ impl Scene2DTarget for GpuScene2D {
     fn add_edge(&mut self, edge: EdgeInstance) {
         let _ = self.push_edge(edge);
     }
+
+    fn add_label(&mut self, label: LabelInstance) {
+        let _ = self.push_label(label);
+    }
 }
 
 /// Optional adapter bridging `nativeview-graph-layout` into any [`Scene2DTarget`].
@@ -39,6 +47,7 @@ pub mod graph_layout {
     use nativeview_graph_layout::{Bundle, FocusLayout, Forest, Graph, OverviewLayout};
 
     use super::Scene2DTarget;
+    use crate::labels::{LabelAnchor, LabelInstance};
     use crate::primitives::{CircleInstance, ColorRgba32, EdgeInstance, PrimitiveId};
 
     /// Visual styling parameters for uploading an [`OverviewLayout`].
@@ -54,6 +63,9 @@ pub mod graph_layout {
         pub edge_width: f32,
         pub edge_opacity: f32,
         pub curve_bend: f32,
+        pub label_color: ColorRgba32,
+        pub label_font_size_px: f32,
+        pub cluster_label_font_size_px: f32,
     }
 
     impl Default for OverviewStyle {
@@ -69,6 +81,9 @@ pub mod graph_layout {
                 edge_width: 0.2,
                 edge_opacity: 0.45,
                 curve_bend: 0.14,
+                label_color: ColorRgba32::from_hex(0xE2E8F0, 1.0),
+                label_font_size_px: 12.0,
+                cluster_label_font_size_px: 14.0,
             }
         }
     }
@@ -83,6 +98,8 @@ pub mod graph_layout {
         pub edge_color: ColorRgba32,
         pub edge_width: f32,
         pub edge_opacity: f32,
+        pub label_color: ColorRgba32,
+        pub label_font_size_px: f32,
     }
 
     impl Default for FocusStyle {
@@ -95,6 +112,8 @@ pub mod graph_layout {
                 edge_color: ColorRgba32::from_hex(0x94A3B8, 1.0),
                 edge_width: 0.18,
                 edge_opacity: 0.75,
+                label_color: ColorRgba32::from_hex(0xF8FAFC, 1.0),
+                label_font_size_px: 12.0,
             }
         }
     }
@@ -108,6 +127,19 @@ pub mod graph_layout {
         layout: &OverviewLayout,
         bundles: Option<&[Bundle]>,
         style: &OverviewStyle,
+    ) {
+        upload_overview_layout_with_labels(target, graph, forest, layout, bundles, style, None);
+    }
+
+    /// Uploads an [`OverviewLayout`] plus optional per-node display labels (indexed by node index).
+    pub fn upload_overview_layout_with_labels(
+        target: &mut impl Scene2DTarget,
+        graph: &Graph,
+        forest: &Forest,
+        layout: &OverviewLayout,
+        bundles: Option<&[Bundle]>,
+        style: &OverviewStyle,
+        node_labels: Option<&[&str]>,
     ) {
         let n = layout.pos.len().min(layout.radius.len()).min(forest.len());
         let edge_est = bundles.map_or_else(|| graph.edge_count(), <[Bundle]>::len);
@@ -181,6 +213,36 @@ pub mod graph_layout {
             };
             circle.z_order = if is_cluster { 0.0 } else { 1.0 };
             target.add_circle(circle);
+
+            if let Some(text) = node_labels.and_then(|ls| ls.get(i)).copied()
+                && !text.is_empty()
+            {
+                let font_size = if is_cluster {
+                    style.cluster_label_font_size_px
+                } else {
+                    style.label_font_size_px
+                };
+                let lbl = LabelInstance::new(
+                    PrimitiveId(i as u32),
+                    [p.x, p.y],
+                    text,
+                    font_size,
+                    style.label_color,
+                )
+                .with_priority(if is_cluster { 100 } else { 0 })
+                .with_anchor(if is_cluster {
+                    LabelAnchor::Above {
+                        offset_world: r,
+                        offset_px: 4.0,
+                    }
+                } else {
+                    LabelAnchor::Below {
+                        offset_world: r,
+                        offset_px: 3.0,
+                    }
+                });
+                target.add_label(lbl);
+            }
         }
     }
 
@@ -189,6 +251,17 @@ pub mod graph_layout {
         target: &mut impl Scene2DTarget,
         layout: &FocusLayout,
         style: &FocusStyle,
+    ) {
+        upload_focus_layout_with_labels(target, layout, style, None);
+    }
+
+    /// Uploads a layered [`FocusLayout`] plus optional per-node display labels indexed by
+    /// `node_id.index()`.
+    pub fn upload_focus_layout_with_labels(
+        target: &mut impl Scene2DTarget,
+        layout: &FocusLayout,
+        style: &FocusStyle,
+        node_labels: Option<&[&str]>,
     ) {
         let seg_est: usize = layout
             .edges
@@ -246,6 +319,25 @@ pub mod graph_layout {
             );
             c.z_order = if node_id == layout.focus { 2.0 } else { 1.0 };
             target.add_circle(c);
+
+            if let Some(text) = node_labels.and_then(|ls| ls.get(node_id.index())).copied()
+                && !text.is_empty()
+            {
+                let is_focus = node_id == layout.focus;
+                let lbl = LabelInstance::new(
+                    PrimitiveId(node_id.raw()),
+                    [p.x, p.y],
+                    text,
+                    style.label_font_size_px,
+                    style.label_color,
+                )
+                .with_priority(if is_focus { 1000 } else { 100 })
+                .with_anchor(LabelAnchor::Below {
+                    offset_world: r,
+                    offset_px: 3.0,
+                });
+                target.add_label(lbl);
+            }
         }
     }
 

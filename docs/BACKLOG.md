@@ -100,9 +100,6 @@ Ported by hand (no build / test run) from the deleted `t3/web-tv-dpad` (`b3e8d71
 
 ## P1 — UI & OS Capability Maturity (from [progress.json](./progress.json))
 
-- [ ] **`packages/modules/gpu-canvas`: instanced MSDF / SDF text & label atlas pass**
-  - Retained instanced circles, rounded rectangles, quadratic Bézier edges, O(1) `Camera2D` uniform, CSR `SpatialGrid2D` picking/culling, `LodPolicy`, and optional `graph-layout` one-pass upload bridge are landed; next step is adding a single-pass instanced MSDF/SDF glyph-atlas pipeline gated on `LodPolicy::show_labels(zoom)` for crisp 60–120 fps zoomed labels across 10k+ nodes.
-
 - [ ] **`nv.native_component` runtime verification on unrun hosts**
   - Run the native-component leaves end to end where this Mac could not: iOS Simulator (UIKit path compiled only), Android Views / Compose on an emulator, Windows (mingw-compiled only: `WinNativeChildHook` HWND placement, `STATIC` placeholder, `DestroyWindow` on unmount), GTK4 / Qt live hosts with a registered factory.
   - Add a dogfood example that imports a real RN component (`nv codegen import-rn`) and registers a factory on each host.

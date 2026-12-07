@@ -1,9 +1,9 @@
-//! Portable WGSL shaders for anti-aliased instanced SDF circles, rounded rectangles, and
-//! quadratic Bézier / straight-line edges.
+//! Portable WGSL shaders for anti-aliased instanced SDF circles, rounded rectangles,
+//! quadratic Bézier / straight-line edges, and SDF/bitmap glyph labels.
 //!
-//! All three shaders rely solely on a single 32-byte uniform buffer (`CameraUniform`) and
-//! instanced vertex buffers (zero storage buffers), guaranteeing compatibility across Metal,
-//! Vulkan, D3D12, Android Vulkan/GLES, WebGPU, and WebGL2.
+//! All shaders rely solely on a single 32-byte uniform buffer (`CameraUniform`), instanced vertex
+//! buffers, and (for labels) one R8 atlas texture + linear sampler, guaranteeing compatibility
+//! across Metal, Vulkan, D3D12, Android Vulkan/GLES, WebGPU, and WebGL2.
 
 /// Instanced anti-aliased SDF circle (fill + stroke) shader.
 pub const CIRCLES_WGSL: &str = r#"
@@ -312,6 +312,95 @@ fn fs_main(in: EdgeOut) -> @location(0) vec4<f32> {
 
     let d = dist - 0.5 * in.width;
     let cov = 1.0 - smoothstep(-half_aa, half_aa, d);
+    let alpha = in.color.a * cov;
+    if (alpha <= 0.001) {
+        discard;
+    }
+    return vec4<f32>(in.color.rgb, alpha);
+}
+"#;
+
+/// Instanced SDF/bitmap glyph label shader sampling an R8 glyph atlas in a single draw call.
+pub const LABELS_WGSL: &str = r#"
+struct CameraUniform {
+    pan_zoom_inv: vec4<f32>,
+    viewport_inv: vec4<f32>,
+};
+
+@group(0) @binding(0)
+var<uniform> u_cam: CameraUniform;
+
+@group(1) @binding(0)
+var t_atlas: texture_2d<f32>;
+
+@group(1) @binding(1)
+var s_atlas: sampler;
+
+struct GlyphIn {
+    @location(0) anchor_offset: vec4<f32>,
+    @location(1) size_uv_min: vec4<f32>,
+    @location(2) uv_max_sdf: vec4<f32>,
+    @location(3) color: vec4<f32>,
+};
+
+struct GlyphOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) sdf_params: vec2<f32>,
+    @location(2) color: vec4<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32, inst: GlyphIn) -> GlyphOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 1.0),
+    );
+    let c = corners[vid];
+    let world_anchor = inst.anchor_offset.xy;
+    let px_offset = inst.anchor_offset.zw;
+    let px_size = inst.size_uv_min.xy;
+    let uv_min = inst.size_uv_min.zw;
+    let uv_max = inst.uv_max_sdf.xy;
+
+    var out: GlyphOut;
+    if (px_size.x <= 0.0 || px_size.y <= 0.0 || inst.color.a <= 0.0) {
+        out.clip_pos = vec4<f32>(2.0, 2.0, 0.0, 1.0);
+        out.uv = vec2<f32>(0.0);
+        out.sdf_params = vec2<f32>(0.0);
+        out.color = vec4<f32>(0.0);
+        return out;
+    }
+
+    let anchor_centered = (world_anchor - u_cam.pan_zoom_inv.xy) * u_cam.pan_zoom_inv.z;
+    let screen_centered = anchor_centered + px_offset + c * px_size;
+    let ndc = vec2<f32>(
+        screen_centered.x * u_cam.viewport_inv.z,
+        -screen_centered.y * u_cam.viewport_inv.w,
+    );
+
+    out.clip_pos = vec4<f32>(ndc, 0.0, 1.0);
+    out.uv = mix(uv_min, uv_max, c);
+    out.sdf_params = inst.uv_max_sdf.zw;
+    out.color = inst.color;
+    return out;
+}
+
+@fragment
+fn fs_main(in: GlyphOut) -> @location(0) vec4<f32> {
+    let sample = textureSample(t_atlas, s_atlas, in.uv).r;
+    var cov: f32;
+    if (in.sdf_params.x > 0.5) {
+        let px_range = max(in.sdf_params.y, 0.25);
+        let aa = clamp(0.25 / px_range, 0.01, 0.45);
+        cov = smoothstep(0.5 - aa, 0.5 + aa, sample);
+    } else {
+        cov = sample;
+    }
     let alpha = in.color.a * cov;
     if (alpha <= 0.001) {
         discard;
