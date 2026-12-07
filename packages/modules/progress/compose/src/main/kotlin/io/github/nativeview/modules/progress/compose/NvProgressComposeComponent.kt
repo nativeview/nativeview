@@ -19,6 +19,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.compose.NvBox
 import io.github.nativeview.compose.NvComponentSnapshot
@@ -62,6 +66,16 @@ private fun Modifier.applyNvVisualBox(box: NvBox): Modifier {
     val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
     var m = this
     if (fill) m = m.background(Color(Rgba.toArgb(box.background)), shape)
+    if (stroke) m = m.border(box.borderWidth.dp, Color(Rgba.toArgb(box.borderColor)), shape)
+    if (box.radius > 0f) m = m.clip(shape)
+    return m
+}
+
+private fun Modifier.applyNvBorderAndRadius(box: NvBox): Modifier {
+    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
+    if (!stroke && box.radius <= 0f) return this
+    val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
+    var m = this
     if (stroke) m = m.border(box.borderWidth.dp, Color(Rgba.toArgb(box.borderColor)), shape)
     if (box.radius > 0f) m = m.clip(shape)
     return m
@@ -151,7 +165,15 @@ class NvProgressComposeComponent internal constructor(
         val ticker = remember(nowEpochMillis, liveClock) {
             NvComposeSecondTicker(nowEpochMillis, liveClock)
         }
-        ticker.sync(snap.isTimeVarying)
+        val nowS = Math.floorDiv(nowEpochMillis(), 1000L)
+        val wantsLiveTick = visible && snap.isTimeVarying && nowS < snap.timerEndS
+        ticker.sync(wantsLiveTick)
+        val evalNowS = if (wantsLiveTick) {
+            ticker.tickState.longValue
+            Math.floorDiv(nowEpochMillis(), 1000L)
+        } else {
+            nowS
+        }
 
         val fgRgba = if (snap.hasTint) snap.tintRgba else snap.inheritedColorRgba
         val fgArgb = Rgba.toArgb(fgRgba)
@@ -164,9 +186,37 @@ class NvProgressComposeComponent internal constructor(
         }
         val barH = if (node.height in 0.1f..12f) node.height else 8f
 
-        Box(modifier = modifier.then(clickMod), contentAlignment = Alignment.Center) {
-            val barMod = Modifier.fillMaxWidth().height(barH.dp)
-            if (snap.indeterminate) {
+        val clampedFraction: Float? = if (snap.indeterminate) {
+            null
+        } else {
+            val frac = ProgressModel.computeFractionOrNaN(
+                snap.value,
+                snap.total,
+                false,
+                snap.countsDown,
+                snap.timerStartS,
+                snap.timerEndS,
+                evalNowS,
+            )
+            if (frac.isNaN()) 0f else frac.coerceIn(0f, 1f)
+        }
+        val rangeInfo = if (clampedFraction == null) {
+            ProgressBarRangeInfo.Indeterminate
+        } else {
+            ProgressBarRangeInfo(clampedFraction, 0f..1f)
+        }
+
+        Box(
+            modifier = modifier
+                .applyNvBorderAndRadius(node.box)
+                .semantics(mergeDescendants = true) {
+                    progressBarRangeInfo = rangeInfo
+                }
+                .then(clickMod),
+            contentAlignment = Alignment.Center,
+        ) {
+            val barMod = Modifier.fillMaxWidth().height(barH.dp).clearAndSetSemantics {}
+            if (clampedFraction == null) {
                 LinearProgressIndicator(
                     modifier = barMod,
                     color = color,
@@ -174,20 +224,8 @@ class NvProgressComposeComponent internal constructor(
                     strokeCap = StrokeCap.Round,
                 )
             } else {
-                // Read ticker state so live timer-interval bars re-evaluate every second.
-                if (snap.isTimeVarying) ticker.tickState.longValue
-                val frac = ProgressModel.computeFractionOrNaN(
-                    snap.value,
-                    snap.total,
-                    false,
-                    snap.countsDown,
-                    snap.timerStartS,
-                    snap.timerEndS,
-                    Math.floorDiv(nowEpochMillis(), 1000L),
-                )
-                val clamped = if (frac.isNaN()) 0f else frac.coerceIn(0f, 1f)
                 LinearProgressIndicator(
-                    progress = { clamped },
+                    progress = { clampedFraction },
                     modifier = barMod,
                     color = color,
                     trackColor = trackColor,

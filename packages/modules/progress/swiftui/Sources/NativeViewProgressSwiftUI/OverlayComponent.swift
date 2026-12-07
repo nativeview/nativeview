@@ -81,22 +81,6 @@ public struct NvProgressDescriptor: Identifiable, Equatable, Sendable {
 
 private extension View {
     @ViewBuilder
-    func applyProgressChrome(style: NvProgressStyleOverrides, cornerRadius: CGFloat) -> some View {
-        let withBg = self.background(NvSceneRenderer.color(style.background) ?? .clear)
-        let clipped: AnyView = cornerRadius > 0
-            ? AnyView(withBg.clipShape(RoundedRectangle(cornerRadius: cornerRadius)))
-            : AnyView(withBg)
-        if style.borderWidth > 0, let stroke = NvSceneRenderer.color(style.borderColor) {
-            clipped.overlay(
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .strokeBorder(stroke, lineWidth: style.borderWidth)
-            )
-        } else {
-            clipped
-        }
-    }
-
-    @ViewBuilder
     func applyProgressA11yLabel(_ label: String) -> some View {
         if !label.isEmpty { self.accessibilityLabel(Text(label)) } else { self }
     }
@@ -160,7 +144,12 @@ internal struct NvSwiftUIProgressView: View {
         let indicator = nativeIndicator
             .tint(resolvedTint)
             .frame(width: frame.width, height: frame.height)
-            .applyProgressChrome(style: descriptor.style, cornerRadius: radius)
+            .nvOverlayChrome(
+                background: descriptor.style.background,
+                borderColor: descriptor.style.borderColor,
+                borderWidth: descriptor.style.borderWidth,
+                cornerRadius: radius
+            )
             .applyProgressA11yLabel(descriptor.accessibilityLabel)
             .applyProgressA11yValue(descriptor.accessibilityValue)
             .applyProgressA11yHint(descriptor.accessibilityHint)

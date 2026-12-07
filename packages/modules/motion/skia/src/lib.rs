@@ -9,7 +9,7 @@ use nativeview_engine::LayoutRect;
 use nativeview_tables::snapshots::VisualSnapshot;
 use nativeview_tables::tables::Interaction;
 use nativeview_tables::transform::Transform2D;
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{ColorRgba, NvScrollContainer};
 use nativeview_motion::{
     lerp_color_rgba, lerp_f32, lerp_transform_2d, resolve_transition_for, Motion, MotionPreference,
     TimedTransition, TransitionProperty, Transitions,
@@ -414,6 +414,7 @@ impl SkiaFrameHook for MotionDriver {
         }
         for &id in &ids {
             self.sync(store, id, targets);
+            self.scroll_anims.sync_commit(store, id, self.preference);
         }
         self.scratch = ids;
     }
@@ -457,7 +458,7 @@ impl SkiaFrameHook for MotionDriver {
             return false;
         }
         self.preference = pref;
-        let mut changed = self.scroll_anims.set_preference(pref, None, None);
+        let mut changed = self.scroll_anims.set_preference(None, pref, None, None);
         if pref.is_reduced() {
             changed |= self.step_all_collecting(0.0, None, None);
         }
@@ -466,6 +467,7 @@ impl SkiaFrameHook for MotionDriver {
 
     fn set_reduce_animations_collecting(
         &mut self,
+        store: &NodeStore,
         reduced: bool,
         composite_dirty: &mut Vec<NodeId>,
         paint_dirty: &mut Vec<NodeId>,
@@ -476,6 +478,7 @@ impl SkiaFrameHook for MotionDriver {
         }
         self.preference = pref;
         let mut changed = self.scroll_anims.set_preference(
+            Some(store),
             pref,
             Some(composite_dirty),
             Some(paint_dirty),
@@ -488,6 +491,9 @@ impl SkiaFrameHook for MotionDriver {
 
     fn watches_changes(&self, changes: &ChangeSet) -> bool {
         changes.table(Motion::slot()).is_some()
+            || (!self.scroll_anims.is_empty()
+                && (!changes.resources_defined.is_empty()
+                    || !changes.resources_released.is_empty()))
     }
 
     fn apply_visual(&self, node: NodeId, style: &mut VisualSnapshot) {
@@ -522,13 +528,23 @@ impl SkiaFrameHook for MotionDriver {
         &mut self,
         store: &NodeStore,
         layout_of: &dyn Fn(NodeId) -> Option<LayoutRect>,
+        scroll_of: &dyn Fn(NodeId) -> Option<(NvScrollContainer, (f32, f32))>,
         scroll_only: bool,
+        composite_dirty: &mut Vec<NodeId>,
+        paint_dirty: &mut Vec<NodeId>,
     ) {
         self.rect_glides
             .sync_layout(store, &self.tracked, layout_of, scroll_only, self.preference);
         if !scroll_only {
-            self.scroll_anims
-                .sync_layout(store, &self.tracked, layout_of, self.preference);
+            self.scroll_anims.sync_layout(
+                store,
+                &self.tracked,
+                layout_of,
+                scroll_of,
+                self.preference,
+                composite_dirty,
+                paint_dirty,
+            );
         }
     }
 

@@ -4,6 +4,52 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Pure-Rust Document Pagination, Vector PDF 1.4 Export & `PrintPreview` (`nativeview-ui`)
+
+- **Deterministic Document Pagination (`packages/framework/ui/src/components/document/{types,layout}.rs`)**:
+  - Added `PageSpec` (`A4`, `LETTER`, `LEGAL`, `A5`, custom, `.landscape()`, margins, widow/orphan bounds), `DocumentSpec`, `DocumentBlock::{Heading, Paragraph, Rule, Table, Callout, PageBreak}`, `PaginatedPage`, `PaginatedDocument`, UTF-8-safe `wrap_text_lines`, and `paginate_document` enforcing widow/orphan line control, `keep_with_next` headings, automatic repeating multi-page table headers, atomic keep-together callouts, and 2-pass `{page}`/`{total}` running headers & footers.
+- **Zero-Dependency Vector PDF 1.4 Exporter (`packages/framework/ui/src/components/document/pdf.rs`)**:
+  - Added `export_pdf` / `export_document_pdf` emitting spec-compliant PDF 1.4 (`%PDF-1.4`, binary header marker, Standard 14 Type 1 fonts `/Helvetica`, `/Helvetica-Bold`, `/Courier` with WinAnsiEncoding and literal string escaping, vector rectangles/lines/text in PDF bottom-left coordinates, `/Info` metadata, exact 10-digit `xref` byte offsets, and `%%EOF` trailer) across all targets including `wasm32`.
+- **Interactive `PrintPreview` & DRY Chrome (`packages/framework/ui/src/components/document/preview.rs`, `control_chrome.rs`)**:
+  - Added accessible `PrintPreview` with page navigation, zoom scaling, sheet framing, and Web SSR parity; deduplicated compact toolbar buttons into shared `control_chrome::compact_toolbar_button` reused by `TimeTravelInspector` and `PrintPreview`.
+- **Verification**: `cargo test -p nativeview-ui --test suite -- document_pdf workbench_time_travel` (incl. widow/orphan & `keep_with_next`, multi-page table header repetition, byte-exact `xref` offset verification for all PDF objects, `PrintPreview` navigation, and Web SSR), `wasm32-unknown-unknown`, 0-warning `clippy --lib`, and `cargo xtask progress check`; marked `pagination-printing-pdf` done in `docs/progress.json`.
+
+---
+
+## Declarative Compositor Scroll-Driven Animations Across Native, C-ABI, Skia, & Web
+
+- **Shared Timeline Solvers & Declarative `ScrollAnimations` Resource (`packages/core/physics`, `packages/modules/motion`)**:
+  - Extended `nativeview-physics` `ScrollTimeline` with RTL horizontal offset evaluation (`progress_rtl` / `progress_with_direction`) and inverted-inset guarding (`start_fraction > end_fraction`), paired with `ViewTimeline`, `ViewTimelineRange`, and `evaluate_keyframes`.
+  - Added flat `ScrollAnimations` (`nv.res.scroll_animations`), `ScrollAnimationSpec`, `ScrollTimelineSource`, `ScrollDrivenProperty`, `write_scroll_animations`, and shared zero-allocation channel evaluation with padding-box `ViewTimeline` scrollports and RTL subject mirroring.
+- **Native Runtime, C-ABI Host Shells, & Cascade Parity (`packages/core/abi`, `packages/core/layout`, `packages/core/engine`, `packages/core/runtime`, `packages/modules/motion`)**:
+  - Added single-sourced `NvScrollContainer`, `NvTickHookScrollFn`, `NvTickHookVtable::on_scroll`, and fine-grained per-channel `NV_OVERRIDE_{TRANSLATE_X,TRANSLATE_Y,SCALE_X,SCALE_Y,ROTATE_DEG}` bits so C-ABI host shells (`nv_motion_install_declarative_hook`) evaluate scroll-driven animations end-to-end with 0 steady-state allocations while preserving post-cascade `:hover` / `@media` / `@container` and authored `Transform2D` channels.
+  - Added single-sourced `LaidOutScene::scroll_container_state` (cascaded `scroll_axes_allow`, cached `scroll_content_size`, `is_rtl`, cascaded `border_width`, and `virtual_top_spacer`) and wired `DeclarativeMotionHandle::set_reduced_motion` wakeup for idle scroll-driven slots.
+- **Web CSS Level 1 & Skia Compositor Drivers (`packages/backends/web`, `packages/modules/motion/web`, `packages/backends/skia`, `packages/modules/motion/skia`)**:
+  - Compiled `Motion::scroll_animations` in `MotionWebSystem` to `@supports (animation-timeline:...)`-gated CSS Scroll-Driven Animations Level 1 rules with independent typed `@property --nv-s{tx,ty,sx,sy,rot}` channels preserving authored `Transform`, per-stop easing curves, discontinuous step jumps, `prefers-reduced-motion:reduce` overrides, and single-axis `overflow-*:clip` nested scroller traversal.
+  - Wired `MotionDriver` in `nativeview-motion-skia` for zero-allocation scroll updates, mounting into already-scrolled containers, `after_layout` dirty propagation into `CompositorScene` / `DisplayList`, hidden-scroller cleanup, O(1) epoch dirty dedup, per-layout-epoch scroller caching, and in-place `Op::DefineResources` updates.
+- **Verification**: Marked `hero-scroll-animations` done in `docs/progress.json`; verified `cargo xtask codegen abi --check`, `cargo xtask progress check`, `nativeview-{physics,abi,engine,runtime,motion,motion-skia,motion-web,backend-web}` tests (including `CountingAlloc == 0`, materialized Skia `CompositorScene`/`DisplayList`, and C-ABI integration tests), `wasm32-unknown-unknown`, `-D warnings` clippy, and `arch-invariants`.
+
+---
+
+## CSS `overflow: clip`, Continuous Corner Curves, `clip-path`, & Scroll `fadingEdgeLength` (`RN #60476, #32017, #58535/#58543/#58568, #59003`)
+
+- **Core IR, Style, Layout & Compositor (`packages/core/{tables,style,view,layout,compositor}`, `packages/modules/layout-yoga`, `packages/modules/motion`)**:
+  - Added CSS Overflow 3 `Overflow::Clip` (`clips_paint()` without `is_scrollable()` or flexbox automatic minimum-size collapse in Taffy and Yoga), `CornerCurve::{Circular, Continuous}` (`Visual::corner_curve`, `TypedStyle::border_curve`), flat binary `ClipShape::{None, Inset, Circle, Ellipse, Polygon}` stored via `Visual::clip_path` (`FlatResource`) with exact point-in-shape hit-testing (`clip_shape_contains`), and `Scroll::fading_edge_length` with shared edge-extent (`compute_fading_edge_extents`) and normalized alpha-stop (`fading_edge_mask_stops`) math.
+  - Added single-source continuous squircle geometry (`continuous_corner_params`, `emit_continuous_rrect`, `continuous_rrect_contains`) in `nativeview-tables::clip`, regenerated C/C++/Swift/Java/Dart ABI tables (`cargo xtask codegen abi`), and exposed `view!` modifiers `.overflow_clip()`, `.border_curve(...)`, `.corner_curve_continuous()`, `.clip_path(...)`, and `.fading_edge_length(...)`.
+- **Web & Skia Backends (`packages/backends/{web,skia}`)**:
+  - **Web**: emits `overflow: clip`, `corner-shape: squircle`, CSS `clip-path` (`inset(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`), and scroll-aware CSS `mask-image` fading-edge gradients with live scroll-position updates.
+  - **Skia**: renders continuous squircle fills/gradients/borders/clips via shared `shapes.rs` path emission, applies `ClipShape` clip paths on containers, and composites scroll fading edges via deferred `save_layer` + `BlendMode::DstIn` (verified `CountingAlloc == 0` on steady-state frames).
+- **Apple / SwiftUI & Android / Compose (`packages/core/host-{cxx,swift,java}`, `packages/backends/{apple,swiftui,android,compose}`)**:
+  - Added shared `ClipShape` binary decoders, continuous-corner bezier emitters, and fading-edge extent/stop helpers in `host-cxx`, `host-swift`, and `host-java` with unit test suites.
+  - **Apple (AppKit/UIKit) & SwiftUI**: applies native `kCACornerCurveContinuous` / `RoundedRectangle(cornerRadius:, style: .continuous)`, `CAShapeLayer` / SwiftUI `Path` `clip-path` masks, and viewport-pinned `CAGradientLayer` / `drawLayer` `.destinationIn` scroll fading edges.
+  - **Android Views & Jetpack Compose**: renders continuous corners (`ContinuousBoxDrawable` / `nvCornerShapePx`), `Path` `clip-path` clipping (`BoxFrameLayout` / `nvClipPathShape`), and native `ScrollView`/`HorizontalScrollView` `setFadingEdgeLength` plus Compose `BlendMode.DstIn` fading edges.
+- **GTK4, Qt 6, Flutter/Dart & Windows (`packages/core/host-dart`, `packages/backends/{gtk,qt,flutter,windows}`)**:
+  - Fixed `NV_OVERFLOW_CLIP` scroll-container gating across GTK4, Qt 6 (Widgets + Quick), Flutter, and Windows (`host::is_scrollable_overflow`).
+  - Added continuous squircle paths, `clip-path` clipping, and scroll fading-edge masks via GTK4 `GskPathBuilder` / `NvGtkFadeBin` (`gtk_snapshot_push_mask`), Qt 6 `QPainterPath` / `NvQtFadingEdgeEffect` (`CompositionMode_DestinationIn`), Windows Direct2D `ID2D1PathGeometry` / `ID2D1Layer` `opacityBrush`, and Flutter `Path` / `saveLayer` `BlendMode.dstIn` backed by `host-dart` clip geometry helpers.
+- **Verification**: Rust core/layout/compositor/web/skia/motion suites (`CountingAlloc == 0`), `wasm32-unknown-unknown`, `cargo xtask codegen abi --check`, `host-cxx` (`clang++ -std=c++20 -Wall -Wextra -Werror`), Apple macOS + iOS Simulator syntax checks (`-Wall -Wextra -Werror`), `host-swift` (70/70) + `swiftui` (73/73), `host-java` (4,990/4,990) + Android/Compose `testDebugUnitTest`, `host-dart` (`clip_geometry_test.dart`) + Flutter analyze & `scene_tree_style_test.dart`/`clip_effects_test.dart`, Windows `VisualTree.cpp` syntax check, and `arch-invariants`; marked `rich-graphics-primitives` done in `docs/progress.json`.
+
+---
+
 ## Interactive `ComponentWorkbench` & Live `TimeTravelInspector` (`nativeview-reactive`, `nativeview-ui`)
 
 - **Binary `StateSlab` Diffing & Active Runtime Access (`packages/core/reactive/src/{state_slab/diff.rs,runtime/mod.rs}`)**:

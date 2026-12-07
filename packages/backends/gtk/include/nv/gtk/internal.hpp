@@ -38,6 +38,9 @@ struct GtkNodeView {
   NvLayoutRect local{};
   NvLayoutRect content_box{};  // content rect relative to GTK inner-border box (snapshot origin)
   float css_border_width = 0.0f;
+  float border_radius = 0.0f;
+  uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
+  std::optional<host::ClipShape> clip_path;
   GtkNodeSemantics sem;
 
   // Press / keyboard & focus / drag-and-drop.
@@ -59,6 +62,7 @@ struct GtkNodeView {
   std::unordered_map<int, std::vector<GtkWidget*>> applied_relations;
 
   // Scroll.
+  GtkWidget* fade_bin = nullptr;
   gulong h_handler = 0u;
   gulong v_handler = 0u;
   GtkEventController* scroll_ctrl = nullptr;
@@ -66,6 +70,7 @@ struct GtkNodeView {
   uint8_t scroll_axes = NV_SCROLL_AXES_VERTICAL;
   uint8_t overscroll_behavior_x = NV_OVERSCROLL_BEHAVIOR_AUTO;
   uint8_t overscroll_behavior_y = NV_OVERSCROLL_BEHAVIOR_AUTO;
+  float fading_edge_length = 0.0f;
   float pending_requested_x = NAN;
   float pending_requested_y = NAN;
   bool request_pending = false;

@@ -105,6 +105,7 @@ impl<const COMPOSITE: bool> SkiaFrameHook for TestAnimHook<COMPOSITE> {
     }
     fn set_reduce_animations_collecting(
         &mut self,
+        _store: &NodeStore,
         reduced: bool,
         composite_dirty: &mut Vec<NodeId>,
         paint_dirty: &mut Vec<NodeId>,

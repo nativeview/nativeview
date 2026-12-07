@@ -42,8 +42,7 @@ void WinProgressComponent::clear() noexcept {
 }
 
 HWND WinProgressComponent::hwnd_for(uint32_t node_id) const noexcept {
-  const auto it = entries_.find(node_id);
-  return it != entries_.end() ? it->second.hwnd : nullptr;
+  return nv::win_child::hwnd_for_node(entries_, node_id);
 }
 
 void WinProgressComponent::sync_native_children(WinNativeSyncContext& ctx, NvWinVisualTree& tree) {

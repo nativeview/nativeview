@@ -27,6 +27,7 @@ mod data_grid;
 #[cfg(feature = "overlays")]
 mod date_picker;
 mod dock_layout;
+mod document_pdf;
 #[cfg(all(feature = "overlays", feature = "motion"))]
 mod dynamic_type_reflow;
 #[cfg(all(feature = "overlays", not(target_arch = "wasm32")))]

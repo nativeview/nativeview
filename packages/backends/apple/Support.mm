@@ -191,7 +191,7 @@ static CGPathRef nv_create_clip_path(const nv::host::ClipShape &s, CGSize box) {
   if (!(w > 0.0) || !(h > 0.0)) return CGPathCreateMutable();
   switch (s.kind) {
     case nv::host::ClipShape::Kind::Inset: {
-      const CGFloat l = s.d * w, t = s.a * h, r = (1.0 - s.b) * w, b = (1.0 - s.c) * h;
+      const CGFloat l = s.d, t = s.a, r = w - s.b, b = h - s.c;
       if (!(r > l) || !(b > t)) return CGPathCreateMutable();
       const CGRect ir = CGRectMake(l, t, r - l, b - t);
       const CGFloat rad = std::clamp(static_cast<CGFloat>(s.radius), 0.0, std::min(ir.size.width, ir.size.height) * 0.5);

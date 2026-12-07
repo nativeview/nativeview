@@ -255,7 +255,7 @@ void main() {
     );
     expect(_countOpaque(rgbaSuppressed), 0, reason: 'ownsBoxChrome skips canvas background/border beneath overlay');
 
-    // Visual-children deferral in painter.
+    // Visual-children deferral in painter (and inline children are ignored).
     final b2 = SceneBuilder();
     final r2 = b2.node(const Rect.fromLTWH(0, 0, 100, 20));
     final p2 = b2.node(const Rect.fromLTWH(0, 0, 100, 20), parent: r2);
@@ -266,5 +266,36 @@ void main() {
       ..f32(_progressShape, p2, ProgressTable.total, 100)
       ..primarySlot(p2, 26);
     expect(_countOpaque(await _renderRgba(b2.tree(), painter, 100, 20)), 0);
+
+    // Explicit Visual.background overrides track color in NvProgressTablePainter (matching overlay).
+    final b3 = SceneBuilder();
+    final r3 = b3.node(const Rect.fromLTWH(0, 0, 100, 20));
+    final p3 = b3.node(const Rect.fromLTWH(0, 0, 100, 20), parent: r3);
+    b3
+      ..pinSlot(_progressShape, 26)
+      ..f32(_progressShape, p3, ProgressTable.value, 25)
+      ..f32(_progressShape, p3, ProgressTable.total, 100)
+      ..optBits(_progressShape, p3, ProgressTable.tint, packRgba(37, 99, 235))
+      ..bits(visualShape, p3, VisualTable.background, packRgba(226, 232, 240))
+      ..primarySlot(p3, 26);
+    final rgba3 = await _renderRgba(b3.tree(), painter, 100, 20);
+    final trackOff = ((10 * 100) + 75) * 4;
+    expect(
+      (rgba3.getUint8(trackOff), rgba3.getUint8(trackOff + 1), rgba3.getUint8(trackOff + 2), rgba3.getUint8(trackOff + 3)),
+      (226, 232, 240, 255),
+    );
+
+    // Inline child does not suppress NvProgressTablePainter.
+    final b4 = SceneBuilder();
+    final r4 = b4.node(const Rect.fromLTWH(0, 0, 100, 20));
+    final p4 = b4.node(const Rect.fromLTWH(0, 0, 100, 20), parent: r4);
+    b4.node(const Rect.fromLTWH(4, 4, 20, 12), parent: p4, inline: true);
+    b4
+      ..pinSlot(_progressShape, 26)
+      ..f32(_progressShape, p4, ProgressTable.value, 50)
+      ..f32(_progressShape, p4, ProgressTable.total, 100)
+      ..optBits(_progressShape, p4, ProgressTable.tint, packRgba(37, 99, 235))
+      ..primarySlot(p4, 26);
+    expect(_countOpaque(await _renderRgba(b4.tree(), painter, 100, 20)), greaterThan(100));
   });
 }

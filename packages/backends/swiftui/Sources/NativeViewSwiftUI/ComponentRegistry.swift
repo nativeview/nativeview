@@ -92,19 +92,8 @@ public struct NvAnyOverlayDescriptor: Identifiable, Equatable, Sendable {
     public let opacity: Double
     private let box: any AnyOverlayPayloadBox
 
-    public init<T: Equatable & Sendable>(
-        id: NodeId,
-        tableKey: Key64,
-        frame: CGRect,
-        visibleClip: CGRect?,
-        opacity: Double,
-        payload: T
-    ) {
-        self.id = id
-        self.tableKey = tableKey
-        self.frame = frame
-        self.visibleClip = visibleClip
-        self.opacity = opacity
+    public init<T: Equatable & Sendable>(id: NodeId, tableKey: Key64, frame: CGRect, visibleClip: CGRect?, opacity: Double, payload: T) {
+        self.id = id; self.tableKey = tableKey; self.frame = frame; self.visibleClip = visibleClip; self.opacity = opacity
         self.box = TypedOverlayPayloadBox(value: payload)
     }
 
@@ -154,6 +143,38 @@ public extension NvSwiftUIOverlayComponent {
     func isTimeVarying(in tables: NvRuntimeTables, nodeIndex: Int) -> Bool { false }
 }
 
+public extension View {
+    /// Applies explicit `Visual` background fill, corner-radius clip, and border stroke onto a native SwiftUI overlay.
+    @ViewBuilder
+    func nvOverlayChrome(background: NvColor?, borderColor: NvColor?, borderWidth: CGFloat, cornerRadius: CGFloat) -> some View {
+        let withBg = self.background(NvSceneRenderer.color(background) ?? .clear)
+        let clipped: AnyView = cornerRadius > 0 ? AnyView(withBg.clipShape(RoundedRectangle(cornerRadius: cornerRadius))) : AnyView(withBg)
+        if borderWidth > 0, let stroke = NvSceneRenderer.color(borderColor) {
+            clipped.overlay(RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(stroke, lineWidth: borderWidth))
+        } else { clipped }
+    }
+
+    /// Absorbs pointer/tap hits over a disabled native SwiftUI control so taps never fall through to underlying nodes.
+    @ViewBuilder
+    func nvAbsorbDisabledHits(width: CGFloat, height: CGFloat) -> some View {
+        #if os(tvOS)
+        self.frame(width: width, height: height).contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true)
+        #else
+        self.frame(width: width, height: height).contentShape(Rectangle()).highPriorityGesture(DragGesture(minimumDistance: 0)).accessibilityHidden(true)
+        #endif
+    }
+}
+
+public extension NvSurfaceController {
+    /// Dispatches a synthetic `.press` event centered on `frame` when `enabled` is true.
+    @MainActor
+    func dispatchOverlayPress(nodeId: NodeId, frame: CGRect, enabled: Bool) {
+        guard enabled else { return }
+        dispatchEvent(NvEvent(surfaceId: surfaceId, nodeId: nodeId.raw, timestampUs: NvEvent.nowUs(), kind: .press,
+                              payload: .point(x: Float(frame.midX), y: Float(frame.midY))))
+    }
+}
+
 /// Immutable per-scene snapshot of bound 128-slot paint & overlay component entries and bitmasks,
 /// cached per-surface on `NvSceneStore` so shared registries never race or cross-corrupt.
 public struct BoundComponentSlots: @unchecked Sendable {
@@ -193,14 +214,8 @@ public struct BoundComponentSlots: @unchecked Sendable {
         for s in 0..<slots.count {
             guard let entry = slots[s], let table = scene.table(entry.tableIndex), table.rowCount > 0 else { continue }
             for r in 0..<table.rowCount {
-                let idx: Int
-                if table.isSparse {
-                    guard let raw = table.owner(r), let resolved = scene.index(of: NodeId(raw: raw)) else { continue }
-                    idx = resolved
-                } else {
-                    idx = r
-                }
-                guard let row = scene.row(idx), row.primary_slot == UInt8(s), !tables.isDisplayNone(idx) else { continue }
+                let idx = table.isSparse ? (table.owner(r).flatMap { scene.index(of: NodeId(raw: $0)) } ?? -1) : r
+                guard idx >= 0, let row = scene.row(idx), row.primary_slot == UInt8(s), !tables.isDisplayNone(idx) else { continue }
                 if entry.component.isTimeVarying(tables: tables, table: table, rowIndex: r, nodeIndex: idx) { return true }
             }
         }
@@ -306,40 +321,25 @@ public final class NvSwiftUIComponentRegistry: @unchecked Sendable {
                 slots: [], maskLo: 0, maskHi: 0, overlaySlots: [], overlayMaskLo: 0, overlayMaskHi: 0
             )
         }
-        var slots: [(component: any NvSwiftUIPaintComponent, tableIndex: Int)?] =
-            paintSnap.isEmpty ? [] : Array(repeating: nil, count: Self.maxSlots)
-        var maskLo: UInt64 = 0, maskHi: UInt64 = 0
-        for component in paintSnap {
-            let key = component.tableKey
-            for ti in 0..<tableCount {
-                let raw = scene.tables[ti]
-                guard Key64(lo: raw.key_lo, hi: raw.key_hi) == key else { continue }
-                let slot = Int(raw.slot)
-                guard slot >= 0 && slot < Self.maxSlots else { break }
-                slots[slot] = (component, ti)
-                if slot < 64 { maskLo |= UInt64(1) &<< slot } else { maskHi |= UInt64(1) &<< (slot - 64) }
-                break
+        func bindEntries<C>(_ items: [C], key: (C) -> Key64) -> ([(component: C, tableIndex: Int)?], UInt64, UInt64) {
+            var arr: [(component: C, tableIndex: Int)?] = items.isEmpty ? [] : Array(repeating: nil, count: Self.maxSlots)
+            var lo: UInt64 = 0, hi: UInt64 = 0
+            for c in items {
+                let k = key(c)
+                for ti in 0..<tableCount {
+                    let raw = scene.tables[ti]
+                    guard Key64(lo: raw.key_lo, hi: raw.key_hi) == k else { continue }
+                    let s = Int(raw.slot)
+                    if s >= 0 && s < Self.maxSlots { arr[s] = (c, ti); if s < 64 { lo |= UInt64(1) &<< s } else { hi |= UInt64(1) &<< (s - 64) } }
+                    break
+                }
             }
+            return (arr, lo, hi)
         }
-        var overlaySlots: [(component: any NvSwiftUIOverlayComponent, tableIndex: Int)?] =
-            overlaySnap.isEmpty ? [] : Array(repeating: nil, count: Self.maxSlots)
-        var overlayMaskLo: UInt64 = 0, overlayMaskHi: UInt64 = 0
-        for overlay in overlaySnap {
-            let key = overlay.tableKey
-            for ti in 0..<tableCount {
-                let raw = scene.tables[ti]
-                guard Key64(lo: raw.key_lo, hi: raw.key_hi) == key else { continue }
-                let slot = Int(raw.slot)
-                guard slot >= 0 && slot < Self.maxSlots else { break }
-                overlaySlots[slot] = (overlay, ti)
-                if slot < 64 { overlayMaskLo |= UInt64(1) &<< slot } else { overlayMaskHi |= UInt64(1) &<< (slot - 64) }
-                break
-            }
-        }
-        return BoundComponentSlots(
-            sceneEpoch: epoch, tableCount: tableCount, registryRevision: rev,
-            slots: slots, maskLo: maskLo, maskHi: maskHi,
-            overlaySlots: overlaySlots, overlayMaskLo: overlayMaskLo, overlayMaskHi: overlayMaskHi
-        )
+        let (slots, maskLo, maskHi) = bindEntries(paintSnap) { $0.tableKey }
+        let (overlaySlots, overlayMaskLo, overlayMaskHi) = bindEntries(overlaySnap) { $0.tableKey }
+        return BoundComponentSlots(sceneEpoch: epoch, tableCount: tableCount, registryRevision: rev,
+                                   slots: slots, maskLo: maskLo, maskHi: maskHi,
+                                   overlaySlots: overlaySlots, overlayMaskLo: overlayMaskLo, overlayMaskHi: overlayMaskHi)
     }
 }

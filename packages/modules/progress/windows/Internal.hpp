@@ -62,13 +62,13 @@ class WinProgressComponent final : public nv::win::WinNativeViewComponent, publi
   [[nodiscard]] const nv::progress::ProgressResolvedState* state_for(uint32_t node_id) const noexcept;
 #if defined(_WIN32)
   [[nodiscard]] HWND hwnd_for(uint32_t node_id) const noexcept;
+  void destroy_hwnd(Entry& e) noexcept;
 #endif
 
  private:
   void erase_entry(uint32_t id);
 
 #if defined(_WIN32)
-  void destroy_hwnd(Entry& e) noexcept;
   void create_hwnd(uint32_t node_id, Entry& e, bool indeterminate);
   void update_hwnd(Entry& e, const nv::win::PaintFrame& frame, float scale, int64_t now_s);
   static LRESULT CALLBACK control_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, UINT_PTR node_id,

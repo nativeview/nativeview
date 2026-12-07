@@ -71,8 +71,8 @@ public enum NvSceneRenderer {
         switch shape {
         case .none: return Path(rect)
         case let .inset(t, r, b, l, rad):
-            let x0 = rect.minX + CGFloat(l) * w, y0 = rect.minY + CGFloat(t) * h
-            let x1 = rect.minX + (1 - CGFloat(r)) * w, y1 = rect.minY + (1 - CGFloat(b)) * h
+            let x0 = rect.minX + CGFloat(l), y0 = rect.minY + CGFloat(t)
+            let x1 = rect.maxX - CGFloat(r), y1 = rect.maxY - CGFloat(b)
             guard x1 > x0, y1 > y0 else { return Path() }
             let ir = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)
             let cr = min(max(0, CGFloat(rad)), min(ir.width, ir.height) / 2)

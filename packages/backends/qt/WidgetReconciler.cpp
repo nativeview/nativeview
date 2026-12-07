@@ -2,6 +2,7 @@
 // and destroyed in O(changed), plus the per-kind bindings (visuals, content, inputs, scroll).
 #include <nv/qt/widget_internal.hpp>
 
+#include <QGraphicsEffect>
 #include <QGraphicsOpacityEffect>
 #include <QMouseEvent>
 #include <QPainter>
@@ -16,6 +17,35 @@
 namespace nv::qt {
 
 namespace {
+
+class NvQtFadingEdgeEffect final : public QGraphicsEffect {
+ public:
+  explicit NvQtFadingEdgeEffect(QtNodeView* view, QObject* parent = nullptr) : QGraphicsEffect(parent), view_(view) {}
+
+ protected:
+  void draw(QPainter* painter) override {
+    QPoint offset;
+    const QPixmap src = sourcePixmap(Qt::LogicalCoordinates, &offset, NoPad);
+    if (src.isNull()) return;
+    if (view_ == nullptr || view_->scroll == nullptr || !(view_->fading_edge_length > 0.0f)) {
+      painter->drawPixmap(offset, src);
+      return;
+    }
+    QImage buf = src.toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    {
+      QPainter bp(&buf);
+      const QWidget* inner = view_->scroll->widget();
+      const QSizeF content = inner ? QSizeF(inner->size()) : QSizeF(src.size() / src.devicePixelRatio());
+      const QPointF sc(view_->scroll->horizontalScrollBar()->value(), view_->scroll->verticalScrollBar()->value());
+      paint_fading_edges(bp, QRectF(QPointF(0, 0), QSizeF(buf.size()) / buf.devicePixelRatio()),
+                         view_->axes, view_->fading_edge_length, sc, content);
+    }
+    painter->drawImage(offset, buf);
+  }
+
+ private:
+  QtNodeView* view_;
+};
 
 class NvQtOverscrollFilter final : public QObject {
  public:
@@ -146,6 +176,7 @@ void NvQtWidget::Impl::forward_native_key(uint32_t node_id, NvInteractionEvent k
 }
 
 void NvQtWidget::Impl::on_native_scroll(QtNodeView& v) {
+  if (v.fading_edge_length > 0.0f && v.scroll != nullptr) v.scroll->viewport()->update();
   if (syncing() || v.scrolling_programmatically) return;
   const QWidget* inner = v.scroll->widget();
   (void)dispatch_scroll(v.id, static_cast<float>(v.scroll->horizontalScrollBar()->value()),
@@ -234,6 +265,9 @@ void NvQtWidget::Impl::Adapter::update_root(const host::NodeData& node) {
 }
 
 void NvQtWidget::Impl::Adapter::destroy(uint32_t id, QtNodeView*& v) {
+  if (v != nullptr && v->scroll != nullptr && v->scroll->viewport() != nullptr) {
+    v->scroll->viewport()->setGraphicsEffect(nullptr);
+  }
   QWidget* w = detach_unmounted(id, v);
   if (w == nullptr) return;
   if (host->tearing_down_) delete w; else w->deleteLater();
@@ -382,10 +416,11 @@ void NvQtWidget::Impl::update_content(QtNodeView& v, const host::NodeData& node)
 
 void NvQtWidget::Impl::update_scroll(QtNodeView& v, const host::NodeData& node) {
   v.axes = (node.has_scroll || node.kind == host::NodeKind::Scroll) ? node.scroll.axes
-           : (node.visual.overflow_x >= NV_OVERFLOW_SCROLL && node.visual.overflow_y >= NV_OVERFLOW_SCROLL)
+           : (host::is_scrollable_overflow(node.visual.overflow_x) &&
+              host::is_scrollable_overflow(node.visual.overflow_y))
                ? NV_SCROLL_AXES_BOTH
-           : node.visual.overflow_x >= NV_OVERFLOW_SCROLL ? NV_SCROLL_AXES_HORIZONTAL
-                                                           : NV_SCROLL_AXES_VERTICAL;
+           : host::is_scrollable_overflow(node.visual.overflow_x) ? NV_SCROLL_AXES_HORIZONTAL
+                                                                  : NV_SCROLL_AXES_VERTICAL;
   const Qt::ScrollBarPolicy shown = node.scroll.scrollbars == NV_SCROLLBARS_ALWAYS  ? Qt::ScrollBarAlwaysOn
                                     : node.scroll.scrollbars == NV_SCROLLBARS_NEVER ? Qt::ScrollBarAlwaysOff
                                                                                      : Qt::ScrollBarAsNeeded;
@@ -395,6 +430,18 @@ void NvQtWidget::Impl::update_scroll(QtNodeView& v, const host::NodeData& node) 
   v.scroll->setVerticalScrollBarPolicy(vert ? shown : Qt::ScrollBarAlwaysOff);
   v.overscroll_behavior_x = node.scroll.overscroll_behavior_x;
   v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
+  if (v.fading_edge_length != node.scroll.fading_edge_length) {
+    v.fading_edge_length = node.scroll.fading_edge_length;
+    QWidget* vp = v.scroll->viewport();
+    if (v.fading_edge_length > 0.0f) {
+      if (dynamic_cast<NvQtFadingEdgeEffect*>(vp->graphicsEffect()) == nullptr) {
+        vp->setGraphicsEffect(new NvQtFadingEdgeEffect(&v, vp));
+      }
+    } else if (dynamic_cast<NvQtFadingEdgeEffect*>(vp->graphicsEffect()) != nullptr) {
+      vp->setGraphicsEffect(nullptr);
+    }
+    vp->update();
+  }
   scroll_dirty_.insert(&v);
   // Canonical sequence-gated programmatic scroll (`requested_scroll_seq`).
   if (node.scroll.requested_seq == 0u) {

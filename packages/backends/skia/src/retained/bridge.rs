@@ -144,19 +144,17 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 .reconcile_in_tree_anchors_with_transform(store, |id, base| {
                     frame_hooks.resolve_transform(id, base)
                 });
-            if !self.frame_hooks.is_empty() {
-                self.notify_frame_hooks_after_layout(store, true);
-            }
-            let mut moved = std::mem::take(&mut self.motion_scratch);
+            let (mut moved, mut paint) = (std::mem::take(&mut self.motion_scratch), std::mem::take(&mut self.motion_paint_scratch));
             moved.clear();
-            if let Some(cr) = self.layout_tree.scene().changed_rects() {
-                moved.extend_from_slice(cr);
+            paint.clear();
+            if !self.frame_hooks.is_empty() {
+                self.notify_frame_hooks_after_layout(store, true, &mut moved, &mut paint);
+                moved.clear();
             }
+            if let Some(cr) = self.layout_tree.scene().changed_rects() { moved.extend_from_slice(cr); }
             self.frame_hooks.take_rect_dirty(&mut moved);
-            if !moved.is_empty() {
-                self.update_scene_rect_override_nodes(store, &moved);
-            }
-            self.motion_scratch = moved;
+            if !moved.is_empty() { self.update_scene_rect_override_nodes(store, &moved); }
+            (self.motion_scratch, self.motion_paint_scratch) = (moved, paint);
         }
         if !self.layout_tree.scene().open_overlays().is_empty() {
             let frame_hooks = &self.frame_hooks;

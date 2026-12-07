@@ -10,6 +10,12 @@ namespace nv::host {
 /// Maximum frame delta forwarded to per-frame ticks (100 ms, matching `nativeview_engine::MAX_DT_S`).
 inline constexpr float kMaxFrameDtSeconds = 0.1f;
 
+[[nodiscard]] inline uint64_t steady_now_ns() noexcept {
+  return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                   std::chrono::steady_clock::now().time_since_epoch())
+                                   .count());
+}
+
 [[nodiscard]] inline uint64_t steady_now_us() noexcept {
   return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
                                    std::chrono::steady_clock::now().time_since_epoch())

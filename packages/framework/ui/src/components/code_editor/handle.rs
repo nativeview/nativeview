@@ -45,6 +45,7 @@ pub struct CodeEditorHandle {
     state: LocalSignal<Rc<RefCell<CodeEditorState>>>,
     pub(super) content_rev: Signal<u64>,
     pub(super) cursor_rev: Signal<u64>,
+    pub(super) read_only: Signal<bool>,
 }
 
 /// Allocates a scope-owned [`CodeEditorHandle`] initialized with `initial` text.
@@ -57,12 +58,14 @@ pub fn use_code_editor_with(
     initial: impl Into<Arc<str>>,
     config: CodeEditorConfig,
 ) -> CodeEditorHandle {
+    let ro = config.read_only;
     CodeEditorHandle {
         state: LocalSignal::new(Rc::new(RefCell::new(CodeEditorState::with_config(
             initial, config,
         )))),
         content_rev: Signal::new(0),
         cursor_rev: Signal::new(0),
+        read_only: Signal::new(ro),
     }
 }
 
@@ -158,9 +161,34 @@ impl CodeEditorHandle {
         self.bump_content();
     }
 
-    /// Sets read-only mode on the editor state.
+    /// Sets read-only mode reactively on the editor state.
     pub fn set_read_only(&self, read_only: bool) {
         self.with_state_mut(|s| s.set_read_only(read_only));
+        if self.read_only.peek() != read_only {
+            self.read_only.set(read_only);
+        }
+    }
+
+    /// Returns whether the editor is currently read-only (subscribes reactively).
+    #[inline]
+    pub fn is_read_only(&self) -> bool {
+        self.read_only.get()
+    }
+
+    /// Reactive signal tracking read-only state.
+    #[inline]
+    pub fn read_only_signal(&self) -> Signal<bool> {
+        self.read_only
+    }
+
+    /// Returns `true` when `Tab` moves focus out of the editor (WCAG 2.1.2).
+    pub fn tab_moves_focus(&self) -> bool {
+        self.with_state(CodeEditorState::tab_moves_focus)
+    }
+
+    /// Enables or disables Tab focus-escape mode.
+    pub fn set_tab_moves_focus(&self, enabled: bool) {
+        self.with_state_mut(|s| s.set_tab_moves_focus(enabled));
     }
 
     /// Moves the caret to 0-based `(line, col)`, optionally extending selection.
@@ -245,8 +273,28 @@ impl CodeEditorHandle {
         meta: bool,
     ) -> CodeEditorAction {
         let action = self.with_state_mut(|s| s.handle_key(key, shift, ctrl, alt, meta));
+        self.notify_key_action(action);
+        action
+    }
+
+    /// Dispatches a keyboard event with an explicit monotonic millisecond timestamp.
+    pub fn handle_key_at(
+        &self,
+        key: &str,
+        shift: bool,
+        ctrl: bool,
+        alt: bool,
+        meta: bool,
+        now_ms: u64,
+    ) -> CodeEditorAction {
+        let action = self.with_state_mut(|s| s.handle_key_at(key, shift, ctrl, alt, meta, now_ms));
+        self.notify_key_action(action);
+        action
+    }
+
+    fn notify_key_action(&self, action: CodeEditorAction) {
         match action {
-            CodeEditorAction::None => {}
+            CodeEditorAction::None | CodeEditorAction::TabFocusModeToggled => {}
             CodeEditorAction::CursorMoved | CodeEditorAction::SelectionChanged => {
                 self.bump_cursor();
             }
@@ -254,6 +302,5 @@ impl CodeEditorHandle {
                 self.bump_content();
             }
         }
-        action
     }
 }

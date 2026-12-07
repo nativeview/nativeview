@@ -80,6 +80,7 @@ pub mod a11y_action;
 pub mod client_hints;
 pub mod clip;
 pub mod container;
+pub mod font_variation;
 pub mod interaction;
 pub mod keyboard;
 pub mod layout_ext;
@@ -94,6 +95,7 @@ pub use style::ext as style_ext;
 pub use style::layers as style_layers;
 pub mod tables;
 pub mod transform;
+pub mod wide_color;
 
 pub use clip::{
     CONTINUOUS_CORNER_EXTENSION, ClipShape, ClipShapeRes, ClipShapeView, ContinuousCornerParams,
@@ -112,6 +114,11 @@ pub use container::{
     CONTAINER_FLAG_HAS_MIN_WIDTH, ContainerEnv, ContainerQuery, ContainerRule, ContainerRules,
     ContainerRulesIter, ContainerRulesView,
 };
+pub use font_variation::{
+    format_axes_css, FontAxisTag, FontVariationAxis, FontVariations, FontVariationsView,
+    MAX_FONT_VARIATION_AXES,
+};
+pub use wide_color::{f16_to_f32, f32_to_f16, ColorSpace, WideColor};
 pub use interaction::{
     resolve_focus_visible, visit_state_rules_in_cascade, CursorKind, FocusModality,
     InteractionState, StateStyleRule,

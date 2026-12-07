@@ -10,6 +10,7 @@ mod paragraph;
 mod scene_facts;
 mod scene_view;
 mod tick;
+mod view_prealloc;
 mod vtable;
 mod wm;
 
@@ -38,11 +39,16 @@ pub use focus::{
 /// Every [`crate::policy::PolicyHome::Core`] policy family: rendered with the core ABI files
 /// (`nativeview_codegen::generate_all_abi_files`), so harnesses that materialize the host runtimes
 /// get them without a hand-kept list.
-pub const CORE_POLICIES: &[&crate::policy::Policy] = &[&GESTURE_POLICY];
+pub const CORE_POLICIES: &[&crate::policy::Policy] = &[&GESTURE_POLICY, &VIEW_PREALLOC_POLICY];
 
 pub use gesture::{
     NvGestureSettings, DOUBLE_TAP_MS, GESTURE_POLICY, LONG_PRESS_MS, MAX_ACTIVE_POINTERS,
     MIN_FLING_DP_S, MOUSE_DRAG_SLOP_PX, TOUCH_SLOP_DP,
+};
+pub use view_prealloc::{
+    VIEW_PREALLOC_MAX_CONTAINERS, VIEW_PREALLOC_MAX_ITEMS_PER_SLICE,
+    VIEW_PREALLOC_MAX_SCROLLS, VIEW_PREALLOC_MAX_TEXTS, VIEW_PREALLOC_MIN_IDLE_SLACK_NS,
+    VIEW_PREALLOC_POLICY,
 };
 pub use input::{
     NvInputDisposition, PointerOutcomeFlags, NV_INPUT_DISPOSITION_CONSUMED,

@@ -12,6 +12,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.os.Looper;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
@@ -202,6 +203,57 @@ public final class NvProgressAndroidComponentTest {
         assertTrue(comp.isTickScheduledForTest());
         comp.clear();
         assertFalse(comp.isTickScheduledForTest());
+        assertEquals(0, comp.liveNodeCountForTest());
+    }
+
+    @Test
+    public void liveClockStopsOnTimerCompletionAndWindowDetachAndClampsNegativeOpacity() {
+        final Context context = RuntimeEnvironment.getApplication();
+        final WindowManager wm = context.getSystemService(WindowManager.class);
+        final FrameLayout hostRoot = new FrameLayout(context);
+        wm.addView(hostRoot, new WindowManager.LayoutParams());
+
+        final AtomicLong nowMs = new AtomicLong(1_099_500L); // 500ms before timerEndS=1100
+        final NvProgressAndroidComponent comp = NvProgressAndroidComponent.withLiveMillisClockForTest(nowMs::get);
+        final NvAndroidComponentRegistry registry = new NvAndroidComponentRegistry().register(comp);
+        final NvSceneRenderer renderer = new NvSceneRenderer(context, hostRoot, 1f, registry);
+        final TestResourceHost host = new TestResourceHost();
+
+        final TestScene s1 = new TestScene(8, 1L, 1).node(2, 1, 0f, 0f, 100f, 12f);
+        s1.table(NvProgressTables.Progress.KEY, NvProgressTables.Progress.WORDS, false)
+                .set(2, NvProgressTables.Progress.TIMER_START_S, 1000L)
+                .set(2, NvProgressTables.Progress.TIMER_END_S, 1100L);
+        s1.table(NvTables.Visual.KEY, NvTables.Visual.WORDS, false)
+                .set(2, NvTables.Visual.OPACITY, -0.5f);
+        s1.primary(2, 0);
+        renderer.apply(s1.reader(), host);
+
+        final ProgressBar bar = (ProgressBar) renderer.viewOf(s1.id(2));
+        assertEquals("negative opacity clamped to 0", 0f, bar.getAlpha(), 0.001f);
+        assertEquals(990, bar.getProgress());
+        assertTrue(comp.isTickScheduledForTest());
+
+        // Reaching timerEndS applies final 1000 progress and stops rescheduling.
+        nowMs.set(1_100_000L);
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
+        assertEquals(1000, bar.getProgress());
+        assertFalse("completed timer cancels scheduled ticks", comp.isTickScheduledForTest());
+        assertEquals(0, comp.liveNodeCountForTest());
+
+        // Re-start an active timer and detach hostRoot from Window -> immediately cancels tick!
+        nowMs.set(1_050_500L);
+        final TestScene s2 = new TestScene(8, 2L, 1).node(2, 1, 0f, 0f, 100f, 12f);
+        s2.table(NvProgressTables.Progress.KEY, NvProgressTables.Progress.WORDS, false)
+                .set(2, NvProgressTables.Progress.TIMER_START_S, 1000L)
+                .set(2, NvProgressTables.Progress.TIMER_END_S, 1100L);
+        s2.primary(2, 0);
+        s2.setDirty(new int[] {2});
+        renderer.apply(s2.reader(), host);
+        assertTrue(comp.isTickScheduledForTest());
+        assertEquals(1, comp.liveNodeCountForTest());
+
+        wm.removeViewImmediate(hostRoot);
+        assertFalse("onViewDetachedFromWindow immediately cancels tick", comp.isTickScheduledForTest());
         assertEquals(0, comp.liveNodeCountForTest());
     }
 

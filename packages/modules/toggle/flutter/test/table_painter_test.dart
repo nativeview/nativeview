@@ -81,7 +81,7 @@ void main() {
     painter.dispose();
   });
 
-  test('defers on visual or inline children, ignores display:none and hidden input children', () async {
+  test('defers on visual children, ignores inline, display:none, and hidden input children', () async {
     final painter = NvScenePainter(tablePainters: <NvTablePainter>[NvToggleTablePainter()]);
 
     final deferredPx = await rasterize(100, 50, (c) {
@@ -89,10 +89,10 @@ void main() {
     });
     expect(pixelAt(deferredPx, 100, 50, 25).$4, 0, reason: 'defers to visual fallback child');
 
-    final inlineDeferredPx = await rasterize(100, 50, (c) {
+    final inlineOnlyPx = await rasterize(100, 50, (c) {
       painter.paint(c, _toggleScene(checked: true, withInlineChild: true), Offset.zero);
     });
-    expect(pixelAt(inlineDeferredPx, 100, 50, 25).$4, 0, reason: 'defers to inline fallback child');
+    expect(pixelAt(inlineOnlyPx, 100, 72, 25), (255, 255, 255, 255), reason: 'ignores inline child');
 
     final displayNoneOnlyPx = await rasterize(100, 50, (c) {
       painter.paint(c, _toggleScene(checked: true, withDisplayNoneChild: true), Offset.zero);

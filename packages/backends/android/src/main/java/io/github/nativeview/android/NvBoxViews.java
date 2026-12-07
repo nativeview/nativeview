@@ -147,15 +147,15 @@ final class NvBoxViews {
         }
     }
 
-    static void buildClipShapePath(Path out, RectF scratch, ClipGeometry.ClipShape s, float ox, float oy, float w, float h) {
+    static void buildClipShapePath(Path out, RectF scratch, ClipGeometry.ClipShape s, float ox, float oy, float w, float h, float density) {
         out.rewind();
         if (s == null || !s.isActive() || !(w > 0f) || !(h > 0f)) return;
         switch (s.kind) {
             case ClipGeometry.ClipShape.KIND_INSET: {
-                final float l = ox + s.d * w, t = oy + s.a * h, r = ox + (1f - s.b) * w, b = oy + (1f - s.c) * h;
+                final float l = ox + s.d * density, t = oy + s.a * density, r = ox + w - s.b * density, b = oy + h - s.c * density;
                 if (!(r > l) || !(b > t)) return;
                 scratch.set(l, t, r, b);
-                final float cr = Math.min(Math.max(0f, s.radius), Math.min(r - l, b - t) * 0.5f);
+                final float cr = Math.min(Math.max(0f, s.radius * density), Math.min(r - l, b - t) * 0.5f);
                 if (cr > 0f) out.addRoundRect(scratch, cr, cr, Path.Direction.CW);
                 else out.addRect(scratch, Path.Direction.CW);
                 break;
@@ -357,7 +357,7 @@ final class NvBoxViews {
             if (!shapeClipValid || shapeClipPath == null || shapeW != w || shapeH != h) {
                 if (shapeClipPath == null) shapeClipPath = new Path();
                 if (clipRect == null) clipRect = new RectF();
-                buildClipShapePath(shapeClipPath, clipRect, clipShape, 0f, 0f, w, h);
+                buildClipShapePath(shapeClipPath, clipRect, clipShape, 0f, 0f, w, h, getResources().getDisplayMetrics().density);
                 shapeW = w; shapeH = h; shapeClipValid = true;
             }
             final int s = c.save();

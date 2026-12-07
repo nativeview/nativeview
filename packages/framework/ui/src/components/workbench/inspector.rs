@@ -3,7 +3,6 @@
 //! slot-diff inspection.
 
 use std::borrow::Cow;
-use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, InteractionEvent};
 use nativeview_codec::CodecError;
@@ -12,14 +11,14 @@ use nativeview_reactive::{
     SnapshotError, StoredValue,
 };
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
+use nativeview_tables::tables::{AriaRole, AriaTriState};
 use nativeview_view::{
-    component, AnyView, AriaProps, ForKeyed, ModifierList, Node, OptProp, OptTextProp, Text,
-    TextProp, View,
+    component, AriaProps, ForKeyed, ModifierList, Node, OptProp, OptTextProp, Text, TextProp, View,
 };
 
 use super::timeline::{TimeTravelFrame, TimeTravelTimeline, DEFAULT_MAX_TIMELINE_FRAMES};
-use crate::components::interactive::{with_pressable_states, InteractionProps};
+use crate::components::control_chrome::compact_toolbar_button;
+use crate::components::interactive::InteractionProps;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
 
@@ -234,70 +233,6 @@ impl TimeTravelHandle {
     }
 }
 
-fn inspector_button(
-    id: Option<String>,
-    label: &'static str,
-    aria_label: &'static str,
-    enabled: impl Fn() -> bool + 'static,
-    on_press: impl Fn() + 'static,
-) -> AnyView {
-    let enabled = Rc::new(enabled);
-    let en_inter = Rc::clone(&enabled);
-    let en_style = Rc::clone(&enabled);
-    let en_press = Rc::clone(&enabled);
-
-    let mut btn = Node::new()
-        .aria(AriaProps::new().role(AriaRole::Button).label(aria_label))
-        .with(
-            InteractionProps::new()
-                .focusable(true)
-                .tab_index(0i16)
-                .disabled(move || !en_inter()),
-        )
-        .on_press(move |_| {
-            if en_press() {
-                on_press();
-            }
-        })
-        .style(move || {
-            let theme = use_theme();
-            let is_enabled = en_style();
-            let bg = theme.surface.subtle;
-            with_pressable_states(
-                TypedStyle::new()
-                    .padding_xy(theme.spacing.sm, theme.spacing.xs)
-                    .cursor(if is_enabled {
-                        CursorKind::Pointer
-                    } else {
-                        CursorKind::Default
-                    })
-                    .surface(TypedSurfaceStyle {
-                        background: bg,
-                        border_width: 1.0,
-                        border_color: theme.border.subtle,
-                        border_radius: theme.radius.sm,
-                        opacity: if is_enabled { 1.0 } else { 0.45 },
-                        box_shadow: None,
-                    })
-                    .color(if is_enabled {
-                        theme.text.primary
-                    } else {
-                        theme.text.tertiary
-                    })
-                    .font_size(theme.typography.label.size)
-                    .font_weight(theme.typography.label.weight),
-                &theme,
-                bg,
-                !is_enabled,
-            )
-        })
-        .child(Text(label));
-    if let Some(tid) = id {
-        btn = btn.test_id(tid);
-    }
-    AnyView::new(btn)
-}
-
 #[inline]
 fn change_prefix(kind: SlotChangeKind) -> &'static str {
     match kind {
@@ -360,7 +295,7 @@ pub fn TimeTravelInspector(
                     format!("{} ({cur}/{total} • {slots} slots)", title.get())
                 })),
         )
-        .child(inspector_button(
+        .child(compact_toolbar_button(
             Some(btn_id("record")),
             "Record",
             "Record state snapshot",
@@ -370,7 +305,7 @@ pub fn TimeTravelInspector(
                 let _ = timeline.record_checkpoint(format!("Checkpoint #{n}"));
             },
         ))
-        .child(inspector_button(
+        .child(compact_toolbar_button(
             Some(btn_id("back")),
             "Back",
             "Step backward one snapshot",
@@ -379,7 +314,7 @@ pub fn TimeTravelInspector(
                 let _ = timeline.step_back();
             },
         ))
-        .child(inspector_button(
+        .child(compact_toolbar_button(
             Some(btn_id("forward")),
             "Forward",
             "Step forward one snapshot",
@@ -388,7 +323,7 @@ pub fn TimeTravelInspector(
                 let _ = timeline.step_forward();
             },
         ))
-        .child(inspector_button(
+        .child(compact_toolbar_button(
             Some(btn_id("latest")),
             "Latest",
             "Jump to latest snapshot",

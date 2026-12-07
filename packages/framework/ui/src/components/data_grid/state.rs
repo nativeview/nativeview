@@ -2,6 +2,12 @@
 //! [`FenwickHeightTree`] prefix-sum trees for **O(log R + log C)** zero-allocation viewport
 //! slicing, frozen leading columns, rectangular multi-cell range selection, column resizing,
 //! sorting, and keyboard navigation.
+//!
+//! ## Precision note
+//!
+//! Prefix sums and spacers are maintained in exact `u64` logical pixels. When rendered into `f32`
+//! layout coordinates by [`super::DataGrid`], pixel offsets remain exact up to `2^24 = 16,777,216`
+//! px (~524k rows at 32 px height); larger virtual scroll ranges round at `f32` precision in layout.
 
 use nativeview_accessibility::TableSortDirection;
 
@@ -41,17 +47,20 @@ fn clean_extent(v: f64) -> f64 {
 
 impl DataGridState {
     /// Constructs a [`DataGridState`] with `row_count` uniform-height rows (`default_row_height`)
-    /// and `columns`.
+    /// and normalized `columns` (`1 <= min_width_px <= width_px <= max_width_px`).
     pub fn new(
         row_count: usize,
         default_row_height: u32,
-        columns: Vec<DataGridColumn>,
+        mut columns: Vec<DataGridColumn>,
         viewport_width: f64,
         viewport_height: f64,
     ) -> Self {
         let rh = default_row_height.max(1);
+        for col in &mut columns {
+            col.normalize();
+        }
         let row_tree = FenwickHeightTree::from_fn(row_count, |_| rh);
-        let col_tree = FenwickHeightTree::from_fn(columns.len(), |i| columns[i].width_px.max(1));
+        let col_tree = FenwickHeightTree::from_fn(columns.len(), |i| columns[i].width_px);
         Self {
             row_tree,
             col_tree,
@@ -184,10 +193,7 @@ impl DataGridState {
 
     #[inline]
     fn max_scrolls(&self) -> (f64, f64) {
-        let frozen_w = self.col_tree.prefix_sum(self.frozen_cols);
-        let scrollable_w = self.col_tree.total_height().saturating_sub(frozen_w) as f64;
-        let visible_scroll_w = (self.viewport_width - frozen_w as f64).max(0.0);
-        let max_x = (scrollable_w - visible_scroll_w).max(0.0);
+        let max_x = (self.col_tree.total_height() as f64 - self.viewport_width).max(0.0);
         let max_y = (self.row_tree.total_height() as f64 - self.viewport_height).max(0.0);
         (max_x, max_y)
     }
@@ -228,11 +234,16 @@ impl DataGridState {
         } else {
             let sy = self.scroll_y.floor().max(0.0) as u64;
             let bottom_edge = sy.saturating_add(self.viewport_height.ceil().max(0.0) as u64);
+            let bottom_query = if bottom_edge > sy {
+                bottom_edge.saturating_sub(1)
+            } else {
+                sy
+            };
             let raw_rs = self.row_tree.lower_bound(sy).min(self.row_tree.len() - 1);
             let rs = raw_rs.saturating_sub(self.overscan_rows);
             let raw_re = self
                 .row_tree
-                .lower_bound(bottom_edge)
+                .lower_bound(bottom_query)
                 .saturating_add(1)
                 .min(self.row_tree.len());
             let re = raw_re
@@ -252,8 +263,14 @@ impl DataGridState {
                 let vis_w = (self.viewport_width - frozen_width_px as f64)
                     .max(0.0)
                     .ceil() as u64;
-                let abs_left = frozen_width_px.saturating_add(self.scroll_x.floor().max(0.0) as u64);
+                let abs_left =
+                    frozen_width_px.saturating_add(self.scroll_x.floor().max(0.0) as u64);
                 let abs_right = abs_left.saturating_add(vis_w);
+                let right_query = if abs_right > abs_left {
+                    abs_right.saturating_sub(1)
+                } else {
+                    abs_left
+                };
                 let raw_cs = self
                     .col_tree
                     .lower_bound(abs_left)
@@ -262,7 +279,7 @@ impl DataGridState {
                 let cs = raw_cs.saturating_sub(self.overscan_cols).max(frozen_cols);
                 let raw_ce = self
                     .col_tree
-                    .lower_bound(abs_right)
+                    .lower_bound(right_query)
                     .saturating_add(1)
                     .max(cs)
                     .min(self.columns.len());
@@ -291,8 +308,8 @@ impl DataGridState {
         }
     }
 
-    /// Resizes column `col` to `new_width_px` (clamped to `[min_width_px, max_width_px]`) in
-    /// **O(log C)** time with zero allocations.
+    /// Resizes column `col` to `new_width_px` (safely clamped to `[min_width_px, max_width_px]`)
+    /// in **O(log C)** time with zero allocations.
     pub fn resize_column(&mut self, col: usize, new_width_px: u32) -> bool {
         let Some(def) = self.columns.get_mut(col) else {
             return false;
@@ -300,7 +317,9 @@ impl DataGridState {
         if !def.resizable {
             return false;
         }
-        let clamped = new_width_px.clamp(def.min_width_px, def.max_width_px);
+        let lo = def.min_width_px.max(1);
+        let hi = def.max_width_px.max(lo);
+        let clamped = new_width_px.clamp(lo, hi);
         if def.width_px == clamped {
             return false;
         }
@@ -381,7 +400,8 @@ impl DataGridState {
     }
 
     /// Scrolls the viewport minimally so `coord` is visible on both axes (respecting `frozen_cols`
-    /// width). Returns `true` when either scroll offset changed. Zero allocations.
+    /// width). Stabilizes at the cell's leading edge for cells larger than the viewport without
+    /// oscillating. Returns `true` when either scroll offset changed. Zero allocations.
     pub fn scroll_cell_into_view(&mut self, coord: CellCoord) -> bool {
         if coord.row >= self.row_count() || coord.col >= self.col_count() {
             return false;
@@ -392,7 +412,7 @@ impl DataGridState {
         if row_top < next_y {
             next_y = row_top;
         } else if self.viewport_height > 0.0 && row_bot > next_y + self.viewport_height {
-            next_y = (row_bot - self.viewport_height).max(0.0);
+            next_y = (row_bot - self.viewport_height).min(row_top).max(0.0);
         }
 
         let mut next_x = self.scroll_x;
@@ -404,7 +424,7 @@ impl DataGridState {
             if col_left < next_x {
                 next_x = col_left;
             } else if vis_scroll_w > 0.0 && col_right > next_x + vis_scroll_w {
-                next_x = (col_right - vis_scroll_w).max(0.0);
+                next_x = (col_right - vis_scroll_w).min(col_left).max(0.0);
             }
         }
         self.set_scroll(next_x, next_y)
@@ -412,6 +432,9 @@ impl DataGridState {
 
     /// Processes spreadsheet keyboard navigation, multi-cell `Shift` selection, and clipboard/edit
     /// shortcuts with zero allocations.
+    ///
+    /// Per the WAI-ARIA Grid pattern, `Tab` / `Shift+Tab` returns `None` so focus exits the grid
+    /// cleanly instead of being trapped inside the widget.
     pub fn handle_key(
         &mut self,
         key: &str,
@@ -438,36 +461,31 @@ impl DataGridState {
         let max_r = self.row_count() - 1;
         let max_c = self.col_count() - 1;
         let avg_row = (self.row_tree.total_height() / (self.row_count() as u64).max(1)).max(1);
-        let page_rows = ((self.viewport_height / avg_row as f64).floor() as usize).max(1);
+        let max_page = self.row_count().max(1);
+        let page_rows = if self.viewport_height.is_finite() {
+            ((self.viewport_height / avg_row as f64)
+                .floor()
+                .clamp(1.0, max_page as f64)) as usize
+        } else {
+            1
+        };
 
         let target = match key {
             "ArrowUp" => Some(CellCoord::new(cur.row.saturating_sub(1), cur.col)),
-            "ArrowDown" => Some(CellCoord::new((cur.row + 1).min(max_r), cur.col)),
+            "ArrowDown" => Some(CellCoord::new(cur.row.saturating_add(1).min(max_r), cur.col)),
             "ArrowLeft" => Some(CellCoord::new(cur.row, cur.col.saturating_sub(1))),
-            "ArrowRight" => Some(CellCoord::new(cur.row, (cur.col + 1).min(max_c))),
+            "ArrowRight" => Some(CellCoord::new(cur.row, cur.col.saturating_add(1).min(max_c))),
             "PageUp" => Some(CellCoord::new(cur.row.saturating_sub(page_rows), cur.col)),
-            "PageDown" => Some(CellCoord::new((cur.row + page_rows).min(max_r), cur.col)),
+            "PageDown" => Some(CellCoord::new(
+                cur.row.saturating_add(page_rows).min(max_r),
+                cur.col,
+            )),
             "Home" if primary_mod => Some(CellCoord::new(0, 0)),
             "End" if primary_mod => Some(CellCoord::new(max_r, max_c)),
             "Home" => Some(CellCoord::new(cur.row, 0)),
             "End" => Some(CellCoord::new(cur.row, max_c)),
-            "Tab" => {
-                let next_col = if shift {
-                    cur.col.saturating_sub(1)
-                } else {
-                    (cur.col + 1).min(max_c)
-                };
-                return self.select_cell(CellCoord::new(cur.row, next_col), false).map(|r| {
-                    let _ = self.scroll_cell_into_view(r.focus);
-                    DataGridAction::Selected(r)
-                });
-            }
             "Enter" | "F2" => return Some(DataGridAction::EditRequested(cur)),
-            "Escape" => {
-                return self
-                    .select_cell(cur, false)
-                    .map(DataGridAction::Selected);
-            }
+            "Escape" => return self.select_cell(cur, false).map(DataGridAction::Selected),
             _ => None,
         }?;
 

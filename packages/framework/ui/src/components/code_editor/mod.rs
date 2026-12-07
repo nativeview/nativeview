@@ -27,7 +27,9 @@ use std::rc::Rc;
 #[cfg(feature = "virtual-list")]
 use nativeview_abi::{ColorRgba, InteractionEvent};
 #[cfg(feature = "virtual-list")]
-use nativeview_reactive::{batch, create_effect, untrack, Callback, LocalSignal, Memo, Signal};
+use nativeview_reactive::{
+    batch, create_effect, untrack, Callback, LocalSignal, Memo, Signal, StoredValue,
+};
 #[cfg(feature = "virtual-list")]
 use nativeview_style::TypedStyle;
 #[cfg(feature = "virtual-list")]
@@ -41,9 +43,7 @@ use nativeview_view::{
 };
 
 #[cfg(feature = "virtual-list")]
-use crate::components::html_tables::html_data_attrs_mod;
-#[cfg(feature = "virtual-list")]
-use crate::components::interactive::{use_instance_id, InteractionProps};
+use crate::components::interactive::{monotonic_now_ms, use_instance_id, InteractionProps};
 #[cfg(feature = "virtual-list")]
 use crate::components::virtual_list::{
     next_nonzero_seq, virtual_clamp_scroll, virtual_row_base_style, virtual_sanitize_extent,
@@ -53,81 +53,13 @@ use crate::components::virtual_list::{
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 #[cfg(feature = "virtual-list")]
 use crate::theme::{use_theme, FontStack};
+#[cfg(feature = "virtual-list")]
+use tokens::{build_line_segments_from_spans, RenderedSegment};
 
 #[cfg(feature = "virtual-list")]
-#[derive(Clone, PartialEq, Eq)]
-struct RenderedSegment {
-    text: String,
-    kind: CodeTokenKind,
-    selected: bool,
-}
-
-#[cfg(feature = "virtual-list")]
-fn clamp_line_boundary(line: &str, idx: usize) -> usize {
-    let mut i = idx.min(line.len());
-    while i > 0 && !line.is_char_boundary(i) {
-        i -= 1;
-    }
-    i
-}
-
-#[cfg(feature = "virtual-list")]
-fn build_line_segments(
-    line: &str,
-    tokenizer: Option<&LineTokenizer>,
-    line_idx: usize,
-    sel_range: Option<(usize, usize)>,
-) -> Vec<RenderedSegment> {
-    if line.is_empty() {
-        return Vec::new();
-    }
-    let raw = tokenizer.map(|t| t.tokenize(line_idx, line)).unwrap_or_default();
-    let mut resolved = Vec::new();
-    resolve_line_spans(line, &raw, &mut resolved);
-    let clamped_sel = sel_range.and_then(|(a, b)| {
-        let sa = clamp_line_boundary(line, a);
-        let sb = clamp_line_boundary(line, b);
-        (sa < sb).then_some((sa, sb))
-    });
-
-    let mut out = Vec::with_capacity(resolved.len() + 2);
-    for span in resolved {
-        match clamped_sel {
-            Some((sa, sb)) if sa < span.end_byte && sb > span.start_byte => {
-                if span.start_byte < sa {
-                    out.push(RenderedSegment {
-                        text: line[span.start_byte..sa].to_owned(),
-                        kind: span.kind,
-                        selected: false,
-                    });
-                }
-                let mid_a = span.start_byte.max(sa);
-                let mid_b = span.end_byte.min(sb);
-                if mid_a < mid_b {
-                    out.push(RenderedSegment {
-                        text: line[mid_a..mid_b].to_owned(),
-                        kind: span.kind,
-                        selected: true,
-                    });
-                }
-                if sb < span.end_byte {
-                    out.push(RenderedSegment {
-                        text: line[sb..span.end_byte].to_owned(),
-                        kind: span.kind,
-                        selected: false,
-                    });
-                }
-            }
-            _ => {
-                out.push(RenderedSegment {
-                    text: line[span.start_byte..span.end_byte].to_owned(),
-                    kind: span.kind,
-                    selected: false,
-                });
-            }
-        }
-    }
-    out
+#[inline]
+fn mono_char_advance_px(font_size: f32) -> f32 {
+    (font_size * 0.6).max(1.0)
 }
 
 /// Virtualized code editor rendering 100,000+ line source files in strictly O(viewport) nodes
@@ -142,7 +74,7 @@ pub fn CodeEditor(
     #[prop(default = 22u32)] line_height: Prop<u32>,
     #[prop(default = 4usize)] overscan: Prop<usize>,
     #[prop(default = true)] show_line_numbers: Prop<bool>,
-    #[prop(default = false)] read_only: Prop<bool>,
+    #[prop(default)] read_only: OptProp<bool>,
     #[prop(optional, strip_option, into)] tokenizer: Option<LineTokenizer>,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<u64>>,
     #[prop(optional, strip_option, into)] on_cursor_change: Option<Callback<(usize, usize)>>,
@@ -168,7 +100,7 @@ pub fn CodeEditor(
         Some(existing) => existing,
         None => {
             let init_text = untrack(|| initial_value.get()).into_owned();
-            let ro = untrack(|| read_only.get());
+            let ro = untrack(|| read_only.get()).unwrap_or(false);
             use_code_editor_with(
                 init_text,
                 CodeEditorConfig { read_only: ro, ..CodeEditorConfig::default() },
@@ -176,8 +108,11 @@ pub fn CodeEditor(
         }
     };
 
+    // Only override controller read-only state when the `read_only` prop is explicitly supplied.
     create_effect(move || {
-        handle.set_read_only(read_only.get());
+        if let Some(ro) = read_only.get() {
+            handle.set_read_only(ro);
+        }
     });
 
     let effective_line_height = Memo::new(move || {
@@ -197,15 +132,26 @@ pub fn CodeEditor(
     let heights = Memo::new(move || RowHeights::uniform(line_count_memo.get(), effective_line_height.get()));
 
     let scroll_offset = Signal::new(0.0f64);
+    let scroll_left = Signal::new(0.0f64);
+    let editor_origin_x = StoredValue::new(0.0f32);
     let requested_scroll = LocalSignal::new((None::<f32>, 0u32));
 
+    let sync_scroll = Callback::new(move |next: f64| {
+        batch(|| {
+            scroll_offset.set(next);
+            let (_, cur_seq) = untrack(|| requested_scroll.get());
+            requested_scroll.set((Some(next as f32), next_nonzero_seq(cur_seq)));
+        });
+    });
+
+    // When document shrink or viewport growth clamps `scroll_offset`, keep `requested_scroll` synced.
     create_effect(move || {
         let vp = virtual_sanitize_extent(f64::from(viewport_height.get()));
         let total = heights.with(RowHeights::total_height);
         let cur = untrack(|| scroll_offset.get());
         let clamped = virtual_clamp_scroll(cur, total, vp);
         if (clamped - cur).abs() > f64::EPSILON {
-            scroll_offset.set(clamped);
+            let _ = sync_scroll.try_call(clamped);
         }
     });
 
@@ -216,7 +162,8 @@ pub fn CodeEditor(
         heights.with(|h| h.slice(off, vp, ov))
     });
 
-    let active_line = Memo::new(move || handle.cursor_line_col().0);
+    let active_cursor = Memo::new(move || handle.cursor_line_col());
+    let active_line = Memo::new(move || active_cursor.get().0);
     let gutter_width_px = Memo::new(move || {
         let digits = line_count_memo.get().max(1).ilog10() as usize + 1;
         let theme = use_theme();
@@ -230,12 +177,14 @@ pub fn CodeEditor(
             heights.with(|h| virtual_scroll_to_index(h, cur, vp, line_idx, ScrollAlign::Nearest))
         });
         if (next - cur).abs() > f64::EPSILON {
-            batch(|| {
-                scroll_offset.set(next);
-                let (_, cur_seq) = untrack(|| requested_scroll.get());
-                requested_scroll.set((Some(next as f32), next_nonzero_seq(cur_seq)));
-            });
+            let _ = sync_scroll.try_call(next);
         }
+    });
+
+    // Reactively scroll the active line into view on both keyboard and programmatic cursor moves.
+    create_effect(move || {
+        let (line, _) = active_cursor.get();
+        let _ = scroll_line_into_view.try_call(line);
     });
 
     let row_base_id = base_id.clone();
@@ -247,16 +196,40 @@ pub fn CodeEditor(
         move |line_idx| {
             let row_tid = format!("{row_base_id}-line-{line_idx}");
             let gutter_tid = format!("{row_base_id}-gutter-{line_idx}");
+            let caret_tid = format!("{row_base_id}-caret-{line_idx}");
             let is_active = Memo::new(move || active_line.get() == line_idx);
-            let tok_for_line = tokenizer.clone();
-            let segments_memo = Memo::new(move || {
+            let active_col = Memo::new(move || {
+                let (l, c) = active_cursor.get();
+                (l == line_idx).then_some(c)
+            });
+
+            // Split content tokenization from selection so moving a collapsed cursor NEVER
+            // re-tokenizes mounted lines, and invoke `LineTokenizer` strictly outside any
+            // `RefCell` borrow so re-entrant handle reads inside the tokenizer never panic.
+            let line_text_memo = Memo::new(move || {
                 let _ = handle.content_rev.get();
+                handle.with_state(|s| s.line_str(line_idx).map(Cow::into_owned).unwrap_or_default())
+            });
+            let tok_for_line = tokenizer.clone();
+            let line_tokens_memo = Memo::new(move || {
+                let line = line_text_memo.get();
+                let raw = tok_for_line
+                    .as_ref()
+                    .map(|t| t.tokenize(line_idx, &line))
+                    .unwrap_or_default();
+                let mut resolved = Vec::new();
+                resolve_line_spans(&line, &raw, &mut resolved);
+                Rc::new(resolved)
+            });
+            let line_sel_memo = Memo::new(move || {
                 let _ = handle.cursor_rev.get();
-                handle.with_state(|s| {
-                    let line = s.line_str(line_idx).unwrap_or(Cow::Borrowed(""));
-                    let sel = s.line_selection_bytes(line_idx);
-                    build_line_segments(&line, tok_for_line.as_ref(), line_idx, sel)
-                })
+                handle.with_state(|s| s.line_selection_bytes(line_idx))
+            });
+            let segments_memo = Memo::new(move || {
+                let line = line_text_memo.get();
+                let spans = line_tokens_memo.get();
+                let sel = line_sel_memo.get();
+                build_line_segments_from_spans(&line, &spans, sel)
             });
 
             let gutter = Show::new(
@@ -266,6 +239,7 @@ pub fn CodeEditor(
                     let label_num = (line_idx + 1).to_string();
                     Node::new()
                         .test_id(gtid)
+                        .aria(AriaProps::new().hidden(true))
                         .style(move || {
                             let theme = use_theme();
                             TypedStyle::new()
@@ -294,49 +268,80 @@ pub fn CodeEditor(
                 },
             );
 
-            let line_content = Match::new(
-                move || segments_memo.get(),
-                move |segs: &Vec<RenderedSegment>| {
-                    let mut container = Node::new().style(
-                        TypedStyle::new()
-                            .flex_row()
-                            .flex_grow(1.0)
-                            .white_space(WhiteSpace::Pre),
-                    );
-                    for seg in segs {
-                        let kind = seg.kind;
-                        let selected = seg.selected;
-                        container = container.child(
-                            Node::new()
-                                .style(move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new().surface(TypedSurfaceStyle {
-                                        background: if selected {
-                                            theme.status.accent.subtle
-                                        } else {
-                                            ColorRgba::TRANSPARENT
-                                        },
-                                        ..TypedSurfaceStyle::default()
-                                    })
+            let caret_overlay = Show::new(
+                move || active_col.get().is_some(),
+                move || {
+                    let ctid = caret_tid.clone();
+                    Node::new()
+                        .test_id(ctid)
+                        .aria(AriaProps::new().hidden(true))
+                        .style(move || {
+                            let theme = use_theme();
+                            let col = active_col.get().unwrap_or(0);
+                            let lh = effective_line_height.get() as f32;
+                            let adv = mono_char_advance_px(theme.typography.code.size);
+                            TypedStyle::new()
+                                .position_absolute()
+                                .inset_left_px((col as f32) * adv)
+                                .inset_top_px(2.0)
+                                .width_px(2.0)
+                                .height_px((lh - 4.0).max(12.0))
+                                .surface(TypedSurfaceStyle {
+                                    background: theme.status.accent.text,
+                                    ..TypedSurfaceStyle::default()
                                 })
-                                .child(Text(seg.text.clone()).style(move || {
-                                    let theme = use_theme();
-                                    TypedStyle::new()
-                                        .font_family(FontStack::Mono.css())
-                                        .white_space(WhiteSpace::Pre)
-                                        .text_style(TypedTextStyle {
-                                            color: kind.color(&theme.syntax),
-                                            font_size: theme.typography.code.size,
-                                            font_weight: 400,
-                                            text_align: TextAlign::Left,
-                                            opacity: 1.0,
-                                        })
-                                })),
-                        );
-                    }
-                    container
+                        })
                 },
             );
+
+            let line_content = Node::new()
+                .style(
+                    TypedStyle::new()
+                        .position_relative()
+                        .flex_row()
+                        .flex_grow(1.0)
+                        .white_space(WhiteSpace::Pre),
+                )
+                .child(Match::new(
+                    move || segments_memo.get(),
+                    move |segs: &Vec<RenderedSegment>| {
+                        let mut container = Node::new()
+                            .style(TypedStyle::new().flex_row().white_space(WhiteSpace::Pre));
+                        for seg in segs {
+                            let kind = seg.kind;
+                            let selected = seg.selected;
+                            container = container.child(
+                                Node::new()
+                                    .style(move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new().surface(TypedSurfaceStyle {
+                                            background: if selected {
+                                                theme.status.accent.subtle
+                                            } else {
+                                                ColorRgba::TRANSPARENT
+                                            },
+                                            ..TypedSurfaceStyle::default()
+                                        })
+                                    })
+                                    .child(Text(seg.text.clone()).style(move || {
+                                        let theme = use_theme();
+                                        TypedStyle::new()
+                                            .font_family(FontStack::Mono.css())
+                                            .white_space(WhiteSpace::Pre)
+                                            .text_style(TypedTextStyle {
+                                                color: kind.color(&theme.syntax),
+                                                font_size: theme.typography.code.size,
+                                                font_weight: 400,
+                                                text_align: TextAlign::Left,
+                                                opacity: 1.0,
+                                            })
+                                    })),
+                            );
+                        }
+                        container
+                    },
+                ))
+                .child(caret_overlay);
 
             Node::new()
                 .debug_id(row_tid.clone())
@@ -346,6 +351,8 @@ pub fn CodeEditor(
                     let row_h = effective_line_height.get() as f32;
                     let active = is_active.get();
                     virtual_row_base_style(row_h)
+                        .width_auto()
+                        .min_width_pct(100.0)
                         .padding_right(theme.spacing.sm)
                         .font_family(FontStack::Mono.css())
                         .surface(TypedSurfaceStyle {
@@ -358,8 +365,18 @@ pub fn CodeEditor(
                         })
                 })
                 .on_press(move |cx| {
-                    let shift = cx.event().shift();
-                    if handle.set_cursor_line_col(line_idx, 0, shift)
+                    let ev = cx.event();
+                    let shift = ev.shift();
+                    let gutter_w = if untrack(|| show_line_numbers.get()) {
+                        untrack(|| gutter_width_px.get())
+                    } else {
+                        0.0
+                    };
+                    let local_x = ev.x() - editor_origin_x.get() + scroll_left.peek() as f32;
+                    let text_x = (local_x - gutter_w).max(0.0);
+                    let adv = untrack(|| mono_char_advance_px(use_theme().typography.code.size));
+                    let col = (text_x / adv).round() as usize;
+                    if handle.set_cursor_line_col(line_idx, col, shift)
                         && let Some(cb) = on_cursor_change
                     {
                         let _ = cb.try_call(handle.with_state(CodeEditorState::cursor_line_col));
@@ -377,7 +394,6 @@ pub fn CodeEditor(
         slice_memo.with(|s| s.bottom_spacer_px as f32)
     });
 
-    let active_prefix = base_id.clone();
     Node::new()
         .debug_id(base_id.to_string())
         .test_id(base_id.to_string())
@@ -389,20 +405,10 @@ pub fn CodeEditor(
         .aria(
             AriaProps::new()
                 .role(AriaRole::TextBox)
-                .label(OptTextProp::Derived(Box::new(move || Some(a11y_label.get()))))
-                .active_descendant(OptTextProp::Derived(Box::new(move || {
-                    let line = active_line.get();
-                    let mounted = slice_memo.with(|s| line >= s.start && line < s.end);
-                    mounted.then(|| Cow::Owned(format!("{active_prefix}-line-{line}")))
-                }))),
+                .multiline(true)
+                .read_only(move || handle.is_read_only())
+                .label(OptTextProp::Derived(Box::new(move || Some(a11y_label.get())))),
         )
-        .with(html_data_attrs_mod(move || {
-            let mut pairs = vec![("multiline".to_owned(), "true".to_owned())];
-            if read_only.get() {
-                pairs.push(("readonly".to_owned(), "true".to_owned()));
-            }
-            pairs
-        }))
         .with(
             ScrollProps::new()
                 .axes(ScrollAxes::Both)
@@ -433,7 +439,17 @@ pub fn CodeEditor(
                 });
             nv_style.with(|extra| base.merge_opt(extra.as_ref()))
         })
+        .on_layout(move |cx| {
+            let ox = cx.event().x();
+            if ox.is_finite() {
+                editor_origin_x.set(ox);
+            }
+        })
         .on_scroll(move |cx| {
+            let x = f64::from(cx.event().x()).max(0.0);
+            if x.is_finite() && (untrack(|| scroll_left.get()) - x).abs() > f64::EPSILON {
+                scroll_left.set(x);
+            }
             let y = f64::from(cx.event().y());
             let vp = untrack(|| virtual_sanitize_extent(f64::from(viewport_height.get())));
             let next = untrack(|| heights.with(|h| virtual_clamp_scroll(y, h.total_height(), vp)));
@@ -446,19 +462,33 @@ pub fn CodeEditor(
             if ev.is_composing() {
                 return;
             }
-            let action = handle.handle_key(ev.key(), ev.shift(), ev.ctrl(), ev.alt(), ev.meta());
+            let ts_ms = if ev.timestamp().0 != 0 {
+                ev.timestamp().0 / 1_000
+            } else {
+                monotonic_now_ms().max(0.0) as u64
+            };
+            let key = ev.key();
+            let (shift, ctrl, alt, meta) = (ev.shift(), ev.ctrl(), ev.alt(), ev.meta());
+            let action = handle.handle_key_at(key, shift, ctrl, alt, meta, ts_ms);
             if action != CodeEditorAction::None {
                 cx.stop_propagation();
                 let (line, col) = handle.with_state(CodeEditorState::cursor_line_col);
-                let _ = scroll_line_into_view.try_call(line);
                 if action == CodeEditorAction::ContentChanged
                     && let Some(cb) = on_change
                 {
                     let _ = cb.try_call(handle.content_rev.peek());
                 }
-                if let Some(cb) = on_cursor_change {
+                if matches!(
+                    action,
+                    CodeEditorAction::CursorMoved
+                        | CodeEditorAction::SelectionChanged
+                        | CodeEditorAction::ContentChanged
+                ) && let Some(cb) = on_cursor_change
+                {
                     let _ = cb.try_call((line, col));
                 }
+            } else if handle.with_state(|s| s.should_consume_key(key, shift, ctrl, alt, meta)) {
+                cx.stop_propagation();
             }
         })
         .child((top_spacer, rows, bottom_spacer))

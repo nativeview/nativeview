@@ -306,10 +306,10 @@ host::ScrollbarThumbs NvWinVisualTree::scrollbar_thumbs(const WinNodeVisual& nod
   auto [cw, ch] = content_size(node);
   const bool allow_x = node.has_scroll
                            ? (node.scroll.axes == NV_SCROLL_AXES_HORIZONTAL || node.scroll.axes == NV_SCROLL_AXES_BOTH)
-                           : (node.visual.overflow_x >= NV_OVERFLOW_SCROLL);
+                           : host::is_scrollable_overflow(node.visual.overflow_x);
   const bool allow_y = node.has_scroll
                            ? (node.scroll.axes == NV_SCROLL_AXES_VERTICAL || node.scroll.axes == NV_SCROLL_AXES_BOTH)
-                           : (node.visual.overflow_y >= NV_OVERFLOW_SCROLL || node.kind == host::NodeKind::Scroll);
+                           : (host::is_scrollable_overflow(node.visual.overflow_y) || node.kind == host::NodeKind::Scroll);
   if (!allow_x) cw = rect.width;
   if (!allow_y) ch = rect.height;
   return host::scrollbar_thumbs(rect.layout(), node.scroll_x, node.scroll_y, cw, ch);
@@ -457,6 +457,12 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
     v.shadows_res = node.visual.box_shadows;
     auto decoded = host::decode_box_shadows(tree->resource(node.visual.box_shadows, host::kBoxShadowsKind));
     v.shadows = decoded ? std::move(*decoded) : std::vector<host::BoxShadow>{};
+  }
+  if (tree->reread(v, v.clip_path_res, node.visual.clip_path)) {
+    v.clip_path_res = node.visual.clip_path;
+    v.clip_path = node.visual.clip_path != 0u
+                      ? host::decode_clip_path(tree->resource(node.visual.clip_path, host::kClipPathKind))
+                      : std::nullopt;
   }
   const float outline_reach =
       (node.visual.outline_width > 0.0f && (node.visual.outline_color >> 24u) != 0u)

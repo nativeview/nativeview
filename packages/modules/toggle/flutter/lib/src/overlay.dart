@@ -23,6 +23,7 @@ final class NvToggleOverlaySnapshot extends NvOverlayNodeSnapshot {
     super.clipRect,
     super.transform,
     required this.checked,
+    required this.pointerEventsNone,
     required this.label,
     required this.tintRgba,
     required this.visBgRgba,
@@ -33,6 +34,7 @@ final class NvToggleOverlaySnapshot extends NvOverlayNodeSnapshot {
   });
 
   final bool checked;
+  final bool pointerEventsNone;
   final String label;
   final int? tintRgba;
   final int visBgRgba;
@@ -53,6 +55,7 @@ final class NvToggleOverlaySnapshot extends NvOverlayNodeSnapshot {
       other.clipRect == clipRect &&
       other.transform == transform &&
       other.checked == checked &&
+      other.pointerEventsNone == pointerEventsNone &&
       other.label == label &&
       other.tintRgba == tintRgba &&
       other.visBgRgba == visBgRgba &&
@@ -72,6 +75,7 @@ final class NvToggleOverlaySnapshot extends NvOverlayNodeSnapshot {
         clipRect,
         transform,
         checked,
+        pointerEventsNone,
         label,
         tintRgba,
         visBgRgba,
@@ -123,6 +127,7 @@ final class NvToggleFlutterOverlay extends NvTableOverlay<NvToggleOverlaySnapsho
       clipRect: clipRect,
       transform: transform,
       checked: decoded.checked,
+      pointerEventsNone: decoded.pointerEventsNone,
       label: decoded.label,
       tintRgba: decoded.tintRgba,
       visBgRgba: decoded.visBgRgba,
@@ -140,24 +145,25 @@ final class NvToggleFlutterOverlay extends NvTableOverlay<NvToggleOverlaySnapsho
     NvToggleOverlaySnapshot snapshot,
   ) {
     final enabled = snapshot.visible && !snapshot.disabled;
+    final interactive = enabled && !snapshot.pointerEventsNone;
     final activeTrackColor = nvColor(snapshot.tintRgba ?? nvToggleDefaultCheckedTint);
     final inactiveTrackColor = ((snapshot.visBgRgba >>> 24) & 0xFF) > 0
         ? nvColor(snapshot.visBgRgba)
         : _defaultInactiveTrack;
 
-    final ValueChanged<bool>? onChanged = enabled
-        ? (_) {
-            final center = snapshot.rect.center;
-            controller.dispatch(<RuntimeEvent>[
-              RuntimeEvent.press(
-                snapshot.nodeId,
-                center.dx,
-                center.dy,
-                timestampUs: DateTime.now().microsecondsSinceEpoch,
-              ),
-            ]);
-          }
-        : null;
+    void dispatchPress() {
+      final center = snapshot.rect.center;
+      controller.dispatch(<RuntimeEvent>[
+        RuntimeEvent.press(
+          snapshot.nodeId,
+          center.dx,
+          center.dy,
+          timestampUs: DateTime.now().microsecondsSinceEpoch,
+        ),
+      ]);
+    }
+
+    final ValueChanged<bool>? onChanged = interactive ? (_) => dispatchPress() : null;
 
     final switchWidget = Material(
       type: MaterialType.transparency,
@@ -180,11 +186,16 @@ final class NvToggleFlutterOverlay extends NvTableOverlay<NvToggleOverlaySnapsho
       ),
     );
 
-    // AbsorbPointer keeps disabled toggle hits from falling through to `RenderNvCanvas`.
+    // Opaque GestureDetector absorbs margin taps across the full toggle rect (without double-firing
+    // when Switch wins the gesture arena); AbsorbPointer blocks disabled taps from reaching RenderNvCanvas.
     Widget wrapped = SizedBox.expand(
       child: AbsorbPointer(
         absorbing: !enabled,
-        child: switchWidget,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: interactive ? dispatchPress : null,
+          child: switchWidget,
+        ),
       ),
     );
 
@@ -199,9 +210,14 @@ final class NvToggleFlutterOverlay extends NvTableOverlay<NvToggleOverlaySnapsho
         enabled: enabled,
         label: semanticLabel,
         hint: semanticHint,
+        onTap: onChanged != null ? () => onChanged(!snapshot.checked) : null,
         excludeSemantics: true,
         child: wrapped,
       );
+    }
+
+    if (snapshot.pointerEventsNone) {
+      wrapped = IgnorePointer(ignoring: true, child: wrapped);
     }
 
     final effOpacity = snapshot.hasExplicitOpacity

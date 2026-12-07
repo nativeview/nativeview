@@ -5,15 +5,18 @@ use std::hint::black_box;
 use std::sync::Mutex;
 
 use nativeview_abi::SurfaceId;
-use nativeview_backend_skia::SkiaBackend;
+use nativeview_backend_skia::{PaintOp, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_motion::{
-    write_scroll_animations, ScrollAnimationSpec, ScrollDrivenProperty, ScrollTimelineSource,
-    ViewTimelineRange,
+    write_scroll_animations, Motion, ScrollAnimationSpec, ScrollAnimations, ScrollDrivenProperty,
+    ScrollTimelineSource, ViewTimelineRange,
 };
 use nativeview_motion_skia::MotionDriver;
-use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nativeview_tables::tables::{FlexDirection, Layout, Scroll, ScrollAxes, Transform, Visual};
+use nativeview_store::wire::WireDecoder;
+use nativeview_store::{ChangeSet, FlatResource, Length, NodeId, NodeStore, ResourceId, Rgba};
+use nativeview_tables::tables::{
+    Direction, Display, FlexDirection, Layout, Scroll, ScrollAxes, Transform, Visual,
+};
 
 use nativeview_test_support::{measure_allocs, AllocStats};
 nativeview_test_support::install_counting_allocator!();
@@ -160,7 +163,8 @@ fn skia_scroll_driven_compositor_updates_are_zero_alloc_and_respect_reduced_moti
         "compositor-only scroll-driven updates must not re-emit paint chunks"
     );
 
-    // Midpoint (400 / 800 = 0.5): check exact composed Transform2D & opacity.
+    // Midpoint (400 / 800 = 0.5): check exact composed Transform2D & opacity on BOTH
+    // `animated_*` AND materialized `CompositorScene` + `DisplayList`!
     backend.set_scroll_offset(&store, scroller, 0.0, 400.0);
     let style = backend.animated_style(&store, hero).expect("style");
     let tf = backend.animated_transform(&store, hero).expect("tf");
@@ -173,6 +177,24 @@ fn skia_scroll_driven_compositor_updates_are_zero_alloc_and_respect_reduced_moti
     assert!((tf.origin_x - 0.25).abs() < 1e-4);
     assert!((tf.origin_y - 0.75).abs() < 1e-4);
     assert!((backend.animated_transform(&store, bar).unwrap().scale_x - 0.5).abs() < 1e-3);
+
+    // Inspect materialized CompositorScene nodes directly.
+    let hero_tf_node = backend.scene().transform_for_node(hero).expect("hero TransformNode");
+    assert!((hero_tf_node.local_transform.translate_x - 20.0).abs() < 1e-3);
+    assert!((hero_tf_node.local_transform.translate_y - (-40.0)).abs() < 1e-3);
+    assert!((hero_tf_node.local_transform.rotate_deg - 45.0).abs() < 1e-3);
+    let hero_eff = backend.scene().effect_for_node(hero).expect("hero EffectNode");
+    assert!((hero_eff.opacity - 0.6).abs() < 1e-3);
+    let dl = backend.materialize_display_list();
+    assert!(
+        dl.ops.iter().any(|op| matches!(op, PaintOp::SaveOpacity(a) if (*a - 0.6).abs() < 1e-3)),
+        "DisplayList must materialize scroll-driven SaveOpacity(0.6): {:?}",
+        dl.ops
+    );
+    assert!(
+        dl.ops.iter().any(|op| matches!(op, PaintOp::PushTransform { .. })),
+        "DisplayList must materialize scroll-driven PushTransform"
+    );
 
     // Bottom (clamped at 800 -> progress 1.0):
     let (_, sy) = backend.set_scroll_offset(&store, scroller, 0.0, 9999.0);
@@ -362,7 +384,8 @@ fn skia_scroll_driven_view_timelines_border_radius_nested_scrollers_and_cleanup(
     assert!((tf.translate_x - 60.0).abs() < 1e-2);
     assert!((tf.translate_y - (80.0 * 350.0 / 800.0)).abs() < 1e-2);
 
-    // Detach scroll animations on c_contain -> restores authored opacity (1.0) & border_radius (0.0).
+    // Detach scroll animations on c_contain -> restores authored opacity (1.0) & border_radius (0.0)
+    // in BOTH `animated_style` AND materialized `CompositorScene` / `DisplayList`!
     {
         let mut tx = store.tx();
         write_scroll_animations(&mut tx, c_contain, &[]);
@@ -371,4 +394,219 @@ fn skia_scroll_driven_view_timelines_border_radius_nested_scrollers_and_cleanup(
     backend.commit(&store, &changes).expect("detach commit");
     assert!((backend.animated_style(&store, c_contain).unwrap().opacity - 1.0).abs() < 1e-3);
     assert!((backend.animated_style(&store, c_contain).unwrap().border_radius - 0.0).abs() < 1e-3);
+    assert!((backend.scene().effect_for_node(c_contain).unwrap().opacity - 1.0).abs() < 1e-3);
+}
+
+fn build_redefine_scroll_anims_frame(id: ResourceId, res: &ScrollAnimations) -> Vec<u8> {
+    use nativeview_store::wire::{Op, MAGIC, VERSION};
+    let mut payload_words = Vec::new();
+    assert!(res.write_words(&mut payload_words));
+    let byte_len = (payload_words.len() * 4) as u32;
+    let mut body = Vec::with_capacity(24 + payload_words.len() * 4);
+    body.extend_from_slice(&id.0.to_le_bytes());
+    body.extend_from_slice(&(ScrollAnimations::KIND.0 as u32).to_le_bytes());
+    body.extend_from_slice(&((ScrollAnimations::KIND.0 >> 32) as u32).to_le_bytes());
+    body.extend_from_slice(&1u32.to_le_bytes()); // ephemeral = true
+    body.extend_from_slice(&0u32.to_le_bytes()); // child_count = 0
+    body.extend_from_slice(&byte_len.to_le_bytes());
+    for w in &payload_words {
+        body.extend_from_slice(&w.to_le_bytes());
+    }
+    let mut frame = Vec::with_capacity(32 + body.len());
+    frame.extend_from_slice(&MAGIC.to_le_bytes());
+    frame.extend_from_slice(&VERSION.to_le_bytes());
+    frame.extend_from_slice(&0u16.to_le_bytes());
+    frame.extend_from_slice(&1u64.to_le_bytes());
+    frame.extend_from_slice(&1u32.to_le_bytes());
+    let total_words = (6 + 2 + body.len() / 4) as u32;
+    frame.extend_from_slice(&total_words.to_le_bytes());
+    let head = (Op::DefineResources as u32) | (1u32 << 16);
+    frame.extend_from_slice(&head.to_le_bytes());
+    frame.extend_from_slice(&((body.len() / 4) as u32).to_le_bytes());
+    frame.extend_from_slice(&body);
+    frame
+}
+
+#[test]
+fn skia_mount_already_scrolled_layout_growth_hidden_scroller_rtl_and_in_place_redef() {
+    let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = SkiaBackend::new();
+    backend.register_frame_hook(MotionDriver::new());
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 400.0,
+            height: 200.0,
+            scale_factor: 1.0,
+        },
+    );
+
+    // 1. Mount scroller with tall spacer BEFORE any scroll-driven child exists, then scroll to y = 400!
+    let (scroller, spacer, rtl_sc, rtl_item) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(400.0))
+            .height(Length::points(200.0))
+            .flex_direction(FlexDirection::Column);
+        let sc = tx.create();
+        tx.edit::<Layout>(sc)
+            .width(Length::points(400.0))
+            .height(Length::points(100.0))
+            .flex_direction(FlexDirection::Column)
+            .flex_shrink(0.0);
+        tx.edit::<Scroll>(sc).axes(ScrollAxes::Vertical);
+        let spacer = tx.create();
+        tx.edit::<Layout>(spacer)
+            .width(Length::points(400.0))
+            .height(Length::points(900.0))
+            .flex_shrink(0.0);
+        tx.set_children(sc, &[spacer]);
+
+        // RTL horizontal scroller (viewport 200, content 600 -> max_x = 400, scroll_x in [-400, 0]).
+        let rtl_sc = tx.create();
+        tx.edit::<Layout>(rtl_sc)
+            .width(Length::points(200.0))
+            .height(Length::points(100.0))
+            .direction(Direction::Rtl)
+            .flex_direction(FlexDirection::Row)
+            .flex_shrink(0.0);
+        tx.edit::<Scroll>(rtl_sc).axes(ScrollAxes::Horizontal);
+        let rtl_item = tx.create();
+        tx.edit::<Layout>(rtl_item)
+            .width(Length::points(600.0))
+            .height(Length::points(100.0))
+            .flex_shrink(0.0);
+        tx.edit::<Visual>(rtl_item)
+            .background(Rgba::rgb(20, 120, 200))
+            .opacity(1.0);
+        write_scroll_animations(
+            &mut tx,
+            rtl_item,
+            &[ScrollAnimationSpec::from_to(
+                ScrollDrivenProperty::Opacity,
+                ScrollTimelineSource::nearest_scroll(true),
+                0.0,
+                1.0,
+            )],
+        );
+        tx.set_children(rtl_sc, &[rtl_item]);
+
+        tx.set_children(NodeId::ROOT, &[sc, rtl_sc]);
+        tx.commit_into(&mut changes);
+        (sc, spacer, rtl_sc, rtl_item)
+    };
+    backend.commit(&store, &changes).expect("initial commit");
+
+    // Scroll `scroller` to y = 400 (max = 800 -> progress 0.5) BEFORE any scroll-driven child mounts!
+    let (_, sy) = backend.set_scroll_offset(&store, scroller, 0.0, 400.0);
+    assert!((sy - 400.0).abs() < 1e-2);
+
+    // Now mount a visible scroll-driven child at y=400..900 (right inside the scrolled viewport!)
+    // plus a trailing sibling `tail` whose growth changes max_scroll from 800 -> 1600!
+    let (late_child, tail) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(spacer).height(Length::points(400.0));
+        let child = tx.create();
+        tx.edit::<Layout>(child)
+            .width(Length::points(400.0))
+            .height(Length::points(500.0))
+            .flex_shrink(0.0);
+        tx.edit::<Visual>(child)
+            .background(Rgba::rgb(200, 40, 40))
+            .opacity(1.0)
+            .border_radius(0.0);
+        let specs = ScrollAnimations::new([
+            ScrollAnimationSpec::from_to(
+                ScrollDrivenProperty::Opacity,
+                ScrollTimelineSource::nearest_scroll(false),
+                1.0,
+                0.2,
+            ),
+            ScrollAnimationSpec::from_to(
+                ScrollDrivenProperty::BorderRadius,
+                ScrollTimelineSource::nearest_scroll(false),
+                0.0,
+                20.0,
+            ),
+        ]);
+        tx.edit::<Motion>(child).scroll_animations_ephemeral(&specs);
+        let tail = tx.create();
+        tx.edit::<Layout>(tail)
+            .width(Length::points(400.0))
+            .height(Length::points(0.0))
+            .flex_shrink(0.0);
+        tx.set_children(scroller, &[spacer, child, tail]);
+        tx.commit_into(&mut changes);
+        (child, tail)
+    };
+    backend.commit(&store, &changes).expect("mount late child");
+    // Must immediately reflect scroll_y = 400 / 800 = 0.5 (opacity = 0.6, radius = 10) in CompositorScene!
+    assert!(
+        (backend.scene().effect_for_node(late_child).unwrap().opacity - 0.6).abs() < 1e-2,
+        "child mounted inside already-scrolled container must immediately match live scroll offset"
+    );
+
+    // 2. Sibling growth (tail grows from 0 -> 800 -> total 1700, max = 1600 -> progress 400/1600 = 0.25):
+    //    `sync_layout` dirty propagation must update materialized CompositorScene & DisplayList!
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(tail).height(Length::points(800.0));
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("sibling growth");
+    assert!(
+        (backend.scene().effect_for_node(late_child).unwrap().opacity - 0.8).abs() < 1e-2,
+        "sibling growth must propagate composite dirty to CompositorScene (expected 0.8)"
+    );
+    let dl = backend.materialize_display_list();
+    assert!(
+        dl.ops.iter().any(|op| matches!(op, PaintOp::FillRoundedRect { radius, .. } if (*radius - 5.0).abs() < 0.2)),
+        "sibling growth must propagate border_radius=5.0 to DisplayList: {:?}",
+        dl.ops
+    );
+
+    // 3. In-place `Op::DefineResources` update on `ScrollAnimations` (0 touched nodes, 0 layout):
+    //    must immediately update materialized CompositorScene!
+    let sa_rid = store.row::<Motion>(late_child).scroll_animations();
+    let updated_specs = ScrollAnimations::new([ScrollAnimationSpec::from_to(
+        ScrollDrivenProperty::Opacity,
+        ScrollTimelineSource::nearest_scroll(false),
+        0.0,
+        1.0,
+    )]);
+    let redef_frame = build_redefine_scroll_anims_frame(sa_rid, &updated_specs);
+    let mut dec = WireDecoder::default();
+    {
+        let mut tx = store.tx();
+        dec.apply(&mut tx, &redef_frame).expect("redef ScrollAnimations");
+        tx.commit_into(&mut changes);
+    }
+    assert!(changes.created.is_empty() && changes.touched.is_empty());
+    backend.commit(&store, &changes).expect("in-place redef commit");
+    assert!(
+        (backend.scene().effect_for_node(late_child).unwrap().opacity - 0.25).abs() < 1e-2,
+        "in-place ScrollAnimations DefineResources update must sync CompositorScene (expected 0.25)"
+    );
+
+    // 4. RTL horizontal scroll (-200 of [-400, 0] -> progress = 0.5) materialized in CompositorScene!
+    let (rx, _) = backend.set_scroll_offset(&store, rtl_sc, -200.0, 0.0);
+    assert!((rx - (-200.0)).abs() < 1e-2);
+    assert!(
+        (backend.scene().effect_for_node(rtl_item).unwrap().opacity - 0.5).abs() < 1e-2,
+        "RTL horizontal scroll must materialize opacity 0.5 in CompositorScene"
+    );
+
+    // 5. Hidden scroller cleanup (`Display::None` on `rtl_sc` clears cached scroller!).
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(rtl_sc).display(Display::None);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("hide rtl_sc");
+    assert!(
+        (backend.animated_style(&store, rtl_item).unwrap().opacity - 1.0).abs() < 1e-2,
+        "hiding scroller must clear stale cached scroller state"
+    );
 }

@@ -38,15 +38,15 @@ internal fun nvCornerShapePx(radiusDp: Float, continuous: Boolean, density: Floa
     }
 }
 
-internal fun nvClipPathShape(shape: ClipGeometry.ClipShape): Shape = GenericShape { size, _ ->
+internal fun nvClipPathShape(shape: ClipGeometry.ClipShape, density: Float): Shape = GenericShape { size, _ ->
     val w = size.width
     val h = size.height
     if (w <= 0f || h <= 0f) return@GenericShape
     when (shape.kind) {
         ClipGeometry.ClipShape.KIND_INSET -> {
-            val l = shape.d * w; val t = shape.a * h; val r = (1f - shape.b) * w; val b = (1f - shape.c) * h
+            val l = shape.d * density; val t = shape.a * density; val r = w - shape.b * density; val b = h - shape.c * density
             if (r > l && b > t) {
-                val cr = minOf(maxOf(0f, shape.radius), minOf(r - l, b - t) * 0.5f)
+                val cr = minOf(maxOf(0f, shape.radius * density), minOf(r - l, b - t) * 0.5f)
                 if (cr > 0f) addRoundRect(RoundRect(l, t, r, b, CornerRadius(cr, cr)))
                 else addRect(Rect(l, t, r, b))
             }

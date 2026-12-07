@@ -165,11 +165,28 @@ impl<T: Clone> UndoRedoStack<T> {
     /// snapshot at the current history cursor otherwise).
     #[inline]
     pub fn current(&self) -> &T {
-        if let Some(ref pending) = self.pending_tx_state {
-            pending
-        } else {
-            &self.entries[self.cursor]
-        }
+        if let Some(ref pending) = self.pending_tx_state { pending } else { &self.entries[self.cursor] }
+    }
+
+    /// Mutably borrows the active state (live uncommitted state inside a transaction, or the
+    /// snapshot at the current history cursor otherwise).
+    #[inline]
+    pub fn current_mut(&mut self) -> &mut T {
+        if let Some(ref mut pending) = self.pending_tx_state { pending } else { &mut self.entries[self.cursor] }
+    }
+
+    /// Returns `true` if [`Self::push_coalesced`] with `(group_key, now_ms)` would coalesce into
+    /// the current entry rather than pushing a new undo step.
+    #[inline]
+    pub fn will_coalesce(&self, group_key: u64, now_ms: u64) -> bool {
+        self.transactions.is_empty()
+            && self.cursor > 0
+            && self.cursor + 1 == self.entries.len()
+            && self.last_coalesce.is_some_and(|meta| {
+                meta.group_key == group_key
+                    && now_ms >= meta.timestamp_ms
+                    && now_ms - meta.timestamp_ms <= self.max_coalesce_window_ms
+            })
     }
 
     /// Pushes a new committed state, truncating any redo branch and evicting the oldest entry if
@@ -199,15 +216,7 @@ impl<T: Clone> UndoRedoStack<T> {
             return;
         }
 
-        let can_coalesce = self.cursor > 0
-            && self.cursor + 1 == self.entries.len()
-            && self.last_coalesce.is_some_and(|meta| {
-                meta.group_key == group_key
-                    && now_ms >= meta.timestamp_ms
-                    && now_ms - meta.timestamp_ms <= self.max_coalesce_window_ms
-            });
-
-        if can_coalesce {
+        if self.will_coalesce(group_key, now_ms) {
             self.entries[self.cursor] = state;
             if let Some(ref mut meta) = self.last_coalesce {
                 meta.timestamp_ms = now_ms;

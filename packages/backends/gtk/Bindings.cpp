@@ -144,10 +144,11 @@ void NvGtkHost::invalidate_node_paint(uint32_t node_id) noexcept {
 void NvGtkHost::update_scroll(GtkNodeView& v, const host::NodeData& node) {
   GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v.widget);
   const uint8_t axes = (node.has_scroll || node.kind == host::NodeKind::Scroll) ? node.scroll.axes
-                       : (node.visual.overflow_x >= NV_OVERFLOW_SCROLL && node.visual.overflow_y >= NV_OVERFLOW_SCROLL)
+                       : (host::is_scrollable_overflow(node.visual.overflow_x) &&
+                          host::is_scrollable_overflow(node.visual.overflow_y))
                            ? NV_SCROLL_AXES_BOTH
-                       : node.visual.overflow_x >= NV_OVERFLOW_SCROLL ? NV_SCROLL_AXES_HORIZONTAL
-                                                                       : NV_SCROLL_AXES_VERTICAL;
+                       : host::is_scrollable_overflow(node.visual.overflow_x) ? NV_SCROLL_AXES_HORIZONTAL
+                                                                              : NV_SCROLL_AXES_VERTICAL;
   const GtkPolicyType shown = node.scroll.scrollbars == NV_SCROLLBARS_ALWAYS  ? GTK_POLICY_ALWAYS
                               : node.scroll.scrollbars == NV_SCROLLBARS_NEVER ? GTK_POLICY_EXTERNAL
                                                                                : GTK_POLICY_AUTOMATIC;
@@ -159,6 +160,10 @@ void NvGtkHost::update_scroll(GtkNodeView& v, const host::NodeData& node) {
   v.scroll_axes = axes;
   v.overscroll_behavior_x = node.scroll.overscroll_behavior_x;
   v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
+  if (v.fading_edge_length != node.scroll.fading_edge_length) {
+    v.fading_edge_length = node.scroll.fading_edge_length;
+    if (v.fade_bin != nullptr) gtk_widget_queue_draw(v.fade_bin);
+  }
   // Canonical sequence-gated programmatic scroll (`requested_scroll_seq`).
   if (node.scroll.requested_seq == 0u) {
     v.last_requested_seq = 0u;

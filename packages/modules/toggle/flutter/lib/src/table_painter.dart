@@ -67,6 +67,10 @@ final class NvToggleTablePainter extends NvTablePainter {
       final base = Rgba(decoded.tintRgba ?? defaultCheckedTint);
       final alpha = dimDisabled ? base.a ~/ 2 : base.a;
       trackColor = nvColor((base.packed & 0x00FFFFFF) | (alpha << 24));
+    } else if (((decoded.visBgRgba >>> 24) & 0xFF) > 0) {
+      final base = Rgba(decoded.visBgRgba);
+      final alpha = dimDisabled ? base.a ~/ 2 : base.a;
+      trackColor = nvColor((base.packed & 0x00FFFFFF) | (alpha << 24));
     } else {
       trackColor = Color.fromARGB(dimDisabled ? 48 : 96, 142, 142, 147);
     }

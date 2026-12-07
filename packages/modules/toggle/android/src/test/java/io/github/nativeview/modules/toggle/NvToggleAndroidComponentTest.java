@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
@@ -145,7 +146,8 @@ public final class NvToggleAndroidComponentTest {
         assertTrue(sw.isChecked());
         assertTrue(sw.isEnabled());
         assertTrue(sw.isFocusable());
-        assertEquals("Airplane", sw.getText().toString());
+        assertEquals("Switch text stays empty to avoid overflowing narrow rects", "", sw.getText().toString());
+        assertEquals("label falls back to contentDescription", "Airplane", sw.getContentDescription().toString());
         assertEquals(1f, sw.getAlpha(), 0.001f);
         final ColorStateList trackTint = sw.getTrackTintList();
         assertNotNull(trackTint);
@@ -162,14 +164,20 @@ public final class NvToggleAndroidComponentTest {
         assertEquals(18f, host.pressYs.get(0), 0.1f);
         assertTrue("controlled Switch stays checked until Rust publishes next frame", sw.isChecked());
 
-        // Delta frame flips checked -> false programmatically without firing a recursive Press.
+        // User thumb swipe (bypasses performClick) snaps back to controlled state and dispatches 1 Press.
+        sw.setChecked(false);
+        assertTrue("thumb swipe snaps back to Rust-controlled state", sw.isChecked());
+        assertEquals("thumb swipe dispatches 1 Press", 2, host.pressNodeIds.size());
+        assertEquals(s1.id(4), (int) host.pressNodeIds.get(1));
+
+        // Delta frame flips checked -> false and clears label without firing recursive Press.
         final TestScene s2 = new TestScene(16, 2L, 1)
                 .node(2, 1, 0f, 0f, 300f, 200f)
                 .node(4, 2, 10f, 20f, 80f, 36f)
                 .focusable(4);
         s2.table(NvToggleTables.Toggle.KEY, NvToggleTables.Toggle.WORDS, false)
                 .set(4, NvToggleTables.Toggle.CHECKED, false)
-                .set(4, NvToggleTables.Toggle.LABEL, "Airplane")
+                .set(4, NvToggleTables.Toggle.LABEL, "")
                 .set(4, NvToggleTables.Toggle.TINT, green);
         s2.primary(4, 0);
         s2.setDirty(new int[] {4});
@@ -177,7 +185,23 @@ public final class NvToggleAndroidComponentTest {
 
         assertSame("reuses native Switch across delta frames", sw, renderer.viewOf(s2.id(4)));
         assertFalse(sw.isChecked());
-        assertEquals("programmatic delta setChecked fires zero extra presses", 1, host.pressNodeIds.size());
+        assertNull("clearing label resets fallback contentDescription", sw.getContentDescription());
+        assertEquals("programmatic delta setChecked fires zero extra presses", 2, host.pressNodeIds.size());
+
+        // Explicit Accessibility.label is preserved and never overwritten by Toggle.label.
+        final TestScene s3 = new TestScene(16, 3L, 1)
+                .node(2, 1, 0f, 0f, 300f, 200f)
+                .node(4, 2, 10f, 20f, 80f, 36f)
+                .focusable(4);
+        s3.table(NvToggleTables.Toggle.KEY, NvToggleTables.Toggle.WORDS, false)
+                .set(4, NvToggleTables.Toggle.CHECKED, false)
+                .set(4, NvToggleTables.Toggle.LABEL, "FallbackLabel");
+        s3.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS, false)
+                .set(4, NvTables.Accessibility.LABEL, "Explicit A11y");
+        s3.primary(4, 0);
+        s3.setDirty(new int[] {4});
+        renderer.apply(s3.reader(), host);
+        assertEquals("Explicit A11y", sw.getContentDescription().toString());
     }
 
     @Test
@@ -229,7 +253,21 @@ public final class NvToggleAndroidComponentTest {
         sw.layout(0, 0, 40, 20);
         assertEquals("OnLayoutChangeListener clamps radius to half height", 10f, bg.getCornerRadius(), 0.1f);
         sw.performClick();
-        assertEquals(0, host.pressNodeIds.size());
+        sw.setChecked(false);
+        assertEquals("disabled click and thumb swipe dispatch zero presses", 0, host.pressNodeIds.size());
+
+        // Frame 3: negative Visual.opacity clamps cleanly to 0f.
+        final TestScene s3 = new TestScene(16, 3L, 1)
+                .node(2, 1, 0f, 0f, 300f, 200f)
+                .node(4, 2, 0f, 0f, 80f, 36f);
+        s3.table(NvToggleTables.Toggle.KEY, NvToggleTables.Toggle.WORDS, false)
+                .set(4, NvToggleTables.Toggle.CHECKED, true);
+        s3.table(NvTables.Visual.KEY, NvTables.Visual.WORDS, false)
+                .set(4, NvTables.Visual.OPACITY, -0.25f);
+        s3.primary(4, 0);
+        s3.setDirty(new int[] {4});
+        renderer.apply(s3.reader(), host);
+        assertEquals("negative Visual.opacity clamped to 0", 0f, sw.getAlpha(), 0.001f);
     }
 
     @Test

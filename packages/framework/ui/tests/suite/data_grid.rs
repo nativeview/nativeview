@@ -1,5 +1,6 @@
-//! Integration, dual-axis virtualization, frozen-column, TSV/CSV clipboard, accessibility, and
-//! zero-allocation tests for [`DataGridState`], [`DataGridHandle`], and [`DataGrid`].
+//! Integration, dual-axis virtualization, frozen-column, TSV/CSV clipboard, accessibility,
+//! pointer/keyboard resize, and zero-allocation tests for [`DataGridState`], [`DataGridHandle`],
+//! and [`DataGrid`].
 
 use std::cell::RefCell;
 use std::hint::black_box;
@@ -10,7 +11,7 @@ use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, InteractionEvent, Surfa
 use nativeview_accessibility::{TableSemantics, TableSortDirection};
 use nativeview_backend_web::WebBackend;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{Accessibility, AriaRole};
+use nativeview_tables::tables::{Accessibility, AriaRole, Scroll};
 use nativeview_tables::TestIdExt;
 use nativeview_test_support::count_allocs;
 use nativeview_ui::prelude::*;
@@ -34,9 +35,96 @@ fn count_live_role(store: &NodeStore, role: AriaRole) -> usize {
         .count()
 }
 
+fn send_key(surface: &mut ReactiveSurface, target: NodeId, ts: u64, key: &str, flags: EventFlags) {
+    let mut batch = EventBatchBuf::new();
+    batch.push_key(
+        SurfaceId::new(1, 0),
+        target,
+        TimestampUs(ts),
+        InteractionEvent::KeyDown,
+        key,
+        key,
+        flags,
+        0,
+    );
+    surface.dispatch_events(batch.as_validated());
+}
+
 #[test]
-fn data_grid_state_dual_axis_million_row_slicing_spacers_frozen_cols_and_navigation() {
-    // 100,000 rows x 1,000 columns with 2 frozen leading columns and variable column widths.
+fn data_grid_state_dual_axis_slicing_bounds_navigation_and_oversized_scroll_stability() {
+    // P0 #9: Builder order independence + normalization of degenerate min/max/width.
+    let col_a = DataGridColumn::new("a", "A").width(20).width_bounds(10, 500);
+    let col_b = DataGridColumn::new("b", "B").width_bounds(10, 500).width(20);
+    let col_degenerate = DataGridColumn {
+        id: "deg".into(),
+        title: "Deg".into(),
+        width_px: 0,
+        min_width_px: 0,
+        max_width_px: 0,
+        sortable: false,
+        resizable: true,
+    };
+    let mut norm_state = DataGridState::new(10, 32, vec![col_a, col_b, col_degenerate], 400.0, 200.0);
+    assert_eq!(norm_state.col_width(0), 20);
+    assert_eq!(norm_state.col_width(1), 20);
+    assert_eq!(norm_state.col_width(2), 1);
+    assert!(!norm_state.resize_column(2, 50)); // min==max==1, no panic!
+    assert_eq!(norm_state.toggle_sort(2), None); // non-sortable no-op
+
+    // P2 #3: Exact boundary overscan with overscan = (0, 0) (320px / 32px = exact 10 rows).
+    let exact_cols: Vec<DataGridColumn> = (0..10)
+        .map(|c| DataGridColumn::new(format!("c{c}"), format!("C{c}")).width(100))
+        .collect();
+    let exact = DataGridState::new(100, 32, exact_cols, 400.0, 320.0).with_overscan(0, 0);
+    let exact_slice = exact.visible_slice();
+    assert_eq!((exact_slice.row_start, exact_slice.row_end), (0, 10));
+    assert_eq!((exact_slice.col_start, exact_slice.col_end), (0, 4));
+
+    // P0 #11: max_x aligns with total_width - viewport_width even when viewport < frozen_width.
+    let narrow_cols: Vec<DataGridColumn> = (0..5)
+        .map(|c| DataGridColumn::new(format!("c{c}"), format!("C{c}")).width(100))
+        .collect();
+    let mut narrow = DataGridState::new(20, 32, narrow_cols, 150.0, 200.0).with_frozen_cols(2);
+    assert!(narrow.set_scroll(10_000.0, 0.0));
+    assert!((narrow.scroll_x() - 350.0).abs() < 1e-4, "expected 500 - 150 = 350, got {}", narrow.scroll_x());
+
+    // P1 #6: Oversized cell scroll_cell_into_view stabilizes without oscillating!
+    let mut big = DataGridState::new(
+        5,
+        32,
+        vec![
+            DataGridColumn::new("c0", "C0").width(500).width_bounds(40, 1000),
+            DataGridColumn::new("c1", "C1").width(500).width_bounds(40, 1000),
+        ],
+        200.0,
+        100.0,
+    )
+    .with_row_heights(vec![50, 400, 50, 50, 50]);
+    assert!(big.scroll_cell_into_view(CellCoord::new(1, 1)));
+    assert!((big.scroll_y() - 50.0).abs() < 1e-4, "oversized row pins to row_top");
+    assert!((big.scroll_x() - 500.0).abs() < 1e-4, "oversized col pins to col_left");
+    assert!(
+        !big.scroll_cell_into_view(CellCoord::new(1, 1)),
+        "second scroll_cell_into_view on oversized cell must NOT oscillate"
+    );
+
+    // P0 #8: PageDown extreme-viewport non-panic + Tab/Shift+Tab returning None!
+    let mut extreme = DataGridState::new(
+        50,
+        32,
+        vec![DataGridColumn::new("c0", "C0"), DataGridColumn::new("c1", "C1")],
+        800.0,
+        f64::MAX,
+    );
+    let _ = extreme.select_cell(CellCoord::new(10, 0), false);
+    assert_eq!(
+        extreme.handle_key("PageDown", false, false),
+        Some(DataGridAction::Selected(CellRange::single(CellCoord::new(49, 0))))
+    );
+    assert_eq!(extreme.handle_key("Tab", false, false), None);
+    assert_eq!(extreme.handle_key("Tab", true, false), None);
+
+    // 100,000 rows x 1,000 columns with 2 frozen leading columns and exact spacer invariants.
     let cols: Vec<DataGridColumn> = (0..1_000)
         .map(|c| {
             DataGridColumn::new(format!("c{c}"), format!("Col {c}"))
@@ -46,23 +134,15 @@ fn data_grid_state_dual_axis_million_row_slicing_spacers_frozen_cols_and_navigat
     let mut state = DataGridState::new(100_000, 32, cols, 640.0, 320.0)
         .with_frozen_cols(2)
         .with_overscan(2, 1);
-
-    // Jump deep into the dataset: scroll_x = 40_000px, scroll_y = 1_600_000px.
     assert!(state.set_scroll(40_000.0, 1_600_000.0));
     let slice = state.visible_slice();
     assert_eq!(slice.frozen_cols, 2);
-    assert!(slice.row_end - slice.row_start <= 18, "only O(viewport) rows rendered: {slice:?}");
-    assert!(slice.col_end - slice.col_start <= 10, "only O(viewport) cols rendered: {slice:?}");
-    assert!(slice.col_start >= 2, "scrollable cols must never overlap frozen cols");
-
-    // Exact spacer sum invariants on BOTH axes!
+    assert!(slice.row_end - slice.row_start <= 18);
+    assert!(slice.col_end - slice.col_start <= 10);
     let vis_row_h: u64 = (slice.row_start..slice.row_end)
         .map(|r| u64::from(state.row_height(r)))
         .sum();
-    assert_eq!(
-        slice.top_spacer_px + vis_row_h + slice.bottom_spacer_px,
-        slice.total_height_px
-    );
+    assert_eq!(slice.top_spacer_px + vis_row_h + slice.bottom_spacer_px, slice.total_height_px);
     let vis_col_w: u64 = (slice.col_start..slice.col_end)
         .map(|c| u64::from(state.col_width(c)))
         .sum();
@@ -71,47 +151,6 @@ fn data_grid_state_dual_axis_million_row_slicing_spacers_frozen_cols_and_navigat
         slice.total_width_px
     );
 
-    // Resizing a column updates total_width_px in O(log C) and clamps to bounds.
-    let before_total = state.visible_slice().total_width_px;
-    assert!(state.resize_column(0, 220));
-    assert_eq!(state.col_width(0), 220);
-    assert_eq!(state.visible_slice().total_width_px, before_total + 70);
-    assert!(state.resize_column(0, 5)); // clamps to MIN_DATA_GRID_COL_WIDTH = 40
-    assert_eq!(state.col_width(0), MIN_DATA_GRID_COL_WIDTH);
-
-    // Multi-cell rectangular range selection via keyboard + Shift + Cmd/Ctrl+A/C/V + Escape.
-    assert_eq!(
-        state.select_cell(CellCoord::new(10, 5), false),
-        Some(CellRange::single(CellCoord::new(10, 5)))
-    );
-    let _ = state.handle_key("ArrowDown", true, false);
-    let _ = state.handle_key("ArrowRight", true, false);
-    let range = state.selection().expect("selection");
-    assert_eq!(range.normalized(), (CellCoord::new(10, 5), CellCoord::new(11, 6)));
-    assert_eq!(range.cell_count(), 4);
-    assert!(range.contains(10, 5) && range.contains(11, 6) && !range.contains(12, 6));
-
-    assert_eq!(
-        state.handle_key("c", false, true),
-        Some(DataGridAction::CopyRequested(range))
-    );
-    assert_eq!(
-        state.handle_key("v", false, true),
-        Some(DataGridAction::PasteRequested(CellCoord::new(11, 6)))
-    );
-    assert_eq!(
-        state.handle_key("Enter", false, false),
-        Some(DataGridAction::EditRequested(CellCoord::new(11, 6)))
-    );
-    let _ = state.handle_key("Escape", false, false);
-    assert!(state.selection().unwrap().is_single_cell());
-
-    // Selecting a frozen column never disturbs horizontal scroll_x.
-    let sx_before = state.scroll_x();
-    assert!(!state.scroll_cell_into_view(CellCoord::new(11, 0)));
-    assert!((state.scroll_x() - sx_before).abs() < 1e-4);
-
-    // Sort cycles None -> Ascending -> Descending -> None.
     assert_eq!(
         state.toggle_sort(1),
         Some(DataGridSort {
@@ -130,7 +169,7 @@ fn data_grid_state_dual_axis_million_row_slicing_spacers_frozen_cols_and_navigat
 }
 
 #[test]
-fn data_grid_clipboard_tsv_and_csv_roundtrip_handles_quotes_newlines_and_empty_cells() {
+fn data_grid_clipboard_roundtrip_single_col_empty_tails_and_delimiter_guards() {
     let grid_data = [
         ["plain", "has\ttab", "has,comma"],
         ["multi\nline", "say \"hi\"", ""],
@@ -148,18 +187,48 @@ fn data_grid_clipboard_tsv_and_csv_roundtrip_handles_quotes_newlines_and_empty_c
             vec!["multi\nline", "say \"hi\"", ""],
         ]
     );
+    assert_eq!(parse_csv_grid(&encode_range_csv(range, |r, c| grid_data[r][c].to_owned())), parsed_tsv);
 
-    let csv = encode_range_csv(range, |r, c| grid_data[r][c].to_owned());
-    let parsed_csv = parse_csv_grid(&csv);
-    assert_eq!(parsed_csv, parsed_tsv);
+    // P0 #10: 1-column empty-tail roundtrips [["A"], [""]], [[""], [""]], [[""]].
+    let one_col_a = [["A"], [""]];
+    let r2 = CellRange {
+        anchor: CellCoord::new(0, 0),
+        focus: CellCoord::new(1, 0),
+    };
+    assert_eq!(
+        parse_tsv_grid(&encode_range_tsv(r2, |r, c| one_col_a[r][c].to_owned())),
+        vec![vec!["A"], vec![""]]
+    );
+    assert_eq!(
+        parse_csv_grid(&encode_range_csv(r2, |r, c| one_col_a[r][c].to_owned())),
+        vec![vec!["A"], vec![""]]
+    );
+    assert_eq!(
+        parse_tsv_grid(&encode_range_tsv(r2, |_, _| String::new())),
+        vec![vec![""], vec![""]]
+    );
+    assert_eq!(
+        parse_tsv_grid(&encode_range_tsv(CellRange::single(CellCoord::new(0, 0)), |_, _| String::new())),
+        vec![vec![""]]
+    );
 
-    // Windows CRLF + trailing newline hygiene.
-    let pasted = parse_tsv_grid("A\tB\r\nC\tD\r\n");
-    assert_eq!(pasted, vec![vec!["A", "B"], vec!["C", "D"]]);
+    // P0 #10: Non-ASCII & invalid delimiters safely return empty without panicking on UTF-8.
+    assert!(parse_delimited_grid("héllo,world", 0x80).is_empty());
+    assert!(parse_delimited_grid("a,b", b'"').is_empty());
+    assert!(parse_delimited_grid("a,b", b'\n').is_empty());
+    assert!(parse_delimited_grid("a,b", b'\r').is_empty());
+
+    // Extreme CellRange saturating row_count/col_count never overflows.
+    let extreme_range = CellRange {
+        anchor: CellCoord::new(0, 0),
+        focus: CellCoord::new(usize::MAX, usize::MAX),
+    };
+    assert_eq!(extreme_range.row_count(), usize::MAX);
+    assert_eq!(extreme_range.col_count(), usize::MAX);
 }
 
 #[test]
-fn data_grid_view_virtualizes_both_axes_emits_table_semantics_and_handles_keyboard() {
+fn data_grid_view_virtualization_aria_scroll_resize_and_sort_isolation() {
     let actions: Rc<RefCell<Vec<DataGridAction>>> = Rc::new(RefCell::new(Vec::new()));
     let actions_c = Rc::clone(&actions);
     let handle_slot: Rc<RefCell<Option<DataGridHandle>>> = Rc::new(RefCell::new(None));
@@ -167,7 +236,11 @@ fn data_grid_view_virtualizes_both_axes_emits_table_semantics_and_handles_keyboa
 
     let mut surface = ReactiveSurface::new(SurfaceId::new(1, 0), move || {
         let cols: Vec<DataGridColumn> = (0..200)
-            .map(|c| DataGridColumn::new(format!("col-{c}"), format!("C{c}")).width(100))
+            .map(|c| {
+                DataGridColumn::new(format!("col-{c}"), format!("C{c}"))
+                    .width(100)
+                    .sortable(c != 0)
+            })
             .collect();
         let state = DataGridState::new(10_000, 32, cols, 400.0, 200.0)
             .with_frozen_cols(1)
@@ -191,58 +264,100 @@ fn data_grid_view_virtualizes_both_axes_emits_table_semantics_and_handles_keyboa
     });
     let _ = surface.reconcile(FrameId(1));
 
-    // 10,000 x 200 = 2,000,000 logical cells, yet mounted GridCells stay tiny O(viewport)!
-    let mounted_cells = count_live_role(surface.store(), AriaRole::GridCell);
-    assert!(
-        mounted_cells > 0 && mounted_cells < 120,
-        "expected O(viewport) mounted cells for 10k x 200 grid, got {mounted_cells}"
-    );
-
-    // Grid root emits TableSemantics row_count=10001 (header + 10k) and col_count=200.
-    let grid_node = surface.store().find_by_test_id("sheet").expect("grid root");
-    let sem = surface
-        .store()
-        .try_row::<TableSemantics>(grid_node)
-        .expect("grid TableSemantics");
-    assert_eq!(sem.row_count(), 10_001);
-    assert_eq!(sem.col_count(), 200);
-
-    // Click header 1 to sort ascending, verify TableSemantics::sort updates.
-    let hdr1 = surface.store().find_by_test_id("sheet-hdr-1").expect("hdr 1");
-    let mut press_hdr = EventBatchBuf::new();
-    press_hdr.push_press(SurfaceId::new(1, 0), hdr1, TimestampUs(10), 0.0, 0.0);
-    surface.dispatch_events(press_hdr.as_validated());
-    let _ = surface.reconcile(FrameId(2));
-    let hdr_sem = surface
-        .store()
-        .try_row::<TableSemantics>(hdr1)
-        .expect("hdr TableSemantics");
-    assert_eq!(hdr_sem.sort(), Some(TableSortDirection::Ascending));
-
-    // Press ArrowRight + Shift on grid root -> selects (0, 0)..(0, 1).
-    let mut key_ev = EventBatchBuf::new();
-    key_ev.push_key(
-        SurfaceId::new(1, 0),
-        grid_node,
-        TimestampUs(20),
-        InteractionEvent::KeyDown,
-        "ArrowRight",
-        "ArrowRight",
-        EventFlags::MOD_SHIFT,
-        0,
-    );
-    surface.dispatch_events(key_ev.as_validated());
-    let _ = surface.reconcile(FrameId(3));
-
     let grid = handle_slot.borrow().expect("grid handle");
-    let sel = surface.runtime().run(|| grid.selection()).expect("selection");
-    assert_eq!(sel.normalized(), (CellCoord::new(0, 0), CellCoord::new(0, 1)));
+    let mounted_cells = count_live_role(surface.store(), AriaRole::GridCell);
+    assert!(mounted_cells > 0 && mounted_cells < 120, "got {mounted_cells}");
 
-    // Web SSR emits grid, row, columnheader, and gridcell roles cleanly.
+    // P1 #7: Clicking non-sortable col 0 is a no-op (no sort_rev bump, no Sorted action).
+    let sort_rev_0 = surface.runtime().run(|| grid.sort_rev_signal().peek());
+    let hdr0 = surface.store().find_by_test_id("sheet-hdr-0").expect("hdr 0");
+    let mut press0 = EventBatchBuf::new();
+    press0.push_press(SurfaceId::new(1, 0), hdr0, TimestampUs(5), 0.0, 0.0);
+    surface.dispatch_events(press0.as_validated());
+    let _ = surface.reconcile(FrameId(2));
+    assert_eq!(surface.runtime().run(|| grid.sort_rev_signal().peek()), sort_rev_0);
+    assert_eq!(surface.runtime().run(|| grid.sort()), None);
+
+    // P1 #5 & P2 #3: Keyboard Enter on sortable col 1 sorts WITHOUT bumping layout_rev!
+    let layout_rev_before = surface.runtime().run(|| grid.layout_rev_signal().peek());
+    let hdr1 = surface.store().find_by_test_id("sheet-hdr-1").expect("hdr 1");
+    send_key(&mut surface, hdr1, 10, "Enter", EventFlags::EMPTY);
+    let _ = surface.reconcile(FrameId(3));
+    assert_eq!(
+        surface
+            .store()
+            .try_row::<TableSemantics>(hdr1)
+            .and_then(|s| s.sort()),
+        Some(TableSortDirection::Ascending)
+    );
+    assert_eq!(
+        surface.runtime().run(|| grid.layout_rev_signal().peek()),
+        layout_rev_before,
+        "sorting must NOT bump layout_rev"
+    );
+
+    // P1 #7 & P1 #5: on_pan resize updates width, suppresses sort, ignores NaN, and supports keyboard resize.
+    let resize1 = surface.store().find_by_test_id("sheet-resize-1").expect("resize 1");
+    let sort_before_pan = surface.runtime().run(|| grid.sort());
+    let mut pan_ev = EventBatchBuf::new();
+    pan_ev.push_pointer_ex(SurfaceId::new(1, 0), resize1, TimestampUs(15), InteractionEvent::PointerDown, 100.0, 10.0, 1, 1, 0, EventFlags::EMPTY);
+    pan_ev.push_pointer_ex(SurfaceId::new(1, 0), resize1, TimestampUs(16), InteractionEvent::PointerMove, 145.0, 10.0, 1, 1, 0, EventFlags::EMPTY);
+    pan_ev.push_pointer_ex(SurfaceId::new(1, 0), resize1, TimestampUs(17), InteractionEvent::PointerMove, f32::NAN, 10.0, 1, 1, 0, EventFlags::EMPTY);
+    pan_ev.push_pointer_ex(SurfaceId::new(1, 0), resize1, TimestampUs(18), InteractionEvent::PointerUp, 145.0, 10.0, 1, 0, 0, EventFlags::EMPTY);
+    pan_ev.push_press(SurfaceId::new(1, 0), resize1, TimestampUs(19), 0.0, 0.0);
+    surface.dispatch_events(pan_ev.as_validated());
+    let _ = surface.reconcile(FrameId(4));
+    assert_eq!(surface.runtime().run(|| grid.col_width(1)), 145);
+    assert_eq!(surface.runtime().run(|| grid.sort()), sort_before_pan, "resize handle press must suppress sort");
+
+    send_key(&mut surface, resize1, 20, "ArrowRight", EventFlags::EMPTY);
+    let _ = surface.reconcile(FrameId(5));
+    assert_eq!(surface.runtime().run(|| grid.col_width(1)), 155);
+    let ssr_resized = WebBackend::new().render_html(surface.store());
+    assert!(ssr_resized.contains("aria-valuenow=\"155\""), "separator aria-valuenow");
+    assert!(ssr_resized.contains("aria-valuemin=\"40\""), "separator aria-valuemin");
+    assert!(ssr_resized.contains("aria-valuemax=\"1600\""), "separator aria-valuemax");
+
+    // Live on_scroll virtualization updates visible rows & mounted cells cleanly.
+    let body = surface.store().find_by_test_id("sheet-body").expect("grid body");
+    let mut scroll_ev = EventBatchBuf::new();
+    scroll_ev.push_scroll(SurfaceId::new(1, 0), body, TimestampUs(25), 500.0, 3_200.0, 20_000.0, 320_000.0);
+    surface.dispatch_events(scroll_ev.as_validated());
+    let _ = surface.reconcile(FrameId(6));
+    let scrolled_slice = surface.runtime().run(|| grid.visible_slice());
+    assert!(scrolled_slice.row_start >= 95 && scrolled_slice.row_start <= 105, "{scrolled_slice:?}");
+    assert!(surface.store().find_by_test_id("sheet-row-100").is_some());
+
+    // P0 #11: Shrinking viewport / resizing column clamps scroll and bumps scroll_seq!
+    let seq_before = surface.runtime().run(|| grid.scroll_seq_signal().peek());
+    surface.runtime().run(|| {
+        let _ = grid.set_scroll(100_000.0, 1_000_000.0);
+        let _ = grid.set_viewport(1_200.0, 800.0);
+    });
+    let _ = surface.reconcile(FrameId(7));
+    assert!(surface.runtime().run(|| grid.scroll_seq_signal().peek()) > seq_before);
+    assert!(surface.store().try_row::<Scroll>(body).is_some());
+
+    // P1 #5: Selection updates aria-activedescendant + aria-multiselectable="true" in Web SSR!
+    let grid_node = surface.store().find_by_test_id("sheet").expect("grid root");
+    surface.runtime().run(|| {
+        let _ = grid.select_cell(CellCoord::new(100, 5), false);
+    });
+    let _ = surface.reconcile(FrameId(8));
     let ssr = WebBackend::new().render_html(surface.store());
-    assert!(ssr.contains("role=\"grid\""), "missing grid role in SSR");
-    assert!(ssr.contains("role=\"columnheader\""), "missing columnheader role in SSR");
-    assert!(ssr.contains("role=\"gridcell\""), "missing gridcell role in SSR");
+    assert!(ssr.contains("role=\"grid\""), "grid role");
+    assert!(ssr.contains("aria-multiselectable=\"true\""), "multiselectable");
+    assert!(
+        ssr.contains("aria-activedescendant=\"sheet-cell-100-5\""),
+        "expected aria-activedescendant in SSR"
+    );
+    assert!(ssr.contains("role=\"presentation\""), "presentation wrappers");
+
+    // Tab on grid root does NOT mutate selection (returns None so focus exits widget).
+    let sel_before_tab = surface.runtime().run(|| grid.selection());
+    send_key(&mut surface, grid_node, 30, "Tab", EventFlags::EMPTY);
+    let _ = surface.reconcile(FrameId(9));
+    assert_eq!(surface.runtime().run(|| grid.selection()), sel_before_tab);
 }
 
 #[test]

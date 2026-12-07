@@ -89,7 +89,8 @@ NvQtNodeWidget::NvQtNodeWidget(QtNodeView* view, QWidget* parent) : QWidget(pare
 void NvQtNodeWidget::set_visual(const BoxVisual& visual, const QRectF& content_box, bool clip_rounded) {
   NodePaint& n = paint_;
   if (visual == n.visual && content_box == n.content_box && clip_rounded == n.clip_rounded) return;
-  const bool mask_changed = clip_rounded != n.clip_rounded || visual.radius != n.visual.radius;
+  const bool mask_changed = clip_rounded != n.clip_rounded || visual.radius != n.visual.radius ||
+                            visual.corner_curve != n.visual.corner_curve || visual.clip_path != n.visual.clip_path;
   n.visual = visual;
   n.content_box = content_box;
   n.clip_rounded = clip_rounded;
@@ -117,9 +118,14 @@ QAccessibleInterface* NvQtNodeWidget::active_descendant_interface() const {
 }
 
 void NvQtNodeWidget::update_mask() {
-  // `overflow: hidden` with rounded corners clips the node's own painting and its children.
-  if (paint_.clip_rounded && paint_.visual.radius > 0.0 && width() > 0 && height() > 0) {
-    setMask(QRegion(rounded_path(QRectF(rect()), paint_.visual.radius).toFillPolygon().toPolygon()));
+  const bool has_clip = paint_.visual.clip_path && paint_.visual.clip_path->active();
+  const bool has_round = paint_.clip_rounded && paint_.visual.radius > 0.0;
+  if ((has_clip || has_round) && width() > 0 && height() > 0) {
+    const QRectF r(rect());
+    QPainterPath p = has_round ? rounded_path(r, paint_.visual.radius, paint_.visual.corner_curve)
+                               : clip_shape_path(r, *paint_.visual.clip_path);
+    if (has_round && has_clip) p = p.intersected(clip_shape_path(r, *paint_.visual.clip_path));
+    setMask(QRegion(p.toFillPolygon().toPolygon()));
   } else {
     clearMask();
   }
@@ -127,7 +133,7 @@ void NvQtNodeWidget::update_mask() {
 
 void NvQtNodeWidget::resizeEvent(QResizeEvent* event) {
   QWidget::resizeEvent(event);
-  if (paint_.clip_rounded) update_mask();
+  if (paint_.clip_rounded || (paint_.visual.clip_path && paint_.visual.clip_path->active())) update_mask();
   if (view_ != nullptr && view_->foreground != nullptr) view_->foreground->setGeometry(rect());
 }
 

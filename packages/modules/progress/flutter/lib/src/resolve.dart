@@ -9,7 +9,8 @@ import 'dart:math' as math;
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_progress_dart/nativeview_progress_dart.dart';
 
-/// Returns `true` when node [index] owns at least one non-`display: none` child.
+/// Returns `true` when node [index] owns at least one non-`display: none`, non-inline,
+/// non-hoisted visual child (matching Android/Compose/Skia `hasVisualChildren`).
 bool progressHasVisualChildren(NvSceneTree tree, int index) {
   final s = tree.s;
   final rawKids = s.children(index);
@@ -17,8 +18,12 @@ bool progressHasVisualChildren(NvSceneTree tree, int index) {
     return false;
   }
   for (var i = 0; i < rawKids.length; i++) {
-    final child = s.indexOf(rawKids[i]);
-    if (child <= 0 || tree.isDisplayNone(child)) {
+    final childId = rawKids[i];
+    final child = s.indexOf(childId);
+    if (child <= 0 ||
+        s.isInline(child) ||
+        tree.isDisplayNone(child) ||
+        s.overlays.topLayerState(childId) == nvTopLayerStateHoisted) {
       continue;
     }
     return true;

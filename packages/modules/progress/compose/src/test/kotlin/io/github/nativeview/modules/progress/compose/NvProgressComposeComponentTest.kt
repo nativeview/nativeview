@@ -140,21 +140,30 @@ class NvProgressComposeComponentTest {
         }
         compose.waitForIdle()
 
-        compose.onNode(
+        compose.onNodeWithTag("prog-timer").assertIsDisplayed().assert(
             SemanticsMatcher.expectValue(
                 SemanticsProperties.ProgressBarRangeInfo,
                 ProgressBarRangeInfo(0.25f, 0f..1f),
             ),
-        ).assertIsDisplayed()
-        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
-        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.50f, 0f..1f))).assertIsDisplayed()
-        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.75f, 0f..1f))).assertIsDisplayed()
+        )
+        compose.onNodeWithTag("prog-indet").assertIsDisplayed()
+            .assert(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))
+        compose.onNodeWithTag("prog-det").assertIsDisplayed()
+            .assert(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.50f, 0f..1f)))
+        compose.onNodeWithTag("prog-cd").assertIsDisplayed()
+            .assert(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.75f, 0f..1f)))
 
         // Advance clock by 800ms to hit next 1 Hz boundary (t = 1026s -> 0.26f).
         nowMs += 800L
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(800))
         compose.waitForIdle()
-        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.26f, 0f..1f))).assertIsDisplayed()
+        compose.onNodeWithTag("prog-timer").assert(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.26f, 0f..1f)))
+
+        // Advance past timerEndS=1100: reaches 1.0f and stops scheduling further ticks cleanly.
+        nowMs = 1_100_000L
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000))
+        compose.waitForIdle()
+        compose.onNodeWithTag("prog-timer").assert(hasProgressBarRangeInfo(ProgressBarRangeInfo(1.0f, 0f..1f)))
 
         // Ancestor-only Typography delta updates inherited color of clean node 4.
         val state = NvSceneState()

@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
@@ -169,11 +170,22 @@ void main() {
       expect(switches[1].value, isFalse);
       expect(switches[2].onChanged, isNull);
       expect(switches[3].onChanged, isNull);
-      expect(find.bySemanticsLabel('Airplane Mode'), findsOneWidget);
+      final semFinder = find.bySemanticsLabel('Airplane Mode');
+      expect(semFinder, findsOneWidget);
+      final semNode = tester.getSemantics(semFinder);
+      expect(
+        semNode.getSemanticsData().hasAction(SemanticsAction.tap),
+        isTrue,
+        reason: 'TalkBack/VoiceOver must be able to activate labeled toggles',
+      );
+      tester.semantics.tap(find.semantics.byLabel('Airplane Mode'));
+      await tester.pump();
 
-      // Tap enabled switches -> dispatches RuntimeEvent.press with center coordinates.
+      // Tap enabled switches -> dispatches RuntimeEvent.press with center coordinates (1 press each).
       await tester.tapAt(const Offset(45, 32));
       await tester.tapAt(const Offset(45, 86));
+      // Tap outer margin inside enabled toggle rect (outside switch thumb) -> 1 press, 0 canvas fallthrough.
+      await tester.tapAt(const Offset(12, 12));
       // Disabled and ancestor-disabled switches absorb hits without falling through to RenderNvCanvas.
       await tester.tapAt(const Offset(45, 140));
       await tester.tapAt(const Offset(45, 198));
@@ -185,15 +197,67 @@ void main() {
     final presses = controller.dispatched
         .where((e) => e.table == InteractionTable.key && e.event == InteractionTable.eventPress)
         .toList();
-    expect(presses.length, 2);
+    expect(presses.length, 4);
     expect(presses[0].nodeId, swOn);
-    expect(presses[0].x, closeTo(45.0, 0.1));
-    expect(presses[0].y, closeTo(32.0, 0.1));
-    expect(presses[1].nodeId, swOff);
+    expect(presses[1].nodeId, swOn);
+    expect(presses[1].x, closeTo(45.0, 0.1));
+    expect(presses[1].y, closeTo(32.0, 0.1));
+    expect(presses[2].nodeId, swOff);
+    expect(presses[3].nodeId, swOn);
     expect(
       controller.rawPointerEvents,
       isEmpty,
-      reason: 'disabled toggles must absorb hits instead of falling through to RenderNvCanvas',
+      reason: 'enabled margin taps and disabled toggles must not fall through to RenderNvCanvas',
+    );
+  });
+
+  testWidgets('NvToggleFlutterOverlay respects Interaction.pointerEvents=none and skips inline children',
+      (tester) async {
+    final b = SceneBuilder();
+    final root = b.node(const Rect.fromLTWH(0, 0, 200, 120));
+    final peNone = b.node(const Rect.fromLTWH(10, 10, 80, 40), parent: root);
+    final withInline = b.node(const Rect.fromLTWH(10, 60, 80, 40), parent: root);
+    b.node(const Rect.fromLTWH(14, 64, 20, 20), parent: withInline, inline: true);
+    b
+      ..pinSlot(_toggleShape, 24)
+      ..bits(_toggleShape, peNone, ToggleTable.checked, 1)
+      ..optBits(interactionShape, peNone, InteractionTable.pointerEvents, NvPointerEvents.none)
+      ..primarySlot(peNone, 24)
+      ..bits(_toggleShape, withInline, ToggleTable.checked, 0)
+      ..primarySlot(withInline, 24);
+
+    final controller = _FakeCanvasController(b.build());
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          width: 200,
+          height: 120,
+          child: NvCanvasView(
+            controller: controller,
+            tablePainters: <NvTablePainter>[NvToggleTablePainter()],
+            overlays: const <NvTableOverlay<NvOverlayNodeSnapshot>>[NvToggleFlutterOverlay()],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byType(Switch), findsNWidgets(2), reason: 'inline child does not suppress Switch overlay');
+    await tester.tapAt(const Offset(50, 30)); // pointer-events: none
+    await tester.pump();
+
+    expect(
+      controller.dispatched.where((e) => e.nodeId == peNone),
+      isEmpty,
+      reason: 'pointer-events: none toggle does not dispatch press',
+    );
+    expect(
+      controller.rawPointerEvents,
+      isNotEmpty,
+      reason: 'pointer-events: none passes pointer hits through to underlying canvas',
     );
   });
 
@@ -261,5 +325,22 @@ void main() {
       chromeOwnedNodes: <int>{t1},
     );
     expect(_countOpaque(rgbaSuppressed), 0, reason: 'ownsBoxChrome skips canvas background/border beneath overlay');
+
+    // Unchecked toggle honors explicit Visual.background as unchecked track color.
+    final b2 = SceneBuilder();
+    final r2 = b2.node(const Rect.fromLTWH(0, 0, 100, 50));
+    final t2 = b2.node(const Rect.fromLTWH(0, 0, 100, 50), parent: r2);
+    b2
+      ..pinSlot(_toggleShape, 24)
+      ..bits(_toggleShape, t2, ToggleTable.checked, 0)
+      ..bits(visualShape, t2, VisualTable.background, packRgba(200, 100, 50))
+      ..primarySlot(t2, 24);
+    final rgba2 = await _renderRgba(b2.tree(), painter, 100, 50);
+    // Right side of unchecked track at (72, 25) matches Visual.background rgb(200, 100, 50).
+    final off = ((25 * 100) + 72) * 4;
+    expect(
+      (rgba2.getUint8(off), rgba2.getUint8(off + 1), rgba2.getUint8(off + 2), rgba2.getUint8(off + 3)),
+      (200, 100, 50, 255),
+    );
   });
 }

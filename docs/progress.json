@@ -1795,15 +1795,15 @@
               {
                 "id": "hero-scroll-animations",
                 "name": "Layout & Shared-Element (Hero) Transitions + Scroll-Driven Animations",
-                "status": "missing",
-                "evidence": "Not yet implemented; tracked in docs/BACKLOG.md.",
-                "edge_cases": "Mid-flight reversal during interactive swipe-back; compositor transforms/opacity without layout thrash."
+                "status": "done",
+                "evidence": "nativeview-physics ScrollTimeline, ViewTimeline, ViewTimelineRange, KeyframeStop, and HeroFlight; nativeview-router HeroStore, HeroRegistry, and Hero view with mid-flight reversal and swipe-back scrubbing; nativeview-motion declarative ScrollAnimations resource and shared evaluator with nativeview-motion-web CSS Scroll-Driven Animations Level 1 (@supports, @property channels, scroll()/view()), nativeview-motion-skia MotionDriver, and nativeview-runtime in-process + C-ABI NvTickHookVtable parity.",
+                "edge_cases": "Mid-flight reversal during interactive swipe-back; compositor transforms/opacity without layout thrash; RTL horizontal scrollers, padding-box viewports, and prefers-reduced-motion."
               },
               {
                 "id": "rich-graphics-primitives",
                 "name": "Rich Graphics Primitives (SVG, Gradients, Shadows, Transforms, Clip/Masks)",
-                "status": "partial",
-                "evidence": "Outer & inset box-shadow (CPU/GPU parity), linear/radial gradients, native vector nv.svg across every host, overflow clip, and Transform2D with inverse hit-testing shipped; custom clip-path/masks remain open.",
+                "status": "done",
+                "evidence": "Outer & inset box-shadow (CPU/GPU parity), linear/radial gradients, native vector nv.svg across every host, Transform2D with inverse hit-testing, CSS overflow: clip, continuous corner curves (border-curve: continuous), flat-resource clip-path (inset/circle/ellipse/polygon) with hit-testing, and scroll fadingEdgeLength masks shipped across Web, Skia, Apple, SwiftUI, Android, Compose, GTK4, Qt 6, Flutter, and Windows.",
                 "edge_cases": "Cached compiled SVG display lists, anti-aliased bezier clipping, GPU-friendly multi-shadows."
               }
             ]
@@ -1977,8 +1977,8 @@
               {
                 "id": "pagination-printing-pdf",
                 "name": "Document Pagination, Native Printing & Vector PDF Export",
-                "status": "planned",
-                "evidence": "Tracked as Flagship / Vision items in docs/BACKLOG.md."
+                "status": "done",
+                "evidence": "Shipped pure-Rust, zero-dependency DocumentSpec/PageSpec pagination engine (A4/Letter/Legal/A5, widow/orphan line control, keep_with_next headings, repeating multi-page table headers, callouts, 2-pass {page}/{total} headers & footers), ISO 32000 / PDF 1.4 vector exporter with verified xref byte-offsets, and interactive PrintPreview component in nativeview-ui across all targets including wasm32."
               }
             ]
           },

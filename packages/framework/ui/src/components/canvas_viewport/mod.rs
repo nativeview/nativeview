@@ -176,22 +176,67 @@ impl InfiniteCanvasHandle {
     }
 }
 
+use state::finite_or;
+
+const DEFAULT_VIEWPORT_WIDTH: f32 = 800.0;
+const DEFAULT_VIEWPORT_HEIGHT: f32 = 600.0;
+
+#[inline]
+fn resolve_viewport_point(
+    cam: CanvasCamera,
+    norm_x: Option<f32>,
+    norm_y: Option<f32>,
+    fallback: CanvasPoint,
+) -> CanvasPoint {
+    match (norm_x, norm_y) {
+        (Some(nx), Some(ny)) if nx.is_finite() && ny.is_finite() => {
+            CanvasPoint::new(nx * cam.viewport_width, ny * cam.viewport_height)
+        }
+        _ => fallback,
+    }
+}
+
+#[inline]
+fn surface_to_viewport(origin: CanvasPoint, x: f32, y: f32) -> CanvasPoint {
+    CanvasPoint::new(x - origin.x, y - origin.y)
+}
+
+/// Pointer-equality wrapper around `Rc<Vec<K>>` so `visible_keys` skips downstream `ForKeyed`
+/// reconciliation and `Vec<K>` cloning whenever the visible key slice is unchanged across frames.
+struct VisibleKeyList<K>(Rc<Vec<K>>);
+
+impl<K> Clone for VisibleKeyList<K> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+impl<K> PartialEq for VisibleKeyList<K> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// Interactive infinite pan/zoom 2D canvas viewport with compositor-only camera transforms and
 /// frustum spatial culling.
 ///
 /// - **Zero layout thrash**: pan and zoom update only the world layer's `Transform2D` fast lane.
 /// - **O(visible) DOM/store nodes**: items outside `visible_world_bounds().expanded(cull_margin)`
-///   are never mounted.
+///   are never mounted; duplicate item keys are deduplicated (first occurrence wins).
+/// - **Item bounds lifecycle**: `render_item` receives the item's mount-time [`CanvasItem::bounds`]
+///   while the positioned item wrapper reactively tracks subsequent `bounds` updates.
 /// - **Input parity**: pointer-captured drag panning ([`PanNodeExt::on_pan`]), wheel/pinch zoom
-///   pinned to the live cursor focal point, and keyboard navigation (`+`/`-`/`0`/`Arrow*`).
+///   pinned to the live viewport-local cursor focal point, and keyboard navigation (`+`/`-`/`0`/`Arrow*`).
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn InfiniteCanvas<K: Clone + Eq + Hash + 'static>(
     items: Prop<Vec<CanvasItem<K>>>,
     #[prop(into)] render_item: CanvasItemRenderer<K>,
     #[prop(optional, strip_option)] controller: Option<InfiniteCanvasHandle>,
-    #[prop(default = 800.0f32)] viewport_width: Prop<f32>,
-    #[prop(default = 600.0f32)] viewport_height: Prop<f32>,
+    #[prop(default)] viewport_width: OptProp<f32>,
+    #[prop(default)] viewport_height: OptProp<f32>,
     #[prop(default = 64.0f32)] cull_margin: Prop<f32>,
     #[prop(default = CanvasWheelBehavior::Zoom)] wheel_behavior: CanvasWheelBehavior,
     #[prop(default = DEFAULT_WHEEL_ZOOM_SENSITIVITY)] wheel_zoom_sensitivity: f32,
@@ -214,17 +259,40 @@ pub fn InfiniteCanvas<K: Clone + Eq + Hash + 'static>(
 
     let handle = match controller {
         Some(existing) => existing,
-        None => use_infinite_canvas(untrack(|| CanvasCamera::new(vp_w.get(), vp_h.get()))),
+        None => use_infinite_canvas(untrack(|| {
+            let w = vp_w
+                .get()
+                .map_or(DEFAULT_VIEWPORT_WIDTH, |v| finite_or(v, DEFAULT_VIEWPORT_WIDTH))
+                .max(1.0);
+            let h = vp_h
+                .get()
+                .map_or(DEFAULT_VIEWPORT_HEIGHT, |v| finite_or(v, DEFAULT_VIEWPORT_HEIGHT))
+                .max(1.0);
+            CanvasCamera::new(w, h)
+        })),
     };
-
-    // Keep camera viewport dimensions synchronized with reactive props.
-    create_effect(move || {
-        let w = vp_w.get();
-        let h = vp_h.get();
-        handle.set_viewport(w, h);
+    let initial_vp = untrack(|| {
+        let cam = handle.camera_untracked();
+        (
+            finite_or(cam.viewport_width, DEFAULT_VIEWPORT_WIDTH).max(1.0),
+            finite_or(cam.viewport_height, DEFAULT_VIEWPORT_HEIGHT).max(1.0),
+        )
     });
 
-    // Build an O(1) key -> index lookup map only when `items` changes (never during pan/zoom).
+    // Keep camera viewport dimensions synchronized only when explicit viewport props are provided,
+    // so an external `controller` retains its configured viewport size when props are omitted.
+    create_effect(move || {
+        let w_opt = vp_w.get();
+        let h_opt = vp_h.get();
+        if w_opt.is_some() || h_opt.is_some() {
+            let cur = handle.camera_untracked();
+            let w = w_opt.map_or(cur.viewport_width, |v| finite_or(v, cur.viewport_width).max(1.0));
+            let h = h_opt.map_or(cur.viewport_height, |v| finite_or(v, cur.viewport_height).max(1.0));
+            handle.set_viewport(w, h);
+        }
+    });
+
+    // Build an O(1) key -> canonical first index map only when `items` changes (never on pan/zoom).
     let item_index = Memo::new(move || {
         items_copy.with(|list| {
             let mut map = HashMap::with_capacity(list.len());
@@ -235,25 +303,45 @@ pub fn InfiniteCanvas<K: Clone + Eq + Hash + 'static>(
         })
     });
 
-    // Reused scratch buffer for zero-allocation frustum culling during camera motion.
+    // Reused scratch buffer + previous visible key slice for zero-churn culling during pan/zoom.
     let scratch_indices = StoredValue::new(Vec::<usize>::new());
+    let prev_visible: StoredValue<Rc<Vec<K>>> = StoredValue::new(Rc::new(Vec::new()));
     let visible_keys = Memo::new(move || {
         let cam = handle.camera();
         let margin = cull_margin.get();
+        let idx_map = item_index.get();
         items_copy.with(|list| {
             scratch_indices.with_mut(|buf| {
                 cam.cull_visible_indices(list, margin, buf);
-                let mut keys = Vec::with_capacity(buf.len());
+                // Deduplicate duplicate keys so every key maps to its canonical first item.
+                buf.retain(|&idx| {
+                    list.get(idx)
+                        .is_some_and(|item| idx_map.get(&item.key).copied() == Some(idx))
+                });
+                let unchanged = prev_visible.with(|prev| {
+                    prev.len() == buf.len()
+                        && prev
+                            .iter()
+                            .zip(buf.iter())
+                            .all(|(k, &idx)| list.get(idx).is_some_and(|item| &item.key == k))
+                });
+                if unchanged {
+                    return VisibleKeyList(prev_visible.with(Rc::clone));
+                }
+                let mut next = Vec::with_capacity(buf.len());
                 for &idx in buf.iter() {
                     if let Some(item) = list.get(idx) {
-                        keys.push(item.key.clone());
+                        next.push(item.key.clone());
                     }
                 }
-                keys
+                let rc = Rc::new(next);
+                prev_visible.set(Rc::clone(&rc));
+                VisibleKeyList(rc)
             })
         })
     });
 
+    let canvas_origin = StoredValue::new(CanvasPoint::new(0.0, 0.0));
     let last_pointer = StoredValue::new(Option::<CanvasPoint>::None);
     let emit_camera = move |cam: CanvasCamera| {
         if let Some(cb) = on_camera_change {
@@ -262,7 +350,7 @@ pub fn InfiniteCanvas<K: Clone + Eq + Hash + 'static>(
     };
 
     let visible_nodes = ForKeyed::new(
-        move || visible_keys.get(),
+        move || (*visible_keys.get().0).clone(),
         move |key: K| {
             let key_for_bounds = key.clone();
             let bounds_memo = Memo::new(move || {
@@ -309,13 +397,29 @@ pub fn InfiniteCanvas<K: Clone + Eq + Hash + 'static>(
         .aria(
             AriaProps::new()
                 .role(AriaRole::Region)
-                .label(OptTextProp::Derived(Box::new(move || Some(a11y_label.get())))),
+                .label(OptTextProp::Derived(Box::new(move || Some(a11y_label.get()))))
+                .hint("Drag to pan, scroll to zoom, arrow keys to pan, + or - to zoom, 0 to reset")
+                .value_text(OptTextProp::Derived(Box::new(move || {
+                    let cam = handle.camera();
+                    let pct = (cam.zoom * 100.0).round() as i32;
+                    Some(Cow::Owned(format!(
+                        "Zoom {pct}%, position ({}, {})",
+                        cam.pan_x.round() as i32,
+                        cam.pan_y.round() as i32,
+                    )))
+                }))),
         )
         .with(with)
         .style(move || {
             let theme = use_theme();
-            let w = vp_w.get().max(1.0);
-            let h = vp_h.get().max(1.0);
+            let w = vp_w
+                .get()
+                .map_or(initial_vp.0, |v| finite_or(v, initial_vp.0))
+                .max(1.0);
+            let h = vp_h
+                .get()
+                .map_or(initial_vp.1, |v| finite_or(v, initial_vp.1))
+                .max(1.0);
             let panning = handle.is_panning();
             let base = TypedStyle::new()
                 .position_relative()
@@ -340,32 +444,29 @@ pub fn InfiniteCanvas<K: Clone + Eq + Hash + 'static>(
         })
         .on_layout(move |cx| {
             let ev = cx.event();
+            let ox = ev.x();
+            let oy = ev.y();
+            if ox.is_finite() && oy.is_finite() {
+                canvas_origin.set(CanvasPoint::new(ox, oy));
+            }
             let w = ev.width();
             let h = ev.height();
-            if w > 0.0 && h > 0.0 {
+            if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 {
                 handle.set_viewport(w, h);
             }
         })
         .on_pointer(InteractionEvent::PointerMove, move |cx| {
             let ev = cx.event();
             let cam = handle.camera_untracked();
-            let pt = match (ev.target_norm_x(), ev.target_norm_y()) {
-                (Some(nx), Some(ny)) => {
-                    CanvasPoint::new(nx * cam.viewport_width, ny * cam.viewport_height)
-                }
-                _ => CanvasPoint::new(ev.x(), ev.y()),
-            };
+            let fallback = surface_to_viewport(canvas_origin.get(), ev.x(), ev.y());
+            let pt = resolve_viewport_point(cam, ev.target_norm_x(), ev.target_norm_y(), fallback);
             last_pointer.set(Some(pt));
         })
         .on_pan(move |ev| match ev.phase {
             PanPhase::Start => {
                 let cam = handle.camera_untracked();
-                let pt = match (ev.norm_x, ev.norm_y) {
-                    (Some(nx), Some(ny)) => {
-                        CanvasPoint::new(nx * cam.viewport_width, ny * cam.viewport_height)
-                    }
-                    _ => CanvasPoint::new(ev.x, ev.y),
-                };
+                let fallback = surface_to_viewport(canvas_origin.get(), ev.x, ev.y);
+                let pt = resolve_viewport_point(cam, ev.norm_x, ev.norm_y, fallback);
                 last_pointer.set(Some(pt));
                 handle.is_panning.set(true);
             }
@@ -374,7 +475,14 @@ pub fn InfiniteCanvas<K: Clone + Eq + Hash + 'static>(
                     emit_camera(handle.camera_untracked());
                 }
             }
-            PanPhase::End | PanPhase::Cancel => {
+            PanPhase::End => {
+                let moved = handle.pan_by(ev.dx, ev.dy);
+                handle.is_panning.set(false);
+                if moved {
+                    emit_camera(handle.camera_untracked());
+                }
+            }
+            PanPhase::Cancel => {
                 handle.is_panning.set(false);
             }
         })
@@ -388,14 +496,11 @@ pub fn InfiniteCanvas<K: Clone + Eq + Hash + 'static>(
                 CanvasWheelBehavior::PanAndPinchZoom => ev.ctrl() || ev.meta(),
             };
             let changed = if should_zoom {
-                let focal = match (ev.target_norm_x(), ev.target_norm_y()) {
-                    (Some(nx), Some(ny)) => {
-                        CanvasPoint::new(nx * cam.viewport_width, ny * cam.viewport_height)
-                    }
-                    _ => last_pointer.get().unwrap_or_else(|| {
-                        CanvasPoint::new(cam.viewport_width * 0.5, cam.viewport_height * 0.5)
-                    }),
-                };
+                let fallback = last_pointer.get().unwrap_or_else(|| {
+                    CanvasPoint::new(cam.viewport_width * 0.5, cam.viewport_height * 0.5)
+                });
+                let focal =
+                    resolve_viewport_point(cam, ev.target_norm_x(), ev.target_norm_y(), fallback);
                 handle.update_camera(|c| {
                     c.zoom_by_wheel(focal.x, focal.y, dy, wheel_zoom_sensitivity)
                 })
@@ -415,8 +520,9 @@ pub fn InfiniteCanvas<K: Clone + Eq + Hash + 'static>(
             let key = ev.key();
             let shift = ev.shift();
             let ctrl_or_meta = ev.ctrl() || ev.meta();
+            let alt = ev.alt();
             let mut next = handle.camera_untracked();
-            let action = next.handle_key(key, shift, ctrl_or_meta);
+            let action = next.handle_key(key, shift, ctrl_or_meta, alt);
             if action != CanvasKeyAction::None {
                 cx.stop_propagation();
                 handle.set_camera(next);

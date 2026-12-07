@@ -4,14 +4,18 @@ use super::state::CellRange;
 
 /// Encodes every cell inside `range` using `delimiter` (`'\t'` for TSV, `','` for CSV), quoting
 /// any cell containing `delimiter`, `'"'`, `'\n'`, or `'\r'` with doubled `""` quotes per RFC 4180.
+///
+/// For single-column selections, an empty cell is emitted as `""` so single-column empty and
+/// empty-tail ranges (such as `[["A"], [""]]` or `[[""], [""]]`) roundtrip losslessly through
+/// [`parse_delimited_grid`].
 pub fn encode_range_delimited(
     range: CellRange,
     delimiter: char,
     mut cell_text: impl FnMut(usize, usize) -> String,
 ) -> String {
     let (start, end) = range.normalized();
-    let rows = end.row - start.row + 1;
-    let cols = end.col - start.col + 1;
+    let rows = (end.row - start.row).saturating_add(1);
+    let cols = (end.col - start.col).saturating_add(1);
     let mut out = String::with_capacity(rows.saturating_mul(cols).saturating_mul(8).min(65_536));
     for r in start.row..=end.row {
         if r > start.row {
@@ -22,7 +26,9 @@ pub fn encode_range_delimited(
                 out.push(delimiter);
             }
             let text = cell_text(r, c);
-            let needs_quote = text.contains(delimiter)
+            let quote_lone_empty = cols == 1 && text.is_empty();
+            let needs_quote = quote_lone_empty
+                || text.contains(delimiter)
                 || text.contains('"')
                 || text.contains('\n')
                 || text.contains('\r');
@@ -65,8 +71,14 @@ pub fn encode_range_csv(
 /// Parses RFC 4180 / spreadsheet clipboard text delimited by ASCII `delimiter` (`b'\t'` or `b','`)
 /// into a 2D row-major `Vec<Vec<String>>`, preserving quoted multiline cells and escaped `""`
 /// quotes while ignoring a single trailing newline (`\n` or `\r\n`).
+///
+/// Returns an empty `Vec` if `input` is empty or `delimiter` is non-ASCII or one of `b'"'`,
+/// `b'\r'`, `b'\n'`.
 pub fn parse_delimited_grid(input: &str, delimiter: u8) -> Vec<Vec<String>> {
-    if input.is_empty() {
+    if input.is_empty()
+        || !delimiter.is_ascii()
+        || matches!(delimiter, b'"' | b'\r' | b'\n')
+    {
         return Vec::new();
     }
     let bytes = input.as_bytes();
@@ -96,11 +108,11 @@ pub fn parse_delimited_grid(input: &str, delimiter: u8) -> Vec<Vec<String>> {
                     i += 1;
                 }
             }
-            if seg_start < i && i <= len && bytes.get(seg_start) != Some(&b'"') {
-                // Only reached on unclosed trailing quote; preserve remaining content safely.
+            if seg_start < i && i <= len {
+                // Only reached on an unclosed trailing quote; preserve remaining content safely.
                 cell.push_str(&input[seg_start..i]);
             }
-            // Skip any unexpected characters up to delimiter/newline.
+            // Skip any unexpected trailing characters up to delimiter/newline.
             while i < len && bytes[i] != delimiter && bytes[i] != b'\n' && bytes[i] != b'\r' {
                 i += 1;
             }

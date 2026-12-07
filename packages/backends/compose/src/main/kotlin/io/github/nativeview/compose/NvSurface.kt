@@ -565,7 +565,7 @@ private fun Modifier.nvBox(box: NvBox, density: Float): Modifier {
     if (!fill && !stroke && !hasOutline && box.radius <= 0f && !box.clipsOverflow && !hasClip) return this
     val shape: Shape = nvCornerShapePx(box.radius, box.continuousCorners, density)
     var m = this
-    if (hasClip) m = m.clip(nvClipPathShape(box.clipPath!!))
+    if (hasClip) m = m.clip(nvClipPathShape(box.clipPath!!, density))
     if (hasOutline) m = m.nvOutline(box)
     if (fill) m = m.background(argb(box.background), shape)
     if (stroke) m = m.border(box.borderWidth.dp, argb(box.borderColor), shape)
@@ -583,7 +583,7 @@ private fun Modifier.nvPaintBox(
     val fill = (box.background ushr 24) != 0
     val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
     val shape: Shape = nvCornerShapePx(box.radius, box.continuousCorners, density)
-    var m = if (box.clipPath?.isActive() == true) this.clip(nvClipPathShape(box.clipPath)) else this
+    var m = if (box.clipPath?.isActive() == true) this.clip(nvClipPathShape(box.clipPath, density)) else this
     m = m.nvOutline(box)
     if (box.radius > 0f) m = m.clip(shape) else if (box.clipsOverflow) m = m.clipToBounds()
     if (fill) m = m.background(argb(box.background), shape)

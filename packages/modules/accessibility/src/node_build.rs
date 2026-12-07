@@ -276,10 +276,9 @@ pub(crate) fn build_a11y_node(
             node.set_multiselectable();
             h.write(&[13]);
         }
-        if a11y.busy() {
-            node.set_busy();
-            h.write(&[14]);
-        }
+        if a11y.busy() { node.set_busy(); h.write(&[14]); }
+        if a11y.read_only() { node.set_read_only(); h.write(&[14, 1]); }
+        if a11y.multiline() && node.role() == Role::TextInput { node.set_role(Role::MultilineTextInput); h.write(&[14, 2]); }
         match a11y.live() {
             None => {}
             Some(AriaLive::Off) => {

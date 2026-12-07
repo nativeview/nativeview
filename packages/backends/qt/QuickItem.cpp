@@ -347,12 +347,14 @@ void NvQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData& 
   if (v.scrollable) {
     scrollers_.insert(&v);
     v.scroll_axes = (node.has_scroll || node.kind == host::NodeKind::Scroll) ? node.scroll.axes
-                    : (node.visual.overflow_x >= NV_OVERFLOW_SCROLL && node.visual.overflow_y >= NV_OVERFLOW_SCROLL)
+                    : (host::is_scrollable_overflow(node.visual.overflow_x) &&
+                       host::is_scrollable_overflow(node.visual.overflow_y))
                         ? NV_SCROLL_AXES_BOTH
-                    : node.visual.overflow_x >= NV_OVERFLOW_SCROLL ? NV_SCROLL_AXES_HORIZONTAL
-                                                                    : NV_SCROLL_AXES_VERTICAL;
+                    : host::is_scrollable_overflow(node.visual.overflow_x) ? NV_SCROLL_AXES_HORIZONTAL
+                                                                           : NV_SCROLL_AXES_VERTICAL;
     v.overscroll_behavior_x = node.scroll.overscroll_behavior_x;
     v.overscroll_behavior_y = node.scroll.overscroll_behavior_y;
+    v.fading_edge_length = node.scroll.fading_edge_length;
     if (node.scroll.requested_seq == 0u) {
       v.last_requested_seq = 0u;
     } else if (node.scroll.requested_seq != v.last_requested_seq) {

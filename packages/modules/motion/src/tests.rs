@@ -447,6 +447,7 @@ fn premultiplied_color_and_style_props_interpolation() {
         border_color: ColorRgba::rgb(100, 100, 100),
         border_width: 1.0,
         border_radius: 4.0,
+        corner_curve: nativeview_tables::CornerCurve::Circular,
         outline_color: ColorRgba::rgb(0, 100, 200),
         outline_width: 0.0,
         outline_offset: -2.0,
@@ -461,6 +462,7 @@ fn premultiplied_color_and_style_props_interpolation() {
         border_color: ColorRgba::rgb(200, 200, 200),
         border_width: 3.0,
         border_radius: 12.0,
+        corner_curve: nativeview_tables::CornerCurve::Continuous,
         outline_color: ColorRgba::rgb(100, 200, 250),
         outline_width: 4.0,
         outline_offset: 2.0,
@@ -471,6 +473,7 @@ fn premultiplied_color_and_style_props_interpolation() {
     };
     let half = lerp_style_props(&from, &to, 0.5);
     assert_eq!(half.background, ColorRgba::rgb(100, 50, 25));
+    assert_eq!(half.corner_curve, nativeview_tables::CornerCurve::Continuous);
     assert!((half.border_radius - 8.0).abs() < 1e-5);
     assert!((half.opacity - 0.6).abs() < 1e-5);
     assert!((half.border_width - 2.0).abs() < 1e-5);
