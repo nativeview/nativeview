@@ -7,6 +7,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+pub mod spans;
 pub mod sync;
 
 use core::fmt::Write as _;
@@ -24,6 +25,9 @@ use nativeview_text_input::{
     TextInputEventBufExt,
 };
 
+pub use spans::{
+    active_spans, render_spans_backdrop_html, resolve_inherited_text_color, write_spans_inline_css,
+};
 pub use sync::{
     web_composition_cancel_on_blur, web_composition_end, web_composition_start,
     web_composition_update, ImeCompositionGuard, InputSyncTracker, IME_PROCESS_KEY_CODE,
@@ -40,6 +44,8 @@ pub struct TextInputWebSystem {
     sync_tracker: Arc<Mutex<InputSyncTracker>>,
     mounted_nodes: Arc<Mutex<HashSet<NodeId>>>,
     ime: Arc<ImeCompositionGuard>,
+    #[cfg(target_arch = "wasm32")]
+    backdrops: Arc<Mutex<spans::SpanBackdropStore>>,
 }
 
 impl TextInputWebSystem {
@@ -118,6 +124,7 @@ impl WebTableSystem for TextInputWebSystem {
     #[inline]
     fn capabilities(&self) -> WebTableCaps {
         WebTableCaps::TAG
+            | WebTableCaps::INLINE_CSS
             | WebTableCaps::SSR_ATTRS
             | WebTableCaps::SSR_TEXT
             | WebTableCaps::REMOVE_NODE
@@ -191,6 +198,15 @@ impl WebTableSystem for TextInputWebSystem {
         }
         if let Some(ml) = ti.max_length() {
             let _ = write!(out, " maxlength=\"{ml}\"");
+        }
+        if spans::active_spans(store, ti).is_some() {
+            write_attr("data-nv-spans", "1", out);
+        }
+    }
+
+    fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+        if let Some(ti) = store.try_row::<TextInput>(node) {
+            spans::write_spans_inline_css(store, node, ti, out);
         }
     }
 
@@ -321,6 +337,27 @@ impl WebTableSystem for TextInputWebSystem {
         sync_attr(ctx, node, "minlength", min_str.as_deref().unwrap_or(""));
         let ml_str = ti.max_length().map(|ml| ml.to_string());
         sync_attr(ctx, node, "maxlength", ml_str.as_deref().unwrap_or(""));
+
+        if spans::active_spans(store, ti).is_some() {
+            ctx.set_attr(node, "data-nv-spans", "1");
+            ctx.request_connected_sync(node);
+        } else {
+            ctx.remove_attr(node, "data-nv-spans");
+            #[cfg(target_arch = "wasm32")]
+            self.backdrops.lock().unwrap_or_else(|e| e.into_inner()).remove(node);
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_connected(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        if let Some(ti) = store.try_row::<TextInput>(node) {
+            self.backdrops
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .sync_node(store, node, el, ti);
+        } else {
+            self.backdrops.lock().unwrap_or_else(|e| e.into_inner()).remove(node);
+        }
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -346,12 +383,16 @@ impl WebTableSystem for TextInputWebSystem {
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
         self.lock_mounted().remove(&node);
         self.lock_sync_tracker().remove(node);
+        #[cfg(target_arch = "wasm32")]
+        self.backdrops.lock().unwrap_or_else(|e| e.into_inner()).remove(node);
     }
 
     fn reset(&self) {
         self.lock_mounted().clear();
         self.lock_sync_tracker().clear();
         self.ime.on_composition_end();
+        #[cfg(target_arch = "wasm32")]
+        self.backdrops.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -379,6 +420,7 @@ impl WebTableSystem for TextInputWebSystem {
             let sync = Arc::clone(&self.sync_tracker);
             let mounted = Arc::clone(&self.mounted_nodes);
             let ime = Arc::clone(&self.ime);
+            let backdrops = Arc::clone(&self.backdrops);
             ctx.on_root("input", false, move |ev| {
                 if ime.should_suppress_input() {
                     return;
@@ -393,6 +435,7 @@ impl WebTableSystem for TextInputWebSystem {
                 }) else {
                     return;
                 };
+                backdrops.lock().unwrap_or_else(|e| e.into_inner()).sync_scroll(*id, target_el);
                 let value = read_dom_control_value(target_el).unwrap_or_default();
                 let changed = sync
                     .lock()
@@ -400,6 +443,29 @@ impl WebTableSystem for TextInputWebSystem {
                     .on_input_event(*id, value, false);
                 if let Some(changed) = changed {
                     sinks.emit(|q, sid, ts| q.push_text_change(sid, *id, ts, &changed));
+                }
+            });
+        }
+
+        // 1b. capture `scroll` listener to keep span backdrops scroll-aligned with `<input>`/`<textarea>`
+        {
+            let r = ctx.root.clone();
+            let sinks = ctx.sinks.clone();
+            let mounted = Arc::clone(&self.mounted_nodes);
+            let backdrops = Arc::clone(&self.backdrops);
+            ctx.on_root("scroll", true, move |ev| {
+                let guard = backdrops.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.is_empty() {
+                    return;
+                }
+                let Some(el) = nativeview_backend_web::target_to_element(ev.target()) else {
+                    return;
+                };
+                let chain = nativeview_backend_web::collect_ancestors(&el, &r);
+                if let Some((id, target_el)) = sinks.find(&chain, |_st, id| {
+                    mounted.lock().unwrap_or_else(|e| e.into_inner()).contains(&id)
+                }) {
+                    guard.sync_scroll(*id, target_el);
                 }
             });
         }

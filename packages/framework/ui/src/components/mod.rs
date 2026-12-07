@@ -150,7 +150,8 @@ pub use native_date_picker::{DatePickerEvent, DatePickerValue, NativeDatePicker}
 pub use native_select::{NativeSelect, SelectEvent, SelectOptionItem, SelectOptions, SelectValue};
 pub use native_switch::{NativeSwitch, ToggleValue};
 pub use text_input::{
-    AutofillHint, InputKind, InputMode, TextInput, TextInputEvent, TextInputValue, TextInputTable,
+    AutofillHint, InputKind, InputMode, TextInput, TextInputEvent, TextInputSpan,
+    TextInputSpanFlags, TextInputSpans, TextInputTable, TextInputValue,
 };
 pub use interactive::{
     active_bg, hover_bg, with_input_states, with_pressable_states, with_subtle_nav_states,

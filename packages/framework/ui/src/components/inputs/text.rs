@@ -11,7 +11,8 @@ use nativeview_tables::tables::{
     AriaAutoComplete, AriaHasPopup, AriaRole, AriaTriState, CursorKind, Display, Interaction,
 };
 pub use nativeview_text_input::{
-    AutofillHint, InputKind, InputMode, TextInput as TextInputTable, TextInputEvent, TextInputValue,
+    AutofillHint, InputKind, InputMode, TextInput as TextInputTable, TextInputEvent, TextInputSpan,
+    TextInputSpanFlags, TextInputSpans, TextInputValue,
 };
 use nativeview_view::{
     component, table_value, AriaProps, EventListener, LeafNode, ModifierList, OptProp,
@@ -31,6 +32,7 @@ use crate::components::interactive::InteractionProps;
 pub fn TextInput(
     #[prop(default)] value: TextProp,
     #[prop(default = 0)] value_gen: Prop<u32>,
+    #[prop(default)] spans: OptProp<TextInputSpans>,
     #[prop(default)] placeholder: OptTextProp,
     #[prop(default)] pattern: OptTextProp,
     #[prop(default = false)] multiline: Prop<bool>,
@@ -75,6 +77,7 @@ pub fn TextInput(
 ) -> impl View {
     let value_copy = value.into_copy();
     let value_gen_copy = value_gen.into_copy();
+    let spans_copy = spans.into_copy();
     let placeholder_copy = placeholder.into_copy();
     let pattern_copy = pattern.into_copy();
     let multiline_copy = multiline.into_copy();
@@ -126,6 +129,7 @@ pub fn TextInput(
             min_length: min_length_copy.get(),
             max_length: max_length_copy.get(),
             value_gen: value_gen_copy.get(),
+            spans: spans_copy.get(),
         }
     }));
 

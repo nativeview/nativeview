@@ -20,6 +20,7 @@ skia-vulkan = ["nativeview-backend-skia/skia-vulkan"]
 skia-d3d = ["nativeview-backend-skia/skia-d3d"]
 
 [dependencies]
+cosmic-text = { workspace = true }
 nativeview-abi = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 nativeview-engine = { workspace = true }

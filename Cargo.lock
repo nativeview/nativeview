@@ -5649,6 +5649,7 @@ version = "0.1.0-rc.1"
 dependencies = [
  "criterion",
  "nativeview-abi",
+ "nativeview-hash",
  "nativeview-store",
  "nativeview-test-support",
  "nativeview-workspace-hack",
@@ -5658,6 +5659,7 @@ dependencies = [
 name = "nativeview-text-input-skia"
 version = "0.1.0-rc.1"
 dependencies = [
+ "cosmic-text",
  "criterion",
  "nativeview-abi",
  "nativeview-backend-skia",

@@ -7,10 +7,11 @@
 #include <string_view>
 
 // Include module header FIRST and core headers SECOND to prove independent compilation without
-// redefinition errors and exact 13-word `nv.text_input` schema layout.
+// redefinition errors and exact 14-word `nv.text_input` schema layout.
 #include <nv/text_input/controlled.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>
 #include <nv/text_input/hints.hpp>
+#include <nv/text_input/spans.hpp>
 #include <nv/text_input/state.hpp>
 #include <nv/text_input/offsets.hpp>
 #include <nv/generated/nv_abi.generated.h>
@@ -26,11 +27,11 @@ namespace {
 using namespace nv::text_input;
 
 void test_generated_constants_and_hints() {
-  static_assert(NV_TABLE_TEXT_INPUT_WORDS == 13u);
+  static_assert(NV_TABLE_TEXT_INPUT_WORDS == 14u);
   static_assert(NV_TABLE_TEXT_INPUT_DENSE == 0);
   static_assert(NV_TABLE_TEXT_INPUT_EVENTS_WORD == 0x00u);
   static_assert(NV_TABLE_TEXT_INPUT_REALIZATION_PRIORITY == 40u);
-  static_assert(NV_TABLE_TEXT_INPUT_DESC.words == 13u);
+  static_assert(NV_TABLE_TEXT_INPUT_DESC.words == 14u);
 
   static_assert(NV_TEXT_INPUT_EVENT_CHANGE == 0);
   static_assert(NV_TEXT_INPUT_EVENT_SUBMIT == 1);
@@ -448,6 +449,31 @@ void test_text_input_state_decoder_and_subtags() {
   assert(text_input_subtag(*reader, 4u, true) == 0u);
 }
 
+void test_spans_wire_decoder() {
+  const uint32_t words[8] = {
+      1u,           // count
+      0x12345678u,  // hash_lo
+      0x9ABCDEF0u,  // hash_hi
+      0u,           // start_byte
+      5u,           // end_byte
+      0xFF00AA22u,  // color_rgba
+      0x80112233u,  // background_rgba
+      700u | ((NV_TEXT_INPUT_SPAN_FLAG_ITALIC | NV_TEXT_INPUT_SPAN_FLAG_UNDERLINE) << 16u),
+  };
+  const std::span<const uint8_t> raw(reinterpret_cast<const uint8_t*>(words), sizeof(words));
+  const auto decoded = decode_text_input_spans(raw);
+  assert(decoded.has_value());
+  assert(decoded->content_hash == 0x9ABCDEF012345678ull);
+  assert(decoded->spans.size() == 1u);
+  assert(decoded->spans[0].start_byte == 0u && decoded->spans[0].end_byte == 5u);
+  assert(decoded->spans[0].font_weight == 700u);
+  assert(decoded->spans[0].italic() && decoded->spans[0].underline());
+  assert(!decoded->spans[0].strikethrough() && !decoded->spans[0].monospace());
+
+  // Truncated buffer is rejected.
+  assert(!decode_text_input_spans(raw.subspan(0u, sizeof(words) - 4u)).has_value());
+}
+
 }  // namespace
 
 int main() {
@@ -459,6 +485,7 @@ int main() {
   test_text_offsets();
   test_controlled_text_lazy_read_and_needs_publish();
   test_text_input_state_decoder_and_subtags();
+  test_spans_wire_decoder();
   std::puts("nv_text_input_cxx_test: ok");
   return 0;
 }

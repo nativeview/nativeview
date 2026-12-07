@@ -61,14 +61,22 @@
 #![warn(missing_docs)]
 
 pub mod hints;
+pub mod spans;
 
 use nativeview_abi::{
     EventBatchBuf, EventEnum, EventFlags, Key64, NodeId, NvAbi, SurfaceId, TimestampUs,
     ValidatedEvent,
 };
-use nativeview_store::{NvTable, Str};
+use nativeview_store::{NvTable, Res, Str};
 
 pub use hints::{AutofillHint, InputKind, InputMode};
+pub use spans::{
+    clamp_span_to_text, TextInputSpan, TextInputSpanFlags, TextInputSpans, TextInputSpansIter,
+    TextInputSpansView, MAX_TEXT_INPUT_SPANS, MAX_TEXT_INPUT_SPAN_FONT_WEIGHT,
+    TEXT_INPUT_SPANS_HEADER_WORDS, TEXT_INPUT_SPANS_POLICY, TEXT_INPUT_SPAN_ENTRY_WORDS,
+    TEXT_INPUT_SPAN_FLAG_ITALIC, TEXT_INPUT_SPAN_FLAG_MONOSPACE,
+    TEXT_INPUT_SPAN_FLAG_STRIKETHROUGH, TEXT_INPUT_SPAN_FLAG_UNDERLINE,
+};
 
 /// Events emitted by the [`TextInput`] table (`nv.text_input`).
 ///
@@ -166,6 +174,10 @@ pub struct TextInput {
     /// force native hosts to reset displayed text even when `value` matches the prior value).
     #[effect(paint)]
     pub value_gen: u32,
+    /// Optional styled attributed-string spans (`nv.res.text_input_spans`), suppressed on
+    /// password fields ([`is_password_input`]).
+    #[effect(paint)]
+    pub spans: Res<TextInputSpans>,
 }
 
 /// Extension helpers for emitting [`TextInputEvent`] records into an [`EventBatchBuf`].
@@ -325,9 +337,9 @@ pub fn effective_multiline(ti: TextInputRef<'_>) -> bool {
 }
 
 const _: () = assert!(TextInput::DESC.key.0 == Key64::of("nv.text_input").0);
-const _: () = assert!(TextInput::DESC.words() == 13);
+const _: () = assert!(TextInput::DESC.words() == 14);
 const _: () = assert!(TextInput::DESC.events_word == 0);
-const _: () = assert!(TextInput::DESC.fields.len() == 13);
+const _: () = assert!(TextInput::DESC.fields.len() == 14);
 const _: () = assert!(
     (TextInput::DESC.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0
 );

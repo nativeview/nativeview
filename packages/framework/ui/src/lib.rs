@@ -232,7 +232,8 @@ pub use components::{
     SelectEvent, SelectOptionItem, SelectOptions, SelectValue, Separator, Slider, SliderEvent, SliderKeyStep, SliderRange, SliderValue, Spacer, SpanIndicator, SplitBound, SplitPane,
     SplitPaneState, Stack, StaticIconPack, Switch, TabList, TabPanel, TabTrigger, Table,
     TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope,
-    TableRow, TabsRoot, TextInput, TextInputEvent, TextInputTable, TextInputValue, TextSpan,
+    TableRow, TabsRoot, TextInput, TextInputEvent, TextInputSpan, TextInputSpanFlags,
+    TextInputSpans, TextInputTable, TextInputValue, TextSpan,
     TextSpanTone, ToggleAction, ToggleValue, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
     TooltipTriggerContext, UiError, UiErrorReport, ZStack,
 };
@@ -386,7 +387,8 @@ pub mod prelude {
         ScaledRow, SelectEvent, SelectOptionItem, SelectOptions, SelectValue, Separator, Slider, SliderEvent, SliderRange, SliderValue, Spacer, SpanIndicator, SplitBound, SplitPane,
         SplitPaneState, Stack, StaticIconPack, Switch, TabList, TabPanel, TabTrigger, Table,
         TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell, TableHeaderScope,
-        TableRow, TabsRoot, TextInput, TextInputEvent, TextInputTable, TextInputValue, TextSpan,
+        TableRow, TabsRoot, TextInput, TextInputEvent, TextInputSpan, TextInputSpanFlags,
+        TextInputSpans, TextInputTable, TextInputValue, TextSpan,
         TextSpanTone, ToggleAction, ToggleValue, Toolbar, ToolbarGroup, ToolbarVariant, TooltipTrigger,
         TooltipTriggerContext, UiError, UiErrorReport, ZStack,
     };

@@ -1,5 +1,5 @@
 // Separate translation unit verifying CORE-FIRST header inclusion order compiles cleanly with
-// `-Wall -Wextra -Werror` and exposes exact 13-word `nv.text_input` schema parity.
+// `-Wall -Wextra -Werror` and exposes exact 14-word `nv.text_input` schema parity.
 #include <cassert>
 
 #include <nv/generated/nv_abi.generated.h>
@@ -8,11 +8,11 @@
 #include <nv/text_input/hints.hpp>
 
 void test_core_first_include_order() {
-  static_assert(NV_TABLE_TEXT_INPUT_WORDS == 13u);
+  static_assert(NV_TABLE_TEXT_INPUT_WORDS == 14u);
   static_assert(NV_TABLE_TEXT_INPUT_DENSE == 0);
   static_assert(NV_TABLE_TEXT_INPUT_EVENTS_WORD == 0x00u);
   static_assert(NV_TABLE_TEXT_INPUT_REALIZATION_PRIORITY == 40u);
-  static_assert(NV_TABLE_TEXT_INPUT_DESC.words == 13u);
+  static_assert(NV_TABLE_TEXT_INPUT_DESC.words == 14u);
   static_assert(NV_TEXT_INPUT_EVENT_CHANGE == 0);
   static_assert(NV_TEXT_INPUT_EVENT_COMPOSITION_END == 4);
   static_assert(NV_TEXT_INPUT_EVENT_SET_COMPOSITION_END == 16u);
@@ -20,5 +20,5 @@ void test_core_first_include_order() {
                 NV_TEXT_INPUT_EVENT_SET_COMPOSITION_END);
   static_assert(nv::text_input::effective_input_mode(NV_INPUT_MODE_TEXT, NV_INPUT_KIND_EMAIL) ==
                 NV_INPUT_MODE_EMAIL);
-  assert(NV_TABLE_TEXT_INPUT_DESC.words == 13u);
+  assert(NV_TABLE_TEXT_INPUT_DESC.words == 14u);
 }

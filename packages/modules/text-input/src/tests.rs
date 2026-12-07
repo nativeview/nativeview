@@ -1,7 +1,7 @@
 use super::*;
 use nativeview_abi::schema::NvEnumSchema;
 use nativeview_abi::{EventId, EventSet, ValidatedEvents};
-use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceId};
 use nativeview_test_support::count_allocs;
 
 nativeview_test_support::install_counting_allocator!();
@@ -10,7 +10,7 @@ nativeview_test_support::install_counting_allocator!();
 fn text_input_table_key_words_defaults_and_roundtrip() {
     assert_eq!(TextInput::DESC.name, "nv.text_input");
     assert_eq!(TextInput::DESC.key, Key64::of("nv.text_input"));
-    assert_eq!(TextInput::DESC.words(), 13);
+    assert_eq!(TextInput::DESC.words(), 14);
     assert_eq!(TextInput::DESC.events_word, 0);
     assert_eq!(TextInput::DESC.realization_priority, 40);
     assert_ne!(
@@ -39,6 +39,7 @@ fn text_input_table_key_words_defaults_and_roundtrip() {
             ("min_length", 9, 10, 17),
             ("max_length", 11, 0, 17),
             ("value_gen", 12, 0, 32),
+            ("spans", 13, 0, 32),
         ]
     );
 
@@ -68,6 +69,7 @@ fn text_input_table_key_words_defaults_and_roundtrip() {
     assert_eq!(def.min_length(), None);
     assert_eq!(def.max_length(), None);
     assert_eq!(def.value_gen(), 0);
+    assert_eq!(def.spans(), ResourceId::NONE);
     assert_eq!(def.listeners(), EventSet::EMPTY);
 
     // Full field + event set round-trip.
@@ -147,6 +149,7 @@ fn text_input_row_write_and_event_batch_roundtrip() {
         min_length: Some(1),
         max_length: Some(64),
         value_gen: 7,
+        spans: None,
     };
     let node = {
         let mut tx = store.tx();
@@ -344,4 +347,176 @@ fn input_kind_mode_and_autofill_roundtrips() {
         }
     }
     assert_eq!(AutofillHint::from_whatwg_token("unknown"), None);
+}
+
+#[test]
+fn text_input_spans_wire_canonicalization_validation_and_utf8_clamping() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_store::FlatResource;
+
+    // Out-of-order + overlapping + empty + over-weight + unknown-flag inputs canonicalize cleanly.
+    let mut spans = TextInputSpans::new();
+    spans.push(
+        TextInputSpan::new(10, 15)
+            .with_color(ColorRgba::rgba(0x11, 0x22, 0x33, 0xFF))
+            .with_font_weight(1200)
+            .italic()
+            .underline(),
+    );
+    spans.push(TextInputSpan::new(5, 5)); // empty -> skipped
+    spans.push(TextInputSpan::new(8, 6)); // reversed -> skipped
+    spans.push(
+        TextInputSpan::new(0, 4)
+            .with_background(ColorRgba::rgba(0xAA, 0xBB, 0xCC, 0x40))
+            .monospace(),
+    );
+    // Overlaps 0..4 -> dropped after canonical sort.
+    spans.push(TextInputSpan::new(2, 6).strikethrough());
+    // Adjacent to 0..4 and before 10..15 -> kept.
+    spans.push(TextInputSpan::new(4, 10).with_font_weight(700).strikethrough());
+
+    assert_eq!(spans.len(), 3);
+    assert_eq!(spans.as_slice()[0].start_byte, 0);
+    assert_eq!(spans.as_slice()[0].end_byte, 4);
+    assert!(spans.as_slice()[0].flags.monospace());
+    assert_eq!(spans.as_slice()[1].start_byte, 4);
+    assert_eq!(spans.as_slice()[1].end_byte, 10);
+    assert_eq!(spans.as_slice()[1].font_weight, 700);
+    assert!(spans.as_slice()[1].flags.strikethrough());
+    assert_eq!(spans.as_slice()[2].start_byte, 10);
+    assert_eq!(spans.as_slice()[2].end_byte, 15);
+    assert_eq!(spans.as_slice()[2].font_weight, MAX_TEXT_INPUT_SPAN_FONT_WEIGHT);
+    assert!(spans.as_slice()[2].flags.italic());
+    assert!(spans.as_slice()[2].flags.underline());
+
+    let mut words = Vec::new();
+    assert!(spans.write_words(&mut words));
+    assert_eq!(
+        words.len(),
+        TEXT_INPUT_SPANS_HEADER_WORDS + 3 * TEXT_INPUT_SPAN_ENTRY_WORDS
+    );
+    assert!(TextInputSpans::validate(&words));
+
+    let view = TextInputSpansView::decode(&words).expect("valid decode");
+    assert_eq!(view.len(), 3);
+    assert!(!view.is_empty());
+    assert_ne!(view.content_hash(), 0);
+    let decoded: Vec<TextInputSpan> = view.iter().collect();
+    assert_eq!(decoded.as_slice(), spans.as_slice());
+
+    // Tampering with hash, payload, count, overlap, font_weight, or unknown flags fails validation.
+    let mut bad_hash = words.clone();
+    bad_hash[1] ^= 1;
+    assert!(TextInputSpansView::decode(&bad_hash).is_none());
+
+    let mut bad_len = words.clone();
+    bad_len.pop();
+    assert!(TextInputSpansView::decode(&bad_len).is_none());
+
+    let mut bad_overlap = words.clone();
+    bad_overlap[TEXT_INPUT_SPANS_HEADER_WORDS + TEXT_INPUT_SPAN_ENTRY_WORDS] = 3; // < prev_end (4)
+    let h = nativeview_hash::xxh64_words(
+        &bad_overlap[TEXT_INPUT_SPANS_HEADER_WORDS..],
+        TextInputSpans::KIND.0,
+    );
+    bad_overlap[1] = h as u32;
+    bad_overlap[2] = (h >> 32) as u32;
+    assert!(TextInputSpansView::decode(&bad_overlap).is_none());
+
+    let mut bad_weight = words.clone();
+    bad_weight[TEXT_INPUT_SPANS_HEADER_WORDS + 4] = 1001;
+    let h = nativeview_hash::xxh64_words(
+        &bad_weight[TEXT_INPUT_SPANS_HEADER_WORDS..],
+        TextInputSpans::KIND.0,
+    );
+    bad_weight[1] = h as u32;
+    bad_weight[2] = (h >> 32) as u32;
+    assert!(TextInputSpansView::decode(&bad_weight).is_none());
+
+    let mut bad_flags = words.clone();
+    bad_flags[TEXT_INPUT_SPANS_HEADER_WORDS + 4] = (1u32 << 16) << 4; // unknown bit 4
+    let h = nativeview_hash::xxh64_words(
+        &bad_flags[TEXT_INPUT_SPANS_HEADER_WORDS..],
+        TextInputSpans::KIND.0,
+    );
+    bad_flags[1] = h as u32;
+    bad_flags[2] = (h >> 32) as u32;
+    assert!(TextInputSpansView::decode(&bad_flags).is_none());
+
+    // MAX_TEXT_INPUT_SPANS cap enforced cleanly.
+    let too_many = TextInputSpans::from_spans(
+        (0..(MAX_TEXT_INPUT_SPANS as u32 + 32)).map(|i| TextInputSpan::new(i * 2, i * 2 + 1)),
+    );
+    assert_eq!(too_many.len(), MAX_TEXT_INPUT_SPANS);
+
+    // UTF-8 char-boundary safe clamping on multibyte emoji & CJK.
+    let sample = "🚀你好a"; // 🚀 = 0..4, 你 = 4..7, 好 = 7..10, a = 10..11
+    assert_eq!(clamp_span_to_text(TextInputSpan::new(0, 4), sample), Some((0, 4)));
+    assert_eq!(clamp_span_to_text(TextInputSpan::new(1, 3), sample), None);
+    assert_eq!(clamp_span_to_text(TextInputSpan::new(1, 7), sample), Some((4, 7)));
+    assert_eq!(clamp_span_to_text(TextInputSpan::new(5, 9), sample), None);
+    assert_eq!(clamp_span_to_text(TextInputSpan::new(7, 999), sample), Some((7, 11)));
+    assert_eq!(clamp_span_to_text(TextInputSpan::new(99, 120), sample), None);
+
+    // NodeStore Res<TextInputSpans> roundtrip.
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<TextInput>(n)
+            .value("Hello **world**")
+            .spans(Some(&spans));
+        tx.commit_into(&mut changes);
+        n
+    };
+    let row = store.try_row::<TextInput>(node).expect("row");
+    assert_ne!(row.spans(), ResourceId::NONE);
+    let stored = store
+        .resource::<TextInputSpans>(row.spans())
+        .expect("stored spans resource");
+    assert_eq!(stored.len(), 3);
+    assert_eq!(stored.content_hash(), view.content_hash());
+}
+
+#[test]
+fn text_input_spans_decode_iter_and_clamp_allocate_zero_times() {
+    use nativeview_abi::ColorRgba;
+    use nativeview_store::FlatResource;
+
+    let mut spans = TextInputSpans::with_capacity(8);
+    spans.push(
+        TextInputSpan::new(0, 4)
+            .with_color(ColorRgba::rgba(37, 99, 235, 255))
+            .with_font_weight(700),
+    );
+    spans.push(
+        TextInputSpan::new(5, 11)
+            .with_background(ColorRgba::rgba(226, 232, 240, 255))
+            .monospace()
+            .italic(),
+    );
+    spans.push(TextInputSpan::new(12, 16).underline().strikethrough());
+
+    let mut words = Vec::new();
+    assert!(spans.write_words(&mut words));
+    let sample = "🚀ab `code` 🎉z";
+
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..128 {
+            let view = TextInputSpansView::decode(&words).expect("valid");
+            let mut acc = view.content_hash();
+            for span in view.iter() {
+                if let Some((s, e)) = clamp_span_to_text(span, sample) {
+                    acc = acc.wrapping_add((s ^ e) as u64);
+                }
+            }
+            std::hint::black_box(acc);
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "TextInputSpansView::decode + iter + clamp_span_to_text must allocate 0 times"
+    );
 }

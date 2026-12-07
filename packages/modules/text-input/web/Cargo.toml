@@ -10,17 +10,23 @@ publish = false
 nativeview-abi = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-store = { workspace = true }
+nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
     "CompositionEvent",
+    "CssStyleDeclaration",
+    "Document",
     "Element",
     "Event",
+    "HtmlElement",
     "HtmlInputElement",
     "HtmlSelectElement",
     "HtmlTextAreaElement",
+    "Node",
+    "Window",
 ] }
 
 [dev-dependencies]
