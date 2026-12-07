@@ -39,7 +39,7 @@
       },
       {
         "id": "app",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "NativeView application shell (ReactiveSurfaceApp, ReactiveRuntimeApp, ReactiveMultiSurfaceApp) wiring ReactiveSurface, DirectHostHandle/DirectEventBus, ReactiveTraitStore, StateSlab hot-reload/persistence, and SharedAtom cross-surface wake fan-out."
       },
@@ -51,13 +51,13 @@
       },
       {
         "id": "codegen",
-        "level": "L2",
-        "disposition": "keep-and-harden",
+        "level": "L3",
+        "disposition": "keep",
         "summary": "Single-source ABI, scene, XXH64, flat-op, nv_policy!, Direct-FFI, and Phase 5 #[batchable] 6-language generator (Rust, C11/C++20, Swift 6, Kotlin/JNI, TypeScript/WASM32, Dart FFI) over Askama templates with automatic packages/modules/*/src/spec.rs discovery and zero serde_json dependency."
       },
       {
         "id": "compositor",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Skia-free, wasm32-clean local-space retained CompositorScene, flat Copy PropertyTrees, ChunkArenas, SceneParagraph, flat DisplayList/PaintOp, static-dispatch CompositorFrameHooks/CompositorPlugins, and zero-alloc CSS 2.1 Appendix E ReplaySink traversal (replay_scene_into) with CountingAlloc 0-alloc guards and Criterion benches."
       },
@@ -90,8 +90,8 @@
       },
       {
         "id": "host-java",
-        "level": "L2",
-        "disposition": "keep-and-harden",
+        "level": "L3",
+        "disposition": "keep",
         "summary": "Static Java/JVM host runtime package (io.github.nativeview:nativeview-host-java): XXH64, canonical SceneReader, NativeRuntime/RuntimeSurface v14 wrappers, NvBinValue, WireCodec, Phase 5 #[batchable] runtime, and JVM test suite."
       },
       {
@@ -102,8 +102,8 @@
       },
       {
         "id": "host-swift",
-        "level": "L2",
-        "disposition": "keep-and-harden",
+        "level": "L3",
+        "disposition": "keep",
         "summary": "Static Swift 6 host runtime package split into NativeViewHost + C-ABI NativeViewHostAbi: XXH64, canonical SceneReader, NvRuntimeApi v14 wrappers, WindowManagerHost, DirectHybridHost, NvBinValue, WireCodec, Phase 5 #[batchable] runtime, and Swift 6 XCTest suite."
       },
       {
@@ -165,7 +165,7 @@
       },
       {
         "id": "resources",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Unified CPU P010 and 3-plane YUV420_888 to BGRA8 video pixel-format conversion, MemoryPressureHub, AssetSource / ResourceDecoder seams with process-wide copy-on-write AssetSourceChain / DecoderChain registries (0-alloc dispatch, re-entrant registration), strict percent-decoding + symlink-contained bounded reads, AsyncResourceState (generation fence + failure backoff) and panic-safe ResourceWorkerPool, CountingAlloc 0-alloc guards, and Criterion benches (image cache and X9 NvImageCache C ABI evicted to standalone packages/modules/image)."
       },
@@ -183,7 +183,7 @@
       },
       {
         "id": "style",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "Framework-agnostic TypedStyle builder, merge/override bitmasks, and NodeStore table emitter shared by nativeview-view syntax with CountingAlloc guards and Criterion benches."
       },
@@ -195,7 +195,7 @@
       },
       {
         "id": "view",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep",
         "summary": "NodeStore-native Push-Pull reactive View tree (ReactiveSurface, zero-VNode fine-grained mounting, ChildGroupTree control flow, TypedStyle/fast-lane modifiers, event dispatch, and Tier-1 hot-reload anchors) with CountingAlloc 0-alloc guards and Criterion benches."
       },
@@ -273,8 +273,8 @@
       },
       {
         "id": "headless",
-        "level": "L2",
-        "disposition": "keep-and-harden",
+        "level": "L3",
+        "disposition": "keep",
         "summary": "HeadlessBackend directly over NodeStore: live StateRules-aware SemanticTree oracle, Taffy Flexbox+Grid layout, pooled CSR hoisting, display: contents, zero-alloc CSS 2.1 StackingPlan + canonical iterative hit walk, InteractionTracker, and prerender_native_frame0."
       },
       {
@@ -297,8 +297,8 @@
       },
       {
         "id": "skia-desktop",
-        "level": "L2",
-        "disposition": "keep-and-harden",
+        "level": "L3",
+        "disposition": "keep",
         "summary": "Module-free reusable winit/GPU/input/event-loop desktop backend extracted from hosts/skia-shell with injectable DesktopHostBridge, A11yWindowAdapter, DebugOverlayHost, and TextExchange seams, drop-order-safe multi-window SurfaceWindow lifecycle, flyout hibernation, GPU context-loss recovery, CountingAlloc 0-alloc guards, and Criterion benches."
       },
       {
@@ -321,8 +321,8 @@
       },
       {
         "id": "web-runtime",
-        "level": "L2",
-        "disposition": "keep-and-harden",
+        "level": "L3",
+        "disposition": "keep",
         "summary": "Module-free reusable browser/SSR/mirror-DOM web runtime extracted from hosts/web-shell with WebAppSession, WebSessionApp, OwnedHostBridge, WebDirectState, WebHostDrainGuard, WakeScheduler, SurfaceRuntimeHooks, WebSurfaceController, multi-window popup sync, NvWireFrame v2 pairing, CountingAlloc 0-alloc guards, and Criterion benches."
       },
       {

@@ -96,7 +96,24 @@ fn multi_module_c11_rust_runtime_parity() {
         let hdr_dir = mod_inc.join("nv").join(stem);
         std::fs::create_dir_all(&hdr_dir).expect("mkdir hdr");
         cpp_out.write_to_dir(&hdr_dir).expect("write c/cpp");
-        let rlib = rustc.build_lib(&dir, crate_name, &rust_dir.join(format!("{crate_name}.generated.rs")));
+        let gen_rs = rust_dir.join(format!("{crate_name}.generated.rs"));
+        let entry_rs = if spec.modules.iter().any(|m| m.contract.is_some()) {
+            let mut src = format!("include!(r#\"{}\"#);\n", gen_rs.display());
+            for m in &spec.modules {
+                if let Some(path) = m.contract.as_deref()
+                    && let Some(ident) = path.strip_prefix("crate::")
+                {
+                    let trait_name = format!("{}Contract", m.name);
+                    src.push_str(&format!("pub struct {ident};\nimpl {trait_name} for {ident} {{}}\n"));
+                }
+            }
+            let wrapper = rust_dir.join("lib.rs");
+            std::fs::write(&wrapper, src).expect("write contract wrapper");
+            wrapper
+        } else {
+            gen_rs
+        };
+        let rlib = rustc.build_lib(&dir, crate_name, &entry_rs);
         rlibs.push((crate_name, rlib));
     }
 

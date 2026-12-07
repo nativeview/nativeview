@@ -255,10 +255,11 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         if let Some(d) = self.patched(store, id, Layout::DIRECTION) {
             return d;
         }
-        store
-            .is_live(id)
-            .then(|| store.row::<Layout>(id).direction())
-            .unwrap_or(Direction::Inherit)
+        if store.is_live(id) {
+            store.row::<Layout>(id).direction()
+        } else {
+            Direction::Inherit
+        }
     }
 
     /// Resolved inherited layout direction (`true` = RTL, `false` = LTR) of `id`, walking
