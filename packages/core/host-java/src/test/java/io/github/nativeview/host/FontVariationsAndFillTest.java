@@ -1,0 +1,153 @@
+package io.github.nativeview.host;
+
+import io.github.nativeview.host.generated.NvTables;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
+/** Unit tests for {@link FontVariations}, {@link BackgroundFill}, and inherited {@code fontVariations}. */
+final class FontVariationsAndFillTest {
+    private FontVariationsAndFillTest() {}
+
+    static void run(Check c) {
+        testFontVariations(c);
+        testBackgroundFill(c);
+        testInheritedFontVariations(c);
+    }
+
+    private static void testFontVariations(Check c) {
+        c.that(FontVariations.parseTag("wght") == FontVariations.TAG_WGHT, "parse wght");
+        c.that(FontVariations.parseTag("wgt") == 0, "short tag rejected");
+        c.that(FontVariations.parseTag("w\u001fht") == 0, "control char tag rejected");
+        c.that(FontVariations.parseTag("w\u007fht") == 0, "DEL tag rejected");
+        c.that(FontVariations.isValidTag(FontVariations.TAG_OPSZ), "opsz valid");
+
+        // Canonical sorting + last-wins deduplication + -0.0 canonicalization.
+        final FontVariations fv = FontVariations.of(
+                new int[] {FontVariations.TAG_WGHT, FontVariations.TAG_OPSZ, FontVariations.TAG_WGHT, FontVariations.TAG_SLNT},
+                new float[] {400f, 24f, 650f, -0.0f});
+        c.eq(fv.size(), 3, "deduped axis count");
+        c.eq(fv.tagAt(0), FontVariations.TAG_OPSZ, "sorted tag[0] = opsz");
+        c.eq(fv.tagAt(1), FontVariations.TAG_SLNT, "sorted tag[1] = slnt");
+        c.eq(fv.tagAt(2), FontVariations.TAG_WGHT, "sorted tag[2] = wght");
+        c.that(fv.valueAt(2) == 650f, "last-wins dedup value");
+        c.that(Float.floatToRawIntBits(fv.valueAt(1)) == 0, "-0.0 canonicalized to +0.0");
+        c.that(fv.valueOf(FontVariations.TAG_WGHT, -1f) == 650f, "binary search hit");
+        c.that(fv.valueOf(FontVariations.TAG_GRAD, -1f) == -1f, "binary search miss");
+        c.eq(fv.toCssString(), "\"opsz\" 24, \"slnt\" 0, \"wght\" 650", "CSS format");
+        c.eq(fv.toAndroidSettings(), "'opsz' 24, 'slnt' 0, 'wght' 650", "Android format");
+        c.eq(FontVariations.EMPTY.toCssString(), "normal", "empty CSS normal");
+        c.that(FontVariations.EMPTY.toAndroidSettings() == null, "empty Android null");
+
+        // Round-trip wire encode/decode.
+        final byte[] wire = fv.encode();
+        final FontVariations decoded = FontVariations.decode(ByteBuffer.wrap(wire));
+        c.that(fv.equals(decoded), "FontVariations wire round-trip");
+        c.that(FontVariations.EMPTY.equals(FontVariations.decode(ByteBuffer.wrap(FontVariations.EMPTY.encode()))),
+                "empty FontVariations wire round-trip");
+
+        // Escaping for quotes and backslashes.
+        final int trickyCss = FontVariations.tag("a\"\\z");
+        final FontVariations cssEsc = FontVariations.of(new int[] {trickyCss}, new float[] {1.5f});
+        c.eq(cssEsc.toCssString(), "\"a\\\"\\\\z\" 1.5", "CSS escaping");
+        final int trickyAndroid = FontVariations.tag("a'\\z");
+        final FontVariations andEsc = FontVariations.of(new int[] {trickyAndroid}, new float[] {2f});
+        c.eq(andEsc.toAndroidSettings(), "'a\\'\\\\z' 2", "Android escaping");
+
+        // Cap at MAX_AXES = 32.
+        final int[] manyTags = new int[35];
+        final float[] manyVals = new float[35];
+        for (int i = 0; i < 35; i++) {
+            manyTags[i] = ((int) 'a' << 24) | ((int) 'a' << 16) | (('a' + (i / 26)) << 8) | ('a' + (i % 26));
+            manyVals[i] = i;
+        }
+        c.eq(FontVariations.of(manyTags, manyVals).size(), FontVariations.MAX_AXES, "capped at 32 axes");
+
+        // Malformed wire rejection: unaligned, truncated, count > 32, -0.0, NaN, Inf, unsorted, dup, non-ASCII.
+        c.that(FontVariations.decode(null) == null, "null rejected");
+        c.that(FontVariations.decode(ByteBuffer.wrap(new byte[] {1, 2, 3})) == null, "unaligned rejected");
+        c.that(FontVariations.decode(words(2, FontVariations.TAG_WGHT, Float.floatToRawIntBits(400f))) == null,
+                "truncated rejected");
+        c.that(FontVariations.decode(words(33)) == null, "count > 32 rejected");
+        c.that(FontVariations.decode(words(1, FontVariations.TAG_SLNT, 0x80000000)) == null, "-0.0 rejected");
+        c.that(FontVariations.decode(words(1, FontVariations.TAG_WGHT, Float.floatToRawIntBits(Float.NaN))) == null,
+                "NaN rejected");
+        c.that(FontVariations.decode(words(1, FontVariations.TAG_WGHT, Float.floatToRawIntBits(Float.POSITIVE_INFINITY))) == null,
+                "Inf rejected");
+        c.that(FontVariations.decode(words(2,
+                FontVariations.TAG_WGHT, Float.floatToRawIntBits(400f),
+                FontVariations.TAG_OPSZ, Float.floatToRawIntBits(16f))) == null,
+                "unsorted rejected");
+        c.that(FontVariations.decode(words(2,
+                FontVariations.TAG_WGHT, Float.floatToRawIntBits(400f),
+                FontVariations.TAG_WGHT, Float.floatToRawIntBits(700f))) == null,
+                "duplicate rejected");
+        c.that(FontVariations.decode(words(1, 0x00616263, Float.floatToRawIntBits(1f))) == null,
+                "non-ASCII tag rejected");
+    }
+
+    private static void testBackgroundFill(Check c) {
+        final BackgroundFill solid = BackgroundFill.solid(0xFF112233);
+        c.that(solid.equals(BackgroundFill.decode(ByteBuffer.wrap(solid.encode()))), "Solid round-trip");
+        c.eq(solid.toSrgbArgb(), Rgba.toArgb(0xFF112233), "Solid toSrgbArgb");
+
+        for (BackgroundFill.ColorSpace cs : BackgroundFill.ColorSpace.values()) {
+            final BackgroundFill ws = BackgroundFill.wideSolid(cs, 0.8f, 0.25f, 0.1f, 0.9f);
+            final BackgroundFill dec = BackgroundFill.decode(ByteBuffer.wrap(ws.encode()));
+            c.that(ws.equals(dec), "WideSolid round-trip " + cs);
+        }
+
+        // Vivid Display P3 red maps to strong red in sRGB ARGB fallback.
+        final BackgroundFill p3Red = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.DISPLAY_P3, 1f, 0f, 0f, 1f);
+        final int p3Argb = p3Red.toSrgbArgb();
+        c.that(((p3Argb >>> 24) & 0xFF) == 255 && ((p3Argb >>> 16) & 0xFF) == 255
+                && ((p3Argb >>> 8) & 0xFF) == 0 && (p3Argb & 0xFF) == 0, "P3 red fallback ARGB");
+        final float[] lin = new float[3];
+        p3Red.toLinearSrgb(lin);
+        c.that(lin[0] > 1.0f && lin[1] < 0f, "P3 red extends outside sRGB gamut in linear sRGB");
+
+        // -0.0 canonicalizes on encode and is rejected on decode.
+        final BackgroundFill negZ = BackgroundFill.wideSolid(BackgroundFill.ColorSpace.SRGB, -0.0f, 0.5f, 0.5f, 1f);
+        c.that(Float.floatToRawIntBits(negZ.r) == 0, "WideSolid -0.0 canonicalized");
+        c.that(BackgroundFill.decode(words(3, 1, 0x80000000, 0, 0, Float.floatToRawIntBits(1f))) == null,
+                "WideSolid raw -0.0 rejected");
+        c.that(BackgroundFill.decode(words(3, 5, 0, 0, 0, Float.floatToRawIntBits(1f))) == null,
+                "WideSolid invalid color_space rejected");
+        c.that(BackgroundFill.decode(words(3, 1, 0, 0, 0, Float.floatToRawIntBits(1.5f))) == null,
+                "WideSolid alpha > 1 rejected");
+        c.that(BackgroundFill.decode(words(3, 1, 0, 0, 0, Float.floatToRawIntBits(-0.1f))) == null,
+                "WideSolid alpha < 0 rejected");
+        c.that(BackgroundFill.decode(words(3, 1, Float.floatToRawIntBits(Float.NaN), 0, 0, Float.floatToRawIntBits(1f))) == null,
+                "WideSolid NaN rejected");
+        c.that(BackgroundFill.decode(words(3, 1, 0, 0, 0)) == null, "WideSolid short length rejected");
+        c.that(BackgroundFill.decode(words(3, 1, 0, 0, 0, Float.floatToRawIntBits(1f), 0)) == null,
+                "WideSolid extra word rejected");
+    }
+
+    private static void testInheritedFontVariations(Check c) {
+        final PackedSceneBuilder b = new PackedSceneBuilder(8, 1L, 0);
+        b.node(2, 1, 0f, 0f, 100f, 100f);
+        b.node(3, 2, 0f, 0f, 100f, 30f);
+        b.node(4, 2, 0f, 30f, 100f, 30f);
+        b.node(5, 4, 0f, 0f, 100f, 30f);
+        final PackedTable ty = b.table(NvTables.Typography.KEY, 0, NvTables.Typography.WORDS, NvTables.Typography.DENSE);
+        ty.set(2, NvTables.Typography.FONT_VARIATIONS, 42);
+        // Node 3 inherits 42; node 4 explicitly resets to 0; node 5 inherits 0 from node 4.
+        ty.set(4, NvTables.Typography.FONT_VARIATIONS, 0);
+
+        final SceneReader s = new SceneReader().attach(b.header(), b.slabs());
+        final SceneSemantics.Tables t = new SceneSemantics.Tables().bind(s);
+        final SceneSemantics.TextStyle st = new SceneSemantics.TextStyle();
+        c.eq(st.resolve(s, t, 2).fontVariations, 42, "node 2 explicit fontVariations = 42");
+        c.eq(st.resolve(s, t, 3).fontVariations, 42, "node 3 inherits fontVariations = 42");
+        c.eq(st.resolve(s, t, 4).fontVariations, 0, "node 4 explicit reset fontVariations = 0");
+        c.eq(st.resolve(s, t, 5).fontVariations, 0, "node 5 inherits reset fontVariations = 0");
+    }
+
+    private static ByteBuffer words(int... ws) {
+        final ByteBuffer b = ByteBuffer.allocate(ws.length * 4).order(ByteOrder.LITTLE_ENDIAN);
+        for (int w : ws) b.putInt(w);
+        b.flip();
+        return b;
+    }
+}

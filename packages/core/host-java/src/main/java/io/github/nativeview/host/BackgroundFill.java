@@ -1,0 +1,269 @@
+package io.github.nativeview.host;
+
+import io.github.nativeview.host.generated.NvTables;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+
+/**
+ * Shared pure-JVM wire codec and CSS Color 4 converter for {@code nv.res.background_fill}
+ * {@code Solid} (tag {@code 0}) and {@code WideSolid} (tag {@code 3}), bit-identical to
+ * {@code nativeview_tables::BackgroundFillRes} and {@code nativeview_tables::wide_color}.
+ */
+public final class BackgroundFill {
+    public static final Key64 KIND = NvTables.Visual.BACKGROUND_FILL_RESOURCE_KIND;
+    public static final int TAG_SOLID = 0;
+    public static final int TAG_LINEAR = 1;
+    public static final int TAG_RADIAL = 2;
+    public static final int TAG_WIDE_SOLID = 3;
+
+    private static final int NEG_ZERO_BITS = 0x80000000;
+
+    // Exact CSS Color 4 D65 matrices (matching packages/core/tables/src/wide_color/mod.rs).
+    private static final double[][] LIN_P3_TO_XYZ = {
+        {0.4865709486482162, 0.26566769316909306, 0.1982172852343625},
+        {0.2289745640697488, 0.6917385218365064, 0.079286914093745},
+        {0.0, 0.04511338185890264, 1.043944368900976},
+    };
+    private static final double[][] LIN_REC2020_TO_XYZ = {
+        {0.6369580483012914, 0.14461690358620832, 0.1688809751641721},
+        {0.2627002120112671, 0.6779980715188708, 0.05930171646986196},
+        {0.0, 0.028072693049087428, 1.060985057710791},
+    };
+    private static final double[][] XYZ_TO_LIN_SRGB = {
+        {3.2409699419045213, -1.5373831775700935, -0.4986107602930033},
+        {-0.9692436362808798, 1.8759675015077206, 0.04155505740717561},
+        {0.05563007969699361, -0.20397695888897657, 1.0569715142428786},
+    };
+
+    /** Supported wide-gamut / HDR color spaces matching {@code nativeview_tables::ColorSpace}. */
+    public enum ColorSpace {
+        SRGB(0, "srgb"),
+        DISPLAY_P3(1, "display-p3"),
+        REC2020(2, "rec2020"),
+        LINEAR_SRGB(3, "srgb-linear"),
+        LINEAR_DISPLAY_P3(4, "display-p3-linear");
+
+        public final int id;
+        public final String cssName;
+
+        ColorSpace(int id, String cssName) {
+            this.id = id;
+            this.cssName = cssName;
+        }
+
+        public static ColorSpace fromId(int raw) {
+            switch (raw) {
+                case 0: return SRGB;
+                case 1: return DISPLAY_P3;
+                case 2: return REC2020;
+                case 3: return LINEAR_SRGB;
+                case 4: return LINEAR_DISPLAY_P3;
+                default: return null;
+            }
+        }
+    }
+
+    public final int tag;
+    public final int solidRgba;
+    public final ColorSpace colorSpace;
+    public final float r;
+    public final float g;
+    public final float b;
+    public final float a;
+
+    private BackgroundFill(int tag, int solidRgba, ColorSpace colorSpace, float r, float g, float b, float a) {
+        this.tag = tag;
+        this.solidRgba = solidRgba;
+        this.colorSpace = colorSpace;
+        this.r = r;
+        this.g = g;
+        this.b = b;
+        this.a = a;
+    }
+
+    /** Constructs a {@code Solid} sRGB RGBA8888 background fill (tag {@code 0}). */
+    public static BackgroundFill solid(int rgba) {
+        return new BackgroundFill(
+                TAG_SOLID, rgba, ColorSpace.SRGB,
+                Rgba.r(rgba) / 255f, Rgba.g(rgba) / 255f, Rgba.b(rgba) / 255f, Rgba.a(rgba) / 255f);
+    }
+
+    /** Constructs a canonical {@code WideSolid} fill (tag {@code 3}), canonicalizing {@code -0.0} to {@code +0.0}. */
+    public static BackgroundFill wideSolid(ColorSpace space, float r, float g, float b, float a) {
+        if (space == null || !Float.isFinite(r) || !Float.isFinite(g)
+                || !Float.isFinite(b) || !Float.isFinite(a) || a < 0f || a > 1f) {
+            throw new IllegalArgumentException("invalid WideSolid color");
+        }
+        return new BackgroundFill(
+                TAG_WIDE_SOLID, 0, space,
+                r == 0f ? 0f : r, g == 0f ? 0f : g, b == 0f ? 0f : b, a == 0f ? 0f : a);
+    }
+
+    public boolean isSolid() { return tag == TAG_SOLID; }
+    public boolean isWideSolid() { return tag == TAG_WIDE_SOLID; }
+    public boolean hasVisibleAlpha() { return tag == TAG_SOLID ? Rgba.a(solidRgba) != 0 : a > 0f; }
+
+    /**
+     * Strictly decodes {@code Solid} (tag {@code 0}) or {@code WideSolid} (tag {@code 3}) from
+     * {@code nv.res.background_fill} little-endian words; returns {@code null} if malformed or
+     * another fill variant.
+     */
+    public static BackgroundFill decode(ByteBuffer raw) {
+        if (raw == null) return null;
+        final ByteBuffer buf = raw.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+        final int rem = buf.remaining();
+        if ((rem & 3) != 0 || rem < 4) return null;
+        final int tag = buf.getInt();
+        if (tag == TAG_SOLID) {
+            return rem == 8 ? solid(buf.getInt()) : null;
+        }
+        if (tag == TAG_WIDE_SOLID) {
+            if (rem != 24) return null;
+            final ColorSpace cs = ColorSpace.fromId(buf.getInt());
+            if (cs == null) return null;
+            final int rb = buf.getInt();
+            final int gb = buf.getInt();
+            final int bb = buf.getInt();
+            final int ab = buf.getInt();
+            if (rb == NEG_ZERO_BITS || gb == NEG_ZERO_BITS || bb == NEG_ZERO_BITS || ab == NEG_ZERO_BITS) {
+                return null;
+            }
+            final float rf = Float.intBitsToFloat(rb);
+            final float gf = Float.intBitsToFloat(gb);
+            final float bf = Float.intBitsToFloat(bb);
+            final float af = Float.intBitsToFloat(ab);
+            if (!Float.isFinite(rf) || !Float.isFinite(gf) || !Float.isFinite(bf)
+                    || !Float.isFinite(af) || af < 0f || af > 1f) {
+                return null;
+            }
+            return new BackgroundFill(TAG_WIDE_SOLID, 0, cs, rf, gf, bf, af);
+        }
+        return null;
+    }
+
+    /** Encodes canonical {@code nv.res.background_fill} little-endian words. */
+    public byte[] encode() {
+        if (tag == TAG_SOLID) {
+            final ByteBuffer buf = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+            buf.putInt(TAG_SOLID).putInt(solidRgba);
+            return buf.array();
+        }
+        final ByteBuffer buf = ByteBuffer.allocate(24).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(TAG_WIDE_SOLID)
+                .putInt(colorSpace.id)
+                .putInt(Float.floatToRawIntBits(r == 0f ? 0f : r))
+                .putInt(Float.floatToRawIntBits(g == 0f ? 0f : g))
+                .putInt(Float.floatToRawIntBits(b == 0f ? 0f : b))
+                .putInt(Float.floatToRawIntBits(a == 0f ? 0f : a));
+        return buf.array();
+    }
+
+    /** Converts {@code (r, g, b)} into extended linear-sRGB (scRGB) into {@code outRgb3} (zero alloc). */
+    public void toLinearSrgb(float[] outRgb3) {
+        final double dr = r, dg = g, db = b;
+        switch (colorSpace) {
+            case SRGB:
+                outRgb3[0] = (float) srgbToLinear(dr);
+                outRgb3[1] = (float) srgbToLinear(dg);
+                outRgb3[2] = (float) srgbToLinear(db);
+                return;
+            case LINEAR_SRGB:
+                outRgb3[0] = r;
+                outRgb3[1] = g;
+                outRgb3[2] = b;
+                return;
+            case DISPLAY_P3:
+                mulXyzToLinSrgb(LIN_P3_TO_XYZ, srgbToLinear(dr), srgbToLinear(dg), srgbToLinear(db), outRgb3);
+                return;
+            case LINEAR_DISPLAY_P3:
+                mulXyzToLinSrgb(LIN_P3_TO_XYZ, dr, dg, db, outRgb3);
+                return;
+            case REC2020:
+                mulXyzToLinSrgb(LIN_REC2020_TO_XYZ, rec2020ToLinear(dr), rec2020ToLinear(dg), rec2020ToLinear(db), outRgb3);
+                return;
+        }
+    }
+
+    /** Converts to 8-bit sRGB {@code ARGB8888} (fallback for API &lt; 26 and non-wide drawables). */
+    public int toSrgbArgb() {
+        if (tag == TAG_SOLID) return Rgba.toArgb(solidRgba);
+        final double sr, sg, sb;
+        if (colorSpace == ColorSpace.SRGB) {
+            sr = r; sg = g; sb = b;
+        } else {
+            final float[] lin = new float[3];
+            toLinearSrgb(lin);
+            sr = linearToSrgb(clamp01(lin[0]));
+            sg = linearToSrgb(clamp01(lin[1]));
+            sb = linearToSrgb(clamp01(lin[2]));
+        }
+        final int a8 = toU8(a);
+        final int r8 = toU8(sr);
+        final int g8 = toU8(sg);
+        final int b8 = toU8(sb);
+        return (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
+    }
+
+    private static void mulXyzToLinSrgb(double[][] toXyz, double lr, double lg, double lb, float[] out) {
+        final double x = toXyz[0][0] * lr + toXyz[0][1] * lg + toXyz[0][2] * lb;
+        final double y = toXyz[1][0] * lr + toXyz[1][1] * lg + toXyz[1][2] * lb;
+        final double z = toXyz[2][0] * lr + toXyz[2][1] * lg + toXyz[2][2] * lb;
+        out[0] = (float) (XYZ_TO_LIN_SRGB[0][0] * x + XYZ_TO_LIN_SRGB[0][1] * y + XYZ_TO_LIN_SRGB[0][2] * z);
+        out[1] = (float) (XYZ_TO_LIN_SRGB[1][0] * x + XYZ_TO_LIN_SRGB[1][1] * y + XYZ_TO_LIN_SRGB[1][2] * z);
+        out[2] = (float) (XYZ_TO_LIN_SRGB[2][0] * x + XYZ_TO_LIN_SRGB[2][1] * y + XYZ_TO_LIN_SRGB[2][2] * z);
+    }
+
+    private static double srgbToLinear(double c) {
+        final double a = Math.abs(c);
+        if (a <= 0.04045) return c / 12.92;
+        return Math.copySign(Math.pow((a + 0.055) / 1.055, 2.4), c);
+    }
+
+    private static double linearToSrgb(double c) {
+        final double a = Math.abs(c);
+        if (a <= 0.0031308) return 12.92 * c;
+        return Math.copySign(1.055 * Math.pow(a, 1.0 / 2.4) - 0.055, c);
+    }
+
+    private static double rec2020ToLinear(double c) {
+        final double alpha = 1.09929682680944;
+        final double beta = 0.018053968510807;
+        final double a = Math.abs(c);
+        if (a < 4.5 * beta) return c / 4.5;
+        return Math.copySign(Math.pow((a + alpha - 1.0) / alpha, 1.0 / 0.45), c);
+    }
+
+    private static double clamp01(double v) {
+        return v <= 0.0 ? 0.0 : (v >= 1.0 ? 1.0 : v);
+    }
+
+    private static int toU8(double v) {
+        return (int) Math.round(clamp01(v) * 255.0);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof BackgroundFill)) return false;
+        final BackgroundFill that = (BackgroundFill) o;
+        if (tag != that.tag) return false;
+        if (tag == TAG_SOLID) return solidRgba == that.solidRgba;
+        return colorSpace == that.colorSpace
+                && Float.floatToRawIntBits(r) == Float.floatToRawIntBits(that.r)
+                && Float.floatToRawIntBits(g) == Float.floatToRawIntBits(that.g)
+                && Float.floatToRawIntBits(b) == Float.floatToRawIntBits(that.b)
+                && Float.floatToRawIntBits(a) == Float.floatToRawIntBits(that.a);
+    }
+
+    @Override
+    public int hashCode() {
+        if (tag == TAG_SOLID) return 31 * tag + solidRgba;
+        int h = tag;
+        h = 31 * h + colorSpace.id;
+        h = 31 * h + Float.floatToRawIntBits(r);
+        h = 31 * h + Float.floatToRawIntBits(g);
+        h = 31 * h + Float.floatToRawIntBits(b);
+        return 31 * h + Float.floatToRawIntBits(a);
+    }
+}

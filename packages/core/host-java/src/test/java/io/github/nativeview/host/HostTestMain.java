@@ -20,6 +20,7 @@ public final class HostTestMain {
         FrameSchedulerTest.run(c);
         MemoryPressureTest.run(c);
         ClipGeometryTest.run(c);
+        FontVariationsAndFillTest.run(c);
         IdlePreallocPlannerTest.run(c);
         System.out.println("host-java: " + c.passed + " checks passed, " + c.failed + " failed");
         if (c.failed != 0) System.exit(1);

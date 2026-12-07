@@ -1,0 +1,258 @@
+package io.github.nativeview.host;
+
+import io.github.nativeview.host.generated.NvTables;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
+
+/**
+ * Shared pure-JVM OpenType variable-font axis settings ({@code nv.res.font_variations}),
+ * bit-identical to {@code nativeview_tables::FontVariations}.
+ *
+ * <p>Wire layout (little-endian {@code u32} words): {@code [count, (tag_be_u32, value_bits)*]}.
+ * Canonical tags are 4 printable ASCII bytes ({@code 0x20..=0x7E}) in strictly ascending unsigned
+ * order, with at most {@link #MAX_AXES} axes and finite non-negative-zero {@code float} values.
+ */
+public final class FontVariations {
+    public static final Key64 KIND = NvTables.Typography.FONT_VARIATIONS_RESOURCE_KIND;
+    public static final int MAX_AXES = 32;
+    public static final FontVariations EMPTY = new FontVariations(new int[0], new float[0]);
+
+    public static final int TAG_WGHT = tag("wght");
+    public static final int TAG_WDTH = tag("wdth");
+    public static final int TAG_SLNT = tag("slnt");
+    public static final int TAG_ITAL = tag("ital");
+    public static final int TAG_OPSZ = tag("opsz");
+    public static final int TAG_GRAD = tag("GRAD");
+
+    private static final int NEG_ZERO_BITS = 0x80000000;
+
+    private final int[] tags;
+    private final float[] values;
+
+    private FontVariations(int[] tags, float[] values) {
+        this.tags = tags;
+        this.values = values;
+    }
+
+    /** True when all four bytes of big-endian FourCC {@code tagBe} are printable ASCII ({@code 0x20..=0x7E}). */
+    public static boolean isValidTag(int tagBe) {
+        final int b0 = (tagBe >>> 24) & 0xFF;
+        final int b1 = (tagBe >>> 16) & 0xFF;
+        final int b2 = (tagBe >>> 8) & 0xFF;
+        final int b3 = tagBe & 0xFF;
+        return b0 >= 0x20 && b0 <= 0x7E
+                && b1 >= 0x20 && b1 <= 0x7E
+                && b2 >= 0x20 && b2 <= 0x7E
+                && b3 >= 0x20 && b3 <= 0x7E;
+    }
+
+    /** Parses a 4-character printable ASCII axis tag into a big-endian FourCC, or {@code 0} if invalid. */
+    public static int parseTag(String ascii4) {
+        if (ascii4 == null || ascii4.length() != 4) return 0;
+        final char c0 = ascii4.charAt(0);
+        final char c1 = ascii4.charAt(1);
+        final char c2 = ascii4.charAt(2);
+        final char c3 = ascii4.charAt(3);
+        if (c0 < 0x20 || c0 > 0x7E || c1 < 0x20 || c1 > 0x7E
+                || c2 < 0x20 || c2 > 0x7E || c3 < 0x20 || c3 > 0x7E) {
+            return 0;
+        }
+        return ((c0 & 0xFF) << 24) | ((c1 & 0xFF) << 16) | ((c2 & 0xFF) << 8) | (c3 & 0xFF);
+    }
+
+    /** Parses a 4-character printable ASCII axis tag into a big-endian FourCC; throws on invalid input. */
+    public static int tag(String ascii4) {
+        final int t = parseTag(ascii4);
+        if (t == 0) throw new IllegalArgumentException("invalid OpenType axis tag: " + ascii4);
+        return t;
+    }
+
+    /** Formats a big-endian FourCC tag as a 4-character ASCII {@link String}. */
+    public static String tagToString(int tagBe) {
+        return new String(new char[] {
+            (char) ((tagBe >>> 24) & 0xFF),
+            (char) ((tagBe >>> 16) & 0xFF),
+            (char) ((tagBe >>> 8) & 0xFF),
+            (char) (tagBe & 0xFF),
+        });
+    }
+
+    /**
+     * Constructs canonical {@link FontVariations} matching {@code FontVariations::from_axes}:
+     * skips invalid tags and non-finite values, canonicalizes {@code -0.0} to {@code +0.0},
+     * deduplicates with last-wins semantics, caps at {@link #MAX_AXES}, and sorts strictly
+     * ascending by unsigned big-endian tag.
+     */
+    public static FontVariations of(int[] rawTags, float[] rawValues) {
+        if (rawTags == null || rawValues == null || rawTags.length != rawValues.length) {
+            throw new IllegalArgumentException("tags and values must be non-null with equal length");
+        }
+        if (rawTags.length == 0) return EMPTY;
+        final int[] bufTags = new int[Math.min(rawTags.length, MAX_AXES)];
+        final float[] bufVals = new float[bufTags.length];
+        int len = 0;
+        for (int i = 0; i < rawTags.length; i++) {
+            final int t = rawTags[i];
+            final float rawV = rawValues[i];
+            if (!isValidTag(t) || !Float.isFinite(rawV)) continue;
+            final float v = rawV == 0f ? 0f : rawV;
+            int found = -1;
+            for (int k = 0; k < len; k++) {
+                if (bufTags[k] == t) { found = k; break; }
+            }
+            if (found >= 0) {
+                bufVals[found] = v;
+            } else if (len < MAX_AXES) {
+                bufTags[len] = t;
+                bufVals[len] = v;
+                len++;
+            }
+        }
+        if (len == 0) return EMPTY;
+        // Insertion sort by unsigned tag (len <= 32, zero allocations).
+        for (int i = 1; i < len; i++) {
+            final int kt = bufTags[i];
+            final float kv = bufVals[i];
+            int j = i - 1;
+            while (j >= 0 && Integer.compareUnsigned(bufTags[j], kt) > 0) {
+                bufTags[j + 1] = bufTags[j];
+                bufVals[j + 1] = bufVals[j];
+                j--;
+            }
+            bufTags[j + 1] = kt;
+            bufVals[j + 1] = kv;
+        }
+        return new FontVariations(
+                len == bufTags.length ? bufTags : Arrays.copyOf(bufTags, len),
+                len == bufVals.length ? bufVals : Arrays.copyOf(bufVals, len));
+    }
+
+    /** Strictly decodes canonical {@code nv.res.font_variations} bytes, or {@code null} if malformed. */
+    public static FontVariations decode(ByteBuffer raw) {
+        if (raw == null) return null;
+        final ByteBuffer b = raw.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+        final int rem = b.remaining();
+        if ((rem & 3) != 0 || rem < 4) return null;
+        final int count = b.getInt();
+        if (count < 0 || count > MAX_AXES || b.remaining() != count * 8) return null;
+        if (count == 0) return EMPTY;
+        final int[] outTags = new int[count];
+        final float[] outVals = new float[count];
+        int prevTag = 0;
+        for (int i = 0; i < count; i++) {
+            final int t = b.getInt();
+            if (!isValidTag(t)) return null;
+            if (i > 0 && Integer.compareUnsigned(t, prevTag) <= 0) return null;
+            prevTag = t;
+            final int bits = b.getInt();
+            if (bits == NEG_ZERO_BITS) return null;
+            final float v = Float.intBitsToFloat(bits);
+            if (!Float.isFinite(v)) return null;
+            outTags[i] = t;
+            outVals[i] = v;
+        }
+        return new FontVariations(outTags, outVals);
+    }
+
+    /** Encodes canonical {@code nv.res.font_variations} little-endian words. */
+    public byte[] encode() {
+        final ByteBuffer b = ByteBuffer.allocate((1 + tags.length * 2) * 4).order(ByteOrder.LITTLE_ENDIAN);
+        b.putInt(tags.length);
+        for (int i = 0; i < tags.length; i++) {
+            final float v = values[i] == 0f ? 0f : values[i];
+            b.putInt(tags[i]);
+            b.putInt(Float.floatToRawIntBits(v));
+        }
+        return b.array();
+    }
+
+    public int size() { return tags.length; }
+    public boolean isEmpty() { return tags.length == 0; }
+    public int tagAt(int index) { return tags[index]; }
+    public float valueAt(int index) { return values[index]; }
+    public String tagStringAt(int index) { return tagToString(tags[index]); }
+
+    /** Looks up {@code tagBe} in O(log n) with zero allocations, or returns {@code defaultValue}. */
+    public float valueOf(int tagBe, float defaultValue) {
+        int lo = 0, hi = tags.length - 1;
+        while (lo <= hi) {
+            final int mid = (lo + hi) >>> 1;
+            final int cmp = Integer.compareUnsigned(tags[mid], tagBe);
+            if (cmp < 0) lo = mid + 1;
+            else if (cmp > 0) hi = mid - 1;
+            else return values[mid];
+        }
+        return defaultValue;
+    }
+
+    /** Formats as CSS {@code font-variation-settings} ({@code "normal"} when empty), escaping {@code \} and {@code "}. */
+    public String toCssString() {
+        if (tags.length == 0) return "normal";
+        return formatAxes('"');
+    }
+
+    /**
+     * Formats for Android {@code TextView.setFontVariationSettings} ({@code 'wght' 650, 'opsz' 24}),
+     * escaping {@code \} and {@code '}; returns {@code null} when empty so Android resets to normal.
+     */
+    public String toAndroidSettings() {
+        if (tags.length == 0) return null;
+        return formatAxes('\'');
+    }
+
+    private String formatAxes(char quote) {
+        final StringBuilder sb = new StringBuilder(tags.length * 14);
+        for (int i = 0; i < tags.length; i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(quote);
+            final int t = tags[i];
+            for (int shift = 24; shift >= 0; shift -= 8) {
+                final char ch = (char) ((t >>> shift) & 0xFF);
+                if (ch == '\\' || ch == quote) sb.append('\\');
+                sb.append(ch);
+            }
+            sb.append(quote).append(' ');
+            appendNumber(sb, values[i]);
+        }
+        return sb.toString();
+    }
+
+    private static void appendNumber(StringBuilder sb, float raw) {
+        final float v = raw == 0f ? 0f : raw;
+        final String s = Float.toString(v);
+        if (s.endsWith(".0")) sb.append(s, 0, s.length() - 2);
+        else sb.append(s);
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof FontVariations)) return false;
+        final FontVariations other = (FontVariations) o;
+        if (tags.length != other.tags.length) return false;
+        for (int i = 0; i < tags.length; i++) {
+            if (tags[i] != other.tags[i]
+                    || Float.floatToRawIntBits(values[i]) != Float.floatToRawIntBits(other.values[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    @Override
+    public int hashCode() {
+        int h = 1;
+        for (int i = 0; i < tags.length; i++) {
+            h = 31 * h + tags[i];
+            h = 31 * h + Float.floatToRawIntBits(values[i]);
+        }
+        return h;
+    }
+
+    @Override
+    public String toString() {
+        return toCssString();
+    }
+}

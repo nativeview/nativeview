@@ -262,8 +262,9 @@ public final class SceneSemantics {
     private static final int FONT_STYLE_BIT = NvTables.Typography.FONT_STYLE.explicitMask();
     private static final int TEXT_ALIGN_BIT = NvTables.Typography.TEXT_ALIGN.explicitMask();
     private static final int USER_SELECT_BIT = NvTables.Typography.USER_SELECT.explicitMask();
+    private static final int FONT_VARIATIONS_BIT = NvTables.Typography.FONT_VARIATIONS.explicitMask();
     private static final int STYLE_FIELDS = COLOR_BIT | FONT_SIZE_BIT | LETTER_SPACING_BIT
-            | FONT_WEIGHT_BIT | FONT_STYLE_BIT | TEXT_ALIGN_BIT | USER_SELECT_BIT;
+            | FONT_WEIGHT_BIT | FONT_STYLE_BIT | TEXT_ALIGN_BIT | USER_SELECT_BIT | FONT_VARIATIONS_BIT;
 
     /** Resolves inherited {@code nv.typography.color} using pre-resolved {@code typo} (or {@link #DEFAULT_COLOR}). */
     public static int resolveInheritedColor(SceneReader scene, TableReader typo, int nodeIndex) {
@@ -289,6 +290,7 @@ public final class SceneSemantics {
         public boolean italic;
         public int align;
         public int userSelect;
+        public int fontVariations;
 
         /**
          * Resolves node {@code index}'s style by walking at most {@code nodeCapacity} ancestors (a
@@ -308,6 +310,7 @@ public final class SceneSemantics {
             italic = false;
             align = NvTables.Values.TextAlign.START;
             userSelect = NvTables.Values.UserSelect.AUTO;
+            fontVariations = 0;
             if (s == null || index <= 0) return this;
             int pending = STYLE_FIELDS;
             for (int i = index, steps = 0; ty != null && i > 0 && pending != 0 && steps < s.nodeCapacity(); steps++) {
@@ -334,6 +337,7 @@ public final class SceneSemantics {
                     }
                     if ((set & TEXT_ALIGN_BIT) != 0) align = ty.u32(r, NvTables.Typography.TEXT_ALIGN);
                     if ((set & USER_SELECT_BIT) != 0) userSelect = ty.u32(r, NvTables.Typography.USER_SELECT);
+                    if ((set & FONT_VARIATIONS_BIT) != 0) fontVariations = ty.u32(r, NvTables.Typography.FONT_VARIATIONS);
                     pending &= ~set;
                 }
                 final int parent = s.parent(i);
