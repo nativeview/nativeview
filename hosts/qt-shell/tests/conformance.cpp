@@ -120,7 +120,7 @@ class QtProbe final : public conf::Probe {
     spin();
   }
 
-  uint32_t focused() override { return node_at(QApplication::focusWidget()); }
+  uint32_t focused() override { return node_at(widget_->focusWidget()); }
 
   std::vector<uint32_t> take_close_events() override { return app_.take_close_events(); }
 
@@ -128,7 +128,7 @@ class QtProbe final : public conf::Probe {
     QWidget* w = widget_->nativeWidgetForNodeId(node);
     if (w == nullptr) return;
     auto* area = qobject_cast<QScrollArea*>(w);
-    if (area == nullptr) area = w->findChild<QScrollArea*>();
+    if (area == nullptr) area = w->findChild<QScrollArea*>(QString(), Qt::FindDirectChildrenOnly);
     if (area == nullptr) return;
     if (QScrollBar* h = area->horizontalScrollBar()) h->setValue(h->value() + static_cast<int>(dx));
     if (QScrollBar* v = area->verticalScrollBar()) v->setValue(v->value() + static_cast<int>(dy));
@@ -139,7 +139,7 @@ class QtProbe final : public conf::Probe {
     QWidget* w = widget_->nativeWidgetForNodeId(node);
     if (w == nullptr) return std::nullopt;
     auto* area = qobject_cast<QScrollArea*>(w);
-    if (area == nullptr) area = w->findChild<QScrollArea*>();
+    if (area == nullptr) area = w->findChild<QScrollArea*>(QString(), Qt::FindDirectChildrenOnly);
     if (area == nullptr) return std::nullopt;
     const float sx = area->horizontalScrollBar() ? float(area->horizontalScrollBar()->value()) : 0.0f;
     const float sy = area->verticalScrollBar() ? float(area->verticalScrollBar()->value()) : 0.0f;

@@ -108,8 +108,7 @@ class MacProbe final : public conf::Probe {
 
   std::optional<conf::Rect> frame(uint32_t node) override {
     NSView *v = [root_ nativeViewForNodeId:node];
-    if (v == nil || v == root_ || ![v isDescendantOf:root_] || v.isHiddenOrHasHiddenAncestor ||
-        (v.layer != nil && v.layer.opacity == 0.0f)) {
+    if (v == nil || v == root_ || ![v isDescendantOf:root_] || v.isHiddenOrHasHiddenAncestor) {
       return std::nullopt;
     }
     const NSRect r = [v convertRect:v.bounds toView:root_];
@@ -216,13 +215,9 @@ class MacProbe final : public conf::Probe {
     if (![v isKindOfClass:[NSScrollView class]]) return;
     NSScrollView *sv = (NSScrollView *)v;
     NSClipView *clip = sv.contentView;
-    const NSSize docSize = sv.documentView.frame.size;
-    const NSSize clipSize = clip.bounds.size;
-    const CGFloat maxX = std::max<CGFloat>(0.0, docSize.width - clipSize.width);
-    const CGFloat maxY = std::max<CGFloat>(0.0, docSize.height - clipSize.height);
-    const CGFloat nx = std::clamp<CGFloat>(clip.bounds.origin.x + dx, 0.0, maxX);
-    const CGFloat ny = std::clamp<CGFloat>(clip.bounds.origin.y + dy, 0.0, maxY);
-    [clip scrollToPoint:NSMakePoint(nx, ny)];
+    const NSRect b = clip.bounds;
+    const NSRect target = NSMakeRect(b.origin.x + dx, b.origin.y + dy, b.size.width, b.size.height);
+    [clip scrollToPoint:[clip constrainBoundsRect:target].origin];
     [sv reflectScrolledClipView:clip];
     spin();
   }

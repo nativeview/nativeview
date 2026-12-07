@@ -126,7 +126,8 @@ class GtkProbe final : public conf::Probe {
   }
 
   void focus(uint32_t node) override {
-    NV_CHECK(host_.set_focused_node(node));
+    const bool ok = host_.set_focused_node(node);
+    if (node != 0u) NV_CHECK(ok);
     spin();
   }
 

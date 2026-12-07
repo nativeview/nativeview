@@ -269,7 +269,12 @@ export async function runHostConformanceWebSuite({ cdp, evalJs }) {
       },
 
       async takeCloseEvents() {
-        await evalJs(cdp, `new Promise((resolve) => setTimeout(resolve, 25))`);
+        // Chromium dispatches `<dialog>` `close` / `[popover]` `toggle` on the next animation frame.
+        await cdp.send("Page.bringToFront");
+        await evalJs(
+          cdp,
+          `new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))`
+        );
         return evalJs(cdp, `Array.from(window.__nvConfProbe.take_close_events())`);
       },
 

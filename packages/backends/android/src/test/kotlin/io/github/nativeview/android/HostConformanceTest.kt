@@ -51,6 +51,8 @@ class HostConformanceTest {
     private class ConformanceSurfaceBackend(val host: FakeFrameHost) : NvAndroidViewSurface.SurfaceBackend {
         var activeFrameListener: NvAndroidViewSurface.SurfaceBackend.FrameListener? = null
         var pressHitOverride: ((Float, Float) -> Long)? = null
+        var focusTraverseOverride: ((Int, Int, Int, IntArray, IntArray) -> Int)? = null
+        var inFrame: Boolean = false
 
         override fun setFrameListener(listener: NvAndroidViewSurface.SurfaceBackend.FrameListener?) {
             activeFrameListener = listener
@@ -79,6 +81,13 @@ class HostConformanceTest {
         override fun dispatchesSynchronously(): Boolean = host.dispatchesSynchronously()
         override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = host.scrollBy(nodeId, dx, dy)
         override fun pressHit(x: Float, y: Float): Long = pressHitOverride?.invoke(x, y) ?: host.pressHit(x, y)
+        override fun focusTraverse(
+            currentFocused: Int, direction: Int, flags: Int, outTarget: IntArray, outFlags: IntArray,
+        ): Int {
+            if (inFrame) return NvRuntimeAbi.STATUS_BUSY
+            return focusTraverseOverride?.invoke(currentFocused, direction, flags, outTarget, outFlags)
+                ?: NvRuntimeAbi.STATUS_UNSUPPORTED
+        }
         override fun resource(id: Int): ByteBuffer? = host.resource(id)
         override fun resourceKind() = host.resourceKind()
     }
@@ -98,15 +107,38 @@ class HostConformanceTest {
 
         init {
             backend.pressHitOverride = { hx, hy -> hit(hx, hy).toLong() and 0xFFFFFFFFL }
+            backend.focusTraverseOverride = { _, _, _, outTarget, outFlags ->
+                outTarget[0] = io.github.nativeview.host.OverlayFocusRestore.firstFocusableInActiveLayer(reader)
+                outFlags[0] = 0
+                NvRuntimeAbi.STATUS_OK
+            }
         }
 
-        private fun drainRings() {
+        private fun drainRings(
+            closeTarget: Int = 0,
+            expectedKeyNode: Int = 0,
+            keyDownConsumed: Boolean = false,
+        ) {
             for (ring in host.rings) {
                 for (i in 0 until ring.count()) {
                     val tbl = ring.table(i)
                     if (tbl == NvAbi.TABLE_INTERACTION) {
-                        interactionEvents.add(ring.node(i))
-                        interactionEvents.add(ring.event(i))
+                        val ev = ring.event(i)
+                        val nodeId = ring.node(i)
+                        interactionEvents.add(nodeId)
+                        interactionEvents.add(ev)
+                        // Honest close-request check: only route a close event when the real NV0V
+                        // wire batch actually carried a non-repeat close-request KeyDown to the
+                        // focused node AND the host consumed the press while closeTarget != 0.
+                        if (ev == NvAbi.INTERACTION_EVENT_KEY_DOWN
+                            && closeTarget != 0
+                            && keyDownConsumed
+                            && nodeId == expectedKeyNode
+                            && (ring.flags(i) and NvAbi.EVENT_FLAG_MOD_REPEAT) == 0
+                            && io.github.nativeview.host.generated.NvSceneFacts.isCloseRequestKey(ring.key(i))
+                        ) {
+                            closeEvents.add(closeTarget)
+                        }
                     } else if (tbl == NvAbi.TABLE_CUSTOM && ring.customName(i) == "close") {
                         closeEvents.add(ring.node(i))
                     }
@@ -121,8 +153,14 @@ class HostConformanceTest {
 
         override fun deliverFrame(c: HostConformance.Case, index: Int) {
             c.attachPacked(index, reader)
-            backend.activeFrameListener?.onFrame(reader, backend)
+            backend.inFrame = true
+            try {
+                backend.activeFrameListener?.onFrame(reader, backend)
+            } finally {
+                backend.inFrame = false
+            }
             relayout()
+            backend.activeFrameListener?.afterFrame(backend)
         }
 
         private fun relayout() {
@@ -208,17 +246,20 @@ class HostConformanceTest {
 
         override fun key(node: Int, key: String) {
             if (!renderer.focusNode(node)) return
+            drainRings()
             val keyCode = keyCodeFor(key)
             val meta = if (key.length == 1 && key[0].isUpperCase()) KeyEvent.META_SHIFT_ON else 0
             val closeTargetBefore = renderer.closeTarget()
+            val focusedBefore = renderer.nodeIdOf(surface.findFocus())
             val down = KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, keyCode, 0, meta)
             val up = KeyEvent(0L, 0L, KeyEvent.ACTION_UP, keyCode, 0, meta)
             val consumed = surface.dispatchKeyEvent(down)
             surface.dispatchKeyEvent(up)
-            drainRings()
-            if (key == "Escape" && consumed && closeTargetBefore != 0) {
-                closeEvents.add(closeTargetBefore)
-            }
+            drainRings(
+                closeTarget = closeTargetBefore,
+                expectedKeyNode = focusedBefore,
+                keyDownConsumed = consumed,
+            )
         }
 
         override fun takeEvents(): IntArray {
@@ -273,19 +314,7 @@ class HostConformanceTest {
 
         override fun scroll(node: Int, dx: Float, dy: Float) {
             val v = renderer.viewOf(node) ?: return
-            if (v is ScrollView) {
-                val child = if (v.childCount > 0) v.getChildAt(0) else null
-                val maxY = if (child != null) (child.height - v.height).coerceAtLeast(0) else 0
-                val ny = (v.scrollY + dy.toInt()).coerceIn(0, maxY)
-                v.scrollTo(0, ny)
-            } else if (v is HorizontalScrollView) {
-                val child = if (v.childCount > 0) v.getChildAt(0) else null
-                val maxX = if (child != null) (child.width - v.width).coerceAtLeast(0) else 0
-                val nx = (v.scrollX + dx.toInt()).coerceIn(0, maxX)
-                v.scrollTo(nx, 0)
-            } else {
-                v.scrollBy(dx.toInt(), dy.toInt())
-            }
+            v.scrollTo(v.scrollX + dx.toInt(), v.scrollY + dy.toInt())
         }
 
         override fun scrollOffset(node: Int): FloatArray? {

@@ -69,7 +69,6 @@ impl NvWebConformanceProbe {
 
     /// Drains received custom `"close"` events as raw node ids in order.
     pub fn take_close_events(&mut self) -> Vec<u32> {
-        self.replica.backend().flush_native_changes();
         self.drain_into_queues();
         std::mem::take(&mut self.close_events)
     }
