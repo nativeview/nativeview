@@ -102,10 +102,23 @@ class QtProbe final : public conf::Probe {
     if (iface == nullptr || iface->state().invisible) return std::nullopt;
     const std::string label = iface->text(QAccessible::Name).toStdString();
     const QAccessible::Role role = iface->role();
-    for (uint32_t aria = 0u; aria < 256u && role != QAccessible::Grouping; ++aria) {
-      if (qt_role(static_cast<uint8_t>(aria)) == role) return conf::A11y{static_cast<uint8_t>(aria), label};
+    const QAccessible::State st = iface->state();
+    std::optional<uint8_t> checked;
+    if (st.checkable) {
+      checked = st.checkStateMixed ? NV_ARIA_TRI_STATE_MIXED
+                                   : st.checked ? NV_ARIA_TRI_STATE_TRUE : NV_ARIA_TRI_STATE_FALSE;
     }
-    return conf::A11y{0xFFu, label};
+    std::optional<float> value_now;
+    if (auto* vi = iface->valueInterface()) {
+      const QVariant cur = vi->currentValue();
+      if (cur.isValid() && !cur.isNull()) value_now = cur.toFloat();
+    }
+    for (uint32_t aria = 0u; aria < 256u && role != QAccessible::Grouping; ++aria) {
+      if (qt_role(static_cast<uint8_t>(aria)) == role) {
+        return conf::A11y{static_cast<uint8_t>(aria), label, checked, value_now};
+      }
+    }
+    return conf::A11y{0xFFu, label, checked, value_now};
   }
 
   std::optional<uint32_t> pixel(float x, float y) override {

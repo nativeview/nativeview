@@ -303,7 +303,13 @@ void notify_semantics_change(QAccessibleInterface* target, const NodeSemantics& 
   };
   if (before.label != after.label) post(QAccessible::NameChanged);
   if (before.hint != after.hint) post(QAccessible::DescriptionChanged);
-  if (accessible_value(before) != accessible_value(after)) post(QAccessible::ValueChanged);
+  if (accessible_value(before) != accessible_value(after)) {
+    const QVariant val = std::isfinite(after.value_now)
+        ? QVariant(static_cast<double>(after.value_now))
+        : QVariant(accessible_value(after));
+    QAccessibleValueChangeEvent ev(target, val);
+    QAccessible::updateAccessibility(&ev);
+  }
   const QAccessible::State a = accessible_state(before);
   const QAccessible::State b = accessible_state(after);
   QAccessible::State changed;

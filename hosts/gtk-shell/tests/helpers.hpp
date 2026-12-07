@@ -43,17 +43,29 @@ inline int request_height(GtkWidget* w) {
   return height;
 }
 
-/// Position of a `GtkFixed` child (its translation transform or `NvGtkPaintFixed` local rect).
-inline std::pair<float, float> child_position(GtkWidget* fixed, GtkWidget* child) {
-  if (GTK_IS_FIXED_LAYOUT(gtk_widget_get_layout_manager(fixed))) {
-    float x = 0.0f;
-    float y = 0.0f;
-    gsk_transform_to_translate(gtk_fixed_get_child_transform(GTK_FIXED(fixed), child), &x, &y);
-    return {x, y};
+/// Position of a child widget relative to `parent` via GTK4's real `gtk_widget_compute_point`.
+inline std::pair<float, float> child_position(GtkWidget* parent, GtkWidget* child) {
+  if (parent == nullptr || child == nullptr) return {0.0f, 0.0f};
+  graphene_point_t zero = GRAPHENE_POINT_INIT(0.0f, 0.0f);
+  graphene_point_t out{};
+  if (gtk_widget_get_root(parent) == nullptr) {
+    if (GTK_IS_FIXED(parent)) {
+      float x = 0.0f;
+      float y = 0.0f;
+      if (GskTransform* tr = gtk_fixed_get_child_transform(GTK_FIXED(parent), child)) {
+        gsk_transform_to_translate(tr, &x, &y);
+        return {x, y};
+      }
+    }
+    int rw = -1;
+    int rh = -1;
+    gtk_widget_get_size_request(parent, &rw, &rh);
+    gtk_widget_allocate(parent, std::max(1, rw), std::max(1, rh), -1, nullptr);
   }
-  const auto* v = gtk_internal::view_at_or_above(child);
-  return v != nullptr && v->widget == child ? std::pair<float, float>{v->local.x, v->local.y}
-                                            : std::pair<float, float>{0.0f, 0.0f};
+  if (gtk_widget_compute_point(child, parent, &zero, &out)) {
+    return {out.x, out.y};
+  }
+  return {0.0f, 0.0f};
 }
 
 /// Shows `host` in a toplevel and spins the main loop until it is allocated (bounded).

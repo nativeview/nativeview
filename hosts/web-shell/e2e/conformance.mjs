@@ -228,7 +228,19 @@ export async function runHostConformanceWebSuite({ cdp, evalJs }) {
             `window.__nvWasmMod.nv_conformance_parse_aria_role(${JSON.stringify(roleStr)})`
           );
           if (role < 0) return null;
-          return { role, label };
+          const props = Array.isArray(axNode.properties) ? axNode.properties : [];
+          let checked = -1;
+          const chkProp = props.find((p) => p.name === "checked")?.value?.value;
+          if (chkProp === "true" || chkProp === true) checked = 1;
+          else if (chkProp === "mixed") checked = 2;
+          else if (chkProp === "false" || chkProp === false) checked = 0;
+          let valueNow = null;
+          const valProp = props.find((p) => p.name === "valuenow")?.value?.value ?? axNode.value?.value;
+          if (valProp != null && valProp !== "") {
+            const parsed = Number(valProp);
+            if (Number.isFinite(parsed)) valueNow = parsed;
+          }
+          return { role, label, checked, valueNow };
         } finally {
           await cdp.send("Runtime.releaseObject", { objectId }).catch(() => {});
         }

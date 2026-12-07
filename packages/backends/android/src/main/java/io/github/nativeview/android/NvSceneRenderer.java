@@ -199,13 +199,17 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         final List<Integer> dead = new ArrayList<>();
         for (NvViewNode n : nodes.values()) {
             final int idx = s.resolve(n.id);
-            if (idx < 0 || s.isInline(idx)) dead.add(n.id);
+            if (idx < 0 || s.isInline(idx) || SceneSemantics.displayContents(s, idx)) dead.add(n.id);
         }
         for (int id : dead) drop(id);
         for (int i = 1; i < s.nodeCapacity(); i++) upsert(s, surface, i, true);
         components.preparePaintBatches(s, surface, density, true, invalidateNode);
-        for (int i = 1; i < s.nodeCapacity(); i++) if (s.isLive(i) && !s.isInline(i)) reconcileChildren(s, i);
-        for (int i = 1; i < s.nodeCapacity(); i++) if (s.isLive(i) && !s.isInline(i)) place(s, i, forcePlace);
+        for (int i = 1; i < s.nodeCapacity(); i++) {
+            if (s.isLive(i) && !s.isInline(i) && !SceneSemantics.displayContents(s, i)) reconcileChildren(s, i);
+        }
+        for (int i = 1; i < s.nodeCapacity(); i++) {
+            if (s.isLive(i) && !s.isInline(i) && !SceneSemantics.displayContents(s, i)) place(s, i, forcePlace);
+        }
         sizeScrollContents(s);
     }
 
@@ -215,12 +219,17 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         relinkCount = 0;
         for (int d = 0; d < s.dirtyCount(); d++) {
             final int i = s.dirtyIndex(d);
-            if (s.isInline(i)) {
+            if (s.isInline(i) || SceneSemantics.displayContents(s, i)) {
+                final boolean hadView = nodes.containsKey(s.nodeId(i));
                 drop(s.nodeId(i));
-                relink(s, parentIndex(s, i));
+                relink(s, SceneSemantics.boxParentIndex(s, i));
+                if (hadView) placeFlattenedChildren(s, i, 0);
                 continue;
             }
-            if (upsert(s, surface, i, false)) relink(s, parentIndex(s, i));  // a re-created view moves into its parent
+            if (upsert(s, surface, i, false)) {
+                relink(s, SceneSemantics.boxParentIndex(s, i));  // a re-created view moves into its box parent
+                placeFlattenedChildren(s, i, 0);
+            }
             relink(s, i);
         }
         if (components.hasActiveComponents()) NvComponentSync.syncDirtyTableComponents(this, s, surface);
@@ -235,7 +244,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     void resyncNode(SceneReader s, FrameHost surface, int idx) {
-        if (upsert(s, surface, idx, false)) relink(s, parentIndex(s, idx));
+        if (upsert(s, surface, idx, false)) relink(s, SceneSemantics.boxParentIndex(s, idx));
         relink(s, idx);
         place(s, idx, false);
     }
@@ -300,6 +309,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     /** Queues node {@code index}'s child list for this frame (once; leaves have none to link). */
     private void relink(SceneReader s, int index) {
+        if (SceneSemantics.displayContents(s, index)) index = SceneSemantics.boxParentIndex(s, index);
         if (index <= 0) return;
         if (index != SceneSemantics.ROOT_INDEX) {
             final NvViewNode n = nodes.get(s.nodeId(index));
@@ -367,14 +377,9 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         NvViewStyle.detach(n.view);
     }
 
-    private static int parentIndex(SceneReader s, int i) {
-        final int parent = s.parent(i);
-        return parent == 0 ? 0 : s.resolve(parent);
-    }
-
     /** Creates or restyles node {@code i}; {@code true} when its view was (re-)created. */
     private boolean upsert(SceneReader s, FrameHost surface, int i, boolean full) {
-        if (!s.isLive(i) || s.isInline(i)) return false;
+        if (!s.isLive(i) || s.isInline(i) || SceneSemantics.displayContents(s, i)) return false;
         if (i == SceneSemantics.ROOT_INDEX) {
             NvViewStyle.applyBox(root, rootStyle, tables, s, i, density, false);
             overlayLayer.contentRoot().setEnabled(!SceneSemantics.ownDisabled(s, tables, i));
@@ -437,8 +442,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
      * (a clipping frame the runtime may still scroll programmatically, {@link #showScroll}).
      */
     private NvViewNode scroll(int id, int axes, FrameHost surface) {
-        final FrameLayout content = new FrameLayout(context);
-        content.setClipChildren(false);
+        final FrameLayout content = NvBoxViews.newBoxView(context);
         final ViewGroup.LayoutParams wrap = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         final ViewGroup outer;
         if (axes == NvTables.Values.ScrollAxes.BOTH) {
@@ -527,15 +531,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (host == null) return;
         desired.clear();
         if (parent != null && parent.ownText != null) desired.add(parent.ownText);
-        if (s.paragraphSlot(i) < 0) {
-            for (int k = 0; k < s.childCount(i); k++) {
-                final int cid = s.childId(i, k);
-                final int cIdx = s.resolve(cid);
-                if (cIdx < 0 || s.isInline(cIdx) || SceneSemantics.isHoisted(s, cIdx)) continue;
-                final NvViewNode child = nodes.get(cid);
-                if (child != null) desired.add(child.view);
-            }
-        }
+        if (s.paragraphSlot(i) < 0) collectChildViews(s, i, 0);
         boolean same = host.getChildCount() == desired.size();
         for (int k = 0; same && k < desired.size(); k++) same = host.getChildAt(k) == desired.get(k);
         if (same) return;
@@ -548,12 +544,37 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         while (host.getChildCount() > desired.size()) host.removeViewAt(host.getChildCount() - 1);
     }
 
+    private void collectChildViews(SceneReader s, int i, int depth) {
+        if (depth >= s.nodeCapacity()) return;
+        for (int k = 0; k < s.childCount(i); k++) {
+            final int cid = s.childId(i, k);
+            final int cIdx = s.resolve(cid);
+            if (cIdx < 0 || s.isInline(cIdx) || SceneSemantics.isHoisted(s, cIdx)) continue;
+            if (SceneSemantics.displayContents(s, cIdx)) {
+                if (s.paragraphSlot(cIdx) < 0) collectChildViews(s, cIdx, depth + 1);
+                continue;
+            }
+            final NvViewNode child = nodes.get(cid);
+            if (child != null) desired.add(child.view);
+        }
+    }
+
+    private void placeFlattenedChildren(SceneReader s, int i, int depth) {
+        if (depth >= s.nodeCapacity()) return;
+        for (int k = 0; k < s.childCount(i); k++) {
+            final int cIdx = s.resolve(s.childId(i, k));
+            if (cIdx <= 0 || s.isInline(cIdx)) continue;
+            if (SceneSemantics.displayContents(s, cIdx)) placeFlattenedChildren(s, cIdx, depth + 1);
+            else place(s, cIdx, true);
+        }
+    }
+
     /**
      * Absolute rects → position relative to the parent's content (scroll content is unscrolled);
      * a scroll node and a scroll parent get their content box re-sized ({@link #sizeScrollContents}).
      */
     private void place(SceneReader s, int i, boolean forcePlace) {
-        if (i == SceneSemantics.ROOT_INDEX || !s.isLive(i) || s.isInline(i)) return;
+        if (i == SceneSemantics.ROOT_INDEX || !s.isLive(i) || s.isInline(i) || SceneSemantics.displayContents(s, i)) return;
         final int nodeId = s.nodeId(i);
         // Hoisted roots: NvOverlayLayer places them at their viewport bounds. A closed (or
         // un-hoisted) one stays realized, nested in its parent and GONE, so reopening shows the
@@ -561,7 +582,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (SceneSemantics.isHoisted(s, i)) return;
         final NvViewNode n = nodes.get(nodeId);
         if (n == null) return;
-        final int parentIndex = parentIndex(s, i);
+        final int parentIndex = SceneSemantics.boxParentIndex(s, i);
         final boolean nested = parentIndex > 0 && parentIndex != SceneSemantics.ROOT_INDEX;
         final float x = SceneSemantics.finite(s.x(i) - (nested ? s.x(parentIndex) : 0f), 0f);
         final float y = SceneSemantics.finite(s.y(i) - (nested ? s.y(parentIndex) : 0f), 0f);

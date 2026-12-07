@@ -7,6 +7,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.ImageView;
+import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.SeekBar;
 import android.widget.Switch;
@@ -227,6 +228,7 @@ final class NvViewA11y {
             case NvTables.Values.AriaRole.SWITCH: return Switch.class.getName();
             case NvTables.Values.AriaRole.RADIO: return RadioButton.class.getName();
             case NvTables.Values.AriaRole.SLIDER: return SeekBar.class.getName();
+            case NvTables.Values.AriaRole.PROGRESS_BAR: return ProgressBar.class.getName();
             case NvTables.Values.AriaRole.IMAGE: return ImageView.class.getName();
             default: return null;
         }

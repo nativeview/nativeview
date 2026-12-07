@@ -7,7 +7,8 @@ use nativeview_engine::Viewport;
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba, Transaction};
-use nativeview_tables::tables::AriaRole;
+use nativeview_tables::semantics::SemanticStyleOracle;
+use nativeview_tables::tables::{AriaRole, AriaTriState};
 
 use crate::model::{CaseVector, Check, Rect};
 
@@ -72,15 +73,15 @@ impl CaseBuilder {
 
     pub fn expect_absent(&mut self, node: NodeId) -> &mut Self {
         let mut cur = node;
-        let mut displayed = self.store.is_live(cur);
-        while displayed && !cur.is_null() {
+        let mut has_box = self.store.is_live(cur) && !self.scene.style_cascade().is_display_contents(&self.store, cur);
+        while has_box && !cur.is_null() {
             if !self.scene.is_displayed(&self.store, cur) {
-                displayed = false;
+                has_box = false;
                 break;
             }
             cur = self.store.parent(cur).unwrap_or(NodeId::NULL);
         }
-        assert!(!displayed, "case `{}`: {node:?} is still displayed in the reference", self.name);
+        assert!(!has_box, "case `{}`: {node:?} still has a displayed box in the reference", self.name);
         self.checks.push(Check::ExpectAbsent { node: node.raw() });
         self
     }
@@ -116,6 +117,16 @@ impl CaseBuilder {
 
     pub fn expect_a11y(&mut self, node: NodeId, role: AriaRole, label: &'static str) -> &mut Self {
         self.checks.push(Check::ExpectA11y { node: node.raw(), role: role as u8, label });
+        self
+    }
+
+    pub fn expect_a11y_checked(&mut self, node: NodeId, checked: AriaTriState) -> &mut Self {
+        self.checks.push(Check::ExpectA11yChecked { node: node.raw(), checked: checked as u8 });
+        self
+    }
+
+    pub fn expect_a11y_value(&mut self, node: NodeId, value: f32) -> &mut Self {
+        self.checks.push(Check::ExpectA11yValue { node: node.raw(), value });
         self
     }
 

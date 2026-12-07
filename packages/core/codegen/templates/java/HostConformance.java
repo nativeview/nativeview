@@ -104,14 +104,22 @@ public final class HostConformance {
         }
     }
 
-    /** An accessible object: {@code AriaRole} and name. */
+    /** An accessible object: {@code AriaRole}, name, optional checked ({@code -1} unset) and numeric value ({@code NaN} unset). */
     public static final class A11y {
         public final int role;
         public final String label;
+        public final int checked;
+        public final float valueNow;
 
         public A11y(int role, String label) {
+            this(role, label, -1, Float.NaN);
+        }
+
+        public A11y(int role, String label, int checked, float valueNow) {
             this.role = role;
             this.label = label;
+            this.checked = checked;
+            this.valueNow = valueNow;
         }
     }
 
@@ -175,16 +183,21 @@ public final class HostConformance {
 {%- endfor %}
     };
 
-    private static final Case[] CASES = {
-{%- for c in cases %}
-        new Case("{{ c.c.name }}", {{ c.width.java() }}, {{ c.height.java() }},
+{% for c in cases %}
+    private static Case case{{ loop.index0 }}() {
+        return new Case("{{ c.c.name }}", {{ c.width.java() }}, {{ c.height.java() }},
                 new String[] { {% for f in c.c.frames %}"{% for b in f %}{{ "{:02x}"|format(b) }}{% endfor %}", {% endfor %}},
                 new String[] { {% for f in c.c.packed_jni_frames %}"{% for b in f %}{{ "{:02x}"|format(b) }}{% endfor %}", {% endfor %}},
                 new Check[] {
 {%- for k in c.checks %}
                     new Check({{ k.screaming }}, {{ k.node_hex() }}, {{ k.x.java() }}, {{ k.y.java() }}, new float[] { {{- k.rect[0].java() }}, {{ k.rect[1].java() }}, {{ k.rect[2].java() }}, {{ k.rect[3].java() }}}, {{ k.value_hex() }}, "{{ k.c.text }}", new int[] { {{- k.events_hex() -}} }),
 {%- endfor %}
-                }),
+                });
+    }
+{% endfor %}
+    private static final Case[] CASES = {
+{%- for c in cases %}
+        case{{ loop.index0 }}(),
 {%- endfor %}
     };
 
@@ -250,6 +263,19 @@ public final class HostConformance {
                 if (a == null) return "node " + Integer.toHexString(k.node) + ": no accessible object";
                 return a.role == k.value && a.label.equals(k.text) ? null
                         : "node " + Integer.toHexString(k.node) + ": (" + a.role + ", " + a.label + "), want (" + k.value + ", " + k.text + ")";
+            }
+            case EXPECT_A11Y_CHECKED: {
+                final A11y a = p.a11y(k.node);
+                if (a == null) return "node " + Integer.toHexString(k.node) + ": no accessible object";
+                return a.checked == k.value ? null
+                        : "node " + Integer.toHexString(k.node) + ": checked " + a.checked + ", want " + k.value;
+            }
+            case EXPECT_A11Y_VALUE: {
+                final A11y a = p.a11y(k.node);
+                if (a == null) return "node " + Integer.toHexString(k.node) + ": no accessible object";
+                if (!Float.isFinite(a.valueNow)) return "node " + Integer.toHexString(k.node) + ": no accessible numeric value, want " + k.x;
+                return Math.abs(a.valueNow - k.x) <= 0.01f ? null
+                        : "node " + Integer.toHexString(k.node) + ": valueNow " + a.valueNow + ", want " + k.x;
             }
             case EXPECT_PIXEL: {
                 final Integer px = p.pixel(k.x, k.y);

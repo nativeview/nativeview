@@ -129,6 +129,23 @@ async function runCheck(probe, c, k) {
         ? null
         : `node 0x${hex32(k.node)}: (${a.role}, '${a.label}'), want (${k.value}, '${k.text}')`;
     }
+    case EXPECT_A11Y_CHECKED: {
+      const a = await probe.a11y(k.node);
+      if (a == null) return `node 0x${hex32(k.node)}: no accessible object`;
+      return a.checked === k.value
+        ? null
+        : `node 0x${hex32(k.node)}: checked ${a.checked}, want ${k.value}`;
+    }
+    case EXPECT_A11Y_VALUE: {
+      const a = await probe.a11y(k.node);
+      if (a == null) return `node 0x${hex32(k.node)}: no accessible object`;
+      if (a.valueNow == null || !Number.isFinite(a.valueNow)) {
+        return `node 0x${hex32(k.node)}: no accessible numeric value, want ${k.x}`;
+      }
+      return Math.abs(a.valueNow - k.x) <= 0.01
+        ? null
+        : `node 0x${hex32(k.node)}: valueNow ${a.valueNow}, want ${k.x}`;
+    }
     case EXPECT_PIXEL: {
       const px = await probe.pixel(k.x, k.y);
       if (px == null) return `pixel (${k.x}, ${k.y}) unreadable`;

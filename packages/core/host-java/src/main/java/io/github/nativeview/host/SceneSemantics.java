@@ -53,6 +53,23 @@ public final class SceneSemantics {
         return index >= 0 && s.facts().boxKindsAt(index) == NvRuntimeAbi.BOX_KIND_NONE;
     }
 
+    /** True when node {@code index} is effectively {@code display: contents} (box-less wrapper). */
+    public static boolean displayContents(SceneReader s, int index) {
+        return index > ROOT_INDEX && s.facts().boxKindsAt(index) == NvRuntimeAbi.BOX_KIND_CONTENTS;
+    }
+
+    /** Nearest box-generating ancestor index of {@code index}, skipping {@code display: contents} wrappers. */
+    public static int boxParentIndex(SceneReader s, int index) {
+        final int cap = s.nodeCapacity();
+        int p = s.parent(index);
+        int cur = p == 0 ? 0 : s.resolve(p);
+        for (int steps = 0; cur > ROOT_INDEX && displayContents(s, cur) && steps < cap; steps++) {
+            p = s.parent(cur);
+            cur = p == 0 ? 0 : s.resolve(p);
+        }
+        return cur;
+    }
+
     /** True when {@code index} carries an {@code nv.overlay} table row. */
     public static boolean hasOverlay(SceneReader s, Tables t, int index) {
         return t.overlay != null && s.rowOf(t.overlay, index) >= 0;

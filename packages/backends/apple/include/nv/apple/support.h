@@ -60,6 +60,7 @@ enum class A11yRole : uint8_t {
   Radio,
   Link,
   Slider,
+  ProgressBar,
 };
 
 /// Accessibility and interaction semantics of one node (from `nv.accessibility`, `nv.interaction`).

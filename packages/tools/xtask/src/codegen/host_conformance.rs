@@ -288,6 +288,12 @@ fn flatten(check: &Check) -> ConformanceCheck {
         Check::ExpectA11y { node: n, role, label } => {
             ConformanceCheck { node: node(n), value: u32::from(role), text: label, ..base }
         }
+        Check::ExpectA11yChecked { node: n, checked } => {
+            ConformanceCheck { node: node(n), value: u32::from(checked), ..base }
+        }
+        Check::ExpectA11yValue { node: n, value } => {
+            ConformanceCheck { node: node(n), x: value, ..base }
+        }
         Check::ExpectPixel { x, y, rgba } => ConformanceCheck { x, y, value: rgba, ..base },
         Check::Focus { node: n } | Check::ExpectFocus { node: n } => ConformanceCheck { node: node(n), ..base },
         Check::ExpectCloseEvents(ref nodes) => {

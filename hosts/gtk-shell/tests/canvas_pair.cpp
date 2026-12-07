@@ -49,7 +49,7 @@ void test_canvas_zero_plugin_noop() {
   NvGtkHost host;  // zero plugins registered
   NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   GtkWidget* widget = host.widget_for_node_id(kCanvas);
-  NV_CHECK(widget != nullptr && GTK_IS_FIXED(widget) && !GTK_IS_DRAWING_AREA(widget));
+  NV_CHECK(widget != nullptr && gtk_internal::is_paint_fixed(widget) && !GTK_IS_FIXED(widget) && !GTK_IS_DRAWING_AREA(widget));
   NV_CHECK(host.component_redraw_count_for_node_id(kCanvas) == 0u);
   cairo_surface_t* s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 120, 40);
   cairo_t* cr = cairo_create(s);
@@ -152,7 +152,7 @@ void test_canvas_nodes() {
   NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   NV_CHECK(app.renders == 1u);  // module resource kinds (`nv.res.draw_list`) reach the replica
   GtkWidget* area = host.widget_for_node_id(kCanvas);
-  NV_CHECK(area != nullptr && GTK_IS_FIXED(area) && !GTK_IS_DRAWING_AREA(area));
+  NV_CHECK(area != nullptr && gtk_internal::is_paint_fixed(area) && !GTK_IS_FIXED(area) && !GTK_IS_DRAWING_AREA(area));
   NV_CHECK(request_width(area) == 120 && request_height(area) == 40);
   bool drawn = false;
   NV_CHECK(sample_canvas_node(host, kCanvas, &drawn) == 0xFFFF0000u && drawn);
@@ -183,7 +183,7 @@ void test_canvas_nodes() {
   // Detaching the canvas row keeps the GtkFixed widget and clears active paint.
   w.detach(kCanvas, NV_TABLE_CANVAS_DESC);
   flush(host);
-  NV_CHECK(host.widget_for_node_id(kCanvas) == area && GTK_IS_FIXED(area));
+  NV_CHECK(host.widget_for_node_id(kCanvas) == area && gtk_internal::is_paint_fixed(area));
   (void)sample_canvas_node(host, kCanvas, &drawn);
   NV_CHECK(!drawn);
 }

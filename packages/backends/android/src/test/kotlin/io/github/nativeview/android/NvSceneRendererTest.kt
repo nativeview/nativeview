@@ -445,6 +445,7 @@ class NvSceneRendererTest : RendererTestBase() {
         val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
         s.set(vis, 2, NvTables.Visual.OVERFLOW_X, NvTables.Values.Overflow.HIDDEN)
             .set(vis, 2, NvTables.Visual.OVERFLOW_Y, NvTables.Values.Overflow.HIDDEN)
+            .set(vis, 2, NvTables.Visual.BORDER_RADIUS, 16f)
             .set(vis, 2, NvTables.Visual.OUTLINE_COLOR, 0xFF0000FF.toInt()) // red (RGBA)
             .set(vis, 2, NvTables.Visual.OUTLINE_WIDTH, 4f)
             .set(vis, 2, NvTables.Visual.OUTLINE_OFFSET, 2f)
@@ -456,6 +457,11 @@ class NvSceneRendererTest : RendererTestBase() {
 
         val container = view(s, 2)
         assertEquals("overflow clipping must not use View.setClipBounds", null, container.clipBounds)
+        assertEquals(
+            "BoxFrameLayout must keep clipToOutline=false so HWUI ViewOverlay focus rings are never clipped",
+            false,
+            container.clipToOutline,
+        )
 
         val bmp = android.graphics.Bitmap.createBitmap(200, 200, android.graphics.Bitmap.Config.ARGB_8888)
         bmp.eraseColor(android.graphics.Color.WHITE)
@@ -465,6 +471,40 @@ class NvSceneRendererTest : RendererTestBase() {
         assertEquals("overflowing child below container is clipped", android.graphics.Color.WHITE, bmp.getPixel(50, 100))
         // Outline sits at offset=2, width=4 outside container left edge x=20 -> stroke covers x=14..18.
         assertEquals("outer ViewOverlay outline is NOT clipped by overflow:hidden", android.graphics.Color.RED, bmp.getPixel(16, 50))
+    }
+
+    @Test
+    fun unclippedOverflowChildReceivesNativeMotionEventPressOutsideParentBounds() {
+        val activityController = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup()
+        try {
+            activityController.get().setContentView(root)
+            val s = TestScene(capacity = 4, frameId = 1L)
+                .node(1, 0, 0f, 0f, 200f, 200f)
+                .node(2, 1, 10f, 10f, 40f, 40f) // overflow: visible parent (10..50, 10..50)
+                .node(3, 2, 80f, 10f, 60f, 40f) // child extends outside parent (80..140, 10..50)
+            val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+            s.setEvents(inter, 3, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+            apply(s)
+            layout(root, 200, 200)
+
+            val down = android.view.MotionEvent.obtain(100L, 100L, android.view.MotionEvent.ACTION_DOWN, 110f, 30f, 0)
+            val up = android.view.MotionEvent.obtain(100L, 110L, android.view.MotionEvent.ACTION_UP, 110f, 30f, 0)
+            try {
+                assertTrue("ACTION_DOWN outside parent bounds hits unclipped child", root.dispatchTouchEvent(down))
+                assertTrue("ACTION_UP outside parent bounds completes click on unclipped child", root.dispatchTouchEvent(up))
+            } finally {
+                down.recycle()
+                up.recycle()
+            }
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val presses = host.rings.flatMap { r -> (0 until r.count()).map { r.node(it) to r.event(it) } }
+            assertTrue(
+                "expected Press event for unclipped overflowing child, got $presses",
+                presses.any { it.first == s.id(3) && it.second == io.github.nativeview.host.generated.NvAbi.INTERACTION_EVENT_PRESS },
+            )
+        } finally {
+            activityController.destroy()
+        }
     }
 
     @Test

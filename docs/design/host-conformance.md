@@ -71,6 +71,8 @@ Step = Frame(i)                          deliver frame i (keyframe, then deltas)
      | Key { node, key }                 key down + up on a node
      | ExpectEvents [(node, event)]      declared: interaction events the app received since the last check
      | ExpectA11y { node, role, label }  declared: generated role vocabulary (AriaRole names)
+     | ExpectA11yChecked { node, checked } declared: tri-state checked/toggled state (AriaTriState)
+     | ExpectA11yValue { node, value }   declared: accessible numeric value (aria-valuenow, ±0.01)
      | ExpectPixel { x, y, rgba }        declared: opaque colour at a surface point (±tolerance)
      | Focus { node }                    moves native focus to `node` without synthesizing a key press
      | ExpectFocus { node }              declared: currently focused node (`0`: none)
@@ -81,7 +83,7 @@ Step = Frame(i)                          deliver frame i (keyframe, then deltas)
 
 - **Inputs only, verdicts computed where a reference exists** (the top-layer vector pattern, [INV:top-layer-policy-conformance]): frames and hits come from `LaidOutScene` over the case's own store. Events, roles and colours are declared, because their reference is the behaviour under test.
 - **Text-independent geometry.** Hosts install OS text measurers; frames of text-sized nodes would differ by font. Cases size every node they assert on explicitly; text nodes are asserted through `ExpectA11y` label and `ExpectEvents`, never through intrinsic size.
-- **Probe surface** (one interface per language, generated): `load(frame)`, `frame(node) -> rect?`, `hit(x, y) -> node`, `click(x, y)`, `key(node, key)`, `events() -> [(node, event)]` (drained), `a11y(node) -> (role, label)?`, `pixel(x, y) -> rgba?`. `?` = the host cannot observe it; returning "unsupported" without a listed skip fails the case.
+- **Probe surface** (one interface per language, generated): `load(frame)`, `frame(node) -> rect?`, `hit(x, y) -> node`, `click(x, y)`, `key(node, key)`, `events() -> [(node, event)]` (drained), `a11y(node) -> (role, label, checked?, value_now?)?`, `pixel(x, y) -> rgba?`, `focus(node)`, `focused() -> node`, `take_close_events() -> [node]`, `scroll(node, dx, dy)`, `scroll_offset(node) -> (x, y)?`. `?` = the host cannot observe it; returning "unsupported" without a listed skip fails the case.
 - **Skips:** `SKIPS: &[Skip { host, case, reason }]` in the spec, rendered into the generated data. A skip with an empty or < 24-character reason, or naming an unknown case or host, fails codegen.
 
 ## 3. Where code lives
@@ -95,18 +97,20 @@ Step = Frame(i)                          deliver frame i (keyframe, then deltas)
 
 ## 4. Per-host probes
 
-| Probe | skia-shell | macOS | GTK | Qt Widgets | Windows | Android JVM | Web |
+| Probe | skia-shell | macOS | GTK | Qt Widgets | Windows | Android Views (Robolectric) | Web (Chrome CDP) |
 |---|---|---|---|---|---|---|---|
-| load | `DesktopApp` replay | `attachInterface` + ScriptedApp | `attach_interface` | `attach_interface` | `attach_interface` | mock app + `submitFrame` | `StoreWireReplica` |
-| frame | `layout_of` | `nativeViewForNodeId` → root coords | widget transform chain | `QWidget::mapTo` | `abs_rect` | `SceneReader` rects (no Views on a desktop JVM) | `getBoundingClientRect` |
-| hit | scene `hit_test` | `NSView hitTest:` → `nodeIdForNativeView` | `gtk_widget_pick` → node | `QWidget::childAt` → node | `press_target` | — (skip: no native views) | `elementFromPoint` |
-| click | `handle_click_logical` | `dispatchPressOnNodeId` on the hit view | `simulate_press` on the picked widget | `QTest` mouse press/release | `press_at` | — | CDP input |
-| a11y | AccessKit tree | `NSAccessibility` role/label | `accessibility_info_for_node_id` | `QAccessibleInterface` | — (UIA provider not mirrored in tests: skip) | — | `role` / accessible name |
-| pixel | CPU raster | `cacheDisplayInRect` bitmap | `gtk_widget_snapshot` → texture | `QWidget::grab` | D2D offscreen | — | screenshot |
+| load | `DesktopApp` replay | `attachInterface` + ScriptedApp | `attach_interface` | `attach_interface` | pending (`Runner::Pending`) | `NvAndroidViewSurface` + packed `SurfaceRuntime` frames | `StoreWireReplica<WebBackend>` (WASM) |
+| frame | `layout_of` (none for `display: contents`) | `nativeViewForNodeId` → root coords | `gtk_widget_compute_bounds` | `QWidget::mapTo` | pending | `NvSceneRenderer::viewOf` → surface coords | `getBoundingClientRect` |
+| hit | scene `hit_test_painted` | `NSView hitTest:` → `nodeIdForNativeView` | `gtk_widget_pick` → node | `QWidget::childAt` → node | pending | view tree hit-test respecting `clipsOverflow` | `elementFromPoint` |
+| click | `handle_click_logical` | `NSApp sendEvent:` mouse down/up | `press_top_layer` + `simulate_press` on picked widget | `QTest` mouse press/release | pending | `surface.dispatchTouchEvent` (`ACTION_DOWN` + `ACTION_UP`) | CDP `Input.dispatchMouseEvent` |
+| key / focus | `handle_keyboard_input` / `focus_node` | `NSApp`/`NSWindow sendEvent:` key down/up + `firstResponder` | `handle_gdk_key` + `set_focused_node` | `QApplication::sendEvent` + `focusWidget` | pending | `surface.dispatchKeyEvent` + `findFocus()` | CDP `Input.dispatchKeyEvent` + `document.activeElement` |
+| a11y | AccessKit (`role`, `label`, `toggled`, `numeric_value`) | `NSAccessibility` (`role`/`subrole`, `label`, `value`) | `accessibility_info_for_node_id` (`role`, `label`, `checked`, `value_now`) | `QAccessibleInterface` (`role`, `Name`, `state`, `ValueInterface`) | pending | `AccessibilityNodeInfo` (`className`, `contentDescription`, `isChecked`, `rangeInfo`) | CDP `Accessibility.getPartialAXTree` (`role`, `name`, `checked`, `valuenow`) |
+| pixel | CPU raster | `cacheDisplayInRect` sRGB bitmap | `gtk_widget_paintable_new` → Cairo | `QWidget::render` | pending | Robolectric `@GraphicsMode(NATIVE)` Skia `Bitmap` | CDP `Page.captureScreenshot` (1x1 clip) |
+| scroll | `apply_scroll_delta` / `scroll_offset` | `NSClipView scrollToPoint:` | `GtkAdjustment` h/v | `QScrollArea` h/v scrollbars | pending | `View.scrollTo` / `scrollX`/`scrollY` | `Element.scrollBy` / `scrollLeft`/`scrollTop` |
 
 ### 4.5 Web
 
-The web probe runs inside the existing `web-e2e` suite (one CDP page loading the case frames through `StoreWireReplica` → `WebBackend`). Until it lands, web-shell keeps its DOM e2e; its "a" cases are listed as `pending` in §6.
+The web probe (`hosts/web-shell/e2e/conformance.mjs`) runs live inside headless Chrome via CDP against `StoreWireReplica<WebBackend>` (all 27 cases, 0 skips). Web-shell's DOM e2e suite retains browser- and app-specific integration tests.
 
 ## 5. Phases
 
@@ -123,7 +127,7 @@ Every deleted assertion maps to a case here; a row without a case keeps its test
 |---|---|---|---|
 | skia-shell | `src/window/tests.rs` `hit_test_click_dispatches_press_and_rerenders_pixels` (deleted) | `input/click_press`, `paint/solid_backgrounds` | click outside → nothing, click → `Press`, button pixel before and after the app's next frame; strengthened: repeated presses, a non-pressable box, the same checks on every host |
 | all 6 live hosts (`skia-shell`, `macos`, `gtk`, `qt`, `android-jvm`, `web`) | per-host basic popover light-dismiss, modal Escape close-request + opener focus restoration, and vertical scroll clamping / overflow-clipping smoke assertions | `top_layer/popover_light_dismiss`, `top_layer/modal_escape_and_focus`, `scroll/vertical_offset_and_clip` | single-sourced across all 6 live hosts with 0 skips; host-specific suites retain toolkit-unique tests (AppKit scrim/NSView keep-alive, Android multi-touch/TalkBack, Skia AccessKit/scroll-physics, Web DOM/CDP invariants) |
-| macos-shell | `tests/top_layer.mm` `test_modal_focus_contract` (deleted) | `top_layer/nested_modal_focus_contract` | nested outer/inner modal focus trap & restore, popover inside modal focus restore, and closing a modal whose opener was removed; now single-sourced across all 6 live hosts (including Skia & Web) |
+| macos-shell | `tests/top_layer.mm` `test_modal_focus_contract` (trimmed to `test_field_editor_modal_focus`) | `top_layer/nested_modal_focus_contract` | generic nested modal / popover / removed-opener focus contract + Tab traversal + LIFO Escape ordering now single-sourced across all 6 live hosts; `top_layer.mm::test_field_editor_modal_focus` retains live AppKit `NSTextField` field-editor (`NSText` delegate) nested-modal & removed-opener focus recovery |
 | gtk-shell | `tests/top_layer.cpp` `test_modal_focus_contract` (deleted) | `top_layer/nested_modal_focus_contract` | same nested modal / popover / removed-opener focus contract; `test_top_layer_contract` retains GTK-unique inertness, scrim, and keep-alive widget assertions |
 | qt-shell | `tests/widget_top_layer.cpp` `test_widget_modal_focus_contract` (deleted) | `top_layer/nested_modal_focus_contract` | same nested modal / popover / removed-opener focus contract; `test_widget_top_layer_contract` retains Qt-unique `QWidget` reparenting, `QAccessible`, and `QLineEdit` keep-alive assertions |
 | android-jvm | `NvSceneRendererTest.kt` `overlayFocusContractHandlesNestedModalsPopoverInsideModalAndRemovedOpener` (deleted) | `top_layer/nested_modal_focus_contract` | same nested modal / popover / removed-opener focus contract; `NvSceneRendererTest` retains Android-unique epoch isolation, multi-touch scrim, and TalkBack assertions |

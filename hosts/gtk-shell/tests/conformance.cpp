@@ -56,9 +56,9 @@ class GtkProbe final : public conf::Probe {
   std::optional<conf::Rect> frame(uint32_t node) override {
     GtkWidget* w = host_.widget_for_node_id(node);
     if (w == nullptr || !gtk_widget_is_visible(w)) return std::nullopt;
-    graphene_point_t in = GRAPHENE_POINT_INIT(0.0f, 0.0f), out{};
-    if (!gtk_widget_compute_point(w, host_.host_widget(), &in, &out)) return std::nullopt;
-    return conf::Rect{out.x, out.y, float(gtk_widget_get_width(w)), float(gtk_widget_get_height(w))};
+    graphene_rect_t bounds{};
+    if (!gtk_widget_compute_bounds(w, host_.host_widget(), &bounds)) return std::nullopt;
+    return conf::Rect{bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height};
   }
 
   uint32_t hit(float x, float y) override {
@@ -95,12 +95,13 @@ class GtkProbe final : public conf::Probe {
   std::optional<conf::A11y> a11y(uint32_t node) override {
     const auto sem = host_.accessibility_info_for_node_id(node);
     if (!sem || sem->hidden) return std::nullopt;
+    const std::optional<float> value_now = std::isfinite(sem->value_now) ? std::optional<float>(sem->value_now) : std::nullopt;
     for (uint32_t role = 0u; role < 256u; ++role) {
       if (aria_role_to_gtk(static_cast<uint8_t>(role)) == sem->role && sem->role != GTK_ACCESSIBLE_ROLE_GENERIC) {
-        return conf::A11y{static_cast<uint8_t>(role), sem->label};
+        return conf::A11y{static_cast<uint8_t>(role), sem->label, sem->checked, value_now};
       }
     }
-    return conf::A11y{0xFFu, sem->label};
+    return conf::A11y{0xFFu, sem->label, sem->checked, value_now};
   }
 
   std::optional<uint32_t> pixel(float x, float y) override {

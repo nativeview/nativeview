@@ -279,7 +279,7 @@ void test_counter_widgets_measurement_and_events() {
   GtkWidget* title = host.widget_for_node_id(CounterApp::kTitle);
   GtkWidget* inc = host.widget_for_node_id(CounterApp::kIncrement);
   GtkWidget* count = host.widget_for_node_id(CounterApp::kCount);
-  NV_CHECK(column != nullptr && GTK_IS_FIXED(column));
+  NV_CHECK(column != nullptr && gtk_internal::is_paint_fixed(column) && !GTK_IS_FIXED(column));
   NV_CHECK(gtk_widget_get_parent(column) == host.root_widget());
   NV_CHECK(gtk_widget_get_parent(title) == column && gtk_widget_get_parent(count) == column);
   NV_CHECK(label_text(title) == "NV native host" && label_text(count) == "Count: 0");

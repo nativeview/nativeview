@@ -427,7 +427,7 @@ void load_css(GtkCssProvider* provider, const std::string& css) {
 void detach_from_parent(GtkWidget* widget) {
   GtkWidget* parent = widget != nullptr ? gtk_widget_get_parent(widget) : nullptr;
   if (parent == nullptr) return;
-  if (GTK_IS_FIXED(parent) && GTK_IS_FIXED_LAYOUT(gtk_widget_get_layout_manager(parent))) {
+  if (GTK_IS_FIXED(parent)) {
     gtk_fixed_remove(GTK_FIXED(parent), widget);
   } else {
     gtk_widget_unparent(widget);
@@ -435,11 +435,15 @@ void detach_from_parent(GtkWidget* widget) {
 }
 
 void unparent_children(GtkWidget* container) {
-  if (container == nullptr || !GTK_IS_FIXED(container)) return;
-  const bool fixed_layout = GTK_IS_FIXED_LAYOUT(gtk_widget_get_layout_manager(container));
-  while (GtkWidget* child = gtk_widget_get_first_child(container)) {
-    if (fixed_layout) gtk_fixed_remove(GTK_FIXED(container), child);
-    else gtk_widget_unparent(child);
+  if (container == nullptr) return;
+  if (GTK_IS_FIXED(container)) {
+    while (GtkWidget* child = gtk_widget_get_first_child(container)) {
+      gtk_fixed_remove(GTK_FIXED(container), child);
+    }
+  } else if (is_paint_fixed(container)) {
+    while (GtkWidget* child = gtk_widget_get_first_child(container)) {
+      gtk_widget_unparent(child);
+    }
   }
 }
 

@@ -53,6 +53,18 @@ pub const WATCHED_EVENTS: &[nativeview_abi::InteractionEvent] = &[
 /// One app-received interaction event: `(raw node id, NvInteractionEvent)`.
 pub type Event = (u32, u32);
 
+/// Accessible semantics observed on one node by a host probe.
+#[derive(Debug, Clone, PartialEq)]
+pub struct A11y {
+    /// `AriaRole` discriminant (`u8::MAX` if unmapped).
+    pub role: u8,
+    pub label: String,
+    /// `AriaTriState` discriminant when the node exposes checked/toggled state.
+    pub checked: Option<u8>,
+    /// Numeric value (`aria-valuenow`) when the node exposes a range/progress value.
+    pub value_now: Option<f32>,
+}
+
 /// One step of a case.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Check {
@@ -72,6 +84,10 @@ pub enum Check {
     ExpectEvents(Vec<Event>),
     /// The node's accessible role (`AriaRole` discriminant) and name.
     ExpectA11y { node: u32, role: u8, label: &'static str },
+    /// The node's accessible checked/toggled state (`AriaTriState` discriminant).
+    ExpectA11yChecked { node: u32, checked: u8 },
+    /// The node's accessible numeric value (`aria-valuenow`, within `0.01` tolerance).
+    ExpectA11yValue { node: u32, value: f32 },
     /// The opaque colour at `(x, y)`, packed `0xRRGGBBAA`.
     ExpectPixel { x: f32, y: f32, rgba: u32 },
     /// Moves native focus to `node` without synthesizing a key press.
@@ -99,6 +115,8 @@ impl Check {
             Self::Key { .. } => "key",
             Self::ExpectEvents(_) => "expect_events",
             Self::ExpectA11y { .. } => "expect_a11y",
+            Self::ExpectA11yChecked { .. } => "expect_a11y_checked",
+            Self::ExpectA11yValue { .. } => "expect_a11y_value",
             Self::ExpectPixel { .. } => "expect_pixel",
             Self::Focus { .. } => "focus",
             Self::ExpectFocus { .. } => "expect_focus",

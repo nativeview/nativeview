@@ -73,8 +73,9 @@ final class NvViewStyle {
         final boolean displayNone = SceneSemantics.displayNone(s, index);
         final int row = s.rowOf(t.visual, index);
         final boolean paintView = view instanceof NvAndroidPaintView;
+        final boolean boxView = view instanceof NvBoxViews.BoxFrameLayout;
         if (row < 0) {
-            if (view instanceof NvBoxViews.BoxFrameLayout) ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(false, 0f);
+            if (boxView) ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(false, 0f, 0f);
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
             clearBoxOutline(view, st);
             if (view.getAlpha() != 1f) view.setAlpha(1f);
@@ -103,7 +104,8 @@ final class NvViewStyle {
             final int strokePx = stroke ? Math.max(1, Math.round(borderWidth * density)) : 0;
             final float paintStrokePx = stroke ? Math.max(1f, borderWidth * density) : 0f;
             final int paintStrokeBits = Float.floatToRawIntBits(paintStrokePx);
-            final boolean clipOutline = clipsOverflow && radius > 0f;
+            // BoxFrameLayout clips children in dispatchDraw so HWUI ViewOverlay focus rings stay unclipped.
+            final boolean clipOutline = !boxView && clipsOverflow && radius > 0f;
             if (st.background == null) { st.background = new GradientDrawable(); st.hasBoxDrawable = false; }
             final GradientDrawable d = st.background;
             final boolean wasStyled = st.hasBoxDrawable && view.getBackground() == d;
@@ -134,8 +136,9 @@ final class NvViewStyle {
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
         }
         applyBoxOutline(view, st, outline, outlineWidth, outlineOffset, radius, density);
-        if (view instanceof NvBoxViews.BoxFrameLayout) {
-            ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(clipsOverflow, radiusPx);
+        if (boxView) {
+            final float clipBorderPx = stroke ? Math.max(1, Math.round(borderWidth * density)) : 0f;
+            ((NvBoxViews.BoxFrameLayout) view).setClipOverflow(clipsOverflow, radiusPx, clipBorderPx);
         }
         final float alpha = Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NvTables.Visual.OPACITY), 1f)));
         if (view.getAlpha() != alpha) view.setAlpha(alpha);

@@ -66,6 +66,8 @@ struct Skip {
 struct A11y {
   uint8_t role;  // AriaRole
   std::string label;
+  std::optional<uint8_t> checked{};  // AriaTriState
+  std::optional<float> value_now{};
 };
 {% for c in cases %}{% let ci = loop.index0 %}
 {%- for f in c.c.frames %}
@@ -154,8 +156,12 @@ inline bool watched(uint32_t e) {
 }
 inline std::string fmt(const char* f, auto... args) {
   char buf[256];
-  std::snprintf(buf, sizeof buf, f, args...);
-  return buf;
+  const int n = std::snprintf(buf, sizeof buf, f, args...);
+  if (n < 0) return {};
+  if (static_cast<size_t>(n) < sizeof buf) return std::string(buf, static_cast<size_t>(n));
+  std::string out(static_cast<size_t>(n), '\0');
+  std::snprintf(out.data(), out.size() + 1u, f, args...);
+  return out;
 }
 
 /// Runs one check; an empty string when it passed.
@@ -200,6 +206,20 @@ inline std::string run_check(Probe& p, const Case& c, const Check& k) {
                  ? std::string()
                  : fmt("node 0x%x: (%u, '%s'), want (%u, '%.*s')", k.node, unsigned(a->role), a->label.c_str(), k.value,
                        int(k.text.size()), k.text.data());
+    }
+    case Kind::ExpectA11yChecked: {
+      const auto a = p.a11y(k.node);
+      if (!a) return fmt("node 0x%x: no accessible object", k.node);
+      return a->checked && *a->checked == k.value
+                 ? std::string()
+                 : fmt("node 0x%x: checked %d, want %u", k.node, a->checked ? int(*a->checked) : -1, k.value);
+    }
+    case Kind::ExpectA11yValue: {
+      const auto a = p.a11y(k.node);
+      if (!a) return fmt("node 0x%x: no accessible object", k.node);
+      if (!a->value_now) return fmt("node 0x%x: no accessible numeric value, want %g", k.node, k.x);
+      const float diff = *a->value_now > k.x ? *a->value_now - k.x : k.x - *a->value_now;
+      return diff <= 0.01f ? std::string() : fmt("node 0x%x: value_now %g, want %g", k.node, *a->value_now, k.x);
     }
     case Kind::ExpectPixel: {
       const auto px = p.pixel(k.x, k.y);

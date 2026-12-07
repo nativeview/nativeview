@@ -65,6 +65,8 @@ uint8_t aria_role(NSAccessibilityRole role, NSAccessibilitySubrole subrole) {
     return [subrole isEqualToString:NSAccessibilitySwitchSubrole] ? NV_ARIA_ROLE_SWITCH : NV_ARIA_ROLE_CHECKBOX;
   }
   if ([role isEqualToString:NSAccessibilityRadioButtonRole]) return NV_ARIA_ROLE_RADIO;
+  if ([role isEqualToString:NSAccessibilityProgressIndicatorRole]) return NV_ARIA_ROLE_PROGRESS_BAR;
+  if ([role isEqualToString:NSAccessibilitySliderRole]) return NV_ARIA_ROLE_SLIDER;
   if ([role isEqualToString:NSAccessibilityImageRole]) return NV_ARIA_ROLE_IMAGE;
   if ([role isEqualToString:NSAccessibilityStaticTextRole]) return NV_ARIA_ROLE_TEXT;
   if ([role isEqualToString:NSAccessibilityLinkRole]) return NV_ARIA_ROLE_LINK;
@@ -147,16 +149,18 @@ class MacProbe final : public conf::Probe {
     NV_REQUIRE(v != nil && [window_ makeFirstResponder:v]);
     const MacKey k = mac_key(key);
     for (const NSEventType type : {NSEventTypeKeyDown, NSEventTypeKeyUp}) {
-      [window_ sendEvent:[NSEvent keyEventWithType:type
-                                          location:NSZeroPoint
-                                     modifierFlags:0
-                                         timestamp:NSProcessInfo.processInfo.systemUptime
-                                      windowNumber:window_.windowNumber
-                                           context:nil
-                                        characters:k.chars
-                       charactersIgnoringModifiers:k.chars
-                                         isARepeat:NO
-                                           keyCode:k.code]];
+      NSEvent *ev = [NSEvent keyEventWithType:type
+                                     location:NSZeroPoint
+                                modifierFlags:0
+                                    timestamp:NSProcessInfo.processInfo.systemUptime
+                                 windowNumber:window_.windowNumber
+                                      context:nil
+                                   characters:k.chars
+                  charactersIgnoringModifiers:k.chars
+                                    isARepeat:NO
+                                      keyCode:k.code];
+      if (key == "Tab") [NSApp sendEvent:ev];
+      else [window_ sendEvent:ev];
     }
     spin();
   }
@@ -168,8 +172,19 @@ class MacProbe final : public conf::Probe {
     NSView *v = [root_ nativeViewForNodeId:node];
     if (v == nil || v.isHiddenOrHasHiddenAncestor || !v.isAccessibilityElement) return std::nullopt;
     NSString *label = v.accessibilityLabel;
-    return conf::A11y{aria_role(v.accessibilityRole, v.accessibilitySubrole),
-                      label != nil ? std::string(label.UTF8String) : std::string()};
+    const uint8_t role = aria_role(v.accessibilityRole, v.accessibilitySubrole);
+    std::optional<uint8_t> checked;
+    std::optional<float> value_now;
+    if ([v.accessibilityValue isKindOfClass:[NSNumber class]]) {
+      NSNumber *num = (NSNumber *)v.accessibilityValue;
+      if (role == NV_ARIA_ROLE_CHECKBOX || role == NV_ARIA_ROLE_SWITCH || role == NV_ARIA_ROLE_RADIO) {
+        const int chk = num.intValue;
+        checked = chk == 1 ? NV_ARIA_TRI_STATE_TRUE : chk == 2 ? NV_ARIA_TRI_STATE_MIXED : NV_ARIA_TRI_STATE_FALSE;
+      } else if (role == NV_ARIA_ROLE_PROGRESS_BAR || role == NV_ARIA_ROLE_SLIDER) {
+        value_now = num.floatValue;
+      }
+    }
+    return conf::A11y{role, label != nil ? std::string(label.UTF8String) : std::string(), checked, value_now};
   }
 
   std::optional<uint32_t> pixel(float x, float y) override {

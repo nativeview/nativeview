@@ -23,6 +23,7 @@ static A11yRole role_for_aria(uint8_t aria) noexcept {
     case NV_ARIA_ROLE_SWITCH: return A11yRole::Switch;
     case NV_ARIA_ROLE_RADIO: return A11yRole::Radio;
     case NV_ARIA_ROLE_SLIDER: return A11yRole::Slider;
+    case NV_ARIA_ROLE_PROGRESS_BAR: return A11yRole::ProgressBar;
     case NV_ARIA_ROLE_PRESENTATION: return A11yRole::None;
     default: return A11yRole::Group;
   }

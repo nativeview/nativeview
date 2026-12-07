@@ -53,10 +53,8 @@ final class NvOverlayLayer {
     NvOverlayLayer(Context context, FrameLayout root) {
         this.context = context;
         this.root = root;
-        this.contentRoot = new FrameLayout(context);
-        this.contentRoot.setClipChildren(false);
+        this.contentRoot = NvBoxViews.newBoxView(context);
         this.overlayRoot = new PressLayer(context);
-        this.overlayRoot.setClipChildren(false);
         ensureMounted();
     }
 
@@ -275,7 +273,7 @@ final class NvOverlayLayer {
      *   <li>none: ordinary dispatch.</li>
      * </ul>
      */
-    private static final class PressLayer extends FrameLayout {
+    private static final class PressLayer extends NvBoxViews.BoxFrameLayout {
         private OverlaySlab overlays;
         private FrameHost surface;
         private float density = 1f;

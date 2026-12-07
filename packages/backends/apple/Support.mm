@@ -192,14 +192,38 @@ void sync_outline_layer_host(CALayer *layer) {
   if (layer == nil) return;
   CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
   if (outline == nil) return;
-  const BOOL wantSibling = [outline.name isEqualToString:kNvOutlineSiblingName] && layer.superlayer != nil;
+  CALayer *host = layer.superlayer;
+#if TARGET_OS_OSX
+  if (host == nil && [layer.delegate isKindOfClass:[NSView class]]) {
+    NSView *superview = ((NSView *)layer.delegate).superview;
+    if (superview != nil) {
+      superview.wantsLayer = YES;
+      host = superview.layer;
+    }
+  }
+#endif
+  const BOOL wantSibling = [outline.name isEqualToString:kNvOutlineSiblingName] && host != nil;
   if (wantSibling) {
-    CALayer *host = layer.superlayer;
     if (outline.superlayer != host) {
       [outline removeFromSuperlayer];
-      [host insertSublayer:outline above:layer];
+      if (layer.superlayer == host) [host insertSublayer:outline above:layer];
+      else [host addSublayer:outline];
+    } else if (layer.superlayer == host) {
+      NSArray<CALayer *> *subs = host.sublayers;
+      const NSUInteger li = [subs indexOfObjectIdenticalTo:layer];
+      const NSUInteger oi = [subs indexOfObjectIdenticalTo:outline];
+      if (li != NSNotFound && oi != NSNotFound && oi < li) {
+        [outline removeFromSuperlayer];
+        [host insertSublayer:outline above:layer];
+      }
     }
-    if (!CGRectEqualToRect(outline.frame, layer.frame)) outline.frame = layer.frame;
+    CGRect targetFrame = layer.frame;
+#if TARGET_OS_OSX
+    if (CGRectIsEmpty(targetFrame) && [layer.delegate isKindOfClass:[NSView class]]) {
+      targetFrame = ((NSView *)layer.delegate).frame;
+    }
+#endif
+    if (!CGRectEqualToRect(outline.frame, targetFrame)) outline.frame = targetFrame;
     if (outline.opacity != layer.opacity) outline.opacity = layer.opacity;
     if (outline.hidden != layer.hidden) outline.hidden = layer.hidden;
     if (outline.zPosition != layer.zPosition) outline.zPosition = layer.zPosition;
@@ -345,6 +369,7 @@ static NSAccessibilityRole appkit_role_for(A11yRole role) {
     case A11yRole::Radio: return NSAccessibilityRadioButtonRole;
     case A11yRole::Link: return NSAccessibilityLinkRole;
     case A11yRole::Slider: return NSAccessibilitySliderRole;
+    case A11yRole::ProgressBar: return NSAccessibilityProgressIndicatorRole;
     default: return NSAccessibilityGroupRole;
   }
 }
@@ -373,7 +398,9 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   view.accessibilityMinValue = sem.value_min.has_value() ? @(*sem.value_min) : nil;
   view.accessibilityMaxValue = sem.value_max.has_value() ? @(*sem.value_max) : nil;
   if (sem.has_explicit_value) view.accessibilityValue = nsstring_or_nil_from_utf8(sem.value) ?: @"";
-  else if (sem.role == A11yRole::Slider && sem.value_now.has_value()) view.accessibilityValue = @(*sem.value_now);
+  else if ((sem.role == A11yRole::Slider || sem.role == A11yRole::ProgressBar) && sem.value_now.has_value()) {
+    view.accessibilityValue = @(*sem.value_now);
+  }
   else if (sem.checked.has_value() &&
            (sem.role == A11yRole::CheckBox || sem.role == A11yRole::Switch || sem.role == A11yRole::Radio)) {
     const int chk = *sem.checked == NV_ARIA_TRI_STATE_TRUE ? 1 : *sem.checked == NV_ARIA_TRI_STATE_MIXED ? 2 : 0;
@@ -386,6 +413,9 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   view.accessibilityLabel = labelStr;
   view.accessibilityHint = nsstring_or_nil_from_utf8(sem.hint);
   if (sem.has_explicit_value) view.accessibilityValue = nsstring_or_nil_from_utf8(sem.value) ?: @"";
+  else if (sem.role == A11yRole::ProgressBar && sem.value_now.has_value()) {
+    view.accessibilityValue = [NSString stringWithFormat:@"%g", *sem.value_now];
+  }
   else if (sem.checked.has_value() &&
            (sem.role == A11yRole::CheckBox || sem.role == A11yRole::Switch || sem.role == A11yRole::Radio)) {
     view.accessibilityValue = *sem.checked == NV_ARIA_TRI_STATE_TRUE ? @"1" : @"0";

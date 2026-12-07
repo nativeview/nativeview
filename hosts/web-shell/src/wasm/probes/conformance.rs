@@ -82,5 +82,8 @@ impl NvWebConformanceProbe {
 /// Maps Chrome's computed AXTree role string through the canonical Rust `AriaRole::parse` (`-1`: unknown).
 #[wasm_bindgen]
 pub fn nv_conformance_parse_aria_role(role: &str) -> i32 {
+    if role.eq_ignore_ascii_case("progressindicator") {
+        return i32::from(AriaRole::ProgressBar as u8);
+    }
     AriaRole::parse(role).map_or(-1, |r| i32::from(r as u8))
 }

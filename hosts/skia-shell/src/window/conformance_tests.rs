@@ -7,12 +7,14 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
+use accesskit::Toggled;
 use nativeview_abi::{ColorRgba, FrameId, NodeId, SurfaceId, ValidatedEvents};
 use nativeview_accessibility::{AccessKitTreeBridge, aria_role_to_accesskit};
 use nativeview_engine::Viewport;
-use nativeview_host_conformance::{CaseVector, Event, Host, Probe, Rect, cases, run};
-use nativeview_tables::tables::AriaRole;
-use winit::keyboard::ModifiersState;
+use nativeview_host_conformance::{A11y, CaseVector, Event, Host, Probe, Rect, cases, run};
+use nativeview_tables::semantics::SemanticStyleOracle;
+use nativeview_tables::tables::{AriaRole, AriaTriState};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::{DesktopApp, DesktopHostError, DesktopSession, DesktopSessionTestExt};
 
@@ -100,7 +102,7 @@ impl Probe for SkiaProbe {
         let store = self.session.store();
         let scene = self.session.backend().layout_tree().scene();
         let mut cur = id;
-        if !store.is_live(cur) {
+        if !store.is_live(cur) || scene.style_cascade().is_display_contents(store, id) {
             return None;
         }
         while !cur.is_null() {
@@ -125,7 +127,19 @@ impl Probe for SkiaProbe {
 
     fn key(&mut self, raw: u32, key: &str) {
         self.session.focus_node(Some(node(raw))).expect("focus dispatches");
-        self.session.handle_keydown(key, false, false, false, false).expect("key down dispatches");
+        let winit_key = match key {
+            "Tab" => Key::Named(NamedKey::Tab),
+            "Escape" => Key::Named(NamedKey::Escape),
+            "Enter" => Key::Named(NamedKey::Enter),
+            "ArrowDown" => Key::Named(NamedKey::ArrowDown),
+            "ArrowUp" => Key::Named(NamedKey::ArrowUp),
+            "ArrowLeft" => Key::Named(NamedKey::ArrowLeft),
+            "ArrowRight" => Key::Named(NamedKey::ArrowRight),
+            "Backspace" => Key::Named(NamedKey::Backspace),
+            " " => Key::Named(NamedKey::Space),
+            other => Key::Character(other.into()),
+        };
+        self.session.handle_keyboard_input(&winit_key, None, ModifiersState::empty()).expect("key down dispatches");
         self.session.handle_keyup(key, "", ModifiersState::empty()).expect("key up dispatches");
     }
 
@@ -133,14 +147,20 @@ impl Probe for SkiaProbe {
         std::mem::take(&mut self.shared.borrow_mut().events)
     }
 
-    fn a11y(&mut self, raw: u32) -> Option<(u8, String)> {
+    fn a11y(&mut self, raw: u32) -> Option<A11y> {
         let mut bridge = AccessKitTreeBridge::new();
         bridge.activate();
         let tree = self.session.build_a11y_full_tree(&mut bridge, "conformance");
         let key = bridge.encode_store_node_id(node(raw));
         let (_, n) = tree.nodes.into_iter().find(|(k, _)| *k == key)?;
         let role = AriaRole::ALL.iter().find(|&&r| aria_role_to_accesskit(r) == n.role()).map_or(u8::MAX, |&r| r as u8);
-        Some((role, n.label().unwrap_or_default().to_owned()))
+        let checked = n.toggled().map(|t| match t {
+            Toggled::False => AriaTriState::False as u8,
+            Toggled::True => AriaTriState::True as u8,
+            Toggled::Mixed => AriaTriState::Mixed as u8,
+        });
+        let value_now = n.numeric_value().map(|v| v as f32);
+        Some(A11y { role, label: n.label().unwrap_or_default().to_owned(), checked, value_now })
     }
 
     fn pixel(&mut self, x: f32, y: f32) -> Option<u32> {

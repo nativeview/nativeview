@@ -104,13 +104,15 @@ fn hit_display_contents_passthrough() -> CaseVector {
         (wrapper, button, sibling)
     });
     let (bx, by) = c.rect(button).center();
-    c.expect_frames(&[button, sibling])
+    c.expect_absent(wrapper)
+        .expect_frames(&[button, sibling])
         .expect_hit(bx, by, button)
+        .expect_pixel(240.0, 40.0, BG)
         .expect_pixel_at(button, BLUE)
         .expect_pixel_at(sibling, GREEN)
         .click_node(button)
         .expect_events(&[(button, Press)]);
-    // Delta: `wrapper` becomes a real Flex box (row, padded); button moves and remains pressable.
+    // Delta: `wrapper` becomes a real Flex box (row, padded, RED); button moves and remains pressable.
     c.frame(|tx| {
         tx.edit::<Layout>(wrapper)
             .display(Display::Flex)
@@ -123,15 +125,19 @@ fn hit_display_contents_passthrough() -> CaseVector {
     let (bx2, by2) = c.rect(button).center();
     c.expect_frames(&[wrapper, button, sibling])
         .expect_hit(bx2, by2, button)
+        .expect_pixel(6.0, 40.0, RED)
+        .expect_pixel(240.0, 40.0, RED)
         .click_node(button)
         .expect_events(&[(button, Press)]);
-    // Delta: back to `display: contents`; children return to the root flow and stay pressable.
+    // Delta: back to `display: contents`; wrapper box and RED paint disappear while children stay pressable.
     c.frame(|tx| {
         tx.edit::<Layout>(wrapper).display(Display::Contents);
     });
     let (bx3, by3) = c.rect(button).center();
-    c.expect_frames(&[button, sibling])
+    c.expect_absent(wrapper)
+        .expect_frames(&[button, sibling])
         .expect_hit(bx3, by3, button)
+        .expect_pixel(240.0, 40.0, BG)
         .click_node(button)
         .expect_events(&[(button, Press)]);
     c.finish()

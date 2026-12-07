@@ -105,6 +105,89 @@ void send_tab(NSWindow *window, bool back) {
   [NSApp sendEvent:tab];
 }
 
+/// AppKit `NSTextField` field-editor (`window.firstResponder` is `NSText` whose delegate is the
+/// field) focus transfer and recovery across nested modals and removed openers (unique to AppKit's
+/// shared field-editor model; generic focusable boxes are covered by `host-conformance`).
+void test_field_editor_modal_focus() {
+  constexpr uint32_t kBgField = 2u, kOuter = 3u, kOuterField = 4u, kInner = 5u, kInnerField = 6u;
+  RCTNvMacComponentView *view = make_view();
+  [view registerTablePlugin:nv::text_input::apple::make_text_input_view_component()];
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                                 styleMask:NSWindowStyleMaskTitled
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+  window.contentView = view;
+  NvAppleComponentHost *host = view.nvHost;
+
+  uint64_t rev = 0u;
+  auto submit = [&](bool outer_open, bool inner_open, bool remove_opener) -> BOOL {
+    Nv02FrameBuilder b(++rev);
+    if (rev == 1u) {
+      b.declare_core_tables()
+          .declare({Key64{NV_TABLE_TEXT_INPUT_KEY}, Key64{NV_TABLE_TEXT_INPUT_SCHEMA_HASH}, kTextInputSlot,
+                    NV_TABLE_TEXT_INPUT_DENSE == 0, static_cast<uint16_t>(NV_TABLE_TEXT_INPUT_FLAGS),
+                    NV_TABLE_TEXT_INPUT_DEFAULTS, NV_TABLE_TEXT_INPUT_WORD_EFFECTS,
+                    NV_TABLE_TEXT_INPUT_STR_WORDS, NV_TABLE_TEXT_INPUT_RESOURCE_WORDS, "nv.text_input",
+                    static_cast<uint8_t>(NV_TABLE_TEXT_INPUT_REALIZATION_PRIORITY)})
+          .create_nodes({1u, kBgField, kOuter, kOuterField, kInner, kInnerField});
+      for (const uint32_t ov_id : {kOuter, kInner}) {
+        auto lay = defaults(NV_TABLE_LAYOUT_DEFAULTS);
+        b.patch(slot(NV_TABLE_LAYOUT_KEY), ov_id,
+                set_field(lay, NV_TABLE_LAYOUT_WIDTH, 0x43480000u) | set_field(lay, NV_TABLE_LAYOUT_HEIGHT, 0x42F00000u),
+                lay);
+      }
+      for (const uint32_t f : {kBgField, kOuterField, kInnerField}) {
+        const auto input = defaults(NV_TABLE_TEXT_INPUT_DEFAULTS);
+        b.patch(kTextInputSlot, f, 0u, input);
+        b.set_string(kTextInputSlot, f, NV_TABLE_TEXT_INPUT_VALUE.word, "v");
+        auto inter = defaults(NV_TABLE_INTERACTION_DEFAULTS);
+        b.patch(slot(NV_TABLE_INTERACTION_KEY), f,
+                set_field(inter, NV_TABLE_INTERACTION_FOCUSABLE, 1u) |
+                    set_field(inter, NV_TABLE_INTERACTION_CAPTURES_TEXT_KEYS, 1u),
+                inter);
+      }
+      b.set_children(1u, {kBgField, kOuter});
+      b.set_children(kOuter, {kOuterField, kInner});
+      b.set_children(kInner, {kInnerField});
+    }
+    if (remove_opener) {
+      b.set_children(1u, {kOuter});
+      b.remove_nodes({kBgField});
+    }
+    for (const auto [id, open] : std::array<std::pair<uint32_t, bool>, 2>{{{kOuter, outer_open}, {kInner, inner_open}}}) {
+      auto ov = defaults(NV_TABLE_OVERLAY_DEFAULTS);
+      b.patch(slot(NV_TABLE_OVERLAY_KEY), id,
+              set_field(ov, NV_TABLE_OVERLAY_OPTIONS, open ? kModal : 0u) |
+                  set_field(ov, NV_TABLE_OVERLAY_LAYER, static_cast<uint32_t>(NV_OVERLAY_LAYER_MODAL)),
+              ov);
+    }
+    const std::vector<uint8_t> frame = b.finish();
+    return [host submitNv02Frame:[NSData dataWithBytes:frame.data() length:frame.size()]];
+  };
+  auto is_editing = [&](NSTextField *field) {
+    return [window.firstResponder isKindOfClass:[NSText class]] && focused(window) == field;
+  };
+
+  CHECK(submit(false, false, false));
+  NSTextField *bgField = (NSTextField *)[view nativeViewForNodeId:kBgField];
+  NSTextField *outerField = (NSTextField *)[view nativeViewForNodeId:kOuterField];
+  NSTextField *innerField = (NSTextField *)[view nativeViewForNodeId:kInnerField];
+  CHECK(bgField != nil && outerField != nil && innerField != nil);
+  CHECK([window makeFirstResponder:bgField] && is_editing(bgField));
+
+  // Nested modal field-editor transfer and LIFO restoration back through outerField -> bgField.
+  CHECK(submit(true, false, false) && is_editing(outerField));
+  CHECK(submit(true, true, false) && is_editing(innerField));
+  CHECK(submit(true, false, false) && is_editing(outerField));
+  CHECK(submit(false, false, false) && is_editing(bgField));
+
+  // Reopen outer modal, remove bgField opener while closing -> blurs cleanly with no stale delegate.
+  CHECK(submit(true, false, false) && is_editing(outerField));
+  CHECK(submit(false, false, true) && focused(window) == nil);
+
+  [view.nvHost clearNativeNodeViews];
+}
+
 }  // namespace
 
 int main() {
@@ -203,6 +286,7 @@ int main() {
 
     [view.nvHost clearNativeNodeViews];
     CHECK(overlayCont.subviews.count == 0u && !host.hasOpenModalOverlay);
+    test_field_editor_modal_focus();
     std::printf("macos_top_layer_test: %s (%d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", g_failures);
   }
   return g_failures == 0 ? 0 : 1;

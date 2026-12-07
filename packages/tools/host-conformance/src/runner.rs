@@ -2,7 +2,7 @@
 //! C++ and Java runners.
 
 use crate::hosts::{Host, skip_reason};
-use crate::model::{CaseVector, Check, Event, FRAME_TOLERANCE, Rect, WATCHED_EVENTS, pixel_near};
+use crate::model::{A11y, CaseVector, Check, Event, FRAME_TOLERANCE, Rect, WATCHED_EVENTS, pixel_near};
 
 /// What one host observes. A fresh probe (fresh host + replay app) serves each case.
 pub trait Probe {
@@ -18,8 +18,8 @@ pub trait Probe {
     fn key(&mut self, node: u32, key: &str);
     /// Every interaction event the app received since the last call, in order.
     fn take_events(&mut self) -> Vec<Event>;
-    /// Accessible `(AriaRole discriminant, name)` of `node`.
-    fn a11y(&mut self, node: u32) -> Option<(u8, String)>;
+    /// Accessible semantics (`AriaRole`, name, optional checked/value) of `node`.
+    fn a11y(&mut self, node: u32) -> Option<A11y>;
     /// Rendered colour at `(x, y)`, packed `0xRRGGBBAA`.
     fn pixel(&mut self, x: f32, y: f32) -> Option<u32>;
     /// Moves native focus to `node` without synthesizing a key press.
@@ -110,7 +110,21 @@ fn run_check<P: Probe>(p: &mut P, case: &CaseVector, check: &Check) -> Option<St
             fail(got == *want, format!("events {got:?}, want {want:?}"))
         }
         Check::ExpectA11y { node, role, label } => match p.a11y(*node) {
-            Some((r, l)) => fail(r == *role && l == *label, format!("node {node:#x}: ({r}, {l:?}), want ({role}, {label:?})")),
+            Some(a) => fail(
+                a.role == *role && a.label == *label,
+                format!("node {node:#x}: ({}, {:?}), want ({role}, {label:?})", a.role, a.label),
+            ),
+            None => Some(format!("node {node:#x}: no accessible object")),
+        },
+        Check::ExpectA11yChecked { node, checked } => match p.a11y(*node) {
+            Some(a) => fail(a.checked == Some(*checked), format!("node {node:#x}: checked {:?}, want Some({checked})", a.checked)),
+            None => Some(format!("node {node:#x}: no accessible object")),
+        },
+        Check::ExpectA11yValue { node, value } => match p.a11y(*node) {
+            Some(a) => match a.value_now {
+                Some(got) => fail((got - value).abs() <= 0.01, format!("node {node:#x}: value_now {got}, want {value}")),
+                None => Some(format!("node {node:#x}: no accessible numeric value, want {value}")),
+            },
             None => Some(format!("node {node:#x}: no accessible object")),
         },
         Check::ExpectPixel { x, y, rgba } => match p.pixel(*x, *y) {

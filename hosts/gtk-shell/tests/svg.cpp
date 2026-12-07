@@ -49,7 +49,7 @@ void test_svg_zero_plugin_noop() {
   NvGtkHost host;  // zero plugins registered
   NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   GtkWidget* widget = host.widget_for_node_id(kSvg);
-  NV_CHECK(widget != nullptr && GTK_IS_FIXED(widget) && !GTK_IS_DRAWING_AREA(widget));
+  NV_CHECK(widget != nullptr && gtk_internal::is_paint_fixed(widget) && !GTK_IS_FIXED(widget) && !GTK_IS_DRAWING_AREA(widget));
   NV_CHECK(host.component_redraw_count_for_node_id(kSvg) == 0u);
   Surface surf(100, 100);
   cairo_t* cr = cairo_create(surf.s);
@@ -118,7 +118,7 @@ void test_svg_nodes() {
   nv::host_modules::register_component_plugins(host);
   NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   GtkWidget* area = host.widget_for_node_id(kSvg);
-  NV_CHECK(area != nullptr && GTK_IS_FIXED(area) && !GTK_IS_DRAWING_AREA(area));
+  NV_CHECK(area != nullptr && gtk_internal::is_paint_fixed(area) && !GTK_IS_FIXED(area) && !GTK_IS_DRAWING_AREA(area));
   NV_CHECK(request_width(area) == 100 && request_height(area) == 100);
   NV_CHECK(host.component_redraw_count_for_node_id(kSvg) == 1u);
   const Surface initial = paint_host_node(host, kSvg, 100, 100);
@@ -146,7 +146,7 @@ void test_svg_nodes() {
   // Detaching the svg row leaves the plain GtkFixed view with no active paint.
   w.detach(kSvg, NV_TABLE_SVG_DESC);
   flush(host);
-  NV_CHECK(host.widget_for_node_id(kSvg) == area && GTK_IS_FIXED(area));
+  NV_CHECK(host.widget_for_node_id(kSvg) == area && gtk_internal::is_paint_fixed(area));
   NV_CHECK(!paint_host_node(host, kSvg, 100, 100).drawn);
 }
 
@@ -174,7 +174,7 @@ void test_gtk_snapshot_with_padding_insets() {
   nv::host_modules::register_component_plugins(host);
   NV_CHECK(host.attach_interface(&ScriptedApp::get_interface));
   GtkWidget* area = host.widget_for_node_id(kSvg);
-  NV_CHECK(area != nullptr && GTK_IS_FIXED(area));
+  NV_CHECK(area != nullptr && gtk_internal::is_paint_fixed(area));
   gtk_widget_allocate(area, 120, 120, -1, nullptr);
   GtkSnapshot* snap = gtk_snapshot_new();
   GTK_WIDGET_GET_CLASS(area)->snapshot(area, snap);

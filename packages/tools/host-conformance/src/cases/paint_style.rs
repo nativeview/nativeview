@@ -100,28 +100,41 @@ fn paint_border_and_child_stacking() -> CaseVector {
         (card, a, b)
     });
     // Border midpoint at left (25, 90) and top (110, 25) is RED; interior outside children is WHITE.
-    // Overlap of `a` (40..110, 40..100) and `b` (70..140, 60..120) at (90, 80) paints & hits later sibling `b` (GREEN).
-    c.expect_pixel(25.0, 90.0, RED)
+    // Because `card` has a 10px border, `a` (`left: 20, top: 20` inside padding-box `(30, 30)`)
+    // starts at `(50, 50)`: checking both `(45, 45)` WHITE and `(ar.x + 5, ar.y + 5)` = `(55, 55)`
+    // BLUE catches both missing border inset and border double-offset!
+    // Overlap of `a` (50..120, 50..110) and `b` (80..150, 70..130) at (90, 80) paints & hits `b` (GREEN).
+    let ar = c.rect(a);
+    c.expect_frames(&[card, a, b])
+        .expect_pixel(25.0, 90.0, RED)
         .expect_pixel(110.0, 25.0, RED)
         .expect_pixel(170.0, 130.0, WHITE)
+        .expect_pixel(45.0, 45.0, WHITE)
+        .expect_pixel(ar.x + 5.0, ar.y + 5.0, BLUE)
         .expect_pixel(90.0, 80.0, GREEN)
         .expect_hit(90.0, 80.0, b);
     // Delta: swap child order to `[b, a]` so `a` (BLUE) now stacks above `b` (GREEN) in paint and hit-testing.
     c.frame(|tx| {
         tx.set_children(card, &[b, a]);
     });
-    c.expect_pixel(90.0, 80.0, BLUE).expect_hit(90.0, 80.0, a);
+    c.expect_frames(&[card, b, a])
+        .expect_pixel(ar.x + 5.0, ar.y + 5.0, BLUE)
+        .expect_pixel(90.0, 80.0, BLUE)
+        .expect_hit(90.0, 80.0, a);
     c.finish()
 }
 
 fn paint_rounded_overflow_clip() -> CaseVector {
     let mut c = CaseBuilder::new("paint/rounded_overflow_clip", W, H);
-    c.frame(|tx| {
+    let box_node = c.frame(|tx| {
         let box_node = sized(tx, 120.0, 120.0);
         absolute(tx, box_node, 40.0, 40.0);
         tx.edit::<Visual>(box_node)
             .background(BLUE)
             .border_radius(40.0)
+            .outline_color(GREEN)
+            .outline_width(6.0)
+            .outline_offset(8.0)
             .overflow_x(Overflow::Hidden)
             .overflow_y(Overflow::Hidden);
         // Oversized child extends 40px past right/bottom edges and fills the corner square.
@@ -129,13 +142,34 @@ fn paint_rounded_overflow_clip() -> CaseVector {
         tx.edit::<Visual>(child).background(RED);
         tx.set_children(box_node, &[child]);
         background(tx, &[box_node]);
+        box_node
     });
     // Center is RED; right & bottom overflow outside (40..160, 40..160) are clipped to BG;
-    // top-left corner outside r=40 arc at (44, 44) (distance ~50.9 from arc center (80, 80)) is clipped to BG.
+    // all 4 outer corners at distance ~43.8px from their r=40 arc centers (and ~4.2px clear of the
+    // outline inner edge at r=48) are clipped to BG; outer focus outline (offset=8, width=6,
+    // centerline 11px outside box) remains visible at (100, 29) and (29, 100).
     c.expect_pixel(100.0, 100.0, RED)
         .expect_pixel(180.0, 100.0, BG)
         .expect_pixel(100.0, 180.0, BG)
-        .expect_pixel(44.0, 44.0, BG);
+        .expect_pixel(49.0, 49.0, BG)
+        .expect_pixel(151.0, 49.0, BG)
+        .expect_pixel(49.0, 151.0, BG)
+        .expect_pixel(151.0, 151.0, BG)
+        .expect_pixel(100.0, 29.0, GREEN)
+        .expect_pixel(29.0, 100.0, GREEN);
+    // Delta: remove border_radius -> all 4 corners fill with RED while rectangular overflow stays
+    // clipped to BG and outer focus outline remains visible.
+    c.frame(|tx| {
+        tx.edit::<Visual>(box_node).border_radius(0.0);
+    });
+    c.expect_pixel(49.0, 49.0, RED)
+        .expect_pixel(151.0, 49.0, RED)
+        .expect_pixel(49.0, 151.0, RED)
+        .expect_pixel(151.0, 151.0, RED)
+        .expect_pixel(180.0, 100.0, BG)
+        .expect_pixel(100.0, 180.0, BG)
+        .expect_pixel(100.0, 29.0, GREEN)
+        .expect_pixel(29.0, 100.0, GREEN);
     c.finish()
 }
 

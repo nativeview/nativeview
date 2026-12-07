@@ -59,20 +59,28 @@ void on_scroll_value_changed(GtkAdjustment*, gpointer data) {
   (void)v->host->dispatch_scroll(v->id, x, y, v->content_width(), v->content_height());
 }
 
-// Zero-overhead `GtkFixed` subclass that renders registered `GtkPaintComponent` plugins directly
-// inside `GtkWidgetClass::snapshot` via `gtk_snapshot_append_cairo` (zero extra GTK widgets,
-// 1-branch bypass on plain nodes). Realizing `PaintComponent` nodes always instantiate this class;
-// modifier `PaintComponent`s also paint on `NvGtkPaintFixed` frames (wrap native leaf controls
-// like `GtkLabel` in a container view to overlay a modifier painter on them).
+// Lightweight `GtkWidget` container subclass that renders registered `GtkPaintComponent` plugins
+// directly inside `GtkWidgetClass::snapshot` via `gtk_snapshot_append_cairo` (zero extra GTK
+// widgets, 1-branch bypass on plain nodes) and places children with a `GtkCustomLayout` using
+// exact NV layout rects (zero `GTK_IS_FIXED` Liskov violation).
 struct NvGtkPaintFixed {
-  GtkFixed parent_instance;
+  GtkWidget parent_instance;
   GtkNodeView* view;
 };
 struct NvGtkPaintFixedClass {
-  GtkFixedClass parent_class;
+  GtkWidgetClass parent_class;
 };
 
-G_DEFINE_TYPE(NvGtkPaintFixed, nv_gtk_paint_fixed, GTK_TYPE_FIXED)
+G_DEFINE_TYPE(NvGtkPaintFixed, nv_gtk_paint_fixed, GTK_TYPE_WIDGET)
+
+void nv_gtk_paint_fixed_dispose(GObject* object) {
+  auto* self = reinterpret_cast<NvGtkPaintFixed*>(object);
+  self->view = nullptr;
+  while (GtkWidget* child = gtk_widget_get_first_child(GTK_WIDGET(object))) {
+    gtk_widget_unparent(child);
+  }
+  G_OBJECT_CLASS(nv_gtk_paint_fixed_parent_class)->dispose(object);
+}
 
 void nv_gtk_paint_fixed_snapshot(GtkWidget* widget, GtkSnapshot* snapshot) {
   auto* self = reinterpret_cast<NvGtkPaintFixed*>(widget);
@@ -113,13 +121,14 @@ void nv_gtk_paint_fixed_snapshot(GtkWidget* widget, GtkSnapshot* snapshot) {
 }
 
 void nv_gtk_paint_fixed_class_init(NvGtkPaintFixedClass* klass) {
+  G_OBJECT_CLASS(klass)->dispose = &nv_gtk_paint_fixed_dispose;
   GTK_WIDGET_CLASS(klass)->snapshot = &nv_gtk_paint_fixed_snapshot;
 }
 
 void nv_gtk_fixed_measure(GtkWidget*, GtkOrientation, int, int* minimum, int* natural, int* minimum_baseline,
                           int* natural_baseline) {
   // NV's layout engine computes every box's exact size and sets `gtk_widget_set_size_request`.
-  // Returning 0 here keeps `GtkFixed` containers from inflating to enclose overflowing children
+  // Returning 0 here keeps containers from inflating to enclose overflowing children
   // (which would otherwise defeat `GTK_OVERFLOW_HIDDEN` clipping and exact layout frames).
   if (minimum != nullptr) *minimum = 0;
   if (natural != nullptr) *natural = 0;
@@ -128,20 +137,31 @@ void nv_gtk_fixed_measure(GtkWidget*, GtkOrientation, int, int* minimum, int* na
 }
 
 void nv_gtk_fixed_allocate(GtkWidget* widget, int /*width*/, int /*height*/, int /*baseline*/) {
+  const auto* self = reinterpret_cast<const NvGtkPaintFixed*>(widget);
+  // GTK4's layout-manager coordinate origin is already inset by the widget's CSS border width.
+  const float border = self->view != nullptr ? self->view->css_border_width : 0.0f;
   for (GtkWidget* child = gtk_widget_get_first_child(widget); child != nullptr;
        child = gtk_widget_get_next_sibling(child)) {
     if (!gtk_widget_should_layout(child)) continue;
-    GtkRequisition req{};
-    gtk_widget_get_preferred_size(child, &req, nullptr);
+    int min_w = 0, nat_w = 0, min_h = 0, nat_h = 0;
+    gtk_widget_measure(child, GTK_ORIENTATION_HORIZONTAL, -1, &min_w, &nat_w, nullptr, nullptr);
     float x = 0.0f;
     float y = 0.0f;
+    int alloc_w = nat_w;
+    int alloc_h = 0;
     if (const GtkNodeView* cv = gtk_internal::view_at_or_above(child); cv != nullptr && cv->widget == child) {
-      x = cv->local.x;
-      y = cv->local.y;
+      x = cv->local.x - border;
+      y = cv->local.y - border;
+      alloc_w = px(cv->local.width);
+      alloc_h = px(cv->local.height);
+      gtk_widget_measure(child, GTK_ORIENTATION_VERTICAL, std::max(alloc_w, min_w), &min_h, &nat_h, nullptr, nullptr);
+    } else {
+      gtk_widget_measure(child, GTK_ORIENTATION_VERTICAL, alloc_w, &min_h, &nat_h, nullptr, nullptr);
+      alloc_h = nat_h;
     }
     const graphene_point_t pt = GRAPHENE_POINT_INIT(x, y);
     GskTransform* transform = gsk_transform_translate(nullptr, &pt);
-    gtk_widget_allocate(child, req.width, req.height, -1, transform);
+    gtk_widget_allocate(child, std::max(0, alloc_w), std::max(0, alloc_h), -1, transform);
   }
 }
 
@@ -170,6 +190,14 @@ GtkWidget* new_widget(WidgetKind kind, GtkAccessibleRole role) {
 
 }  // namespace
 
+namespace gtk_internal {
+
+bool is_paint_fixed(GtkWidget* widget) noexcept {
+  return widget != nullptr && G_TYPE_CHECK_INSTANCE_TYPE(widget, nv_gtk_paint_fixed_get_type());
+}
+
+}  // namespace gtk_internal
+
 float GtkNodeView::content_width() const noexcept {
   return content != nullptr ? static_cast<float>(std::max(0, gtk_widget_get_width(content))) : 0.0f;
 }
@@ -190,10 +218,14 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
   if (prev_paint != v.active_paint && (prev_paint.any() || v.active_paint.any()) && w != nullptr) {
     gtk_widget_queue_draw(w);
   }
-  v.css_border_width =
+  const float next_border =
       (std::isfinite(node.visual.border_width) && node.visual.border_width > 0.0f && node.visual.border_color != 0u)
           ? node.visual.border_width
           : 0.0f;
+  if (v.css_border_width != next_border) {
+    v.css_border_width = next_border;
+    if (w != nullptr) gtk_widget_queue_allocate(w);
+  }
   apply_geometry(v, node);
   gtk_widget_set_opacity(w, static_cast<double>(std::clamp(node.visual.opacity, 0.0f, 1.0f)));
   gtk_widget_set_visible(w, node.visual.visibility != NV_VISIBILITY_HIDDEN);
@@ -439,6 +471,7 @@ void NvGtkHost::Adapter::set_children(const host::NodeGeometry&, GtkNodeView** p
   GtkWidget* container = parent_view != nullptr ? (*parent_view)->content : host->root_widget_;
   if (container == nullptr) return;  // leaf widgets (label, ...) render no children
   host->mark_scroll_extents(container);
+  const bool is_fixed = GTK_IS_FIXED(container);
   GtkWidget* prev = nullptr;
   for (GtkNodeView** kid : kids) {
     GtkNodeView* k = *kid;
@@ -450,7 +483,7 @@ void NvGtkHost::Adapter::set_children(const host::NodeGeometry&, GtkNodeView** p
     // Paint order == scene child order. (Re-inserting resets a `GtkFixed` child's position, so the
     // position is applied afterwards, always.)
     if (moved_here || gtk_widget_get_prev_sibling(k->widget) != prev) gtk_widget_insert_after(k->widget, container, prev);
-    if (GTK_IS_FIXED_LAYOUT(gtk_widget_get_layout_manager(container))) {
+    if (is_fixed) {
       gtk_fixed_move(GTK_FIXED(container), k->widget, static_cast<double>(k->local.x), static_cast<double>(k->local.y));
     } else {
       gtk_widget_queue_allocate(container);
@@ -458,9 +491,8 @@ void NvGtkHost::Adapter::set_children(const host::NodeGeometry&, GtkNodeView** p
     prev = k->widget;
   }
   // Anything after the last scene child is stale (moved away or removed from this parent).
-  const bool fixed_layout = GTK_IS_FIXED_LAYOUT(gtk_widget_get_layout_manager(container));
   while (GtkWidget* extra = prev != nullptr ? gtk_widget_get_next_sibling(prev) : gtk_widget_get_first_child(container)) {
-    if (fixed_layout) gtk_fixed_remove(GTK_FIXED(container), extra);
+    if (is_fixed) gtk_fixed_remove(GTK_FIXED(container), extra);
     else gtk_widget_unparent(extra);
   }
 }

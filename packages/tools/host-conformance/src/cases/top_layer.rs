@@ -112,7 +112,7 @@ fn top_layer_nested_modal_focus_contract() -> CaseVector {
     let mut c = CaseBuilder::new("top_layer/nested_modal_focus_contract", W, H);
     let modal_closed = OverlayFlags::BACKDROP_SCRIM | OverlayFlags::LIGHT_DISMISS | OverlayFlags::CLOSE_ON_ESCAPE;
     let pop_closed = OverlayFlags::LIGHT_DISMISS | OverlayFlags::CLOSE_ON_ESCAPE;
-    let (bg, opener, outer, outer_btn, inner, inner_btn, pop, pop_btn) = c.frame(|tx| {
+    let (bg, opener, outer, outer_btn, outer_btn2, inner, inner_btn, pop, pop_btn) = c.frame(|tx| {
         let opener = sized(tx, 90.0, 32.0);
         absolute(tx, opener, 10.0, 10.0);
         tx.edit::<Visual>(opener).background(GREEN);
@@ -131,6 +131,10 @@ fn top_layer_nested_modal_focus_contract() -> CaseVector {
         let outer_btn = sized(tx, 80.0, 32.0);
         tx.edit::<Visual>(outer_btn).background(RED);
         tx.edit::<Interaction>(outer_btn).focusable(true);
+
+        let outer_btn2 = sized(tx, 80.0, 32.0);
+        tx.edit::<Visual>(outer_btn2).background(WHITE);
+        tx.edit::<Interaction>(outer_btn2).focusable(true);
 
         let inner = sized(tx, 180.0, 100.0);
         tx.edit::<Layout>(inner)
@@ -161,37 +165,40 @@ fn top_layer_nested_modal_focus_contract() -> CaseVector {
         tx.edit::<Interaction>(pop_btn).focusable(true);
         tx.set_children(pop, &[pop_btn]);
 
-        tx.set_children(outer, &[outer_btn, inner, pop]);
+        tx.set_children(outer, &[outer_btn, outer_btn2, inner, pop]);
         let bg = background(tx, &[opener, outer]);
-        (bg, opener, outer, outer_btn, inner, inner_btn, pop, pop_btn)
+        (bg, opener, outer, outer_btn, outer_btn2, inner, inner_btn, pop, pop_btn)
     });
 
     // 1. All closed: focus background opener.
     c.expect_absent(outer).focus(opener).expect_focus(opener);
-    // 2. Open outer modal -> traps into outer_btn.
+    // 2. Open outer modal -> traps into outer_btn, then Tab traverses to second child outer_btn2.
     c.frame(|tx| {
         tx.edit::<Overlay>(outer).options(modal_closed | OverlayFlags::OPEN);
     });
-    c.expect_focus(outer_btn);
-    // 3. Open nested inner modal -> traps into inner_btn; closing inner restores outer_btn.
+    c.expect_focus(outer_btn).key(outer_btn, "Tab").expect_focus(outer_btn2);
+    // 3. Open nested inner modal -> traps into inner_btn; Escape targets strictly inner (LIFO);
+    //    closing inner restores exact opener outer_btn2.
     c.frame(|tx| {
         tx.edit::<Overlay>(inner).options(modal_closed | OverlayFlags::OPEN);
     });
-    c.expect_focus(inner_btn);
+    c.expect_focus(inner_btn).key(inner_btn, "Escape").expect_close_events(&[inner]);
     c.frame(|tx| {
         tx.edit::<Overlay>(inner).options(modal_closed);
     });
-    c.expect_absent(inner).expect_focus(outer_btn);
-    // 4. Open popover inside outer modal -> focus pop_btn; closing popover restores outer_btn.
+    c.expect_absent(inner).expect_focus(outer_btn2);
+    // 4. Open popover inside outer modal -> focus pop_btn; Escape targets strictly pop (LIFO);
+    //    closing popover restores outer_btn2.
     c.frame(|tx| {
         tx.edit::<Overlay>(pop).options(pop_closed | OverlayFlags::OPEN);
     });
-    c.focus(pop_btn).expect_focus(pop_btn);
+    c.focus(pop_btn).expect_focus(pop_btn).key(pop_btn, "Escape").expect_close_events(&[pop]);
     c.frame(|tx| {
         tx.edit::<Overlay>(pop).options(pop_closed);
     });
-    c.expect_absent(pop).expect_focus(outer_btn);
-    // 5. Closing outer modal restores background opener.
+    c.expect_absent(pop).expect_focus(outer_btn2);
+    // 5. Escape now targets outer (LIFO); closing outer modal restores background opener.
+    c.key(outer_btn2, "Escape").expect_close_events(&[outer]);
     c.frame(|tx| {
         tx.edit::<Overlay>(outer).options(modal_closed);
     });

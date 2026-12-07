@@ -123,6 +123,8 @@ void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, cons
 void load_css(GtkCssProvider* provider, const std::string& css);
 void detach_from_parent(GtkWidget* widget);
 void unparent_children(GtkWidget* container);
+/// True when `widget` is an `NvGtkPaintFixed` container (derived directly from `GtkWidget`).
+[[nodiscard]] bool is_paint_fixed(GtkWidget* widget) noexcept;
 /// Disconnects every handler bound to `v` before dropping the widget's controller.
 void remove_controller(GtkNodeView& v, GtkEventController* controller);
 void on_focus_enter(GtkEventControllerFocus*, gpointer data);

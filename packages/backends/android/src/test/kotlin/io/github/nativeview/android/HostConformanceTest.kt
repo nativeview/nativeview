@@ -14,6 +14,7 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
+import android.widget.ProgressBar
 import android.widget.RadioButton
 import android.widget.ScrollView
 import android.widget.Switch
@@ -107,11 +108,53 @@ class HostConformanceTest {
 
         init {
             backend.pressHitOverride = { hx, hy -> hit(hx, hy).toLong() and 0xFFFFFFFFL }
-            backend.focusTraverseOverride = { _, _, _, outTarget, outFlags ->
-                outTarget[0] = io.github.nativeview.host.OverlayFocusRestore.firstFocusableInActiveLayer(reader)
-                outFlags[0] = 0
+            backend.focusTraverseOverride = { cur, dir, _, outTarget, outFlags ->
+                val list = activeFocusables(reader)
+                val target = when {
+                    list.isEmpty() -> 0
+                    dir == NvRuntimeAbi.FOCUS_DIR_FIRST -> list.first()
+                    dir == NvRuntimeAbi.FOCUS_DIR_PREV -> {
+                        val idx = list.indexOf(cur)
+                        if (idx <= 0) list.last() else list[idx - 1]
+                    }
+                    else -> {
+                        val idx = list.indexOf(cur)
+                        if (idx < 0 || idx + 1 >= list.size) list.first() else list[idx + 1]
+                    }
+                }
+                outTarget[0] = target
+                outFlags[0] = if (reader.overlays().topmostModal() != 0) NvRuntimeAbi.FOCUS_TRAVERSE_OUT_TRAPPED else 0
                 NvRuntimeAbi.STATUS_OK
             }
+        }
+
+        private fun activeFocusables(s: SceneReader): List<Int> {
+            val out = ArrayList<Int>()
+            val ov = s.overlays()
+            val modal = ov.topmostModal()
+            fun visit(nodeId: Int, depth: Int) {
+                if (depth > s.nodeCapacity()) return
+                val idx = s.resolve(nodeId)
+                if (idx <= 0 || io.github.nativeview.host.SceneSemantics.displayNone(s, idx)) return
+                if (s.facts().focusableAt(idx) != 0) out.add(nodeId)
+                for (k in 0 until s.childCount(idx)) {
+                    val cid = s.childId(idx, k)
+                    val cIdx = s.resolve(cid)
+                    if (cIdx > 0 && !io.github.nativeview.host.SceneSemantics.isHoisted(s, cIdx)) {
+                        visit(cid, depth + 1)
+                    }
+                }
+            }
+            if (modal != 0) {
+                val modalPos = ov.find(modal)
+                if (modalPos >= 0) {
+                    for (i in modalPos until ov.count()) visit(ov.nodeId(i), 0)
+                }
+            } else {
+                visit(s.nodeId(io.github.nativeview.host.SceneSemantics.ROOT_INDEX), 0)
+                for (i in 0 until ov.count()) visit(ov.nodeId(i), 0)
+            }
+            return out
         }
 
         private fun drainRings(
@@ -223,27 +266,18 @@ class HostConformanceTest {
         }
 
         override fun click(x: Float, y: Float) {
-            val down = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, x, y, 0)
+            val down = MotionEvent.obtain(100L, 100L, MotionEvent.ACTION_DOWN, x, y, 0)
             down.source = InputDevice.SOURCE_TOUCHSCREEN
-            val up = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_UP, x, y, 0)
+            val up = MotionEvent.obtain(100L, 110L, MotionEvent.ACTION_UP, x, y, 0)
             up.source = InputDevice.SOURCE_TOUCHSCREEN
-            val swallowed = try {
-                val d = renderer.overlayRoot().dispatchTouchEvent(down)
-                renderer.overlayRoot().dispatchTouchEvent(up)
-                d
+            try {
+                surface.dispatchTouchEvent(down)
+                surface.dispatchTouchEvent(up)
             } finally {
                 down.recycle()
                 up.recycle()
             }
-            if (swallowed) return
-            var cur = hitView(surface, x, y)
-            while (cur != null && cur !== surface) {
-                if (cur.isClickable && cur.hasOnClickListeners()) {
-                    if (cur.isEnabled) cur.performClick()
-                    return
-                }
-                cur = cur.parent as? View
-            }
+            shadowOf(Looper.getMainLooper()).idle()
         }
 
         override fun key(node: Int, key: String) {
@@ -280,7 +314,13 @@ class HostConformanceTest {
                 ?: info.text?.toString()
                 ?: (v as? TextView)?.text?.toString()
                 ?: ""
-            return HostConformance.A11y(role, label)
+            val checked = if (info.isCheckable) {
+                if (info.isChecked) NvTables.Values.AriaTriState.TRUE else NvTables.Values.AriaTriState.FALSE
+            } else {
+                -1
+            }
+            val valueNow = info.rangeInfo?.current ?: Float.NaN
+            return HostConformance.A11y(role, label, checked, valueNow)
         }
 
         override fun pixel(x: Float, y: Float): Int? {
@@ -387,6 +427,7 @@ class HostConformanceTest {
                 CheckBox::class.java.name -> NvTables.Values.AriaRole.CHECKBOX
                 Switch::class.java.name -> NvTables.Values.AriaRole.SWITCH
                 RadioButton::class.java.name -> NvTables.Values.AriaRole.RADIO
+                ProgressBar::class.java.name -> NvTables.Values.AriaRole.PROGRESS_BAR
                 ImageView::class.java.name -> NvTables.Values.AriaRole.IMAGE
                 else -> -1
             }

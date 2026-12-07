@@ -76,6 +76,8 @@ const KINDS: &[&str] = &[
     "key",
     "expect_events",
     "expect_a11y",
+    "expect_a11y_checked",
+    "expect_a11y_value",
     "expect_pixel",
     "focus",
     "expect_focus",
