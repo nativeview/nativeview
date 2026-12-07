@@ -179,6 +179,7 @@ add_executable(nv_windows_shell_test
   tests/toggle_progress.cpp
   tests/checkbox_slider.cpp
   tests/parity.cpp
+  tests/text_input_spans.cpp
   tests/top_layer.cpp
   tests/direct_modules.cpp
   tests/desktop_menu.cpp

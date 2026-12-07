@@ -35,6 +35,10 @@ namespace nv::text_input_windows {
 [[nodiscard]] const nv::text_input::TextInputSnapshot* text_input_snapshot(
     const nv::win::NvWinVisualTree& tree, uint32_t node_id) noexcept;
 
+/// Latest decoded `nv.res.text_input_spans` for mounted node `node_id` (or `nullptr` when absent/secure).
+[[nodiscard]] const nv::text_input::DecodedTextInputSpans* text_input_spans(
+    const nv::win::NvWinVisualTree& tree, uint32_t node_id) noexcept;
+
 #if defined(_WIN32)
 /// Native Win32 `EDIT` `HWND` mounted for `node_id` (or `nullptr` when absent).
 [[nodiscard]] HWND control_for_node(const nv::win::NvWinVisualTree& tree, uint32_t node_id) noexcept;
