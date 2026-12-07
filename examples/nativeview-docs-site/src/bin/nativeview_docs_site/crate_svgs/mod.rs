@@ -12,9 +12,11 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
 
+use nativeview_abi::{ColorScheme, ContrastLevel};
 use nativeview_charts::svg::{render_standalone_svg, write_xml_escaped};
 use nativeview_charts::{ChartColorSlot, ChartPalette, ChartPoint, ChartSeries, ChartSpec};
 use nativeview_store::Rgba;
+use nativeview_ui::{AppBrand, Appearance, ThemeConfig};
 
 const SANS_FONT: &str =
     "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica Neue,sans-serif";
@@ -29,6 +31,8 @@ pub(super) struct DocTheme {
     pub(super) text: Rgba,
     pub(super) muted: Rgba,
     pub(super) accent: Rgba,
+    pub(super) accent_fill: Rgba,
+    pub(super) on_accent: Rgba,
     pub(super) accent_soft: Rgba,
     pub(super) teal: Rgba,
     pub(super) amber: Rgba,
@@ -38,37 +42,41 @@ pub(super) struct DocTheme {
 }
 
 impl DocTheme {
-    const DARK: Self = Self {
-        canvas: Rgba::rgb(0x0b, 0x0f, 0x17),
-        card: Rgba::rgb(0x13, 0x19, 0x24),
-        elevated: Rgba::rgb(0x1b, 0x23, 0x33),
-        border: Rgba::rgb(0x2b, 0x35, 0x48),
-        text: Rgba::rgb(0xf0, 0xf4, 0xfa),
-        muted: Rgba::rgb(0x94, 0xa3, 0xb8),
-        accent: Rgba::rgb(0x46, 0x72, 0xff),
-        accent_soft: Rgba::rgb(0x1b, 0x2a, 0x52),
-        teal: Rgba::rgb(0x34, 0xd3, 0x99),
-        amber: Rgba::rgb(0xfb, 0xbf, 0x24),
-        violet: Rgba::rgb(0xa7, 0x8b, 0xfa),
-        rose: Rgba::rgb(0xfb, 0x71, 0x85),
-        palette: ChartPalette::DEFAULT_DARK,
-    };
+    pub(super) fn from_appearance(appearance: Appearance) -> Self {
+        let th = ThemeConfig::new(AppBrand::Docs).resolve(appearance);
+        Self {
+            canvas: Rgba::from(th.surface.canvas),
+            card: Rgba::from(th.surface.base),
+            elevated: Rgba::from(th.surface.raised),
+            border: Rgba::from(th.border.default),
+            text: Rgba::from(th.text.primary),
+            muted: Rgba::from(th.text.secondary),
+            accent: Rgba::from(th.status.accent.text),
+            accent_fill: Rgba::from(th.status.accent.solid),
+            on_accent: Rgba::from(th.status.accent.on_solid),
+            accent_soft: Rgba::from(th.status.accent.subtle),
+            teal: Rgba::from(th.status.success.text),
+            amber: Rgba::from(th.status.warning.text),
+            violet: Rgba::from(th.status.info.text),
+            rose: Rgba::from(th.status.danger.text),
+            palette: th.charts,
+        }
+    }
 
-    const LIGHT: Self = Self {
-        canvas: Rgba::rgb(0xff, 0xff, 0xff),
-        card: Rgba::rgb(0xf6, 0xf8, 0xfc),
-        elevated: Rgba::rgb(0xee, 0xf2, 0xf9),
-        border: Rgba::rgb(0xd4, 0xdc, 0xe8),
-        text: Rgba::rgb(0x0f, 0x17, 0x2a),
-        muted: Rgba::rgb(0x52, 0x60, 0x75),
-        accent: Rgba::rgb(0x2a, 0x4d, 0xf0),
-        accent_soft: Rgba::rgb(0xe5, 0xec, 0xff),
-        teal: Rgba::rgb(0x05, 0x96, 0x69),
-        amber: Rgba::rgb(0xd9, 0x77, 0x06),
-        violet: Rgba::rgb(0x7c, 0x3a, 0xed),
-        rose: Rgba::rgb(0xe1, 0x1d, 0x48),
-        palette: ChartPalette::DEFAULT_LIGHT,
-    };
+    pub(super) fn dark() -> Self {
+        Self::from_appearance(Appearance::DARK)
+    }
+
+    pub(super) fn light() -> Self {
+        Self::from_appearance(Appearance::LIGHT)
+    }
+
+    pub(super) fn high_contrast(scheme: ColorScheme) -> Self {
+        Self::from_appearance(Appearance {
+            scheme,
+            contrast: ContrastLevel::High,
+        })
+    }
 }
 
 /// Emits all branded documentation SVGs into `<out_dir>/assets/docs/`.
@@ -88,23 +96,25 @@ pub(crate) fn emit_docs_svgs(out_dir: &Path) -> Result<Vec<(String, usize)>, Str
 }
 
 fn build_all_docs_svgs() -> Vec<(&'static str, String)> {
+    let dark = DocTheme::dark();
+    let light = DocTheme::light();
     vec![
-        ("logo.svg", render_brand_logo(false)),
-        ("favicon.svg", render_brand_logo(true)),
-        ("hero-dark.svg", render_hero_svg(DocTheme::DARK)),
-        ("hero-light.svg", render_hero_svg(DocTheme::LIGHT)),
-        ("arch-overview-dark.svg", render_arch_svg(DocTheme::DARK)),
-        ("arch-overview-light.svg", render_arch_svg(DocTheme::LIGHT)),
-        ("arch-overview.svg", render_arch_svg(DocTheme::DARK)),
-        ("reactivity-flow.svg", render_reactivity_svg(DocTheme::DARK)),
-        ("nodestore-layout.svg", render_nodestore_svg(DocTheme::DARK)),
-        ("fullstack-flow.svg", render_fullstack_svg(DocTheme::DARK)),
-        ("ui-theme-showcase.svg", modules::render_ui_theme_svg(DocTheme::DARK)),
-        ("backends-pipeline.svg", modules::render_backends_svg(DocTheme::DARK)),
-        ("module-charts.svg", modules::render_charts_showcase_svg(DocTheme::DARK)),
-        ("module-gauge-progress.svg", modules::render_gauge_progress_svg(DocTheme::DARK)),
-        ("module-svg-motion.svg", modules::render_svg_motion_svg(DocTheme::DARK)),
-        ("module-platform-host.svg", modules::render_platform_host_svg(DocTheme::DARK)),
+        ("logo.svg", render_brand_logo(dark, false)),
+        ("favicon.svg", render_brand_logo(dark, true)),
+        ("hero-dark.svg", render_hero_svg(dark)),
+        ("hero-light.svg", render_hero_svg(light)),
+        ("arch-overview-dark.svg", render_arch_svg(dark)),
+        ("arch-overview-light.svg", render_arch_svg(light)),
+        ("arch-overview.svg", render_arch_svg(dark)),
+        ("reactivity-flow.svg", render_reactivity_svg(dark)),
+        ("nodestore-layout.svg", render_nodestore_svg(dark)),
+        ("fullstack-flow.svg", render_fullstack_svg(dark)),
+        ("ui-theme-showcase.svg", modules::render_ui_theme_svg(dark)),
+        ("backends-pipeline.svg", modules::render_backends_svg(dark)),
+        ("module-charts.svg", modules::render_charts_showcase_svg(dark)),
+        ("module-gauge-progress.svg", modules::render_gauge_progress_svg(dark)),
+        ("module-svg-motion.svg", modules::render_svg_motion_svg(dark)),
+        ("module-platform-host.svg", modules::render_platform_host_svg(dark)),
     ]
 }
 
@@ -132,6 +142,7 @@ pub(super) fn finish_svg(w: f32, h: f32, title: &str, defs: &str, body: &str) ->
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn rect(
     out: &mut String,
     x: f32,
@@ -225,13 +236,13 @@ fn brand_mark(out: &mut String, x: f32, y: f32, scale: f32, accent: Rgba, fg: Rg
     out.push_str("</g>");
 }
 
-fn render_brand_logo(rounded_bg: bool) -> String {
+fn render_brand_logo(t: DocTheme, rounded_bg: bool) -> String {
     let mut body = String::with_capacity(512);
-    rect(&mut body, 0.0, 0.0, 64.0, 64.0, 14.0, Rgba::rgb(0x07, 0x09, 0x10), None);
+    rect(&mut body, 0.0, 0.0, 64.0, 64.0, 14.0, t.canvas, None);
     if rounded_bg {
-        brand_mark(&mut body, 13.0, 15.0, 0.792, Rgba::rgb(0x46, 0x72, 0xff), Rgba::rgb(0xf2, 0xf5, 0xfa));
+        brand_mark(&mut body, 13.0, 15.0, 0.792, t.accent_fill, t.text);
     } else {
-        brand_mark(&mut body, 8.0, 10.0, 1.0, Rgba::rgb(0x46, 0x72, 0xff), Rgba::rgb(0xf2, 0xf5, 0xfa));
+        brand_mark(&mut body, 8.0, 10.0, 1.0, t.accent_fill, t.text);
     }
     finish_svg(64.0, 64.0, "Native View Engine", "", &body)
 }
@@ -349,8 +360,8 @@ fn render_hero_svg(t: DocTheme) -> String {
         );
     embed_chart(&mini_chart, &t.palette, 404.0, 138.0, 262.0, 92.0, &mut defs, &mut seen, &mut b);
     pill(&mut b, 406.0, 244.0, 96.0, "OKLCH Theme", t.elevated, t.teal);
-    rect(&mut b, 564.0, 242.0, 102.0, 26.0, 8.0, t.accent, None);
-    text(&mut b, 615.0, 259.0, 11, 700, false, Rgba::rgb(0xff, 0xff, 0xff), "middle", "Sync (42)");
+    rect(&mut b, 564.0, 242.0, 102.0, 26.0, 8.0, t.accent_fill, None);
+    text(&mut b, 615.0, 259.0, 11, 700, false, t.on_accent, "middle", "Sync (42)");
 
     rect(&mut b, 696.0, 82.0, 196.0, 300.0, 22.0, t.card, Some(t.border));
     rect(&mut b, 764.0, 92.0, 60.0, 6.0, 3.0, t.border, None);
@@ -364,8 +375,8 @@ fn render_hero_svg(t: DocTheme) -> String {
     text(&mut b, 724.0, 232.0, 10, 700, false, t.muted, "start", "HOST NATIVE");
     text(&mut b, 724.0, 250.0, 11, 600, false, t.text, "start", "Direct C ABI · NvSceneView");
 
-    rect(&mut b, 712.0, 280.0, 164.0, 34.0, 10.0, t.accent, None);
-    text(&mut b, 794.0, 301.0, 12, 700, false, Rgba::rgb(0xff, 0xff, 0xff), "middle", "Sync (42)");
+    rect(&mut b, 712.0, 280.0, 164.0, 34.0, 10.0, t.accent_fill, None);
+    text(&mut b, 794.0, 301.0, 12, 700, false, t.on_accent, "middle", "Sync (42)");
     pill(&mut b, 738.0, 330.0, 112.0, "WidgetKit + APK", t.elevated, t.amber);
 
     rect(&mut b, 390.0, 294.0, 290.0, 88.0, 12.0, t.card, Some(t.border));

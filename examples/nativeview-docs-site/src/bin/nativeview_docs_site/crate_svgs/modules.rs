@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
+use nativeview_abi::ColorScheme;
 use nativeview_charts::{
     AxisFormat, ChartColorSlot, ChartPoint, ChartSeries, ChartSpec, ChartTreemapGroup,
     ChartTreemapItem, TreemapWeighting,
 };
-use nativeview_store::Rgba;
 
 use super::{arrow_h, embed_chart, finish_svg, hex, pill, rect, text, DocTheme};
 
@@ -19,24 +19,24 @@ pub(super) fn render_ui_theme_svg(t: DocTheme) -> String {
     text(&mut b, w - 24.0, 32.0, 10, 600, true, t.muted, "end", "Zero External CSS · WCAG Contrast Roles");
 
     let swatches = [
-        ("Light", Rgba::rgb(0xff, 0xff, 0xff), Rgba::rgb(0x2a, 0x4d, 0xf0), Rgba::rgb(0x0f, 0x17, 0x2a)),
-        ("Dark", Rgba::rgb(0x13, 0x19, 0x24), Rgba::rgb(0x46, 0x72, 0xff), Rgba::rgb(0xf0, 0xf4, 0xfa)),
-        ("High-Contrast Light", Rgba::rgb(0xff, 0xff, 0xff), Rgba::rgb(0x10, 0x2a, 0xc8), Rgba::rgb(0x00, 0x00, 0x00)),
-        ("High-Contrast Dark", Rgba::rgb(0x00, 0x00, 0x00), Rgba::rgb(0x7c, 0x9e, 0xff), Rgba::rgb(0xff, 0xff, 0xff)),
+        ("Light", DocTheme::light()),
+        ("Dark", DocTheme::dark()),
+        ("High-Contrast Light", DocTheme::high_contrast(ColorScheme::Light)),
+        ("High-Contrast Dark", DocTheme::high_contrast(ColorScheme::Dark)),
     ];
-    for (i, (label, bg, acc, fg)) in swatches.iter().enumerate() {
+    for (i, (label, sw)) in swatches.iter().enumerate() {
         let sx = 24.0 + i as f32 * 206.0;
-        rect(&mut b, sx, 50.0, 194.0, 62.0, 10.0, *bg, Some(t.border));
-        rect(&mut b, sx + 12.0, 62.0, 26.0, 26.0, 6.0, *acc, None);
-        text(&mut b, sx + 48.0, 76.0, 11, 700, false, *fg, "start", label);
-        text(&mut b, sx + 48.0, 92.0, 9, 500, true, *acc, "start", "OKLCH Role Tokens");
+        rect(&mut b, sx, 50.0, 194.0, 62.0, 10.0, sw.card, Some(t.border));
+        rect(&mut b, sx + 12.0, 62.0, 26.0, 26.0, 6.0, sw.accent_fill, None);
+        text(&mut b, sx + 48.0, 76.0, 11, 700, false, sw.text, "start", label);
+        text(&mut b, sx + 48.0, 92.0, 9, 500, true, sw.accent, "start", "OKLCH Role Tokens");
     }
 
     // Card 1: Buttons & Badges
     rect(&mut b, 24.0, 128.0, 260.0, 140.0, 10.0, t.card, Some(t.border));
     text(&mut b, 40.0, 150.0, 10, 700, true, t.muted, "start", "BUTTONS & BADGES");
-    rect(&mut b, 40.0, 162.0, 104.0, 32.0, 8.0, t.accent, None);
-    text(&mut b, 92.0, 182.0, 11, 700, false, Rgba::rgb(0xff, 0xff, 0xff), "middle", "Primary");
+    rect(&mut b, 40.0, 162.0, 104.0, 32.0, 8.0, t.accent_fill, None);
+    text(&mut b, 92.0, 182.0, 11, 700, false, t.on_accent, "middle", "Primary");
     rect(&mut b, 154.0, 162.0, 104.0, 32.0, 8.0, t.elevated, Some(t.border));
     text(&mut b, 206.0, 182.0, 11, 700, false, t.text, "middle", "Secondary");
     pill(&mut b, 40.0, 210.0, 70.0, "Success", t.elevated, t.teal);
@@ -49,8 +49,8 @@ pub(super) fn render_ui_theme_svg(t: DocTheme) -> String {
     text(&mut b, 316.0, 150.0, 10, 700, true, t.muted, "start", "FORMS, INPUTS & TOGGLES");
     rect(&mut b, 316.0, 162.0, 228.0, 32.0, 8.0, t.canvas, Some(t.accent));
     text(&mut b, 328.0, 182.0, 11, 500, false, t.text, "start", "workspace@nativeview.org");
-    rect(&mut b, 316.0, 208.0, 42.0, 22.0, 11.0, t.accent, None);
-    let _ = write!(b, "<circle cx=\"347\" cy=\"219\" r=\"8\" fill=\"#ffffff\"/>");
+    rect(&mut b, 316.0, 208.0, 42.0, 22.0, 11.0, t.accent_fill, None);
+    let _ = write!(b, "<circle cx=\"347\" cy=\"219\" r=\"8\" fill=\"{}\"/>", hex(t.on_accent));
     text(&mut b, 368.0, 223.0, 11, 600, false, t.text, "start", "Auto-sync drafts");
     text(&mut b, 316.0, 254.0, 10, 500, true, t.muted, "start", "FormState · Slider · Checkbox · Radio");
 
@@ -195,7 +195,7 @@ pub(super) fn render_gauge_progress_svg(t: DocTheme) -> String {
     rect(&mut b, 576.0, 48.0, 260.0, 140.0, 10.0, t.card, Some(t.border));
     text(&mut b, 592.0, 70.0, 10, 700, true, t.muted, "start", "toggle · date-text");
     rect(&mut b, 592.0, 88.0, 44.0, 24.0, 12.0, t.teal, None);
-    let _ = write!(b, "<circle cx=\"624\" cy=\"100\" r=\"8.5\" fill=\"#ffffff\"/>");
+    let _ = write!(b, "<circle cx=\"624\" cy=\"100\" r=\"8.5\" fill=\"{}\"/>", hex(t.on_accent));
     text(&mut b, 646.0, 104.0, 11, 600, false, t.text, "start", "Live Notifications");
     rect(&mut b, 592.0, 126.0, 228.0, 44.0, 8.0, t.elevated, Some(t.border));
     text(&mut b, 604.0, 146.0, 12, 700, true, t.amber, "start", "02:14 remaining");
