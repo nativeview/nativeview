@@ -25,6 +25,7 @@ use nativeview_tables::semantics::{
     SemanticStyleOracle, resolve_effective_disabled, resolve_effective_visibility_hidden,
 };
 use nativeview_tables::tables::{Overlay, OverlayFlags, Visibility};
+use nativeview_tables::transform::Transform2D;
 
 use crate::StoreLayoutEngine;
 
@@ -223,6 +224,26 @@ impl<L: StoreLayoutEngine> FocusLayoutLookup for LaidOutScene<L> {
     #[inline]
     fn visual_rect_of(&self, store: &NodeStore, id: NodeId) -> Option<LayoutRect> {
         LaidOutScene::visual_rect_of(self, store, id)
+    }
+}
+
+struct TransformFocusLayoutLookup<'a, L: StoreLayoutEngine, F> {
+    scene: &'a LaidOutScene<L>,
+    resolve_transform: F,
+}
+
+impl<L: StoreLayoutEngine, F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>>
+    FocusLayoutLookup for TransformFocusLayoutLookup<'_, L, F>
+{
+    #[inline]
+    fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
+        self.scene.layout_of(id)
+    }
+
+    #[inline]
+    fn visual_rect_of(&self, store: &NodeStore, id: NodeId) -> Option<LayoutRect> {
+        self.scene
+            .visual_rect_of_with_transform(store, id, &self.resolve_transform)
     }
 }
 
@@ -471,6 +492,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         direction: FocusMove,
         flags: FocusTraverseFlags,
     ) -> FocusTraversalOutcome {
+        self.traverse_focus_with_transform(store, current, direction, flags, |_, tf| tf)
+    }
+
+    /// Like [`Self::traverse_focus`], resolving live animated / publish-time transforms via
+    /// `resolve_transform` for both spatial policy geometry and `SCROLL_INTO_VIEW`.
+    pub fn traverse_focus_with_transform(
+        &mut self,
+        store: &NodeStore,
+        current: Option<NodeId>,
+        direction: FocusMove,
+        flags: FocusTraverseFlags,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+    ) -> FocusTraversalOutcome {
         self.focus_scratch.scroll_dirty.clear();
 
         // Zero-alloc swaps: `TabOrderPolicy` is a ZST (`Box::new` does not allocate) and
@@ -483,11 +517,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 interaction: Some(&self.interaction),
                 inert: Some(&self.overlays),
             };
+            let lookup = TransformFocusLayoutLookup {
+                scene: &*self,
+                resolve_transform: &resolve_transform,
+            };
             let mut ctx = FocusTraversalCtx {
                 store,
                 cascade,
                 overlays: &self.overlays,
-                layout: &*self,
+                layout: &lookup,
                 viewport: self.viewport,
                 scratch: &mut scratch,
             };
@@ -506,7 +544,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 target,
                 rect,
                 rect,
-                |_, tf| tf,
+                &resolve_transform,
                 |scene, sid, tx, ty| {
                     let (cx, cy, _) = scene.set_scroll_offset_clamped(store, sid, tx, ty);
                     (cx, cy)

@@ -104,6 +104,15 @@ impl<L: StoreLayoutEngine> PointerHitTest for SkiaBackend<L> {
     fn overlay_contains(&self, store: &NodeStore, ro: ResolvedOverlay, x: f32, y: f32) -> bool {
         self.overlay_contains_point(store, ro, x, y)
     }
+
+    #[inline]
+    fn resolve_transform(
+        &self,
+        id: NodeId,
+        base: Option<nativeview_tables::transform::Transform2D>,
+    ) -> Option<nativeview_tables::transform::Transform2D> {
+        self.frame_hooks.resolve_transform(id, base)
+    }
 }
 
 impl<L: StoreLayoutEngine> SkiaBackend<L> {

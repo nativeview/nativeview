@@ -422,48 +422,42 @@ impl SurfaceRuntime {
         Ok(changed)
     }
 
-    /// Hit-tests the deepest pointer-eligible node at logical coordinates `(x, y)`.
-    pub fn hit_test(&self, x: f32, y: f32) -> Result<Option<NodeId>, RuntimeError> {
+    fn hit_test_query(
+        &self,
+        x: f32,
+        y: f32,
+        accepts: impl Fn(&nativeview_layout::LaidOutScene<DynLayoutEngine>, &nativeview_store::NodeStore, NodeId) -> bool,
+    ) -> Result<Option<NodeId>, RuntimeError> {
         self.check_not_poisoned()?;
         self.check_owner_thread()?;
         let _guard = self.core.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
         // SAFETY: Owner-thread affinity protects `!Send`/`!Sync` `RuntimeApp::direct_store` and
         // `StoreLayoutEngine`, and `_guard` serializes `stacking_cache` against concurrent writers.
         let inner = unsafe { &*self.core.inner.get() };
-        Ok(inner
-            .state
-            .scene
-            .as_ref()
-            .and_then(|s| s.hit_test(inner.active_store(), x, y)))
+        let store = inner.active_store();
+        let overrides = &inner.state.publish_overrides;
+        Ok(inner.state.scene.as_ref().and_then(|s| {
+            if overrides.has_transform_overrides() {
+                s.hit_test_where_with_transform(store, x, y, |id, base| overrides.resolve_transform(id, base), |id| accepts(s, store, id))
+            } else {
+                s.hit_test_where(store, x, y, |id| accepts(s, store, id))
+            }
+        }))
+    }
+
+    /// Hit-tests the deepest pointer-eligible node at logical coordinates `(x, y)`.
+    pub fn hit_test(&self, x: f32, y: f32) -> Result<Option<NodeId>, RuntimeError> {
+        self.hit_test_query(x, y, |_, store, id| nativeview_layout::LaidOutScene::<DynLayoutEngine>::is_event_target(store, id))
     }
 
     /// The deepest painted node at `(x, y)`: the press hit of the top-layer policy.
     pub fn hit_test_painted(&self, x: f32, y: f32) -> Result<Option<NodeId>, RuntimeError> {
-        self.check_not_poisoned()?;
-        self.check_owner_thread()?;
-        let _guard = self.core.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
-        // SAFETY: as `hit_test`: owner-thread affinity and `_guard` serialize `stacking_cache`.
-        let inner = unsafe { &*self.core.inner.get() };
-        Ok(inner
-            .state
-            .scene
-            .as_ref()
-            .and_then(|s| s.hit_test_painted(inner.active_store(), x, y)))
+        self.hit_test_query(x, y, |_, _, _| true)
     }
 
     /// Hit-tests the deepest interactive node at logical coordinates `(x, y)`.
     pub fn hit_test_interaction(&self, x: f32, y: f32) -> Result<Option<NodeId>, RuntimeError> {
-        self.check_not_poisoned()?;
-        self.check_owner_thread()?;
-        let _guard = self.core.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
-        // SAFETY: Owner-thread affinity protects `!Send`/`!Sync` `RuntimeApp` & layout engine;
-        // `_guard` serializes `stacking_cache` and releases on unwind.
-        let inner = unsafe { &*self.core.inner.get() };
-        Ok(inner
-            .state
-            .scene
-            .as_ref()
-            .and_then(|s| s.hit_test_interaction(inner.active_store(), x, y)))
+        self.hit_test_query(x, y, |s, store, id| s.is_interaction_target(store, id))
     }
 
     /// Scrolls `node_id` by logical delta `(dx, dy)` and returns the clamped `(scroll_x, scroll_y)`.
@@ -556,7 +550,12 @@ impl SurfaceRuntime {
             let Some(scene) = state.scene.as_mut() else {
                 return Ok(FocusTraversalOutcome::default());
             };
-            let outcome = scene.traverse_focus(store, current, direction, flags);
+            let outcome = if state.publish_overrides.has_transform_overrides() {
+                let ov = &state.publish_overrides;
+                scene.traverse_focus_with_transform(store, current, direction, flags, |id, b| ov.resolve_transform(id, b))
+            } else {
+                scene.traverse_focus(store, current, direction, flags)
+            };
             state.needs_publish |= outcome.scrolled;
             Ok(outcome)
         })?;

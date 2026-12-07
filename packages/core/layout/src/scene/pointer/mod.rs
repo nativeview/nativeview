@@ -38,8 +38,9 @@ use nativeview_abi::{
 };
 use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_store::NodeStore;
+use nativeview_tables::transform::Transform2D;
 
-pub use geometry::SceneGeometry;
+pub use geometry::{SceneGeometry, SceneGeometryWithTransform};
 pub use nativeview_abi::runtime::PointerOutcomeFlags;
 
 use super::{LaidOutScene, ResolvedOverlay, TopLayerPress};
@@ -54,6 +55,53 @@ pub trait PointerHitTest {
     fn hit_painted(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId>;
     /// Whether `(x, y)` lies inside the (transform-aware) box of open overlay `ro`.
     fn overlay_contains(&self, store: &NodeStore, ro: ResolvedOverlay, x: f32, y: f32) -> bool;
+    /// Resolves live animated / publish-time `Transform2D` overrides for `id` (defaults to `base`).
+    #[inline]
+    fn resolve_transform(&self, _id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
+        base
+    }
+}
+
+/// Transform-overriding [`PointerHitTest`] adapter over [`LaidOutScene`] for live publish-time
+/// motion transforms (`nv.motion`).
+struct SceneTransformHit<'a, L: StoreLayoutEngine, F> {
+    scene: &'a LaidOutScene<L>,
+    resolve_transform: F,
+}
+
+impl<L: StoreLayoutEngine, F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>>
+    PointerHitTest for SceneTransformHit<'_, L, F>
+{
+    #[inline]
+    fn hit_interaction(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
+        self.scene
+            .hit_test_where_with_transform(store, x, y, &self.resolve_transform, |id| {
+                self.scene.is_interaction_target(store, id)
+            })
+            .or_else(|| {
+                self.scene
+                    .hit_test_where_with_transform(store, x, y, &self.resolve_transform, |id| {
+                        LaidOutScene::<L>::is_event_target(store, id)
+                    })
+            })
+    }
+
+    #[inline]
+    fn hit_painted(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
+        self.scene
+            .hit_test_where_with_transform(store, x, y, &self.resolve_transform, |_| true)
+    }
+
+    #[inline]
+    fn overlay_contains(&self, store: &NodeStore, ro: ResolvedOverlay, x: f32, y: f32) -> bool {
+        self.scene
+            .overlay_contains_point_with_transform(store, ro, x, y, &self.resolve_transform)
+    }
+
+    #[inline]
+    fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
+        (self.resolve_transform)(id, base)
+    }
 }
 
 impl<L: StoreLayoutEngine> PointerHitTest for LaidOutScene<L> {
@@ -203,7 +251,13 @@ impl PointerProbe {
                 }
                 probe.press = Some(press);
                 if scene.overlay_scrollbars && !press.modal_barrier {
-                    probe.scrollbar_hit = scene.probe_scrollbar_hit(store, probe.painted, x, y);
+                    probe.scrollbar_hit = scene.probe_scrollbar_hit_with_transform(
+                        store,
+                        probe.painted,
+                        x,
+                        y,
+                        |id, base| hit.resolve_transform(id, base),
+                    );
                 }
             }
         } else if phase == InteractionEvent::PointerDown
@@ -261,6 +315,24 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         out: &mut EventBatchBuf,
     ) -> Option<PointerResolution> {
         let probe = PointerProbe::new(self, store, ev, self, out)?;
+        Some(self.apply_pointer_with_extra(store, ev, &probe, extra_emit, out))
+    }
+
+    /// [`Self::resolve_pointer_with_extra`] resolving live animated / publish-time transforms
+    /// through `resolve_transform` (e.g. `SurfaceRuntime`'s active `nv.motion` overrides).
+    pub fn resolve_pointer_with_transform(
+        &mut self,
+        store: &NodeStore,
+        ev: &ValidatedEvent<'_>,
+        extra_emit: nativeview_abi::EventSet<InteractionEvent>,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        out: &mut EventBatchBuf,
+    ) -> Option<PointerResolution> {
+        let hit = SceneTransformHit {
+            scene: &*self,
+            resolve_transform,
+        };
+        let probe = PointerProbe::new(self, store, ev, &hit, out)?;
         Some(self.apply_pointer_with_extra(store, ev, &probe, extra_emit, out))
     }
 

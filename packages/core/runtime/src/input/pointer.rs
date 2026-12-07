@@ -46,14 +46,27 @@ impl RuntimeInner {
         let (store, _, state) = self.split_store_and_state();
         if raw || has_wheel {
             let extra_emit = state.input_interceptors.kinds_mask();
+            let has_tf_overrides = state.publish_overrides.has_transform_overrides();
             for ev in events.iter() {
                 if ev.is_raw_pointer() {
-                    if let Some(scene) = state.scene.as_mut()
-                        && let Some(r) = scene.resolve_pointer_with_extra(store, &ev, extra_emit, &mut out)
-                    {
-                        prepared.outcome.insert(r.outcome);
-                        prepared.scene_dirty |= r.changed || r.scrolled;
-                        prepared.gesture_pending |= r.animating;
+                    if let Some(scene) = state.scene.as_mut() {
+                        let res = if has_tf_overrides {
+                            let overrides = &state.publish_overrides;
+                            scene.resolve_pointer_with_transform(
+                                store,
+                                &ev,
+                                extra_emit,
+                                |id, base| overrides.resolve_transform(id, base),
+                                &mut out,
+                            )
+                        } else {
+                            scene.resolve_pointer_with_extra(store, &ev, extra_emit, &mut out)
+                        };
+                        if let Some(r) = res {
+                            prepared.outcome.insert(r.outcome);
+                            prepared.scene_dirty |= r.changed || r.scrolled;
+                            prepared.gesture_pending |= r.animating;
+                        }
                     }
                 } else if ev.interaction() == Some(InteractionEvent::Wheel) && !ev.node().is_null() {
                     if let Some(scene) = state.scene.as_mut() {
@@ -98,7 +111,15 @@ impl RuntimeInner {
         if let Some(scene) = state.scene.as_ref()
             && needs_pointer_norms(out.as_validated())
         {
-            annotate_pointer_norms(store, &mut out, &scene.pointer_geometry(store));
+            if state.publish_overrides.has_transform_overrides() {
+                let overrides = &state.publish_overrides;
+                let geo = scene.pointer_geometry_with_transform(store, |id, base| {
+                    overrides.resolve_transform(id, base)
+                });
+                annotate_pointer_norms(store, &mut out, &geo);
+            } else {
+                annotate_pointer_norms(store, &mut out, &scene.pointer_geometry(store));
+            }
         }
         state.needs_publish |= prepared.scene_dirty;
         prepared.batch = Some(out);

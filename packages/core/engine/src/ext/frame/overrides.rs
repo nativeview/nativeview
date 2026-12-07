@@ -118,6 +118,28 @@ impl ScenePublishOverrides {
             && self.settled_transform.is_empty()
             && self.settled_typography.is_empty()
     }
+
+    /// Returns `true` when at least one active publish-time override carries a `Transform` channel.
+    #[inline]
+    pub fn has_transform_overrides(&self) -> bool {
+        self.entries.iter().any(NodePublishOverride::has_transform)
+    }
+
+    /// Resolves `id`'s effective `Transform2D` layering active publish-time motion overrides
+    /// (last-writer-wins across hooks) on top of `base`. Zero allocations; O(1) when empty.
+    #[inline]
+    pub fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
+        if self.entries.is_empty() {
+            return base;
+        }
+        let mut out = base;
+        for entry in &self.entries {
+            if entry.node == id && entry.has_transform() {
+                out = Some(entry.transform);
+            }
+        }
+        out
+    }
 }
 
 impl super::FrameTickRegistry {

@@ -7,5 +7,6 @@ mod common;
 mod c_abi_declarative_runtime;
 mod declarative_edge_cases;
 mod declarative_runtime;
+mod hit_test_motion;
 mod runtime_waker;
 mod zero_alloc;

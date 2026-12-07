@@ -69,13 +69,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Walks from `painted` upward within the same top-layer scope looking for an overflowing
     /// scroll container (`shows_scrollbars`) whose vertical or horizontal overlay scrollbar strip
-    /// contains `(x, y)`.
-    pub(super) fn probe_scrollbar_hit(
+    /// contains `(x, y)`, resolving live animated transforms via `resolve_transform`.
+    pub(super) fn probe_scrollbar_hit_with_transform(
         &self,
         store: &NodeStore,
         painted: Option<NodeId>,
         x: f32,
         y: f32,
+        resolve_transform: impl Fn(NodeId, Option<nativeview_tables::transform::Transform2D>) -> Option<nativeview_tables::transform::Transform2D>,
     ) -> Option<ScrollbarHit> {
         if !self.overlay_scrollbars || self.scrollbar_drag.is_some() {
             return None;
@@ -83,7 +84,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let mut cur = painted?;
         for _ in 0..MAX_TREE_DEPTH {
             if shows_scrollbars(store, cur)
-                && let Some((rect, lx, ly)) = self.surface_point_to_local_box(store, cur, x, y)
+                && let Some((rect, lx, ly)) =
+                    self.surface_point_to_local_box_with_transform(store, cur, x, y, &resolve_transform)
                 && lx >= rect.x
                 && lx <= rect.x + rect.width
                 && ly >= rect.y
