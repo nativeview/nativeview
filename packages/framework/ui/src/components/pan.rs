@@ -118,7 +118,7 @@ impl PanNodeExt for Node {
 
         self.on_pointer(InteractionEvent::PointerDown, move |cx| {
             let ev = cx.event();
-            if ev.pointer_button() != 0 {
+            if ev.pointer_button() != 0 || state.get().active {
                 return;
             }
             let (x, y) = (ev.x(), ev.y());

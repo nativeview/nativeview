@@ -26,8 +26,9 @@ use nativeview_view::{
 };
 
 pub use self::context_menu::{
-    menu_item_id_from_native, menu_items_to_specs, provide_desktop_menu_backend,
-    show_native_context_menu, ContextMenu,
+    menu_item_id_from_native, provide_native_context_menu_provider, ContextMenu,
+    NativeContextMenuCallbacks, NativeContextMenuDispatcher, NativeContextMenuItem,
+    NativeContextMenuProvider, NativeContextMenuRequest,
 };
 pub use self::dialog::{Dialog, Modal};
 pub use self::hover_card::{HoverCard, HOVER_CARD_CLOSE_DELAY_MS, HOVER_CARD_OPEN_DELAY_MS};

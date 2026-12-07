@@ -7,15 +7,14 @@ mod common;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use common::UiHarness;
 use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, SurfaceId, TimestampUs};
-use nativeview_desktop_menu::{DesktopMenuService, MemoryDesktopMenu};
 use nativeview_reactive::LocalSignal;
 use nativeview_ui::{
-    menu_item_id_from_native, provide_desktop_menu_backend, ContextMenu, MenuItem, PanEvent,
-    PanNodeExt, PanPhase, Theme, ThemeProvider, Viewport,
+    menu_item_id_from_native, provide_native_context_menu_provider, ContextMenu, MenuItem,
+    NativeContextMenuCallbacks, NativeContextMenuDispatcher, NativeContextMenuProvider,
+    NativeContextMenuRequest, PanEvent, PanNodeExt, PanPhase, Theme, ThemeProvider, Viewport,
 };
 use nativeview_view::{AnyView, Node, Text};
 
@@ -63,7 +62,21 @@ fn on_pan_tracks_deltas_excursion_event_clock_velocity_and_pointer_isolation() {
         EventFlags::CAPTURE,
         Some((0.1, 0.2)),
     );
-    // Secondary pointer (id 2) move must be ignored while pointer 1 owns the pan.
+    // Secondary pointer (id 2) primary PointerDown AND Move must be ignored while pointer 1 owns the pan.
+    batch.push_pointer_ex_norm(
+        SurfaceId::ROOT,
+        pad,
+        TimestampUs(103_000),
+        InteractionEvent::PointerDown,
+        777.0,
+        777.0,
+        2,
+        1,
+        0,
+        false,
+        EventFlags::CAPTURE,
+        None,
+    );
     batch.push_pointer_ex_norm(
         SurfaceId::ROOT,
         pad,
@@ -176,10 +189,38 @@ fn on_pan_tracks_deltas_excursion_event_clock_velocity_and_pointer_isolation() {
     assert_eq!((events[1].vx, events[1].vy), (0.0, 0.0));
 }
 
+struct TestNativeMenuProvider {
+    requests: Rc<RefCell<Vec<NativeContextMenuRequest>>>,
+    dispatcher: Rc<NativeContextMenuDispatcher>,
+    accept: bool,
+}
+
+impl NativeContextMenuProvider for TestNativeMenuProvider {
+    fn show_context_menu(
+        &self,
+        request: NativeContextMenuRequest,
+        callbacks: NativeContextMenuCallbacks,
+    ) -> bool {
+        if !self.accept {
+            return false;
+        }
+        self.dispatcher.register_pending(&request, callbacks);
+        self.requests.borrow_mut().push(request);
+        true
+    }
+}
+
 #[test]
-fn context_menu_uses_native_desktop_menu_when_available() {
-    let mem = Arc::new(MemoryDesktopMenu::new());
-    let mem_check = Arc::clone(&mem);
+fn context_menu_uses_native_provider_and_delivers_action_and_closed_events() {
+    let requests: Rc<RefCell<Vec<NativeContextMenuRequest>>> = Rc::new(RefCell::new(Vec::new()));
+    let dispatcher = Rc::new(NativeContextMenuDispatcher::new());
+    let selected_log: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let open_log: Rc<RefCell<Vec<bool>>> = Rc::new(RefCell::new(Vec::new()));
+
+    let requests_cb = Rc::clone(&requests);
+    let dispatcher_cb = Rc::clone(&dispatcher);
+    let selected_cb = Rc::clone(&selected_log);
+    let open_cb = Rc::clone(&open_log);
     let items = vec![
         MenuItem::new("copy", "Copy"),
         MenuItem::new("paste", "Paste").disabled(true),
@@ -188,13 +229,21 @@ fn context_menu_uses_native_desktop_menu_when_available() {
     let items_check = items.clone();
 
     let mut h = UiHarness::new(move || {
-        provide_desktop_menu_backend(DesktopMenuService::new(Arc::clone(&mem)));
+        provide_native_context_menu_provider(TestNativeMenuProvider {
+            requests: Rc::clone(&requests_cb),
+            dispatcher: Rc::clone(&dispatcher_cb),
+            accept: true,
+        });
+        let selected_cb = Rc::clone(&selected_cb);
+        let open_cb = Rc::clone(&open_cb);
         ThemeProvider::builder()
             .theme(Theme::LIGHT)
             .children(
                 ContextMenu::builder()
                     .test_id("ctx")
                     .items(items.clone())
+                    .on_select(move |id: String| selected_cb.borrow_mut().push(id))
+                    .on_open_change(move |open: bool| open_cb.borrow_mut().push(open))
                     .children(AnyView::new(Node::new().test_id("target").child(Text("Right click me"))))
                     .build(),
             )
@@ -206,18 +255,43 @@ fn context_menu_uses_native_desktop_menu_when_available() {
     batch.push_context_menu(SurfaceId::ROOT, trigger, TimestampUs(42_000), 120.0, 84.0);
     h.dispatch(&batch);
 
-    let reqs = mem_check.context_requests();
+    let reqs = requests.borrow();
     assert_eq!(reqs.len(), 1, "native show_context_menu must be called once");
     assert_eq!((reqs[0].x, reqs[0].y), (120.0, 84.0));
     assert_eq!(reqs[0].items.len(), 3);
-    assert!(reqs[0].items[0].enabled);
-    assert!(!reqs[0].items[1].enabled);
-    assert_eq!(menu_item_id_from_native(&items_check, reqs[0].items[0].id), Some("copy"));
-    assert_eq!(menu_item_id_from_native(&items_check, reqs[0].items[2].id), Some("delete"));
+    assert!(!reqs[0].items[0].disabled);
+    assert!(reqs[0].items[1].disabled);
+    assert_eq!(menu_item_id_from_native(&items_check, 1), Some("copy"));
+    assert_eq!(menu_item_id_from_native(&items_check, 3), Some("delete"));
+    let req_id = reqs[0].request_id;
+    let surface_id = reqs[0].surface_id;
+    drop(reqs);
+
+    assert_eq!(*open_log.borrow(), vec![true], "on_open_change(true) must fire on open");
     assert!(
         h.maybe_find("ctx-menu").is_none(),
-        "fallback popover must stay closed when native desktop-menu handled the request"
+        "fallback popover must stay closed when native provider handled the request"
     );
+
+    // Wrong surface and disabled item (1-based id 2) must be ignored.
+    assert!(!dispatcher.dispatch_menu_action(surface_id.wrapping_add(1), 1));
+    assert!(!dispatcher.dispatch_menu_action(surface_id, 2));
+    assert!(selected_log.borrow().is_empty());
+
+    // Simulate MenuAction for 1-based item 3 ("delete") outside reactive runtime -> drained on poll_work.
+    assert!(dispatcher.dispatch_menu_action(surface_id, 3));
+    let waker = std::task::Waker::noop();
+    let _ = h.surface.poll_work(waker);
+    assert_eq!(*selected_log.borrow(), vec!["delete".to_string()]);
+
+    // Mismatched ContextMenuClosed request_id is ignored; matching id fires on_open_change(false) once.
+    assert!(!dispatcher.dispatch_context_menu_closed(req_id + 999));
+    let _ = h.surface.poll_work(waker);
+    assert_eq!(*open_log.borrow(), vec![true]);
+    assert!(dispatcher.dispatch_context_menu_closed(req_id));
+    assert!(!dispatcher.dispatch_context_menu_closed(req_id));
+    let _ = h.surface.poll_work(waker);
+    assert_eq!(*open_log.borrow(), vec![true, false]);
 }
 
 #[test]

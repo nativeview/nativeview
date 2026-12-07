@@ -13,7 +13,7 @@ categories = ["gui"]
 [features]
 default = ["virtual-list", "overlays", "motion", "web-html"]
 virtual-list = []
-overlays = ["dep:nativeview-layout", "dep:nativeview-i18n", "dep:nativeview-timer", "dep:nativeview-desktop-menu"]
+overlays = ["dep:nativeview-layout", "dep:nativeview-i18n", "dep:nativeview-timer"]
 motion = ["dep:nativeview-motion"]
 web-html = ["dep:nativeview-web-html"]
 spatial-focus = ["dep:nativeview-tv"]
@@ -26,7 +26,6 @@ nativeview-app = { workspace = true }
 nativeview-charts = { workspace = true }
 nativeview-codec = { workspace = true }
 nativeview-date-text = { workspace = true }
-nativeview-desktop-menu = { workspace = true, optional = true }
 nativeview-gauge = { workspace = true }
 nativeview-haptics = { workspace = true, features = ["view"] }
 nativeview-icons = { workspace = true }

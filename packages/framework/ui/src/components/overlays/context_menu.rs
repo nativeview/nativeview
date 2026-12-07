@@ -1,24 +1,22 @@
 //! Platform-native-first [`ContextMenu`] consuming `InteractionEvent::ContextMenu` (unified
 //! across right-click, touch long-press, Menu key, and Shift+F10).
 //!
-//! When a native `nativeview-desktop-menu` backend is available (via reactive context
-//! [`provide_desktop_menu_backend`], bound `DirectHostHandle`, or process-global
-//! [`DirectDesktopMenuClient`]) and advertises `has_native_context_menu`, [`ContextMenu`] opens a
-//! native OS popup menu via `show_context_menu`. On Web, mobile, headless, or hosts without a
-//! native context menu, it falls back seamlessly to the shared accessible top-layer menu panel
-//! ([`build_menu_panel`]) anchored at the pointer / focus trigger coordinates.
+//! When a [`NativeContextMenuProvider`] is registered in reactive context via
+//! [`provide_native_context_menu_provider`] (for example bridging `nativeview-desktop-menu`'s
+//! `show_context_menu` and `DesktopMenuEvent::{MenuAction, ContextMenuClosed}` through
+//! [`NativeContextMenuDispatcher`]) and returns `true`, [`ContextMenu`] delegates to the OS popup
+//! menu and delivers item selection (`on_select`) and dismissal (`on_open_change(false)`) through
+//! [`NativeContextMenuCallbacks`]. When no native provider is active or the provider declines, it
+//! falls back seamlessly to the shared accessible top-layer menu panel ([`build_menu_panel`]).
 
 use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
 
-use nativeview_abi::SurfaceToken;
-use nativeview_desktop_menu::{
-    ContextMenuRequest, DesktopMenuBackend, DesktopMenuService, DirectDesktopMenuClient,
-    MenuItemKind, MenuItemSpec, PredefinedMenuRole,
-};
 use nativeview_reactive::{
-    create_effect, provide_context, try_use_context, untrack, Callback, CopyProp, LocalSignal,
+    create_effect, current_scope_id, current_surface_waker, has_current_runtime, provide_context,
+    register_drain_hook, try_use_context, untrack, Callback, CopyProp, LocalSignal,
 };
 use nativeview_style::TypedStyle;
 use nativeview_view::{component, AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, View};
@@ -31,110 +29,168 @@ use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 
 static NEXT_CONTEXT_MENU_REQ_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Provides a [`DesktopMenuService`] in the current reactive scope so nested [`ContextMenu`]
-/// components invoke native OS context menus automatically.
-pub fn provide_desktop_menu_backend(service: DesktopMenuService) {
-    provide_context(service);
+/// One item passed to a [`NativeContextMenuProvider`] (1-based `native_item_id = index + 1`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeContextMenuItem {
+    pub id: String,
+    pub label: String,
+    pub disabled: bool,
+    pub destructive: bool,
 }
 
-/// Converts [`MenuItem`] entries to 1-based flat [`MenuItemSpec`] items for `desktop-menu`.
-#[must_use]
-pub fn menu_items_to_specs(items: &[MenuItem]) -> Vec<MenuItemSpec> {
-    items
-        .iter()
-        .enumerate()
-        .map(|(idx, item)| MenuItemSpec {
-            id: (idx as u32).saturating_add(1),
-            parent_id: 0,
-            kind: MenuItemKind::Action,
-            role: PredefinedMenuRole::None,
-            label: item.label.clone(),
-            accelerator: String::new(),
-            enabled: !item.disabled,
-            checked: false,
-            radio_group: 0,
-        })
-        .collect()
+/// Request delivered to [`NativeContextMenuProvider::show_context_menu`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeContextMenuRequest {
+    pub request_id: u64,
+    pub surface_id: u32,
+    pub x: f32,
+    pub y: f32,
+    pub items: Vec<NativeContextMenuItem>,
 }
 
-/// Resolves a 1-based native `desktop-menu` `item_id` back to its [`MenuItem::id`].
+/// Completion callbacks delivered by a [`NativeContextMenuProvider`] when the OS popup menu
+/// invokes an action or closes.
+pub struct NativeContextMenuCallbacks {
+    on_select: Box<dyn Fn(&str)>,
+    on_close: Box<dyn Fn()>,
+    closed: Cell<bool>,
+}
+
+impl NativeContextMenuCallbacks {
+    pub fn new(on_select: impl Fn(&str) + 'static, on_close: impl Fn() + 'static) -> Self {
+        Self {
+            on_select: Box::new(on_select),
+            on_close: Box::new(on_close),
+            closed: Cell::new(false),
+        }
+    }
+
+    /// Delivers the selected [`MenuItem::id`] to `ContextMenu`'s `on_select` callback.
+    pub fn select(&self, item_id: &str) {
+        (self.on_select)(item_id);
+    }
+
+    /// Signals dismissal to `ContextMenu`'s `on_open_change(false)` callback (idempotent).
+    pub fn close(&self) {
+        if !self.closed.replace(true) {
+            (self.on_close)();
+        }
+    }
+}
+
+/// Pluggable host/module provider for OS-native context menus.
+///
+/// Return `true` when a native OS popup menu was opened and will report selection / dismissal via
+/// `callbacks`; return `false` to fall back to the in-scene top-layer popover panel.
+pub trait NativeContextMenuProvider: 'static {
+    fn show_context_menu(
+        &self,
+        request: NativeContextMenuRequest,
+        callbacks: NativeContextMenuCallbacks,
+    ) -> bool;
+}
+
+/// Provides a [`NativeContextMenuProvider`] in the current reactive scope so nested
+/// [`ContextMenu`] components delegate to native OS context menus automatically.
+pub fn provide_native_context_menu_provider(provider: impl NativeContextMenuProvider) {
+    provide_context::<Rc<dyn NativeContextMenuProvider>>(Rc::new(provider));
+}
+
+struct PendingNativeMenu {
+    request_id: u64,
+    surface_id: u32,
+    items: Vec<(String, bool)>,
+    callbacks: NativeContextMenuCallbacks,
+}
+
+/// Stateful router for native context-menu events (`MenuAction` + `ContextMenuClosed`), keyed by
+/// `surface_id` / `request_id` with 1-based native item IDs (`native_item_id = idx + 1`).
+#[derive(Default)]
+pub struct NativeContextMenuDispatcher {
+    pending: RefCell<Option<PendingNativeMenu>>,
+}
+
+impl NativeContextMenuDispatcher {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers an active native popup menu request, closing any previously pending menu first.
+    pub fn register_pending(
+        &self,
+        request: &NativeContextMenuRequest,
+        callbacks: NativeContextMenuCallbacks,
+    ) {
+        let prev = self.pending.borrow_mut().replace(PendingNativeMenu {
+            request_id: request.request_id,
+            surface_id: request.surface_id,
+            items: request
+                .items
+                .iter()
+                .map(|it| (it.id.clone(), it.disabled))
+                .collect(),
+            callbacks,
+        });
+        if let Some(old) = prev {
+            old.callbacks.close();
+        }
+    }
+
+    /// Routes a `MenuAction` event (`surface_id`, 1-based `native_item_id`) to the active menu's
+    /// `on_select` callback. Returns `true` if a matching enabled item was dispatched.
+    pub fn dispatch_menu_action(&self, surface_id: u32, native_item_id: u32) -> bool {
+        let idx = match native_item_id.checked_sub(1) {
+            Some(i) => i as usize,
+            None => return false,
+        };
+        let borrow = self.pending.borrow();
+        let Some(active) = borrow.as_ref() else {
+            return false;
+        };
+        if active.surface_id != surface_id {
+            return false;
+        }
+        let Some((id, disabled)) = active.items.get(idx) else {
+            return false;
+        };
+        if *disabled {
+            return false;
+        }
+        active.callbacks.select(id);
+        true
+    }
+
+    /// Routes a `ContextMenuClosed` event (`request_id`) to the active menu's `on_open_change(false)`
+    /// callback and clears pending state. Returns `true` if `request_id` matched.
+    pub fn dispatch_context_menu_closed(&self, request_id: u64) -> bool {
+        let matched = {
+            let mut borrow = self.pending.borrow_mut();
+            if borrow.as_ref().is_some_and(|p| p.request_id == request_id) {
+                borrow.take()
+            } else {
+                None
+            }
+        };
+        if let Some(pending) = matched {
+            pending.callbacks.close();
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Resolves a 1-based native `item_id` back to its [`MenuItem::id`].
 #[must_use]
 pub fn menu_item_id_from_native(items: &[MenuItem], native_item_id: u32) -> Option<&str> {
     let idx = native_item_id.checked_sub(1)? as usize;
     items.get(idx).map(|it| it.id.as_str())
 }
 
-/// Attempts to open a native OS context menu at `(x, y)` on `surface_id` via:
-/// 1. Reactive context [`DesktopMenuService`] (from [`provide_desktop_menu_backend`]),
-/// 2. Bound `DirectHostHandle` (`DirectDesktopMenuClient::from_env`),
-/// 3. Process-global `DirectDesktopMenuClient::from_global`.
-///
-/// Returns `Some(request_id)` when a native menu backend accepted the request, or `None` when
-/// no native context-menu capability is available (signalling the caller to show the in-scene
-/// popover fallback).
-pub fn show_native_context_menu(
-    surface_id: u32,
-    x: f32,
-    y: f32,
-    items: &[MenuItem],
-) -> Option<u64> {
-    if items.is_empty() || !x.is_finite() || !y.is_finite() {
-        return None;
-    }
-    let build_req = || ContextMenuRequest {
-        request_id: NEXT_CONTEXT_MENU_REQ_ID.fetch_add(1, Ordering::Relaxed),
-        surface_id,
-        x,
-        y,
-        items: menu_items_to_specs(items),
-    };
-    if let Some(service) = try_use_context::<DesktopMenuService>() {
-        if service
-            .capabilities()
-            .is_ok_and(|c| c.has_native_context_menu)
-        {
-            let req = build_req();
-            let req_id = req.request_id;
-            if service.show_context_menu(req).is_ok() {
-                return Some(req_id);
-            }
-        }
-        return None;
-    }
-    if let Some(handle) = nativeview_app::try_use_direct_host()
-        && let Some(env) = handle.peek_env()
-        // SAFETY: `DirectHostHandle` guarantees `env` remains valid while bound to the surface,
-        // and `client` is dropped synchronously before returning.
-        && let Some(client) = unsafe {
-            DirectDesktopMenuClient::from_env(env, Arc::clone(handle.local_async()))
-        }
-        && client
-            .capabilities()
-            .is_ok_and(|c| c.has_native_context_menu)
-    {
-        let req = build_req();
-        let req_id = req.request_id;
-        if client.show_context_menu(req).is_ok() {
-            return Some(req_id);
-        }
-    }
-    if let Some(client) = DirectDesktopMenuClient::from_global(SurfaceToken::NULL)
-        && client
-            .capabilities()
-            .is_ok_and(|c| c.has_native_context_menu)
-    {
-        let req = build_req();
-        let req_id = req.request_id;
-        if client.show_context_menu(req).is_ok() {
-            return Some(req_id);
-        }
-    }
-    None
-}
-
 /// Accessible context-menu trigger wrapper: listens for `on_context_menu` (right-click, touch
-/// long-press, Menu key, Shift+F10), prefers native OS `desktop-menu` `show_context_menu` when
-/// available, and falls back cleanly to an anchored top-layer popover menu (`role="menu"`).
+/// long-press, Menu key, Shift+F10), delegates to [`NativeContextMenuProvider`] when provided,
+/// and falls back cleanly to an anchored top-layer popover menu (`role="menu"`).
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn ContextMenu(
@@ -156,6 +212,32 @@ pub fn ContextMenu(
     let viewport = viewport.into_copy();
     let position_options = position_options.into_copy();
     let nv_style = nv_style.into_copy();
+    let native_provider = try_use_context::<Rc<dyn NativeContextMenuProvider>>();
+    let waker = current_surface_waker();
+
+    enum QueuedNativeEvent {
+        Select(String),
+        Close,
+    }
+    let queued_native: Rc<RefCell<Vec<QueuedNativeEvent>>> = Rc::new(RefCell::new(Vec::new()));
+    let drain_queue = Rc::clone(&queued_native);
+    let _ = register_drain_hook(current_scope_id(), move || {
+        let pending = std::mem::take(&mut *drain_queue.borrow_mut());
+        for ev in pending {
+            match ev {
+                QueuedNativeEvent::Select(id) => {
+                    if let Some(cb) = on_select {
+                        let _ = cb.try_call(id);
+                    }
+                }
+                QueuedNativeEvent::Close => {
+                    if let Some(cb) = on_open_change {
+                        let _ = cb.try_call(false);
+                    }
+                }
+            }
+        }
+    });
 
     let fallback_open = LocalSignal::new(false);
     let anchor_point = LocalSignal::new(Option::<Rect>::None);
@@ -244,10 +326,62 @@ pub fn ContextMenu(
                     }
                     let ev = cx.event();
                     let (x, y) = (ev.x(), ev.y());
-                    let surface = ev.surface().raw();
-                    let showed_native = untrack(|| {
-                        items_copy
-                            .with(|list| show_native_context_menu(surface, x, y, list).is_some())
+                    let surface_id = ev.surface().raw();
+                    let showed_native = native_provider.as_ref().is_some_and(|provider| {
+                        if !x.is_finite() || !y.is_finite() {
+                            return false;
+                        }
+                        let req_items = untrack(|| {
+                            items_copy.with(|list| {
+                                list.iter()
+                                    .map(|it| NativeContextMenuItem {
+                                        id: it.id.clone(),
+                                        label: it.label.clone(),
+                                        disabled: it.disabled,
+                                        destructive: it.destructive,
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                        });
+                        if req_items.is_empty() {
+                            return false;
+                        }
+                        let request = NativeContextMenuRequest {
+                            request_id: NEXT_CONTEXT_MENU_REQ_ID.fetch_add(1, Ordering::Relaxed),
+                            surface_id,
+                            x,
+                            y,
+                            items: req_items,
+                        };
+                        let q_select = Rc::clone(&queued_native);
+                        let q_close = Rc::clone(&queued_native);
+                        let w_select = waker.clone();
+                        let w_close = waker.clone();
+                        let callbacks = NativeContextMenuCallbacks::new(
+                            move |item_id| {
+                                if has_current_runtime() {
+                                    if let Some(cb) = on_select {
+                                        let _ = cb.try_call(item_id.to_owned());
+                                    }
+                                } else {
+                                    q_select
+                                        .borrow_mut()
+                                        .push(QueuedNativeEvent::Select(item_id.to_owned()));
+                                    w_select.wake();
+                                }
+                            },
+                            move || {
+                                if has_current_runtime() {
+                                    if let Some(cb) = on_open_change {
+                                        let _ = cb.try_call(false);
+                                    }
+                                } else {
+                                    q_close.borrow_mut().push(QueuedNativeEvent::Close);
+                                    w_close.wake();
+                                }
+                            },
+                        );
+                        provider.show_context_menu(request, callbacks)
                     });
                     if showed_native {
                         let _ = fallback_open.try_set(false);
