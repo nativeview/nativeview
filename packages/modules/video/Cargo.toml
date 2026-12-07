@@ -30,6 +30,7 @@ workspace = true
 [package.metadata.nativeview]
 swift_target = "NativeViewVideoApple"
 host_module = "video"
+java_package = "io.github.nativeview.video"
 tables = ["VideoPlayer"]
 
 [package.metadata.nativeview.direct_host]

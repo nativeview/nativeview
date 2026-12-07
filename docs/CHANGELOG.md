@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Android `MediaPlayer` / `SurfaceView` Leaf for `packages/modules/video`
+
+- **`packages/modules/video/android/` (`nativeview-video-android`)**:
+  - Wired single-source Android ABI, table, and policy codegen (`java_package = "io.github.nativeview.video"` in `packages/modules/video/Cargo.toml` and `PolicyLang::Kotlin` consumer in `packages/modules/video/src/policy.rs`) generating `NvVideoTables.java`, `NvVideoPolicy.generated.kt`, and `VideoHybridSpec.generated.kt`.
+  - Implemented `UriPolicy` (strict `NvVideoPolicy` parity with `packages/modules/video/src/policy.rs`), `AndroidMediaBackend` (`android.media.MediaPlayer` with injectable `MediaBackendFactory` seam and `BridgeVideoEventSink`), `AndroidVideoHost` (`HybridVideoHost`, surface-scoped ownership + anti-oracle `NOT_FOUND`, full playback state machine, `PlaybackParams` rate control, zero-leak `Handler` progress timer, and multi-view `attachSessionSurface`/`detachSessionSurface` with `allowBackgroundAudio` auto-pause), and `VideoComponent` (`NvAndroidNativeViewComponent` for `NvVideoTables.VideoPlayer.KEY` mounting `VideoPlayerContainerView`/`SurfaceView` with `CONTAIN`/`COVER`/`FILL` aspect-ratio layout, `SurfaceHolder.Callback` binding, and safe unmanaged SSR `initial_src` bootstrap).
+  - Verified end-to-end with Robolectric `4.14.1` unit tests (`HostTest` + `ComponentTest`, 14/14), `scripts/check-suites.sh` wiring, `cargo xtask codegen abi --check`, `cargo test -p nativeview-video`, `cargo xtask progress check`, and `nativeview-arch-invariants`.
+
+---
+
 ## Standalone `modules/desktop-menu` & `modules/system-env` Showcase Example Apps
 
 - **`packages/modules/desktop-menu/example/` (`nativeview-example-desktop-menu-showcase`)**:

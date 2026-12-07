@@ -16,6 +16,10 @@ nativeview_abi::nv_policy! {
             lang: PolicyLang::JavaScript,
             path: "packages/modules/video/web/js/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::Kotlin,
+            path: "packages/modules/video/android/src/main/kotlin/",
+        },
     ];
     /// Maximum accepted media URI byte length (before trimming optional leading ASCII spaces).
     pub const VIDEO_MAX_URI_BYTES: usize = 8 * 1024;

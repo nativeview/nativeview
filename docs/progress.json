@@ -1122,15 +1122,16 @@
         "direct_spec": true,
         "interface_id": "0x001C",
         "leaves": {
+          "android": "verified",
           "apple": "verified",
           "cxx": "verified",
           "skia": "verified",
           "web": "verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Direct-FFI video playback control plane (0x001C, surface_scoped, zero-alloc seek/state PODs, single-source URI policy, MemoryVideo) + slim VideoPlayer table with Apple AVPlayer core/Swift leaf, Skia external-texture leaf, and Web <video> leaf.",
+        "summary": "Direct-FFI video playback control plane (0x001C, surface_scoped, zero-alloc seek/state PODs, single-source URI policy, MemoryVideo) + slim VideoPlayer table with Apple AVPlayer core/Swift leaf, Android MediaPlayer/SurfaceView leaf (Robolectric verified), Skia external-texture leaf, and Web <video> leaf.",
         "gaps": [
-          "Windows MediaFoundation, Linux GStreamer/VA-API, Android ExoPlayer, and Flutter video leaves are not yet implemented."
+          "Windows MediaFoundation, Linux GStreamer/VA-API, and Flutter video leaves are not yet implemented."
         ]
       },
       {

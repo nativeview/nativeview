@@ -1,0 +1,391 @@
+package io.github.nativeview.video
+
+import android.content.Context
+import android.view.Gravity
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.widget.FrameLayout
+import io.github.nativeview.android.NvAndroidNativeViewComponent
+import io.github.nativeview.host.FrameHost
+import io.github.nativeview.host.Key64
+import io.github.nativeview.host.SceneReader
+import io.github.nativeview.host.TableReader
+import io.github.nativeview.hybrid.VideoPlayerConfig
+import io.github.nativeview.video.generated.NvVideoTables.Values.VideoResizeMode
+import io.github.nativeview.video.generated.NvVideoTables.VideoPlayer
+import kotlin.math.roundToInt
+
+/**
+ * Container [FrameLayout] hosting a [SurfaceView] that scales video frames according to
+ * [VideoResizeMode] (`CONTAIN`, `COVER`, `FILL`) and forwards [SurfaceHolder.Callback] lifecycle
+ * updates to [AndroidVideoHost].
+ */
+class VideoPlayerContainerView(
+    context: Context,
+    private val host: AndroidVideoHost,
+) : FrameLayout(context) {
+
+    val surfaceView: SurfaceView = SurfaceView(context)
+
+    var boundSessionId: Int = 0
+        private set
+
+    var fitMode: Int = VideoResizeMode.CONTAIN
+        private set
+
+    var controlsEnabled: Boolean = true
+        private set
+
+    var posterUri: String = ""
+        private set
+
+    var videoWidth: Int = 0
+        private set
+
+    var videoHeight: Int = 0
+        private set
+
+    private var activeHolder: SurfaceHolder? = null
+    private var attachedToHost: Boolean = false
+
+    private val sizeObserver = VideoSizeObserver { width, height ->
+        if (videoWidth != width || videoHeight != height) {
+            videoWidth = width
+            videoHeight = height
+            relayoutSurfaceIfSized()
+        }
+    }
+
+    private val holderCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+            activeHolder = holder
+            val sid = boundSessionId
+            if (sid != 0 && attachedToHost) {
+                host.updateSessionSurfaceHolder(sid, this@VideoPlayerContainerView, holder)
+            }
+        }
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+            activeHolder = holder
+        }
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            if (activeHolder === holder) {
+                activeHolder = null
+            }
+            val sid = boundSessionId
+            if (sid != 0 && attachedToHost) {
+                host.updateSessionSurfaceHolder(sid, this@VideoPlayerContainerView, null)
+            }
+        }
+    }
+
+    init {
+        clipChildren = true
+        clipToPadding = true
+        addView(
+            surfaceView,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER),
+        )
+        surfaceView.holder.addCallback(holderCallback)
+    }
+
+    internal fun bind(sessionId: Int, fit: Int, controls: Boolean, poster: String) {
+        val normalizedFit = when (fit) {
+            VideoResizeMode.CONTAIN, VideoResizeMode.COVER, VideoResizeMode.FILL -> fit
+            else -> VideoResizeMode.CONTAIN
+        }
+        val fitChanged = fitMode != normalizedFit
+        fitMode = normalizedFit
+        controlsEnabled = controls
+        posterUri = poster
+
+        if (boundSessionId != sessionId) {
+            if (boundSessionId != 0 && attachedToHost) {
+                host.detachSessionSurface(boundSessionId, this)
+                attachedToHost = false
+            }
+            boundSessionId = sessionId
+            if (sessionId != 0) {
+                val dims = host.videoDimensionsOf(sessionId)
+                videoWidth = dims?.first ?: 0
+                videoHeight = dims?.second ?: 0
+                attachedToHost = host.attachSessionSurface(
+                    sessionId = sessionId,
+                    holder = activeHolder,
+                    attachmentKey = this,
+                    sizeObserver = sizeObserver,
+                )
+            } else {
+                videoWidth = 0
+                videoHeight = 0
+            }
+            relayoutSurfaceIfSized()
+        } else if (sessionId != 0 && !attachedToHost) {
+            attachedToHost = host.attachSessionSurface(
+                sessionId = sessionId,
+                holder = activeHolder,
+                attachmentKey = this,
+                sizeObserver = sizeObserver,
+            )
+            if (fitChanged) relayoutSurfaceIfSized()
+        } else if (fitChanged) {
+            relayoutSurfaceIfSized()
+        }
+    }
+
+    internal fun detachAndCleanup() {
+        val sid = boundSessionId
+        if (sid != 0 && attachedToHost) {
+            host.detachSessionSurface(sid, this)
+        }
+        attachedToHost = false
+        boundSessionId = 0
+        surfaceView.holder.removeCallback(holderCallback)
+        activeHolder = null
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        val sid = boundSessionId
+        if (sid != 0 && attachedToHost) {
+            host.detachSessionSurface(sid, this)
+            attachedToHost = false
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        val sid = boundSessionId
+        if (sid != 0 && !attachedToHost) {
+            attachedToHost = host.attachSessionSurface(
+                sessionId = sid,
+                holder = activeHolder,
+                attachmentKey = this,
+                sizeObserver = sizeObserver,
+            )
+        }
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val containerW = (right - left).coerceAtLeast(0)
+        val containerH = (bottom - top).coerceAtLeast(0)
+        layoutSurface(containerW, containerH)
+    }
+
+    private fun relayoutSurfaceIfSized() {
+        val w = width
+        val h = height
+        if (w > 0 && h > 0) {
+            layoutSurface(w, h)
+        } else {
+            requestLayout()
+        }
+    }
+
+    private fun layoutSurface(containerW: Int, containerH: Int) {
+        if (containerW == 0 || containerH == 0) {
+            surfaceView.layout(0, 0, 0, 0)
+            return
+        }
+        val (targetW, targetH) = computeSurfaceSize(containerW, containerH, videoWidth, videoHeight, fitMode)
+        val dx = (containerW - targetW) / 2
+        val dy = (containerH - targetH) / 2
+        surfaceView.measure(
+            MeasureSpec.makeMeasureSpec(targetW, MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(targetH, MeasureSpec.EXACTLY),
+        )
+        surfaceView.layout(dx, dy, dx + targetW, dy + targetH)
+    }
+
+    companion object {
+        /** Computes target surface `(width, height)` inside `(containerW, containerH)` for [fitMode]. */
+        fun computeSurfaceSize(
+            containerW: Int,
+            containerH: Int,
+            videoW: Int,
+            videoH: Int,
+            fitMode: Int,
+        ): Pair<Int, Int> {
+            if (fitMode == VideoResizeMode.FILL || videoW <= 0 || videoH <= 0 || containerW <= 0 || containerH <= 0) {
+                return containerW.coerceAtLeast(0) to containerH.coerceAtLeast(0)
+            }
+            val containerAspect = containerW.toDouble() / containerH.toDouble()
+            val videoAspect = videoW.toDouble() / videoH.toDouble()
+            return when (fitMode) {
+                VideoResizeMode.COVER -> {
+                    if (videoAspect > containerAspect) {
+                        (containerH * videoAspect).roundToInt().coerceAtLeast(containerW) to containerH
+                    } else {
+                        containerW to (containerW / videoAspect).roundToInt().coerceAtLeast(containerH)
+                    }
+                }
+                else -> { // CONTAIN
+                    if (videoAspect > containerAspect) {
+                        containerW to (containerW / videoAspect).roundToInt().coerceIn(1, containerH)
+                    } else {
+                        (containerH * videoAspect).roundToInt().coerceIn(1, containerW) to containerH
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Android Views [NvAndroidNativeViewComponent] realizing `nv.video_player` ([VideoPlayer.KEY]).
+ *
+ * Mounts a [VideoPlayerContainerView] containing a [SurfaceView], binds the host's `session_id`
+ * when non-zero, or manages a bootstrap session when `session_id == 0` and `initial_src` is a
+ * valid safe URI (closing only the bootstrap session on rebind/unmount/clear, never host-owned
+ * sessions).
+ */
+class VideoComponent(
+    private val host: AndroidVideoHost,
+) : NvAndroidNativeViewComponent {
+
+    private class NodeState(
+        val nodeId: Int,
+        val view: VideoPlayerContainerView,
+        var bootstrapSessionId: Int = 0,
+        var bootstrapUri: String = "",
+    )
+
+    private val nodes = HashMap<Int, NodeState>()
+
+    override fun tableKey(): Key64 = VideoPlayer.KEY
+
+    override fun mount(
+        context: Context,
+        nodeId: Int,
+        subtag: Int,
+        scene: SceneReader,
+        table: TableReader,
+        host: FrameHost,
+        density: Float,
+    ): View {
+        val view = VideoPlayerContainerView(context, this.host)
+        val state = NodeState(nodeId = nodeId, view = view)
+        val prev = nodes.put(nodeId, state)
+        if (prev != null) releaseNode(prev)
+        applyRow(state, scene, table)
+        return view
+    }
+
+    override fun sync(
+        view: View,
+        nodeId: Int,
+        scene: SceneReader,
+        table: TableReader,
+        host: FrameHost,
+        density: Float,
+        full: Boolean,
+    ) {
+        val state = nodes[nodeId] ?: return
+        if (state.view !== view) return
+        applyRow(state, scene, table)
+    }
+
+    override fun unmount(view: View, nodeId: Int) {
+        val state = nodes[nodeId] ?: return
+        if (state.view !== view) return
+        nodes.remove(nodeId)
+        releaseNode(state)
+    }
+
+    override fun clear() {
+        val live = ArrayList(nodes.values)
+        nodes.clear()
+        for (state in live) {
+            releaseNode(state)
+        }
+    }
+
+    /** Number of mounted video player views (for diagnostics and tests). */
+    fun liveViews(): Int = nodes.size
+
+    private fun applyRow(state: NodeState, scene: SceneReader, table: TableReader) {
+        val row = rowOf(scene, table, state.nodeId)
+        if (row < 0) {
+            closeBootstrapIfAny(state)
+            state.view.bind(0, VideoResizeMode.CONTAIN, true, "")
+            return
+        }
+        val sessionId = table.u32(row, VideoPlayer.SESSION_ID)
+        val fit = table.u32(row, VideoPlayer.FIT)
+        val controls = table.bool(row, VideoPlayer.CONTROLS)
+        val posterUri = scene.text(table, row, VideoPlayer.POSTER_URI) ?: ""
+        val initialSrc = scene.text(table, row, VideoPlayer.INITIAL_SRC) ?: ""
+
+        if (sessionId != 0) {
+            closeBootstrapIfAny(state)
+            state.view.bind(sessionId, fit, controls, posterUri)
+            return
+        }
+
+        // Unmanaged SSR bootstrap path (`session_id == 0` with valid safe `initial_src`).
+        val validatedUri = if (initialSrc.isNotEmpty() && UriPolicy.isSafeMediaUri(initialSrc)) {
+            UriPolicy.validateMediaUri(initialSrc)
+        } else {
+            null
+        }
+        if (validatedUri == null) {
+            closeBootstrapIfAny(state)
+            state.view.bind(0, fit, controls, posterUri)
+            return
+        }
+
+        if (state.bootstrapSessionId != 0) {
+            if (state.bootstrapUri != validatedUri) {
+                runCatching { host.setSource(0L, state.bootstrapSessionId, validatedUri) }
+                state.bootstrapUri = validatedUri
+            }
+            state.view.bind(state.bootstrapSessionId, fit, controls, posterUri)
+        } else {
+            val sid = host.createSession(
+                0L,
+                VideoPlayerConfig(
+                    sourceUri = validatedUri,
+                    autoplay = false,
+                    muted = false,
+                    looping = false,
+                    allowBackgroundAudio = false,
+                    volume = 1.0f,
+                    playbackRate = 1.0f,
+                    progressIntervalMs = 0,
+                ),
+            )
+            state.bootstrapSessionId = sid
+            state.bootstrapUri = validatedUri
+            state.view.bind(sid, fit, controls, posterUri)
+        }
+    }
+
+    private fun closeBootstrapIfAny(state: NodeState) {
+        val bootSid = state.bootstrapSessionId
+        if (bootSid != 0) {
+            if (state.view.boundSessionId == bootSid) {
+                state.view.bind(0, state.view.fitMode, state.view.controlsEnabled, state.view.posterUri)
+            }
+            runCatching { host.closeSession(0L, bootSid) }
+            state.bootstrapSessionId = 0
+            state.bootstrapUri = ""
+        }
+    }
+
+    private fun releaseNode(state: NodeState) {
+        state.view.detachAndCleanup()
+        val bootSid = state.bootstrapSessionId
+        if (bootSid != 0) {
+            runCatching { host.closeSession(0L, bootSid) }
+            state.bootstrapSessionId = 0
+            state.bootstrapUri = ""
+        }
+    }
+
+    private fun rowOf(scene: SceneReader, table: TableReader, nodeId: Int): Int {
+        val index = scene.resolve(nodeId)
+        return if (index <= 0) -1 else scene.rowOf(table, index)
+    }
+}
