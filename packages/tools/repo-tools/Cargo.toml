@@ -28,5 +28,8 @@ tempfile = { workspace = true }
 # Structural checks of .github/workflows/release.yml (tests/release_workflow.rs).
 serde_yaml_ng = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
 [lints]
 workspace = true

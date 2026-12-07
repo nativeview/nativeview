@@ -64,6 +64,7 @@ axum = { workspace = true, features = ["http1", "tokio"] }
 criterion = { workspace = true }
 minicbor = { workspace = true }
 rcgen = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
 
 [[bench]]
 name = "perf"

@@ -78,6 +78,7 @@ nativeview-web-html-web = { workspace = true }
 criterion = { workspace = true }
 nativeview-backend-skia = { workspace = true }
 accesskit = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
 
 [[test]]
 name = "spatial_focus"

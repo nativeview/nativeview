@@ -38,6 +38,7 @@ nativeview-backend-skia = { workspace = true, features = ["skia-metal"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
 
 [[bench]]
 name = "decode"

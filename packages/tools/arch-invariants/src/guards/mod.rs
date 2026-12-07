@@ -145,6 +145,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx hygiene::island_attrs::check_island_attr_single_source,
     idx hygiene::legacy_prefix::check_zero_legacy_prefix,
     idx hygiene::publish_closure::check_publish_closure_clean,
+    idx hygiene::workspace_hack::check_workspace_hack_clean,
     idx inline_style_keys::check_no_inline_css_style_attrs,
     idx manifest_boundaries::check_multi_language_module_and_host_boundaries,
     idx manifest_boundaries::packs::check_pack_manifest_sync,

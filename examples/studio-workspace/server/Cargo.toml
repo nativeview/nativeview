@@ -21,7 +21,7 @@ nativeview-http-hyper = { workspace = true }
 nativeview-server = { workspace = true }
 nativeview-rpc = { workspace = true }
 minicbor = { workspace = true }
-tokio = { workspace = true, features = ["signal"] }
+tokio = { workspace = true }
 tokio-rustls = { workspace = true }
 rustls = { workspace = true }
 hyper = { workspace = true, features = ["server", "http1", "http2"] }
@@ -32,6 +32,9 @@ bytes = { workspace = true }
 
 [dev-dependencies]
 hyper = { workspace = true, features = ["client", "http1", "http2"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
 
 [lints]
 workspace = true

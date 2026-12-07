@@ -19,5 +19,8 @@ doctest = false
 nativeview-docs-site = { path = "..", default-features = false }
 nativeview-engine = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
 [lints]
 workspace = true

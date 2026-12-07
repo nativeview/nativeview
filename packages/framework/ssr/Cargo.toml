@@ -44,6 +44,7 @@ nativeview-rpc = { workspace = true }
 nativeview-style = { workspace = true }
 nativeview-tables = { workspace = true }
 nativeview-web-html-web = { workspace = true }
+nativeview-workspace-hack = { workspace = true }
 
 [[bench]]
 name = "perf"

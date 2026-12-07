@@ -19,6 +19,7 @@ pub mod purity;
 pub mod stutter_names;
 pub mod table_values;
 pub mod theme;
+pub mod workspace_hack;
 pub mod zero_python;
 
 use std::collections::{BTreeMap, BTreeSet};

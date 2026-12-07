@@ -18,5 +18,8 @@ nativeview-store = { workspace = true }
 nativeview-svg = { workspace = true }
 nativeview-test-support = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
 [lints]
 workspace = true

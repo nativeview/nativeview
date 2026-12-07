@@ -19,5 +19,8 @@ doctest = false
 nativeview-example-kitchen-sink-app = { workspace = true, default-features = true }
 nativeview-engine = { workspace = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-workspace-hack = { workspace = true }
+
 [lints]
 workspace = true

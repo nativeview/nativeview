@@ -44,6 +44,7 @@ objc2-metal = { version = "0.3.2", default-features = false, optional = true, fe
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 futures-lite = "2"
+nativeview-workspace-hack = { workspace = true }
 
 [[bench]]
 name = "render"
