@@ -31,6 +31,8 @@ struct BoxVisual {
   QColor border_color{Qt::transparent};
   qreal border_width = 0.0;
   qreal radius = 0.0;
+  uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
+  std::optional<host::ClipShape> clip_path;
   QColor outline_color{Qt::transparent};
   qreal outline_width = 0.0;
   qreal outline_offset = 0.0;
@@ -47,8 +49,9 @@ struct BoxVisual {
   friend bool operator==(const BoxVisual&, const BoxVisual&) noexcept = default;
 };
 
-/// `node`'s visuals; `shadows` is its decoded `nv.res.box_shadows` resource (empty when none).
-[[nodiscard]] BoxVisual box_visual(const host::NodeData& node, std::vector<host::BoxShadow> shadows);
+/// `node`'s visuals; `shadows` and `clip_path` are its decoded core resources.
+[[nodiscard]] BoxVisual box_visual(const host::NodeData& node, std::vector<host::BoxShadow> shadows,
+                                   std::optional<host::ClipShape> clip_path = std::nullopt);
 
 /// Paints the background (rounded) and the inset shadows clipped to `box`; the border is separate
 /// so content can sit between them.
@@ -60,8 +63,12 @@ void paint_box_outline(QPainter& p, const QRectF& box, const BoxVisual& v);
 void paint_outer_box_outline(QPainter& p, const QRectF& area, const QRectF& box, const BoxVisual& v);
 [[nodiscard]] QMarginsF outer_decoration_margins(const BoxVisual& v) noexcept;
 
-/// Rounded-rect path with the radius clamped to half the shorter side.
-[[nodiscard]] QPainterPath rounded_path(const QRectF& r, qreal radius);
+/// Rounded-rect or G2 continuous squircle path with radius clamped to half the shorter side.
+[[nodiscard]] QPainterPath rounded_path(const QRectF& r, qreal radius, uint8_t curve = NV_CORNER_CURVE_CIRCULAR);
+/// Path for a decoded `nv.res.clip_path` shape inside box `r`.
+[[nodiscard]] QPainterPath clip_shape_path(const QRectF& r, const host::ClipShape& s);
+/// Composites `CompositionMode_DestinationIn` fading-edge gradients onto `p` over `viewport`.
+void paint_fading_edges(QPainter& p, const QRectF& viewport, uint8_t axes, float length, QPointF scroll, QSizeF content);
 
 /// Core content a node paints between its background and its border (capability plugins paint via
 /// `QtPaintComponent` when `active_paint` is non-empty).
@@ -85,7 +92,7 @@ struct NodePaint {
   [[nodiscard]] bool paints_only_background() const noexcept {
     return content == NodeContent::None && active_paint.empty() && !visual.has_border() &&
            !(visual.has_outline() && visual.outline_offset < 0.0) && !visual.has_inset_shadow() &&
-           visual.radius <= 0.0;
+           visual.radius <= 0.0 && (!visual.clip_path || !visual.clip_path->active());
   }
 };
 

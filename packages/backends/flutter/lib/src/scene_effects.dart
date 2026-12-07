@@ -81,10 +81,92 @@ Offset? nvInverseTransformPoint(TableReader tf, int row, Rect rect, Offset point
   return ix.isFinite && iy.isFinite ? Offset(ix, iy) : null;
 }
 
-/// Reusable zero-per-node-`Paint` helper for outer/inset box shadows and gradient fills.
+/// Builds a closed continuous squircle or standard rounded-rect [Path] for [rect].
+Path nvBoxPath(Rect rect, double radius, bool continuous) {
+  final p = Path();
+  if (continuous && radius > 0.0) {
+    nvEmitContinuousRRect(
+      rect.left, rect.top, rect.width, rect.height, radius,
+      moveTo: p.moveTo, lineTo: p.lineTo, cubicTo: p.cubicTo, close: p.close,
+    );
+  } else if (radius > 0.0) {
+    p.addRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
+  } else {
+    p.addRect(rect);
+  }
+  return p;
+}
+
+/// Builds a [Path] for decoded [NvClipShapeView] inside [rect].
+Path nvClipShapePath(Rect rect, NvClipShapeView s) {
+  final p = Path();
+  final w = rect.width, h = rect.height;
+  if (!(w > 0.0) || !(h > 0.0)) return p;
+  switch (s.kind) {
+    case NvClipShapeKind.none:
+      p.addRect(rect);
+    case NvClipShapeKind.inset:
+      final l = rect.left + s.d, t = rect.top + s.a;
+      final r = rect.left + w - s.b, b = rect.top + h - s.c;
+      if (r > l && b > t) {
+        final ir = Rect.fromLTRB(l, t, r, b);
+        final cr = math.min(math.max(0.0, s.radius), math.min(ir.width, ir.height) * 0.5);
+        if (cr > 0.0) {
+          p.addRRect(RRect.fromRectAndRadius(ir, Radius.circular(cr)));
+        } else {
+          p.addRect(ir);
+        }
+      }
+    case NvClipShapeKind.circle:
+      final rad = NvClipShapeView.resolveCircleRadiusPx(s.c, w, h);
+      if (rad > 0.0) p.addOval(Rect.fromCircle(center: Offset(rect.left + s.a * w, rect.top + s.b * h), radius: rad));
+    case NvClipShapeKind.ellipse:
+      final rx = math.max(0.0, s.c * w), ry = math.max(0.0, s.d * h);
+      if (rx > 0.0 && ry > 0.0) {
+        p.addOval(Rect.fromCenter(center: Offset(rect.left + s.a * w, rect.top + s.b * h), width: rx * 2.0, height: ry * 2.0));
+      }
+    case NvClipShapeKind.polygon:
+      if (s.pointCount >= 3) {
+        p.moveTo(rect.left + s.pointX(0) * w, rect.top + s.pointY(0) * h);
+        for (var i = 1; i < s.pointCount; i++) {
+          p.lineTo(rect.left + s.pointX(i) * w, rect.top + s.pointY(i) * h);
+        }
+        p.close();
+      }
+  }
+  return p;
+}
+
+/// Reusable zero-per-node-`Paint` helper for outer/inset box shadows, gradients, and fading edges.
 final class NvSceneEffectsPainter {
   final Paint _shadow = Paint()..isAntiAlias = true;
   final Paint _grad = Paint()..isAntiAlias = true;
+  final Paint _fadeMask = Paint()..blendMode = BlendMode.dstIn;
+
+  void paintFadingEdgeMask(
+    Canvas canvas,
+    Rect rect, {
+    required ({List<double> positions, List<double> alphas})? stopsX,
+    required ({List<double> positions, List<double> alphas})? stopsY,
+  }) {
+    if (stopsY != null) {
+      _fadeMask.shader = ui.Gradient.linear(
+        rect.topLeft, rect.bottomLeft,
+        [for (final a in stopsY.alphas) Color.fromRGBO(0, 0, 0, a)],
+        stopsY.positions, TileMode.clamp,
+      );
+      canvas.drawRect(rect, _fadeMask);
+    }
+    if (stopsX != null) {
+      _fadeMask.shader = ui.Gradient.linear(
+        rect.topLeft, rect.topRight,
+        [for (final a in stopsX.alphas) Color.fromRGBO(0, 0, 0, a)],
+        stopsX.positions, TileMode.clamp,
+      );
+      canvas.drawRect(rect, _fadeMask);
+    }
+    _fadeMask.shader = null;
+  }
 
   void paintOuterShadows(Canvas canvas, Rect rect, RRect rrect, double radius, NvBoxShadowsView shadows) {
     for (var i = shadows.length - 1; i >= 0; i--) {
@@ -123,16 +205,17 @@ final class NvSceneEffectsPainter {
     }
   }
 
-  void paintBackgroundFill(Canvas canvas, Rect rect, RRect rrect, NvBackgroundFillView fill, Paint solid) {
+  void paintBackgroundFill(Canvas canvas, Rect rect, RRect rrect, NvBackgroundFillView fill, Paint solid, {Path? continuousPath}) {
+    void drawShape(Paint p) => continuousPath != null ? canvas.drawPath(continuousPath, p) : canvas.drawRRect(rrect, p);
     switch (fill.kind) {
       case NvBackgroundFillKind.solid:
-        if ((fill.solidColor >>> 24) != 0) canvas.drawRRect(rrect, solid..color = nvColor(fill.solidColor));
+        if ((fill.solidColor >>> 24) != 0) drawShape(solid..color = nvColor(fill.solidColor));
       case NvBackgroundFillKind.linear:
         final stops = fill.stops;
         if (stops.isEmpty) return;
         if (stops.length == 1) {
           final c = stops.color(0);
-          if ((c >>> 24) != 0) canvas.drawRRect(rrect, solid..color = nvColor(c));
+          if ((c >>> 24) != 0) drawShape(solid..color = nvColor(c));
           return;
         }
         final norm = stops.normalized();
@@ -144,21 +227,21 @@ final class NvSceneEffectsPainter {
           [for (final s in norm) s.$1],
           TileMode.clamp,
         );
-        canvas.drawRRect(rrect, _grad);
+        drawShape(_grad);
         _grad.shader = null;
       case NvBackgroundFillKind.radial:
         final stops = fill.stops;
         if (stops.isEmpty) return;
         if (stops.length == 1) {
           final c = stops.color(0);
-          if ((c >>> 24) != 0) canvas.drawRRect(rrect, solid..color = nvColor(c));
+          if ((c >>> 24) != 0) drawShape(solid..color = nvColor(c));
           return;
         }
         final norm = stops.normalized();
         final g = fill.radialGeometry(rect.left, rect.top, rect.width, rect.height);
         if (g.rx <= 1e-6 || g.ry <= 1e-6) {
           final c = norm.last.$2;
-          if ((c >>> 24) != 0) canvas.drawRRect(rrect, solid..color = nvColor(c));
+          if ((c >>> 24) != 0) drawShape(solid..color = nvColor(c));
           return;
         }
         final r = math.max(g.rx, g.ry);
@@ -180,7 +263,7 @@ final class NvSceneEffectsPainter {
           TileMode.clamp,
           m4,
         );
-        canvas.drawRRect(rrect, _grad);
+        drawShape(_grad);
         _grad.shader = null;
     }
   }

@@ -1802,8 +1802,8 @@
               {
                 "id": "rich-graphics-primitives",
                 "name": "Rich Graphics Primitives (SVG, Gradients, Shadows, Transforms, Clip/Masks)",
-                "status": "partial",
-                "evidence": "Outer & inset box-shadow (CPU/GPU parity), linear/radial gradients, native vector nv.svg across every host, overflow clip, and Transform2D with inverse hit-testing shipped; custom clip-path/masks remain open.",
+                "status": "done",
+                "evidence": "Outer & inset box-shadow (CPU/GPU parity), linear/radial gradients, native vector nv.svg across every host, Transform2D with inverse hit-testing, CSS overflow: clip, continuous corner curves (border-curve: continuous), flat-resource clip-path (inset/circle/ellipse/polygon) with hit-testing, and scroll fadingEdgeLength masks shipped across Web, Skia, Apple, SwiftUI, Android, Compose, GTK4, Qt 6, Flutter, and Windows.",
                 "edge_cases": "Cached compiled SVG display lists, anti-aliased bezier clipping, GPU-friendly multi-shadows."
               }
             ]

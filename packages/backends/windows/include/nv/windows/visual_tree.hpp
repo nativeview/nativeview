@@ -112,11 +112,13 @@ struct WinNodeVisual {
                  // and paint components draw here
   host::VisualStyle visual;
   std::vector<host::BoxShadow> shadows;
+  std::optional<host::ClipShape> clip_path;
   float shadow_reach = 0.0f;  // how far outer shadows paint beyond the rect
   TextPaint text_style;
   std::string text;
   std::vector<WinTextRun> text_runs;  // non-empty for multi-run / richly-styled paragraphs
   uint32_t shadows_res = 0u;  // resource ids last decoded (re-read only when changed or republished)
+  uint32_t clip_path_res = 0u;
   uint64_t redraw_count = 0u;  // paint-component invalidation count
   host::ScrollData scroll;
   host::InteractionData interaction;
@@ -150,8 +152,8 @@ struct WinNodeVisual {
     return !interaction.disabled && (drag_events & host::event_set_bit(ev)) != 0u;
   }
   [[nodiscard]] bool scrollable() const noexcept {
-    return has_scroll || kind == host::NodeKind::Scroll || visual.overflow_x >= NV_OVERFLOW_SCROLL ||
-           visual.overflow_y >= NV_OVERFLOW_SCROLL;
+    return has_scroll || kind == host::NodeKind::Scroll || host::is_scrollable_overflow(visual.overflow_x) ||
+           host::is_scrollable_overflow(visual.overflow_y);
   }
   /// Paints overlay scrollbar thumbs: scroll containers (as the Skia backend) unless
   /// `Scrollbars::Never`.

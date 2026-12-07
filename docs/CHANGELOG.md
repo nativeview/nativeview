@@ -4,6 +4,25 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## CSS `overflow: clip`, Continuous Corner Curves, `clip-path`, & Scroll `fadingEdgeLength` (`RN #60476, #32017, #58535/#58543/#58568, #59003`)
+
+- **Core IR, Style, Layout & Compositor (`packages/core/{tables,style,view,layout,compositor}`, `packages/modules/layout-yoga`, `packages/modules/motion`)**:
+  - Added CSS Overflow 3 `Overflow::Clip` (`clips_paint()` without `is_scrollable()` or flexbox automatic minimum-size collapse in Taffy and Yoga), `CornerCurve::{Circular, Continuous}` (`Visual::corner_curve`, `TypedStyle::border_curve`), flat binary `ClipShape::{None, Inset, Circle, Ellipse, Polygon}` stored via `Visual::clip_path` (`FlatResource`) with exact point-in-shape hit-testing (`clip_shape_contains`), and `Scroll::fading_edge_length` with shared edge-extent (`compute_fading_edge_extents`) and normalized alpha-stop (`fading_edge_mask_stops`) math.
+  - Added single-source continuous squircle geometry (`continuous_corner_params`, `emit_continuous_rrect`, `continuous_rrect_contains`) in `nativeview-tables::clip`, regenerated C/C++/Swift/Java/Dart ABI tables (`cargo xtask codegen abi`), and exposed `view!` modifiers `.overflow_clip()`, `.border_curve(...)`, `.corner_curve_continuous()`, `.clip_path(...)`, and `.fading_edge_length(...)`.
+- **Web & Skia Backends (`packages/backends/{web,skia}`)**:
+  - **Web**: emits `overflow: clip`, `corner-shape: squircle`, CSS `clip-path` (`inset(...)`, `circle(...)`, `ellipse(...)`, `polygon(...)`), and scroll-aware CSS `mask-image` fading-edge gradients with live scroll-position updates.
+  - **Skia**: renders continuous squircle fills/gradients/borders/clips via shared `shapes.rs` path emission, applies `ClipShape` clip paths on containers, and composites scroll fading edges via deferred `save_layer` + `BlendMode::DstIn` (verified `CountingAlloc == 0` on steady-state frames).
+- **Apple / SwiftUI & Android / Compose (`packages/core/host-{cxx,swift,java}`, `packages/backends/{apple,swiftui,android,compose}`)**:
+  - Added shared `ClipShape` binary decoders, continuous-corner bezier emitters, and fading-edge extent/stop helpers in `host-cxx`, `host-swift`, and `host-java` with unit test suites.
+  - **Apple (AppKit/UIKit) & SwiftUI**: applies native `kCACornerCurveContinuous` / `RoundedRectangle(cornerRadius:, style: .continuous)`, `CAShapeLayer` / SwiftUI `Path` `clip-path` masks, and viewport-pinned `CAGradientLayer` / `drawLayer` `.destinationIn` scroll fading edges.
+  - **Android Views & Jetpack Compose**: renders continuous corners (`ContinuousBoxDrawable` / `nvCornerShapePx`), `Path` `clip-path` clipping (`BoxFrameLayout` / `nvClipPathShape`), and native `ScrollView`/`HorizontalScrollView` `setFadingEdgeLength` plus Compose `BlendMode.DstIn` fading edges.
+- **GTK4, Qt 6, Flutter/Dart & Windows (`packages/core/host-dart`, `packages/backends/{gtk,qt,flutter,windows}`)**:
+  - Fixed `NV_OVERFLOW_CLIP` scroll-container gating across GTK4, Qt 6 (Widgets + Quick), Flutter, and Windows (`host::is_scrollable_overflow`).
+  - Added continuous squircle paths, `clip-path` clipping, and scroll fading-edge masks via GTK4 `GskPathBuilder` / `NvGtkFadeBin` (`gtk_snapshot_push_mask`), Qt 6 `QPainterPath` / `NvQtFadingEdgeEffect` (`CompositionMode_DestinationIn`), Windows Direct2D `ID2D1PathGeometry` / `ID2D1Layer` `opacityBrush`, and Flutter `Path` / `saveLayer` `BlendMode.dstIn` backed by `host-dart` clip geometry helpers.
+- **Verification**: Rust core/layout/compositor/web/skia/motion suites (`CountingAlloc == 0`), `wasm32-unknown-unknown`, `cargo xtask codegen abi --check`, `host-cxx` (`clang++ -std=c++20 -Wall -Wextra -Werror`), Apple macOS + iOS Simulator syntax checks (`-Wall -Wextra -Werror`), `host-swift` (70/70) + `swiftui` (73/73), `host-java` (4,990/4,990) + Android/Compose `testDebugUnitTest`, `host-dart` (`clip_geometry_test.dart`) + Flutter analyze & `scene_tree_style_test.dart`/`clip_effects_test.dart`, Windows `VisualTree.cpp` syntax check, and `arch-invariants`; marked `rich-graphics-primitives` done in `docs/progress.json`.
+
+---
+
 ## Interactive `ComponentWorkbench` & Live `TimeTravelInspector` (`nativeview-reactive`, `nativeview-ui`)
 
 - **Binary `StateSlab` Diffing & Active Runtime Access (`packages/core/reactive/src/{state_slab/diff.rs,runtime/mod.rs}`)**:

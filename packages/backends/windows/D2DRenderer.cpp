@@ -21,17 +21,21 @@ float corner_radius(const WinNodeVisual& n, const Rect& r) noexcept {
   return std::min(n.visual.border_radius, 0.5f * std::min(r.width, r.height));
 }
 
-/// One pushed `ID2D1Layer` (opacity group and/or geometric clip) with the geometry it owns.
+/// One pushed `ID2D1Layer` (opacity group, geometric clip, and/or opacity brush mask).
 struct Layer {
   ID2D1Layer* layer = nullptr;
   ID2D1Geometry* mask = nullptr;
+  ID2D1Brush* opacity_brush = nullptr;
   [[nodiscard]] bool pushed() const noexcept { return layer != nullptr; }
 };
 
 /// What `enter` pushed, handed back to `leave` (the walk keeps it on its own stack).
 struct Pushed {
-  Layer group;  // opacity
-  Layer clip;   // rounded overflow clip
+  Layer group;       // opacity
+  Layer clip_path;   // CSS clip-path
+  Layer clip;        // rounded/continuous overflow clip
+  Layer fade_y;      // scroll vertical fading-edge opacity brush
+  Layer fade_x;      // scroll horizontal fading-edge opacity brush
   bool axis_clip = false;
   explicit operator bool() const noexcept { return true; }  // always descend
 };
@@ -50,10 +54,14 @@ class Painter {
     Pushed p;
     const Rect& r = f.rect;
     if (n.visual.opacity < 0.999f) p.group = push_layer(nullptr, n.visual.opacity, nullptr);
+    if (n.clip_path && n.clip_path->active() && !r.empty()) {
+      if (ID2D1Geometry* cg = clip_shape_geometry(r, *n.clip_path)) p.clip_path = push_layer(cg, 1.0f, &r);
+    }
     const float radius = corner_radius(n, r);
+    const bool continuous = n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS && radius > 0.0f;
     if (f.visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(r.inflate(n.shadow_reach)))) {
       cache_.paint_shadows(rt_, dc_, n, r, radius, false);
-      if ((n.visual.background >> 24u) != 0u) fill(r, radius, n.visual.background, 1.0f);
+      if ((n.visual.background >> 24u) != 0u) fill(r, radius, n.visual.background, 1.0f, continuous);
       // CSS: inset shadows are cast into the padding box (the border box minus the border).
       const float bw = std::min(n.visual.border_width, 0.5f * std::min(r.width, r.height));
       cache_.paint_shadows(rt_, dc_, n, Rect{r.x + bw, r.y + bw, r.width - 2.0f * bw, r.height - 2.0f * bw},
@@ -69,28 +77,48 @@ class Painter {
     }
     if (n.clips() && !r.empty()) {
       if (radius > 0.0f) {
-        p.clip = push_layer(rounded(r, radius), 1.0f, &r);
+        p.clip = push_layer(box_geometry(r, radius, continuous), 1.0f, &r);
       } else {
         rt_->PushAxisAlignedClip(to_d2d(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         p.axis_clip = true;
+      }
+    }
+    if (n.scrollable() && n.scroll.fading_edge_length > 0.0f && !r.empty()) {
+      const auto [cw, ch] = tree_.content_size(n);
+      const bool ax = n.has_scroll ? (n.scroll.axes == NV_SCROLL_AXES_HORIZONTAL || n.scroll.axes == NV_SCROLL_AXES_BOTH)
+                                   : host::is_scrollable_overflow(n.visual.overflow_x);
+      const bool ay = n.has_scroll ? (n.scroll.axes == NV_SCROLL_AXES_VERTICAL || n.scroll.axes == NV_SCROLL_AXES_BOTH)
+                                   : (host::is_scrollable_overflow(n.visual.overflow_y) || n.kind == host::NodeKind::Scroll);
+      if (ay) {
+        const auto [ts, bs] = host::compute_fading_edge_extents(n.scroll_y, ch, r.height, n.scroll.fading_edge_length);
+        if (const auto st = host::fading_edge_mask_stops(ts, bs, r.height)) p.fade_y = push_fade_layer(r, *st, false);
+      }
+      if (ax) {
+        const auto [ls, rs] = host::compute_fading_edge_extents(n.scroll_x, cw, r.width, n.scroll.fading_edge_length);
+        if (const auto st = host::fading_edge_mask_stops(ls, rs, r.width)) p.fade_x = push_fade_layer(r, *st, true);
       }
     }
     return p;
   }
 
   void leave(const WinNodeVisual& n, const PaintFrame& f, Pushed& p) {
+    pop_layer(p.fade_x);
+    pop_layer(p.fade_y);
     if (p.axis_clip) rt_->PopAxisAlignedClip();
     pop_layer(p.clip);
     const Rect& r = f.rect;
     if (f.visible && (dirty_ == nullptr || dirty_->intersects(r))) paint_scrollbar_thumbs(n, r);
     const float bw = n.visual.border_width;
+    const bool continuous = n.visual.corner_curve == NV_CORNER_CURVE_CONTINUOUS;
     if (f.visible && bw > 0.0f && (n.visual.border_color >> 24u) != 0u && (dirty_ == nullptr || dirty_->intersects(r))) {
       const float half = 0.5f * bw;
       const Rect inset{r.x + half, r.y + half, r.width - bw, r.height - bw};
       if (!inset.empty()) {
         brush_->SetColor(to_d2d(n.visual.border_color));
         const float rr = std::max(0.0f, corner_radius(n, r) - half);
-        if (rr > 0.0f) {
+        if (rr > 0.0f && continuous) {
+          if (ID2D1Geometry* g = box_geometry(inset, rr, true)) { rt_->DrawGeometry(g, brush_, bw); g->Release(); }
+        } else if (rr > 0.0f) {
           rt_->DrawRoundedRectangle(D2D1::RoundedRect(to_d2d(inset), rr, rr), brush_, bw);
         } else {
           rt_->DrawRectangle(to_d2d(inset), brush_, bw);
@@ -104,7 +132,9 @@ class Painter {
       if (!os.empty()) {
         brush_->SetColor(to_d2d(n.visual.outline_color));
         const Rect orect{os.x, os.y, os.width, os.height};
-        if (os.radius > 0.0f) {
+        if (os.radius > 0.0f && continuous) {
+          if (ID2D1Geometry* g = box_geometry(orect, os.radius, true)) { rt_->DrawGeometry(g, brush_, os.stroke_width); g->Release(); }
+        } else if (os.radius > 0.0f) {
           rt_->DrawRoundedRectangle(D2D1::RoundedRect(to_d2d(orect), os.radius, os.radius), brush_, os.stroke_width);
         } else {
           rt_->DrawRectangle(to_d2d(orect), brush_, os.stroke_width);
@@ -123,6 +153,7 @@ class Painter {
         }
       }
     }
+    pop_layer(p.clip_path);
     pop_layer(p.group);
   }
 
@@ -135,17 +166,99 @@ class Painter {
     return g;
   }
 
-  /// Pushes a layer (takes `mask`; `bounds` limits its surface, null = whole target). A failed
-  /// layer creation releases `mask` and pushes nothing.
-  Layer push_layer(ID2D1Geometry* mask, float opacity, const Rect* bounds) {
+  ID2D1Geometry* box_geometry(const Rect& r, float radius, bool continuous) const {
+    if (!continuous || radius <= 0.0f) return rounded(r, radius);
+    ID2D1PathGeometry* pg = nullptr;
+    ID2D1GeometrySink* sink = nullptr;
+    if (factory_ == nullptr || FAILED(factory_->CreatePathGeometry(&pg)) || FAILED(pg->Open(&sink))) {
+      if (pg != nullptr) pg->Release();
+      return rounded(r, radius);
+    }
+    host::emit_continuous_rrect(
+        r.x, r.y, r.width, r.height, radius,
+        [&](float x, float y) { sink->BeginFigure(D2D1::Point2F(x, y), D2D1_FIGURE_BEGIN_FILLED); },
+        [&](float x, float y) { sink->AddLine(D2D1::Point2F(x, y)); },
+        [&](float c1x, float c1y, float c2x, float c2y, float x, float y) {
+          sink->AddBezier(D2D1::BezierSegment(D2D1::Point2F(c1x, c1y), D2D1::Point2F(c2x, c2y), D2D1::Point2F(x, y)));
+        },
+        [&]() { sink->EndFigure(D2D1_FIGURE_END_CLOSED); });
+    const HRESULT hr = sink->Close();
+    sink->Release();
+    if (FAILED(hr)) { pg->Release(); return rounded(r, radius); }
+    return pg;
+  }
+
+  ID2D1Geometry* clip_shape_geometry(const Rect& r, const host::ClipShape& s) const {
+    if (factory_ == nullptr || r.empty()) return nullptr;
+    switch (s.kind) {
+      case host::ClipShape::Kind::Inset: {
+        const float l = r.x + s.d, t = r.y + s.a;
+        const float ri = r.x + r.width - s.b, b = r.y + r.height - s.c;
+        if (!(ri > l) || !(b > t)) return nullptr;
+        const Rect ir{l, t, ri - l, b - t};
+        const float rad = std::clamp(s.radius, 0.0f, std::min(ir.width, ir.height) * 0.5f);
+        if (rad > 0.0f) return rounded(ir, rad);
+        ID2D1RectangleGeometry* g = nullptr;
+        return SUCCEEDED(factory_->CreateRectangleGeometry(to_d2d(ir), &g)) ? g : nullptr;
+      }
+      case host::ClipShape::Kind::Circle: {
+        const float rad = host::resolve_circle_radius_px(s.c, r.width, r.height);
+        ID2D1EllipseGeometry* g = nullptr;
+        return rad > 0.0f && SUCCEEDED(factory_->CreateEllipseGeometry(
+                                 D2D1::Ellipse(D2D1::Point2F(r.x + s.a * r.width, r.y + s.b * r.height), rad, rad), &g))
+                   ? g : nullptr;
+      }
+      case host::ClipShape::Kind::Ellipse: {
+        const float rx = std::max(0.0f, s.c * r.width), ry = std::max(0.0f, s.d * r.height);
+        ID2D1EllipseGeometry* g = nullptr;
+        return rx > 0.0f && ry > 0.0f &&
+                       SUCCEEDED(factory_->CreateEllipseGeometry(
+                           D2D1::Ellipse(D2D1::Point2F(r.x + s.a * r.width, r.y + s.b * r.height), rx, ry), &g))
+                   ? g : nullptr;
+      }
+      case host::ClipShape::Kind::Polygon: {
+        if (s.points.size() < 3u) return nullptr;
+        ID2D1PathGeometry* pg = nullptr;
+        ID2D1GeometrySink* sink = nullptr;
+        if (FAILED(factory_->CreatePathGeometry(&pg)) || FAILED(pg->Open(&sink))) { if (pg) pg->Release(); return nullptr; }
+        sink->BeginFigure(D2D1::Point2F(r.x + s.points[0].first * r.width, r.y + s.points[0].second * r.height), D2D1_FIGURE_BEGIN_FILLED);
+        for (size_t i = 1u; i < s.points.size(); ++i)
+          sink->AddLine(D2D1::Point2F(r.x + s.points[i].first * r.width, r.y + s.points[i].second * r.height));
+        sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+        const HRESULT hr = sink->Close(); sink->Release();
+        if (FAILED(hr)) { pg->Release(); return nullptr; }
+        return pg;
+      }
+      default: return nullptr;
+    }
+  }
+
+  Layer push_fade_layer(const Rect& r, const host::FadingEdgeStops& st, bool horiz) {
+    D2D1_GRADIENT_STOP gs[4];
+    for (int k = 0; k < 4; ++k) gs[k] = D2D1::GradientStop(st.positions[k], D2D1::ColorF(0.0f, 0.0f, 0.0f, st.alphas[k]));
+    ID2D1GradientStopCollection* col = nullptr;
+    if (FAILED(rt_->CreateGradientStopCollection(gs, 4u, &col)) || col == nullptr) return Layer{};
+    ID2D1LinearGradientBrush* grad = nullptr;
+    const D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES props = D2D1::LinearGradientBrushProperties(
+        D2D1::Point2F(r.x, r.y), horiz ? D2D1::Point2F(r.right(), r.y) : D2D1::Point2F(r.x, r.bottom()));
+    const HRESULT hr = rt_->CreateLinearGradientBrush(props, col, &grad);
+    col->Release();
+    if (FAILED(hr) || grad == nullptr) return Layer{};
+    return push_layer(nullptr, 1.0f, &r, grad);
+  }
+
+  /// Pushes a layer (takes `mask` and `opacity_brush`; `bounds` limits its surface, null = whole target).
+  Layer push_layer(ID2D1Geometry* mask, float opacity, const Rect* bounds, ID2D1Brush* opacity_brush = nullptr) {
     Layer l;
     if (FAILED(rt_->CreateLayer(nullptr, &l.layer)) || l.layer == nullptr) {
       if (mask != nullptr) mask->Release();
+      if (opacity_brush != nullptr) opacity_brush->Release();
       return Layer{};
     }
     l.mask = mask;
+    l.opacity_brush = opacity_brush;
     rt_->PushLayer(D2D1::LayerParameters(bounds != nullptr ? to_d2d(*bounds) : D2D1::InfiniteRect(), mask,
-                                         D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), opacity, nullptr,
+                                         D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), opacity, opacity_brush,
                                          D2D1_LAYER_OPTIONS_NONE),
                    l.layer);
     return l;
@@ -156,6 +269,7 @@ class Painter {
     rt_->PopLayer();
     l.layer->Release();
     if (l.mask != nullptr) l.mask->Release();
+    if (l.opacity_brush != nullptr) l.opacity_brush->Release();
     l = Layer{};
   }
 
@@ -188,9 +302,11 @@ class Painter {
     }
   }
 
-  void fill(const Rect& r, float radius, uint32_t rgba, float alpha) {
+  void fill(const Rect& r, float radius, uint32_t rgba, float alpha, bool continuous = false) {
     brush_->SetColor(to_d2d(rgba, alpha));
-    if (radius > 0.0f) {
+    if (radius > 0.0f && continuous) {
+      if (ID2D1Geometry* g = box_geometry(r, radius, true)) { rt_->FillGeometry(g, brush_); g->Release(); }
+    } else if (radius > 0.0f) {
       rt_->FillRoundedRectangle(D2D1::RoundedRect(to_d2d(r), radius, radius), brush_);
     } else {
       rt_->FillRectangle(to_d2d(r), brush_);

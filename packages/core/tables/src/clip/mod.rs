@@ -133,7 +133,7 @@ impl ClipShape {
                 rrect_contains_point(x, y, *left, *top, w - *right, h - *bottom, *radius)
             }
             Self::Circle { cx, cy, radius } => circle_contains_point(x, y, w, h, *cx, *cy, *radius),
-            Self::Ellipse { cx, cy, rx, ry } => ellipse_contains_point(x, y, w, h, *cx, *cy, *rx, *ry),
+            Self::Ellipse { cx, cy, rx, ry } => ellipse_contains_point((x, y), (w, h), (*cx, *cy), (*rx, *ry)),
             Self::Polygon(pts) => polygon_contains_point_iter(x, y, w, h, pts.len(), |i| pts[i]),
         }
     }
@@ -179,12 +179,12 @@ fn circle_contains_point(x: f32, y: f32, w: f32, h: f32, cx: f32, cy: f32, radiu
 }
 
 #[inline]
-fn ellipse_contains_point(x: f32, y: f32, w: f32, h: f32, cx: f32, cy: f32, rx: f32, ry: f32) -> bool {
-    let (rx_px, ry_px) = (rx * w, ry * h);
+fn ellipse_contains_point(pt: (f32, f32), size: (f32, f32), center: (f32, f32), radii: (f32, f32)) -> bool {
+    let (rx_px, ry_px) = (radii.0 * size.0, radii.1 * size.1);
     if rx_px <= 0.0 || ry_px <= 0.0 {
         return false;
     }
-    let (nx, ny) = ((x - cx * w) / rx_px, (y - cy * h) / ry_px);
+    let (nx, ny) = ((pt.0 - center.0 * size.0) / rx_px, (pt.1 - center.1 * size.1) / ry_px);
     nx * nx + ny * ny <= 1.0
 }
 
@@ -374,7 +374,7 @@ impl ClipShapeView<'_> {
                 rrect_contains_point(x, y, left, top, w - right, h - bottom, radius)
             }
             Self::Circle { cx, cy, radius } => circle_contains_point(x, y, w, h, cx, cy, radius),
-            Self::Ellipse { cx, cy, rx, ry } => ellipse_contains_point(x, y, w, h, cx, cy, rx, ry),
+            Self::Ellipse { cx, cy, rx, ry } => ellipse_contains_point((x, y), (w, h), (cx, cy), (rx, ry)),
             Self::Polygon(pts) => polygon_contains_point_iter(x, y, w, h, pts.len(), |i| {
                 pts.get(i).unwrap_or((0.0, 0.0))
             }),

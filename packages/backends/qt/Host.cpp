@@ -561,7 +561,15 @@ BoxVisual QtHost::resolve_visual(const host::NodeData& node, AppliedResources& a
     shadows = std::move(*decoded);
   }
   applied.box_shadows = id;
-  return box_visual(node, std::move(shadows));
+  const uint32_t cp_id = node.visual.clip_path;
+  std::optional<host::ClipShape> clip_path;
+  if (resource_unchanged(cp_id, applied.clip_path)) {
+    clip_path = previous.clip_path;
+  } else if (cp_id != 0u) {
+    clip_path = host::decode_clip_path(scene_resource(cp_id, host::kClipPathKind));
+  }
+  applied.clip_path = cp_id;
+  return box_visual(node, std::move(shadows), std::move(clip_path));
 }
 
 bool QtHost::resolve_content(NodePaint& paint, AppliedResources&, const host::NodeData& node) {

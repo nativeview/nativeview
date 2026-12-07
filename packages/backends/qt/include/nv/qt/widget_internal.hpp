@@ -174,6 +174,7 @@ struct QtNodeView {
   uint8_t axes = NV_SCROLL_AXES_VERTICAL;
   uint8_t overscroll_behavior_x = NV_OVERSCROLL_BEHAVIOR_AUTO;
   uint8_t overscroll_behavior_y = NV_OVERSCROLL_BEHAVIOR_AUTO;
+  float fading_edge_length = 0.0f;
   bool scrolling_programmatically = false;
 
   bool synced = false;  // updated at least once

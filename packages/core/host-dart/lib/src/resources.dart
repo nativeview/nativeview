@@ -253,3 +253,208 @@ Uint8List encodeRadialBackgroundFill(double centerX, double centerY, double radi
   }
   return out;
 }
+
+enum NvClipShapeKind { none, inset, circle, ellipse, polygon }
+
+/// Zero-copy view over a validated `nv.res.clip_path` payload.
+final class NvClipShapeView {
+  const NvClipShapeView._({
+    required this.kind,
+    this.a = 0.0,
+    this.b = 0.0,
+    this.c = 0.0,
+    this.d = 0.0,
+    this.radius = 0.0,
+    this.pointCount = 0,
+    ByteData? data,
+  }) : _data = data;
+
+  final NvClipShapeKind kind;
+  final double a, b, c, d, radius;
+  final int pointCount;
+  final ByteData? _data;
+
+  bool get isActive => kind != NvClipShapeKind.none;
+  double pointX(int i) => _data!.getFloat32(8 + i * 8, Endian.little);
+  double pointY(int i) => _data!.getFloat32(12 + i * 8, Endian.little);
+
+  static NvClipShapeView? tryDecode(Uint8List bytes) {
+    if ((bytes.length & 3) != 0 || bytes.length < 4) return null;
+    final d = ByteData.sublistView(bytes);
+    switch (d.getUint32(0, Endian.little)) {
+      case 0:
+        return bytes.length == 4 ? const NvClipShapeView._(kind: NvClipShapeKind.none) : null;
+      case 1:
+        if (bytes.length != 24) return null;
+        final t = d.getFloat32(4, Endian.little), r = d.getFloat32(8, Endian.little);
+        final bot = d.getFloat32(12, Endian.little), l = d.getFloat32(16, Endian.little);
+        final rad = d.getFloat32(20, Endian.little);
+        if (!t.isFinite || !r.isFinite || !bot.isFinite || !l.isFinite || !rad.isFinite || rad < 0) return null;
+        return NvClipShapeView._(kind: NvClipShapeKind.inset, a: t, b: r, c: bot, d: l, radius: rad);
+      case 2:
+        if (bytes.length != 16) return null;
+        final cx = d.getFloat32(4, Endian.little), cy = d.getFloat32(8, Endian.little), rad = d.getFloat32(12, Endian.little);
+        if (!cx.isFinite || !cy.isFinite || !rad.isFinite || rad < 0) return null;
+        return NvClipShapeView._(kind: NvClipShapeKind.circle, a: cx, b: cy, c: rad);
+      case 3:
+        if (bytes.length != 20) return null;
+        final cx = d.getFloat32(4, Endian.little), cy = d.getFloat32(8, Endian.little);
+        final rx = d.getFloat32(12, Endian.little), ry = d.getFloat32(16, Endian.little);
+        if (!cx.isFinite || !cy.isFinite || !rx.isFinite || !ry.isFinite || rx < 0 || ry < 0) return null;
+        return NvClipShapeView._(kind: NvClipShapeKind.ellipse, a: cx, b: cy, c: rx, d: ry);
+      case 4:
+        if (bytes.length < 8) return null;
+        final count = d.getUint32(4, Endian.little);
+        if (count > _maxItems || bytes.length != (2 + count * 2) * 4) return null;
+        for (var i = 0; i < count; i++) {
+          if (!d.getFloat32(8 + i * 8, Endian.little).isFinite || !d.getFloat32(12 + i * 8, Endian.little).isFinite) {
+            return null;
+          }
+        }
+        return NvClipShapeView._(kind: NvClipShapeKind.polygon, pointCount: count, data: d);
+      default:
+        return null;
+    }
+  }
+
+  /// Resolves CSS Shapes normalized circle radius against `hypot(w, h) / sqrt(2)`.
+  static double resolveCircleRadiusPx(double radiusNorm, double w, double h) {
+    if (!radiusNorm.isFinite || !w.isFinite || !h.isFinite || radiusNorm <= 0.0) return 0.0;
+    final cw = math.max(0.0, w), ch = math.max(0.0, h);
+    return radiusNorm * math.sqrt(cw * cw + ch * ch) * 0.7071067811865475;
+  }
+}
+
+Uint8List encodeClipShapeInset(double top, double right, double bottom, double left, [double radius = 0.0]) {
+  final out = Uint8List(24);
+  ByteData.sublistView(out)
+    ..setUint32(0, 1, Endian.little)
+    ..setFloat32(4, top, Endian.little)
+    ..setFloat32(8, right, Endian.little)
+    ..setFloat32(12, bottom, Endian.little)
+    ..setFloat32(16, left, Endian.little)
+    ..setFloat32(20, radius, Endian.little);
+  return out;
+}
+
+Uint8List encodeClipShapeCircle(double cx, double cy, double radius) {
+  final out = Uint8List(16);
+  ByteData.sublistView(out)
+    ..setUint32(0, 2, Endian.little)
+    ..setFloat32(4, cx, Endian.little)
+    ..setFloat32(8, cy, Endian.little)
+    ..setFloat32(12, radius, Endian.little);
+  return out;
+}
+
+Uint8List encodeClipShapeEllipse(double cx, double cy, double rx, double ry) {
+  final out = Uint8List(20);
+  ByteData.sublistView(out)
+    ..setUint32(0, 3, Endian.little)
+    ..setFloat32(4, cx, Endian.little)
+    ..setFloat32(8, cy, Endian.little)
+    ..setFloat32(12, rx, Endian.little)
+    ..setFloat32(16, ry, Endian.little);
+  return out;
+}
+
+Uint8List encodeClipShapePolygon(List<(double, double)> points) {
+  final out = Uint8List((2 + points.length * 2) * 4);
+  final d = ByteData.sublistView(out)
+    ..setUint32(0, 4, Endian.little)
+    ..setUint32(4, points.length, Endian.little);
+  for (var i = 0; i < points.length; i++) {
+    d
+      ..setFloat32(8 + i * 8, points[i].$1, Endian.little)
+      ..setFloat32(12 + i * 8, points[i].$2, Endian.little);
+  }
+  return out;
+}
+
+/// Single-axis scroll fading-edge extents `(startPx, endPx)`.
+(double, double) nvComputeFadingEdgeExtents(double scrollOffset, double contentExtent, double viewportExtent, double length) {
+  if (!scrollOffset.isFinite || !contentExtent.isFinite || !viewportExtent.isFinite || !length.isFinite ||
+      viewportExtent <= 0.0 || length <= 0.0) {
+    return (0.0, 0.0);
+  }
+  final maxScroll = contentExtent - viewportExtent;
+  if (maxScroll <= 0.5) return (0.0, 0.0);
+  final clamped = scrollOffset.clamp(0.0, maxScroll).toDouble();
+  final cap = math.min(length, viewportExtent * 0.5);
+  return (math.min(clamped, cap), math.min(maxScroll - clamped, cap));
+}
+
+/// Normalized 4-stop alpha mask `(positions, alphas)`, or `null` when inactive.
+({List<double> positions, List<double> alphas})? nvFadingEdgeMaskStops(double startPx, double endPx, double viewportExtent) {
+  if (!viewportExtent.isFinite || viewportExtent <= 0.0) return null;
+  final s = startPx.isFinite && startPx > 0.0 ? (startPx / viewportExtent).clamp(0.0, 0.5).toDouble() : 0.0;
+  final e = endPx.isFinite && endPx > 0.0 ? (endPx / viewportExtent).clamp(0.0, 0.5).toDouble() : 0.0;
+  if (s <= 0.0 && e <= 0.0) return null;
+  return (positions: <double>[0.0, s, 1.0 - e, 1.0], alphas: <double>[s > 0.0 ? 0.0 : 1.0, 1.0, 1.0, e > 0.0 ? 0.0 : 1.0]);
+}
+
+const double nvContinuousCornerExtension = 1.528665;
+const double _maxClothoidRad = 27.0 * math.pi / 180.0;
+
+/// Emits a closed clockwise G2 continuous rounded-rectangle contour (matching `nativeview_tables`).
+void nvEmitContinuousRRect(
+  double x,
+  double y,
+  double w,
+  double h,
+  double radius, {
+  required void Function(double x, double y) moveTo,
+  required void Function(double x, double y) lineTo,
+  required void Function(double c1x, double c1y, double c2x, double c2y, double x, double y) cubicTo,
+  required void Function() close,
+}) {
+  if (!x.isFinite || !y.isFinite || !w.isFinite || !h.isFinite || w <= 0.0 || h <= 0.0) return;
+  final maxP = math.min(w * 0.5, h * 0.5);
+  final r = radius.isFinite ? radius.clamp(0.0, maxP).toDouble() : 0.0;
+  if (r <= 0.0) {
+    moveTo(x, y); lineTo(x + w, y); lineTo(x + w, y + h); lineTo(x, y + h); close();
+    return;
+  }
+  final s = ((maxP / r - 1.0) / (nvContinuousCornerExtension - 1.0)).clamp(0.0, 1.0).toDouble();
+  final circular = s <= 1e-4;
+  final double p, c1a, c1b, p1x, p1y, c2ax, c2ay, c2bx, c2by, p2x, p2y;
+  if (circular) {
+    final k = r * 0.5522848;
+    p = r; c1a = r; c1b = r; p1x = r; p1y = 0.0;
+    c2ax = r - k; c2ay = 0.0; c2bx = 0.0; c2by = r - k; p2x = 0.0; p2y = r;
+  } else {
+    final alpha = s * _maxClothoidRad;
+    final sinA = math.sin(alpha), cosA = math.cos(alpha);
+    final u1x = 1.0 - sinA, u1y = 1.0 - cosA;
+    final d = math.tan(alpha * 0.5);
+    final xb = u1x + d * cosA;
+    final xa = xb + 1.5 * d * d / sinA;
+    final delta = math.pi * 0.5 - 2.0 * alpha;
+    final arcK = (4.0 / 3.0) * math.tan(delta * 0.25);
+    p = (1.0 + (nvContinuousCornerExtension - 1.0) * s) * r;
+    c1a = xa * r; c1b = xb * r; p1x = u1x * r; p1y = u1y * r;
+    c2ax = (u1x - arcK * cosA) * r; c2ay = (u1y + arcK * sinA) * r;
+    c2bx = c2ay; c2by = c2ax; p2x = p1y; p2y = p1x;
+  }
+  void corner(double ox, double oy, double ux, double uy, double vx, double vy) {
+    if (circular) {
+      cubicTo(ox + ux * c2ax + vx * c2ay, oy + uy * c2ax + vy * c2ay,
+              ox + ux * c2bx + vx * c2by, oy + uy * c2bx + vy * c2by,
+              ox + ux * p2x + vx * p2y, oy + uy * p2x + vy * p2y);
+    } else {
+      cubicTo(ox + ux * c1a, oy + uy * c1a, ox + ux * c1b, oy + uy * c1b,
+              ox + ux * p1x + vx * p1y, oy + uy * p1x + vy * p1y);
+      cubicTo(ox + ux * c2ax + vx * c2ay, oy + uy * c2ax + vy * c2ay,
+              ox + ux * c2bx + vx * c2by, oy + uy * c2bx + vy * c2by,
+              ox + ux * p2x + vx * p2y, oy + uy * p2x + vy * p2y);
+      cubicTo(ox + vx * c1b, oy + vy * c1b, ox + vx * c1a, oy + vy * c1a, ox + vx * p, oy + vy * p);
+    }
+  }
+  final l = x, t = y, ri = x + w, b = y + h;
+  moveTo(l + p, t);
+  lineTo(ri - p, t); corner(ri, t, -1.0, 0.0, 0.0, 1.0);
+  lineTo(ri, b - p); corner(ri, b, 0.0, -1.0, -1.0, 0.0);
+  lineTo(l + p, b); corner(l, b, 1.0, 0.0, 0.0, -1.0);
+  lineTo(l, t + p); corner(l, t, 0.0, 1.0, 1.0, 0.0);
+  close();
+}

@@ -43,6 +43,7 @@ struct MappedQtKey {
 /// Resource ids a view last decoded (kept per `QtHost::resource_unchanged`).
 struct AppliedResources {
   uint32_t box_shadows = 0u;
+  uint32_t clip_path = 0u;
 };
 
 struct QtHostConfig {
