@@ -110,6 +110,56 @@ public final class SceneSemantics {
         return Float.isFinite(v) ? v : fallback;
     }
 
+    /** Centerline stroke geometry for a layout-neutral CSS {@code outline} + {@code outline-offset}. */
+    public static final class OutlineShape {
+        public float x;
+        public float y;
+        public float width;
+        public float height;
+        public float radius;
+        public float strokeWidth;
+    }
+
+    /**
+     * Computes centerline stroke geometry for a layout-neutral CSS {@code outline} +
+     * {@code outline-offset} around border box {@code (x, y, w, h)} with {@code borderRadius},
+     * matching Rust {@code OutlineOuterBox::compute} and C++ {@code nv::host::outline_stroke_shape}.
+     * Populates {@code out} and returns {@code true} iff visible, finite, and non-collapsed.
+     */
+    public static boolean computeOutline(
+            float x, float y, float w, float h, float borderRadius,
+            float outlineWidth, float outlineOffset, OutlineShape out) {
+        if (!Float.isFinite(x) || !Float.isFinite(y) || !Float.isFinite(w) || !Float.isFinite(h)
+                || !(w > 0f) || !(h > 0f) || !Float.isFinite(outlineWidth) || !(outlineWidth > 0f)) {
+            return false;
+        }
+        final float off = Float.isFinite(outlineOffset) ? outlineOffset : 0f;
+        final float outset = off + outlineWidth;
+        final float mid = off + 0.5f * outlineWidth;
+        final float ox = x - mid;
+        final float oy = y - mid;
+        final float sw = w + 2f * mid;
+        final float sh = h + 2f * mid;
+        if (!Float.isFinite(outset) || !Float.isFinite(x - outset) || !Float.isFinite(y - outset)
+                || !Float.isFinite(w + 2f * outset) || !Float.isFinite(h + 2f * outset)
+                || !Float.isFinite(mid) || !Float.isFinite(ox) || !Float.isFinite(oy)
+                || !Float.isFinite(sw) || !Float.isFinite(sh) || !(sw > 0f) || !(sh > 0f)) {
+            return false;
+        }
+        final float br = Float.isFinite(borderRadius) && borderRadius > 0f
+                ? Math.min(borderRadius, 0.5f * Math.min(w, h))
+                : 0f;
+        final float sr = br > 0f ? Math.min(Math.max(0f, br + mid), 0.5f * Math.min(sw, sh)) : 0f;
+        if (!Float.isFinite(sr)) return false;
+        out.x = ox;
+        out.y = oy;
+        out.width = sw;
+        out.height = sh;
+        out.radius = sr;
+        out.strokeWidth = outlineWidth;
+        return true;
+    }
+
     private static final int[] TYPO_DEFAULTS = NvTables.Typography.defaults();
     public static final int DEFAULT_COLOR = NvTables.Typography.COLOR.extract(TYPO_DEFAULTS[NvTables.Typography.COLOR.word]);
     public static final float DEFAULT_FONT_SIZE =

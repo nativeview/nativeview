@@ -303,4 +303,36 @@ class NvSceneRendererTest : RendererTestBase() {
         assertTrue(view(enabled, 4).isEnabled)
     }
 
+    @Test
+    fun outlineOnTransparentViewReusesDrawableAndUpdatesBoundsOnLayout() {
+        val state = NvViewStyle.ViewState()
+        val v = FrameLayout(renderer.contentRoot().context)
+        val s1 = TestScene(capacity = 4, frameId = 1L)
+            .node(1, 0, 0f, 0f, 120f, 60f)
+            .node(2, 1, 0f, 0f, 80f, 30f)
+        val vis1 = s1.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+        s1.set(vis1, 2, NvTables.Visual.OUTLINE_COLOR, 0xFF0000FF.toInt())
+            .set(vis1, 2, NvTables.Visual.OUTLINE_WIDTH, 2f)
+            .set(vis1, 2, NvTables.Visual.OUTLINE_OFFSET, 3f)
+            .set(vis1, 2, NvTables.Visual.OPACITY, 1f)
+        val tables = io.github.nativeview.host.SceneSemantics.Tables()
+        val reader1 = s1.reader()
+        tables.bind(reader1)
+        NvViewStyle.applyBox(v, state, tables, reader1, 2, 1f, false)
+        val first = state.outline
+        assertTrue("transparent node with outline attaches OutlineDrawable", first != null)
+
+        // Repeat applyBox on the same transparent node must reuse the OutlineDrawable (no clearBoxBackground thrash).
+        NvViewStyle.applyBox(v, state, tables, reader1, 2, 1f, false)
+        assertSame("repeat applyBox reuses OutlineDrawable", first, state.outline)
+
+        // Layout updates bounds via OnLayoutChangeListener (pad = ceil(3 + 2) = 5) without needing draw().
+        layout(v, 80, 30)
+        assertEquals(android.graphics.Rect(-5, -5, 85, 35), first!!.bounds)
+
+        // Clearing outline detaches listener and nulls state.outline.
+        NvViewStyle.clearBoxOutline(v, state)
+        assertEquals(null, state.outline)
+    }
+
 }

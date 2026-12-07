@@ -245,3 +245,65 @@ fn outline_extending_into_clip_rect_is_not_prematurely_culled() {
     );
     assert_eq!(buf.get_rgb(41, 10), Some((0, 0, 0)), "pixels outside parent clip stay clipped");
 }
+
+#[test]
+fn inset_outline_on_parent_row_paints_above_opaque_child_cells() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (vw, vh) = (80.0, 40.0);
+
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(vw))
+            .height(Length::points(vh));
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::BLACK);
+
+        let row = tx.create();
+        tx.edit::<Layout>(row)
+            .width(Length::points(60.0))
+            .height(Length::points(24.0));
+        tx.edit::<Visual>(row)
+            .outline_width(2.0)
+            .outline_color(Rgba::WHITE)
+            .outline_offset(-2.0);
+
+        let cell = tx.create();
+        tx.edit::<Layout>(cell)
+            .width(Length::points(60.0))
+            .height(Length::points(24.0));
+        tx.edit::<Visual>(cell).background(Rgba::rgb(0, 0, 200));
+
+        tx.set_children(row, &[cell]);
+        tx.set_children(NodeId::ROOT, &[row]);
+        tx.commit_into(&mut changes);
+    }
+
+    let mut backend = make_backend(vw, vh);
+    backend.commit(&store, &changes).expect("commit");
+    let mut buf = PixelBuffer::new(vw as u32, vh as u32);
+    backend.rasterize(&mut buf, ColorRgba::BLACK);
+
+    // Inset outline occupies outer 2px of `row` ([0..2) and [58..60)) ABOVE the opaque blue child cell!
+    assert_eq!(
+        buf.get_rgb(0, 12),
+        Some((255, 255, 255)),
+        "inset row outline must paint above opaque child cell at left edge"
+    );
+    assert_eq!(
+        buf.get_rgb(1, 12),
+        Some((255, 255, 255)),
+        "inset row outline must paint above opaque child cell at x=1"
+    );
+    assert_eq!(
+        buf.get_rgb(12, 12),
+        Some((0, 0, 200)),
+        "opaque child cell interior remains blue"
+    );
+    assert_eq!(
+        buf.get_rgb(59, 12),
+        Some((255, 255, 255)),
+        "inset row outline must paint above opaque child cell at right edge"
+    );
+}

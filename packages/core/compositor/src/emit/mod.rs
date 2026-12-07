@@ -314,29 +314,6 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                 color: style.border_color,
             });
         }
-        if style.outline_color.a > 0
-            && let Some(ob) = OutlineOuterBox::compute(
-                local_rect.x,
-                local_rect.y,
-                local_rect.width,
-                local_rect.height,
-                radius,
-                style.outline_width,
-                style.outline_offset,
-            )
-        {
-            arenas.ops.push(LocalPaintOp::StrokeRoundedRect {
-                local_rect: LayoutRect {
-                    x: ob.x,
-                    y: ob.y,
-                    width: ob.width,
-                    height: ob.height,
-                },
-                radius: ob.outer_radius,
-                width: ob.stroke_width,
-                color: style.outline_color,
-            });
-        }
 
         let fg_op_offset = ((arenas.ops.len() as u32) - op_start).min(u16::MAX as u32) as u16;
 
@@ -421,6 +398,33 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
                 phase: PluginPaintPhase::Foreground,
             });
         }
+
+        let mut has_outline = false;
+        if style.outline_color.a > 0
+            && let Some(ob) = OutlineOuterBox::compute(
+                local_rect.x,
+                local_rect.y,
+                local_rect.width,
+                local_rect.height,
+                radius,
+                style.outline_width,
+                style.outline_offset,
+            )
+        {
+            arenas.ops.push(LocalPaintOp::StrokeRoundedRect {
+                local_rect: LayoutRect {
+                    x: ob.x,
+                    y: ob.y,
+                    width: ob.width,
+                    height: ob.height,
+                },
+                radius: ob.outer_radius,
+                width: ob.stroke_width,
+                color: style.outline_color,
+            });
+            has_outline = true;
+        }
+        meta.set_has_outline(has_outline);
 
         let op_len = (arenas.ops.len() as u32) - op_start;
         std::mem::swap(&mut arenas.ops, &mut arenas.ops_scratch);

@@ -55,6 +55,9 @@ struct BoxVisual {
 void paint_box_background(QPainter& p, const QRectF& box, const BoxVisual& v);
 void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v);
 void paint_box_outline(QPainter& p, const QRectF& box, const BoxVisual& v);
+/// Paints the outward portion of `v`'s outline into `area` (excluding `box` when
+/// `-outline_width < outline_offset < 0` so straddling outlines never double-paint with `paint_node`).
+void paint_outer_box_outline(QPainter& p, const QRectF& area, const QRectF& box, const BoxVisual& v);
 [[nodiscard]] QMarginsF outer_decoration_margins(const BoxVisual& v) noexcept;
 
 /// Rounded-rect path with the radius clamped to half the shorter side.

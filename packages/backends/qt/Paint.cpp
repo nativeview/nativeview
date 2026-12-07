@@ -104,6 +104,24 @@ void paint_box_outline(QPainter& p, const QRectF& box, const BoxVisual& v) {
   p.restore();
 }
 
+void paint_outer_box_outline(QPainter& p, const QRectF& area, const QRectF& box, const BoxVisual& v) {
+  if (v.outline_outset() <= 0.0) return;
+  if (v.outline_offset < 0.0) {
+    // Straddling outline (`-outline_width < outline_offset < 0`): `paint_node` draws the portion
+    // inside `box` above the background, so clip `box` out here to avoid double-painting.
+    QPainterPath exterior;
+    exterior.setFillRule(Qt::OddEvenFill);
+    exterior.addRect(area);
+    exterior.addRect(box);
+    p.save();
+    p.setClipPath(exterior, Qt::IntersectClip);
+    paint_box_outline(p, box, v);
+    p.restore();
+    return;
+  }
+  paint_box_outline(p, box, v);
+}
+
 namespace {
 
 void paint_node_layer(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components,
@@ -143,7 +161,12 @@ void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPain
   }
   paint_node_layer(p, box, n, components, host::PaintLayer::BeforeBorders);
   paint_box_border(p, box, n.visual);
-  if (n.visual.has_outline() && n.visual.outline_offset < 0.0) paint_box_outline(p, box, n.visual);
+  if (n.visual.has_outline() && n.visual.outline_offset < 0.0) {
+    p.save();
+    p.setClipRect(box, Qt::IntersectClip);
+    paint_box_outline(p, box, n.visual);
+    p.restore();
+  }
 }
 
 void paint_node_foreground(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components) {

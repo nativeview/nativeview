@@ -252,39 +252,24 @@ impl ResourceStore {
         }
     }
 
-    /// Zero-copy typed view over `id`'s flat `u32` words.
-    ///
-    /// Local entries were sealed at intern time (`O(1)` slice load); wire-origin entries are
-    /// validated once via `R::validate` + child-span check and cached atomically in `Entry` so
-    /// subsequent reads never re-scan payloads.
+    /// Zero-copy typed view over `id`'s flat `u32` words (wire entries validate once & cache).
     #[inline]
     pub fn get<R: FlatResource>(&self, id: ResourceId) -> Option<R::View<'_>> {
         let e = self.entry(id)?;
-        if e.kind != R::KIND {
-            return None;
-        }
+        if e.kind != R::KIND { return None; }
         let words = self.words.get(e.span);
         let tid = TypeId::of::<R>();
         if let Some(&cached) = e.validated_type.get() {
-            if cached != tid {
-                return None;
-            }
-        } else {
-            if !self.validate_wire_entry::<R>(e, words) {
-                return None;
-            }
-            if *e.validated_type.get_or_init(|| tid) != tid {
-                return None;
-            }
+            if cached != tid { return None; }
+        } else if !self.validate_wire_entry::<R>(e, words) || *e.validated_type.get_or_init(|| tid) != tid {
+            return None;
         }
         Some(R::view(ValidatedWords::new_unchecked(words)))
     }
 
     #[cold]
     fn validate_wire_entry<R: FlatResource>(&self, e: &Entry, words: &[u32]) -> bool {
-        if !R::validate(words) {
-            return false;
-        }
+        if !R::validate(words) { return false; }
         let tracked = self.children.get(e.children);
         let mut ok = true;
         R::child_resources(words, &mut |cid| {
@@ -298,14 +283,10 @@ impl ResourceStore {
     /// Raw flat `u32` words of `id` (if occupied with matching generation).
     #[inline]
     pub fn raw_words(&self, id: ResourceId) -> Option<&[u32]> {
-        let e = self.entry(id)?;
-        Some(self.words.get(e.span))
+        Some(self.words.get(self.entry(id)?.span))
     }
 
-    /// Little-endian byte view of `id`'s flat words: the exact payload an `NV02`
-    /// `DefineResources` entry carries and foreign hosts borrow (zero-copy; `None` for
-    /// `ResourceId::NONE`, released, recycled, or stale-generation ids). Valid until the store is
-    /// next mutated.
+    /// Little-endian byte view of `id`'s flat words (`None` for released/recycled/stale ids).
     #[inline]
     pub fn payload_bytes(&self, id: ResourceId) -> Option<&[u8]> {
         let e = self.entry(id)?;
@@ -315,44 +296,30 @@ impl ResourceStore {
     /// Sorted, deduplicated child [`ResourceId`] dependencies owned by `id`.
     #[inline]
     pub fn children_of(&self, id: ResourceId) -> &[ResourceId] {
-        match self.entry(id) {
-            Some(e) => self.children.get(e.children),
-            None => &[],
-        }
+        self.entry(id).map_or(&[], |e| self.children.get(e.children))
     }
 
-    pub fn kind(&self, id: ResourceId) -> Option<Key64> {
-        self.entry(id).map(|e| e.kind)
-    }
+    pub fn kind(&self, id: ResourceId) -> Option<Key64> { self.entry(id).map(|e| e.kind) }
 
     #[inline]
-    pub fn is_live(&self, id: ResourceId) -> bool {
-        self.entry(id).is_some_and(|e| e.refs > 0)
-    }
+    pub fn is_live(&self, id: ResourceId) -> bool { self.entry(id).is_some_and(|e| e.refs > 0) }
 
-    /// Returns `true` iff `id` is currently live (`refs > 0`, generation matches) and compatible
-    /// with resource type `R` (matching `R::KIND` and any sealed `TypeId`).
+    /// Returns `true` iff `id` is live (`refs > 0`, matching generation) and compatible with `R`.
     #[inline]
     pub fn is_live_of<R: FlatResource>(&self, id: ResourceId) -> bool {
         self.entry(id).is_some_and(|e| {
-            e.refs > 0
-                && e.kind == R::KIND
-                && e.validated_type.get().is_none_or(|&t| t == TypeId::of::<R>())
+            e.refs > 0 && e.kind == R::KIND && e.validated_type.get().is_none_or(|&t| t == TypeId::of::<R>())
         })
     }
 
-    /// Returns `true` iff `id` is currently live (`refs > 0`, generation matches) with `kind`.
+    /// Returns `true` iff `id` is live (`refs > 0`, matching generation) with `kind`.
     #[inline]
     pub fn is_live_with_kind(&self, id: ResourceId, kind: Key64) -> bool {
-        self.entry(id)
-            .is_some_and(|e| e.refs > 0 && e.kind == kind)
+        self.entry(id).is_some_and(|e| e.refs > 0 && e.kind == kind)
     }
 
     /// Number of live resources.
     pub fn live(&self) -> usize {
-        self.entries
-            .iter()
-            .filter(|e| (e.flags & RES_OCCUPIED) != 0 && e.refs > 0)
-            .count()
+        self.entries.iter().filter(|e| (e.flags & RES_OCCUPIED) != 0 && e.refs > 0).count()
     }
 }

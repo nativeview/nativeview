@@ -90,6 +90,8 @@ final class NvScenePainter {
   /// Reused for every solid fill (overlay scrims from the item's `backdrop_color`, backgrounds,
   /// opacity layers): painting allocates no `Paint` per node or per frame.
   final Paint _fill = Paint();
+  /// Reused for every layout-neutral CSS outline stroke (zero per-node `Paint` allocation).
+  final Paint _outline = Paint()..style = PaintingStyle.stroke;
 
   final bool _ownsTablePainters;
   List<NvTablePainter> _tablePainters;
@@ -265,22 +267,27 @@ final class NvScenePainter {
         _leaf(index, rect, rrect, radius, style);
         if (vr >= 0) {
           _boxBorder(v!, vr, rect, radius);
-          _boxOutline(v, vr, rect, radius);
         }
       }
       final kids = t.paintOrder(index);
-      if (kids.isEmpty) return;
-      final childShift = shift + t.scrollShift(index);
-      void paintKids() { for (final kid in kids) { _node(kid, childShift, hidden, style); } }
+      if (kids.isNotEmpty) {
+        final childShift = shift + t.scrollShift(index);
+        void paintKids() { for (final kid in kids) { _node(kid, childShift, hidden, style); } }
 
-      if (!t.clipsChildren(index)) {
-        paintKids();
-      } else if (_paintingContext case final pc?) {
-        pc.pushClipRRect(true, Offset.zero, rect, rrect, (c, _) => _withContext(c, paintKids));
-      } else {
-        _canvas..save()..clipRRect(rrect);
-        paintKids();
-        _canvas.restore();
+        if (!t.clipsChildren(index)) {
+          paintKids();
+        } else if (_paintingContext case final pc?) {
+          pc.pushClipRRect(true, Offset.zero, rect, rrect, (c, _) => _withContext(c, paintKids));
+        } else {
+          _canvas..save()..clipRRect(rrect);
+          paintKids();
+          _canvas.restore();
+        }
+      }
+      // Paint CSS outline after children (and outside child clip) so inset outlines remain
+      // visible above opaque child cells and outward outlines are never clipped by `clipsChildren`.
+      if (!hidden && vr >= 0 && rect.width > 0 && rect.height > 0) {
+        _boxOutline(v!, vr, rect, radius);
       }
     }
 
@@ -334,15 +341,30 @@ final class NvScenePainter {
 
   void _boxOutline(TableReader v, int row, Rect rect, double radius) {
     final ow = v.f32(row, VisualTable.outlineWidth), oc = v.color(row, VisualTable.outlineColor).packed;
-    if (!ow.isFinite || ow <= 0 || (oc >>> 24) == 0) return;
+    if (!rect.left.isFinite || !rect.top.isFinite || !rect.width.isFinite || !rect.height.isFinite ||
+        rect.width <= 0 || rect.height <= 0 || !ow.isFinite || ow <= 0 || (oc >>> 24) == 0) {
+      return;
+    }
     final rawOff = v.f32(row, VisualTable.outlineOffset);
-    final mid = (rawOff.isFinite ? rawOff : 0.0) + ow * 0.5;
-    final oRect = rect.inflate(mid);
-    if (oRect.width <= 0 || oRect.height <= 0) return;
-    final br = math.min(math.max(0.0, radius), math.min(rect.width, rect.height) * 0.5);
-    final oRad = br > 0 ? math.min(math.max(0.0, br + mid), math.min(oRect.width, oRect.height) * 0.5) : 0.0;
-    _canvas.drawRRect(RRect.fromRectAndRadius(oRect, Radius.circular(oRad)),
-        Paint()..style = PaintingStyle.stroke..strokeWidth = ow..color = nvColor(oc));
+    final off = rawOff.isFinite ? rawOff : 0.0;
+    final outset = off + ow;
+    final mid = off + ow * 0.5;
+    final ox = rect.left - mid;
+    final oy = rect.top - mid;
+    final sw = rect.width + 2.0 * mid;
+    final sh = rect.height + 2.0 * mid;
+    if (!outset.isFinite || !(rect.left - outset).isFinite || !(rect.top - outset).isFinite ||
+        !(rect.width + 2.0 * outset).isFinite || !(rect.height + 2.0 * outset).isFinite ||
+        !mid.isFinite || !ox.isFinite || !oy.isFinite || !sw.isFinite || !sh.isFinite || sw <= 0 || sh <= 0) {
+      return;
+    }
+    final br = radius.isFinite && radius > 0.0 ? math.min(radius, math.min(rect.width, rect.height) * 0.5) : 0.0;
+    final oRad = br > 0.0 ? math.min(math.max(0.0, br + mid), math.min(sw, sh) * 0.5) : 0.0;
+    if (!oRad.isFinite) return;
+    _canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromLTWH(ox, oy, sw, sh), Radius.circular(oRad)),
+      _outline..strokeWidth = ow..color = nvColor(oc),
+    );
   }
 
   void _leaf(int index, Rect rect, RRect rrect, double radius, NvTextStyle style) {

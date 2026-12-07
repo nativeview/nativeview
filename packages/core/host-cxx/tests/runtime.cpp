@@ -320,6 +320,10 @@ void test_read_node_seals_floats() {
   const OutlineShape neg = outline_stroke_shape(10.0f, 20.0f, 100.0f, 40.0f, 8.0f, 2.0f, -2.0f);
   CHECK(!neg.empty() && neg.x == 11.0f && neg.y == 21.0f && neg.width == 98.0f && neg.height == 38.0f && neg.radius == 7.0f);
   CHECK(outline_stroke_shape(0.0f, 0.0f, 10.0f, 10.0f, 4.0f, 2.0f, -8.0f).empty());
+  CHECK(outline_stroke_shape(0.0f, 0.0f, 20.0f, 20.0f, 0.0f, 6.0f, -14.0f).empty());
+  CHECK(!outline_stroke_shape(0.0f, 0.0f, 20.0f, 20.0f, 0.0f, 6.0f, -12.0f).empty());
+  CHECK(outline_stroke_shape(0.0f, 0.0f, 1e38f, 1e38f, 0.0f, 1e38f, 1e38f).empty());
+  CHECK(outline_stroke_shape(-1e38f, 0.0f, 100.0f, 100.0f, 0.0f, 1e38f, 3e38f).empty());
   CHECK(n.text_style.font_size == 18.0f && n.text_style.letter_spacing == 0.5f);
   CHECK(n.text_style.line_height == parent.line_height);
   CHECK(n.text_style == n.text_style);
@@ -612,7 +616,6 @@ void test_aria_role_precedence_all_combinations() {
   const SceneReader& scene = g->reader();
   SceneTables t;
   t.bind(scene);
-
   for (uint32_t mask = 0u; mask < 8u; ++mask) {
     const NodeData n = read_node(scene, t, 2u + mask, TextStyle{});
     std::optional<uint8_t> expected;
@@ -637,10 +640,7 @@ int main() {
   test_source_change_runs_a_full_pass();
   test_dense_table_rows_follow_table_set();
   test_host_session_counter();
-  if (g_failures != 0) {
-    fprintf(stderr, "nv_host_runtime_test: %d failure(s)\n", g_failures);
-    return 1;
-  }
+  if (g_failures != 0) { fprintf(stderr, "nv_host_runtime_test: %d failure(s)\n", g_failures); return 1; }
   printf("nv_host_runtime_test: ok\n");
   return 0;
 }

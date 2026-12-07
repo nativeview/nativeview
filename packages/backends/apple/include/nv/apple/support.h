@@ -219,8 +219,15 @@ std::optional<std::string_view> canonical_pair_transport(std::string_view raw) n
 std::optional<std::string> apply_pair_transport(std::string_view uri, std::string_view transport);
 
 /// `CALayer` background, border, corner radius (`apply_corner_radius` over `box`), opacity,
-/// z-order, and clipping from `style`.
+/// z-order, clipping, and layout-neutral `nv.outline` layer from `style`.
 void apply_common_layer_style(CALayer *_Nullable layer, const NodeStyle &style, CGSize box);
+
+/// Synchronizes an attached outward `nv.outline` sibling layer with `layer`'s current superlayer,
+/// frame, opacity, hidden state, and zPosition (O(1) no-op when `layer` has no outline).
+void sync_outline_layer_host(CALayer *_Nullable layer);
+
+/// Removes any attached `nv.outline` layer (sublayer or superlayer sibling) before unmounting `layer`.
+void remove_outline_layer(CALayer *_Nullable layer);
 
 /// `layer.cornerRadius` for a CSS `border-radius` on a `box`-sized layer, scaled down to half the
 /// shorter side as CSS does (Backgrounds 3 §5.5): Core Animation draws no background or border at

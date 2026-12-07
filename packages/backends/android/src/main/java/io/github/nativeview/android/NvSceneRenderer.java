@@ -340,6 +340,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (n == null) return;
         byView.remove(n.view);
         scrolled.remove(n);
+        NvViewStyle.clearBoxOutline(n.view, n.style);
         NvComponentSync.unmountIfNative(n);
         NvViewStyle.detach(n.view);
     }

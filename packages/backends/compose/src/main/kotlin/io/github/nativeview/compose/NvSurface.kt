@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.github.nativeview.host.Rgba
+import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.generated.NvTables
 import kotlin.math.roundToInt
 
@@ -420,21 +421,21 @@ private fun Modifier.nvLayer(box: NvBox): Modifier {
 /** Layout-neutral CSS outline drawn above content and outside any corner clip. */
 private fun Modifier.nvOutline(box: NvBox): Modifier {
     if (box.outlineWidth <= 0f || (box.outlineColor ushr 24) == 0) return this
+    val shape = SceneSemantics.OutlineShape()
     return drawWithContent {
         drawContent()
-        val wPx = box.outlineWidth.dp.toPx()
-        val mid = box.outlineOffset.dp.toPx() + wPx * 0.5f
-        val sw = size.width + 2f * mid
-        val sh = size.height + 2f * mid
-        if (sw > 0f && sh > 0f) {
-            val br = minOf(maxOf(0f, box.radius.dp.toPx()), minOf(size.width, size.height) * 0.5f)
-            val r = if (br > 0f) minOf(maxOf(0f, br + mid), minOf(sw, sh) * 0.5f) else 0f
+        if (SceneSemantics.computeOutline(
+                0f, 0f, size.width, size.height,
+                box.radius.dp.toPx(), box.outlineWidth.dp.toPx(), box.outlineOffset.dp.toPx(),
+                shape,
+            )
+        ) {
             drawRoundRect(
                 color = argb(box.outlineColor),
-                topLeft = Offset(-mid, -mid),
-                size = Size(sw, sh),
-                cornerRadius = CornerRadius(r, r),
-                style = Stroke(width = wPx),
+                topLeft = Offset(shape.x, shape.y),
+                size = Size(shape.width, shape.height),
+                cornerRadius = CornerRadius(shape.radius, shape.radius),
+                style = Stroke(width = shape.strokeWidth),
             )
         }
     }

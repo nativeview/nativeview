@@ -188,6 +188,7 @@ fn paint_chunk_ops<S: ReplaySink>(
     any_tf: bool,
     in_clip: bool,
     phase: ItemPaintPhase,
+    include_outline: bool,
     sink: &mut S,
 ) {
     if phase != ItemPaintPhase::FgOnly {
@@ -216,10 +217,12 @@ fn paint_chunk_ops<S: ReplaySink>(
         }
     }
     if in_clip {
-        let slice = match phase {
-            ItemPaintPhase::Full => scene.arenas.op_slice(meta),
-            ItemPaintPhase::BgOnly => scene.arenas.op_bg_slice(meta),
-            ItemPaintPhase::FgOnly => scene.arenas.op_fg_slice(meta),
+        let slice = match (phase, include_outline) {
+            (ItemPaintPhase::Full, true) => scene.arenas.op_slice(meta),
+            (ItemPaintPhase::Full, false) => scene.arenas.op_slice_body(meta),
+            (ItemPaintPhase::BgOnly, _) => scene.arenas.op_bg_slice(meta),
+            (ItemPaintPhase::FgOnly, true) => scene.arenas.op_fg_slice(meta),
+            (ItemPaintPhase::FgOnly, false) => scene.arenas.op_fg_slice_body(meta),
         };
         for &op in slice {
             sink.paint_local_op(scene, op, wx, wy, width, height);
@@ -290,6 +293,7 @@ fn replay_scope_tree<S: ReplaySink>(
                     any_tf,
                     in_clip,
                     ItemPaintPhase::FgOnly,
+                    false,
                     sink,
                 );
             }
@@ -340,6 +344,7 @@ fn replay_scope_tree<S: ReplaySink>(
                     any_tf,
                     in_clip,
                     item.paint_phase,
+                    true,
                     sink,
                 );
             }
@@ -347,13 +352,25 @@ fn replay_scope_tree<S: ReplaySink>(
             let cidx = done.chunk_idx.index();
             let tf = &scene.props.transforms[cidx];
             let eff = &scene.props.effects[cidx];
+            let meta = &scene.chunks[cidx];
+            let draw_outline = !eff.effective_hidden && done.in_clip && meta.has_outline();
             let draw_scrollbars = !eff.effective_hidden
                 && done.in_clip
                 && (tf.flags & TF_SHOW_SCROLLBARS) != 0
                 && tf.scroll_idx.is_some();
-            if draw_scrollbars {
+            if draw_outline || draw_scrollbars {
                 active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
-                if let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index()) {
+                if draw_outline && let Some(op) = scene.arenas.op_outline(meta) {
+                    sink.paint_local_op(
+                        scene,
+                        op,
+                        done.world_rect.x,
+                        done.world_rect.y,
+                        done.world_rect.width,
+                        done.world_rect.height,
+                    );
+                }
+                if draw_scrollbars && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index()) {
                     for_each_scrollbar_thumb(
                         done.world_rect,
                         (sc.scroll_raw_x, sc.scroll_raw_y),
@@ -451,7 +468,7 @@ fn enter_scope<S: ReplaySink>(
             ));
 
     let meta = &scene.chunks[ci];
-    let has_fg_ops = (meta.fg_op_offset as usize) < (meta.op_len as usize);
+    let has_fg_ops = (meta.fg_op_offset as usize) < (meta.body_op_len() as usize);
     let has_pre_step7 = !scope.items_len.is_empty()
         && (scene.stacking.ordered_items[scope.items_start as usize].bucket as u8)
             < (StackingBucket::InFlowInline as u8);
@@ -475,6 +492,7 @@ fn enter_scope<S: ReplaySink>(
             any_tf,
             in_clip,
             initial_phase,
+            scope.items_len.is_empty(),
             sink,
         );
     }

@@ -86,17 +86,30 @@ struct OutlineShape {
 
 /// Computes the centerline stroke rect + corner radius for a CSS `outline` + `outline-offset`
 /// around border box `(x, y, w, h)` with `border_radius`. Matches Skia/Web for positive, zero,
-/// and negative offsets; returns an empty shape when invisible or collapsed.
+/// and negative offsets; returns an empty shape when invisible, non-finite, or collapsed.
 [[nodiscard]] inline OutlineShape outline_stroke_shape(float x, float y, float w, float h, float border_radius,
                                                        float outline_width, float outline_offset) noexcept {
-  if (!(w > 0.0f) || !(h > 0.0f) || !std::isfinite(outline_width) || !(outline_width > 0.0f)) return {};
+  if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h) || !(w > 0.0f) ||
+      !(h > 0.0f) || !std::isfinite(outline_width) || !(outline_width > 0.0f)) {
+    return {};
+  }
   const float off = finite_or(outline_offset, 0.0f);
+  const float outset = off + outline_width;
   const float mid = off + 0.5f * outline_width;
-  const float sw = w + 2.0f * mid, sh = h + 2.0f * mid;
-  if (!(sw > 0.0f) || !(sh > 0.0f)) return {};
+  const float ox = x - mid;
+  const float oy = y - mid;
+  const float sw = w + 2.0f * mid;
+  const float sh = h + 2.0f * mid;
+  if (!std::isfinite(outset) || !std::isfinite(x - outset) || !std::isfinite(y - outset) ||
+      !std::isfinite(w + 2.0f * outset) || !std::isfinite(h + 2.0f * outset) || !std::isfinite(mid) ||
+      !std::isfinite(ox) || !std::isfinite(oy) || !std::isfinite(sw) || !std::isfinite(sh) || !(sw > 0.0f) ||
+      !(sh > 0.0f)) {
+    return {};
+  }
   const float br = std::clamp(extent(border_radius), 0.0f, 0.5f * std::min(w, h));
   const float sr = br > 0.0f ? std::clamp(br + mid, 0.0f, 0.5f * std::min(sw, sh)) : 0.0f;
-  return OutlineShape{x - mid, y - mid, sw, sh, sr, outline_width};
+  if (!std::isfinite(sr)) return {};
+  return OutlineShape{ox, oy, sw, sh, sr, outline_width};
 }
 
 struct ScrollData {

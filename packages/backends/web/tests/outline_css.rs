@@ -130,3 +130,76 @@ fn ssr_emits_focus_visible_media_and_container_outline_rules() {
         ssr.style_css
     );
 }
+
+#[test]
+fn split_property_base_and_focus_visible_outline_and_zero_alpha_rgb_emit_valid_css() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (color_base, width_base, zero_alpha_rgb) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        let c = tx.create();
+        tx.set_children(NodeId::ROOT, &[a, b, c]);
+
+        // Base sets only `outline_color`; `:focus-visible` sets only `outline_width`.
+        tx.edit::<Visual>(a).outline_color(Rgba::rgb(37, 99, 235));
+        let rules_a = StateRules(Arc::from([StateStyleRule::new(
+            InteractionState::FOCUS_VISIBLE,
+            RowPatch::new().outline_width(2.0),
+        )]));
+        tx.edit::<Interaction>(a).state_rules(Some(&rules_a));
+
+        // Base sets only `outline_width`; `:focus-visible` sets only `outline_color`.
+        tx.edit::<Visual>(b).outline_width(2.0);
+        let rules_b = StateRules(Arc::from([StateStyleRule::new(
+            InteractionState::FOCUS_VISIBLE,
+            RowPatch::new().outline_color(ColorRgba::rgb(16, 185, 129)),
+        )]));
+        tx.edit::<Interaction>(b).state_rules(Some(&rules_b));
+
+        // Non-zero RGB with alpha == 0 must be treated as transparent (not emitted as color).
+        tx.edit::<Visual>(c)
+            .outline_width(0.0)
+            .outline_color(Rgba::new(255, 0, 0, 0));
+
+        tx.commit_into(&mut changes);
+        (a, b, c)
+    };
+
+    let mut css = String::new();
+    write_store_node_css(&store, color_base, true, &mut css);
+    assert!(
+        css.contains("outline-color:#2563eb;") && !css.contains("outline:"),
+        "base outline_color without width must emit outline-color only: {css}"
+    );
+
+    css.clear();
+    write_store_node_css(&store, width_base, true, &mut css);
+    assert!(
+        css.contains("outline:2px solid transparent;"),
+        "base outline_width without color must establish transparent solid outline: {css}"
+    );
+
+    css.clear();
+    write_store_node_css(&store, zero_alpha_rgb, true, &mut css);
+    assert!(
+        !css.contains("outline"),
+        "zero-alpha RGB with zero width must emit no outline declarations: {css}"
+    );
+
+    let mut web = WebBackend::new();
+    web.commit(&store, &changes).expect("commit");
+    let ssr = web.render_ssr(&store);
+    assert!(
+        ssr.style_css.contains(":focus-visible{outline-style:solid;outline-width:2px;}"),
+        "focus-visible width-only patch must emit outline-style:solid + outline-width:\n{}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains(":focus-visible{outline-color:#10b981;}"),
+        "focus-visible color-only patch must emit outline-color:\n{}",
+        ssr.style_css
+    );
+}

@@ -58,7 +58,7 @@ void NvQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
       p.scale(c.scale, c.scale);
       const QRectF local(QPointF(m.left(), m.top()), size);
       paint_outer_shadows(p, local, visual.radius, visual.shadows);
-      if (visual.outline_outset() > 0.0) paint_box_outline(p, local, visual);
+      paint_outer_box_outline(p, QRectF(QPointF(), area.size()), local, visual);
       r.shadow_rect = c.logical_rect(area.topLeft());
       r.shadow = std::move(c.image);  // uploaded into `shadow_rect` (1:1 logical coverage)
     }

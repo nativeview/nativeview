@@ -42,6 +42,31 @@ final class TableSceneTest {
         denseTable(c);
         sparseAndInvalid(c);
         slotRegistry(c);
+        outlineGeometry(c);
+    }
+
+    static void outlineGeometry(Check c) {
+        final SceneSemantics.OutlineShape out = new SceneSemantics.OutlineShape();
+        // Normal rounded outward outline: box 100x40 at (10,20), r=8, width=2, offset=2 -> mid=3.
+        c.that(SceneSemantics.computeOutline(10f, 20f, 100f, 40f, 8f, 2f, 2f, out), "normal outline");
+        c.that(out.x == 7f && out.y == 17f && out.width == 106f && out.height == 46f && out.radius == 11f,
+                "normal outline geometry");
+        // Sharp box (r=0) stays sharp (r=0) even with positive offset.
+        c.that(SceneSemantics.computeOutline(0f, 0f, 50f, 30f, 0f, 2f, 4f, out), "sharp outline");
+        c.that(out.x == -5f && out.y == -5f && out.width == 60f && out.height == 40f && out.radius == 0f,
+                "sharp outline stays sharp");
+        // Inset outline: w=20, h=20, width=6, offset=-12 -> mid=-9 -> 2x2 centerline (valid).
+        c.that(SceneSemantics.computeOutline(0f, 0f, 20f, 20f, 4f, 6f, -12f, out), "inset outline non-collapsed");
+        c.that(out.x == 9f && out.y == 9f && out.width == 2f && out.height == 2f && out.radius == 0f,
+                "inset outline clamps radius to 0");
+        // Collapsed centerline: w=20, h=20, width=6, offset=-14 -> mid=-11 -> sw=-2 <= 0 -> false.
+        c.that(!SceneSemantics.computeOutline(0f, 0f, 20f, 20f, 0f, 6f, -14f, out), "collapsed centerline returns false");
+        // Non-finite inputs and finite-input overflow to Inf must return false.
+        c.that(!SceneSemantics.computeOutline(Float.NaN, 0f, 20f, 20f, 0f, 2f, 0f, out), "NaN x rejected");
+        c.that(!SceneSemantics.computeOutline(0f, 0f, 20f, 20f, 0f, Float.POSITIVE_INFINITY, 0f, out), "Inf width rejected");
+        c.that(!SceneSemantics.computeOutline(0f, 0f, 20f, 20f, 0f, 1e38f, 1e38f, out), "overflowing width+offset rejected");
+        c.that(!SceneSemantics.computeOutline(1e38f, 0f, 1e38f, 20f, 0f, 1e38f, 1e38f, out), "overflowing x-mid rejected");
+        c.that(!SceneSemantics.computeOutline(0f, 0f, 20f, 20f, 0f, 0f, 2f, out), "zero width rejected");
     }
 
     static void slotRegistry(Check c) {

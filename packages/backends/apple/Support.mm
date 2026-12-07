@@ -5,6 +5,7 @@
 #import <CoreText/CoreText.h>
 #import <QuartzCore/QuartzCore.h>
 #import <nv/apple/text_core.h>
+#import <objc/runtime.h>
 
 #include <nv/host/runtime_session.hpp>
 #include <nv/host/scene_nodes.hpp>
@@ -138,6 +139,70 @@ void apply_corner_radius(CALayer *layer, float border_radius, CGSize box) {
   if (layer != nil && layer.cornerRadius != radius) layer.cornerRadius = radius;
 }
 
+static char kNvOutlineLayerKey;
+static NSString *const kNvOutlineSublayerName = @"nv.outline";
+static NSString *const kNvOutlineSiblingName = @"nv.outline.sibling";
+
+static NSDictionary<NSString *, id<CAAction>> *nv_outline_no_actions() {
+  static NSDictionary<NSString *, id<CAAction>> *actions = nil;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    id<CAAction> none = static_cast<id<CAAction>>(NSNull.null);
+    actions = @{
+      @"path": none,
+      @"strokeColor": none,
+      @"lineWidth": none,
+      @"position": none,
+      @"bounds": none,
+      @"frame": none,
+      @"hidden": none,
+      @"opacity": none,
+      @"zPosition": none,
+      @"transform": none,
+      @"sublayers": none,
+    };
+  });
+  return actions;
+}
+
+void sync_outline_layer_host(CALayer *layer) {
+  if (layer == nil) return;
+  CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
+  if (outline == nil) return;
+  const BOOL wantSibling = [outline.name isEqualToString:kNvOutlineSiblingName] && layer.superlayer != nil;
+  if (wantSibling) {
+    CALayer *host = layer.superlayer;
+    if (outline.superlayer != host) {
+      [outline removeFromSuperlayer];
+      [host insertSublayer:outline above:layer];
+    }
+    outline.frame = layer.frame;
+    outline.opacity = layer.opacity;
+    outline.hidden = layer.hidden;
+    outline.zPosition = layer.zPosition;
+    outline.transform = layer.transform;
+  } else {
+    if (outline.superlayer != layer) {
+      [outline removeFromSuperlayer];
+      [layer addSublayer:outline];
+    }
+    outline.frame = CGRectZero;
+    outline.opacity = 1.0f;
+    outline.hidden = NO;
+    outline.zPosition = 10000.0;
+    outline.transform = CATransform3DIdentity;
+  }
+}
+
+void remove_outline_layer(CALayer *layer) {
+  if (layer == nil) return;
+  CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
+  if (outline != nil) {
+    [outline removeFromSuperlayer];
+    objc_setAssociatedObject(layer, &kNvOutlineLayerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  }
+}
+
 void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box) {
   if (layer == nil) return;
   layer.backgroundColor = (style.background_rgba >> 24u) != 0u ? color_from_rgba(style.background_rgba).CGColor : nil;
@@ -147,11 +212,15 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   layer.opacity = style.visible ? style.opacity : 0.0f;
   layer.zPosition = static_cast<CGFloat>(style.z_index);
   layer.masksToBounds = style.clips_children;
-  CAShapeLayer *outline = nil;
-  for (CALayer *sub in layer.sublayers) {
-    if ([sub.name isEqualToString:@"nv.outline"] && [sub isKindOfClass:[CAShapeLayer class]]) {
-      outline = static_cast<CAShapeLayer *>(sub);
-      break;
+  CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
+  if (outline == nil) {
+    for (CALayer *sub in layer.sublayers) {
+      if (([sub.name isEqualToString:kNvOutlineSublayerName] || [sub.name isEqualToString:kNvOutlineSiblingName]) &&
+          [sub isKindOfClass:[CAShapeLayer class]]) {
+        outline = static_cast<CAShapeLayer *>(sub);
+        objc_setAssociatedObject(layer, &kNvOutlineLayerKey, outline, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        break;
+      }
     }
   }
   const auto shape = nv::host::outline_stroke_shape(
@@ -160,12 +229,13 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   if ((style.outline_rgba >> 24u) != 0u && !shape.empty()) {
     if (outline == nil) {
       outline = [CAShapeLayer layer];
-      outline.name = @"nv.outline";
       outline.fillColor = nil;
       outline.masksToBounds = NO;
-      outline.zPosition = 10000.0;
-      [layer addSublayer:outline];
+      outline.actions = nv_outline_no_actions();
+      objc_setAssociatedObject(layer, &kNvOutlineLayerKey, outline, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    const bool protrudes = (style.outline_offset + style.outline_width) > 0.0f;
+    outline.name = (style.clips_children && protrudes) ? kNvOutlineSiblingName : kNvOutlineSublayerName;
     const CGRect r = CGRectMake(shape.x, shape.y, shape.width, shape.height);
     CGPathRef p = shape.radius > 0.0f
                       ? CGPathCreateWithRoundedRect(r, shape.radius, shape.radius, nullptr)
@@ -174,8 +244,9 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     CGPathRelease(p);
     outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;
     outline.lineWidth = static_cast<CGFloat>(shape.stroke_width);
+    sync_outline_layer_host(layer);
   } else if (outline != nil) {
-    [outline removeFromSuperlayer];
+    remove_outline_layer(layer);
   }
 }
 

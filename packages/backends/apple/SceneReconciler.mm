@@ -224,6 +224,7 @@ struct NvAppleAdapter {
         if (notifyDestroy) [adapter nvWillDestroyNativeView:h.view forNodeId:u.id];
       }
       note_superview_children_changed(h.view);
+      nv::apple::remove_outline_layer(h.view.layer);
       ids.erase((__bridge const void *)h.view);
       [h.view removeFromSuperview];
       h = AppleView{};
@@ -399,6 +400,7 @@ struct NvAppleAdapter {
       }
     }
     note_superview_children_changed(h.view);
+    nv::apple::remove_outline_layer(h.view.layer);
     ids.erase((__bridge const void *)h.view);
     [h.view removeFromSuperview];
     h = AppleView{};
@@ -420,9 +422,13 @@ struct NvAppleAdapter {
       if (dropped == nil) dropped = [NSMutableArray array];
       [dropped addObject:kv];
     }
-    for (NvPlatformView *kv in dropped) [kv removeFromSuperview];
+    for (NvPlatformView *kv in dropped) {
+      nv::apple::remove_outline_layer(kv.layer);
+      [kv removeFromSuperview];
+    }
     for (const AppleView *k : sorted) {
       if (k->view.superview != container) [container addSubview:k->view];
+      nv::apple::sync_outline_layer_host(k->view.layer);
     }
     order(container, sorted);
     if (parent != nullptr) queue_scroll(*parent);
@@ -454,6 +460,7 @@ struct NvAppleAdapter {
       h.view.frame = local;
       nv::apple::apply_corner_radius(h.view.layer, h.border_radius, local.size);
     }
+    nv::apple::sync_outline_layer_host(h.view.layer);
     if ([h.view conformsToProtocol:@protocol(NvContentBoxView)]) {
       [(id<NvContentBoxView>)h.view setNvContentBox:cg_rect(g.content)];
     }

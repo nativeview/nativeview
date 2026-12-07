@@ -155,6 +155,20 @@ fn outline_geometry_and_outset_extent_handle_positive_zero_and_negative_offsets(
 
     // Over-collapsed negative offset returns None cleanly.
     assert!(OutlineOuterBox::compute(0.0, 0.0, 10.0, 10.0, 4.0, 2.0, -8.0).is_none());
+    // Collapse boundary matching native centerline `outline_stroke_shape` (`sw = 20 + 2*(-14 + 3) = -2 <= 0`).
+    assert!(
+        OutlineOuterBox::compute(0.0, 0.0, 20.0, 20.0, 0.0, 6.0, -14.0).is_none(),
+        "centerline collapse boundary must return None to match native hosts"
+    );
+    // Just inside the collapse boundary (`sw = 20 + 2*(-12 + 3) = 2 > 0`) remains valid.
+    let near_collapse =
+        OutlineOuterBox::compute(0.0, 0.0, 20.0, 20.0, 0.0, 6.0, -12.0).expect("non-collapsed");
+    assert_eq!((near_collapse.width, near_collapse.height), (8.0, 8.0));
+
+    // Extreme finite inputs that overflow intermediate arithmetic to ±Inf return None cleanly.
+    assert!(OutlineOuterBox::compute(0.0, 0.0, 1e38, 1e38, 0.0, 1e38, 1e38).is_none());
+    assert!(OutlineOuterBox::compute(-1e38, 0.0, 100.0, 100.0, 0.0, 1e38, 3e38).is_none());
+    assert_eq!(outline_outset_extent(3e38, 3e38), 0.0);
 
     // State-rule patch builder carries outline fields with zero extra heap per field.
     let s = TypedStyle::new().on_focus_visible_with(|p| {

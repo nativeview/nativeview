@@ -109,7 +109,7 @@ pub const fn outline_outset_extent(width: f32, offset: f32) -> f32 {
     }
     let off = if offset.is_finite() { offset } else { 0.0 };
     let extent = off + width;
-    if extent > 0.0 { extent } else { 0.0 }
+    if extent.is_finite() && extent > 0.0 { extent } else { 0.0 }
 }
 
 /// Resolved outer box + corner radius for painting a CSS-accurate layout-neutral outline around a
@@ -153,11 +153,26 @@ impl OutlineOuterBox {
         }
         let off = if outline_offset.is_finite() { outline_offset } else { 0.0 };
         let outset = off + outline_width;
+        let mid = off + 0.5 * outline_width;
         let ox = x - outset;
         let oy = y - outset;
         let ow = width + 2.0 * outset;
         let oh = height + 2.0 * outset;
-        if !ow.is_finite() || !oh.is_finite() || ow <= 0.0 || oh <= 0.0 {
+        let sw = width + 2.0 * mid;
+        let sh = height + 2.0 * mid;
+        if !outset.is_finite()
+            || !mid.is_finite()
+            || !ox.is_finite()
+            || !oy.is_finite()
+            || !ow.is_finite()
+            || !oh.is_finite()
+            || !sw.is_finite()
+            || !sh.is_finite()
+            || ow <= 0.0
+            || oh <= 0.0
+            || sw <= 0.0
+            || sh <= 0.0
+        {
             return None;
         }
         let br = if border_radius.is_finite() && border_radius > 0.0 {
@@ -170,6 +185,9 @@ impl OutlineOuterBox {
         } else {
             0.0
         };
+        if !outer_radius.is_finite() {
+            return None;
+        }
         Some(Self {
             x: ox,
             y: oy,

@@ -374,23 +374,23 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             && (self.plan.ordered_items[start].bucket as u8) < (StackingBucket::InFlowInline as u8);
 
         if split_step7 {
-            self.emit_node_local(id, world_rect, &style, scope.hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::BgOnly);
+            self.emit_node_local(id, world_rect, &style, scope.hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::BgOnly, false);
             let mut emitted_fg = false;
             for i in start..end {
                 let item = self.plan.ordered_items[i];
                 if !emitted_fg && (item.bucket as u8) >= (StackingBucket::InFlowInline as u8) {
                     emitted_fg = true;
                     self.transition_clips(scope.clip_scroll, any_tf);
-                    self.emit_node_local(id, world_rect, &style, scope.hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::FgOnly);
+                    self.emit_node_local(id, world_rect, &style, scope.hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::FgOnly, false);
                 }
                 self.emit_item(item, any_tf);
             }
             if !emitted_fg {
                 self.transition_clips(scope.clip_scroll, any_tf);
-                self.emit_node_local(id, world_rect, &style, scope.hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::FgOnly);
+                self.emit_node_local(id, world_rect, &style, scope.hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::FgOnly, false);
             }
         } else {
-            self.emit_node_local(id, world_rect, &style, scope.hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::Full);
+            self.emit_node_local(id, world_rect, &style, scope.hidden, clip_rect, any_tf, in_clip, ItemPaintPhase::Full, false);
             for i in start..end {
                 let item = self.plan.ordered_items[i];
                 self.emit_item(item, any_tf);
@@ -398,6 +398,9 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         }
 
         self.transition_clips(scope.clip_scroll, any_tf);
+        if !scope.hidden && in_clip {
+            self.emit_outline_op(world_rect, style.border_radius.max(0.0), &style);
+        }
         if !scope.hidden
             && in_clip
             && self.store.has::<Scroll>(id)
@@ -464,7 +467,28 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             any_tf,
             in_clip,
             item.paint_phase,
+            true,
         );
+    }
+
+    fn emit_outline_op(
+        &mut self,
+        rect: LayoutRect,
+        radius: f32,
+        style: &nativeview_tables::snapshots::VisualSnapshot,
+    ) {
+        if style.outline_color.a > 0
+            && let Some(ob) = OutlineOuterBox::compute(
+                rect.x, rect.y, rect.width, rect.height, radius, style.outline_width, style.outline_offset,
+            )
+        {
+            self.ops.push(PaintOp::StrokeRoundedRect {
+                rect: LayoutRect { x: ob.x, y: ob.y, width: ob.width, height: ob.height },
+                radius: ob.outer_radius,
+                width: ob.stroke_width,
+                color: style.outline_color,
+            });
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -478,6 +502,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         any_tf: bool,
         in_clip: bool,
         phase: ItemPaintPhase,
+        emit_outline: bool,
     ) {
         if hidden {
             return;
@@ -567,29 +592,6 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                         color: style.border_color,
                     });
                 }
-                if style.outline_color.a > 0
-                    && let Some(ob) = OutlineOuterBox::compute(
-                        rect.x,
-                        rect.y,
-                        rect.width,
-                        rect.height,
-                        radius,
-                        style.outline_width,
-                        style.outline_offset,
-                    )
-                {
-                    self.ops.push(PaintOp::StrokeRoundedRect {
-                        rect: LayoutRect {
-                            x: ob.x,
-                            y: ob.y,
-                            width: ob.width,
-                            height: ob.height,
-                        },
-                        radius: ob.outer_radius,
-                        width: ob.stroke_width,
-                        color: style.outline_color,
-                    });
-                }
             }
         }
 
@@ -626,19 +628,13 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 }
             }
             if self.table_registry.has_foreground_on(self.store, id) {
-                let plugin_epoch = self
-                    .plugin_epochs
-                    .get(id.index())
-                    .copied()
-                    .unwrap_or(0)
-                    .max(self.base_plugin_epoch);
+                let plugin_epoch = self.plugin_epochs.get(id.index()).copied().unwrap_or(0).max(self.base_plugin_epoch);
                 self.ops.push(PaintOp::Plugin {
-                    node_id: id,
-                    rect,
-                    radius,
-                    inherited_text_color: Rgba::from(rt.text_color),
-                    plugin_epoch,
+                    node_id: id, rect, radius, inherited_text_color: Rgba::from(rt.text_color), plugin_epoch,
                 });
+            }
+            if emit_outline {
+                self.emit_outline_op(rect, radius, style);
             }
         }
     }

@@ -344,7 +344,7 @@ void NvQtShadowWidget::paintEvent(QPaintEvent*) {
   QPainter p(this);
   const QRectF local = box_.translated(-QPointF(pos()));
   paint_outer_shadows(p, local, visual_.radius, visual_.shadows);
-  if (visual_.outline_outset() > 0.0) paint_box_outline(p, local, visual_);
+  paint_outer_box_outline(p, QRectF(rect()), local, visual_);
 }
 
 }  // namespace nv::qt

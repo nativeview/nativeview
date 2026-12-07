@@ -21,6 +21,7 @@ pub(crate) const CHUNK_IS_REAL_SC: u16 = 1 << 1;
 const CHUNK_POS_DISP_SHIFT: u16 = 2;
 const CHUNK_POS_DISP_MASK: u16 = 0x7F;
 pub(crate) const CHUNK_HAS_TEXT_SPLIT: u16 = 1 << 9;
+pub(crate) const CHUNK_HAS_OUTLINE: u16 = 1 << 10;
 
 /// Resolved typography fields cached per chunk for inherited-typography stop-pruning.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -167,6 +168,28 @@ impl NodeChunkMeta {
         self.op_len = 0;
         self.fg_op_offset = 0;
         self.op_cap = 0;
+        self.flags &= !CHUNK_HAS_OUTLINE;
+    }
+
+    #[inline]
+    pub const fn has_outline(&self) -> bool {
+        (self.flags & CHUNK_HAS_OUTLINE) != 0
+    }
+
+    #[inline]
+    pub fn set_has_outline(&mut self, v: bool) {
+        if v {
+            self.flags |= CHUNK_HAS_OUTLINE;
+        } else {
+            self.flags &= !CHUNK_HAS_OUTLINE;
+        }
+    }
+
+    /// Number of non-outline ops (`background`/`border`/`text`/`plugins`); when `has_outline()` is
+    /// `true`, the trailing op at `op_start + body_op_len()` is the post-children outline stroke.
+    #[inline]
+    pub const fn body_op_len(&self) -> u32 {
+        self.op_len.saturating_sub(self.has_outline() as u32)
     }
 
     #[inline]
@@ -301,21 +324,48 @@ impl ChunkArenas {
         self.ops.get(start..end).unwrap_or(&[])
     }
 
+    /// All non-outline body ops (`op_bg_slice` + `op_fg_slice_body`).
+    #[inline]
+    pub fn op_slice_body(&self, meta: &NodeChunkMeta) -> &[LocalPaintOp] {
+        let start = meta.op_start as usize;
+        let end = start.saturating_add(meta.body_op_len() as usize);
+        self.ops.get(start..end).unwrap_or(&[])
+    }
+
     /// Step 1 / Step 3 decoration slice (`background`, `image`, `inset shadow`, `border`).
     #[inline]
     pub fn op_bg_slice(&self, meta: &NodeChunkMeta) -> &[LocalPaintOp] {
         let start = meta.op_start as usize;
-        let fg = (meta.fg_op_offset as usize).min(meta.op_len as usize);
+        let fg = (meta.fg_op_offset as usize).min(meta.body_op_len() as usize);
         self.ops.get(start..start.saturating_add(fg)).unwrap_or(&[])
     }
 
-    /// Step 7 foreground slice (`TextContent`, foreground `Plugin`s).
+    /// Step 7 foreground slice (`TextContent`, foreground `Plugin`s) including any trailing outline.
     #[inline]
     pub fn op_fg_slice(&self, meta: &NodeChunkMeta) -> &[LocalPaintOp] {
         let start = meta.op_start as usize;
-        let fg = (meta.fg_op_offset as usize).min(meta.op_len as usize);
+        let fg = (meta.fg_op_offset as usize).min(meta.body_op_len() as usize);
         let end = start.saturating_add(meta.op_len as usize);
         self.ops.get(start.saturating_add(fg)..end).unwrap_or(&[])
+    }
+
+    /// Step 7 foreground slice excluding the trailing post-children outline op.
+    #[inline]
+    pub fn op_fg_slice_body(&self, meta: &NodeChunkMeta) -> &[LocalPaintOp] {
+        let start = meta.op_start as usize;
+        let body = meta.body_op_len() as usize;
+        let fg = (meta.fg_op_offset as usize).min(body);
+        self.ops.get(start.saturating_add(fg)..start.saturating_add(body)).unwrap_or(&[])
+    }
+
+    /// Trailing post-children CSS outline stroke op, if any.
+    #[inline]
+    pub fn op_outline(&self, meta: &NodeChunkMeta) -> Option<LocalPaintOp> {
+        if !meta.has_outline() {
+            return None;
+        }
+        let idx = (meta.op_start as usize).saturating_add(meta.body_op_len() as usize);
+        self.ops.get(idx).copied()
     }
 
     /// Accounts for the ops, strings, and gradients freed when replacing or deleting a chunk's ops.

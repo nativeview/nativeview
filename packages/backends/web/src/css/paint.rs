@@ -43,12 +43,31 @@ pub(super) fn write_visual_and_typography_css(
             crate::css::write_px(v.border_radius(), out);
             out.push(';');
         }
-        if v.outline_width().is_finite() && v.outline_width() > 0.0 && v.outline_color() != Rgba::TRANSPARENT {
-            out.push_str("outline:");
-            crate::css::write_px(v.outline_width(), out);
-            out.push_str(" solid ");
-            ColorRgba::from(v.outline_color()).write_css(out);
-            out.push(';');
+        let has_ow = v.outline_width().is_finite() && v.outline_width() > 0.0;
+        let has_oc = v.outline_color().a() > 0;
+        match (has_ow, has_oc) {
+            (true, true) => {
+                out.push_str("outline:");
+                crate::css::write_px(v.outline_width(), out);
+                out.push_str(" solid ");
+                ColorRgba::from(v.outline_color()).write_css(out);
+                out.push(';');
+            }
+            (true, false) => {
+                // Invisible in base state while establishing width/style so a state rule
+                // patching only `outline-color` becomes visible.
+                out.push_str("outline:");
+                crate::css::write_px(v.outline_width(), out);
+                out.push_str(" solid transparent;");
+            }
+            (false, true) => {
+                // Invisible while `outline-style` is `none`, establishing `outline-color` so a
+                // state rule patching only `outline-width` never falls back to `currentColor`.
+                out.push_str("outline-color:");
+                ColorRgba::from(v.outline_color()).write_css(out);
+                out.push(';');
+            }
+            (false, false) => {}
         }
         if v.outline_offset().is_finite() && v.outline_offset() != 0.0 {
             out.push_str("outline-offset:");

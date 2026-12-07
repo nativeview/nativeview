@@ -78,6 +78,7 @@ final class NvViewStyle {
         final boolean paintView = view instanceof NvAndroidPaintView;
         if (row < 0) {
             clearBoxBackground(view, st, paintView, preserveDefaultBackground);
+            clearBoxOutline(view, st);
             view.setAlpha(1f);
             view.setTranslationZ(0f);
             view.setVisibility(displayNone ? View.GONE : View.VISIBLE);
@@ -123,7 +124,11 @@ final class NvViewStyle {
         if (!preserveDefaultBackground || (st.background != null && view.getBackground() == st.background)) view.setBackground(null);
         view.setClipToOutline(false);
         if (paintView) ((NvAndroidPaintView) view).setBoxBorder(0, 0f, 0f);
+    }
+
+    static void clearBoxOutline(View view, ViewState st) {
         if (st.outline != null) {
+            st.outline.detach();
             view.getOverlay().remove(st.outline);
             st.outline = null;
         }
@@ -133,10 +138,7 @@ final class NvViewStyle {
             View view, ViewState st, int outlineRgba, float outlineWidthDp, float outlineOffsetDp,
             float radiusDp, float density) {
         if (Rgba.a(outlineRgba) == 0 || outlineWidthDp <= 0f) {
-            if (st.outline != null) {
-                view.getOverlay().remove(st.outline);
-                st.outline = null;
-            }
+            clearBoxOutline(view, st);
             return;
         }
         if (st.outline == null) {
@@ -147,15 +149,21 @@ final class NvViewStyle {
     }
 
     /** Layout-neutral focus/emphasis outline painted via {@link View#getOverlay()} above children and outside bounds. */
-    static final class OutlineDrawable extends Drawable {
+    static final class OutlineDrawable extends Drawable implements View.OnLayoutChangeListener {
         private final View host;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF rect = new RectF();
+        private final SceneSemantics.OutlineShape shape = new SceneSemantics.OutlineShape();
         private float widthPx, offsetPx, radiusPx;
 
         OutlineDrawable(View host) {
             this.host = host;
             paint.setStyle(Paint.Style.STROKE);
+            host.addOnLayoutChangeListener(this);
+        }
+
+        void detach() {
+            host.removeOnLayoutChangeListener(this);
         }
 
         void update(int argb, float wPx, float offPx, float rPx) {
@@ -164,28 +172,39 @@ final class NvViewStyle {
             widthPx = wPx;
             offsetPx = offPx;
             radiusPx = rPx;
-            final int pad = Math.max(0, (int) Math.ceil(offPx + wPx));
-            final int bw = host.getWidth() > 0 ? host.getWidth() : 16384;
-            final int bh = host.getHeight() > 0 ? host.getHeight() : 16384;
-            setBounds(-pad, -pad, bw + pad, bh + pad);
+            syncBounds(host.getWidth(), host.getHeight());
             invalidateSelf();
+        }
+
+        void syncBounds(int w, int h) {
+            final float extent = offsetPx + widthPx;
+            final int pad = Float.isFinite(extent) && extent > 0f
+                    ? Math.min(16384, (int) Math.ceil(extent))
+                    : 0;
+            final int bw = w > 0 ? w : 0;
+            final int bh = h > 0 ? h : 0;
+            final Rect b = getBounds();
+            final int left = -pad;
+            final int top = -pad;
+            final int right = bw + pad;
+            final int bottom = bh + pad;
+            if (b.left != left || b.top != top || b.right != right || b.bottom != bottom) {
+                setBounds(left, top, right, bottom);
+            }
+        }
+
+        @Override
+        public void onLayoutChange(
+                View v, int left, int top, int right, int bottom,
+                int oldLeft, int oldTop, int oldRight, int oldBottom) {
+            syncBounds(right - left, bottom - top);
         }
 
         @Override public void draw(Canvas canvas) {
             final float w = host.getWidth(), h = host.getHeight();
-            if (w <= 0f || h <= 0f || widthPx <= 0f) return;
-            final int pad = Math.max(0, (int) Math.ceil(offsetPx + widthPx));
-            final Rect b = getBounds();
-            if (b.left != -pad || b.top != -pad || b.right != (int) w + pad || b.bottom != (int) h + pad) {
-                setBounds(-pad, -pad, (int) w + pad, (int) h + pad);
-            }
-            final float mid = offsetPx + widthPx * 0.5f;
-            final float sw = w + 2f * mid, sh = h + 2f * mid;
-            if (sw <= 0f || sh <= 0f) return;
-            final float br = Math.min(Math.max(0f, radiusPx), Math.min(w, h) * 0.5f);
-            final float r = br > 0f ? Math.min(Math.max(0f, br + mid), Math.min(sw, sh) * 0.5f) : 0f;
-            rect.set(-mid, -mid, w + mid, h + mid);
-            if (r > 0f) canvas.drawRoundRect(rect, r, r, paint);
+            if (!SceneSemantics.computeOutline(0f, 0f, w, h, radiusPx, widthPx, offsetPx, shape)) return;
+            rect.set(shape.x, shape.y, shape.x + shape.width, shape.y + shape.height);
+            if (shape.radius > 0f) canvas.drawRoundRect(rect, shape.radius, shape.radius, paint);
             else canvas.drawRect(rect, paint);
         }
 

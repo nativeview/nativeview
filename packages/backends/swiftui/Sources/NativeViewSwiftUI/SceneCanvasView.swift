@@ -101,16 +101,6 @@ public enum NvSceneRenderer {
                 let path = radius > 0 ? Path(roundedRect: strokeRect, cornerRadius: max(0, radius - inset)) : Path(strokeRect)
                 ctx.stroke(path, with: .color(border), lineWidth: bw)
             }
-            let ow = t.outlineWidth(i)
-            if ow > 0, let oc = color(t.outlineColor(i)) {
-                let mid = t.outlineOffset(i) + ow / 2
-                let oRect = rect.insetBy(dx: -mid, dy: -mid)
-                if oRect.width > 0 && oRect.height > 0 {
-                    let oRadius = radius > 0 ? min(max(0, radius + mid), min(oRect.width, oRect.height) / 2) : 0
-                    let path = oRadius > 0 ? Path(roundedRect: oRect, cornerRadius: oRadius) : Path(oRect)
-                    ctx.stroke(path, with: .color(oc), lineWidth: ow)
-                }
-            }
         }
 
         let children = t.paintOrderedChildren(i)
@@ -138,6 +128,35 @@ public enum NvSceneRenderer {
                 displayScale: displayScale, asyncAllowed: asyncAllowed
             )
             comp.component.paint(paintCtx, into: &ctx)
+        }
+
+        // Paint CSS outline after children (and outside child clip) so inset outlines remain
+        // visible above opaque child cells and outward outlines are never clipped by `clipsChildren`.
+        if visible && hasArea {
+            let ow = t.outlineWidth(i)
+            if ow.isFinite && ow > 0, let oc = color(t.outlineColor(i)),
+               rect.origin.x.isFinite && rect.origin.y.isFinite && rect.width.isFinite && rect.height.isFinite
+            {
+                let rawOff = t.outlineOffset(i)
+                let off = rawOff.isFinite ? rawOff : 0
+                let outset = off + ow
+                let mid = off + ow / 2
+                let ox = rect.origin.x - mid
+                let oy = rect.origin.y - mid
+                let sw = rect.width + 2 * mid
+                let sh = rect.height + 2 * mid
+                if outset.isFinite && (rect.origin.x - outset).isFinite && (rect.origin.y - outset).isFinite
+                    && (rect.width + 2 * outset).isFinite && (rect.height + 2 * outset).isFinite
+                    && mid.isFinite && ox.isFinite && oy.isFinite && sw.isFinite && sh.isFinite && sw > 0 && sh > 0
+                {
+                    let oRect = CGRect(x: ox, y: oy, width: sw, height: sh)
+                    let oRadius = radius > 0 ? min(max(0, radius + mid), min(sw, sh) / 2) : 0
+                    if oRadius.isFinite {
+                        let path = oRadius > 0 ? Path(roundedRect: oRect, cornerRadius: oRadius) : Path(oRect)
+                        ctx.stroke(path, with: .color(oc), lineWidth: ow)
+                    }
+                }
+            }
         }
     }
 

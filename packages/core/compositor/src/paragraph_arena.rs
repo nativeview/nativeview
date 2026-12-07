@@ -473,14 +473,14 @@ impl CompositorScene {
             {
                 return false;
             }
-            let slice = self.arenas.op_slice(&meta);
-            if !matches!(slice.last(), Some(LocalPaintOp::DrawParagraph { .. })) {
+            let body = self.arenas.op_slice_body(&meta);
+            if !matches!(body.last(), Some(LocalPaintOp::DrawParagraph { .. })) {
                 return false;
             }
             // Allow background/border prefix ops to stay untouched in-place whenever they still
             // match current `style` 1-to-1 (e.g. inline `:hover` inside a badged/bordered paragraph).
             let mut prefix_idx = 0usize;
-            let prefix = &slice[..slice.len() - 1];
+            let prefix = &body[..body.len() - 1];
             if style.background.a > 0 {
                 match prefix.get(prefix_idx) {
                     Some(LocalPaintOp::FillRoundedRect {
@@ -509,8 +509,11 @@ impl CompositorScene {
                     _ => return false,
                 }
             }
-            if style.outline_color.a > 0
-                && let Some(ob) = nativeview_tables::tables::OutlineOuterBox::compute(
+            if prefix_idx != prefix.len() {
+                return false;
+            }
+            let expected_outline = if style.outline_color.a > 0 {
+                nativeview_tables::tables::OutlineOuterBox::compute(
                     0.0,
                     0.0,
                     tf.width,
@@ -519,28 +522,27 @@ impl CompositorScene {
                     style.outline_width,
                     style.outline_offset,
                 )
-            {
-                match prefix.get(prefix_idx) {
+            } else {
+                None
+            };
+            match (expected_outline, self.arenas.op_outline(&meta)) {
+                (None, None) => {}
+                (
+                    Some(ob),
                     Some(LocalPaintOp::StrokeRoundedRect {
                         local_rect: op_rect,
                         radius: op_r,
                         width: op_w,
                         color: op_c,
-                    }) if op_rect.x.to_bits() == ob.x.to_bits()
-                        && op_rect.y.to_bits() == ob.y.to_bits()
-                        && op_rect.width.to_bits() == ob.width.to_bits()
-                        && op_rect.height.to_bits() == ob.height.to_bits()
-                        && op_r.to_bits() == ob.outer_radius.to_bits()
-                        && op_w.to_bits() == ob.stroke_width.to_bits()
-                        && *op_c == style.outline_color =>
-                    {
-                        prefix_idx += 1;
-                    }
-                    _ => return false,
-                }
-            }
-            if prefix_idx != prefix.len() {
-                return false;
+                    }),
+                ) if op_rect.x.to_bits() == ob.x.to_bits()
+                    && op_rect.y.to_bits() == ob.y.to_bits()
+                    && op_rect.width.to_bits() == ob.width.to_bits()
+                    && op_rect.height.to_bits() == ob.height.to_bits()
+                    && op_r.to_bits() == ob.outer_radius.to_bits()
+                    && op_w.to_bits() == ob.stroke_width.to_bits()
+                    && op_c == style.outline_color => {}
+                _ => return false,
             }
             let Some(view) = paras.paragraph_view(env.store, id) else {
                 return false;
