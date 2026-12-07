@@ -9,7 +9,6 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "icons", "iconify", "svg", "vector"]
 categories = ["gui"]
-publish = false
 
 [dependencies]
 nativeview-abi = { workspace = true }

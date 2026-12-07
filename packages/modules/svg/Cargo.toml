@@ -3,7 +3,12 @@ name = "nativeview-svg"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-publish = false
+description = "Standalone vector SVG primitive (`nv.svg` / `nv.res.svg_picture`) for Native View Engine"
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["nativeview", "gui", "ui", "svg", "vector"]
+categories = ["gui"]
 
 [features]
 # `SvgPicture::from_markup`: the runtime SVG markup parser (`roxmltree`). Apps bake their icon

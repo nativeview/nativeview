@@ -39,7 +39,9 @@ nativeview-codegen = { workspace = true }
 nativeview-wire = { workspace = true, features = ["client", "server"] }
 nativeview-mdx = { workspace = true }
 nativeview-clipboard = { workspace = true }
+nativeview-icons = { workspace = true }
 nativeview-linking = { workspace = true }
+nativeview-svg = { workspace = true, features = ["markup"] }
 nativeview-system-env = { workspace = true }
 
 [dev-dependencies]

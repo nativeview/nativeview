@@ -11,12 +11,14 @@
 //! - `nv sdk`       — installs, resolves, and verifies the cached read-only NativeView SDK (`sdk-manifest.json`).
 //! - `nv codegen`   — hybrid FFI, React Native import, and multi-target component export codegen.
 //! - `nv docs`      — validates, statically builds (SSR + WASM), and serves NV documentation sites.
+//! - `nv icons`     — compiles Iconify JSON sets / SVG directories into zero-cost binary `.nvpack`s.
 //! - `nv doctor`    — verifies Rust targets, CMake/Ninja, Xcode/Android/Flutter/Swift SDKs, and caches.
 
 mod build;
 mod dev;
 mod docs;
 mod doctor;
+mod icons;
 mod new;
 mod pair;
 mod sdk;
@@ -34,6 +36,7 @@ use crate::cargo_env::sdk::CLI_VERSION;
 use crate::codegen::CodegenAction;
 use crate::dev::DevOptions;
 use crate::docs::DocsAction;
+use crate::icons::IconsAction;
 use crate::new::NewAction;
 use crate::pair::PairOptions;
 use crate::sdk::SdkAction;
@@ -281,6 +284,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: DocsAction,
     },
+    /// Compile, fetch, inspect, search, and audit licenses for Iconify `.nvpack` icon packs.
+    Icons {
+        #[command(subcommand)]
+        action: IconsAction,
+    },
 }
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
@@ -520,6 +528,7 @@ fn main() {
         }),
         Commands::Codegen { action } => codegen::cmd_codegen(action),
         Commands::Docs { action } => docs::cmd_docs(action),
+        Commands::Icons { action } => icons::cmd_icons(action),
     }
 }
 

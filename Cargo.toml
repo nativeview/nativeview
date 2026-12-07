@@ -284,8 +284,8 @@ nativeview-gpu-canvas = { version = "0.1.0-rc.1", path = "packages/modules/gpu-c
 nativeview-graph-layout = { version = "0.1.0-rc.1", path = "packages/modules/graph-layout" }
 nativeview-haptics = { version = "0.1.0-rc.1", path = "packages/modules/haptics" }
 nativeview-haptics-web = { path = "packages/modules/haptics/web" }
-nativeview-icons = { path = "packages/modules/icons" }
-nativeview-icons-macros = { path = "packages/modules/icons/macros" }
+nativeview-icons = { version = "0.1.0-rc.1", path = "packages/modules/icons" }
+nativeview-icons-macros = { version = "0.1.0-rc.1", path = "packages/modules/icons/macros" }
 nativeview-image = { version = "0.1.0-rc.1", path = "packages/modules/image" }
 nativeview-image-skia = { path = "packages/modules/image/skia" }
 nativeview-image-web = { path = "packages/modules/image/web" }
@@ -311,7 +311,7 @@ nativeview-scroll-physics = { version = "0.1.0-rc.1", path = "packages/modules/s
 nativeview-secure-store = { path = "packages/modules/secure-store" }
 nativeview-shortcuts = { version = "0.1.0-rc.1", path = "packages/modules/shortcuts" }
 nativeview-shortcuts-web = { path = "packages/modules/shortcuts/web" }
-nativeview-svg = { path = "packages/modules/svg" }
+nativeview-svg = { version = "0.1.0-rc.1", path = "packages/modules/svg" }
 nativeview-svg-macros = { path = "packages/modules/svg/macros" }
 nativeview-svg-skia = { path = "packages/modules/svg/skia" }
 nativeview-svg-web = { path = "packages/modules/svg/web" }
