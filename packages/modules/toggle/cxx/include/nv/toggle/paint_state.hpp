@@ -91,7 +91,7 @@ class TogglePaintState {
       next.checked = table.boolean(*row, NV_TABLE_TOGGLE_CHECKED).value_or(false);
       next.disabled = table.boolean(*row, NV_TABLE_TOGGLE_DISABLED).value_or(false);
       next.tint = table.color(*row, NV_TABLE_TOGGLE_TINT);
-      next.defer_to_children = has_visual_children(scene, idx);
+      next.defer_to_children = host::has_visual_children(scene, idx);
 
       auto [it, inserted] = entries_.try_emplace(nid);
       if (inserted || !(it->second == next)) {
@@ -110,19 +110,6 @@ class TogglePaintState {
   void clear() noexcept { entries_.clear(); }
 
  private:
-  [[nodiscard]] static bool has_visual_children(const host::SceneReader& scene, uint32_t node_idx) noexcept {
-    const auto kids = scene.node_children(node_idx);
-    if (!kids || kids->empty()) return false;
-    for (const uint32_t cid : *kids) {
-      const uint32_t cidx = host::node_index(cid);
-      if (!scene.is_live(cidx) || scene.node_id(cidx) != cid) continue;
-      if (scene.is_inline(cidx) || host::is_display_none(scene, cidx)) continue;
-      if (scene.top_layer_state(cid) == NV_TOP_LAYER_STATE_HOISTED) continue;
-      return true;
-    }
-    return false;
-  }
-
   std::unordered_map<uint32_t, ToggleEntry> entries_;
 };
 

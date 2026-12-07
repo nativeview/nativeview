@@ -6,7 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Default desktop shell modules (override with -DNV_MODULES="" for zero-plugin builds).
-set(NV_MODULES "image;text-input;svg;canvas;toggle;gauge;progress;date-text;charts" CACHE STRING "Semicolon-separated NV modules linked into nv-gtk-shell")
+set(NV_MODULES "image;text-input;button;svg;canvas;toggle;gauge;progress;date-text;charts" CACHE STRING "Semicolon-separated NV modules linked into nv-gtk-shell")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvDesktopToolkits.cmake")
 nv_enable_apple_objc_if_needed()

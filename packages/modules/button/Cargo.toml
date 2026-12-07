@@ -29,6 +29,27 @@ shared_value_sets = ["ButtonVariant", "ButtonSize", "ButtonRole"]
 [package.metadata.nativeview.component]
 optional = true
 
+[package.metadata.nativeview.component.gtk]
+subdir = "button/gtk"
+target = "nv::button_gtk"
+raw_targets = ["nv_button_gtk"]
+header = "<nv/button/gtk/component.hpp>"
+factory = "nv::button_gtk::make_button_component"
+
+[package.metadata.nativeview.component.qt]
+subdir = "button/qt"
+target = "nv::button_qt"
+raw_targets = ["nv_button_qt"]
+header = "<nv/button/qt/component.hpp>"
+factory = "nv::button_qt::make_button_component"
+
+[package.metadata.nativeview.component.windows]
+subdir = "button/windows"
+target = "nv::button_windows"
+raw_targets = ["nv_button_windows"]
+header = "<nv/button/windows/component.hpp>"
+factory = "nv::button_windows::make_button_component"
+
 [dependencies]
 nativeview-abi = { workspace = true }
 nativeview-layout = { workspace = true, optional = true }

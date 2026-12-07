@@ -34,6 +34,21 @@ inline void trace_rounded_rect(double x, double y, double w, double h, double r,
   arc(x + rr, y + rr, rr, kPi, 1.5 * kPi);
 }
 
+/// True when `node_idx` has at least one live, non-inline, non-`display: none`, non-hoisted child
+/// (matches Rust `nativeview_tables::tables::has_visual_children`).
+[[nodiscard]] inline bool has_visual_children(const SceneReader& scene, uint32_t node_idx) noexcept {
+  const auto kids = scene.node_children(node_idx);
+  if (!kids || kids->empty()) return false;
+  for (const uint32_t cid : *kids) {
+    const uint32_t cidx = node_index(cid);
+    if (!scene.is_live(cidx) || scene.node_id(cidx) != cid) continue;
+    if (scene.is_inline(cidx) || scene.box_kind(cidx) == NV_BOX_KIND_NONE) continue;
+    if (scene.top_layer_state(cid) == NV_TOP_LAYER_STATE_HOISTED) continue;
+    return true;
+  }
+  return false;
+}
+
 /// True when `nid` still refers to a live node owning a row in `table`.
 [[nodiscard]] inline bool is_live_table_owner(const SceneReader& scene, const TableReader& table,
                                               uint32_t nid) noexcept {

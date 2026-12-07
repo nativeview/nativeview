@@ -1,0 +1,240 @@
+// Portable `nv.button` Windows `WinNativeViewComponent` + Direct2D fallback `WinPaintComponent`.
+#include "Internal.hpp"
+
+#include <nv/paint_helpers.hpp>
+
+#if defined(_WIN32)
+#include <nv/windows/text_measurer.hpp>
+#include <d2d1.h>
+#include <dwrite.h>
+#endif
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <unordered_map>
+#include <utility>
+
+namespace nv::button_windows {
+
+using nv::button::ButtonResolvedState;
+using nv::win::NvWinVisualTree;
+using nv::win::TextPaint;
+using nv::win::WinNativeA11yAction;
+using nv::win::WinNativeSyncContext;
+using nv::win::WinNativeViewComponent;
+using nv::win::WinNativeViewHandle;
+using nv::win::WinPaintComponent;
+using nv::win::WinPaintContext;
+
+WinButtonComponent::~WinButtonComponent() {
+  alive_->store(false, std::memory_order_release);
+  detach_native_children();
+  clear();
+}
+
+uint16_t WinButtonComponent::subtag(const host::SceneReader& scene, const host::SceneTables&,
+                                    uint32_t index) const noexcept {
+  return nv::button::button_subtag(scene, index, true);
+}
+
+void WinButtonComponent::mount_batch(WinNativeSyncContext& ctx, const host::SceneReader&, const host::SceneTables&,
+                                     std::span<host::MountItem<WinNativeViewHandle>> items, host::ResourceLookup) {
+  host_ = ctx.host;
+  for (auto& it : items) {
+    entries_[it.id];
+    *it.handle = WinNativeViewHandle{nullptr};
+  }
+}
+
+void WinButtonComponent::sync_batch(WinNativeSyncContext& ctx, const host::SceneReader& scene,
+                                    const host::SceneTables& tables, const host::TableReader& table,
+                                    std::span<const host::SyncItem<WinNativeViewHandle>> items,
+                                    std::span<const uint32_t> detached_owners) {
+  host_ = ctx.host;
+  for (const uint32_t id : detached_owners) erase_entry(id);
+  for (const auto& it : items) {
+    Entry& e = entries_[it.id];
+    (void)nv::button::resolve_button_state(scene, tables, table, it.index, e.state);
+  }
+}
+
+void WinButtonComponent::unmount_batch(WinNativeSyncContext&,
+                                       std::span<host::UnmountItem<WinNativeViewHandle>> items) {
+  for (const auto& it : items) erase_entry(it.id);
+}
+
+void WinButtonComponent::erase_entry(uint32_t id) {
+  const auto it = entries_.find(id);
+  if (it == entries_.end()) return;
+#if defined(_WIN32)
+  destroy_hwnd(it->second);
+#endif
+  entries_.erase(it);
+}
+
+const ButtonResolvedState* WinButtonComponent::state_for(uint32_t node_id) const noexcept {
+  const auto it = entries_.find(node_id);
+  return it != entries_.end() ? &it->second.state : nullptr;
+}
+
+#if !defined(_WIN32)
+bool WinButtonComponent::focus(WinNativeSyncContext&, WinNativeViewHandle&) { return false; }
+void WinButtonComponent::clear() noexcept { entries_.clear(); }
+void WinButtonComponent::sync_native_children(WinNativeSyncContext& ctx, NvWinVisualTree&) { host_ = ctx.host; }
+void WinButtonComponent::detach_native_children() noexcept {}
+bool WinButtonComponent::handle_parent_message(WinNativeSyncContext&, uint32_t, uintptr_t, intptr_t, intptr_t*) {
+  return false;
+}
+bool WinButtonComponent::handle_a11y_action(WinNativeSyncContext&, uint32_t, const WinNativeA11yAction&) {
+  return false;
+}
+#endif
+
+namespace {
+
+/// Offscreen / fallback Direct2D painter for `nv.button` nodes (renders rounded button fill,
+/// border, and centered label or loading dots when no live `BUTTON` HWND overlays the node).
+class WinButtonPaintComponent final : public WinPaintComponent {
+ public:
+  [[nodiscard]] uint64_t table_key() const noexcept override { return NV_TABLE_BUTTON_KEY; }
+  [[nodiscard]] bool invalidates_on_children() const noexcept override { return true; }
+  [[nodiscard]] bool watches_typography() const noexcept override { return true; }
+
+  void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t>, host::ResourceBinder&, host::ResourceLookup,
+                     host::PaintInvalidator invalidator, bool full) override {
+    const auto drop_owner = [&](uint32_t nid) {
+      if (entries_.erase(nid) > 0u) invalidator.invalidate(nid);
+    };
+    host::prune_detached_owners(scene, table, entries_, detached_owners, full, drop_owner);
+
+    for (const uint32_t nid : dirty_owners) {
+      const uint32_t idx = host::node_index(nid);
+      ButtonResolvedState next;
+      if (!scene.is_live(idx) || scene.node_id(idx) != nid ||
+          !nv::button::resolve_button_state(scene, tables, table, idx, next)) {
+        drop_owner(nid);
+        continue;
+      }
+      auto [it, inserted] = entries_.try_emplace(nid);
+      if (inserted || !(it->second == next)) {
+        it->second = std::move(next);
+        invalidator.invalidate(nid);
+      }
+    }
+  }
+
+  bool paint(WinPaintContext& ctx, uint32_t node_id, const NvLayoutRect& content_rect) override {
+#if defined(_WIN32)
+    if (ctx.native_overlay_active || ctx.rt == nullptr || ctx.brush == nullptr ||
+        !(content_rect.width > 0.0f && content_rect.height > 0.0f)) {
+      return false;
+    }
+    const auto it = entries_.find(node_id);
+    if (it == entries_.end()) return false;
+    const ButtonResolvedState& s = it->second;
+    if (s.defer_to_children()) return false;
+
+    const auto to_d2d = [](host::Rgba c) noexcept {
+      return D2D1::ColorF(c.r() / 255.0f, c.g() / 255.0f, c.b() / 255.0f, c.a() / 255.0f);
+    };
+
+    const float x = content_rect.x;
+    const float y = content_rect.y;
+    const float w = content_rect.width;
+    const float h = content_rect.height;
+    const float radius = std::min({s.border_radius, w * 0.5f, h * 0.5f});
+
+    const host::Rgba fill = nv::button::scale_alpha(s.background_color, s.opacity);
+    if (fill.a() > 0u) {
+      ctx.brush->SetColor(to_d2d(fill));
+      ctx.rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x, y, x + w, y + h), radius, radius), ctx.brush);
+    }
+
+    const host::Rgba border = nv::button::scale_alpha(s.border_color, s.opacity);
+    if (s.border_width > 0.0f && border.a() > 0u) {
+      const float half = s.border_width * 0.5f;
+      const float bw = std::max(0.0f, w - s.border_width);
+      const float bh = std::max(0.0f, h - s.border_width);
+      const float br = std::max(0.0f, radius - half);
+      ctx.brush->SetColor(to_d2d(border));
+      ctx.rt->DrawRoundedRectangle(
+          D2D1::RoundedRect(D2D1::RectF(x + half, y + half, x + half + bw, y + half + bh), br, br), ctx.brush,
+          s.border_width);
+    }
+
+    const host::Rgba fg = nv::button::scale_alpha(s.foreground_color, s.opacity);
+    if (s.loading) {
+      if (fg.a() > 0u) {
+        const float dot_r = std::clamp(h * 0.08f, 2.0f, 4.0f);
+        const float spacing = dot_r * 3.2f;
+        const float cx = x + w * 0.5f;
+        const float cy = y + h * 0.5f;
+        ctx.brush->SetColor(to_d2d(fg));
+        for (const float dx : {-spacing, 0.0f, spacing}) {
+          ctx.rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx + dx, cy), dot_r, dot_r), ctx.brush);
+        }
+      }
+    } else if (!s.label.empty() && fg.a() > 0u && ctx.text != nullptr) {
+      TextPaint style{};
+      style.color = fg.packed;
+      style.font_size = s.font_size;
+      style.font_weight = s.font_weight;
+      style.text_align = NV_TEXT_ALIGN_CENTER;
+      style.white_space = NV_WHITE_SPACE_NO_WRAP;
+      IDWriteTextLayout* layout = ctx.text->create_layout(s.label, style, w, h);
+      if (layout != nullptr) {
+        layout->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER);
+        layout->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        ctx.brush->SetColor(to_d2d(fg));
+        ctx.rt->DrawTextLayout(D2D1::Point2F(x, y), layout, ctx.brush, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        layout->Release();
+      }
+    }
+    return true;
+#else
+    (void)ctx;
+    (void)node_id;
+    (void)content_rect;
+    return false;
+#endif
+  }
+
+  void clear() noexcept override { entries_.clear(); }
+
+ private:
+  std::unordered_map<uint32_t, ButtonResolvedState> entries_;
+};
+
+const WinButtonComponent* find_component(const NvWinVisualTree& tree) noexcept {
+  return dynamic_cast<const WinButtonComponent*>(tree.components().find_native_by_key(NV_TABLE_BUTTON_KEY));
+}
+
+}  // namespace
+
+std::unique_ptr<WinPaintComponent> make_button_paint_component() { return std::make_unique<WinButtonPaintComponent>(); }
+
+std::unique_ptr<WinNativeViewComponent> make_button_native_component() {
+  return std::make_unique<WinButtonComponent>();
+}
+
+size_t button_count(const NvWinVisualTree& tree) noexcept {
+  const auto* comp = find_component(tree);
+  return comp != nullptr ? comp->count() : 0u;
+}
+
+const ButtonResolvedState* button_state(const NvWinVisualTree& tree, uint32_t node_id) noexcept {
+  const auto* comp = find_component(tree);
+  return comp != nullptr ? comp->state_for(node_id) : nullptr;
+}
+
+#if defined(_WIN32)
+HWND button_hwnd(const NvWinVisualTree& tree, uint32_t node_id) noexcept {
+  const auto* comp = find_component(tree);
+  return comp != nullptr ? comp->hwnd_for(node_id) : nullptr;
+}
+#endif
+
+}  // namespace nv::button_windows

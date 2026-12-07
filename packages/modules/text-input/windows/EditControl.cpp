@@ -61,11 +61,6 @@ COLORREF colorref(uint32_t rgba) noexcept {
   return RGB(rgba & 0xFFu, (rgba >> 8u) & 0xFFu, (rgba >> 16u) & 0xFFu);
 }
 
-LONG px(float dip, float scale) noexcept {
-  const float v = std::round(dip * scale);
-  return std::isfinite(v) ? static_cast<LONG>(std::clamp(v, -1.0e6f, 1.0e6f)) : 0;
-}
-
 std::wstring to_control_text(std::string_view utf8) {
   const std::wstring w = host::utf8_to_wstring_lossy(utf8);
   std::wstring out;
@@ -95,12 +90,7 @@ std::string read_control_text_win32(HWND control) {
 }
 
 bool WinTextInputComponent::focus(WinNativeSyncContext&, WinNativeViewHandle& handle) {
-  auto* hwnd = static_cast<HWND>(handle.hwnd);
-  if (hwnd != nullptr && ::IsWindow(hwnd)) {
-    ::SetFocus(hwnd);
-    return true;
-  }
-  return false;
+  return nv::win_child::focus_hwnd(handle.hwnd);
 }
 
 bool WinTextInputComponent::is_composing(const WinNativeViewHandle& handle) const noexcept {
@@ -280,10 +270,7 @@ void WinTextInputComponent::destroy_hwnd(Field& f) noexcept {
   f.font_key = FontKey{};
   f.placeholder.clear();
   f.props_synced = false;
-  f.visible = false;
-  f.clipped = false;
-  f.placed = RECT{};
-  f.region = RECT{};
+  f.placement.reset();
 }
 
 uint32_t WinTextInputComponent::node_of(HWND control) const noexcept {
@@ -336,7 +323,7 @@ void WinTextInputComponent::update_hwnd(Field& f, const WinNodeVisual& v, const 
 
   const TextPaint& t = v.text_style;
   const float safe_font_size = (std::isfinite(t.font_size) && t.font_size > 0.0f) ? t.font_size : 14.0f;
-  const LONG height = -std::clamp<LONG>(px(safe_font_size, scale), 1, 4096);
+  const LONG height = -std::clamp<LONG>(nv::win_child::dip_to_px(safe_font_size, scale), 1, 4096);
   const bool font_same = f.font_key.valid && f.font_key.height == height && f.font_key.weight == t.font_weight &&
                          f.font_key.style == t.font_style && f.font_key.decoration == t.text_decoration &&
                          f.font_key.family == t.font_family;
@@ -367,35 +354,10 @@ void WinTextInputComponent::update_hwnd(Field& f, const WinNodeVisual& v, const 
     restyled = true;
   }
   if (restyled) ::InvalidateRect(f.hwnd, nullptr, TRUE);
-  place_hwnd(f, frame, scale);
-}
-
-void WinTextInputComponent::place_hwnd(Field& f, const PaintFrame& frame, float scale) {
   const Rect& r = frame.rect;
   const Rect shown = frame.clipped ? r.intersect(frame.clip) : r;
-  const bool visible = frame.visible && frame.opacity > 0.0f;
-  const RECT placed{px(r.x, scale), px(r.y, scale), px(r.right(), scale), px(r.bottom(), scale)};
-  if (visible != f.visible || !::EqualRect(&placed, &f.placed)) {
-    const int pw = std::max<int>(0, static_cast<int>(placed.right - placed.left));
-    const int ph = std::max<int>(0, static_cast<int>(placed.bottom - placed.top));
-    ::SetWindowPos(f.hwnd, nullptr, placed.left, placed.top, pw, ph,
-                   SWP_NOZORDER | SWP_NOACTIVATE | (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
-    f.placed = placed;
-    f.visible = visible;
-  }
-  const bool clipped = visible && !(shown == r);
-  const RECT region = shown.empty()
-                          ? RECT{0, 0, 0, 0}
-                          : RECT{px(shown.x, scale) - placed.left, px(shown.y, scale) - placed.top,
-                                 px(shown.right(), scale) - placed.left, px(shown.bottom(), scale) - placed.top};
-  if (clipped && (!f.clipped || !::EqualRect(&region, &f.region))) {
-    HRGN rgn = ::CreateRectRgnIndirect(&region);
-    if (rgn != nullptr && ::SetWindowRgn(f.hwnd, rgn, TRUE) == 0) ::DeleteObject(rgn);
-    f.region = region;
-  } else if (!clipped && f.clipped) {
-    ::SetWindowRgn(f.hwnd, nullptr, TRUE);
-  }
-  f.clipped = clipped;
+  nv::win_child::place_hwnd(f.hwnd, f.placement, r.x, r.y, r.right(), r.bottom(), shown.x, shown.y, shown.right(),
+                            shown.bottom(), shown.empty(), shown == r, frame.visible && frame.opacity > 0.0f, scale);
 }
 
 void WinTextInputComponent::flush_controlled_change(uint32_t id, HWND control) {

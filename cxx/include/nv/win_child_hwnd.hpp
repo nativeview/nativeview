@@ -1,0 +1,75 @@
+// Shared header-only Win32 child-HWND DPI scaling, focus, and clipped placement helpers for
+// desktop `WinNativeViewComponent` leaves (e.g. `text-input/windows`, `button/windows`).
+#pragma once
+
+#if defined(_WIN32)
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cmath>
+
+namespace nv::win_child {
+
+/// Tracks last-applied Win32 child-HWND bounds and clip region to avoid redundant `SetWindowPos`
+/// / `SetWindowRgn` calls across frames.
+struct PlacementState {
+  bool visible = false;
+  bool clipped = false;
+  RECT placed{};
+  RECT region{};
+
+  void reset() noexcept {
+    visible = false;
+    clipped = false;
+    placed = RECT{};
+    region = RECT{};
+  }
+};
+
+[[nodiscard]] inline LONG dip_to_px(float dip, float scale) noexcept {
+  const float v = std::round(dip * scale);
+  return std::isfinite(v) ? static_cast<LONG>(std::clamp(v, -1.0e6f, 1.0e6f)) : 0;
+}
+
+[[nodiscard]] inline bool focus_hwnd(void* raw_hwnd) noexcept {
+  auto* hwnd = static_cast<HWND>(raw_hwnd);
+  if (hwnd != nullptr && ::IsWindow(hwnd)) {
+    ::SetFocus(hwnd);
+    return true;
+  }
+  return false;
+}
+
+/// Positions, shows/hides, and clips a Win32 child `HWND` to its painted frame rect and visible
+/// clip rect (`shown`), updating `state` in place.
+inline void place_hwnd(HWND hwnd, PlacementState& state, float rx, float ry, float rright, float rbottom, float sx,
+                       float sy, float sright, float sbottom, bool shown_empty, bool same_as_rect, bool visible,
+                       float scale) noexcept {
+  const RECT placed{dip_to_px(rx, scale), dip_to_px(ry, scale), dip_to_px(rright, scale), dip_to_px(rbottom, scale)};
+  if (visible != state.visible || !::EqualRect(&placed, &state.placed)) {
+    const int pw = std::max<int>(0, static_cast<int>(placed.right - placed.left));
+    const int ph = std::max<int>(0, static_cast<int>(placed.bottom - placed.top));
+    ::SetWindowPos(hwnd, nullptr, placed.left, placed.top, pw, ph,
+                   SWP_NOZORDER | SWP_NOACTIVATE | (visible ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+    state.placed = placed;
+    state.visible = visible;
+  }
+  const bool clipped = visible && !same_as_rect;
+  const RECT region = shown_empty
+                          ? RECT{0, 0, 0, 0}
+                          : RECT{dip_to_px(sx, scale) - placed.left, dip_to_px(sy, scale) - placed.top,
+                                 dip_to_px(sright, scale) - placed.left, dip_to_px(sbottom, scale) - placed.top};
+  if (clipped && (!state.clipped || !::EqualRect(&region, &state.region))) {
+    HRGN rgn = ::CreateRectRgnIndirect(&region);
+    if (rgn != nullptr && ::SetWindowRgn(hwnd, rgn, TRUE) == 0) ::DeleteObject(rgn);
+    state.region = region;
+  } else if (!clipped && state.clipped) {
+    ::SetWindowRgn(hwnd, nullptr, TRUE);
+  }
+  state.clipped = clipped;
+}
+
+}  // namespace nv::win_child
+
+#endif  // defined(_WIN32)

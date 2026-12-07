@@ -8,6 +8,7 @@
 #include <nv/text_input/controlled.hpp>
 #include <nv/text_input/nv_text_input_tables.generated.h>
 #include <nv/text_input/state.hpp>
+#include <nv/win_child_hwnd.hpp>
 
 #include <atomic>
 #include <cstdint>
@@ -51,10 +52,7 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
     bool props_synced = false;
     bool multiline = false;
     bool secure = false;
-    bool visible = false;
-    bool clipped = false;
-    RECT placed{};
-    RECT region{};
+    nv::win_child::PlacementState placement;
 #endif
   };
 
@@ -105,7 +103,6 @@ class WinTextInputComponent final : public nv::win::WinNativeViewComponent, publ
   [[nodiscard]] uint32_t node_of(HWND control) const noexcept;
   void create_hwnd(uint32_t node_id, Field& f, bool multiline, bool secure);
   void update_hwnd(Field& f, const nv::win::WinNodeVisual& v, const nv::win::PaintFrame& frame, float scale);
-  void place_hwnd(Field& f, const nv::win::PaintFrame& frame, float scale);
   void flush_controlled_change(uint32_t id, HWND control);
   bool on_command(WPARAM wparam, LPARAM lparam);
   HBRUSH on_ctl_color(HDC dc, HWND control);
