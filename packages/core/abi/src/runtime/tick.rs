@@ -12,7 +12,7 @@ use crate::ffi::NvBufferSlice;
 use crate::id::NodeId;
 use crate::table::NvTableView;
 
-use super::{NvLayoutRect, NvNodeRow};
+use super::{NvLayoutRect, NvNodeRow, NvScrollOffset};
 
 abi_consts! {
     pub(super) const TICK_CONSTS;
@@ -36,15 +36,36 @@ abi_consts! {
     pub const NV_OVERRIDE_OPACITY: u32 = 1 << 3;
     /// `NvPublishOverride::mask`: override `Typography::color`.
     pub const NV_OVERRIDE_TEXT_COLOR: u32 = 1 << 4;
-    /// `NvPublishOverride::mask`: override `Transform` (`Transform2D`).
+    /// `NvPublishOverride::mask`: override all 7 `Transform` (`Transform2D`) channels.
     pub const NV_OVERRIDE_TRANSFORM: u32 = 1 << 5;
     /// `NvPublishOverride::mask`: override published layout rect `(x, y, width, height)` without
     /// mutating `NodeStore` or running per-frame layout.
     pub const NV_OVERRIDE_RECT: u32 = 1 << 6;
+    /// `NvPublishOverride::mask`: override only `Transform::translate_x` (preserving cascaded/authored other channels).
+    pub const NV_OVERRIDE_TRANSLATE_X: u32 = 1 << 7;
+    /// `NvPublishOverride::mask`: override only `Transform::translate_y` (preserving cascaded/authored other channels).
+    pub const NV_OVERRIDE_TRANSLATE_Y: u32 = 1 << 8;
+    /// `NvPublishOverride::mask`: override only `Transform::scale_x` (preserving cascaded/authored other channels).
+    pub const NV_OVERRIDE_SCALE_X: u32 = 1 << 9;
+    /// `NvPublishOverride::mask`: override only `Transform::scale_y` (preserving cascaded/authored other channels).
+    pub const NV_OVERRIDE_SCALE_Y: u32 = 1 << 10;
+    /// `NvPublishOverride::mask`: override only `Transform::rotate_deg` (preserving cascaded/authored other channels).
+    pub const NV_OVERRIDE_ROTATE_DEG: u32 = 1 << 11;
     /// `NvPublishOverride::mask`: bitmask of every `Visual` override channel.
     pub const NV_OVERRIDE_VISUAL_MASK: u32 = 0x0F;
+    /// `NvPublishOverride::mask`: bitmask of fine-grained per-channel `Transform` overrides.
+    pub const NV_OVERRIDE_TRANSFORM_CHANNELS_MASK: u32 = 0x0F80;
+    /// `NvPublishOverride::mask`: bitmask matching either full `NV_OVERRIDE_TRANSFORM` or any per-channel transform bit.
+    pub const NV_OVERRIDE_TRANSFORM_ANY_MASK: u32 = 0x0FA0;
     /// `NvPublishOverride::mask`: bitmask of every defined override channel.
-    pub const NV_OVERRIDE_ALL_MASK: u32 = 0x7F;
+    pub const NV_OVERRIDE_ALL_MASK: u32 = 0x0FFF;
+
+    /// `NvScrollContainer::flags`: scroll container permits horizontal scrolling (post-cascade).
+    pub const NV_SCROLL_CONTAINER_ALLOW_X: u32 = 1 << 0;
+    /// `NvScrollContainer::flags`: scroll container permits vertical scrolling (post-cascade).
+    pub const NV_SCROLL_CONTAINER_ALLOW_Y: u32 = 1 << 1;
+    /// `NvScrollContainer::flags`: scroll container uses right-to-left horizontal scroll coordinates (`[-max_x, 0]`).
+    pub const NV_SCROLL_CONTAINER_RTL: u32 = 1 << 2;
 
     /// `NvTickHookLayoutFn::flags`: layout notification came solely from a scroll-triggered
     /// in-tree anchor update; hooks should shift geometry synchronously without launching new
@@ -222,6 +243,64 @@ abi_callbacks! {
 
     /// Void lifecycle callback (`on_scene_reset` / `destroy`) on a C-ABI tick hook.
     pub type NvTickHookVoidFn = unsafe extern "C" fn(ctx: *mut c_void);
+
+    /// Delivers sorted logical scroll offsets (`scroll_offsets[0..scroll_count]`) and cascaded
+    /// visible scroll-container geometry (`containers[0..container_count]`, sorted by `node_id`)
+    /// to a C-ABI tick hook immediately before `collect_publish_overrides` without running layout.
+    pub type NvTickHookScrollFn = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        scroll_offsets: *const NvScrollOffset,
+        scroll_count: u32,
+        containers: *const NvScrollContainer,
+        container_count: u32,
+        out_next_ms: *mut u32,
+    ) -> u32;
+}
+
+/// 24-byte cascaded scroll-container descriptor handed to [`NvTickHookVtable::on_scroll`] and
+/// `FrameTickHook::on_scroll` (sorted ascending by `node_id`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, NvAbi)]
+#[nativeview_abi(size = 24)]
+pub struct NvScrollContainer {
+    /// Scroll container `NodeId`.
+    #[nativeview_abi(offset = 0)]
+    pub node_id: NodeId,
+    /// Bitmask of `NV_SCROLL_CONTAINER_*` (`ALLOW_X`, `ALLOW_Y`, `RTL`).
+    #[nativeview_abi(offset = 4)]
+    pub flags: u32,
+    /// Total scrollable content width in logical px (post-cascade, RTL-aware, virtualized).
+    #[nativeview_abi(offset = 8)]
+    pub content_width: f32,
+    /// Total scrollable content height in logical px (post-cascade, virtualized).
+    #[nativeview_abi(offset = 12)]
+    pub content_height: f32,
+    /// Cascaded border width in logical px (subtracted from border-box to obtain the padding-box scrollport).
+    #[nativeview_abi(offset = 16)]
+    pub border_width: f32,
+    /// Optional virtualized top spacer offset (`Scroll::virtual_top_spacer`, `0.0` when absent).
+    #[nativeview_abi(offset = 20)]
+    pub virtual_top_spacer: f32,
+}
+
+impl NvScrollContainer {
+    /// Returns `true` when this container allows scrolling on the horizontal (inline) axis.
+    #[inline]
+    pub const fn allow_x(self) -> bool {
+        (self.flags & NV_SCROLL_CONTAINER_ALLOW_X) != 0
+    }
+
+    /// Returns `true` when this container allows scrolling on the vertical (block) axis.
+    #[inline]
+    pub const fn allow_y(self) -> bool {
+        (self.flags & NV_SCROLL_CONTAINER_ALLOW_Y) != 0
+    }
+
+    /// Returns `true` when this container resolves horizontal scroll offsets in RTL (`[-max_x, 0.0]`).
+    #[inline]
+    pub const fn is_rtl(self) -> bool {
+        (self.flags & NV_SCROLL_CONTAINER_RTL) != 0
+    }
 }
 
 /// Borrowed view of committed authored store tables and change slices handed to
@@ -274,7 +353,7 @@ pub struct NvCommitView {
 /// Module-free C-ABI `FrameTickHook` vtable registered via [`super::NvRuntimeApi::add_tick_hook`].
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NvAbi)]
-#[nativeview_abi(size_64 = 88)]
+#[nativeview_abi(size_64 = 96)]
 pub struct NvTickHookVtable {
     /// Must equal `sizeof(NvTickHookVtable)`.
     #[nativeview_abi(offset64 = 0)]
@@ -312,6 +391,9 @@ pub struct NvTickHookVtable {
     /// Optional post-layout observer invoked after layout and before `collect_publish_overrides`.
     #[nativeview_abi(offset64 = 80)]
     pub on_layout: Option<NvTickHookLayoutFn>,
+    /// Optional scroll-offset and scroll-container observer invoked before `collect_publish_overrides`.
+    #[nativeview_abi(offset64 = 88)]
+    pub on_scroll: Option<NvTickHookScrollFn>,
 }
 
 const _: () = {
@@ -332,6 +414,15 @@ const _: () = {
     assert!(offset_of!(NvPublishOverride, rect_x) == 56);
     assert!(offset_of!(NvPublishOverride, rect_height) == 68);
 
+    assert!(size_of::<NvScrollContainer>() == 24);
+    assert!(align_of::<NvScrollContainer>() == 4);
+    assert!(offset_of!(NvScrollContainer, node_id) == 0);
+    assert!(offset_of!(NvScrollContainer, flags) == 4);
+    assert!(offset_of!(NvScrollContainer, content_width) == 8);
+    assert!(offset_of!(NvScrollContainer, content_height) == 12);
+    assert!(offset_of!(NvScrollContainer, border_width) == 16);
+    assert!(offset_of!(NvScrollContainer, virtual_top_spacer) == 20);
+
     assert!(size_of::<NvCommitView>() == 24 + 7 * size_of::<*const u8>());
-    assert!(size_of::<NvTickHookVtable>() == 8 + 10 * size_of::<*const u8>());
+    assert!(size_of::<NvTickHookVtable>() == 8 + 11 * size_of::<*const u8>());
 };

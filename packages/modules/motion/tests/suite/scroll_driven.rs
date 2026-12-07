@@ -646,6 +646,8 @@ fn scroll_driven_steady_state_ticks_and_evaluator_allocate_zero() {
         content_width: 400.0,
         content_height: 1000.0,
         virtual_top_spacer: 0.0,
+        border_width: 0.0,
+        is_rtl: false,
     };
     let subj = ScrollSubjectGeometry { x: 0.0, y: 0.0, width: 400.0, height: 1000.0 };
     let (_, eval_allocs) = count_allocs(|| {

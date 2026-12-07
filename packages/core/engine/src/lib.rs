@@ -128,7 +128,9 @@ pub use ext::frame::{
     FrameTickHook, FrameTickRegistry, FrameWaker, NodePublishOverride, ScenePublishOverrides,
     SlotWaker, TickDemand, TickHookId, TickPriority, WallClock, OVERRIDE_BACKGROUND,
     OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_RECT,
-    OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSFORM, OVERRIDE_VISUAL_MASK,
+    OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_TEXT_COLOR,
+    OVERRIDE_TRANSFORM, OVERRIDE_TRANSFORM_ANY_MASK, OVERRIDE_TRANSFORM_CHANNELS_MASK,
+    OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y, OVERRIDE_VISUAL_MASK,
 };
 pub use ext::vsync::{
     interval_us_from_millihertz, sanitize_refresh_rate_millihertz, FrameRateHint,

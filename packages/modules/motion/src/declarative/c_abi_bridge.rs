@@ -6,7 +6,8 @@ use core::ffi::c_void;
 
 use nativeview_abi::{
     NvCommitView, NvEmitPublishOverrideFn, NvEmitSettledOverrideFn, NvPublishOverride,
-    NV_SETTLED_RECT, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
+    NvScrollContainer, NvScrollOffset, NV_SETTLED_RECT, NV_SETTLED_TRANSFORM,
+    NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
 use nativeview_engine::{NodePublishOverride, TickDemand};
 
@@ -30,11 +31,45 @@ impl DeclarativeMotionTickHook {
             typography_detached: src.typography_detached(),
             responsive_detached: src.responsive_detached(),
         };
-        self.sync_commit_changes(&src, delta)
+        let demand = self.sync_commit_changes(&src, delta);
+        if !self.scroll_driven_slots.is_empty() {
+            src.copy_parents_into(&mut self.cached_parents);
+            self.refresh_all_scroll_specs(&src);
+        }
+        demand
+    }
+
+    /// C-ABI `on_scroll` entry point backed by borrowed `NvScrollOffset` and `NvScrollContainer`
+    /// slices (0-alloc once warm).
+    ///
+    /// # Safety
+    /// When `scroll_count > 0`, `scroll_offsets` must be valid for `scroll_count` entries; when
+    /// `container_count > 0`, `containers` must be valid for `container_count` entries.
+    pub(crate) unsafe fn on_scroll_view(
+        &mut self,
+        scroll_offsets: *const NvScrollOffset,
+        scroll_count: u32,
+        containers: *const NvScrollContainer,
+        container_count: u32,
+    ) -> TickDemand {
+        let offsets = if scroll_offsets.is_null() || scroll_count == 0 {
+            &[]
+        } else {
+            // SAFETY: Caller guarantees `scroll_offsets` is valid for `scroll_count` entries.
+            unsafe { core::slice::from_raw_parts(scroll_offsets, scroll_count as usize) }
+        };
+        let conts = if containers.is_null() || container_count == 0 {
+            &[]
+        } else {
+            // SAFETY: Caller guarantees `containers` is valid for `container_count` entries.
+            unsafe { core::slice::from_raw_parts(containers, container_count as usize) }
+        };
+        self.sync_scroll_offsets_cached_parents(offsets, conts)
     }
 
     /// C-ABI `tick` entry point: advances active animation slots without needing a `NodeStore`.
     pub(crate) fn tick_detached(&mut self, dt_s: f32) -> TickDemand {
+        self.sync_pending_reduced_motion();
         self.step_active_slots(dt_s, |_| true)
     }
 
@@ -52,7 +87,7 @@ impl DeclarativeMotionTickHook {
         let emit_one = |ov: NodePublishOverride| {
             let raw = NvPublishOverride {
                 node_id: ov.node,
-                mask: u32::from(ov.mask),
+                mask: ov.mask,
                 background: ov.background.to_u32(),
                 border_color: ov.border_color.to_u32(),
                 border_radius: ov.border_radius,

@@ -159,13 +159,24 @@ impl ScrollTimelineSource {
                 start_inset,
                 end_inset,
             } => {
-                let (offset, content, viewport) = if horizontal {
-                    (container.scroll_x, container.content_width, container.viewport_width)
+                let (offset, content, viewport, is_rtl) = if horizontal {
+                    (
+                        container.scroll_x,
+                        container.content_width,
+                        container.viewport_width,
+                        container.is_rtl,
+                    )
                 } else {
-                    (container.scroll_y, container.content_height, container.viewport_height)
+                    (
+                        container.scroll_y,
+                        container.content_height,
+                        container.viewport_height,
+                        false,
+                    )
                 };
                 if start_inset == 0.0 && end_inset == 0.0 {
-                    return ScrollTimeline::FULL.progress(offset, content, viewport);
+                    return ScrollTimeline::FULL
+                        .progress_with_direction(offset, content, viewport, is_rtl);
                 }
                 let max_scroll = f64::from(content) - f64::from(viewport);
                 if !max_scroll.is_finite() || max_scroll <= 1e-6 {
@@ -173,9 +184,13 @@ impl ScrollTimelineSource {
                 }
                 let s_in = if start_inset.is_finite() { f64::from(start_inset) } else { 0.0 };
                 let e_in = if end_inset.is_finite() { f64::from(end_inset) } else { 0.0 };
+                if s_in + e_in > max_scroll + 1e-6 {
+                    return 0.0;
+                }
                 let start_frac = (s_in / max_scroll).clamp(0.0, 1.0) as f32;
                 let end_frac = (1.0 - e_in / max_scroll).clamp(0.0, 1.0) as f32;
-                ScrollTimeline::new(start_frac, end_frac).progress(offset, content, viewport)
+                ScrollTimeline::new(start_frac, end_frac)
+                    .progress_with_direction(offset, content, viewport, is_rtl)
             }
             Self::View {
                 horizontal,
@@ -183,19 +198,32 @@ impl ScrollTimelineSource {
                 start_inset,
                 end_inset,
             } => {
-                let (subject_start, subject_size, offset, viewport) = if horizontal {
-                    (
-                        subject.x - container.viewport_x,
-                        subject.width,
-                        container.scroll_x,
-                        container.viewport_width,
-                    )
+                let bw = if container.border_width.is_finite() && container.border_width > 0.0 {
+                    container.border_width
                 } else {
+                    0.0
+                };
+                let (subject_start, subject_size, offset, viewport) = if horizontal {
+                    let vp_x = container.viewport_x + bw;
+                    let vp_w = (container.viewport_width - 2.0 * bw).max(0.0);
+                    if container.is_rtl {
+                        (
+                            (vp_x + vp_w) - (subject.x + subject.width),
+                            subject.width,
+                            -container.scroll_x,
+                            vp_w,
+                        )
+                    } else {
+                        (subject.x - vp_x, subject.width, container.scroll_x, vp_w)
+                    }
+                } else {
+                    let vp_y = container.viewport_y + bw;
+                    let vp_h = (container.viewport_height - 2.0 * bw).max(0.0);
                     (
-                        (subject.y - container.viewport_y) + container.virtual_top_spacer,
+                        (subject.y - vp_y) + container.virtual_top_spacer,
                         subject.height,
                         container.scroll_y,
-                        container.viewport_height,
+                        vp_h,
                     )
                 };
                 ViewTimeline::new(range)

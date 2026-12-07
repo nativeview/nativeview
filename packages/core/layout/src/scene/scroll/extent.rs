@@ -1,12 +1,15 @@
 //! Scroll content extents: the union of a scroll container's in-flow box children (flattening
 //! `display: contents`) and its virtualized totals.
 
-use nativeview_abi::ColorRgba;
+use nativeview_abi::{
+    ColorRgba, NvScrollContainer, NV_SCROLL_CONTAINER_ALLOW_X, NV_SCROLL_CONTAINER_ALLOW_Y,
+    NV_SCROLL_CONTAINER_RTL,
+};
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::{Display, Scroll, Scrollbars};
+use nativeview_tables::tables::{Display, Scroll, Scrollbars, Visual};
 
-use crate::MAX_TREE_DEPTH;
+use crate::{LaidOutScene, StoreLayoutEngine, MAX_TREE_DEPTH};
 
 /// Computes `(content_width, content_height)` for a scroll container node.
 /// `display_of` is the cascaded `display` (`@media` / `@container` / state rules), so children a
@@ -53,6 +56,58 @@ pub(crate) fn compute_scroll_content_size_rtl(
         extent.max_w
     };
     Some((cw.max(0.0), extent.max_h.max(0.0)))
+}
+
+impl<L: StoreLayoutEngine> LaidOutScene<L> {
+    /// Returns the cascaded [`NvScrollContainer`] snapshot for `id` (`None` when `id` is not a
+    /// live, visible scroll container on either axis). Single source shared by `SurfaceRuntime`
+    /// and `SkiaBackend`.
+    pub fn scroll_container_state(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+    ) -> Option<NvScrollContainer> {
+        if !store.is_live(id) {
+            return None;
+        }
+        let cascade = self.style_cascade();
+        let (allow_x, allow_y) = cascade.scroll_axes_allow(store, id);
+        if !(allow_x || allow_y) {
+            return None;
+        }
+        let (content_width, content_height) = self.scroll_content_size(store, id)?;
+        let is_rtl = cascade.is_rtl(store, id);
+        let mut bw = store.try_row::<Visual>(id).map_or(0.0, |v| v.border_width());
+        cascade.visit(store, id, |_, pv| {
+            if let Some(v) = pv.get_prop(Visual::BORDER_WIDTH) {
+                bw = v;
+            }
+        });
+        let border_width = if bw.is_finite() && bw > 0.0 { bw } else { 0.0 };
+        let virtual_top_spacer = store
+            .try_row::<Scroll>(id)
+            .and_then(|s| s.virtual_top_spacer())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(0.0);
+        let mut flags = 0u32;
+        if allow_x {
+            flags |= NV_SCROLL_CONTAINER_ALLOW_X;
+        }
+        if allow_y {
+            flags |= NV_SCROLL_CONTAINER_ALLOW_Y;
+        }
+        if is_rtl {
+            flags |= NV_SCROLL_CONTAINER_RTL;
+        }
+        Some(NvScrollContainer {
+            node_id: id,
+            flags,
+            content_width,
+            content_height,
+            border_width,
+            virtual_top_spacer,
+        })
+    }
 }
 
 /// Running union of box children, relative to the scroll container's origin.

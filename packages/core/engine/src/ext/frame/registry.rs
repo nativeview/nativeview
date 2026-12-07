@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
-use nativeview_abi::{NvLayoutRect, NvScrollOffset};
+use nativeview_abi::{NvLayoutRect, NvScrollContainer, NvScrollOffset};
 use nativeview_store::{ChangeSet, NodeStore, Transaction};
 
 use super::slots::{HookSlot, MonotonicMs, OverflowState, SlotBitMask};
@@ -541,17 +541,12 @@ impl FrameTickRegistry {
         self.notify_all_sticky(now_ms, |h| h.on_layout(store, rects, box_kinds, flags));
     }
 
-    /// Notifies every live hook of the surface's current logical scroll offsets (sorted ascending
-    /// by `node_id`) immediately before `collect_publish_overrides`, merging any resulting demand
-    /// sticky into the schedule (0-alloc).
+    /// Notifies every live hook of the surface's current logical scroll offsets and cascaded
+    /// scroll containers (both sorted ascending by `node_id`) immediately before
+    /// `collect_publish_overrides`, merging any resulting demand sticky into the schedule (0-alloc).
     #[inline]
-    pub fn notify_scroll(
-        &mut self,
-        store: &NodeStore,
-        scroll_offsets: &[NvScrollOffset],
-        now_ms: u64,
-    ) {
-        self.notify_all_sticky(now_ms, |h| h.on_scroll(store, scroll_offsets));
+    pub fn notify_scroll(&mut self, store: &NodeStore, scroll_offsets: &[NvScrollOffset], scroll_containers: &[NvScrollContainer], now_ms: u64) {
+        self.notify_all_sticky(now_ms, |h| h.on_scroll(store, scroll_offsets, scroll_containers));
     }
 
     /// Returns `true` if any live hook is due at `now_ms` (O(1) fast path when idle or waiting

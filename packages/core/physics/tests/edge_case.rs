@@ -298,6 +298,24 @@ fn scroll_and_view_timelines_match_css_scroll_driven_ranges_and_edge_cases() {
     assert_eq!(inv.progress(0.0, 1200.0, 400.0), 1.0);
     assert_eq!(inv.progress(800.0, 1200.0, 400.0), 0.0);
 
+    // Inverted insets (`start_fraction > end_fraction`) must return 0.0 and never jump early to 1.0.
+    let inverted_range = ScrollTimeline::new(0.7, 0.5);
+    assert_eq!(inverted_range.progress(0.0, 1200.0, 400.0), 0.0);
+    assert_eq!(inverted_range.progress(450.0, 1200.0, 400.0), 0.0);
+    assert_eq!(inverted_range.progress(800.0, 1200.0, 400.0), 0.0);
+    // Degenerate zero-width range compares against `start_fraction`.
+    let step_range = ScrollTimeline::new(0.5, 0.5);
+    assert_eq!(step_range.progress(399.0, 1200.0, 400.0), 0.0);
+    assert_eq!(step_range.progress(400.0, 1200.0, 400.0), 1.0);
+
+    // RTL horizontal scroll offsets run from 0.0 (inline-start / right) down to -max_scroll (inline-end / left).
+    assert_eq!(full.progress_rtl(0.0, 1200.0, 400.0), 0.0);
+    assert_eq!(full.progress_rtl(50.0, 1200.0, 400.0), 0.0, "RTL positive overscroll clamps to 0");
+    assert!((full.progress_rtl(-400.0, 1200.0, 400.0) - 0.5).abs() < 1e-6);
+    assert_eq!(full.progress_rtl(-800.0, 1200.0, 400.0), 1.0);
+    assert_eq!(full.progress_rtl(-950.0, 1200.0, 400.0), 1.0);
+    assert!((sub.progress_rtl(-400.0, 1200.0, 400.0) - 0.5).abs() < 1e-6);
+
     // ViewTimeline: subject [500, 700] (size 200) inside viewport of size 500.
     // Cover: enters at scroll 0 (500 - 500), exits at scroll 700 -> span 700.
     let cover = ViewTimeline::new(ViewTimelineRange::Cover);

@@ -51,6 +51,32 @@ impl ScrollTimeline {
     /// Returns `0.0` when the container cannot scroll (`content_extent <= viewport_extent`) or
     /// any extent is non-finite.
     pub fn progress(&self, scroll_offset: f32, content_extent: f32, viewport_extent: f32) -> f32 {
+        self.progress_with_direction(scroll_offset, content_extent, viewport_extent, false)
+    }
+
+    /// Evaluates clamped timeline progress in `0.0..=1.0` for an RTL horizontal scroll container
+    /// whose logical scroll offset runs from `0.0` (inline-start / right edge) down to
+    /// `-max_scroll` (inline-end / left edge).
+    #[inline]
+    pub fn progress_rtl(
+        &self,
+        scroll_offset: f32,
+        content_extent: f32,
+        viewport_extent: f32,
+    ) -> f32 {
+        self.progress_with_direction(scroll_offset, content_extent, viewport_extent, true)
+    }
+
+    /// Evaluates clamped timeline progress in `0.0..=1.0` with explicit writing direction:
+    /// when `is_rtl` is `true`, logical scroll offset runs in `[-max_scroll, 0.0]`; otherwise
+    /// in `[0.0, max_scroll]`.
+    pub fn progress_with_direction(
+        &self,
+        scroll_offset: f32,
+        content_extent: f32,
+        viewport_extent: f32,
+        is_rtl: bool,
+    ) -> f32 {
         if !scroll_offset.is_finite()
             || !content_extent.is_finite()
             || !viewport_extent.is_finite()
@@ -61,7 +87,12 @@ impl ScrollTimeline {
         if max_scroll <= 1e-6 {
             return 0.0;
         }
-        let raw = ((scroll_offset as f64) / max_scroll).clamp(0.0, 1.0);
+        let directed_offset = if is_rtl {
+            -(scroll_offset as f64)
+        } else {
+            scroll_offset as f64
+        };
+        let raw = (directed_offset / max_scroll).clamp(0.0, 1.0);
         let directed = if self.inverted { 1.0 - raw } else { raw };
         remap_unit(directed, self.start_fraction as f64, self.end_fraction as f64)
     }
@@ -262,9 +293,12 @@ pub fn evaluate_keyframes(stops: &[KeyframeStop], progress: f32) -> f32 {
 fn remap_unit(v: f64, start: f64, end: f64) -> f32 {
     let lo = if start.is_finite() { start.clamp(0.0, 1.0) } else { 0.0 };
     let hi = if end.is_finite() { end.clamp(0.0, 1.0) } else { 1.0 };
+    if hi < lo - 1e-6 {
+        return 0.0;
+    }
     let span = hi - lo;
     if span <= 1e-6 {
-        return if v >= hi { 1.0 } else { 0.0 };
+        return if v >= lo { 1.0 } else { 0.0 };
     }
     (((v - lo) / span).clamp(0.0, 1.0)) as f32
 }

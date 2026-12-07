@@ -260,6 +260,8 @@ impl DeclarativeMotionTickHook {
         let r_slice = unsafe { core::slice::from_raw_parts(rects, len) };
         // SAFETY: Caller guarantees both slabs remain readable for `len` entries during this call.
         let k_slice = unsafe { core::slice::from_raw_parts(box_kinds, len) };
-        self.sync_layout_rects(r_slice, k_slice, flags)
+        let demand = self.sync_layout_rects(r_slice, k_slice, flags);
+        self.cache_scroll_layout(r_slice, k_slice);
+        demand
     }
 }

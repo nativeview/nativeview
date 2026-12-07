@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex};
 use nativeview_abi::{ColorRgba, NodeId, NvLayoutRect};
 use nativeview_engine::{
     NodePublishOverride, SlotWaker, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR,
-    OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_RECT, OVERRIDE_TEXT_COLOR,
-    OVERRIDE_TRANSFORM,
+    OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_RECT, OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X,
+    OVERRIDE_SCALE_Y, OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSFORM, OVERRIDE_TRANSLATE_X,
+    OVERRIDE_TRANSLATE_Y,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -250,8 +251,7 @@ pub(super) struct NodeMotionState {
     pub(super) scroll_scrollers_valid: bool,
     pub(super) scroll_v_scroller: Option<NodeId>,
     pub(super) scroll_h_scroller: Option<NodeId>,
-    pub(super) scroll_full: ScrollDrivenValues,
-    pub(super) scroll_reduced: ScrollDrivenValues,
+    pub(super) scroll_spec_words: Vec<u32>,
     pub(super) scroll_active: ScrollDrivenValues,
 }
 
@@ -288,8 +288,7 @@ impl NodeMotionState {
             scroll_scrollers_valid: false,
             scroll_v_scroller: None,
             scroll_h_scroller: None,
-            scroll_full: ScrollDrivenValues::default(),
-            scroll_reduced: ScrollDrivenValues::default(),
+            scroll_spec_words: Vec::new(),
             scroll_active: ScrollDrivenValues::default(),
         }
     }
@@ -442,13 +441,30 @@ impl NodeMotionState {
             ov.mask |= OVERRIDE_BORDER_RADIUS;
         }
         if s.has_transform() {
-            let base = if (ov.mask & OVERRIDE_TRANSFORM) != 0 {
-                ov.transform
+            if (ov.mask & OVERRIDE_TRANSFORM) != 0 {
+                ov.transform = s.apply_to_transform(ov.transform);
             } else {
-                self.target_transform
-            };
-            ov.transform = s.apply_to_transform(base);
-            ov.mask |= OVERRIDE_TRANSFORM;
+                if let Some(tx) = s.translate_x {
+                    ov.transform.translate_x = tx;
+                    ov.mask |= OVERRIDE_TRANSLATE_X;
+                }
+                if let Some(ty) = s.translate_y {
+                    ov.transform.translate_y = ty;
+                    ov.mask |= OVERRIDE_TRANSLATE_Y;
+                }
+                if let Some(sx) = s.scale_x {
+                    ov.transform.scale_x = sx;
+                    ov.mask |= OVERRIDE_SCALE_X;
+                }
+                if let Some(sy) = s.scale_y {
+                    ov.transform.scale_y = sy;
+                    ov.mask |= OVERRIDE_SCALE_Y;
+                }
+                if let Some(rot) = s.rotate_deg {
+                    ov.transform.rotate_deg = rot;
+                    ov.mask |= OVERRIDE_ROTATE_DEG;
+                }
+            }
         }
     }
 

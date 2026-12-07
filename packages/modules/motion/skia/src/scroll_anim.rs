@@ -203,6 +203,8 @@ impl ScrollAnimStore {
                 content_width: cw,
                 content_height: ch,
                 virtual_top_spacer: top_spacer,
+                border_width: 0.0,
+                is_rtl: false,
             },
         });
     }

@@ -12,4 +12,5 @@ mod declarative_runtime;
 mod hit_test;
 mod runtime_waker;
 mod scroll_driven;
+mod scroll_driven_parity;
 mod zero_alloc;

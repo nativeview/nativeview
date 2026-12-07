@@ -9,6 +9,7 @@ use nativeview_store::{FlatResource, NodeStore, NvTable};
 use nativeview_tables::tables::{Responsive, Transform, Typography, Visual};
 use nativeview_tables::transform::Transform2D;
 
+use crate::scroll_anim::{ScrollAnimations, ScrollAnimationsView};
 use crate::table::{
     resolve_transition_for, resolve_transition_from_bytes, Motion, TransitionProperty,
     TransitionSpec, Transitions,
@@ -20,6 +21,7 @@ pub(super) trait MotionSource {
     fn is_live(&self, id: NodeId) -> bool;
     fn has_motion(&self, id: NodeId) -> bool;
     fn has_scroll_animations(&self, id: NodeId) -> bool;
+    fn read_scroll_animations_into(&self, id: NodeId, out: &mut Vec<u32>) -> bool;
     fn is_anchored(&self, id: NodeId) -> bool;
     fn read_visual(&self, id: NodeId) -> TrackedVisual;
     fn read_transform(&self, id: NodeId) -> Transform2D;
@@ -41,6 +43,26 @@ impl MotionSource for NodeStore {
     fn has_scroll_animations(&self, id: NodeId) -> bool {
         self.try_row::<Motion>(id)
             .is_some_and(|m| !m.scroll_animations().is_none())
+    }
+
+    fn read_scroll_animations_into(&self, id: NodeId, out: &mut Vec<u32>) -> bool {
+        let Some(row) = self.try_row::<Motion>(id) else {
+            let changed = !out.is_empty();
+            out.clear();
+            return changed;
+        };
+        let Some(specs) = self.resource::<ScrollAnimations>(row.scroll_animations()) else {
+            let changed = !out.is_empty();
+            out.clear();
+            return changed;
+        };
+        let words = specs.words();
+        if out.as_slice() == words {
+            return false;
+        }
+        out.clear();
+        out.extend_from_slice(words);
+        true
     }
 
     #[inline]
@@ -214,6 +236,15 @@ impl<'a> CommitViewSource<'a> {
         })
     }
 
+    /// Copies every slot's parent `NodeId` from `commit.rows` into `out` (0 allocs once warm).
+    pub(super) fn copy_parents_into(&self, out: &mut Vec<NodeId>) {
+        out.clear();
+        out.reserve(self.rows.len());
+        for row in self.rows {
+            out.push(NodeId::from_raw(row.parent).unwrap_or(NodeId::NULL));
+        }
+    }
+
     #[inline]
     fn live_row(&self, id: NodeId) -> Option<&'a NvNodeRow> {
         if id.is_null() {
@@ -313,6 +344,57 @@ impl MotionSource for CommitViewSource<'_> {
         };
         self.table_row_words(view, id, Motion::DESC.words())
             .is_some_and(|w| w[Motion::SCROLL_ANIMATIONS.word() as usize] != 0)
+    }
+
+    fn read_scroll_animations_into(&self, id: NodeId, out: &mut Vec<u32>) -> bool {
+        let Some(view) = self.motion else {
+            let changed = !out.is_empty();
+            out.clear();
+            return changed;
+        };
+        let Some(w) = self.table_row_words(view, id, Motion::DESC.words()) else {
+            let changed = !out.is_empty();
+            out.clear();
+            return changed;
+        };
+        let res_id = w[Motion::SCROLL_ANIMATIONS.word() as usize];
+        if res_id == 0 {
+            let changed = !out.is_empty();
+            out.clear();
+            return changed;
+        }
+        let Some(query) = self.commit.resource_payload else {
+            let changed = !out.is_empty();
+            out.clear();
+            return changed;
+        };
+        let mut kind = 0u64;
+        let mut payload = NvBufferSlice::EMPTY;
+        // SAFETY: `resource_ctx` and `resource_payload` live for the duration of `on_commit`.
+        let rc = unsafe { query(self.commit.resource_ctx, res_id, &raw mut kind, &raw mut payload) };
+        if rc != NvRuntimeStatus::Ok.as_i32()
+            || kind != ScrollAnimations::KIND.0
+            || payload.ptr.is_null()
+            || payload.len == 0
+            || !payload.len.is_multiple_of(4)
+        {
+            let changed = !out.is_empty();
+            out.clear();
+            return changed;
+        }
+        // SAFETY: Runtime guarantees `payload.ptr..payload.len` is readable during `on_commit`.
+        let bytes = unsafe { core::slice::from_raw_parts(payload.ptr, payload.len) };
+        let word_len = bytes.len() / 4;
+        if out.len() == word_len
+            && out
+                .iter()
+                .zip(bytes.as_chunks::<4>().0)
+                .all(|(&prev, &b)| prev == u32::from_le_bytes(b))
+        {
+            return false;
+        }
+        ScrollAnimationsView::copy_validated_bytes_into(bytes, out);
+        true
     }
 
     #[inline]

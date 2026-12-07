@@ -374,6 +374,7 @@ fn c_abi_add_tick_hook_failure_during_scene_busy_never_double_frees_ctx() {
         on_scene_reset: None,
         destroy: Some(count_destroy),
         on_layout: None,
+        on_scroll: None,
     };
     let mut out_id = 0u64;
     // SAFETY: `rt.handle`, `vtable`, and `out_id` satisfy `add_tick_hook`'s ABI; callbacks ignore `ctx`.
@@ -545,6 +546,7 @@ fn c_abi_late_install_extra_demand_schedules_tick_without_demand_callback() {
         on_scene_reset: None,
         destroy: None,
         on_layout: None,
+        on_scroll: None,
     };
     let mut hook_id = 0u64;
     // SAFETY: `rt.handle`, `vtable`, and `out_id` satisfy `add_tick_hook`'s ABI; callbacks ignore `ctx`.

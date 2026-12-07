@@ -7,7 +7,8 @@
 use nativeview_abi::NodeId;
 use nativeview_engine::{
     NodePublishOverride, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS,
-    OVERRIDE_OPACITY,
+    OVERRIDE_OPACITY, OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X, OVERRIDE_SCALE_Y, OVERRIDE_TRANSFORM,
+    OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y,
 };
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StyleCascade};
 use nativeview_store::{prop_written, NodeStore, NvTable, Rgba};
@@ -169,16 +170,40 @@ pub(super) fn patch_visual_motion(row: &mut [u32], entry: &NodePublishOverride) 
 }
 
 /// Layers a motion [`NodePublishOverride`]'s `Transform` fields on top of base + cascade `row`.
+///
+/// When [`OVERRIDE_TRANSFORM`] is set, all 7 transform channels are replaced (full-transform
+/// transitions / exit holds). Otherwise only the channels flagged by `OVERRIDE_TRANSLATE_X..`
+/// `OVERRIDE_ROTATE_DEG` are patched so post-cascade `:hover` / `@media` / `@container` and
+/// authored channels on other axes stay intact.
 #[inline]
 pub(super) fn patch_transform_motion(row: &mut [u32], entry: &NodePublishOverride) {
     let tf = entry.transform;
-    patch_row_prop(row, Transform::TRANSLATE_X, tf.translate_x);
-    patch_row_prop(row, Transform::TRANSLATE_Y, tf.translate_y);
-    patch_row_prop(row, Transform::SCALE_X, tf.scale_x);
-    patch_row_prop(row, Transform::SCALE_Y, tf.scale_y);
-    patch_row_prop(row, Transform::ROTATE_DEG, tf.rotate_deg);
-    patch_row_prop(row, Transform::ORIGIN_X, tf.origin_x);
-    patch_row_prop(row, Transform::ORIGIN_Y, tf.origin_y);
+    let m = entry.mask;
+    if (m & OVERRIDE_TRANSFORM) != 0 {
+        patch_row_prop(row, Transform::TRANSLATE_X, tf.translate_x);
+        patch_row_prop(row, Transform::TRANSLATE_Y, tf.translate_y);
+        patch_row_prop(row, Transform::SCALE_X, tf.scale_x);
+        patch_row_prop(row, Transform::SCALE_Y, tf.scale_y);
+        patch_row_prop(row, Transform::ROTATE_DEG, tf.rotate_deg);
+        patch_row_prop(row, Transform::ORIGIN_X, tf.origin_x);
+        patch_row_prop(row, Transform::ORIGIN_Y, tf.origin_y);
+    } else {
+        if (m & OVERRIDE_TRANSLATE_X) != 0 {
+            patch_row_prop(row, Transform::TRANSLATE_X, tf.translate_x);
+        }
+        if (m & OVERRIDE_TRANSLATE_Y) != 0 {
+            patch_row_prop(row, Transform::TRANSLATE_Y, tf.translate_y);
+        }
+        if (m & OVERRIDE_SCALE_X) != 0 {
+            patch_row_prop(row, Transform::SCALE_X, tf.scale_x);
+        }
+        if (m & OVERRIDE_SCALE_Y) != 0 {
+            patch_row_prop(row, Transform::SCALE_Y, tf.scale_y);
+        }
+        if (m & OVERRIDE_ROTATE_DEG) != 0 {
+            patch_row_prop(row, Transform::ROTATE_DEG, tf.rotate_deg);
+        }
+    }
 }
 
 /// Layers a motion [`NodePublishOverride`]'s `Typography::COLOR` on top of base + cascade `row`.

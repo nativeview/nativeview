@@ -257,6 +257,31 @@ impl<'a> ScrollAnimationsView<'a> {
         self.0
     }
 
+    /// Validates `words` and wraps them in a zero-copy [`ScrollAnimationsView`].
+    #[inline]
+    pub fn from_words(words: &'a [u32]) -> Option<Self> {
+        ScrollAnimations::validate(words).then_some(Self(words))
+    }
+
+    /// Copies little-endian `u32` words from `bytes` into `out` and validates them as
+    /// [`ScrollAnimations`], clearing `out` and returning `false` on malformed bytes.
+    pub fn copy_validated_bytes_into(bytes: &[u8], out: &mut Vec<u32>) -> bool {
+        out.clear();
+        if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
+            return false;
+        }
+        out.reserve(bytes.len() / 4);
+        for &chunk in bytes.as_chunks::<4>().0 {
+            out.push(u32::from_le_bytes(chunk));
+        }
+        if ScrollAnimations::validate(out) {
+            true
+        } else {
+            out.clear();
+            false
+        }
+    }
+
     /// Zero-allocation iterator over every decoded [`ScrollAnimationSpecView`].
     #[inline]
     pub fn iter(self) -> ScrollAnimationsIter<'a> {

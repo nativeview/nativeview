@@ -11,7 +11,7 @@ use nativeview_layout::{
     DynLayoutEngine, FocusMove, FocusTraversalOutcome, FocusTraversalPolicy, FocusTraverseFlags,
 };
 use nativeview_store::{ChangeSet, NodeId, ResourceId};
-use nativeview_tables::tables::{Overflow, Scroll, Visual};
+use nativeview_tables::tables::Scroll;
 
 use crate::app::RuntimeApp;
 use crate::builder::{RuntimeBuilder, RuntimeError};
@@ -491,12 +491,11 @@ impl SurfaceRuntime {
             if !store.is_live(id) {
                 return Err(RuntimeError::NotFound("scroll target node is not live"));
             }
-            let is_scrollable = store.has::<Scroll>(id)
-                || scene.scroll_offsets().contains(node_id)
-                || store.try_row::<Visual>(id).is_some_and(|v| {
-                    matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto)
-                        || matches!(v.overflow_y(), Overflow::Scroll | Overflow::Auto)
-                });
+            let (allow_x, allow_y) = scene.scroll_axes_allow(store, id);
+            let is_scrollable = allow_x
+                || allow_y
+                || store.has::<Scroll>(id)
+                || scene.scroll_offsets().contains(node_id);
             if !is_scrollable {
                 return Err(RuntimeError::NotFound(
                     "target node is not a scroll container",

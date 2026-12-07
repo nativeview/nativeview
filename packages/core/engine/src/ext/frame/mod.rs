@@ -22,15 +22,17 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use nativeview_abi::{
-    NvLayoutRect, NvScrollOffset, NvTickOutcome, NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE,
-    NV_TICK_DEMAND_NEXT_FRAME,
+    NvLayoutRect, NvScrollContainer, NvScrollOffset, NvTickOutcome, NV_TICK_DEMAND_AFTER_MS,
+    NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME,
 };
 use nativeview_store::{ChangeSet, NodeStore, Transaction};
 
 pub use overrides::{
     NodePublishOverride, ScenePublishOverrides, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR,
-    OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_RECT, OVERRIDE_TEXT_COLOR,
-    OVERRIDE_TRANSFORM, OVERRIDE_VISUAL_MASK,
+    OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_RECT, OVERRIDE_ROTATE_DEG, OVERRIDE_SCALE_X,
+    OVERRIDE_SCALE_Y, OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSFORM, OVERRIDE_TRANSFORM_ANY_MASK,
+    OVERRIDE_TRANSFORM_CHANNELS_MASK, OVERRIDE_TRANSLATE_X, OVERRIDE_TRANSLATE_Y,
+    OVERRIDE_VISUAL_MASK,
 };
 pub use registry::FrameTickRegistry;
 
@@ -223,13 +225,14 @@ pub trait FrameTickHook: Send {
     }
 
     /// Scroll-offset notification invoked before [`Self::collect_publish_overrides`] with the
-    /// surface's logical scroll offsets sorted ascending by `node_id` (zero allocations; never
-    /// triggers layout).
+    /// surface's logical scroll offsets and cascaded scroll-container descriptors (both sorted
+    /// ascending by `node_id`; zero allocations; never triggers layout).
     #[inline]
     fn on_scroll(
         &mut self,
         _store: &NodeStore,
         _scroll_offsets: &[NvScrollOffset],
+        _scroll_containers: &[NvScrollContainer],
     ) -> TickDemand {
         TickDemand::Idle
     }

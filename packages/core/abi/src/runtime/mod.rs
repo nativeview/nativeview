@@ -63,14 +63,17 @@ pub use paragraph::{
 };
 pub use tick::{
     NvCommitResourcePayloadFn, NvCommitView, NvEmitPublishOverrideFn, NvEmitSettledOverrideFn,
-    NvPublishOverride, NvTickHookCollectFn, NvTickHookCommitFn, NvTickHookDemandFn,
-    NvTickHookLayoutFn, NvTickHookQueryFn, NvTickHookReducedMotionFn, NvTickHookTickFn,
-    NvTickHookVoidFn, NvTickHookVtable, NvTickOutcome, NV_LAYOUT_FLAG_SCROLL_ONLY,
-    NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR,
-    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_TEXT_COLOR,
-    NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_VISUAL_MASK, NV_SETTLED_RECT, NV_SETTLED_TRANSFORM,
-    NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL, NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE,
-    NV_TICK_DEMAND_NEXT_FRAME,
+    NvPublishOverride, NvScrollContainer, NvTickHookCollectFn, NvTickHookCommitFn,
+    NvTickHookDemandFn, NvTickHookLayoutFn, NvTickHookQueryFn, NvTickHookReducedMotionFn,
+    NvTickHookScrollFn, NvTickHookTickFn, NvTickHookVoidFn, NvTickHookVtable, NvTickOutcome,
+    NV_LAYOUT_FLAG_SCROLL_ONLY, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_BACKGROUND,
+    NV_OVERRIDE_BORDER_COLOR, NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT,
+    NV_OVERRIDE_ROTATE_DEG, NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR,
+    NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_TRANSFORM_ANY_MASK, NV_OVERRIDE_TRANSFORM_CHANNELS_MASK,
+    NV_OVERRIDE_TRANSLATE_X, NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_VISUAL_MASK,
+    NV_SCROLL_CONTAINER_ALLOW_X, NV_SCROLL_CONTAINER_ALLOW_Y, NV_SCROLL_CONTAINER_RTL,
+    NV_SETTLED_RECT, NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
+    NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE, NV_TICK_DEMAND_NEXT_FRAME,
 };
 pub use vtable::{NvRuntimeApi, NvRuntimeGetInterfaceFn};
 pub use wm::{
@@ -560,6 +563,7 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NvRuntimeMetrics as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvTickOutcome as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvPublishOverride as NvStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NvScrollContainer as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvCommitView as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvTickHookVtable as NvStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NvGestureSettings as NvStructSchema>::SCHEMA),

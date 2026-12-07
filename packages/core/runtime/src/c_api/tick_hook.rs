@@ -6,9 +6,9 @@ use core::ffi::c_void;
 use nativeview_abi::table::NvTableView;
 use nativeview_abi::{
     slab_ptr, ColorRgba, NodeId, NvBufferSlice, NvCommitView, NvLayoutRect, NvNodeRow,
-    NvPublishOverride, NvRuntimeHandle, NvRuntimeStatus, NvTickHookVtable, NvTickOutcome,
-    NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_RECT, NV_SETTLED_RECT, NV_SETTLED_TRANSFORM,
-    NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
+    NvPublishOverride, NvRuntimeHandle, NvRuntimeStatus, NvScrollContainer, NvScrollOffset,
+    NvTickHookVtable, NvTickOutcome, NV_OVERRIDE_ALL_MASK, NV_OVERRIDE_RECT, NV_SETTLED_RECT,
+    NV_SETTLED_TRANSFORM, NV_SETTLED_TYPOGRAPHY, NV_SETTLED_VISUAL,
 };
 use nativeview_engine::{
     FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand, TickHookId, TickPriority,
@@ -61,14 +61,14 @@ unsafe extern "C" fn emit_publish_override(sink_ctx: *mut c_void, ov: *const NvP
     let out = unsafe { &mut *(sink_ctx.cast::<ScenePublishOverrides>()) };
     // SAFETY: Non-null `ov` points to a readable `NvPublishOverride`.
     let raw = unsafe { *ov };
-    let mut mask = (raw.mask & NV_OVERRIDE_ALL_MASK) as u8;
-    let rect_valid = (mask & NV_OVERRIDE_RECT as u8) != 0
+    let mut mask = raw.mask & NV_OVERRIDE_ALL_MASK;
+    let rect_valid = (mask & NV_OVERRIDE_RECT) != 0
         && raw.rect_x.is_finite()
         && raw.rect_y.is_finite()
         && raw.rect_width.is_finite()
         && raw.rect_height.is_finite();
-    if (mask & NV_OVERRIDE_RECT as u8) != 0 && !rect_valid {
-        mask &= !(NV_OVERRIDE_RECT as u8);
+    if (mask & NV_OVERRIDE_RECT) != 0 && !rect_valid {
+        mask &= !NV_OVERRIDE_RECT;
     }
     if raw.node_id.is_null() || mask == 0 {
         return;
@@ -212,6 +212,30 @@ impl FrameTickHook for CAbiTickHook {
                 slab_ptr(box_kinds),
                 cap,
                 flags,
+                &raw mut next_ms,
+            )
+        };
+        demand_from_abi(raw, next_ms)
+    }
+
+    fn on_scroll(
+        &mut self,
+        _store: &NodeStore,
+        scroll_offsets: &[NvScrollOffset],
+        scroll_containers: &[NvScrollContainer],
+    ) -> TickDemand {
+        let Some(f) = self.vtable.on_scroll else {
+            return TickDemand::Idle;
+        };
+        let mut next_ms = 0u32;
+        // SAFETY: `scroll_offsets` and `scroll_containers` live for this synchronous call.
+        let raw = unsafe {
+            f(
+                self.ctx.as_ptr(),
+                slab_ptr(scroll_offsets),
+                scroll_offsets.len() as u32,
+                slab_ptr(scroll_containers),
+                scroll_containers.len() as u32,
                 &raw mut next_ms,
             )
         };

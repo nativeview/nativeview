@@ -7,8 +7,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use nativeview_abi::{
     NvCommitView, NvEmitPublishOverrideFn, NvEmitSettledOverrideFn, NvLayoutRect, NvRuntimeApi,
-    NvRuntimeHandle, NvRuntimeStatus, NvTickHookVtable, NV_RUNTIME_ABI_VERSION,
-    NV_TICK_DEMAND_IDLE,
+    NvRuntimeHandle, NvRuntimeStatus, NvScrollContainer, NvScrollOffset, NvTickHookVtable,
+    NV_RUNTIME_ABI_VERSION, NV_TICK_DEMAND_IDLE,
 };
 use nativeview_engine::{FrameTickHook, TickDemand, TickPriority};
 
@@ -84,6 +84,29 @@ unsafe extern "C" fn hook_on_layout(
         let hook = unsafe { &mut *(ctx.cast::<DeclarativeMotionTickHook>()) };
         // SAFETY: Runtime guarantees `rects` and `box_kinds` cover `node_capacity` entries for this call.
         let demand = unsafe { hook.on_layout_view(rects, box_kinds, node_capacity, flags) };
+        encode_demand(demand, out_next_ms)
+    }))
+    .unwrap_or_else(|_| write_idle_ms(out_next_ms))
+}
+
+unsafe extern "C" fn hook_on_scroll(
+    ctx: *mut c_void,
+    scroll_offsets: *const NvScrollOffset,
+    scroll_count: u32,
+    containers: *const NvScrollContainer,
+    container_count: u32,
+    out_next_ms: *mut u32,
+) -> u32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if ctx.is_null() {
+            return encode_demand(TickDemand::Idle, out_next_ms);
+        }
+        // SAFETY: `ctx` is uniquely owned by the runtime for this synchronous `on_scroll` callback.
+        let hook = unsafe { &mut *(ctx.cast::<DeclarativeMotionTickHook>()) };
+        // SAFETY: Runtime guarantees both slices remain valid for this synchronous call.
+        let demand = unsafe {
+            hook.on_scroll_view(scroll_offsets, scroll_count, containers, container_count)
+        };
         encode_demand(demand, out_next_ms)
     }))
     .unwrap_or_else(|_| write_idle_ms(out_next_ms))
@@ -201,6 +224,7 @@ pub extern "C" fn nv_motion_declarative_hook_vtable() -> NvTickHookVtable {
         on_scene_reset: Some(hook_on_scene_reset),
         destroy: Some(hook_destroy),
         on_layout: Some(hook_on_layout),
+        on_scroll: Some(hook_on_scroll),
     }))
     .unwrap_or(NvTickHookVtable {
         struct_size: size_of::<NvTickHookVtable>() as u32,
@@ -215,6 +239,7 @@ pub extern "C" fn nv_motion_declarative_hook_vtable() -> NvTickHookVtable {
         on_scene_reset: None,
         destroy: None,
         on_layout: None,
+        on_scroll: None,
     })
 }
 

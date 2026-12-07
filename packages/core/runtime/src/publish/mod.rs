@@ -51,6 +51,8 @@ impl SurfaceState {
         self.invalidate_published_view();
         self.override_buffers.reset_cache();
         self.delta.reset();
+        self.published_scroll_containers.clear();
+        self.scroll_containers_epoch = None;
         self.published_facts.reset_derived();
         self.tick_hooks.on_scene_reset();
         if let Some(scene) = self.scene.as_mut() {
@@ -217,6 +219,43 @@ impl SurfaceState {
         true
     }
 
+    /// Rebuilds `published_scroll_containers` when layout, store commit, or cascade epochs moved
+    /// (zero work on steady-state 120 Hz scroll frames; zero heap allocations once warm).
+    pub(crate) fn refresh_scroll_containers(&mut self, store: &NodeStore, force: bool) {
+        let Some(scene) = self.scene.as_ref() else {
+            self.published_scroll_containers.clear();
+            self.scroll_containers_epoch = None;
+            return;
+        };
+        let epochs = (
+            store.commit_epoch(),
+            scene.layout_engine().responsive_epoch(),
+            scene.interaction_epoch(),
+        );
+        if !force && self.scroll_containers_epoch == Some(epochs) {
+            return;
+        }
+        self.published_scroll_containers.clear();
+        let rows = store.node_rows();
+        let kinds = &self.delta.box_kinds;
+        for (idx, row) in rows.iter().enumerate() {
+            if !row.is_live() || row.is_inline() {
+                continue;
+            }
+            if kinds.get(idx).copied() != Some(nativeview_abi::NV_BOX_KIND_BOX) {
+                continue;
+            }
+            if let Some(id) = nativeview_abi::NodeId::try_new(idx as u32, row.generation)
+                && let Some(sc) = scene.scroll_container_state(store, id)
+            {
+                self.published_scroll_containers.push(sc);
+            }
+        }
+        self.published_scroll_containers
+            .sort_unstable_by_key(|c| c.node_id.raw());
+        self.scroll_containers_epoch = Some(epochs);
+    }
+
     /// Synchronizes the published rects, the exact disjoint dirty / moved / removed sets
     /// ([`crate::delta::SceneDelta`]), and `NvTableView`s directly from `store` and `self.scene`
     /// with zero heap allocations once capacities warm.
@@ -229,20 +268,27 @@ impl SurfaceState {
         layout_flags: u32,
         now_ms: Option<u64>,
     ) {
-        let Some(scene) = self.scene.as_mut() else {
+        if self.scene.is_none() {
             self.needs_publish = false;
             return;
-        };
+        }
         let t_pub = Timer::start();
-        self.delta.record(store, changes, scene, laid_out);
         let eff_now_ms = now_ms
             .or_else(|| self.tick_hooks.last_now_ms())
             .unwrap_or(0);
-        if laid_out && !self.tick_hooks.is_empty() {
-            let (rects, box_kinds) = self.delta.prepare_layout_box_kinds(store, scene);
-            self.tick_hooks
-                .notify_layout(store, rects, box_kinds, layout_flags, eff_now_ms);
+        {
+            let scene = self.scene.as_mut().expect("checked scene.is_some()");
+            self.delta.record(store, changes, scene, laid_out);
+            if laid_out && !self.tick_hooks.is_empty() {
+                let (rects, box_kinds) = self.delta.prepare_layout_box_kinds(store, scene);
+                self.tick_hooks
+                    .notify_layout(store, rects, box_kinds, layout_flags, eff_now_ms);
+            }
         }
+        if !self.tick_hooks.is_empty() {
+            self.refresh_scroll_containers(store, laid_out || !changes.is_empty());
+        }
+        let scene = self.scene.as_mut().expect("checked scene.is_some()");
 
         self.published_scroll.clear();
         let scroll = scene.scroll_offsets();
@@ -255,8 +301,12 @@ impl SurfaceState {
         }
         self.published_scroll.sort_unstable_by_key(|s| s.node_id);
         if !self.tick_hooks.is_empty() {
-            self.tick_hooks
-                .notify_scroll(store, &self.published_scroll, eff_now_ms);
+            self.tick_hooks.notify_scroll(
+                store,
+                &self.published_scroll,
+                &self.published_scroll_containers,
+                eff_now_ms,
+            );
         }
         for entry in &mut self.published_scroll {
             if let Some(node_id) = nativeview_abi::NodeId::from_raw(entry.node_id) {

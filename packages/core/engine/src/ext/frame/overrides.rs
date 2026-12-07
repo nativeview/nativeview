@@ -3,27 +3,43 @@
 
 use nativeview_abi::{
     ColorRgba, NodeId, NvLayoutRect, NV_OVERRIDE_BACKGROUND, NV_OVERRIDE_BORDER_COLOR,
-    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_TEXT_COLOR,
-    NV_OVERRIDE_TRANSFORM, NV_OVERRIDE_VISUAL_MASK,
+    NV_OVERRIDE_BORDER_RADIUS, NV_OVERRIDE_OPACITY, NV_OVERRIDE_RECT, NV_OVERRIDE_ROTATE_DEG,
+    NV_OVERRIDE_SCALE_X, NV_OVERRIDE_SCALE_Y, NV_OVERRIDE_TEXT_COLOR, NV_OVERRIDE_TRANSFORM,
+    NV_OVERRIDE_TRANSFORM_ANY_MASK, NV_OVERRIDE_TRANSFORM_CHANNELS_MASK, NV_OVERRIDE_TRANSLATE_X,
+    NV_OVERRIDE_TRANSLATE_Y, NV_OVERRIDE_VISUAL_MASK,
 };
 use nativeview_tables::transform::Transform2D;
 
 /// Override `Visual::background`.
-pub const OVERRIDE_BACKGROUND: u8 = NV_OVERRIDE_BACKGROUND as u8;
+pub const OVERRIDE_BACKGROUND: u32 = NV_OVERRIDE_BACKGROUND;
 /// Override `Visual::border_color`.
-pub const OVERRIDE_BORDER_COLOR: u8 = NV_OVERRIDE_BORDER_COLOR as u8;
+pub const OVERRIDE_BORDER_COLOR: u32 = NV_OVERRIDE_BORDER_COLOR;
 /// Override `Visual::border_radius`.
-pub const OVERRIDE_BORDER_RADIUS: u8 = NV_OVERRIDE_BORDER_RADIUS as u8;
+pub const OVERRIDE_BORDER_RADIUS: u32 = NV_OVERRIDE_BORDER_RADIUS;
 /// Override `Visual::opacity`.
-pub const OVERRIDE_OPACITY: u8 = NV_OVERRIDE_OPACITY as u8;
+pub const OVERRIDE_OPACITY: u32 = NV_OVERRIDE_OPACITY;
 /// Override `Typography::color`.
-pub const OVERRIDE_TEXT_COLOR: u8 = NV_OVERRIDE_TEXT_COLOR as u8;
-/// Override `Transform` (`Transform2D`).
-pub const OVERRIDE_TRANSFORM: u8 = NV_OVERRIDE_TRANSFORM as u8;
+pub const OVERRIDE_TEXT_COLOR: u32 = NV_OVERRIDE_TEXT_COLOR;
+/// Override all 7 `Transform` (`Transform2D`) channels.
+pub const OVERRIDE_TRANSFORM: u32 = NV_OVERRIDE_TRANSFORM;
 /// Override published layout rect `(x, y, width, height)` in `NvSceneView::rects`.
-pub const OVERRIDE_RECT: u8 = NV_OVERRIDE_RECT as u8;
+pub const OVERRIDE_RECT: u32 = NV_OVERRIDE_RECT;
+/// Override only `Transform::translate_x`.
+pub const OVERRIDE_TRANSLATE_X: u32 = NV_OVERRIDE_TRANSLATE_X;
+/// Override only `Transform::translate_y`.
+pub const OVERRIDE_TRANSLATE_Y: u32 = NV_OVERRIDE_TRANSLATE_Y;
+/// Override only `Transform::scale_x`.
+pub const OVERRIDE_SCALE_X: u32 = NV_OVERRIDE_SCALE_X;
+/// Override only `Transform::scale_y`.
+pub const OVERRIDE_SCALE_Y: u32 = NV_OVERRIDE_SCALE_Y;
+/// Override only `Transform::rotate_deg`.
+pub const OVERRIDE_ROTATE_DEG: u32 = NV_OVERRIDE_ROTATE_DEG;
 /// Bitmask of every `Visual` table override channel.
-pub const OVERRIDE_VISUAL_MASK: u8 = NV_OVERRIDE_VISUAL_MASK as u8;
+pub const OVERRIDE_VISUAL_MASK: u32 = NV_OVERRIDE_VISUAL_MASK;
+/// Bitmask of fine-grained per-channel `Transform` overrides.
+pub const OVERRIDE_TRANSFORM_CHANNELS_MASK: u32 = NV_OVERRIDE_TRANSFORM_CHANNELS_MASK;
+/// Bitmask matching either full [`OVERRIDE_TRANSFORM`] or any per-channel transform bit.
+pub const OVERRIDE_TRANSFORM_ANY_MASK: u32 = NV_OVERRIDE_TRANSFORM_ANY_MASK;
 
 /// Per-node publish-time override written into published `NvSceneView` table slabs without
 /// mutating the canonical authored `NodeStore`.
@@ -34,7 +50,7 @@ pub struct NodePublishOverride {
     /// Target node whose published table words are overridden.
     pub node: NodeId,
     /// Bitmask of active channels (`OVERRIDE_*`).
-    pub mask: u8,
+    pub mask: u32,
     /// Override background color when [`OVERRIDE_BACKGROUND`] is set.
     pub background: ColorRgba,
     /// Override border color when [`OVERRIDE_BORDER_COLOR`] is set.
@@ -85,10 +101,10 @@ impl NodePublishOverride {
         (self.mask & OVERRIDE_TEXT_COLOR) != 0
     }
 
-    /// Returns `true` when `Transform` (`Transform2D`) is overridden.
+    /// Returns `true` when `Transform` (`Transform2D`) or any transform channel is overridden.
     #[inline]
     pub const fn has_transform(&self) -> bool {
-        (self.mask & OVERRIDE_TRANSFORM) != 0
+        (self.mask & OVERRIDE_TRANSFORM_ANY_MASK) != 0
     }
 
     /// Returns `true` when the published layout rect `(x, y, width, height)` is overridden.
@@ -164,7 +180,27 @@ impl ScenePublishOverrides {
         let mut out = base;
         for entry in &self.entries {
             if entry.node == id && entry.has_transform() {
-                out = Some(entry.transform);
+                if (entry.mask & OVERRIDE_TRANSFORM) != 0 {
+                    out = Some(entry.transform);
+                } else {
+                    let mut tf = out.unwrap_or(Transform2D::IDENTITY);
+                    if (entry.mask & OVERRIDE_TRANSLATE_X) != 0 {
+                        tf.translate_x = entry.transform.translate_x;
+                    }
+                    if (entry.mask & OVERRIDE_TRANSLATE_Y) != 0 {
+                        tf.translate_y = entry.transform.translate_y;
+                    }
+                    if (entry.mask & OVERRIDE_SCALE_X) != 0 {
+                        tf.scale_x = entry.transform.scale_x;
+                    }
+                    if (entry.mask & OVERRIDE_SCALE_Y) != 0 {
+                        tf.scale_y = entry.transform.scale_y;
+                    }
+                    if (entry.mask & OVERRIDE_ROTATE_DEG) != 0 {
+                        tf.rotate_deg = entry.transform.rotate_deg;
+                    }
+                    out = Some(tf);
+                }
             }
         }
         out

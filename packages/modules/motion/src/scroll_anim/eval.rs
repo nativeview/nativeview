@@ -1,6 +1,7 @@
 //! Shared zero-allocation scroll-driven animation channel evaluator and scroll-container geometry
 //! helpers used by both `DeclarativeMotionTickHook` and `nativeview-motion-skia`.
 
+use nativeview_abi::NvScrollContainer;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{Overflow, Scroll, ScrollAxes, Visual};
 use nativeview_tables::transform::Transform2D;
@@ -30,6 +31,35 @@ pub struct ScrollContainerGeometry {
     pub content_height: f32,
     /// Optional virtualized top spacer offset (`Scroll::virtual_top_spacer`, `0.0` when absent).
     pub virtual_top_spacer: f32,
+    /// Cascaded border width subtracted from border-box dimensions for `ViewTimeline` padding-box scrollport.
+    pub border_width: f32,
+    /// `true` when this scroll container uses RTL horizontal scroll coordinates (`[-max_x, 0.0]`).
+    pub is_rtl: bool,
+}
+
+impl ScrollContainerGeometry {
+    /// Builds [`ScrollContainerGeometry`] from a laid-out border-box `vp`, a cascaded
+    /// [`NvScrollContainer`] descriptor, and live logical scroll offset `(scroll_x, scroll_y)`.
+    #[inline]
+    pub const fn from_abi(
+        vp: ScrollSubjectGeometry,
+        info: &NvScrollContainer,
+        (scroll_x, scroll_y): (f32, f32),
+    ) -> Self {
+        Self {
+            scroll_x,
+            scroll_y,
+            viewport_x: vp.x,
+            viewport_y: vp.y,
+            viewport_width: vp.width,
+            viewport_height: vp.height,
+            content_width: info.content_width,
+            content_height: info.content_height,
+            virtual_top_spacer: info.virtual_top_spacer,
+            border_width: info.border_width,
+            is_rtl: info.is_rtl(),
+        }
+    }
 }
 
 /// Laid-out subject box geometry in surface coordinates (unscrolled layout space).
@@ -236,6 +266,29 @@ pub fn compute_scroll_container_content_extent(
     is_display_none: &impl Fn(NodeId) -> bool,
     is_display_contents: &impl Fn(NodeId) -> bool,
 ) -> (f32, f32) {
+    compute_scroll_container_content_extent_rtl(
+        store,
+        scroller,
+        scroller_rect,
+        rect_of,
+        is_display_none,
+        is_display_contents,
+        false,
+    )
+}
+
+/// [`compute_scroll_container_content_extent`] with RTL left-overflow support (`is_rtl = true`
+/// measures children extending left of `scroller_rect.x`).
+pub fn compute_scroll_container_content_extent_rtl(
+    store: &NodeStore,
+    scroller: NodeId,
+    scroller_rect: ScrollSubjectGeometry,
+    rect_of: &impl Fn(NodeId) -> Option<ScrollSubjectGeometry>,
+    is_display_none: &impl Fn(NodeId) -> bool,
+    is_display_contents: &impl Fn(NodeId) -> bool,
+    is_rtl: bool,
+) -> (f32, f32) {
+    let mut min_x = 0.0f32;
     let mut max_w = scroller_rect.width.max(0.0);
     let mut max_h = scroller_rect.height.max(0.0);
     if let Some(scroll) = store.try_row::<Scroll>(scroller) {
@@ -254,10 +307,15 @@ pub fn compute_scroll_container_content_extent(
         rect_of,
         is_display_none,
         is_display_contents,
+        is_rtl,
+        &mut min_x,
         &mut max_w,
         &mut max_h,
         0,
     );
+    if is_rtl {
+        max_w = max_w.max(scroller_rect.width.max(0.0) - min_x);
+    }
     let (allow_x, allow_y) = store.try_row::<Scroll>(scroller).map_or_else(
         || {
             store.try_row::<Visual>(scroller).map_or((false, false), |v| {
@@ -289,6 +347,8 @@ fn visit_extent_children(
     rect_of: &impl Fn(NodeId) -> Option<ScrollSubjectGeometry>,
     is_display_none: &impl Fn(NodeId) -> bool,
     is_display_contents: &impl Fn(NodeId) -> bool,
+    is_rtl: bool,
+    min_x: &mut f32,
     max_w: &mut f32,
     max_h: &mut f32,
     depth: usize,
@@ -309,12 +369,18 @@ fn visit_extent_children(
                 rect_of,
                 is_display_none,
                 is_display_contents,
+                is_rtl,
+                min_x,
                 max_w,
                 max_h,
                 depth + 1,
             );
         } else if let Some(cr) = rect_of(cid) {
-            *max_w = (*max_w).max((cr.x - origin_x) + cr.width);
+            let rel_x = cr.x - origin_x;
+            if is_rtl {
+                *min_x = (*min_x).min(rel_x);
+            }
+            *max_w = (*max_w).max(rel_x + cr.width);
             *max_h = (*max_h).max((cr.y - origin_y) + cr.height);
         }
     }

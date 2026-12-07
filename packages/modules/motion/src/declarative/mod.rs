@@ -19,7 +19,7 @@ mod state;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use nativeview_abi::{NodeId, NvLayoutRect, NvScrollOffset};
+use nativeview_abi::{NodeId, NvLayoutRect, NvScrollContainer, NvScrollOffset};
 use nativeview_engine::{FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
 use nativeview_tables::tables::{Responsive, Transform, Typography};
@@ -47,7 +47,13 @@ pub struct DeclarativeMotionTickHook {
     scroll_driven_slots: Vec<usize>,
     cached_rects: Vec<NvLayoutRect>,
     cached_box_kinds: Vec<u8>,
-    cached_scroller_extents: Vec<Option<(NodeId, f32, f32)>>,
+    cached_parents: Vec<NodeId>,
+    cached_scroll_containers: Vec<NvScrollContainer>,
+    cached_scroll_offsets: Vec<NvScrollOffset>,
+    layout_epoch: u64,
+    scroll_eval_layout_epoch: u64,
+    scroll_specs_dirty: bool,
+    last_applied_reduced: bool,
     settled_visual: Vec<NodeId>,
     settled_transform: Vec<NodeId>,
     settled_typography: Vec<NodeId>,
@@ -81,7 +87,13 @@ impl DeclarativeMotionTickHook {
             scroll_driven_slots: Vec::new(),
             cached_rects: Vec::new(),
             cached_box_kinds: Vec::new(),
-            cached_scroller_extents: Vec::new(),
+            cached_parents: Vec::new(),
+            cached_scroll_containers: Vec::new(),
+            cached_scroll_offsets: Vec::new(),
+            layout_epoch: 0,
+            scroll_eval_layout_epoch: 0,
+            scroll_specs_dirty: false,
+            last_applied_reduced: preference.is_reduced(),
             settled_visual: Vec::new(),
             settled_transform: Vec::new(),
             settled_typography: Vec::new(),
@@ -267,6 +279,10 @@ impl DeclarativeMotionTickHook {
         }
         if has_scroll_anim {
             self.mark_scroll_driven_slot(idx);
+            if let Some(state) = self.slots[idx].as_mut() {
+                src.read_scroll_animations_into(id, &mut state.scroll_spec_words);
+                self.scroll_specs_dirty = true;
+            }
         }
         Some(idx)
     }
@@ -308,87 +324,28 @@ impl DeclarativeMotionTickHook {
         };
 
         if prev_vis.background != next_vis.background {
-            let (s, c) = update_color_channel(
-                &mut state.background,
-                src,
-                id,
-                TransitionProperty::BackgroundColor,
-                true,
-                cur_vis.background,
-                next_vis.background,
-                pref,
-            );
-            started_or_changed |= s;
-            visual_cancelled |= c;
+            let (s, c) = update_color_channel(&mut state.background, src, id, TransitionProperty::BackgroundColor, true, cur_vis.background, next_vis.background, pref);
+            started_or_changed |= s; visual_cancelled |= c;
         }
         if prev_vis.border_color != next_vis.border_color {
-            let (s, c) = update_color_channel(
-                &mut state.border_color,
-                src,
-                id,
-                TransitionProperty::BorderColor,
-                true,
-                cur_vis.border_color,
-                next_vis.border_color,
-                pref,
-            );
-            started_or_changed |= s;
-            visual_cancelled |= c;
+            let (s, c) = update_color_channel(&mut state.border_color, src, id, TransitionProperty::BorderColor, true, cur_vis.border_color, next_vis.border_color, pref);
+            started_or_changed |= s; visual_cancelled |= c;
         }
         if (prev_vis.border_radius - next_vis.border_radius).abs() > 1e-4 {
-            let (s, c) = update_scalar_channel(
-                &mut state.border_radius,
-                src,
-                id,
-                TransitionProperty::BorderRadius,
-                true,
-                cur_vis.border_radius,
-                next_vis.border_radius,
-                pref,
-            );
-            started_or_changed |= s;
-            visual_cancelled |= c;
+            let (s, c) = update_scalar_channel(&mut state.border_radius, src, id, TransitionProperty::BorderRadius, true, cur_vis.border_radius, next_vis.border_radius, pref);
+            started_or_changed |= s; visual_cancelled |= c;
         }
         if (prev_vis.opacity - next_vis.opacity).abs() > 1e-4 {
-            let (s, c) = update_scalar_channel(
-                &mut state.opacity,
-                src,
-                id,
-                TransitionProperty::Opacity,
-                true,
-                cur_vis.opacity,
-                next_vis.opacity,
-                pref,
-            );
-            started_or_changed |= s;
-            visual_cancelled |= c;
+            let (s, c) = update_scalar_channel(&mut state.opacity, src, id, TransitionProperty::Opacity, true, cur_vis.opacity, next_vis.opacity, pref);
+            started_or_changed |= s; visual_cancelled |= c;
         }
         if prev_vis.text_color != next_vis.text_color {
-            let (s, c) = update_color_channel(
-                &mut state.text_color,
-                src,
-                id,
-                TransitionProperty::Color,
-                true,
-                cur_vis.text_color,
-                next_vis.text_color,
-                pref,
-            );
-            started_or_changed |= s;
-            text_cancelled |= c;
+            let (s, c) = update_color_channel(&mut state.text_color, src, id, TransitionProperty::Color, true, cur_vis.text_color, next_vis.text_color, pref);
+            started_or_changed |= s; text_cancelled |= c;
         }
         if tf_changed {
-            let (s, c) = update_transform_channel(
-                &mut state.transform,
-                src,
-                id,
-                true,
-                cur_tf,
-                next_tf,
-                pref,
-            );
-            started_or_changed |= s;
-            tf_cancelled |= c;
+            let (s, c) = update_transform_channel(&mut state.transform, src, id, true, cur_tf, next_tf, pref);
+            started_or_changed |= s; tf_cancelled |= c;
         }
 
         let has_active = state.has_active();
@@ -510,7 +467,10 @@ struct CommitChangeSlices<'a> {
 impl FrameTickHook for DeclarativeMotionTickHook {
     #[inline]
     fn demand(&self) -> TickDemand {
-        if !self.active_slots.is_empty() || self.shared.has_commands.load(Ordering::Acquire) {
+        if !self.active_slots.is_empty()
+            || self.shared.has_commands.load(Ordering::Acquire)
+            || self.shared.preference().is_reduced() != self.last_applied_reduced
+        {
             TickDemand::NextFrame
         } else {
             TickDemand::Idle
@@ -519,6 +479,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
 
     fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
         self.shared.reduced_motion.store(reduced, Ordering::Release);
+        self.last_applied_reduced = reduced;
         self.sync_scroll_reduced_motion(reduced);
         self.demand()
     }
@@ -536,7 +497,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         let resp_det = changes
             .table(Responsive::slot())
             .map_or(&[][..], |tc| tc.detached.as_slice());
-        self.sync_commit_changes(
+        let demand = self.sync_commit_changes(
             store,
             CommitChangeSlices {
                 created: &changes.created,
@@ -547,28 +508,32 @@ impl FrameTickHook for DeclarativeMotionTickHook {
                 typography_detached: typo_det,
                 responsive_detached: resp_det,
             },
-        )
-    }
-
-    fn on_layout(
-        &mut self,
-        store: &NodeStore,
-        rects: &[NvLayoutRect],
-        box_kinds: &[u8],
-        flags: u32,
-    ) -> TickDemand {
-        let demand = self.sync_layout_rects(rects, box_kinds, flags);
-        self.sync_scroll_layout(store, rects, box_kinds);
+        );
+        if !self.scroll_driven_slots.is_empty() && !changes.resources_defined.is_empty() {
+            self.refresh_all_scroll_specs(store);
+        }
         demand
     }
 
-    fn on_scroll(&mut self, store: &NodeStore, scroll_offsets: &[NvScrollOffset]) -> TickDemand {
-        self.sync_scroll_offsets(store, scroll_offsets)
+    fn on_layout(&mut self, _store: &NodeStore, rects: &[NvLayoutRect], box_kinds: &[u8], flags: u32) -> TickDemand {
+        let demand = self.sync_layout_rects(rects, box_kinds, flags);
+        self.cache_scroll_layout(rects, box_kinds);
+        demand
+    }
+
+    fn on_scroll(
+        &mut self,
+        store: &NodeStore,
+        scroll_offsets: &[NvScrollOffset],
+        scroll_containers: &[NvScrollContainer],
+    ) -> TickDemand {
+        self.sync_scroll_offsets(scroll_offsets, scroll_containers, |id| store.parent(id))
     }
 
     fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, _now_ms: u64) -> TickDemand {
         let store = tx.store();
         self.drain_commands(store);
+        self.sync_pending_reduced_motion();
         self.step_active_slots(dt_s, |id| store.is_live(id))
     }
 
@@ -631,10 +596,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         self.active_slots.clear();
         self.anchored_slots.clear();
         self.exit_hold_slots.clear();
-        self.scroll_driven_slots.clear();
-        self.cached_rects.clear();
-        self.cached_box_kinds.clear();
-        self.cached_scroller_extents.clear();
+        self.reset_scroll_state();
         self.settled_visual.clear();
         self.settled_transform.clear();
         self.settled_typography.clear();

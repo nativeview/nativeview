@@ -467,6 +467,8 @@ impl RuntimeBuilder {
                     published_tables: Vec::new(),
                     published_dirty_buf: Vec::new(),
                     published_scroll: Vec::new(),
+                    published_scroll_containers: Vec::new(),
+                    scroll_containers_epoch: None,
                     dirty_resources: Vec::new(),
                     published_overlays: Vec::new(),
                     published_facts,
