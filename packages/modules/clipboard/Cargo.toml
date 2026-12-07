@@ -9,7 +9,7 @@ homepage.workspace = true
 readme = "README.md"
 keywords = ["nativeview", "gui", "ui", "cross-platform"]
 categories = ["command-line-utilities", "development-tools", "gui"]
-include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewClipboardAppleCore/**", "windows/core.c", "windows/core.h"]
+include = ["Cargo.toml", "README.md", "build.rs", "src/**", "tests/**", "benches/**", "apple/Sources/NativeViewClipboardAppleCore/**", "windows/core.c", "windows/codec.c", "windows/core.h"]
 
 [features]
 default = ["spec"]

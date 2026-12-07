@@ -5,7 +5,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NvModuleCxx.cmake")
 
 nv_define_os_module(
   NAME clipboard
-  WIN_SOURCES   windows/core.c windows/Core.cpp
+  WIN_SOURCES   windows/core.c windows/codec.c windows/Core.cpp
   WIN_LIBS      user32
   GTK_SOURCES   gtk/Core.cpp
   QT_SOURCES    qt/Core.cpp

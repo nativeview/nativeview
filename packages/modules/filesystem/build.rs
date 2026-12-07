@@ -7,13 +7,17 @@ fn main() {
     if !native_feature_enabled() {
         return;
     }
-    rerun_if_changed(&["cxx/include/nv/filesystem/helpers_c.h"]);
+    rerun_if_changed(&[
+        "cxx/include/nv/filesystem/helpers_c.h",
+        "apple/Sources/NativeViewFilesystemAppleCore/internal.h",
+        "windows/internal.h",
+    ]);
     compile_apple_core(&AppleCoreConfig {
         source: "apple/Sources/NativeViewFilesystemAppleCore/core.m",
         header: "apple/Sources/NativeViewFilesystemAppleCore/include/nv/filesystem/apple/core.h",
         include_dir: "apple/Sources/NativeViewFilesystemAppleCore/include",
-        extra_files: &[],
-        extra_includes: &[],
+        extra_files: &["apple/Sources/NativeViewFilesystemAppleCore/dialogs.m"],
+        extra_includes: &[std::path::Path::new("apple/Sources/NativeViewFilesystemAppleCore")],
         defines: &[("NV_FILESYSTEM_APPLE_RUST_BUILD", "1")],
         lib_name: "nv_filesystem_apple_core",
         frameworks: &["Foundation", "UniformTypeIdentifiers"],
@@ -24,7 +28,7 @@ fn main() {
         source: "windows/core.c",
         header: "windows/core.h",
         include_dir: "windows",
-        extra_files: &[],
+        extra_files: &["windows/paths.c"],
         extra_includes: &[],
         defines: &[("NV_FILESYSTEM_WIN_RUST_BUILD", "1")],
         lib_name: "nv_filesystem_win_core",
@@ -36,7 +40,7 @@ fn main() {
         source: "linux/core.c",
         header: "linux/include/nv/filesystem/linux/core.h",
         include_dir: "linux/include",
-        extra_files: &[],
+        extra_files: &["linux/paths.c"],
         extra_includes: &[],
         defines: &[
             ("NV_FILESYSTEM_LINUX_HAS_GIO", "1"),

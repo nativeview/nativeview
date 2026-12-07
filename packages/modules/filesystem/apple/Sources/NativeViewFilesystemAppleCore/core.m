@@ -1,34 +1,6 @@
-#import "nv/filesystem/apple/core.h"
-#include "../../../cxx/include/nv/filesystem/helpers_c.h"
+#import "internal.h"
 
-#import <Foundation/Foundation.h>
-#import <TargetConditionals.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-#import <dispatch/dispatch.h>
-#import <pthread.h>
-#import <stdlib.h>
-#import <string.h>
-
-#if TARGET_OS_OSX
-#import <AppKit/AppKit.h>
-#elif TARGET_OS_IPHONE && !TARGET_OS_WATCH && !TARGET_OS_TV
-#import <UIKit/UIKit.h>
-#endif
-
-#if !__has_feature(objc_arc)
-#error "core.m requires ARC (-fobjc-arc)"
-#endif
-
-#ifdef NV_FILESYSTEM_APPLE_RUST_BUILD
-/* Keep Objective-C runtime class names distinct when a host loads both a Rust
- * cdylib (which compiles this file via build.rs) and libnv_os_modules / native
- * Apple host targets in the same process. */
-#define NvFsAppleDocPickerDelegate NvFsAppleRustDocPickerDelegate
-#define NvFsApplePendingOp NvFsAppleRustPendingOp
-#define NvFsAppleHostImpl NvFsAppleRustHostImpl
-#endif
-
-static NSString* nv_nsstring_utf8(const char* ptr, size_t len) {
+NSString* nv_fs_nsstring_utf8(const char* ptr, size_t len) {
   if (ptr == NULL || len == 0u) return nil;
   return [[NSString alloc] initWithBytes:ptr length:len encoding:NSUTF8StringEncoding];
 }
@@ -67,7 +39,7 @@ static BOOL nv_is_valid_mime_token(const char* s, size_t len) {
   return YES;
 }
 
-static NSArray<UTType*>* nv_content_types_from_filters(
+NSArray<UTType*>* nv_fs_content_types_from_filters(
     const NvFsAppleFilter* filters,
     size_t filter_count) {
   if (filters == NULL || filter_count == 0u) return @[];
@@ -86,7 +58,7 @@ static NSArray<UTType*>* nv_content_types_from_filters(
       size_t len = 0u;
       UTType* ut = nil;
       if (nv_fs_c_sanitize_extension(raw, raw_len, &start, &len) != 0u) {
-        NSString* ext = nv_nsstring_utf8(raw + start, len);
+        NSString* ext = nv_fs_nsstring_utf8(raw + start, len);
         if (ext.length > 0u) {
           ut = [UTType typeWithFilenameExtension:ext];
         }
@@ -101,7 +73,7 @@ static NSArray<UTType*>* nv_content_types_from_filters(
           size_t lhs = (size_t)(slash - (raw + s));
           size_t rhs = (size_t)((raw + e) - (slash + 1));
           if (nv_is_valid_mime_token(raw + s, lhs) && nv_is_valid_mime_token(slash + 1, rhs)) {
-            NSString* mime = nv_nsstring_utf8(raw + s, e - s);
+            NSString* mime = nv_fs_nsstring_utf8(raw + s, e - s);
             if (mime.length > 0u) {
               UTType* candidate = [UTType typeWithMIMEType:mime];
               if (candidate != nil && !candidate.dynamic) {
@@ -119,7 +91,7 @@ static NSArray<UTType*>* nv_content_types_from_filters(
   return types;
 }
 
-static void nv_invoke_pick_urls(
+void nv_fs_invoke_pick_urls(
     NSArray<NSURL*>* urls,
     nv_fs_apple_pick_done_cb on_done,
     void* ctx) {
@@ -160,7 +132,7 @@ static void nv_invoke_pick_urls(
   if (lens != stack_lens) free(lens);
 }
 
-static void nv_invoke_save_url(
+void nv_fs_invoke_save_url(
     NSURL* url,
     nv_fs_apple_save_done_cb on_done,
     void* ctx) {
@@ -179,11 +151,6 @@ static void nv_invoke_save_url(
 }
 
 #if TARGET_OS_IPHONE && !TARGET_OS_WATCH && !TARGET_OS_TV
-@interface NvFsAppleDocPickerDelegate : NSObject <UIDocumentPickerDelegate>
-- (instancetype)initWithOnPick:(void (^)(NSArray<NSURL*>*))onPick
-                      onCancel:(void (^)(void))onCancel;
-@end
-
 @implementation NvFsAppleDocPickerDelegate {
   void (^_onPick)(NSArray<NSURL*>*);
   void (^_onCancel)(void);
@@ -210,7 +177,7 @@ static void nv_invoke_save_url(
 }
 @end
 
-static UIViewController* nv_fs_active_presenter(void) {
+UIViewController* nv_fs_active_presenter(void) {
   UIWindow* key_window = nil;
   for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
     if (![scene isKindOfClass:[UIWindowScene class]]) continue;
@@ -233,7 +200,7 @@ static UIViewController* nv_fs_active_presenter(void) {
   return vc;
 }
 
-static NSString* nv_fs_sanitize_ios_filename(NSString* raw_name) {
+NSString* nv_fs_sanitize_ios_filename(NSString* raw_name) {
   if (raw_name.length == 0u) return @"untitled";
   NSString* base = [raw_name lastPathComponent];
   if (base.length == 0u || [base isEqualToString:@"."] || [base isEqualToString:@".."] ||
@@ -243,20 +210,6 @@ static NSString* nv_fs_sanitize_ios_filename(NSString* raw_name) {
   return base;
 }
 #endif
-
-@interface NvFsApplePendingOp : NSObject
-@property(nonatomic, assign) BOOL isSave;
-@property(nonatomic, assign) nv_fs_apple_pick_done_cb pickCb;
-@property(nonatomic, assign) nv_fs_apple_save_done_cb saveCb;
-@property(nonatomic, assign) void* ctx;
-#if TARGET_OS_OSX
-@property(nonatomic, weak) NSSavePanel* panel;
-#elif TARGET_OS_IPHONE && !TARGET_OS_WATCH && !TARGET_OS_TV
-@property(nonatomic, weak) UIDocumentPickerViewController* picker;
-@property(nonatomic, strong) NvFsAppleDocPickerDelegate* delegate;
-@property(nonatomic, copy) NSString* tempDir;
-#endif
-@end
 
 @implementation NvFsApplePendingOp
 - (void)invokeCancelled {
@@ -286,16 +239,6 @@ static NSString* nv_fs_sanitize_ios_filename(NSString* raw_name) {
   (void)animated;
 #endif
 }
-@end
-
-@interface NvFsAppleHostImpl : NSObject {
- @public
-  pthread_mutex_t _mu;
-  NSMutableDictionary<NSNumber*, NvFsApplePendingOp*>* _pending;
-  BOOL _destroyed;
-}
-- (BOOL)isPendingOp:(NvFsApplePendingOp*)op forRequestId:(uint64_t)request_id;
-- (NvFsApplePendingOp*)takePendingOp:(NvFsApplePendingOp*)expected forRequestId:(uint64_t)request_id;
 @end
 
 @implementation NvFsAppleHostImpl
@@ -334,7 +277,7 @@ static NSString* nv_fs_sanitize_ios_filename(NSString* raw_name) {
 @end
 
 #if TARGET_OS_OSX
-static NSOpenPanel* nv_configure_open_panel(
+NSOpenPanel* nv_fs_configure_open_panel(
     NSString* title,
     NSString* initialDir,
     NSArray<UTType*>* types,
@@ -355,7 +298,7 @@ static NSOpenPanel* nv_configure_open_panel(
   return panel;
 }
 
-static NSSavePanel* nv_configure_save_panel(
+NSSavePanel* nv_fs_configure_save_panel(
     NSString* title,
     NSString* defaultName,
     NSString* initialDir,
@@ -451,376 +394,4 @@ void nv_fs_apple_host_destroy(NvFsAppleHost* host) {
       });
     }
   }
-}
-
-void nv_fs_apple_pick_files_async(
-    NvFsAppleHost* host,
-    uint64_t request_id,
-    const NvFsApplePickOpts* opts,
-    nv_fs_apple_pick_done_cb on_done,
-    void* ctx) {
-  if (host == NULL || opts == NULL) {
-    if (on_done != NULL) on_done(ctx, NV_FS_APPLE_INVALID_ARG, NULL, NULL, 0u);
-    return;
-  }
-#if !TARGET_OS_OSX && !(TARGET_OS_IPHONE && !TARGET_OS_WATCH && !TARGET_OS_TV)
-  (void)request_id;
-  if (on_done != NULL) on_done(ctx, NV_FS_APPLE_UNSUPPORTED, NULL, NULL, 0u);
-  return;
-#else
-  @autoreleasepool {
-    NvFsAppleHostImpl* impl = (__bridge NvFsAppleHostImpl*)host;
-    NSString* title = nv_nsstring_utf8(opts->title, opts->title_len);
-    NSString* initialDir = nv_nsstring_utf8(opts->initial_dir, opts->initial_dir_len);
-    NSArray<UTType*>* types = nv_content_types_from_filters(opts->filters, opts->filter_count);
-    BOOL allowMultiple = opts->allow_multiple != 0u;
-    BOOL pickDirs = opts->pick_directories != 0u;
-    __weak id weakParent = opts->parent_handle != NULL ? (__bridge id)opts->parent_handle : nil;
-
-    NvFsApplePendingOp* op = [[NvFsApplePendingOp alloc] init];
-    op.isSave = NO;
-    op.pickCb = on_done;
-    op.ctx = ctx;
-
-    NvFsApplePendingOp* displaced = nil;
-    BOOL destroyed = NO;
-    pthread_mutex_lock(&impl->_mu);
-    if (impl->_destroyed) {
-      destroyed = YES;
-    } else {
-      NSNumber* key = @(request_id);
-      displaced = impl->_pending[key];
-      impl->_pending[key] = op;
-    }
-    pthread_mutex_unlock(&impl->_mu);
-
-    if (destroyed) {
-      [op invokeCancelled];
-      return;
-    }
-    if (displaced != nil) {
-      [displaced invokeCancelled];
-      dispatch_async(dispatch_get_main_queue(), ^{
-        @autoreleasepool {
-          [displaced dismissOnMainAnimated:NO];
-        }
-      });
-    }
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-      @autoreleasepool {
-        if (![impl isPendingOp:op forRequestId:request_id]) return;
-#if TARGET_OS_OSX
-        NSOpenPanel* panel = nv_configure_open_panel(title, initialDir, types, allowMultiple, pickDirs);
-        pthread_mutex_lock(&impl->_mu);
-        BOOL stillPending = (!impl->_destroyed && impl->_pending[@(request_id)] == op);
-        if (stillPending) op.panel = panel;
-        pthread_mutex_unlock(&impl->_mu);
-        if (!stillPending) return;
-
-        void (^handler)(NSModalResponse) = ^(NSModalResponse response) {
-          if ([impl takePendingOp:op forRequestId:request_id] == nil) return;
-          if (response == NSModalResponseOK) {
-            nv_invoke_pick_urls(panel.URLs, op.pickCb, op.ctx);
-          } else if (op.pickCb != NULL) {
-            op.pickCb(op.ctx, NV_FS_APPLE_OK, NULL, NULL, 0u);
-          }
-        };
-        id strongParent = weakParent;
-        if (strongParent != nil && [strongParent isKindOfClass:[NSWindow class]] &&
-            ((NSWindow*)strongParent).visible) {
-          [panel beginSheetModalForWindow:(NSWindow*)strongParent completionHandler:handler];
-        } else {
-          [panel beginWithCompletionHandler:handler];
-        }
-#else
-        (void)title;
-        id strongParent = weakParent;
-        UIViewController* presenter =
-            (strongParent != nil && [strongParent isKindOfClass:[UIViewController class]])
-                ? (UIViewController*)strongParent
-                : nv_fs_active_presenter();
-        if (presenter == nil) {
-          if ([impl takePendingOp:op forRequestId:request_id] != nil && op.pickCb != NULL) {
-            op.pickCb(op.ctx, NV_FS_APPLE_UNSUPPORTED, NULL, NULL, 0u);
-          }
-          return;
-        }
-        NSArray<UTType*>* contentTypes =
-            pickDirs ? @[ UTTypeFolder ] : (types.count > 0u ? types : @[ UTTypeItem ]);
-        UIDocumentPickerViewController* picker =
-            [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:contentTypes
-                                                                        asCopy:!pickDirs];
-        picker.allowsMultipleSelection = (allowMultiple && !pickDirs);
-        if (initialDir.length > 0u) {
-          picker.directoryURL = [NSURL fileURLWithPath:initialDir isDirectory:YES];
-        }
-        NvFsAppleDocPickerDelegate* delegate = [[NvFsAppleDocPickerDelegate alloc]
-            initWithOnPick:^(NSArray<NSURL*>* urls) {
-              if ([impl takePendingOp:op forRequestId:request_id] == nil) return;
-              nv_invoke_pick_urls(urls, op.pickCb, op.ctx);
-            }
-            onCancel:^{
-              if ([impl takePendingOp:op forRequestId:request_id] == nil) return;
-              if (op.pickCb != NULL) op.pickCb(op.ctx, NV_FS_APPLE_OK, NULL, NULL, 0u);
-            }];
-        picker.delegate = delegate;
-        pthread_mutex_lock(&impl->_mu);
-        BOOL stillPending = (!impl->_destroyed && impl->_pending[@(request_id)] == op);
-        if (stillPending) {
-          op.picker = picker;
-          op.delegate = delegate;
-        }
-        pthread_mutex_unlock(&impl->_mu);
-        if (!stillPending) return;
-        [presenter presentViewController:picker animated:YES completion:nil];
-#endif
-      }
-    });
-  }
-#endif
-}
-
-void nv_fs_apple_save_file_async(
-    NvFsAppleHost* host,
-    uint64_t request_id,
-    const NvFsAppleSaveOpts* opts,
-    nv_fs_apple_save_done_cb on_done,
-    void* ctx) {
-  if (host == NULL || opts == NULL) {
-    if (on_done != NULL) on_done(ctx, NV_FS_APPLE_INVALID_ARG, NULL, 0u, 0u);
-    return;
-  }
-#if !TARGET_OS_OSX && !(TARGET_OS_IPHONE && !TARGET_OS_WATCH && !TARGET_OS_TV)
-  (void)request_id;
-  if (on_done != NULL) on_done(ctx, NV_FS_APPLE_UNSUPPORTED, NULL, 0u, 0u);
-  return;
-#else
-  @autoreleasepool {
-    NvFsAppleHostImpl* impl = (__bridge NvFsAppleHostImpl*)host;
-    NSString* title = nv_nsstring_utf8(opts->title, opts->title_len);
-    NSString* defaultName = nv_nsstring_utf8(opts->default_name, opts->default_name_len);
-    NSString* initialDir = nv_nsstring_utf8(opts->initial_dir, opts->initial_dir_len);
-    NSArray<UTType*>* types = nv_content_types_from_filters(opts->filters, opts->filter_count);
-    __weak id weakParent = opts->parent_handle != NULL ? (__bridge id)opts->parent_handle : nil;
-
-    NvFsApplePendingOp* op = [[NvFsApplePendingOp alloc] init];
-    op.isSave = YES;
-    op.saveCb = on_done;
-    op.ctx = ctx;
-
-    NvFsApplePendingOp* displaced = nil;
-    BOOL destroyed = NO;
-    pthread_mutex_lock(&impl->_mu);
-    if (impl->_destroyed) {
-      destroyed = YES;
-    } else {
-      NSNumber* key = @(request_id);
-      displaced = impl->_pending[key];
-      impl->_pending[key] = op;
-    }
-    pthread_mutex_unlock(&impl->_mu);
-
-    if (destroyed) {
-      [op invokeCancelled];
-      return;
-    }
-    if (displaced != nil) {
-      [displaced invokeCancelled];
-      dispatch_async(dispatch_get_main_queue(), ^{
-        @autoreleasepool {
-          [displaced dismissOnMainAnimated:NO];
-        }
-      });
-    }
-
-    dispatch_async(dispatch_get_main_queue(), ^{
-      @autoreleasepool {
-        if (![impl isPendingOp:op forRequestId:request_id]) return;
-#if TARGET_OS_OSX
-        NSSavePanel* panel = nv_configure_save_panel(title, defaultName, initialDir, types);
-        pthread_mutex_lock(&impl->_mu);
-        BOOL stillPending = (!impl->_destroyed && impl->_pending[@(request_id)] == op);
-        if (stillPending) op.panel = panel;
-        pthread_mutex_unlock(&impl->_mu);
-        if (!stillPending) return;
-
-        void (^handler)(NSModalResponse) = ^(NSModalResponse response) {
-          if ([impl takePendingOp:op forRequestId:request_id] == nil) return;
-          if (response == NSModalResponseOK) {
-            nv_invoke_save_url(panel.URL, op.saveCb, op.ctx);
-          } else if (op.saveCb != NULL) {
-            op.saveCb(op.ctx, NV_FS_APPLE_OK, NULL, 0u, 0u);
-          }
-        };
-        id strongParent = weakParent;
-        if (strongParent != nil && [strongParent isKindOfClass:[NSWindow class]] &&
-            ((NSWindow*)strongParent).visible) {
-          [panel beginSheetModalForWindow:(NSWindow*)strongParent completionHandler:handler];
-        } else {
-          [panel beginWithCompletionHandler:handler];
-        }
-#else
-        (void)title;
-        (void)types;
-        id strongParent = weakParent;
-        UIViewController* presenter =
-            (strongParent != nil && [strongParent isKindOfClass:[UIViewController class]])
-                ? (UIViewController*)strongParent
-                : nv_fs_active_presenter();
-        if (presenter == nil) {
-          if ([impl takePendingOp:op forRequestId:request_id] != nil && op.saveCb != NULL) {
-            op.saveCb(op.ctx, NV_FS_APPLE_UNSUPPORTED, NULL, 0u, 0u);
-          }
-          return;
-        }
-        NSString* tmpDir = [NSTemporaryDirectory()
-            stringByAppendingPathComponent:[NSString stringWithFormat:@"nv-save-%llu",
-                                                                      (unsigned long long)request_id]];
-        NSError* fsErr = nil;
-        if (![NSFileManager.defaultManager createDirectoryAtPath:tmpDir
-                                     withIntermediateDirectories:YES
-                                                      attributes:nil
-                                                           error:&fsErr]) {
-          if ([impl takePendingOp:op forRequestId:request_id] != nil && op.saveCb != NULL) {
-            op.saveCb(op.ctx, NV_FS_APPLE_IO_ERROR, NULL, 0u, 0u);
-          }
-          return;
-        }
-        NSString* tmpFile = [tmpDir stringByAppendingPathComponent:nv_fs_sanitize_ios_filename(defaultName)];
-        if (![NSFileManager.defaultManager createFileAtPath:tmpFile contents:[NSData data] attributes:nil]) {
-          [NSFileManager.defaultManager removeItemAtPath:tmpDir error:nil];
-          if ([impl takePendingOp:op forRequestId:request_id] != nil && op.saveCb != NULL) {
-            op.saveCb(op.ctx, NV_FS_APPLE_IO_ERROR, NULL, 0u, 0u);
-          }
-          return;
-        }
-        NSURL* tmpUrl = [NSURL fileURLWithPath:tmpFile];
-        UIDocumentPickerViewController* picker =
-            [[UIDocumentPickerViewController alloc] initForExportingURLs:@[ tmpUrl ] asCopy:YES];
-        if (initialDir.length > 0u) {
-          picker.directoryURL = [NSURL fileURLWithPath:initialDir isDirectory:YES];
-        }
-        NvFsAppleDocPickerDelegate* delegate = [[NvFsAppleDocPickerDelegate alloc]
-            initWithOnPick:^(NSArray<NSURL*>* urls) {
-              NvFsApplePendingOp* taken = [impl takePendingOp:op forRequestId:request_id];
-              if (taken == nil) return;
-              if (taken.tempDir.length > 0u) {
-                [NSFileManager.defaultManager removeItemAtPath:taken.tempDir error:nil];
-              }
-              nv_invoke_save_url(urls.firstObject, op.saveCb, op.ctx);
-            }
-            onCancel:^{
-              NvFsApplePendingOp* taken = [impl takePendingOp:op forRequestId:request_id];
-              if (taken == nil) return;
-              if (taken.tempDir.length > 0u) {
-                [NSFileManager.defaultManager removeItemAtPath:taken.tempDir error:nil];
-              }
-              if (op.saveCb != NULL) op.saveCb(op.ctx, NV_FS_APPLE_OK, NULL, 0u, 0u);
-            }];
-        picker.delegate = delegate;
-        pthread_mutex_lock(&impl->_mu);
-        BOOL stillPending = (!impl->_destroyed && impl->_pending[@(request_id)] == op);
-        if (stillPending) {
-          op.picker = picker;
-          op.delegate = delegate;
-          op.tempDir = tmpDir;
-        }
-        pthread_mutex_unlock(&impl->_mu);
-        if (!stillPending) {
-          [NSFileManager.defaultManager removeItemAtPath:tmpDir error:nil];
-          return;
-        }
-        [presenter presentViewController:picker animated:YES completion:nil];
-#endif
-      }
-    });
-  }
-#endif
-}
-
-void nv_fs_apple_cancel(NvFsAppleHost* host, uint64_t request_id) {
-  if (host == NULL) return;
-  @autoreleasepool {
-    NvFsAppleHostImpl* impl = (__bridge NvFsAppleHostImpl*)host;
-    NvFsApplePendingOp* op = [impl takePendingOp:nil forRequestId:request_id];
-    if (op == nil) return;
-    [op invokeCancelled];
-    dispatch_async(dispatch_get_main_queue(), ^{
-      @autoreleasepool {
-        [op dismissOnMainAnimated:YES];
-      }
-    });
-  }
-}
-
-int32_t nv_fs_apple_pick_files_sync(
-    const NvFsApplePickOpts* opts,
-    nv_fs_apple_pick_done_cb on_done,
-    void* ctx) {
-  if (opts == NULL) return NV_FS_APPLE_INVALID_ARG;
-#if TARGET_OS_OSX
-  @autoreleasepool {
-    NSString* title = nv_nsstring_utf8(opts->title, opts->title_len);
-    NSString* initialDir = nv_nsstring_utf8(opts->initial_dir, opts->initial_dir_len);
-    NSArray<UTType*>* types = nv_content_types_from_filters(opts->filters, opts->filter_count);
-    BOOL allowMultiple = opts->allow_multiple != 0u;
-    BOOL pickDirs = opts->pick_directories != 0u;
-    void (^run)(void) = ^{
-      @autoreleasepool {
-        NSOpenPanel* panel = nv_configure_open_panel(title, initialDir, types, allowMultiple, pickDirs);
-        NSModalResponse resp = [panel runModal];
-        if (resp == NSModalResponseOK) {
-          nv_invoke_pick_urls(panel.URLs, on_done, ctx);
-        } else if (on_done != NULL) {
-          on_done(ctx, NV_FS_APPLE_OK, NULL, NULL, 0u);
-        }
-      }
-    };
-    if ([NSThread isMainThread]) {
-      run();
-    } else {
-      dispatch_sync(dispatch_get_main_queue(), run);
-    }
-    return NV_FS_APPLE_OK;
-  }
-#else
-  if (on_done != NULL) on_done(ctx, NV_FS_APPLE_UNSUPPORTED, NULL, NULL, 0u);
-  return NV_FS_APPLE_UNSUPPORTED;
-#endif
-}
-
-int32_t nv_fs_apple_save_file_sync(
-    const NvFsAppleSaveOpts* opts,
-    nv_fs_apple_save_done_cb on_done,
-    void* ctx) {
-  if (opts == NULL) return NV_FS_APPLE_INVALID_ARG;
-#if TARGET_OS_OSX
-  @autoreleasepool {
-    NSString* title = nv_nsstring_utf8(opts->title, opts->title_len);
-    NSString* defaultName = nv_nsstring_utf8(opts->default_name, opts->default_name_len);
-    NSString* initialDir = nv_nsstring_utf8(opts->initial_dir, opts->initial_dir_len);
-    NSArray<UTType*>* types = nv_content_types_from_filters(opts->filters, opts->filter_count);
-    void (^run)(void) = ^{
-      @autoreleasepool {
-        NSSavePanel* panel = nv_configure_save_panel(title, defaultName, initialDir, types);
-        NSModalResponse resp = [panel runModal];
-        if (resp == NSModalResponseOK) {
-          nv_invoke_save_url(panel.URL, on_done, ctx);
-        } else if (on_done != NULL) {
-          on_done(ctx, NV_FS_APPLE_OK, NULL, 0u, 0u);
-        }
-      }
-    };
-    if ([NSThread isMainThread]) {
-      run();
-    } else {
-      dispatch_sync(dispatch_get_main_queue(), run);
-    }
-    return NV_FS_APPLE_OK;
-  }
-#else
-  if (on_done != NULL) on_done(ctx, NV_FS_APPLE_UNSUPPORTED, NULL, 0u, 0u);
-  return NV_FS_APPLE_UNSUPPORTED;
-#endif
 }

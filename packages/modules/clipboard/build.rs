@@ -22,7 +22,7 @@ fn main() {
         source: "windows/core.c",
         header: "windows/core.h",
         include_dir: "windows",
-        extra_files: &[],
+        extra_files: &["windows/codec.c"],
         extra_includes: &[],
         defines: &[("NV_CLIP_WIN_RUST_BUILD", "1")],
         lib_name: "nv_clipboard_win_core",
