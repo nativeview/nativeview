@@ -1118,7 +1118,7 @@
       {
         "id": "video",
         "category": "media",
-        "level": "L1",
+        "level": "L2",
         "direct_spec": true,
         "interface_id": "0x001C",
         "leaves": {
@@ -1126,7 +1126,7 @@
           "apple": "verified",
           "cxx": "verified",
           "dart": "verified",
-          "flutter": "cross-verified",
+          "flutter": "verified",
           "skia": "verified",
           "web": "verified"
         },
@@ -1134,9 +1134,8 @@
           "web"
         ],
         "disposition": "keep-and-wire",
-        "summary": "Direct-FFI video playback control plane (0x001C, surface_scoped, zero-alloc seek/state PODs, single-source URI policy, MemoryVideo) + slim VideoPlayer table with Apple AVPlayer core/Swift leaf, Android MediaPlayer/SurfaceView leaf (Robolectric verified), Dart control-plane leaf + Flutter NvVideoPlayerTableOverlay/MethodChannel layer (cross-verified), Skia external-texture leaf, Web <video> leaf, and standalone pure-spec Desktop Skia + Web/WASM showcase app (packages/modules/video/example).",
+        "summary": "Direct-FFI video playback control plane (0x001C, surface_scoped, zero-alloc seek/state PODs, single-source URI policy, MemoryVideo) + slim VideoPlayer table with Apple AVPlayer core/Swift leaf, Android MediaPlayer/SurfaceView leaf (Robolectric verified), Dart control-plane leaf + Flutter NvVideoPlayerTableOverlay with native Darwin Swift (AVPlayer/AVPlayerLayer, macOS + iOS Simulator verified) and Android Kotlin (MediaBackend/SurfaceView, Robolectric verified) FlutterPlugin + PlatformViewFactory bridges, Skia external-texture leaf, Web <video> leaf, and standalone pure-spec Desktop Skia + Web/WASM showcase app (packages/modules/video/example).",
         "gaps": [
-          "Native Darwin/Android Flutter FlutterPlugin and PlatformViewFactory registrations for packages/modules/video/flutter are not yet implemented (MethodChannel/overlay layer is cross-verified with mocked channel tests).",
           "Windows MediaFoundation and Linux GStreamer/VA-API video leaves are not yet implemented."
         ]
       },
@@ -1165,7 +1164,7 @@
       {
         "id": "webview",
         "category": "media",
-        "level": "L1",
+        "level": "L2",
         "direct_spec": true,
         "interface_id": "0x001B",
         "leaves": {
@@ -1173,16 +1172,15 @@
           "apple": "verified",
           "cxx": "verified",
           "dart": "verified",
-          "flutter": "cross-verified",
+          "flutter": "verified",
           "web": "verified"
         },
         "example_platforms": [
           "web"
         ],
         "disposition": "keep-and-wire",
-        "summary": "Direct-FFI synchronous-handle WebView control plane (0x001B, surface_scoped, safe URL/message-size policy, MemoryWebView) + slim WebView table with Apple WKWebView ObjC/Swift core, Android android.webkit.WebView host + NvWebViewAndroidComponent (Robolectric verified), Dart control-plane leaf + Flutter NvWebViewTableOverlay/MethodChannel layer (cross-verified), Web <iframe> leaf, and standalone pure-spec Desktop Skia + Web/WASM showcase app (packages/modules/webview/example).",
+        "summary": "Direct-FFI synchronous-handle WebView control plane (0x001B, surface_scoped, safe URL/message-size policy, MemoryWebView) + slim WebView table with Apple WKWebView ObjC/Swift core, Android android.webkit.WebView host + NvWebViewAndroidComponent (Robolectric verified), Dart control-plane leaf + Flutter NvWebViewTableOverlay with native Darwin Swift (WKWebView, macOS + iOS Simulator verified) and Android Kotlin (android.webkit.WebView/UrlPolicy, Robolectric verified) FlutterPlugin + PlatformViewFactory bridges, Web <iframe> leaf, and standalone pure-spec Desktop Skia + Web/WASM showcase app (packages/modules/webview/example).",
         "gaps": [
-          "Native Darwin/Android Flutter FlutterPlugin and PlatformViewFactory registrations for packages/modules/webview/flutter are not yet implemented (MethodChannel/overlay layer is cross-verified with mocked channel tests).",
           "Windows WebView2 and Linux WebKitGTK leaves are not yet implemented."
         ]
       },

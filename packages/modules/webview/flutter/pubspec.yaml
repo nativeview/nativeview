@@ -21,3 +21,16 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   nativeview_flutter_test_support: ^0.1.0-rc.1
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: io.github.nativeview.webview.flutter
+        pluginClass: NvWebViewFlutterPlugin
+      ios:
+        pluginClass: NvWebViewFlutterPlugin
+        sharedDarwinSource: true
+      macos:
+        pluginClass: NvWebViewFlutterPlugin
+        sharedDarwinSource: true

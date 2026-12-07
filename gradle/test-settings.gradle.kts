@@ -23,6 +23,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven { url = uri("https://storage.googleapis.com/download.flutter.io") }
     }
 }
 
@@ -77,7 +78,9 @@ val testProjects = linkedMapOf(
     "nativeview-toggle-compose" to "packages/modules/toggle/compose",
     "nativeview-tv-android" to "packages/modules/tv/android",
     "nativeview-video-android" to "packages/modules/video/android",
+    "nativeview-video-flutter-android" to "packages/modules/video/flutter/android",
     "nativeview-webview-android" to "packages/modules/webview/android",
+    "nativeview-webview-flutter-android" to "packages/modules/webview/flutter/android",
     "nativeview-widgets-android" to "packages/modules/widgets/android",
     // Standard Pack
     "nativeview-standard-android" to "packages/packs/standard-android",

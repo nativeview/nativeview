@@ -94,8 +94,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **Deferred OS Capability Modules (Deleted Pure-L0 Stubs)**
   - The 7 pure-L0 stub crates (`audio`, `fonts`, `location`, `notifications`, `sensors`, `share`, `web-auth`) were deleted in Step 1 Part B because they had zero real OS implementations. Re-introduce each module only when backed by real OS APIs (CoreAudio/WASAPI/AAudio, CoreText/DirectWrite/Fontconfig, CoreLocation/FusedLocation, UNUserNotificationCenter/WinRT Toast/NotificationManagerCompat, CoreMotion/SensorManager, UIActivityViewController/Android ShareSheet, ASWebAuthenticationSession/CustomTabs) and verified on real targets.
 
-- [ ] **Native `WebView` & `VideoPlayer` Adapters for Windows / GTK / Qt / Flutter**
-  - Apple `packages/modules/{blur,webview,video}/apple` ships real `NSVisualEffectView`/`WKWebView`/`AVPlayer`, Windows ships real DWM blur, and Flutter ships real `BackdropFilter`. Counter-only `nullptr` WebView/VideoPlayer stubs and self-blur hacks were removed from Windows/GTK/Qt/Flutter; implement real WebView2/MediaFoundation, WebKitGTK/GStreamer, QtWebEngine/QtMultimedia, and platform-view adapters when needed.
+- [ ] **Native `WebView` & `VideoPlayer` Adapters for Windows / GTK / Qt**
+  - Apple `packages/modules/{blur,webview,video}/apple` ships real `NSVisualEffectView`/`WKWebView`/`AVPlayer`, Android ships real `android.webkit.WebView`/`MediaPlayer`, Flutter ships real `BackdropFilter` plus Darwin/Android `FlutterPlugin` + `PlatformViewFactory` bridges for `webview` and `video`, and Windows ships real DWM blur. Counter-only `nullptr` WebView/VideoPlayer stubs were removed from Windows/GTK/Qt; implement real WebView2/MediaFoundation, WebKitGTK/GStreamer, and QtWebEngine/QtMultimedia adapters when needed.
 
 - [ ] **Foreign Framework `<Island>` Compositor Runtime**
   - Spec-only `packages/core/interop/src/handoff.rs` was deleted in Step 1 Part B because zero runtime mounting existed. Design and build real native view-hierarchy and GPU texture handoff (`IOSurface`/`AHardwareBuffer`/`DXGI`/`DMA-BUF`) only when an end-to-end host compositor requires it.

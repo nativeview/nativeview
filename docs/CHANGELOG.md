@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Native Darwin & Android Flutter Plugin Bridges for `packages/modules/webview` and `packages/modules/video` (`L1` → `L2`)
+
+- **`packages/modules/webview/flutter/` (`nativeview_webview_flutter`)**:
+  - Declared `flutter.plugin.platforms.{android,ios,macos}` (`NvWebViewFlutterPlugin`, `sharedDarwinSource: true`) in `pubspec.yaml`.
+  - Added Darwin Swift plugin (`darwin/nativeview_webview_flutter.podspec`, `Classes/{Container,Session,Plugin}.swift`) registering `io.github.nativeview.webview/flutter` (`MethodChannel`) and `io.github.nativeview.webview/platform_view` (`FlutterPlatformViewFactory` returning `FlutterPlatformView`/`UIView` on iOS and `NSView` on macOS) over `WKWebView`, implementing all `FlutterWebViewChannelBackend` commands, pre-mount container races, async `evaluateScript` cancellation tombstones, and reverse navigation/progress/error/script-message callbacks.
+  - Added Android Kotlin plugin (`android/build.gradle.kts`, `settings.gradle.kts`, `consumer-rules.pro`, `NvWebViewFlutterPlugin.kt`, `WebViewPlatformView.kt`) reusing `io.github.nativeview.webview.UrlPolicy` and `AndroidWebViewHost.JS_BRIDGE_NAME` over `android.webkit.WebView`, plus Robolectric tests (`NvWebViewFlutterPluginTest.kt`).
+- **`packages/modules/video/flutter/` (`nativeview_video_flutter`)**:
+  - Declared `flutter.plugin.platforms.{android,ios,macos}` (`NvVideoFlutterPlugin`, `sharedDarwinSource: true`) in `pubspec.yaml`.
+  - Added Darwin Swift plugin (`darwin/nativeview_video_flutter.podspec`, `Classes/{Container,Session,Plugin}.swift`) registering `io.github.nativeview.video/flutter` (`MethodChannel`) and `io.github.nativeview.video/platform_view` (`AVPlayerLayer` on `UIView`/`NSView`) over `AVPlayer`, handling `sourceGen`-guarded KVO/notification/seek/position callbacks, `setResizeMode`, and `setViewPresentation`.
+  - Added Android Kotlin plugin (`android/build.gradle.kts`, `settings.gradle.kts`, `consumer-rules.pro`, `NvVideoFlutterPlugin.kt`, `VideoPlatformView.kt`) reusing `io.github.nativeview.video.{UriPolicy,MediaBackend,AndroidMediaBackend,VideoPlayerContainerView.computeSurfaceSize}`, plus Robolectric tests (`NvVideoFlutterPluginTest.kt`).
+- **Verification & SSOT**:
+  - Wired `:nativeview-webview-flutter-android` and `:nativeview-video-flutter-android` into `gradle/test-settings.gradle.kts` (`scripts/test-android.sh`), verified `-warnings-as-errors` Swift builds on macOS and iOS Simulator SDKs plus live macOS `WKWebView`/`AVPlayer` runtime tests, Android Robolectric suites (7/7), `flutter analyze --fatal-infos`, `flutter test` (12/12), and `arch-invariants`; promoted `modules.{webview,video}.leaves.flutter` to `"verified"` and both modules to `L2` in `docs/progress.json`.
+
+---
+
 ## Native `<MarkdownInput>` Editor (`nativeview-docs`)
 
 - **`packages/framework/docs/src/render/markdown/editor/{mod,ops,tests}.rs`**:
