@@ -473,6 +473,53 @@ impl SceneDelta {
         self.inherit_roots = roots;
     }
 
+    /// Marks live non-inline node `id` content-dirty on the current frame (zero allocations).
+    #[inline]
+    pub(crate) fn mark_dirty_node(&mut self, store: &NodeStore, id: NodeId) {
+        let idx = id.index();
+        if idx < self.stamp.len() && store.is_live(id) && !store.is_inline(id) {
+            self.mark(idx, true);
+        }
+    }
+
+    /// Marks `root` and every live non-inline descendant inheriting `Typography` content-dirty
+    /// on the current frame (zero allocations once warm).
+    pub(crate) fn mark_inherited_typography_node(&mut self, store: &NodeStore, root: NodeId) {
+        let cap = self.stamp.len();
+        let ridx = root.index();
+        if ridx >= cap || !store.is_live(root) || store.is_inline(root) {
+            return;
+        }
+        self.mark(ridx, true);
+        if store.is_inline_context_root(root) || store.children(root).is_empty() {
+            return;
+        }
+        if self.inherit_stamp.len() < cap {
+            self.inherit_stamp.resize(cap, 0);
+        }
+        let epoch = self.epoch;
+        let inherits_typo = store.inherits_typography_slots();
+        self.inherit_stack.clear();
+        self.inherit_stack.extend_from_slice(store.children(root));
+        while let Some(id) = self.inherit_stack.pop() {
+            let idx = id.index();
+            if idx >= cap
+                || !store.is_live(id)
+                || store.is_inline(id)
+                || self.inherit_stamp[idx] == epoch
+            {
+                continue;
+            }
+            self.inherit_stamp[idx] = epoch;
+            if store.node_tables(id).intersects(inherits_typo) {
+                self.mark(idx, true);
+            }
+            if !store.is_inline_context_root(id) {
+                self.inherit_stack.extend_from_slice(store.children(id));
+            }
+        }
+    }
+
     #[inline]
     fn mark(&mut self, idx: usize, content: bool) {
         if self.stamp[idx] != self.epoch {

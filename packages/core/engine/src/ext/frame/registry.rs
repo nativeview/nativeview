@@ -7,10 +7,10 @@ use nativeview_store::{ChangeSet, NodeStore, Transaction};
 
 use super::{FrameTickHook, FrameWaker, SlotWaker, TickDemand, TickHookId, TickPriority};
 
-struct HookSlot {
+pub(super) struct HookSlot {
     id: TickHookId,
     priority: TickPriority,
-    hook: Box<dyn FrameTickHook>,
+    pub(super) hook: Box<dyn FrameTickHook>,
 }
 
 #[repr(transparent)]
@@ -83,9 +83,9 @@ struct OverflowState {
 /// external [`SlotWaker`] handles always address their exact slot (wakes for removed slots are
 /// masked out via `live_mask`).
 pub struct FrameTickRegistry {
-    slots: Vec<Option<HookSlot>>,
+    pub(super) slots: Vec<Option<HookSlot>>,
     /// Live slot indices sorted by `(priority ASC, id ASC)`.
-    order: Vec<usize>,
+    pub(super) order: Vec<usize>,
     next_id: TickHookId,
     /// Bit `i` (`i < 64`) is set iff `slots[i]` holds a live hook.
     live_mask: SlotBitMask,
@@ -523,8 +523,8 @@ impl FrameTickRegistry {
         }
     }
 
-    /// Store-aware variant of [`Self::refresh_active`] calling [`FrameTickHook::demand_on_commit`]
-    /// so store-scanning hooks skip unrelated commits with zero allocations.
+    /// Store-aware variant of [`Self::refresh_active`] calling [`FrameTickHook::on_commit`]
+    /// so stateful and store-scanning hooks skip unrelated commits with zero allocations.
     #[inline]
     pub fn refresh_active_with_store(
         &mut self,
@@ -539,10 +539,10 @@ impl FrameTickRegistry {
         let mut timed_changed = false;
         for i in 0..self.order.len() {
             let slot = self.order[i];
-            let Some(entry) = self.slots[slot].as_ref() else {
+            let Some(entry) = self.slots[slot].as_mut() else {
                 continue;
             };
-            let demand = entry.hook.demand_on_commit(store, changes).normalize();
+            let demand = entry.hook.on_commit(store, changes).normalize();
             timed_changed |= self.merge_slot_demand_sticky(slot, demand, now_ms);
         }
         if timed_changed {

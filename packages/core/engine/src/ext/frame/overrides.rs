@@ -1,0 +1,178 @@
+//! Zero-allocation publish-time visual/transform/typography override records passed from
+//! [`super::FrameTickHook`]s to `SurfaceRuntime::publish_scene` without mutating `NodeStore`.
+
+use nativeview_abi::{ColorRgba, NodeId};
+use nativeview_tables::transform::Transform2D;
+
+/// Override `Visual::background`.
+pub const OVERRIDE_BACKGROUND: u8 = 1 << 0;
+/// Override `Visual::border_color`.
+pub const OVERRIDE_BORDER_COLOR: u8 = 1 << 1;
+/// Override `Visual::border_radius`.
+pub const OVERRIDE_BORDER_RADIUS: u8 = 1 << 2;
+/// Override `Visual::opacity`.
+pub const OVERRIDE_OPACITY: u8 = 1 << 3;
+/// Override `Typography::color`.
+pub const OVERRIDE_TEXT_COLOR: u8 = 1 << 4;
+/// Override `Transform` (`Transform2D`).
+pub const OVERRIDE_TRANSFORM: u8 = 1 << 5;
+/// Bitmask of every `Visual` table override channel.
+pub const OVERRIDE_VISUAL_MASK: u8 =
+    OVERRIDE_BACKGROUND | OVERRIDE_BORDER_COLOR | OVERRIDE_BORDER_RADIUS | OVERRIDE_OPACITY;
+
+/// Per-node publish-time override written into published `NvSceneView` table slabs without
+/// mutating the canonical authored `NodeStore`.
+///
+/// Only channels whose bit is set in `mask` override the store's authored words.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct NodePublishOverride {
+    pub node: NodeId,
+    /// Bitmask of active channels (`OVERRIDE_*`).
+    pub mask: u8,
+    pub background: ColorRgba,
+    pub border_color: ColorRgba,
+    pub border_radius: f32,
+    pub opacity: f32,
+    pub text_color: ColorRgba,
+    pub transform: Transform2D,
+}
+
+impl NodePublishOverride {
+    /// Creates an empty override targeting `node`.
+    #[inline]
+    pub const fn new(node: NodeId) -> Self {
+        Self {
+            node,
+            mask: 0,
+            background: ColorRgba::TRANSPARENT,
+            border_color: ColorRgba::TRANSPARENT,
+            border_radius: 0.0,
+            opacity: 1.0,
+            text_color: ColorRgba::BLACK,
+            transform: Transform2D::IDENTITY,
+        }
+    }
+
+    /// Returns `true` when at least one `Visual` field is overridden.
+    #[inline]
+    pub const fn has_visual(&self) -> bool {
+        (self.mask & OVERRIDE_VISUAL_MASK) != 0
+    }
+
+    /// Returns `true` when `Typography::color` is overridden.
+    #[inline]
+    pub const fn has_text_color(&self) -> bool {
+        (self.mask & OVERRIDE_TEXT_COLOR) != 0
+    }
+
+    /// Returns `true` when `Transform` (`Transform2D`) is overridden.
+    #[inline]
+    pub const fn has_transform(&self) -> bool {
+        (self.mask & OVERRIDE_TRANSFORM) != 0
+    }
+}
+
+/// Reusable grow-only buffer populated by [`super::FrameTickHook::collect_publish_overrides`]
+/// immediately before `SurfaceRuntime` publishes `NvSceneView`.
+#[derive(Debug, Default)]
+pub struct ScenePublishOverrides {
+    /// Active per-node overrides patched into published `Visual` / `Transform` / `Typography`
+    /// slabs on this frame.
+    pub entries: Vec<NodePublishOverride>,
+    /// Nodes whose `Visual` override settled or cancelled since the previous publish, so hosts
+    /// receive one final dirty notification restoring the store's authored `Visual` row.
+    pub settled_visual: Vec<NodeId>,
+    /// Nodes whose `Transform` override settled or cancelled since the previous publish (emitted
+    /// as `detached_owners` if the node no longer carries a `Transform` row in `NodeStore`).
+    pub settled_transform: Vec<NodeId>,
+    /// Nodes whose `Typography::color` override settled or cancelled since the previous publish
+    /// (emitted as `detached_owners` if the node no longer carries a `Typography` row in
+    /// `NodeStore`).
+    pub settled_typography: Vec<NodeId>,
+}
+
+impl ScenePublishOverrides {
+    /// Clears all lists while retaining allocated capacity for zero-alloc steady-state publishes.
+    #[inline]
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.settled_visual.clear();
+        self.settled_transform.clear();
+        self.settled_typography.clear();
+    }
+
+    /// Returns `true` when neither active overrides nor settled-dirty notifications are queued.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+            && self.settled_visual.is_empty()
+            && self.settled_transform.is_empty()
+            && self.settled_typography.is_empty()
+    }
+}
+
+impl super::FrameTickRegistry {
+    /// Returns `true` when any live hook holds active publish-time overrides or settled-dirty
+    /// notifications (O(1) single-branch fast path when empty).
+    #[inline]
+    pub fn has_publish_overrides(&self) -> bool {
+        if self.order.is_empty() {
+            return false;
+        }
+        for &slot in &self.order {
+            if let Some(entry) = self.slots[slot].as_ref()
+                && entry.hook.has_publish_overrides()
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Consumes and returns whether any live hook dirtied its publish-time overrides.
+    #[inline]
+    pub fn take_publish_dirty(&mut self) -> bool {
+        if self.order.is_empty() {
+            return false;
+        }
+        let mut dirty = false;
+        for i in 0..self.order.len() {
+            let slot = self.order[i];
+            if let Some(entry) = self.slots[slot].as_mut() {
+                dirty |= entry.hook.take_publish_dirty();
+            }
+        }
+        dirty
+    }
+
+    /// Clears `out` and collects active publish-time overrides and newly settled node
+    /// notifications from every live hook in priority order (zero allocations once warm).
+    #[inline]
+    pub fn collect_publish_overrides(&mut self, out: &mut ScenePublishOverrides) {
+        out.clear();
+        if self.order.is_empty() {
+            return;
+        }
+        for i in 0..self.order.len() {
+            let slot = self.order[i];
+            if let Some(entry) = self.slots[slot].as_mut()
+                && entry.hook.has_publish_overrides()
+            {
+                entry.hook.collect_publish_overrides(out);
+            }
+        }
+    }
+
+    /// Notifies every live hook that the hosting surface reset its scene epoch.
+    pub fn on_scene_reset(&mut self) {
+        if self.order.is_empty() {
+            return;
+        }
+        for i in 0..self.order.len() {
+            let slot = self.order[i];
+            if let Some(entry) = self.slots[slot].as_mut() {
+                entry.hook.on_scene_reset();
+            }
+        }
+    }
+}

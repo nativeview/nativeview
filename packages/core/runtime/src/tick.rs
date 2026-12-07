@@ -231,14 +231,21 @@ impl RuntimeInner {
             state
                 .tick_hooks
                 .refresh_active_with_store(store, &state.merged_changes, now_ms);
+            if state.tick_hooks.take_publish_dirty() {
+                state.needs_publish = true;
+            }
         }
 
         if self.state.tick_hooks.has_due(now_ms) {
             let (store, state) = self.split_store_mut_and_state();
-            {
+            let publish_dirty = {
                 let mut tx = store.tx();
                 let _ = state.tick_hooks.tick_active(&mut tx, dt_s, now_ms);
                 tx.commit_into(&mut state.hook_changes);
+                state.tick_hooks.take_publish_dirty()
+            };
+            if publish_dirty {
+                state.needs_publish = true;
             }
             if !state.hook_changes.is_empty() {
                 Self::record_changes(

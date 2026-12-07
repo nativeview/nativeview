@@ -20,6 +20,7 @@ pub mod module;
 mod pair;
 pub mod linking_c_api;
 mod publish;
+mod publish_overrides;
 mod scene_fact_reader;
 mod scene_facts;
 mod state;

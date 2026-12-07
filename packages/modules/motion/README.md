@@ -9,6 +9,10 @@ Pure-spec motion capability: `EasingCurve` (CSS keywords, `cubic-bezier`, spring
 - `Motion` (`#[derive(NvTable)]`) references a validated `Transitions` resource (7 words/spec).
 - `MotionClock` keys tracks by `MotionKey::Named(Key64)` or `MotionKey::Node(NodeId, TransitionProperty)`
   in a sorted dense slab: binary-search lookups, contiguous per-node runs, allocation-free ticks.
+- `DeclarativeMotionTickHook` (`FrameTickHook`) drives declarative `nv.motion` transitions for all
+  native non-Skia hosts through zero-alloc `SurfaceRuntime` publish-time `NvSceneView` overrides
+  (`Visual`, `Transform`, `Typography::color`) with velocity-preserving spring interruption,
+  enter/exit poses, `prefers-reduced-motion` instant snapping, and `TickDemand::Idle` at rest.
 - Leaf adapters: `web/` (`nativeview-motion-web`, native CSS `transition`, springs via CSS `linear()`),
   `skia/` (`nativeview-motion-skia`, a `SkiaFrameHook` driving animated paint).
 

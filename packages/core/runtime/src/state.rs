@@ -11,7 +11,7 @@ use nativeview_layout::{DynLayoutEngine, LaidOutScene};
 use nativeview_store::wire::WireDecoder;
 use nativeview_store::{ChangeSet, NodeStore, RealizationOrder, ResourceStore};
 
-use nativeview_engine::ext::frame::FrameTickRegistry;
+use nativeview_engine::ext::frame::{FrameTickRegistry, ScenePublishOverrides};
 use crate::app::RuntimeApp;
 use crate::builder::{RuntimeError, Timer};
 use crate::delta::SceneDelta;
@@ -73,6 +73,10 @@ pub(crate) struct SurfaceState {
     /// `None` when `headless == true` (zero layout engine / scene allocation).
     pub(crate) scene: Option<LaidOutScene<DynLayoutEngine>>,
     pub(crate) tick_hooks: FrameTickRegistry,
+    /// Reusable publish-time overrides collected from [`FrameTickHook`]s immediately before publish.
+    pub(crate) publish_overrides: ScenePublishOverrides,
+    /// Reusable shadow slabs patching [`Self::publish_overrides`] into `NvSceneView`.
+    pub(crate) override_buffers: crate::publish_overrides::PublishOverrideBuffers,
     /// Published rects and dirty / moved / removed sets.
     pub(crate) delta: SceneDelta,
     pub(crate) published_tables: Vec<NvTableView>,

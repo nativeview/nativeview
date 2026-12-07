@@ -902,17 +902,14 @@
       {
         "id": "motion",
         "category": "graphics",
-        "level": "L1",
+        "level": "L3",
         "direct_spec": false,
         "leaves": {
           "skia": "verified",
           "web": "verified"
         },
-        "disposition": "keep-and-wire",
-        "summary": "Standalone motion spec (EasingCurve, analytic SpringSpec/SpringState, sorted SoA MotionClock, TransitionSpec, Motion table), nativeview-motion-web compiling CSS transitions and linear() springs with prefers-reduced-motion, and 0-alloc nativeview-motion-skia MotionDriver FrameTickHook.",
-        "gaps": [
-          "Native non-Skia host animation drivers over nv.motion remain to be wired."
-        ]
+        "disposition": "keep",
+        "summary": "Standalone motion spec (EasingCurve, analytic SpringSpec/SpringState, sorted SoA MotionClock, TransitionSpec, Motion table), nativeview-motion-web compiling CSS transitions and linear() springs with prefers-reduced-motion, 0-alloc nativeview-motion-skia MotionDriver, and 0-alloc DeclarativeMotionTickHook driving declarative nv.motion visual/transform/typography transitions across all native non-Skia hosts via SurfaceRuntime publish-time NvSceneView overrides with velocity-preserving spring retargeting, enter/exit poses, reduced-motion snap, CountingAlloc guards, and Criterion benches."
       },
       {
         "id": "native-component",

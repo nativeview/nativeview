@@ -30,8 +30,10 @@ pub use app::{
 };
 pub use app_module::NvAppModule;
 pub use ext::frame::{
-    FrameTickHook, FrameTickRegistry, FrameWaker, SlotWaker, TickDemand, TickHookId, TickPriority,
-    WallClock,
+    FrameTickHook, FrameTickRegistry, FrameWaker, NodePublishOverride, ScenePublishOverrides,
+    SlotWaker, TickDemand, TickHookId, TickPriority, WallClock, OVERRIDE_BACKGROUND,
+    OVERRIDE_BORDER_COLOR, OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_TEXT_COLOR,
+    OVERRIDE_TRANSFORM, OVERRIDE_VISUAL_MASK,
 };
 pub use ext::vsync::{
     interval_us_from_millihertz, sanitize_refresh_rate_millihertz, ManualVsyncHandle,

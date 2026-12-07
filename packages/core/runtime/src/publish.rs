@@ -45,6 +45,7 @@ impl SurfaceState {
         self.invalidate_published_view();
         self.delta.reset();
         self.published_facts.reset_derived();
+        self.tick_hooks.on_scene_reset();
         if let Some(scene) = self.scene.as_mut() {
             scene.reset();
         }
@@ -78,6 +79,7 @@ impl SurfaceState {
         self.published_resources = PublishedResources::None;
         self.published_tables.clear();
         self.published_dirty_buf.clear();
+        self.override_buffers.clear_active();
         self.delta.clear_sets();
         self.published_scroll.clear();
         self.dirty_resources.clear();
@@ -124,8 +126,9 @@ impl SurfaceState {
         let rows = store.node_rows();
         let text = store.text_slab();
         let children = store.children_slab();
-        let rows_ok = v.node_capacity as usize == rows.len()
-            && v.rows == slab_ptr(rows).cast::<NvNodeRow>();
+        let rows_ok = (v.node_capacity as usize == rows.len()
+            && v.rows == slab_ptr(rows).cast::<NvNodeRow>())
+            || self.override_buffers.matches_rows(v.rows, v.node_capacity);
         let text_ok = v.text_slab_len as usize == text.len() && v.text_slab == slab_ptr(text);
         let children_ok = v.children_slab_len as usize == children.len()
             && v.children_slab == slab_ptr(children).cast::<u32>();
@@ -157,7 +160,27 @@ impl SurfaceState {
         if !self.published_tables.is_empty() && v.tables != self.published_tables.as_ptr() {
             return false;
         }
+        let override_dirty = self.override_buffers.dirty_buf();
         for tv in &self.published_tables {
+            let dirty_ok = ptr_range_in_slice(
+                tv.dirty_owners,
+                tv.dirty_count,
+                &self.published_dirty_buf,
+            ) || ptr_range_in_slice(tv.dirty_owners, tv.dirty_count, override_dirty);
+            let detached_ok = ptr_range_in_slice(
+                tv.detached_owners,
+                tv.detached_count,
+                &self.published_dirty_buf,
+            ) || ptr_range_in_slice(tv.detached_owners, tv.detached_count, override_dirty);
+            if !(dirty_ok && detached_ok) {
+                return false;
+            }
+            if let Some(shadow_ok) = self.override_buffers.matches_table(tv) {
+                if !shadow_ok {
+                    return false;
+                }
+                continue;
+            }
             let Ok(slot_u8) = u8::try_from(tv.slot) else {
                 return false;
             };
@@ -168,12 +191,6 @@ impl SurfaceState {
             if tv.row_count as usize != t.row_count
                 || tv.rows != slab_ptr(t.rows)
                 || tv.owners != slab_ptr(t.owners)
-                || !ptr_range_in_slice(tv.dirty_owners, tv.dirty_count, &self.published_dirty_buf)
-                || !ptr_range_in_slice(
-                    tv.detached_owners,
-                    tv.detached_count,
-                    &self.published_dirty_buf,
-                )
                 || tv.row_index_dir_len as usize != t.row_index_dir.len()
                 || tv.row_index_dir != slab_ptr(t.row_index_dir)
                 || tv.row_index_page_count as usize * NV_ROW_INDEX_PAGE_LEN as usize
@@ -201,12 +218,20 @@ impl SurfaceState {
             return;
         };
         let t_pub = Timer::start();
+        self.tick_hooks
+            .collect_publish_overrides(&mut self.publish_overrides);
         self.delta.record(store, changes, scene, laid_out);
 
         store.publish_table_views(
             changes,
             &mut self.published_tables,
             &mut self.published_dirty_buf,
+        );
+        let published_rows_ptr = self.override_buffers.apply(
+            store,
+            &self.publish_overrides,
+            &mut self.published_tables,
+            &mut self.delta,
         );
 
         self.published_scroll.clear();
@@ -281,7 +306,7 @@ impl SurfaceState {
             paragraph_text_len: nativeview_abi::ByteLen(para_text.len() as u32),
             overlay_count: self.published_overlays.len() as u32,
             // `NodeRow` and `NvNodeRow` are locked bit-for-bit identical in `nativeview_store::node_row`.
-            rows: slab_ptr(rows_slice).cast::<NvNodeRow>(),
+            rows: published_rows_ptr,
             rects: slab_ptr(&self.delta.rects),
             text_slab: slab_ptr(text_slab),
             // `NodeId` is `#[repr(transparent)]` over `u32`.

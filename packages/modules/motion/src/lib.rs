@@ -9,6 +9,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod clock;
+mod declarative;
 mod interpolate;
 mod spring;
 mod table;
@@ -28,4 +29,5 @@ pub use table::{
     resolve_transition_for, write_transitions, Motion, MotionMut, MotionRef, TransitionProperty,
     TransitionSpec, Transitions, TransitionsView,
 };
+pub use declarative::{DeclarativeMotionHandle, DeclarativeMotionTickHook, MotionPose};
 pub use tick_hook::MotionRuntimeTickHook;

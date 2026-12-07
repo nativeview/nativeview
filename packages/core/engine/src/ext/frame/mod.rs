@@ -10,6 +10,7 @@
 //!   participant is idle or waiting on a future deadline, the per-frame check is O(1) with zero
 //!   allocations and zero `Transaction` setup.
 
+mod overrides;
 mod registry;
 #[cfg(test)]
 mod tests;
@@ -24,6 +25,11 @@ use nativeview_abi::{
 };
 use nativeview_store::{ChangeSet, NodeStore, Transaction};
 
+pub use overrides::{
+    NodePublishOverride, ScenePublishOverrides, OVERRIDE_BACKGROUND, OVERRIDE_BORDER_COLOR,
+    OVERRIDE_BORDER_RADIUS, OVERRIDE_OPACITY, OVERRIDE_TEXT_COLOR, OVERRIDE_TRANSFORM,
+    OVERRIDE_VISUAL_MASK,
+};
 pub use registry::FrameTickRegistry;
 
 /// Maximum wall-clock delta forwarded to per-frame participants (100 ms).
@@ -172,10 +178,44 @@ pub trait FrameTickHook: Send {
         self.demand()
     }
 
+    /// Mutable store-aware commit notification invoked when the runtime commits store changes.
+    ///
+    /// Defaults to [`Self::demand_on_commit`]. Stateful hooks (such as declarative transition
+    /// drivers) override this to diff committed store targets before scene publication so newly
+    /// triggered transitions publish their initial frame without a one-frame jump.
+    #[inline]
+    fn on_commit(&mut self, store: &NodeStore, changes: &ChangeSet) -> TickDemand {
+        self.demand_on_commit(store, changes)
+    }
+
     /// Advances time by `dt_s` seconds (clamped to [`MAX_DT_S`] = 100 ms) at monotonic clock
     /// `now_ms`, reading `tx.store()` and writing any mutations into `tx`. Returns this hook's
     /// next [`TickDemand`].
     fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, now_ms: u64) -> TickDemand;
+
+    /// Returns `true` when this hook currently holds active publish-time overrides or pending
+    /// settled-dirty notifications (O(1) fast path; `false` by default).
+    #[inline]
+    fn has_publish_overrides(&self) -> bool {
+        false
+    }
+
+    /// Consumes and returns whether publish-time overrides changed since the previous check,
+    /// signalling `SurfaceRuntime` to republish `NvSceneView` even when `NodeStore` did not change.
+    #[inline]
+    fn take_publish_dirty(&mut self) -> bool {
+        false
+    }
+
+    /// Appends active publish-time overrides and drains newly settled node notifications into
+    /// `out` immediately prior to `NvSceneView` publication (zero allocations once warm).
+    #[inline]
+    fn collect_publish_overrides(&mut self, _out: &mut ScenePublishOverrides) {}
+
+    /// Drops cached per-node state when the hosting surface resets its scene epoch (app swap,
+    /// keyframe reset, or store replacement).
+    #[inline]
+    fn on_scene_reset(&mut self) {}
 }
 
 /// Zero-allocation wall-clock epoch source mapping monotonic `now_ms` to Unix epoch milliseconds.
