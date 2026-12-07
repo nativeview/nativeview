@@ -68,6 +68,7 @@ pub mod c_api;
 mod clock;
 mod declarative;
 mod interpolate;
+mod scroll_anim;
 mod spring;
 mod table;
 #[cfg(test)]
@@ -82,7 +83,18 @@ pub use clock::{MotionClock, MotionCompletion, MotionKey, MotionTrack, TimedTran
 pub use interpolate::{
     lerp_color_rgba, lerp_f32, lerp_style_property, lerp_style_props, lerp_transform_2d,
 };
-pub use nativeview_physics::{CubicBezier, EasingCurve, StepPosition};
+pub use nativeview_physics::{
+    evaluate_keyframes, CubicBezier, EasingCurve, KeyframeStop, ScrollTimeline, StepPosition,
+    ViewTimeline, ViewTimelineRange,
+};
+pub use scroll_anim::{
+    compute_scroll_container_content_extent, evaluate_scroll_animation_channels,
+    evaluate_scroll_animation_channels_for_axes, find_nearest_scroll_container,
+    is_scroll_container_for_axis, write_scroll_animations, ScrollAnimationSpec,
+    ScrollAnimationSpecView, ScrollAnimations, ScrollAnimationsIter, ScrollAnimationsView,
+    ScrollContainerGeometry, ScrollDrivenProperty, ScrollDrivenValues, ScrollSubjectGeometry,
+    ScrollTimelineSource,
+};
 pub use spring::{
     MotionPreference, SpringSpec, SpringState, DEFAULT_REST_DISPLACEMENT, DEFAULT_REST_VELOCITY,
 };

@@ -12,13 +12,14 @@ mod c_abi_bridge;
 mod channels;
 mod commands;
 mod layout;
+mod scroll;
 mod source;
 mod state;
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use nativeview_abi::{NodeId, NvLayoutRect};
+use nativeview_abi::{NodeId, NvLayoutRect, NvScrollOffset};
 use nativeview_engine::{FrameTickHook, NodePublishOverride, ScenePublishOverrides, TickDemand};
 use nativeview_store::{ChangeSet, NodeStore, NvTable, Transaction};
 use nativeview_tables::tables::{Responsive, Transform, Typography};
@@ -43,6 +44,10 @@ pub struct DeclarativeMotionTickHook {
     active_slots: Vec<usize>,
     anchored_slots: Vec<usize>,
     exit_hold_slots: Vec<usize>,
+    scroll_driven_slots: Vec<usize>,
+    cached_rects: Vec<NvLayoutRect>,
+    cached_box_kinds: Vec<u8>,
+    cached_scroller_extents: Vec<Option<(NodeId, f32, f32)>>,
     settled_visual: Vec<NodeId>,
     settled_transform: Vec<NodeId>,
     settled_typography: Vec<NodeId>,
@@ -73,6 +78,10 @@ impl DeclarativeMotionTickHook {
             active_slots: Vec::new(),
             anchored_slots: Vec::new(),
             exit_hold_slots: Vec::new(),
+            scroll_driven_slots: Vec::new(),
+            cached_rects: Vec::new(),
+            cached_box_kinds: Vec::new(),
+            cached_scroller_extents: Vec::new(),
             settled_visual: Vec::new(),
             settled_transform: Vec::new(),
             settled_typography: Vec::new(),
@@ -179,9 +188,13 @@ impl DeclarativeMotionTickHook {
             let hold = state.exit_hold;
             self.emit_settled(
                 state.id,
-                state.has_visual_anim() || hold.is_some_and(|h| h.has_visual()),
+                state.has_visual_anim()
+                    || state.scroll_active.has_visual()
+                    || hold.is_some_and(|h| h.has_visual()),
                 state.text_color.is_some() || hold.is_some_and(|h| h.has_text_color()),
-                state.transform.is_some() || hold.is_some_and(|h| h.has_transform()),
+                state.transform.is_some()
+                    || state.scroll_active.has_transform()
+                    || hold.is_some_and(|h| h.has_transform()),
                 state.has_rect_anim(),
             );
         }
@@ -199,6 +212,11 @@ impl DeclarativeMotionTickHook {
             && let Some(pos) = self.exit_hold_slots.iter().position(|&s| s == idx)
         {
             self.exit_hold_slots.swap_remove(pos);
+        }
+        if state.in_scroll_driven_list
+            && let Some(pos) = self.scroll_driven_slots.iter().position(|&s| s == idx)
+        {
+            self.scroll_driven_slots.swap_remove(pos);
         }
         if let Some(pos) = self.tracked_slots.iter().position(|&s| s == idx) {
             self.tracked_slots.swap_remove(pos);
@@ -234,16 +252,21 @@ impl DeclarativeMotionTickHook {
         }
         let is_anchored = src.is_anchored(id);
         let rect_specs = if is_anchored { read_rect_specs(src, id) } else { [None; 3] };
+        let has_scroll_anim = src.has_scroll_animations(id);
         self.slots[idx] = Some(NodeMotionState::new(
             id,
             src.read_visual(id),
             src.read_transform(id),
             is_anchored,
             rect_specs,
+            has_scroll_anim,
         ));
         self.tracked_slots.push(idx);
         if is_anchored {
             self.mark_anchored_slot(idx);
+        }
+        if has_scroll_anim {
+            self.mark_scroll_driven_slot(idx);
         }
         Some(idx)
     }
@@ -405,6 +428,7 @@ impl DeclarativeMotionTickHook {
                 if tracked {
                     self.sync_node(src, idx);
                     self.sync_anchor_metadata(src, idx);
+                    self.sync_scroll_metadata(src, idx);
                 } else {
                     let _ = self.ensure_tracked(src, id);
                 }
@@ -495,6 +519,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
 
     fn set_reduced_motion(&mut self, reduced: bool) -> TickDemand {
         self.shared.reduced_motion.store(reduced, Ordering::Release);
+        self.sync_scroll_reduced_motion(reduced);
         self.demand()
     }
 
@@ -527,12 +552,18 @@ impl FrameTickHook for DeclarativeMotionTickHook {
 
     fn on_layout(
         &mut self,
-        _store: &NodeStore,
+        store: &NodeStore,
         rects: &[NvLayoutRect],
         box_kinds: &[u8],
         flags: u32,
     ) -> TickDemand {
-        self.sync_layout_rects(rects, box_kinds, flags)
+        let demand = self.sync_layout_rects(rects, box_kinds, flags);
+        self.sync_scroll_layout(store, rects, box_kinds);
+        demand
+    }
+
+    fn on_scroll(&mut self, store: &NodeStore, scroll_offsets: &[NvScrollOffset]) -> TickDemand {
+        self.sync_scroll_offsets(store, scroll_offsets)
     }
 
     fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32, _now_ms: u64) -> TickDemand {
@@ -545,6 +576,7 @@ impl FrameTickHook for DeclarativeMotionTickHook {
     fn has_publish_overrides(&self) -> bool {
         !self.active_slots.is_empty()
             || !self.exit_hold_slots.is_empty()
+            || !self.scroll_driven_slots.is_empty()
             || !self.settled_visual.is_empty()
             || !self.settled_transform.is_empty()
             || !self.settled_typography.is_empty()
@@ -568,7 +600,17 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         for &idx in &self.exit_hold_slots {
             if let Some(state) = self.slots.get(idx).and_then(Option::as_ref)
                 && !state.in_active_list
-                && let Some(ov) = state.exit_hold
+                && let Some(mut ov) = state.exit_hold
+            {
+                state.apply_scroll_override_to(&mut ov);
+                out.entries.push(ov);
+            }
+        }
+        for &idx in &self.scroll_driven_slots {
+            if let Some(state) = self.slots.get(idx).and_then(Option::as_ref)
+                && !state.in_active_list
+                && !state.in_exit_hold_list
+                && let Some(ov) = state.build_scroll_publish_override()
             {
                 out.entries.push(ov);
             }
@@ -589,6 +631,10 @@ impl FrameTickHook for DeclarativeMotionTickHook {
         self.active_slots.clear();
         self.anchored_slots.clear();
         self.exit_hold_slots.clear();
+        self.scroll_driven_slots.clear();
+        self.cached_rects.clear();
+        self.cached_box_kinds.clear();
+        self.cached_scroller_extents.clear();
         self.settled_visual.clear();
         self.settled_transform.clear();
         self.settled_typography.clear();

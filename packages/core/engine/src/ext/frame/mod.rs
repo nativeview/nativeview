@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use nativeview_abi::{
-    NvLayoutRect, NvTickOutcome, NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE,
+    NvLayoutRect, NvScrollOffset, NvTickOutcome, NV_TICK_DEMAND_AFTER_MS, NV_TICK_DEMAND_IDLE,
     NV_TICK_DEMAND_NEXT_FRAME,
 };
 use nativeview_store::{ChangeSet, NodeStore, Transaction};
@@ -218,6 +218,18 @@ pub trait FrameTickHook: Send {
         _rects: &[NvLayoutRect],
         _box_kinds: &[u8],
         _flags: u32,
+    ) -> TickDemand {
+        TickDemand::Idle
+    }
+
+    /// Scroll-offset notification invoked before [`Self::collect_publish_overrides`] with the
+    /// surface's logical scroll offsets sorted ascending by `node_id` (zero allocations; never
+    /// triggers layout).
+    #[inline]
+    fn on_scroll(
+        &mut self,
+        _store: &NodeStore,
+        _scroll_offsets: &[NvScrollOffset],
     ) -> TickDemand {
         TickDemand::Idle
     }

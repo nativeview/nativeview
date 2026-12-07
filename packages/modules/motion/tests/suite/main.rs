@@ -11,4 +11,5 @@ mod declarative_edge_cases;
 mod declarative_runtime;
 mod hit_test;
 mod runtime_waker;
+mod scroll_driven;
 mod zero_alloc;

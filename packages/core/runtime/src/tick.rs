@@ -86,6 +86,19 @@ impl SurfaceRuntime {
                         hook.on_layout(store, rects, box_kinds, 0)
                             .normalize(),
                     );
+                    let mut seed_scroll: Vec<nativeview_abi::NvScrollOffset> = scene
+                        .scroll_offsets()
+                        .iter()
+                        .map(|(node_id, (x, y))| nativeview_abi::NvScrollOffset {
+                            node_id: node_id.raw(),
+                            x,
+                            y,
+                        })
+                        .collect();
+                    seed_scroll.sort_unstable_by_key(|s| s.node_id);
+                    extra_demand = extra_demand.merge(
+                        hook.on_scroll(store, &seed_scroll).normalize(),
+                    );
                 }
                 if hook.take_publish_dirty() {
                     state.needs_publish = true;

@@ -12,6 +12,7 @@ use nativeview_engine::{
 };
 use nativeview_tables::transform::Transform2D;
 
+use crate::scroll_anim::ScrollDrivenValues;
 use crate::spring::MotionPreference;
 use crate::table::TransitionSpec;
 use super::channels::{ColorAnim, ScalarAnim, TransformAnim};
@@ -244,6 +245,14 @@ pub(super) struct NodeMotionState {
     pub(super) in_active_list: bool,
     pub(super) in_anchored_list: bool,
     pub(super) in_exit_hold_list: bool,
+    pub(super) has_scroll_anim: bool,
+    pub(super) in_scroll_driven_list: bool,
+    pub(super) scroll_scrollers_valid: bool,
+    pub(super) scroll_v_scroller: Option<NodeId>,
+    pub(super) scroll_h_scroller: Option<NodeId>,
+    pub(super) scroll_full: ScrollDrivenValues,
+    pub(super) scroll_reduced: ScrollDrivenValues,
+    pub(super) scroll_active: ScrollDrivenValues,
 }
 
 impl NodeMotionState {
@@ -253,6 +262,7 @@ impl NodeMotionState {
         transform: Transform2D,
         is_anchored: bool,
         rect_specs: [Option<TransitionSpec>; 3],
+        has_scroll_anim: bool,
     ) -> Self {
         Self {
             id,
@@ -273,6 +283,14 @@ impl NodeMotionState {
             in_active_list: false,
             in_anchored_list: false,
             in_exit_hold_list: false,
+            has_scroll_anim,
+            in_scroll_driven_list: false,
+            scroll_scrollers_valid: false,
+            scroll_v_scroller: None,
+            scroll_h_scroller: None,
+            scroll_full: ScrollDrivenValues::default(),
+            scroll_reduced: ScrollDrivenValues::default(),
+            scroll_active: ScrollDrivenValues::default(),
         }
     }
 
@@ -409,6 +427,37 @@ impl NodeMotionState {
                 }
             }
         }
+        self.apply_scroll_override_to(&mut ov);
+        (ov.mask != 0).then_some(ov)
+    }
+
+    pub(super) fn apply_scroll_override_to(&self, ov: &mut NodePublishOverride) {
+        let s = &self.scroll_active;
+        if let Some(op) = s.opacity {
+            ov.opacity = op;
+            ov.mask |= OVERRIDE_OPACITY;
+        }
+        if let Some(br) = s.border_radius {
+            ov.border_radius = br;
+            ov.mask |= OVERRIDE_BORDER_RADIUS;
+        }
+        if s.has_transform() {
+            let base = if (ov.mask & OVERRIDE_TRANSFORM) != 0 {
+                ov.transform
+            } else {
+                self.target_transform
+            };
+            ov.transform = s.apply_to_transform(base);
+            ov.mask |= OVERRIDE_TRANSFORM;
+        }
+    }
+
+    pub(super) fn build_scroll_publish_override(&self) -> Option<NodePublishOverride> {
+        if !self.scroll_active.has_any() {
+            return None;
+        }
+        let mut ov = NodePublishOverride::new(self.id);
+        self.apply_scroll_override_to(&mut ov);
         (ov.mask != 0).then_some(ov)
     }
 

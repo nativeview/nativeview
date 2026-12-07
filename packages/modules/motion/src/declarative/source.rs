@@ -19,6 +19,7 @@ use super::state::TrackedVisual;
 pub(super) trait MotionSource {
     fn is_live(&self, id: NodeId) -> bool;
     fn has_motion(&self, id: NodeId) -> bool;
+    fn has_scroll_animations(&self, id: NodeId) -> bool;
     fn is_anchored(&self, id: NodeId) -> bool;
     fn read_visual(&self, id: NodeId) -> TrackedVisual;
     fn read_transform(&self, id: NodeId) -> Transform2D;
@@ -34,6 +35,12 @@ impl MotionSource for NodeStore {
     #[inline]
     fn has_motion(&self, id: NodeId) -> bool {
         self.has::<Motion>(id)
+    }
+
+    #[inline]
+    fn has_scroll_animations(&self, id: NodeId) -> bool {
+        self.try_row::<Motion>(id)
+            .is_some_and(|m| !m.scroll_animations().is_none())
     }
 
     #[inline]
@@ -297,6 +304,15 @@ impl MotionSource for CommitViewSource<'_> {
             return false;
         };
         row_has_slot(row, view.slot)
+    }
+
+    #[inline]
+    fn has_scroll_animations(&self, id: NodeId) -> bool {
+        let Some(view) = self.motion else {
+            return false;
+        };
+        self.table_row_words(view, id, Motion::DESC.words())
+            .is_some_and(|w| w[Motion::SCROLL_ANIMATIONS.word() as usize] != 0)
     }
 
     #[inline]

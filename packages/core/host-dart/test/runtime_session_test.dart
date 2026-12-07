@@ -137,7 +137,7 @@ bool _sameBytes(Uint8List a, Uint8List b) {
 const _resourceKinds = {
   'nv.grid': 'nv.res.grid_tracks',
   'nv.visual': 'nv.res.box_shadows|nv.res.background_fill',
-  'nv.motion': 'nv.res.transitions',
+  'nv.motion': 'nv.res.transitions|nv.res.scroll_animations',
   'nv.responsive': 'nv.res.responsive_rules',
   'nv.interaction': 'nv.res.state_rules',
   'nv.accessibility': 'nv.res.aria_relations',

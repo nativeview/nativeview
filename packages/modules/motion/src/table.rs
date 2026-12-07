@@ -8,6 +8,8 @@ use nativeview_store::{FlatResource, NodeId, NvTable, Res, TxCore, ValidatedWord
 
 use nativeview_physics::{EasingCurve, SpringSpec, StepPosition};
 
+use crate::scroll_anim::ScrollAnimations;
+
 /// Strictly typed animatable style property (`#[repr(u8)]`, zero arbitrary strings).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, WordEnum)]
@@ -177,24 +179,35 @@ pub fn resolve_transition_for(
     specs.rev().find(|s| s.property.matches(prop))
 }
 
-/// Attaches `specs` as `node`'s [`Motion`] transitions, or detaches [`Motion`] when empty
-/// (e.g. `table_effect(specs, |tx, n, s| write_transitions(tx, n, s))`).
+/// Attaches `specs` as `node`'s [`Motion`] transitions, or clears/detaches [`Motion`] when empty
+/// (preserving any coexisting `Motion::scroll_animations`).
 pub fn write_transitions(tx: &mut TxCore<'_>, node: NodeId, specs: &[TransitionSpec]) {
     if specs.is_empty() {
-        tx.detach::<Motion>(node);
+        let has_scroll_anims = tx
+            .store()
+            .try_row::<Motion>(node)
+            .is_some_and(|m| !m.scroll_animations().is_none());
+        if has_scroll_anims {
+            tx.edit::<Motion>(node).transitions(None);
+        } else {
+            tx.detach::<Motion>(node);
+        }
     } else {
         tx.edit::<Motion>(node)
             .transitions(Some(&Transitions::new(specs)));
     }
 }
 
-/// Declarative transitions attached to a node (`nv.motion`).
+/// Declarative transitions and scroll-driven animations attached to a node (`nv.motion`).
 #[derive(NvTable)]
 #[nv_table(name = "nv.motion", storage = "sparse", flags = "publish")]
 pub struct Motion {
     /// Flat resource handle containing ordered [`TransitionSpec`] entries.
     #[effect(composite, paint)]
     pub transitions: Res<Transitions>,
+    /// Flat resource handle containing ordered scroll-driven animation specs.
+    #[effect(composite, paint)]
+    pub scroll_animations: Res<ScrollAnimations>,
 }
 
 const TRANSITION_STRIDE: usize = 7;
@@ -240,18 +253,34 @@ impl Transitions {
 pub struct TransitionsView<'a>(&'a [u32]);
 
 #[inline]
-fn decode_transition_words(w: [u32; TRANSITION_STRIDE]) -> Option<TransitionSpec> {
-    let hdr = w[0];
-    if ((hdr >> 16) & 0xFF) > 1 || (hdr >> 24) != 0 {
-        return None;
+pub(crate) fn encode_easing_words(easing: EasingCurve) -> (u32, [u32; 4]) {
+    match easing.sanitized() {
+        EasingCurve::Linear => (0, [0u32; 4]),
+        EasingCurve::Ease => (1, [0u32; 4]),
+        EasingCurve::EaseIn => (2, [0u32; 4]),
+        EasingCurve::EaseOut => (3, [0u32; 4]),
+        EasingCurve::EaseInOut => (4, [0u32; 4]),
+        EasingCurve::CubicBezier(x1, y1, x2, y2) => {
+            (EASING_CUBIC, [x1, y1, x2, y2].map(f32::to_bits))
+        }
+        EasingCurve::Spring(s) => (
+            EASING_SPRING,
+            [s.stiffness, s.damping, s.mass, 0.0].map(f32::to_bits),
+        ),
+        EasingCurve::Step { count, position } => {
+            (EASING_STEP, [count, u32::from(position as u8), 0, 0])
+        }
     }
-    let c = |i: usize| f32::from_bits(w[3 + i]);
-    let tag = (hdr >> 8) & 0xFF;
-    let easing = if let Some(&preset) = PRESET_EASINGS.get(tag as usize) {
-        if w[3..].iter().any(|&x| x != 0) {
+}
+
+#[inline]
+pub(crate) fn decode_easing_words(tag: u32, payload: [u32; 4]) -> Option<EasingCurve> {
+    let c = |i: usize| f32::from_bits(payload[i]);
+    if let Some(&preset) = PRESET_EASINGS.get(tag as usize) {
+        if payload.iter().any(|&x| x != 0) {
             return None;
         }
-        preset
+        Some(preset)
     } else if tag == EASING_CUBIC {
         if !(0..4).all(|i| c(i).is_finite())
             || !(0.0..=1.0).contains(&c(0))
@@ -259,25 +288,39 @@ fn decode_transition_words(w: [u32; TRANSITION_STRIDE]) -> Option<TransitionSpec
         {
             return None;
         }
-        EasingCurve::CubicBezier(c(0), c(1), c(2), c(3))
+        Some(EasingCurve::CubicBezier(c(0), c(1), c(2), c(3)))
     } else if tag == EASING_SPRING {
-        if !(0..3).all(|i| c(i).is_finite() && c(i) > 0.0) || w[6] != 0 {
+        if !(0..3).all(|i| c(i).is_finite() && c(i) > 0.0) || payload[3] != 0 {
             return None;
         }
-        EasingCurve::Spring(SpringSpec::new(c(0), c(1), c(2)))
+        Some(EasingCurve::Spring(SpringSpec::new(c(0), c(1), c(2))))
     } else if tag == EASING_STEP {
-        let pos = *StepPosition::ALL.get(usize::try_from(w[4]).ok()?)?;
+        let pos = *StepPosition::ALL.get(usize::try_from(payload[1]).ok()?)?;
         let min_count = if pos == StepPosition::JumpNone { 2 } else { 1 };
-        if w[3] < min_count || w[5] != 0 || w[6] != 0 {
+        if payload[0] < min_count || payload[2] != 0 || payload[3] != 0 {
             return None;
         }
-        EasingCurve::Step {
-            count: w[3],
+        Some(EasingCurve::Step {
+            count: payload[0],
             position: pos,
-        }
+        })
     } else {
+        None
+    }
+}
+
+#[inline]
+pub(crate) fn validate_easing_words(tag: u32, payload: [u32; 4]) -> bool {
+    decode_easing_words(tag, payload).is_some()
+}
+
+#[inline]
+fn decode_transition_words(w: [u32; TRANSITION_STRIDE]) -> Option<TransitionSpec> {
+    let hdr = w[0];
+    if ((hdr >> 16) & 0xFF) > 1 || (hdr >> 24) != 0 {
         return None;
-    };
+    }
+    let easing = decode_easing_words((hdr >> 8) & 0xFF, [w[3], w[4], w[5], w[6]])?;
     Some(TransitionSpec {
         property: TransitionProperty::try_from_word(u32::from(hdr as u8))?,
         duration_ms: DurationMs(w[1]),
@@ -361,22 +404,7 @@ impl FlatResource for Transitions {
         out.reserve(1 + self.0.len() * TRANSITION_STRIDE);
         out.push(self.0.len() as u32);
         for t in self.0.iter() {
-            let (tag, payload) = match t.easing.sanitized() {
-                EasingCurve::Linear => (0, [0u32; 4]),
-                EasingCurve::Ease => (1, [0u32; 4]),
-                EasingCurve::EaseIn => (2, [0u32; 4]),
-                EasingCurve::EaseOut => (3, [0u32; 4]),
-                EasingCurve::EaseInOut => (4, [0u32; 4]),
-                EasingCurve::CubicBezier(x1, y1, x2, y2) => {
-                    (EASING_CUBIC, [x1, y1, x2, y2].map(f32::to_bits))
-                }
-                EasingCurve::Spring(s) => {
-                    (EASING_SPRING, [s.stiffness, s.damping, s.mass, 0.0].map(f32::to_bits))
-                }
-                EasingCurve::Step { count, position } => {
-                    (EASING_STEP, [count, u32::from(position as u8), 0, 0])
-                }
-            };
+            let (tag, payload) = encode_easing_words(t.easing);
             let hdr = u32::from(t.property as u8)
                 | (tag << 8)
                 | (u32::from(t.reduced_motion_instant) << 16);
@@ -400,30 +428,7 @@ impl FlatResource for Transitions {
         }
         words[1..].as_chunks::<TRANSITION_STRIDE>().0.iter().all(|w| {
             let hdr = w[0];
-            let c = |i: usize| f32::from_bits(w[3 + i]);
-            let params_ok = match (hdr >> 8) & 0xFF {
-                0..=4 => w[3..].iter().all(|&x| x == 0),
-                EASING_CUBIC => {
-                    (0..4).all(|i| c(i).is_finite())
-                        && (0.0..=1.0).contains(&c(0))
-                        && (0.0..=1.0).contains(&c(2))
-                }
-                // Positive finite stiffness, damping (an undamped spring never settles), mass.
-                EASING_SPRING => (0..3).all(|i| c(i).is_finite() && c(i) > 0.0) && w[6] == 0,
-                EASING_STEP => {
-                    usize::try_from(w[4])
-                        .ok()
-                        .and_then(|idx| StepPosition::ALL.get(idx).copied())
-                        .is_some_and(|pos| {
-                            let min_count = if pos == StepPosition::JumpNone { 2 } else { 1 };
-                            w[3] >= min_count
-                        })
-                        && w[5] == 0
-                        && w[6] == 0
-                }
-                _ => false,
-            };
-            params_ok
+            validate_easing_words((hdr >> 8) & 0xFF, [w[3], w[4], w[5], w[6]])
                 && TransitionProperty::try_from_word(u32::from(hdr as u8)).is_some()
                 && ((hdr >> 16) & 0xFF) <= 1
                 && (hdr >> 24) == 0

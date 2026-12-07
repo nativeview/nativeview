@@ -235,14 +235,37 @@ impl SurfaceState {
         };
         let t_pub = Timer::start();
         self.delta.record(store, changes, scene, laid_out);
+        let eff_now_ms = now_ms
+            .or_else(|| self.tick_hooks.last_now_ms())
+            .unwrap_or(0);
         if laid_out && !self.tick_hooks.is_empty() {
-            let eff_now_ms = now_ms
-                .or_else(|| self.tick_hooks.last_now_ms())
-                .unwrap_or(0);
             let (rects, box_kinds) = self.delta.prepare_layout_box_kinds(store, scene);
             self.tick_hooks
                 .notify_layout(store, rects, box_kinds, layout_flags, eff_now_ms);
         }
+
+        self.published_scroll.clear();
+        let scroll = scene.scroll_offsets();
+        for (node_id, (sx, sy)) in scroll.iter() {
+            self.published_scroll.push(NvScrollOffset {
+                node_id: node_id.raw(),
+                x: sx,
+                y: sy,
+            });
+        }
+        self.published_scroll.sort_unstable_by_key(|s| s.node_id);
+        if !self.tick_hooks.is_empty() {
+            self.tick_hooks
+                .notify_scroll(store, &self.published_scroll, eff_now_ms);
+        }
+        for entry in &mut self.published_scroll {
+            if let Some(node_id) = nativeview_abi::NodeId::from_raw(entry.node_id) {
+                let (x, y) = ScrollOffsets::visual_shift_with(store, node_id, entry.x, entry.y);
+                entry.x = x;
+                entry.y = y;
+            }
+        }
+
         self.tick_hooks
             .collect_publish_overrides(&mut self.publish_overrides);
 
@@ -258,18 +281,6 @@ impl SurfaceState {
             &mut self.published_tables,
             &mut self.delta,
         );
-
-        self.published_scroll.clear();
-        let scroll = scene.scroll_offsets();
-        for (node_id, (sx, sy)) in scroll.iter() {
-            let (x, y) = ScrollOffsets::visual_shift_with(store, node_id, sx, sy);
-            self.published_scroll.push(NvScrollOffset {
-                node_id: node_id.raw(),
-                x,
-                y,
-            });
-        }
-        self.published_scroll.sort_unstable_by_key(|s| s.node_id);
 
         // Resource ids whose bytes changed this frame (created, recycled from the free list, or an
         // ephemeral rewrite in place): host caches keyed by id drop exactly these.

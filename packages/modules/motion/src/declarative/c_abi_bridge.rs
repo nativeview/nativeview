@@ -85,7 +85,17 @@ impl DeclarativeMotionTickHook {
         for &idx in &self.exit_hold_slots {
             if let Some(state) = self.slots.get(idx).and_then(Option::as_ref)
                 && !state.in_active_list
-                && let Some(ov) = state.exit_hold
+                && let Some(mut ov) = state.exit_hold
+            {
+                state.apply_scroll_override_to(&mut ov);
+                emit_one(ov);
+            }
+        }
+        for &idx in &self.scroll_driven_slots {
+            if let Some(state) = self.slots.get(idx).and_then(Option::as_ref)
+                && !state.in_active_list
+                && !state.in_exit_hold_list
+                && let Some(ov) = state.build_scroll_publish_override()
             {
                 emit_one(ov);
             }

@@ -1,0 +1,278 @@
+//! Flat declarative scroll-driven animations: [`ScrollDrivenProperty`], [`ScrollTimelineSource`],
+//! [`ScrollAnimationSpec`], the flat [`ScrollAnimations`] (`nv.res.scroll_animations`) resource,
+//! and the shared zero-allocation evaluator [`evaluate_scroll_animation_channels`].
+
+mod eval;
+mod resource;
+
+use std::sync::Arc;
+
+use nativeview_physics::{KeyframeStop, ScrollTimeline, ViewTimeline, ViewTimelineRange};
+use nativeview_store::{NodeId, TxCore, WordEnum};
+
+use crate::table::Motion;
+
+pub use eval::{
+    compute_scroll_container_content_extent, evaluate_scroll_animation_channels,
+    evaluate_scroll_animation_channels_for_axes, find_nearest_scroll_container,
+    is_scroll_container_for_axis, ScrollContainerGeometry, ScrollDrivenValues,
+    ScrollSubjectGeometry,
+};
+pub use resource::{
+    ScrollAnimationSpecView, ScrollAnimations, ScrollAnimationsIter, ScrollAnimationsView,
+};
+
+/// Strictly typed compositor/visual channel animated by a declarative scroll-driven animation
+/// (`#[repr(u8)]`, zero arbitrary strings).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, WordEnum)]
+pub enum ScrollDrivenProperty {
+    /// Layer opacity (`Visual::opacity`, clamped to `0.0..=1.0`).
+    #[default]
+    Opacity = 0,
+    /// Horizontal 2D translation (`Transform::translate_x`, logical px).
+    TranslateX = 1,
+    /// Vertical 2D translation (`Transform::translate_y`, logical px).
+    TranslateY = 2,
+    /// Horizontal 2D scale (`Transform::scale_x`).
+    ScaleX = 3,
+    /// Vertical 2D scale (`Transform::scale_y`).
+    ScaleY = 4,
+    /// 2D clockwise rotation in degrees (`Transform::rotate_deg`).
+    RotateDeg = 5,
+    /// Corner border radius (`Visual::border_radius`, clamped to `>= 0.0`).
+    BorderRadius = 6,
+}
+
+impl ScrollDrivenProperty {
+    /// Returns `true` when this property only affects compositing (no layout or paint chunk rebuild).
+    #[inline]
+    pub const fn is_compositor_only(self) -> bool {
+        !matches!(self, Self::BorderRadius)
+    }
+}
+
+/// Declarative timeline source binding a [`ScrollAnimationSpec`] to either the nearest ancestor
+/// scroll container (`scroll()`) or the subject's visibility traversal (`view()`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScrollTimelineSource {
+    /// CSS `scroll(nearest block|inline)` timeline mapping scroll offset in
+    /// `[start_inset, max - end_inset]` to `0.0..=1.0`.
+    NearestScroll {
+        /// `false` for the block/vertical axis, `true` for the inline/horizontal axis.
+        horizontal: bool,
+        /// Start inset in logical px from offset `0.0` where progress begins (`0.0`).
+        start_inset: f32,
+        /// End inset in logical px from max scroll where progress completes (`1.0`).
+        end_inset: f32,
+    },
+    /// CSS `view(block|inline <start_inset>px <end_inset>px)` timeline tracking the subject's
+    /// visibility across [`ViewTimelineRange`].
+    View {
+        /// `false` for the block/vertical axis, `true` for the inline/horizontal axis.
+        horizontal: bool,
+        /// Named visibility range (`Cover`, `Contain`, `Entry`, or `Exit`).
+        range: ViewTimelineRange,
+        /// Start scrollport inset in logical px.
+        start_inset: f32,
+        /// End scrollport inset in logical px.
+        end_inset: f32,
+    },
+}
+
+impl Default for ScrollTimelineSource {
+    #[inline]
+    fn default() -> Self {
+        Self::nearest_scroll(false)
+    }
+}
+
+impl ScrollTimelineSource {
+    /// Full-range `NearestScroll` timeline along the vertical (`false`) or horizontal (`true`) axis.
+    #[inline]
+    pub const fn nearest_scroll(horizontal: bool) -> Self {
+        Self::NearestScroll {
+            horizontal,
+            start_inset: 0.0,
+            end_inset: 0.0,
+        }
+    }
+
+    /// `NearestScroll` timeline with explicit logical-pixel start and end insets.
+    #[inline]
+    pub const fn nearest_scroll_with_insets(
+        horizontal: bool,
+        start_inset: f32,
+        end_inset: f32,
+    ) -> Self {
+        Self::NearestScroll {
+            horizontal,
+            start_inset,
+            end_inset,
+        }
+    }
+
+    /// `View` visibility timeline over `range` with zero scrollport insets.
+    #[inline]
+    pub const fn view(horizontal: bool, range: ViewTimelineRange) -> Self {
+        Self::View {
+            horizontal,
+            range,
+            start_inset: 0.0,
+            end_inset: 0.0,
+        }
+    }
+
+    /// `View` visibility timeline over `range` with explicit start and end scrollport insets (px).
+    #[inline]
+    pub const fn view_with_insets(
+        horizontal: bool,
+        range: ViewTimelineRange,
+        start_inset: f32,
+        end_inset: f32,
+    ) -> Self {
+        Self::View {
+            horizontal,
+            range,
+            start_inset,
+            end_inset,
+        }
+    }
+
+    /// Returns `true` when this timeline tracks the horizontal (`inline`) axis.
+    #[inline]
+    pub const fn is_horizontal(self) -> bool {
+        match self {
+            Self::NearestScroll { horizontal, .. } | Self::View { horizontal, .. } => horizontal,
+        }
+    }
+
+    /// Evaluates clamped timeline progress in `0.0..=1.0` directly via `nativeview_physics`.
+    pub fn progress(
+        self,
+        container: &ScrollContainerGeometry,
+        subject: ScrollSubjectGeometry,
+    ) -> f32 {
+        match self {
+            Self::NearestScroll {
+                horizontal,
+                start_inset,
+                end_inset,
+            } => {
+                let (offset, content, viewport) = if horizontal {
+                    (container.scroll_x, container.content_width, container.viewport_width)
+                } else {
+                    (container.scroll_y, container.content_height, container.viewport_height)
+                };
+                if start_inset == 0.0 && end_inset == 0.0 {
+                    return ScrollTimeline::FULL.progress(offset, content, viewport);
+                }
+                let max_scroll = f64::from(content) - f64::from(viewport);
+                if !max_scroll.is_finite() || max_scroll <= 1e-6 {
+                    return 0.0;
+                }
+                let s_in = if start_inset.is_finite() { f64::from(start_inset) } else { 0.0 };
+                let e_in = if end_inset.is_finite() { f64::from(end_inset) } else { 0.0 };
+                let start_frac = (s_in / max_scroll).clamp(0.0, 1.0) as f32;
+                let end_frac = (1.0 - e_in / max_scroll).clamp(0.0, 1.0) as f32;
+                ScrollTimeline::new(start_frac, end_frac).progress(offset, content, viewport)
+            }
+            Self::View {
+                horizontal,
+                range,
+                start_inset,
+                end_inset,
+            } => {
+                let (subject_start, subject_size, offset, viewport) = if horizontal {
+                    (
+                        subject.x - container.viewport_x,
+                        subject.width,
+                        container.scroll_x,
+                        container.viewport_width,
+                    )
+                } else {
+                    (
+                        (subject.y - container.viewport_y) + container.virtual_top_spacer,
+                        subject.height,
+                        container.scroll_y,
+                        container.viewport_height,
+                    )
+                };
+                ViewTimeline::new(range)
+                    .with_insets(start_inset, end_inset)
+                    .progress(subject_start, subject_size, offset, viewport)
+            }
+        }
+    }
+}
+
+/// One declarative scroll-driven animation track binding a [`ScrollDrivenProperty`] to a
+/// [`ScrollTimelineSource`] and piecewise [`KeyframeStop`]s.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScrollAnimationSpec {
+    /// Animated compositor/visual property.
+    pub property: ScrollDrivenProperty,
+    /// Scroll or view progress timeline source.
+    pub timeline: ScrollTimelineSource,
+    /// Sorted keyframe stops (`0.0..=1.0` offsets, at least 1 stop).
+    pub stops: Arc<[KeyframeStop]>,
+    /// When `true` (default), `prefers-reduced-motion: reduce` disables this track cleanly.
+    pub reduced_motion_instant: bool,
+}
+
+impl ScrollAnimationSpec {
+    /// Creates a scroll-driven animation spec with explicit sorted [`KeyframeStop`]s and
+    /// `reduced_motion_instant = true`.
+    pub fn new(
+        property: ScrollDrivenProperty,
+        timeline: ScrollTimelineSource,
+        stops: impl Into<Arc<[KeyframeStop]>>,
+    ) -> Self {
+        Self {
+            property,
+            timeline,
+            stops: stops.into(),
+            reduced_motion_instant: true,
+        }
+    }
+
+    /// Shorthand creating a two-stop linear `0.0 -> from`, `1.0 -> to` scroll-driven animation.
+    pub fn from_to(
+        property: ScrollDrivenProperty,
+        timeline: ScrollTimelineSource,
+        from: f32,
+        to: f32,
+    ) -> Self {
+        Self::new(
+            property,
+            timeline,
+            [KeyframeStop::linear(0.0, from), KeyframeStop::linear(1.0, to)],
+        )
+    }
+
+    /// Controls whether `prefers-reduced-motion` disables this track (`true` by default).
+    #[inline]
+    pub const fn reduced_motion_instant(mut self, instant: bool) -> Self {
+        self.reduced_motion_instant = instant;
+        self
+    }
+}
+
+/// Attaches `specs` as `node`'s declarative [`Motion::scroll_animations`], or clears/detaches
+/// [`Motion`] when empty (preserving any coexisting `Motion::transitions`).
+pub fn write_scroll_animations(tx: &mut TxCore<'_>, node: NodeId, specs: &[ScrollAnimationSpec]) {
+    if specs.is_empty() {
+        let has_transitions = tx
+            .store()
+            .try_row::<Motion>(node)
+            .is_some_and(|m| !m.transitions().is_none());
+        if has_transitions {
+            tx.edit::<Motion>(node).scroll_animations(None);
+        } else {
+            tx.detach::<Motion>(node);
+        }
+    } else {
+        tx.edit::<Motion>(node)
+            .scroll_animations(Some(&ScrollAnimations::new(specs)));
+    }
+}
