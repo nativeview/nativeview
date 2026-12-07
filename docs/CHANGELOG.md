@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Standalone `modules/blur` Showcase Example App
+
+- **`packages/modules/blur/example/` — standalone interactive Blur showcase app**:
+  - Shipped standalone `[workspace]` crate `nativeview-example-blur-showcase` built on `nativeview-view` (`view!`), `nativeview-ui`, and `nativeview-blur` (`BlurSurface`, all 6 `BlurMaterial` presets, variable `intensity` `0.25`/`0.6`/`1.0`, and optional RGBA `tint` presets `None`/`Frosted Light`/`Deep Indigo`/`Warm Amber`) over a vivid multi-color layered backdrop with crisp foreground card typography.
+  - Reused `nativeview-backend-web-runtime::mount_reactive_app_with` + `WebSurfaceController` with `BlurWebSystem` in `src/web_mount.rs` and `web/index.html`; verified with native `HeadlessBackend` + SSR tests (`tests/headless.rs`: `BlurSurface` row writes, `STACKING_CONTEXT` flag, and CSS emission) and live headless-Chrome `wasm-bindgen-test` (`tests/wasm_browser.rs`: real `backdrop-filter: blur(...)` updates, tint background updates/removal, and clean `Drop` DOM teardown).
+
+---
+
 ## `framework/i18n`: Zero-Dependency Windows `icu.dll` Native OS ICU Backend & Shared `icu_common`
 
 - **`packages/framework/i18n`**:

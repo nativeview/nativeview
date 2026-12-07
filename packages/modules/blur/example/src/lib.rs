@@ -1,0 +1,19 @@
+//! Standalone runnable showcase app for `nativeview-blur`.
+
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
+pub mod app;
+pub mod state;
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+pub mod web_mount;
+
+use nativeview_abi::SurfaceId;
+use nativeview_view::ReactiveSurface;
+
+use crate::app::BlurShowcaseApp;
+
+/// Creates the shared reactive surface hosting [`BlurShowcaseApp`].
+#[must_use]
+pub fn create_blur_surface() -> ReactiveSurface {
+    ReactiveSurface::new(SurfaceId::ROOT, BlurShowcaseApp::new)
+}
