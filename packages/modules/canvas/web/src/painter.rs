@@ -82,58 +82,17 @@ impl CssColorBuf {
     }
 }
 
-/// Resolves a canvas's logical CSS pixel dimensions: prefers live positive finite
-/// transform-invariant layout bounds (`clientWidth`/`clientHeight`, respecting container CSS
-/// constraints such as `max-width: 100%`, flex/grid sizing, and responsive reflows), falling back
-/// to explicit `Layout` points and finally the HTML `<canvas>` default `300x150` when unlaid out.
 #[cfg(any(target_arch = "wasm32", test))]
-#[inline]
-pub(crate) fn resolve_canvas_logical_size(
-    rect_w: f64,
-    rect_h: f64,
-    explicit_w: Option<f64>,
-    explicit_h: Option<f64>,
-) -> (f64, f64) {
-    let pick = |rect: f64, explicit: Option<f64>, fallback: f64| {
-        if rect.is_finite() && rect > 0.0 {
-            rect
-        } else if let Some(v) = explicit.filter(|v| v.is_finite() && *v > 0.0) {
-            v
-        } else {
-            fallback
-        }
-    };
-    (pick(rect_w, explicit_w, 300.0), pick(rect_h, explicit_h, 150.0))
-}
-
-/// Whether a resize-observer repaint (`!force_all`) should skip a canvas because it is currently
-/// hidden (`0x0` layout box), avoiding spurious `300x150` fallback backing reallocations when a
-/// sibling canvas resizes.
-#[cfg(any(target_arch = "wasm32", test))]
-#[inline]
-pub(crate) fn should_skip_hidden_resize_repaint(force_all: bool, css_w: f64, css_h: f64) -> bool {
-    !force_all && !(css_w.is_finite() && css_h.is_finite() && css_w > 0.0 && css_h > 0.0)
-}
-
-/// Whether raising a `<canvas>`'s backing attribute to `backing` (at `dpr > 1`) expanded its CSS
-/// layout box (`after_backing_css`) past `logical`, proving the axis is CSS-unconstrained (`auto`)
-/// and must lock inline CSS to `logical`px to prevent a `ResizeObserver` growth loop.
-#[cfg(any(target_arch = "wasm32", test))]
-#[inline]
-pub(crate) fn auto_axis_needs_css_lock(logical: f64, after_backing_css: f64, backing: u32) -> bool {
-    f64::from(backing) > logical + 0.5
-        && after_backing_css.is_finite()
-        && after_backing_css > logical + 0.5
-}
+pub(crate) use nativeview_backend_web::table_system::css_lock::{
+    auto_axis_needs_css_lock, resolve_logical_size as resolve_canvas_logical_size,
+    should_skip_hidden_resize as should_skip_hidden_resize_repaint,
+};
 
 /// Computes the DPR-scaled physical backing buffer size clamped to `[1, 8192]`.
 #[cfg(any(target_arch = "wasm32", test))]
 #[inline]
 pub(crate) fn compute_canvas_backing_size(logical_w: f64, logical_h: f64, dpr: f64) -> (u32, u32) {
-    (
-        ((logical_w * dpr).round() as u32).clamp(1, 8192),
-        ((logical_h * dpr).round() as u32).clamp(1, 8192),
-    )
+    nativeview_backend_web::table_system::css_lock::compute_backing_size(logical_w, logical_h, dpr, 8192)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -403,14 +362,7 @@ mod dom {
         pub(crate) explicit_h: Option<f64>,
     }
 
-    #[inline]
-    pub(crate) fn current_clamped_dpr() -> f64 {
-        web_sys::window()
-            .map(|win| win.device_pixel_ratio())
-            .filter(|d| d.is_finite() && *d > 0.0)
-            .unwrap_or(1.0)
-            .clamp(1.0, 4.0)
-    }
+    pub(crate) use nativeview_backend_web::table_system::css_lock::current_clamped_dpr;
 
     /// Transform-invariant CSS layout box dimensions (`clientWidth`/`clientHeight`).
     #[inline]
@@ -434,14 +386,14 @@ mod dom {
             canvas.set_width(backing_w);
             if auto_axis_needs_css_lock(logical_w, f64::from(canvas.client_width()), backing_w) {
                 let _ = canvas.style().set_property("width", &format!("{logical_w}px"));
-                crate::lock::update(system_id, node, |l| l.w = Some(logical_w));
+                crate::CANVAS_LOCKS.with(|l| l.update(system_id, node, |x| x.w = Some(logical_w)));
             }
         }
         if canvas.height() != backing_h {
             canvas.set_height(backing_h);
             if auto_axis_needs_css_lock(logical_h, f64::from(canvas.client_height()), backing_h) {
                 let _ = canvas.style().set_property("height", &format!("{logical_h}px"));
-                crate::lock::update(system_id, node, |l| l.h = Some(logical_h));
+                crate::CANVAS_LOCKS.with(|l| l.update(system_id, node, |x| x.h = Some(logical_h)));
             }
         }
 
@@ -496,14 +448,14 @@ mod dom {
                 geometry.explicit_h = Some(f64::from(l.height().value()));
             }
             // Release any auto-axis inline CSS lock once `Layout` supplies an explicit CSS size.
-            let lock = crate::lock::get(system_id, node);
+            let lock = crate::CANVAS_LOCKS.with(|l| l.get(system_id, node));
             if !l.width().is_auto() && lock.w.is_some() {
                 let _ = canvas.style().remove_property("width");
-                crate::lock::update(system_id, node, |l| l.w = None);
+                crate::CANVAS_LOCKS.with(|l| l.update(system_id, node, |x| x.w = None));
             }
             if !l.height().is_auto() && lock.h.is_some() {
                 let _ = canvas.style().remove_property("height");
-                crate::lock::update(system_id, node, |l| l.h = None);
+                crate::CANVAS_LOCKS.with(|l| l.update(system_id, node, |x| x.h = None));
             }
         }
         let has_direct = direct.is_some_and(|reg| reg.contains(node));

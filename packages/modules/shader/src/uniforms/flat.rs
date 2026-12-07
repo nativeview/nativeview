@@ -184,11 +184,7 @@ impl<'a> ShaderUniformsView<'a> {
     /// Deterministic 64-bit `xxh64` content hash of this uniform buffer.
     #[inline]
     pub const fn content_hash(self) -> u64 {
-        if self.0.len() < 2 {
-            0
-        } else {
-            (self.0[0] as u64) | ((self.0[1] as u64) << 32)
-        }
+        crate::source::read_packed_u64_header(self.0)
     }
 
     /// Number of uniform entries in this buffer.

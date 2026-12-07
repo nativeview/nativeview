@@ -268,7 +268,7 @@ impl CosmicTextEngine {
     /// Trims `measure_cache` and `para_hit_cache` according to `level` and returns exact
     /// reclaimed bytes and evicted entries.
     pub fn trim_memory(&self, level: MemoryPressureLevel) -> MemoryTrimOutcome {
-        fn trim_lru<V>(
+        fn trim_cache<V>(
             m: &Mutex<SlabLru<u64, V, IdentityU64BuildHasher>>,
             max_bytes: usize,
             level: MemoryPressureLevel,
@@ -279,8 +279,8 @@ impl CosmicTextEngine {
             if target == 0 { g.clear(); } else { g.trim_to_bytes(target); }
             (b0.saturating_sub(g.live_bytes()), e0.saturating_sub(g.len()))
         }
-        let (b1, e1) = trim_lru(&self.measure_cache, MAX_MEASURE_CACHE_BYTES, level);
-        let (b2, e2) = trim_lru(&self.para_hit_cache, MAX_PARA_HIT_CACHE_BYTES, level);
+        let (b1, e1) = trim_cache(&self.measure_cache, MAX_MEASURE_CACHE_BYTES, level);
+        let (b2, e2) = trim_cache(&self.para_hit_cache, MAX_PARA_HIT_CACHE_BYTES, level);
         MemoryTrimOutcome {
             bytes_freed: b1.saturating_add(b2),
             entries_evicted: e1.saturating_add(e2),

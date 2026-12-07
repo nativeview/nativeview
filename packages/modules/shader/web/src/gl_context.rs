@@ -17,7 +17,9 @@ use web_sys::{
     WebGl2RenderingContext as Gl, WebGlProgram, WebGlShader, WebGlUniformLocation,
 };
 
-use crate::lock::{auto_axis_needs_css_lock, compute_backing_size};
+use nativeview_backend_web::table_system::css_lock::{
+    auto_axis_needs_css_lock, compute_backing_size,
+};
 
 pub(crate) const MAX_CACHED_GL_PROGRAMS: usize = 128;
 
@@ -235,7 +237,7 @@ pub(crate) fn apply_backing_with_css_lock(
             let _ = canvas
                 .style()
                 .set_property("width", &format!("{}px", metrics.logical_w));
-            crate::lock::update(system_id, node, |l| l.w = Some(metrics.logical_w));
+            crate::SHADER_LOCKS.with(|l| l.update(system_id, node, |x| x.w = Some(metrics.logical_w)));
         }
     }
     if canvas.height() != ph {
@@ -244,7 +246,7 @@ pub(crate) fn apply_backing_with_css_lock(
             let _ = canvas
                 .style()
                 .set_property("height", &format!("{}px", metrics.logical_h));
-            crate::lock::update(system_id, node, |l| l.h = Some(metrics.logical_h));
+            crate::SHADER_LOCKS.with(|l| l.update(system_id, node, |x| x.h = Some(metrics.logical_h)));
         }
     }
 }
@@ -311,6 +313,7 @@ pub(crate) fn render_offscreen_webgl2_and_blit(
         input.metrics.logical_w,
         input.metrics.logical_h,
         input.metrics.dpr,
+        crate::MAX_BACKING_DIM,
     );
     let off_w = shared.canvas.width().max(pw);
     let off_h = shared.canvas.height().max(ph);
@@ -417,7 +420,12 @@ pub(crate) fn render_canvas2d_fallback(
     input: &FrameRenderInput<'_>,
 ) {
     // Cap Canvas2D CPU fallback DPR to 1.0 to avoid 4x-16x unnecessary CPU pixel fill.
-    let (cw, ch) = compute_backing_size(input.metrics.logical_w, input.metrics.logical_h, 1.0);
+    let (cw, ch) = compute_backing_size(
+        input.metrics.logical_w,
+        input.metrics.logical_h,
+        1.0,
+        crate::MAX_BACKING_DIM,
+    );
     apply_backing_with_css_lock(
         input.system_id,
         input.node,

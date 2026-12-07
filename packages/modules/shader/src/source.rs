@@ -77,24 +77,29 @@ impl fmt::Display for ShaderValidationError {
 impl core::error::Error for ShaderValidationError {}
 
 #[inline]
-const fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
-}
-
-#[inline]
 const fn is_disallowed_control_byte(b: u8) -> bool {
     b == 0 || (b < 0x20 && !matches!(b, b'\n' | b'\r' | b'\t')) || b == 0x7F
 }
 
 #[inline]
+pub(crate) const fn read_packed_u64_header(words: &[u32]) -> u64 {
+    if words.len() < 2 {
+        0
+    } else {
+        (words[0] as u64) | ((words[1] as u64) << 32)
+    }
+}
+
+#[inline]
 fn matches_ident_token(bytes: &[u8], i: usize, token: &[u8]) -> bool {
+    let is_id = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
     if !bytes[i..].starts_with(token) {
         return false;
     }
-    let before_ok = i == 0 || !is_ident_byte(bytes[i - 1]);
+    let before_ok = i == 0 || !is_id(bytes[i - 1]);
     let after_ok = bytes
         .get(i + token.len())
-        .is_none_or(|&next| !is_ident_byte(next));
+        .is_none_or(|&next| !is_id(next));
     before_ok && after_ok
 }
 
@@ -114,7 +119,7 @@ fn matches_wgsl_fragment_attr(bytes: &[u8], i: usize) -> bool {
     bytes[j..].starts_with(b"fragment")
         && bytes
             .get(j + b"fragment".len())
-            .is_none_or(|&next| !is_ident_byte(next))
+            .is_none_or(|&next| !(next.is_ascii_alphanumeric() || next == b'_'))
 }
 
 #[inline]
@@ -474,11 +479,7 @@ impl<'a> ShaderSourceView<'a> {
     /// Deterministic 64-bit `xxh64` content hash of this source bundle.
     #[inline]
     pub const fn content_hash(self) -> u64 {
-        if self.0.len() < 2 {
-            0
-        } else {
-            (self.0[0] as u64) | ((self.0[1] as u64) << 32)
-        }
+        read_packed_u64_header(self.0)
     }
 
     /// Underlying validated flat `u32` word slice.

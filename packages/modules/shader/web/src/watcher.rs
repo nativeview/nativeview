@@ -203,15 +203,6 @@ extern "C" {
 }
 
 #[inline]
-pub(crate) fn current_clamped_dpr() -> f64 {
-    web_sys::window()
-        .map(|w| w.device_pixel_ratio())
-        .filter(|d| d.is_finite() && *d > 0.0)
-        .unwrap_or(1.0)
-        .clamp(1.0, 4.0)
-}
-
-#[inline]
 pub(crate) fn performance_now_ms() -> f64 {
     web_sys::window()
         .and_then(|w| w.performance())

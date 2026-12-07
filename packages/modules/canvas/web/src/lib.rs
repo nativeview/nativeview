@@ -7,8 +7,6 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod dpr;
-#[cfg(target_arch = "wasm32")]
-mod lock;
 mod painter;
 
 use dpr as dpr_watcher;
@@ -20,25 +18,17 @@ use core::fmt::Write as _;
 use std::sync::Arc;
 
 use dpr_watcher::CanvasDprTracker;
+use nativeview_backend_web::table_system::css_lock::format_usize_ascii;
+#[cfg(target_arch = "wasm32")]
+use nativeview_backend_web::table_system::css_lock::InlineCssLocks;
 use nativeview_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nativeview_canvas::{Canvas, DirectCanvasRegistry, DrawList};
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSet, TableSlot};
 use nativeview_tables::tables::Layout;
 
-/// Stack-formats a decimal `usize` without heap allocation.
-#[inline]
-fn format_usize_ascii(mut v: usize, buf: &mut [u8; 20]) -> &str {
-    if v == 0 {
-        buf[19] = b'0';
-        return core::str::from_utf8(&buf[19..]).unwrap_or("0");
-    }
-    let mut pos = buf.len();
-    while v > 0 {
-        pos -= 1;
-        buf[pos] = b'0' + (v % 10) as u8;
-        v /= 10;
-    }
-    core::str::from_utf8(&buf[pos..]).unwrap_or("0")
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    pub(crate) static CANVAS_LOCKS: InlineCssLocks = InlineCssLocks::new();
 }
 
 /// `WebTableSystem` plugin for [`Canvas`] (`nv.canvas`).
@@ -123,10 +113,10 @@ impl WebTableSystem for CanvasWebSystem {
         TableSet(Layout::slot().bit())
     }
 
-    /// The auto-size CSS lock (`lock.rs`), so the core's inline-style write keeps it.
+    /// The auto-size CSS lock (`CANVAS_LOCKS`), so the core's inline-style write keeps it.
     fn write_inline_css(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) {
         #[cfg(target_arch = "wasm32")]
-        lock::write_css(self.tracker.id(), _node, _out);
+        CANVAS_LOCKS.with(|l| l.write_css(self.tracker.id(), _node, _out));
     }
 
     fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {

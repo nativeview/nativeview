@@ -75,6 +75,23 @@ pub struct ScrollSubjectGeometry {
     pub height: f32,
 }
 
+impl ScrollSubjectGeometry {
+    /// Constructs a [`ScrollSubjectGeometry`] if all coordinates are finite, clamping dimensions
+    /// to non-negative values.
+    #[inline]
+    #[must_use]
+    pub fn from_finite_rect(x: f32, y: f32, width: f32, height: f32) -> Option<Self> {
+        (x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite()).then_some(
+            Self {
+                x,
+                y,
+                width: width.max(0.0),
+                height: height.max(0.0),
+            },
+        )
+    }
+}
+
 /// Evaluated compositor/visual channel overrides produced by [`evaluate_scroll_animation_channels`].
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ScrollDrivenValues {

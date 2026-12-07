@@ -20,9 +20,11 @@ use crate::gl_context::{
     CanvasMetrics, FrameRenderInput, SharedGlContext, render_canvas2d_fallback,
     render_offscreen_webgl2_and_blit,
 };
-use crate::lock::{resolve_logical_size, should_skip_hidden_resize};
+use nativeview_backend_web::table_system::css_lock::{
+    current_clamped_dpr, resolve_logical_size, should_skip_hidden_resize,
+};
 use crate::watcher::{
-    current_clamped_dpr, nv_web_shader_arm_raf, nv_web_shader_disarm_raf,
+    nv_web_shader_arm_raf, nv_web_shader_disarm_raf,
     nv_web_shader_observe_element, nv_web_shader_schedule_microtask,
     nv_web_shader_unobserve_element, nv_web_shader_unwatch_dpr, nv_web_shader_watch_dpr,
     performance_now_ms,
@@ -164,7 +166,7 @@ fn on_raf_tick() -> bool {
         }
         for ((sid, nid), old_canvas) in stale {
             rt.nodes.remove(&(sid, nid));
-            crate::lock::forget(sid, nid);
+            crate::SHADER_LOCKS.with(|l| l.forget(sid, nid));
             nv_web_shader_unobserve_element(sid as f64, old_canvas.as_ref());
             decrement_watcher(&mut rt, sid);
         }
@@ -315,7 +317,7 @@ fn on_system_resize_or_dpr(system_id: u64, force_all: bool) {
         }
         for (nid, old_canvas) in stale {
             rt.nodes.remove(&(system_id, nid));
-            crate::lock::forget(system_id, nid);
+            crate::SHADER_LOCKS.with(|l| l.forget(system_id, nid));
             nv_web_shader_unobserve_element(system_id as f64, old_canvas.as_ref());
             decrement_watcher(&mut rt, system_id);
         }
@@ -393,7 +395,7 @@ fn decrement_watcher(rt: &mut WebShaderRuntime, system_id: u64) {
 }
 
 pub(crate) fn remove_node(system_id: u64, node: NodeId) {
-    crate::lock::forget(system_id, node);
+    crate::SHADER_LOCKS.with(|l| l.forget(system_id, node));
     RUNTIME.with(|cell| {
         let mut rt = cell.borrow_mut();
         if let Some(entry) = rt.nodes.remove(&(system_id, node)) {
@@ -406,7 +408,7 @@ pub(crate) fn remove_node(system_id: u64, node: NodeId) {
 }
 
 pub(crate) fn clear_system(system_id: u64) {
-    crate::lock::forget_system(system_id);
+    crate::SHADER_LOCKS.with(|l| l.forget_system(system_id));
     RUNTIME.with(|cell| {
         let mut rt = cell.borrow_mut();
         rt.nodes.retain(|&(sid, _), _| sid != system_id);
@@ -457,14 +459,14 @@ pub(crate) fn render_shader_dom(system_id: u64, el: &Element, store: &NodeStore,
         if l.height().is_points() && l.height().value().is_finite() && l.height().value() > 0.0 {
             explicit_h = Some(f64::from(l.height().value()));
         }
-        let lock = crate::lock::get(system_id, node);
+        let lock = crate::SHADER_LOCKS.with(|l| l.get(system_id, node));
         if !l.width().is_auto() && lock.w.is_some() {
             let _ = canvas.style().remove_property("width");
-            crate::lock::update(system_id, node, |lk| lk.w = None);
+            crate::SHADER_LOCKS.with(|l| l.update(system_id, node, |lk| lk.w = None));
         }
         if !l.height().is_auto() && lock.h.is_some() {
             let _ = canvas.style().remove_property("height");
-            crate::lock::update(system_id, node, |lk| lk.h = None);
+            crate::SHADER_LOCKS.with(|l| l.update(system_id, node, |lk| lk.h = None));
         }
     }
 
@@ -497,7 +499,7 @@ pub(crate) fn render_shader_dom(system_id: u64, el: &Element, store: &NodeStore,
             Some(old) => {
                 if old.canvas != canvas {
                     nv_web_shader_unobserve_element(system_id as f64, old.canvas.as_ref());
-                    crate::lock::forget(system_id, node);
+                    crate::SHADER_LOCKS.with(|l| l.forget(system_id, node));
                 }
                 if !flags.animate() {
                     (0.0, None)

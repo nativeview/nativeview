@@ -14,16 +14,6 @@ use super::source::MotionSource;
 use super::DeclarativeMotionTickHook;
 
 #[inline]
-fn rect_to_subject(r: NvLayoutRect) -> Option<ScrollSubjectGeometry> {
-    r.is_finite().then_some(ScrollSubjectGeometry {
-        x: r.x,
-        y: r.y,
-        width: r.width.max(0.0),
-        height: r.height.max(0.0),
-    })
-}
-
-#[inline]
 fn lookup_scroll_offset(offsets: &[NvScrollOffset], scroller: NodeId) -> (f32, f32) {
     let raw = scroller.raw();
     match offsets.binary_search_by_key(&raw, |s| s.node_id) {
@@ -191,7 +181,10 @@ impl DeclarativeMotionTickHook {
         if self.cached_box_kinds.get(idx).copied() != Some(NV_BOX_KIND_BOX) {
             return None;
         }
-        self.cached_rects.get(idx).copied().and_then(rect_to_subject)
+        self.cached_rects
+            .get(idx)
+            .copied()
+            .and_then(|r| ScrollSubjectGeometry::from_finite_rect(r.x, r.y, r.width, r.height))
     }
 
     #[inline]

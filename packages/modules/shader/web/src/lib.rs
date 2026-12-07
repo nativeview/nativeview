@@ -5,8 +5,6 @@
 
 #[cfg(target_arch = "wasm32")]
 mod gl_context;
-#[cfg(any(target_arch = "wasm32", test))]
-mod lock;
 #[cfg(target_arch = "wasm32")]
 mod watcher;
 #[cfg(target_arch = "wasm32")]
@@ -15,6 +13,9 @@ mod webgl;
 use core::fmt::Write as _;
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use nativeview_backend_web::table_system::css_lock::format_usize_ascii;
+#[cfg(any(target_arch = "wasm32", test))]
+use nativeview_backend_web::table_system::css_lock::InlineCssLocks;
 use nativeview_backend_web::{
     MemoryPressureLevel, ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem,
 };
@@ -24,19 +25,12 @@ use nativeview_tables::tables::Layout;
 
 static NEXT_SYSTEM_ID: AtomicU64 = AtomicU64::new(1);
 
-#[inline]
-fn format_usize_ascii(mut v: usize, buf: &mut [u8; 20]) -> &str {
-    if v == 0 {
-        buf[19] = b'0';
-        return core::str::from_utf8(&buf[19..]).unwrap_or("0");
-    }
-    let mut pos = buf.len();
-    while v > 0 {
-        pos -= 1;
-        buf[pos] = b'0' + (v % 10) as u8;
-        v /= 10;
-    }
-    core::str::from_utf8(&buf[pos..]).unwrap_or("0")
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) const MAX_BACKING_DIM: u32 = 4096;
+
+#[cfg(any(target_arch = "wasm32", test))]
+thread_local! {
+    pub(crate) static SHADER_LOCKS: InlineCssLocks = InlineCssLocks::new();
 }
 
 /// `WebTableSystem` plugin for [`Shader`] (`nv.shader`).
@@ -90,7 +84,7 @@ impl WebTableSystem for ShaderWebSystem {
 
     fn write_inline_css(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) {
         #[cfg(target_arch = "wasm32")]
-        lock::write_css(self.system_id, _node, _out);
+        SHADER_LOCKS.with(|l| l.write_css(self.system_id, _node, _out));
     }
 
     fn resolve_style(

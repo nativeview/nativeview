@@ -284,7 +284,7 @@ pub(crate) fn track_canvas(
 }
 
 pub(crate) fn untrack_canvas(system_id: u64, node: NodeId) {
-    crate::lock::forget(system_id, node);
+    crate::CANVAS_LOCKS.with(|l| l.forget(system_id, node));
     let (disarmed, evicted, removed) = CORE.with(|core| core.borrow_mut().untrack_entry(system_id, node));
     if disarmed {
         nv_web_canvas_unwatch_dpr(system_id as f64);
@@ -295,7 +295,7 @@ pub(crate) fn untrack_canvas(system_id: u64, node: NodeId) {
 }
 
 pub(crate) fn clear_system(system_id: u64) {
-    crate::lock::forget_system(system_id);
+    crate::CANVAS_LOCKS.with(|l| l.forget_system(system_id));
     let (disarmed, evicted) = CORE.with(|core| core.borrow_mut().clear_system(system_id));
     if disarmed {
         nv_web_canvas_unwatch_dpr(system_id as f64);

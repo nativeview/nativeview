@@ -39,16 +39,6 @@ fn read_transform_origin(store: &NodeStore, id: NodeId) -> (f32, f32) {
 }
 
 #[inline]
-fn to_subject(r: LayoutRect) -> Option<ScrollSubjectGeometry> {
-    r.is_finite().then_some(ScrollSubjectGeometry {
-        x: r.x,
-        y: r.y,
-        width: r.width.max(0.0),
-        height: r.height.max(0.0),
-    })
-}
-
-#[inline]
 fn push_unique_epoch(
     marks: &mut Vec<u64>,
     epoch: u64,
@@ -218,7 +208,9 @@ impl ScrollAnimStore {
         if self.scrollers.len() <= s_idx {
             self.scrollers.resize(s_idx + 1, None);
         }
-        let Some(vp) = layout_of(scroller).and_then(to_subject) else {
+        let Some(vp) = layout_of(scroller)
+            .and_then(|r| ScrollSubjectGeometry::from_finite_rect(r.x, r.y, r.width, r.height))
+        else {
             self.scrollers[s_idx] = None;
             return;
         };
@@ -351,7 +343,8 @@ impl ScrollAnimStore {
                 continue;
             }
             let idx = self.ensure_entry(id);
-            let subject = layout_of(id).and_then(to_subject);
+            let subject = layout_of(id)
+                .and_then(|r| ScrollSubjectGeometry::from_finite_rect(r.x, r.y, r.width, r.height));
             let origin = read_transform_origin(store, id);
             let v_sc = Self::find_nearest_cascaded(store, id, false, scroll_of);
             let h_sc = Self::find_nearest_cascaded(store, id, true, scroll_of);
