@@ -105,8 +105,13 @@ impl<P: RoomPolicy> Room<P> {
                         self.broadcast_peer_left(peer_id, None, now_ms);
                     }
                 }
-                PresenceOp::BatchSnapshot => {
-                    match self.presence.ingest_snapshot_entry(entry, now_ms)? {
+                PresenceOp::BatchSnapshot | PresenceOp::Update => {
+                    let outcome = if view.header.op == PresenceOp::BatchSnapshot {
+                        self.presence.ingest_snapshot_entry(entry, now_ms)?
+                    } else {
+                        self.presence.ingest_update(None, entry, now_ms)?
+                    };
+                    match outcome {
                         PresenceIngestOutcome::Joined => {
                             accepted += 1;
                             self.broadcast_peer_joined_snapshot(entry, None, now_ms);
@@ -121,20 +126,6 @@ impl<P: RoomPolicy> Room<P> {
                         PresenceIngestOutcome::StaleIgnored => {}
                     }
                 }
-                PresenceOp::Update => match self.presence.ingest_update(None, entry, now_ms)? {
-                    PresenceIngestOutcome::Joined => {
-                        accepted += 1;
-                        self.broadcast_peer_joined_snapshot(entry, None, now_ms);
-                    }
-                    PresenceIngestOutcome::Updated { .. } => {
-                        accepted += 1;
-                    }
-                    PresenceIngestOutcome::PeerLeft => {
-                        accepted += 1;
-                        self.broadcast_peer_left(peer_id, None, now_ms);
-                    }
-                    PresenceIngestOutcome::StaleIgnored => {}
-                },
             }
         }
         Ok(accepted)

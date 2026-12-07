@@ -28,7 +28,7 @@ Every guide under **Modules** lives alongside its crate in `packages/modules/<ca
 
 ## Module Architecture Principles
 
-- **Split control plane & render plane** — Session lifecycle, hardware enumeration, real-time controls, and async capture travel over zero-JSON Direct-FFI (`#[nativeview_hybrid_spec]`), keeping `NodeStore` presentation tables tiny (often 2–4 packed `u32` words, 0 commands).
+- **Split control plane & render plane** — Session lifecycle, hardware enumeration, real-time controls, and async capture travel over binary Direct-FFI (`#[nativeview_hybrid_spec]`), keeping `NodeStore` presentation tables tiny (often 2–4 packed `u32` words, 0 commands).
 - **Single-source pure-Rust policy** — Format negotiation, clamping, coordinate transforms, thermal degradation, and interruption state machines are written once in pure Rust and shared identically across every OS leaf.
 - **Zero-cost opt-in (`spec` vs `native`)** — App dylibs depend on pure-Rust `spec` types without linking native OS frameworks; only host binaries opt into `native` OS cores.
 - **Deterministic headless testing** — Every hardware module ships an in-memory backend so full capture, error, and lifecycle tests run at native speed in CI without physical sensors.
