@@ -14,8 +14,8 @@ use hyper::body::Incoming;
 use hyper::service::Service;
 use nativeview_http_hyper::HttpBody;
 
-/// Hard cap on any static file read into memory (32 MiB).
-pub(crate) const MAX_STATIC_FILE_BYTES: u64 = 32 * 1024 * 1024;
+/// Hard cap on any static file read into memory (64 MiB; covers debug WASM bundles with debuginfo).
+pub(crate) const MAX_STATIC_FILE_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(crate) fn content_type_for_path(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).unwrap_or("") {

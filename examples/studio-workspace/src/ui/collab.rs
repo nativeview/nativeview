@@ -365,6 +365,15 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
             }
         });
 
+    let input_row_style = move || {
+        let base = row_center(4.0).min_width_px(0.0);
+        if compact.get() {
+            base.width_pct(100.0)
+        } else {
+            base.flex_1()
+        }
+    };
+
     let input_slot = LiveInputSlot::new("studio-collab-input")
         .test_id("collab-live-input")
         .style(move || {
@@ -379,7 +388,7 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
                 .gap(6.0)
         })
         .child(view! {
-            Node(style: row_center(4.0).flex_1().min_width_px(0.0)) {
+            Node(style: input_row_style) {
                 Node(style: TypedStyle::new().flex_1().min_width_px(0.0)) {
                     Input(
                         test_id: "collab-title-input",
@@ -410,7 +419,7 @@ pub(crate) fn LiveCollabBar(compact: Prop<bool>) -> impl View {
             }
         })
         .child(view! {
-            Node(style: row_center(4.0).flex_1().min_width_px(0.0)) {
+            Node(style: input_row_style) {
                 Node(style: TypedStyle::new().flex_1().min_width_px(0.0)) {
                     Input(
                         test_id: "collab-note-input",

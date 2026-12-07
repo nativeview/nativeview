@@ -9,14 +9,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_reactive::{Memo, untrack};
+use nativeview_reactive::{LocalSignal, Memo, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_view::{For, Prop, Show, View, component, view};
+use nativeview_tables::tables::Scroll;
+use nativeview_view::{For, Prop, Show, View, component, table_effect, view};
 
 use crate::ui::store::use_studio;
 use crate::ui::style::{
-    StudioStyleExt, data_attrs_effect, pressable_mod, row_between, scroll_mod, text_style,
-    use_studio_style,
+    StudioStyleExt, data_attrs_effect, pressable_mod, row_between, text_style, use_studio_style,
 };
 use crate::virtual_list::{
     DEFAULT_STREAM_ROW_COUNT, StreamVirtualEngine, VirtualRowMeta, VirtualSlice,
@@ -38,6 +38,14 @@ struct StreamSnapshot {
 pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
     let store = use_studio();
     let is_mobile = is_mobile.into_copy();
+    let scroll_jump = LocalSignal::new((0.0f32, 0u32));
+    let request_viewport_scroll = move |y: f32| {
+        let next_seq = scroll_jump
+            .with_untracked(|s| s.1)
+            .wrapping_add(1)
+            .max(1);
+        scroll_jump.set((y, next_seq));
+    };
 
     let engine_cell = untrack(|| {
         let density = store.style.with(|s| s.config.density);
@@ -149,7 +157,10 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                             .radius(s.m.pill_radius as f32)
                             .framed(s.control(false))
                     },
-                    on_press: move |_| store.update(|st| st.set_stream_scroll_offset(0)),
+                    on_press: move |_| {
+                        store.update(|st| st.set_stream_scroll_offset(0));
+                        request_viewport_scroll(0.0);
+                    },
                 ) {
                     Text(
                         "#0",
@@ -163,6 +174,7 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                     on_press: move |_| {
                         let y = untrack(|| snap.with(|sp| sp.offset_50k));
                         store.update(|st| st.set_stream_scroll_offset(y));
+                        request_viewport_scroll(0.0);
                     },
                 ) {
                     Text(
@@ -177,6 +189,7 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                     on_press: move |_| {
                         let y = untrack(|| snap.with(|sp| sp.offset_end));
                         store.update(|st| st.set_stream_scroll_offset(y));
+                        request_viewport_scroll(99_999.0);
                     },
                 ) {
                     Text(
@@ -297,7 +310,15 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
         view! {
             Node(
                 test_id: "stream-viewport",
-                with: (scroll_mod(), viewport_attrs),
+                with: (
+                    table_effect(scroll_jump, |tx, node, &(y, seq)| {
+                        let sc = tx.edit::<Scroll>(node);
+                        if seq != 0 {
+                            let _ = sc.requested_scroll_y(Some(y)).requested_scroll_seq(seq);
+                        }
+                    }),
+                    viewport_attrs,
+                ),
                 style: move || {
                     let s = use_studio_style();
                     TypedStyle::new()

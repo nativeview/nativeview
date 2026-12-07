@@ -475,7 +475,11 @@ fn live_taffy_yoga_layout_engine_switcher_and_mid_session_parity() {
                 && (taffy_rect.y - swapped_rect.y).abs() <= 2.0
                 && (taffy_rect.width - swapped_rect.width).abs() <= 2.0
                 && (taffy_rect.height - swapped_rect.height).abs() <= 2.0,
-            "node #{id} diverged across Taffy <-> {expected_swapped_name}: taffy={taffy_rect:?}, swapped={swapped_rect:?}"
+            "node #{id} (test_id={:?}) diverged across Taffy <-> {expected_swapped_name}: taffy={taffy_rect:?}, swapped={swapped_rect:?}",
+            replica
+                .store()
+                .try_row::<nativeview_tables::tables::DebugId>(*id)
+                .map(|d| d.test_id().to_string()),
         );
     }
 

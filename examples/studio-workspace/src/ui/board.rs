@@ -121,11 +121,11 @@ pub(crate) fn BoardView() -> impl View {
         let s = use_studio_style();
         let active = store.board.with(|b| b.board_filter == flt);
         TypedStyle::new()
-            .width_px(pill_w as f32)
+            .min_width_px(pill_w as f32)
             .height_px(26.0)
             .flex_shrink(0.0)
             .stretch_col()
-            .padding_xy(2.0, 0.0)
+            .padding_xy(8.0, 0.0)
             .bg(if active {
                 s.t.status.accent.subtle
             } else {

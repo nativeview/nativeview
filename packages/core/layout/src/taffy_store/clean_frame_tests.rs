@@ -296,6 +296,21 @@ fn layout_affecting_visual_fields_reopen_the_pass() {
     });
     f.assert_reopened(ran, boxed, before, "Visual::overflow_x");
     assert_eq!(f.rect(boxed).2, 400.0);
+
+    // Attaching `Scroll` directly (even with default `Visual::overflow = Visible`) must match Web
+    // CSS and give the scroll container a zero automatic minimum size.
+    let ran = f.commit(|tx| {
+        tx.edit::<Visual>(boxed).overflow_x(Overflow::Visible);
+    });
+    assert!(ran);
+    assert_eq!(f.rect(boxed).2, 614.0);
+    let before = f.rect(boxed);
+    let ran = f.commit(|tx| {
+        tx.edit::<nativeview_tables::tables::Scroll>(boxed)
+            .axes(nativeview_tables::tables::ScrollAxes::Horizontal);
+    });
+    f.assert_reopened(ran, boxed, before, "Scroll::axes");
+    assert_eq!(f.rect(boxed).2, 400.0);
 }
 
 #[test]

@@ -1448,9 +1448,9 @@
       },
       {
         "id": "studio-workspace",
-        "level": "L2",
+        "level": "L3",
         "disposition": "keep-and-harden",
-        "summary": "Flagship multi-view app + TLS HTTP/2 + QUIC sync server on OKLCH Theme, binary WorkspaceState v4 disk + nativeview-storage WAL metadata persistence and wasm32 browser localStorage persistence (nativeview-storage-web), unified 3-tier multiplayer (30 Hz RemoteCursorsOverlay, OnlineRoster, LiveCollabBar, WSS/WT with InProcessRoom fallback), and live Chrome CDP + Native QUIC 3-tier E2E."
+        "summary": "Flagship multi-view app + TLS HTTP/2 + QUIC sync server on OKLCH Theme, binary WorkspaceState v4 disk + nativeview-storage WAL metadata persistence and wasm32 browser localStorage persistence (nativeview-storage-web), verified live Taffy/Yoga parity, unified 3-tier multiplayer (30 Hz RemoteCursorsOverlay, OnlineRoster, LiveCollabBar, WSS/WT with InProcessRoom fallback), and live Chrome CDP + Native QUIC 3-tier E2E."
       }
     ]
   },

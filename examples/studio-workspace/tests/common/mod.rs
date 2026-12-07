@@ -125,20 +125,42 @@ impl MultiBackendHarness {
             self.ascii()
         );
         let node_id = node_id.expect("checked above");
-        let rect = self
-            .headless
-            .scene()
-            .visual_rect_of(self.surface.surface().store(), node_id)
-            .or_else(|| self.headless.layout_of(node_id));
-        assert!(rect.is_some(), "missing layout rect for testID='{test_id}'");
-        let rect = rect.expect("checked above");
+        let store = self.surface.surface().store();
+        let rect_of = |h: &HeadlessBackend, s: &nativeview_store::NodeStore| {
+            h.scene()
+                .visual_rect_of(s, node_id)
+                .or_else(|| h.layout_of(node_id))
+        };
+        let rect_opt = rect_of(&self.headless, store);
+        assert!(rect_opt.is_some(), "missing layout rect for testID='{test_id}'");
+        let mut rect = rect_opt.expect("checked above");
         assert!(
             rect.width > 0.0 && rect.height > 0.0,
             "zero-sized control '{test_id}': {rect:?}"
         );
-        let cx = rect.x + rect.width * 0.5;
-        let cy = rect.y + rect.height * 0.5;
-        let hit = self.headless.hit_test(self.surface.surface().store(), cx, cy);
+        let mut cx = rect.x + rect.width * 0.5;
+        let mut cy = rect.y + rect.height * 0.5;
+        let mut hit = self.headless.hit_test(store, cx, cy);
+        if hit != Some(node_id)
+            && let Some(layout_rect) = self.headless.layout_of(node_id)
+            && self.headless.scene_mut().scroll_into_view_box_with_transform(
+                store,
+                node_id,
+                layout_rect,
+                layout_rect,
+                |_, tf| tf,
+                |scene, sid, tx, ty| {
+                    let (sx, sy, _) = scene.set_scroll_offset_clamped(store, sid, tx, ty);
+                    (sx, sy)
+                },
+                None,
+            )
+        {
+            rect = rect_of(&self.headless, store).expect("scrolled rect");
+            cx = rect.x + rect.width * 0.5;
+            cy = rect.y + rect.height * 0.5;
+            hit = self.headless.hit_test(store, cx, cy);
+        }
         assert!(
             hit.is_some(),
             "hit_test missed '{test_id}' at ({cx}, {cy}) rect={rect:?}"
