@@ -5,37 +5,42 @@ library;
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:nativeview_host/nativeview_host.dart';
+import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_video_dart/nativeview_video_dart.dart';
 
 /// Default Flutter MethodChannel name for the `nv.video_player` native platform bridge.
 const String nvVideoFlutterChannelName = 'io.github.nativeview.video/flutter';
 
-/// Registered Flutter PlatformView type id for `nv.video_player` (`UiKitView` / `AndroidView` / `HtmlElementView`).
+/// Registered Flutter PlatformView type id for `nv.video_player` (`UiKitView` / `AppKitView` / `AndroidView` / `HtmlElementView`).
 const String nvVideoPlatformViewType = 'io.github.nativeview.video/platform_view';
 
+const VideoCapabilities _unsupportedVideoCapabilities = VideoCapabilities(
+  supported: false,
+  supportsHardwareDecode: false,
+  supportsExternalTexture: false,
+  supportsRateControl: false,
+  supportsPip: false,
+  reserved0: 0,
+  reserved1: 0,
+  reserved2: 0,
+);
+
 final class _ChannelVideoCache {
+  int sourceGen = 0;
   int positionMs = 0;
   int durationMs = 0;
 }
 
 /// Bridges [NvVideoHost] over a Flutter [MethodChannel] to native OS video players.
+///
+/// Capabilities default conservatively to unsupported until [refreshCapabilities] succeeds
+/// against a registered native Flutter plugin (or [initialCapabilities] is supplied explicitly).
 final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
   FlutterVideoChannelBackend({
     MethodChannel? channel,
     VideoCapabilities? initialCapabilities,
   })  : _channel = channel ?? const MethodChannel(nvVideoFlutterChannelName),
-        _capabilities = initialCapabilities ??
-            const VideoCapabilities(
-              supported: true,
-              supportsHardwareDecode: true,
-              supportsExternalTexture: true,
-              supportsRateControl: true,
-              supportsPip: false,
-              reserved0: 0,
-              reserved1: 0,
-              reserved2: 0,
-            ) {
+        _capabilities = initialCapabilities ?? _unsupportedVideoCapabilities {
     _channel.setMethodCallHandler(_onNativeCall);
   }
 
@@ -43,37 +48,33 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
   VideoCapabilities _capabilities;
   NvVideoPlatformCallbacks? _callbacks;
   final Map<int, _ChannelVideoCache> _cache = <int, _ChannelVideoCache>{};
+  final NvViewIdRegistry _viewIds = NvViewIdRegistry();
 
-  static DirectException mapPlatformException(PlatformException e) {
-    final msg = e.message ?? e.code;
-    if (e.code.startsWith('NV_')) {
-      final parsed = int.tryParse(e.code.substring(3));
-      if (parsed != null) return DirectException(parsed, msg);
-    }
-    return switch (e.code) {
-      'UNAVAILABLE' || 'UNSUPPORTED' => DirectException(ModStatus.unsupported.code, msg),
-      'PERMISSION_DENIED' => DirectException(ModStatus.permissionDenied.code, msg),
-      'INVALID_ARG' => DirectException(ModStatus.invalidArg.code, msg),
-      'NOT_FOUND' => DirectException(ModStatus.notFound.code, msg),
-      'CANCELLED' => DirectException(ModStatus.cancelled.code, msg),
-      _ => DirectException(ModStatus.ioError.code, msg),
-    };
-  }
+  static DirectException mapPlatformException(PlatformException e) => nvMapPlatformException(e);
+
+  static DirectException mapChannelError(Object error) =>
+      nvMapChannelError(error, pluginName: 'Video');
 
   Future<void> refreshCapabilities() async {
     try {
       final raw = await _channel.invokeMapMethod<String, Object?>('capabilities');
-      if (raw == null) return;
+      if (raw == null) {
+        _capabilities = _unsupportedVideoCapabilities;
+        return;
+      }
       _capabilities = VideoCapabilities(
-        supported: (raw['supported'] as bool?) ?? true,
-        supportsHardwareDecode: (raw['supportsHardwareDecode'] as bool?) ?? true,
-        supportsExternalTexture: (raw['supportsExternalTexture'] as bool?) ?? true,
-        supportsRateControl: (raw['supportsRateControl'] as bool?) ?? true,
+        supported: (raw['supported'] as bool?) ?? false,
+        supportsHardwareDecode: (raw['supportsHardwareDecode'] as bool?) ?? false,
+        supportsExternalTexture: (raw['supportsExternalTexture'] as bool?) ?? false,
+        supportsRateControl: (raw['supportsRateControl'] as bool?) ?? false,
         supportsPip: (raw['supportsPip'] as bool?) ?? false,
         reserved0: 0,
         reserved1: 0,
         reserved2: 0,
       );
+    } on MissingPluginException catch (e) {
+      _capabilities = _unsupportedVideoCapabilities;
+      throw mapChannelError(e);
     } on PlatformException catch (e) {
       throw mapPlatformException(e);
     }
@@ -121,15 +122,19 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
     return null;
   }
 
-  void _fireAndForget(String method, Map<String, Object?> args) {
+  void _fireAndForget(
+    String method,
+    Map<String, Object?> args, {
+    bool reportAsPlaybackError = false,
+  }) {
+    final sid = args['sessionId'];
+    final capturedGen =
+        (args['sourceGen'] as int?) ?? (sid is int ? (_cache[sid]?.sourceGen ?? 0) : 0);
     unawaited(_channel.invokeMethod<void>(method, args).catchError((Object err) {
-      final sid = args['sessionId'];
-      final gen = (args['sourceGen'] as int?) ?? 0;
+      if (!reportAsPlaybackError) return;
       if (sid is int) {
-        final code = err is PlatformException
-            ? mapPlatformException(err).statusCode
-            : ModStatus.ioError.code;
-        _callbacks?.onBackendError(sid, gen, code, '$method failed: $err');
+        final mapped = mapChannelError(err);
+        _callbacks?.onBackendError(sid, capturedGen, mapped.statusCode, '$method failed: ${mapped.message}');
       }
     }));
   }
@@ -145,21 +150,30 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
   @override
   void createPlayer(int sessionId) {
     _cache[sessionId] = _ChannelVideoCache();
-    _fireAndForget('createPlayer', <String, Object?>{'sessionId': sessionId});
+    _fireAndForget(
+      'createPlayer',
+      <String, Object?>{'sessionId': sessionId},
+      reportAsPlaybackError: true,
+    );
   }
 
   @override
   void loadSource(int sessionId, int sourceGen, String uri) {
     final entry = _cache[sessionId];
     if (entry != null) {
+      entry.sourceGen = sourceGen;
       entry.positionMs = 0;
       entry.durationMs = 0;
     }
-    _fireAndForget('loadSource', <String, Object?>{
-      'sessionId': sessionId,
-      'sourceGen': sourceGen,
-      'uri': uri,
-    });
+    _fireAndForget(
+      'loadSource',
+      <String, Object?>{
+        'sessionId': sessionId,
+        'sourceGen': sourceGen,
+        'uri': uri,
+      },
+      reportAsPlaybackError: true,
+    );
   }
 
   @override
@@ -174,21 +188,33 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
 
   @override
   void start(int sessionId) {
-    _fireAndForget('start', <String, Object?>{'sessionId': sessionId});
+    _fireAndForget(
+      'start',
+      <String, Object?>{'sessionId': sessionId},
+      reportAsPlaybackError: true,
+    );
   }
 
   @override
   void pause(int sessionId) {
-    _fireAndForget('pause', <String, Object?>{'sessionId': sessionId});
+    _fireAndForget(
+      'pause',
+      <String, Object?>{'sessionId': sessionId},
+      reportAsPlaybackError: true,
+    );
   }
 
   @override
   void seekTo(int sessionId, int positionMs) {
     _cache[sessionId]?.positionMs = positionMs;
-    _fireAndForget('seekTo', <String, Object?>{
-      'sessionId': sessionId,
-      'positionMs': positionMs,
-    });
+    _fireAndForget(
+      'seekTo',
+      <String, Object?>{
+        'sessionId': sessionId,
+        'positionMs': positionMs,
+      },
+      reportAsPlaybackError: true,
+    );
   }
 
   @override
@@ -218,6 +244,21 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
   }
 
   @override
+  void setViewPresentation(
+    int sessionId, {
+    required bool controls,
+    required String posterUri,
+    required int sampling,
+  }) {
+    _fireAndForget('setViewPresentation', <String, Object?>{
+      'sessionId': sessionId,
+      'controls': controls,
+      'posterUri': posterUri,
+      'sampling': sampling,
+    });
+  }
+
+  @override
   int currentPositionMs(int sessionId) => _cache[sessionId]?.positionMs ?? 0;
 
   @override
@@ -227,18 +268,16 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
   void attachView(int sessionId, Object viewToken, {required int resizeMode}) {
     _fireAndForget('attachView', <String, Object?>{
       'sessionId': sessionId,
-      'viewId': identityHashCode(viewToken),
+      'viewId': _viewIds.idFor(viewToken),
       'resizeMode': resizeMode,
     });
   }
 
   @override
-  void detachView(int sessionId, Object viewToken) {
-    _fireAndForget('detachView', <String, Object?>{
-      'sessionId': sessionId,
-      'viewId': identityHashCode(viewToken),
-    });
-  }
+  void detachView(int sessionId, Object viewToken) => _fireAndForget(
+        'detachView',
+        <String, Object?>{'sessionId': sessionId, 'viewId': _viewIds.takeId(viewToken)},
+      );
 
   @override
   void releasePlayer(int sessionId) {
@@ -250,6 +289,7 @@ final class FlutterVideoChannelBackend implements NvVideoPlatformBackend {
   void dispose() {
     _channel.setMethodCallHandler(null);
     _cache.clear();
+    _viewIds.clear();
     _callbacks = null;
   }
 }

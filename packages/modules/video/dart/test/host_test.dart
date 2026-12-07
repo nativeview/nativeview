@@ -99,6 +99,14 @@ VideoPlayerConfig _cfg({
       progressIntervalMs: progressIntervalMs,
     );
 
+final class _SyncPreparingVideoBackend extends InMemoryVideoBackend {
+  @override
+  void loadSource(int sessionId, int sourceGen, String uri) {
+    super.loadSource(sessionId, sourceGen, uri);
+    simulatePrepared(sessionId, durationMs: 4000, width: 800, height: 600, sourceGen: sourceGen);
+  }
+}
+
 void main() {
   group('NvVideoHost playback state machine', () {
     test('full lifecycle Idle -> Loading -> Ready -> Playing -> Buffering -> Paused -> Ended -> manual loop -> Failed',
@@ -318,6 +326,128 @@ void main() {
       expect(host.sessionCount, 1);
       expectNotFound(() => host.playbackState(s1, sid1));
       expect(host.playbackState(s2, sid2).state, VideoPlaybackState.loading);
+    });
+
+    test('positionMs advances after replay-from-ended and manual loop even without onSeekComplete', () {
+      for (final autoComplete in <bool>[true, false]) {
+        final backend = InMemoryVideoBackend(autoCompleteSeek: autoComplete);
+        final clock = _FakeTimerClock();
+        final sink = _RecordingVideoSink();
+        final host = NvVideoHost(backend: backend, eventSink: sink, timerFactory: clock.call);
+
+        final s1 = nvSurfaceToken(surfaceId: 1, reloadGen: 1);
+        final sid = host.createSession(
+          s1,
+          _cfg(sourceUri: 'https://example.com/loop.mp4', autoplay: true, progressIntervalMs: 200),
+        );
+        backend.simulatePrepared(sid, durationMs: 10000, width: 1280, height: 720);
+        backend.setCurrentPositionMs(sid, 10000);
+        backend.simulateCompletion(sid);
+        expect(host.playbackState(s1, sid).state, VideoPlaybackState.ended);
+
+        // Replay from Ended -> advance position -> snapshot and timer MUST reflect advancing position.
+        host.play(s1, sid);
+        backend.setCurrentPositionMs(sid, 1500);
+        expect(host.playbackState(s1, sid).positionMs, 1500, reason: 'autoCompleteSeek=$autoComplete');
+        clock.timers.last.fire();
+        expect(sink.events.where((e) => e.kind == 'progress').last.fields['positionMs'], 1500);
+
+        // Manual loop -> advance position -> positionMs MUST NOT stall at 0.
+        host.setLooping(s1, sid, true);
+        backend.setCurrentPositionMs(sid, 10000);
+        backend.simulateCompletion(sid);
+        backend.setCurrentPositionMs(sid, 900);
+        expect(host.playbackState(s1, sid).positionMs, 900, reason: 'autoCompleteSeek=$autoComplete');
+        clock.timers.last.fire();
+        expect(sink.events.where((e) => e.kind == 'progress').last.fields['positionMs'], 900);
+
+        host.dispose();
+      }
+    });
+
+    test('clampVideoSeekMs saturates negative high-bit u64 values instead of clamping to 0', () {
+      expect(clampVideoSeekMs(-1, 10000), 10000);
+      expect(clampVideoSeekMs(-1, 0), (-1) >>> 1);
+      expect(clampVideoSeekMs(2500, 10000), 2500);
+      expect(clampVideoSeekMs(25000, 10000), 10000);
+
+      final backend = InMemoryVideoBackend();
+      final host = NvVideoHost(backend: backend);
+      addTearDown(host.dispose);
+      final s1 = nvSurfaceToken(surfaceId: 1, reloadGen: 1);
+      final sid = host.createSession(s1, _cfg(sourceUri: 'https://example.com/u64.mp4'));
+      backend.simulatePrepared(sid, durationMs: 10000, width: 640, height: 360);
+
+      host.seekMs(s1, sid, -1);
+      expect(host.playbackState(s1, sid).positionMs, 10000);
+      expect(backend.playerOf(sid)!.seekHistoryMs.last, 10000);
+    });
+
+    test('Failed state is sticky against late callbacks of the failed source generation', () {
+      final backend = InMemoryVideoBackend();
+      final sink = _RecordingVideoSink();
+      final host = NvVideoHost(backend: backend, eventSink: sink);
+      addTearDown(host.dispose);
+
+      final s1 = nvSurfaceToken(surfaceId: 1, reloadGen: 1);
+      final sid = host.createSession(s1, _cfg(sourceUri: 'https://example.com/bad.mp4', autoplay: true));
+      final failedGen = backend.playerOf(sid)!.currentSourceGen;
+      backend.simulateError(sid, -1004, 'fatal decode');
+      expect(host.playbackState(s1, sid).state, VideoPlaybackState.failed);
+      final eventCountAfterFail = sink.events.length;
+
+      // Late callbacks with the failed sourceGen must all be dropped.
+      backend.simulatePrepared(sid, durationMs: 5000, width: 640, height: 360, sourceGen: failedGen);
+      backend.simulateCompletion(sid, sourceGen: failedGen);
+      backend.simulateBufferingStart(sid, sourceGen: failedGen);
+      backend.simulateVideoSizeChanged(sid, 1920, 1080, sourceGen: failedGen);
+      backend.simulateError(sid, -1005, 'duplicate error', sourceGen: failedGen);
+
+      expect(host.playbackState(s1, sid).state, VideoPlaybackState.failed);
+      expect(sink.events.length, eventCountAfterFail);
+    });
+
+    test('emits Loading before synchronous onPrepared, notifies sizeObserver(0,0) on setSource, and guards backend setter',
+        () {
+      final backend = _SyncPreparingVideoBackend();
+      final sink = _RecordingVideoSink();
+      final host = NvVideoHost(backend: backend, eventSink: sink);
+      addTearDown(host.dispose);
+
+      // Idle backend replacement works.
+      final fresh = _SyncPreparingVideoBackend();
+      host.backend = fresh;
+      expect(identical(host.backend, fresh), isTrue);
+
+      final s1 = nvSurfaceToken(surfaceId: 1, reloadGen: 1);
+      final sid = host.createSession(s1, _cfg(sourceUri: 'https://example.com/sync.mp4', autoplay: true));
+
+      // Active session blocks backend replacement.
+      expect(() => host.backend = backend, throwsStateError);
+
+      final states = sink.events
+          .where((e) => e.kind == 'state')
+          .map((e) => e.fields['state']! as VideoPlaybackState)
+          .toList();
+      expect(states, <VideoPlaybackState>[VideoPlaybackState.loading, VideoPlaybackState.playing]);
+
+      // Attach a size observer and verify setSource resets dimensions to (0, 0) before new ready.
+      final observedSizes = <(int, int)>[];
+      final token = Object();
+      expect(host.attachSessionView(sid, token, sizeObserver: (w, h) => observedSizes.add((w, h))), isTrue);
+      expect(observedSizes, <(int, int)>[(800, 600)]);
+
+      sink.events.clear();
+      host.setSource(s1, sid, 'https://example.com/sync2.mp4');
+      expect(observedSizes, <(int, int)>[(800, 600), (0, 0), (800, 600)]);
+      final setSourceStates = sink.events
+          .where((e) => e.kind == 'state')
+          .map((e) => e.fields['state']! as VideoPlaybackState)
+          .toList();
+      expect(setSourceStates, <VideoPlaybackState>[VideoPlaybackState.loading, VideoPlaybackState.playing]);
+
+      host.dispose();
+      expect(() => host.backend = backend, throwsStateError);
     });
   });
 }

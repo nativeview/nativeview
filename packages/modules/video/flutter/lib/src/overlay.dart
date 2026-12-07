@@ -1,12 +1,11 @@
 /// Flutter [NvTableOverlay] for `nv.video_player` ([VideoPlayerTable]): mounts real platform
-/// video views (`UiKitView` on iOS/macOS, `AndroidView` on Android, `HtmlElementView` on Web, or
-/// an injectable [NvVideoWidgetBuilder]), honors `resizeMode` (`contain` / `cover` / `fill`),
-/// manages unmanaged SSR `initial_src` bootstrap with automatic cleanup on dispose, and performs
-/// live session rebinding on `sessionId` changes.
+/// video views (`UiKitView` on iOS, `AppKitView` on macOS, `AndroidView` on Android,
+/// `HtmlElementView` on Web, or an injectable [NvVideoWidgetBuilder]), forwards `resizeMode`
+/// (`contain` / `cover` / `fill`) and presentation props to the native video layer without
+/// reparenting the PlatformView subtree, manages unmanaged SSR `initial_src` bootstrap with
+/// automatic cleanup on dispose, and performs live session rebinding on `sessionId` changes.
 library;
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_video_dart/nativeview_video_dart.dart';
@@ -19,25 +18,6 @@ BoxFit nvVideoResizeModeToBoxFit(int fitMode) => switch (fitMode) {
       NvVideoResizeMode.fill => BoxFit.fill,
       _ => BoxFit.contain,
     };
-
-/// Computes the target video surface size inside [container] for [fitMode] (`contain`/`cover`/`fill`).
-Size nvComputeVideoSurfaceSize(Size container, int videoWidth, int videoHeight, int fitMode) {
-  final w = container.width.isFinite && container.width > 0 ? container.width : 0.0;
-  final h = container.height.isFinite && container.height > 0 ? container.height : 0.0;
-  if (w == 0 || h == 0 || videoWidth <= 0 || videoHeight <= 0 || fitMode == NvVideoResizeMode.fill) {
-    return Size(w, h);
-  }
-  final containerAspect = w / h;
-  final videoAspect = videoWidth / videoHeight;
-  if (fitMode == NvVideoResizeMode.cover) {
-    return videoAspect > containerAspect
-        ? Size(h * videoAspect, h)
-        : Size(w, w / videoAspect);
-  }
-  return videoAspect > containerAspect
-      ? Size(w, w / videoAspect)
-      : Size(h * videoAspect, h);
-}
 
 /// Immutable frame-independent snapshot of one live `nv.video_player` node.
 final class NvVideoPlayerSnapshot extends NvOverlayNodeSnapshot {
@@ -247,168 +227,193 @@ class _NvVideoPlayerMountWidget extends StatefulWidget {
   State<_NvVideoPlayerMountWidget> createState() => _NvVideoPlayerMountWidgetState();
 }
 
-class _NvVideoPlayerMountWidgetState extends State<_NvVideoPlayerMountWidget> {
-  final Object _viewToken = Object();
+class _NvVideoPlayerMountWidgetState
+    extends NvHostOverlayState<_NvVideoPlayerMountWidget, NvVideoHost, NvVideoPlayerSnapshot> {
   int _boundSessionId = 0;
   bool _ownsBootstrap = false;
   String _bootstrapUri = '';
   int _fit = NvVideoResizeMode.contain;
+  bool _controls = false;
+  String _posterUri = '';
+  int _sampling = 0;
   int _videoWidth = 0;
   int _videoHeight = 0;
+  bool _syncing = false;
 
   @override
-  void initState() {
-    super.initState();
-    _syncBinding(widget.host, widget.snapshot);
-  }
+  NvVideoHost hostOf(_NvVideoPlayerMountWidget widget) => widget.host;
 
   @override
-  void didUpdateWidget(covariant _NvVideoPlayerMountWidget oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.host, widget.host)) {
-      _releaseBinding(oldWidget.host);
-    }
-    _syncBinding(widget.host, widget.snapshot);
-  }
-
-  @override
-  void dispose() {
-    _releaseBinding(widget.host);
-    super.dispose();
-  }
+  NvVideoPlayerSnapshot snapshotOf(_NvVideoPlayerMountWidget widget) => widget.snapshot;
 
   void _onVideoSizeChanged(int width, int height) {
     if (_videoWidth == width && _videoHeight == height) return;
     _videoWidth = width;
     _videoHeight = height;
-    if (mounted) {
+    if (mounted && !_syncing) {
       setState(() {});
     }
   }
 
-  void _syncBinding(NvVideoHost host, NvVideoPlayerSnapshot snap) {
-    final normFit = normalizeVideoResizeMode(snap.fit);
-    if (host.isDisposed) {
-      _boundSessionId = 0;
-      _ownsBootstrap = false;
-      _bootstrapUri = '';
+  void _syncLiveProps(NvVideoHost host, NvVideoPlayerSnapshot snap, int normFit, String safePoster,
+      {bool force = false}) {
+    if (_boundSessionId <= 0) return;
+    if (force || _fit != normFit) {
+      host.updateSessionResizeMode(_boundSessionId, normFit);
       _fit = normFit;
-      _videoWidth = 0;
-      _videoHeight = 0;
-      return;
     }
-
-    if (snap.sessionId > 0) {
-      if (_ownsBootstrap || _boundSessionId != snap.sessionId) {
-        _releaseBinding(host);
-        final dims = host.videoDimensionsOf(snap.sessionId);
-        _videoWidth = dims?.width ?? 0;
-        _videoHeight = dims?.height ?? 0;
-        if (host.attachSessionView(
-          snap.sessionId,
-          _viewToken,
-          sizeObserver: _onVideoSizeChanged,
-          resizeMode: normFit,
-        )) {
-          _boundSessionId = snap.sessionId;
-          _ownsBootstrap = false;
-          _bootstrapUri = '';
-          _fit = normFit;
-        }
-      } else if (_fit != normFit) {
-        host.updateSessionResizeMode(_boundSessionId, normFit);
-        _fit = normFit;
-      }
-      return;
-    }
-
-    // Unmanaged SSR bootstrap path (`sessionId == 0` with validated `initialSrc`).
-    String? validatedUri;
-    if (snap.initialSrc.isNotEmpty) {
-      try {
-        validatedUri = NvVideoUriPolicy.validateMediaUri(
-          snap.initialSrc,
-          policy: host.schemePolicy,
-        );
-      } on DirectException {
-        validatedUri = null;
-      }
-    }
-    if (validatedUri == null) {
-      _releaseBinding(host);
-      _fit = normFit;
-      return;
-    }
-
-    if (_ownsBootstrap && _boundSessionId > 0) {
-      if (_bootstrapUri != validatedUri) {
-        var updated = true;
-        try {
-          host.setSource(nvSurfaceToken(), _boundSessionId, validatedUri);
-        } on DirectException catch (e) {
-          if (e.statusCode == ModStatus.notFound.code) {
-            _boundSessionId = 0;
-            _ownsBootstrap = false;
-            _bootstrapUri = '';
-            updated = false;
-          }
-        }
-        if (updated) {
-          _bootstrapUri = validatedUri;
-          if (_fit != normFit) {
-            host.updateSessionResizeMode(_boundSessionId, normFit);
-            _fit = normFit;
-          }
-          return;
-        }
-      } else {
-        if (_fit != normFit) {
-          host.updateSessionResizeMode(_boundSessionId, normFit);
-          _fit = normFit;
-        }
-        return;
-      }
-    }
-
-    _releaseBinding(host);
-    final int created;
-    try {
-      created = host.createSession(
-        nvSurfaceToken(),
-        VideoPlayerConfig(
-          sourceUri: validatedUri,
-          autoplay: false,
-          muted: false,
-          looping: false,
-          allowBackgroundAudio: false,
-          volume: 1.0,
-          playbackRate: 1.0,
-          progressIntervalMs: 0,
-        ),
+    if (force || _controls != snap.controls || _posterUri != safePoster || _sampling != snap.sampling) {
+      host.updateSessionPresentation(
+        _boundSessionId,
+        controls: snap.controls,
+        posterUri: safePoster,
+        sampling: snap.sampling,
       );
-    } on DirectException {
-      return;
-    }
-    if (host.attachSessionView(
-      created,
-      _viewToken,
-      sizeObserver: _onVideoSizeChanged,
-      resizeMode: normFit,
-    )) {
-      _boundSessionId = created;
-      _ownsBootstrap = true;
-      _bootstrapUri = validatedUri;
-      _fit = normFit;
-    } else {
-      try {
-        host.closeSession(nvSurfaceToken(), created);
-      } on DirectException {
-        // Already closed.
-      }
+      _controls = snap.controls;
+      _posterUri = safePoster;
+      _sampling = snap.sampling;
     }
   }
 
-  void _releaseBinding(NvVideoHost host) {
+  @override
+  void syncBinding(NvVideoHost host, NvVideoPlayerSnapshot snap) {
+    _syncing = true;
+    try {
+      final normFit = normalizeVideoResizeMode(snap.fit);
+      final safePoster = host.sanitizePosterUri(snap.posterUri);
+      if (host.isDisposed) {
+        _boundSessionId = 0;
+        _ownsBootstrap = false;
+        _bootstrapUri = '';
+        _fit = normFit;
+        _controls = snap.controls;
+        _posterUri = safePoster;
+        _sampling = snap.sampling;
+        _videoWidth = 0;
+        _videoHeight = 0;
+        return;
+      }
+
+      if (snap.sessionId > 0) {
+        final stillBound = !_ownsBootstrap &&
+            _boundSessionId == snap.sessionId &&
+            host.isViewAttached(_boundSessionId, viewToken);
+        if (!stillBound) {
+          releaseBinding(host);
+          if (host.attachSessionView(
+            snap.sessionId,
+            viewToken,
+            sizeObserver: _onVideoSizeChanged,
+            resizeMode: normFit,
+          )) {
+            final dims = host.videoDimensionsOf(snap.sessionId);
+            _videoWidth = dims?.width ?? 0;
+            _videoHeight = dims?.height ?? 0;
+            _boundSessionId = snap.sessionId;
+            _ownsBootstrap = false;
+            _bootstrapUri = '';
+            _fit = normFit;
+            _syncLiveProps(host, snap, normFit, safePoster, force: true);
+          }
+        } else {
+          _syncLiveProps(host, snap, normFit, safePoster);
+        }
+        return;
+      }
+
+      // Unmanaged SSR bootstrap path (`sessionId == 0` with validated `initialSrc`).
+      String? validatedUri;
+      if (snap.initialSrc.isNotEmpty) {
+        try {
+          validatedUri = NvVideoUriPolicy.validateMediaUri(
+            snap.initialSrc,
+            policy: host.schemePolicy,
+          );
+        } on DirectException {
+          validatedUri = null;
+        }
+      }
+      if (validatedUri == null) {
+        releaseBinding(host);
+        _fit = normFit;
+        return;
+      }
+
+      if (_ownsBootstrap && _boundSessionId > 0 && host.isViewAttached(_boundSessionId, viewToken)) {
+        if (_bootstrapUri != validatedUri) {
+          var updated = false;
+          try {
+            host.setSource(nvSurfaceToken(), _boundSessionId, validatedUri);
+            updated = true;
+          } on DirectException catch (e) {
+            if (e.statusCode == ModStatus.notFound.code) {
+              _boundSessionId = 0;
+              _ownsBootstrap = false;
+              _bootstrapUri = '';
+            } else {
+              // Preserve previous _bootstrapUri so a subsequent rebuild retries validatedUri.
+              _syncLiveProps(host, snap, normFit, safePoster);
+              return;
+            }
+          }
+          if (updated) {
+            _bootstrapUri = validatedUri;
+            _syncLiveProps(host, snap, normFit, safePoster);
+            return;
+          }
+        } else {
+          _syncLiveProps(host, snap, normFit, safePoster);
+          return;
+        }
+      }
+
+      releaseBinding(host);
+      final int created;
+      try {
+        created = host.createSession(
+          nvSurfaceToken(),
+          VideoPlayerConfig(
+            sourceUri: validatedUri,
+            autoplay: false,
+            muted: false,
+            looping: false,
+            allowBackgroundAudio: false,
+            volume: 1.0,
+            playbackRate: 1.0,
+            progressIntervalMs: 0,
+          ),
+        );
+      } on DirectException {
+        return;
+      }
+      if (host.attachSessionView(
+        created,
+        viewToken,
+        sizeObserver: _onVideoSizeChanged,
+        resizeMode: normFit,
+      )) {
+        final dims = host.videoDimensionsOf(created);
+        _videoWidth = dims?.width ?? 0;
+        _videoHeight = dims?.height ?? 0;
+        _boundSessionId = created;
+        _ownsBootstrap = true;
+        _bootstrapUri = validatedUri;
+        _fit = normFit;
+        _syncLiveProps(host, snap, normFit, safePoster, force: true);
+      } else {
+        try {
+          host.closeSession(nvSurfaceToken(), created);
+        } on DirectException {
+          // Already closed.
+        }
+      }
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  @override
+  void releaseBinding(NvVideoHost host) {
     final sid = _boundSessionId;
     final owned = _ownsBootstrap;
     _boundSessionId = 0;
@@ -417,7 +422,7 @@ class _NvVideoPlayerMountWidgetState extends State<_NvVideoPlayerMountWidget> {
     _videoWidth = 0;
     _videoHeight = 0;
     if (sid <= 0 || host.isDisposed) return;
-    host.detachSessionView(sid, _viewToken);
+    host.detachSessionView(sid, viewToken);
     if (owned) {
       try {
         host.closeSession(nvSurfaceToken(), sid);
@@ -427,49 +432,22 @@ class _NvVideoPlayerMountWidgetState extends State<_NvVideoPlayerMountWidget> {
     }
   }
 
-  Widget _buildPlatformView(BuildContext context, NvVideoPlatformViewSpec spec) {
-    if (widget.viewBuilder case final custom?) {
-      return custom(context, spec);
-    }
-    if (kIsWeb) {
-      return HtmlElementView(
-        key: ValueKey<int>(spec.sessionId),
-        viewType: spec.viewType,
-        creationParams: spec.creationParams,
-      );
-    }
-    final platform = widget.platformOverride ?? defaultTargetPlatform;
-    return switch (platform) {
-      TargetPlatform.iOS || TargetPlatform.macOS => UiKitView(
-          key: ValueKey<int>(spec.sessionId),
-          viewType: spec.viewType,
-          creationParams: spec.creationParams,
-          creationParamsCodec: const StandardMessageCodec(),
-        ),
-      TargetPlatform.android => AndroidView(
-          key: ValueKey<int>(spec.sessionId),
-          viewType: spec.viewType,
-          creationParams: spec.creationParams,
-          creationParamsCodec: const StandardMessageCodec(),
-        ),
-      _ => SizedBox.expand(key: ValueKey<int>(spec.sessionId)),
-    };
-  }
-
   @override
   Widget build(BuildContext context) {
     final snap = widget.snapshot;
     final effectiveSid = _boundSessionId;
     final normFit = normalizeVideoResizeMode(snap.fit);
     final boxFit = nvVideoResizeModeToBoxFit(normFit);
+    final safePoster = widget.host.sanitizePosterUri(snap.posterUri);
+    final safeInitialSrc = _ownsBootstrap ? _bootstrapUri : '';
     final params = <String, Object?>{
       'nodeId': snap.nodeId,
       'sessionId': effectiveSid,
       'fit': normFit,
       'controls': snap.controls,
       'sampling': snap.sampling,
-      'posterUri': snap.posterUri,
-      'initialSrc': snap.initialSrc,
+      'posterUri': safePoster,
+      'initialSrc': safeInitialSrc,
     };
     final spec = NvVideoPlatformViewSpec(
       nodeId: snap.nodeId,
@@ -478,27 +456,21 @@ class _NvVideoPlayerMountWidgetState extends State<_NvVideoPlayerMountWidget> {
       boxFit: boxFit,
       controls: snap.controls,
       sampling: snap.sampling,
-      posterUri: snap.posterUri,
-      initialSrc: snap.initialSrc,
+      posterUri: safePoster,
+      initialSrc: safeInitialSrc,
       videoWidth: _videoWidth,
       videoHeight: _videoHeight,
       disabled: snap.disabled,
       viewType: nvVideoPlatformViewType,
       creationParams: params,
     );
-    final platformChild = _buildPlatformView(context, spec);
-    if (_videoWidth > 0 && _videoHeight > 0 && normFit != NvVideoResizeMode.fill) {
-      return ClipRect(
-        child: FittedBox(
-          fit: boxFit,
-          child: SizedBox(
-            width: _videoWidth.toDouble(),
-            height: _videoHeight.toDouble(),
-            child: platformChild,
-          ),
-        ),
-      );
-    }
+    final platformChild = widget.viewBuilder?.call(context, spec) ??
+        nvBuildOverlayPlatformView(
+          sessionId: effectiveSid,
+          viewType: spec.viewType,
+          creationParams: spec.creationParams,
+          platformOverride: widget.platformOverride,
+        );
     return ClipRect(child: SizedBox.expand(child: platformChild));
   }
 }

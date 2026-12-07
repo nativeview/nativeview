@@ -19,6 +19,10 @@ final class InMemoryVideoPlayer {
   double effectiveVolume = 1.0;
   double appliedRate = 1.0;
   int resizeMode = NvVideoResizeMode.contain;
+  bool controls = true;
+  String posterUri = '';
+  int sampling = 0;
+  int presentationUpdateCount = 0;
   final List<double> appliedRates = <double>[];
   final List<int> seekHistoryMs = <int>[];
   final List<Object> attachedViews = <Object>[];
@@ -28,9 +32,10 @@ final class InMemoryVideoPlayer {
 }
 
 /// Deterministic headless [NvVideoPlatformBackend] exercising the full [NvVideoHost] state machine.
-final class InMemoryVideoBackend implements NvVideoPlatformBackend {
+base class InMemoryVideoBackend implements NvVideoPlatformBackend {
   InMemoryVideoBackend({
     this.supportsRateControl = true,
+    this.autoCompleteSeek = true,
     this.failLoadWith,
     VideoCapabilities? customCapabilities,
   }) : _capabilities = customCapabilities ??
@@ -46,6 +51,7 @@ final class InMemoryVideoBackend implements NvVideoPlatformBackend {
             );
 
   bool supportsRateControl;
+  bool autoCompleteSeek;
   String? failLoadWith;
 
   final VideoCapabilities _capabilities;
@@ -115,6 +121,9 @@ final class InMemoryVideoBackend implements NvVideoPlatformBackend {
     if (p == null) return;
     p.positionMs = positionMs;
     p.seekHistoryMs.add(positionMs);
+    if (autoCompleteSeek) {
+      _callbacks?.onBackendSeekComplete(sessionId, p.currentSourceGen);
+    }
   }
 
   @override
@@ -135,6 +144,21 @@ final class InMemoryVideoBackend implements NvVideoPlatformBackend {
   @override
   void setResizeMode(int sessionId, int resizeMode) {
     _players[sessionId]?.resizeMode = resizeMode;
+  }
+
+  @override
+  void setViewPresentation(
+    int sessionId, {
+    required bool controls,
+    required String posterUri,
+    required int sampling,
+  }) {
+    final p = _players[sessionId];
+    if (p == null) return;
+    p.controls = controls;
+    p.posterUri = posterUri;
+    p.sampling = sampling;
+    p.presentationUpdateCount++;
   }
 
   @override

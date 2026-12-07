@@ -1126,7 +1126,7 @@
           "apple": "verified",
           "cxx": "verified",
           "dart": "verified",
-          "flutter": "verified",
+          "flutter": "cross-verified",
           "skia": "verified",
           "web": "verified"
         },
@@ -1134,8 +1134,9 @@
           "web"
         ],
         "disposition": "keep-and-wire",
-        "summary": "Direct-FFI video playback control plane (0x001C, surface_scoped, zero-alloc seek/state PODs, single-source URI policy, MemoryVideo) + slim VideoPlayer table with Apple AVPlayer core/Swift leaf, Android MediaPlayer/SurfaceView leaf (Robolectric verified), Flutter NvVideoPlayerTableOverlay + Dart control-plane leaf, Skia external-texture leaf, Web <video> leaf, and standalone pure-spec Desktop Skia + Web/WASM showcase app (packages/modules/video/example).",
+        "summary": "Direct-FFI video playback control plane (0x001C, surface_scoped, zero-alloc seek/state PODs, single-source URI policy, MemoryVideo) + slim VideoPlayer table with Apple AVPlayer core/Swift leaf, Android MediaPlayer/SurfaceView leaf (Robolectric verified), Dart control-plane leaf + Flutter NvVideoPlayerTableOverlay/MethodChannel layer (cross-verified), Skia external-texture leaf, Web <video> leaf, and standalone pure-spec Desktop Skia + Web/WASM showcase app (packages/modules/video/example).",
         "gaps": [
+          "Native Darwin/Android Flutter FlutterPlugin and PlatformViewFactory registrations for packages/modules/video/flutter are not yet implemented (MethodChannel/overlay layer is cross-verified with mocked channel tests).",
           "Windows MediaFoundation and Linux GStreamer/VA-API video leaves are not yet implemented."
         ]
       },
@@ -1172,15 +1173,16 @@
           "apple": "verified",
           "cxx": "verified",
           "dart": "verified",
-          "flutter": "verified",
+          "flutter": "cross-verified",
           "web": "verified"
         },
         "example_platforms": [
           "web"
         ],
         "disposition": "keep-and-wire",
-        "summary": "Direct-FFI synchronous-handle WebView control plane (0x001B, surface_scoped, safe URL/message-size policy, MemoryWebView) + slim WebView table with Apple WKWebView ObjC/Swift core, Android android.webkit.WebView host + NvWebViewAndroidComponent (Robolectric verified), Flutter NvWebViewTableOverlay + Dart control-plane leaf, Web <iframe> leaf, and standalone pure-spec Desktop Skia + Web/WASM showcase app (packages/modules/webview/example).",
+        "summary": "Direct-FFI synchronous-handle WebView control plane (0x001B, surface_scoped, safe URL/message-size policy, MemoryWebView) + slim WebView table with Apple WKWebView ObjC/Swift core, Android android.webkit.WebView host + NvWebViewAndroidComponent (Robolectric verified), Dart control-plane leaf + Flutter NvWebViewTableOverlay/MethodChannel layer (cross-verified), Web <iframe> leaf, and standalone pure-spec Desktop Skia + Web/WASM showcase app (packages/modules/webview/example).",
         "gaps": [
+          "Native Darwin/Android Flutter FlutterPlugin and PlatformViewFactory registrations for packages/modules/webview/flutter are not yet implemented (MethodChannel/overlay layer is cross-verified with mocked channel tests).",
           "Windows WebView2 and Linux WebKitGTK leaves are not yet implemented."
         ]
       },

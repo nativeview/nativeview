@@ -5,6 +5,37 @@ import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.dart';
 import 'package:nativeview_webview_flutter/nativeview_webview_flutter.dart';
 
+final class _FailOnceNavigateBackend extends InMemoryWebViewBackend {
+  bool failNextNavigate = false;
+  int navigateAttempts = 0;
+
+  @override
+  void navigate(int sessionId, String validatedUrl) {
+    navigateAttempts++;
+    if (failNextNavigate) {
+      failNextNavigate = false;
+      throw DirectException(ModStatus.ioError.code, 'transient navigate failure');
+    }
+    super.navigate(sessionId, validatedUrl);
+  }
+}
+
+final class _RecordingWebViewSink implements NvWebViewEventSink {
+  final List<(int code, String message)> errors = <(int, String)>[];
+
+  @override
+  void onLoadStart(NvSurfaceToken surface, int sessionId, String url) {}
+
+  @override
+  void onLoadEnd(NvSurfaceToken surface, int sessionId, String url, bool canGoBack, bool canGoForward) {}
+
+  @override
+  void onError(NvSurfaceToken surface, int sessionId, int code, String message) => errors.add((code, message));
+
+  @override
+  void onMessage(NvSurfaceToken surface, int sessionId, String body) {}
+}
+
 final _webViewShape = TableShape(
   WebViewTable.key,
   WebViewTable.words,
@@ -156,9 +187,11 @@ void main() {
     );
     await tester.pump();
 
-    // Blocked initial_url creates zero sessions.
+    // Blocked initial_url creates zero sessions and never leaks into creationParams.
     expect(host.sessionCount, 0);
     expect(specs.last.sessionId, 0);
+    expect(specs.last.initialUrl, '');
+    expect(specs.last.creationParams['initialUrl'], '');
 
     // Safe initial_url creates and attaches a bootstrap session.
     controller.publish(_webViewScene(sessionId: 0, initialUrl: 'https://ssr.example/1', scrollable: false, frameId: 2));
@@ -230,7 +263,53 @@ void main() {
     expect(host.sessionCount, 2, reason: 'SSR bootstrap session is closed automatically on dispose');
   });
 
-  testWidgets('dispatches UiKitView on iOS/macOS and AndroidView on Android', (tester) async {
+  testWidgets('SSR bootstrap navigate failure preserves previous URL for retry and unbound renders SizedBox.shrink',
+      (tester) async {
+    final backend = _FailOnceNavigateBackend();
+    final host = NvWebViewHost(backend: backend);
+    addTearDown(host.dispose);
+
+    // Unbound node (sessionId == 0, blocked initialUrl) mounts SizedBox.shrink, zero PlatformViews.
+    final unboundCtrl = FakeNvCanvasController(
+      _webViewScene(sessionId: 0, initialUrl: 'javascript:alert(1)', frameId: 1),
+    );
+    addTearDown(unboundCtrl.dispose);
+    await tester.pumpWidget(_wrapCanvas(unboundCtrl, host, platformOverride: TargetPlatform.iOS));
+    await tester.pump();
+    expect(find.byType(UiKitView), findsNothing);
+    expect(find.byType(AppKitView), findsNothing);
+    expect(find.byType(AndroidView), findsNothing);
+
+    // Bootstrap with safe URL, then fail first navigate to URL 2 and verify next frame retries.
+    final bootCtrl = FakeNvCanvasController(
+      _webViewScene(sessionId: 0, initialUrl: 'https://retry.example/1', frameId: 2),
+    );
+    addTearDown(bootCtrl.dispose);
+    final specs = <NvWebViewPlatformViewSpec>[];
+    await tester.pumpWidget(
+      _wrapCanvas(bootCtrl, host, viewBuilder: (_, spec) {
+        specs.add(spec);
+        return const SizedBox.expand();
+      }),
+    );
+    await tester.pump();
+    final sid = specs.last.sessionId;
+    expect(host.currentUrl(nvSurfaceToken(), sid), 'https://retry.example/1');
+
+    backend.failNextNavigate = true;
+    bootCtrl.publish(_webViewScene(sessionId: 0, initialUrl: 'https://retry.example/2', frameId: 3));
+    await tester.pump();
+    expect(backend.navigateAttempts, 1);
+    expect(host.currentUrl(nvSurfaceToken(), sid), 'https://retry.example/1');
+
+    // A subsequent rebuild with the same target URL retries because _bootstrapUrl was preserved.
+    bootCtrl.publish(_webViewScene(sessionId: 0, initialUrl: 'https://retry.example/2', scrollable: false, frameId: 4));
+    await tester.pump();
+    expect(backend.navigateAttempts, 2);
+    expect(host.currentUrl(nvSurfaceToken(), sid), 'https://retry.example/2');
+  });
+
+  testWidgets('dispatches UiKitView on iOS, AppKitView on macOS, and AndroidView on Android', (tester) async {
     final backend = InMemoryWebViewBackend();
     final host = NvWebViewHost(backend: backend);
     addTearDown(host.dispose);
@@ -249,18 +328,57 @@ void main() {
     await tester.pumpWidget(_wrapCanvas(controller, host, platformOverride: TargetPlatform.iOS));
     await tester.pump();
     expect(find.byType(UiKitView), findsOneWidget);
+    expect(find.byType(AppKitView), findsNothing);
+
+    await tester.pumpWidget(_wrapCanvas(controller, host, platformOverride: TargetPlatform.macOS));
+    await tester.pump();
+    expect(find.byType(AppKitView), findsOneWidget);
+    expect(find.byType(UiKitView), findsNothing);
 
     await tester.pumpWidget(_wrapCanvas(controller, host, platformOverride: TargetPlatform.android));
     await tester.pump();
     expect(find.byType(AndroidView), findsOneWidget);
   });
 
-  testWidgets('FlutterWebViewChannelBackend bridges MethodChannel calls, callbacks, and PlatformExceptions',
+  testWidgets('FlutterWebViewChannelBackend defaults unsupported, maps MissingPluginException, isolates nav errors, and uses unique viewIds',
       (tester) async {
+    // 1. Unbound channel: defaults supported=false and maps MissingPluginException -> ModStatus.unsupported.
+    const unboundChannel = MethodChannel('test.nv.webview.unbound');
+    final unboundBackend = FlutterWebViewChannelBackend(channel: unboundChannel);
+    addTearDown(unboundBackend.dispose);
+    expect(unboundBackend.capabilities().supported, isFalse);
+    expect(unboundBackend.capabilities().supportsEvaluateScript, isFalse);
+    await tester.runAsync(() async {
+      await expectLater(
+        unboundBackend.refreshCapabilities(),
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
+      );
+      await expectLater(
+        unboundBackend.evaluateScript(1, '1+1'),
+        throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
+      );
+    });
+
+    // 2. Mocked channel with refreshCapabilities, non-nav error isolation, and monotonic view IDs.
     const channel = MethodChannel('test.nv.webview.channel');
     final outgoing = <MethodCall>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
       outgoing.add(call);
+      if (call.method == 'capabilities') {
+        return <String, Object?>{
+          'supported': true,
+          'supportsEvaluateScript': true,
+          'supportsPostMessage': true,
+          'supportsHistoryQuery': true,
+          'supportsLoadHtml': true,
+        };
+      }
+      if (call.method == 'postMessage') {
+        throw PlatformException(code: 'IO_ERR', message: 'bridge busy');
+      }
+      if (call.method == 'navigate') {
+        throw MissingPluginException('missing nav plugin');
+      }
       if (call.method == 'evaluateScript') {
         final args = call.arguments as Map<Object?, Object?>;
         if (args['script'] == 'fail()') {
@@ -273,8 +391,13 @@ void main() {
     addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
 
     final backend = FlutterWebViewChannelBackend(channel: channel);
-    final host = NvWebViewHost(backend: backend);
+    final sink = _RecordingWebViewSink();
+    final host = NvWebViewHost(backend: backend, eventSink: sink);
     addTearDown(host.dispose);
+
+    expect(host.capabilities(nvSurfaceToken()).supported, isFalse);
+    await backend.refreshCapabilities();
+    expect(host.capabilities(nvSurfaceToken()).supported, isTrue);
 
     final s1 = nvSurfaceToken(surfaceId: 1, reloadGen: 1);
     final sid = host.createSession(
@@ -286,12 +409,37 @@ void main() {
         userAgent: 'NV/1.0',
       ),
     );
+
+    // Non-navigation error (postMessage) must NOT fire onNavigationError.
     host.postMessage(s1, sid, 'hello');
+    await tester.pump();
+    expect(sink.errors, isEmpty);
+
+    // Navigation error (navigate MissingPluginException) maps to ModStatus.unsupported.
+    host.navigate(s1, sid, 'https://chan.example/next');
+    await tester.pump();
+    expect(sink.errors.length, 1);
+    expect(sink.errors.single.$1, ModStatus.unsupported.code);
+
     expect(await host.evaluateScript(s1, sid, '21*2', requestId: 7), '42');
     await expectLater(
       host.evaluateScript(s1, sid, 'fail()', requestId: 8),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.permissionDenied.code)),
     );
+
+    // Unique monotonic viewIds on attach/detach.
+    final tok1 = Object();
+    final tok2 = Object();
+    expect(host.attachSessionView(sid, tok1, scrollable: true), isTrue);
+    host.detachSessionView(sid, tok1);
+    expect(host.attachSessionView(sid, tok2, scrollable: true), isTrue);
+    final attachIds = outgoing
+        .where((c) => c.method == 'attachView')
+        .map((c) => (c.arguments as Map<Object?, Object?>)['viewId'])
+        .toList();
+    expect(attachIds, <Object?>[1, 2]);
+    final detachId = (outgoing.firstWhere((c) => c.method == 'detachView').arguments as Map<Object?, Object?>)['viewId'];
+    expect(detachId, 1);
 
     // Simulate inbound native navigation finished callback updating cached back/forward state.
     const codec = StandardMethodCodec();

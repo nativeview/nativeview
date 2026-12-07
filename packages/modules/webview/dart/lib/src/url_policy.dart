@@ -83,35 +83,54 @@ abstract final class NvWebviewUrlPolicy {
   }
 
   /// Bounds an inbound page script message to at most [maxBytes] UTF-8 bytes without splitting
-  /// any Unicode scalar value or UTF-16 surrogate pair.
+  /// any Unicode scalar value or UTF-16 surrogate pair, replacing any lone UTF-16 surrogate with
+  /// U+FFFD so the returned string is always valid UTF-8.
   static String clampMessageBody(String body, {int maxBytes = maxMessageBytes}) {
     if (maxBytes <= 0 || body.isEmpty) return '';
+    StringBuffer? sb;
+    var copyStart = 0;
     var used = 0;
     var i = 0;
     while (i < body.length) {
       final cu = body.codeUnitAt(i);
-      int units = 1;
-      int cpBytes;
+      var units = 1;
+      var loneSurrogate = false;
+      final int cpBytes;
       if (cu < 0x80) {
         cpBytes = 1;
       } else if (cu < 0x800) {
         cpBytes = 2;
-      } else if (cu >= 0xD800 && cu <= 0xDBFF && i + 1 < body.length) {
-        final next = body.codeUnitAt(i + 1);
-        if ((next & 0xFC00) == 0xDC00) {
+      } else if (cu >= 0xD800 && cu <= 0xDBFF) {
+        if (i + 1 < body.length && (body.codeUnitAt(i + 1) & 0xFC00) == 0xDC00) {
           units = 2;
           cpBytes = 4;
         } else {
+          loneSurrogate = true;
           cpBytes = 3;
         }
+      } else if (cu >= 0xDC00 && cu <= 0xDFFF) {
+        loneSurrogate = true;
+        cpBytes = 3;
       } else {
         cpBytes = 3;
       }
       if (used + cpBytes > maxBytes) break;
       used += cpBytes;
+      if (loneSurrogate) {
+        (sb ??= StringBuffer())
+          ..write(body.substring(copyStart, i))
+          ..writeCharCode(0xFFFD);
+        copyStart = i + 1;
+      }
       i += units;
     }
-    return i == body.length ? body : body.substring(0, i);
+    if (sb == null) {
+      return i == body.length ? body : body.substring(0, i);
+    }
+    if (copyStart < i) {
+      sb.write(body.substring(copyStart, i));
+    }
+    return sb.toString();
   }
 
   /// Encodes [value] as a JS/JSON string literal safe for inline `evaluateJavascript` dispatch.
@@ -155,11 +174,12 @@ abstract final class NvWebviewUrlPolicy {
   }
 
   /// Unwraps a JSON-encoded string result returned by `evaluateJavascript` into raw text,
-  /// matching Apple `WKWebView` / Android / Web stringified result semantics.
+  /// matching Apple `WKWebView` / Android / Web stringified result semantics and sanitizing
+  /// any unpaired UTF-16 surrogates to U+FFFD.
   static String decodeJsEvalResult(String? raw) {
     if (raw == null) return 'undefined';
     if (raw.length < 2 || raw.codeUnitAt(0) != 0x22 || raw.codeUnitAt(raw.length - 1) != 0x22) {
-      return raw;
+      return _sanitizeSurrogates(raw);
     }
     final sb = StringBuffer();
     final end = raw.length - 1;
@@ -189,14 +209,10 @@ abstract final class NvWebviewUrlPolicy {
         case 0x74:
           sb.write('\t');
         case 0x75:
-          if (i + 4 <= end) {
-            final parsed = int.tryParse(raw.substring(i, i + 4), radix: 16);
-            if (parsed != null) {
-              sb.writeCharCode(parsed);
-              i += 4;
-            } else {
-              sb.write(r'\u');
-            }
+          final parsed = i + 4 <= end ? _parseHex4(raw, i) : null;
+          if (parsed != null) {
+            sb.writeCharCode(parsed);
+            i += 4;
           } else {
             sb.write(r'\u');
           }
@@ -204,6 +220,51 @@ abstract final class NvWebviewUrlPolicy {
           sb.writeCharCode(esc);
       }
     }
+    return _sanitizeSurrogates(sb.toString());
+  }
+
+  static int? _parseHex4(String s, int start) {
+    var acc = 0;
+    for (var k = 0; k < 4; k++) {
+      final cu = s.codeUnitAt(start + k);
+      final int digit;
+      if (cu >= 0x30 && cu <= 0x39) {
+        digit = cu - 0x30;
+      } else if (cu >= 0x61 && cu <= 0x66) {
+        digit = cu - 0x61 + 10;
+      } else if (cu >= 0x41 && cu <= 0x46) {
+        digit = cu - 0x41 + 10;
+      } else {
+        return null;
+      }
+      acc = (acc << 4) | digit;
+    }
+    return acc;
+  }
+
+  static String _sanitizeSurrogates(String s) {
+    StringBuffer? sb;
+    var copyStart = 0;
+    for (var i = 0; i < s.length; i++) {
+      final cu = s.codeUnitAt(i);
+      if (cu >= 0xD800 && cu <= 0xDBFF) {
+        if (i + 1 < s.length && (s.codeUnitAt(i + 1) & 0xFC00) == 0xDC00) {
+          i++;
+          continue;
+        }
+        (sb ??= StringBuffer())
+          ..write(s.substring(copyStart, i))
+          ..writeCharCode(0xFFFD);
+        copyStart = i + 1;
+      } else if (cu >= 0xDC00 && cu <= 0xDFFF) {
+        (sb ??= StringBuffer())
+          ..write(s.substring(copyStart, i))
+          ..writeCharCode(0xFFFD);
+        copyStart = i + 1;
+      }
+    }
+    if (sb == null) return s;
+    if (copyStart < s.length) sb.write(s.substring(copyStart));
     return sb.toString();
   }
 

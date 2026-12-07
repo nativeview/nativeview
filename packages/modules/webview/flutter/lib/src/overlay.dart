@@ -1,11 +1,9 @@
 /// Flutter [NvTableOverlay] for `nv.web_view` ([WebViewTable]): mounts real platform WebViews
-/// (`UiKitView` on iOS/macOS, `AndroidView` on Android, `HtmlElementView` on Web, or an injectable
-/// [NvWebViewWidgetBuilder]), manages unmanaged SSR `initial_url` bootstrap with automatic cleanup
-/// on dispose, and performs live session rebinding on `sessionId` changes.
+/// (`UiKitView` on iOS, `AppKitView` on macOS, `AndroidView` on Android, `HtmlElementView` on Web,
+/// or an injectable [NvWebViewWidgetBuilder]), manages unmanaged SSR `initial_url` bootstrap with
+/// automatic cleanup on dispose, and performs live session rebinding on `sessionId` changes.
 library;
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'package:nativeview_webview_dart/nativeview_webview_dart.dart';
@@ -185,35 +183,21 @@ class _NvWebViewMountWidget extends StatefulWidget {
   State<_NvWebViewMountWidget> createState() => _NvWebViewMountWidgetState();
 }
 
-class _NvWebViewMountWidgetState extends State<_NvWebViewMountWidget> {
-  final Object _viewToken = Object();
+class _NvWebViewMountWidgetState
+    extends NvHostOverlayState<_NvWebViewMountWidget, NvWebViewHost, NvWebViewSnapshot> {
   int _boundSessionId = 0;
   bool _ownsBootstrap = false;
   String _bootstrapUrl = '';
   bool _scrollable = true;
 
   @override
-  void initState() {
-    super.initState();
-    _syncBinding(widget.host, widget.snapshot);
-  }
+  NvWebViewHost hostOf(_NvWebViewMountWidget widget) => widget.host;
 
   @override
-  void didUpdateWidget(covariant _NvWebViewMountWidget oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.host, widget.host)) {
-      _releaseBinding(oldWidget.host);
-    }
-    _syncBinding(widget.host, widget.snapshot);
-  }
+  NvWebViewSnapshot snapshotOf(_NvWebViewMountWidget widget) => widget.snapshot;
 
   @override
-  void dispose() {
-    _releaseBinding(widget.host);
-    super.dispose();
-  }
-
-  void _syncBinding(NvWebViewHost host, NvWebViewSnapshot snap) {
+  void syncBinding(NvWebViewHost host, NvWebViewSnapshot snap) {
     if (host.isDisposed) {
       _boundSessionId = 0;
       _ownsBootstrap = false;
@@ -222,16 +206,19 @@ class _NvWebViewMountWidgetState extends State<_NvWebViewMountWidget> {
     }
 
     if (snap.sessionId > 0) {
-      if (_ownsBootstrap || _boundSessionId != snap.sessionId) {
-        _releaseBinding(host);
-        if (host.attachSessionView(snap.sessionId, _viewToken, scrollable: snap.scrollable)) {
+      final stillBound = !_ownsBootstrap &&
+          _boundSessionId == snap.sessionId &&
+          host.isViewAttached(_boundSessionId, viewToken);
+      if (!stillBound) {
+        releaseBinding(host);
+        if (host.attachSessionView(snap.sessionId, viewToken, scrollable: snap.scrollable)) {
           _boundSessionId = snap.sessionId;
           _ownsBootstrap = false;
           _bootstrapUrl = '';
           _scrollable = snap.scrollable;
         }
       } else if (_scrollable != snap.scrollable) {
-        host.setSessionScrollable(_boundSessionId, _viewToken, snap.scrollable);
+        host.setSessionScrollable(_boundSessionId, viewToken, snap.scrollable);
         _scrollable = snap.scrollable;
       }
       return;
@@ -240,42 +227,49 @@ class _NvWebViewMountWidgetState extends State<_NvWebViewMountWidget> {
     // Unmanaged SSR bootstrap path (`sessionId == 0` with validated `initialUrl`).
     final safeUrl = NvWebviewUrlPolicy.validateUrl(snap.initialUrl) ?? '';
     if (safeUrl.isEmpty) {
-      _releaseBinding(host);
+      releaseBinding(host);
       _scrollable = snap.scrollable;
       return;
     }
 
-    if (_ownsBootstrap && _boundSessionId > 0) {
+    if (_ownsBootstrap && _boundSessionId > 0 && host.isViewAttached(_boundSessionId, viewToken)) {
       if (_bootstrapUrl != safeUrl) {
-        var navigated = true;
+        var navigated = false;
         try {
           host.navigate(nvSurfaceToken(), _boundSessionId, safeUrl);
+          navigated = true;
         } on DirectException catch (e) {
           if (e.statusCode == ModStatus.notFound.code) {
             _boundSessionId = 0;
             _ownsBootstrap = false;
             _bootstrapUrl = '';
-            navigated = false;
+          } else {
+            // Preserve previous _bootstrapUrl so a subsequent update retries safeUrl.
+            if (_scrollable != snap.scrollable) {
+              host.setSessionScrollable(_boundSessionId, viewToken, snap.scrollable);
+              _scrollable = snap.scrollable;
+            }
+            return;
           }
         }
         if (navigated) {
           _bootstrapUrl = safeUrl;
           if (_scrollable != snap.scrollable) {
-            host.setSessionScrollable(_boundSessionId, _viewToken, snap.scrollable);
+            host.setSessionScrollable(_boundSessionId, viewToken, snap.scrollable);
             _scrollable = snap.scrollable;
           }
           return;
         }
       } else {
         if (_scrollable != snap.scrollable) {
-          host.setSessionScrollable(_boundSessionId, _viewToken, snap.scrollable);
+          host.setSessionScrollable(_boundSessionId, viewToken, snap.scrollable);
           _scrollable = snap.scrollable;
         }
         return;
       }
     }
 
-    _releaseBinding(host);
+    releaseBinding(host);
     final int created;
     try {
       created = host.createSession(
@@ -290,7 +284,7 @@ class _NvWebViewMountWidgetState extends State<_NvWebViewMountWidget> {
     } on DirectException {
       return;
     }
-    if (host.attachSessionView(created, _viewToken, scrollable: snap.scrollable)) {
+    if (host.attachSessionView(created, viewToken, scrollable: snap.scrollable)) {
       _boundSessionId = created;
       _ownsBootstrap = true;
       _bootstrapUrl = safeUrl;
@@ -304,14 +298,15 @@ class _NvWebViewMountWidgetState extends State<_NvWebViewMountWidget> {
     }
   }
 
-  void _releaseBinding(NvWebViewHost host) {
+  @override
+  void releaseBinding(NvWebViewHost host) {
     final sid = _boundSessionId;
     final owned = _ownsBootstrap;
     _boundSessionId = 0;
     _ownsBootstrap = false;
     _bootstrapUrl = '';
     if (sid <= 0 || host.isDisposed) return;
-    host.detachSessionView(sid, _viewToken);
+    host.detachSessionView(sid, viewToken);
     if (owned) {
       try {
         host.closeSession(nvSurfaceToken(), sid);
@@ -325,46 +320,30 @@ class _NvWebViewMountWidgetState extends State<_NvWebViewMountWidget> {
   Widget build(BuildContext context) {
     final snap = widget.snapshot;
     final effectiveSid = _boundSessionId;
+    final safeInitialUrl = _ownsBootstrap ? _bootstrapUrl : '';
     final params = <String, Object?>{
       'nodeId': snap.nodeId,
       'sessionId': effectiveSid,
       'scrollable': snap.scrollable,
-      'initialUrl': snap.initialUrl,
+      'initialUrl': safeInitialUrl,
     };
     final spec = NvWebViewPlatformViewSpec(
       nodeId: snap.nodeId,
       sessionId: effectiveSid,
       scrollable: snap.scrollable,
       disabled: snap.disabled,
-      initialUrl: snap.initialUrl,
+      initialUrl: safeInitialUrl,
       viewType: nvWebViewPlatformViewType,
       creationParams: params,
     );
     if (widget.viewBuilder case final custom?) {
       return custom(context, spec);
     }
-    if (kIsWeb) {
-      return HtmlElementView(
-        key: ValueKey<int>(effectiveSid),
-        viewType: spec.viewType,
-        creationParams: spec.creationParams,
-      );
-    }
-    final platform = widget.platformOverride ?? defaultTargetPlatform;
-    return switch (platform) {
-      TargetPlatform.iOS || TargetPlatform.macOS => UiKitView(
-          key: ValueKey<int>(effectiveSid),
-          viewType: spec.viewType,
-          creationParams: spec.creationParams,
-          creationParamsCodec: const StandardMessageCodec(),
-        ),
-      TargetPlatform.android => AndroidView(
-          key: ValueKey<int>(effectiveSid),
-          viewType: spec.viewType,
-          creationParams: spec.creationParams,
-          creationParamsCodec: const StandardMessageCodec(),
-        ),
-      _ => SizedBox.expand(key: ValueKey<int>(effectiveSid)),
-    };
+    return nvBuildOverlayPlatformView(
+      sessionId: effectiveSid,
+      viewType: spec.viewType,
+      creationParams: spec.creationParams,
+      platformOverride: widget.platformOverride,
+    );
   }
 }

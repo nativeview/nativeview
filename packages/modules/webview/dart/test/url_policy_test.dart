@@ -105,7 +105,7 @@ void main() {
       );
     });
 
-    test('clampMessageBody respects UTF-8 code-point and surrogate-pair boundaries', () {
+    test('clampMessageBody respects UTF-8 code-point and surrogate-pair boundaries and sanitizes lone surrogates', () {
       expect(NvWebviewUrlPolicy.clampMessageBody('hello', maxBytes: 0), '');
       expect(NvWebviewUrlPolicy.clampMessageBody('', maxBytes: 10), '');
       // Each 'é' is 2 UTF-8 bytes; 5 bytes fits two 'é' (4 bytes).
@@ -115,9 +115,30 @@ void main() {
       // Mixed ASCII + 3-byte CJK ('中' = 3 bytes): 'a中b' = 1+3+1 = 5 bytes; max 3 keeps 'a'.
       expect(NvWebviewUrlPolicy.clampMessageBody('a中b', maxBytes: 3), 'a');
       expect(NvWebviewUrlPolicy.clampMessageBody('a中b', maxBytes: 4), 'a中');
+
+      // Lone high and low surrogates are replaced with U+FFFD (3 UTF-8 bytes) so output is valid UTF-8.
+      final loneHigh = 'a${String.fromCharCode(0xD800)}b';
+      final clampedHigh = NvWebviewUrlPolicy.clampMessageBody(loneHigh, maxBytes: 10);
+      expect(clampedHigh, 'a\uFFFDb');
+      expect(utf8EncodedLength(clampedHigh), 5);
+
+      final loneLow = 'x${String.fromCharCode(0xDC00)}y';
+      final clampedLow = NvWebviewUrlPolicy.clampMessageBody(loneLow, maxBytes: 10);
+      expect(clampedLow, 'x\uFFFDy');
+      expect(utf8EncodedLength(clampedLow), 5);
+
+      // Lone surrogate requiring 3 UTF-8 bytes is omitted if maxBytes < 3.
+      expect(NvWebviewUrlPolicy.clampMessageBody(String.fromCharCode(0xD800), maxBytes: 2), '');
+      expect(NvWebviewUrlPolicy.clampMessageBody(String.fromCharCode(0xD800), maxBytes: 3), '\uFFFD');
+
+      // Lone high surrogate immediately preceding a valid surrogate pair preserves the pair.
+      final mixed = '${String.fromCharCode(0xD800)}😀';
+      final clampedMixed = NvWebviewUrlPolicy.clampMessageBody(mixed, maxBytes: 7);
+      expect(clampedMixed, '\uFFFD😀');
+      expect(utf8EncodedLength(clampedMixed), 7);
     });
 
-    test('jsonStringLiteral and decodeJsEvalResult handle escapes cleanly', () {
+    test('jsonStringLiteral and decodeJsEvalResult handle escapes, strict 4-hex \\uXXXX, and surrogates cleanly', () {
       const sample = 'hi "world" \\\n\r\t\b\f\u2028\u2029\x01';
       final encoded = NvWebviewUrlPolicy.jsonStringLiteral(sample);
       expect(encoded.startsWith('"') && encoded.endsWith('"'), isTrue);
@@ -127,6 +148,24 @@ void main() {
       expect(NvWebviewUrlPolicy.decodeJsEvalResult(null), 'undefined');
       expect(NvWebviewUrlPolicy.decodeJsEvalResult('42'), '42');
       expect(NvWebviewUrlPolicy.decodeJsEvalResult('true'), 'true');
+
+      // Non-hex signs/spaces in \uXXXX never throw RangeError and are preserved literally.
+      expect(NvWebviewUrlPolicy.decodeJsEvalResult(r'"\u-001"'), r'\u-001');
+      expect(NvWebviewUrlPolicy.decodeJsEvalResult(r'"\u+001"'), r'\u+001');
+      expect(NvWebviewUrlPolicy.decodeJsEvalResult(r'"\u 001"'), r'\u 001');
+
+      // Valid escaped surrogate pair decodes to emoji; unpaired surrogate escapes sanitize to U+FFFD.
+      final emoji = NvWebviewUrlPolicy.decodeJsEvalResult(r'"\uD83D\uDE00"');
+      expect(emoji, '😀');
+      expect(utf8EncodedLength(emoji), 4);
+
+      final unpairedHigh = NvWebviewUrlPolicy.decodeJsEvalResult(r'"a\uD800b"');
+      expect(unpairedHigh, 'a\uFFFDb');
+      expect(utf8EncodedLength(unpairedHigh), 5);
+
+      final unpairedLow = NvWebviewUrlPolicy.decodeJsEvalResult(r'"\uDC00"');
+      expect(unpairedLow, '\uFFFD');
+      expect(utf8EncodedLength(unpairedLow), 3);
     });
   });
 }
