@@ -55,6 +55,7 @@ fn nine_slice_shadow_cache_reuses_alpha8_tile_across_sizes_colors_and_noise() {
                 color: ColorRgba::rgba(0, 0, 0, 140),
                 border_width: 0.0,
                 inset: false,
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             // Different position, size, color, and tiny float noise within 0.25 px quantization:
             // Alpha8 mask is color-agnostic so this must hit the same cached tile.
@@ -68,6 +69,7 @@ fn nine_slice_shadow_cache_reuses_alpha8_tile_across_sizes_colors_and_noise() {
                 color: ColorRgba::rgba(15, 23, 42, 220),
                 border_width: 0.0,
                 inset: false,
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
         ],
     };
@@ -94,6 +96,7 @@ fn nine_slice_shadow_cache_reuses_alpha8_tile_across_sizes_colors_and_noise() {
             color: ColorRgba::rgba(0, 0, 0, 140),
             border_width: 0.0,
             inset: false,
+            corner_curve: nativeview_tables::tables::CornerCurve::Circular,
         }],
     };
     surface
@@ -240,6 +243,7 @@ fn nine_slice_shadow_matches_direct_blur_within_tight_tolerance() {
             c.spread_radius,
             c.color,
             true,
+            nativeview_tables::tables::CornerCurve::Circular,
         );
         assert_eq!(
             caches.stats().shadow_tile_misses,
@@ -330,21 +334,21 @@ fn nine_slice_shadow_falls_back_on_gpu_crisp_rotated_skewed_nonuniform_tiny_and_
     let mut paints = FramePaints::new();
 
     // GPU canvas bypass (`use_nine_slice_cache = false`):
-    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, rect, 8.0, 0.0, 4.0, 8.0, 0.0, color, false);
+    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, rect, 8.0, 0.0, 4.0, 8.0, 0.0, color, false, nativeview_tables::tables::CornerCurve::Circular);
     assert_eq!(caches.stats().shadow_tile_entries, 0);
     assert_eq!(caches.stats().shadow_tile_misses, 0);
     assert_eq!(caches.stats().mask_filter_misses, 1);
 
     surface.canvas().save();
     surface.canvas().rotate(15.0, None);
-    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, rect, 8.0, 0.0, 4.0, 8.0, 0.0, color, true);
+    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, rect, 8.0, 0.0, 4.0, 8.0, 0.0, color, true, nativeview_tables::tables::CornerCurve::Circular);
     surface.canvas().restore();
 
     let tiny = LayoutRect { x: 20.0, y: 20.0, width: 16.0, height: 16.0 };
-    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, tiny, 4.0, 0.0, 2.0, 8.0, 0.0, color, true);
+    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, tiny, 4.0, 0.0, 2.0, 8.0, 0.0, color, true, nativeview_tables::tables::CornerCurve::Circular);
 
     let huge = LayoutRect { x: 0.0, y: 0.0, width: 800.0, height: 800.0 };
-    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, huge, 8.0, 0.0, 0.0, 120.0, 0.0, color, true);
+    draw_shadow_cached(surface.canvas(), &mut caches, &mut paints.shadow, huge, 8.0, 0.0, 0.0, 120.0, 0.0, color, true, nativeview_tables::tables::CornerCurve::Circular);
 
     let st = caches.stats();
     assert_eq!(st.shadow_tile_entries, 0);
@@ -369,6 +373,7 @@ fn nine_slice_shadow_cache_trims_on_memory_pressure() {
             color: ColorRgba::rgba(0, 0, 0, 140),
             border_width: 0.0,
             inset: false,
+            corner_curve: nativeview_tables::tables::CornerCurve::Circular,
         });
     }
     let dl = DisplayList { ops };

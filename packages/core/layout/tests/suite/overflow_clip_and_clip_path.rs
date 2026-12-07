@@ -151,3 +151,86 @@ fn clip_path_clips_self_and_descendant_hit_testing_with_zero_allocs() {
     assert_eq!(inside, Some(child));
     assert_eq!(corner, None);
 }
+
+#[test]
+fn clip_path_clips_escaping_fixed_descendant_and_root_clip_path_clips_hits() {
+    use nativeview_layout::{SceneStackingStyleSource, StackingNodeRole};
+    use nativeview_tables::tables::Position;
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+
+    // 1. `overflow: hidden` outer (100x100) -> `clip-path: circle(50% at 50% 50%)` mid (100x100)
+    //    -> escaping `position: fixed` child (200x200 at (0, 0)):
+    //    The fixed child escapes `overflow: hidden` (not its containing block), yet MUST be
+    //    clipped by `mid`'s `clip-path`!
+    let outer = tx.create();
+    tx.edit::<Layout>(outer)
+        .width(Length::points(100.0))
+        .height(Length::points(100.0));
+    tx.edit::<Visual>(outer)
+        .overflow_x(Overflow::Hidden)
+        .overflow_y(Overflow::Hidden);
+
+    let mid = tx.create();
+    tx.edit::<Layout>(mid)
+        .width(Length::points(100.0))
+        .height(Length::points(100.0));
+    tx.edit::<Visual>(mid)
+        .clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))));
+
+    let fixed_child = tx.create();
+    tx.edit::<Layout>(fixed_child)
+        .position(Position::Fixed)
+        .inset_left(Length::points(0.0))
+        .inset_top(Length::points(0.0))
+        .width(Length::points(200.0))
+        .height(Length::points(200.0));
+    tx.edit::<Interaction>(fixed_child).listen(InteractionEvent::Press);
+
+    tx.set_children(mid, &[fixed_child]);
+    tx.set_children(outer, &[mid]);
+    tx.set_children(NodeId::ROOT, &[outer]);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport { width: 200.0, height: 200.0, scale_factor: 1.0 });
+    scene.commit_frame(&store, &changes);
+
+    // Inside `mid`'s circle hits `fixed_child`.
+    assert_eq!(scene.hit_test(&store, 50.0, 50.0), Some(fixed_child));
+    // Corner inside `outer` (5, 5) is outside `mid`'s circle -> MUST NOT hit `fixed_child`.
+    assert_eq!(scene.hit_test(&store, 5.0, 5.0), None);
+    // Outside both `outer` and `mid`'s circle (150, 150) -> MUST NOT hit `fixed_child`.
+    assert_eq!(scene.hit_test(&store, 150.0, 150.0), None);
+
+    // Verify `StackingNodeRole` tracks `has_clip_path`.
+    let style_src = SceneStackingStyleSource::new(scene.style_cascade(), |_, tf| tf);
+    assert!(StackingNodeRole::resolve(&store, &style_src, mid, false, false).has_clip_path);
+    assert!(!StackingNodeRole::resolve(&store, &style_src, outer, false, false).has_clip_path);
+
+    // 2. Root `NodeId::ROOT` `clip-path` clips hits on root and descendants.
+    let mut root_store = NodeStore::new();
+    let mut rtx = root_store.tx();
+    rtx.edit::<Layout>(NodeId::ROOT)
+        .width(Length::points(100.0))
+        .height(Length::points(100.0));
+    rtx.edit::<Visual>(NodeId::ROOT)
+        .clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))));
+    let rchild = rtx.create();
+    rtx.edit::<Layout>(rchild)
+        .width(Length::points(100.0))
+        .height(Length::points(100.0));
+    rtx.edit::<Interaction>(rchild).listen(InteractionEvent::Press);
+    rtx.set_children(NodeId::ROOT, &[rchild]);
+    let mut rchanges = ChangeSet::default();
+    rtx.commit_into(&mut rchanges);
+
+    let mut rscene = LaidOutScene::new(TaffyStoreLayout::new());
+    rscene.set_viewport(Viewport { width: 100.0, height: 100.0, scale_factor: 1.0 });
+    rscene.commit_frame(&root_store, &rchanges);
+    assert_eq!(rscene.hit_test(&root_store, 50.0, 50.0), Some(rchild));
+    assert_eq!(rscene.hit_test(&root_store, 4.0, 4.0), None, "root clip-path must clip corner hits");
+}

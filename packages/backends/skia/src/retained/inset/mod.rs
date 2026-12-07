@@ -452,6 +452,7 @@ fn blurred_inset_shadow_caches_non_volatile_path_across_positions_and_trims() {
                 color: ColorRgba::rgba(0, 0, 0, 180),
                 border_width: 0.0,
                 inset: true,
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             PaintOp::DrawShadow {
                 rect: LayoutRect { x: 160.0, y: 40.0, width: 100.0, height: 80.0 },
@@ -463,6 +464,7 @@ fn blurred_inset_shadow_caches_non_volatile_path_across_positions_and_trims() {
                 color: ColorRgba::rgba(0, 0, 0, 180),
                 border_width: 0.0,
                 inset: true,
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
         ],
     };
@@ -496,6 +498,7 @@ fn blurred_inset_shadow_caches_non_volatile_path_across_positions_and_trims() {
             color: ColorRgba::rgba(0, 0, 0, 200),
             border_width: 0.0,
             inset: true,
+            corner_curve: nativeview_tables::tables::CornerCurve::Circular,
         }],
     };
     surface.reset_cache_stats();

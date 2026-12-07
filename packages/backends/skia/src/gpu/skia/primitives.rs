@@ -3,9 +3,10 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
+use nativeview_tables::tables::CornerCurve;
 use skia_safe::{
     color_filters, BlendMode, Canvas, ClipOp, Color, FilterMode, FontMgr, IRect, Paint,
-    PaintStyle, RRect, Rect,
+    PaintStyle, PathBuilder, PathFillType, RRect, Rect,
 };
 
 use crate::gpu::renderer_cache::SkiaRendererCaches;
@@ -169,6 +170,7 @@ pub(crate) fn draw_shadow_cached(
     spread_radius: f32,
     color: ColorRgba,
     use_nine_slice_cache: bool,
+    corner_curve: CornerCurve,
 ) {
     if !rect_is_valid(rect)
         || !offset_x.is_finite()
@@ -196,11 +198,13 @@ pub(crate) fn draw_shadow_cached(
         0.0
     };
     let clamped_r = base_r.min(sw * 0.5).min(sh * 0.5);
+    let is_continuous = corner_curve == CornerCurve::Continuous && clamped_r > 0.01;
 
     shadow_paint.set_color(to_skia_color(color));
     let m = canvas.local_to_device_as_3x3();
     let ctm = [m.scale_x(), m.skew_y(), m.skew_x(), m.scale_y(), 0.0, 0.0];
     if use_nine_slice_cache
+        && !is_continuous
         && let Some(plan) = plan_shadow_nine_slice(
             &ctm,
             m.has_perspective(),
@@ -256,8 +260,16 @@ pub(crate) fn draw_shadow_cached(
     } else {
         shadow_paint.set_mask_filter(None);
     }
-    let sr = Rect::from_xywh(sx, sy, sw, sh);
-    canvas.draw_rrect(RRect::new_rect_xy(sr, clamped_r, clamped_r), shadow_paint);
+    if is_continuous {
+        let path = super::shapes::build_continuous_rrect_path(
+            LayoutRect { x: sx, y: sy, width: sw, height: sh },
+            clamped_r,
+        );
+        canvas.draw_path(&path, shadow_paint);
+    } else {
+        let sr = Rect::from_xywh(sx, sy, sw, sh);
+        canvas.draw_rrect(RRect::new_rect_xy(sr, clamped_r, clamped_r), shadow_paint);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -273,6 +285,7 @@ pub(crate) fn draw_inset_shadow_cached(
     blur_radius: f32,
     spread_radius: f32,
     color: ColorRgba,
+    corner_curve: CornerCurve,
 ) {
     if color.a == 0 {
         return;
@@ -306,14 +319,19 @@ pub(crate) fn draw_inset_shadow_cached(
             inner_rect,
             inner_radius,
         } => {
-            let padding_rrect = RRect::new_rect_xy(
-                Rect::from_xywh(inner_rect.x, inner_rect.y, inner_rect.width, inner_rect.height),
-                inner_radius,
-                inner_radius,
-            );
             shadow_paint.set_color(to_skia_color(color));
             shadow_paint.set_mask_filter(None);
-            canvas.draw_rrect(padding_rrect, shadow_paint);
+            if corner_curve == CornerCurve::Continuous && inner_radius > 0.01 {
+                let path = super::shapes::build_continuous_rrect_path(inner_rect, inner_radius);
+                canvas.draw_path(&path, shadow_paint);
+            } else {
+                let padding_rrect = RRect::new_rect_xy(
+                    Rect::from_xywh(inner_rect.x, inner_rect.y, inner_rect.width, inner_rect.height),
+                    inner_radius,
+                    inner_radius,
+                );
+                canvas.draw_rrect(padding_rrect, shadow_paint);
+            }
             return;
         }
         InsetGeometry::Ring {
@@ -324,13 +342,8 @@ pub(crate) fn draw_inset_shadow_cached(
         } => (inner_rect, inner_radius, hole_rect, base_hole_r),
     };
 
-    let padding_rrect = RRect::new_rect_xy(
-        Rect::from_xywh(inner_rect.x, inner_rect.y, inner_rect.width, inner_rect.height),
-        inner_r,
-        inner_r,
-    );
     canvas.save();
-    canvas.clip_rrect(padding_rrect, ClipOp::Intersect, true);
+    super::shapes::apply_clip_curved(canvas, inner_rect, inner_r, corner_curve);
     shadow_paint.set_color(to_skia_color(color));
     if let Some(sigma) = phys_sigma {
         let logical_sigma = sigma / ctm_scale;
@@ -358,6 +371,11 @@ pub(crate) fn draw_inset_shadow_cached(
     let clamped_hole_r = base_hole_r
         .min(hole_rect.width * 0.5)
         .min(hole_rect.height * 0.5);
+    let hole_curve = if clamped_hole_r > 0.01 {
+        corner_curve
+    } else {
+        CornerCurve::Circular
+    };
     if phys_sigma.is_some()
         && let Some(path_key) = InsetShadowPathKey::new(
             outer_l - inner_rect.x,
@@ -369,6 +387,7 @@ pub(crate) fn draw_inset_shadow_cached(
             hole_rect.width,
             hole_rect.height,
             clamped_hole_r,
+            hole_curve,
         )
     {
         let local_outer = RRect::new_rect(Rect::from_ltrb(
@@ -377,19 +396,26 @@ pub(crate) fn draw_inset_shadow_cached(
             outer_r - inner_rect.x,
             outer_b - inner_rect.y,
         ));
-        let local_hole = RRect::new_rect_xy(
-            Rect::from_xywh(
-                hole_rect.x - inner_rect.x,
-                hole_rect.y - inner_rect.y,
-                hole_rect.width,
-                hole_rect.height,
-            ),
+        let local_hole = LayoutRect {
+            x: hole_rect.x - inner_rect.x,
+            y: hole_rect.y - inner_rect.y,
+            width: hole_rect.width,
+            height: hole_rect.height,
+        };
+        let path = caches.get_or_create_inset_shadow_path(
+            path_key,
+            local_outer,
+            local_hole,
             clamped_hole_r,
-            clamped_hole_r,
+            hole_curve,
         );
-        let path = caches.get_or_create_inset_shadow_path(path_key, local_outer, local_hole);
         canvas.translate((inner_rect.x, inner_rect.y));
         canvas.draw_path(path, shadow_paint);
+    } else if hole_curve == CornerCurve::Continuous {
+        let mut pb = PathBuilder::new_with_fill_type(PathFillType::EvenOdd);
+        pb.add_rect(Rect::from_ltrb(outer_l, outer_t, outer_r, outer_b), None, None);
+        super::shapes::append_continuous_rrect(&mut pb, hole_rect, clamped_hole_r);
+        canvas.draw_path(&pb.detach(), shadow_paint);
     } else {
         let outer_rrect = RRect::new_rect(Rect::from_ltrb(outer_l, outer_t, outer_r, outer_b));
         let hole_rrect = RRect::new_rect_xy(

@@ -540,6 +540,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                             color: ColorRgba::from(sh.color),
                             border_width: 0.0,
                             inset: false,
+                            corner_curve: style.corner_curve,
                         });
                     }
                 }
@@ -554,6 +555,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                         rect,
                         radius,
                         gradient: fill.to_owned(),
+                        corner_curve: style.corner_curve,
                     });
                     painted_gradient = true;
                 }
@@ -584,6 +586,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                             color: ColorRgba::from(sh.color),
                             border_width: style.border_width.max(0.0),
                             inset: true,
+                            corner_curve: style.corner_curve,
                         });
                     }
                 }

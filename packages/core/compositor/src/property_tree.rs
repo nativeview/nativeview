@@ -276,6 +276,8 @@ pub struct PropertyTrees {
     pub scrolls: Vec<ScrollPropertyNode>,
     /// Sparse `clip-path` shapes referenced by `ClipNode::clip_path_idx`.
     pub clip_paths: Vec<ClipShape>,
+    /// Recycled `clip_paths` slot indices freed when a `clip-path` is cleared or a chunk resets.
+    pub free_clip_paths: Vec<u16>,
     /// Live nodes with `Position::Sticky`, refreshed in O(#sticky) when any scroll offset changes.
     pub sticky_chunks: Vec<(NodeId, ChunkIdx)>,
     /// Live open top-layer `Overlay` chunk roots in document paint order (replayed after root).
@@ -290,6 +292,7 @@ impl PropertyTrees {
         self.effects.clear();
         self.scrolls.clear();
         self.clip_paths.clear();
+        self.free_clip_paths.clear();
         self.sticky_chunks.clear();
         self.top_layer_chunks.clear();
     }
@@ -304,22 +307,40 @@ impl PropertyTrees {
         }
     }
 
-    /// Stores or clears `shape` for `clip_node`, updating in-place when a slot is already assigned.
+    /// Stores or clears `shape` for `clip_node`, updating in-place when a slot is already assigned
+    /// and recycling freed slots through `free_clip_paths` so polygon `Arc`s drop immediately.
     #[inline]
-    pub fn set_clip_path(clip_paths: &mut Vec<ClipShape>, clip_node: &mut ClipNode, shape: Option<ClipShape>) {
+    pub fn set_clip_path(
+        clip_paths: &mut Vec<ClipShape>,
+        free_clip_paths: &mut Vec<u16>,
+        clip_node: &mut ClipNode,
+        shape: Option<ClipShape>,
+    ) {
         match shape.filter(|s| !s.is_none()) {
             Some(s) => {
                 if clip_node.clip_path_idx != CLIP_PATH_NONE
                     && let Some(slot) = clip_paths.get_mut(clip_node.clip_path_idx as usize)
                 {
                     *slot = s;
+                } else if let Some(reused) = free_clip_paths.pop()
+                    && let Some(slot) = clip_paths.get_mut(reused as usize)
+                {
+                    *slot = s;
+                    clip_node.clip_path_idx = reused;
                 } else if clip_paths.len() < usize::from(CLIP_PATH_NONE) {
                     clip_node.clip_path_idx = clip_paths.len() as u16;
                     clip_paths.push(s);
                 }
             }
             None => {
-                clip_node.clip_path_idx = CLIP_PATH_NONE;
+                let old = clip_node.clip_path_idx;
+                if old != CLIP_PATH_NONE {
+                    if let Some(slot) = clip_paths.get_mut(old as usize) {
+                        *slot = ClipShape::None;
+                        free_clip_paths.push(old);
+                    }
+                    clip_node.clip_path_idx = CLIP_PATH_NONE;
+                }
             }
         }
     }
@@ -332,10 +353,18 @@ impl PropertyTrees {
         self.effects.push(effect);
     }
 
-    /// Resets the transform, clip, and effect slots at `cidx` back to defaults.
+    /// Resets the transform, clip, and effect slots at `cidx` back to defaults, releasing any
+    /// retained `clip_paths` slot immediately.
     #[inline]
     pub fn reset_slot(&mut self, cidx: ChunkIdx) {
         let i = cidx.index();
+        let old_clip = self.clips[i].clip_path_idx;
+        if old_clip != CLIP_PATH_NONE
+            && let Some(slot) = self.clip_paths.get_mut(old_clip as usize)
+        {
+            *slot = ClipShape::None;
+            self.free_clip_paths.push(old_clip);
+        }
         self.transforms[i] = TransformNode::default();
         self.clips[i] = ClipNode::default();
         self.effects[i] = EffectNode::default();

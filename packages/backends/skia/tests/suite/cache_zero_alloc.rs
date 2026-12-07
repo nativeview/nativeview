@@ -151,6 +151,7 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
                 color: ColorRgba::rgba(0, 0, 0, 160),
                 border_width: 0.0,
                 inset: false,
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             PaintOp::FillRoundedRectGradient {
                 rect: LayoutRect { x: 8.0, y: 8.0, width: 120.0, height: 60.0 },
@@ -162,6 +163,7 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
                         GradientStop::new(1.0, ColorRgba::rgb(16, 185, 129)),
                     ],
                 )),
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             PaintOp::DrawShadow {
                 rect: LayoutRect { x: 8.0, y: 8.0, width: 120.0, height: 60.0 },
@@ -173,6 +175,7 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
                 color: ColorRgba::rgba(15, 23, 42, 180),
                 border_width: 2.0,
                 inset: true,
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             PaintOp::DrawText {
                 rect: LayoutRect { x: 8.0, y: 80.0, width: 180.0, height: 28.0 },

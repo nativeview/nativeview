@@ -282,6 +282,8 @@ pub struct StackingNodeRole {
     pub has_transform: bool,
     /// `true` if the node clips children to its padding/border box.
     pub clips_children: bool,
+    /// `true` if the node carries an active CSS `clip-path` shape.
+    pub has_clip_path: bool,
     /// `true` if the node carries a `Scroll` table row.
     pub has_scroll_table: bool,
     /// `true` if the node renders overlay scrollbars.
@@ -324,6 +326,7 @@ impl StackingNodeRole {
             sc_z,
             has_transform,
             clips_children: !is_contents && style.clips_overflow(store, id),
+            has_clip_path: !is_contents && style.has_clip_path(store, id),
             has_scroll_table,
             shows_scrollbars,
             is_scrollable: has_scroll_table || style.is_scrollable(store, id),

@@ -279,6 +279,7 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
                 color: ColorRgba::rgba(0, 0, 0, 128),
                 border_width: 0.0,
                 inset: false,
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             });
         }
         let dl = DisplayList { ops };

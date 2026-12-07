@@ -41,6 +41,12 @@ pub use values::{
 /// and `[popover]` overlays hidden at higher specificity.
 pub const NV_BASE_RESET_CSS: &str = concat!(
     "@layer nv-base,nv-s,nv-m,nv-cq,nv-st0,nv-st1,nv-st2,nv-st3,nv-st4;",
+    "@property --nv-ft{syntax:\"<number>\";inherits:false;initial-value:1}",
+    "@property --nv-fb{syntax:\"<number>\";inherits:false;initial-value:1}",
+    "@property --nv-fl{syntax:\"<number>\";inherits:false;initial-value:1}",
+    "@property --nv-fr{syntax:\"<number>\";inherits:false;initial-value:1}",
+    "@keyframes nv-fy{0%{--nv-ft:1;--nv-fb:0}2%,98%{--nv-ft:0;--nv-fb:0}100%{--nv-ft:0;--nv-fb:1}}",
+    "@keyframes nv-fx{0%{--nv-fl:1;--nv-fr:0}2%,98%{--nv-fl:0;--nv-fr:0}100%{--nv-fl:0;--nv-fr:1}}",
     "@layer nv-base{",
     "*,*::before,*::after{box-sizing:border-box}",
     ":where(html,body){margin:0;padding:0;min-height:100%}",
@@ -52,6 +58,12 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     // the container would never scroll. `auto` only binds on the parent's main axis.
     ":where(.nv-sy>.nv){min-height:auto}",
     ":where(.nv-sx>.nv){min-width:auto}",
+    // Scroll-driven fading-edge alpha channels (`1` = opaque when not scrollable or at edge).
+    "@supports (animation-timeline:scroll()){",
+    ":where(.nv-fey){animation-name:nv-fy;animation-timing-function:linear;animation-fill-mode:both;animation-timeline:scroll(self y)}",
+    ":where(.nv-fex){animation-name:nv-fx;animation-timing-function:linear;animation-fill-mode:both;animation-timeline:scroll(self x)}",
+    ":where(.nv-fey.nv-fex){animation-name:nv-fy,nv-fx;animation-timeline:scroll(self y),scroll(self x)}",
+    "}",
     // The surface root fills its host: a flex host container (the web shell's `#app`) grows it
     // to the full viewport, like native surfaces, instead of ending where the content does.
     ":where(.nv-r){display:flex;flex-direction:column;flex:1 1 auto;width:100%;min-width:0}",

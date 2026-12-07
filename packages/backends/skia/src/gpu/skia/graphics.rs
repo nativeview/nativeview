@@ -111,17 +111,6 @@ pub(crate) fn draw_rounded_rect_gradient_curved(
     }
 }
 
-pub(crate) fn draw_rounded_rect_gradient(
-    canvas: &Canvas,
-    rect: LayoutRect,
-    radius: f32,
-    fill: &BackgroundFill,
-    paint: &mut Paint,
-    scratch: &mut GradientScratch,
-) {
-    draw_rounded_rect_gradient_curved(canvas, rect, radius, fill, paint, scratch, CornerCurve::Circular);
-}
-
 fn prepare_skia_stops(stops: &[GradientStop], scratch: &mut GradientScratch) {
     scratch.colors.clear();
     scratch.positions.clear();

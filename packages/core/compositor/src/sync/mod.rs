@@ -441,6 +441,7 @@ impl CompositorScene {
                 &mut effect_node,
                 &mut self.props.scrolls,
                 &mut self.props.clip_paths,
+                &mut self.props.free_clip_paths,
             );
             let prev_size_eq = was_live
                 && prev_tf.width.to_bits() == tf_node.width.to_bits()
@@ -533,6 +534,7 @@ impl CompositorScene {
                     self.node_to_chunk[nid.index()] = ChunkIdx::NONE;
                 }
                 self.chunks[idx] = meta;
+                self.props.reset_slot(ChunkIdx(idx as u32));
                 self.free_chunks.push(ChunkIdx(idx as u32));
             }
         }

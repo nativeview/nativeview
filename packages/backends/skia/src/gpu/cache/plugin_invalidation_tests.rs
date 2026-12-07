@@ -394,6 +394,7 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
                 color: ColorRgba::WHITE,
                 border_width: f32::NAN,
                 inset: false,
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             PaintOp::DrawShadow {
                 rect: nan_rect,
@@ -405,6 +406,7 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
                 color: ColorRgba::WHITE,
                 border_width: f32::NAN,
                 inset: true,
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             PaintOp::FillRoundedRect {
                 rect: nan_rect,
@@ -427,6 +429,7 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
                         GradientStop::new(f32::INFINITY, ColorRgba::BLACK),
                     ],
                 )),
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             PaintOp::FillRoundedRectGradient {
                 rect: LayoutRect {
@@ -442,6 +445,7 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
                     -5.0,
                     vec![GradientStop::new(0.0, ColorRgba::rgb(255, 0, 0))],
                 )),
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             PaintOp::PushClip {
                 rect: nan_rect,

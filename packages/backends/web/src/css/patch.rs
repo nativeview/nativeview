@@ -5,7 +5,7 @@ use nativeview_abi::num::{write_i64, write_u64};
 use nativeview_abi::{ColorRgba, EdgeInsets};
 use nativeview_tables::tables::{
     AlignItems, BackgroundFillRes, Direction, FlexDirection, FlexWrap, GridItem, GridLayout,
-    GridTracks, Interaction, Isolation, JustifyContent, Layout, TextAlign, Transform, Typography,
+    GridTracks, Interaction, Isolation, JustifyContent, Layout, Scroll, Transform, Typography,
     Visual,
 };
 use nativeview_tables::transform::Transform2D;
@@ -62,6 +62,9 @@ struct PatchedTables<'a> {
     iw: &'a [Word],
     im: &'a [u32],
     has_i: bool,
+    scw: &'a [Word],
+    scm: &'a [u32],
+    has_sc: bool,
     bg_fill_id: Option<ResourceId>,
     clip_path_id: Option<ResourceId>,
     cols_id: Option<ResourceId>,
@@ -449,43 +452,10 @@ fn emit_row_patch_decls(t: PatchedTables<'_>, store: Option<&NodeStore>, out: &m
         crate::css::write_background_decl(&fill, true, out);
     }
     super::paint::write_patch_corner_and_clip_css(t.vw, t.vm, t.has_v, t.clip_path_id, store, out);
+    super::paint::write_patch_scroll_css(t.scw, t.scm, t.has_sc, out);
 
     if t.has_t {
-        if prop_written(t.tm, Typography::COLOR) {
-            out.push_str("color:");
-            ColorRgba::from(Typography::COLOR.get(t.tw)).write_css(out);
-            out.push(';');
-        }
-        if prop_written(t.tm, Typography::FONT_SIZE) {
-            out.push_str("font-size:");
-            crate::css::write_px(canonical_f32(Typography::FONT_SIZE.get(t.tw)).max(1.0), out);
-            out.push(';');
-        }
-        if prop_written(t.tm, Typography::TEXT_ALIGN) {
-            out.push_str("text-align:");
-            out.push_str(match Typography::TEXT_ALIGN.get(t.tw) {
-                TextAlign::Start => "start",
-                TextAlign::End => "end",
-                TextAlign::Left => "left",
-                TextAlign::Right => "right",
-                TextAlign::Center => "center",
-                TextAlign::Justify => "justify",
-            });
-            out.push(';');
-        }
-        if prop_written(t.tm, Typography::FONT_WEIGHT) {
-            out.push_str("font-weight:");
-            write_u64(out, u64::from(Typography::FONT_WEIGHT.get(t.tw).clamp(1, 1000)));
-            out.push(';');
-        }
-        if prop_written(t.tm, Typography::FONT_STYLE) { crate::css::write_font_style_css(Typography::FONT_STYLE.get(t.tw), out); }
-        if prop_written(t.tm, Typography::LETTER_SPACING) {
-            out.push_str("letter-spacing:");
-            crate::css::write_px(canonical_f32(Typography::LETTER_SPACING.get(t.tw)), out);
-            out.push(';');
-        }
-        if prop_written(t.tm, Typography::TEXT_DECORATION) { crate::css::write_text_decoration_css(Typography::TEXT_DECORATION.get(t.tw), out); }
-        if prop_written(t.tm, Typography::USER_SELECT) { crate::css::write_user_select_css(Typography::USER_SELECT.get(t.tw), out); }
+        super::paint::write_patch_typography_css(t.tw, t.tm, out);
     }
 
     if let (Some(store), Some(cid)) = (store, t.cols_id)
@@ -559,6 +529,7 @@ const _: () = {
     assert!(Transform::DESC.words() <= 8);
     assert!(GridItem::DESC.words() <= 8);
     assert!(Interaction::DESC.words() <= 8);
+    assert!(Scroll::DESC.words() <= 16);
 };
 
 /// Emits compact CSS declarations for every patched field in a zero-copy [`RowPatchView`],
@@ -591,6 +562,7 @@ fn write_patch_decls(
         let tfn = Transform::DESC.words();
         let gin = GridItem::DESC.words();
         let inn = Interaction::DESC.words();
+        let scn = Scroll::DESC.words();
 
         let (mut lw, mut lm) = ([0u32; 32], [0u32; 32]);
         lw[..ln].copy_from_slice(Layout::DESC.defaults);
@@ -619,6 +591,10 @@ fn write_patch_decls(
         iw[..inn].copy_from_slice(Interaction::DESC.defaults);
         let has_i = patch.apply_table_with_mask::<Interaction>(&mut iw[..inn], &mut im[..inn]);
 
+        let (mut scw, mut scm) = ([0u32; 16], [0u32; 16]);
+        scw[..scn].copy_from_slice(Scroll::DESC.defaults);
+        let has_sc = patch.apply_table_with_mask::<Scroll>(&mut scw[..scn], &mut scm[..scn]);
+
         emit_row_patch_decls(
             PatchedTables {
                 lw: &lw[..ln],
@@ -638,6 +614,9 @@ fn write_patch_decls(
                 iw: &iw[..inn],
                 im: &im[..inn],
                 has_i,
+                scw: &scw[..scn],
+                scm: &scm[..scn],
+                has_sc,
                 bg_fill_id: patch.get_res_id(Visual::BACKGROUND_FILL),
                 clip_path_id: patch.get_res_id(Visual::CLIP_PATH),
                 cols_id: patch.get_res_id(GridLayout::TEMPLATE_COLUMNS),

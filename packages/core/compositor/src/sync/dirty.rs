@@ -442,7 +442,12 @@ impl CompositorScene {
                     .flatten()
                     .and_then(|rid| env.store.resource::<nativeview_tables::ClipShapeRes>(rid))
                     .map(|v| v.to_owned());
-                PropertyTrees::set_clip_path(&mut self.props.clip_paths, clip, shape);
+                PropertyTrees::set_clip_path(
+                    &mut self.props.clip_paths,
+                    &mut self.props.free_clip_paths,
+                    clip,
+                    shape,
+                );
             }
             if tf.scroll_idx.is_some()
                 && let Some(sc) = self.props.scrolls.get_mut(tf.scroll_idx.index())

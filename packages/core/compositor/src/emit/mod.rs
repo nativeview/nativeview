@@ -170,6 +170,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
         effect_node: &mut EffectNode,
         scrolls: &mut Vec<ScrollPropertyNode>,
         clip_paths: &mut Vec<ClipShape>,
+        free_clip_paths: &mut Vec<u16>,
     ) {
         let style_src = CompositorStackingStyleSource::new(self.layout_scene, self.frame_hooks);
         let resolved_overlay = self.layout_scene.resolved_overlay(id);
@@ -227,7 +228,7 @@ impl<L: StoreLayoutEngine, H: CompositorFrameHooks, P: CompositorPlugins>
             .flatten()
             .and_then(|rid| self.store.resource::<ClipShapeRes>(rid))
             .map(|v| v.to_owned());
-        PropertyTrees::set_clip_path(clip_paths, clip_node, clip_shape);
+        PropertyTrees::set_clip_path(clip_paths, free_clip_paths, clip_node, clip_shape);
 
         let effective_hidden = style_src.visibility_hidden(self.store, id, inherited_hidden);
         effect_node.opacity = style.opacity;

@@ -265,11 +265,9 @@ fn write_css_ellipse(out: &mut String, cx: f32, cy: f32, rx: f32, ry: f32) {
 }
 
 fn write_css_polygon(out: &mut String, len: usize, get: impl Fn(usize) -> (f32, f32)) {
-    out.push_str("polygon(");
+    out.push_str("polygon(evenodd");
     for i in 0..len {
-        if i > 0 {
-            out.push_str(", ");
-        }
+        out.push_str(", ");
         let (x, y) = get(i);
         push_num(out, x * 100.0);
         out.push_str("% ");

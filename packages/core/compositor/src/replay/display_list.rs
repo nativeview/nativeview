@@ -120,7 +120,7 @@ impl ReplaySink for DisplayListSink<'_> {
                 color,
                 border_width,
                 inset,
-                ..
+                corner_curve,
             } => self.ops.push(PaintOp::DrawShadow {
                 rect: LayoutRect {
                     x: wx,
@@ -136,6 +136,7 @@ impl ReplaySink for DisplayListSink<'_> {
                 color,
                 border_width,
                 inset,
+                corner_curve,
             }),
             LocalPaintOp::FillRoundedRect {
                 local_rect,
@@ -178,13 +179,14 @@ impl ReplaySink for DisplayListSink<'_> {
                 local_rect,
                 radius,
                 gradient_idx,
-                ..
+                corner_curve,
             } => {
                 if let Some(gradient) = scene.arenas.gradient(gradient_idx) {
                     self.ops.push(PaintOp::FillRoundedRectGradient {
                         rect: translate_rect(local_rect, wx, wy),
                         radius,
                         gradient: gradient.clone(),
+                        corner_curve,
                     });
                 }
             }

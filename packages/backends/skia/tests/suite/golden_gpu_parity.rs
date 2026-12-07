@@ -58,6 +58,7 @@ fn build_rich_overlap_display_list() -> DisplayList {
                 color: ColorRgba::rgba(0, 0, 0, 96),
                 border_width: 0.0,
                 inset: false,
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             PaintOp::FillRoundedRectGradient {
                 rect: LayoutRect {
@@ -75,6 +76,7 @@ fn build_rich_overlap_display_list() -> DisplayList {
                     ]
                     .into(),
                 }),
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             // Overlapping isolated opacity group (tested strictly on CPU Skia vs Metal GPU).
             PaintOp::SaveOpacity(0.65),

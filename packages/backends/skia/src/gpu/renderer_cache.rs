@@ -368,7 +368,9 @@ impl SkiaRendererCaches {
         &mut self,
         key: InsetShadowPathKey,
         outer_rrect: RRect,
-        hole_rrect: RRect,
+        hole_rect: nativeview_engine::LayoutRect,
+        hole_r: f32,
+        corner_curve: nativeview_tables::tables::CornerCurve,
     ) -> &Path {
         if self.inset_shadow_paths.get_mut(&key).is_some() {
             self.stats.inset_shadow_path_hits = self.stats.inset_shadow_path_hits.saturating_add(1);
@@ -381,7 +383,16 @@ impl SkiaRendererCaches {
         let mut builder = PathBuilder::new();
         builder.set_fill_type(PathFillType::EvenOdd);
         builder.add_rrect(outer_rrect, None, None);
-        builder.add_rrect(hole_rrect, None, None);
+        if corner_curve == nativeview_tables::tables::CornerCurve::Continuous && hole_r > 0.01 {
+            super::skia::shapes::append_continuous_rrect(&mut builder, hole_rect, hole_r);
+        } else {
+            let hole_rrect = RRect::new_rect_xy(
+                Rect::from_xywh(hole_rect.x, hole_rect.y, hole_rect.width, hole_rect.height),
+                hole_r,
+                hole_r,
+            );
+            builder.add_rrect(hole_rrect, None, None);
+        }
         let path = builder.detach();
         self.inset_shadow_paths.insert(key, path, 512);
         self.inset_shadow_paths

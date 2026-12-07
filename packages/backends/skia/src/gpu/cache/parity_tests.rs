@@ -113,6 +113,7 @@ pub(super) fn build_rich_corpus(plugin_node: NodeId, plugin_epoch: u64) -> Displ
                 color: ColorRgba::rgba(15, 23, 42, 180),
                 border_width: 0.0,
                 inset: false,
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             PaintOp::FillRoundedRect {
                 rect: r(16.0, 16.0, 96.0, 64.0),
@@ -130,6 +131,7 @@ pub(super) fn build_rich_corpus(plugin_node: NodeId, plugin_epoch: u64) -> Displ
                         GradientStop::new(1.0, ColorRgba::rgb(16, 185, 129)),
                     ],
                 )),
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             PaintOp::FillRoundedRectGradient {
                 rect: r(232.0, 16.0, 96.0, 64.0),
@@ -143,6 +145,7 @@ pub(super) fn build_rich_corpus(plugin_node: NodeId, plugin_epoch: u64) -> Displ
                         GradientStop::new(1.0, ColorRgba::rgb(99, 102, 241)),
                     ],
                 )),
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             PaintOp::PushClip { rect: r(16.0, 96.0, 110.0, 70.0), radius: 14.0 },
             PaintOp::SaveOpacity(0.6),

@@ -20,7 +20,7 @@ use super::primitives::{
 };
 use super::renderer::to_skia_color;
 
-fn append_continuous_rrect(pb: &mut PathBuilder, rect: LayoutRect, radius: f32) {
+pub(crate) fn append_continuous_rrect(pb: &mut PathBuilder, rect: LayoutRect, radius: f32) {
     emit_continuous_rrect(rect.x, rect.y, rect.width, rect.height, radius, |verb| match verb {
         PathVerb::MoveTo(x, y) => { pb.move_to((x, y)); }
         PathVerb::LineTo(x, y) => { pb.line_to((x, y)); }

@@ -1,6 +1,7 @@
-use nativeview_backend_web::WebBackend;
+use nativeview_backend_web::{NV_BASE_RESET_CSS, WebBackend};
+use nativeview_backend_web::css::patch::write_row_patch_view_decls;
 use nativeview_engine::StoreBackend;
-use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, RowPatch};
 use nativeview_tables::tables::{
     CornerCurve, Layout, Overflow, Scroll, ScrollAxes, Visual, register_core_tables,
 };
@@ -25,6 +26,20 @@ fn web_ssr_emits_overflow_clip_squircle_clip_path_and_fading_edge_mask() {
         .overflow_y(Overflow::Clip)
         .clip_path(Some(&ClipShapeRes(ClipShape::circle(0.5, 0.5, 0.5))));
 
+    // `CornerCurve::Continuous` without base `border_radius` still emits `corner-shape:squircle;`
+    // so `:hover` / `@media` rules adding `border_radius` inherit squircle corners.
+    let squircle_only = tx.create();
+    tx.edit::<Layout>(squircle_only)
+        .width(Length::points(60.0))
+        .height(Length::points(60.0));
+    tx.edit::<Visual>(squircle_only)
+        .corner_curve(CornerCurve::Continuous)
+        .clip_path(Some(&ClipShapeRes(ClipShape::polygon([
+            (0.5, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+        ]))));
+
     let scroller = tx.create();
     tx.edit::<Layout>(scroller)
         .width(Length::points(120.0))
@@ -33,7 +48,7 @@ fn web_ssr_emits_overflow_clip_squircle_clip_path_and_fading_edge_mask() {
         .axes(ScrollAxes::Vertical)
         .fading_edge_length(24.0);
 
-    tx.set_children(NodeId::ROOT, &[card, scroller]);
+    tx.set_children(NodeId::ROOT, &[card, squircle_only, scroller]);
     tx.commit_into(&mut changes);
 
     let mut web = WebBackend::new();
@@ -41,20 +56,78 @@ fn web_ssr_emits_overflow_clip_squircle_clip_path_and_fading_edge_mask() {
     let ssr = web.render_ssr(&store);
 
     assert!(ssr.style_css.contains("overflow:clip;"), "expected overflow:clip in CSS:\n{}", ssr.style_css);
-    assert!(ssr.style_css.contains("corner-shape:squircle;"), "expected corner-shape:squircle in CSS:\n{}", ssr.style_css);
+    assert!(
+        ssr.style_css.matches("corner-shape:squircle;").count() >= 2,
+        "expected corner-shape:squircle even without base border_radius:\n{}",
+        ssr.style_css
+    );
     assert!(
         ssr.style_css.contains("clip-path:circle(50% at 50% 50%);"),
         "expected clip-path:circle(...) in CSS:\n{}",
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("mask-image:linear-gradient(to bottom,transparent 0,#000 24px,#000 calc(100% - 24px),transparent 100%);"),
-        "expected vertical fading edge mask-image in CSS:\n{}",
+        ssr.style_css.contains("clip-path:polygon(evenodd, 50% 0%, 100% 100%, 0% 100%);"),
+        "expected evenodd polygon clip-path in CSS:\n{}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("--nv-fe:24px;"),
+        "expected --nv-fe custom property in CSS:\n{}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("min(var(--nv-fe,0px),50%)"),
+        "expected clamped min(var(--nv-fe,0px),50%) gradient stop in CSS:\n{}",
+        ssr.style_css
+    );
+    assert!(
+        ssr.style_css.contains("rgb(0 0 0 / var(--nv-ft,1))")
+            && ssr.style_css.contains("rgb(0 0 0 / var(--nv-fb,1))"),
+        "expected scroll-gated fade alpha vars in CSS:\n{}",
         ssr.style_css
     );
     assert!(
         ssr.style_css.contains("-webkit-mask-image:linear-gradient(to bottom,"),
         "expected -webkit-mask-image in CSS:\n{}",
         ssr.style_css
+    );
+    assert!(ssr.html.contains("nv-fey"), "expected .nv-fey scroll-timeline class in HTML:\n{}", ssr.html);
+    assert!(
+        NV_BASE_RESET_CSS.contains("@property --nv-ft")
+            && NV_BASE_RESET_CSS.contains("@keyframes nv-fy")
+            && NV_BASE_RESET_CSS.contains("animation-timeline:scroll(self y)"),
+        "expected scroll-driven fading-edge base rules in NV_BASE_RESET_CSS"
+    );
+
+    // RowPatch emission for Scroll::FADING_EDGE_LENGTH (enable & disable).
+    let mut patch_on = RowPatch::new();
+    patch_on.set(Scroll::FADING_EDGE_LENGTH, 18.0);
+    let mut words_on = Vec::new();
+    nativeview_store::FlatResource::write_words(&patch_on, &mut words_on);
+    let mut css_on = String::new();
+    write_row_patch_view_decls(
+        nativeview_store::RowPatchView::from_words(&words_on).unwrap(),
+        Some(&store),
+        &mut css_on,
+    );
+    assert!(
+        css_on.contains("--nv-fe:18px;") && css_on.contains("min(var(--nv-fe,0px),50%)"),
+        "expected Scroll::FADING_EDGE_LENGTH in patch CSS, got: {css_on}"
+    );
+
+    let mut patch_off = RowPatch::new();
+    patch_off.set(Scroll::FADING_EDGE_LENGTH, 0.0);
+    let mut words_off = Vec::new();
+    nativeview_store::FlatResource::write_words(&patch_off, &mut words_off);
+    let mut css_off = String::new();
+    write_row_patch_view_decls(
+        nativeview_store::RowPatchView::from_words(&words_off).unwrap(),
+        Some(&store),
+        &mut css_off,
+    );
+    assert!(
+        css_off.contains("--nv-fe:0px;mask-image:none;-webkit-mask-image:none;"),
+        "expected clearing Scroll::FADING_EDGE_LENGTH in patch CSS, got: {css_off}"
     );
 }

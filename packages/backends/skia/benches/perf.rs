@@ -279,6 +279,7 @@ mod native {
                 color: ColorRgba::rgba(15, 23, 42, 160),
                 border_width: 0.0,
                 inset: true,
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             });
         }
         let dl = DisplayList { ops };

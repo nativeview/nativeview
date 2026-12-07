@@ -98,7 +98,19 @@ fn clip_shape_contains_point_wire_validation_and_css() {
     let tri = ClipShape::polygon([(0.5, 0.0), (1.0, 1.0), (0.0, 1.0)]);
     assert!(tri.contains_point(50.0, 60.0, 100.0, 100.0));
     assert!(!tri.contains_point(10.0, 10.0, 100.0, 100.0));
-    assert_eq!(tri.to_css(), "polygon(50% 0%, 100% 100%, 0% 100%)");
+    assert_eq!(tri.to_css(), "polygon(evenodd, 50% 0%, 100% 100%, 0% 100%)");
+
+    // Self-intersecting 5-point star uses EvenOdd fill rule (center hole excluded).
+    let star = ClipShape::polygon([
+        (0.5, 0.0),
+        (0.8, 1.0),
+        (0.0, 0.38),
+        (1.0, 0.38),
+        (0.2, 1.0),
+    ]);
+    assert!(!star.contains_point(50.0, 52.0, 100.0, 100.0), "star center must be excluded under evenodd");
+    assert!(star.contains_point(50.0, 20.0, 100.0, 100.0), "star top point must be included");
+    assert!(star.to_css().starts_with("polygon(evenodd, "));
 
     // FlatResource roundtrip + zero-alloc view hit-testing.
     let mut store = NodeStore::new();

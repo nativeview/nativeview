@@ -18,24 +18,27 @@ pub(super) fn write_scroll_fading_edge_css(axes: ScrollAxes, len_dp: f32, out: &
     if !len_dp.is_finite() || len_dp <= 0.0 || axes == ScrollAxes::None {
         return;
     }
-    let write_grad = |dir: &str, buf: &mut String| {
+    out.push_str("--nv-fe:");
+    crate::css::write_px(len_dp, out);
+    out.push(';');
+    let write_grad = |dir: &str, start_var: &str, end_var: &str, buf: &mut String| {
         buf.push_str("linear-gradient(to ");
         buf.push_str(dir);
-        buf.push_str(",transparent 0,#000 ");
-        crate::css::write_px(len_dp, buf);
-        buf.push_str(",#000 calc(100% - ");
-        crate::css::write_px(len_dp, buf);
-        buf.push_str("),transparent 100%)");
+        buf.push_str(",rgb(0 0 0 / var(");
+        buf.push_str(start_var);
+        buf.push_str(",1)) 0,#000 min(var(--nv-fe,0px),50%),#000 calc(100% - min(var(--nv-fe,0px),50%)),rgb(0 0 0 / var(");
+        buf.push_str(end_var);
+        buf.push_str(",1)) 100%)");
     };
     for prop in ["mask-image:", "-webkit-mask-image:"] {
         out.push_str(prop);
         match axes {
-            ScrollAxes::Vertical => write_grad("bottom", out),
-            ScrollAxes::Horizontal => write_grad("right", out),
+            ScrollAxes::Vertical => write_grad("bottom", "--nv-ft", "--nv-fb", out),
+            ScrollAxes::Horizontal => write_grad("right", "--nv-fl", "--nv-fr", out),
             ScrollAxes::Both => {
-                write_grad("bottom", out);
+                write_grad("bottom", "--nv-ft", "--nv-fb", out);
                 out.push(',');
-                write_grad("right", out);
+                write_grad("right", "--nv-fl", "--nv-fr", out);
             }
             ScrollAxes::None => {}
         }
@@ -43,6 +46,73 @@ pub(super) fn write_scroll_fading_edge_css(axes: ScrollAxes, len_dp: f32, out: &
     }
     if axes == ScrollAxes::Both {
         out.push_str("mask-composite:intersect;-webkit-mask-composite:source-in;");
+    }
+}
+
+pub(super) fn write_patch_scroll_css(
+    scw: &[nativeview_store::Word],
+    scm: &[u32],
+    has_sc: bool,
+    out: &mut String,
+) {
+    if !has_sc || !nativeview_store::prop_written(scm, Scroll::FADING_EDGE_LENGTH) {
+        return;
+    }
+    let raw = Scroll::FADING_EDGE_LENGTH.get(scw);
+    let len = if raw.is_finite() { raw.max(0.0) } else { 0.0 };
+    if len > 0.0 {
+        let axes = if nativeview_store::prop_written(scm, Scroll::AXES) {
+            Scroll::AXES.get(scw)
+        } else {
+            ScrollAxes::Both
+        };
+        write_scroll_fading_edge_css(axes, len, out);
+    } else {
+        out.push_str("--nv-fe:0px;mask-image:none;-webkit-mask-image:none;");
+    }
+}
+
+pub(super) fn write_patch_typography_css(tw: &[nativeview_store::Word], tm: &[u32], out: &mut String) {
+    if nativeview_store::prop_written(tm, Typography::COLOR) {
+        out.push_str("color:");
+        ColorRgba::from(Typography::COLOR.get(tw)).write_css(out);
+        out.push(';');
+    }
+    if nativeview_store::prop_written(tm, Typography::FONT_SIZE) {
+        out.push_str("font-size:");
+        crate::css::write_px(super::canonical_f32(Typography::FONT_SIZE.get(tw)).max(1.0), out);
+        out.push(';');
+    }
+    if nativeview_store::prop_written(tm, Typography::TEXT_ALIGN) {
+        out.push_str("text-align:");
+        out.push_str(match Typography::TEXT_ALIGN.get(tw) {
+            TextAlign::Start => "start",
+            TextAlign::End => "end",
+            TextAlign::Left => "left",
+            TextAlign::Right => "right",
+            TextAlign::Center => "center",
+            TextAlign::Justify => "justify",
+        });
+        out.push(';');
+    }
+    if nativeview_store::prop_written(tm, Typography::FONT_WEIGHT) {
+        out.push_str("font-weight:");
+        write_u64(out, u64::from(Typography::FONT_WEIGHT.get(tw).clamp(1, 1000)));
+        out.push(';');
+    }
+    if nativeview_store::prop_written(tm, Typography::FONT_STYLE) {
+        write_font_style_css(Typography::FONT_STYLE.get(tw), out);
+    }
+    if nativeview_store::prop_written(tm, Typography::LETTER_SPACING) {
+        out.push_str("letter-spacing:");
+        crate::css::write_px(super::canonical_f32(Typography::LETTER_SPACING.get(tw)), out);
+        out.push(';');
+    }
+    if nativeview_store::prop_written(tm, Typography::TEXT_DECORATION) {
+        write_text_decoration_css(Typography::TEXT_DECORATION.get(tw), out);
+    }
+    if nativeview_store::prop_written(tm, Typography::USER_SELECT) {
+        write_user_select_css(Typography::USER_SELECT.get(tw), out);
     }
 }
 
@@ -100,9 +170,9 @@ pub(super) fn write_visual_and_typography_css(
             out.push_str("border-radius:");
             crate::css::write_px(v.border_radius(), out);
             out.push(';');
-            if v.corner_curve() == CornerCurve::Continuous {
-                out.push_str("corner-shape:squircle;");
-            }
+        }
+        if v.corner_curve() == CornerCurve::Continuous {
+            out.push_str("corner-shape:squircle;");
         }
         let has_ow = v.outline_width().is_finite() && v.outline_width() > 0.0;
         let has_oc = v.outline_color().a() > 0;

@@ -76,6 +76,7 @@ mod skia_recovery_tests {
                     color: ColorRgba::rgba(0, 0, 0, 140),
                     border_width: 0.0,
                     inset: false,
+                    corner_curve: nativeview_tables::tables::CornerCurve::Circular,
                 },
                 PaintOp::FillRoundedRectGradient {
                     rect: LayoutRect { x: 10.0, y: 10.0, width: 120.0, height: 60.0 },
@@ -87,6 +88,7 @@ mod skia_recovery_tests {
                             GradientStop::new(1.0, ColorRgba::rgb(16, 185, 129)),
                         ],
                     )),
+                    corner_curve: nativeview_tables::tables::CornerCurve::Circular,
                 },
                 PaintOp::DrawText {
                     rect: LayoutRect { x: 10.0, y: 82.0, width: 190.0, height: 24.0 },

@@ -418,6 +418,20 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
             ScrollAxes::Both => " nv-s nv-sy nv-sx",
             ScrollAxes::None => " nv-s",
         });
+        let may_fade = (scroll.fading_edge_length().is_finite()
+            && scroll.fading_edge_length() > 0.0)
+            || store.has::<Responsive>(id)
+            || store
+                .try_row::<Interaction>(id)
+                .is_some_and(|i| !i.state_rules().is_none());
+        if may_fade {
+            if has_sy {
+                out.classes.push_str(" nv-fey");
+            }
+            if has_sx {
+                out.classes.push_str(" nv-fex");
+            }
+        }
     }
     if let Some(vis) = store.try_row::<nativeview_tables::tables::Visual>(id) {
         if !has_sy

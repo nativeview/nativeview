@@ -2,72 +2,25 @@
 //! and its embedded [`nativeview_layout::StackingPlan`].
 //! Clip stack, DisplayList, software, and Skia Canvas sinks live in sibling modules.
 
-use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
-use nativeview_layout::{ClipScrollIdx, ItemPaintPhase, ScopeIdx, ScopeKind, StackingBucket};
-use nativeview_tables::clip::ClipShape;
-use nativeview_tables::tables::{CornerCurve, FadingEdgeExtents, is_translucent_opacity};
+use nativeview_layout::{
+    ClipScrollIdx, ItemPaintPhase, ScopeIdx, ScopeKind, StackingBucket, intersect_rects,
+    intersects_clip, visible_item_band,
+};
+use nativeview_tables::tables::is_translucent_opacity;
 
 mod clips;
 pub mod display_list;
+mod sink;
 
-use nativeview_layout::{intersect_rects, intersects_clip, visible_item_band};
+pub use self::sink::{ReplaySink, snap_world_rect, translate_rect};
 
 use self::clips::ActiveClipStack;
+use self::sink::{INLINE_DEPTH, InlineStack};
 use crate::chunks::{LocalPaintOp, NodeChunkMeta};
-use crate::hooks::{for_each_scrollbar_thumb, sanitize_scale};
+use crate::hooks::for_each_scrollbar_thumb;
 use crate::property_tree::{ChunkIdx, TF_SHOW_SCROLLBARS};
 use crate::CompositorScene;
-
-pub(super) const INLINE_DEPTH: usize = 64;
-
-/// Translates a node-local `LayoutRect` by world-space origin `(wx, wy)`.
-#[inline]
-pub fn translate_rect(local: LayoutRect, wx: f32, wy: f32) -> LayoutRect {
-    LayoutRect {
-        x: local.x + wx,
-        y: local.y + wy,
-        width: local.width,
-        height: local.height,
-    }
-}
-
-/// Snaps a world-space caret rect to physical device pixels and clamps horizontally inside
-/// `[wx + min_local_x, wx + max_local_x - snapped_w]` (assuming axis-aligned ancestor transforms).
-#[inline]
-pub fn snap_world_rect(
-    local: LayoutRect,
-    min_local_x: f32,
-    max_local_x: f32,
-    wx: f32,
-    wy: f32,
-    scale: f32,
-) -> LayoutRect {
-    if !local.x.is_finite()
-        || !local.y.is_finite()
-        || !local.width.is_finite()
-        || !local.height.is_finite()
-        || !min_local_x.is_finite()
-        || !max_local_x.is_finite()
-        || !wx.is_finite()
-        || !wy.is_finite()
-    {
-        return LayoutRect::default();
-    }
-    let s = sanitize_scale(scale);
-    let raw_x = local.x + wx;
-    let raw_y = local.y + wy;
-    let snapped_w = (local.width.max(0.0) * s).round().max(1.0) / s;
-    let min_x = wx + min_local_x;
-    let max_x = (wx + max_local_x - snapped_w).max(min_x);
-    let snapped_x = ((raw_x * s).round() / s).max(min_x).min(max_x);
-    LayoutRect {
-        x: snapped_x,
-        y: (raw_y * s).round() / s,
-        width: snapped_w,
-        height: (local.height.max(0.0) * s).round().max(1.0) / s,
-    }
-}
 
 #[derive(Clone, Copy)]
 struct ReplayFrame {
@@ -106,117 +59,7 @@ impl Default for ReplayFrame {
     }
 }
 
-pub(super) struct InlineStack<T: Copy + Default, const N: usize> {
-    inline: [T; N],
-    len: usize,
-    overflow: Vec<T>,
-}
-
-impl<T: Copy + Default, const N: usize> InlineStack<T, N> {
-    #[inline]
-    pub(super) fn new() -> Self {
-        Self {
-            inline: [T::default(); N],
-            len: 0,
-            overflow: Vec::new(),
-        }
-    }
-
-    #[inline]
-    pub(super) fn push(&mut self, item: T) {
-        if self.len < N {
-            self.inline[self.len] = item;
-        } else {
-            self.overflow.push(item);
-        }
-        self.len += 1;
-    }
-
-    #[inline]
-    pub(super) fn top(&self) -> Option<T> {
-        if self.len == 0 {
-            None
-        } else if self.len <= N {
-            Some(self.inline[self.len - 1])
-        } else {
-            self.overflow.last().copied()
-        }
-    }
-
-    #[inline]
-    pub(super) fn top_mut(&mut self) -> Option<&mut T> {
-        if self.len == 0 {
-            None
-        } else if self.len <= N {
-            Some(&mut self.inline[self.len - 1])
-        } else {
-            self.overflow.last_mut()
-        }
-    }
-
-    #[inline]
-    pub(super) fn pop(&mut self) -> Option<T> {
-        if self.len == 0 {
-            return None;
-        }
-        self.len -= 1;
-        if self.len < N {
-            Some(self.inline[self.len])
-        } else {
-            self.overflow.pop()
-        }
-    }
-}
-
 type ReplayStack = InlineStack<ReplayFrame, INLINE_DEPTH>;
-
-/// Renderer-agnostic 2D paint sink driven by [`replay_scene_into`] in exact CSS 2.1 Appendix E
-/// stacking order with zero heap allocations.
-pub trait ReplaySink {
-    /// Pushes a translucent group layer with opacity `alpha` in `[0.0, 1.0]`.
-    fn push_opacity(&mut self, alpha: f32);
-    /// Pops the most recently pushed opacity group layer.
-    fn pop_opacity(&mut self);
-    /// Pushes a 2D affine transform matrix (`[a, b, c, d, tx, ty]`).
-    fn push_transform(&mut self, matrix: [f32; 6]);
-    /// Pops the most recently pushed 2D transform matrix.
-    fn pop_transform(&mut self);
-    /// Pushes a world-space rounded rectangle clip region.
-    fn push_clip(&mut self, rect: LayoutRect, radius: f32);
-    /// Pushes a world-space rounded rectangle clip region with explicit [`CornerCurve`].
-    #[inline]
-    fn push_clip_curved(&mut self, rect: LayoutRect, radius: f32, _curve: CornerCurve) {
-        self.push_clip(rect, radius);
-    }
-    /// Pops the most recently pushed clip region.
-    fn pop_clip(&mut self);
-    /// Pushes a CSS `clip-path` shape clip anchored to `rect`.
-    #[inline]
-    fn push_clip_path(&mut self, _rect: LayoutRect, _shape: &ClipShape) {}
-    /// Pops the most recently pushed `clip-path` clip.
-    #[inline]
-    fn pop_clip_path(&mut self) {}
-    /// Begins a scroll fading-edge alpha-mask layer over `rect`.
-    #[inline]
-    fn push_fading_edge(&mut self, _rect: LayoutRect, _edges: FadingEdgeExtents) {}
-    /// Completes and composites the most recently pushed scroll fading-edge layer.
-    #[inline]
-    fn pop_fading_edge(&mut self) {}
-    /// Paints one node-local [`LocalPaintOp`] anchored at world origin `(wx, wy)` with size `(width, height)`.
-    fn paint_local_op(
-        &mut self,
-        scene: &CompositorScene,
-        op: LocalPaintOp,
-        wx: f32,
-        wy: f32,
-        width: f32,
-        height: f32,
-    );
-    /// Paints an overlay scrollbar thumb in world coordinates.
-    fn paint_scrollbar_thumb(&mut self, rect: LayoutRect, radius: f32, color: ColorRgba);
-    /// Paints a modal top-layer backdrop fill over `rect`.
-    fn paint_backdrop(&mut self, rect: LayoutRect, color: ColorRgba);
-}
 
 #[inline]
 #[allow(clippy::too_many_arguments)]
@@ -424,22 +267,37 @@ fn replay_scope_tree<S: ReplaySink>(
                     );
                 }
             }
-            if done.pushed_clip_path {
-                active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
-                sink.pop_clip_path();
-            }
             if done.pushed_tf {
+                if done.pushed_clip_path {
+                    active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
+                    sink.pop_clip_path();
+                }
                 active_clips.transition_to(scene, done.scope_clip, done.any_tf, sink);
                 sink.pop_transform();
-            }
-            if done.pushed_opacity {
-                active_clips.transition_to(
-                    scene,
-                    done.clip_before_scope,
-                    done.parent_any_tf,
-                    sink,
-                );
-                sink.pop_opacity();
+                if done.pushed_opacity {
+                    active_clips.transition_to(
+                        scene,
+                        done.clip_before_scope,
+                        done.parent_any_tf,
+                        sink,
+                    );
+                    sink.pop_opacity();
+                }
+            } else {
+                if done.pushed_clip_path || done.pushed_opacity {
+                    active_clips.transition_to(
+                        scene,
+                        done.clip_before_scope,
+                        done.parent_any_tf,
+                        sink,
+                    );
+                }
+                if done.pushed_clip_path {
+                    sink.pop_clip_path();
+                }
+                if done.pushed_opacity {
+                    sink.pop_opacity();
+                }
             }
         }
     }
@@ -467,7 +325,18 @@ fn enter_scope<S: ReplaySink>(
 
     let pushed_opacity =
         scope.kind == ScopeKind::RealStackingContext && is_translucent_opacity(eff.opacity);
-    let clip_before_scope = if pushed_opacity && scope.min_descendant_clip != scope.clip_scroll {
+    let tf = scene.props.transforms[ci];
+    let pushed_tf = scope.has_transform && tf.has_transform();
+    let clip_node = scene.props.clips[ci];
+    let clip_path_shape = clip_node
+        .has_clip_path()
+        .then(|| scene.props.clip_path(clip_node.clip_path_idx))
+        .flatten();
+    let pushed_clip_path = clip_path_shape.is_some();
+
+    let clip_before_scope = if (pushed_opacity || pushed_clip_path)
+        && scope.min_descendant_clip != scope.clip_scroll
+    {
         scope.min_descendant_clip
     } else {
         scope.clip_scroll
@@ -479,15 +348,8 @@ fn enter_scope<S: ReplaySink>(
     {
         return;
     }
-    if pushed_opacity {
-        sink.push_opacity(eff.opacity);
-    }
-    if clip_before_scope != scope.clip_scroll {
-        active_clips.transition_to(scene, scope.clip_scroll, parent_any_tf, sink);
-    }
 
-    let tf = scene.props.transforms[ci];
-    let off = active_clips.current_offset();
+    let off = active_clips.offset_at(scene, scope.clip_scroll);
     let delta = if scope.is_sticky() || scope.is_top_layer() {
         (tf.sticky_x, tf.sticky_y)
     } else {
@@ -502,23 +364,26 @@ fn enter_scope<S: ReplaySink>(
         height: tf.height,
     };
 
-    let pushed_tf = scope.has_transform && tf.has_transform();
+    if pushed_opacity {
+        sink.push_opacity(eff.opacity);
+    }
+    if !pushed_tf && let Some(shape) = clip_path_shape {
+        sink.push_clip_path(world_rect, shape);
+    }
+    if clip_before_scope != scope.clip_scroll {
+        active_clips.transition_to(scene, scope.clip_scroll, parent_any_tf, sink);
+    }
+
     let any_tf = parent_any_tf || pushed_tf;
     if pushed_tf {
         sink.push_transform(
             tf.local_transform
                 .to_surface_matrix_2d(wx, wy, tf.width, tf.height),
         );
+        if let Some(shape) = clip_path_shape {
+            sink.push_clip_path(world_rect, shape);
+        }
     }
-    let clip_node = scene.props.clips[ci];
-    let pushed_clip_path = if clip_node.has_clip_path()
-        && let Some(shape) = scene.props.clip_path(clip_node.clip_path_idx)
-    {
-        sink.push_clip_path(world_rect, shape);
-        true
-    } else {
-        false
-    };
 
     let clip_rect = active_clips.current_clip();
     let clipped_empty = active_clips.is_empty_clip();
@@ -575,15 +440,25 @@ fn enter_scope<S: ReplaySink>(
                 |r, rad, col| sink.paint_scrollbar_thumb(r, rad, col),
             );
         }
-        if pushed_clip_path {
-            sink.pop_clip_path();
-        }
         if pushed_tf {
+            if pushed_clip_path {
+                sink.pop_clip_path();
+            }
             sink.pop_transform();
-        }
-        if pushed_opacity {
-            active_clips.transition_to(scene, clip_before_scope, parent_any_tf, sink);
-            sink.pop_opacity();
+            if pushed_opacity {
+                active_clips.transition_to(scene, clip_before_scope, parent_any_tf, sink);
+                sink.pop_opacity();
+            }
+        } else {
+            if pushed_clip_path || pushed_opacity {
+                active_clips.transition_to(scene, clip_before_scope, parent_any_tf, sink);
+            }
+            if pushed_clip_path {
+                sink.pop_clip_path();
+            }
+            if pushed_opacity {
+                sink.pop_opacity();
+            }
         }
         return;
     }

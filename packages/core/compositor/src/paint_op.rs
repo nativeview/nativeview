@@ -80,6 +80,8 @@ pub enum PaintOp {
         border_width: f32,
         /// `true` for CSS `inset` shadows, `false` for drop shadows.
         inset: bool,
+        /// Corner curve geometry (`Circular` arc vs `Continuous` squircle).
+        corner_curve: CornerCurve,
     },
     /// Fills a solid-color rounded rectangle.
     FillRoundedRect {
@@ -98,6 +100,8 @@ pub enum PaintOp {
         radius: f32,
         /// Resolved gradient fill description.
         gradient: BackgroundFill,
+        /// Corner curve geometry (`Circular` arc vs `Continuous` squircle).
+        corner_curve: CornerCurve,
     },
     /// Strokes a rounded rectangle border or outline.
     StrokeRoundedRect {

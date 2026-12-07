@@ -3,6 +3,7 @@
 
 use nativeview_compositor::canonical_f32;
 use nativeview_engine::LayoutRect;
+use nativeview_tables::tables::CornerCurve;
 
 /// Maximum physical-pixel Gaussian blur sigma used by the Skia shadow mask filters.
 pub(crate) const MAX_BLUR_SIGMA: f32 = 512.0;
@@ -28,6 +29,7 @@ pub(crate) struct InsetShadowPathKey {
     pub(crate) hole_w: u32,
     pub(crate) hole_h: u32,
     pub(crate) hole_r: u32,
+    pub(crate) corner_curve: CornerCurve,
 }
 
 impl InsetShadowPathKey {
@@ -45,6 +47,7 @@ impl InsetShadowPathKey {
         hole_w: f32,
         hole_h: f32,
         hole_r: f32,
+        corner_curve: CornerCurve,
     ) -> Option<Self> {
         if !outer_l.is_finite()
             || !outer_t.is_finite()
@@ -68,6 +71,7 @@ impl InsetShadowPathKey {
             hole_w: canonical_f32(hole_w).to_bits(),
             hole_h: canonical_f32(hole_h).to_bits(),
             hole_r: canonical_f32(hole_r).to_bits(),
+            corner_curve,
         })
     }
 }

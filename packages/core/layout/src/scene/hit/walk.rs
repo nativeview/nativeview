@@ -110,7 +110,6 @@ impl<
                 return None;
             }
             if cs.has_clip_path()
-                && cs.owner != NodeId::ROOT
                 && !self.scene.point_in_clip_path(
                     self.store,
                     cs.owner,
@@ -122,6 +121,59 @@ impl<
             {
                 return None;
             }
+            let (sx, sy) = if cs.has_scroll() {
+                self.scene.compositor_scroll_shift(self.store, cs.owner)
+            } else {
+                (0.0, 0.0)
+            };
+            offset = (offset.0 + delta.0 - sx, offset.1 + delta.1 - sy);
+        }
+        Some(offset)
+    }
+
+    /// Accumulates sticky/top-layer/scroll offsets along `(verified_clip -> target_clip]` without
+    /// testing intermediate overflow clip boxes (used to anchor a stacking scope's own `clip-path`
+    /// even when escaping positioned descendants lower `entry_clip` above `scope.clip_scroll`).
+    fn eval_clip_offset_only(
+        &self,
+        verified_clip: ClipScrollIdx,
+        verified_offset: (f32, f32),
+        target_clip: ClipScrollIdx,
+    ) -> Option<(f32, f32)> {
+        if target_clip == verified_clip {
+            return Some(verified_offset);
+        }
+        let mut stack_buf = [ClipScrollIdx::NONE; MAX_INLINE_CLIP_CHAIN];
+        let mut len = 0usize;
+        let mut overflow: Option<Vec<ClipScrollIdx>> = None;
+        let mut cur = target_clip;
+        let mut reached_verified = cur == verified_clip;
+        while cur.is_some() && !reached_verified {
+            if len < MAX_INLINE_CLIP_CHAIN {
+                stack_buf[len] = cur;
+                len += 1;
+            } else {
+                let v = overflow.get_or_insert_with(|| stack_buf.to_vec());
+                v.push(cur);
+            }
+            cur = self.plan.clips[cur.index()].parent;
+            if cur == verified_clip {
+                reached_verified = true;
+            }
+        }
+        let mut offset = if reached_verified {
+            verified_offset
+        } else {
+            (0.0, 0.0)
+        };
+        let chain: &[ClipScrollIdx] = match overflow.as_deref() {
+            Some(v) => v,
+            None => &stack_buf[..len],
+        };
+        for &cs_idx in chain.iter().rev() {
+            let cs = self.plan.clips[cs_idx.index()];
+            let (_, delta) =
+                self.box_rect_and_delta(cs.owner, cs.is_top_layer(), cs.is_sticky())?;
             let (sx, sy) = if cs.has_scroll() {
                 self.scene.compositor_scroll_shift(self.store, cs.owner)
             } else {
@@ -203,6 +255,32 @@ impl<
         } else {
             (point, (scope.clip_scroll == entry_clip).then_some(entry_offset))
         };
+        // CSS Masking 1: a `clip-path` establishes a stacking context and clips the entire painted
+        // scope — including `position: fixed`/`absolute` descendants that escape intermediate
+        // overflow clips and `NodeId::ROOT` itself.
+        let scope_cs = self.plan.scope_child_cs(scope_idx);
+        if scope_cs.is_some()
+            && self.plan.clips[scope_cs.index()].owner == scope.node_id
+            && self.plan.clips[scope_cs.index()].has_clip_path()
+        {
+            let clip_off = own_offset.or_else(|| {
+                self.eval_clip_offset_only(entry_clip, entry_offset, scope.clip_scroll)
+            })?;
+            let (rect, delta) =
+                self.box_rect_and_delta(scope.node_id, scope.is_top_layer(), scope.is_sticky())?;
+            let wx = rect.x + clip_off.0 + delta.0;
+            let wy = rect.y + clip_off.1 + delta.1;
+            if !self.scene.point_in_clip_path(
+                self.store,
+                scope.node_id,
+                scope_point.0 - wx,
+                scope_point.1 - wy,
+                rect.width,
+                rect.height,
+            ) {
+                return None;
+            }
+        }
         let items_start = scope.items_start;
         let items_len = scope.items_len.get();
         let neg_end = scope.neg_end.min(items_len);

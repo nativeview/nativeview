@@ -16,7 +16,7 @@ pub use crate::gpu::renderer_cache::RendererCacheStats;
 use crate::gpu::paragraph_blob::paint_paragraph_cached;
 use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::sanitize_scale_factor;
-use super::graphics::draw_rounded_rect_gradient;
+use super::graphics::draw_rounded_rect_gradient_curved;
 use super::primitives::{
     apply_clip, draw_border_rrect, draw_fill_rrect, draw_shadow_cached, draw_text_cached,
     FramePaints,
@@ -304,6 +304,7 @@ impl SkiaCanvasRenderer {
                     color,
                     border_width,
                     inset,
+                    corner_curve,
                 } => {
                     if *inset {
                         crate::gpu::skia_primitives::draw_inset_shadow_cached(
@@ -318,6 +319,7 @@ impl SkiaCanvasRenderer {
                             *blur_radius,
                             *spread_radius,
                             *color,
+                            *corner_curve,
                         );
                     } else {
                         draw_shadow_cached(
@@ -332,6 +334,7 @@ impl SkiaCanvasRenderer {
                             *spread_radius,
                             *color,
                             context_tag == 0,
+                            *corner_curve,
                         );
                     }
                 }
@@ -354,14 +357,16 @@ impl SkiaCanvasRenderer {
                     rect,
                     radius,
                     gradient,
+                    corner_curve,
                 } => {
-                    draw_rounded_rect_gradient(
+                    draw_rounded_rect_gradient_curved(
                         canvas,
                         *rect,
                         *radius,
                         gradient,
                         &mut paints.gradient,
                         &mut caches.grad_scratch,
+                        *corner_curve,
                     );
                 }
                 PaintOp::StrokeRoundedRect {

@@ -108,6 +108,7 @@ fn sample_context_loss_scene() -> crate::DisplayList {
                 color: ColorRgba::rgba(0, 0, 0, 150),
                 border_width: 0.0,
                 inset: false,
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             crate::PaintOp::FillRoundedRectGradient {
                 rect: LayoutRect { x: 10.0, y: 10.0, width: 120.0, height: 64.0 },
@@ -119,6 +120,7 @@ fn sample_context_loss_scene() -> crate::DisplayList {
                         GradientStop::new(1.0, ColorRgba::rgb(16, 185, 129)),
                     ],
                 )),
+                corner_curve: nativeview_tables::tables::CornerCurve::Circular,
             },
             crate::PaintOp::DrawText {
                 rect: LayoutRect { x: 14.0, y: 84.0, width: 140.0, height: 24.0 },

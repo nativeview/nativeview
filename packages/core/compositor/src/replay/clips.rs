@@ -69,6 +69,67 @@ impl ActiveClipStack {
         self.top().is_some_and(|e| e.empty_clip)
     }
 
+    /// Resolves the accumulated scroll/sticky/top-layer offset at `target` without mutating the
+    /// active clip stack (zero heap allocations up to depth 64).
+    pub(super) fn offset_at(&self, scene: &CompositorScene, target: ClipScrollIdx) -> (f32, f32) {
+        let cur_idx = self.current_idx();
+        if target == cur_idx {
+            return self.current_offset();
+        }
+        let mut chain_buf = [ClipScrollIdx::NONE; INLINE_DEPTH];
+        let mut chain_len = 0usize;
+        let mut chain_overflow: Option<Vec<ClipScrollIdx>> = None;
+        let mut cur = target;
+        let mut reached_cur = false;
+        while cur.is_some() {
+            if cur == cur_idx {
+                reached_cur = true;
+                break;
+            }
+            if chain_len < INLINE_DEPTH {
+                chain_buf[chain_len] = cur;
+                chain_len += 1;
+            } else {
+                let v = chain_overflow.get_or_insert_with(|| chain_buf.to_vec());
+                v.push(cur);
+            }
+            cur = scene.stacking.clips[cur.index()].parent;
+        }
+        let mut off = if reached_cur {
+            self.current_offset()
+        } else {
+            (0.0, 0.0)
+        };
+        let chain: &[ClipScrollIdx] = match chain_overflow.as_deref() {
+            Some(v) => v,
+            None => &chain_buf[..chain_len],
+        };
+        for &cs_idx in chain.iter().rev() {
+            let cs = scene.stacking.clips[cs_idx.index()];
+            if let Some(cidx) = scene.live_chunk_idx(cs.owner) {
+                let tf = scene.props.transforms[cidx.index()];
+                let delta = if cs.is_sticky() || cs.is_top_layer() {
+                    (tf.sticky_x, tf.sticky_y)
+                } else {
+                    (0.0, 0.0)
+                };
+                let scroll_shift = if cs.has_scroll()
+                    && tf.scroll_idx.is_some()
+                    && let Some(sc) = scene.props.scrolls.get(tf.scroll_idx.index())
+                {
+                    (sc.scroll_shift_x, sc.scroll_shift_y)
+                } else {
+                    (0.0, 0.0)
+                };
+                off = (
+                    off.0 + delta.0 - scroll_shift.0,
+                    off.1 + delta.1 - scroll_shift.1,
+                );
+            }
+        }
+        off
+    }
+
     /// Transitions the active clip stack to `target` via LCA pop + top-down push (0 heap allocs
     /// up to depth 64).
     pub(super) fn transition_to<S: ReplaySink>(

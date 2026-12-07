@@ -31,14 +31,15 @@ use crate::gpu::skia_primitives::{
 use crate::text::CosmicTextEngine;
 
 const INLINE_SCOPE_DEPTH: usize = 64;
+const INLINE_CLIP_PATH_DEPTH: usize = 16;
 
 #[derive(Clone, Copy)]
 enum DeferredScope {
     Opacity(f32),
     Transform([f32; 6]),
     Clip(LayoutRect, f32, CornerCurve),
+    ClipPath(LayoutRect, u32),
     FadingEdge(LayoutRect, FadingEdgeExtents),
-    Saved,
 }
 
 struct ScopeStack {
@@ -46,6 +47,9 @@ struct ScopeStack {
     len: usize,
     flushed: usize,
     overflow: Vec<DeferredScope>,
+    clip_paths_inline: [ClipShape; INLINE_CLIP_PATH_DEPTH],
+    clip_paths_len: usize,
+    clip_paths_overflow: Vec<ClipShape>,
 }
 
 impl ScopeStack {
@@ -56,6 +60,9 @@ impl ScopeStack {
             len: 0,
             flushed: 0,
             overflow: Vec::new(),
+            clip_paths_inline: [const { ClipShape::None }; INLINE_CLIP_PATH_DEPTH],
+            clip_paths_len: 0,
+            clip_paths_overflow: Vec::new(),
         }
     }
 
@@ -67,6 +74,41 @@ impl ScopeStack {
             self.overflow.push(scope);
         }
         self.len += 1;
+    }
+
+    #[inline]
+    fn push_clip_path_shape(&mut self, shape: &ClipShape) -> u32 {
+        let idx = self.clip_paths_len;
+        if idx < INLINE_CLIP_PATH_DEPTH {
+            self.clip_paths_inline[idx] = shape.clone();
+        } else {
+            self.clip_paths_overflow.push(shape.clone());
+        }
+        self.clip_paths_len += 1;
+        idx as u32
+    }
+
+    #[inline]
+    fn get_clip_path_shape(&self, idx: u32) -> &ClipShape {
+        let i = idx as usize;
+        if i < INLINE_CLIP_PATH_DEPTH {
+            &self.clip_paths_inline[i]
+        } else {
+            &self.clip_paths_overflow[i - INLINE_CLIP_PATH_DEPTH]
+        }
+    }
+
+    #[inline]
+    fn pop_clip_path_shape(&mut self) {
+        if self.clip_paths_len == 0 {
+            return;
+        }
+        self.clip_paths_len -= 1;
+        if self.clip_paths_len < INLINE_CLIP_PATH_DEPTH {
+            self.clip_paths_inline[self.clip_paths_len] = ClipShape::None;
+        } else {
+            self.clip_paths_overflow.pop();
+        }
     }
 
     #[inline]
@@ -103,11 +145,14 @@ impl ScopeStack {
                     canvas.save();
                     apply_clip_curved(canvas, rect, radius, curve);
                 }
+                DeferredScope::ClipPath(rect, shape_idx) => {
+                    canvas.save();
+                    apply_clip_path(canvas, rect, self.get_clip_path_shape(shape_idx));
+                }
                 DeferredScope::FadingEdge(rect, _) => {
                     let b = Rect::from_xywh(rect.x, rect.y, rect.width.max(0.0), rect.height.max(0.0));
                     canvas.save_layer(&SaveLayerRec::default().bounds(&b));
                 }
-                DeferredScope::Saved => {}
             }
             self.flushed += 1;
         }
@@ -122,6 +167,9 @@ impl ScopeStack {
         self.len -= 1;
         if self.len >= INLINE_SCOPE_DEPTH {
             self.overflow.pop();
+        }
+        if matches!(popped, DeferredScope::ClipPath(_, _)) {
+            self.pop_clip_path_shape();
         }
         if self.flushed > self.len {
             if let DeferredScope::FadingEdge(rect, edges) = popped {
@@ -192,11 +240,8 @@ impl ReplaySink for SkiaReplaySink<'_> {
 
     #[inline]
     fn push_clip_path(&mut self, rect: LayoutRect, shape: &ClipShape) {
-        self.scopes.flush_to_canvas(self.canvas);
-        self.canvas.save();
-        apply_clip_path(self.canvas, rect, shape);
-        self.scopes.push(DeferredScope::Saved);
-        self.scopes.flushed = self.scopes.len;
+        let shape_idx = self.scopes.push_clip_path_shape(shape);
+        self.scopes.push(DeferredScope::ClipPath(rect, shape_idx));
     }
 
     #[inline]
@@ -253,7 +298,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 color,
                 border_width,
                 inset,
-                ..
+                corner_curve,
             } => {
                 let rect = LayoutRect {
                     x: wx,
@@ -274,6 +319,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         blur_radius,
                         spread_radius,
                         color,
+                        corner_curve,
                     );
                 } else {
                     draw_shadow_cached(
@@ -288,6 +334,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         spread_radius,
                         color,
                         self.context_tag == 0,
+                        corner_curve,
                     );
                 }
             }
