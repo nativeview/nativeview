@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 3.15: Live Android Emulator (`Pixel_10`) & iOS Simulator Instrumentation (`hosts/android-shell`, `backends/compose`, `examples/embed-card` `L3` + `modules/native-component` UIKit/Android/Compose)
+
+- **`hosts/android-shell` (`L2` → `L3`) — mixed text container fix & live `Pixel_10` JNI E2E**:
+  - Added `SceneSemantics.ownTextOf` (`packages/core/host-java`), `NvViewNode.ownText` + `NvViewStyle.syncOwnText` + `NvSceneRenderer.reconcileChildren` index-0 placement (`packages/backends/android`), and `NvMixedTextContainerTest.kt` Robolectric coverage so text nodes with child elements render their own text alongside child views.
+  - Extended `scripts/lib/android-emu-e2e.sh` with NDK discovery, headless emulator boot/wake/shutdown, and cached `libnv_android_shell.so` cross-builds, and shipped `hosts/android-shell/e2e/{probe_app.cpp,ShellProbeActivity.java,run-android.sh}` verifying real `libnv_android_shell.so` JNI, leaf + mixed text-with-children, pointer click dispatch, scroll offset, modal overlay Back close-request, and `NvNativeComponentAndroidComponent` lifecycle live on `Pixel_10` (`arm64-v8a`, Android 17).
+- **`packages/backends/compose` (`L2` → `L3`) & `packages/modules/native-component/compose` — live `Pixel_10` `connectedDebugAndroidTest`**:
+  - Added matching mixed text-with-children capture and `BasicText` rendering in `NvSceneCapture.kt` / `NvSurface.kt`, configured `testOptions.targetSdk = 36` + `espresso-core:3.7.0` for Android 17 instrumentation compatibility, and verified `NvSurfaceInstrumentedTest.kt` (2/2: text, mixed containers, layout rects, click dispatch, live ART `NvComposeTextMeasurer` single/multi-run paragraph measure & hit-test, live `swipeUp` scroll, modal overlay inertness/scrim/Back) and `NvNativeComponentComposeInstrumentedTest.kt` (1/1: `AndroidView` factory mount, verbatim `NvBinValue` props update + byte-dedup, non-bubbling custom event emit, placeholder, rename remount, `onRelease`) live on `Pixel_10`.
+- **`packages/modules/native-component/apple` (UIKit live iOS Simulator) & `examples/embed-card` (`L2` → `L3`)**:
+  - Added `hosts/ios-shell/e2e/{probe_native_component.h,probe_native_component.mm}`, wired `native-component` into `hosts/ios-shell/CMakeLists.txt`, `hosts/ios-shell/e2e/{probe.mm,run.sh}`, and `scripts/check-suites.sh` (`suite_ios_simulator_sdk`), and verified live on `iPhone 17 Pro` (iOS 26.5 Simulator) covering registered `UIView` factory create + verbatim `NvBinValue` props, `childContainerForView:`, main + background-thread `emit`, byte-dedup update, unknown/oversized `NvNativeComponentPlaceholderView`, 8-bit `xxh64` rename remount, late registration, and ARC teardown (`modules/native-component` stays honest `L2` pending Windows Win32 HWND live run on `samuel-pc`).
+  - Audited `examples/embed-card` (`cargo test` + `clippy -D warnings`) and promoted `examples/embed-card` from `L2` to `L3` reflecting verified Web, headless Rust, live iOS Simulator (`nitro-ui-kit` & `rn-kit`), and live Android Emulator `Pixel_10` (`nitro-ui-kit` & `rn-kit`) embedding.
+
+---
+
 ## Qt 6 Conformance (`15/15` 0-Skip) & Web `ReactiveRuntimeApp` Viewport `SizeClass` Root-Cause Fixes
 
 - **Qt 6 Widgets & Quick (`15/15` 0-skip conformance + 5/5 ASan/UBSan CTest green)**:

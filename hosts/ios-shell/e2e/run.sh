@@ -104,12 +104,14 @@ nv_ios_sim_install_and_launch "$APP_BUNDLE" "$TIMEOUT_SEC" "$RESULT_FILE" "$APP_
 
 echo "iOS Simulator E2E result: $(cat "$RESULT_FILE")"
 
-jq -e --arg allow_no_blur "${NV_IOS_E2E_ALLOW_NO_BLUR:-0}" '
+jq -e --arg allow_no_blur "${NV_IOS_E2E_ALLOW_NO_BLUR:-0}" --arg allow_no_nc "${NV_IOS_E2E_ALLOW_NO_NATIVE_COMPONENT:-0}" '
   .status == "PASS"
   and .node_count == 5
   and .hit_test_passed == true
   and (if $allow_no_blur == "1" then (.blur_uikit_passed == .blur_uikit_enabled)
        else (.blur_uikit_enabled == true and .blur_uikit_passed == true) end)
+  and (if $allow_no_nc == "1" then (.native_component_uikit_passed == .native_component_uikit_enabled)
+       else (.native_component_uikit_enabled == true and .native_component_uikit_passed == true) end)
   and .initial_label == "Clicks: 0"
   and .post_props_title == "NV iOS Sim E2E"
   and .post_tap_label == "Clicks: 2"

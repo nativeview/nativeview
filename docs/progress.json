@@ -915,7 +915,7 @@
         "disposition": "keep-and-harden",
         "summary": "Host-native components by name (React Native Fabric imports via `nv codegen import-rn`): nv.native_component table (component name + NvBinValue props), typed view! bindings, and a name -> factory registry in every host leaf (web Custom Elements, Skia painters, C++ GTK/Qt/Windows, AppKit/UIKit, Android Views/Compose, Dart/Flutter) with a visible placeholder for unregistered names.",
         "gaps": [
-          "Live OS-host runs not yet executed on iOS Simulator (UIKit compiled with -Werror only), physical/emulator Android device, or Windows (Win32 HWND); live-host verified on Web (Chrome CDP E2E), Skia (CPU raster + NvBinValue decode), macOS AppKit (ASan/UBSan), GTK4 (ASan/UBSan), and Qt 6 Widgets + Quick (ASan/UBSan), with portable C++ core (ASan/UBSan), Android Views & Compose (Robolectric), Dart VM, and Flutter widget suites verified."
+          "Live OS-host run not yet executed on Windows (Win32 HWND on `samuel-pc`); live-host verified on Web (Chrome CDP E2E), Skia (CPU raster + NvBinValue decode), macOS AppKit (ASan/UBSan), iOS Simulator UIKit (`hosts/ios-shell/e2e/probe_native_component.mm`), Android Emulator `Pixel_10` Views (`hosts/android-shell/e2e/run-android.sh`) + Jetpack Compose (`connectedDebugAndroidTest`), GTK4 (ASan/UBSan), and Qt 6 Widgets + Quick (ASan/UBSan), with portable C++ core (ASan/UBSan), Dart VM, and Flutter widget suites verified."
         ]
       },
       {
@@ -1319,7 +1319,7 @@
         "id": "ios-shell",
         "level": "L3",
         "disposition": "keep",
-        "summary": "UIWindowScene/UIView/UITextField + multiline NvIosTextView host with CoreGraphics DrawList/SVG, ABI v15 Frame-0 boot, pairing, opt-in NvIosOsModules (incl. NvAppSceneUiKit and NativeViewCameraAppleCore), iOS 17+ trait observation, passing iOS Simulator -Wall -Wextra -Werror ObjC++ builds, and automated headless iOS Simulator runtime E2E (`NV_IOS_E2E_PROBE=1` + `hosts/ios-shell/e2e/run.sh` in `scripts/check-all.sh --only ios`) verifying live UIKit view hierarchy, laid-out rects, `set_props`, tap event dispatch, outbound events, and clean teardown."
+        "summary": "UIWindowScene/UIView/UITextField + multiline NvIosTextView host with CoreGraphics DrawList/SVG, ABI v17 Frame-0 boot, pairing, opt-in NvIosOsModules (incl. NvAppSceneUiKit and NativeViewCameraAppleCore), iOS 17+ trait observation, passing iOS Simulator -Wall -Wextra -Werror ObjC++ builds, and automated headless iOS Simulator runtime E2E (`NV_IOS_E2E_PROBE=1` + `hosts/ios-shell/e2e/run.sh` in `scripts/check-all.sh --only ios`) verifying live UIKit view hierarchy, laid-out rects, `set_props`, tap event dispatch, outbound events, `NvBlurAppleComponent`, `NvNativeComponentAppleComponent` UIKit factory/props/emit/placeholder/remount/ARC teardown, and clean teardown."
       },
       {
         "id": "macos-shell",
@@ -1382,12 +1382,9 @@
     "examples": [
       {
         "id": "embed-card",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Embeddable card example exercising #[nv_hybrid_view] multi-target view export (SwiftUI, Jetpack Compose, Flutter, React Native, Web Component, TypeScript) across headless and web targets.",
-        "gaps": [
-          "Cross-platform native device embedding QA beyond Web/headless tests."
-        ]
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Embeddable card example exercising #[nv_hybrid_view] multi-target view export (SwiftUI, Jetpack Compose, Flutter, React Native, Web Component, TypeScript) verified across Rust headless tests, clippy -D warnings, Web (Chrome CDP E2E via hosts/web-kit), live iOS Simulator (`hosts/nitro-ui-kit/e2e/run.sh`, `hosts/rn-kit/e2e/run.sh`), and live Android Emulator `Pixel_10` (`hosts/nitro-ui-kit/e2e/run-android.sh`, `hosts/rn-kit/e2e/run-android.sh`)."
       },
       {
         "id": "fullstack-issues",

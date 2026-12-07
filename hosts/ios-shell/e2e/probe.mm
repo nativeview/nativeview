@@ -1,4 +1,5 @@
 #import "probe.h"
+#import "probe_native_component.h"
 
 #if defined(NV_ENABLE_E2E_PROBE) && NV_ENABLE_E2E_PROBE
 
@@ -122,6 +123,8 @@ void write_marker_and_exit(bool passed,
                            bool hitTestPassed,
                            bool blurUiKitEnabled,
                            bool blurUiKitPassed,
+                           bool nativeCompUiKitEnabled,
+                           bool nativeCompUiKitPassed,
                            NSString *initialLabel,
                            NSString *postPropsTitle,
                            NSString *postTapLabel,
@@ -133,6 +136,8 @@ void write_marker_and_exit(bool passed,
     @"hit_test_passed" : @(hitTestPassed),
     @"blur_uikit_enabled" : @(blurUiKitEnabled),
     @"blur_uikit_passed" : @(blurUiKitPassed),
+    @"native_component_uikit_enabled" : @(nativeCompUiKitEnabled),
+    @"native_component_uikit_passed" : @(nativeCompUiKitPassed),
     @"button_frame" : @[
       @(finite_or_zero(buttonFrame.origin.x)),
       @(finite_or_zero(buttonFrame.origin.y)),
@@ -193,7 +198,10 @@ bool is_probe_enabled() noexcept {
 void run_probe(RCTNvComponentView *componentView,
                uint32_t surfaceId,
                void (^teardownBlock)(void)) noexcept {
-  dispatch_async(dispatch_get_main_queue(), ^{
+  [NSTimer scheduledTimerWithTimeInterval:0.0
+                                  repeats:NO
+                                    block:^(NSTimer *timer) {
+    (void)timer;
     using nv::apple::DemoApp;
 
     uint32_t nodeCount = 0;
@@ -205,6 +213,8 @@ void run_probe(RCTNvComponentView *componentView,
     const bool blurUiKitEnabled = false;
 #endif
     bool blurUiKitPassed = false;
+    bool nativeCompUiKitEnabled = false;
+    bool nativeCompUiKitPassed = false;
     NSString *initialLabel = @"";
     NSString *postPropsTitle = @"";
     NSString *postTapLabel = @"";
@@ -214,6 +224,7 @@ void run_probe(RCTNvComponentView *componentView,
       if (teardownBlock != nil) teardownBlock();
       write_marker_and_exit(false, reason, nodeCount, buttonFrame, hitTestPassed,
                             blurUiKitEnabled, blurUiKitPassed,
+                            nativeCompUiKitEnabled, nativeCompUiKitPassed,
                             initialLabel, postPropsTitle, postTapLabel,
                             emittedCount->load(std::memory_order_relaxed));
     };
@@ -560,17 +571,26 @@ void run_probe(RCTNvComponentView *componentView,
     blurUiKitPassed = false;
 #endif
 
+    std::string ncFailReason;
+    nativeCompUiKitPassed =
+        run_native_component_uikit_probe(componentView.window, nativeCompUiKitEnabled, ncFailReason);
+    if (nativeCompUiKitEnabled && !nativeCompUiKitPassed) {
+      fail(ncFailReason.empty() ? "native_component UIKit probe failed" : ncFailReason);
+      return;
+    }
+
     if (teardownBlock != nil) {
       teardownBlock();
     }
     const std::string detail = blurUiKitEnabled
-        ? "all UIKit + hitTest + recognizer + blur + libnv_runtime + DemoApp assertions passed"
-        : "all UIKit + hitTest + recognizer + libnv_runtime + DemoApp assertions passed (NV_MOD_BLUR disabled)";
+        ? "all UIKit + hitTest + recognizer + blur + native_component + libnv_runtime + DemoApp assertions passed"
+        : "all UIKit + hitTest + recognizer + native_component + libnv_runtime + DemoApp assertions passed (NV_MOD_BLUR disabled)";
     write_marker_and_exit(true, detail,
                           nodeCount, buttonFrame, hitTestPassed,
-                          blurUiKitEnabled, blurUiKitPassed, initialLabel,
+                          blurUiKitEnabled, blurUiKitPassed,
+                          nativeCompUiKitEnabled, nativeCompUiKitPassed, initialLabel,
                           postPropsTitle, postTapLabel, totalEmitted);
-  });
+  }];
 }
 
 }  // namespace nv::ios::e2e

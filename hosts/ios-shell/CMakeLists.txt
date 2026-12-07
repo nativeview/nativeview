@@ -29,7 +29,7 @@ set(NV_IOS_SHELL_SOURCES
   RCTNvComponentView.mm
 )
 if(NV_ENABLE_E2E_PROBE)
-  list(APPEND NV_IOS_SHELL_SOURCES e2e/probe.mm)
+  list(APPEND NV_IOS_SHELL_SOURCES e2e/probe.mm e2e/probe_native_component.mm)
 endif()
 add_executable(nv_ios_shell ${NV_IOS_SHELL_SOURCES})
 set_target_properties(nv_ios_shell PROPERTIES MACOSX_BUNDLE FALSE)
