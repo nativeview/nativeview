@@ -5,7 +5,9 @@
 
 /// Platform-agnostic plain-text exchange interface for desktop text-input shortcuts.
 pub trait TextExchange: Send {
+    /// Reads plain UTF-8 text from the clipboard, if available.
     fn get_text(&mut self) -> Option<String>;
+    /// Writes plain UTF-8 `text` to the clipboard, returning `true` on success.
     fn set_text(&mut self, text: &str) -> bool;
 }
 
@@ -16,6 +18,7 @@ pub struct InMemoryTextExchange {
 }
 
 impl InMemoryTextExchange {
+    /// Creates an empty [`InMemoryTextExchange`] buffer.
     pub fn new() -> Self {
         Self { value: None }
     }
@@ -44,6 +47,7 @@ impl nativeview_backend_skia::EditTextExchange for Box<dyn TextExchange> {
     }
 }
 
+/// Constructs the default module-free [`InMemoryTextExchange`] boxed as `dyn TextExchange`.
 pub fn default_text_exchange() -> Box<dyn TextExchange> {
     Box::new(InMemoryTextExchange::new())
 }

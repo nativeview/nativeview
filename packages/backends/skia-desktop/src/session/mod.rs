@@ -6,17 +6,18 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, NodeId, SurfaceId, SurfaceToken};
-use nativeview_backend_skia::gpu::{FrameTelemetry, GpuBackendKind, MemoryPressureLevel};
-use nativeview_backend_skia::{CursorKind, GpuSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
-use nativeview_engine::{LayoutRect, StoreBackend, StoreWireReplica, Viewport};
+use nativeview_backend_skia::gpu::{FrameTelemetry, MemoryPressureLevel};
+use nativeview_backend_skia::{GpuSurface, PixelBuffer, SkiaBackend};
+use nativeview_engine::{StoreBackend, StoreWireReplica, Viewport};
 use nativeview_layout::DynLayoutEngine;
-use nativeview_store::{ChangeSet, NodeStore};
+use nativeview_store::ChangeSet;
 use nativeview_tables::tables::{core_realization_order, register_core_tables};
 
 use crate::debug_overlay::{DebugOverlayHost, NoopDebugOverlay};
 use crate::host_bridge::{DesktopHostBridge, DesktopHostEvent};
 pub use crate::session_raster::prewarm_frame0_into_replica;
 
+mod accessors;
 pub(crate) mod raster;
 #[cfg(test)]
 mod pair_tests;
@@ -125,6 +126,7 @@ pub struct DesktopSession<A: DesktopApp> {
 }
 
 impl<A: DesktopApp> DesktopSession<A> {
+    /// Creates a new [`DesktopSession`] using the default Taffy layout engine and no host bridge.
     pub fn new(
         app: A,
         surface_id: SurfaceId,
@@ -143,6 +145,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         .expect("default Taffy layout engine")
     }
 
+    /// Creates a new [`DesktopSession`] with an explicit [`LayoutEngineChoice`].
     pub fn new_with_layout(
         app: A,
         surface_id: SurfaceId,
@@ -154,6 +157,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         Self::new_with_bridge(app, surface_id, viewport, clear_color, show_hud, layout_choice, None)
     }
 
+    /// Creates a new [`DesktopSession`] with an explicit layout engine and optional [`DesktopHostBridge`].
     pub fn new_with_bridge(
         app: A,
         surface_id: SurfaceId,
@@ -182,6 +186,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         Ok(session)
     }
 
+    /// Records the [`LayoutEngineChoice`] associated with this session's replica.
     pub fn with_layout_choice(mut self, layout_choice: LayoutEngineChoice) -> Self {
         self.layout_choice = layout_choice;
         self
@@ -196,6 +201,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.host_bridge = Some(bridge);
     }
 
+    /// Configures the backend with `bridge` and attaches its debug overlay and text exchange.
     pub fn attach_host_bridge(&mut self, bridge: Arc<dyn DesktopHostBridge>) {
         bridge.configure_backend(self.replica.backend_mut());
         self.attach_configured_host_bridge(bridge);
@@ -206,6 +212,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
     }
 
+    /// Constructs a [`DesktopSession`] from pre-built replica, pixel buffer, and frame bytes
+    /// (for example after Frame-0 pre-warming).
     #[allow(clippy::too_many_arguments)]
     pub fn from_parts(
         app: A,
@@ -274,16 +282,19 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
     }
 
+    /// Returns the current physical surface `(width, height)` in pixels.
     #[inline]
     pub fn physical_size(&self) -> (u32, u32) {
         self.physical_size
     }
 
+    /// Returns the active [`OffscreenMode`] governing offscreen surface allocation.
     #[inline]
     pub fn offscreen_mode(&self) -> OffscreenMode {
         self.offscreen_mode
     }
 
+    /// Returns `true` if a lazy offscreen [`GpuSurface`] is currently allocated.
     #[inline]
     pub fn has_offscreen_gpu_surface(&self) -> bool {
         self.gpu_surface.is_some()
@@ -313,114 +324,6 @@ impl<A: DesktopApp> DesktopSession<A> {
         if let Some(surface) = self.gpu_surface.as_mut() {
             surface.trim_gpu_memory(level);
         }
-    }
-
-    #[inline]
-    pub fn store_generation(&self) -> u32 {
-        self.store_generation
-    }
-
-    pub fn app(&self) -> &A {
-        &self.app
-    }
-
-    pub fn app_mut(&mut self) -> &mut A {
-        &mut self.app
-    }
-
-    pub fn backend(&self) -> &ShellSkiaBackend {
-        self.replica.backend()
-    }
-
-    pub fn backend_mut(&mut self) -> &mut ShellSkiaBackend {
-        self.replica.backend_mut()
-    }
-
-    pub fn store(&self) -> &NodeStore {
-        self.replica.store()
-    }
-
-    pub fn active_cursor(&self) -> CursorKind {
-        self.drag
-            .active_cursor()
-            .unwrap_or_else(|| self.replica.backend().current_cursor(self.replica.store()))
-    }
-
-    pub fn pixel_buffer(&self) -> &PixelBuffer {
-        &self.pixel_buffer
-    }
-
-    pub fn last_frame_bytes(&self) -> &[u8] {
-        &self.last_frame_bytes
-    }
-
-    pub fn viewport(&self) -> Viewport {
-        self.viewport
-    }
-
-    pub fn status_banner(&self) -> Option<&str> {
-        self.status_banner.as_deref()
-    }
-
-    pub fn set_status_banner(&mut self, banner: Option<String>) {
-        if self.status_banner != banner {
-            self.status_banner = banner;
-            self.pixel_buffer_dirty = true;
-        }
-    }
-
-    pub fn focused_node(&self) -> Option<NodeId> {
-        self.replica.backend().focused_node()
-    }
-
-    pub fn layout_of(&self, node_id: NodeId) -> Option<LayoutRect> {
-        self.replica.backend().layout_tree().layout_of(node_id)
-    }
-
-    pub fn selected_text(&self) -> Option<String> {
-        self.replica
-            .backend()
-            .focused_selected_text(self.replica.store())
-    }
-
-    /// Logical viewport rectangle of the live caret or active IME preedit span.
-    pub fn ime_cursor_rect_logical(&self) -> Option<LayoutRect> {
-        self.replica.backend().ime_cursor_rect(self.replica.store())
-    }
-
-    /// Physical-pixel viewport rectangle of the live caret or active IME preedit span.
-    pub fn ime_cursor_rect_physical(&self) -> Option<LayoutRect> {
-        let r = self.ime_cursor_rect_logical()?;
-        let s = self.viewport.scale_factor;
-        Some(LayoutRect {
-            x: r.x * s,
-            y: r.y * s,
-            width: r.width * s,
-            height: r.height * s,
-        })
-    }
-
-    pub fn with_text_exchange(mut self, exchange: Box<dyn TextExchange>) -> Self {
-        self.text_exchange = exchange;
-        self
-    }
-
-    pub fn set_text_exchange(&mut self, exchange: Box<dyn TextExchange>) {
-        self.text_exchange = exchange;
-    }
-
-    pub fn text_exchange_mut(&mut self) -> &mut dyn TextExchange {
-        self.text_exchange.as_mut()
-    }
-
-    pub fn active_backend(&self) -> GpuBackendKind {
-        self.gpu_surface
-            .as_ref()
-            .map_or(GpuBackendKind::CpuRaster, GpuSurfaceBackend::kind)
-    }
-
-    pub fn last_frame_telemetry(&self) -> Option<&FrameTelemetry> {
-        self.last_telemetry.as_ref()
     }
 
     /// Dispatches a direct typed [`DesktopHostEvent`] into the mounted app.
@@ -454,10 +357,6 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// Returns this session's live Direct-First [`SurfaceToken`] (`SurfaceToken::NULL` if unbound).
     pub fn direct_surface_token(&self) -> SurfaceToken {
         self.app.direct_surface_token()
-    }
-
-    pub fn cursor_logical(&self) -> (f32, f32) {
-        self.cursor_logical
     }
 
     /// Updates physical surface dimensions and HiDPI scale factor, then re-layouts and re-blits.
@@ -599,21 +498,5 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.ingest_frame()?;
         self.rasterize_current();
         Ok(&self.pixel_buffer)
-    }
-
-    pub fn replica(&self) -> &StoreWireReplica<ShellSkiaBackend> {
-        &self.replica
-    }
-
-    pub fn replica_mut(&mut self) -> &mut StoreWireReplica<ShellSkiaBackend> {
-        &mut self.replica
-    }
-
-    pub fn set_replica(&mut self, replica: StoreWireReplica<ShellSkiaBackend>) {
-        self.replica = replica;
-    }
-
-    pub fn mark_pixel_buffer_dirty(&mut self) {
-        self.pixel_buffer_dirty = true;
     }
 }

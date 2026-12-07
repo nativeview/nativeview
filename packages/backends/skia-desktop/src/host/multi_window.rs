@@ -34,25 +34,45 @@ use crate::{DesktopApp, DesktopHostError};
 /// Cross-thread event loop wake signals for [`crate::DesktopWindowHost`].
 #[derive(Debug)]
 pub enum HostWakeEvent {
+    /// Incoming Tier-1/Tier-2 hot-reload message arrived from `nv dev`.
     HotReload,
+    /// Remote paired `nv pair` frame arrived over WebSocket.
     RemoteFrame,
+    /// Hosted app or async host completion requested a frame pump.
     AppWake,
+    /// Window or scene lifecycle command dispatched by the host bridge.
     SceneCommand(Box<DesktopSceneCommand>),
-    SetDebugOverlay { owner_tag: u64, flags: Option<u8> },
+    /// Debug overlay flags updated via `METHOD_WINDOW_SET_INSPECTOR`.
+    SetDebugOverlay {
+        /// Owner tag of the requesting app slot (`0` for broadcast).
+        owner_tag: u64,
+        /// Explicit overlay flag bits, or `None` to toggle.
+        flags: Option<u8>,
+    },
+    /// Asynchronous OS accessibility event routed to a specific window.
     A11y {
+        /// Target `winit` window identifier.
         window_id: WindowId,
+        /// Opaque adapter-specific event payload.
         payload: Box<dyn Any + Send>,
     },
+    /// Host OS resumed from sleep/hibernate.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     SystemWake,
+    /// Host OS signaled memory pressure at the given severity level.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MemoryPressure(MemoryPressureLevel),
+    /// Direct-paint plugin invalidated one or more nodes asynchronously.
     PluginInvalidated,
+    /// Live external texture source (camera/video) published a new frame.
     ExternalFrame,
+    /// Display-link or vblank tick fired for `WindowId`.
     VsyncTick(WindowId),
 }
 
+/// Optional callback invoked before closing a surface; returning `false` vetoes the close.
 pub type CloseVetoHandler = Box<dyn FnMut(SurfaceId) -> bool>;
+/// Factory instantiating secondary surface apps (`(surface_id, surface_key, initial_props)`).
 pub type SecondaryAppFactory<A> =
     Box<dyn FnMut(SurfaceId, &str, &[u8]) -> Result<A, DesktopHostError>>;
 
@@ -117,6 +137,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
         }
     }
 
+    /// Returns the active [`GpuBackendKind`] currently presenting for this window.
     pub fn active_backend(&self) -> GpuBackendKind {
         match &self.presenter {
             WindowPresenter::Hardware(sw) => sw.kind(),

@@ -123,6 +123,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.tick_animations_with_dt(dt_s, now_ms, track_a11y, backend_due)
     }
 
+    /// Advances animations using the session's monotonic clock, optionally tracking a11y dirtiness.
+    /// Returns `true` when continuous `NextFrame` animation remains active.
     pub fn tick_animations_for_a11y(&mut self, track_a11y: bool) -> bool {
         self.tick_animations_demand_for_a11y(track_a11y) == TickDemand::NextFrame
     }

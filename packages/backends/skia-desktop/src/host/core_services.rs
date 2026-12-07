@@ -39,10 +39,12 @@ impl Drop for CoreHostServices {
 }
 
 impl CoreHostServices {
+    /// Creates a new [`CoreHostServices`] backed by an empty [`HostServiceRegistry`].
     pub fn new() -> Arc<Self> {
         Self::with_provider(Arc::new(HostServiceRegistry::new()))
     }
 
+    /// Creates a [`CoreHostServices`] wrapping a custom [`HostServiceProvider`].
     pub fn with_provider(inner: Arc<dyn HostServiceProvider>) -> Arc<Self> {
         Arc::new(Self {
             inner,
@@ -54,6 +56,7 @@ impl CoreHostServices {
         })
     }
 
+    /// Returns the shared in-process [`TypedEventBus`].
     pub fn typed_events(&self) -> &Arc<TypedEventBus> {
         &self.typed_events
     }
@@ -72,6 +75,7 @@ impl CoreHostServices {
         }
     }
 
+    /// Registers the wake callback invoked when an app requests a frame or a completion arrives.
     pub fn attach_wake_sink(&self, sink: Arc<dyn Fn() + Send + Sync>) {
         let mut fire_now = {
             let mut guard = self.wake_sink.lock().unwrap_or_else(|e| e.into_inner());
@@ -90,6 +94,7 @@ impl CoreHostServices {
         }
     }
 
+    /// Registers the callback invoked when `METHOD_WINDOW_SET_INSPECTOR` toggles overlay flags.
     pub fn attach_overlay_sink(&self, sink: OverlayFlagsSink) {
         *self.overlay_sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&sink));
         let pending = self
@@ -102,6 +107,7 @@ impl CoreHostServices {
         }
     }
 
+    /// Takes any buffered `(owner_tag, flags)` overlay command queued before a sink was attached.
     pub fn take_pending_overlay(&self) -> Option<(u64, Option<u8>)> {
         self.pending_overlay
             .lock()
@@ -109,6 +115,7 @@ impl CoreHostServices {
             .take()
     }
 
+    /// Sets the coalesced app-wake latch and notifies the attached wake sink once.
     pub fn request_frame_wake(&self) {
         if !self.pending_app_wake.swap(true, Ordering::AcqRel) {
             let sink = self
@@ -122,10 +129,12 @@ impl CoreHostServices {
         }
     }
 
+    /// Atomically clears and returns whether an app wake was pending.
     pub fn take_pending_app_wake(&self) -> bool {
         self.pending_app_wake.swap(false, Ordering::AcqRel)
     }
 
+    /// Drains broadcast host events into `builder`, returning the count drained.
     pub fn drain_broadcasts_into(&self, builder: &mut NvHostEventBatchBuilder) -> usize {
         let Some(cs) = self.inner.host_completion_sink() else {
             return 0;
@@ -136,6 +145,7 @@ impl CoreHostServices {
         cs.drain_broadcasts_into(builder).unwrap_or(0)
     }
 
+    /// Drains owner-scoped async completions and events for `owner_tag` into `builder`.
     pub fn drain_batch_for_owner_into(
         &self,
         owner_tag: u64,
@@ -151,6 +161,7 @@ impl CoreHostServices {
             .unwrap_or(0)
     }
 
+    /// Discards pending async completions tagged for `owner_tag`, returning the count dropped.
     pub fn discard_pending_for_owner(&self, owner_tag: u64) -> usize {
         self.inner.discard_pending_for_owner(owner_tag)
     }
@@ -169,11 +180,13 @@ impl SlotHostBinding {
         Arc::new(Self { host, owner_tag })
     }
 
+    /// Returns the unique non-zero owner tag identifying this slot binding.
     #[inline]
     pub fn owner_tag(&self) -> u64 {
         self.owner_tag
     }
 
+    /// Returns C-ABI [`NvHostCallbacks`] pinned to this `Arc<SlotHostBinding>`.
     pub fn callbacks(self: &Arc<Self>) -> NvHostCallbacks {
         NvHostCallbacks {
             host_ctx: Arc::as_ptr(self) as *mut c_void,

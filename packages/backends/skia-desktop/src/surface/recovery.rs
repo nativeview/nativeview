@@ -42,18 +42,28 @@ pub enum RecoveryDecision {
 /// Per-window bounded GPU context-loss recovery state machine using monotonic [`Instant`]s.
 #[derive(Debug, Clone)]
 pub struct PresenterRecoveryState {
+    /// Preferred hardware or CPU rendering backend configured for this window.
     pub preferred_backend: GpuBackendKind,
+    /// Whether VSync presentation is enabled when rebuilding hardware swapchains.
     pub vsync: bool,
+    /// Recovery attempts recorded inside the current [`RECOVERY_WINDOW`].
     pub attempts_in_window: u8,
+    /// Start timestamp of the current circuit-breaker sliding window.
     pub window_start: Option<Instant>,
+    /// Next scheduled hardware rebuild retry timestamp, if waiting on backoff.
     pub retry_after: Option<Instant>,
+    /// Whether the circuit breaker tripped and degraded this window to CPU presentation.
     pub degraded_to_cpu: bool,
+    /// Whether this window is currently suspended (pausing rebuild retries).
     pub suspended: bool,
+    /// Most recently observed [`GpuContextLossReason`], if any.
     pub last_loss_reason: Option<GpuContextLossReason>,
+    /// Cumulative number of successful hardware swapchain recoveries.
     pub total_recoveries: u64,
 }
 
 impl PresenterRecoveryState {
+    /// Initializes a clean recovery state machine for `preferred_backend` and `vsync`.
     pub fn new(preferred_backend: GpuBackendKind, vsync: bool) -> Self {
         Self {
             preferred_backend,

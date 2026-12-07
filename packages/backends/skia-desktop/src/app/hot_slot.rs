@@ -136,6 +136,7 @@ pub struct HotAppSlot {
 }
 
 impl HotAppSlot {
+    /// Loads a `cdylib` app from `dylib_path` for `surface_id` with empty initial state.
     pub fn load(dylib_path: &Path, surface_id: SurfaceId) -> Result<Self, DesktopHostError> {
         Self::load_with_state(dylib_path, surface_id, None)
     }
@@ -162,6 +163,7 @@ impl HotAppSlot {
         })
     }
 
+    /// Loads a `cdylib` app from `dylib_path`, optionally restoring a serialized `prior_state` snapshot.
     pub fn load_with_state(
         dylib_path: &Path,
         surface_id: SurfaceId,

@@ -59,6 +59,7 @@ pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
 }
 
 impl DesktopWindowHost<HotAppSlot> {
+    /// Loads `dylib_path` and creates a desktop host using [`MinimalDesktopHostBridge`].
     pub fn new(
         dylib_path: PathBuf,
         options: DesktopPreviewOptions,
@@ -66,6 +67,7 @@ impl DesktopWindowHost<HotAppSlot> {
         Self::new_with_bridge(dylib_path, options, MinimalDesktopHostBridge::new())
     }
 
+    /// Loads `dylib_path`, optionally pre-warms Frame 0, and binds `host_services`.
     pub fn new_with_bridge(
         dylib_path: PathBuf,
         options: DesktopPreviewOptions,
@@ -153,6 +155,7 @@ impl DesktopWindowHost<HotAppSlot> {
 }
 
 impl DesktopWindowHost<PairReplicaClient> {
+    /// Connects to a remote `nv pair` host using [`MinimalDesktopHostBridge`].
     pub fn new_paired(
         pair_config: PairConnectConfig,
         options: DesktopPreviewOptions,
@@ -160,6 +163,7 @@ impl DesktopWindowHost<PairReplicaClient> {
         Self::new_paired_with_bridge(pair_config, options, MinimalDesktopHostBridge::new())
     }
 
+    /// Connects to a remote `nv pair` host and binds `host_services`.
     pub fn new_paired_with_bridge(
         pair_config: PairConnectConfig,
         options: DesktopPreviewOptions,
@@ -205,6 +209,7 @@ impl DesktopWindowHost<PairReplicaClient> {
 }
 
 impl<A: DesktopApp> DesktopWindowHost<A> {
+    /// Wraps an already-constructed primary [`DesktopSession`] with [`MinimalDesktopHostBridge`].
     pub fn from_primary_session(
         options: DesktopPreviewOptions,
         mut session: DesktopSession<A>,
@@ -216,6 +221,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         Self::from_primary_session_with_bridge(options, session, host_services)
     }
 
+    /// Registers a non-windowed (headless) surface session managed alongside open OS windows.
     pub fn insert_headless_surface(&mut self, id: SurfaceId, mut session: DesktopSession<A>) {
         if let Some(ref s) = self.plugin_wake_sink {
             session.backend_mut().set_plugin_wake_sink(Some(Arc::clone(s)));
@@ -223,10 +229,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         self.headless_surfaces.insert(id, session);
     }
 
+    /// Returns the number of currently open OS windows managed by this host.
     pub fn window_count(&self) -> usize {
         self.windows.len()
     }
 
+    /// Wraps a primary [`DesktopSession`] with an explicit [`DesktopHostBridge`].
     pub fn from_primary_session_with_bridge(
         options: DesktopPreviewOptions,
         mut session: DesktopSession<A>,
@@ -260,6 +268,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
     }
 
+    /// Returns an immutable reference to the primary [`DesktopSession`].
     pub fn session(&self) -> &DesktopSession<A> {
         if let Some(wid) = self.primary_window_id
             && let Some(win) = self.windows.get(&wid)
@@ -272,6 +281,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             .expect("DesktopWindowHost has no active session")
     }
 
+    /// Returns a mutable reference to the primary [`DesktopSession`].
     pub fn session_mut(&mut self) -> &mut DesktopSession<A> {
         if let Some(wid) = self.primary_window_id
             && self.windows.contains_key(&wid)
@@ -293,10 +303,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             .session
     }
 
+    /// Returns the injected [`DesktopHostBridge`].
     pub fn host_bridge(&self) -> &Arc<dyn DesktopHostBridge> {
         &self.host_services
     }
 
+    /// Persists the primary session's Frame-0 snapshot when `options.frame0_path` is configured.
     pub fn save_frame0_if_configured(&mut self) {
         let Some(frame0_path) = self.options.frame0_path.clone() else {
             return;
@@ -319,6 +331,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
     }
 
+    /// Builds and runs the live `winit` desktop event loop until exit.
     pub fn run(mut self) -> Result<(), DesktopHostError> {
         let mut builder = EventLoop::<HostWakeEvent>::with_user_event();
         #[cfg(target_os = "macos")]

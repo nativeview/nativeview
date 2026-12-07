@@ -77,7 +77,7 @@ impl DesktopApp for PairReplicaClient {
 }
 
 /// Generic [`DesktopApp`] adapter hosting any [`nativeview_engine::RuntimeApp`] (such as
-/// [`ReactiveRuntimeApp`]) inside [`DesktopSession`] / [`DesktopWindowHost`].
+/// [`ReactiveRuntimeApp`]) inside [`crate::DesktopSession`] / [`DesktopWindowHost`].
 #[cfg_attr(not(test), allow(dead_code))]
 pub struct RuntimeAppDesktopBridge<A: RuntimeApp> {
     // Field order is load-bearing: `app` MUST drop before `bindings` and `wake` so the app never
@@ -94,6 +94,7 @@ pub struct RuntimeAppDesktopBridge<A: RuntimeApp> {
 
 #[cfg_attr(not(test), allow(dead_code))]
 impl<A: RuntimeApp> RuntimeAppDesktopBridge<A> {
+    /// Wraps an in-process [`RuntimeApp`] in a [`DesktopApp`] bridge targeting [`SurfaceId::ROOT`].
     pub fn new(mut app: A) -> Self {
         let wake = Arc::new(WakeBridge::new());
         if app.install_wake_bridge(Arc::clone(&wake)) {
@@ -111,15 +112,18 @@ impl<A: RuntimeApp> RuntimeAppDesktopBridge<A> {
         }
     }
 
+    /// Assigns the [`SurfaceId`] associated with this bridged app.
     pub fn with_surface_id(mut self, surface_id: SurfaceId) -> Self {
         self.surface_id = surface_id;
         self
     }
 
+    /// Returns an immutable reference to the wrapped [`RuntimeApp`].
     pub fn app(&self) -> &A {
         self.app.as_ref().expect("RuntimeAppDesktopBridge app live until drop")
     }
 
+    /// Returns a mutable reference to the wrapped [`RuntimeApp`].
     pub fn app_mut(&mut self) -> &mut A {
         self.app.as_mut().expect("RuntimeAppDesktopBridge app live until drop")
     }
@@ -201,6 +205,7 @@ impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
         )
     }
 
+    /// Creates a [`DesktopWindowHost`] hosting any [`RuntimeApp`] with an explicit [`DesktopHostBridge`].
     pub fn new_runtime_app_with_bridge(
         app: A,
         options: DesktopPreviewOptions,
@@ -241,7 +246,7 @@ impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
     }
 }
 
-/// Type alias for hosting a [`ReactiveRuntimeApp`] in-process inside [`DesktopSession`] /
+/// Type alias for hosting a [`ReactiveRuntimeApp`] in-process inside [`crate::DesktopSession`] /
 /// [`DesktopWindowHost`] via [`RuntimeAppDesktopBridge`].
 pub type ReactiveSkiaApp = RuntimeAppDesktopBridge<ReactiveRuntimeApp>;
 

@@ -47,84 +47,138 @@ pub fn resolve_surface_token(surface_id: SurfaceId, token: SurfaceToken) -> Surf
 /// `nativeview-backend-skia-desktop` to optional module schemas.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DesktopHostEvent {
+    /// Direct-First service push event delivered to an app's direct host callback.
     DirectEvent {
+        /// Target host service identifier.
         service_id: HostServiceId,
+        /// Service-specific event discriminant.
         event_id: u32,
+        /// Service-specific event flags bitmask.
         flags: u32,
+        /// Encoded binary event payload bytes.
         payload: Vec<u8>,
+        /// Optional OS reduced-motion preference override carried alongside theme/system events.
         reduce_animations: Option<bool>,
     },
+    /// Batch of OS window lifecycle events (focus, resize, close, state transitions).
     WindowLifecycle(Vec<WindowLifecycleEvent>),
 }
 
 /// Surface role classification carried by [`SurfaceOpenRequest`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopSurfaceRole {
+    /// Standard top-level decorated or borderless window.
     Standard,
+    /// Anchor-positioned transient flyout/popover surface.
     AnchoredFlyout,
+    /// Auxiliary floating utility panel.
     FloatingPanel,
+    /// Picture-in-picture always-on-top media surface.
     PictureInPicture,
+    /// Custom or module-defined surface role.
     Other,
 }
 
 /// Module-free surface open specification consumed by [`crate::window::DesktopWindowHost`].
 #[derive(Debug, Clone)]
 pub struct SurfaceOpenRequest {
+    /// Logical app-defined route or surface template key.
     pub surface_key: String,
+    /// Initial serialized properties passed to the mounted surface.
     pub initial_props: Vec<u8>,
+    /// Visual and behavioral role of the requested surface.
     pub role: DesktopSurfaceRole,
+    /// Preferred flyout sizing strategy (fixed vs content-measured).
     pub sizing: FlyoutSizing,
+    /// Dismissal rules (click-outside, Escape, manual).
     pub dismiss: DismissPolicy,
+    /// Window surface material / vibrancy hint.
     pub material: SurfaceMaterial,
+    /// Whether the surface follows the user across macOS Spaces / virtual desktops.
     pub follow_active_space: bool,
+    /// Initial logical window bounds.
     pub initial_bounds: WindowRect,
+    /// Optional minimum logical `(width, height)` constraint.
     pub min_size: Option<(f32, f32)>,
+    /// Optional maximum logical `(width, height)` constraint.
     pub max_size: Option<(f32, f32)>,
 }
 
 /// Module-free window/scene lifecycle command routed through [`HostWakeEvent::SceneCommand`].
 #[derive(Debug, Clone)]
 pub enum DesktopSceneCommand {
+    /// Updates the application's OS dock/taskbar presence policy.
     SetPresence(AppPresence),
+    /// Requests orderly shutdown of the desktop event loop.
     RequestAppQuit,
+    /// Opens a new OS window or flyout surface.
     OpenSurface {
+        /// Assigned [`SurfaceId`] for the new surface.
         surface_id: SurfaceId,
+        /// Surface role, sizing, material, and initial mount props.
         spec: SurfaceOpenRequest,
+        /// Presentation descriptor (primary, secondary, modal, flyout).
         presentation: SurfacePresentation,
+        /// Pre-computed initial logical window rectangle.
         computed_bounds: WindowRect,
     },
+    /// Shows or wakes a previously hibernated or hidden surface.
     ShowSurface {
+        /// Target [`SurfaceId`] to reveal.
         surface_id: SurfaceId,
+        /// Updated surface open specification.
         spec: SurfaceOpenRequest,
+        /// Optional updated logical bounds to apply before showing.
         computed_bounds: Option<WindowRect>,
     },
+    /// Hides a surface and releases its GPU swapchain while preserving session state.
     HibernateSurface {
+        /// Target [`SurfaceId`] to hibernate.
         surface_id: SurfaceId,
     },
+    /// Closes one or more surfaces (including any dependent modal/child surfaces).
     CloseSurface {
+        /// Surfaces to tear down.
         closed_ids: Vec<SurfaceId>,
     },
+    /// Brings `surface_id` to front and focuses its OS window.
     FocusSurface {
+        /// Target [`SurfaceId`] to focus.
         surface_id: SurfaceId,
     },
+    /// Updates the native title-bar text of `surface_id`.
     SetTitle {
+        /// Target [`SurfaceId`].
         surface_id: SurfaceId,
+        /// New window title string.
         title: String,
     },
+    /// Moves and/or resizes `surface_id` to `bounds` in logical coordinates.
     SetBounds {
+        /// Target [`SurfaceId`].
         surface_id: SurfaceId,
+        /// New logical window rectangle.
         bounds: WindowRect,
     },
+    /// Transitions `surface_id` to `state` (normal, minimized, maximized, fullscreen, hibernated).
     SetSceneState {
+        /// Target [`SurfaceId`].
         surface_id: SurfaceId,
+        /// Target window state.
         state: WindowState,
     },
+    /// Repositions an anchored flyout surface to updated logical `bounds`.
     ReanchorFlyout {
+        /// Target flyout [`SurfaceId`].
         surface_id: SurfaceId,
+        /// Updated logical anchor rectangle.
         bounds: WindowRect,
     },
+    /// Resolves a pending close-request veto decision from the app.
     RespondCloseRequest {
+        /// Whether the app approved closing the surface(s).
         allow: bool,
+        /// Surfaces to close when `allow` is `true`.
         closed_ids: Vec<SurfaceId>,
     },
 }
@@ -132,9 +186,13 @@ pub enum DesktopSceneCommand {
 /// OS close-button disposition returned by [`DesktopHostBridge::request_os_close`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopCloseAction {
+    /// Closing is blocked by an active modal child surface; focus the returned blocker instead.
     BlockedByModal(SurfaceId),
+    /// Hide and hibernate the surface instead of destroying it.
     Hibernate,
+    /// Emit a close request to the app / tear down the surface.
     CloseRequested,
+    /// Ignore the OS close button press.
     Ignore,
 }
 
@@ -145,8 +203,10 @@ pub enum DesktopCloseAction {
 /// while preserving zero-overhead Direct-FFI, component plugin registration, accessibility,
 /// multi-window scene coordination, and theme/DPI isolation.
 pub trait DesktopHostBridge: Send + Sync {
+    /// Returns the shared [`CoreHostServices`] backing `NV_IFACE_HOST = 5` and wake latches.
     fn core_services(&self) -> &Arc<CoreHostServices>;
 
+    /// Wires `proxy` into [`CoreHostServices`] wake and debug-overlay sinks.
     fn attach_event_loop_proxy(&self, proxy: EventLoopProxy<HostWakeEvent>) {
         let core = self.core_services();
         let wake_proxy = proxy.clone();
@@ -159,6 +219,7 @@ pub trait DesktopHostBridge: Send + Sync {
         }));
     }
 
+    /// Clears any coalesced wake flag associated with external camera/video frame delivery.
     fn clear_external_frame_wake(&self) {}
 
     /// Registers optional Skia table systems and frame hooks on every newly created backend.
@@ -201,10 +262,12 @@ pub trait DesktopHostBridge: Send + Sync {
 
     // --- Window / Scene lifecycle coordination ---
 
+    /// Returns the requested OS app presence mode (standard, accessory, adaptive).
     fn requested_presence(&self) -> AppPresence {
         AppPresence::Standard
     }
 
+    /// Registers the initial primary or headless surface with the bridge's window coordinator.
     fn register_initial_surface(
         &self,
         _surface_id: SurfaceId,
@@ -214,32 +277,41 @@ pub trait DesktopHostBridge: Send + Sync {
     ) {
     }
 
+    /// Evaluates what action to take when the user clicks the OS close button on `surface_id`.
     fn request_os_close(&self, _surface_id: SurfaceId) -> DesktopCloseAction {
         DesktopCloseAction::CloseRequested
     }
 
+    /// Returns `true` when `surface_id` has an active pending close request awaiting app approval.
     fn is_close_pending(&self, _surface_id: SurfaceId) -> bool {
         true
     }
 
+    /// Records the app's approval or veto for a pending close request on `surface_id`.
     fn respond_close_request(&self, _surface_id: SurfaceId, _allow: bool) {}
 
+    /// Notifies the bridge that the OS window backing `surface_id` has been closed.
     fn on_os_surface_closed(&self, _surface_id: SurfaceId) {}
 
+    /// Notifies the bridge of a focus change on `surface_id`; returns `Err(blocker)` if modal-blocked.
     fn on_os_surface_focused(&self, _surface_id: SurfaceId, _focused: bool) -> Result<(), SurfaceId> {
         Ok(())
     }
 
+    /// Notifies the bridge that `surface_id`'s logical bounds or scale factor changed.
     fn on_os_surface_bounds_changed(&self, _surface_id: SurfaceId, _bounds: WindowRect, _scale: f32) {}
 
+    /// Returns the last tracked logical bounds for `surface_id`, if known.
     fn window_bounds(&self, _surface_id: SurfaceId) -> Option<WindowRect> {
         None
     }
 
+    /// Returns the modal child surface blocking interaction on `surface_id`, if any.
     fn active_modal_blocker(&self, _surface_id: SurfaceId) -> Option<SurfaceId> {
         None
     }
 
+    /// Evaluates transient flyout dismissal on `Escape` or outside pointer press.
     fn handle_transient_dismiss(
         &self,
         _surface_id: SurfaceId,
@@ -249,6 +321,7 @@ pub trait DesktopHostBridge: Send + Sync {
         None
     }
 
+    /// Computes updated anchor bounds for a content-sized flyout given intrinsic `(width, height)`.
     fn compute_flyout_bounds_for_size(
         &self,
         _surface_id: SurfaceId,
@@ -258,40 +331,51 @@ pub trait DesktopHostBridge: Send + Sync {
         None
     }
 
+    /// Returns `true` if the event loop should exit once the last OS window closes.
     fn should_exit_on_last_window_closed(&self) -> bool {
         true
     }
 
+    /// Returns `true` if an explicit application quit has been requested.
     fn quit_requested(&self) -> bool {
         false
     }
 
+    /// Applies platform-specific window styling/level polish to a newly spawned flyout `window`.
     fn apply_flyout_window_polish(&self, _window: &Window, _spec: &SurfaceOpenRequest, _bounds: WindowRect) {}
 
+    /// Repositions an existing flyout `window` to `bounds`, returning `true` if handled natively.
     fn reposition_flyout_window(&self, _window: &Window, _bounds: WindowRect) -> bool {
         false
     }
 
     // --- Theme & per-surface DPI scale isolation ---
 
+    /// Builds a [`DesktopHostEvent`] representing the current global OS theme, if available.
     fn current_global_theme_event(&self) -> Option<DesktopHostEvent> {
         None
     }
 
+    /// Publishes the current global OS theme directly to active Direct-First listeners.
     fn publish_global_theme_direct(&self) {}
 
+    /// Updates cached global theme state from a `winit` theme change, returning `true` if changed.
     fn update_global_theme_from_winit(&self, _theme: WinitTheme) -> bool {
         false
     }
 
+    /// Re-queries OS theme settings on window focus (e.g. reduced motion/contrast), returning `true` if changed.
     fn refresh_os_theme_on_focus(&self) -> bool {
         false
     }
 
+    /// Records the display HiDPI `scale_factor` associated with `surface_id`.
     fn register_surface_scale(&self, _surface_id: SurfaceId, _scale_factor: f32) {}
 
+    /// Removes per-surface HiDPI scale tracking when `surface_id` closes.
     fn remove_surface_scale(&self, _surface_id: SurfaceId) {}
 
+    /// Publishes and returns a theme/scale event scoped to `surface_id` and `token`.
     fn publish_theme_for_surface(
         &self,
         _surface_id: SurfaceId,
@@ -301,6 +385,7 @@ pub trait DesktopHostBridge: Send + Sync {
         None
     }
 
+    /// Updates `surface_id`'s tracked scale factor and returns a scoped theme/scale event if needed.
     fn update_scale_factor_for_surface(
         &self,
         _surface_id: SurfaceId,
@@ -312,22 +397,27 @@ pub trait DesktopHostBridge: Send + Sync {
 
     // --- Convenience delegations onto `CoreHostServices` ---
 
+    /// Allocates a new owner-scoped [`SlotHostBinding`] from [`Self::core_services`].
     fn new_slot_binding(&self) -> Arc<SlotHostBinding> {
         self.core_services().new_slot_binding()
     }
 
+    /// Triggers a coalesced frame-wake signal on [`Self::core_services`].
     fn request_frame_wake(&self) {
         self.core_services().request_frame_wake();
     }
 
+    /// Atomically consumes the coalesced app-wake latch from [`Self::core_services`].
     fn take_pending_app_wake(&self) -> bool {
         self.core_services().take_pending_app_wake()
     }
 
+    /// Drains broadcast host events into `builder`, returning the number drained.
     fn drain_broadcasts_into(&self, builder: &mut NvHostEventBatchBuilder) -> usize {
         self.core_services().drain_broadcasts_into(builder)
     }
 
+    /// Drains owner-scoped host completions/events for `owner_tag` into `builder`.
     fn drain_batch_for_owner_into(
         &self,
         owner_tag: u64,
@@ -337,6 +427,7 @@ pub trait DesktopHostBridge: Send + Sync {
             .drain_batch_for_owner_into(owner_tag, builder)
     }
 
+    /// Discards any pending async host completions tagged for `owner_tag`.
     fn discard_pending_for_owner(&self, owner_tag: u64) -> usize {
         self.core_services().discard_pending_for_owner(owner_tag)
     }
@@ -350,6 +441,7 @@ pub struct MinimalDesktopHostBridge {
 }
 
 impl MinimalDesktopHostBridge {
+    /// Creates a new [`MinimalDesktopHostBridge`] with a fresh [`CoreHostServices`].
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             core: CoreHostServices::new(),
@@ -357,6 +449,7 @@ impl MinimalDesktopHostBridge {
         })
     }
 
+    /// Creates a [`MinimalDesktopHostBridge`] wrapping an existing [`CoreHostServices`] instance.
     pub fn with_core(core: Arc<CoreHostServices>) -> Arc<Self> {
         Arc::new(Self {
             core,

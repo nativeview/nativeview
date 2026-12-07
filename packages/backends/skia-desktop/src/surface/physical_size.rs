@@ -17,12 +17,18 @@ pub const SCALE_RECONCILE_GRACE_REDRAWS: u8 = 1;
 /// Pending logical-viewport reconcile after a scale change with an unchanged physical extent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScaleReconcile {
+    /// No deferred logical-viewport reconciliation is pending.
     #[default]
     Idle,
-    Pending { grace_redraws: u8 },
+    /// Waiting `grace_redraws` redraws before reconciling logical extent against physical pixels.
+    Pending {
+        /// Remaining grace redraws before reconciling.
+        grace_redraws: u8,
+    },
 }
 
 impl ScaleReconcile {
+    /// Returns a [`Self::Pending`] state armed with [`SCALE_RECONCILE_GRACE_REDRAWS`].
     #[inline]
     pub const fn armed() -> Self {
         Self::Pending {
@@ -30,6 +36,7 @@ impl ScaleReconcile {
         }
     }
 
+    /// Returns `true` when a deferred scale reconciliation is pending.
     #[inline]
     pub const fn is_pending(self) -> bool {
         matches!(self, Self::Pending { .. })

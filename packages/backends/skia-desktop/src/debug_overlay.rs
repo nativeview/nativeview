@@ -14,33 +14,55 @@ use super::DesktopApp;
 
 /// Pluggable per-session post-scene visual debug overlay controller.
 pub trait DebugOverlayHost: Send {
+    /// Returns the active overlay flag bitmask (`0` when disabled).
     fn flags_bits(&self) -> u8;
+    /// Returns `true` when any debug overlay flag is enabled.
     fn is_enabled(&self) -> bool {
         self.flags_bits() != 0
     }
+    /// Returns `true` when interactive node-picking mode is active.
     fn is_pick_mode(&self) -> bool;
+    /// Returns `true` if `(key, code, modifiers)` matches this overlay's toggle shortcut.
     fn is_shortcut(&self, key: &str, code: &str, modifiers: EventFlags) -> bool;
+    /// Sets overlay flags and updates backend inspection state against `store`.
     fn set_flags_bits(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore, bits: u8);
+    /// Sets overlay flags without requiring an active `NodeStore`.
     fn set_flags_bits_no_store(&mut self, backend: &mut ShellSkiaBackend, bits: u8);
+    /// Toggles the overlay between disabled and its default enabled flags, returning the new bits.
     fn flip_enabled(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore) -> u8;
+    /// Clears transient overlay state (e.g. after a keyframe reset or reload).
     fn reset(&mut self);
+    /// Records committed store changes for paint-flash or mutation-heatmap overlays.
     fn record_commit(&mut self, backend: &ShellSkiaBackend, store: &NodeStore, changes: &ChangeSet);
+    /// Updates the hovered node under logical `(x, y)` during pick mode.
     fn hover_at(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore, x: f32, y: f32) -> Option<NodeId>;
+    /// Returns the currently hovered node in pick mode, if any.
     fn hovered_node(&self) -> Option<NodeId>;
+    /// Pins the node under logical `(x, y)` and exits pick mode.
     fn pin_at(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore, x: f32, y: f32) -> Option<NodeId>;
+    /// Handles `Escape` (exiting pick mode or clearing a pinned node); returns `true` if consumed.
     fn handle_escape(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore) -> bool;
+    /// Clears transient hover highlight; returns `true` if the hover target changed.
     fn clear_hover(&mut self) -> bool;
+    /// Clears any currently pinned node selection.
     fn clear_pin(&mut self);
+    /// Programmatically selects or clears the inspected node.
     fn set_selected_node(&mut self, id: Option<NodeId>);
+    /// Returns `true` while animated overlay flashes require another frame tick.
     fn needs_next_frame(&self) -> bool {
         false
     }
+    /// Advances time-based overlay animations, returning `true` if visuals changed.
     fn advance_frame(&mut self) -> bool {
         false
     }
+    /// Prepares cached overlay draw geometry for the current frame given `last_record_us`.
     fn prepare_overlays(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore, last_record_us: u64);
+    /// Returns the [`PaintLayer`] to composite after the scene, or `None` when inactive.
     fn overlay_layer(&self) -> Option<&dyn PaintLayer>;
+    /// Downcast hook for shell-specific overlay inspection.
     fn as_any(&self) -> &dyn Any;
+    /// Mutable downcast hook for shell-specific overlay mutation.
     fn as_any_mut(&mut self) -> &mut dyn Any;
 }
 

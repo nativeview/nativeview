@@ -326,6 +326,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         sw.request_redraw();
     }
 
+    /// Drains and applies queued remote frames for all open windows and headless surfaces.
     pub fn process_pending_remote_frames(&mut self) {
         let _ = self.drain_host_service_batches();
         if self.windows.is_empty() && self.headless_surfaces.is_empty() {

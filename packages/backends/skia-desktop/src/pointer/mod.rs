@@ -30,9 +30,13 @@ use crate::{DesktopApp, DesktopHostError};
 /// winit's touch phases, as the core pointer stage sees them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TouchPhase {
+    /// Touch contact began on the surface.
     Started,
+    /// Touch contact moved across the surface.
     Moved,
+    /// Touch contact lifted normally.
     Ended,
+    /// Touch contact was cancelled by the OS or gesture takeover.
     Cancelled,
 }
 
@@ -231,6 +235,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         res
     }
 
+    /// Updates hover/drag/capture state at logical `(x, y)` using the session's last modifier state.
     pub fn handle_pointer_move_logical(&mut self, x: f32, y: f32) -> Result<bool, DesktopHostError> {
         let mods = self.modifiers;
         self.handle_pointer_move_logical_with_mods(x, y, mods)

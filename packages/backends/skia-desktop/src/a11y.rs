@@ -25,6 +25,7 @@ pub use nativeview_tables::a11y_action::{A11yAction, ResolvedA11yAction};
 /// Outcome of delivering an asynchronous OS accessibility event to an [`A11yWindowAdapter`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum A11yEventOutcome {
+    /// Event required no host action.
     None,
     /// Assistive technology connected and initial tree was pushed.
     Activated,
@@ -37,9 +38,13 @@ pub enum A11yEventOutcome {
 /// Per-window OS accessibility adapter owned by [`SurfaceWindow`] (dropped strictly before
 /// `winit::Window` per `[INV:gpu-context-loss-drop-order]`).
 pub trait A11yWindowAdapter {
+    /// Forwards a `winit` [`WindowEvent`] to the underlying OS accessibility adapter.
     fn process_window_event(&mut self, window: &Window, event: &WindowEvent);
+    /// Returns `true` when an OS assistive technology client is actively attached.
     fn is_active(&self) -> bool;
+    /// Advances the adapter's store epoch (e.g. after a keyframe reset or hot reload).
     fn advance_epoch(&mut self);
+    /// Pushes incremental (or forced geometry/scroll) semantic tree updates to the OS adapter.
     #[allow(clippy::too_many_arguments)]
     fn sync_incremental(
         &mut self,
@@ -51,6 +56,7 @@ pub trait A11yWindowAdapter {
         dirty_nodes: &[NodeId],
         force_geometry_or_scroll: bool,
     );
+    /// Handles an asynchronous adapter payload delivered through the event loop proxy.
     fn handle_event(
         &mut self,
         payload: Box<dyn Any + Send>,
@@ -142,6 +148,7 @@ pub fn is_a11y_target_reachable(
 }
 
 impl<A: DesktopApp> DesktopSession<A> {
+    /// Marks `id` for incremental accessibility tree synchronization on the next sync pass.
     #[inline]
     pub fn mark_a11y_dirty(&mut self, id: NodeId) {
         if !self.a11y_dirty_nodes.contains(&id) {
@@ -149,6 +156,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
     }
 
+    /// Returns `true` when accessibility state has unsynced wire frames, dirty nodes, or a pending full sync.
     #[inline]
     pub fn has_pending_a11y_dirty(&self) -> bool {
         self.a11y_needs_full_sync
@@ -156,6 +164,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             || self.replica.last_changes().frame != self.a11y_synced_wire_frame
     }
 
+    /// Returns the number of queued dirty node IDs awaiting accessibility synchronization.
     #[inline]
     pub fn a11y_dirty_nodes_len(&self) -> usize {
         self.a11y_dirty_nodes.len()

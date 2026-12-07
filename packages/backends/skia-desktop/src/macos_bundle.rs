@@ -7,10 +7,15 @@ use nativeview_interop::AppPresence;
 /// Launch defaults discovered when running inside a `<Name>.app/Contents/MacOS/<exe>` bundle.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct BundleDefaults {
+    /// Discovered path to `Contents/Frameworks/libnv_app.dylib`, if present.
     pub dylib_path: Option<PathBuf>,
+    /// Display name from `CFBundleDisplayName` or `CFBundleName`.
     pub title: Option<String>,
+    /// Requested app presence parsed from `NvPresence`.
     pub presence: Option<AppPresence>,
+    /// Default logical window width from `NvWindowWidth`.
     pub width: Option<f32>,
+    /// Default logical window height from `NvWindowHeight`.
     pub height: Option<f32>,
 }
 

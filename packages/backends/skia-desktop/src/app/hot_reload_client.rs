@@ -30,6 +30,7 @@ pub struct HotReloadClient {
 }
 
 impl HotReloadClient {
+    /// Spawns a background WebSocket client connecting to `ws_url` and invoking `on_wake` on incoming patches.
     pub fn spawn<F>(ws_url: String, on_wake: F) -> Self
     where
         F: Fn() + Send + 'static,
@@ -54,6 +55,7 @@ impl HotReloadClient {
         }
     }
 
+    /// Drains all buffered incoming [`HotPatchMsg`] frames without blocking.
     #[inline]
     pub fn try_drain(&self) -> Vec<HotPatchMsg> {
         self.inner.try_drain()
@@ -65,6 +67,7 @@ impl HotReloadClient {
         msg.to_bytes().is_ok_and(|b| self.inner.send_binary(b))
     }
 
+    /// Returns the underlying `crossbeam_channel::Receiver` of decoded hot-patch messages.
     pub fn receiver(&self) -> &Receiver<HotPatchMsg> {
         self.inner.receiver()
     }

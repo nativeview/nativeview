@@ -74,6 +74,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         Ok(telemetry)
     }
 
+    /// Returns `true` when this session's store contains an active live external-texture plugin node.
     pub fn has_external_texture_ops(&self) -> bool {
         let (_, reg) = self.replica.backend().scene_paint_parts();
         let store = self.replica.store();
@@ -280,6 +281,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         surface.copy_to_pixel_buffer(target)
     }
 
+    /// Rasterizes the current retained scene into the lazy offscreen [`PixelBuffer`] if enabled.
     pub fn rasterize_current(&mut self) {
         if self.offscreen_mode != OffscreenMode::Lazy {
             return;

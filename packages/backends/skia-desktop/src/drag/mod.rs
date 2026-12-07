@@ -1,6 +1,6 @@
 //! Internal drag-and-drop (`DragStart`..=`Drop`, 4px slop, `:active` cancellation, ghost pill
-//! overlay, `Escape`/blur abort) and shared [`DragSession`] state for [`DesktopSession`].
-//! External OS file drop handling lives in [`crate::drag_os`].
+//! overlay, `Escape`/blur abort) and shared `DragSession` state for [`DesktopSession`].
+//! External OS file drop handling lives in the internal `drag::os` submodule.
 
 use std::path::PathBuf;
 

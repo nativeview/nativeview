@@ -1,7 +1,89 @@
-#![cfg_attr(doctest, doc = include_str!("../README.md"))]
-//! Reusable, module-free Skia desktop windowing, GPU swapchain presentation, input/IME/scroll/drag
-//! routing, 2-tier WebSocket hot reload, and Frame-0 persistence runtime (`winit` +
-//! `nativeview-backend-skia`).
+//! Reusable, module-free Skia desktop windowing and runtime host (`winit` +
+//! `nativeview-backend-skia`) for Native View Engine.
+//!
+//! `nativeview-backend-skia-desktop` provides the cross-platform desktop runner powering both
+//! standalone embedded Rust apps (`ReactiveSkiaApp` / [`run_reactive_app`]) and hot-swappable
+//! `cdylib` / paired remote shells ([`DesktopWindowHost`]):
+//!
+//! - **Multi-window GPU & CPU presentation**: Direct hardware swapchains (`skia-metal`,
+//!   `skia-vulkan`, `skia-d3d`) with bounded GPU context-loss recovery and automatic `IOSurface` /
+//!   `softbuffer` CPU fallback.
+//! - **Unified input, IME, scroll physics & drag-and-drop**: Full pointer capture, keyboard/Tab
+//!   focus traversal, smooth-wheel/momentum scroll chaining, and internal/OS drag-and-drop.
+//! - **2-tier WebSocket hot reload & Frame-0 persistence**: Sub-millisecond template patching,
+//!   state-preserving `cdylib` hot swap ([`HotAppSlot`]), and `frame0.nv02` instant boot snapshots.
+//! - **Strictly module-free seams**: Optional OS capabilities (accessibility, clipboard, visual
+//!   inspector, Yoga layout, native plugins) plug in via [`DesktopHostBridge`].
+//!
+//! Most applications depend on the [`nativeview`](https://crates.io/crates/nativeview) umbrella
+//! crate or run via `cargo nv dev`.
+//!
+//! ![Backends Pipeline](https://nativeview.org/assets/docs/backends-pipeline.svg)
+//!
+//! ## Quick Start
+//!
+//! Drive an in-process [`ReactiveSkiaApp`] headlessly through [`DesktopSession`] (no OS window
+//! required — ideal for tests, screenshots, and CI):
+//!
+//! ```rust
+//! use nativeview_abi::{ColorRgba, SurfaceId};
+//! use nativeview_backend_skia_desktop::{DesktopSession, ReactiveSkiaApp};
+//! use nativeview_engine::Viewport;
+//! use nativeview_view::{Node, Text};
+//!
+//! let app = ReactiveSkiaApp::from_reactive_view(SurfaceId::ROOT, || {
+//!     Node::new().child(Text("Hello from Skia Desktop"))
+//! });
+//!
+//! let mut session = DesktopSession::new(
+//!     app,
+//!     SurfaceId::ROOT,
+//!     Viewport { width: 320.0, height: 180.0, scale_factor: 1.0 },
+//!     ColorRgba::rgb(15, 23, 42),
+//!     false,
+//! );
+//! let pixels = session.render_and_rasterize().expect("render frame");
+//! assert_eq!((pixels.width(), pixels.height()), (320, 180));
+//! ```
+//!
+//! Or open a live desktop window with a single call:
+//!
+//! ```rust,no_run
+//! use nativeview_backend_skia_desktop::{run_reactive_app, DesktopPreviewOptions};
+//! use nativeview_view::{Node, Text};
+//!
+//! run_reactive_app(DesktopPreviewOptions::default(), || {
+//!     Node::new().child(Text("Hello Native View Engine"))
+//! })
+//! .expect("run desktop window");
+//! ```
+//!
+//! ## Feature Flags
+//!
+//! | Feature | Enables | Platforms |
+//! | :--- | :--- | :--- |
+//! | `skia-metal` | Apple Metal hardware GPU swapchains via `nativeview-backend-skia/skia-metal` | macOS, iOS |
+//! | `skia-vulkan` | Vulkan hardware GPU swapchains via `nativeview-backend-skia/skia-vulkan` | Linux, Android, Windows |
+//! | `skia-d3d` | Direct3D 12 + DXGI hardware GPU swapchains via `nativeview-backend-skia/skia-d3d` | Windows |
+//!
+//! ## Key Modules
+//!
+//! - [`session`]: Window-independent [`DesktopSession`] controller, Frame-0 pre-warming, and
+//!   offscreen/swapchain presentation.
+//! - [`host`]: Live multi-window [`DesktopWindowHost`], [`SurfaceWindow`], [`DesktopHostBridge`],
+//!   and [`CoreHostServices`].
+//! - [`app`]: [`HotAppSlot`] (`cdylib` hot-swap), [`HotReloadClient`] (WebSocket), and
+//!   [`RuntimeAppDesktopBridge`] / [`ReactiveSkiaApp`].
+//! - [`surface`]: HiDPI [`physical_size`] reconciliation, [`recovery`] circuit breaker, and
+//!   per-window vsync pacing ([`VsyncPacerFactory`]).
+//! - [`mod@pointer`], [`key`], [`input`], [`scroll`], [`drag`]: Input, IME, focus, scroll physics,
+//!   and drag-and-drop dispatch.
+//! - [`a11y`], [`debug_overlay`], [`text_exchange`], [`macos_bundle`]: Module-free host seams.
+
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![doc(html_logo_url = "https://nativeview.org/assets/docs/logo.svg")]
+#![doc(html_favicon_url = "https://nativeview.org/assets/docs/favicon.svg")]
+#![warn(missing_docs)]
 
 pub mod a11y;
 pub mod app;
@@ -71,20 +153,33 @@ pub use surface::vsync::VsyncPacerFactory;
 pub use text_exchange::{default_text_exchange, InMemoryTextExchange, TextExchange};
 pub use window::DesktopWindowHost;
 
+/// Default local `nv dev` hot-reload WebSocket endpoint.
 pub const DEFAULT_WS_URL: &str = "ws://127.0.0.1:8089";
 
+/// Errors returned while loading apps, initializing windows/surfaces, hot-reloading, or pairing.
 #[derive(Debug)]
 pub enum DesktopHostError {
+    /// Dynamic `cdylib` app loader failure.
     Loader(LoaderError),
+    /// Underlying Skia/layout backend error.
     Backend(BackendError),
+    /// Frame-0 `frame0.nv02` pre-warm cache miss or validation error.
     Frame0(Frame0Miss),
+    /// Snapshot persistence error.
     Persistence(PersistenceError),
+    /// Filesystem or OS I/O error.
     Io(std::io::Error),
+    /// Remote `nv pair` connection or handshake failure.
     Pairing(String),
+    /// `winit` event loop initialization or execution error.
     EventLoop(String),
+    /// Native OS window creation or management error.
     Window(String),
+    /// GPU swapchain or CPU presentation surface error.
     Surface(String),
+    /// Tier-1 or Tier-2 hot-reload error.
     Reload(String),
+    /// Layout engine construction or feature-availability error.
     Layout(String),
 }
 
@@ -141,12 +236,15 @@ impl From<std::io::Error> for DesktopHostError {
 /// Pluggable layout engine selected by `--layout <taffy|yoga>`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LayoutEngineChoice {
+    /// Built-in pure-Rust Taffy CSS Flexbox/Grid engine (always available).
     #[default]
     Taffy,
+    /// Optional Yoga layout engine supplied by a shell compiled with `--features yoga`.
     Yoga,
 }
 
 impl LayoutEngineChoice {
+    /// Parses a CLI `--layout` string (`"taffy"` or `"yoga"`, case-insensitive).
     pub fn parse(raw: &str) -> Result<Self, String> {
         let s = raw.trim();
         if s.eq_ignore_ascii_case("taffy") {
@@ -158,10 +256,12 @@ impl LayoutEngineChoice {
         }
     }
 
+    /// Builds a [`DynLayoutEngine`] without a shell bridge (supports [`Self::Taffy`]).
     pub fn build_layout_engine(self) -> Result<DynLayoutEngine, DesktopHostError> {
         self.build_layout_engine_with(None)
     }
 
+    /// Builds a [`DynLayoutEngine`], delegating [`Self::Yoga`] to `bridge` when provided.
     pub fn build_layout_engine_with(
         self,
         bridge: Option<&dyn DesktopHostBridge>,
@@ -181,19 +281,33 @@ impl LayoutEngineChoice {
 /// Configuration for the live desktop preview window and optional Frame-0 `frame0.nv02` cache.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DesktopPreviewOptions {
+    /// Initial native window title.
     pub title: String,
+    /// Initial logical window width in points.
     pub width: f32,
+    /// Initial logical window height in points.
     pub height: f32,
+    /// Initial logical-to-physical HiDPI scale factor.
     pub scale_factor: f32,
+    /// Background clear color painted behind the root scene.
     pub clear_color: ColorRgba,
+    /// Optional `nv dev` WebSocket URL for 2-tier live hot reload.
     pub ws_url: Option<String>,
+    /// Root surface identifier assigned to the primary window.
     pub surface_id: SurfaceId,
+    /// Whether to display the translucent developer status HUD banner.
     pub show_hud: bool,
+    /// Initial visual debug overlay flag bits (`0` = disabled).
     pub initial_debug_overlay_flags: u8,
+    /// Preferred GPU/CPU presentation backend.
     pub preferred_backend: GpuBackendKind,
+    /// Selected CSS layout engine ([`LayoutEngineChoice::Taffy`] or [`LayoutEngineChoice::Yoga`]).
     pub layout_engine: LayoutEngineChoice,
+    /// Whether hardware swapchains synchronize presentation to display VSync.
     pub vsync: bool,
+    /// Optional disk path to load/save a Frame-0 `frame0.nv02` warm-boot snapshot.
     pub frame0_path: Option<PathBuf>,
+    /// OS dock/taskbar presence policy (standard, accessory, adaptive).
     pub presence: AppPresence,
 }
 
@@ -220,8 +334,11 @@ impl Default for DesktopPreviewOptions {
 
 /// Runtime interface for an NV app hosted inside [`DesktopSession`].
 pub trait DesktopApp {
+    /// Returns the monotonic generation counter (incremented on hot patches or `cdylib` reloads).
     fn generation(&self) -> u64;
+    /// Renders `frame_id` and returns the encoded `NV02` wire frame bytes (empty if clean).
     fn render(&mut self, frame_id: FrameId) -> &[u8];
+    /// Dispatches a validated input event batch to the app, returning `true` if state changed.
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool;
     /// Takes the close request of the last [`Self::dispatch_events`] (an unconsumed `Escape` /
     /// `GoBack` key down); [`DesktopSession`] routes it (`[INV:close-request-single-path]`).
@@ -241,16 +358,19 @@ pub trait DesktopApp {
     }
     /// Forwards one binary `NV_HOT_PATCH` frame to the app's `NvDevApi::apply_hot_patch`.
     fn apply_hot_patch(&mut self, patch: &[u8]) -> bool;
+    /// Reloads the app from a freshly built `cdylib` at `new_dylib_path`, returning the new generation.
     fn reload(
         &mut self,
         new_dylib_path: &Path,
         surface_id: SurfaceId,
     ) -> Result<u64, DesktopHostError>;
 
+    /// Measures the surface's intrinsic size under `constraints` (for content-sized flyouts).
     fn measure_surface(&mut self, _constraints: NvSizeConstraints) -> Option<NvIntrinsicSize> {
         None
     }
 
+    /// Reloads this surface instance from an already-loaded shared [`nativeview_engine::NvAppModule`].
     fn reload_from_module(
         &mut self,
         _new_module: &nativeview_engine::NvAppModule,
@@ -258,62 +378,79 @@ pub trait DesktopApp {
         Ok(self.generation())
     }
 
+    /// Acknowledges that the most recently ingested frame has been presented to screen.
     fn ack_presented_frame(&mut self) {}
 
+    /// Returns `true` when the app exposes the `NV_IFACE_HOST = 5` host service interface.
     fn has_host_interface(&self) -> bool {
         false
     }
 
+    /// Returns `true` when the app exposes the Direct-First (`NV_IFACE_DIRECT_HOST = 6`) interface.
     fn has_direct_host_interface(&self) -> bool {
         false
     }
 
+    /// Binds or detaches [`CoreHostServices`] on this app instance.
     fn bind_host_services(&mut self, _services: Option<Arc<CoreHostServices>>) -> bool {
         false
     }
 
+    /// Dispatches a direct in-process [`DesktopHostEvent`] into the app.
     fn dispatch_host_event(&mut self, _event: &DesktopHostEvent) -> bool {
         false
     }
 
+    /// Dispatches a canonical `NvHostEventBatch` (`NVHB` v1) byte buffer into the app.
     fn dispatch_host_batch(&mut self, _batch: &[u8]) -> bool {
         false
     }
 
+    /// Drains queued Direct-First completions and push events, returning `true` if UI dirtied.
     fn drain_direct_host_events(&mut self) -> bool {
         false
     }
 
+    /// Returns this app instance's host-service owner tag (`0` when unbound).
     fn host_owner_tag(&self) -> u64 {
         0
     }
 
+    /// Returns this app instance's Direct-First [`nativeview_abi::SurfaceToken`].
     fn direct_surface_token(&self) -> nativeview_abi::SurfaceToken {
         nativeview_abi::SurfaceToken::NULL
     }
 
+    /// Installs a thread-safe wake callback invoked when background async work becomes ready.
     fn install_wake_callback(&mut self, _wake: Arc<dyn Fn() + Send + Sync>) {}
 
+    /// Polls pending background async work, returning `true` when state changed and needs re-render.
     fn poll_async_work(&mut self) -> bool {
         false
     }
 
+    /// Returns `true` when a paired remote session has buffered frames awaiting ingestion.
     fn has_pending_remote_frame(&self) -> bool {
         false
     }
 
+    /// Returns `true` when this app delivers queued remote wire frames instead of synchronous `render`.
     fn uses_queued_wire_frames(&self) -> bool {
         false
     }
 
+    /// Pops the next queued remote `(is_keyframe, wire_bytes)` frame, if any.
     fn take_queued_wire_frame(&mut self) -> Option<(bool, Vec<u8>)> {
         None
     }
 
+    /// Notifies a paired remote app that a queued wire frame was applied successfully.
     fn on_queued_wire_frame_applied(&mut self, _is_keyframe: bool) {}
 
+    /// Notifies a paired remote app that applying a queued wire frame failed (triggers resync).
     fn on_queued_wire_frame_error(&mut self) {}
 
+    /// Returns an optional HUD status banner describing remote pairing connectivity.
     fn remote_status_banner(&self) -> Option<String> {
         None
     }
