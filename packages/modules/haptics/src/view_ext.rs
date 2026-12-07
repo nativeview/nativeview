@@ -13,17 +13,17 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use nativeview_abi::{xxh64, InteractionEvent, NvDirectHostEnv, ValidatedEvent};
+use nativeview_abi::{xxh64, InteractionEvent, NvDirectHostEnv, ScrollEvent, ValidatedEvent};
 use nativeview_app::{try_use_direct_host, DirectHostHandle};
 use nativeview_engine::ext::input::{Disposition, InputInterceptor, InputPriority};
 use nativeview_store::{NodeId, Transaction};
-use nativeview_tables::tables::Interaction;
+use nativeview_tables::tables::{Interaction, Scroll};
 use nativeview_view::{
     table_cleanup, table_effect, IntoProp, LeafNode, Modifier, MountCx, Node, Prop,
     TypedEventModifier, ViewInputCtx,
 };
 
-use crate::press::{dispatch_haptic_event, HAPTICS_INPUT_KINDS};
+use crate::press::{dispatch_haptic_event, HAPTICS_INPUT_KINDS, HAPTICS_SCROLL_KINDS};
 use crate::table::{
     node_haptic_packed, pack_haptic_trigger, Haptic, HapticTrigger, PressHaptic, PressPhase,
 };
@@ -89,9 +89,10 @@ impl<'a> InputInterceptor<ViewInputCtx<'a>> for ViewHapticInterceptor {
 #[inline]
 fn ensure_view_haptic_interceptor(cx: &mut MountCx<'_>) {
     if let Some(host) = try_use_direct_host() {
-        cx.ensure_input_interceptor(
+        cx.ensure_input_interceptor_with_scroll_kinds(
             VIEW_HAPTIC_INTERCEPTOR_KEY,
             HAPTICS_INPUT_KINDS,
+            HAPTICS_SCROLL_KINDS,
             InputPriority::HIGH,
             move || Box::new(ViewHapticInterceptor::new(host)),
         );
@@ -146,6 +147,16 @@ impl Modifier for HapticModifier {
         if needs_pointer_down {
             TypedEventModifier::<Interaction> {
                 event: InteractionEvent::PointerDown,
+                listener: Rc::new(|_| {}),
+            }
+            .apply(cx, node);
+        }
+        // `HapticTrigger::Snap` needs `ScrollEvent::Snap` subscription so lazy hosts (Web
+        // `scrollsnapchange`, Skia desktop) emit snap settle events even without an explicit app
+        // `on_scroll_snap` handler.
+        if fixed_trigger == Some(HapticTrigger::Snap) {
+            TypedEventModifier::<Scroll> {
+                event: ScrollEvent::Snap,
                 listener: Rc::new(|_| {}),
             }
             .apply(cx, node);

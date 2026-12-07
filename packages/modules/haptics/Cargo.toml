@@ -53,7 +53,9 @@ harness = false
 [dev-dependencies]
 nativeview-haptics = { path = ".", features = ["native", "runtime", "view"] }
 nativeview-layout = { workspace = true }
+nativeview-physics = { workspace = true }
 nativeview-reactive = { workspace = true }
+nativeview-scroll-physics = { workspace = true }
 nativeview-test-support = { workspace = true }
 nativeview-view = { workspace = true, features = ["macros"] }
 

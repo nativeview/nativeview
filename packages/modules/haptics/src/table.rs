@@ -164,7 +164,7 @@ pub enum HapticTrigger {
     PressDown = 1,
     /// Long-press recognition (`InteractionEvent::ContextMenu`), packed in bits `16..24`.
     LongPress = 2,
-    /// Scroll-snap change (`scrollsnapchanging`; schema reserved now, firing in BACKLOG), bits `24..32`.
+    /// Scroll-snap settle (`ScrollEvent::Snap` / DOM `scrollsnapchange`), bits `24..32`.
     Snap = 3,
 }
 

@@ -81,7 +81,7 @@ pub mod view_ext;
 
 use std::sync::Mutex;
 
-pub use press::{dispatch_haptic_event, HAPTICS_INPUT_KINDS};
+pub use press::{dispatch_haptic_event, HAPTICS_INPUT_KINDS, HAPTICS_SCROLL_KINDS};
 #[cfg(feature = "runtime")]
 pub use press::{install_haptics_runtime, HapticPressInterceptor};
 pub use spec::{

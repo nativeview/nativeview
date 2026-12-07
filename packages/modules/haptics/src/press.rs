@@ -8,10 +8,11 @@
 //!   `HapticsBackend::prepare` for `PressActivate` / `LongPress` to pre-warm platform generators.
 //! - `Press`: fires `PressActivate` on the target node (never `LongPress`).
 //! - `ContextMenu`: fires `LongPress` on the target node (never `PressActivate`).
+//! - `ScrollEvent::Snap`: fires `Snap` on the target scroll container node.
 //! - `NvModStatus::Unsupported` is swallowed silently so non-haptic platforms stay noise-free.
 
-use nativeview_abi::{EventSet, InteractionEvent, NodeId, NvModStatus, ValidatedEvent};
-use nativeview_engine::ext::input::InputKinds;
+use nativeview_abi::{EventSet, InteractionEvent, NodeId, NvModStatus, ScrollEvent, ValidatedEvent};
+use nativeview_engine::ext::input::{InputKinds, ScrollKinds};
 use nativeview_engine::is_subtree_disabled;
 use nativeview_store::{NodeStore, MAX_TREE_DEPTH};
 use nativeview_tables::tables::Interaction;
@@ -26,6 +27,9 @@ pub const HAPTICS_INPUT_KINDS: InputKinds = EventSet::from_raw(
         | (1u32 << InteractionEvent::PointerDown as u32)
         | (1u32 << InteractionEvent::ContextMenu as u32),
 );
+
+/// Scroll event mask watched by declarative haptic interceptors: `Snap`.
+pub const HAPTICS_SCROLL_KINDS: ScrollKinds = EventSet::from_raw(1u32 << ScrollEvent::Snap as u32);
 
 /// Finds the nearest node (starting at `target`) carrying a non-zero `nv.haptic` row for
 /// `PointerDown`, stopping if an intervening ancestor owns a `Press` or `PointerDown` listener
@@ -68,9 +72,11 @@ pub fn dispatch_haptic_event<B: HapticsBackend + ?Sized>(
     ev: &ValidatedEvent<'_>,
     backend: &B,
 ) -> bool {
-    let Some(kind) = ev.interaction() else {
+    let interaction = ev.interaction();
+    let is_snap = interaction.is_none() && ev.scroll_event() == Some(ScrollEvent::Snap);
+    if interaction.is_none() && !is_snap {
         return false;
-    };
+    }
     let target = ev.node();
     if target.is_null() || !store.is_live(target) || !store.is_connected(target) {
         return false;
@@ -78,37 +84,46 @@ pub fn dispatch_haptic_event<B: HapticsBackend + ?Sized>(
     if is_subtree_disabled(store, target) {
         return false;
     }
-    let res: Result<(), NvModStatus> = match kind {
-        InteractionEvent::Press => {
-            let packed = node_haptic_packed(store, target);
-            let Some(style) = unpack_haptic_trigger(packed, HapticTrigger::PressActivate) else {
-                return false;
-            };
-            style.play_on(backend)
-        }
-        InteractionEvent::PointerDown => {
-            let packed = resolve_pointer_down_haptic(store, target);
-            if packed == 0 {
-                return false;
+    let res: Result<(), NvModStatus> = if is_snap {
+        let packed = node_haptic_packed(store, target);
+        let Some(style) = unpack_haptic_trigger(packed, HapticTrigger::Snap) else {
+            return false;
+        };
+        style.play_on(backend)
+    } else {
+        match interaction.expect("checked interaction.is_some()") {
+            InteractionEvent::Press => {
+                let packed = node_haptic_packed(store, target);
+                let Some(style) = unpack_haptic_trigger(packed, HapticTrigger::PressActivate) else {
+                    return false;
+                };
+                style.play_on(backend)
             }
-            if let Some(down_style) = unpack_haptic_trigger(packed, HapticTrigger::PressDown) {
-                down_style.play_on(backend)
-            } else if let Some(prep_style) = unpack_haptic_trigger(packed, HapticTrigger::PressActivate)
-                .or_else(|| unpack_haptic_trigger(packed, HapticTrigger::LongPress))
-            {
-                backend.prepare(prep_style.to_style())
-            } else {
-                return false;
+            InteractionEvent::PointerDown => {
+                let packed = resolve_pointer_down_haptic(store, target);
+                if packed == 0 {
+                    return false;
+                }
+                if let Some(down_style) = unpack_haptic_trigger(packed, HapticTrigger::PressDown) {
+                    down_style.play_on(backend)
+                } else if let Some(prep_style) =
+                    unpack_haptic_trigger(packed, HapticTrigger::PressActivate)
+                        .or_else(|| unpack_haptic_trigger(packed, HapticTrigger::LongPress))
+                {
+                    backend.prepare(prep_style.to_style())
+                } else {
+                    return false;
+                }
             }
+            InteractionEvent::ContextMenu => {
+                let packed = node_haptic_packed(store, target);
+                let Some(style) = unpack_haptic_trigger(packed, HapticTrigger::LongPress) else {
+                    return false;
+                };
+                style.play_on(backend)
+            }
+            _ => return false,
         }
-        InteractionEvent::ContextMenu => {
-            let packed = node_haptic_packed(store, target);
-            let Some(style) = unpack_haptic_trigger(packed, HapticTrigger::LongPress) else {
-                return false;
-            };
-            style.play_on(backend)
-        }
-        _ => return false,
     };
     match res {
         Ok(()) => true,
@@ -128,7 +143,7 @@ mod runtime_adapter {
     };
     use nv_runtime::{RuntimeError, RuntimeInputCtx, SurfaceRuntime};
 
-    use super::{dispatch_haptic_event, HAPTICS_INPUT_KINDS};
+    use super::{dispatch_haptic_event, HAPTICS_INPUT_KINDS, HAPTICS_SCROLL_KINDS};
     use crate::HapticsBackend;
 
     /// Pass-through [`InputInterceptor`] (X1) for [`SurfaceRuntime`] firing declarative `nv.haptic`
@@ -166,13 +181,14 @@ mod runtime_adapter {
     }
 
     /// Installs [`HapticPressInterceptor`] on `runtime` at [`InputPriority::HIGH`] for
-    /// `Press | PointerDown | ContextMenu`.
+    /// `Press | PointerDown | ContextMenu` and `ScrollEvent::Snap`.
     pub fn install_haptics_runtime<B: HapticsBackend + ?Sized + 'static>(
         runtime: &mut SurfaceRuntime,
         backend: Arc<B>,
     ) -> Result<InputHookId, RuntimeError> {
-        runtime.add_input_interceptor_with_priority(
+        runtime.add_input_interceptor_with_scroll_kinds(
             HAPTICS_INPUT_KINDS,
+            HAPTICS_SCROLL_KINDS,
             InputPriority::HIGH,
             Box::new(HapticPressInterceptor::new(backend)),
         )
