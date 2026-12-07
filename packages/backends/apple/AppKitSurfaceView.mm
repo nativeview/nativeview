@@ -3,6 +3,7 @@
 #import <nv/apple/component_host.h>
 #import <nv/apple/node_press.h>
 #import <nv/apple/mac_label_field.h>
+#import <nv/apple/text_core.h>
 
 #include <nv/generated/nv_tables.generated.h>
 
@@ -25,11 +26,17 @@ using nv::apple::NodeView;
 @property (nonatomic, assign) uint8_t nvOverscrollBehaviorY;
 @property (nonatomic, assign) float nvFadingEdgeLength;
 @property (nonatomic, assign) uint32_t nvBackgroundRgba;
+- (void)nvSetBackgroundRgba:(uint32_t)rgba wideColor:(const std::optional<nv::host::WideColor> &)wideColor;
 - (void)nvSyncFadingEdgeMask;
 @end
 
 @implementation NvMacScrollView {
-  NSColor *_nvBackgroundColor;
+  CGColorRef _nvBackgroundCGColor;
+  std::optional<nv::host::WideColor> _nvBackgroundWideColor;
+}
+
+- (void)dealloc {
+  if (_nvBackgroundCGColor != nullptr) CGColorRelease(_nvBackgroundCGColor);
 }
 
 - (BOOL)acceptsFirstResponder { return self.nvFocusable; }
@@ -42,7 +49,7 @@ using nv::apple::NodeView;
 }
 
 - (BOOL)wantsUpdateLayer { return YES; }
-- (void)updateLayer { [super updateLayer]; self.layer.backgroundColor = _nvBackgroundColor.CGColor; }
+- (void)updateLayer { [super updateLayer]; self.layer.backgroundColor = _nvBackgroundCGColor; }
 - (void)layout {
   [super layout];
   if (self.nvFadingEdgeLength > 0.0f) [self nvSyncFadingEdgeMask];
@@ -61,10 +68,28 @@ using nv::apple::NodeView;
       self.contentView.layer, self.nvScrollAxes, self.nvFadingEdgeLength, clip.size, clip.origin, doc);
 }
 - (void)setNvBackgroundRgba:(uint32_t)rgba {
-  if (_nvBackgroundRgba == rgba && ((rgba >> 24u) == 0u) == (_nvBackgroundColor == nil)) return;
+  [self nvSetBackgroundRgba:rgba wideColor:std::nullopt];
+}
+- (void)nvSetBackgroundRgba:(uint32_t)rgba wideColor:(const std::optional<nv::host::WideColor> &)wideColor {
+  if (_nvBackgroundRgba == rgba && _nvBackgroundWideColor == wideColor &&
+      ((!wideColor.has_value() && (rgba >> 24u) == 0u) == (_nvBackgroundCGColor == nullptr))) {
+    return;
+  }
   _nvBackgroundRgba = rgba;
-  _nvBackgroundColor = (rgba >> 24u) != 0u ? nv::apple::color_from_rgba(rgba) : nil;
-  self.layer.backgroundColor = _nvBackgroundColor.CGColor;
+  _nvBackgroundWideColor = wideColor;
+  if (_nvBackgroundCGColor != nullptr) {
+    CGColorRelease(_nvBackgroundCGColor);
+    _nvBackgroundCGColor = nullptr;
+  }
+  if (wideColor.has_value()) {
+    if (wideColor->is_visible()) {
+      _nvBackgroundCGColor = nv_apple_cgcolor_from_wide(
+          static_cast<uint8_t>(wideColor->space), wideColor->r, wideColor->g, wideColor->b, wideColor->a);
+    }
+  } else if ((rgba >> 24u) != 0u) {
+    _nvBackgroundCGColor = CGColorRetain(nv::apple::color_from_rgba(rgba).CGColor);
+  }
+  self.layer.backgroundColor = _nvBackgroundCGColor;
   [self setNeedsDisplay:YES];
 }
 
@@ -210,7 +235,7 @@ using nv::apple::NodeView;
       nvScroll.nvNodeId = node.node_id;
       nvScroll.nvFocusHost = self.nvHost;
       nvScroll.nvFocusable = node.semantics.focusable;
-      nvScroll.nvBackgroundRgba = node.style.background_rgba;
+      [nvScroll nvSetBackgroundRgba:node.style.background_rgba wideColor:node.style.background_wide_color];
       nvScroll.nvScrollAxes = node.scroll_axes;
       nvScroll.nvOverscrollBehaviorX = node.overscroll_behavior_x;
       nvScroll.nvOverscrollBehaviorY = node.overscroll_behavior_y;
@@ -251,7 +276,9 @@ using nv::apple::NodeView;
     _disabledNodes.erase(node.node_id);
   }
   const bool isOpaqueBlocker =
-      ((node.style.background_rgba >> 24u) & 0xFFu) > 0u || node.semantics.modal || node.semantics.disabled;
+      ((node.style.background_rgba >> 24u) & 0xFFu) > 0u ||
+      (node.style.background_wide_color.has_value() && node.style.background_wide_color->is_visible()) ||
+      node.semantics.modal || node.semantics.disabled;
   if (isOpaqueBlocker) {
     _opaqueBlockers.insert(node.node_id);
   } else {

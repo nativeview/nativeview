@@ -90,13 +90,8 @@ struct NvAppleAdapter {
   nv::apple::PreallocPoolHost prealloc;
 
   void ensure_containers() { top_layer.ensure([views nvHostRootView]); }
-  void resolve_clip_path(NodeView &v) const {
-    if (v.style.clip_path_res == 0u || resources == nil) return;
-    NSData *data = resources(v.style.clip_path_res, nv::host::kClipPathKind.value);
-    if (data != nil && data.length > 0u) {
-      v.style.clip_path = nv::host::decode_clip_path(
-          std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length));
-    }
+  void resolve_style_resources(NodeView &v, const NvTextParagraphView *para = nullptr) const {
+    nv::apple::resolve_node_style_resources(v, resources, para);
   }
   void note_parent_children_changed(uint32_t pid) {
     if (pid == 0u || tree == nullptr) return;
@@ -272,7 +267,7 @@ struct NvAppleAdapter {
                         bool from_mount = false) {
     const bool want_view = h.native_plugin != nullptr && h.native_plugin->needs_view_data();
     apple::NodeChrome chrome = apple::read_node_chrome(s, tables, index, want_view);
-    resolve_clip_path(chrome.view);
+    resolve_style_resources(chrome.view);
     const bool radius_changed = h.border_radius != chrome.view.style.border_radius;
     chrome_synced_nodes.insert(h.node_id);
     if (h.native_plugin != nullptr) {
@@ -380,7 +375,7 @@ struct NvAppleAdapter {
 
   void update(Handle &h, const NodeData &n) {
     NodeView v = apple::node_view(n);
-    resolve_clip_path(v);
+    resolve_style_resources(v, n.paragraph ? &*n.paragraph : nullptr);
     if (h.native_plugin != nullptr) {
       apply_plugin_chrome(h, v);
       apply_z_and_place(h, v.style.z_index, n);
@@ -412,7 +407,7 @@ struct NvAppleAdapter {
     root.wantsLayer = YES;
 #endif
     NodeView v = nv::apple::node_view(n);
-    resolve_clip_path(v);
+    resolve_style_resources(v);
     nv::apple::apply_common_layer_style(root.layer, v.style, root.bounds.size);
   }
 

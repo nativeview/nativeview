@@ -40,6 +40,7 @@ public struct NvTextStyle: Equatable, Sendable {
     public var wordBreak: NvWordBreak
     public var overflowWrap: NvOverflowWrap
     public var userSelect: NvUserSelect
+    public var fontVariations: UInt32
 
     public init(
         color: NvColor?,
@@ -55,7 +56,8 @@ public struct NvTextStyle: Equatable, Sendable {
         whiteSpace: NvWhiteSpace = .normal,
         wordBreak: NvWordBreak = .normal,
         overflowWrap: NvOverflowWrap = .normal,
-        userSelect: NvUserSelect = .auto
+        userSelect: NvUserSelect = .auto,
+        fontVariations: UInt32 = 0
     ) {
         self.color = color
         self.fontSize = fontSize
@@ -71,6 +73,7 @@ public struct NvTextStyle: Equatable, Sendable {
         self.wordBreak = wordBreak
         self.overflowWrap = overflowWrap
         self.userSelect = userSelect
+        self.fontVariations = fontVariations
     }
 }
 
@@ -193,6 +196,9 @@ public struct NvRuntimeTables {
     }
     public func clipPathResourceId(_ i: Int) -> UInt32 {
         visualField(i) { $0.u32($1, NvTables.Visual.clipPath) } ?? 0
+    }
+    public func backgroundFillResourceId(_ i: Int) -> UInt32 {
+        visualField(i) { $0.u32($1, NvTables.Visual.backgroundFill) } ?? 0
     }
     public func outlineColor(_ i: Int) -> NvColor? { NvColor(visualField(i) { $0.color($1, NvTables.Visual.outlineColor) }) }
     public func outlineWidth(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.outlineWidth) } ?? 0)) }
@@ -381,6 +387,10 @@ public struct NvRuntimeTables {
                     }
                     take(NvTables.Typography.userSelect) {
                         style.userSelect = NvUserSelect(rawValue: typography.enumValue(r, NvTables.Typography.userSelect) ?? 0) ?? .auto
+                        return true
+                    }
+                    take(NvTables.Typography.fontVariations) {
+                        style.fontVariations = typography.u32(r, NvTables.Typography.fontVariations) ?? 0
                         return true
                     }
                 }

@@ -31,8 +31,10 @@ typedef UIFont NvPlatformFont;
 #include <nv/host/core_resources.hpp>
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace nv::apple {
 
@@ -90,6 +92,8 @@ struct NodeSemantics {
 /// Paint style of one node resolved from `nv.visual` + inherited `nv.typography`.
 struct NodeStyle {
   uint32_t background_rgba{0u};
+  uint32_t background_fill_res{0u};
+  std::optional<nv::host::WideColor> background_wide_color;
   uint32_t border_rgba{0u};
   float border_width{0.0f};
   float border_radius{0.0f};
@@ -120,6 +124,8 @@ struct NodeStyle {
   uint8_t word_break{NV_WORD_BREAK_NORMAL};
   uint8_t overflow_wrap{NV_OVERFLOW_WRAP_NORMAL};
   uint8_t user_select{NV_USER_SELECT_AUTO};
+  uint32_t font_variations_res{0u};
+  std::vector<nv::host::FontVariationAxis> font_variations;
 };
 
 /// Unified typography specification shared by `native_text_measure` and AppKit/UIKit label painting.
@@ -138,6 +144,7 @@ struct TextSpec {
   uint8_t word_break{NV_WORD_BREAK_NORMAL};
   uint8_t overflow_wrap{NV_OVERFLOW_WRAP_NORMAL};
   uint32_t text_rgba{0xFF000000u};
+  std::span<const nv::host::FontVariationAxis> font_variations;
 };
 
 /// One fully resolved runtime node, as handed to the platform view factory / updater.
@@ -192,7 +199,9 @@ NSAttributedString *_Nonnull attributed_text(std::string_view text, const TextSp
 
 /// Builds a painted `NSAttributedString` for `para` with per-run font/family, color, background,
 /// decoration, kerning, line height, and alignment (`HIDDEN` runs render transparent).
-NSAttributedString * _Nullable attributed_string_for_paragraph(const NvTextParagraphView &para);
+NSAttributedString * _Nullable attributed_string_for_paragraph(
+    const NvTextParagraphView &para,
+    std::span<const nv::host::FontVariationAxis> variations = {});
 
 /// Zero-inset TextKit size of `text` laid out within `limit` points per line (`max_lines > 0` caps
 /// the lines); unrounded. The used size of the `NvAppleTextLayout` labels draw and hit-test with,

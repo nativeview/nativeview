@@ -21,6 +21,7 @@
 @interface NvAppliedLayerStyle : NSObject {
  @public
   uint32_t backgroundRgba;
+  std::optional<nv::host::WideColor> backgroundWideColor;
   uint32_t borderRgba;
   uint32_t outlineRgba;
   float borderWidth;
@@ -43,10 +44,13 @@ namespace nv::apple {
 namespace {
 
 NvAppleTextSpec to_core_spec(const TextSpec &s) noexcept {
+  static_assert(sizeof(NvAppleFontVariationAxis) == sizeof(nv::host::FontVariationAxis));
+  static_assert(offsetof(NvAppleFontVariationAxis, value) == offsetof(nv::host::FontVariationAxis, value));
   return NvAppleTextSpec{
       s.font_family.data(), s.font_family.size(), s.font_size, s.letter_spacing,
       s.font_weight, s.italic, s.line_height_unit, NV_BASE_DIR_AUTO, s.white_space,
       s.word_break, s.overflow_wrap, s.line_height, s.max_lines, s.text_align, s.text_decoration,
+      reinterpret_cast<const NvAppleFontVariationAxis *>(s.font_variations.data()), s.font_variations.size(),
   };
 }
 
@@ -86,7 +90,7 @@ NvPlatformFont *platform_font(float size, uint16_t weight, bool italic, std::str
 TextSpec text_spec_from_style(const NodeStyle &s) noexcept {
   return TextSpec{s.font_family, s.font_size, s.font_weight, s.italic, s.letter_spacing, s.line_height_unit,
                   s.line_height, s.max_lines, s.text_align, s.text_decoration, s.white_space, s.word_break,
-                  s.overflow_wrap, s.text_rgba};
+                  s.overflow_wrap, s.text_rgba, s.font_variations};
 }
 
 NSLineBreakMode line_break_mode_for(const TextSpec &spec, bool for_min_content) noexcept {
@@ -102,9 +106,13 @@ NSAttributedString *attributed_text(std::string_view text, const TextSpec &spec)
   return [[NSAttributedString alloc] initWithString:nsstring_from_utf8_or_empty(text) attributes:text_attributes(spec, true, false)];
 }
 
-NSAttributedString *attributed_string_for_paragraph(const NvTextParagraphView &para) {
+NSAttributedString *attributed_string_for_paragraph(
+    const NvTextParagraphView &para, std::span<const nv::host::FontVariationAxis> variations) {
   if (para.text.ptr == nullptr || para.text.len == 0u) return nil;
-  NSMutableAttributedString *out = nv_apple_text_ns_paragraph(as_core_para(para), false, true, nullptr, nullptr);
+  static_assert(sizeof(NvAppleFontVariationAxis) == sizeof(nv::host::FontVariationAxis));
+  NSMutableAttributedString *out = nv_apple_text_ns_paragraph_with_variations(
+      as_core_para(para), false, true,
+      reinterpret_cast<const NvAppleFontVariationAxis *>(variations.data()), variations.size(), nullptr, nullptr);
   return out.length > 0u ? out : nil;
 }
 
@@ -266,9 +274,22 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool boxChanged = !init || cached->box.width != box.width || cached->box.height != box.height;
 
   // Skip CALayer geometry/color mutations when only opacity or z-index changed (RN #59170).
-  if (!init || cached->backgroundRgba != style.background_rgba) {
-    layer.backgroundColor = (style.background_rgba >> 24u) != 0u ? color_from_rgba(style.background_rgba).CGColor : nil;
+  if (!init || cached->backgroundRgba != style.background_rgba ||
+      cached->backgroundWideColor != style.background_wide_color) {
+    if (style.background_wide_color.has_value()) {
+      const nv::host::WideColor &wc = *style.background_wide_color;
+      if (wc.is_visible()) {
+        CGColorRef wide = nv_apple_cgcolor_from_wide(static_cast<uint8_t>(wc.space), wc.r, wc.g, wc.b, wc.a);
+        layer.backgroundColor = wide;
+        if (wide != nullptr) CGColorRelease(wide);
+      } else {
+        layer.backgroundColor = nil;
+      }
+    } else {
+      layer.backgroundColor = (style.background_rgba >> 24u) != 0u ? color_from_rgba(style.background_rgba).CGColor : nil;
+    }
     cached->backgroundRgba = style.background_rgba;
+    cached->backgroundWideColor = style.background_wide_color;
   }
   if (boxChanged || cached->borderRadius != style.border_radius) {
     apply_corner_radius(layer, style.border_radius, box);

@@ -62,6 +62,7 @@ public struct NvTypographySpec: Equatable, Sendable {
     public var whiteSpace: NvWhiteSpace
     public var wordBreak: NvWordBreak
     public var overflowWrap: NvOverflowWrap
+    public var fontVariations: [NvFontVariationAxis]
 
     public init(
         fontFamily: String = "",
@@ -77,7 +78,8 @@ public struct NvTypographySpec: Equatable, Sendable {
         decoration: UInt32 = 0,
         whiteSpace: NvWhiteSpace = .normal,
         wordBreak: NvWordBreak = .normal,
-        overflowWrap: NvOverflowWrap = .normal
+        overflowWrap: NvOverflowWrap = .normal,
+        fontVariations: [NvFontVariationAxis] = []
     ) {
         self.fontFamily = fontFamily
         self.fontSize = fontSize
@@ -93,6 +95,7 @@ public struct NvTypographySpec: Equatable, Sendable {
         self.whiteSpace = whiteSpace
         self.wordBreak = wordBreak
         self.overflowWrap = overflowWrap
+        self.fontVariations = fontVariations
     }
 
     public init(paragraph p: NvTextParagraphView, run: NvTextRun) {
@@ -126,12 +129,13 @@ public struct NvTypographySpec: Equatable, Sendable {
         )
     }
 
-    public init(textStyle s: NvTextStyle) {
+    public init(textStyle s: NvTextStyle, fontVariations: [NvFontVariationAxis] = []) {
         self.init(
             fontFamily: s.fontFamily, fontSize: s.fontSize, fontWeight: s.fontWeight, italic: s.italic,
             letterSpacing: s.letterSpacing, lineHeightUnit: s.lineHeight.unit, lineHeight: s.lineHeight.value,
             maxLines: s.maxLines, align: s.align, decoration: s.decoration,
-            whiteSpace: s.whiteSpace, wordBreak: s.wordBreak, overflowWrap: s.overflowWrap
+            whiteSpace: s.whiteSpace, wordBreak: s.wordBreak, overflowWrap: s.overflowWrap,
+            fontVariations: fontVariations
         )
     }
 
@@ -152,25 +156,30 @@ public struct NvTypographySpec: Equatable, Sendable {
     }
 
     internal func withCoreSpec<R>(_ body: (UnsafePointer<NvAppleTextSpec>) -> R) -> R {
-        fontFamily.utf8CString.withUnsafeBufferPointer { buf in
-            var s = NvAppleTextSpec(
-                font_family: buf.baseAddress,
-                font_family_len: max(0, buf.count - 1),
-                font_size: fontSize,
-                letter_spacing: letterSpacing,
-                font_weight: fontWeight,
-                italic: italic,
-                line_height_unit: coreLineHeightUnit,
-                base_direction: baseDirection,
-                white_space: UInt8(clamping: whiteSpace.rawValue),
-                word_break: UInt8(clamping: wordBreak.rawValue),
-                overflow_wrap: UInt8(clamping: overflowWrap.rawValue),
-                line_height: lineHeight,
-                max_lines: UInt32(clamping: max(0, maxLines)),
-                text_align: align.rawValue,
-                text_decoration: decoration
-            )
-            return withUnsafePointer(to: &s, body)
+        let cAxes = fontVariations.map { NvAppleFontVariationAxis(tag_be_u32: $0.tagBeU32, value: $0.value) }
+        return fontFamily.utf8CString.withUnsafeBufferPointer { buf in
+            cAxes.withUnsafeBufferPointer { abuf in
+                var s = NvAppleTextSpec(
+                    font_family: buf.baseAddress,
+                    font_family_len: max(0, buf.count - 1),
+                    font_size: fontSize,
+                    letter_spacing: letterSpacing,
+                    font_weight: fontWeight,
+                    italic: italic,
+                    line_height_unit: coreLineHeightUnit,
+                    base_direction: baseDirection,
+                    white_space: UInt8(clamping: whiteSpace.rawValue),
+                    word_break: UInt8(clamping: wordBreak.rawValue),
+                    overflow_wrap: UInt8(clamping: overflowWrap.rawValue),
+                    line_height: lineHeight,
+                    max_lines: UInt32(clamping: max(0, maxLines)),
+                    text_align: align.rawValue,
+                    text_decoration: decoration,
+                    font_variations: abuf.baseAddress,
+                    font_variation_count: abuf.count
+                )
+                return withUnsafePointer(to: &s, body)
+            }
         }
     }
 }
@@ -205,9 +214,21 @@ public final class NvTypographyEngine: @unchecked Sendable {
         nv_apple_text_weight_trait(weight)
     }
 
-    public func font(size: CGFloat, weight: UInt16, italic: Bool, family: String = "") -> CTFont? {
-        family.utf8CString.withUnsafeBufferPointer { buf in
-            nv_apple_text_copy_font(size, weight, italic, buf.baseAddress, max(0, buf.count - 1))
+    public func font(
+        size: CGFloat, weight: UInt16, italic: Bool, family: String = "", variations: [NvFontVariationAxis] = []
+    ) -> CTFont? {
+        if variations.isEmpty {
+            return family.utf8CString.withUnsafeBufferPointer { buf in
+                nv_apple_text_copy_font(size, weight, italic, buf.baseAddress, max(0, buf.count - 1))
+            }
+        }
+        let cAxes = variations.map { NvAppleFontVariationAxis(tag_be_u32: $0.tagBeU32, value: $0.value) }
+        return family.utf8CString.withUnsafeBufferPointer { buf in
+            cAxes.withUnsafeBufferPointer { abuf in
+                nv_apple_text_copy_font_with_variations(
+                    size, weight, italic, buf.baseAddress, max(0, buf.count - 1), abuf.baseAddress, abuf.count
+                )
+            }
         }
     }
 
@@ -235,5 +256,9 @@ public final class NvTypographyEngine: @unchecked Sendable {
     public static func cgColor(from c: NvColor) -> CGColor {
         CGColor(colorSpace: srgbSpace, components: [c.red, c.green, c.blue, c.alpha])
             ?? CGColor(red: c.red, green: c.green, blue: c.blue, alpha: c.alpha)
+    }
+
+    public static func cgColor(from wide: NvWideColor) -> CGColor? {
+        nv_apple_cgcolor_from_wide(wide.space.rawValue, wide.r, wide.g, wide.b, wide.a)
     }
 }

@@ -35,4 +35,10 @@ uint16_t core_node_subtag(const nv::host::SceneReader &scene,
                           const nv::host::SceneTables &tables,
                           uint32_t index) noexcept;
 
+/// Resolves `clip_path`, `background_fill` (`Solid` / `WideSolid`), and `font_variations` core
+/// resources onto `v.style` (rebuilding `v.attributed_text` when `para` has variation axes).
+void resolve_node_style_resources(NodeView &v,
+                                  NSData *_Nullable (^_Nullable resources)(uint32_t resourceId, uint64_t kind),
+                                  const NvTextParagraphView *_Nullable para = nullptr);
+
 }  // namespace nv::apple

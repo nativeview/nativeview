@@ -53,6 +53,7 @@ NodeView node_view(const NodeData &n) {
 
   NodeStyle &s = v.style;
   s.background_rgba = n.visual.background;
+  s.background_fill_res = n.visual.background_fill;
   s.border_rgba = n.visual.border_color;
   s.border_width = std::max(0.0f, n.visual.border_width);
   s.border_radius = std::max(0.0f, n.visual.border_radius);
@@ -83,6 +84,7 @@ NodeView node_view(const NodeData &n) {
   s.word_break = n.text_style.word_break;
   s.overflow_wrap = n.text_style.overflow_wrap;
   s.user_select = n.text_style.user_select;
+  s.font_variations_res = n.text_style.font_variations;
 
   NodeSemantics &a = v.semantics;
   switch (n.kind) {
@@ -192,6 +194,44 @@ uint16_t core_node_subtag(const nv::host::SceneReader &scene,
     selectable = (us == NV_USER_SELECT_TEXT || us == NV_USER_SELECT_ALL);
   }
   return static_cast<uint16_t>(static_cast<uint16_t>(kind) | (selectable ? 0x400u : 0u));
+}
+
+void resolve_node_style_resources(NodeView &v,
+                                  NSData *_Nullable (^_Nullable resources)(uint32_t resourceId, uint64_t kind),
+                                  const NvTextParagraphView *_Nullable para) {
+  if (resources == nil) return;
+  if (v.style.clip_path_res != 0u) {
+    NSData *data = resources(v.style.clip_path_res, nv::host::kClipPathKind.value);
+    if (data != nil && data.length > 0u) {
+      v.style.clip_path = nv::host::decode_clip_path(
+          std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length));
+    }
+  }
+  if (v.style.background_fill_res != 0u) {
+    NSData *data = resources(v.style.background_fill_res, nv::host::kBackgroundFillKind.value);
+    if (data != nil && data.length > 0u) {
+      if (const auto fill = nv::host::decode_background_fill(
+              std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length))) {
+        if (fill->kind == nv::host::BackgroundFill::Kind::WideSolid) {
+          v.style.background_wide_color = fill->wide_solid;
+        } else if (fill->kind == nv::host::BackgroundFill::Kind::Solid) {
+          v.style.background_rgba = fill->solid_rgba;
+        }
+      }
+    }
+  }
+  if (v.style.font_variations_res != 0u) {
+    NSData *data = resources(v.style.font_variations_res, nv::host::kFontVariationsKind.value);
+    if (data != nil && data.length > 0u) {
+      if (auto decoded = nv::host::decode_font_variations(
+              std::span<const uint8_t>(static_cast<const uint8_t *>(data.bytes), data.length))) {
+        v.style.font_variations = std::move(*decoded);
+        if (para != nullptr && para->run_count > 0u && !v.style.font_variations.empty()) {
+          v.attributed_text = attributed_string_for_paragraph(*para, v.style.font_variations);
+        }
+      }
+    }
+  }
 }
 
 }  // namespace nv::apple

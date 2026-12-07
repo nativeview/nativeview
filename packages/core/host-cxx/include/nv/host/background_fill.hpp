@@ -11,9 +11,9 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <optional>
 #include <span>
 #include <string>
@@ -197,9 +197,13 @@ inline constexpr Mat3 kXyzToLinRec2020 = {{
 inline void append_fixed_f32(std::string& out, float raw, int precision) {
   const float v = clean_wide_f32(raw);
   char buf[48];
-  const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), v, std::chars_format::fixed, precision);
-  if (ec == std::errc{}) out.append(buf, static_cast<size_t>(ptr - buf));
-  else out.push_back('0');
+  const int n = std::snprintf(buf, sizeof(buf), "%.*f", precision, static_cast<double>(v));
+  if (n > 0) {
+    const size_t len = std::min<size_t>(static_cast<size_t>(n), sizeof(buf) - 1u);
+    for (size_t i = 0u; i < len; ++i) out.push_back(buf[i] == ',' ? '.' : buf[i]);
+  } else {
+    out.push_back('0');
+  }
 }
 
 }  // namespace detail

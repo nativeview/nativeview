@@ -9,9 +9,9 @@
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <optional>
 #include <span>
 #include <string>
@@ -75,9 +75,10 @@ namespace detail {
 inline void append_axis_float(std::string& out, float raw) {
   const float v = canonical_variation_f32(raw);
   char buf[32];
-  const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), v);
-  if (ec == std::errc{}) {
-    out.append(buf, static_cast<size_t>(ptr - buf));
+  const int n = std::snprintf(buf, sizeof(buf), "%.6g", static_cast<double>(v));
+  if (n > 0) {
+    const size_t len = std::min<size_t>(static_cast<size_t>(n), sizeof(buf) - 1u);
+    for (size_t i = 0u; i < len; ++i) out.push_back(buf[i] == ',' ? '.' : buf[i]);
   } else {
     out.push_back('0');
   }

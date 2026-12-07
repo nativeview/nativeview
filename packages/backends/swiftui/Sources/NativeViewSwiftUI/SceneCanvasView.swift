@@ -10,6 +10,46 @@ public enum NvSceneRenderer {
         c.map { Color(.sRGB, red: $0.red, green: $0.green, blue: $0.blue, opacity: $0.alpha) }
     }
 
+    public static func wideColor(_ c: NvWideColor) -> Color? {
+        guard c.isVisible else { return nil }
+        switch c.space {
+        case .srgb:
+            return Color(.sRGB, red: Double(c.r), green: Double(c.g), blue: Double(c.b), opacity: Double(c.a))
+        case .displayP3:
+            return Color(.displayP3, red: Double(c.r), green: Double(c.g), blue: Double(c.b), opacity: Double(c.a))
+        case .linearSrgb:
+            return Color(.sRGBLinear, red: Double(c.r), green: Double(c.g), blue: Double(c.b), opacity: Double(c.a))
+        case .rec2020, .linearDisplayP3:
+            if let cg = NvTypographyEngine.cgColor(from: c) {
+                return Color(cgColor: cg)
+            }
+            return Color(.displayP3, red: Double(c.r), green: Double(c.g), blue: Double(c.b), opacity: Double(c.a))
+        }
+    }
+
+    private static func resolveBackgroundColor(_ t: NvRuntimeTables, _ i: Int, store: NvSceneStore) -> Color? {
+        let fillRes = t.backgroundFillResourceId(i)
+        if fillRes != 0,
+           let bytes = store.flatResource(fillRes, kind: NvBackgroundFillView.resourceKind, in: t.scene),
+           let fill = NvBackgroundFillView.decode(bytes)
+        {
+            switch fill {
+            case let .wideSolid(wc): return wideColor(wc)
+            case let .solid(rgba): return color(NvColor(rgba))
+            case .linear, .radial: break
+            }
+        }
+        return color(t.background(i))
+    }
+
+    private static func resolveFontVariations(_ style: NvTextStyle, scene: NvScene, store: NvSceneStore) -> [NvFontVariationAxis] {
+        guard style.fontVariations != 0,
+              let bytes = store.flatResource(style.fontVariations, kind: NvFontVariationsView.resourceKind, in: scene),
+              let decoded = NvFontVariationsView.decode(bytes)
+        else { return [] }
+        return decoded.axes
+    }
+
     /// Paints the published scene of `store` (backgrounds, borders, radii, opacity, visibility,
     /// `z_index` order, overflow / scroll clipping + offsets, registered paint & overlay component
     /// leaves, and inherited typography via `NvTypographyEngine`) directly from the borrowed tables.
@@ -141,7 +181,7 @@ public enum NvSceneRenderer {
         let overlayOwnsChrome = visible && overlay != nil && overlay!.component.paintsOwnChrome && !t.hasVisualChildren(i)
 
         if visible && hasArea {
-            if !overlayOwnsChrome, let bg = color(t.background(i)) { ctx.fill(shape, with: .color(bg)) }
+            if !overlayOwnsChrome, let bg = resolveBackgroundColor(t, i, store: store) { ctx.fill(shape, with: .color(bg)) }
             if let comp = component {
                 if comp.component.phase == .beforeBorders {
                     comp.component.paint(NvSwiftUIPaintContext(
@@ -157,9 +197,17 @@ public enum NvSceneRenderer {
                     ), into: &ctx)
                 }
             } else if let span = t.scene.paragraphSpan(forNode: i) {
-                if !skipTextIds.contains(id) { drawParagraph(t.scene, span: span, style: t.textStyle(i), in: rect, into: &ctx) }
+                if !skipTextIds.contains(id) {
+                    let style = t.textStyle(i)
+                    let variations = resolveFontVariations(style, scene: t.scene, store: store)
+                    drawParagraph(t.scene, span: span, style: style, variations: variations, in: rect, into: &ctx)
+                }
             } else if let text = t.text(i), !text.isEmpty {
-                if !skipTextIds.contains(id) { drawText(text, style: t.textStyle(i), in: rect, into: &ctx) }
+                if !skipTextIds.contains(id) {
+                    let style = t.textStyle(i)
+                    let variations = resolveFontVariations(style, scene: t.scene, store: store)
+                    drawText(text, style: style, variations: variations, in: rect, into: &ctx)
+                }
             }
             if !overlayOwnsChildren && !overlayOwnsChrome { strokeBorder(t, i, rect: rect, radius: radius, style: cornerStyle, into: &ctx) }
         }
@@ -250,12 +298,13 @@ public enum NvSceneRenderer {
     }
 
     private static func drawParagraph(
-        _ scene: NvScene, span: NvParagraphSpan, style: NvTextStyle, in rect: CGRect, into ctx: inout GraphicsContext
+        _ scene: NvScene, span: NvParagraphSpan, style: NvTextStyle, variations: [NvFontVariationAxis],
+        in rect: CGRect, into ctx: inout GraphicsContext
     ) {
         guard rect.width > 0, rect.height > 0, span.text_len > 0 else { return }
         guard let runs = scene.paragraphRuns(for: span), !runs.isEmpty else {
             if let text = scene.paragraphTextString(for: span), !text.isEmpty {
-                drawText(text, style: style, in: rect, into: &ctx)
+                drawText(text, style: style, variations: variations, in: rect, into: &ctx)
             }
             return
         }
@@ -288,7 +337,8 @@ public enum NvSceneRenderer {
                 decoration: UInt32(run.text_decoration),
                 whiteSpace: NvWhiteSpace(rawValue: UInt32(span.white_space)) ?? style.whiteSpace,
                 wordBreak: NvWordBreak(rawValue: UInt32(span.word_break)) ?? style.wordBreak,
-                overflowWrap: NvOverflowWrap(rawValue: UInt32(span.overflow_wrap)) ?? style.overflowWrap
+                overflowWrap: NvOverflowWrap(rawValue: UInt32(span.overflow_wrap)) ?? style.overflowWrap,
+                fontVariations: variations
             )
             ctx.withCGContext { cg in
                 NvTypographyEngine.shared.draw(text: piece, spec: runSpec, color: nvColor, in: rect, into: cg)
@@ -303,9 +353,9 @@ public enum NvSceneRenderer {
             let italic = UInt32(run.font_style) != NV_FONT_STYLE_NORMAL
             let runFamily = scene.runFontFamily(for: run) ?? ""
             let effectiveFamily = runFamily.isEmpty ? style.fontFamily : runFamily
-            if !effectiveFamily.isEmpty,
+            if (!effectiveFamily.isEmpty || !variations.isEmpty),
                let ct = NvTypographyEngine.shared.font(
-                   size: fs, weight: run.font_weight, italic: italic, family: effectiveFamily
+                   size: fs, weight: run.font_weight, italic: italic, family: effectiveFamily, variations: variations
                )
             {
                 seg.font = Font(ct)
@@ -345,9 +395,11 @@ public enum NvSceneRenderer {
     /// Paints text through the exact `NvTypographyEngine` CoreText pipeline used by
     /// `NvCoreTextMeasurer` (honoring `fontFamily`, `letterSpacing`, `lineHeight`, `maxLines`,
     /// `textDecoration`, and CSS wrapping modes identically).
-    private static func drawText(_ text: String, style: NvTextStyle, in rect: CGRect, into ctx: inout GraphicsContext) {
+    private static func drawText(
+        _ text: String, style: NvTextStyle, variations: [NvFontVariationAxis], in rect: CGRect, into ctx: inout GraphicsContext
+    ) {
         guard let textColor = style.color, rect.width > 0, rect.height > 0 else { return }
-        let spec = NvTypographySpec(textStyle: style)
+        let spec = NvTypographySpec(textStyle: style, fontVariations: variations)
         ctx.withCGContext { cg in
             NvTypographyEngine.shared.draw(text: text, spec: spec, color: textColor, in: rect, into: cg)
         }
