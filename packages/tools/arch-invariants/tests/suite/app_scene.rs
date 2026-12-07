@@ -550,8 +550,13 @@ fn cross_surface_shared_atom_wakes_without_polling_or_allocs() {
         "nativeview-app must expose ReactiveMultiSurfaceApp",
     );
     check.require_tokens(
-        "packages/core/reactive/tests/zero_alloc.rs",
-        &["install_counting_allocator!()", "SharedAtomBridge"],
+        "packages/core/reactive/tests/suite/main.rs",
+        &["install_counting_allocator!()", "mod zero_alloc;"],
+        "nativeview-reactive test suite must install CountingAlloc and mount zero_alloc",
+    );
+    check.require_tokens(
+        "packages/core/reactive/tests/suite/zero_alloc.rs",
+        &["SharedAtomBridge"],
         "nativeview-reactive must enforce zero-alloc SharedAtomBridge wake fan-out via CountingAlloc",
     );
     check.require_tokens(

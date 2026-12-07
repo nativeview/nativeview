@@ -1,0 +1,13 @@
+//! Consolidated integration test suite for `nativeview-view`.
+
+nativeview_test_support::install_counting_allocator!();
+
+mod api;
+mod control_flow;
+mod events_and_surface;
+#[cfg(feature = "hot-reload")]
+mod hot_reload;
+mod review_fixes_api;
+mod review_fixes_reactive;
+mod review_fixes_surface;
+mod zero_alloc;

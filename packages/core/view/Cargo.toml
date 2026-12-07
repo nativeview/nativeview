@@ -45,9 +45,5 @@ nativeview-workspace-hack = { workspace = true }
 name = "bench"
 harness = false
 
-[[test]]
-name = "hot_reload"
-required-features = ["hot-reload"]
-
 [lints]
 workspace = true

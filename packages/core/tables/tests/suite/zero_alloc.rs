@@ -1,0 +1,267 @@
+//! Global-allocator (`CountingAlloc`) zero-allocation hot-path guard for `nativeview-tables`:
+//! 2D affine transforms, normalized gradient sampling, zero-copy `RowPatchView` snapshot
+//! application, steady-state `RowPatch` transactions, `effective_text_color`, and flat
+//! `NodeStore` resource view iteration.
+
+use std::hint::black_box;
+
+use nativeview_abi::ColorRgba;
+use nativeview_store::{ChangeSet, FlatResource, NodeId, NodeStore, Rgba, RowPatch, RowPatchView};
+use nativeview_tables::layout_ext::GridTrack;
+use nativeview_tables::tables::{
+    register_core_tables, BackgroundFillRes, BackgroundFillView, BoxShadow, BoxShadows, GridLayout,
+    GridTracks, Layout as LayoutTable, Typography, Visual,
+};
+use nativeview_tables::{
+    affine_concat, affine_inverse_map_point, affine_map_point, apply_patch_view_to_layout,
+    apply_patch_view_to_layout_ext, apply_patch_view_to_visual, effective_text_color,
+    sample_normalized_stops, transform_from_patch_view, BackgroundFill, GradientStop, LayoutExt,
+    LayoutSnapshot, StylePatchExt, Transform2D, VisualSnapshot,
+};
+
+use nativeview_test_support::count_allocs;
+
+#[test]
+fn transforms_gradients_patch_views_and_row_patches_allocate_zero_bytes() {
+    register_core_tables();
+    let stops = [
+        GradientStop::new(0.0, ColorRgba::rgb(37, 99, 235)),
+        GradientStop::new(0.5, ColorRgba::rgb(139, 92, 246)),
+        GradientStop::new(1.0, ColorRgba::rgb(16, 185, 129)),
+    ];
+    let t1 = Transform2D {
+        translate_x: 24.0,
+        translate_y: 12.0,
+        scale_x: 1.25,
+        scale_y: 1.25,
+        rotate_deg: 15.0,
+        ..Transform2D::IDENTITY
+    };
+    let t2 = Transform2D {
+        translate_x: -8.0,
+        translate_y: 32.0,
+        scale_x: 0.9,
+        scale_y: 0.9,
+        rotate_deg: -5.0,
+        ..Transform2D::IDENTITY
+    };
+
+    let patch = RowPatch::new()
+        .bg(ColorRgba::rgb(15, 23, 42))
+        .opacity(0.85)
+        .flex_row()
+        .width_px(240.0)
+        .padding(16.0)
+        .rotate(12.0);
+    let patch_alt = RowPatch::new()
+        .bg(ColorRgba::rgb(30, 41, 59))
+        .opacity(0.75)
+        .flex_col()
+        .width_px(260.0)
+        .padding(12.0)
+        .rotate(0.0);
+    let mut patch_words = Vec::new();
+    assert!(patch.write_words(&mut patch_words));
+    let patch_view = RowPatchView::from_words(&patch_words).expect("valid patch view");
+    let mut patch_alt_words = Vec::new();
+    assert!(patch_alt.write_words(&mut patch_alt_words));
+    let patch_alt_view = RowPatchView::from_words(&patch_alt_words).expect("valid alt patch view");
+
+    // Pre-populate a NodeStore with flat resources & warm layout/visual/typography columns.
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (node, leaf) = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        let child = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.set_children(n, &[child]);
+        tx.edit::<LayoutTable>(n);
+        tx.edit::<Typography>(n).color(Rgba::rgb(226, 232, 240));
+        tx.edit::<Visual>(n)
+            .box_shadows(Some(&BoxShadows::new(vec![BoxShadow::new(
+                0.0,
+                4.0,
+                12.0,
+                Rgba::new(0, 0, 0, 64),
+            )])))
+            .background_fill(Some(&BackgroundFillRes(BackgroundFill::linear(
+                90.0,
+                stops.to_vec(),
+            ))));
+        tx.edit::<GridLayout>(n)
+            .template_columns(Some(&GridTracks::new(vec![
+                GridTrack::Px(120.0),
+                GridTrack::Fr(1.0),
+            ])));
+        tx.commit_into(&mut changes);
+        (n, child)
+    };
+
+    // Warm typed RowPatch write path once so table rows & dirty lists have steady-state capacity.
+    for p in [patch_view, patch_alt_view] {
+        let mut tx = store.tx();
+        tx.apply_row_patch(node, p);
+        tx.commit_into(&mut changes);
+    }
+
+    let ((acc, bg_stops_seen), allocs) = count_allocs(|| {
+        let mut sum = 0u64;
+        let mut bg_stops = 0usize;
+        for step in 0..32 {
+            let m1 = black_box(&t1).to_matrix_2d(100.0, 50.0);
+            let m2 = black_box(&t2).to_matrix_2d(100.0, 50.0);
+            let m = affine_concat(&m1, &m2);
+            let p = affine_map_point(&m, 50.0, 25.0);
+            let _ = black_box(affine_inverse_map_point(&m, p.0, p.1));
+
+            for i in 0..8 {
+                let c = sample_normalized_stops(black_box(&stops), i as f32 / 7.0);
+                sum = sum.wrapping_add(u64::from(c.to_u32()));
+            }
+
+            let mut vis = VisualSnapshot::default();
+            let mut lay = LayoutSnapshot::default();
+            let mut ext = LayoutExt::default();
+            apply_patch_view_to_visual(patch_view, &mut vis);
+            apply_patch_view_to_layout(patch_view, &mut lay);
+            apply_patch_view_to_layout_ext(patch_view, &mut ext);
+            let tf = transform_from_patch_view(patch_view);
+            sum = sum.wrapping_add(u64::from(vis.background.to_u32()) + u64::from(tf.is_some()));
+
+            // Zero-alloc inherited text color walk + flat resource views from NodeStore.
+            sum = sum.wrapping_add(u64::from(effective_text_color(&store, leaf).0));
+            let v = store.row::<Visual>(node);
+            if let Some(sh) = store.resource::<BoxShadows>(v.box_shadows()) {
+                for s in sh.iter() {
+                    sum = sum.wrapping_add(u64::from(s.color.0));
+                }
+            }
+            if let Some(bg) = store.resource::<BackgroundFillRes>(v.background_fill()) {
+                match bg {
+                    BackgroundFillView::Solid(c) => {
+                        sum = sum.wrapping_add(u64::from(c.to_u32()));
+                    }
+                    BackgroundFillView::Linear { angle_deg, stops } => {
+                        sum = sum.wrapping_add(u64::from(angle_deg.to_bits()));
+                        for stop in stops.iter() {
+                            bg_stops += 1;
+                            sum = sum.wrapping_add(u64::from(stop.color.to_u32()));
+                        }
+                    }
+                    BackgroundFillView::Radial { radius, stops, .. } => {
+                        sum = sum.wrapping_add(u64::from(radius.to_bits()));
+                        for stop in stops.iter() {
+                            bg_stops += 1;
+                            sum = sum.wrapping_add(u64::from(stop.color.to_u32()));
+                        }
+                    }
+                }
+            }
+            if let Some(gl) = store.try_row::<GridLayout>(node)
+                && let Some(tracks) = store.resource::<GridTracks>(gl.template_columns())
+            {
+                sum = sum.wrapping_add(tracks.iter().count() as u64);
+            }
+
+            // Steady-state typed RowPatch application directly onto warm NodeStore rows.
+            let active = if step % 2 == 0 { patch_view } else { patch_alt_view };
+            let mut tx = store.tx();
+            tx.apply_row_patch(node, active);
+            tx.commit_into(&mut changes);
+        }
+        (sum, bg_stops)
+    });
+
+    black_box(acc);
+    assert_eq!(bg_stops_seen, 32 * stops.len(), "BackgroundFillRes stops must be iterated");
+    assert_eq!(
+        allocs, 0,
+        "steady-state nativeview-tables hot paths (transforms, gradients, patch views, flat resources, typed RowPatch tx) must allocate 0 bytes"
+    );
+}
+
+#[test]
+fn visit_by_role_2000_nodes_with_aria_labelledby_allocates_zero_bytes() {
+    use core::ops::ControlFlow;
+    use nativeview_tables::semantics::SemanticScratch;
+    use nativeview_tables::semantics_query::{RoleQuery, SemanticTree, TextMatch};
+    use nativeview_tables::tables::{
+        Accessibility, AriaRelations, AriaRole, DebugId, Display, TextContent,
+    };
+
+    register_core_tables();
+
+    // Positive control probe: prove CountingAlloc catches real heap allocations.
+    let (_, probe_allocs) = count_allocs(|| black_box(vec![42u8; 64]));
+    assert!(
+        probe_allocs >= 1,
+        "CountingAlloc positive control probe must record real allocations"
+    );
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let target_btn = {
+        let mut tx = store.tx();
+        let mut children = Vec::with_capacity(2_000);
+        let mut target = NodeId::NULL;
+        for i in 0..2_000usize {
+            let n = tx.create();
+            if i % 10 == 0 {
+                // Hidden label source node referenced by the following button's `aria-labelledby`.
+                tx.edit::<DebugId>(n).id(&format!("lbl-{i}"));
+                tx.edit::<LayoutTable>(n).display(Display::None);
+                tx.edit::<TextContent>(n).text(&format!("Action Label {i}"));
+            } else if i % 10 == 1 {
+                let lbl_ref = format!("lbl-{}", i - 1);
+                tx.edit::<Accessibility>(n)
+                    .role(Some(AriaRole::Button))
+                    .relations(Some(&AriaRelations {
+                        labelled_by: lbl_ref,
+                        ..Default::default()
+                    }));
+                if i == 1_991 {
+                    target = n;
+                }
+            } else {
+                tx.edit::<TextContent>(n).text("Filler text");
+            }
+            children.push(n);
+        }
+        tx.set_children(NodeId::ROOT, &children);
+        tx.commit_into(&mut changes);
+        target
+    };
+    assert!(!target_btn.is_null());
+
+    // Warm SemanticScratch once (steady-state contract).
+    let mut scratch = SemanticScratch::new();
+    let query = RoleQuery::new(AriaRole::Button).name(TextMatch::Exact("Action Label 1990"));
+    let mut warmed = None;
+    SemanticTree::new(&store).visit_by_role(query, &mut scratch, |id| {
+        warmed = Some(id);
+        ControlFlow::Break(())
+    });
+    assert_eq!(warmed, Some(target_btn));
+
+    let (matched, allocs) = count_allocs(|| {
+        let mut found = None;
+        for _ in 0..8 {
+            found = None;
+            SemanticTree::new(black_box(&store)).visit_by_role(
+                black_box(query),
+                &mut scratch,
+                |id| {
+                    found = Some(id);
+                    ControlFlow::Break(())
+                },
+            );
+        }
+        found
+    });
+    assert_eq!(matched, Some(target_btn));
+    assert_eq!(
+        allocs, 0,
+        "steady-state visit_by_role over 2,000 nodes with aria-labelledby must allocate 0 bytes"
+    );
+}
