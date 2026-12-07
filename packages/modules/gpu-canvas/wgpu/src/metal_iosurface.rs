@@ -84,7 +84,9 @@ unsafe extern "C" fn iosurface_retain(ctx: *mut c_void) {
     }
     // SAFETY: `ctx` is a live `Box::into_raw(Box<IoSurfaceLeaseCtx>)` owned by active leases.
     let st = unsafe { &*(ctx as *const IoSurfaceLeaseCtx) };
-    st.refs.fetch_add(1, Ordering::Relaxed);
+    if st.refs.fetch_add(1, Ordering::Relaxed) > isize::MAX as usize {
+        std::process::abort();
+    }
     // SAFETY: `st.surface` is a live `IOSurfaceRef`.
     unsafe { CFRetain(st.surface.cast()) };
 }
@@ -358,15 +360,13 @@ impl MetalIoSurfaceTarget {
         &self.view
     }
 
-    fn build_raw_frame(&self, surface_id: u32, frame_seq: u64) -> ExternalFrame {
+    fn build_frame_descriptor(
+        &self,
+        surface_id: u32,
+        frame_seq: u64,
+        lease_ctx: *mut c_void,
+    ) -> ExternalFrame {
         let surf_ptr = self.iosurface.as_ptr();
-        // SAFETY: `self.iosurface` is a live `IOSurfaceRef`; retain once for the new lease.
-        unsafe { CFRetain(surf_ptr.cast()) };
-        let ctx = Box::into_raw(Box::new(IoSurfaceLeaseCtx {
-            surface: surf_ptr,
-            refs: AtomicUsize::new(1),
-        })) as *mut c_void;
-
         let mut planes = [NvFramePlane::default(); NV_VIDEO_FRAME_MAX_PLANES];
         planes[0] = NvFramePlane {
             offset: 0,
@@ -395,7 +395,7 @@ impl MetalIoSurfaceTarget {
             _pad2: [0; 3],
             raw_handle: surf_ptr as usize as u64,
             aux_handle: 0,
-            lease_ctx: ctx,
+            lease_ctx,
             retain_fn: Some(iosurface_retain),
             release_fn: Some(iosurface_release),
             map_cpu_fn: Some(iosurface_map_cpu),
@@ -406,19 +406,31 @@ impl MetalIoSurfaceTarget {
 
     /// Creates a retained zero-copy [`ExternalFrameLease`] pointing at this `IOSurface`.
     ///
-    /// On validation error, [`ExternalFrameLease::from_raw_owned`] invokes `release_fn`
-    /// (`iosurface_release`) automatically because `version == NV_VIDEO_FRAME_VERSION` and both
-    /// `retain_fn` and `release_fn` are `Some`, so the retained `IOSurface` and `IoSurfaceLeaseCtx`
-    /// are reclaimed cleanly with zero leak and zero double-free.
+    /// Validates the frame descriptor **before** calling `CFRetain` or allocating
+    /// `IoSurfaceLeaseCtx`, so invalid descriptors perform zero allocations and never touch
+    /// `IOSurface` refcounts or depend on `from_raw_owned`'s `Err`-path release side effect.
     pub fn to_external_frame_lease(
         &self,
         surface_id: u32,
         frame_seq: u64,
     ) -> Result<ExternalFrameLease, String> {
-        let frame = self.build_raw_frame(surface_id, frame_seq);
+        let mut frame = self.build_frame_descriptor(surface_id, frame_seq, ptr::null_mut());
+        frame
+            .validate()
+            .map_err(|e| format!("ExternalFrame::validate(IOSurface) failed: {e:?}"))?;
+
+        let surf_ptr = self.iosurface.as_ptr();
+        // SAFETY: `self.iosurface` is a live `IOSurfaceRef`; descriptor already validated above,
+        // so retaining once and transferring ownership to `from_raw_owned` cannot fail.
+        unsafe { CFRetain(surf_ptr.cast()) };
+        frame.lease_ctx = Box::into_raw(Box::new(IoSurfaceLeaseCtx {
+            surface: surf_ptr,
+            refs: AtomicUsize::new(1),
+        })) as *mut c_void;
+
         // SAFETY: `frame` transfers one live retain on `IoSurfaceLeaseCtx` + `self.iosurface`,
         // `version == NV_VIDEO_FRAME_VERSION`, and both `retain_fn` and `release_fn` are symmetric
-        // and thread-safe; `from_raw_owned` invokes `release_fn` on validation failure.
+        // and thread-safe; `from_raw_owned` invokes `release_fn` if validation ever fails.
         unsafe { ExternalFrameLease::from_raw_owned(frame) }
             .map_err(|e| format!("ExternalFrameLease::from_raw_owned(IOSurface) failed: {e:?}"))
     }
@@ -483,7 +495,14 @@ mod tests {
         assert_eq!(rc_after_valid, rc_before);
 
         // 2. Validation error inside `from_raw_owned` releases `IoSurfaceLeaseCtx` + IOSurface once.
-        let mut bad_frame = target.build_raw_frame(9, 2);
+        let surf_ptr = target.iosurface.as_ptr();
+        // SAFETY: `target.iosurface` is live; retain once to transfer into `bad_frame`.
+        unsafe { CFRetain(surf_ptr.cast()) };
+        let ctx = Box::into_raw(Box::new(IoSurfaceLeaseCtx {
+            surface: surf_ptr,
+            refs: AtomicUsize::new(1),
+        })) as *mut c_void;
+        let mut bad_frame = target.build_frame_descriptor(9, 2, ctx);
         bad_frame.rotation_deg = 45;
         // SAFETY: `bad_frame` transfers one live retain with symmetric callbacks & valid version.
         let err = unsafe { ExternalFrameLease::from_raw_owned(bad_frame) };

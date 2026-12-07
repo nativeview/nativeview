@@ -219,6 +219,12 @@ impl ExternalFrameLease {
     /// `retain_fn` and `release_fn` are present, so invalid ingress descriptors cannot leak
     /// native buffers while untrusted pointers on version/callback mismatch are never invoked.
     ///
+    /// **Double-free hazard:** Callers MUST NOT call `frame.release_fn` again on `Err` when
+    /// `frame.version == NV_VIDEO_FRAME_VERSION` and both `retain_fn` and `release_fn` were
+    /// `Some`, because `from_raw_owned` has already released that retain count. Rust producers
+    /// constructing descriptors should call `frame.validate()?` before retaining or allocating
+    /// `lease_ctx` (matching [`Self::from_cpu_buffer`]).
+    ///
     /// # Safety
     /// The caller must transfer ownership of exactly one retain count of `frame` (matching
     /// `release_fn`), and all non-null callbacks (`retain_fn`, `release_fn`, `map_cpu_fn`,
