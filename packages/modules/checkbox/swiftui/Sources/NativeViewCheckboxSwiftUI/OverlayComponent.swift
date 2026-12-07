@@ -82,16 +82,20 @@ internal struct NvSwiftUICheckboxView: View {
         }
     }
 
+    @MainActor
+    internal func makeMixedBindings() -> [Binding<Bool>] {
+        [
+            Binding(get: { _ = snapRev; return true }, set: { next in if !next { activateIfEnabled(); snapRev &+= 1 } }),
+            Binding(get: { _ = snapRev; return false }, set: { next in if next { activateIfEnabled(); snapRev &+= 1 } }),
+        ]
+    }
+
     @ViewBuilder
     private var nativeControl: some View {
         #if os(macOS)
         Group {
             if descriptor.model.isIndeterminate {
-                let mixed: [Binding<Bool>] = [
-                    Binding(get: { _ = snapRev; return true }, set: { _ in activateIfEnabled(); snapRev &+= 1 }),
-                    Binding(get: { _ = snapRev; return false }, set: { _ in activateIfEnabled(); snapRev &+= 1 }),
-                ]
-                Toggle(sources: mixed, isOn: \.self) { EmptyView() }
+                Toggle(sources: makeMixedBindings(), isOn: \.self) { EmptyView() }
             } else {
                 Toggle(isOn: Binding(
                     get: { _ = snapRev; return descriptor.model.isChecked },
@@ -102,6 +106,7 @@ internal struct NvSwiftUICheckboxView: View {
         .toggleStyle(.checkbox)
         .labelsHidden()
         #else
+        let iconColor: Color = descriptor.model.state == .unchecked ? Color.secondary : (resolvedTint ?? Color.accentColor)
         Button {
             activateIfEnabled()
             snapRev &+= 1
@@ -110,6 +115,7 @@ internal struct NvSwiftUICheckboxView: View {
                 .resizable()
                 .scaledToFit()
                 .padding(2)
+                .foregroundStyle(iconColor)
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(descriptor.model.isChecked ? [.isButton, .isSelected] : .isButton)
@@ -133,9 +139,8 @@ internal struct NvSwiftUICheckboxView: View {
                 borderWidth: descriptor.borderWidth,
                 cornerRadius: radius
             )
-            .accessibilityLabel(Text(descriptor.accessibilityLabel))
             .accessibilityValue(Text(a11yVal))
-            .accessibilityHint(Text(descriptor.accessibilityHint ?? ""))
+            .modifier(NvCheckboxA11yMeta(label: descriptor.accessibilityLabel, hint: descriptor.accessibilityHint))
             .accessibilityHidden(descriptor.accessibilityHidden)
 
         let content = ZStack {
@@ -151,6 +156,15 @@ internal struct NvSwiftUICheckboxView: View {
                 content.offset(x: frame.minX - outer.minX, y: frame.minY - outer.minY)
             }
             .clipped()
+    }
+}
+
+private struct NvCheckboxA11yMeta: ViewModifier {
+    let label: String
+    let hint: String?
+    func body(content: Content) -> some View {
+        let withLabel: AnyView = label.isEmpty ? AnyView(content) : AnyView(content.accessibilityLabel(Text(label)))
+        if let hint, !hint.isEmpty { withLabel.accessibilityHint(Text(hint)) } else { withLabel }
     }
 }
 
@@ -203,7 +217,7 @@ public final class NvCheckboxOverlayComponent: NvSwiftUIOverlayComponent, Sendab
             frame: borderBox,
             visibleClip: visibleClip,
             model: model,
-            coreDisabled: tables.isDisabled(nodeIndex),
+            coreDisabled: tables.isSubtreeDisabled(nodeIndex),
             background: tables.background(nodeIndex),
             borderColor: tables.borderColor(nodeIndex),
             borderWidth: tables.borderWidth(nodeIndex),
@@ -231,9 +245,10 @@ public final class NvCheckboxOverlayComponent: NvSwiftUIOverlayComponent, Sendab
             row: paintContext.rowIndex,
             resolveText: { paintContext.tables.scene.text($0) }
         ) else { return }
-        let effectiveDisabled = decoded.disabled || paintContext.tables.isDisabled(paintContext.nodeIndex)
+        let effectiveDisabled = decoded.disabled || paintContext.tables.isSubtreeDisabled(paintContext.nodeIndex)
         let model = NvCheckboxModel(state: decoded.state, disabled: effectiveDisabled, label: decoded.label, tint: decoded.tint)
         let rect = paintContext.rect
+        let inner = paintContext.tables.contentRect(paintContext.nodeIndex, borderBox: rect)
         let bgColor = paintContext.tables.background(paintContext.nodeIndex)
         let borderColor = paintContext.tables.borderColor(paintContext.nodeIndex)
         let borderWidth = paintContext.tables.borderWidth(paintContext.nodeIndex)
@@ -243,15 +258,13 @@ public final class NvCheckboxOverlayComponent: NvSwiftUIOverlayComponent, Sendab
         var ctx = context
         if effectiveDisabled && nodeOpacity >= 1.0 { ctx.opacity *= 0.5 }
 
-        let radius = NvOverlayGeometry.clampedCornerRadius(
-            borderRadius > 0 ? borderRadius : paintContext.cornerRadius,
-            in: rect.size
-        )
+        let radius = NvOverlayGeometry.clampedCornerRadius(borderRadius, in: rect.size)
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
         if let bg = NvSceneRenderer.color(bgColor) {
             ctx.fill(shape, with: .color(bg))
         }
-        Self.draw(model, in: rect, hasExplicitBackground: bgColor != nil, hasExplicitBorder: borderWidth > 0, explicitRadius: borderRadius > 0 ? borderRadius : nil, into: &ctx)
+        let explicitRadius: CGFloat? = (bgColor != nil || borderWidth > 0 || borderRadius > 0) ? borderRadius : nil
+        Self.draw(model, in: inner, hasExplicitBackground: bgColor != nil, hasExplicitBorder: borderWidth > 0, explicitRadius: explicitRadius, into: &ctx)
         if borderWidth > 0, let stroke = NvSceneRenderer.color(borderColor) {
             let inset = borderWidth * 0.5
             let sr = rect.width > borderWidth && rect.height > borderWidth ? rect.insetBy(dx: inset, dy: inset) : rect

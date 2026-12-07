@@ -123,4 +123,68 @@ final class NvCheckboxOverlayComponentTests: XCTestCase {
 
         XCTAssertEqual(controller.store.checkboxes().map(\.id), [noneBox])
     }
+
+    @MainActor
+    func testMixedCheckboxSingleDispatchAncestorDisabledAndContentRectFallback() throws {
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 120, height: 60))
+        let mixed = d.addNode(parent: root, rect: CGRect(x: 4, y: 4, width: 32, height: 32))
+        let disParent = d.addNode(parent: root, rect: CGRect(x: 44, y: 4, width: 32, height: 32))
+        let disChild = d.addNode(parent: disParent, rect: CGRect(x: 44, y: 4, width: 32, height: 32))
+        d.setChildren(root, [mixed, disParent])
+        d.setChildren(disParent, [disChild])
+
+        // Padding=6 on mixed checkbox so contentRect is inset from border box; explicit sharp border (radius 0).
+        d.edit(NvTables.Layout.key, words: NvTables.Layout.words, sparse: false, defaults: NvTables.Layout.defaults, mixed) {
+            let p6 = Float(6).bitPattern & ~nvLengthTagMask
+            NvSwiftUISceneDouble.put(&$0, NvTables.Layout.paddingLeft, p6)
+            NvSwiftUISceneDouble.put(&$0, NvTables.Layout.paddingRight, p6)
+            NvSwiftUISceneDouble.put(&$0, NvTables.Layout.paddingTop, p6)
+            NvSwiftUISceneDouble.put(&$0, NvTables.Layout.paddingBottom, p6)
+        }
+        d.edit(NvTables.Visual.key, words: NvTables.Visual.words, sparse: false, defaults: NvTables.Visual.defaults, mixed) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.borderColor, Rgba.pack(220, 40, 40))
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.borderWidth, Float(1).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvTables.Visual.borderRadius, Float(0).bitPattern)
+        }
+        d.edit(NvCheckboxTables.Checkbox.key, words: NvCheckboxTables.Checkbox.words, sparse: true, defaults: NvCheckboxTables.Checkbox.defaults, mixed, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvCheckboxTables.Checkbox.state, NvCheckboxState.indeterminate.rawValue)
+            NvSwiftUISceneDouble.put(&$0, NvCheckboxTables.Checkbox.tint, Rgba.pack(20, 180, 90))
+        }
+        d.edit(NvTables.Interaction.key, words: NvTables.Interaction.words, sparse: true, defaults: NvTables.Interaction.defaults, disParent) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Interaction.disabled, 1)
+        }
+        d.edit(NvCheckboxTables.Checkbox.key, words: NvCheckboxTables.Checkbox.words, sparse: true, defaults: NvCheckboxTables.Checkbox.defaults, disChild, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvCheckboxTables.Checkbox.state, NvCheckboxState.checked.rawValue)
+        }
+
+        let controller = try d.makeController(surfaceId: 203, components: NvSwiftUIComponentRegistry(overlays: [NvCheckboxOverlayComponent()]))
+        controller.store.sync()
+        let boxes = controller.store.checkboxes()
+        XCTAssertEqual(boxes.count, 2)
+        XCTAssertFalse(boxes[0].isDisabled)
+        XCTAssertTrue(boxes[1].isDisabled, "ancestor Interaction::disabled must propagate to child checkbox")
+
+        // Mixed Toggle(sources:) bindings dispatch exactly ONE press whether macOS resolves to true or false.
+        let view = NvSwiftUICheckboxView(descriptor: boxes[0], controller: controller)
+        let mixedBindings = view.makeMixedBindings()
+        d.dispatchedBatches.removeAll()
+        for b in mixedBindings { b.wrappedValue = true }
+        XCTAssertEqual(d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .press }.count, 1)
+
+        d.dispatchedBatches.removeAll()
+        for b in mixedBindings { b.wrappedValue = false }
+        XCTAssertEqual(d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .press }.count, 1)
+
+        // Ancestor-disabled child blocks activation.
+        d.dispatchedBatches.removeAll()
+        NvSwiftUICheckboxView(descriptor: boxes[1], controller: controller).activateIfEnabled()
+        XCTAssertTrue(d.dispatchedBatches.isEmpty)
+
+        // Padding inset keeps pixels inside padding ring clear of green fill while inner box has green fill.
+        let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 120, height: 60))
+        let paddingGap = nvPixelAt(cg, x: 7, y: 7)
+        XCTAssertLessThan(paddingGap.1, 40, "contentRect padding inset keeps border-to-content ring clear of checkbox fill")
+        let innerCorner = nvPixelAt(cg, x: 11, y: 11)
+        XCTAssertGreaterThan(innerCorner.1, 140, "sharp radius=0 checkbox fills inner contentRect corner")
+    }
 }

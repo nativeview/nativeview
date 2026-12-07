@@ -135,9 +135,9 @@ NodeView node_view(const NodeData &n) {
     a.hint = n.a11y.hint;
     a.value = n.a11y.value_text;
     a.has_explicit_value = !a.value.empty();
-    a.value_now = n.a11y.value_now;
-    a.value_min = n.a11y.value_min;
-    a.value_max = n.a11y.value_max;
+    if (std::isfinite(n.a11y.value_now)) a.value_now = n.a11y.value_now;
+    if (std::isfinite(n.a11y.value_min)) a.value_min = n.a11y.value_min;
+    if (std::isfinite(n.a11y.value_max)) a.value_max = n.a11y.value_max;
     a.hidden = n.a11y.hidden || n.display_none || n.visibility_hidden;
     a.modal = n.a11y.modal;
     a.current = n.a11y.current;

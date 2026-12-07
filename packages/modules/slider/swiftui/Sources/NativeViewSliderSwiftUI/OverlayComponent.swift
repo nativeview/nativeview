@@ -65,16 +65,21 @@ public struct NvSliderDescriptor: Identifiable, Equatable, Sendable {
 
 // MARK: - SwiftUI Native Slider View
 
+internal final class NvSliderInteractionBox: @unchecked Sendable {
+    var lastInteractedValue: Float?
+}
+
 internal struct NvSwiftUISliderView: View {
     let descriptor: NvSliderDescriptor
     let controller: NvSurfaceController
-    @State private var lastInteractedValue: Float?
+    @State private var snapRev: UInt = 0
+    @State private var interaction = NvSliderInteractionBox()
 
     @MainActor
     internal func dispatchSliderEvent(_ event: NvSliderTables.Slider.Event, rawValue: Float) {
         guard !descriptor.isDisabled, descriptor.hasValidSpan else { return }
         let quantized = descriptor.model.quantize(rawValue)
-        lastInteractedValue = quantized
+        interaction.lastInteractedValue = quantized
         controller.dispatchEvent(NvEvent(
             surfaceId: controller.surfaceId,
             nodeId: descriptor.id.raw,
@@ -88,46 +93,62 @@ internal struct NvSwiftUISliderView: View {
         ))
     }
 
+    @MainActor
+    internal func makeValueBinding() -> Binding<Double> {
+        Binding<Double>(
+            get: {
+                _ = snapRev
+                return Double(descriptor.model.quantizedValue)
+            },
+            set: { newVal in
+                dispatchSliderEvent(.change, rawValue: Float(newVal))
+                snapRev &+= 1
+            }
+        )
+    }
+
+    @MainActor
+    internal func handleEditingChanged(_ editing: Bool) {
+        if !editing {
+            let commitVal = interaction.lastInteractedValue ?? descriptor.model.quantizedValue
+            interaction.lastInteractedValue = nil
+            dispatchSliderEvent(.commit, rawValue: commitVal)
+            interaction.lastInteractedValue = nil
+            snapRev &+= 1
+        }
+    }
+
+    @MainActor
+    internal func clearStaleInteraction() {
+        interaction.lastInteractedValue = nil
+    }
+
     private var resolvedTint: Color? {
         descriptor.model.tint.flatMap { NvSceneRenderer.color(NvColor($0)) }
     }
 
     @ViewBuilder
     private var nativeSlider: some View {
-        let range = descriptor.normalizedRange
-        let span = range.upperBound - range.lowerBound
-        let binding = Binding<Double>(
-            get: { Double(descriptor.model.quantizedValue) },
-            set: { newVal in dispatchSliderEvent(.change, rawValue: Float(newVal)) }
-        )
         #if !os(tvOS)
-        let editingHandler: (Bool) -> Void = { editing in
-            if !editing {
-                let commitVal = lastInteractedValue ?? descriptor.model.quantizedValue
-                dispatchSliderEvent(.commit, rawValue: commitVal)
-            }
-        }
-        if descriptor.model.step.isFinite && descriptor.model.step > 0 && Double(descriptor.model.step) <= span {
-            Slider(value: binding, in: range, step: Double(descriptor.model.step), onEditingChanged: editingHandler)
-                .labelsHidden()
-        } else {
-            Slider(value: binding, in: range, onEditingChanged: editingHandler)
-                .labelsHidden()
-        }
+        Slider(value: makeValueBinding(), in: descriptor.normalizedRange, onEditingChanged: handleEditingChanged)
+            .labelsHidden()
         #else
         ProgressView(value: Double(descriptor.model.fraction), total: 1.0)
         #endif
     }
 
     var body: some View {
+        let _ = snapRev
         let frame = descriptor.frame
         let outer = descriptor.visibleClip.map { frame.intersection($0) } ?? frame
         let radius = NvOverlayGeometry.clampedCornerRadius(descriptor.borderRadius, in: frame.size)
+        let effectivelyDisabled = descriptor.isDisabled || !descriptor.hasValidSpan
         let a11yVal = descriptor.accessibilityValue ?? String(format: "%g", Double(descriptor.model.quantizedValue))
 
         let oriented: AnyView = descriptor.model.vertical
             ? AnyView(
                 nativeSlider
+                    .environment(\.layoutDirection, .leftToRight)
                     .frame(width: frame.height, height: frame.width)
                     .rotationEffect(.degrees(-90))
                     .frame(width: frame.width, height: frame.height)
@@ -136,21 +157,21 @@ internal struct NvSwiftUISliderView: View {
 
         let styled = oriented
             .tint(resolvedTint)
-            .disabled(descriptor.isDisabled || !descriptor.hasValidSpan)
+            .disabled(effectivelyDisabled)
+            .onChange(of: descriptor.model.quantizedValue) { _ in clearStaleInteraction() }
             .nvOverlayChrome(
                 background: descriptor.background,
                 borderColor: descriptor.borderColor,
                 borderWidth: descriptor.borderWidth,
                 cornerRadius: radius
             )
-            .accessibilityLabel(Text(descriptor.accessibilityLabel))
             .accessibilityValue(Text(a11yVal))
-            .accessibilityHint(Text(descriptor.accessibilityHint ?? ""))
+            .modifier(NvSliderA11yMeta(label: descriptor.accessibilityLabel, hint: descriptor.accessibilityHint))
             .accessibilityHidden(descriptor.accessibilityHidden)
 
         let content = ZStack {
             styled
-            if descriptor.isDisabled {
+            if effectivelyDisabled {
                 Color.clear.nvAbsorbDisabledHits(width: frame.width, height: frame.height)
             }
         }
@@ -161,6 +182,16 @@ internal struct NvSwiftUISliderView: View {
                 content.offset(x: frame.minX - outer.minX, y: frame.minY - outer.minY)
             }
             .clipped()
+    }
+}
+
+private struct NvSliderA11yMeta: ViewModifier {
+    let label: String
+    let hint: String?
+    func body(content: Content) -> some View {
+        let labeled = label.isEmpty ? AnyView(content) : AnyView(content.accessibilityLabel(Text(label)))
+        guard let hint, !hint.isEmpty else { return labeled }
+        return AnyView(labeled.accessibilityHint(Text(hint)))
     }
 }
 
@@ -213,7 +244,7 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             frame: borderBox,
             visibleClip: visibleClip,
             model: model,
-            coreDisabled: tables.isDisabled(nodeIndex),
+            coreDisabled: tables.isSubtreeDisabled(nodeIndex),
             background: tables.background(nodeIndex),
             borderColor: tables.borderColor(nodeIndex),
             borderWidth: tables.borderWidth(nodeIndex),
@@ -241,7 +272,7 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             row: paintContext.rowIndex,
             resolveText: { paintContext.tables.scene.text($0) }
         ) else { return }
-        let effectiveDisabled = decoded.disabled || paintContext.tables.isDisabled(paintContext.nodeIndex)
+        let effectiveDisabled = decoded.disabled || paintContext.tables.isSubtreeDisabled(paintContext.nodeIndex)
         let model = NvSliderModel(
             value: decoded.value,
             min: decoded.min,
@@ -253,6 +284,7 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
             tint: decoded.tint
         )
         let rect = paintContext.rect
+        let inner = paintContext.tables.contentRect(paintContext.nodeIndex, borderBox: rect)
         let bgColor = paintContext.tables.background(paintContext.nodeIndex)
         let borderColor = paintContext.tables.borderColor(paintContext.nodeIndex)
         let borderWidth = paintContext.tables.borderWidth(paintContext.nodeIndex)
@@ -262,15 +294,12 @@ public final class NvSliderOverlayComponent: NvSwiftUIOverlayComponent, Sendable
         var ctx = context
         if effectiveDisabled && nodeOpacity >= 1.0 { ctx.opacity *= 0.5 }
 
-        let radius = NvOverlayGeometry.clampedCornerRadius(
-            borderRadius > 0 ? borderRadius : paintContext.cornerRadius,
-            in: rect.size
-        )
+        let radius = NvOverlayGeometry.clampedCornerRadius(borderRadius, in: rect.size)
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
         if let bg = NvSceneRenderer.color(bgColor) {
             ctx.fill(shape, with: .color(bg))
         }
-        Self.draw(model, in: rect, hasExplicitBackground: bgColor != nil, into: &ctx)
+        Self.draw(model, in: inner, hasExplicitBackground: bgColor != nil, into: &ctx)
         if borderWidth > 0, let stroke = NvSceneRenderer.color(borderColor) {
             let inset = borderWidth * 0.5
             let sr = rect.width > borderWidth && rect.height > borderWidth ? rect.insetBy(dx: inset, dy: inset) : rect

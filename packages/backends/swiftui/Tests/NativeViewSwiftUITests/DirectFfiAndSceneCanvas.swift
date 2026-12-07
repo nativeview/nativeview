@@ -278,6 +278,19 @@ final class NvDirectFfiAndSceneCanvasTests: XCTestCase {
         let wire = builder.toWireBytes()
         let decodedWire = try EventBatchReader.withValidatedWire(wire) { $0.decodeEvents() }
         XCTAssertEqual(decodedWire, batch)
+
+        // Non-UTF8 binary table event or flagged table event must NOT silently lose bytes/flags into `.tableWords`.
+        var rawBinary = EventBatchBuilder()
+        let rawPayload: [UInt8] = [0xDE, 0xAD, 0xBE, 0xEF]
+        rawPayload.withUnsafeBytes { buf in
+            rawBinary.pushTableEvent(table: sampleTable, surface: 1, node: 30, timestamp: 1100, event: 2, p0: 99, data: buf)
+        }
+        rawBinary.pushTableEvent(table: sampleTable, surface: 1, node: 31, timestamp: 1101, event: 2, flags: .noBubble, p0: 100)
+        try rawBinary.withRawBatch { cBatch in
+            let reader = try EventBatchReader.validate(batch: cBatch)
+            XCTAssertNil(reader.decodeEvent(at: 0), "binary table event with non-UTF8 bytes must not silently decode as .tableWords")
+            XCTAssertNil(reader.decodeEvent(at: 1), "flagged table event must not silently drop flags into .tableWords")
+        }
     }
 
 }

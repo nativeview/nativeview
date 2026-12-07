@@ -6,6 +6,7 @@
 #include <nv/host/bound_table.hpp>
 #include <nv/paint_helpers.hpp>
 #include <nv/slider/nv_slider_tables.generated.h>
+#include <nv/slider/state.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -15,36 +16,6 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
-
-namespace {
-
-std::pair<float, float> normalize_slider_bounds(float min_v, float max_v) noexcept {
-  if (!std::isfinite(min_v) || !std::isfinite(max_v)) return {0.0f, 0.0f};
-  const float lo = std::min(min_v, max_v);
-  const float hi = std::max(min_v, max_v);
-  return {lo == 0.0f ? 0.0f : lo, hi == 0.0f ? 0.0f : hi};
-}
-
-float quantize_slider_value(float value, float min_v, float max_v, float step_v) noexcept {
-  const auto [lo, hi] = normalize_slider_bounds(min_v, max_v);
-  if (!std::isfinite(value) || hi <= lo) return lo;
-  const float clamped = std::clamp(value, lo, hi);
-  if (!std::isfinite(step_v) || step_v <= 0.0f || clamped >= hi) {
-    return clamped == 0.0f ? 0.0f : clamped;
-  }
-  const double lo64 = static_cast<double>(lo);
-  const double hi64 = static_cast<double>(hi);
-  const double step64 = static_cast<double>(step_v);
-  const double span64 = hi64 - lo64;
-  if (!std::isfinite(span64) || step64 < span64 * 1e-7) {
-    return clamped == 0.0f ? 0.0f : clamped;
-  }
-  const double steps = std::round((static_cast<double>(clamped) - lo64) / step64);
-  const float snapped = static_cast<float>(std::clamp(lo64 + steps * step64, lo64, hi64));
-  return snapped == 0.0f ? 0.0f : snapped;
-}
-
-}  // namespace
 
 #if TARGET_OS_OSX
 /// Native `NSSlider` subclass preserving first-click activation and runtime focus forwarding.
@@ -70,31 +41,48 @@ float quantize_slider_value(float value, float min_v, float max_v, float step_v)
 
 @end
 #else
-/// Native `UISlider` subclass safely handling `-M_PI_2` vertical rotation alongside `setFrame:`.
-@interface NvIosSlider : UISlider
+/// Non-transformed host `UIView` wrapping a real `UISlider` so `SceneReconciler::place()` and
+/// `CALayer` chrome/masks operate on an identity transform while vertical rotation and LTR
+/// orientation stay isolated on the inner `UISlider`.
+@interface NvIosSliderContainer : UIView
+@property (nonatomic, strong, readonly) UISlider *slider;
 @property (nonatomic, assign) BOOL nvVertical;
 @end
 
-@implementation NvIosSlider
+@implementation NvIosSliderContainer
+
+- (instancetype)initWithFrame:(CGRect)frame {
+  if ((self = [super initWithFrame:frame])) {
+    _slider = [[UISlider alloc] initWithFrame:self.bounds];
+    _slider.continuous = YES;
+    [self addSubview:_slider];
+    self.isAccessibilityElement = NO;
+    self.accessibilityElements = @[_slider];
+  }
+  return self;
+}
 
 - (void)setNvVertical:(BOOL)nvVertical {
   if (_nvVertical == nvVertical) return;
-  const CGRect outer = self.frame;
   _nvVertical = nvVertical;
-  [self setFrame:outer];
+  _slider.semanticContentAttribute =
+      nvVertical ? UISemanticContentAttributeForceLeftToRight : UISemanticContentAttributeUnspecified;
+  [self setNeedsLayout];
+  [self layoutIfNeeded];
 }
 
-- (void)setFrame:(CGRect)frame {
+- (void)layoutSubviews {
+  [super layoutSubviews];
   if (_nvVertical) {
-    self.transform = CGAffineTransformIdentity;
-    [super setFrame:CGRectMake(0.0, 0.0, frame.size.height, frame.size.width)];
-    self.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
-    self.transform = CGAffineTransformMakeRotation(-M_PI_2);
+    _slider.transform = CGAffineTransformIdentity;
+    _slider.bounds = CGRectMake(0.0, 0.0, self.bounds.size.height, self.bounds.size.width);
+    _slider.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
+    _slider.transform = CGAffineTransformMakeRotation(-M_PI_2);
   } else {
-    if (!CGAffineTransformIsIdentity(self.transform)) {
-      self.transform = CGAffineTransformIdentity;
+    if (!CGAffineTransformIsIdentity(_slider.transform)) {
+      _slider.transform = CGAffineTransformIdentity;
     }
-    [super setFrame:frame];
+    _slider.frame = self.bounds;
   }
 }
 
@@ -109,12 +97,17 @@ float quantize_slider_value(float value, float min_v, float max_v, float step_v)
 @property (nonatomic, assign) float minVal;
 @property (nonatomic, assign) float maxVal;
 @property (nonatomic, assign) float stepVal;
+@property (nonatomic, assign) float controlledValue;
+#if !TARGET_OS_OSX
+@property (nonatomic, assign) BOOL trackingTouch;
+#endif
 
-- (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId;
+- (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId value:(float)value;
 - (void)invalidate;
 #if TARGET_OS_OSX
 - (void)handleSliderAction:(id)sender;
 #else
+- (void)handleSliderTouchDown:(UISlider *)sender;
 - (void)handleSliderChange:(UISlider *)sender;
 - (void)handleSliderCommit:(UISlider *)sender;
 #endif
@@ -122,7 +115,7 @@ float quantize_slider_value(float value, float min_v, float max_v, float step_v)
 
 @implementation NvAppleSliderTarget
 
-- (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId {
+- (instancetype)initWithHost:(nullable NvAppleComponentHost *)host nodeId:(uint32_t)nodeId value:(float)value {
   if ((self = [super init])) {
     _host = host;
     _nodeId = nodeId;
@@ -130,6 +123,7 @@ float quantize_slider_value(float value, float min_v, float max_v, float step_v)
     _minVal = 0.0f;
     _maxVal = 100.0f;
     _stepVal = 0.0f;
+    _controlledValue = value;
   }
   return self;
 }
@@ -139,6 +133,9 @@ float quantize_slider_value(float value, float min_v, float max_v, float step_v)
   _nodeId = 0u;
   _interactive = NO;
   _syncing = NO;
+#if !TARGET_OS_OSX
+  _trackingTouch = NO;
+#endif
 }
 
 - (void)_dispatchEvent:(uint32_t)eventId value:(float)value {
@@ -159,7 +156,7 @@ float quantize_slider_value(float value, float min_v, float max_v, float step_v)
   NSSlider *slider = [sender isKindOfClass:[NSSlider class]] ? (NSSlider *)sender : nil;
   if (slider == nil) return;
   const float raw = static_cast<float>(slider.doubleValue);
-  const float q = quantize_slider_value(raw, self.minVal, self.maxVal, self.stepVal);
+  const float q = nv::slider::quantize_slider_value(raw, self.minVal, self.maxVal, self.stepVal);
   if (std::abs(slider.doubleValue - static_cast<double>(q)) > 1e-6) {
     self.syncing = YES;
     slider.doubleValue = static_cast<double>(q);
@@ -167,15 +164,20 @@ float quantize_slider_value(float value, float min_v, float max_v, float step_v)
   }
   [self _dispatchEvent:NV_SLIDER_EVENT_CHANGE value:q];
   NSEvent *ev = NSApp != nil ? NSApp.currentEvent : nil;
-  const BOOL isCommit = (ev == nil || ev.type == NSEventTypeLeftMouseUp ||
-                         ev.type == NSEventTypeKeyUp || ev.type == NSEventTypeKeyDown);
-  if (isCommit) {
+  const BOOL isLiveDrag =
+      (ev != nil && (ev.type == NSEventTypeLeftMouseDown || ev.type == NSEventTypeLeftMouseDragged));
+  if (!isLiveDrag) {
     [self _dispatchEvent:NV_SLIDER_EVENT_COMMIT value:q];
+  }
+  if (std::abs(slider.doubleValue - static_cast<double>(self.controlledValue)) > 1e-6) {
+    self.syncing = YES;
+    slider.doubleValue = static_cast<double>(self.controlledValue);
+    self.syncing = NO;
   }
 }
 #else
 - (float)_quantizeIosSlider:(UISlider *)sender {
-  const float q = quantize_slider_value(sender.value, self.minVal, self.maxVal, self.stepVal);
+  const float q = nv::slider::quantize_slider_value(sender.value, self.minVal, self.maxVal, self.stepVal);
   if (std::abs(sender.value - q) > 1e-6f) {
     self.syncing = YES;
     sender.value = q;
@@ -184,16 +186,35 @@ float quantize_slider_value(float value, float min_v, float max_v, float step_v)
   return q;
 }
 
+- (void)_snapIosSliderIfNeeded:(UISlider *)sender {
+  if (sender != nil && std::abs(sender.value - self.controlledValue) > 1e-6f) {
+    self.syncing = YES;
+    sender.value = self.controlledValue;
+    self.syncing = NO;
+  }
+}
+
+- (void)handleSliderTouchDown:(UISlider *)sender {
+  (void)sender;
+  self.trackingTouch = YES;
+}
+
 - (void)handleSliderChange:(UISlider *)sender {
   if (self.syncing || !self.interactive || sender == nil) return;
   const float q = [self _quantizeIosSlider:sender];
   [self _dispatchEvent:NV_SLIDER_EVENT_CHANGE value:q];
+  if (!self.trackingTouch) {
+    [self _dispatchEvent:NV_SLIDER_EVENT_COMMIT value:q];
+  }
+  [self _snapIosSliderIfNeeded:sender];
 }
 
 - (void)handleSliderCommit:(UISlider *)sender {
+  self.trackingTouch = NO;
   if (self.syncing || !self.interactive || sender == nil) return;
   const float q = [self _quantizeIosSlider:sender];
   [self _dispatchEvent:NV_SLIDER_EVENT_COMMIT value:q];
+  [self _snapIosSliderIfNeeded:sender];
 }
 #endif
 
@@ -206,6 +227,7 @@ namespace {
 void apply_slider_accessibility(NvPlatformView *view,
                                 const nv::apple::NodeSemantics *sem,
                                 const SliderProps &props,
+                                bool interactive,
                                 float lo,
                                 float hi,
                                 float quantized) {
@@ -214,7 +236,9 @@ void apply_slider_accessibility(NvPlatformView *view,
   const bool explicit_role = sem != nullptr && sem->explicit_role;
   const bool explicit_label = sem != nullptr && sem->has_explicit_label;
   const bool explicit_value = sem != nullptr && sem->has_explicit_value;
-  const bool has_value_now = sem != nullptr && sem->value_now.has_value();
+  const bool has_value_now = sem != nullptr && sem->value_now.has_value() && std::isfinite(*sem->value_now);
+  const bool has_value_min = sem != nullptr && sem->value_min.has_value() && std::isfinite(*sem->value_min);
+  const bool has_value_max = sem != nullptr && sem->value_max.has_value() && std::isfinite(*sem->value_max);
   const bool default_role = sem == nullptr || sem->role == nv::apple::A11yRole::Group ||
                             sem->role == nv::apple::A11yRole::Slider;
 #if TARGET_OS_OSX
@@ -225,30 +249,32 @@ void apply_slider_accessibility(NvPlatformView *view,
   if (!hidden && !explicit_label) {
     view.accessibilityLabel = props.label.empty() ? nil : nv::apple::nsstring_or_nil_from_utf8(props.label);
   }
-  view.accessibilityEnabled = !props.disabled;
-  if (!hidden && !explicit_value && !has_value_now) {
-    view.accessibilityMinValue = @(static_cast<double>(lo));
-    view.accessibilityMaxValue = @(static_cast<double>(hi));
-    view.accessibilityValue = @(static_cast<double>(quantized));
+  view.accessibilityEnabled = interactive ? YES : NO;
+  if (!hidden && !explicit_value) {
+    view.accessibilityMinValue = @(static_cast<double>(has_value_min ? *sem->value_min : lo));
+    view.accessibilityMaxValue = @(static_cast<double>(has_value_max ? *sem->value_max : hi));
+    view.accessibilityValue = @(static_cast<double>(has_value_now ? *sem->value_now : quantized));
   }
 #else
   (void)lo;
   (void)hi;
+  (void)has_value_min;
+  (void)has_value_max;
   if (!hidden && !explicit_role && default_role) {
     view.isAccessibilityElement = YES;
     view.accessibilityTraits |= UIAccessibilityTraitAdjustable;
   }
   if (!hidden) {
     UIAccessibilityTraits traits = view.accessibilityTraits;
-    if (props.disabled) traits |= UIAccessibilityTraitNotEnabled;
+    if (!interactive) traits |= UIAccessibilityTraitNotEnabled;
     else traits &= ~UIAccessibilityTraitNotEnabled;
     view.accessibilityTraits = traits;
   }
   if (!hidden && !explicit_label) {
     view.accessibilityLabel = props.label.empty() ? nil : nv::apple::nsstring_or_nil_from_utf8(props.label);
   }
-  if (!hidden && !explicit_value && !has_value_now) {
-    view.accessibilityValue = [NSString stringWithFormat:@"%g", static_cast<double>(quantized)];
+  if (!hidden && !explicit_value) {
+    view.accessibilityValue = [NSString stringWithFormat:@"%g", static_cast<double>(has_value_now ? *sem->value_now : quantized)];
   }
 #endif
 }
@@ -270,7 +296,13 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
 
   NvPlatformView *_Nullable create_view(const nv::apple::TablePluginContext &ctx) override {
     const bool composite = ctx.scene != nullptr && nv::host::has_visual_children(*ctx.scene, ctx.node_index);
-    NvAppleSliderTarget *target = [[NvAppleSliderTarget alloc] initWithHost:ctx.host nodeId:ctx.node_id];
+    const nv::host::RowRef init_row = table_.at(ctx.node_index);
+    float init_val = 0.0f;
+    if (init_row.present()) {
+      init_val = nv::slider::quantize_slider_value(init_row.f32(NV_TABLE_SLIDER_VALUE), init_row.f32(NV_TABLE_SLIDER_MIN),
+                                                   init_row.f32(NV_TABLE_SLIDER_MAX), init_row.f32(NV_TABLE_SLIDER_STEP));
+    }
+    NvAppleSliderTarget *target = [[NvAppleSliderTarget alloc] initWithHost:ctx.host nodeId:ctx.node_id value:init_val];
     targets_[ctx.node_id] = target;
 
     if (composite) {
@@ -296,15 +328,17 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
     slider.wantsLayer = YES;
     return slider;
 #else
-    NvIosSlider *slider = [[NvIosSlider alloc] initWithFrame:CGRectZero];
+    NvIosSliderContainer *wrap = [[NvIosSliderContainer alloc] initWithFrame:CGRectZero];
+    wrap.tag = static_cast<NSInteger>(ctx.node_id);
+    wrap.userInteractionEnabled = YES;
+    UISlider *slider = wrap.slider;
     slider.tag = static_cast<NSInteger>(ctx.node_id);
-    slider.continuous = YES;
-    slider.userInteractionEnabled = YES;
+    [slider addTarget:target action:@selector(handleSliderTouchDown:) forControlEvents:UIControlEventTouchDown];
     [slider addTarget:target action:@selector(handleSliderChange:) forControlEvents:UIControlEventValueChanged];
     [slider addTarget:target
                   action:@selector(handleSliderCommit:)
         forControlEvents:(UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel)];
-    return slider;
+    return wrap;
 #endif
   }
 
@@ -319,23 +353,26 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
     props.max = row.f32(NV_TABLE_SLIDER_MAX);
     props.step = row.f32(NV_TABLE_SLIDER_STEP);
     const bool core_disabled = ctx.view_data != nullptr && ctx.view_data->semantics.disabled;
-    props.disabled = row.boolean(NV_TABLE_SLIDER_DISABLED) || core_disabled;
+    const bool subtree_disabled = nv::host::is_subtree_disabled(*ctx.scene, ctx.node_index);
+    props.disabled = row.boolean(NV_TABLE_SLIDER_DISABLED) || core_disabled || subtree_disabled;
     props.vertical = row.boolean(NV_TABLE_SLIDER_VERTICAL);
     props.label = row.str(NV_TABLE_SLIDER_LABEL, *ctx.scene);
     if (const auto c = row.opt_color(NV_TABLE_SLIDER_TINT)) props.tint = c->packed;
 
-    const auto [lo, hi] = normalize_slider_bounds(props.min, props.max);
-    const float q = quantize_slider_value(props.value, lo, hi, props.step);
+    const auto [lo, hi] = nv::slider::normalize_slider_bounds(props.min, props.max);
+    const bool interactive = !props.disabled && hi > lo;
+    const float q = nv::slider::quantize_slider_value(props.value, lo, hi, props.step);
 
     NvAppleSliderTarget *target = nil;
     if (const auto it = targets_.find(ctx.node_id); it != targets_.end()) {
       target = it->second;
       target.host = ctx.host;
       target.nodeId = ctx.node_id;
-      target.interactive = !props.disabled;
+      target.interactive = interactive ? YES : NO;
       target.minVal = lo;
       target.maxVal = hi;
       target.stepVal = props.step;
+      target.controlledValue = q;
     }
 
     const nv::apple::NodeSemantics *sem = ctx.view_data != nullptr ? &ctx.view_data->semantics : nullptr;
@@ -344,12 +381,12 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
       NvAppleContainerView *container = (NvAppleContainerView *)view;
       container.nvNodeId = ctx.node_id;
       container.nvFocusHost = ctx.host;
-      container.nvFocusable = (sem == nullptr || sem->focusable) && !props.disabled;
+      container.nvFocusable = (sem == nullptr || sem->focusable) && interactive;
 #if !TARGET_OS_OSX
       container.tag = static_cast<NSInteger>(ctx.node_id);
       container.userInteractionEnabled = YES;
 #endif
-      apply_slider_accessibility(container, sem, props, lo, hi, q);
+      apply_slider_accessibility(container, sem, props, interactive, lo, hi, q);
       return;
     }
 
@@ -361,32 +398,36 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
       if (target != nil) target.syncing = YES;
       slider.vertical = props.vertical ? YES : NO;
       slider.minValue = static_cast<double>(lo);
-      slider.maxValue = static_cast<double>(hi);
+      slider.maxValue = static_cast<double>(hi > lo ? hi : lo + 1.0f);
       slider.doubleValue = static_cast<double>(q);
       if (target != nil) target.syncing = NO;
       slider.continuous = YES;
-      slider.enabled = !props.disabled;
+      slider.enabled = interactive ? YES : NO;
       slider.trackFillColor = props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : nil;
       slider.refusesFirstResponder = (sem != nullptr && !sem->focusable) ? YES : NO;
-      apply_slider_accessibility(slider, sem, props, lo, hi, q);
+      apply_slider_accessibility(slider, sem, props, interactive, lo, hi, q);
     }
 #else
-    if ([view isKindOfClass:[NvIosSlider class]]) {
-      NvIosSlider *slider = (NvIosSlider *)view;
+    if ([view isKindOfClass:[NvIosSliderContainer class]]) {
+      NvIosSliderContainer *wrap = (NvIosSliderContainer *)view;
+      wrap.tag = static_cast<NSInteger>(ctx.node_id);
+      UISlider *slider = wrap.slider;
       slider.tag = static_cast<NSInteger>(ctx.node_id);
       if (target != nil) target.syncing = YES;
-      slider.nvVertical = props.vertical ? YES : NO;
+      wrap.nvVertical = props.vertical ? YES : NO;
       slider.minimumValue = lo;
-      slider.maximumValue = hi;
+      slider.maximumValue = hi > lo ? hi : lo + 1.0f;
       slider.value = q;
       if (target != nil) target.syncing = NO;
-      slider.enabled = !props.disabled;
+      slider.enabled = interactive ? YES : NO;
       slider.minimumTrackTintColor = props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : nil;
-      slider.userInteractionEnabled =
+      const BOOL hit =
           (ctx.view_data == nullptr || (!ctx.view_data->style.pointer_events_none && ctx.view_data->style.visible))
               ? YES
               : NO;
-      apply_slider_accessibility(slider, sem, props, lo, hi, q);
+      wrap.userInteractionEnabled = hit;
+      slider.userInteractionEnabled = hit;
+      apply_slider_accessibility(slider, sem, props, interactive, lo, hi, q);
     }
 #endif
   }
@@ -404,8 +445,8 @@ class SliderViewComponent final : public nv::apple::NativeViewComponent {
         ((NvAppleContainerView *)view).nvFocusHost = nil;
       }
 #else
-      if ([view isKindOfClass:[UISlider class]]) {
-        [(UISlider *)view removeTarget:target action:nil forControlEvents:UIControlEventAllEvents];
+      if ([view isKindOfClass:[NvIosSliderContainer class]]) {
+        [((NvIosSliderContainer *)view).slider removeTarget:target action:nil forControlEvents:UIControlEventAllEvents];
       } else if ([view isKindOfClass:[NvAppleContainerView class]]) {
         ((NvAppleContainerView *)view).nvFocusHost = nil;
       }

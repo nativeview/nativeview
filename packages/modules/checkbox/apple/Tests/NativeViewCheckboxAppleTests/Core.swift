@@ -198,6 +198,24 @@ final class NativeViewCheckboxAppleTests: XCTestCase {
 
     #if canImport(SwiftUI)
     @MainActor
+    func testDisplayViewMixedBindingsFireExactlyOnce() {
+        final class Counter: @unchecked Sendable { var values: [Bool] = [] }
+        let c = Counter()
+        let view = NvCheckboxDisplayView(model: NvCheckboxModel(state: .indeterminate, label: "All")) { v in
+            c.values.append(v)
+        }
+        let bindings = view.makeMixedBindings()
+        XCTAssertEqual(bindings.count, 2)
+        // Simulate AppKit/SwiftUI resolving mixed -> true across all source bindings.
+        for b in bindings { b.wrappedValue = true }
+        XCTAssertEqual(c.values, [true], "resolving mixed -> true must dispatch exactly once")
+        // Simulate resolving mixed -> false across all source bindings.
+        c.values.removeAll()
+        for b in bindings { b.wrappedValue = false }
+        XCTAssertEqual(c.values, [true], "resolving mixed -> false must dispatch exactly once")
+    }
+
+    @MainActor
     func testDisplayViewRendersAllTriStates() throws {
         for st in NvCheckboxState.allCases {
             let renderer = ImageRenderer(content: NvCheckboxDisplayView(model: NvCheckboxModel(state: st, label: "Item")))

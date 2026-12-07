@@ -285,20 +285,21 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
   return YES;
 }
 
+- (BOOL)_isSubtreeDisabledForNodeId:(uint32_t)nodeId {
+  auto guard = _session.acquire_scene();
+  if (!guard) return NO;
+  const uint32_t idx = nv::host::node_index(nodeId);
+  const NvNodeRow *row = guard->reader().row(idx);
+  return row != nullptr && row->generation == nv::host::node_generation(nodeId) &&
+         nv::host::is_subtree_disabled(guard->reader(), idx);
+}
+
 - (void)dispatchPressOnNodeId:(uint32_t)nodeId x:(float)x y:(float)y {
   if (_reconciling) {
     [self _deferToNextTurn:^(NvAppleComponentHost *host) { [host dispatchPressOnNodeId:nodeId x:x y:y]; }];
     return;
   }
-  if (auto guard = _session.acquire_scene()) {
-    const nv::host::SceneReader &scene = guard->reader();
-    const uint32_t idx = nv::host::node_index(nodeId);
-    const NvNodeRow *row = scene.row(idx);
-    if (row != nullptr && row->generation == nv::host::node_generation(nodeId) &&
-        nv::host::is_subtree_disabled(scene, idx)) {
-      return;
-    }
-  }
+  if ([self _isSubtreeDisabledForNodeId:nodeId]) return;
   [self _dispatchEvent:nv::host::EventFactory{_surfaceId}.press(nodeId, x, y)];
 }
 
@@ -396,6 +397,7 @@ static NSMapTable<NvPlatformView *, NvAppleComponentHost *> *nv_host_registry() 
     }];
     return;
   }
+  if ([self _isSubtreeDisabledForNodeId:nodeId]) return;
   if (bytes != nil && bytes.length > std::numeric_limits<uint32_t>::max()) return;
   const uint32_t byteLen = bytes != nil ? static_cast<uint32_t>(bytes.length) : 0u;
   alignas(NV_EVENT_ALIGN) NvEvent ev =

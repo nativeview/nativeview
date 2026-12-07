@@ -179,6 +179,26 @@ final class NativeViewSliderAppleTests: XCTestCase {
 
     #if canImport(SwiftUI)
     @MainActor
+    func testDisplayViewCommitsLatestValueReachesMaxOnNonDividingStepAndClearsStale() {
+        final class Log: @unchecked Sendable { var changes: [Float] = []; var commits: [Float] = [] }
+        let log = Log()
+        let view = NvSliderDisplayView(
+            model: NvSliderModel(value: 0, min: 0, max: 10, step: 3),
+            onChange: { log.changes.append($0) },
+            onCommit: { log.commits.append($0) }
+        )
+        let binding = view.makeValueBinding()
+        binding.wrappedValue = 10.0
+        view.handleEditingChanged(false)
+        XCTAssertEqual(log.changes, [10.0], "non-dividing step=3 on [0,10] must reach max=10")
+        XCTAssertEqual(log.commits, [10.0], "onCommit must receive latest interacted quantized value")
+
+        // Next commit without drag must NOT replay stale 10.0; falls back to model.quantizedValue (0.0).
+        view.handleEditingChanged(false)
+        XCTAssertEqual(log.commits, [10.0, 0.0])
+    }
+
+    @MainActor
     func testDisplayViewRendersCleanly() throws {
         let renderer = ImageRenderer(content: NvSliderDisplayView(model: NvSliderModel(value: 40, min: 0, max: 100, step: 5)).frame(width: 160, height: 28))
         renderer.scale = 1

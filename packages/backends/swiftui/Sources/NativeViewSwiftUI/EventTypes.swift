@@ -202,7 +202,7 @@ public extension EventBatchBuilder {
 }
 
 public extension EventBatchReader {
-    /// Decodes a single validated 64-byte record into a high-level ``NvEvent`` (`nil` for unknown tables).
+    /// Decodes a single validated 64-byte record into a high-level ``NvEvent`` (`nil` for unrecognized records).
     func decodeEvent(at index: Int) -> NvEvent? {
         guard let rec = record(at: index) else { return nil }
         if rec.table.value == nvTableCustom {
@@ -292,7 +292,8 @@ public extension EventBatchReader {
             return NvEvent(surfaceId: rec.surface, nodeId: rec.node, timestampUs: rec.timestamp, kind: .tableEvent,
                            payload: .tableText(table: rec.table, event: rec.event, text: text(at: index)))
         }
-        if rec.table.value != nvTableInteraction && rec.table.value != nvTableScroll && rec.table.value != nvTableLayout {
+        if rec.bytesLen == 0 && rec.flags.rawValue == 0 &&
+            rec.table.value != nvTableInteraction && rec.table.value != nvTableScroll && rec.table.value != nvTableLayout {
             return NvEvent(surfaceId: rec.surface, nodeId: rec.node, timestampUs: rec.timestamp, kind: .tableEvent,
                            payload: .tableWords(table: rec.table, event: rec.event, p0: rec.p0, p1: rec.p1, p2: rec.p2, p3: rec.p3, p4: rec.p4, p5: rec.p5))
         }

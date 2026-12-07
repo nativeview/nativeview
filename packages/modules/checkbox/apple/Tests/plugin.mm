@@ -68,7 +68,7 @@ RCTNvMacComponentView *make_checkbox_view() {
 void test_native_checkbox_tri_state_props_opacity_focusable_and_a11y() {
   Nv02FrameBuilder b(1u);
   declare_tables_with_checkbox(b);
-  b.create_nodes({1u, 2u, 3u, 4u, 5u});
+  b.create_nodes({1u, 2u, 3u, 4u, 5u, 6u, 7u});
 
   // Node 2: Checked, tint, opacity=0.75, focusable=false, label="Accept terms".
   {
@@ -122,7 +122,20 @@ void test_native_checkbox_tri_state_props_opacity_focusable_and_a11y() {
             set_field(inter, NV_TABLE_INTERACTION_DISABLED, 1u), inter);
   }
 
-  b.set_children(1u, {2u, 3u, 4u, 5u});
+  // Node 6: child inside a disabled ancestor (ancestor Interaction::disabled).
+  {
+    std::array<uint32_t, NV_TABLE_INTERACTION_WORDS> inter{};
+    std::copy(std::begin(NV_TABLE_INTERACTION_DEFAULTS), std::end(NV_TABLE_INTERACTION_DEFAULTS), inter.begin());
+    b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_INTERACTION_KEY}), 6u,
+            set_field(inter, NV_TABLE_INTERACTION_DISABLED, 1u), inter);
+
+    std::array<uint32_t, NV_TABLE_CHECKBOX_WORDS> row{};
+    std::copy(std::begin(NV_TABLE_CHECKBOX_DEFAULTS), std::end(NV_TABLE_CHECKBOX_DEFAULTS), row.begin());
+    b.patch(kCheckboxSlot, 7u, set_field(row, NV_TABLE_CHECKBOX_STATE, NV_CHECKBOX_STATE_CHECKED), row);
+    b.set_children(6u, {7u});
+  }
+
+  b.set_children(1u, {2u, 3u, 4u, 5u, 6u});
   const std::vector<uint8_t> raw = b.finish();
 
   RCTNvMacComponentView *v = make_checkbox_view();
@@ -164,6 +177,11 @@ void test_native_checkbox_tri_state_props_opacity_focusable_and_a11y() {
   EXPECT(c5.state == NSControlStateValueOn);
   EXPECT(c5.enabled == NO);
   EXPECT(c5.accessibilityEnabled == NO);
+
+  NSButton *c7 = (NSButton *)[v nativeViewForNodeId:7u];
+  EXPECT([c7 isKindOfClass:[NSButton class]]);
+  EXPECT(c7.enabled == NO);
+  EXPECT(c7.accessibilityEnabled == NO);
 }
 
 struct LiveCheckboxApp {

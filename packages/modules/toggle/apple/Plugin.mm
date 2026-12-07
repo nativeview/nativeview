@@ -95,9 +95,7 @@
 }
 
 - (void)handleContainerClick:(NvAppleNodePressRecognizer *)recognizer {
-  if (self.syncing || recognizer.view == nil || [self.host consumeRawPointerRelease]) return;
-  const NSPoint pt = [recognizer locationInView:recognizer.view];
-  nv::apple::dispatch_control_press(self.host, self.nodeId, self.pressEnabled, CGPointMake(pt.x, pt.y));
+  nv::apple::dispatch_recognizer_press(self.host, self.nodeId, self.pressEnabled, self.syncing, recognizer);
 }
 #else
 - (void)handleSwitchAction:(UISwitch *)sender {
@@ -115,8 +113,7 @@
 }
 
 - (void)handleContainerTap:(NvAppleNodePressRecognizer *)recognizer {
-  if (self.syncing || recognizer.view == nil || [self.host consumeRawPointerRelease]) return;
-  nv::apple::dispatch_control_press(self.host, self.nodeId, self.pressEnabled, [recognizer locationInView:recognizer.view]);
+  nv::apple::dispatch_recognizer_press(self.host, self.nodeId, self.pressEnabled, self.syncing, recognizer);
 }
 #endif
 

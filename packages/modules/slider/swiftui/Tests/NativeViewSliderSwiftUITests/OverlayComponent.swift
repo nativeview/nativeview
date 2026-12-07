@@ -135,4 +135,82 @@ final class NvSliderOverlayComponentTests: XCTestCase {
 
         XCTAssertEqual(controller.store.sliders().map(\.id), [noneSlider])
     }
+
+    @MainActor
+    func testSliderSnapbackNonDividingStepStaleClearDegenerateAncestorDisabledAndPadding() throws {
+        let root = d.addNode(rect: CGRect(x: 0, y: 0, width: 220, height: 120))
+        let nonDiv = d.addNode(parent: root, rect: CGRect(x: 10, y: 10, width: 160, height: 36))
+        let degenEq = d.addNode(parent: root, rect: CGRect(x: 10, y: 50, width: 100, height: 24))
+        let degenNan = d.addNode(parent: root, rect: CGRect(x: 120, y: 50, width: 80, height: 24))
+        let disParent = d.addNode(parent: root, rect: CGRect(x: 10, y: 80, width: 160, height: 28))
+        let disChild = d.addNode(parent: disParent, rect: CGRect(x: 10, y: 80, width: 160, height: 28))
+        d.setChildren(root, [nonDiv, degenEq, degenNan, disParent])
+        d.setChildren(disParent, [disChild])
+
+        d.edit(NvTables.Layout.key, words: NvTables.Layout.words, sparse: false, defaults: NvTables.Layout.defaults, nonDiv) {
+            let p20 = Float(20).bitPattern & ~nvLengthTagMask
+            NvSwiftUISceneDouble.put(&$0, NvTables.Layout.paddingLeft, p20)
+            NvSwiftUISceneDouble.put(&$0, NvTables.Layout.paddingRight, p20)
+        }
+        d.edit(NvSliderTables.Slider.key, words: NvSliderTables.Slider.words, sparse: true, defaults: NvSliderTables.Slider.defaults, nonDiv, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.value, Float(3).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.min, Float(0).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.max, Float(10).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.step, Float(3).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.tint, Rgba.pack(30, 190, 90))
+        }
+        d.edit(NvSliderTables.Slider.key, words: NvSliderTables.Slider.words, sparse: true, defaults: NvSliderTables.Slider.defaults, degenEq, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.min, Float(50).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.max, Float(50).bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.value, Float(50).bitPattern)
+        }
+        d.edit(NvSliderTables.Slider.key, words: NvSliderTables.Slider.words, sparse: true, defaults: NvSliderTables.Slider.defaults, degenNan, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.min, Float.nan.bitPattern)
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.max, Float.infinity.bitPattern)
+        }
+        d.edit(NvTables.Interaction.key, words: NvTables.Interaction.words, sparse: true, defaults: NvTables.Interaction.defaults, disParent) {
+            NvSwiftUISceneDouble.put(&$0, NvTables.Interaction.disabled, 1)
+        }
+        d.edit(NvSliderTables.Slider.key, words: NvSliderTables.Slider.words, sparse: true, defaults: NvSliderTables.Slider.defaults, disChild, primary: true) {
+            NvSwiftUISceneDouble.put(&$0, NvSliderTables.Slider.value, Float(40).bitPattern)
+        }
+
+        let controller = try d.makeController(surfaceId: 303, components: NvSwiftUIComponentRegistry(overlays: [NvSliderOverlayComponent()]))
+        controller.store.sync()
+        let sliders = controller.store.sliders()
+        XCTAssertEqual(sliders.count, 4)
+        XCTAssertTrue(sliders[0].hasValidSpan && !sliders[0].isDisabled)
+        XCTAssertFalse(sliders[1].hasValidSpan, "min == max must mark !hasValidSpan")
+        XCTAssertFalse(sliders[2].hasValidSpan, "NaN/Inf bounds must mark !hasValidSpan")
+        XCTAssertTrue(sliders[3].isDisabled, "ancestor Interaction::disabled must propagate to child slider")
+
+        // Binding set quantizes non-dividing step=3 -> max=10, controlled binding getter stays at 3 (snapback),
+        // handleEditingChanged(false) commits 10 then clears stale lastInteractedValue.
+        d.dispatchedBatches.removeAll()
+        let view = NvSwiftUISliderView(descriptor: sliders[0], controller: controller)
+        let binding = view.makeValueBinding()
+        binding.wrappedValue = 10.0
+        XCTAssertEqual(binding.wrappedValue, 3.0, "rejected drag keeps controlled binding getter at scene value")
+        view.handleEditingChanged(false)
+        // Second commit without drag must commit controlled scene value (3.0), not stale 10.0.
+        view.handleEditingChanged(false)
+
+        // Degenerate and ancestor-disabled sliders dispatch zero events.
+        NvSwiftUISliderView(descriptor: sliders[1], controller: controller).makeValueBinding().wrappedValue = 50
+        NvSwiftUISliderView(descriptor: sliders[2], controller: controller).makeValueBinding().wrappedValue = 0
+        NvSwiftUISliderView(descriptor: sliders[3], controller: controller).makeValueBinding().wrappedValue = 80
+
+        let emitted = d.dispatchedBatches.flatMap { $0 }.filter { $0.kind == .tableEvent }
+        XCTAssertEqual(emitted.count, 3)
+        if emitted.count == 3 {
+            XCTAssertEqual(emitted[0].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.change.rawValue, p0: Float(10).bitPattern))
+            XCTAssertEqual(emitted[1].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.commit.rawValue, p0: Float(10).bitPattern))
+            XCTAssertEqual(emitted[2].payload, .tableWords(table: NvSliderTables.Slider.key, event: NvSliderTables.Slider.Event.commit.rawValue, p0: Float(3).bitPattern))
+        }
+
+        // Padding=20 on left/right keeps left padding strip clear of slider fill.
+        let cg = try XCTUnwrap(nvRenderScene(controller.store, width: 220, height: 120))
+        let padStrip = nvPixelAt(cg, x: 15, y: 28)
+        XCTAssertEqual(padStrip.3, 0, "contentRect paddingLeft=20 keeps left padding strip clear of slider rail")
+    }
 }

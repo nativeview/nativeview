@@ -272,6 +272,17 @@ public struct NvRuntimeTables {
         return interaction.bool(r, NvTables.Interaction.disabled) == true
     }
 
+    public func isSubtreeDisabled(_ i: Int) -> Bool {
+        guard interaction != nil else { return false }
+        var cur = i, depth = 0
+        while scene.isLive(cur), depth < scene.nodeCapacity {
+            if isDisabled(cur) { return true }
+            guard let p = scene.row(cur)?.parentId, let n = scene.index(of: p), n != cur else { break }
+            cur = n; depth += 1
+        }
+        return false
+    }
+
     public func interactionEvents(_ i: Int) -> UInt32 {
         interaction.map { scene.eventSet($0, forNode: i, eventsWord: NvTables.Interaction.eventsWord) } ?? 0
     }

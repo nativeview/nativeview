@@ -63,7 +63,7 @@ RCTNvMacComponentView *make_slider_view() {
 void test_native_slider_props_vertical_opacity_focusable_and_a11y() {
   Nv02FrameBuilder b(1u);
   declare_tables_with_slider(b);
-  b.create_nodes({1u, 2u, 3u, 4u});
+  b.create_nodes({1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u});
 
   // Node 2: value=42.5, min=10, max=90, step=2.5, tint, opacity=0.75, focusable=false, label="Gain".
   {
@@ -111,7 +111,70 @@ void test_native_slider_props_vertical_opacity_focusable_and_a11y() {
             set_field(inter, NV_TABLE_INTERACTION_DISABLED, 1u), inter);
   }
 
-  b.set_children(1u, {2u, 3u, 4u});
+  // Node 5: degenerate min == max -> disabled.
+  {
+    std::array<uint32_t, NV_TABLE_SLIDER_WORDS> row{};
+    std::copy(std::begin(NV_TABLE_SLIDER_DEFAULTS), std::end(NV_TABLE_SLIDER_DEFAULTS), row.begin());
+    const uint32_t m = set_field(row, NV_TABLE_SLIDER_MIN, f32_bits(50.0f)) |
+                       set_field(row, NV_TABLE_SLIDER_MAX, f32_bits(50.0f)) |
+                       set_field(row, NV_TABLE_SLIDER_VALUE, f32_bits(50.0f));
+    b.patch(kSliderSlot, 5u, m, row);
+  }
+
+  // Node 6: degenerate NaN/Inf bounds -> disabled.
+  {
+    std::array<uint32_t, NV_TABLE_SLIDER_WORDS> row{};
+    std::copy(std::begin(NV_TABLE_SLIDER_DEFAULTS), std::end(NV_TABLE_SLIDER_DEFAULTS), row.begin());
+    const uint32_t m = set_field(row, NV_TABLE_SLIDER_MIN, f32_bits(NAN)) |
+                       set_field(row, NV_TABLE_SLIDER_MAX, f32_bits(INFINITY));
+    b.patch(kSliderSlot, 6u, m, row);
+  }
+
+  // Node 7 (disabled ancestor) -> Node 8 (child slider).
+  {
+    std::array<uint32_t, NV_TABLE_INTERACTION_WORDS> inter{};
+    std::copy(std::begin(NV_TABLE_INTERACTION_DEFAULTS), std::end(NV_TABLE_INTERACTION_DEFAULTS), inter.begin());
+    b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_INTERACTION_KEY}), 7u,
+            set_field(inter, NV_TABLE_INTERACTION_DISABLED, 1u), inter);
+    std::array<uint32_t, NV_TABLE_SLIDER_WORDS> row{};
+    std::copy(std::begin(NV_TABLE_SLIDER_DEFAULTS), std::end(NV_TABLE_SLIDER_DEFAULTS), row.begin());
+    b.patch(kSliderSlot, 8u, set_field(row, NV_TABLE_SLIDER_VALUE, f32_bits(30.0f)), row);
+    b.set_children(7u, {8u});
+  }
+
+  // Node 9: explicit accessibility value_now only (min/max still populated from slider bounds).
+  {
+    std::array<uint32_t, NV_TABLE_SLIDER_WORDS> row{};
+    std::copy(std::begin(NV_TABLE_SLIDER_DEFAULTS), std::end(NV_TABLE_SLIDER_DEFAULTS), row.begin());
+    const uint32_t m = set_field(row, NV_TABLE_SLIDER_MIN, f32_bits(10.0f)) |
+                       set_field(row, NV_TABLE_SLIDER_MAX, f32_bits(90.0f)) |
+                       set_field(row, NV_TABLE_SLIDER_VALUE, f32_bits(40.0f));
+    b.patch(kSliderSlot, 9u, m, row);
+    std::array<uint32_t, NV_TABLE_ACCESSIBILITY_WORDS> a11y{};
+    std::copy(std::begin(NV_TABLE_ACCESSIBILITY_DEFAULTS), std::end(NV_TABLE_ACCESSIBILITY_DEFAULTS), a11y.begin());
+    const uint32_t am = set_field(a11y, NV_TABLE_ACCESSIBILITY_VALUE_NOW, f32_bits(77.0f)) |
+                        (1u << NV_TABLE_ACCESSIBILITY_VALUE_MIN.word) |
+                        (1u << NV_TABLE_ACCESSIBILITY_VALUE_MAX.word);
+    b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_ACCESSIBILITY_KEY}), 9u, am, a11y);
+  }
+
+  // Node 10: explicit accessibility value_min only (max/now still populated).
+  {
+    std::array<uint32_t, NV_TABLE_SLIDER_WORDS> row{};
+    std::copy(std::begin(NV_TABLE_SLIDER_DEFAULTS), std::end(NV_TABLE_SLIDER_DEFAULTS), row.begin());
+    const uint32_t m = set_field(row, NV_TABLE_SLIDER_MIN, f32_bits(10.0f)) |
+                       set_field(row, NV_TABLE_SLIDER_MAX, f32_bits(90.0f)) |
+                       set_field(row, NV_TABLE_SLIDER_VALUE, f32_bits(40.0f));
+    b.patch(kSliderSlot, 10u, m, row);
+    std::array<uint32_t, NV_TABLE_ACCESSIBILITY_WORDS> a11y{};
+    std::copy(std::begin(NV_TABLE_ACCESSIBILITY_DEFAULTS), std::end(NV_TABLE_ACCESSIBILITY_DEFAULTS), a11y.begin());
+    const uint32_t am = set_field(a11y, NV_TABLE_ACCESSIBILITY_VALUE_MIN, f32_bits(-5.0f)) |
+                        (1u << NV_TABLE_ACCESSIBILITY_VALUE_NOW.word) |
+                        (1u << NV_TABLE_ACCESSIBILITY_VALUE_MAX.word);
+    b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_ACCESSIBILITY_KEY}), 10u, am, a11y);
+  }
+
+  b.set_children(1u, {2u, 3u, 4u, 5u, 6u, 7u, 9u, 10u});
   const std::vector<uint8_t> raw = b.finish();
 
   RCTNvMacComponentView *v = make_slider_view();
@@ -145,6 +208,27 @@ void test_native_slider_props_vertical_opacity_focusable_and_a11y() {
   NSSlider *s4 = (NSSlider *)[v nativeViewForNodeId:4u];
   EXPECT([s4 isKindOfClass:[NSSlider class]]);
   EXPECT(s4.enabled == NO);
+
+  // Degenerate bounds disable NSSlider and accessibilityEnabled.
+  NSSlider *s5 = (NSSlider *)[v nativeViewForNodeId:5u];
+  EXPECT([s5 isKindOfClass:[NSSlider class]] && s5.enabled == NO && s5.accessibilityEnabled == NO);
+  NSSlider *s6 = (NSSlider *)[v nativeViewForNodeId:6u];
+  EXPECT([s6 isKindOfClass:[NSSlider class]] && s6.enabled == NO && s6.accessibilityEnabled == NO);
+
+  // Ancestor Interaction::disabled disables child slider.
+  NSSlider *s8 = (NSSlider *)[v nativeViewForNodeId:8u];
+  EXPECT([s8 isKindOfClass:[NSSlider class]] && s8.enabled == NO && s8.accessibilityEnabled == NO);
+
+  // Individual value_now / value_min / value_max guards.
+  NSSlider *s9 = (NSSlider *)[v nativeViewForNodeId:9u];
+  EXPECT(std::abs([(NSNumber *)s9.accessibilityMinValue doubleValue] - 10.0) < 1e-4);
+  EXPECT(std::abs([(NSNumber *)s9.accessibilityMaxValue doubleValue] - 90.0) < 1e-4);
+  EXPECT(std::abs([(NSNumber *)s9.accessibilityValue doubleValue] - 77.0) < 1e-4);
+
+  NSSlider *s10 = (NSSlider *)[v nativeViewForNodeId:10u];
+  EXPECT(std::abs([(NSNumber *)s10.accessibilityMinValue doubleValue] - (-5.0)) < 1e-4);
+  EXPECT(std::abs([(NSNumber *)s10.accessibilityMaxValue doubleValue] - 90.0) < 1e-4);
+  EXPECT(std::abs([(NSNumber *)s10.accessibilityValue doubleValue] - 40.0) < 1e-4);
 }
 
 struct RecordedSliderEvent {
@@ -160,6 +244,9 @@ struct LiveSliderApp {
   static constexpr uint32_t kCompositeChild = 5u;
   static constexpr uint32_t kHiddenChildSlider = 6u;
   static constexpr uint32_t kHiddenChild = 7u;
+  static constexpr uint32_t kDisabledParent = 8u;
+  static constexpr uint32_t kAncestorDisabledChild = 9u;
+  static constexpr uint32_t kNonDividing = 10u;
 
   enum class Step : uint8_t {
     Initial = 0,
@@ -175,6 +262,7 @@ struct LiveSliderApp {
   static inline std::vector<RecordedSliderEvent> events;
 
   bool dirty = true;
+  bool auto_sync = true;
   float slider_value = 20.0f;
   Step step = Step::Initial;
   std::vector<uint8_t> frame;
@@ -203,7 +291,8 @@ struct LiveSliderApp {
 
     if (app->step == Step::Initial) {
       declare_tables_with_slider(b);
-      b.create_nodes({1u, kSlider, kDisabled, kComposite, kCompositeChild, kHiddenChildSlider, kHiddenChild});
+      b.create_nodes({1u, kSlider, kDisabled, kComposite, kCompositeChild, kHiddenChildSlider, kHiddenChild,
+                      kDisabledParent, kAncestorDisabledChild, kNonDividing});
 
       std::array<uint32_t, NV_TABLE_SLIDER_WORDS> row{};
       std::copy(std::begin(NV_TABLE_SLIDER_DEFAULTS), std::end(NV_TABLE_SLIDER_DEFAULTS), row.begin());
@@ -229,7 +318,24 @@ struct LiveSliderApp {
               set_field(hidden_lay, NV_TABLE_LAYOUT_DISPLAY, NV_DISPLAY_NONE), hidden_lay);
       b.set_children(kHiddenChildSlider, {kHiddenChild});
 
-      b.set_children(1u, {kSlider, kDisabled, kComposite, kHiddenChildSlider});
+      std::array<uint32_t, NV_TABLE_INTERACTION_WORDS> anc_inter{};
+      std::copy(std::begin(NV_TABLE_INTERACTION_DEFAULTS), std::end(NV_TABLE_INTERACTION_DEFAULTS), anc_inter.begin());
+      b.patch(slot(NV_TABLE_INTERACTION_KEY), kDisabledParent,
+              set_field(anc_inter, NV_TABLE_INTERACTION_DISABLED, 1u), anc_inter);
+      b.patch(kSliderSlot, kAncestorDisabledChild, m, row);
+      b.set_children(kDisabledParent, {kAncestorDisabledChild});
+
+      std::array<uint32_t, NV_TABLE_SLIDER_WORDS> nd_row{};
+      std::copy(std::begin(NV_TABLE_SLIDER_DEFAULTS), std::end(NV_TABLE_SLIDER_DEFAULTS), nd_row.begin());
+      nd_row[NV_TABLE_SLIDER_EVENTS_WORD] = NV_SLIDER_EVENT_SET_CHANGE | NV_SLIDER_EVENT_SET_COMMIT;
+      const uint32_t ndm = (1u << NV_TABLE_SLIDER_EVENTS_WORD) |
+                           set_field(nd_row, NV_TABLE_SLIDER_MIN, f32_bits(0.0f)) |
+                           set_field(nd_row, NV_TABLE_SLIDER_MAX, f32_bits(10.0f)) |
+                           set_field(nd_row, NV_TABLE_SLIDER_STEP, f32_bits(3.0f)) |
+                           set_field(nd_row, NV_TABLE_SLIDER_VALUE, f32_bits(0.0f));
+      b.patch(kSliderSlot, kNonDividing, ndm, nd_row);
+
+      b.set_children(1u, {kSlider, kDisabled, kComposite, kHiddenChildSlider, kDisabledParent, kNonDividing});
     } else if (app->step == Step::SyncValue) {
       std::array<uint32_t, NV_TABLE_SLIDER_WORDS> row{};
       std::copy(std::begin(NV_TABLE_SLIDER_DEFAULTS), std::end(NV_TABLE_SLIDER_DEFAULTS), row.begin());
@@ -283,7 +389,7 @@ struct LiveSliderApp {
         const uint32_t nid = ev.node & 0x00FFFFFFu;
         const float val = bits_f32(ev.payload[0]);
         events.push_back(RecordedSliderEvent{nid, ev.event, val});
-        if (nid == kSlider && ev.event == NV_SLIDER_EVENT_CHANGE) {
+        if (nid == kSlider && ev.event == NV_SLIDER_EVENT_CHANGE && app->auto_sync) {
           app->slider_value = val;
           app->step = Step::SyncValue;
           app->dirty = true;
@@ -331,25 +437,90 @@ void test_live_slider_events_quantize_disabled_and_child_swaps() {
     EXPECT(std::abs(LiveSliderApp::events[1].value - 45.0f) < 1e-4f);
   }
 
+  // 1b. Rejected controlled drag snaps NSSlider.doubleValue back to controlledValue with zero recursion.
+  LiveSliderApp::current->auto_sync = false;
+  LiveSliderApp::events.clear();
+  slider.doubleValue = 80.0;
+  EXPECT([slider sendAction:slider.action to:slider.target]);
+  EXPECT(std::abs(slider.doubleValue - 45.0) < 1e-4);
+  EXPECT(LiveSliderApp::events.size() == 2u);
+
+  // 1c. Live drag events (LeftMouseDown, LeftMouseDragged) dispatch Change ONLY; LeftMouseUp &
+  // stale MouseMoved (VoiceOver/a11y) dispatch Change + Commit.
+  auto set_current_event = [&](NSEventType type) {
+    NSEvent *ev = [NSEvent mouseEventWithType:type location:NSMakePoint(10.0, 10.0) modifierFlags:0
+                                    timestamp:1.0 windowNumber:window.windowNumber context:nil
+                                  eventNumber:1 clickCount:1 pressure:1.0f];
+    [NSApp postEvent:ev atStart:YES];
+    (void)[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast]
+                                inMode:NSDefaultRunLoopMode dequeue:YES];
+  };
+  LiveSliderApp::current->auto_sync = true;
+  LiveSliderApp::events.clear();
+  set_current_event(NSEventTypeLeftMouseDown);
+  slider.doubleValue = 55.0;
+  EXPECT([slider sendAction:slider.action to:slider.target]);
+  EXPECT(LiveSliderApp::events.size() == 1u && LiveSliderApp::events[0].event_id == NV_SLIDER_EVENT_CHANGE);
+
+  set_current_event(NSEventTypeLeftMouseDragged);
+  slider.doubleValue = 60.0;
+  EXPECT([slider sendAction:slider.action to:slider.target]);
+  EXPECT(LiveSliderApp::events.size() == 2u && LiveSliderApp::events[1].event_id == NV_SLIDER_EVENT_CHANGE);
+
+  set_current_event(NSEventTypeLeftMouseUp);
+  slider.doubleValue = 65.0;
+  EXPECT([slider sendAction:slider.action to:slider.target]);
+  EXPECT(LiveSliderApp::events.size() == 4u &&
+         LiveSliderApp::events[2].event_id == NV_SLIDER_EVENT_CHANGE &&
+         LiveSliderApp::events[3].event_id == NV_SLIDER_EVENT_COMMIT);
+
+  set_current_event(NSEventTypeMouseMoved);  // Stale MouseMoved during VoiceOver/a11y increment
+  slider.doubleValue = 75.0;
+  EXPECT([slider sendAction:slider.action to:slider.target]);
+  EXPECT(LiveSliderApp::events.size() == 6u &&
+         LiveSliderApp::events[4].event_id == NV_SLIDER_EVENT_CHANGE &&
+         LiveSliderApp::events[5].event_id == NV_SLIDER_EVENT_COMMIT);
+
+  // 1d. Non-dividing step=3 on [0, 10] reaches max=10.
+  LiveSliderApp::events.clear();
+  NSSlider *nd = (NSSlider *)[v nativeViewForNodeId:LiveSliderApp::kNonDividing];
+  EXPECT([nd isKindOfClass:[NSSlider class]]);
+  nd.doubleValue = 10.0;
+  EXPECT([nd sendAction:nd.action to:nd.target]);
+  EXPECT(LiveSliderApp::events.size() == 2u && std::abs(LiveSliderApp::events[0].value - 10.0f) < 1e-4f);
+
+  // 1e. Host-level dispatchTableEvent: is blocked for ancestor-disabled child slider.
+  LiveSliderApp::events.clear();
+  const uint32_t raw_bits = f32_bits(50.0f);
+  [v.nvHost dispatchTableEvent:NV_SLIDER_EVENT_CHANGE
+                      forTable:NV_TABLE_SLIDER_KEY
+                        nodeId:LiveSliderApp::kAncestorDisabledChild
+                         flags:0u
+                       payload:&raw_bits
+                  payloadCount:1u
+                         bytes:nil];
+  EXPECT(LiveSliderApp::events.empty());
+
   // 2. Programmatic value sync updates NSSlider without firing recursive events.
+  LiveSliderApp::events.clear();
   LiveSliderApp::current->slider_value = 70.0f;
   step_live_app(v, LiveSliderApp::Step::SyncValue);
   EXPECT(std::abs(slider.doubleValue - 70.0) < 1e-4);
-  EXPECT(LiveSliderApp::events.size() == 2u);
+  EXPECT(LiveSliderApp::events.empty());
 
   // 3. Disabled guard blocks action dispatch.
   step_live_app(v, LiveSliderApp::Step::DisableSlider);
   EXPECT(!slider.enabled);
   slider.doubleValue = 90.0;
   (void)[slider sendAction:slider.action to:slider.target];
-  EXPECT(LiveSliderApp::events.size() == 2u);
+  EXPECT(LiveSliderApp::events.empty());
 
   NSSlider *disabled = (NSSlider *)[v nativeViewForNodeId:LiveSliderApp::kDisabled];
   EXPECT([disabled isKindOfClass:[NSSlider class]]);
   EXPECT(!disabled.enabled);
   disabled.doubleValue = 80.0;
   (void)[disabled sendAction:disabled.action to:disabled.target];
-  EXPECT(LiveSliderApp::events.size() == 2u);
+  EXPECT(LiveSliderApp::events.empty());
 
   // 4. Clearing label clears stale accessibilityLabel.
   EXPECT([slider.accessibilityLabel isEqualToString:@"Volume"]);

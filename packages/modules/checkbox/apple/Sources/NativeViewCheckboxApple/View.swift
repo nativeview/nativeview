@@ -18,6 +18,15 @@ public struct NvCheckboxDisplayView: View {
         self.onToggle = onToggle
     }
 
+    @MainActor
+    internal func makeMixedBindings() -> [Binding<Bool>] {
+        let nextTarget = model.toggledTargetValue
+        return [
+            Binding(get: { true }, set: { next in if !next { onToggle?(nextTarget) } }),
+            Binding(get: { false }, set: { next in if next { onToggle?(nextTarget) } }),
+        ]
+    }
+
     public var body: some View {
         let tint: Color? = tintOverride ?? model.tint.map {
             Color(.sRGB, red: Double($0.r) / 255.0, green: Double($0.g) / 255.0, blue: Double($0.b) / 255.0, opacity: Double($0.a) / 255.0)
@@ -25,11 +34,7 @@ public struct NvCheckboxDisplayView: View {
         #if os(macOS)
         Group {
             if model.isIndeterminate {
-                let mixedSources: [Binding<Bool>] = [
-                    Binding(get: { true }, set: { _ in onToggle?(true) }),
-                    Binding(get: { false }, set: { _ in onToggle?(true) }),
-                ]
-                Toggle(sources: mixedSources, isOn: \.self) { Text(model.label) }
+                Toggle(sources: makeMixedBindings(), isOn: \.self) { Text(model.label) }
             } else {
                 Toggle(isOn: Binding(get: { model.isChecked }, set: { onToggle?($0) })) { Text(model.label) }
             }
@@ -40,11 +45,13 @@ public struct NvCheckboxDisplayView: View {
         .tint(tint)
         #else
         let symbol = model.isChecked ? "checkmark.square.fill" : (model.isIndeterminate ? "minus.square.fill" : "square")
+        let iconColor: Color = model.state == .unchecked ? Color.secondary : (tint ?? Color.accentColor)
         Button {
             onToggle?(model.toggledTargetValue)
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: symbol)
+                    .foregroundStyle(iconColor)
                 if !model.label.isEmpty { Text(model.label) }
             }
         }

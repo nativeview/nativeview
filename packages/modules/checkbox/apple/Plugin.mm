@@ -252,7 +252,8 @@ class CheckboxViewComponent final : public nv::apple::NativeViewComponent {
     props.label = row.str(NV_TABLE_CHECKBOX_LABEL, *ctx.scene);
     props.state = static_cast<uint8_t>(row.bits(NV_TABLE_CHECKBOX_STATE));
     const bool core_disabled = ctx.view_data != nullptr && ctx.view_data->semantics.disabled;
-    props.disabled = row.boolean(NV_TABLE_CHECKBOX_DISABLED) || core_disabled;
+    const bool subtree_disabled = nv::host::is_subtree_disabled(*ctx.scene, ctx.node_index);
+    props.disabled = row.boolean(NV_TABLE_CHECKBOX_DISABLED) || core_disabled || subtree_disabled;
     if (const auto c = row.opt_color(NV_TABLE_CHECKBOX_TINT)) props.tint = c->packed;
 
     NvAppleCheckboxTarget *target = nil;
@@ -308,7 +309,6 @@ class CheckboxViewComponent final : public nv::apple::NativeViewComponent {
       btn.tag = static_cast<NSInteger>(ctx.node_id);
       if (target != nil) target.syncing = YES;
       [btn setImage:[UIImage systemImageNamed:nv_checkbox_symbol_name(props.state)] forState:UIControlStateNormal];
-      btn.selected = (props.state == NV_CHECKBOX_STATE_CHECKED) ? YES : NO;
       if (target != nil) target.syncing = NO;
       btn.enabled = !props.disabled;
       btn.tintColor = props.tint.has_value() ? nv::apple::color_from_rgba(*props.tint) : nil;
