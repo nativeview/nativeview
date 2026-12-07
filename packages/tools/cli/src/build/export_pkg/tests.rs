@@ -215,7 +215,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(web_idx.contains("export { EmbedCard } from './EmbedCard.generated';"));
     assert!(!web_idx.contains(".tsx"));
 
-    // 2. Thin `rn-pkg` manifests (peer `@nativeview/rn`, pod `NativeViewReactNative`, `:nativeview_react-native`)
+    // 2. Thin `rn-pkg` manifests (peer `@nativeview/rn`, pod `NativeViewReactNative`, `:nativeview_rn`)
     let rn_pkg_json: Value =
         serde_json::from_str(&emit_rn_pkg_package_json(&ctx).unwrap()).expect("rn package.json");
     assert_eq!(rn_pkg_json["peerDependencies"]["@nativeview/rn"], ">=0.1.0");
@@ -259,7 +259,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     let rn_gradle = emit_rn_android_build_gradle(&ctx, &manifest).unwrap();
     assert!(rn_gradle.contains("apply plugin: \"com.facebook.react\""));
     assert!(rn_gradle.contains("namespace \"io.github.nativeview.embed_card\""));
-    assert!(rn_gradle.contains("implementation project(\":nativeview_react-native\")"));
+    assert!(rn_gradle.contains("implementation project(\":nativeview_rn\")"));
     assert!(rn_gradle.contains("com.facebook.react:react-android"));
     assert!(!rn_gradle.contains("compose"), "rn-pkg must have zero Jetpack Compose");
     let rn_idx = emit_rn_pkg_index_ts(&ctx.spec).unwrap();

@@ -383,7 +383,7 @@ pub fn emit_rn_podspec(ios_module_name: &str, min_ios: &str) -> Result<String, C
     )
 }
 
-/// Emits thin `<pkg>/android/build.gradle` depending on `:nativeview_react-native` (zero Compose).
+/// Emits thin `<pkg>/android/build.gradle` depending on `:nativeview_rn` (zero Compose).
 pub fn emit_rn_android_build_gradle(
     android_package: &str,
     min_sdk: u32,

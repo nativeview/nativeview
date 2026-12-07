@@ -31,6 +31,6 @@ android {
 }
 
 dependencies {
-  implementation project(":nativeview_react-native")
+  implementation project(":nativeview_rn")
   implementation "com.facebook.react:react-android"
 }

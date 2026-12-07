@@ -1,7 +1,7 @@
 # `@nativeview/rn` (`hosts/rn-kit`)
 
 Shared React Native Fabric runtime kit for embeddable Native View Engine components (`nv build --target rn-pkg`).
-Provides the `NativeViewReactNative` CocoaPod (with `NvRuntime.xcframework`), the `:nativeview_react-native` Android library (pure ViewGroup, zero Jetpack Compose, with `libnv_android_shell.so`), and allows multiple NV components to coexist in one RN app with zero symbol collisions.
+Provides the `NativeViewReactNative` CocoaPod (with `NvRuntime.xcframework`), the `:nativeview_rn` Android library (pure ViewGroup, zero Jetpack Compose, with `libnv_android_shell.so`), and allows multiple NV components to coexist in one RN app with zero symbol collisions.
 
 ## Build Runtime & Run Example
 
@@ -31,4 +31,10 @@ For Android, pass `-PreactNativeArchitectures=arm64-v8a` when only `android-arm6
 ```bash
 cd hosts/rn-kit/example/android
 ./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a
+```
+
+## Automated iOS Simulator E2E
+
+```bash
+./hosts/rn-kit/e2e/run.sh
 ```

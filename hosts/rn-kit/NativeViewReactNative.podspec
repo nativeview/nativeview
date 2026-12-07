@@ -7,7 +7,7 @@ package = JSON.parse(File.read(File.join(__dir__, "package.json")))
 NV_XCFRAMEWORK_SHA256 = "<NV_XCFRAMEWORK_SHA256>"
 NV_SEMVER_RE = /\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?\z/
 
-def nv_sdk_cache_dir(version)
+nv_sdk_cache_dir = lambda do |version|
   if ENV["XDG_CACHE_HOME"] && !ENV["XDG_CACHE_HOME"].empty?
     File.join(ENV["XDG_CACHE_HOME"], "nativeview", "sdk", "v#{version}")
   elsif RUBY_PLATFORM.include?("darwin")
@@ -17,7 +17,7 @@ def nv_sdk_cache_dir(version)
   end
 end
 
-def ensure_nv_runtime_xcframework(version)
+ensure_nv_runtime_xcframework = lambda do |version|
   unless version.is_a?(String) && NV_SEMVER_RE.match?(version)
     raise "Invalid @nativeview/rn package version #{version.inspect}; expected strict SemVer (X.Y.Z)."
   end
@@ -25,7 +25,7 @@ def ensure_nv_runtime_xcframework(version)
   target = File.join(__dir__, "ios", "NvRuntime.xcframework")
   return if File.directory?(target)
 
-  cache_dir = nv_sdk_cache_dir(version)
+  cache_dir = nv_sdk_cache_dir.call(version)
   candidates = []
   if ENV["NV_SDK_ROOT"] && !ENV["NV_SDK_ROOT"].empty?
     sdk_root = ENV["NV_SDK_ROOT"]
@@ -94,7 +94,7 @@ def ensure_nv_runtime_xcframework(version)
   FileUtils.cp_r(cached_xcf, target)
 end
 
-ensure_nv_runtime_xcframework(package["version"])
+ensure_nv_runtime_xcframework.call(package["version"])
 
 Pod::Spec.new do |s|
   s.name         = "NativeViewReactNative"

@@ -57,7 +57,7 @@ pub(crate) fn format_rn_pkg_plan(
 ) -> String {
     format_mobile_pkg_plan(
         "rn-pkg (React Native Fabric, peer @nativeview/rn, zero Jetpack Compose)",
-        "@nativeview/rn (NativeViewReactNative pod + :nativeview_react-native Gradle subproject)",
+        "@nativeview/rn (NativeViewReactNative pod + :nativeview_rn Gradle subproject)",
         app,
         sdk_root,
         manifest.apple.resolved_rn_min_ios(),
@@ -71,7 +71,7 @@ pub(crate) fn format_rn_pkg_plan(
                 ctx.ios_module_name
             ),
             format!(
-                "android/src/main/java/{}/<Name>{{ViewManager,ReactPackage}}.generated.kt + android/build.gradle (depends on :nativeview_react-native)",
+                "android/src/main/java/{}/<Name>{{ViewManager,ReactPackage}}.generated.kt + android/build.gradle (depends on :nativeview_rn)",
                 ctx.android_package.replace('.', "/")
             ),
             format!(
