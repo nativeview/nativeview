@@ -605,10 +605,12 @@
           "web": "verified",
           "windows": "cross-verified"
         },
+        "example_platforms": [
+          "web"
+        ],
         "disposition": "keep-and-harden",
-        "summary": "Standalone nv.canvas NvTable + CanvasPainter with flat-word DrawList (nv.res.draw_list, DRAW_LIST_CODEC_DESC), unified MAX_CLIP_DEPTH = 64, 1-point polyline round-dot parity across every leaf, SkiaCanvasSink picture-cache recording (nativeview-canvas-skia, 0-alloc guards + benches), Canvas2D web renderer (nativeview-canvas-web), GTK4/Qt/Windows PaintComponent plugins (nv::canvas_{gtk,qt,windows}), generated decoders in all host languages, and single-sourced canonical 96x96 12-op cross-host visual parity matrix (incl. translucent compositing and Skia golden PNG comparison) verified live across Skia (nativeview-golden), Apple CoreGraphics, SwiftUI, Flutter Canvas, Web Canvas2D (headless Chrome CDP), Android Views (Robolectric NATIVE), Jetpack Compose (Robolectric NATIVE), GTK4 Cairo, and Qt 6 QPainter.",
+        "summary": "Standalone nv.canvas NvTable + CanvasPainter with flat-word DrawList (nv.res.draw_list, DRAW_LIST_CODEC_DESC), unified MAX_CLIP_DEPTH = 64, 1-point polyline round-dot parity across every leaf, SkiaCanvasSink picture-cache recording (nativeview-canvas-skia, 0-alloc guards + benches), Canvas2D web renderer (nativeview-canvas-web), GTK4/Qt/Windows PaintComponent plugins (nv::canvas_{gtk,qt,windows}), generated decoders in all host languages, single-sourced canonical 96x96 12-op cross-host visual parity matrix verified live across Skia, Apple CoreGraphics, SwiftUI, Flutter Canvas, Web Canvas2D, Android Views, Jetpack Compose, GTK4 Cairo, and Qt 6 QPainter, and standalone interactive packages/modules/canvas/example showcase app (Skia desktop + --headless-smoke + wasm32 Web Canvas2D).",
         "gaps": [
-          "Standalone canvas example app remains open.",
           "Live Windows Direct2D pixel parity run (reusing shared nv/canvas/testing/parity_96x96.hpp) remains open on Windows hardware."
         ]
       },

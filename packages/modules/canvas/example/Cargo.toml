@@ -1,0 +1,70 @@
+[workspace]
+
+[package]
+name = "nativeview-example-canvas-showcase"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Standalone interactive vector canvas showcase built on nativeview-view and nativeview-canvas across Skia desktop/headless and Web Canvas2D."
+publish = false
+
+[lib]
+name = "nativeview_canvas_showcase"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "canvas-showcase"
+path = "src/main.rs"
+
+[features]
+web = [
+    "dep:nativeview-backend-web",
+    "dep:nativeview-canvas-web",
+    "dep:wasm-bindgen",
+    "dep:web-sys",
+]
+
+[dependencies]
+nativeview-abi = { path = "../../../core/abi" }
+nativeview-canvas = { path = ".." }
+nativeview-engine = { path = "../../../core/engine" }
+nativeview-reactive = { path = "../../../core/reactive" }
+nativeview-store = { path = "../../../core/store" }
+nativeview-style = { path = "../../../core/style" }
+nativeview-tables = { path = "../../../core/tables" }
+nativeview-ui = { path = "../../../framework/ui" }
+nativeview-view = { path = "../../../core/view", features = ["macros"] }
+
+nativeview-backend-web = { path = "../../../backends/web", optional = true }
+nativeview-canvas-web = { path = "../web", optional = true }
+wasm-bindgen = { version = "0.2.130", optional = true }
+web-sys = { version = "0.3.107", features = ["Document", "Element", "Event", "Window"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-backend-skia = { path = "../../../backends/skia" }
+nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
+nativeview-canvas-skia = { path = "../skia" }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+unwrap_used = "deny"
+panic = "deny"
+
+[profile.dev]
+opt-level = 0
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
