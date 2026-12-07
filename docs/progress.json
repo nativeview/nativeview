@@ -1359,11 +1359,11 @@
       },
       {
         "id": "nitro-ui-kit",
-        "level": "L1",
+        "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Shared bare margelo/nitro-ui 0.3.0 runtime kit (@nativeview/nitro-ui): exports NativeViewHost + NativeViewAppleHost SwiftPM products over dynamic NvRuntime.xcframework, :runtime Android Java/jniLibs wiring, and runnable example app.",
+        "summary": "Shared bare margelo/nitro-ui 0.3.0 runtime kit (@nativeview/nitro-ui): exports NativeViewHost + NativeViewAppleHost SwiftPM products over dynamic NvRuntime.xcframework, :runtime Android Java/jniLibs wiring, verified NitroUI 0.3.0 iOS Simulator + Android Gradle APK example builds with examples/embed-card, TypeScript typecheck, and automated headless iOS Simulator runtime E2E (`hosts/nitro-ui-kit/e2e/run.sh`) verifying dynamic framework loading, BinWriter/BinReader props & outbound events, intrinsic sizing, UIKit hitTest/tap dispatch, imperative reset_count, and teardown.",
         "gaps": [
-          "Automated NitroUI iOS Simulator and Android Emulator E2E runs pending."
+          "Live Android Emulator runtime E2E remains pending (Gradle compilation, CMake native build, and APK packaging with libnv_android_shell.so + libembed_card.so are verified)."
         ]
       },
       {

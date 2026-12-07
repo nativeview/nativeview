@@ -126,7 +126,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     )
     .expect("nitro-ui-pkg dry-run");
     assert!(nitro_plan.contains("nitro-ui-pkg (margelo/nitro-ui bare, peer @nativeview/nitro-ui"));
-    assert!(nitro_plan.contains("Package.swift (depends on ../app-nvehost)"));
+    assert!(nitro_plan.contains("Package.swift (depends on ../app-nativeviewhost)"));
     assert!(nitro_plan.contains("nitro.json (environment: bare)"));
     assert!(nitro_plan.contains("android/src/main/java/com/margelo/nitro/"));
     assert!(!nitro_plan.contains("CMakeLists.txt"));
@@ -270,7 +270,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest />\n"
     );
 
-    // 3. Thin `nitro-ui-pkg` manifests (peer `@nativeview/nitro-ui`, sibling `../app-nvehost`)
+    // 3. Thin `nitro-ui-pkg` manifests (peer `@nativeview/nitro-ui`, sibling `../app-nativeviewhost`)
     let nitro_pkg_json: Value = serde_json::from_str(&emit_nitro_pkg_package_json(&ctx).unwrap())
         .expect("nitro package.json");
     assert_eq!(nitro_pkg_json["exports"]["."], "./src/index.ts");
@@ -288,9 +288,9 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(pkg_swift.contains("// swift-tools-version: 6.4"));
     assert!(pkg_swift.contains("let name = \"NvEmbedCard\""));
     assert!(pkg_swift.contains("platforms: [.iOS(.v16)]"), "NitroUIApp requires iOS <= 16");
-    assert!(pkg_swift.contains(".package(path: \"../app-nvehost\")"));
-    assert!(pkg_swift.contains(".product(name: \"NativeViewHost\", package: \"app-nvehost\")"));
-    assert!(pkg_swift.contains(".product(name: \"NativeViewAppleHost\", package: \"app-nvehost\")"));
+    assert!(pkg_swift.contains(".package(path: \"../app-nativeviewhost\")"));
+    assert!(pkg_swift.contains(".product(name: \"NativeViewHost\", package: \"app-nativeviewhost\")"));
+    assert!(pkg_swift.contains(".product(name: \"NativeViewAppleHost\", package: \"app-nativeviewhost\")"));
     assert!(pkg_swift.contains("path: \"ios/\\(name)Core.xcframework\""));
     assert!(pkg_swift.contains("name: \"\\(name)Anchor\""));
     assert!(pkg_swift.contains("path: \"ios/anchor\""));
@@ -457,7 +457,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(nitro_kit_plan.contains("NvRuntime.xcframework"));
     assert!(nitro_kit_plan.contains("libnv_android_shell.so") && nitro_kit_plan.contains("android/src/main/jniLibs/arm64-v8a/libnativeview_image.so"));
 
-    // Checked-in `@nativeview/nitro-ui` kit manifest invariants (must match `../app-nvehost` + bare autolinking).
+    // Checked-in `@nativeview/nitro-ui` kit manifest invariants (must match `../app-nativeviewhost` + bare autolinking).
     let kit_nitro: Value = serde_json::from_str(
         &fs::read_to_string(root.join("hosts/nitro-ui-kit/nitro.json")).expect("read kit nitro.json"),
     )

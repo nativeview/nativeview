@@ -99,7 +99,7 @@ pub(crate) fn format_nitro_ui_pkg_plan(
     );
     format_mobile_pkg_plan(
         "nitro-ui-pkg (margelo/nitro-ui bare, peer @nativeview/nitro-ui, zero React Native, zero Compose)",
-        "@nativeview/nitro-ui (../app-nvehost SwiftPM + :runtime Android host kit)",
+        "@nativeview/nitro-ui (../app-nativeviewhost SwiftPM + :runtime Android host kit)",
         app,
         sdk_root,
         manifest.apple.resolved_nitro_min_ios(),
@@ -108,7 +108,7 @@ pub(crate) fn format_nitro_ui_pkg_plan(
         platforms,
         &[
             "src/specs/Native<Name>.nitro.ts + src/<Name>.ts + src/index.ts".to_owned(),
-            "ios/HybridNative<Name>.swift + ios/anchor/NvExportAnchor.{h,m} + Package.swift (depends on ../app-nvehost)".to_owned(),
+            "ios/HybridNative<Name>.swift + ios/anchor/NvExportAnchor.{h,m} + Package.swift (depends on ../app-nativeviewhost)".to_owned(),
             format!(
                 "android/src/main/java/{}/HybridNative<Name>.kt + android/build.gradle (jniLibs only)",
                 nitro_pkg.replace('.', "/")

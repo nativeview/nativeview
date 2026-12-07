@@ -366,7 +366,7 @@ pub(crate) fn format_kit_runtime_plan(
 
 /// Apple backend files (name prefixes) that are AppKit-only, so never staged for iOS kits.
 const MACOS_ONLY_APPLE_BACKEND_FILES: &[&str] =
-    &["NvAppKitSurfaceView", "NvMacLabelField", "appkit_surface_view", "mac_label_field"];
+    &["AppKitSurfaceView", "MacLabelField", "appkit_surface_view", "mac_label_field"];
 /// Apple backend headers (`nv/apple/<name>`) the iOS component view header exposes: the nitro
 /// SwiftPM kit publishes them under `public-headers/nv/apple/`.
 const PUBLIC_APPLE_BACKEND_HEADERS: [&str; 2] = ["component_view_base.h", "uikit_surface_view.h"];
@@ -486,7 +486,34 @@ fn stage_kit_android_host(sdk_root: &Path, kit_dir: &Path) -> Result<(), String>
 mod tests {
     use std::fs;
 
+    use crate::build::export_pkg::kit_runtime::stage_kit_apple_host;
     use crate::build::export_pkg::native_libs::stage_kit_android_jni_libs;
+    use crate::cargo_env::find_workspace_root;
+
+    #[test]
+    fn kit_apple_staging_excludes_appkit_only_sources_and_headers() {
+        let root = find_workspace_root();
+        let tmp = std::env::temp_dir().join(format!("nv-kit-apple-stage-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        stage_kit_apple_host(&root, &tmp, true).expect("stage nitro apple host");
+        let apple_dir = tmp.join("ios/nv-host/apple");
+        assert!(apple_dir.join("UiKitSurfaceView.mm").is_file());
+        for forbidden in [
+            "AppKitSurfaceView.mm",
+            "AppKitSurfaceView+DragDrop.mm",
+            "AppKitSurfaceViewInternal.h",
+            "MacLabelField.mm",
+            "include/nv/apple/appkit_surface_view.h",
+            "include/nv/apple/mac_label_field.h",
+        ] {
+            assert!(
+                !apple_dir.join(forbidden).exists(),
+                "iOS kit staging must exclude macOS-only file '{forbidden}'"
+            );
+        }
+        let _ = fs::remove_dir_all(&tmp);
+    }
 
     #[test]
     fn kit_android_jni_staging_copies_both_shell_and_image_so() {

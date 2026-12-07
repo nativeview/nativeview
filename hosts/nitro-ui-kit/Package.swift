@@ -23,7 +23,7 @@ let appleCSettings: [CSetting] = hostHeaderPaths.map { .headerSearchPath($0) } +
 let appleCxxSettings: [CXXSetting] = cxxSettings + hostHeaderPaths.map { .headerSearchPath($0) } + [.unsafeFlags(["-fobjc-arc", "-Wno-nullability-extension"])]
 let appleLinkerSettings: [LinkerSetting] = [
   "UIKit", "Foundation", "QuartzCore", "CoreGraphics", "CoreText", "ImageIO", "Security", "CoreFoundation",
-].map { .linkedFramework($0) } + [.linkedLibrary("iconv"), .linkedLibrary("c++"), .unsafeFlags(["-ObjC"])]
+].map { .linkedFramework($0) } + [.linkedLibrary("iconv"), .linkedLibrary("c++"), .unsafeFlags(["-Xlinker", "-ObjC"])]
 let nitrogenRelRoot = Array(repeating: "..", count: 3).joined(separator: "/")
 
 var targets: [Target] = [

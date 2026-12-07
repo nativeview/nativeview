@@ -25,3 +25,9 @@ bun install          # runs `nitro-ui prepare` automatically via postinstall
 bun run typecheck
 bun run ios          # or `bun run android`
 ```
+
+## Automated iOS Simulator E2E
+
+```bash
+./hosts/nitro-ui-kit/e2e/run.sh
+```

@@ -520,7 +520,7 @@ fn swift_ios_platform_spec(min_ios: &str) -> String {
     format!(".iOS(.v{major})")
 }
 
-/// Emits thin `<pkg>/Package.swift` depending on sibling `../app-nvehost` (`NativeViewHost`, `NativeViewAppleHost`)
+/// Emits thin `<pkg>/Package.swift` depending on sibling `../app-nativeviewhost` (`NativeViewHost`, `NativeViewAppleHost`)
 /// plus this component's dynamic `<Mod>Core.xcframework` and `<Mod>Anchor` C target.
 pub fn emit_nitro_package_swift(
     spec: &HybridFileSpec,
