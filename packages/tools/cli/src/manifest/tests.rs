@@ -398,3 +398,21 @@ ios_module_name = "NvDemoCard"
         ));
     }
 }
+
+#[test]
+fn parses_and_validates_apple_team_id() {
+    assert_eq!(NvManifest::default().apple.team_id, None);
+    let parsed = NvManifest::parse_toml("[apple]\nteam_id = \"a1b2c3d4e5\"\n")
+        .expect("valid 10-char team_id parses");
+    assert_eq!(parsed.apple.team_id.as_deref(), Some("A1B2C3D4E5"));
+
+    for bad in ["", "SHORT", "TOOLONG12345", "A1B2C-D4E5", "A1B2C3D4E!"] {
+        assert!(
+            matches!(
+                NvManifest::parse_toml(&format!("[apple]\nteam_id = \"{bad}\"\n")),
+                Err(ManifestError::InvalidField { field: "apple.team_id", .. })
+            ),
+            "expected invalid team_id rejection for '{bad}'"
+        );
+    }
+}

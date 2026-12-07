@@ -1,6 +1,6 @@
-//! Unified `nv build` and `nv run` pipeline for desktop (macOS, Linux, Windows), iOS Simulator, Android, and Web apps.
+//! Unified `nv build` and `nv run` pipeline for desktop (macOS, Linux, Windows), iOS Simulator,
+//! physical iPhone, Android, and Web apps.
 
-use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,9 @@ use nativeview_cli::manifest::{AndroidShell, NvManifest};
 
 use super::android::bundle::build_android_apk;
 use super::android::run::run_android_apk;
+use super::apple::devicectl::launch_ios_device_app;
 use super::apple::ios_bundle::{build_ios_sim_app, launch_ios_sim_app};
+use super::apple::ios_device::{build_ios_device_app, IosDeviceBuildOptions};
 use super::apple::macos_bundle::{
     launch_macos_app, package_macos_app_bundle, should_direct_exec_macos,
 };
@@ -20,300 +22,16 @@ pub(crate) use super::plan_format::append_manifest_shell_args;
 use super::plan_format::{
     desktop_shell_launch_args, format_app_plan, format_built_app_summary, PlanRunOptions,
 };
+pub(crate) use super::target::{
+    app_cdylib_spec, app_wasm_spec, ensure_matching_host_os, filter_platform_for_target,
+    resolve_target_and_shell, resolved_out_dir, AppBuildOptions, AppRunOptions, BuildTarget,
+    BuiltAppArtifact, ResolvedBuildPlan, WASM_TARGET,
+};
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent, serve_web_bundle};
 use crate::cargo_env::{
-    absolutize_path_from, build_artifact, host_target_triple, resolve_app_and_optional_sdk,
-    resolve_app_and_sdk, AppContext, AppSelector, ArtifactKind, BuildArtifactSpec, NvSdkRoot,
+    absolutize_path_from, build_artifact, resolve_app_and_optional_sdk, resolve_app_and_sdk,
+    AppContext, AppSelector, NvSdkRoot,
 };
-
-pub(crate) const WASM_TARGET: &str = "wasm32-unknown-unknown";
-
-/// First-class `nv build` / `nv run` target platforms.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BuildTarget {
-    Macos,
-    Linux,
-    Windows,
-    Web,
-    IosSim,
-    Android,
-    WebPkg,
-    RnPkg,
-    NitroUiPkg,
-}
-
-impl BuildTarget {
-    pub(crate) fn parse(raw: &str) -> Result<Self, String> {
-        const TARGETS: &[(&str, BuildTarget)] = &[
-            ("macos", BuildTarget::Macos), ("linux", BuildTarget::Linux), ("windows", BuildTarget::Windows),
-            ("web", BuildTarget::Web), ("ios-sim", BuildTarget::IosSim), ("android", BuildTarget::Android),
-            ("web-pkg", BuildTarget::WebPkg), ("rn-pkg", BuildTarget::RnPkg), ("nitro-ui-pkg", BuildTarget::NitroUiPkg),
-        ];
-        let trimmed = raw.trim();
-        TARGETS
-            .iter()
-            .find_map(|(name, target)| trimmed.eq_ignore_ascii_case(name).then_some(*target))
-            .ok_or_else(|| format!("unknown --target '{trimmed}' (expected one of: macos, linux, windows, web, ios-sim, android, web-pkg, rn-pkg, nitro-ui-pkg)"))
-    }
-
-    pub(crate) const fn is_export_package(self) -> bool {
-        matches!(self, Self::WebPkg | Self::RnPkg | Self::NitroUiPkg)
-    }
-
-    pub(crate) fn host_default() -> Result<Self, String> {
-        match env::consts::OS {
-            "macos" => Ok(Self::Macos),
-            "linux" => Ok(Self::Linux),
-            "windows" => Ok(Self::Windows),
-            other => Err(format!(
-                "unsupported host OS '{other}' for default target; pass --target <macos|linux|windows|web>"
-            )),
-        }
-    }
-
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Macos => "macos",
-            Self::Linux => "linux",
-            Self::Windows => "windows",
-            Self::Web => "web",
-            Self::IosSim => "ios-sim",
-            Self::Android => "android",
-            Self::WebPkg => "web-pkg",
-            Self::RnPkg => "rn-pkg",
-            Self::NitroUiPkg => "nitro-ui-pkg",
-        }
-    }
-}
-
-/// CLI options for `nv build`.
-#[derive(Debug, Clone)]
-pub(crate) struct AppBuildOptions {
-    pub app_path: Option<PathBuf>,
-    pub package: Option<String>,
-    pub target: Option<String>,
-    pub shell: Option<String>,
-    pub kit: Option<String>,
-    pub platforms: Option<String>,
-    pub release: bool,
-    pub out: Option<PathBuf>,
-    pub sdk_root: Option<PathBuf>,
-    pub dry_run: bool,
-}
-
-/// CLI options for `nv run`.
-#[derive(Debug, Clone)]
-pub(crate) struct AppRunOptions {
-    pub app_path: Option<PathBuf>,
-    pub package: Option<String>,
-    pub target: Option<String>,
-    pub shell: Option<String>,
-    pub release: bool,
-    pub sdk_root: Option<PathBuf>,
-    pub http_port: u16,
-    pub direct: bool,
-    pub device: Option<String>,
-    pub headless: bool,
-    pub pair_only: bool,
-    pub pair_uri: Option<String>,
-    pub pair_dev: bool,
-    pub dry_run: bool,
-    pub shell_args: Vec<String>,
-}
-
-fn filter_platform_for_target(target: BuildTarget) -> Option<&'static str> {
-    match target {
-        BuildTarget::Web | BuildTarget::WebPkg => Some(WASM_TARGET),
-        BuildTarget::Macos => {
-            if env::consts::OS == "macos" { host_target_triple() } else { Some("aarch64-apple-darwin") }
-        }
-        BuildTarget::Linux => {
-            if env::consts::OS == "linux" { host_target_triple() } else { Some("x86_64-unknown-linux-gnu") }
-        }
-        BuildTarget::Windows => {
-            if env::consts::OS == "windows" { host_target_triple() } else { Some("x86_64-pc-windows-msvc") }
-        }
-        BuildTarget::IosSim => Some("aarch64-apple-ios-sim"),
-        BuildTarget::Android => Some("aarch64-linux-android"),
-        BuildTarget::RnPkg | BuildTarget::NitroUiPkg => None,
-    }
-}
-
-/// Resolved target + shell + output directory for a build or run invocation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ResolvedBuildPlan {
-    pub target: BuildTarget,
-    pub shell: Option<HostShell>,
-    pub out_dir: PathBuf,
-    pub release: bool,
-}
-
-/// Concrete artifacts emitted by a live `nv build`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum BuiltAppArtifact {
-    MacosApp { app_bundle: PathBuf, executable: PathBuf, dylib: PathBuf, bundle_id: String },
-    IosSimApp {
-        app_bundle: PathBuf,
-        executable: PathBuf,
-        dylib: Option<PathBuf>,
-        bundle_id: String,
-    },
-    DesktopStaged { shell_binary: PathBuf, app_dylib: PathBuf, shell: HostShell },
-    WebBundle { pwa_dir: PathBuf, extension_dir: Option<PathBuf> },
-    AndroidApk { apk_path: PathBuf, app_id: String, shell: AndroidShell },
-}
-
-/// Resolves the target shell (explicit CLI `--shell` > `nativeview.toml [app.shell]` > OS default) and
-/// validates target/shell compatibility.
-pub(crate) fn resolve_target_and_shell(
-    target_opt: Option<&str>,
-    shell_opt: Option<&str>,
-    manifest: &NvManifest,
-) -> Result<(BuildTarget, Option<HostShell>), String> {
-    let target = match target_opt {
-        Some(raw) => BuildTarget::parse(raw)?,
-        None => BuildTarget::host_default()?,
-    };
-    let explicit_shell = shell_opt.map(HostShell::parse).transpose()?;
-
-    let select = |manifest_default: Option<HostShell>,
-                  fallback: HostShell,
-                  allowed: &[HostShell],
-                  expected: &str|
-     -> Result<HostShell, String> {
-        let chosen = explicit_shell.or(manifest_default).unwrap_or(fallback);
-        if !allowed.contains(&chosen) {
-            return Err(format!(
-                "--shell '{}' is not valid for --target {} (expected: {expected})",
-                chosen.as_str(),
-                target.as_str()
-            ));
-        }
-        Ok(chosen)
-    };
-
-    let shell = match target {
-        BuildTarget::Macos => Some(select(
-            manifest.app.shell.macos.as_deref().map(HostShell::parse).transpose()?,
-            HostShell::Macos,
-            &[HostShell::Macos, HostShell::Skia],
-            "macos, skia",
-        )?),
-        BuildTarget::Linux => Some(select(
-            manifest.app.shell.linux.as_deref().map(HostShell::parse).transpose()?,
-            HostShell::Gtk,
-            &[HostShell::Gtk, HostShell::Qt, HostShell::Skia],
-            "gtk, qt, skia",
-        )?),
-        BuildTarget::Windows => Some(select(
-            manifest.app.shell.windows.as_deref().map(HostShell::parse).transpose()?,
-            HostShell::Windows,
-            &[HostShell::Windows, HostShell::Skia],
-            "windows, skia",
-        )?),
-        BuildTarget::Android => Some(select(
-            manifest.app.shell.android.map(|s| match s {
-                AndroidShell::View => HostShell::View,
-                AndroidShell::Compose => HostShell::Compose,
-            }),
-            HostShell::View,
-            &[HostShell::View, HostShell::Compose],
-            "view, compose",
-        )?),
-        BuildTarget::Web
-        | BuildTarget::IosSim
-        | BuildTarget::WebPkg
-        | BuildTarget::RnPkg
-        | BuildTarget::NitroUiPkg => {
-            if let Some(s) = explicit_shell {
-                return Err(format!(
-                    "--shell '{}' is not applicable for --target {}",
-                    s.as_str(),
-                    target.as_str()
-                ));
-            }
-            None
-        }
-    };
-    Ok((target, shell))
-}
-
-/// Computes the per-app output directory (`--out` or `<target_dir>/nv-{apps,packages}/<lib_name>/<seg>/`).
-pub(crate) fn resolved_out_dir(
-    target_dir: &Path,
-    lib_name: &str,
-    target: BuildTarget,
-    shell: Option<HostShell>,
-    out_override: Option<&Path>,
-    cwd: &Path,
-) -> PathBuf {
-    if let Some(custom) = out_override {
-        return absolutize_path_from(custom, cwd);
-    }
-    let root = if target.is_export_package() { "nv-packages" } else { "nv-apps" };
-    let seg = match shell {
-        Some(s) => format!("{}-{}", target.as_str(), s.as_str()),
-        None => target.as_str().to_owned(),
-    };
-    target_dir.join(root).join(lib_name).join(seg)
-}
-
-pub(crate) fn app_cdylib_spec(app: &AppContext, release: bool, suffix: &str) -> BuildArtifactSpec {
-    BuildArtifactSpec {
-        manifest_path: Some(app.manifest_path.clone()),
-        working_dir: app.manifest_dir.clone(),
-        package: app.package_name.clone(),
-        package_id: app.package_id.clone(),
-        artifact_name: app.lib_name.clone(),
-        kind: ArtifactKind::Cdylib,
-        crate_type_override: None,
-        target_triple: None,
-        no_default_features: false,
-        features: Vec::new(),
-        release,
-        locked: app.has_lockfile,
-        target_dir: Some(app.target_directory.clone()),
-        env: BTreeMap::new(),
-        expected_suffix: suffix.to_owned(),
-    }
-}
-
-pub(crate) fn app_wasm_spec(app: &AppContext, release: bool) -> BuildArtifactSpec {
-    BuildArtifactSpec {
-        manifest_path: Some(app.manifest_path.clone()),
-        working_dir: app.manifest_dir.clone(),
-        package: app.package_name.clone(),
-        package_id: app.package_id.clone(),
-        artifact_name: app.lib_name.clone(),
-        kind: ArtifactKind::Cdylib,
-        crate_type_override: None,
-        target_triple: Some(WASM_TARGET.to_owned()),
-        no_default_features: true,
-        features: vec!["web".to_owned()],
-        release,
-        locked: app.has_lockfile,
-        target_dir: Some(app.target_directory.clone()),
-        env: BTreeMap::new(),
-        expected_suffix: ".wasm".to_owned(),
-    }
-}
-
-fn ensure_matching_host_os(target: BuildTarget) -> Result<(), String> {
-    let required = match target {
-        BuildTarget::Macos | BuildTarget::IosSim => "macos",
-        BuildTarget::Linux => "linux",
-        BuildTarget::Windows => "windows",
-        _ => return Ok(()),
-    };
-    if env::consts::OS != required {
-        return Err(format!(
-            "cannot build native --target {} on host OS '{}' (use --dry-run to inspect the plan)",
-            target.as_str(),
-            env::consts::OS
-        ));
-    }
-    Ok(())
-}
 
 fn require_sdk(sdk_root: Option<&NvSdkRoot>, target: BuildTarget) -> Result<&NvSdkRoot, String> {
     sdk_root.ok_or_else(|| {
@@ -329,18 +47,37 @@ fn execute_build(
     sdk_root: Option<&NvSdkRoot>,
     manifest: &NvManifest,
     plan: &ResolvedBuildPlan,
-    pair_only: bool,
+    ios_opts: &IosDeviceBuildOptions,
 ) -> Result<BuiltAppArtifact, String> {
     match plan.target {
         BuildTarget::IosSim => {
             ensure_matching_host_os(BuildTarget::IosSim)?;
             let sdk = require_sdk(sdk_root, plan.target)?;
-            let bundle = build_ios_sim_app(app, sdk, manifest, &plan.out_dir, plan.release, pair_only)?;
+            let bundle = build_ios_sim_app(
+                app,
+                sdk,
+                manifest,
+                &plan.out_dir,
+                plan.release,
+                ios_opts.pair_only,
+            )?;
             Ok(BuiltAppArtifact::IosSimApp {
                 app_bundle: bundle.app_bundle,
                 executable: bundle.executable_path,
                 dylib: bundle.dylib_path,
                 bundle_id: bundle.bundle_id,
+            })
+        }
+        BuildTarget::Ios => {
+            ensure_matching_host_os(BuildTarget::Ios)?;
+            let sdk = require_sdk(sdk_root, plan.target)?;
+            let out = build_ios_device_app(app, sdk, manifest, &plan.out_dir, plan.release, ios_opts)?;
+            Ok(BuiltAppArtifact::IosDeviceApp {
+                xcodeproj_dir: out.xcodeproj_dir,
+                app_bundle: out.app_bundle,
+                framework_dir: out.framework_dir,
+                bundle_id: out.bundle_id,
+                team_id: out.team_id,
             })
         }
         BuildTarget::Android => {
@@ -528,12 +265,38 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
             plan.target.as_str()
         ));
     }
-
-    if opts.dry_run {
-        return Ok(format_app_plan(&app, sdk_root.as_ref(), &manifest, &plan, None));
+    if (opts.team.is_some() || opts.xcode_only || opts.open) && plan.target != BuildTarget::Ios {
+        return Err(format!(
+            "--team, --xcode-only, and --open are only supported with --target ios (got --target {})",
+            plan.target.as_str()
+        ));
+    }
+    if opts.pair_only && !matches!(plan.target, BuildTarget::Ios | BuildTarget::IosSim) {
+        return Err(format!(
+            "--pair-only is only supported with --target ios or --target ios-sim (got --target {})",
+            plan.target.as_str()
+        ));
     }
 
-    let built = execute_build(&app, sdk_root.as_ref(), &manifest, &plan, false)?;
+    let ios_opts = IosDeviceBuildOptions {
+        pair_only: opts.pair_only,
+        team_id: opts.team.clone(),
+        xcode_only: opts.xcode_only,
+        open_xcode: opts.open,
+    };
+
+    if opts.dry_run {
+        return Ok(format_app_plan(
+            &app,
+            sdk_root.as_ref(),
+            &manifest,
+            &plan,
+            None,
+            &ios_opts,
+        ));
+    }
+
+    let built = execute_build(&app, sdk_root.as_ref(), &manifest, &plan, &ios_opts)?;
     Ok(format_built_app_summary(&built))
 }
 
@@ -549,21 +312,33 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             target_pre.as_str()
         ));
     }
-    if opts.device.is_some() && !matches!(target_pre, BuildTarget::IosSim | BuildTarget::Android) {
+    if opts.device.is_some()
+        && !matches!(target_pre, BuildTarget::IosSim | BuildTarget::Ios | BuildTarget::Android)
+    {
         return Err(format!(
-            "--device is only supported with --target ios-sim or --target android (got --target {})",
+            "--device is only supported with --target ios, --target ios-sim, or --target android (got --target {})",
             target_pre.as_str()
         ));
     }
-    if target_pre != BuildTarget::IosSim {
-        let ios_only_used =
-            opts.headless || opts.pair_only || opts.pair_uri.is_some() || opts.pair_dev;
-        if ios_only_used {
-            return Err(format!(
-                "--headless, --pair-only, --pair-uri, and --pair-dev are only supported with --target ios-sim (got --target {})",
-                target_pre.as_str()
-            ));
-        }
+    if opts.team.is_some() && target_pre != BuildTarget::Ios {
+        return Err(format!(
+            "--team is only supported with --target ios (got --target {})",
+            target_pre.as_str()
+        ));
+    }
+    if opts.headless && target_pre != BuildTarget::IosSim {
+        return Err(format!(
+            "--headless is only supported with --target ios-sim (got --target {})",
+            target_pre.as_str()
+        ));
+    }
+    if !matches!(target_pre, BuildTarget::IosSim | BuildTarget::Ios)
+        && (opts.pair_only || opts.pair_uri.is_some() || opts.pair_dev)
+    {
+        return Err(format!(
+            "--pair-only, --pair-uri, and --pair-dev are only supported with --target ios or --target ios-sim (got --target {})",
+            target_pre.as_str()
+        ));
     }
     let mut resolved_pair_uri = opts.pair_uri.clone();
     if opts.pair_dev && !opts.dry_run {
@@ -582,9 +357,15 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             &ws_root,
             opts.package.as_deref(),
         )?;
-        let uri = session.pair_uri.ok_or_else(|| {
-            "live `nv dev` session has no pair_uri; start it with `--pair`".to_owned()
-        })?;
+        let uri = if target_pre == BuildTarget::Ios {
+            session.pair_lan_uri.or(session.pair_uri).ok_or_else(|| {
+                "live `nv dev` session has no pair_lan_uri/pair_uri; start it with `--pair --host 0.0.0.0`".to_owned()
+            })?
+        } else {
+            session.pair_uri.ok_or_else(|| {
+                "live `nv dev` session has no pair_uri; start it with `--pair`".to_owned()
+            })?
+        };
         resolved_pair_uri = Some(uri);
         if opts.app_path.is_none() && opts.package.is_none() {
             opts.package = Some(session.package);
@@ -603,6 +384,13 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         cwd,
     )?;
 
+    let ios_opts = IosDeviceBuildOptions {
+        pair_only,
+        team_id: opts.team.clone(),
+        xcode_only: false,
+        open_xcode: false,
+    };
+
     if opts.dry_run {
         return Ok(format_app_plan(
             &app,
@@ -618,10 +406,11 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
                 pair_uri: resolved_pair_uri.as_deref(),
                 shell_args: &opts.shell_args,
             }),
+            &ios_opts,
         ));
     }
 
-    let built = execute_build(&app, sdk_root.as_ref(), &manifest, &plan, pair_only)?;
+    let built = execute_build(&app, sdk_root.as_ref(), &manifest, &plan, &ios_opts)?;
     match built {
         BuiltAppArtifact::MacosApp { app_bundle, executable, .. } => {
             launch_macos_app(
@@ -638,6 +427,18 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
                 &bundle_id,
                 opts.device.as_deref(),
                 opts.headless,
+                resolved_pair_uri.as_deref(),
+                &opts.shell_args,
+            )?;
+            Ok(String::new())
+        }
+        BuiltAppArtifact::IosDeviceApp { app_bundle, bundle_id, .. } => {
+            let bundle = app_bundle
+                .ok_or_else(|| "no signed iOS .app bundle was built for launch".to_owned())?;
+            launch_ios_device_app(
+                &bundle,
+                &bundle_id,
+                opts.device.as_deref(),
                 resolved_pair_uri.as_deref(),
                 &opts.shell_args,
             )?;

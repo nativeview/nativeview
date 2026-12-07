@@ -14,12 +14,14 @@ set(NV_MODULES "svg;canvas;image;text-input;button;toggle;progress;checkbox;slid
 # `nv::host_cxx` + `nv::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvHostStack.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvOsModules.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NvIosLinkManifest.cmake")
 nv_add_apple_os_modules()
 
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/backends/apple" "${CMAKE_BINARY_DIR}/nv_backend_apple")
 
 option(NV_ENABLE_OS_MODULES "Enable Apple OS Direct-FFI modules on iOS" ON)
 option(NV_ENABLE_E2E_PROBE "Compile self-terminating iOS Simulator E2E probe mode (NV_IOS_E2E_PROBE=1)" OFF)
+option(NV_IOS_BUILD_STATIC_HOST "Build nv_ios_shell_core static archive + link manifest for Xcode/iOS device apps" OFF)
 
 # Emit a plain iOS Simulator Mach-O executable (not an Xcode .app bundle) so `nv build -t ios-sim`
 # can cache `<target_dir>/nv-hosts/ios-sim-shell-<profile>-ios<min>-<modules>/nv_ios_shell` across apps.
@@ -31,16 +33,27 @@ set(NV_IOS_SHELL_SOURCES
 if(NV_ENABLE_E2E_PROBE)
   list(APPEND NV_IOS_SHELL_SOURCES e2e/probe.mm e2e/probe_native_component.mm)
 endif()
-add_executable(nv_ios_shell ${NV_IOS_SHELL_SOURCES})
-set_target_properties(nv_ios_shell PROPERTIES MACOSX_BUNDLE FALSE)
-target_include_directories(nv_ios_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/motion/cxx/include")
-target_compile_definitions(nv_ios_shell PRIVATE
+if(NV_IOS_BUILD_STATIC_HOST)
+  add_library(nv_ios_shell_core STATIC ${NV_IOS_SHELL_SOURCES})
+  set(_nv_ios_target nv_ios_shell_core)
+else()
+  add_executable(nv_ios_shell ${NV_IOS_SHELL_SOURCES})
+  set_target_properties(nv_ios_shell PROPERTIES MACOSX_BUNDLE FALSE)
+  target_link_options(nv_ios_shell PRIVATE -Wl,-rpath,@executable_path/Frameworks)
+  set(_nv_ios_target nv_ios_shell)
+endif()
+target_include_directories(${_nv_ios_target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/motion/cxx/include")
+target_compile_definitions(${_nv_ios_target} PRIVATE
   NV_ENABLE_OS_MODULES=$<BOOL:${NV_ENABLE_OS_MODULES}>
   NV_ENABLE_E2E_PROBE=$<BOOL:${NV_ENABLE_E2E_PROBE}>
+  NV_IOS_SHELL_LIBRARY=$<BOOL:${NV_IOS_BUILD_STATIC_HOST}>
 )
-target_compile_options(nv_ios_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_link_libraries(nv_ios_shell PRIVATE nv::backend_apple)
+target_compile_options(${_nv_ios_target} PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(${_nv_ios_target} PRIVATE nv::backend_apple)
 if(NV_ENABLE_OS_MODULES)
-  target_link_libraries(nv_ios_shell PRIVATE ${NV_APPLE_OS_MODULE_TARGETS})
+  target_link_libraries(${_nv_ios_target} PRIVATE ${NV_APPLE_OS_MODULE_TARGETS})
 endif()
-nv_configure_host_modules(TARGET nv_ios_shell HOST ios SCOPE PRIVATE)
+nv_configure_host_modules(TARGET ${_nv_ios_target} HOST ios SCOPE PRIVATE)
+if(NV_IOS_BUILD_STATIC_HOST)
+  nv_write_ios_link_manifest(nv_ios_shell_core "${CMAKE_BINARY_DIR}/nv_ios_link_manifest.txt")
+endif()

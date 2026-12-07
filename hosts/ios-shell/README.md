@@ -18,8 +18,15 @@ cargo nv run -p nativeview-studio-workspace -t ios-sim
 # Launch the interactive Kitchen Sink gallery
 cargo nv run -p nativeview-example-kitchen-sink -t ios-sim
 
-# Build the signed .app bundle only (no Simulator boot/install)
+# Build the signed Simulator .app bundle only (no Simulator boot/install)
 cargo nv build packages/modules/camera/example -t ios-sim
+
+# Physical iPhone: generate <Executable>.xcodeproj and open in Xcode (auto-rebuilds Rust on Cmd+R)
+cargo nv build -p nativeview-studio-workspace -t ios --xcode-only --open
+
+# Physical iPhone: build, sign, install & launch via xcrun devicectl (or paired thin client)
+cargo nv run -p nativeview-studio-workspace -t ios
+cargo nv run -t ios --pair-dev
 
 # Headless launch on a specific Simulator, or connect to a live `nv dev --pair` daemon
 cargo nv run -p nativeview-example-kitchen-sink -t ios-sim --headless --device "iPhone 16 Pro"
@@ -28,10 +35,10 @@ cargo nv run -t ios-sim --pair-dev
 
 Prerequisites:
 
-- Xcode Command Line Tools / iOS Simulator SDK (`xcrun --sdk iphonesimulator`)
-- Rust iOS Simulator target: `rustup target add aarch64-apple-ios-sim`
+- Xcode Command Line Tools / iOS SDKs (`xcrun --sdk iphonesimulator`, `xcrun --sdk iphoneos`)
+- Rust iOS targets: `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`
 
-At runtime `main.mm` mounts `RCTNvComponentView` pinned inside the root view controller's `safeAreaLayoutGuide` (updating across rotation and resize) and loads `NvIosShell.app/libnv_app.dylib` (overridable via the `NV_APP_DYLIB` environment variable).
+At runtime `main.mm` mounts `RCTNvComponentView` pinned inside the root view controller's `safeAreaLayoutGuide` (updating across rotation and resize) and loads `Frameworks/NvApp.framework/NvApp` (physical iPhone / App Store) or `libnv_app.dylib` (Simulator), overridable via the `NV_APP_DYLIB` environment variable.
 
 Dev loop: `nv dev` hot patches (`NV_HOT_PATCH`) go to `-[NvAppleComponentHost applyHotPatch:]`
 (`apply_hot_patch`); Tier-2 rebuilt dylibs go to `-reloadNvDylibAtPath:error:` (state kept via

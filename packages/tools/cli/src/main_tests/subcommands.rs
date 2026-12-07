@@ -108,6 +108,7 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
             out,
             sdk_root,
             dry_run,
+            ..
         } => {
             assert_eq!(app_path, Some(PathBuf::from("packages/modules/camera/example")));
             assert!(package.is_none());
@@ -179,6 +180,73 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
             assert_eq!(device.as_deref(), Some("iPhone 16 Pro"));
             assert!(headless);
             assert_eq!(pair_uri.as_deref(), Some("nv://pair?host=127.0.0.1:9000"));
+            assert!(dry_run);
+        }
+        _ => panic!("expected Run"),
+    }
+
+    match Cli::try_parse_from([
+        "nv",
+        "build",
+        "packages/modules/camera/example",
+        "--target",
+        "ios",
+        "--team",
+        "A1B2C3D4E5",
+        "--pair-only",
+        "--xcode-only",
+        "--open",
+        "--dry-run",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Build {
+            target,
+            team,
+            pair_only,
+            xcode_only,
+            open,
+            dry_run,
+            ..
+        } => {
+            assert_eq!(target.as_deref(), Some("ios"));
+            assert_eq!(team.as_deref(), Some("A1B2C3D4E5"));
+            assert!(pair_only);
+            assert!(xcode_only);
+            assert!(open);
+            assert!(dry_run);
+        }
+        _ => panic!("expected Build"),
+    }
+
+    match Cli::try_parse_from([
+        "nv",
+        "run",
+        "-t",
+        "ios",
+        "--team",
+        "A1B2C3D4E5",
+        "--device",
+        "My iPhone",
+        "--pair-dev",
+        "--dry-run",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Run {
+            target,
+            team,
+            device,
+            pair_dev,
+            dry_run,
+            ..
+        } => {
+            assert_eq!(target.as_deref(), Some("ios"));
+            assert_eq!(team.as_deref(), Some("A1B2C3D4E5"));
+            assert_eq!(device.as_deref(), Some("My iPhone"));
+            assert!(pair_dev);
             assert!(dry_run);
         }
         _ => panic!("expected Run"),

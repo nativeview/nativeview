@@ -461,6 +461,7 @@ fn android_shell_resolution_and_dry_run_plans_cover_view_and_compose() {
             out: None,
             sdk_root: Some(root.clone()),
             dry_run: true,
+            ..Default::default()
         },
         &root,
     )
@@ -493,6 +494,7 @@ fn android_shell_resolution_and_dry_run_plans_cover_view_and_compose() {
             pair_dev: false,
             dry_run: true,
             shell_args: Vec::new(),
+            ..Default::default()
         },
         &root,
     )

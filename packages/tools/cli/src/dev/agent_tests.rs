@@ -188,6 +188,7 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
         pair_udp_addr: None,
         pair_token: None,
         pair_uri: None,
+        pair_lan_uri: None,
         pair_cert_hash: None,
         control_addr: ctrl_a.local_addr().to_string(),
         events_path: files_a.events_path().to_path_buf(),

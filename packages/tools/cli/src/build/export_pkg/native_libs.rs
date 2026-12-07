@@ -33,7 +33,7 @@ use crate::cargo_env::{
     NvSdkRoot,
 };
 
-pub(super) const IOS_DEVICE_RUST_TARGET: &str = "aarch64-apple-ios";
+pub(crate) const IOS_DEVICE_RUST_TARGET: &str = "aarch64-apple-ios";
 pub(super) const IOS_SIM_X86_64_RUST_TARGET: &str = "x86_64-apple-ios";
 
 /// Inputs describing a Rust `cdylib` crate compiled into a dynamic iOS `.framework` XCFramework.
@@ -79,7 +79,7 @@ pub(super) fn ios_xcf_staging_dir(
 
 /// Linker flags setting the Mach-O dynamic framework install name to
 /// `@rpath/<FrameworkName>.framework/<FrameworkName>` (plus `-C strip=debuginfo` on release builds).
-pub(super) fn ios_dynamic_framework_rustc_args(framework_name: &str, release: bool) -> Vec<String> {
+pub(crate) fn ios_dynamic_framework_rustc_args(framework_name: &str, release: bool) -> Vec<String> {
     let mut args = vec![
         "-C".to_owned(),
         format!("link-arg=-Wl,-install_name,@rpath/{framework_name}.framework/{framework_name}"),
@@ -218,7 +218,7 @@ pub(super) fn ios_cdylib_spec(
     }
 }
 
-pub(super) fn has_rust_target_installed(triple: &str, workspace_root: &Path) -> bool {
+pub(crate) fn has_rust_target_installed(triple: &str, workspace_root: &Path) -> bool {
     let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
     let Ok(out) = Command::new(rustc)
         .current_dir(workspace_root)
@@ -236,7 +236,7 @@ pub(super) fn has_rust_target_installed(triple: &str, workspace_root: &Path) -> 
 
 /// Wraps one iOS dynamic binary (`dylib_path`) into `<slice_dir>/<framework_name>.framework/` with
 /// an executable binary, `@rpath` install name, and valid `Info.plist`.
-fn assemble_ios_framework_slice(
+pub(crate) fn assemble_ios_framework_slice(
     slice_dir: &Path,
     framework_name: &str,
     bundle_id: &str,

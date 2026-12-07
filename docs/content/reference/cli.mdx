@@ -102,23 +102,28 @@ Loads a compiled NV `cdylib` (building it automatically if `--package` is given)
 
 ## `cargo nv build`
 
-Builds any NV app from `Cargo.toml` + optional `nativeview.toml` for desktop (macOS real Mach-O `.app` bundle, Linux GTK4/Qt6/Skia staged bundle, Windows Win32/Skia staged bundle), iOS Simulator (`aarch64-apple-ios-sim` signed `.app` bundle via `hosts/ios-shell/CMakeLists.txt`), Android (`--shell view` zero-Gradle APK or `--shell compose` cached Jetpack Compose APK), or Web (PWA + optional Manifest V3 browser extension). Transitive `[package.metadata.nativeview] host_module` dependencies are auto-detected from `cargo metadata` and passed to CMake (`-DNV_MODULES=...`) or Compose Gradle synthesis using a shared host cache (`<target_dir>/nv-hosts/...`) with zero recursive Cargo invocations.
+Builds any NV app from `Cargo.toml` + optional `nativeview.toml` for desktop (macOS real Mach-O `.app` bundle, Linux GTK4/Qt6/Skia staged bundle, Windows Win32/Skia staged bundle), iOS Simulator (`aarch64-apple-ios-sim` signed `.app` bundle via `hosts/ios-shell/CMakeLists.txt`), physical iPhone (`aarch64-apple-ios` `<Executable>.xcodeproj` + `Frameworks/NvApp.framework` + `xcodebuild -allowProvisioningUpdates`), Android (`--shell view` zero-Gradle APK or `--shell compose` cached Jetpack Compose APK), or Web (PWA + optional Manifest V3 browser extension). Transitive `[package.metadata.nativeview] host_module` dependencies are auto-detected from `cargo metadata` and passed to CMake (`-DNV_MODULES=...`) or Compose Gradle synthesis using a shared host cache (`<target_dir>/nv-hosts/...`) with zero recursive Cargo invocations.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `[APP_PATH]` | *(cwd / workspace)* | Optional path to an app directory or `Cargo.toml` |
 | `--package <NAME>` (`-p`) | *(auto)* | Cargo package name of the `cdylib` app to build |
-| `--target <PLATFORM>` (`-t`) | *(host OS)* | Target platform: `macos`, `linux`, `windows`, `web`, `ios-sim`, `android` |
+| `--target <PLATFORM>` (`-t`) | *(host OS)* | Target platform: `macos`, `linux`, `windows`, `web`, `ios-sim`, `ios`, `android`, `web-pkg`, `rn-pkg`, `nitro-ui-pkg` |
 | `--shell <SHELL>` | *(from `nativeview.toml` / OS default)* | Host shell: `macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose` |
 | `--release` | `false` | Build with release profile (`--release` / `CMAKE_BUILD_TYPE=Release`) |
 | `--out <DIR>` | `<target_dir>/nv-apps/<lib>/<target[-shell]>/` | Override per-app output directory |
 | `--sdk-root <DIR>` | `$NV_SDK_ROOT` / auto | Override NV SDK checkout root |
-| `--dry-run` | `false` | Print deterministic Cargo, CMake, Gradle, and packaging steps without executing |
+| `--team <TEAM_ID>` | *(env `NV_APPLE_TEAM_ID` / `[apple].team_id` / keychain)* | 10-character Apple Development Team ID for `--target ios` signing |
+| `--pair-only` | `false` | Build `--target ios` or `--target ios-sim` without embedding an app library (thin pairing client) |
+| `--xcode-only` | `false` | Emit `<Executable>.xcodeproj` + prebuilt iOS host/framework without running `xcodebuild` (`--target ios`) |
+| `--open` | `false` | Open the generated `<Executable>.xcodeproj` in Xcode after `--target ios` |
+| `--dry-run` | `false` | Print deterministic Cargo, CMake, Xcode, Gradle, and packaging steps without executing |
 
-```bash title="Build macOS .app bundles, iOS Simulator .app, Android APKs, and Web PWA + MV3 extension"
+```bash title="Build macOS .app bundles, iOS Simulator .app, physical iPhone .xcodeproj, Android APKs, and Web PWA + MV3 extension"
 cargo nv build packages/modules/camera/example --shell macos
 cargo nv build packages/modules/camera/example --shell skia
 cargo nv build packages/modules/camera/example -t ios-sim
+cargo nv build packages/modules/camera/example -t ios --xcode-only --open
 cargo nv build packages/modules/app-scene/example -t android --shell view
 cargo nv build packages/modules/app-scene/example -t android --shell compose
 cargo nv build packages/modules/app-scene/example -t web
@@ -126,30 +131,32 @@ cargo nv build packages/modules/app-scene/example -t web
 
 ## `cargo nv run`
 
-Runs `cargo nv build` for the target app and launches it directly (`open -W -n <App>.app` on macOS, `xcrun simctl install` + `launch` on `--target ios-sim`, `adb install -r` + `am start` on Android, staged host shell on Linux/Windows, or a local HTTP server for `--target web`). Pass extra arguments to the host shell after `--`.
+Runs `cargo nv build` for the target app and launches it directly (`open -W -n <App>.app` on macOS, `xcrun simctl install` + `launch` on `--target ios-sim`, `xcrun devicectl device install app` + `process launch` on `--target ios`, `adb install -r` + `am start` on Android, staged host shell on Linux/Windows, or a local HTTP server for `--target web`). Pass extra arguments to the host shell after `--`.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `[APP_PATH]` | *(cwd / workspace)* | Optional path to an app directory or `Cargo.toml` |
 | `--package <NAME>` (`-p`) | *(auto)* | Cargo package name of the `cdylib` app to run |
-| `--target <PLATFORM>` (`-t`) | *(host OS)* | Target platform: `macos`, `linux`, `windows`, `web`, `ios-sim`, `android` |
+| `--target <PLATFORM>` (`-t`) | *(host OS)* | Target platform: `macos`, `linux`, `windows`, `web`, `ios-sim`, `ios`, `android` |
 | `--shell <SHELL>` | *(from `nativeview.toml` / OS default)* | Host shell: `macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose` |
 | `--release` | `false` | Build and launch with release profile |
 | `--sdk-root <DIR>` | `$NV_SDK_ROOT` / auto | Override NV SDK checkout root |
 | `--http-port <PORT>` | `8090` | Localhost HTTP port when running `--target web` |
 | `--direct` | `false` | Exec macOS `Contents/MacOS/<Executable>` directly (instead of `open -W -n`) for foreground stdio/exit-code forwarding (auto-enabled for `--screenshot` / `--help`) |
-| `--device <DEVICE>` | *(auto simulator / first `adb` device)* | Target iOS Simulator UDID/name (`--target ios-sim`) or Android `adb` serial (`--target android`) |
+| `--device <DEVICE>` | *(auto simulator / connected iPhone / first `adb` device)* | Target iOS Simulator/iPhone UDID or name (`--target ios-sim`/`ios`) or Android `adb` serial (`--target android`) |
+| `--team <TEAM_ID>` | *(env `NV_APPLE_TEAM_ID` / `[apple].team_id` / keychain)* | 10-character Apple Development Team ID for `--target ios` signing |
 | `--headless` | `false` | Skip opening Simulator / DeviceHub GUI app when launching `--target ios-sim` |
-| `--pair-only` | `false` | Build/launch `--target ios-sim` without embedding an iOS app `cdylib` (thin pairing client) |
-| `--pair-uri <URI>` | *(none)* | Connect `--target ios-sim` to a live `nv dev --pair` or `nv pair` URI (implies `--pair-only`) |
-| `--pair-dev` | `false` | Auto-discover the active worktree's `nv dev --pair` URI from `session.json` (implies `--pair-only`) |
+| `--pair-only` | `false` | Build/launch `--target ios-sim` or `--target ios` without embedding an app library (thin pairing client) |
+| `--pair-uri <URI>` | *(none)* | Connect `--target ios-sim` or `--target ios` to a live `nv dev --pair` or `nv pair` URI (implies `--pair-only`) |
+| `--pair-dev` | `false` | Auto-discover the active worktree's `nv dev --pair` URI from `session.json` (uses `pair_lan_uri` on `--target ios`; implies `--pair-only`) |
 | `--dry-run` | `false` | Print deterministic build + launch plan without executing |
 | `-- [SHELL_ARGS...]` | *(none)* | Extra flags passed through to the launched host shell |
 
-```bash title="Build and run desktop, iOS Simulator, Android APK, or Web PWA apps"
+```bash title="Build and run desktop, iOS Simulator, physical iPhone, Android APK, or Web PWA apps"
 cargo nv run packages/modules/camera/example --shell macos
 cargo nv run packages/modules/camera/example -t ios-sim
 cargo nv run -t ios-sim --pair-dev
+cargo nv run -p nativeview-studio-workspace -t ios --pair-dev
 cargo nv run packages/modules/camera/example -t android --device emulator-5554
 cargo nv run packages/modules/app-scene/example -t web --http-port 8091
 ```

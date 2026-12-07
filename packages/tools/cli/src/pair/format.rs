@@ -7,6 +7,7 @@ use std::time::Duration;
 use nativeview_abi::{NvMapEntry, NvValue};
 use nativeview_wire::{format_wire_uri, generate_bearer_token, NvWireServerMetrics};
 
+use super::lan_qr::render_qr_terminal;
 use crate::cargo_env;
 
 pub(crate) const TELEMETRY_PUSH_INTERVAL: Duration = Duration::from_millis(250);
@@ -102,10 +103,38 @@ pub(crate) fn format_pair_ready_line(
     )
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn format_pair_banner(
     dylib_path: &Path,
     host: &str,
+    quic_addr: SocketAddr,
+    wss_addr: SocketAddr,
+    token: &str,
+    cert_sha256: &[u8; 32],
+    cert_hash_hex: &str,
+    width: f32,
+    height: f32,
+) -> String {
+    format_pair_banner_with_lan(
+        dylib_path,
+        host,
+        None,
+        quic_addr,
+        wss_addr,
+        token,
+        cert_sha256,
+        cert_hash_hex,
+        width,
+        height,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn format_pair_banner_with_lan(
+    dylib_path: &Path,
+    host: &str,
+    lan_host: Option<&str>,
     quic_addr: SocketAddr,
     wss_addr: SocketAddr,
     token: &str,
@@ -125,12 +154,29 @@ pub(crate) fn format_pair_banner(
         height,
     );
     let browser_query = format_browser_pair_query(host, wss_addr.port(), token, Some(cert_hash_hex));
-    format!(
+    let mut out = format!(
         "nv pair — Unified QUIC/WebTransport + WSS Device Pairing (NvWireFrame v2)\n  dylib:     {}\n  quic/h3:   https://{url_host}:{}/nativeview-wire (ALPN: h3, nv-wire-2; bound {quic_addr})\n  wss/ws:    wss://{url_host}:{}/nativeview-wire (bound {wss_addr})\n  cert_hash: {cert_hash_hex} (13-day ECDSA P-256)\n  token:     {token}\n  uri:       {uri}\n  browser:   {browser_query}\n",
         dylib_path.display(),
         quic_addr.port(),
         wss_addr.port(),
-    )
+    );
+    if let Some(lan) = lan_host {
+        let lan_uri = format_pairing_uri(
+            lan,
+            quic_addr.port(),
+            wss_addr.port(),
+            token,
+            Some(cert_sha256),
+            width,
+            height,
+        );
+        out.push_str(&format!("  lan_uri:   {lan_uri}\n"));
+        if let Some(qr) = render_qr_terminal(&lan_uri, "  ") {
+            out.push_str("  qr (scan on iPhone Camera to open nv://pair):\n");
+            out.push_str(&qr);
+        }
+    }
+    out
 }
 
 pub(crate) fn resolve_dylib_path(

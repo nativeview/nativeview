@@ -181,7 +181,7 @@ pub(crate) enum Commands {
         #[arg(long, default_value_t = 60)]
         fps: u32,
     },
-    /// Build an NV app for desktop (macOS `.app`, Linux, Windows), Android APK (`view` | `compose`), or Web (PWA + optional MV3 extension).
+    /// Build an NV app for desktop (macOS `.app`, Linux, Windows), iOS Simulator (`ios-sim`), physical iPhone (`ios` + `.xcodeproj`), Android APK (`view` | `compose`), or Web (PWA + optional MV3 extension).
     Build {
         /// Optional path to an app directory or `Cargo.toml` (defaults to cwd or workspace app).
         #[arg(value_name = "APP_PATH")]
@@ -189,7 +189,7 @@ pub(crate) enum Commands {
         /// Cargo package name of the `cdylib` app to build.
         #[arg(long, short = 'p')]
         package: Option<String>,
-        /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `android`, `web-pkg`, `rn-pkg`, `nitro-ui-pkg`; defaults to host OS).
+        /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `ios`, `android`, `web-pkg`, `rn-pkg`, `nitro-ui-pkg`; defaults to host OS).
         #[arg(long, short = 't')]
         target: Option<String>,
         /// Host shell (`macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nativeview.toml [app.shell]`).
@@ -210,11 +210,23 @@ pub(crate) enum Commands {
         /// Override NV SDK root (defaults to `$NV_SDK_ROOT`, cached SDK, or ancestor discovery).
         #[arg(long)]
         sdk_root: Option<PathBuf>,
+        /// Apple Development Team ID (10-char `DEVELOPMENT_TEAM`) for `--target ios` signing.
+        #[arg(long, value_name = "TEAM_ID")]
+        team: Option<String>,
+        /// Build `--target ios` or `--target ios-sim` without embedding a local app library (thin pairing client).
+        #[arg(long, default_value_t = false)]
+        pair_only: bool,
+        /// Generate `<Executable>.xcodeproj` + prebuilt iOS host/framework without running `xcodebuild` (`--target ios`).
+        #[arg(long, default_value_t = false)]
+        xcode_only: bool,
+        /// Open the generated `<Executable>.xcodeproj` in Xcode after `--target ios`.
+        #[arg(long, default_value_t = false)]
+        open: bool,
         /// Print the deterministic build plan without invoking Cargo, CMake, Gradle, or packagers.
         #[arg(long, default_value_t = false)]
         dry_run: bool,
     },
-    /// Build and launch an NV app on desktop, iOS Simulator, Android (`adb`), or serve its Web PWA over localhost.
+    /// Build and launch an NV app on desktop, iOS Simulator, physical iPhone (`devicectl`), Android (`adb`), or serve its Web PWA over localhost.
     Run {
         /// Optional path to an app directory or `Cargo.toml` (defaults to cwd or workspace app).
         #[arg(value_name = "APP_PATH")]
@@ -222,7 +234,7 @@ pub(crate) enum Commands {
         /// Cargo package name of the `cdylib` app to run.
         #[arg(long, short = 'p')]
         package: Option<String>,
-        /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `android`; defaults to host OS).
+        /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `ios`, `android`; defaults to host OS).
         #[arg(long, short = 't')]
         target: Option<String>,
         /// Host shell (`macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nativeview.toml [app.shell]`).
@@ -240,19 +252,22 @@ pub(crate) enum Commands {
         /// Exec macOS `Contents/MacOS/<Executable>` directly instead of `open -W -n` (auto-enabled for `--screenshot` / `--help`).
         #[arg(long, default_value_t = false)]
         direct: bool,
-        /// Target iOS Simulator UDID/name (`--target ios-sim`) or Android `adb` serial (`--target android`).
+        /// Target iOS Simulator/iPhone UDID/name (`--target ios-sim`/`ios`) or Android `adb` serial (`--target android`).
         #[arg(long, value_name = "DEVICE")]
         device: Option<String>,
+        /// Apple Development Team ID (10-char `DEVELOPMENT_TEAM`) for `--target ios` signing.
+        #[arg(long, value_name = "TEAM_ID")]
+        team: Option<String>,
         /// Do not open the Simulator GUI app when launching `--target ios-sim`.
         #[arg(long, default_value_t = false)]
         headless: bool,
-        /// Build/launch `--target ios-sim` without bundling a local iOS Rust cdylib (connect via pairing).
+        /// Build/launch `--target ios-sim` or `--target ios` without bundling a local iOS Rust library (connect via pairing).
         #[arg(long, default_value_t = false)]
         pair_only: bool,
-        /// Connect launched `--target ios-sim` shell to a live `nv dev --pair` or `nv pair` URI (implies `--pair-only`).
+        /// Connect launched `--target ios-sim` or `--target ios` shell to a live `nv dev --pair` or `nv pair` URI (implies `--pair-only`).
         #[arg(long, value_name = "URI")]
         pair_uri: Option<String>,
-        /// Auto-discover the active worktree's `nv dev --pair` URI from `session.json` (implies `--pair-only`).
+        /// Auto-discover the active worktree's `nv dev --pair` URI from `session.json` (uses LAN IP on `--target ios`; implies `--pair-only`).
         #[arg(long, default_value_t = false)]
         pair_dev: bool,
         /// Print the deterministic build + launch plan without executing.
@@ -500,6 +515,10 @@ fn main() {
             release,
             out,
             sdk_root,
+            team,
+            pair_only,
+            xcode_only,
+            open,
             dry_run,
         } => build::cmd_build(AppBuildOptions {
             app_path,
@@ -511,6 +530,10 @@ fn main() {
             release,
             out,
             sdk_root,
+            team,
+            pair_only,
+            xcode_only,
+            open,
             dry_run,
         }),
         Commands::Run {
@@ -523,6 +546,7 @@ fn main() {
             http_port,
             direct,
             device,
+            team,
             headless,
             pair_only,
             pair_uri,
@@ -539,6 +563,7 @@ fn main() {
             http_port,
             direct,
             device,
+            team,
             headless,
             pair_only,
             pair_uri,

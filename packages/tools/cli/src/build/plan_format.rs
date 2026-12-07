@@ -17,6 +17,8 @@ use super::apple::ios_bundle::{
     ios_sim_app_cdylib_spec, ios_sim_cmake_configure_args, ios_sim_host_cache_dir,
     ios_sim_runtime_spec, IOS_SIM_CMAKE_TARGET, IOS_SIM_RUST_TARGET,
 };
+use super::apple::ios_device::IosDeviceBuildOptions;
+use super::apple::xcode_script::format_ios_device_plan;
 use super::apple::macos_bundle::{macos_bundle_id, should_direct_exec_macos};
 use super::host_cache::{
     cmake_build_args, cmake_configure_args, host_cache_dir, modules_cache_key,
@@ -78,6 +80,7 @@ pub(crate) fn format_app_plan(
     manifest: &NvManifest,
     plan: &ResolvedBuildPlan,
     run_opts: Option<PlanRunOptions<'_>>,
+    ios_opts: &IosDeviceBuildOptions,
 ) -> String {
     let profile = if plan.release { "release" } else { "debug" };
     let info = app.manifest_app_info();
@@ -126,7 +129,12 @@ pub(crate) fn format_app_plan(
         }
         BuildTarget::IosSim => {
             if let Some(sdk) = sdk_root {
-                format_ios_sim_plan(&mut out, app, sdk, manifest, plan, profile, run_opts);
+                format_ios_sim_plan(&mut out, app, sdk, manifest, plan, run_opts, ios_opts.pair_only);
+            }
+        }
+        BuildTarget::Ios => {
+            if let Some(sdk) = sdk_root {
+                format_ios_device_plan(&mut out, app, sdk, manifest, plan, profile, run_opts, ios_opts);
             }
         }
         BuildTarget::Android => {
@@ -147,12 +155,13 @@ fn format_ios_sim_plan(
     sdk_root: &NvSdkRoot,
     manifest: &NvManifest,
     plan: &ResolvedBuildPlan,
-    profile: &str,
     run_opts: Option<PlanRunOptions<'_>>,
+    pair_only_flag: bool,
 ) {
+    let profile = if plan.release { "release" } else { "debug" };
     let info = app.manifest_app_info();
     let min_ios = manifest.apple.min_ios.as_str();
-    let pair_only = run_opts.is_some_and(|r| r.pair_only || r.pair_uri.is_some());
+    let pair_only = pair_only_flag || run_opts.is_some_and(|r| r.pair_only || r.pair_uri.is_some());
     if pair_only {
         out.push_str("[1/3] App cdylib\n  skip --pair-only (no embedded iOS app cdylib)\n\n");
     } else {
@@ -515,6 +524,27 @@ pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
             ));
             if let Some(d) = dylib {
                 summary.push_str(&format!("    dylib:     {}\n", d.display()));
+            }
+        }
+        BuiltAppArtifact::IosDeviceApp {
+            xcodeproj_dir,
+            app_bundle,
+            framework_dir,
+            bundle_id,
+            team_id,
+        } => {
+            summary.push_str(&format!(
+                "    xcodeproj: {}\n    bundle_id: {bundle_id}\n",
+                xcodeproj_dir.display(),
+            ));
+            if let Some(t) = team_id {
+                summary.push_str(&format!("    team_id:   {t}\n"));
+            }
+            if let Some(fw) = framework_dir {
+                summary.push_str(&format!("    framework: {}\n", fw.display()));
+            }
+            if let Some(b) = app_bundle {
+                summary.push_str(&format!("    bundle:    {}\n", b.display()));
             }
         }
         BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, .. } => {
