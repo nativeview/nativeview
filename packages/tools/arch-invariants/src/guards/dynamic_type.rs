@@ -7,9 +7,8 @@
 //! - `layout.rs::Separator`: 1px hairline divider (`height_px(1.0)` only)
 //! - `forms.rs::Switch`: `track_style` (`track_h`) & `thumb_style` (`thumb_dim`) scaled geometry only
 //! - `bottom_sheet.rs::BottomSheet`: `sheet_style` (`sheet_h`) detent & `handle_bar_style` (`4.0`) only
-//! - Anchored overlay containers (`overlays.rs::Popover`, `dropdown.rs::DropdownMenu`,
-//!   `date_picker_calendar.rs::render_calendar_dialog`, `tooltip.rs::Tooltip`): viewport-computed
-//!   `.max_height_px(mh)` on their outer overlay style binding only
+//! - Anchored overlay viewport clamping (`overlays/mod.rs::apply_anchored_viewport_bounds`):
+//!   the single shared helper applying viewport-computed `.max_height_px(mh)` to anchored overlays
 //! - `split_pane.rs`, `virtual_list/mod.rs`: viewport/divider/row virtualization geometry
 
 use syn::visit::{self, Visit};
@@ -136,14 +135,11 @@ pub fn scan_dynamic_type_fixed_height(
             if method == "max_height_px" && arg.and_then(single_ident).as_deref() == Some("mh") {
                 return matches!(
                     (self.rel, fn_name, binding),
-                    ("packages/framework/ui/src/components/overlays/mod.rs", "Popover", "panel_style")
-                        | ("packages/framework/ui/src/components/overlays/dropdown.rs", "DropdownMenu", "menu_style")
-                        | (
-                            "packages/framework/ui/src/components/date/calendar.rs",
-                            "render_calendar_dialog",
-                            "dialog_style"
-                        )
-                        | ("packages/framework/ui/src/components/feedback/tooltip.rs", "Tooltip", "tip_style")
+                    (
+                        "packages/framework/ui/src/components/overlays/mod.rs",
+                        "apply_anchored_viewport_bounds",
+                        "style"
+                    )
                 );
             }
             false
@@ -316,10 +312,13 @@ mod tests {
         );
 
         let overlay_src = r#"
+            fn apply_anchored_viewport_bounds() {
+                style = style.max_height_px(mh);
+                style = style.max_height_px(240.0);
+                let title_style = TypedStyle::new().max_height_px(mh);
+            }
             fn Popover() {
                 panel_style = panel_style.max_height_px(mh);
-                panel_style = panel_style.max_height_px(240.0);
-                let title_style = TypedStyle::new().max_height_px(mh);
             }
         "#;
         let ast = syn::parse_file(overlay_src).expect("parse synthetic overlays");
@@ -332,8 +331,8 @@ mod tests {
         );
         assert_eq!(
             out.len(),
-            2,
-            "expected literal overlay max_height_px + title_style violations, got {out:?}"
+            3,
+            "expected literal max_height_px + title_style + direct Popover violations, got {out:?}"
         );
 
         let sep_src = r#"

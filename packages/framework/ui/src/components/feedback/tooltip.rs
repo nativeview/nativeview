@@ -355,7 +355,7 @@ pub fn Tooltip(
             .style(move || {
                 let theme = use_theme();
                 let (_, computed) = compute_pos();
-                let mut tip_style = TypedStyle::new()
+                let tip_style = TypedStyle::new()
                     .max_width_px(320.0)
                     .overflow_wrap(OverflowWrap::BreakWord)
                     .padding_xy(theme.spacing.sm, theme.spacing.xs)
@@ -372,15 +372,7 @@ pub fn Tooltip(
                         opacity: 1.0,
                         box_shadow: theme.elevation.overlay,
                     });
-                if let Some(pos) = computed {
-                    if let Some(mw) = pos.max_width {
-                        tip_style = tip_style.max_width_px(mw);
-                    }
-                    if let Some(mh) = pos.max_height {
-                        tip_style = tip_style.max_height_px(mh);
-                    }
-                }
-                tip_style
+                crate::components::overlays::apply_anchored_viewport_bounds(tip_style, computed)
             })
             .on_pointer(InteractionEvent::PointerEnter, move |_| {
                 let act = delay_state.with_mut(|st| st.on_bubble_enter());

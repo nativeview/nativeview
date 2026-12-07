@@ -119,6 +119,24 @@ pub(crate) fn anchored_position_data(
     data
 }
 
+/// Clamps an anchored overlay's `max_width` / `max_height` to the viewport-computed bounds of
+/// `computed` (`[INV:dynamic-type-no-fixed-text-height]`: viewport-fitted, paired with scroll).
+#[inline]
+pub(crate) fn apply_anchored_viewport_bounds(
+    mut style: TypedStyle,
+    computed: Option<ComputedPosition>,
+) -> TypedStyle {
+    if let Some(pos) = computed {
+        if let Some(mw) = pos.max_width {
+            style = style.max_width_px(mw);
+        }
+        if let Some(mh) = pos.max_height {
+            style = style.max_height_px(mh);
+        }
+    }
+    style
+}
+
 /// Accessible anchored popover (`aria-expanded`, `aria-controls`, `Escape` dismiss) with
 /// optional collision-flipping positioning via [`compute_overlay_position`].
 #[component]
@@ -212,7 +230,7 @@ pub fn Popover(
                 .style(move || {
                     let theme = use_theme();
                     let (_, computed) = compute_pos();
-                    let mut panel_style = TypedStyle::new()
+                    let panel_style = TypedStyle::new()
                         .flex_col()
                         .min_width_px(180.0)
                         .max_width_pct(100.0)
@@ -230,15 +248,7 @@ pub fn Popover(
                             opacity: 1.0,
                             box_shadow: theme.elevation.overlay,
                         });
-                    if let Some(pos) = computed {
-                        if let Some(mw) = pos.max_width {
-                            panel_style = panel_style.max_width_px(mw);
-                        }
-                        if let Some(mh) = pos.max_height {
-                            panel_style = panel_style.max_height_px(mh);
-                        }
-                    }
-                    panel_style
+                    apply_anchored_viewport_bounds(panel_style, computed)
                 })
                 .on_custom("close", move |_| {
                     let _ = latch.close(on_open_change);

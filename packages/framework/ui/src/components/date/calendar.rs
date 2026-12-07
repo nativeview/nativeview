@@ -18,7 +18,7 @@ use nativeview_view::{
 use crate::components::date_picker_grid::CalendarMonthGrid;
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{with_pressable_states, InteractionProps};
-use crate::components::overlays::anchored_position_data;
+use crate::components::overlays::{anchored_position_data, apply_anchored_viewport_bounds};
 use crate::components::roles::{calendar_day_colors, ControlColors};
 use crate::positioning::{ComputedPosition, PositionOptions};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
@@ -427,7 +427,7 @@ pub(crate) fn render_calendar_dialog(
         .style(move || {
             let theme = use_theme();
             let (_, computed) = pos_fn();
-            let mut dialog_style = TypedStyle::new()
+            let dialog_style = TypedStyle::new()
                 .flex_col()
                 .min_width_px(0.0)
                 .max_width_pct(100.0)
@@ -445,15 +445,7 @@ pub(crate) fn render_calendar_dialog(
                     opacity: 1.0,
                     box_shadow: theme.elevation.overlay,
                 });
-            if let Some(pos) = computed {
-                if let Some(mw) = pos.max_width {
-                    dialog_style = dialog_style.max_width_px(mw);
-                }
-                if let Some(mh) = pos.max_height {
-                    dialog_style = dialog_style.max_height_px(mh);
-                }
-            }
-            dialog_style
+            apply_anchored_viewport_bounds(dialog_style, computed)
         })
         .on_custom("close", move |_| {
             let _ = on_close.try_call(());

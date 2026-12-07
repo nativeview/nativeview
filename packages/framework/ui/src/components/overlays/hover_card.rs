@@ -16,7 +16,9 @@ use nativeview_view::{
 use crate::components::actions::is_activation_key;
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{monotonic_now_ms, use_instance_id, InteractionProps};
-use crate::components::overlays::{anchored_position_data, resolve_anchored_position};
+use crate::components::overlays::{
+    anchored_position_data, apply_anchored_viewport_bounds, resolve_anchored_position,
+};
 use crate::components::tooltip_state::{
     last_tooltip_close_ms, record_tooltip_close_ms, TooltipDelayAction, TooltipDelayState,
 };
@@ -206,7 +208,7 @@ pub fn HoverCard(
                 .style(move || {
                     let theme = use_theme();
                     let (_, computed) = compute_pos();
-                    let mut card_style = TypedStyle::new()
+                    let card_style = TypedStyle::new()
                         .flex_col()
                         .min_width_px(200.0)
                         .max_width_px(360.0)
@@ -224,15 +226,7 @@ pub fn HoverCard(
                             opacity: 1.0,
                             box_shadow: theme.elevation.overlay,
                         });
-                    if let Some(pos) = computed {
-                        if let Some(mw) = pos.max_width {
-                            card_style = card_style.max_width_px(mw);
-                        }
-                        if let Some(mh) = pos.max_height {
-                            card_style = card_style.max_height_px(mh);
-                        }
-                    }
-                    card_style
+                    apply_anchored_viewport_bounds(card_style, computed)
                 })
                 .on_pointer(InteractionEvent::PointerEnter, move |_| {
                     let act = delay_state.with_mut(|st| st.on_bubble_enter());

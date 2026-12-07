@@ -81,7 +81,7 @@ pub fn Navbar(
                     } else {
                         theme.surface.base
                     },
-                    border_width: if has_border { 1.0 } else { 0.0 },
+                    border_width: 1.0,
                     border_color: if has_border {
                         theme.border.subtle
                     } else {
@@ -207,12 +207,10 @@ pub fn Toolbar(
             } else {
                 theme.spacing.xs
             };
-            let (bg, border_w, border_c) = match variant.get() {
-                ToolbarVariant::Surface => (theme.surface.base, 1.0, theme.border.subtle),
-                ToolbarVariant::Subtle => (theme.surface.subtle, 1.0, theme.border.subtle),
-                ToolbarVariant::Transparent => {
-                    (ColorRgba::TRANSPARENT, 0.0, ColorRgba::TRANSPARENT)
-                }
+            let (bg, border_c) = match variant.get() {
+                ToolbarVariant::Surface => (theme.surface.base, theme.border.subtle),
+                ToolbarVariant::Subtle => (theme.surface.subtle, theme.border.subtle),
+                ToolbarVariant::Transparent => (ColorRgba::TRANSPARENT, ColorRgba::TRANSPARENT),
             };
             let mut sb = TypedStyle::new()
                 .flex_direction(match orientation.get() {
@@ -224,7 +222,7 @@ pub fn Toolbar(
                 .gap(gap.get().unwrap_or(default_gap))
                 .surface(TypedSurfaceStyle {
                     background: bg,
-                    border_width: border_w,
+                    border_width: 1.0,
                     border_color: border_c,
                     border_radius: theme.radius.md,
                     opacity: 1.0,

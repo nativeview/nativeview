@@ -19,7 +19,9 @@ use nativeview_view::{
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, with_pressable_states, InteractionProps};
 use crate::components::overlays::close::{use_close_latch_with, CloseLatch};
-use crate::components::overlays::{anchored_position_data, resolve_anchored_position};
+use crate::components::overlays::{
+    anchored_position_data, apply_anchored_viewport_bounds, resolve_anchored_position,
+};
 use crate::components::roles::error_text;
 use crate::focus::{FocusableEntry, Orientation, RovingFocus};
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
@@ -324,7 +326,7 @@ pub fn DropdownMenu(
                 .style(move || {
                     let theme = use_theme();
                     let (_, computed) = compute_pos();
-                    let mut menu_style = TypedStyle::new()
+                    let menu_style = TypedStyle::new()
                         .flex_col()
                         .min_width_px(180.0)
                         .max_width_pct(100.0)
@@ -342,15 +344,7 @@ pub fn DropdownMenu(
                             opacity: 1.0,
                             box_shadow: theme.elevation.overlay,
                         });
-                    if let Some(pos) = computed {
-                        if let Some(mw) = pos.max_width {
-                            menu_style = menu_style.max_width_px(mw);
-                        }
-                        if let Some(mh) = pos.max_height {
-                            menu_style = menu_style.max_height_px(mh);
-                        }
-                    }
-                    menu_style
+                    apply_anchored_viewport_bounds(menu_style, computed)
                 })
                 .on_custom("close", move |_| {
                     let _ = latch.close(on_open_change);

@@ -132,7 +132,18 @@ class NvSceneCaptureTest {
         assertEquals(listOf(0x1000002), snap.rootChildren)
         val column = snap.at(0x1000002)
         assertEquals(NvNodeKind.CONTAINER, column.kind)
-        assertEquals(NvBox(0xFF0000FF.toInt(), 0x80FFFFFF.toInt(), 2f, 12f, 0.5f, -3, true), column.box)
+        assertEquals(
+            NvBox(
+                background = 0xFF0000FF.toInt(),
+                borderColor = 0x80FFFFFF.toInt(),
+                borderWidth = 2f,
+                radius = 12f,
+                opacity = 0.5f,
+                zIndex = -3,
+                visible = true,
+            ),
+            column.box,
+        )
         assertEquals(listOf(3, 4, 5, 6, 8, 9).map { 0x1000000 or it }, column.children)
         val title = snap.at(0x1000003)
         assertEquals(NvNodeKind.TEXT, title.kind)
