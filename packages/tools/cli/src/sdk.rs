@@ -88,21 +88,28 @@ pub(crate) fn resolve_sdk_download_source(
     archive: Option<&Path>,
     url: Option<&str>,
     cdn_base_url: Option<&str>,
-) -> String {
+) -> Result<String, String> {
     if let Some(path) = archive {
-        return path.display().to_string();
+        return Ok(path.display().to_string());
     }
     if let Some(custom_url) = url.map(str::trim).filter(|s| !s.is_empty()) {
-        return custom_url.to_owned();
+        return Ok(custom_url.to_owned());
     }
     if let Some(cdn) = cdn_base_url
         .map(str::trim)
         .map(|s| s.trim_end_matches('/'))
         .filter(|s| !s.is_empty())
     {
-        return format!("{cdn}/nativeview-sdk-{tag}.tar.gz");
+        if !(cdn.starts_with("https://") || cdn.starts_with("http://")) {
+            return Err(format!(
+                "invalid {ENV_SDK_CDN_URL} '{cdn}': must start with 'https://' or 'http://'"
+            ));
+        }
+        return Ok(format!("{cdn}/nativeview-sdk-{tag}.tar.gz"));
     }
-    format!("{GITHUB_RELEASES_BASE}/{tag}/nativeview-sdk-{tag}.tar.gz")
+    Ok(format!(
+        "{GITHUB_RELEASES_BASE}/{tag}/nativeview-sdk-{tag}.tar.gz"
+    ))
 }
 
 pub(crate) fn run_sdk_install(
@@ -121,7 +128,7 @@ pub(crate) fn run_sdk_install(
     }
 
     let cdn_env = std::env::var(ENV_SDK_CDN_URL).ok();
-    let source = resolve_sdk_download_source(&tag, archive, url, cdn_env.as_deref());
+    let source = resolve_sdk_download_source(&tag, archive, url, cdn_env.as_deref())?;
     println!("==> Installing NativeView SDK {tag} into {}...", dest.display());
     fetch_and_extract_verified_with_policy(&source, sha256, allow_unverified, &dest)?;
     verify_sdk_dir(&dest)?;
@@ -335,7 +342,8 @@ mod tests {
                 Some(local),
                 Some("https://explicit.example.test/sdk.tar.gz"),
                 Some("https://cdn.example.test/sdk")
-            ),
+            )
+            .unwrap(),
             "/tmp/local-sdk.tar.gz"
         );
         assert_eq!(
@@ -344,7 +352,8 @@ mod tests {
                 None,
                 Some("https://explicit.example.test/sdk.tar.gz"),
                 Some("https://cdn.example.test/sdk")
-            ),
+            )
+            .unwrap(),
             "https://explicit.example.test/sdk.tar.gz"
         );
         assert_eq!(
@@ -353,16 +362,34 @@ mod tests {
                 None,
                 None,
                 Some("https://cdn.example.test/sdk///")
-            ),
+            )
+            .unwrap(),
             "https://cdn.example.test/sdk/nativeview-sdk-v0.1.0.tar.gz"
         );
         assert_eq!(
-            resolve_sdk_download_source("v0.1.0", None, None, Some("   ")),
+            resolve_sdk_download_source(
+                "v0.1.0",
+                None,
+                None,
+                Some("http://localhost:8080/sdk")
+            )
+            .unwrap(),
+            "http://localhost:8080/sdk/nativeview-sdk-v0.1.0.tar.gz"
+        );
+        assert_eq!(
+            resolve_sdk_download_source("v0.1.0", None, None, Some("   ")).unwrap(),
             "https://github.com/nativeview/nativeview/releases/download/v0.1.0/nativeview-sdk-v0.1.0.tar.gz"
         );
         assert_eq!(
-            resolve_sdk_download_source("v0.1.0", None, None, None),
+            resolve_sdk_download_source("v0.1.0", None, None, None).unwrap(),
             "https://github.com/nativeview/nativeview/releases/download/v0.1.0/nativeview-sdk-v0.1.0.tar.gz"
         );
+
+        let err_noscheme = resolve_sdk_download_source("v0.1.0", None, None, Some("cdn.example.test/sdk"))
+            .expect_err("must reject NV_SDK_CDN_URL without scheme");
+        assert!(err_noscheme.contains("NV_SDK_CDN_URL"), "{err_noscheme}");
+        let err_file = resolve_sdk_download_source("v0.1.0", None, None, Some("file:///tmp/sdk"))
+            .expect_err("must reject file:// NV_SDK_CDN_URL");
+        assert!(err_file.contains("https://"), "{err_file}");
     }
 }

@@ -32,20 +32,20 @@ pub(crate) const ENV_CACHE_PREFIX: &str = "NV_CACHE_PREFIX";
 
 #[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CacheScope {
-    /// Write `.kache.toml` in the current project directory.
-    Project,
-    /// Write the user-level kache `config.toml`.
+    /// Write the user-level kache `config.toml` (default; applies to both workspace crates and `$CARGO_HOME` third-party deps).
     Global,
+    /// Write `.kache.toml` in the current project directory (replaces global settings for workspace crates only; misses `$CARGO_HOME` registry deps).
+    Project,
 }
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CacheAction {
     /// Inspect kache version, RUSTC_WRAPPER, toolchain parity, remote config, and cache-busting rustflags.
     Status,
-    /// Write a kache S3/R2 remote configuration file (read-only by default).
+    /// Write a kache S3/R2 remote configuration file (read-only by default, merging into existing config keys).
     Setup {
-        /// Target config scope (`project` writes `.kache.toml`, `global` writes user `config.toml`).
-        #[arg(long, value_enum, default_value_t = CacheScope::Project)]
+        /// Target config scope (`global` writes user `config.toml` for workspace + third-party deps; `project` writes `.kache.toml`).
+        #[arg(long, value_enum, default_value_t = CacheScope::Global)]
         scope: CacheScope,
         /// S3/R2 endpoint URL (falls back to `NV_CACHE_ENDPOINT`; required).
         #[arg(long)]
@@ -137,7 +137,8 @@ pub(crate) fn render_rust_toolchain_toml(channel: &str) -> String {
         "# Pinned Rust toolchain matching Native View Engine's remote kache/R2 CDN cache key.\n\
 [toolchain]\n\
 channel = {quoted}\n\
-components = [\"clippy\", \"rustfmt\"]\n",
+components = [\"clippy\", \"rustfmt\"]\n\
+targets = [\"wasm32-unknown-unknown\"]\n",
         quoted = toml_string_literal(channel)
     )
 }
@@ -250,6 +251,43 @@ pub(crate) fn render_kache_config_toml(spec: &RemoteCacheSpec) -> String {
     out
 }
 
+fn merge_kache_config_toml(existing: &str, spec: &RemoteCacheSpec) -> Result<String, String> {
+    let mut doc: toml::Table =
+        toml::from_str(existing).map_err(|e| format!("invalid existing kache TOML: {e}"))?;
+
+    let cache_val = doc
+        .entry("cache".to_owned())
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    let cache_tbl = cache_val
+        .as_table_mut()
+        .ok_or_else(|| "existing `[cache]` entry is not a TOML table".to_owned())?;
+    cache_tbl.insert(
+        "remote_readonly".to_owned(),
+        toml::Value::Boolean(spec.read_only),
+    );
+
+    let remote_val = cache_tbl
+        .entry("remote".to_owned())
+        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
+    let remote_tbl = remote_val
+        .as_table_mut()
+        .ok_or_else(|| "existing `[cache.remote]` entry is not a TOML table".to_owned())?;
+    remote_tbl.insert("type".to_owned(), toml::Value::String("s3".to_owned()));
+    remote_tbl.insert("bucket".to_owned(), toml::Value::String(spec.bucket.clone()));
+    remote_tbl.insert("region".to_owned(), toml::Value::String(spec.region.clone()));
+    remote_tbl.insert(
+        "endpoint".to_owned(),
+        toml::Value::String(spec.endpoint.clone()),
+    );
+    if spec.prefix.is_empty() {
+        remote_tbl.remove("prefix");
+    } else {
+        remote_tbl.insert("prefix".to_owned(), toml::Value::String(spec.prefix.clone()));
+    }
+
+    toml::to_string_pretty(&doc).map_err(|e| format!("failed to serialize kache TOML: {e}"))
+}
+
 pub(crate) fn write_kache_config(dest: &Path, spec: &RemoteCacheSpec) -> Result<(), String> {
     if let Some(parent) = dest.parent()
         && !parent.as_os_str().is_empty()
@@ -257,24 +295,49 @@ pub(crate) fn write_kache_config(dest: &Path, spec: &RemoteCacheSpec) -> Result<
         fs::create_dir_all(parent)
             .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
     }
-    let body = render_kache_config_toml(spec);
+    let body = if dest.is_file() {
+        let existing = fs::read_to_string(dest)
+            .map_err(|e| format!("failed to read '{}': {e}", dest.display()))?;
+        merge_kache_config_toml(&existing, spec)
+            .map_err(|e| format!("cannot update '{}': {e}", dest.display()))?
+    } else {
+        render_kache_config_toml(spec)
+    };
     fs::write(dest, body).map_err(|e| format!("failed to write '{}': {e}", dest.display()))
+}
+
+pub(crate) fn default_user_kache_config_path_for_os(
+    is_windows: bool,
+    env_lookup: &dyn Fn(&str) -> Option<String>,
+) -> PathBuf {
+    if is_windows {
+        if let Some(appdata) = env_lookup("APPDATA").and_then(|v| trim_non_empty(Some(&v))) {
+            return PathBuf::from(appdata).join("kache").join("config.toml");
+        }
+        if let Some(profile) = env_lookup("USERPROFILE").and_then(|v| trim_non_empty(Some(&v))) {
+            return PathBuf::from(profile)
+                .join("AppData")
+                .join("Roaming")
+                .join("kache")
+                .join("config.toml");
+        }
+    }
+    if let Some(xdg) = env_lookup("XDG_CONFIG_HOME").and_then(|v| trim_non_empty(Some(&v))) {
+        return PathBuf::from(xdg).join("kache").join("config.toml");
+    }
+    if let Some(home) = env_lookup("HOME")
+        .or_else(|| env_lookup("USERPROFILE"))
+        .and_then(|v| trim_non_empty(Some(&v)))
+    {
+        return PathBuf::from(home).join(".config").join("kache").join("config.toml");
+    }
+    PathBuf::from(".config").join("kache").join("config.toml")
 }
 
 pub(crate) fn default_user_kache_config_path_with(
     env_lookup: &dyn Fn(&str) -> Option<String>,
 ) -> PathBuf {
-    #[cfg(windows)]
-    if let Some(appdata) = env_lookup("APPDATA").and_then(|v| trim_non_empty(Some(&v))) {
-        return PathBuf::from(appdata).join("kache").join("config.toml");
-    }
-    if let Some(xdg) = env_lookup("XDG_CONFIG_HOME").and_then(|v| trim_non_empty(Some(&v))) {
-        return PathBuf::from(xdg).join("kache").join("config.toml");
-    }
-    if let Some(home) = env_lookup("HOME").and_then(|v| trim_non_empty(Some(&v))) {
-        return PathBuf::from(home).join(".config").join("kache").join("config.toml");
-    }
-    PathBuf::from(".config").join("kache").join("config.toml")
+    default_user_kache_config_path_for_os(cfg!(windows), env_lookup)
 }
 
 pub(crate) fn resolve_global_kache_config_path() -> PathBuf {

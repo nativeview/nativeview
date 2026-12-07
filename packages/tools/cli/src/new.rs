@@ -128,6 +128,8 @@ pub(crate) fn scaffold_external_app_with_options(
     validate_app_name(name)?;
     let has_any_cache_hint = cache_opts.endpoint.as_deref().is_some_and(|s| !s.trim().is_empty())
         || cache_opts.bucket.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || cache_opts.region.as_deref().is_some_and(|s| !s.trim().is_empty())
+        || cache_opts.prefix.as_deref().is_some_and(|s| !s.trim().is_empty())
         || env_lookup(ENV_CACHE_ENDPOINT).is_some_and(|s| !s.trim().is_empty())
         || env_lookup(ENV_CACHE_BUCKET).is_some_and(|s| !s.trim().is_empty());
     let cache_spec = if has_any_cache_hint {
@@ -334,6 +336,10 @@ mod tests {
         assert!(tmp.join("nativeview.toml").is_file());
         let toolchain = fs::read_to_string(tmp.join("rust-toolchain.toml")).unwrap();
         assert!(toolchain.contains("channel = \"1.98.1\""), "{toolchain}");
+        assert!(
+            toolchain.contains("targets = [\"wasm32-unknown-unknown\"]"),
+            "{toolchain}"
+        );
         assert!(!tmp.join(".kache.toml").exists());
         let manifest = nativeview_cli::manifest::NvManifest::load_for_dir(&tmp)
             .expect("scaffolded nativeview.toml must parse cleanly");
@@ -402,5 +408,43 @@ mod tests {
         .expect_err("must reject partial cache configuration");
         assert!(err.contains("NV_CACHE_BUCKET"), "{err}");
         assert!(!tmp_partial.exists(), "must not create files on validation error");
+
+        let tmp_region_only = mk_tmp("region-only");
+        let region_only = ScaffoldCacheOptions {
+            endpoint: None,
+            bucket: None,
+            region: Some("us-east-1".into()),
+            prefix: None,
+        };
+        let err_region = scaffold_external_app_with_options(
+            &tmp_region_only,
+            "demo-region",
+            "0.1.0",
+            &region_only,
+            &|_| None,
+        )
+        .expect_err("must reject --cache-region without endpoint/bucket");
+        assert!(err_region.contains("NV_CACHE_ENDPOINT"), "{err_region}");
+        assert!(err_region.contains("NV_CACHE_BUCKET"), "{err_region}");
+        assert!(!tmp_region_only.exists());
+
+        let tmp_prefix_only = mk_tmp("prefix-only");
+        let prefix_only = ScaffoldCacheOptions {
+            endpoint: None,
+            bucket: None,
+            region: None,
+            prefix: Some("custom/v1".into()),
+        };
+        let err_prefix = scaffold_external_app_with_options(
+            &tmp_prefix_only,
+            "demo-prefix",
+            "0.1.0",
+            &prefix_only,
+            &|_| None,
+        )
+        .expect_err("must reject --cache-prefix without endpoint/bucket");
+        assert!(err_prefix.contains("NV_CACHE_ENDPOINT"), "{err_prefix}");
+        assert!(err_prefix.contains("NV_CACHE_BUCKET"), "{err_prefix}");
+        assert!(!tmp_prefix_only.exists());
     }
 }

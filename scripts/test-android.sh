@@ -62,6 +62,7 @@ fi
 
 # Default to `testDebugUnitTest` when callers pass only Gradle flags (or no arguments).
 has_task_arg=0
+has_settings_arg=0
 skip_next=0
 for arg in "$@"; do
   if [ "$skip_next" -eq 1 ]; then
@@ -69,19 +70,28 @@ for arg in "$@"; do
     continue
   fi
   case "$arg" in
-    -b|--build-file|-c|--settings-file|-g|--gradle-user-home|-I|--init-script|-p|--project-dir|-x|--exclude-task|--max-workers|--console|--warning-mode)
+    -c|--settings-file)
+      has_settings_arg=1
+      skip_next=1
+      ;;
+    --settings-file=*)
+      has_settings_arg=1
+      ;;
+    -b|--build-file|-g|--gradle-user-home|-I|--init-script|-p|--project-dir|-x|--exclude-task|--max-workers|--console|--warning-mode|-P|-D|--project-prop|--system-prop)
       skip_next=1
       ;;
     -*)
       ;;
     *)
       has_task_arg=1
-      break
       ;;
   esac
 done
 
-gradle_args=(-c "$REPO_ROOT/gradle/test-settings.gradle.kts")
+gradle_args=()
+if [ "$has_settings_arg" -eq 0 ]; then
+  gradle_args+=(-c "$REPO_ROOT/gradle/test-settings.gradle.kts")
+fi
 if [ "$has_task_arg" -eq 0 ]; then
   gradle_args+=(testDebugUnitTest)
 fi

@@ -1306,6 +1306,12 @@
         "summary": "Headless-Chrome CDP benchmark and edge-case probe of the web backend's live DOM sync: commit time, JS<->wasm string crossings and JS calls per frame (instrumented wasm-bindgen glue) over 1k/10k-row scenarios, plus `--check` edge cases run by the land rules."
       },
       {
+        "id": "workspace-hack",
+        "level": "L3",
+        "disposition": "keep",
+        "summary": "Non-publishable cargo-hakari feature-unification crate (`nativeview-workspace-hack`) wired as a non-wasm32 dev-dependency across workspace crates so single-crate test/clippy builds share identical third-party dependency feature sets and remote kache cache keys with full `--workspace` builds."
+      },
+      {
         "id": "xtask",
         "level": "L3",
         "disposition": "keep",

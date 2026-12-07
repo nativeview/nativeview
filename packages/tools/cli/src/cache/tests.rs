@@ -125,22 +125,22 @@ rustflags = ["-C", "linker-features=+lld"]
 
     let busted = r#"
 [build]
-rustflags = ["--remap-path-prefix=/Users/alice=/src", "-L/opt/homebrew/lib"]
+rustflags = ["--remap-path-prefix=/opt/custom-toolchain=/src", "-L/opt/homebrew/lib"]
 
 [target.aarch64-apple-darwin]
-linker = "/opt/homebrew/bin/ld64.lld"
+linker = "/opt/custom-toolchain/bin/ld64.lld"
 rustflags = ["-C", "link-arg=-fuse-ld=/usr/local/bin/lld"]
 
 [target.x86_64-pc-windows-msvc]
-rustflags = "-L C:\\Users\\bob\\libs"
+rustflags = "-L C:\\custom-toolchain\\libs"
 "#;
     let findings = detect_non_portable_rustflags_in_toml(busted);
     assert_eq!(findings.len(), 5, "findings: {findings:?}");
-    assert!(findings.iter().any(|f| f.contains("/Users/alice")));
+    assert!(findings.iter().any(|f| f.contains("/opt/custom-toolchain=/src")));
     assert!(findings.iter().any(|f| f.contains("/opt/homebrew/lib")));
     assert!(findings.iter().any(|f| f.contains("target.aarch64-apple-darwin.linker")));
     assert!(findings.iter().any(|f| f.contains("/usr/local/bin/lld")));
-    assert!(findings.iter().any(|f| f.contains("C:\\Users\\bob\\libs")));
+    assert!(findings.iter().any(|f| f.contains("C:\\custom-toolchain\\libs")));
 }
 
 #[test]
@@ -205,4 +205,137 @@ fn check_toolchain_parity_and_doctor_lines_cover_match_mismatch_and_config() {
     );
 
     let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn write_kache_config_preserves_existing_toml_keys_and_sections() {
+    let tmp = mk_tmp("preserve");
+    let cfg_path = tmp.join("config.toml");
+    fs::write(
+        &cfg_path,
+        r#"[cache]
+local_max_size = "32GB"
+modified_input_guard = true
+remote_readonly = false
+
+[cache.remote]
+type = "s3"
+bucket = "old-bucket"
+timeout_secs = 15
+
+[telemetry]
+enabled = false
+"#,
+    )
+    .unwrap();
+
+    let spec = RemoteCacheSpec {
+        endpoint: "https://new.example.test".into(),
+        bucket: "new-bucket".into(),
+        region: "auto".into(),
+        prefix: "nativeview/v1".into(),
+        read_only: true,
+    };
+    write_kache_config(&cfg_path, &spec).expect("merge existing config");
+
+    let updated = fs::read_to_string(&cfg_path).unwrap();
+    let parsed: toml::Table = toml::from_str(&updated).expect("merged config must be valid TOML");
+    assert_eq!(parsed["cache"]["local_max_size"].as_str(), Some("32GB"));
+    assert_eq!(parsed["cache"]["modified_input_guard"].as_bool(), Some(true));
+    assert_eq!(parsed["cache"]["remote_readonly"].as_bool(), Some(true));
+    assert_eq!(parsed["cache"]["remote"]["bucket"].as_str(), Some("new-bucket"));
+    assert_eq!(
+        parsed["cache"]["remote"]["endpoint"].as_str(),
+        Some("https://new.example.test")
+    );
+    assert_eq!(parsed["cache"]["remote"]["region"].as_str(), Some("auto"));
+    assert_eq!(
+        parsed["cache"]["remote"]["prefix"].as_str(),
+        Some("nativeview/v1")
+    );
+    assert_eq!(parsed["cache"]["remote"]["timeout_secs"].as_integer(), Some(15));
+    assert_eq!(parsed["telemetry"]["enabled"].as_bool(), Some(false));
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn doctor_lines_handle_empty_env_disable_and_partial_env_merge() {
+    let tmp = mk_tmp("env-merge");
+    let user_cfg = tmp.join("config.toml");
+    let spec = RemoteCacheSpec {
+        endpoint: "https://file-cdn.example.test".into(),
+        bucket: "file-bucket".into(),
+        region: "auto".into(),
+        prefix: "nativeview/v1".into(),
+        read_only: true,
+    };
+    write_kache_config(&user_cfg, &spec).unwrap();
+
+    // Explicitly empty `KACHE_S3_BUCKET=""` disables remote even when config file exists.
+    let disabled_lines = format_cache_doctor_lines(
+        &tmp,
+        None,
+        Some(&user_cfg),
+        Some("rustc 1.98.1 (abcdef 2026-11-12)"),
+        Some("kache 2.5.0"),
+        &env_map(&[("KACHE_S3_BUCKET", "")]),
+    );
+    let disabled = disabled_lines.join("\n");
+    assert!(
+        disabled.contains("[WARN] Remote Cache   disabled (KACHE_S3_BUCKET is explicitly empty)"),
+        "{disabled}"
+    );
+    assert!(!disabled.contains("file-bucket"), "{disabled}");
+
+    // Partial env override (`KACHE_S3_BUCKET` set without `KACHE_S3_ENDPOINT`) merges with config file.
+    let merged_lines = format_cache_doctor_lines(
+        &tmp,
+        None,
+        Some(&user_cfg),
+        Some("rustc 1.98.1 (abcdef 2026-11-12)"),
+        Some("kache 2.5.0"),
+        &env_map(&[("KACHE_S3_BUCKET", "override-bucket")]),
+    );
+    let merged = merged_lines.join("\n");
+    assert!(
+        merged.contains("bucket=override-bucket endpoint=https://file-cdn.example.test (read-only, source: env + "),
+        "{merged}"
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn default_user_kache_config_path_falls_back_to_userprofile_on_windows() {
+    let win_appdata = default_user_kache_config_path_for_os(
+        true,
+        &env_map(&[
+            ("APPDATA", "C:\\AppData\\Roaming"),
+            ("USERPROFILE", "C:\\Profile"),
+        ]),
+    );
+    assert_eq!(
+        win_appdata,
+        PathBuf::from("C:\\AppData\\Roaming").join("kache").join("config.toml")
+    );
+
+    let win_profile = default_user_kache_config_path_for_os(
+        true,
+        &env_map(&[("USERPROFILE", "C:\\Profile")]),
+    );
+    assert_eq!(
+        win_profile,
+        PathBuf::from("C:\\Profile")
+            .join("AppData")
+            .join("Roaming")
+            .join("kache")
+            .join("config.toml")
+    );
+
+    let unix_xdg = default_user_kache_config_path_for_os(
+        false,
+        &env_map(&[("XDG_CONFIG_HOME", "/opt/xdg")]),
+    );
+    assert_eq!(unix_xdg, PathBuf::from("/opt/xdg/kache/config.toml"));
 }

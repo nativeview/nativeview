@@ -250,12 +250,38 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
             action: crate::cache::CacheAction::Status
         }
     ));
+    // Default `nv cache setup` scope must be `global` (so kache caches `$CARGO_HOME` third-party deps).
+    match Cli::try_parse_from([
+        "nv",
+        "cache",
+        "setup",
+        "--endpoint",
+        "https://cdn.example.test",
+        "--bucket",
+        "nv-cache",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Cache {
+            action:
+                crate::cache::CacheAction::Setup {
+                    scope,
+                    read_write,
+                    ..
+                },
+        } => {
+            assert_eq!(scope, crate::cache::CacheScope::Global);
+            assert!(!read_write);
+        }
+        _ => panic!("expected Cache::Setup default global"),
+    }
     match Cli::try_parse_from([
         "nv",
         "cache",
         "setup",
         "--scope",
-        "global",
+        "project",
         "--endpoint",
         "https://cdn.example.test",
         "--bucket",
@@ -280,7 +306,7 @@ fn cli_parses_codegen_docs_build_run_sdk_and_errors() {
                     read_write,
                 },
         } => {
-            assert_eq!(scope, crate::cache::CacheScope::Global);
+            assert_eq!(scope, crate::cache::CacheScope::Project);
             assert_eq!(endpoint.as_deref(), Some("https://cdn.example.test"));
             assert_eq!(bucket.as_deref(), Some("nv-cache"));
             assert_eq!(region.as_deref(), Some("auto"));

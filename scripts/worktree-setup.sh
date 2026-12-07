@@ -15,9 +15,13 @@ seed restore "${@:2}"
 
 # Optional remote kache CDN pull: warms local content-addressed store when a remote is configured
 # (e.g. Cloudflare R2 via KACHE_S3_BUCKET or ~/.config/kache/config.toml). Non-fatal if offline.
+# Respects kache v2.5.0 semantics where explicitly empty `KACHE_S3_BUCKET=""` disables remote cache.
 if [ "${NV_SKIP_KACHE_SYNC:-0}" != "1" ] && command -v kache >/dev/null 2>&1; then
-  if [ -n "${KACHE_S3_BUCKET:-}" ] || [ -n "${KACHE_REMOTE_ENDPOINT:-}" ]; then
-    kache sync --pull --workspace --allow-partial >/dev/null 2>&1 || true
+  if [ "${KACHE_S3_BUCKET+set}" != "set" ] || [ -n "${KACHE_S3_BUCKET}" ]; then
+    if [ -n "${KACHE_S3_BUCKET:-}" ] || [ -n "${KACHE_S3_ENDPOINT:-}" ] \
+      || kache config get cache.remote.bucket >/dev/null 2>&1; then
+      kache sync --pull --workspace --allow-partial >/dev/null 2>&1 || true
+    fi
   fi
 fi
 
