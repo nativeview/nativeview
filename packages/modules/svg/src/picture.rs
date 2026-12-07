@@ -10,6 +10,7 @@ use nativeview_abi::ColorRgba;
 
 use crate::flat::{
     compute_svg_content_hash, compute_svg_resource_hash_const, validate_svg_words_const,
+    ValidatedSvgMeta,
     SvgPictureView,
 };
 use crate::path_parser::MAX_SVG_COORD_ABS;
@@ -357,14 +358,21 @@ impl SvgPicture {
     ///
     /// Panics (failing const-eval at compile time when used in `const`) if `words` are invalid.
     pub const fn from_static_words_const(words: &'static [u32]) -> Self {
-        let Some((content_hash, view_box, has_current_color)) = validate_svg_words_const(words) else {
-            panic!("invalid static nv.res.svg_picture words");
+        let maybe = validate_svg_words_const(words);
+        assert!(maybe.is_some(), "invalid static nv.res.svg_picture words");
+        let meta = match maybe {
+            Some(m) => m,
+            None => ValidatedSvgMeta {
+                content_hash: 0,
+                view_box: (0.0, 0.0, 1.0, 1.0),
+                has_current_color: false,
+            },
         };
         let resource_hash = compute_svg_resource_hash_const(words);
         Self {
-            content_hash,
-            view_box,
-            has_current_color,
+            content_hash: meta.content_hash,
+            view_box: meta.view_box,
+            has_current_color: meta.has_current_color,
             repr: SvgPictureRepr::Static {
                 words,
                 resource_hash,
@@ -375,14 +383,14 @@ impl SvgPicture {
     /// Borrowed `const fn` constructor over canonical flat `nv.res.svg_picture` words; `None` when
     /// `words` fail structural, flag, or hash validation.
     pub const fn from_static_words(words: &'static [u32]) -> Option<Self> {
-        let Some((content_hash, view_box, has_current_color)) = validate_svg_words_const(words) else {
+        let Some(meta) = validate_svg_words_const(words) else {
             return None;
         };
         let resource_hash = compute_svg_resource_hash_const(words);
         Some(Self {
-            content_hash,
-            view_box,
-            has_current_color,
+            content_hash: meta.content_hash,
+            view_box: meta.view_box,
+            has_current_color: meta.has_current_color,
             repr: SvgPictureRepr::Static {
                 words,
                 resource_hash,
@@ -393,11 +401,11 @@ impl SvgPicture {
     /// Validates and wraps canonical flat `nv.res.svg_picture` words without decoding them into
     /// intermediate `Vec<VectorShape>` allocations; `None` when they fail validation.
     pub fn from_words(words: &[u32]) -> Option<Self> {
-        let (content_hash, view_box, has_current_color) = validate_svg_words_const(words)?;
+        let meta = validate_svg_words_const(words)?;
         Some(Self::from_prevalidated_owned_words(
-            content_hash,
-            view_box,
-            has_current_color,
+            meta.content_hash,
+            meta.view_box,
+            meta.has_current_color,
             Arc::from(words),
         ))
     }

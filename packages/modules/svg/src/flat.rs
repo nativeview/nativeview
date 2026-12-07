@@ -50,9 +50,17 @@ const fn is_non_negative_finite_f32_bits(w: u32) -> bool {
     is_finite_f32_bits(w) && ((w & 0x8000_0000) == 0 || (w & 0x7FFF_FFFF) == 0)
 }
 
+/// Validated header metadata extracted from canonical flat `nv.res.svg_picture` words.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ValidatedSvgMeta {
+    pub(crate) content_hash: u64,
+    pub(crate) view_box: (f32, f32, f32, f32),
+    pub(crate) has_current_color: bool,
+}
+
 /// Validates canonical flat `nv.res.svg_picture` words in `const fn`, returning
-/// `(content_hash, view_box, has_current_color)` on success.
-pub(crate) const fn validate_svg_words_const(words: &[u32]) -> Option<(u64, (f32, f32, f32, f32), bool)> {
+/// [`ValidatedSvgMeta`] on success.
+pub(crate) const fn validate_svg_words_const(words: &[u32]) -> Option<ValidatedSvgMeta> {
     if words.len() < HEADER_WORDS {
         return None;
     }
@@ -132,16 +140,16 @@ pub(crate) const fn validate_svg_words_const(words: &[u32]) -> Option<(u64, (f32
     if h.digest() != expected {
         return None;
     }
-    Some((
-        expected,
-        (
+    Some(ValidatedSvgMeta {
+        content_hash: expected,
+        view_box: (
             f32::from_bits(words[3]),
             f32::from_bits(words[4]),
             f32::from_bits(words[5]),
             f32::from_bits(words[6]),
         ),
         has_current_color,
-    ))
+    })
 }
 
 /// Computes the exact `ResourceStore` dedup hash (`xxh64(le_bytes(words), SvgPicture::KIND.0)`)

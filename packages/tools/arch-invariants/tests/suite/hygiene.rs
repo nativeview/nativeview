@@ -44,9 +44,6 @@ fn repo_hygiene_backlog_artifacts_buzzwords_personal_paths_readmes_and_650_line_
         "Production Rust file size <= 650 lines across packages/, hosts/ and examples/ (monotonic ratchet)",
         &hygiene::check_production_file_sizes(idx),
     );
-    assert_no_violations("Themed UI sources use Theme tokens only", &theme_hygiene::check_theme_token_hygiene(idx));
-    assert_no_violations("Tone::solid is only a fill (WCAG 1.4.11)", &theme_hygiene::check_solid_only_as_fill(idx));
-    assert_no_violations("No theme mode scraped from the rendered tree", &theme_hygiene::check_no_theme_tree_scraping(idx));
     assert_no_violations(
         "Zero author-facing view! `style:` attributes and zero `style: Option<String>` component props (zero runtime CSS parser)",
         &inline_style_keys::check_no_inline_css_style_attrs(idx),
@@ -335,4 +332,12 @@ fn publish_closure_clean() {
         "Wave 1 crates.io publish closure is clean: complete metadata, zero publish->unpublished normal/build/optional edges, zero versioned dev-deps on unpublished crates, zero out-of-crate build/include/bench escapes, and slim pure-Rust nativeview-cli ([INV:publish-closure-clean])",
         &hygiene::publish_closure::check_publish_closure_clean(idx),
     );
+}
+
+#[test]
+fn theme_token_and_solid_fill_hygiene() {
+    let idx = repo_index();
+    assert_no_violations("Themed UI sources use Theme tokens only", &theme_hygiene::check_theme_token_hygiene(idx));
+    assert_no_violations("Tone::solid is only a fill (WCAG 1.4.11)", &theme_hygiene::check_solid_only_as_fill(idx));
+    assert_no_violations("No theme mode scraped from the rendered tree", &theme_hygiene::check_no_theme_tree_scraping(idx));
 }
